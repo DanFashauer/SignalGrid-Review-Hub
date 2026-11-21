@@ -6083,3 +6083,65 @@ Output, verbatim:
 ```
 
 Verdict: holds for the merge, tree, ancestry and delta claims. The local gate results are this lane's executions on the head named; the CI and review results are attributed receipts. Not covered: PRs armed before this landed, and notification publication beyond the tick-owner fence. Lane PRs now wait for the Cloud steward. No independence, owner-hardware, private completion seal or readiness claim is made.
+
+## 2026-11-21 — #2494 (7c8b47eb) landed under DR-037: five reviewed repairs in one window, plus the Node 22 worker-entry fix
+
+The strict up-to-date ruleset puts every other PR behind after the first merge in a window, so the cloud lane combined five reviewed PRs into one integration branch and qualified it once, on its own head. The inputs, each merged no-ff at its exact head:
+- #2485 `30751c37`: throughput bench reports mixed windows neutrally, cleans up after an active-worker failure, and compares the complete stable timed verdict.
+- #2477 `0e9ac6e3`: the device-management-health proof's differential block builds each combination exactly once, identified by key (209 → 211 checks).
+- #2490 `3100ca1a`: operating notes for the hybrid route in `docs/LANE_COORDINATION.md`.
+- #2394 `c790422d`: self-test skip detection and key mutants.
+- #2482 `48bd8207`: mutation-guard cost drift is fatal.
+
+Codex found a P1 on `727da3b2`: the bench loads `throughput-bench.ts` as its own worker entry, and Node's strip-only TypeScript loader rejects the `Pool` constructor parameter property. The fix commit `79a25aa5` declares the field explicitly and adds a worker-entry self-test (`module.stripTypeScriptTypes` must strip the file; a parameter-property control must be rejected; an unverifiable Node counts as a failure). A strip-only worker load gave `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` on `727da3b2` and `msg ready` on `79a25aa5`. The self-test failed with the property put back and passed on `79a25aa5`. These are author executions on Node v22.23.5.
+
+Evidence, on the final head `79a25aa5edc162af168e383f4a99b055313c359c` unless named:
+- Cloud local: `node scripts/preflight.mjs` exit 0 (19:30:47–20:01:03Z, "Preflight PASSED — everything it runs is green."; backup-restore and db-role-split SELF-SKIPPED with `DATABASE_URL` unset, not passes) and `pnpm run verify:breadth` exit 0 (to 20:02:12Z, "Breadth lane PASSED — 58 breadth proofs green").
+- CI: gating check 136970789292 passed, Mac slices 1–4 passed, Mac aggregate 136974718050 passed, CodeQL 136968341324 passed.
+- Main's COMMENT reviews 6007672036 (on `727da3b2`) and 6007860435 (on `79a25aa5`) found no remaining blocker. Codex had no findings on `79a25aa5`, and the P1 thread was resolved.
+- The `727da3b2` Mac run and the Mac runs of #2490, #2492 and #2488 were cancelled to free the Mac host. They are recorded as cancelled, not passed (#439 7068182807).
+
+The merge: `7c8b47ebd00ecfc734127ba96b3a02b801e629fd`, with `expectedHeadSha` `79a25aa5edc162af168e383f4a99b055313c359c`, in RELEASE window `6e441175` (#2491). GitHub marks all five inputs merged via `7c8b47eb`, and every input branch is kept.
+
+## 2026-11-21 — #2496 (56dc17d8) landed under DR-037: the automatic brain build for #2491, with the resource-cap skill
+
+#2493 is the local brain's automatic build for issue #2491. It makes `JobState.restore` reject a saved checkpoint whose `workerId` is empty or whitespace-only, and adds a five-test regression. Its new test fails 3 of 5 against the parent's `job-state.mjs` and passes 5 of 5 with the fix (cloud execution, Node v22.23.5). #2495 adds the section "When a stage stalls on a resource cap, hand it off and log the blocker" to `.claude/skills/orchestrator-over-workers/SKILL.md`. After #2494 landed, #2493 was base-merged to `27cb76f0`. The two were then combined on `7c8b47eb` and qualified once. Every blob equals its original: the worker files match `d38f47f1`, and the skill matches `b0d39d6a`.
+
+Evidence, on the final head `972a34df48974d20838a0abd360a24d49812e0b8`:
+- Cloud local: `node scripts/preflight.mjs` exit 0 (20:38:09–21:09:35Z, "Preflight PASSED — everything it runs is green."; the same two DB proofs SELF-SKIPPED, not passes) and `pnpm run verify:breadth` exit 0 (to 21:10:47Z, "Breadth lane PASSED — 58 breadth proofs green").
+- CI: gating check 136980440017 passed, Mac slices 1–4 passed, Mac aggregate 136984566771 passed, CodeQL 136978147769 passed, phase-pr-evidence 136986232380 passed.
+- Main's COMMENT review 6008048167 found no material finding. Codex had no findings, and there were 0 review threads.
+- The standalone `d38f47f1` Mac aggregate 136977142699 failed when slice 4 reached its bound, and the `27cb76f0` run was cancelled for host priority. Neither qualifies anything.
+
+The merge: `56dc17d84b9e0e915acd06c80a792617ce45669f`, with `expectedHeadSha` `972a34df48974d20838a0abd360a24d49812e0b8`, in RELEASE window `6e441175`. GitHub marks #2493 merged (merge sha `56dc17d8`, head `27cb76f0`) and #2495 merged (merge sha `56dc17d8`, head `b0d39d6a`). The branches `mac/brain-build-6f9e6560119d4ec0`, `claude/skill-handoff-on-resource-cap` and `claude/integrate-2493-2495` are kept. Afterwards #2491 was closed as completed, and #2459, #2476, #2479 and #2481 were closed as its duplicates. #2282 was re-filed as #2497 (`brain:attempt-2`) under the steward re-file duty, with its stop record in #439 7068959733.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' 7c8b47ebd00ecfc734127ba96b3a02b801e629fd
+git log -1 --format='%H tree=%T' 79a25aa5edc162af168e383f4a99b055313c359c
+git log -1 --format='%H parents=%P tree=%T' 56dc17d84b9e0e915acd06c80a792617ce45669f
+git log -1 --format='%H tree=%T' 972a34df48974d20838a0abd360a24d49812e0b8
+git merge-base --is-ancestor 56dc17d84b9e0e915acd06c80a792617ce45669f origin/SignalGrid_Alpha && echo "56dc17d8 is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat d74c73ef901de576a01a2f56a5e2132849fd7703 7c8b47ebd00ecfc734127ba96b3a02b801e629fd | tail -1
+git diff --stat 7c8b47ebd00ecfc734127ba96b3a02b801e629fd 56dc17d84b9e0e915acd06c80a792617ce45669f
+```
+
+Output, verbatim:
+
+```
+2026-11-21T21:14:54Z
+7c8b47ebd00ecfc734127ba96b3a02b801e629fd parents=d74c73ef901de576a01a2f56a5e2132849fd7703 79a25aa5edc162af168e383f4a99b055313c359c tree=86d52350153a721fc5452e38911f497707e8b0da
+79a25aa5edc162af168e383f4a99b055313c359c tree=86d52350153a721fc5452e38911f497707e8b0da
+56dc17d84b9e0e915acd06c80a792617ce45669f parents=7c8b47ebd00ecfc734127ba96b3a02b801e629fd 972a34df48974d20838a0abd360a24d49812e0b8 tree=a4d91d06b3dc201039ce3c00db791d687cd8edf1
+972a34df48974d20838a0abd360a24d49812e0b8 tree=a4d91d06b3dc201039ce3c00db791d687cd8edf1
+56dc17d8 is an ancestor of origin/SignalGrid_Alpha
+ 14 files changed, 1192 insertions(+), 202 deletions(-)
+ .claude/skills/orchestrator-over-workers/SKILL.md  | 30 +++++++++
+ scripts/mac/local-brain/job-state.mjs              |  2 +-
+ .../job-state-restore-checkpoint-worker.test.mjs   | 74 ++++++++++++++++++++++
+ 3 files changed, 105 insertions(+), 1 deletion(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims for both landings. The local gate results are this lane's executions on the heads named; the CI and review results are attributed receipts. This is the first automatic brain build to reach mainline through the Cloud final pass after installed acceptance. Independent operation is not claimed: a later, distinct scheduled cycle (#2497) must still run and land with no manual steps. No owner-hardware, private completion seal or readiness claim is made.

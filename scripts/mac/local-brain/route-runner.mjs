@@ -76,6 +76,7 @@ function checkReceipt(pass, result, task, findings, headIn) {
   const cloudPass = pass.pass === 4 || pass.lane === CLOUD_BUILD_LANE;
   if (cloudPass && !CLOUD_PROVIDERS.has(result.provider)) return `named no known cloud provider (got ${JSON.stringify(result.provider)}; claude or codex)`;
   if (cloudPass && result.provider === "claude" && !pass.claudeModel) return "has a claude provider but the route names no claudeModel";
+  if (pass.lane === CLOUD_BUILD_LANE && (typeof result.model !== "string" || result.model.trim().length === 0)) return `offloaded pass named no model (got ${JSON.stringify(result.model)}); a cloud worker may choose its own model but must name it`;
   const want = expectation(pass, result);
   if (want.effort && result.effort !== want.effort) return `ran at effort ${JSON.stringify(result.effort)}, route asked for ${want.effort}`;
   if (want.model && result.model !== want.model) return `ran on ${JSON.stringify(result.model)}, route asked for ${want.model}`;

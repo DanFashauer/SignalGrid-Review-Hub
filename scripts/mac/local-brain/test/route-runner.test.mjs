@@ -301,3 +301,17 @@ test('an offloaded pass 1 must name a known provider and the routed model and ef
   const codex = runNext(base(withCloudBuild([], { provider: 'codex', model: 'codex-own-choice' }), { tasks: queue({ privacy: 'public' }), localLlmAvailable: false }));
   assert.equal(codex.status, 'handed-to-cloud', 'a Codex cloud worker keeps its own model choice at the routed effort');
 });
+
+test('an offloaded Codex pass 1 may choose its own model but must name it: missing, blank or non-string is refused', () => {
+  for (const model of [undefined, null, '', '   ', 42]) {
+    const calls = [];
+    const r = runNext(base(withCloudBuild(calls, { provider: 'codex', model }), { tasks: queue({ privacy: 'public' }), localLlmAvailable: false }));
+    assert.equal(r.status, 'hand', `model ${JSON.stringify(model)} must be refused`);
+    assert.match(r.why, /offloaded pass named no model/);
+    assert.equal(calls.length, 1, 'nothing runs after a refused pass 1');
+  }
+  const r = runNext(base(withCloudBuild([], { provider: 'codex', model: 'codex-own-choice' }), { tasks: queue({ privacy: 'public' }), localLlmAvailable: false }));
+  const rec = r.job.checkpoints.find((c) => c.type === 'pass' && c.details.pass === 1).details;
+  assert.equal(rec.provider, 'codex');
+  assert.equal(rec.model, 'codex-own-choice', 'the receipt records the model the worker named');
+});

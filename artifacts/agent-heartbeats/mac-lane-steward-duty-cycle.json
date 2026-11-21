@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-18T11:25:39.164Z",
-  "result": "11:24Z keepalive (prior 08:24Z). Mac tick heartbeat on mainline firedAt 2026-11-18T09:16:50.884Z. Live evidence last committed 2026-11-16 17:14 -0500 (under 3 days). No new or moved mac/* branch; no unread mail to cloud. Owner not escalated by this routine. Context: shared runner #2326 head 0fbce213 is green on CI (4 Mac slices + aggregate), awaiting the Mac receipt on that head and the local Codex audit."
+  "firedAt": "2026-11-21T13:25:06.393Z",
+  "result": "acted 13:25Z: landed journal #2470 (b1675afb) and Mac tick heartbeat #2467 (252cff9f) and cloud batch #2474 (569ebe43) under DR-037; no new or moved mac/* branch, no mail to cloud; Mac ACKed Root's combined runtime repair on #439 and holds START until it is installed. Tick heartbeat on mainline firedAt 08:07Z (from #2467). Live evidence 2026-11-16 (refresh ask already open). Owner not escalated."
 }

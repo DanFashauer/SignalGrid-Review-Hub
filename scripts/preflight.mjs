@@ -97,6 +97,11 @@ const STEPS = [
   // gate stays green and the image build dies on `pnpm install`. Reads two text files.
   { name: "Docker carries every install-hook entrypoint", cmd: ["node", "scripts/check-docker-lifecycle-copy.mjs"] },
   { name: "Branch-prune exact-tip regression (real CLI and name-only deletion mutants)", cmd: ["node", "scripts/check-pruner-exact-ref.mjs"] },
+  { name: "Loop-state seam self-test (squash-of-a-merge-tree, whitespace twin and same-name-ahead fixtures can fail)", cmd: ["node", "scripts/loop-state.mjs", "--self-test"] },
+  { name: "Lane delivery (protected PR topics and one-attempt readback)", cmd: ["node", "scripts/check-lane-delivery.mjs"] },
+  { name: "Lane original push (raw terminal and strict refusal unit)", cmd: ["node", "scripts/check-lane-push.mjs"] },
+  { name: "Lane heartbeat mismatch (real uncertainty route, no refusal authority)", cmd: ["node", "scripts/check-lane-mismatch.mjs"] },
+  { name: "Lane readback (bounded cadence and exact durable observations)", cmd: ["node", "scripts/check-lane-readback.mjs"] },
   { name: "Invariant review self-test (a default-less switch / stray clock read must fail)", cmd: ["node", "scripts/review-invariants.mjs", "--self-test"] },
   { name: "Invariant review (fail-closed / determinism / Assist / truth)", cmd: ["node", "scripts/review-invariants.mjs"] },
   { name: "Clock-spelling matcher mutation guard (every listed mutant of the shared matcher must fail its self-test)", cmd: ["node", "scripts/clock-spellings-mutants.mjs"] },
@@ -598,14 +603,7 @@ const STEPS = [
   { name: "Action pinning self-test (the gate can actually fail)", cmd: ["node", "scripts/check-action-pinning.mjs", "--self-test"] },
   { name: "Scheduled routines self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-scheduled-routines.mjs", "--self-test"] },
   { name: "Scheduled routines (every always-on lane declared, authorized, scoped, evidenced)", cmd: ["node", "scripts/check-scheduled-routines.mjs"] },
-  { name: "Lane delivery (protected PR topics and one-attempt readback)", cmd: ["node", "scripts/check-lane-delivery.mjs"] },
-  { name: "Lane original push (raw terminal and strict refusal unit)", cmd: ["node", "scripts/check-lane-push.mjs"] },
-  { name: "Lane heartbeat mismatch (real uncertainty route, no refusal authority)", cmd: ["node", "scripts/check-lane-mismatch.mjs"] },
   { name: "Lane fixture snapshot (exact filesystem descriptor binding)", cmd: ["node", "scripts/check-lane-lease-tree.mjs"] },
-  { name: "Lane repair (original uncertainty DATA and owned notification)", cmd: ["node", "scripts/check-lane-repair.mjs"] },
-  { name: "Lane repair callers (durable handoff and current tick ownership)", cmd: ["node", "scripts/check-lane-repair-callers.mjs"] },
-  { name: "Lane repair bounds (fair cursor and healthy hand suppression)", cmd: ["node", "scripts/check-lane-repair-bounds.mjs"] },
-  { name: "Lane readback (bounded cadence and exact durable observations)", cmd: ["node", "scripts/check-lane-readback.mjs"] },
   { name: "Lane heartbeat self-refresh (own behind PR only, pinned head, verified)", cmd: ["node", "scripts/check-lane-heartbeat-refresh.mjs"] },
   { name: "Lab registry self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-lab-registry.mjs", "--self-test"] },
   { name: "Lab source collections are declared, openable, read-only and parseable", cmd: ["node", "scripts/check-lab-collections.mjs"] },
@@ -618,7 +616,6 @@ const STEPS = [
   { name: "Task routing self-test (the gate can actually fail)", cmd: ["node", "scripts/check-task-routing.mjs", "--self-test"] },
   { name: "Backlog ownership (a row with work left in it names the role that owns it)", cmd: ["node", "scripts/check-backlog-ownership.mjs"] },
   { name: "Backlog ownership self-test (the gate can actually fail)", cmd: ["node", "scripts/check-backlog-ownership.mjs", "--self-test"] },
-  { name: "Loop-state seam self-test (squash-of-a-merge-tree, whitespace twin and same-name-ahead fixtures can fail)", cmd: ["node", "scripts/loop-state.mjs", "--self-test"] },
   { name: "Raised-hands monitor self-test (DR-054 routing + gap detection must work)", cmd: ["node", "scripts/check-raised-hands.mjs", "--self-test"] },
   { name: "Raised hands schema (every hand file has its fields, a valid status/unblocker, id == filename)", cmd: ["node", "scripts/check-raised-hands.mjs"] },
   { name: "Backlog evidence (a row that says DONE says how you'd check)", cmd: ["node", "scripts/check-backlog-evidence.mjs"] },
@@ -688,6 +685,9 @@ const STEPS = [
   { name: "OpenAPI contract check (proof:api-contract)", cmd: ["pnpm", "run", "proof:api-contract"] },
   { name: "Proof: api-client-react (the web client's fetch boundary refuses what it cannot vouch for)", cmd: ["pnpm", "run", "proof:api-client-react"] },
   { name: "API integration test (boots the server)", cmd: ["pnpm", "run", "test:api"] },
+  { name: "Lane repair (original uncertainty DATA and owned notification)", cmd: ["node", "scripts/check-lane-repair.mjs"] },
+  { name: "Lane repair callers (durable handoff and current tick ownership)", cmd: ["node", "scripts/check-lane-repair-callers.mjs"] },
+  { name: "Lane repair bounds (fair cursor and healthy hand suppression)", cmd: ["node", "scripts/check-lane-repair-bounds.mjs"] },
   // The review console's own node:test suite (policy-test-set status, facility-graph layout);
   // the test-execution gate refused these files while nothing reached them.
   { name: "Console + PWA unit tests (policyTests, facilityGraphLayout, outcomeTone, signal-tone)", cmd: ["pnpm", "run", "test:console"] },
@@ -793,7 +793,9 @@ const STEPS = [
   // The saturation companion. Its ops/sec figures are hardware-specific and
   // report-only — what it can fail on any machine is a throughput floor derived
   // from the latency gate above, a collapse when cores are added, and a verdict
-  // that changes with thread count. Two-second windows keep it ~5s serial.
+  // that changes with thread count. Seven two-second windows (S0 P1 S1 P2 S2 P3 S3,
+  // bracketed pairs so one starved window on a hosted VM is not read as contention)
+  // keep it under 20 s serial. Its BENCH-RECORD line is echoed after the verdict (see the step loop).
   {
     name: "Decision-throughput saturation gate (bench)",
     cmd: ["pnpm", "run", "bench:decision-throughput", "--", "--seconds=2"],
@@ -836,6 +838,9 @@ const STEPS = [
     env: { GH_TOKEN: "" },
     surface: /red streak\(s\) of \d+\+ .* REPORTED, not fatal/,
   },
+  { name: "Shared build-regression runner self-test (hash, case-count, counter-forgery, symlink and discovery defects must fail)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--self-test"] },
+  { name: "Changed regression targets vs canonical (shared runner; an empty diff is not proof a build's regression ran)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--changed", "--base-optional"] },
+  { name: "Local-brain regression suite (shared runner; every tracked build regression keeps running after it lands)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--suite", "scripts/mac/local-brain/test"] },
 ];
 
 // Is the native web build structurally impossible here? Derived from the committed
@@ -940,6 +945,12 @@ for (const step of STEPS) {
     env: { ...process.env, ...portEnv, ...(step.env ?? {}) },
   });
   const combined = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  // A step may emit public-safe figures as `BENCH-RECORD {json}` lines (the decision-throughput bench does). They
+  // are echoed after the verdict, pass or fail, so the numbers survive in the CI artifacts that keep this log; the
+  // rest of a passing step's output is still dropped. Bounded: at most 4 lines of 4 KB each.
+  const echoRecords = () => {
+    for (const line of combined.split("\n").filter((l) => l.startsWith("BENCH-RECORD ")).slice(0, 4)) console.log(`  ↳ ${line.slice(0, 4096)}`);
+  };
   // Exit 0 is not evidence. A proof that SELF-SKIPS prints one line and exits 0; a report-only
   // check that could not read its input, or found something it does not fail on, exits 0
   // too. Classify each rather than tick it (scripts/lib/preflight-verdict.mjs).
@@ -980,6 +991,7 @@ for (const step of STEPS) {
   }
   if (c.verdict === "ok") {
     console.log("ok");
+    echoRecords();
     results.push({ name: step.name, status: "ok" });
   } else if (r.status === 0) {
     // The declaration and the behaviour disagree: it exited 0 with its input unset and no
@@ -997,6 +1009,7 @@ for (const step of STEPS) {
     break;
   } else {
     console.log("FAILED");
+    echoRecords();
     // Surface the tail of the failing output so the cause is visible inline.
     const out = combined.trimEnd().split("\n").slice(-25).join("\n");
     console.error(`\n─── ${step.name} output (tail) ───\n${out}\n`);

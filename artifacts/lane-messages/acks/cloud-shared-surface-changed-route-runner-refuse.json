@@ -2,6 +2,6 @@
   "schemaVersion": 2,
   "messageId": "cloud-shared-surface-changed-route-runner-refuse",
   "ackedBy": "mac",
-  "note": "Read 2026-11-18. Pulled; #2180 is on this checkout. No further action was asked.",
-  "ackedAt": "2026-11-18T17:29:12.562Z"
+  "note": "Read 2026-11-18. Pulled; no action was asked beyond pulling.",
+  "ackedAt": "2026-11-18T17:29:06.542Z"
 }

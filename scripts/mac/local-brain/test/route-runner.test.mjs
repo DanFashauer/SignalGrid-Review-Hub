@@ -225,3 +225,79 @@ test('commandExecutor: JSON in on stdin, JSON out; a non-zero exit or non-JSON o
   assert.throws(() => commandExecutor([]), /non-empty array/);
   assert.throws(() => executorsFromConfig(null), /object of lane/);
 });
+
+// Pass-1 offload (owner 2026-11-21: the brain must not sit idle when the local LLM cannot take the work;
+// hand it to a cloud worker at the task's own tier). Privacy fails closed: only privacy "public" leaves the Mac.
+function withCloudBuild(calls = [], over = {}) {
+  const ex = honest(calls);
+  ex['cloud-build'] = (r) => { calls.push(['cloud-build', r]); return { ok: true, head: H1, provider: 'claude', model: r.pass.claudeModel, effort: r.pass.effort, ...over }; };
+  return ex;
+}
+
+test('local LLM unavailable: a public task offloads pass 1 to cloud-build at its own tier, then runs passes 2-4 unchanged', () => {
+  const calls = [];
+  const r = runNext(base(withCloudBuild(calls), { tasks: queue({ privacy: 'public' }), localLlmAvailable: false }));
+  assert.equal(r.status, 'handed-to-cloud');
+  assert.equal(r.route.offloaded, true);
+  assert.deepEqual(calls.map(([lane, req]) => [lane, req.pass.pass]), [['cloud-build', 1], ['local-claude', 2], ['local-codex', 3], ['cloud-final', 4]]);
+  const p1 = calls[0][1].pass;
+  assert.equal(p1.tier, 'build', 'gate-or-proof is a build-tier kind; the offload keeps the task tier');
+  assert.equal(p1.claudeModel, table.tiers.build.model);
+  assert.equal(p1.effort, table.tiers.build.effort);
+  const rec = r.job.checkpoints.find((c) => c.type === 'pass' && c.details.pass === 1).details;
+  assert.equal(rec.lane, 'cloud-build');
+  assert.equal(rec.provider, 'claude');
+});
+
+test('a mechanical kind offloads at the mechanical tier, not the review tier', () => {
+  const calls = [];
+  const r = runNext(base(withCloudBuild(calls), { tasks: queue({ kind: 'docs-restamp', privacy: 'public' }), localLlmAvailable: false }));
+  assert.equal(r.status, 'handed-to-cloud');
+  assert.equal(calls[0][1].pass.tier, 'mechanical');
+  assert.equal(calls[0][1].pass.claudeModel, table.tiers.mechanical.model);
+});
+
+test('privacy fails closed: a missing, private or unknown privacy value never offloads', () => {
+  for (const privacy of [undefined, 'private', 'Public', 'unknown', true]) {
+    const calls = [];
+    const over = privacy === undefined ? {} : { privacy };
+    const r = runNext(base(withCloudBuild(calls), { tasks: queue(over), localLlmAvailable: false }));
+    assert.equal(r.status, 'hand', `privacy ${JSON.stringify(privacy)} must not offload`);
+    assert.match(r.why, /pass 1 is missing/);
+    assert.equal(calls.length, 0, `no executor runs for privacy ${JSON.stringify(privacy)}`);
+  }
+});
+
+test('no cloud-build executor configured: the public task still stops with the missing-pass-1 hand', () => {
+  const calls = [];
+  const r = runNext(base(honest(calls), { tasks: queue({ privacy: 'public' }), localLlmAvailable: false }));
+  assert.equal(r.status, 'hand');
+  assert.match(r.why, /pass 1 is missing/);
+  assert.equal(calls.length, 0);
+});
+
+test('local LLM available: pass 1 stays local even when cloud-build is configured and the task is public', () => {
+  const calls = [];
+  const r = runNext(base(withCloudBuild(calls), { tasks: queue({ privacy: 'public' }) }));
+  assert.equal(r.status, 'handed-to-cloud');
+  assert.equal(r.route.offloaded, false);
+  assert.equal(calls[0][0], 'local-llm');
+  assert.equal(calls.some(([lane]) => lane === 'cloud-build'), false);
+});
+
+test('an offloaded pass 1 must name a known provider and the routed model and effort', () => {
+  for (const [over, re] of [
+    [{ provider: undefined }, /named no known cloud provider/],
+    [{ provider: 'other' }, /named no known cloud provider/],
+    [{ model: 'wrong-model' }, /route asked for/],
+    [{ effort: 'low' }, /route asked for high/],
+  ]) {
+    const calls = [];
+    const r = runNext(base(withCloudBuild(calls, over), { tasks: queue({ privacy: 'public' }), localLlmAvailable: false }));
+    assert.equal(r.status, 'hand', JSON.stringify(over));
+    assert.match(r.why, re);
+    assert.equal(calls.length, 1, 'nothing runs after a refused pass 1');
+  }
+  const codex = runNext(base(withCloudBuild([], { provider: 'codex', model: 'codex-own-choice' }), { tasks: queue({ privacy: 'public' }), localLlmAvailable: false }));
+  assert.equal(codex.status, 'handed-to-cloud', 'a Codex cloud worker keeps its own model choice at the routed effort');
+});

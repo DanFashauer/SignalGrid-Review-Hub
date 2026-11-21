@@ -6103,6 +6103,42 @@ Evidence, on the final head `79a25aa5edc162af168e383f4a99b055313c359c` unless na
 
 The merge: `7c8b47ebd00ecfc734127ba96b3a02b801e629fd`, with `expectedHeadSha` `79a25aa5edc162af168e383f4a99b055313c359c`, in RELEASE window `6e441175` (#2491). GitHub marks all five inputs merged via `7c8b47eb`, and every input branch is kept.
 
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' 7c8b47ebd00ecfc734127ba96b3a02b801e629fd
+git log -1 --format='%H tree=%T' 79a25aa5edc162af168e383f4a99b055313c359c
+git merge-base --is-ancestor 7c8b47ebd00ecfc734127ba96b3a02b801e629fd origin/SignalGrid_Alpha && echo "7c8b47eb is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat d74c73ef901de576a01a2f56a5e2132849fd7703 7c8b47ebd00ecfc734127ba96b3a02b801e629fd
+```
+
+Output, verbatim:
+
+```
+2026-11-21T21:39:18Z
+7c8b47ebd00ecfc734127ba96b3a02b801e629fd parents=d74c73ef901de576a01a2f56a5e2132849fd7703 79a25aa5edc162af168e383f4a99b055313c359c tree=86d52350153a721fc5452e38911f497707e8b0da
+79a25aa5edc162af168e383f4a99b055313c359c tree=86d52350153a721fc5452e38911f497707e8b0da
+7c8b47eb is an ancestor of origin/SignalGrid_Alpha
+ .claude/workflows/helpers/review-wave-verdict.py |  44 +-
+ artifacts/sync/live-sync-manifest.json           |   6 +-
+ docs/BUILD_BACKLOG.md                            |   8 +-
+ docs/INTEGRATION_CATALOG.md                      |   2 +-
+ docs/LANE_COORDINATION.md                        |  24 +
+ docs/agent/gate-exclusions.json                  |   6 +
+ scripts/check-mutation-sharding.mjs              |  28 +-
+ scripts/loop-state.mjs                           |   4 +
+ scripts/mutation-guard.mjs                       |  26 +-
+ scripts/preflight.mjs                            |  12 +-
+ scripts/src/device-management-health-proof.ts    | 133 ++--
+ scripts/src/lib/grant-safety.ts                  |  64 ++
+ scripts/src/throughput-bench.ts                  | 820 +++++++++++++++++++----
+ scripts/src/throughput-judge.ts                  | 217 ++++++
+ 14 files changed, 1192 insertions(+), 202 deletions(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims. The local gate results are this lane's executions on the head named; the CI and review results are attributed receipts. Not covered: the historical hosted benchmark slowdowns, which #2485 reports but does not explain. No independence, owner-hardware, private completion seal or readiness claim is made.
+
 ## 2026-11-21 — #2496 (56dc17d8) landed under DR-037: the automatic brain build for #2491, with the resource-cap skill
 
 #2493 is the local brain's automatic build for issue #2491. It makes `JobState.restore` reject a saved checkpoint whose `workerId` is empty or whitespace-only, and adds a five-test regression. Its new test fails 3 of 5 against the parent's `job-state.mjs` and passes 5 of 5 with the fix (cloud execution, Node v22.23.5). #2495 adds the section "When a stage stalls on a resource cap, hand it off and log the blocker" to `.claude/skills/orchestrator-over-workers/SKILL.md`. After #2494 landed, #2493 was base-merged to `27cb76f0`. The two were then combined on `7c8b47eb` and qualified once. Every blob equals its original: the worker files match `d38f47f1`, and the skill matches `b0d39d6a`.

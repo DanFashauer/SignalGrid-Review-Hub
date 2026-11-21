@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-21T14:13:09.002Z",
-  "result": "acted 14:15Z: dispatched B1 mutation-guard fatal cost drift (S), B2 console-unknown-render limits (S), B3 preflight-CI parity breadth wiring (S); in flight H/S/O = 0/4/0 (B1-B3 plus B4 #2394); landed this window #2472 #2473 #2467 #2474 #2470 #2475; reviewed #2394 twice (F1-F3 fixed by B4, two test pins asked); opened #2477 (device-management-health proof one traversal, 39.8 s -> 24 s); sub-brains: signalgrid-mcp #17 open since 10-27, no new activity, no worker; owner queue: none."
+  "firedAt": "2026-11-21T21:25:17.905Z",
+  "result": "acted 20:10Z fire: harvested wave 2026-11-21 (all workers archived; their PRs landed via #2494 or remain queued: #2492 #2483 #2487 #2488); dispatched none because the single Mac host is the bottleneck. In flight H/S/O = 0/0/0. Sub-brains: signalgrid-mcp #17 unchanged since Oct 27. Owner queue: #2488 (decision store) after its fixes."
 }

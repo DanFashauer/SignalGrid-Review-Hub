@@ -4,7 +4,8 @@
 // HIDDEN: text a rendered page does not show as ordinary prose; isCompliant must say false.
 // VISIBLE: the same text genuinely shown; isCompliant must say true. Every hidden class has a
 // visible control, because a parser that rejects everything also "passes" the hidden cases.
-// Each case was measured against markdown-it@14.3.0 (html:true) as the renderer, with one stated
+// Each case was measured against markdown-it@14.3.0 (html:true) as the renderer, and the token oracle
+// in raise-hand-oracle.mjs re-checks every one on each run, with one stated
 // exception: markdown-it prints the text of an HTML block (<div>, <pre>) raw, so those hidden cases
 // are the backlog row's fail-closed choice, not a rendering fact.
 
@@ -37,6 +38,24 @@ export function raiseHandCases({ HEADING, SENTINEL }) {
     ["heading inside a list item", `- ${HEADING}\n\n${S}\n`],
     ["heading inside a fence", `\`\`\`\n${HEADING}\n\`\`\`\n\n${S}\n`],
     ["heading inside a <pre> block", `<pre>\n${HEADING}\n</pre>\n\n${S}\n`],
+    ["sentinel in a link-reference title on the line after the destination", `${H}[x]: /u\n"${SENTINEL}"\n`],
+    ["sentinel in a single-quoted title on the next line", `${H}[x]: /u\n'${SENTINEL}'\n`],
+    ["sentinel in a parenthesised title on the next line", `${H}[x]: /u\n(${SENTINEL})\n`],
+    ["sentinel in a multi-line title on the next line", `${H}[x]: /u\n"t\n${S}"\n`],
+    ["text after --> on the line closing a line-start comment", `${H}<!-- x --> ${S}\n`],
+    ["a hidden span after a one-line line-start comment", `${H}<!-- x --><span hidden>${SENTINEL}</span>\n`],
+    ["text after --> closing a multi-line line-start comment", `${H}<!--\nx\n--> ${S}\n`],
+    ["sentinel inside a tag attribute", `${H}<span title="${SENTINEL}">x</span>\n`],
+    ["sentinel inside <...> as attribute names", `${H}a <${SENTINEL}> b\n`],
+    ["sentinel inside a tag attribute spanning lines", `${H}a <span\ntitle="${S}">x</span>\n`],
+    ["sentinel in image alt text", `${H}![${SENTINEL}](x.png)\n`],
+    ["sentinel in an inline link title", `${H}[a](/u "${SENTINEL}")\n`],
+    ["sentinel in a mid-line <script>", `${H}a <script>${S}</script>\n`],
+    ["sentinel in an unterminated mid-line <script>", `${H}a <script>\n${S}\n`],
+    ["sentinel in a mid-line <style>", `${H}a <style>${S}</style>\n`],
+    ["sentinel in inline CDATA", `${H}a <![CDATA[${S}]]>\n`],
+    ["sentinel in a processing instruction", `${H}a <?x ${S}?>\n`],
+    ["sentinel in a declaration", `${H}a <!X ${S}>\n`],
   ];
   const visible = [
     ["closing fence indented 3 spaces closes the fence", `${H}\`\`\`\nx\n   \`\`\`\n${S}\n`],
@@ -61,6 +80,23 @@ export function raiseHandCases({ HEADING, SENTINEL }) {
     ["sentinel indented 3 spaces", `${H}   ${S}\n`],
     ["sentinel continuing a paragraph indented 4 spaces", `${H}intro\n    ${S}\n`],
     ["heading with a closing hash run", `## ${HEADING.slice(3)} ##\n\n${S}\n`],
+    ["a blank line after the destination ends the definition, sentinel after", `${H}[x]: /u\n\n${S}\n`],
+    ["escaped backtick is not a code-span opener", `${H}Use \\\` here ${SENTINEL} and \`x\`\n`],
+    ["two escaped backticks around the sentinel", `${H}\\\`${SENTINEL}\\\`\n`],
+    ["an ordered list starting at 2 cannot interrupt a paragraph", `${H}para\n2. ${S}\n`],
+    ["an empty list item cannot interrupt a paragraph", `${H}para\n-\n${S}\n`],
+    ["empty comment <!--> at line start", `${H}<!-->\n${S}\n`],
+    ["empty comment <!---> at line start", `${H}<!--->\n${S}\n`],
+    ["empty comment <!--> mid-line", `${H}x <!--> ${S}\n`],
+    ["empty comment <!---> mid-line", `${H}x <!---> ${S}\n`],
+    ["a lone <br> line after a paragraph line", `${H}intro\n<br>\n${S}\n`],
+    ["a lone <br> line, then a blank line", `${H}<br>\n\n${S}\n`],
+    ["inline tag around visible text", `${H}<b>${SENTINEL}</b>\n`],
+    ["an inline tag with attributes before the sentinel", `${H}<a href="/u" title="t">x</a> ${S}\n`],
+    ["a less-than that opens no tag is literal", `${H}1 < 2 and ${S}\n`],
+    ["an escaped less-than opens no tag", `${H}\\<b ${S}\n`],
+    ["image alt and link title elsewhere on the line", `${H}![alt](x.png) [a](/u "t") ${S}\n`],
+    ["a closed script in a later paragraph does not hide this one", `${H}${S}\n\n<p>x</p>\n`],
   ];
   return { hidden, visible };
 }

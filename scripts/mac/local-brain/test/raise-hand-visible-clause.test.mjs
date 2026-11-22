@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CLAUSE, HEADING, SENTINEL, isCompliant } from "../../../check-agent-raise-hand.mjs";
 import { raiseHandCases } from "../../../lib/raise-hand-cases.mjs";
+import { oracleCompliant } from "../../../lib/raise-hand-oracle.mjs";
 
 // These regressions catch a compliance check that counts hidden clause text.
 test("accepts the clause as ordinary prose", () => {
@@ -77,3 +78,17 @@ for (const [name, body] of hidden) {
 for (const [name, body] of visible) {
   test(`accepts: ${name}`, () => assert.equal(isCompliant(body), true));
 }
+
+// Differential: the hand-written scanner must agree with a markdown-it 14 token oracle (an ATX h2 at
+// level 0 and the sentinel in the text tokens of a top-level paragraph, never in html_inline,
+// html_block, an attribute, an image alt or a link title) on every case and on the clause itself.
+for (const [name, body] of [...hidden, ...visible, ["the canonical clause", CLAUSE]]) {
+  test(`oracle agrees: ${name}`, () => {
+    assert.equal(isCompliant(body), oracleCompliant(body, { HEADING, SENTINEL }));
+  });
+}
+
+test("the oracle itself labels every case as its list says", () => {
+  for (const [name, body] of hidden) assert.equal(oracleCompliant(body, { HEADING, SENTINEL }), false, name);
+  for (const [name, body] of visible) assert.equal(oracleCompliant(body, { HEADING, SENTINEL }), true, name);
+});

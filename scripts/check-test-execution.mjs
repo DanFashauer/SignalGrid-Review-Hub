@@ -270,18 +270,34 @@ const walkTests = (d) => {
 };
 walkTests(".");
 
-function reaches(file) {
-  const base = file.split("/").pop();
-  if (CORPUS.includes(file)) return "path named by a runner";
-  // path relative to its owning package (scripts run with that cwd)
+// A path is named by a runner only when it appears as a whole token: not as the tail of a longer
+// file name (`latency-format.test.ts` must never credit `format.test.ts`) and not as the suffix of a
+// longer directory path. The characters that may NOT sit directly before or after it are the ones a
+// path or file name is made of. Pure over its corpus so the self-test can run it on a synthetic one.
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const namedInCorpus = (corpus, path) =>
+  new RegExp(`(?:(?<![A-Za-z0-9_./-])|(?<=(?:^|[\\s"'=:])\\./))${escapeRe(path)}(?![A-Za-z0-9_-])`).test(corpus);
+
+// The corpus-only part of `reaches`: exact path, then the path relative to each owning package
+// directory (scripts run with that cwd). There is NO basename credit: that was a substring match
+// on `file.split("/").pop()` and credited a file because a different file with the same tail was
+// named (format.test.ts credited by latency-format.test.ts).
+export function corpusReach(file, corpus) {
+  if (namedInCorpus(corpus, file)) return "path named by a runner";
   const parts = file.split("/");
+  const base = parts[parts.length - 1];
   for (let i = 1; i < parts.length; i += 1) {
     const rel = parts.slice(i).join("/");
-    if (rel !== base && CORPUS.includes(rel)) return `package-relative path (${rel})`;
+    if (rel !== base && namedInCorpus(corpus, rel)) return `package-relative path (${rel})`;
   }
+  return null;
+}
+
+function reaches(file) {
+  const named = corpusReach(file, CORPUS);
+  if (named) return named;
   for (const dir of playwrightDirs) if (file.startsWith(dir.replace(/^\.\//, ""))) return "playwright testDir";
   if (suiteReaches(file, suiteDirs)) return "shared runner --suite directory";
-  if (CORPUS.includes(base)) return `basename (${base})`;
   return null;
 }
 
@@ -435,6 +451,21 @@ const staleKeys = (files, decls) => {
     !suiteReaches("scripts/x/other/a.test.mjs", sd, tr) &&
     !suiteReaches("scripts/x/test/a.test.ts", sd, tr) &&
     !suiteReaches("scripts/x/testing/a.test.mjs", sd, tr);
+  // Exact matching, driven both ways. The corpus names `src/lib/latency-format.test.ts` only; a
+  // DIFFERENT file `format.test.ts` shares its tail and must not be credited (the old rule was
+  // `CORPUS.includes(basename)`). `oldBasenameRule` replays that rule so the control proves the
+  // fixture would have been credited by it: a case that cannot fail on the old matching proves nothing.
+  const NAMED = "pnpm exec node --test src/lib/latency-format.test.ts ./test/api.test.mjs";
+  const oldBasenameRule = (f) => NAMED.includes(f.split("/").pop());
+  const exactNegative =
+    oldBasenameRule("artifacts/x/src/lib/format.test.ts") === true &&
+    corpusReach("artifacts/x/src/lib/format.test.ts", NAMED) === null &&
+    corpusReach("artifacts/x/src/other/api.test.mjs", NAMED) === null &&
+    corpusReach("artifacts/x/xtest/api.test.mjs", NAMED) === null;
+  const exactPositive =
+    corpusReach("artifacts/x/src/lib/latency-format.test.ts", NAMED) === "package-relative path (src/lib/latency-format.test.ts)" &&
+    corpusReach("artifacts/x/test/api.test.mjs", NAMED) === "package-relative path (test/api.test.mjs)" &&
+    corpusReach("src/lib/latency-format.test.ts", NAMED) === "path named by a runner";
   // Same custody as the runner: inherited repository/index overrides change nothing.
   const overridden = trackedFilesIn(REPO_ROOT, {
     ...process.env,
@@ -459,7 +490,9 @@ const staleKeys = (files, decls) => {
     !suitePositive ||
     !suiteNegative ||
     !suiteLive ||
-    !suiteCustody
+    !suiteCustody ||
+    !exactNegative ||
+    !exactPositive
   ) {
     console.error(
       "✗ SELF-TEST FAILED — " +
@@ -472,6 +505,25 @@ const staleKeys = (files, decls) => {
     );
     process.exit(1);
   }
+}
+
+// `--reach-json [path ...]` — answer "would a runner reach this path?" for the given paths (or, with
+// none, every enumerated test file) as one JSON object { path: how | null } and exit 0, AFTER the
+// self-test above, so a drifted derivation never answers. A named path is judged as if it were a
+// tracked file (it may not exist yet: the admission check asks about tests a task PLANS to create);
+// the runner's own allowlist and --suite directories still decide. Used by
+// scripts/mac/local-brain/admission-check.mjs so there is ONE reachability rule, not two.
+if (process.argv.includes("--reach-json")) {
+  const named = process.argv.slice(process.argv.indexOf("--reach-json") + 1).filter((a) => !a.startsWith("--"));
+  const answer = {};
+  for (const f of named.length > 0 ? named : testFiles.slice().sort()) {
+    const how = corpusReach(f, CORPUS) ??
+      (playwrightDirs.some((d) => f.startsWith(d.replace(/^\.\//, ""))) ? "playwright testDir" : null) ??
+      (suiteReaches(f, suiteDirs, new Set([f])) ? "shared runner --suite directory" : null);
+    answer[f] = how;
+  }
+  process.stdout.write(`${JSON.stringify(answer)}\n`);
+  process.exit(0);
 }
 
 console.log("Test execution — a test no runner reaches is not coverage\n");

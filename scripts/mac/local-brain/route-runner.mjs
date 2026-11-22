@@ -122,6 +122,11 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
   // A read-only kind changes no files, so pass 3's proof would be refused after three passes of
   // work (#2176). Refuse it here, before any job is claimed or any executor runs.
   if (READ_ONLY_KINDS.has(task.kind)) return hand(`read-only ${task.kind} has no proof-policy path yet`, "an explicit read-only proof path in proof-policy.mjs", { task: task.id, route });
+  // NOT WIRED HERE, ON PURPOSE. Admission (`admitIssue` in ./admission-check.mjs: refuse a task that is a PR,
+  // already done, unparseable, or whose planned test no runner reaches) needs the GitHub issue object and
+  // the checkout at `head`. A queue task carries neither (id, kind, scope, privacy only), and inventing that
+  // plumbing here would make the runner read GitHub. The intake that holds the issue JSON calls
+  // `admitIssue({ issue, base: head, repo })` (or the CLI) BEFORE queueing the task, and queues only "admit".
 
   const job = new JobState(task.id, repo, route.passes[0].lane, head);
   job.claim(route.passes[0].lane, job.getVersion());

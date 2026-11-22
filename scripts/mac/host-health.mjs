@@ -61,15 +61,20 @@ export function parseSwap(text) {
  */
 export function parseChrome(text) {
   if (text === null || text === undefined) return null;
-  let procs = 0, rssBytes = 0;
-  for (const line of String(text ?? "").split("\n")) {
-    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-    if (!m) continue;
+  // Parse validity is kept, never assumed: every non-blank line must be "<rss KiB> <command>", and a
+  // real `ps -ax` always lists at least one process. Garbled or empty output is unknown (null), never
+  // a healthy zero (Codex Cloud follow-up on #2550, 7084507020).
+  let procs = 0, rssBytes = 0, rows = 0;
+  for (const line of String(text).split("\n")) {
+    if (line.trim() === "") continue;
+    const m = /^\s*(\d+)\s+(\S.*)$/.exec(line);
+    if (!m) return null;
+    rows++;
     if (!/Google Chrome|Chromium/i.test(m[2])) continue;
     procs++;
     rssBytes += Number(m[1]) * 1024;
   }
-  return { procs, rssBytes };
+  return rows > 0 ? { procs, rssBytes } : null;
 }
 
 /**
@@ -193,6 +198,9 @@ function selfTest() {
     ["tick summary names a Chrome runaway and an unknown host", tickSummary(judge({ platform: "darwin", freePct: 30, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: parseChrome(ps(40, 65536)), memBytes: G8 })) === "host=pressure (chrome-runaway)" && tickSummary(judge({ platform: "darwin", freePct: null, swap: null, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 })) === "host=unknown (memory-unreadable)"],
     ["a healthy host's tick summary is just host=ok", tickSummary(judge({ platform: "darwin", freePct: 60, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: { procs: 2, rssBytes: 0.1 * GiB }, memBytes: G8 })) === "host=ok"],
     ["a failed ps read is null, never zero Chrome", parseChrome(null) === null],
+    ["garbled ps output is null (unknown), never zero Chrome", parseChrome("garbled process output") === null && parseChrome("  2048 /usr/sbin/cfprefsd\nnot a row") === null],
+    ["empty ps output is null (unknown): a real ps -ax always lists a process", parseChrome("") === null && parseChrome("\n  \n") === null],
+    ["garbled ps on an otherwise healthy host is UNKNOWN, never ok", judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: parseChrome("garbled process output"), memBytes: G8 }).verdict === "unknown"],
     ["a failed or garbled hw.memsize is null", parseMemBytes(null) === null && parseMemBytes("") === null && parseMemBytes("abc") === null && parseMemBytes("0") === null && parseMemBytes("8589934592\n") === G8],
     ["ps failed on an otherwise healthy host is UNKNOWN (exit 4), never ok", (() => { const r = judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0.1 * GiB }, chrome: null, memBytes: G8 }); return r.verdict === "unknown" && EXIT[r.verdict] === 4 && tickSummary(r) === "host=unknown (chrome-unreadable)"; })()],
     ["hw.memsize failed on an otherwise healthy host is UNKNOWN, never ok", (() => { const r = judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0.1 * GiB }, chrome: { procs: 30, rssBytes: 4 * GiB }, memBytes: null }); return r.verdict === "unknown" && tickSummary(r) === "host=unknown (memsize-unreadable)"; })()],

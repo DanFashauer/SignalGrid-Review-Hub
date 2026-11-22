@@ -41,8 +41,17 @@ case "${1:-}" in
     # bootout can leave caffeinate running (KeepAlive), and deleting the plist proves nothing,
     # so the plist is kept for a retry and the exit is non-zero (Codex review of #2550).
     launchctl bootout "gui/$UID_NUM" "$PLIST" >/dev/null 2>&1 || launchctl bootout "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 || true
-    if launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1; then
+    # Only launchctl's own "no such service" answer (exit 113) proves the agent is gone. Any other
+    # failure (launchctl missing, 127; an error) leaves the state UNKNOWN: plist kept, exit 1
+    # (Codex Cloud follow-up on #2550, 7084507020).
+    launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1
+    _print_rc=$?
+    if [ "$_print_rc" -eq 0 ]; then
       echo "NOT removed: $LABEL is still loaded after bootout, so idle sleep is still prevented; plist kept at $PLIST. Retry, or run: launchctl bootout gui/$UID_NUM/$LABEL" >&2
+      exit 1
+    fi
+    if [ "$_print_rc" -ne 113 ]; then
+      echo "NOT removed: could not read back whether $LABEL is still loaded (launchctl print exit $_print_rc); plist kept at $PLIST. Check with: launchctl print gui/$UID_NUM/$LABEL" >&2
       exit 1
     fi
     rm -f "$PLIST"

@@ -36,7 +36,7 @@ function uninstall(scriptText, scenario) {
     const prelude = [
       'uname(){ echo Darwin; }',
       'id(){ echo 501; }',
-      'launchctl(){ case "$1" in bootout) [ "$SCEN" = stuck ] && return 5; return 0;; print) [ "$SCEN" = stuck ] && return 0; return 113;; esac; return 0; }',
+      'launchctl(){ case "$1" in bootout) [ "$SCEN" = stuck ] && return 5; [ "$SCEN" = unreadable ] && return 5; return 0;; print) [ "$SCEN" = stuck ] && return 0; [ "$SCEN" = unreadable ] && return 127; return 113;; esac; return 0; }',
       "export -f uname id launchctl",
       `bash ${JSON.stringify(script)} --uninstall`,
     ].join("\n");
@@ -52,6 +52,10 @@ function judge(scriptText) {
   const stuck = uninstall(scriptText, "stuck");
   if (stuck.status === 0) failures.push(`bootout failed and the agent stayed loaded, yet --uninstall exited 0 (${stuck.out.trim().slice(0, 120)})`);
   if (!stuck.plistKept) failures.push("bootout failed and the agent stayed loaded, yet the plist was deleted (no retry possible)");
+  // Codex Cloud follow-up on #2550: bootout failed and the readback itself is unavailable (127).
+  const unreadable = uninstall(scriptText, "unreadable");
+  if (unreadable.status === 0) failures.push(`bootout failed and the readback was unavailable, yet --uninstall exited 0 (${unreadable.out.trim().slice(0, 120)})`);
+  if (!unreadable.plistKept) failures.push("bootout failed and the readback was unavailable, yet the plist was deleted");
   const gone = uninstall(scriptText, "gone");
   if (gone.status !== 0 || gone.plistKept) failures.push(`a successful bootout must remove the plist and exit 0 (status ${gone.status}, plist kept ${gone.plistKept})`);
   const absent = uninstall(scriptText, "absent");
@@ -63,12 +67,12 @@ const real = readFileSync(SCRIPT, "utf8");
 const failures = judge(real);
 if (process.argv.includes("--self-test")) {
   // The pre-fix behaviour: discard the bootout result, delete, claim success.
-  const mutant = real.replace(/if launchctl print "gui\/\$UID_NUM\/\$LABEL" >\/dev\/null 2>&1; then\n[\s\S]*?\n    fi\n    rm -f "\$PLIST"/, 'rm -f "$PLIST"');
+  const mutant = real.replace(/    launchctl print "gui\/\$UID_NUM\/\$LABEL" >\/dev\/null 2>&1\n[\s\S]*?\n    rm -f "\$PLIST"/, '    rm -f "$PLIST"');
   if (mutant === real) failures.push("self-test could not build the unverified-uninstall mutant: the readback block was not found");
   else if (judge(mutant).length === 0) failures.push("the unverified-uninstall mutant passed: this check cannot fail");
 }
 for (const f of failures) console.error(`FAIL ${f}`);
 console.log(failures.length === 0
-  ? `keep-awake installer check passed: a stuck agent fails --uninstall and keeps its plist; removed and never-installed agents uninstall cleanly${process.argv.includes("--self-test") ? "; the unverified-uninstall mutant fails" : ""}.`
+  ? `keep-awake installer check passed: a stuck agent, and one whose readback is unavailable, fail --uninstall and keep their plist; removed and never-installed agents uninstall cleanly${process.argv.includes("--self-test") ? "; the unverified-uninstall mutant fails" : ""}.`
   : `keep-awake installer check FAILED: ${failures.length} problem(s).`);
 process.exit(failures.length === 0 ? 0 : 1);

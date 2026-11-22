@@ -30,6 +30,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import { raiseHandCases } from "./lib/raise-hand-cases.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const AGENTS_DIR = join(repo, ".claude/agents");
@@ -55,56 +56,189 @@ partial, or best-guess result as if it were complete; never silently drop a step
 narrate past the blocker. ${SENTINEL} — a silent stall is the one failure this system
 will not tolerate.`;
 
-// Hidden comments and fenced examples cannot satisfy the instruction contract.
-function visibleProse(body) {
-  const visible = [];
-  let inComment = false;
-  let fence = "";
+// Text a rendered page does not show as ordinary prose cannot satisfy the instruction contract.
+// This is NOT CommonMark; it is the small set of containers an author can hide a marker in,
+// measured against markdown-it@14.3.0 (html:true): fenced blocks (4+ space or tab closers do not
+// close; a backtick opener whose info string has a backtick is inline code), indented code, HTML
+// comments (line-start = block, mid-line = inline, neither inside inline code), blockquotes and list
+// items (with lazy continuation), HTML blocks (<script>/<pre>/<style>/<textarea>, block-level tags,
+// lone tags), link-reference definitions (a title may span lines) and inline code spans.
+// Limits (kept deliberately small): a list item's content offset is approximated as "any indent",
+// and a link-reference destination on its own line is not followed.
 
-  for (const line of body.split(/\r\n|\n|\r/)) {
-    const marker = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
-    if (fence) {
-      if (marker && marker[1][0] === fence[0] &&
-          marker[1].length >= fence.length && marker[2].trim() === "") {
-        fence = "";
-      }
-      continue;
-    }
-    if (!inComment && marker) {
-      fence = marker[1];
-      continue;
-    }
+const ATX = /^#{1,6}(?:[ \t]|$)/;
+const LIST = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+const T1 = /^<(?:script|pre|style|textarea)(?:[ \t>]|$)/i;
+const T1_END = /<\/(?:script|pre|style|textarea)>/i;
+const T6 = /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t]|\/?>|$)/i;
+const T7 = /^(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][\w:.-]*(?:[ \t]*=[ \t]*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$/;
+const T_OTHER = /^<[?!](?!--)/;
+const LINKDEF = /^\[(?:[^\]\\]|\\.)+\]:[ \t]*(?:<[^<>\n]*>|\S+)(.*)$/;
 
-    let prose = "";
-    let cursor = 0;
-    while (cursor < line.length) {
-      if (inComment) {
-        const end = line.indexOf("-->", cursor);
-        if (end === -1) break;
-        cursor = end + 3;
-        inComment = false;
-      } else {
-        const start = line.indexOf("<!--", cursor);
-        if (start === -1) {
-          prose += line.slice(cursor);
-          break;
-        }
-        // Join the fragments either side of a comment with NOTHING. A rendered page shows `done<!--x-->right` as
-        // "doneright", so a space here would let a comment manufacture a marker no reader can see (head accepted
-        // "the job done<!--x-->right" while the base rejected it). An empty join never creates a word boundary.
-        prose += line.slice(cursor, start);
-        cursor = start + 4;
-        inComment = true;
-      }
-    }
-    visible.push(prose);
+// Leading columns (a tab advances to the next multiple of 4) and the text after them.
+function indentOf(line) {
+  let cols = 0, i = 0;
+  for (; i < line.length; i++) {
+    if (line[i] === " ") cols++;
+    else if (line[i] === "\t") cols += 4 - (cols % 4);
+    else break;
   }
-  return visible.join("\n");
+  return { cols, rest: line.slice(i) };
 }
 
+function fenceOpener(rest, cols) {
+  if (cols > 3) return null;
+  const m = rest.match(/^(`{3,}|~{3,})(.*)$/);
+  if (!m || (m[1][0] === "`" && m[2].includes("`"))) return null;
+  return m[1];
+}
+
+function fenceCloses(fence, rest, cols) {
+  const m = rest.match(/^(`{3,}|~{3,})[ \t]*$/);
+  return cols <= 3 && m !== null && m[1][0] === fence[0] && m[1].length >= fence.length;
+}
+
+function stripContainers(rest) {
+  let s = rest;
+  for (;;) {
+    if (s[0] === ">") s = s.slice(1).replace(/^[ \t]?/, "");
+    else { const m = s.match(LIST); if (!m) return s.trim(); s = s.slice(m[0].length).trimStart(); }
+  }
+}
+
+function findRun(line, from, len) {
+  for (let i = from; (i = line.indexOf("`", i)) >= 0;) {
+    let k = i;
+    while (line[k] === "`") k++;
+    if (k - i === len) return i;
+    i = k;
+  }
+  return -1;
+}
+
+// Does `find` match on line n from `from`, or on a later line of the same paragraph?
+function closerAhead(lines, n, from, find) {
+  if (find(lines[n], from)) return true;
+  for (let m = n + 1; m < lines.length; m++) {
+    const { cols, rest } = indentOf(lines[m]);
+    if (rest === "" || fenceOpener(rest, cols) || (cols < 4 && ATX.test(rest))) return false;
+    if (find(lines[m], 0)) return true;
+  }
+  return false;
+}
+
+// One line's visible text. st.comment is "hard" (line-start block, ends only at -->) or "soft"
+// (inline, entered only if a --> follows in the paragraph); st.code is the length of an open code span.
+// A comment fragment joins to its neighbours with NOTHING (a page shows `done<!--x-->right` as
+// "doneright"); a code span leaves a NUL so text either side cannot run together into a marker.
+function scan(lines, n, line, st, blockStart) {
+  let out = "";
+  let i = 0;
+  while (i < line.length) {
+    if (st.comment) {
+      const e = line.indexOf("-->", i);
+      if (e < 0) return out;
+      i = e + 3;
+      st.comment = null;
+      continue;
+    }
+    if (st.code) {
+      const j = findRun(line, i, st.code);
+      if (j < 0) return out;
+      i = j + st.code;
+      st.code = 0;
+      out += "\0";
+      continue;
+    }
+    const c = line.indexOf("<!--", i);
+    const b = line.indexOf("`", i);
+    if (c < 0 && b < 0) { out += line.slice(i); break; }
+    if (b < 0 || (c >= 0 && c < b)) {
+      out += line.slice(i, c);
+      if (c === blockStart || closerAhead(lines, n, c + 4, (l, f) => l.indexOf("-->", f) >= 0)) {
+        st.comment = c === blockStart ? "hard" : "soft";
+        i = c + 4;
+      } else { out += "<!--"; i = c + 4; }
+      continue;
+    }
+    out += line.slice(i, b);
+    let k = b;
+    while (line[k] === "`") k++;
+    if (closerAhead(lines, n, k, (l, f) => findRun(l, f, k - b) >= 0)) { st.code = k - b; } else out += line.slice(b, k);
+    i = k;
+  }
+  return out;
+}
+
+// The lines a reader sees as top-level prose. head: the line is an unindented line-start heading.
+function visibleLines(body) {
+  const lines = body.split(/\r\n|\n|\r/);
+  const out = [];
+  const st = { comment: null, code: 0 };
+  let fence = "", html = null, title = "", container = null, lazy = false, inPara = false;
+  const push = (n, line, head, blockStart = -1) => out.push({ head, text: scan(lines, n, line, st, blockStart) });
+
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    const { cols, rest } = indentOf(line);
+    const blank = rest === "";
+    if (st.comment || st.code) { push(n, line, false); continue; }
+    if (fence) { if (fenceCloses(fence, rest, cols)) fence = ""; continue; }
+    if (html) {
+      if (html.end) { if (html.end.test(line)) html = null; continue; }
+      if (!blank) continue;
+      html = null;
+    }
+    if (title) {
+      if (!blank) { if (line.includes(title)) title = ""; continue; }
+      title = "";
+    }
+    if (blank) { if (container === "quote") container = null; lazy = false; inPara = false; continue; }
+
+    const opener = fenceOpener(rest, cols);
+    if (cols <= 3 && (rest[0] === ">" || LIST.test(rest))) {
+      container = rest[0] === ">" ? "quote" : "list";
+      const inner = stripContainers(rest);
+      lazy = inner !== "" && !fenceOpener(inner, 0) && !ATX.test(inner);
+      inPara = false;
+      continue;
+    }
+    if (container) {
+      const interrupts = opener !== null || (cols < 4 && (ATX.test(rest) || T1.test(rest) || T6.test(rest)));
+      if (container === "list" && cols >= 1) continue;
+      if (lazy && !interrupts) continue;
+      container = null;
+      lazy = false;
+    }
+    if (cols >= 4) { if (inPara) push(n, line, false); continue; }
+    if (opener) { fence = opener; inPara = false; continue; }
+    if (ATX.test(rest)) { push(n, line, cols === 0); inPara = false; continue; }
+    if (rest.startsWith("<!--")) { push(n, line, false, line.length - rest.length); inPara = false; continue; }
+    if (T1.test(rest)) { if (!T1_END.test(rest.slice(1))) html = { end: T1_END }; inPara = false; continue; }
+    if (T6.test(rest) || T_OTHER.test(rest) || (!inPara && T7.test(rest))) { html = { end: null }; inPara = false; continue; }
+    const def = !inPara && rest.match(LINKDEF);
+    if (def) {
+      const r = def[1].trim();
+      const closer = { '"': '"', "'": "'", "(": ")" }[r[0]];
+      if (r === "") { inPara = false; continue; }
+      if (closer) {
+        const e = r.indexOf(closer, 1);
+        if (e < 0) { title = closer; inPara = false; continue; }
+        if (r.slice(e + 1).trim() === "") { inPara = false; continue; }
+      }
+    }
+    push(n, line, false);
+    inPara = true;
+  }
+  return out;
+}
+
+// The HEADING must be an unindented line-start heading and the SENTINEL must sit on a line outside
+// every container; hidden text, fragments joined across a comment, and inline code do not count.
 export function isCompliant(body) {
-  const prose = visibleProse(body);
-  return prose.includes(HEADING) && prose.includes(SENTINEL);
+  const lines = visibleLines(body);
+  return lines.some((l) => l.head && l.text.replace(/[ \t]+#+[ \t]*$/, "").trimEnd() === HEADING) &&
+    lines.some((l) => l.text.includes(SENTINEL));
 }
 
 // VENDORED agents (docs/agent/agent-tiers.json provenance "vendored") stay byte-identical
@@ -144,6 +278,10 @@ function selfTest() {
   t("a sentinel spliced by a comment FAILS (a rendered page shows the words run together)",
     isCompliant(`${HEADING}\n\n${SENTINEL.replace(/ (\S+)$/, "<!--x-->$1")}\n`) === false);
   t("ordinary prose after a closed comment and fence passes", isCompliant("<!-- x -->\n```\nx\n```\n" + CLAUSE + "\n") === true);
+  // One case per hidden-container class (each must be false) and a visible control for each (must be true).
+  const { hidden, visible } = raiseHandCases({ HEADING, SENTINEL });
+  for (const [name, body] of hidden) t(`hidden: ${name}`, isCompliant(body) === false);
+  for (const [name, body] of visible) t(`visible: ${name}`, isCompliant(body) === true);
   // Coverage honesty: the real tree must have enough agent files to be worth gating.
   const n = agentFiles().length;
   t(`at least ${FILE_FLOOR} agent files are present (found ${n})`, n >= FILE_FLOOR);

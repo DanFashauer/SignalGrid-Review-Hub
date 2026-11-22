@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CLAUSE, HEADING, SENTINEL, isCompliant } from "../../../check-agent-raise-hand.mjs";
+import { raiseHandCases } from "../../../lib/raise-hand-cases.mjs";
 
 // These regressions catch a compliance check that counts hidden clause text.
 test("accepts the clause as ordinary prose", () => {
@@ -67,3 +68,12 @@ test("a comment that replaces a space keeps the words apart", () => {
   const split = SENTINEL.replace(/ (\S+)$/, " <!--x-->$1");
   assert.equal(isCompliant(`${HEADING}\n\n${split}\n`), true);
 });
+
+// One case per hidden-container class (rejected) and a visible control for each (accepted).
+const { hidden, visible } = raiseHandCases({ HEADING, SENTINEL });
+for (const [name, body] of hidden) {
+  test(`rejects: ${name}`, () => assert.equal(isCompliant(body), false));
+}
+for (const [name, body] of visible) {
+  test(`accepts: ${name}`, () => assert.equal(isCompliant(body), true));
+}

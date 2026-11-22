@@ -32,7 +32,7 @@ const stubOf = (line) => (line === null ? "process.exit(1);" : `console.log(${JS
  * Run the block. A real run (dry=false) must read host-health.mjs from the PINNED mainline commit, so the
  * temp REPO_ROOT is a git repo whose commit (passed as MAINLINE_SHA) holds a stub printing `line`
  * (null: it exits 1 and prints nothing). `checkout` is what the working tree holds instead, AFTER that
- * commit: undefined deletes the file (a checkout older than the block), a string is another stub.
+ * commit: "absent" deletes the file (a checkout older than the block); any other value is another stub.
  */
 function run(text, line, dry, checkout = line) {
   const root = mkdtempSync(join(tmpdir(), "build-tick-host-"));
@@ -45,7 +45,7 @@ function run(text, line, dry, checkout = line) {
     writeFileSync(join(root, "scripts/lib/is-main.mjs"), "export const isMainModule = () => true;\n");
     g("add", "-A"); g("commit", "-q", "-m", "pinned");
     const sha = g("rev-parse", "HEAD").stdout.trim();
-    if (checkout === undefined) rmSync(join(root, "scripts/mac/host-health.mjs"));
+    if (checkout === "absent") rmSync(join(root, "scripts/mac/host-health.mjs"));
     else writeFileSync(join(root, "scripts/mac/host-health.mjs"), stubOf(checkout));
     const script = `set -u\nREPO_ROOT=${JSON.stringify(root)}\nMAINLINE_SHA=${sha}\nDRY=${dry ? 1 : 0}\nsay(){ printf '%s\\n' "$1"; }\n${text}\necho REACHED-NEXT-STAGE\n`;
     const r = spawnSync("bash", ["-c", script], { encoding: "utf8", timeout: 20000 });
@@ -66,7 +66,7 @@ function judge(text) {
     else if (r.status !== 0 || !/result: skipped: host not fit \(host=/.test(r.out)) f.push(`a ${label} host must skip with "result: skipped: host not fit (host=…)" and exit 0 (status ${r.status}: ${r.out.trim().slice(0, 120)})`);
   }
   // Codex review of #2550: a real run reads the PINNED copy, never the checkout's.
-  const stale = run(text, "host=ok", false, undefined);
+  const stale = run(text, "host=ok", false, "absent");
   if (!stale.out.includes("REACHED-NEXT-STAGE")) f.push(`a checkout without host-health.mjs must still proceed on a fit host via the pinned mainline copy (got: ${stale.out.trim().slice(0, 120)})`);
   const lying = run(text, "host=critical (swap>=80%)", false, "host=ok");
   if (lying.out.includes("REACHED-NEXT-STAGE")) f.push("a real run must judge by the pinned mainline host-health.mjs, not a checkout copy that says ok");

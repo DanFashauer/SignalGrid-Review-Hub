@@ -213,7 +213,11 @@ export const POOLED_FIXTURES: readonly PooledFixture[] = [
  *     slot is re-measured (`P S`, bracketed by the last single-core window and a fresh one), up to
  *     `MAX_REMEASURES` extra attempts per run, shared across slots.
  *   • A slot still starved when the budget runs out fails the run as HOST-STARVED (inconclusive), labelled as such.
- *     A run never passes on a starved measurement.
+ *     A run never passes on a window that shows more than STARVED_STALL_PCT stall time. That is what "starved"
+ *     means here, and all it means: a host that slows EVERY op evenly (none past 10x the single-core p50) reads
+ *     0% stalled, and if it deflates both single-core brackets of a pair, a real collapse can read as a gain. The
+ *     #2485 rule had the same blind spot; the difference is that the stall share now decides whether a window is
+ *     judged, so an undercounted stall weakens the gate instead of only the report.
  *   • Every slot clean and none collapsed: the run passes (the pooled ratio over the clean attempts is then > 1 by
  *     construction, and is still checked).
  *
@@ -222,8 +226,10 @@ export const POOLED_FIXTURES: readonly PooledFixture[] = [
  * starved, in which case the slot is re-measured, the contention recurs, and the slot either collapses clean or
  * exhausts the budget starved: FAIL either way. The only path to PASS is a clean attempt in every slot, each beating
  * the higher of its two single-core brackets. The stated limit: an in-code cause that shows ONLY in a window that
- * also looks starved, and is gone when that slot is re-measured, passes. The parent rule passed that case too (and
- * passed a clean intermittent collapse besides), so the rule is strictly no looser.
+ * also looks starved, and is gone when that slot is re-measured, passes; so does the even-slowdown case above. The
+ * parent rule passed both too (and passed a clean intermittent collapse besides), so the rule is strictly no looser.
+ * A run of 11 or more workers on a fair global lock waits more than 10x per op, reads starved in every attempt, and
+ * fails as host-starved rather than collapse: still a FAIL, with the cause stated as undetermined.
  */
 
 /**

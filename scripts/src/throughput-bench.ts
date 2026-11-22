@@ -616,6 +616,13 @@ function stringFlag(name: string): string | undefined {
 }
 
 /** Time a window spent in operations slower than `thresholdMs` — a stall, not a decision. */
+/** Wall time the retained samples cover. Equal to the window when nothing was cut at MAX_SAMPLES. */
+function sampledMs(samples: ArrayLike<number>): number {
+  let total = 0;
+  for (let i = 0; i < samples.length; i++) total += samples[i];
+  return total;
+}
+
 function stalledMs(samples: ArrayLike<number>, thresholdMs: number): number {
   let total = 0;
   for (let i = 0; i < samples.length; i++) if (samples[i] > thresholdMs) total += samples[i];
@@ -720,6 +727,14 @@ async function main(): Promise<void> {
     }
   }
 
+  // A collapse demonstration cannot demonstrate anything at one worker: the collapse gate is not exercised there, so
+  // the run would print PASS for a mode documented as "must FAIL". Refused instead. (diverge-after-release needs two
+  // workers too: with one, worker 1 also runs the single-core windows.)
+  if (inject !== undefined && workerCount < 2) {
+    console.error(`--inject=${inject} needs at least 2 workers (got ${workerCount}); a demonstration that cannot run is refused, not passed.`);
+    process.exit(1);
+  }
+
   console.log("Decision-throughput benchmark (public-safe, in-memory core, no I/O)");
   console.log(
     `Cores available: ${cores} | workers: ${workerCount} | window: ${seconds}s | schedule: S0` +
@@ -778,9 +793,13 @@ async function main(): Promise<void> {
   // that window is a measurement at all (judge.STARVED_STALL_PCT); it never excuses a CLEAN collapse.
   let singleMedianMs = 0;
   let stallThresholdMs = 0;
-  const singleStalledPct = (s: Run) => Math.min(100, (stalledMs(s.samples, stallThresholdMs) / s.elapsedMs) * 100);
+  // The share is taken over the time the retained samples cover, not over the whole window: past MAX_SAMPLES the
+  // tail is not sampled, and dividing by the whole window would read an unsampled stall as clean time. An empty
+  // sample set gives NaN, which the judge refuses.
+  const stalledShare = (r: Run) => Math.min(100, (stalledMs(r.samples, stallThresholdMs) / sampledMs(r.samples)) * 100);
+  const singleStalledPct = (s: Run) => stalledShare(s);
   const parallelStalledMs = (p: Parallel) => p.runs.reduce((sum, r) => sum + stalledMs(r.samples, stallThresholdMs), 0) / p.runs.length;
-  const parallelStalledPct = (p: Parallel) => Math.min(100, (parallelStalledMs(p) / p.meanWindowMs) * 100);
+  const parallelStalledPct = (p: Parallel) => p.runs.reduce((sum, r) => sum + stalledShare(r), 0) / p.runs.length;
   const attempts = () =>
     attemptIdx.map((a) => ({
       slot: a.slot,
@@ -876,13 +895,16 @@ async function main(): Promise<void> {
         (verdict.starvedSlots.length > 0 ? `; P${verdict.starvedSlots.join(", P")} also never measured clean` : ""),
     );
   }
-  if (parallelCollapseExercised && verdict.reason === "host-starved") {
+  else if (parallelCollapseExercised && verdict.reason === "host-starved") {
     failures.push(
-      `host-starved, INCONCLUSIVE: P${verdict.starvedSlots.join(", P")} never measured clean — every attempt lost > ${judge.STARVED_STALL_PCT}% of a window to stalls, after ${verdict.remeasured} of ${judge.MAX_REMEASURES} re-measures. ` +
-        "No verdict on the code either way; a starved measurement never passes, so the gate fails. Re-run on a quieter host" +
+      `host-starved, INCONCLUSIVE: P${verdict.starvedSlots.join(", P")} never measured clean — every attempt lost > ${judge.STARVED_STALL_PCT}% of a window to ops slower than ${stallThresholdMs.toFixed(2)} ms, after ${verdict.remeasured} of ${judge.MAX_REMEASURES} re-measures. ` +
+        "Cause NOT determined: a starved host, or contention whose every wait exceeds 10x a single-core op (a lock shared by 11 or more workers), reads the same. " +
+        "No verdict either way; a starved measurement never passes, so the gate fails. Re-run on a quieter host; if it persists there, treat it as contention" +
         (verdict.judged.length > 0 ? ` (clean pairs: ${verdict.judged.map((p) => `P${p.pair} ${p.ratio.toFixed(2)}x`).join(", ")})` : ""),
     );
   }
+  // Fail on the verdict, not on a list of reasons: a reason added to the judge later must not pass silently.
+  else if (parallelCollapseExercised && verdict.fail) failures.push(`collapse judge failed the run (reason "${verdict.reason}")`);
   if (parallelCollapseExercised) {
     if (verdict.remeasured > 0) console.log(`Re-measured ${verdict.remeasured} starved pair${verdict.remeasured === 1 ? "" : "s"} (budget ${judge.MAX_REMEASURES}); only clean attempts were judged.`);
     console.log(

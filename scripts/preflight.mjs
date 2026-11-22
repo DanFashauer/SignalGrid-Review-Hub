@@ -797,7 +797,7 @@ const STEPS = [
   // bracketed pairs) take about 17 s serial. A pair with a window that lost > 20% of
   // its time to stalls is starved: re-measured (P S, up to 3 per run), never judged,
   // and a slot that never measures clean FAILS as host-starved — so the measured worst
-  // case is 13 windows, 29.4 s (cloud container, 2026-11-22, --inject=host-stall-persistent).
+  // case is 13 windows, 29.4–29.5 s (cloud container, 2026-11-22, --inject=host-stall-persistent).
   // One CLEAN collapsed pair fails the run. Its BENCH-RECORD line is echoed after the verdict (see the step loop).
   {
     name: "Decision-throughput saturation gate (bench)",

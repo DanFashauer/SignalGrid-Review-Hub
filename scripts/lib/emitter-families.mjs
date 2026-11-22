@@ -9,7 +9,7 @@
 // caller to fail on. An entry NAMED `resolve.ts` at the scan root is never a family directory:
 // it is reported too, since the per-family read of `resolve.ts/resolve.ts` would skip it as ENOENT.
 // A top-level entry that is not a REACHABLE directory (a dangling symlink, or a link to a file) is reported
-// too: once such a replacement is committed, the child read and the child lstat both say ENOENT and git lists
+// too: once such a replacement is in the index, the child read and the child lstat both say ENOENT and git lists
 // only the link's own basename, so every view would agree on one family fewer. `isDirectory` follows links
 // (a stat in the real call); the gates always pass it, and fixtures that pass none keep the old behaviour.
 export function deriveEmitterFamilies(readDir, readFile, unreadable = [], isPresent = () => false, isDirectory = () => true) {

@@ -342,10 +342,15 @@ function landingOf(cwd, intro, tip, depth = 0) {
  * plus every other path-like token that is a tracked path in the landing's tree.
  */
 const treeCache = new Map();
+const deletedCache = new Map();
 function citedAt(cwd, a, land) {
   if (!treeCache.has(land)) treeCache.set(land, new Set(git(cwd, ["ls-tree", "-r", "--name-only", land]).split("\n")));
   const tree = treeCache.get(land);
-  return [...a.cited, ...a.tokens.filter((t) => tree.has(t))];
+  // A root-level or extensionless token the landing itself DELETES is not in its tree and has no
+  // slash-and-extension form; it still corroborates when the landing's own diff deletes it.
+  if (!deletedCache.has(land)) deletedCache.set(land, new Set(git(cwd, ["diff", "--name-only", "--no-renames", "--diff-filter=D", `${land}^1`, land]).split("\n").filter(Boolean)));
+  const deleted = deletedCache.get(land);
+  return [...a.cited, ...a.tokens.filter((t) => tree.has(t) || deleted.has(t))];
 }
 
 /** Offline evidence of which branch a landing PR came from: "match" | "mismatch" | "unknown". */
@@ -642,13 +647,14 @@ function selfTest() {
     if (how === "squash") { g("merge", "-q", "--squash", branch); g("add", "-A"); gAs(["GitHub", "noreply@github.com"], "commit", "-qm", `squash ${branch} (#${n})`); }
     else gAs(GH, "merge", "-q", "--no-ff", "-m", how === "default" ? `Merge pull request #${n} from o/${branch}` : `Merge pull request #${n}: ${branch}`, branch);
   };
-  const ids = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52", "53", "54", "55", "57", "58", "59", "60", "61", "62", "63"];
+  const ids = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52", "53", "54", "55", "57", "58", "59", "60", "61", "62", "63", "64", "65"];
   const checks = [];
   try {
     g("init", "-q", "-b", "main");
     write(plan, "## Global backlog\n\n" + ids.map((n) => row(n)).join("\n") + "\n\n## Owner hands\n\nNotes.\n");
     write(backlog, "Intro prose.\n- [x] **Done** — closed.\n- [x] **Parent** — closed.\n  - [ ] **Child** — open.\n- [x] **Closed parent** — closed.\n- [ ] Plain open box — open.\n- [ ] **Box P** — open.\n- [ ] **Box Q** — open.\n");
     for (const f of ["a", "b", "c", "d", "z", "old"]) write(`scripts/${f}.mjs`, `0 ${f}\n`);
+    write("Procfile", "web: x\n"); write("Rakefile", "task\n");
     commit("base");
     const baseSha = g("rev-parse", "HEAD");
     // 1: annotation + fix on the branch, merged as a PR — STALE. Also lands the closed box's residue.
@@ -807,6 +813,10 @@ function selfTest() {
       edit(backlog, "Intro prose.", "Intro prose." + ann("claude/r19", "scripts/a.mjs"));
       write("scripts/a.mjs", "60\n"); rmSync(join(dir, "scripts/z.mjs")); g("mv", "scripts/old.mjs", "scripts/new.mjs");
     });
+    // 64: the landing deletes a cited extensionless root file (not in its tree) — STALE.
+    // 65: the landing deletes nothing it cites (Rakefile stays, unchanged) — READ.
+    pr("claude/del-root", 64, () => { edit(plan, row(64), row(64) + ann("claude/del-root", "Procfile")); rmSync(join(dir, "Procfile")); });
+    pr("claude/keep-root", 65, () => { edit(plan, row(65), row(65) + ann("claude/keep-root", "Rakefile")); write("scripts/d.mjs", "65\n"); });
     // 10: the worker's branch merged mainline in (a sync merge) before its PR landed — STALE via the PR.
     g("checkout", "-qb", "claude/fix-j"); edit(plan, row(10), row(10) + ann("claude/fix-j", "scripts/d.mjs")); write("scripts/d.mjs", "10\n"); commit("fix j");
     g("checkout", "-q", "main"); write("scripts/other.mjs", "x\n"); commit("unrelated mainline commit");
@@ -881,6 +891,8 @@ function selfTest() {
     for (const [k, path] of [["row 49", "package.json"], ["row 50", "Dockerfile"], ["row 51", ".githooks/pre-push"]]) {
       checks.push([`a cited ${path} tracked at the landing corroborates — STALE`, is(k, "STALE", (r) => r.pr === 50 && r.hit.includes(path))]);
     }
+    checks.push(["a cited root-level file the landing DELETES corroborates — STALE", is("row 64", "STALE", (r) => r.pr === 64 && r.hit.includes("Procfile"))]);
+    checks.push(["…a cited root-level file the landing does not touch is READ", is("row 65", "LANDED-UNCORROBORATED", (r) => r.pr === 65 && r.hit.length === 0)]);
     checks.push(["a lookalike \"Merge pull request #52 from …\" the worker committed is not a landing", is("row 52", "NOT-VIA-PR")]);
     checks.push(["…nor, for a PR-named row, a lookalike \"Merge pull request #53: …\"", is("row 53", "NOT-VIA-PR")]);
     checks.push(["a PR-named clause whose \")\" and sha sit past 200 characters is read whole — READ", is("row 54", "LANDED-UNCORROBORATED", (r) => r.claimSha === baseSha && notIn(r))]);
@@ -897,7 +909,7 @@ function selfTest() {
     checks.push(["a dated FIX PROPOSED in prose above the first backlog box is NOT MEASURED, not an open row", all.some((r) => r.file === backlog && r.row === "(no row)" && r.status === "NO-HISTORY" && /outside any ledger row/.test(r.why))]);
     checks.push(["a digits-only number in the clause (\"check run 1234567890\") is not read as a sha — STALE", is("row 35", "STALE", (r) => r.pr === 23 && r.claimSha === undefined)]);
     checks.push(["a PR-named row whose PR reached the worker's HEAD only through a sync merge is STALE", is("row 30", "STALE", (r) => r.pr === 17)]);
-    checks.push(["exactly the planted stale rows are flagged", JSON.stringify(stale) === JSON.stringify(['"Child"', '"Plain open box"', "row 1", "row 10", "row 11", "row 16", "row 19", "row 28", "row 30", "row 31", "row 32", "row 33", "row 35", "row 39", "row 43", "row 49", "row 5", "row 50", "row 51", "row 61", "row 62", "row 63", "row 7"])]);
+    checks.push(["exactly the planted stale rows are flagged", JSON.stringify(stale) === JSON.stringify(['"Child"', '"Plain open box"', "row 1", "row 10", "row 11", "row 16", "row 19", "row 28", "row 30", "row 31", "row 32", "row 33", "row 35", "row 39", "row 43", "row 49", "row 5", "row 50", "row 51", "row 61", "row 62", "row 63", "row 64", "row 7"])]);
     // The REPORTED line counts every bucket: one result of each kind gives a 1 in each place, 2 not measured.
     const kinds = ["STALE", "LANDED-UNCORROBORATED", "CLOSED-RESIDUE", "NOT-VIA-PR", "NO-HISTORY", "NO-LEDGER"];
     // Two more STALE results, one sharing r0's row: 3 stale annotations across 2 distinct rows.

@@ -1305,7 +1305,7 @@ function selfTest() {
   let failed = 0;
   for (const [name, ok] of checks) { console.log(`  ${ok ? "ok  " : "FAIL"} ${name}`); if (!ok) failed++; }
   console.log(`row-status-drift self-test: ${checks.length - failed}/${checks.length} passed`);
-  return failed === 0 && checks.length === 128;
+  return failed === 0 && checks.length === 130;
 }
 
 const isMain = isMainModule(process.argv[1], import.meta.url);

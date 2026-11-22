@@ -15,6 +15,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scratchGitOk, scratchGitEnv } from "./lib/scratch-git.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const START = "# ── 1a'. is the host fit to run a local-model build?";
@@ -39,16 +40,17 @@ function run(text, line, dry, checkout = line) {
   try {
     mkdirSync(join(root, "scripts/mac"), { recursive: true });
     mkdirSync(join(root, "scripts/lib"), { recursive: true });
-    const g = (...a) => spawnSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8" });
+    const g = (...a) => scratchGitOk(root, a);
     g("init", "-q");
     writeFileSync(join(root, "scripts/mac/host-health.mjs"), stubOf(line));
     writeFileSync(join(root, "scripts/lib/is-main.mjs"), "export const isMainModule = () => true;\n");
     g("add", "-A"); g("commit", "-q", "-m", "pinned");
-    const sha = g("rev-parse", "HEAD").stdout.trim();
+    const sha = g("rev-parse", "HEAD");
     if (checkout === "absent") rmSync(join(root, "scripts/mac/host-health.mjs"));
     else writeFileSync(join(root, "scripts/mac/host-health.mjs"), stubOf(checkout));
     const script = `set -u\nREPO_ROOT=${JSON.stringify(root)}\nMAINLINE_SHA=${sha}\nDRY=${dry ? 1 : 0}\nsay(){ printf '%s\\n' "$1"; }\n${text}\necho REACHED-NEXT-STAGE\n`;
-    const r = spawnSync("bash", ["-c", script], { encoding: "utf8", timeout: 20000 });
+    // The block's own `git -C "$REPO_ROOT" show` must not follow an inherited GIT_DIR into the real repo.
+    const r = spawnSync("bash", ["-c", script], { encoding: "utf8", timeout: 20000, env: scratchGitEnv() });
     return { status: r.status, out: `${r.stdout}${r.stderr}` };
   } finally {
     rmSync(root, { recursive: true, force: true });

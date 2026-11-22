@@ -55,8 +55,54 @@ partial, or best-guess result as if it were complete; never silently drop a step
 narrate past the blocker. ${SENTINEL} — a silent stall is the one failure this system
 will not tolerate.`;
 
+// Hidden comments and fenced examples cannot satisfy the instruction contract.
+function visibleProse(body) {
+  const visible = [];
+  let inComment = false;
+  let fence = "";
+
+  for (const line of body.split(/\r\n|\n|\r/)) {
+    const marker = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] &&
+          marker[1].length >= fence.length && marker[2].trim() === "") {
+        fence = "";
+      }
+      continue;
+    }
+    if (!inComment && marker) {
+      fence = marker[1];
+      continue;
+    }
+
+    let prose = "";
+    let cursor = 0;
+    while (cursor < line.length) {
+      if (inComment) {
+        const end = line.indexOf("-->", cursor);
+        if (end === -1) break;
+        cursor = end + 3;
+        inComment = false;
+      } else {
+        const start = line.indexOf("<!--", cursor);
+        if (start === -1) {
+          prose += line.slice(cursor);
+          break;
+        }
+        // Keep separated fragments from forming a marker across hidden text.
+        prose += `${line.slice(cursor, start)} `;
+        cursor = start + 4;
+        inComment = true;
+      }
+    }
+    visible.push(prose);
+  }
+  return visible.join("\n");
+}
+
 export function isCompliant(body) {
-  return body.includes(HEADING) && body.includes(SENTINEL);
+  const prose = visibleProse(body);
+  return prose.includes(HEADING) && prose.includes(SENTINEL);
 }
 
 // VENDORED agents (docs/agent/agent-tiers.json provenance "vendored") stay byte-identical

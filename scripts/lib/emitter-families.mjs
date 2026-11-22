@@ -27,38 +27,63 @@ export function deriveEmitterFamilies(readDir, readFile, unreadable = [], isPres
   return families.sort();
 }
 
-// The SECOND, independent source: a family's barrel (`index.ts`) re-exports its resolver
-// (`export * from "./resolve"`). That is read from index.ts, never from resolve.ts, so deleting or
-// renaming a resolve.ts leaves the barrel naming the family. (adapters/emit-gate.ts carries its
-// family list only in prose, so it cannot be a machine source; a directory holding a
-// *-connector.ts is no family signal either, ~45 such directories are not emitters.)
+// The cross-check's two further views of "which directories are emitter families". NEITHER goes
+// through readDir (the top-level directory listing the derivation above uses), so a family moved
+// one level down, nested, or reached through a symlink the listing drops is still seen. Both walk
+// `listFiles()`: every path under the scan root, relative to it, tracked or untracked (the real
+// call is `git ls-files -co --exclude-standard`).
+//   · RESOLVERS — a `resolve.ts` ANYWHERE under the root that imports createEmitterResolver.
+//   · BARRELS   — an `index.ts` ANYWHERE under the root that does `export * from "./resolve"`.
+// The barrel is read from index.ts, never resolve.ts, so a resolve.ts that is deleted, renamed or
+// stripped of the factory import leaves the barrel still naming the family.
+// (adapters/emit-gate.ts lists families only in prose, so it cannot be a machine source, and a
+// directory holding a *-connector.ts is no family signal: ~45 such directories are not emitters.)
 const BARREL_EXPORTS_RESOLVE = /export\s*\*\s*from\s*["']\.\/resolve(?:\.js|\.ts)?["']/;
-export function deriveBarrelFamilies(readDir, readFile, unreadable = []) {
-  const families = [];
-  for (const entry of readDir()) {
-    if (entry === "resolve.ts") continue;
+const dirOf = (p) => p.split("/").slice(0, -1).join("/") || ".";
+
+export function listedFamilies(listFiles, readFile, unreadable = []) {
+  const resolvers = new Set();
+  const barrels = new Set();
+  const files = listFiles();
+  for (const p of files) {
+    const base = p.split("/").pop();
+    if (base !== "resolve.ts" && base !== "index.ts") continue;
     let src;
-    try { src = readFile(`${entry}/index.ts`); }
-    catch (e) { if (e.code !== "ENOENT") unreadable.push(`${entry}/index.ts: ${e.message}`); continue; }
-    if (BARREL_EXPORTS_RESOLVE.test(src)) families.push(entry);
+    try { src = readFile(p); }
+    catch (e) { unreadable.push(`${p}: listed by git but cannot be read (${e.message})`); continue; }
+    if (base === "resolve.ts" && /createEmitterResolver/.test(src)) resolvers.add(dirOf(p));
+    if (base === "index.ts" && BARREL_EXPORTS_RESOLVE.test(src)) barrels.add(dirOf(p));
   }
-  return families.sort();
+  return { resolvers: [...resolvers].sort(), barrels: [...barrels].sort() };
 }
 
-// Any family in exactly one source, named. Empty = agreement. Zero families in both is a broken
-// derivation, not agreement.
-export function crossCheckEmitterFamilies(fromResolvers, fromBarrels) {
+// Every family seen by one source and not all three, named with who saw it. Empty = agreement.
+// Zero families in all three is a broken derivation, not agreement.
+export function crossCheckEmitterFamilies(derived, listed) {
+  const views = [["the top-level resolve.ts derivation", derived], ["a resolve.ts importing createEmitterResolver (git-listed, any depth)", listed.resolvers], ["an index.ts exporting ./resolve (git-listed, any depth)", listed.barrels]];
+  const all = [...new Set(views.flatMap(([, v]) => v))].sort();
   const problems = [];
-  for (const f of fromResolvers) if (!fromBarrels.includes(f)) problems.push(`${f}: resolve.ts imports createEmitterResolver but ${f}/index.ts does not \`export * from "./resolve"\``);
-  for (const f of fromBarrels) if (!fromResolvers.includes(f)) problems.push(`${f}: ${f}/index.ts exports "./resolve" but ${f}/resolve.ts is missing or no longer imports createEmitterResolver`);
-  if (fromResolvers.length === 0 && fromBarrels.length === 0) problems.push("no emitter family derived from either source");
+  for (const f of all) {
+    const seen = views.filter(([, v]) => v.includes(f)).map(([n]) => n);
+    const missing = views.filter(([, v]) => !v.includes(f)).map(([n]) => n);
+    if (missing.length > 0) problems.push(`${f}: seen by ${seen.join("; ")} — NOT seen by ${missing.join("; ")}`);
+  }
+  if (all.length === 0) problems.push("no emitter family derived from any source");
   return problems;
 }
 
-// Both gates call this: derive from both sources, fail on any disagreement or unreadable input.
-export function emitterFamilyScan(readDir, readFile, isPresent = () => false) {
+// The gates call this. `listFiles` throwing (not a git repo, git missing) is itself reported, never skipped.
+export function emitterFamilyScan(readDir, readFile, isPresent, listFiles) {
   const unreadable = [];
   const families = deriveEmitterFamilies(readDir, readFile, unreadable, isPresent);
-  const barrel = deriveBarrelFamilies(readDir, readFile, unreadable);
-  return { families, unreadable, disagreements: crossCheckEmitterFamilies(families, barrel) };
+  let listed = { resolvers: [], barrels: [] };
+  try { listed = listedFamilies(listFiles, readFile, unreadable); }
+  catch (e) { unreadable.push(`file listing failed: ${e.message}`); }
+  return { families, unreadable, disagreements: crossCheckEmitterFamilies(families, listed) };
+}
+
+// Top-level directory names for the real tree: real directories AND symlinks, so a symlinked
+// family directory is not silently dropped by a Dirent that says "not a directory".
+export function topLevelEntries(dirents) {
+  return dirents.filter((d) => d.isDirectory() || d.isSymbolicLink()).map((d) => d.name);
 }

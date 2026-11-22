@@ -89,7 +89,8 @@ import { tmpdir } from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deriveEmitterFamilies, emitterFamilyScan } from "./lib/emitter-families.mjs";
+import { deriveEmitterFamilies, emitterFamilyScan, topLevelEntries } from "./lib/emitter-families.mjs";
+import { emitterFamilyE2eCases } from "./lib/emitter-families-selftest.mjs";
 import { scratchGitOk, scratchGitEnv } from "./lib/scratch-git.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -648,12 +649,27 @@ function selfTest() {
     })()],
     ["a seventh family plus one deleted resolve.ts still fails, naming the family (a pinned count of six would pass)", (() => {
       const files = {};
-      for (const f of ["a", "b", "c", "d", "e", "g"]) { files[`${f}/resolve.ts`] = "createEmitterResolver"; files[`${f}/index.ts`] = 'export * from "./resolve";'; }
-      files["h/resolve.ts"] = "createEmitterResolver"; files["h/index.ts"] = 'export * from "./resolve";';
+      for (const f of ["a", "b", "c", "d", "e", "g", "h"]) { files[`${f}/resolve.ts`] = "createEmitterResolver"; files[`${f}/index.ts`] = 'export * from "./resolve";'; }
       delete files["c/resolve.ts"];
       const rd = (p) => { if (p in files) return files[p]; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
-      const s = emitterFamilyScan(() => ["a", "b", "c", "d", "e", "g", "h"], rd);
+      const s = emitterFamilyScan(() => ["a", "b", "c", "d", "e", "g", "h"], rd, () => false, () => Object.keys(files));
       return s.families.length === 6 && s.disagreements.length === 1 && s.disagreements[0].startsWith("c: ");
+    })()],
+    ["a family moved one level down is seen by the git listing and NOT by the top-level derivation: named", (() => {
+      const files = {};
+      for (const f of ["a", "b"]) { files[`${f}/resolve.ts`] = "createEmitterResolver"; files[`${f}/index.ts`] = 'export * from "./resolve";'; }
+      files["deep/b/resolve.ts"] = "createEmitterResolver"; files["deep/b/index.ts"] = 'export * from "./resolve";'; delete files["b/resolve.ts"]; delete files["b/index.ts"];
+      const rd = (p) => { if (p in files) return files[p]; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
+      const s = emitterFamilyScan(() => ["a", "b", "deep"], rd, () => false, () => Object.keys(files));
+      return s.disagreements.length === 1 && s.disagreements[0].startsWith("deep/b: ");
+    })()],
+    ["a listed index.ts or resolve.ts that cannot be read is reported, not skipped", (() => {
+      const s = emitterFamilyScan(() => [], () => { throw Object.assign(new Error("EISDIR"), { code: "EISDIR" }); }, () => false, () => ["x/resolve.ts"]);
+      return s.unreadable.length === 1 && s.unreadable[0].startsWith("x/resolve.ts: ");
+    })()],
+    ["a failing file listing is reported, not read as an empty tree", (() => {
+      const s = emitterFamilyScan(() => [], () => "", () => false, () => { throw new Error("not a git repository"); });
+      return s.unreadable.length === 1 && /file listing failed/.test(s.unreadable[0]);
     })()],
     ["a present-but-unreadable resolve.ts (a DIRECTORY, EISDIR) is reported, naming the path", (() => {
       const root = mkdtempSync(join(tmpdir(), "ungated-fetch-"));
@@ -707,10 +723,10 @@ function selfTest() {
           mkdirSync(join(tmp, "scripts", "lib"), { recursive: true });
           cpSync(fileURLToPath(import.meta.url), join(tmp, "scripts", "check-ungated-fetch.mjs"));
           cpSync(resolve(repoRoot, "scripts/lib/scratch-git.mjs"), join(tmp, "scripts", "lib", "scratch-git.mjs"), { recursive: true });
-          cpSync(resolve(repoRoot, "scripts/lib/emitter-families.mjs"), join(tmp, "scripts", "lib", "emitter-families.mjs"));
-          // An EXTRA family directory, so the six-family floor still holds and the unreadable
-          // report is the only thing that can fail the run (replacing a real family's
-          // resolve.ts would also trip that floor and hide a dropped exit).
+          for (const lib of ["emitter-families.mjs", "emitter-families-selftest.mjs"]) cpSync(resolve(repoRoot, "scripts/lib", lib), join(tmp, "scripts", "lib", lib));
+          // An EXTRA family directory, so the unreadable report is the only thing that can fail
+          // the run (replacing a real family's resolve.ts would also trip the family cross-check
+          // and hide a dropped exit).
           const tracked = plant === "trackedDir" || plant === "trackedGone";
           // A tracked source OTHER than a resolve.ts, so the family-derivation report cannot be what fails the run.
           const trackedPick = tracked
@@ -751,11 +767,7 @@ function selfTest() {
           trackedGone.status === 1 && trackedGone.text.includes(trackedGone.fam) && /ENOENT/.test(trackedGone.text) && !/\n\s+at /.test(trackedGone.text)],
       ];
     })(),
-    ["the real tree still yields at least six emitter families",
-      deriveEmitterFamilies(
-        () => readdirSync(resolve(repoRoot, SCAN_ROOT), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name),
-        (rel) => readFileSync(resolve(repoRoot, SCAN_ROOT, rel), "utf8"),
-      ).length >= 6],
+    ...emitterFamilyE2eCases({ gateFile: "check-ungated-fetch.mjs", repoRoot, scanRoot: SCAN_ROOT, extraRoots: [UTIL_ROOT] }),
   ];
   const failed = checks.filter(([, ok]) => !ok);
   for (const [n, ok] of checks) console.log(`  ${ok ? "ok" : "FAIL"} — self-test: ${n}`);
@@ -778,12 +790,11 @@ let fetchSites = 0;
 // The emitter families, derived (see deriveEmitterFamilies). Enforced scope for
 // bounding and for the timeout-knob check; everything else is REPORTED.
 const familyScan = emitterFamilyScan(
-  () =>
-    readdirSync(resolve(repoRoot, SCAN_ROOT), { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .map((d) => d.name),
+  () => topLevelEntries(readdirSync(resolve(repoRoot, SCAN_ROOT), { withFileTypes: true })),
   (rel) => readFileSync(resolve(repoRoot, SCAN_ROOT, rel), "utf8"),
   (rel) => { try { lstatSync(resolve(repoRoot, SCAN_ROOT, rel)); return true; } catch { return false; } },
+  () => execFileSync("git", ["ls-files", "-co", "--exclude-standard", SCAN_ROOT], { cwd: repoRoot, encoding: "utf8" })
+    .split("\n").filter(Boolean).map((f) => f.slice(`${SCAN_ROOT}/`.length)),
 );
 const unreadableResolvers = familyScan.unreadable;
 const EMITTER_FAMILIES = familyScan.families;
@@ -1128,18 +1139,19 @@ if (delegatedSites.length > 0) {
 
 // FLOORS. Both derivations can silently stop matching, and a scan that finds
 // nothing reports everything as clean. Six emitter families exist; a change that
-// leaves fewer than six is a broken derivation, not a deleted family.
+// leaves a family that one source sees and another does not is a broken derivation, named by the
+// cross-check in lib/emitter-families.mjs; nothing pins the count at six.
 if (unreadableResolvers.length > 0) {
   console.error(
-    `\n✗ ${unreadableResolvers.length} resolve.ts present but unreadable — its family was NOT derived, so its sources were never scanned:\n` +
+    `\n✗ ${unreadableResolvers.length} emitter-family input unreadable or misplaced (a resolve.ts, an index.ts, a root entry, or the file listing) — a family may NOT have been derived, so its sources were never scanned:\n` +
       unreadableResolvers.map((u) => `    ${SCAN_ROOT}/${u}`).join("\n"),
   );
   process.exit(1);
 }
 if (familyScan.disagreements.length > 0) {
   console.error(
-    `\n✗ emitter-family sources disagree (resolve.ts vs index.ts barrel) — assertions 2 and 3 would enforce over a different tree than exists:\n` +
-      familyScan.disagreements.map((d) => `    ${SCAN_ROOT}/${d}`).join("\n"),
+    `\n✗ emitter-family sources DISAGREE (top-level derivation vs git-listed resolve.ts vs git-listed index.ts barrel) — assertions 2 and 3 would enforce over a different tree than exists:\n` +
+      familyScan.disagreements.map((d) => `    ${d}`).join("\n"),
   );
   process.exit(1);
 }

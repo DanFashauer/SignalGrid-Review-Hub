@@ -1,0 +1,12 @@
+{
+  "id": "2026-11-22-fix-makes-scripts-check-freshness-divergence-mjs",
+  "raisedAt": "2026-11-22T22:44:46.454Z",
+  "origin": "cloud",
+  "doing": "Building #2542 (sanitize.mjs template-expression visibility), fix green and tested",
+  "blockedBy": "Fix makes scripts/check-freshness-divergence.mjs FAIL (baseline exit 0): lib/integrations/src/integrations/webhooks/sign.ts:416 refuse(`...${futureSkew}ms...`) now visible, flagged local-skew-notion. It is message prose, not a comparison. Remedy needs an edit to sign.ts (add '// freshness: local-by-design' marker) or the gate; #2542 allows only sanitize.mjs + its test",
+  "need": "Owner decision: widen #2542 scope to allow a one-line marker/tweak in sign.ts or check-freshness-divergence.mjs",
+  "whoCanUnblock": "owner",
+  "domain": "",
+  "status": "open",
+  "routedTo": null
+}

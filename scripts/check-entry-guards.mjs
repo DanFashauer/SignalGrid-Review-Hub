@@ -1147,10 +1147,10 @@ async function selfTest() {
     const r = scan({ files: Object.keys(planted), readText: (rel) => planted[rel], overlayText: readFileSync(join(repoRoot, FIXTURE_OVERLAY), "utf8") });
     checks.push(["B2129 every planted spelling is a scan problem (the gate exits 1 on each)", Object.keys(planted).every((rel) => r.problems.some((p) => p.startsWith(`${rel}:`)))]);
     // the excuses still hold: a real realpath pair is excused, a realpath call with two ARGUMENTS is not a sequence
-    checks.push(["B2129 a plain realpath pair is still excused", rawGuards(`if (realpathSync(${AV}[1]) === realpathSync(self)) run();\n`).length === 0]);
-    checks.push(["B2129 a realpath call with two arguments is not a sequence decoy", rawGuards(`if (realpathSync(${AV}[1], "utf8") === realpathSync(self, "utf8")) run();\n`).length === 0]);
+    checks.push(["B2129 a plain realpath pair is still excused", rawGuards(pre + `if (realpathSync(${AV}[1]) === realpathSync(self)) run();\n`).length === 0]);
+    checks.push(["B2129 a realpath call with two arguments is not a sequence decoy", rawGuards(pre + `if (realpathSync(${AV}[1], "utf8") === realpathSync(self, "utf8")) run();\n`).length === 0]);
     // the aliases do not leak: `argv: [, x]` stays the pinned miss, an argv-array alias read at index 2 is not argv[1]
-    checks.push(["B2129 an argv-array alias read at a ruled-out index is not a finding", rawGuards(`const { argv } = process;\nif (argv[2] === self) run();\n`).length === 0]);
+    checks.push(["B2129 an argv-array alias read at a ruled-out index is not a finding", rawGuards(pre + `const { argv } = process;\nif (argv[2] === self) run();\n`).length === 0]);
     checks.push(["B2129 `let me; me = <something else>` is not a self alias", rawGuards(`let me;\nme = other;\nif (${AV}[1] === me) run();\n`).length === 0]);
     // the two harmless shapes: still findings (each holds an argv read and the module path), never with the suffix wording
     const fp = [

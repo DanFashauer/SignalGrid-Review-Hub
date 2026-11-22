@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-21T21:25:17.905Z",
-  "result": "acted 20:10Z fire: harvested wave 2026-11-21 (all workers archived; their PRs landed via #2494 or remain queued: #2492 #2483 #2487 #2488); dispatched none because the single Mac host is the bottleneck. In flight H/S/O = 0/0/0. Sub-brains: signalgrid-mcp #17 unchanged since Oct 27. Owner queue: #2488 (decision store) after its fixes."
+  "firedAt": "2026-11-22T00:12:13.384Z",
+  "result": "quiet build, acted landing: landed #2502 (ea819f65) earlier this window; no workers in flight (H/S/O = 0/0/0); no refill this fire because landing is the bottleneck: #2503, #2505, #2506 are queued behind #2504's HELD window, one landing per window; cloud:build handoff accepted with the Mac on #439 (7071265867) and wired into the steward; sub-brains: signalgrid-mcp #17 open, no work spawned; owner queue: #2488"
 }

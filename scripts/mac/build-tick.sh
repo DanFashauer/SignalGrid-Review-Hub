@@ -482,6 +482,25 @@ if [ "$DRY" = "0" ] && [ -f "$PAUSED" ]; then
   exit 0
 fi
 
+# ── 1a'. is the host fit to run a local-model build? ─────────────────────────
+# Owner, 2026-11-22: the Mac locked up (swap 16.8 of 18.4 GB, Chrome relaunching a dashboard)
+# while 10 of 13 local builds that day stopped, several as "model call failed". A build admitted
+# onto a host that is out of memory burns a claim and a mainline window and delivers nothing.
+# host-health.mjs (scripts/mac/host-health.mjs) answers ok / pressure / critical / unknown; anything
+# but ok skips this run BEFORE any row is claimed, with the coarse reason as the result, so the
+# heartbeat and the log say why. Unknown skips too: a host whose memory cannot be read is never
+# assumed fit. A dry run reports the verdict and carries on, so it can still show its plan.
+_host_fit="$(node "$REPO_ROOT/scripts/mac/host-health.mjs" --tick-summary 2>/dev/null)" || true
+case "$_host_fit" in host=*) : ;; *) _host_fit="host=unknown (host-health.mjs gave no reading)" ;; esac
+if [ "$_host_fit" != "host=ok" ]; then
+  if [ "$DRY" = "1" ]; then
+    say "dry-run: a real run would skip here: host not fit ($_host_fit)"
+  else
+    say "result: skipped: host not fit ($_host_fit); free memory or restart the Mac, then the next 5-minute retry runs"
+    exit 0
+  fi
+fi
+
 # Run a command under a wall-clock cap that kills its WHOLE PROCESS GROUP. perl forks the command into its own
 # group; at the cap it TERMs the group, waits up to 5 s, KILLs it and exits 142. Otherwise it exits with the
 # command's own status (128 + signal if the command was killed). A plain `alarm` + `exec` only ends the

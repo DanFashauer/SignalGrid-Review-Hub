@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T20:25:31.319Z",
-  "result": "acted: lane report 7085242778; stop-rate blocker re-posted at 12/15 stopped (80%) in the 24h to 20:24Z, causes asked for #2544/#2547/#2552; #2549 P1 posted (7085069354). hold HELD ecc9f977 #2555 since 19:37:50Z (47 min). tick: mainline 16:02:30Z, open lane PR #2551 carries 17:51Z. live-evidence 2026-11-22 04:54 (-05:00). owner not escalated."
+  "firedAt": "2026-11-22T21:25:33.005Z",
+  "result": "acted: lane report and IDLE line 7086038813 (RELEASE be178d21 since 20:26:48Z, 58 min, no START; oldest ready #2350; owner restarted Mac ~21:00Z, disk STALL cleared). Tally 24h: 3 published / 13 stopped. hold OPEN. tick: mainline 16:02:30Z, lane PR #2551 carries 17:51Z. live-evidence 2026-11-22 04:54 (-05:00). owner not escalated."
 }

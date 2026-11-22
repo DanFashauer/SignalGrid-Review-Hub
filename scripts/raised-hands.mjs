@@ -253,6 +253,39 @@ export function autoHands({ messages = [], acks = [], simPending = [], routines 
 }
 
 /** The whole picture: open raised hands (with OVERDUE) + auto hands (with covered/uncovered). */
+/**
+ * Pure: the heartbeat stalls THIS BRANCH ends. A branch that both (a) resolves a hand covering
+ * `heartbeat:<id>` and (b) carries that routine's heartbeat within its tolerance is delivering the
+ * evidence the stall is over, so that one stall is not measured from the tip's older copy.
+ *
+ * Without this, the PR that lands a fresh heartbeat and clears its hand can never pass beforehand:
+ * the hand must stay open while the tip is stale (or "NO hand raised" fails), yet must be resolved
+ * once the heartbeat lands (or "the hand is stale" fails). Found 2026-11-22 on #2545, where the tip's
+ * tick heartbeat passed 9 h at 17:37:24Z and the branch carrying the 16:02:30Z heartbeat turned red.
+ *
+ * Narrow by construction: only `heartbeat:` stalls; only with a covering hand the branch RESOLVES and
+ * the tip still carries OPEN;
+ * only when the branch's own heartbeat is readable and inside tolerance. An unreadable, missing or
+ * stale branch heartbeat ends nothing, and a branch that clears no hand changes nothing.
+ */
+export function stallsEndedByBranch(branchRecords, routines, branchHeartbeats, nowMs = Date.now(), tipRecords = []) {
+  // Only a hand THIS branch resolves: one the tip still carries open. A hand resolved long ago on
+  // mainline is history, not this branch's claim, and never credits a heartbeat.
+  const tipOpen = new Set(tipRecords.filter((h) => !h.__unreadable && h.status !== "resolved").map((h) => h.id));
+  const resolvedCovers = new Set(branchRecords.filter((h) => !h.__unreadable && h.status === "resolved" && tipOpen.has(h.id)).flatMap((h) => (Array.isArray(h.covers) ? h.covers : [])));
+  const ended = new Set();
+  for (const r of routines) {
+    const id = `heartbeat:${r.id}`;
+    if (!resolvedCovers.has(id) || !r.heartbeatPath || !(r.cadenceToleranceHours > 0)) continue;
+    const raw = branchHeartbeats[r.heartbeatPath];
+    let firedAt;
+    try { firedAt = raw === undefined ? undefined : JSON.parse(raw).firedAt; } catch { firedAt = undefined; }
+    const h = age(firedAt, nowMs);
+    if (Number.isFinite(h) && h <= r.cadenceToleranceHours) ended.add(id);
+  }
+  return ended;
+}
+
 export function evaluate(records, autos, nowMs = Date.now(), route = () => ({ kind: "gap" }), measured = AUTO_KINDS) {
   const open = records.filter((h) => !h.__unreadable && h.status !== "resolved").map((h) => {
     const ageH = age(h.raisedAt, nowMs);
@@ -570,6 +603,19 @@ async function selfTest() {
   checks.push(["…within tolerance is not", autoHands({ routines: [routine], heartbeats: { "hb/r.json": JSON.stringify({ firedAt: ago(1) }) } }, T).length === 0]);
   checks.push(["…a MISSING heartbeat is a hand (absent is never fresh)", autoHands({ routines: [routine], heartbeats: {} }, T).length === 1]);
   checks.push(["…a retired routine is not", autoHands({ routines: [{ ...routine, status: "retired" }], heartbeats: {} }, T).length === 0]);
+  {
+    const resolvedHand = { id: "hb-hand", status: "resolved", covers: ["heartbeat:r"] };
+    const tipOpen = [{ ...resolvedHand, status: "open" }];
+    const fresh = { "hb/r.json": JSON.stringify({ firedAt: ago(1) }) };
+    const stale = { "hb/r.json": JSON.stringify({ firedAt: ago(10) }) };
+    checks.push(["a branch that resolves the hand AND carries a fresh heartbeat ends that stall", stallsEndedByBranch([resolvedHand], [routine], fresh, T, tipOpen).has("heartbeat:r")]);
+    checks.push(["…a hand already RESOLVED on the tip (history) ends nothing", stallsEndedByBranch([resolvedHand], [routine], fresh, T, [resolvedHand]).size === 0 && stallsEndedByBranch([resolvedHand], [routine], fresh, T, []).size === 0]);
+    checks.push(["…with a STALE branch heartbeat it ends nothing", stallsEndedByBranch([resolvedHand], [routine], stale, T, tipOpen).size === 0]);
+    checks.push(["…with an UNREADABLE or missing branch heartbeat it ends nothing", stallsEndedByBranch([resolvedHand], [routine], { "hb/r.json": "{not json" }, T, tipOpen).size === 0 && stallsEndedByBranch([resolvedHand], [routine], {}, T, tipOpen).size === 0]);
+    checks.push(["…an OPEN hand ends nothing (the normal covered path applies)", stallsEndedByBranch([{ ...resolvedHand, status: "open" }], [routine], fresh, T, tipOpen).size === 0]);
+    checks.push(["…a fresh heartbeat with NO resolved hand ends nothing (a branch cannot override a stall it does not clear)", stallsEndedByBranch([], [routine], fresh, T, tipOpen).size === 0]);
+    checks.push(["…only heartbeat stalls: a resolved hand covering mail ends nothing", stallsEndedByBranch([{ ...resolvedHand, covers: ["mail:x"] }], [routine], fresh, T, [{ ...resolvedHand, covers: ["mail:x"], status: "open" }]).size === 0]);
+  }
 
   const pr = (state, h) => ({ number: 7, title: "t", url: "u", updatedAt: ago(h), state, lane: "cloud" });
   checks.push(["a PR red 30h is the lane's hand", autoHands({ prs: [pr("red", 30)] }, T)[0]?.clears === "cloud"]);
@@ -842,7 +888,11 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const allHands = [...records.map((r) => (tipById.get(r.id)?.status === "resolved" ? tipById.get(r.id) : r)), ...tipRecords.filter((r) => !r.__unreadable && !branchIds.has(r.id))];
   const measuredKinds = [...AUTO_KINDS.filter((k) => !["pr-red", "pr-idle", "mac-lane-red", "executor-gap", "objective-owner"].includes(k)),
     ...(github ? ["pr-red", "pr-idle", "mac-lane-red"] : []), ...(inputs.objective?.witnessed ? ["executor-gap", "objective-owner"] : [])];
-  const view = evaluate(allHands, autoHands(inputs), Date.now(), (h) => routeHand(h, roleIds), measuredKinds);
+  // The branch's own heartbeats, read only to credit a stall this branch ends (stallsEndedByBranch).
+  let branchHeartbeats = {};
+  try { const { load: loadRoutines } = await import(pathToFileURL(join(repo, "scripts/check-scheduled-routines.mjs")).href); branchHeartbeats = loadRoutines(repo).heartbeats ?? {}; } catch { branchHeartbeats = {}; }
+  const endedHere = stallsEndedByBranch(records, inputs.routines ?? [], branchHeartbeats, Date.now(), tipRecords);
+  const view = evaluate(allHands, autoHands(inputs).filter((a) => !endedHere.has(a.id)), Date.now(), (h) => routeHand(h, roleIds), measuredKinds);
   // A stale hand FAILS for the hands this branch carries (it can clear them); a stale hand only mainline
   // carries is REPORTED — a branch cannot clear it (hand:clear exits 2 there), and failing every branch
   // for a file none of them contain would make one stale hand on Alpha turn every PR red.
@@ -857,6 +907,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     process.exit(0);
   }
   console.log(render(view, { prsChecked: github }));
+  for (const id of endedHere) console.log(`  · ENDED BY THIS BRANCH: ${id} — this branch resolves its hand and carries the routine's heartbeat inside tolerance`);
   for (const s of view.staleCovers) console.log(`  · REPORTED: ${s}`);
   for (const u of [...stale.unmeasured, ...staleTip.unmeasured]) console.log(`  · NOT CHECKED: ${u}`);
   for (const f of [...staleTip.fatal, ...staleTip.unknown]) console.log(`  · REPORTED (a hand only mainline carries; it is cleared there, merge Alpha): ${f}`);

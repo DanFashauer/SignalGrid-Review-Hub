@@ -37,7 +37,7 @@ export function attestedNativeSteps(attestation, { reviewHubCommit, reviewHubCle
   if (!attestation || typeof attestation !== "object" || Array.isArray(attestation)) return none("no native-build attestation");
   if (attestation.schema !== SCHEMA) return none(`attestation schema ${JSON.stringify(attestation.schema)} is not ${SCHEMA}`);
   if (attestation.status !== "passed") return none(`attestation status ${JSON.stringify(attestation.status)} is not "passed" — a failed or partial VM run attests nothing`);
-  if (typeof reviewHubCommit !== "string" || reviewHubCommit.length < 7) return none("the Review-Hub HEAD is unknown — nothing can be bound to it");
+  if (typeof reviewHubCommit !== "string" || ![40, 64].includes(reviewHubCommit.length) || /[^0-9a-f]/.test(reviewHubCommit)) return none("the Review-Hub HEAD is unknown — nothing can be bound to it");
   if (attestation.treeSha !== reviewHubCommit) return none(`attestation treeSha ${String(attestation.treeSha).slice(0, 12)} is not this tree's HEAD ${reviewHubCommit.slice(0, 12)} — the VM ran another tree`);
   if (attestation.treeClean !== true) return none("the attested tree was not clean at launch (untracked included) — the VM may have run bytes no commit carries");
   if (reviewHubClean !== true) return none("the Review-Hub tree is not clean now — the attestation cannot be bound to what would be minted");

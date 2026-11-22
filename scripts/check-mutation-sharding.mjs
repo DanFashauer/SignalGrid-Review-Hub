@@ -992,8 +992,11 @@ const NOWRITE_PROBES = [
     const dirChanges = treeChanges(gone, swapped).filter((x) => x.startsWith("b.ts "));
     rmSync(join(dir, "b.ts"), { recursive: true });
     writeFileSync(join(dir, "b.ts"), "two");
-    //  mode: a file already modified (" M") loses its group and other bits; git tracks the executable bit only, so it says " M" both times.
+    //  mode: a file already modified (" M") loses its group and other bits. Its status code comes from the content edit, so it
+    //  says " M" both times. The start mode is pinned to 0644: writeFileSync honours the umask, and under umask 077 the chmod
+    //  below would be a no-op, so an unpinned fixture would test nothing (and under 002 its ` M|644 ` read went red).
     writeFileSync(join(dir, "a.ts"), "ONE");
+    chmodSync(join(dir, "a.ts"), 0o644);
     const modified = treeSnapshot(dir);
     chmodSync(join(dir, "a.ts"), 0o600);
     const modeOnly = treeChanges(modified, treeSnapshot(dir)).filter((x) => x.startsWith("a.ts "));

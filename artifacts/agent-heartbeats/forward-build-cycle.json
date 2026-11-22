@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T08:13:10.220Z",
-  "result": "acted: landed #2518 (bb37690b) under DR-037; took over idle B1 #2521 and fixed review finding (clean collapse beside a starved bracket now judged; 8ba0a276, gates running); dispatched B2 emitter-family-derivation-shared (S), B3 row-status-drift-deleted-path (S); skipped control-plane canonical bundle (Mac #1255 covers it); in flight H/S/O = 0/2/0 + B1 taken over; sub-brains: signalgrid-mcp #17 unchanged (owner); owner queue #2488"
+  "firedAt": "2026-11-22T10:12:17.764Z",
+  "result": "acted: landed #2528 (brain build for #2522, 9af9e1e6); B2 #2526 and B3 #2525 green in CI, under Opus refute (both workers' local preflight stopped at Shell lint: shellcheck missing in their containers, so cloud runs it); dispatched B4 sharding-tree-net-fixtures (S); integration #2524 (#2521, #2523, #2527, #2529, #2532, journal) gating on 17d7e252; in flight H/S/O = 0/1/0 + 2 PRs in review; sub-brains: signalgrid-mcp #17 unchanged (owner); owner queue #2488"
 }

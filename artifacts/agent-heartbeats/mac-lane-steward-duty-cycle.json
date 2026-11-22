@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T16:26:16.421Z",
-  "result": "acted: landed #2543 (f1378ce3) in RELEASE window f1ee3337 (open since 16:08:07Z); #2544 stop checked: task well-formed, cause private (7082069145); lane report 7082069873. tick: mainline 08:37:24Z, open PR #2546 carries 16:02:30Z (deferred, host lock), so it lands first, no owner escalation; live evidence fingerprint matches manifest; owner not escalated"
+  "firedAt": "2026-11-22T17:32:50.567Z",
+  "result": "acted: #2545 fully qualified at 9d19e583 (gating+Mac aggregate green, local gates green), held for next window (one landing per window; asked brain side 7082919363); built #2550 Mac host health + keep-awake after owner-reported Mac lockup; stall 7629e81984e44c51 at 32 min (host held); tally 24h 3 published / 9 stopped; hold RELEASE f1ee3337 open 84 min; tick heartbeat on mainline 08:37:24Z, fresh 16:02:30Z rides #2545; owner informed in session"
 }

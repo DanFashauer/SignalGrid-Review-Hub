@@ -101,11 +101,11 @@
 //     silently, when it did not: a re-add that then lands via a PR still reads
 //     not landed via a PR. Backlog row "credits a removed-then-re-added
 //     identical annotation" tracks the fix.
-//   - CEILING, never hidden: a cited root-level or extensionless path the
-//     landing DELETES is neither in the landing's tree nor in slash-and-
-//     extension form, so it cannot corroborate; the annotation reads READ
-//     (read by hand). Backlog row "a cited root-level or extensionless path
-//     the landing deletes" tracks the fix.
+//   - A cited root-level or extensionless path the landing DELETES is not in the
+//     landing's tree and has no slash-and-extension form, so it is accepted when
+//     the landing's own diff (`--diff-filter=D`, same `<land>^1..<land>` endpoints
+//     as the changed-path set) deletes it; the self-test pins both the STALE and
+//     the READ side.
 //
 // FAIL-CLOSED, IN THE DIRECTION A REPORTER CAN BE: a shallow clone (CI's
 // default checkout) cannot walk history, so the real-tree run prints NOT
@@ -348,6 +348,9 @@ function citedAt(cwd, a, land) {
   const tree = treeCache.get(land);
   // A root-level or extensionless token the landing itself DELETES is not in its tree and has no
   // slash-and-extension form; it still corroborates when the landing's own diff deletes it.
+  // CEILING: this set only widens what a token can resolve to. Corroboration is still
+  // `hit = cited ∩ changed` (same endpoints), and that filter, not this list, is what keeps an
+  // earlier landing's deletion, a substring match or a failed diff from corroborating anything.
   if (!deletedCache.has(land)) deletedCache.set(land, new Set(git(cwd, ["diff", "--name-only", "--no-renames", "--diff-filter=D", `${land}^1`, land]).split("\n").filter(Boolean)));
   const deleted = deletedCache.get(land);
   return [...a.cited, ...a.tokens.filter((t) => tree.has(t) || deleted.has(t))];

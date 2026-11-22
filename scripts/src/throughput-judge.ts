@@ -221,18 +221,21 @@ export const POOLED_FIXTURES: readonly PooledFixture[] = [
  *   • Every slot clean and none collapsed: the run passes (the pooled ratio over the clean attempts is then > 1 by
  *     construction, and is still checked).
  *
- * Why this cannot pass a real collapse. Contention present in a window either leaves the window clean — and then
- * that window's collapse fails the run outright (`--inject=lock`: stalled 0.9–9.0%, 0.62–0.71x) — or makes it look
- * starved, in which case the slot is re-measured, the contention recurs, and the slot either collapses clean or
- * exhausts the budget starved: FAIL either way. The only path to PASS is a clean attempt in every slot, each beating
+ * What the rule guarantees, and what it does not. Contention present in a window either leaves the window clean —
+ * and then that window's collapse fails the run outright (`--inject=lock`: stalled 0.9–9.0%, 0.62–0.71x) — or makes
+ * it look starved, in which case the slot is re-measured. Contention that RECURS on re-measure then either collapses
+ * clean or exhausts the budget starved: FAIL either way. Recurrence is not guaranteed: a transient in-code cause can
+ * vanish on re-measure, and the run can then pass (the "#2516 record then clean re-measures" fixture is exactly that
+ * parent-FAIL/new-PASS shape). The only path to PASS is a clean attempt in every slot, each beating
  * the higher of its two single-core brackets. A starved bracket does not hide a collapse beside it: stall time can
  * only LOWER a window's rate, so a clean parallel window at or below a CLEAN bracket is a proven collapse whatever
  * the other bracket shows, and is judged at once instead of re-measured (`attemptProvesCollapse`; found by the
  * fail-closed review of PR #2521, where a clean 1000/s P against a clean 1600/s bracket was thrown away because the
  * other bracket read 40% stalled, and a non-recurring lock then passed on re-measure). The stated limit: an in-code
  * cause that shows ONLY in a window that also looks starved — the parallel window itself, or both brackets — and is
- * gone when that slot is re-measured, passes; so does the even-slowdown case above. The
- * parent rule passed both too (and passed a clean intermittent collapse besides), so the rule is strictly no looser.
+ * gone when that slot is re-measured, passes; so does the even-slowdown case above. This is a bounded measured
+ * contract, not set-wise non-regression against the #2485 rule: some runs that rule failed (a starved first attempt,
+ * then clean re-measures) now pass, and some it passed (a clean intermittent collapse) now fail.
  * A run of 11 or more workers on a fair global lock waits more than 10x per op, reads starved in every attempt, and
  * fails as host-starved rather than collapse: still a FAIL, with the cause stated as undetermined.
  */

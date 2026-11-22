@@ -33,7 +33,11 @@ export function formatNumber(n: number | undefined): string {
   // answered was byte-identical to a real zero; the dash is what the desktop
   // renders for the same state, and it is the honest one.
   if (n === undefined || !Number.isFinite(n)) return "–";
-  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
+  // k is chosen before rounding: 999950+ would render "1000.0k". When the
+  // one-decimal thousands figure rounds to 1000.0, use the millions form.
+  if (n >= 1000000 || (n >= 1000 && (n / 1000).toFixed(1) === "1000.0")) {
+    return `${(n / 1000000).toFixed(1)}M`;
+  }
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
   return n.toString();
 }

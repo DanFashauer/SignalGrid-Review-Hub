@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T00:12:13.384Z",
-  "result": "quiet build, acted landing: landed #2502 (ea819f65) earlier this window; no workers in flight (H/S/O = 0/0/0); no refill this fire because landing is the bottleneck: #2503, #2505, #2506 are queued behind #2504's HELD window, one landing per window; cloud:build handoff accepted with the Mac on #439 (7071265867) and wired into the steward; sub-brains: signalgrid-mcp #17 open, no work spawned; owner queue: #2488"
+  "firedAt": "2026-11-22T10:12:17.764Z",
+  "result": "acted: landed #2528 (brain build for #2522, 9af9e1e6); B2 #2526 and B3 #2525 green in CI, under Opus refute (both workers' local preflight stopped at Shell lint: shellcheck missing in their containers, so cloud runs it); dispatched B4 sharding-tree-net-fixtures (S); integration #2524 (#2521, #2523, #2527, #2529, #2532, journal) gating on 17d7e252; in flight H/S/O = 0/1/0 + 2 PRs in review; sub-brains: signalgrid-mcp #17 unchanged (owner); owner queue #2488"
 }

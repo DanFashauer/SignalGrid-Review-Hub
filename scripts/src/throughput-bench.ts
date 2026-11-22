@@ -899,7 +899,7 @@ async function main(): Promise<void> {
     failures.push(
       `host-starved, INCONCLUSIVE: P${verdict.starvedSlots.join(", P")} never measured clean — every attempt lost > ${judge.STARVED_STALL_PCT}% of a window to ops slower than ${stallThresholdMs.toFixed(2)} ms, after ${verdict.remeasured} of ${judge.MAX_REMEASURES} re-measures. ` +
         "Cause NOT determined: a starved host, or contention whose every wait exceeds 10x a single-core op (a lock shared by 11 or more workers), reads the same. " +
-        "No verdict either way; a starved measurement never passes, so the gate fails. Re-run on a quieter host; if it persists there, treat it as contention" +
+        "No verdict either way; a starved measurement never passes, so the gate fails. Investigate both a host cause and an in-code cause; a re-run that stays starved is still inconclusive, not evidence of either" +
         (verdict.judged.length > 0 ? ` (clean pairs: ${verdict.judged.map((p) => `P${p.pair} ${p.ratio.toFixed(2)}x`).join(", ")})` : ""),
     );
   }

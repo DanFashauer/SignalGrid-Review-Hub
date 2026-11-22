@@ -36,13 +36,16 @@
 //
 // SCOPE IS DERIVED, never hand-listed. The families come from the same derivation
 // `check-ungated-fetch.mjs` and `check-emit-payload-discipline.mjs` use: a directory
-// whose `resolve.ts` imports `createEmitterResolver`. Rename the factory and this
-// gate fails on the floor rather than reporting an empty scan as clean.
+// whose `resolve.ts` imports `createEmitterResolver` (scripts/lib/emitter-families.mjs).
+// That derivation is cross-checked against two sources that do not use its directory
+// listing; any family one source sees and another does not fails the gate, named.
 
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deriveEmitterFamilies, emitterFamilyScan, topLevelEntries } from "./lib/emitter-families.mjs";
+import { emitterFamilyE2eCases } from "./lib/emitter-families-selftest.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SCAN_ROOT = "lib/integrations/src/integrations";
@@ -53,28 +56,6 @@ const ADAPTERS = `${SCAN_ROOT}/adapters`;
 /** Blank out comments so prose describing a defect is never read as the defect. */
 export function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/(^|[^:])\/\/[^\n]*/g, (m, p) => p + " ".repeat(m.length - p.length));
-}
-
-/**
- * The six emitter families, DERIVED. Same derivation rule as check-ungated-fetch.mjs:
- * a directory under the scan root is a family iff its `resolve.ts` imports
- * `createEmitterResolver`, the shared fail-closed factory. (check-ungated-fetch.mjs's
- * copy of this function still swallows every read error; not yet fixed there.)
- *
- * A missing `resolve.ts` (ENOENT) is a legitimate skip — the directory is not a
- * family. Any other read error means a resolve.ts is present but unreadable, so the
- * family list would silently shrink; it is pushed onto `unreadable` for the caller
- * to fail on.
- */
-export function deriveEmitterFamilies(readDir, readFile, unreadable = []) {
-  const families = [];
-  for (const entry of readDir()) {
-    let src;
-    try { src = readFile(`${entry}/resolve.ts`); }
-    catch (e) { if (e.code !== "ENOENT") unreadable.push(`${entry}/resolve.ts: ${e.message}`); continue; }
-    if (/createEmitterResolver/.test(src)) families.push(entry);
-  }
-  return families.sort();
 }
 
 // ── ASSERTION 1 — A TOKEN IS CHECKED, NOT CAST ───────────────────────────────
@@ -347,11 +328,56 @@ function selfTest() {
       deriveEmitterFamilies(() => ["scripts"], () => readFileSync(resolve(repoRoot, "scripts"), "utf8"), u);
       return u.length === 1 && u[0].startsWith("scripts/resolve.ts: ");
     })()],
+    ["a directory named resolve.ts at the scan root is reported, not skipped as ENOENT", (() => {
+      const u = [];
+      deriveEmitterFamilies(() => ["resolve.ts", "a"], () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); }, u);
+      return u.length === 1 && u[0].startsWith("resolve.ts: ");
+    })()],
+    ["a seventh family plus one deleted resolve.ts still fails, naming the family (a pinned count of six would pass)", (() => {
+      const files = {};
+      for (const f of ["a", "b", "c", "d", "e", "g", "h"]) { files[`${f}/resolve.ts`] = "createEmitterResolver"; files[`${f}/index.ts`] = 'export * from "./resolve";'; }
+      delete files["c/resolve.ts"];
+      const rd = (p) => { if (p in files) return files[p]; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
+      const s = emitterFamilyScan(() => ["a", "b", "c", "d", "e", "g", "h"], rd, () => false, () => Object.keys(files));
+      return s.families.length === 6 && s.disagreements.length === 1 && s.disagreements[0].startsWith("c: ");
+    })()],
+    ["a family moved one level down is seen by the git listing and NOT by the top-level derivation: named", (() => {
+      const files = {};
+      for (const f of ["a", "b"]) { files[`${f}/resolve.ts`] = "createEmitterResolver"; files[`${f}/index.ts`] = 'export * from "./resolve";'; }
+      files["deep/b/resolve.ts"] = "createEmitterResolver"; files["deep/b/index.ts"] = 'export * from "./resolve";'; delete files["b/resolve.ts"]; delete files["b/index.ts"];
+      const rd = (p) => { if (p in files) return files[p]; throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); };
+      const s = emitterFamilyScan(() => ["a", "b", "deep"], rd, () => false, () => Object.keys(files));
+      return s.disagreements.length === 1 && s.disagreements[0].startsWith("deep/b: ");
+    })()],
+    ["a listed index.ts or resolve.ts that cannot be read is reported, not skipped", (() => {
+      const s = emitterFamilyScan(() => [], () => { throw Object.assign(new Error("EISDIR"), { code: "EISDIR" }); }, () => false, () => ["x/resolve.ts"]);
+      return s.unreadable.length === 1 && s.unreadable[0].startsWith("x/resolve.ts: ");
+    })()],
+    ["a failing file listing is reported, not read as an empty tree", (() => {
+      const s = emitterFamilyScan(() => [], () => "", () => false, () => { throw new Error("not a git repository"); });
+      return s.unreadable.length === 1 && /file listing failed/.test(s.unreadable[0]);
+    })()],
+    ["a present-but-unreadable resolve.ts (EISDIR) is reported, naming the path", (() => {
+      const u = [];
+      deriveEmitterFamilies(() => ["scripts"], () => readFileSync(resolve(repoRoot, "scripts"), "utf8"), u);
+      return u.length === 1 && u[0].startsWith("scripts/resolve.ts: ");
+    })()],
+    ["a directory named resolve.ts at the scan root is reported, not skipped as ENOENT", (() => {
+      const u = [];
+      deriveEmitterFamilies(() => ["resolve.ts", "a"], () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); }, u);
+      return u.length === 1 && u[0].startsWith("resolve.ts: ");
+    })()],
+    ["an ENOENT where something IS present (isPresent: a dangling symlink) is reported", (() => {
+      const u = [];
+      deriveEmitterFamilies(() => ["x"], () => { throw Object.assign(new Error("gone"), { code: "ENOENT" }); }, u, () => true);
+      return u.length === 1 && /present but unreadable/.test(u[0]);
+    })()],
     ["a missing resolve.ts (ENOENT) is skipped, not reported", (() => {
       const u = [];
       const fams = deriveEmitterFamilies(() => ["nope"], () => readFileSync(resolve(repoRoot, "nope/resolve.ts"), "utf8"), u);
       return u.length === 0 && fams.length === 0;
     })()],
+    ...emitterFamilyE2eCases({ gateFile: "check-emitter-wire-discipline.mjs", repoRoot, scanRoot: SCAN_ROOT, extraRoots: [] }),
   ];
 
   const failed = checks.filter(([, ok]) => !ok);
@@ -364,12 +390,15 @@ if (process.argv.includes("--self-test")) process.exit(selfTest());
 
 // ── THE SCAN ─────────────────────────────────────────────────────────────────
 
-const unreadableResolvers = [];
-const FAMILIES = deriveEmitterFamilies(
-  () => readdirSync(resolve(repoRoot, SCAN_ROOT), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name),
+const familyScan = emitterFamilyScan(
+  () => topLevelEntries(readdirSync(resolve(repoRoot, SCAN_ROOT), { withFileTypes: true })),
   (rel) => readFileSync(resolve(repoRoot, SCAN_ROOT, rel), "utf8"),
-  unreadableResolvers,
+  (rel) => { try { lstatSync(resolve(repoRoot, SCAN_ROOT, rel)); return true; } catch { return false; } },
+  () => execFileSync("git", ["ls-files", "-co", "--exclude-standard", SCAN_ROOT], { cwd: repoRoot, encoding: "utf8" })
+    .split("\n").filter(Boolean).map((f) => f.slice(`${SCAN_ROOT}/`.length)),
 );
+const unreadableResolvers = familyScan.unreadable;
+const FAMILIES = familyScan.families;
 
 const familyFiles = execFileSync("git", ["ls-files", SCAN_ROOT], { cwd: repoRoot, encoding: "utf8" })
   .split("\n")
@@ -498,7 +527,7 @@ let problems = 0;
 
 if (unreadableResolvers.length > 0) {
   console.error(
-    `\n✗ ${unreadableResolvers.length} resolve.ts present but unreadable — its family was NOT derived, so its sources were never scanned:\n` +
+    `\n✗ ${unreadableResolvers.length} emitter-family input unreadable or misplaced (a resolve.ts, an index.ts, a root entry, or the file listing) — a family may NOT have been derived, so its sources were never scanned:\n` +
       unreadableResolvers.map((u) => `    ${SCAN_ROOT}/${u}`).join("\n"),
   );
   problems += 1;
@@ -506,8 +535,8 @@ if (unreadableResolvers.length > 0) {
 
 // FLOORS. Each derivation can silently stop matching, and a scan that finds nothing
 // reports everything as clean.
-if (FAMILIES.length < 6) {
-  console.error(`\n✗ derived only ${FAMILIES.length} emitter families (expected >= 6) — the derivation drifted.`);
+if (familyScan.disagreements.length > 0) {
+  console.error(`\n✗ emitter-family sources DISAGREE (top-level derivation vs git-listed resolve.ts vs git-listed index.ts barrel):\n` + familyScan.disagreements.map((d) => `    ${d}`).join("\n"));
   problems += 1;
 }
 if (jsonReads < 15) {

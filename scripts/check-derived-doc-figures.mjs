@@ -61,7 +61,7 @@
 // ADDING A FIGURE IS ONE ROW in FIGURES: the document, a regex with exactly one capture
 // group, and the function that derives the truth. If the sweep then reports it FATAL
 // somewhere else, that somewhere else is a second home and wants its own row.
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, lstatSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execSync } from "node:child_process";
@@ -69,6 +69,7 @@ import { collectionRequestFiles, registeredRoutePairCount } from "./check-api-co
 import { connectorEndpoints } from "./check-graph-permission-boundary.mjs";
 import { wireTruthFigures } from "./check-wire-truth-ledger.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
+import { deriveEmitterFamilies } from "./lib/emitter-families.mjs";
 
 /** The connector tree the redirect census walks. */
 const INTEGRATIONS = "lib/integrations/src/integrations";
@@ -330,16 +331,14 @@ export const webhookEnvelopeSeconds = (root = ROOT) => webhookRetryEnvelope(root
 // COUNTED FROM SOURCE, not from the gate's stdout: parsing another script's output
 // would make this row a test of that script's formatting.
 function redirectCensus(root = ROOT) {
-  const families = readdirSync(join(root, INTEGRATIONS), { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name)
-    .filter((name) => {
-      try {
-        return /createEmitterResolver/.test(readFileSync(join(root, INTEGRATIONS, name, "resolve.ts"), "utf8"));
-      } catch {
-        return false;
-      }
-    });
+  const unreadable = [];
+  const families = deriveEmitterFamilies(
+    () => readdirSync(join(root, INTEGRATIONS), { withFileTypes: true }).filter((d) => d.isDirectory() || d.isSymbolicLink()).map((d) => d.name),
+    (rel) => readFileSync(join(root, INTEGRATIONS, rel), "utf8"),
+    unreadable,
+    (rel) => { try { lstatSync(join(root, INTEGRATIONS, rel)); return true; } catch { return false; } },
+  );
+  if (unreadable.length > 0) throw new Error(`emitter-family input unreadable or misplaced, so the family count would be wrong: ${unreadable.join("; ")}`);
   let refusing = 0;
   const walk = (dir) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {

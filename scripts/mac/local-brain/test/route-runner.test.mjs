@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runNext, commandExecutor, executorsFromConfig } from '../route-runner.mjs';
+import { runNext, commandExecutor, executorsFromConfig, localLlmAvailableFor } from '../route-runner.mjs';
 import { loadRoutingTable } from '../../../lib/task-route.mjs';
 
 const table = loadRoutingTable();
@@ -314,4 +314,25 @@ test('an offloaded Codex pass 1 may choose its own model but must name it: missi
   const rec = r.job.checkpoints.find((c) => c.type === 'pass' && c.details.pass === 1).details;
   assert.equal(rec.provider, 'codex');
   assert.equal(rec.model, 'codex-own-choice', 'the receipt records the model the worker named');
+});
+
+// Host fitness (owner, 2026-11-22: the Mac ran at 91-95% swap while builds stopped as "model call failed").
+test('local LLM is available only on a fit host with no operator opt-out: pressure, critical, unknown and a missing verdict all read unavailable', () => {
+  assert.equal(localLlmAvailableFor({ hostVerdict: 'ok' }), true);
+  assert.equal(localLlmAvailableFor({ hostVerdict: 'ok', operatorDisabled: true }), false);
+  for (const v of ['pressure', 'critical', 'unknown', undefined, null, '', 'OK']) assert.equal(localLlmAvailableFor({ hostVerdict: v }), false, `verdict ${JSON.stringify(v)} must read unavailable`);
+  assert.equal(localLlmAvailableFor(), false);
+});
+
+test('a starved host hands a public task to cloud-build and stops a private one at pass 1 (no local build admitted on a starved host)', () => {
+  const avail = localLlmAvailableFor({ hostVerdict: 'pressure' });
+  const calls = [];
+  const pub = runNext(base(withCloudBuild(calls), { tasks: queue({ privacy: 'public' }), localLlmAvailable: avail }));
+  assert.equal(calls[0][0], 'cloud-build', 'a public task offloads pass 1 to the cloud');
+  assert.ok(!calls.some(([lane]) => lane === 'local-llm'), 'the local LLM is never called on a starved host');
+  assert.notEqual(pub.status, 'hand');
+  const calls2 = [];
+  const priv = runNext(base(withCloudBuild(calls2), { tasks: queue({ privacy: 'private' }), localLlmAvailable: avail }));
+  assert.equal(priv.status, 'hand');
+  assert.ok(!calls2.some(([lane]) => lane === 'local-llm' || lane === 'cloud-build'), 'a private task neither runs locally nor leaves the Mac');
 });

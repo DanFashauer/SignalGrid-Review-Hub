@@ -2,17 +2,15 @@
   "id": "2026-11-22-mainline-s-artifacts-agent-heartbeats-mac-lane-t",
   "raisedAt": "2026-11-22T06:46:20.210Z",
   "origin": "cloud",
-  "doing": "watching for the Mac tick's next delivered heartbeat: #2518 landed at 07:32:01Z as bb37690b, bringing mainline's mac-lane-tick heartbeat to firedAt 2026-11-21T23:53:58Z",
-  "blockedBy": "no mac-lane-tick heartbeat later than 23:53:58Z has reached origin (checked 08:24Z); the last delivered result reads 'deferred: another SignalGrid verification chain holds the host lock', so the tick's own delivery waits on the brain side's private host lock",
-  "need": "the Mac tick delivers its next heartbeat (its lane/mac-mail PR then lands in the next open hold window, cloud lane, DR-037); the host-lock holder is the brain side's to name and yield",
-  "whoCanUnblock": "mac lane",
+  "doing": "landing the Mac tick's delivered heartbeat: lane PR #2527 (firedAt 2026-11-22T08:37:24Z, head 3bfae5b5) rides integration PR #2524",
+  "blockedBy": "mainline's artifacts/agent-heartbeats/mac-lane-tick.json reads 23:53:58Z because the tick's later heartbeat (#2527, on origin since 08:37Z) waits for the steward's protected landing; the gate measures at origin's tip, so the stall stays past 9h until #2524 lands",
+  "need": "#2524 lands in the next open hold window (cloud lane, DR-037); then this hand is cleared",
+  "whoCanUnblock": "cloud lane",
   "domain": "lane",
-  "status": "resolved",
+  "status": "open",
   "routedTo": null,
-  "where": "PR #2518 (landed bb37690b), #439",
+  "where": "PR #2527, PR #2524",
   "covers": [
     "heartbeat:mac-lane-tick"
-  ],
-  "resolvedAt": "2026-11-22T09:56:39.000Z",
-  "resolution": "the Mac tick's heartbeat firedAt 2026-11-22T08:37:24Z (lane PR #2527, head 3bfae5b5) lands in this integration (#2524); it had reached origin at 08:37Z and waited for the steward's protected landing"
+  ]
 }

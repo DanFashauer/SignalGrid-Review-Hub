@@ -54,8 +54,13 @@ export function parseSwap(text) {
   return { totalBytes, usedBytes };
 }
 
-/** `ps -axo rss=,comm=` → Chrome process count and resident bytes (rss is in KiB). */
+/**
+ * `ps -axo rss=,comm=` → Chrome process count and resident bytes (rss is in KiB), or null when
+ * the command failed. A failed read is unknown, never "no Chrome" (Codex review of #2550): zero
+ * Chrome processes is a real reading only when `ps` actually answered.
+ */
 export function parseChrome(text) {
+  if (text === null || text === undefined) return null;
   let procs = 0, rssBytes = 0;
   for (const line of String(text ?? "").split("\n")) {
     const m = /^\s*(\d+)\s+(.*)$/.exec(line);
@@ -88,7 +93,16 @@ export function judge({ platform, freePct, swap, chrome, memBytes }) {
   else if (swap.totalBytes > 0 && swap.usedBytes / swap.totalBytes >= SWAP_CRITICAL_SHARE) {
     raise("critical", `swap ${(swap.usedBytes / GiB).toFixed(1)}G of ${(swap.totalBytes / GiB).toFixed(1)}G used`);
   }
-  if (memBytes > 0 && chrome.rssBytes / memBytes > CHROME_RUNAWAY_SHARE) {
+  // The Chrome runaway check needs both readings. If either failed, the check could not run: a
+  // host that would otherwise read ok is UNKNOWN (refuse), and a known pressure or critical
+  // verdict stands with the gap named. A failed probe never reads as a healthy zero.
+  const chromeKnown = chrome !== null && chrome !== undefined;
+  const memKnown = Number.isFinite(memBytes) && memBytes > 0;
+  if (!chromeKnown || !memKnown) {
+    const gap = !chromeKnown && !memKnown ? "Chrome and physical memory unreadable" : !chromeKnown ? "Chrome memory unreadable (ps failed)" : "physical memory unreadable (hw.memsize failed)";
+    reasons.push(gap);
+    if (verdict === "ok") verdict = "unknown";
+  } else if (chrome.rssBytes / memBytes > CHROME_RUNAWAY_SHARE) {
     raise("pressure", `Chrome holds ${(chrome.rssBytes / GiB).toFixed(1)}G in ${chrome.procs} processes (> ${CHROME_RUNAWAY_SHARE * 100}% of RAM)`);
   }
   return { verdict, reasons };
@@ -96,8 +110,9 @@ export function judge({ platform, freePct, swap, chrome, memBytes }) {
 
 export function summary(reading, { freePct, swap, chrome }) {
   const sw = swap ? `${(swap.usedBytes / GiB).toFixed(1)}/${(swap.totalBytes / GiB).toFixed(1)}G` : "?";
+  const ch = chrome ? `${chrome.procs}p/${(chrome.rssBytes / GiB).toFixed(1)}G` : "?";
   const why = reading.reasons.length ? ` (${reading.reasons.join("; ")})` : "";
-  return `host=${reading.verdict} free=${freePct ?? "?"}% swap=${sw} chrome=${chrome.procs}p/${(chrome.rssBytes / GiB).toFixed(1)}G${why}`;
+  return `host=${reading.verdict} free=${freePct ?? "?"}% swap=${sw} chrome=${ch}${why}`;
 }
 
 /**
@@ -116,9 +131,20 @@ export function tickSummary(reading) {
     else if (/^swap unreadable$/.test(r)) tags.push("swap-unreadable");
     else if (/memory_pressure unreadable/.test(r)) tags.push("memory-unreadable");
     else if (/^not macOS/.test(r)) tags.push("not-macos");
+    else if (/unreadable \(ps failed\)|Chrome and physical memory unreadable/.test(r)) tags.push("chrome-unreadable");
+    else if (/physical memory unreadable/.test(r)) tags.push("memsize-unreadable");
     else tags.push("other");
   }
   return `host=${reading.verdict}${tags.length ? ` (${tags.join(",")})` : ""}`;
+}
+
+/** `sysctl -n hw.memsize` → bytes, or null when the command failed or printed no positive integer. */
+export function parseMemBytes(text) {
+  if (text === null || text === undefined) return null;
+  const t = String(text).trim();
+  if (!/^\d+$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 const EXIT = { ok: 0, pressure: 3, critical: 3, unknown: 4 };
@@ -130,13 +156,13 @@ function run(cmd, args) {
 
 export function measure() {
   const platform = process.platform;
-  if (platform !== "darwin") return { platform, freePct: null, swap: null, chrome: { procs: 0, rssBytes: 0 }, memBytes: 0 };
+  if (platform !== "darwin") return { platform, freePct: null, swap: null, chrome: null, memBytes: null };
   return {
     platform,
     freePct: parseFreePct(run("memory_pressure", ["-Q"])),
     swap: parseSwap(run("sysctl", ["-n", "vm.swapusage"])),
     chrome: parseChrome(run("ps", ["-axo", "rss=,comm="])),
-    memBytes: Number(run("sysctl", ["-n", "hw.memsize"])) || 0,
+    memBytes: parseMemBytes(run("sysctl", ["-n", "hw.memsize"])),
   };
 }
 
@@ -166,6 +192,12 @@ function selfTest() {
     })()],
     ["tick summary names a Chrome runaway and an unknown host", tickSummary(judge({ platform: "darwin", freePct: 30, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: parseChrome(ps(40, 65536)), memBytes: G8 })) === "host=pressure (chrome-runaway)" && tickSummary(judge({ platform: "darwin", freePct: null, swap: null, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 })) === "host=unknown (memory-unreadable)"],
     ["a healthy host's tick summary is just host=ok", tickSummary(judge({ platform: "darwin", freePct: 60, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: { procs: 2, rssBytes: 0.1 * GiB }, memBytes: G8 })) === "host=ok"],
+    ["a failed ps read is null, never zero Chrome", parseChrome(null) === null],
+    ["a failed or garbled hw.memsize is null", parseMemBytes(null) === null && parseMemBytes("") === null && parseMemBytes("abc") === null && parseMemBytes("0") === null && parseMemBytes("8589934592\n") === G8],
+    ["ps failed on an otherwise healthy host is UNKNOWN (exit 4), never ok", (() => { const r = judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0.1 * GiB }, chrome: null, memBytes: G8 }); return r.verdict === "unknown" && EXIT[r.verdict] === 4 && tickSummary(r) === "host=unknown (chrome-unreadable)"; })()],
+    ["hw.memsize failed on an otherwise healthy host is UNKNOWN, never ok", (() => { const r = judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0.1 * GiB }, chrome: { procs: 30, rssBytes: 4 * GiB }, memBytes: null }); return r.verdict === "unknown" && tickSummary(r) === "host=unknown (memsize-unreadable)"; })()],
+    ["a known critical verdict stands when ps also failed, with the gap named", (() => { const r = judge({ platform: "darwin", freePct: 5, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: null, memBytes: G8 }); return r.verdict === "critical" && tickSummary(r) === "host=critical (free<10%,chrome-unreadable)"; })()],
+    ["control: ps answered with no Chrome at all is a real zero, and the host stays ok", (() => { const c = parseChrome("  2048 /usr/sbin/cfprefsd\n"); const r = judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: c, memBytes: G8 }); return c.procs === 0 && r.verdict === "ok"; })()],
   ];
   let failed = 0;
   for (const [name, ok] of cases) { if (!ok) { failed++; console.error(`FAIL ${name}`); } }

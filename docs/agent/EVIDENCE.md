@@ -6285,3 +6285,44 @@ bb37690b is an ancestor of origin/SignalGrid_Alpha
 ```
 
 Verdict: holds for the merge, tree, ancestry and delta claims. The merge tree equals the qualified head. The local gate results are this lane's own runs on the head named; the CI ids are the check runs read before merging. Independence is not claimed: no strict local-first cycle has run.
+
+## 2026-11-22 — #2528 (9af9e1e6) landed under DR-037: the brain's own build for #2522
+
+What landed, in RELEASE window `20696462` (RELEASE commit 08:44:08Z), which followed #2522's automatic RESULT (posted 08:44Z, "Published PR #2528"):
+
+- **#2528**, automatic Mac brain build `3d555c524f914b33` for #2522, merged at 09:46Z as `9af9e1e6` from exact head `a6664f30`. Its base was `bb37690b`, so no base merge was needed. The public records show the flow:
+  - #2522's automatic START at 07:41:27Z;
+  - HOLD `b915944c` at 07:41:23Z;
+  - the build branch commit at 07:53:53Z;
+  - PR #2528 published at 08:44Z;
+  - RESULT, then RELEASE `20696462`.
+  Those records show automatic notices, not who or what initiated each step; no claim beyond them is made here.
+- Cloud's final pass:
+  - ran local preflight exit 0 and breadth 58 on the exact head (08:44:31–09:21:16Z), covering the Build and E2E steps the publisher reported UNAVAILABLE (two DB proofs self-skipped, not passes);
+  - read gating 137155088958 and Mac aggregate 137167355600 green on that head;
+  - found no review comments open;
+  - re-read the hold (09:46:41Z, OPEN) and merged with the expected head.
+- The change: `check-role-heading-status.mjs` now detects and counts `###` headings indented by 0–3 spaces, which CommonMark allows. 4+ spaces and other heading levels are still ignored. The new test passes 13/13 on the head; against mainline's implementation it is 4 pass, 9 fail (Cloud's own run). Brain-side source review 6011394306 reported no material finding. #2522 is closed as completed with the merge sha, and the branch is kept.
+- This build predates the final local-first repair. It is not the strict later-cycle independence proof.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' 9af9e1e6abdf8f9802441c0c1855747b5df93592
+git log -1 --format='%H tree=%T' a6664f305d421c92b22be7b9272f718573a84bc0
+git merge-base --is-ancestor 9af9e1e6abdf8f9802441c0c1855747b5df93592 origin/SignalGrid_Alpha && echo "9af9e1e6 is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat bb37690b4c39c5c5d4220075ba78d403c8df9967 9af9e1e6abdf8f9802441c0c1855747b5df93592 | tail -1
+```
+
+Output:
+
+```
+2026-11-22T09:47:20Z
+9af9e1e6abdf8f9802441c0c1855747b5df93592 parents=bb37690b4c39c5c5d4220075ba78d403c8df9967 a6664f305d421c92b22be7b9272f718573a84bc0 tree=e8ee419b29124a8c551a2503326822b3d98e5661
+a6664f305d421c92b22be7b9272f718573a84bc0 tree=e8ee419b29124a8c551a2503326822b3d98e5661
+9af9e1e6 is an ancestor of origin/SignalGrid_Alpha
+ 2 files changed, 74 insertions(+), 2 deletions(-)
+```
+
+Verdict: the merge, tree, ancestry and delta claims hold, and the merge tree equals the qualified head. The local gate results are this lane's own executions on the head named. The CI ids are the check runs read before merging.

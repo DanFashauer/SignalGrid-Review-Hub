@@ -975,6 +975,39 @@ const NOWRITE_PROBES = [
     const settled = (() => { rmSync(join(dir, "d"), { recursive: true }); return named(clean); })();
     check("fixture: the tree comparison reports nothing for an untouched tree and names a file that was added, edited, edited again while already modified, removed, made executable, or created in a new directory, and nothing once they are put back",
       unchanged === "" && added === "c.ts" && addedThenEdited === "c.ts" && edited === "a.ts" && editedAgain === "a.ts" && removed === "b.ts" && madeExecutable === "b.ts" && nested === "d/e/f.ts" && settled === "");
+    // The three branches of `contentHash` that a change git status also names cannot pin. Each fixture moves a path while its
+    // git status code stays the same, so only the hash can tell the two trees apart.
+    //  link: an untracked symlink is retargeted ("??" before and after); a dangling target counts as a link too.
+    symlinkSync("a.ts", join(dir, "l.ts"));
+    const withLink = treeSnapshot(dir);
+    rmSync(join(dir, "l.ts"));
+    symlinkSync("b.ts", join(dir, "l.ts"));
+    const retargeted = treeChanges(withLink, treeSnapshot(dir)).filter((x) => x.startsWith("l.ts "));
+    rmSync(join(dir, "l.ts"));
+    //  directory: a tracked file deleted (" D") is replaced by a directory of the same name; git status still says " D" for it.
+    rmSync(join(dir, "b.ts"));
+    const gone = treeSnapshot(dir);
+    mkdirSync(join(dir, "b.ts"));
+    const swapped = treeSnapshot(dir);
+    const dirChanges = treeChanges(gone, swapped).filter((x) => x.startsWith("b.ts "));
+    rmSync(join(dir, "b.ts"), { recursive: true });
+    writeFileSync(join(dir, "b.ts"), "two");
+    //  mode: a file already modified (" M") loses its group and other bits. Its status code comes from the content edit, so it
+    //  says " M" both times. The start mode is pinned to 0644: writeFileSync honours the umask, and under umask 077 the chmod
+    //  below would be a no-op, so an unpinned fixture would test nothing (and under 002 its ` M|644 ` read went red).
+    writeFileSync(join(dir, "a.ts"), "ONE");
+    chmodSync(join(dir, "a.ts"), 0o644);
+    const modified = treeSnapshot(dir);
+    chmodSync(join(dir, "a.ts"), 0o600);
+    const modeOnly = treeChanges(modified, treeSnapshot(dir)).filter((x) => x.startsWith("a.ts "));
+    chmodSync(join(dir, "a.ts"), 0o644);
+    writeFileSync(join(dir, "a.ts"), "one");
+    check("fixture: the tree net tells a symlink that was retargeted (git status \"??\" both times, the link never followed) from the same tree before the change",
+      retargeted.length === 1 && retargeted[0].includes('"??" -> git status "??", content changed') && withLink.entries.get("l.ts")?.startsWith("??|link ") === true);
+    check("fixture: the tree net tells a tracked file replaced by a directory (git status \" D\" both times) from the same tree before the change",
+      dirChanges.length === 1 && dirChanges[0].includes('" D" -> git status " D", content changed') && swapped.entries.get("b.ts") === " D|dir");
+    check("fixture: the tree net tells a mode change git status does not name (git status \" M\" both times, content the same) from the same tree before the change",
+      modeOnly.length === 1 && modeOnly[0].includes('" M" -> git status " M", content changed') && modified.entries.get("a.ts")?.startsWith(" M|644 ") === true);
     check("fixture: a directory that is not a repository is reported by the tree net, never read as a clean tree", treeSnapshot(notRepo).error !== undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });

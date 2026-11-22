@@ -6181,3 +6181,34 @@ Output, verbatim:
 ```
 
 Verdict: holds for the merge, tree, ancestry and delta claims for both landings. The local gate results are this lane's executions on the heads named; the CI and review results are attributed receipts. This is the first automatic brain build to reach mainline through the Cloud final pass after installed acceptance. Independent operation is not claimed. The next distinct task, #2497 (attempt 2 of #2282), was admitted by the brain's normal loop but stopped: its original FAILED at 21:37:32Z at the tool-context guard, after accepting only a new regression whose baseline was already 7/7 green, and it produced no PR. The automatic stopped RESULT (#439 7069614177) and RELEASE `1eb80a64` followed. A later, fresh, distinct scheduled cycle is still required after the relevant repair is qualified. This is not permission to replay or capacity-retry that consumed original. No owner-hardware, private completion seal or readiness claim is made.
+
+
+## 2026-11-22 — #2511 (b7f8894f) landed under DR-037: one integration window for #2503, #2505 and four lane PRs
+
+What landed: integration #2511, made of no-ff merges of the exact heads of #2503 (itself #2492 `check-entry-guards` spellings, #2483 `check-console-unknown-render` limits and #2487 `check-mcp-roster` array scan, plus Main's P2 fixture fix `b45da7ab`), #2505 (opt-in pass-1 offload in the route runner, with the review fix that an offloaded pass must name its model) and lane PRs #2506, #2508, #2509 and #2510. 11 files, +653/−91. No launch-profile, launch-claims, publication-boundary, DECISION_RECORDS or owner-reserved file. Merged in #2514's RELEASE window `efe7a085`, re-read at 03:43:21Z immediately before the call; GitHub marks all nine inputs merged. No branch was deleted.
+
+Gates on the exact head `267fd76f4a358d72a63cfe6bfef606db2cab47ed`: local `node scripts/preflight.mjs` exit 0 at 01:48:47Z (backup-restore and db-role-split SELF-SKIPPED, `DATABASE_URL unset`, not passes) and `pnpm run verify:breadth` exit 0 at 01:49:53Z (58 breadth proofs); gating check 137051987231, phase-pr-evidence 137058371756 and Mac aggregate 137083815357 success. The aggregate is attempt 4 of run 44970633215, its own complete four-slice set (137078314224, 137078314212, 137078314187, 137078314011).
+
+Recorded misses on the way, each corrected on #439: (1) attempt 1's slice 1 lost its hosted runner at 02:24:37Z; (2) Cloud re-queued failed jobs only, which can never form an aggregate because slice records are named per `github.run_attempt` (Main 7073446410); (3) Cloud cancelled the run at 02:33:04Z on a wrong diagnosis that the slice held the brain Mac's host reservation — the slices run on GitHub-hosted runners (`Hosted Compute Agent`, `Azure Region: westus`), and the claim and the steward rule built on it were withdrawn (7073061142). The full re-run was requested at 03:18Z.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f
+git log -1 --format='%H tree=%T' 267fd76f4a358d72a63cfe6bfef606db2cab47ed
+git merge-base --is-ancestor b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f origin/SignalGrid_Alpha && echo "b7f8894f is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat ea819f65145d9b28f60b8d521eba56ec8357a6e4 b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f | tail -1
+```
+
+Output, verbatim:
+
+```
+2026-11-22T03:44:07Z
+b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f parents=ea819f65145d9b28f60b8d521eba56ec8357a6e4 267fd76f4a358d72a63cfe6bfef606db2cab47ed tree=cfe9b90c6e241bd57266560d05377b278731c6e8
+267fd76f4a358d72a63cfe6bfef606db2cab47ed tree=cfe9b90c6e241bd57266560d05377b278731c6e8
+b7f8894f is an ancestor of origin/SignalGrid_Alpha
+ 11 files changed, 653 insertions(+), 91 deletions(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims; the merge tree equals the qualified head. The local gate results are this lane's executions on that head; the CI results are attributed receipts. The brain windows around it did not publish: #2512 (re-filed by the brain from #2283): its qualification parent exited 124 on the check-stage `wallclock_cap` at 03:11:49Z per Main's readback (#439 7073446410; four parallel slices given one serial budget; the Mac writer reports the timer fix installed at 03:22Z), automatic RESULT 7073386347 at 03:11:51Z and RELEASE `199c15f5` at 03:11:53Z; and #2514 (re-filed from #2287): automatic stopped RESULT 7073685621 at 03:39:18Z and RELEASE `efe7a085` at 03:39:21Z, with no PR (its exact worker-stop time is not established by public records). Independent operation is not claimed: Root's board at 03:38Z requires the current repair candidate and a fresh local-coding trial to qualify before a later, distinct brain cycle can count.

@@ -281,6 +281,11 @@ function checkWindow(w: WindowMeasure, what: string): void {
   }
 }
 
+/** True when one window lost more than STARVED_STALL_PCT of its time (the bench uses it to refresh a starved bracket). */
+export function windowStarved(w: WindowMeasure): boolean {
+  return w.stalledPct > STARVED_STALL_PCT;
+}
+
 /** True when any of the attempt's three windows lost more than STARVED_STALL_PCT of its time. */
 export function attemptStarved(a: PairAttempt): boolean {
   return [a.before, a.parallel, a.after].some((w) => w.stalledPct > STARVED_STALL_PCT);
@@ -513,6 +518,32 @@ export const RUN_FIXTURES: readonly RunFixture[] = [
     expectRemeasure: [1],
     expectReason: "host-starved",
     expectParentRuleFails: false,
+  },
+  {
+    name: "Codex P2 on #2524: every first attempt starved and the last single-core window starved — the bench refreshes that bracket before each re-measure, so clean re-measures decide every slot and the run passes",
+    slots: 3,
+    attempts: [
+      ...scheduleAttempts([w(1600, 2), w(1600, 2), w(1600, 2), w(500, 60)], [w(1200, 70), w(1100, 65), w(1300, 55)]),
+      { slot: 1, before: w(1610, 1), parallel: w(5200, 3), after: w(1620, 1) },
+      { slot: 2, before: w(1620, 1), parallel: w(5100, 2), after: w(1590, 2) },
+      { slot: 3, before: w(1590, 2), parallel: w(5300, 2), after: w(1600, 1) },
+    ],
+    expectRemeasure: [],
+    expectReason: "pass",
+    expectParentRuleFails: true,
+  },
+  {
+    name: "control for the Codex P2 case: without the refresh, the first re-measure reuses the starved S3 as its before bracket and stays undecided — the budget runs out and the run fails host-starved, never passes",
+    slots: 3,
+    attempts: [
+      ...scheduleAttempts([w(1600, 2), w(1600, 2), w(1600, 2), w(500, 60)], [w(1200, 70), w(1100, 65), w(1300, 55)]),
+      { slot: 1, before: w(500, 60), parallel: w(5200, 3), after: w(1620, 1) },
+      { slot: 2, before: w(1620, 1), parallel: w(5100, 2), after: w(1590, 2) },
+      { slot: 3, before: w(1590, 2), parallel: w(5300, 2), after: w(1600, 1) },
+    ],
+    expectRemeasure: [1],
+    expectReason: "host-starved",
+    expectParentRuleFails: true,
   },
   {
     name: "review #2521 case A: a clean P at or below a clean bracket is a collapse even when the other bracket is starved — judged, not re-measured",

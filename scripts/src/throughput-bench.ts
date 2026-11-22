@@ -697,9 +697,10 @@ async function main(): Promise<void> {
   let lockPair = 0;
   let hogPair = 0;
   let hogPersistent = false;
+  let hogTail = false;
   let divergeWorker = -1;
   if (inject !== undefined) {
-    const hog = /^host-stall(-persistent)?:(\d+)$/.exec(inject);
+    const hog = /^host-stall(-persistent|-tail)?:(\d+)$/.exec(inject);
     const intermittent = /^intermittent-lock:(\d+)$/.exec(inject);
     if (inject === "lock") {
       lockBuffer = new SharedArrayBuffer(8);
@@ -719,10 +720,13 @@ async function main(): Promise<void> {
     // every attempt at that slot with `host-stall-persistent` (a host that stays starved: must FAIL as host-starved).
     else if (hog && Number(hog[2]) >= 1 && Number(hog[2]) <= pairCount) {
       hogPair = Number(hog[2]);
-      hogPersistent = hog[1] !== undefined;
+      hogPersistent = hog[1] === "-persistent";
+      // host-stall-tail also starves the single-core window measured right after that slot's first parallel window,
+      // so the slot's first re-measure would start from a starved `before` bracket unless the bench refreshes it.
+      hogTail = hog[1] === "-tail";
     }
     else {
-      console.error(`Invalid --inject=${inject}: expected "lock", "diverge-after-release", "intermittent-lock:<pair 1..${pairCount}>", "host-stall:<pair 1..${pairCount}>" or "host-stall-persistent:<pair 1..${pairCount}>".`);
+      console.error(`Invalid --inject=${inject}: expected "lock", "diverge-after-release", "intermittent-lock:<pair 1..${pairCount}>", "host-stall:<pair 1..${pairCount}>", "host-stall-persistent:<pair 1..${pairCount}>" or "host-stall-tail:<pair 1..${pairCount}>".`);
       process.exit(1);
     }
   }
@@ -750,7 +754,7 @@ async function main(): Promise<void> {
             ? `every thread serialised on one shared lock in P${lockPair} only (intermittent in-code contention)`
           : divergeWorker >= 0
             ? `worker ${divergeWorker + 1}'s verdicts flip from its 100th timed call; its pre-release fingerprint is unchanged`
-            : `${HOG_THREADS_PER_CORE * cores} CPU-hog threads over P${hogPair} ${hogPersistent ? "in every attempt (a host that stays starved)" : "on its first attempt only (a transient starved host)"}`
+            : `${HOG_THREADS_PER_CORE * cores} CPU-hog threads over P${hogPair} ${hogPersistent ? "in every attempt (a host that stays starved)" : hogTail ? `and S${hogPair} on its first attempt (a starved host that also starves the next bracket)` : "on its first attempt only (a transient starved host)"}`
       }` +
         " — a demonstration run, not a measurement of the core.",
     );
@@ -775,7 +779,14 @@ async function main(): Promise<void> {
   const parallels: Parallel[] = [];
   /** Each pair attempt as indices into `singles` / `parallels`. */
   const attemptIdx: Array<{ slot: number; before: number; parallel: number; after: number }> = [];
-  const single = async () => (await pool.run(1, lockEveryWindow)).runs[0];
+  const single = async (hog = false) => {
+    const hogs = hog ? startHogs(HOG_THREADS_PER_CORE * cores, durationMs + 250) : [];
+    const run = (await pool.run(1, lockEveryWindow)).runs[0];
+    await Promise.all(hogs.map((h) => h.terminate()));
+    return run;
+  };
+  /** Single-core windows measured only to replace a starved `before` bracket; never a pair attempt of their own. */
+  let bracketRefreshes = 0;
   const parallelWindow = async (slot: number, firstAttempt: boolean): Promise<Parallel> => {
     // host-stall models a TRANSIENT starved host (its slot's first attempt only); host-stall-persistent a host that
     // stays starved; intermittent-lock is an in-code cause, so it recurs whenever its slot is measured.
@@ -812,7 +823,7 @@ async function main(): Promise<void> {
     singles.push(await single());
     for (let slot = 1; slot <= pairCount; slot++) {
       parallels.push(await parallelWindow(slot, true));
-      singles.push(await single());
+      singles.push(await single(hogTail && slot === hogPair));
       attemptIdx.push({ slot, before: singles.length - 2, parallel: parallels.length - 1, after: singles.length - 1 });
     }
     singleMedianMs = workload.percentile(sortedCopy(singles.flatMap((s) => Array.from(s.samples))), 50);
@@ -822,6 +833,15 @@ async function main(): Promise<void> {
     for (let n = 0; parallelCollapseExercised && n < judge.MAX_REMEASURES; n++) {
       const todo = judge.slotsToRemeasure(attempts());
       if (todo.length === 0) break;
+      // A re-measure's `before` bracket is the last single-core window. If that window is itself starved, the attempt
+      // could never be decided and would spend a retry for nothing (review finding 4 on #2521; Codex P2 on #2524).
+      // Refresh it first with one fresh single-core window. The refresh is not a pair attempt, so it does not count
+      // against MAX_REMEASURES; it is bounded at one per re-measure, and a refresh that is starved too is simply used
+      // as is — the attempt then stays starved and the run still fails as host-starved, never passes.
+      if (judge.windowStarved({ rate: opsPerSec(singles[singles.length - 1]), stalledPct: singleStalledPct(singles[singles.length - 1]) })) {
+        singles.push(await single());
+        bracketRefreshes++;
+      }
       const before = singles.length - 1;
       parallels.push(await parallelWindow(todo[0], false));
       singles.push(await single());
@@ -953,6 +973,7 @@ async function main(): Promise<void> {
         parallelStalledPct: parallelStats.map((x) => round(x.stalledPct, 1)),
         starvedStallPct: judge.STARVED_STALL_PCT,
         remeasured: verdict.remeasured,
+        bracketRefreshes,
         starvedSlots: verdict.starvedSlots,
         ratios: verdict.judged.map((p) => round(p.ratio)),
         pooled: round(verdict.pooledRatio),

@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T16:26:16.421Z",
-  "result": "acted: landed #2543 (f1378ce3) in RELEASE window f1ee3337 (open since 16:08:07Z); #2544 stop checked: task well-formed, cause private (7082069145); lane report 7082069873. tick: mainline 08:37:24Z, open PR #2546 carries 16:02:30Z (deferred, host lock), so it lands first, no owner escalation; live evidence fingerprint matches manifest; owner not escalated"
+  "firedAt": "2026-11-22T21:25:33.005Z",
+  "result": "acted: lane report and IDLE line 7086038813 (RELEASE be178d21 since 20:26:48Z, 58 min, no START; oldest ready #2350; owner restarted Mac ~21:00Z, disk STALL cleared). Tally 24h: 3 published / 13 stopped. hold OPEN. tick: mainline 16:02:30Z, lane PR #2551 carries 17:51Z. live-evidence 2026-11-22 04:54 (-05:00). owner not escalated."
 }

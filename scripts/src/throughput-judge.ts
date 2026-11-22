@@ -406,6 +406,197 @@ export function scheduleAttempts(singles: readonly WindowMeasure[], parallels: r
   return parallels.map((parallel, i) => ({ slot: i + 1, before: singles[i], parallel, after: singles[i + 1] }));
 }
 
+/** One pair attempt as indices into the schedule's single-core and parallel windows, in measurement order. */
+export interface AttemptIndex {
+  slot: number;
+  before: number;
+  parallel: number;
+  after: number;
+}
+
+/**
+ * What `runSchedule` needs from a bench: how to measure a window, and how to read one as a `WindowMeasure`. The
+ * reading may depend on `calibrate` (the bench fixes its stall threshold from the main schedule's single-core
+ * windows), so no window is read before `calibrate` has run.
+ */
+export interface ScheduleIO<S, P> {
+  pairCount: number;
+  /** False at one worker: there is no parallelism to collapse, so nothing is re-measured. */
+  remeasure: boolean;
+  /** Measure one single-core window. `mainSlot` is the slot whose `after` bracket this is in the main schedule (0 for S0), or null for a refresh or a re-measure's window. */
+  single(mainSlot: number | null): Promise<S>;
+  parallel(slot: number, firstAttempt: boolean): Promise<P>;
+  calibrate(singles: readonly S[]): void;
+  readSingle(s: S): WindowMeasure;
+  readParallel(p: P): WindowMeasure;
+  /**
+   * Self-test control only: false skips the starved-bracket refresh, to show the fixture depends on it. The bench
+   * never passes it.
+   */
+  refreshStarvedBracket?: boolean;
+}
+
+export interface ScheduleResult<S, P> {
+  singles: S[];
+  parallels: P[];
+  attemptIdx: AttemptIndex[];
+  /** Single-core windows measured only to replace a starved `before` bracket; never a pair attempt of their own. */
+  bracketRefreshes: number;
+  attempts: PairAttempt[];
+}
+
+/**
+ * The bench's measurement schedule: S0 P1 S1 … Pk Sk, then up to MAX_REMEASURES re-measures of undecided slots, each
+ * `P S` bracketed by the last single-core window and a fresh one. The production bench runs exactly this function;
+ * the self-test drives it with scripted windows, so a change to the retry order or the refresh is caught here.
+ */
+export async function runSchedule<S, P>(io: ScheduleIO<S, P>): Promise<ScheduleResult<S, P>> {
+  const singles: S[] = [];
+  const parallels: P[] = [];
+  const attemptIdx: AttemptIndex[] = [];
+  let bracketRefreshes = 0;
+  const attempts = (): PairAttempt[] =>
+    attemptIdx.map((a) => ({
+      slot: a.slot,
+      before: io.readSingle(singles[a.before]),
+      parallel: io.readParallel(parallels[a.parallel]),
+      after: io.readSingle(singles[a.after]),
+    }));
+  singles.push(await io.single(0));
+  for (let slot = 1; slot <= io.pairCount; slot++) {
+    parallels.push(await io.parallel(slot, true));
+    singles.push(await io.single(slot));
+    attemptIdx.push({ slot, before: singles.length - 2, parallel: parallels.length - 1, after: singles.length - 1 });
+  }
+  io.calibrate(singles);
+  for (let n = 0; io.remeasure && n < MAX_REMEASURES; n++) {
+    const todo = slotsToRemeasure(attempts());
+    if (todo.length === 0) break;
+    // A re-measure's `before` bracket is the last single-core window. If that window is itself starved, the attempt
+    // could never be decided and would spend a retry for nothing (review finding 4 on #2521; Codex P2 on #2524).
+    // Refresh it first with one fresh single-core window. The refresh is not a pair attempt, so it does not count
+    // against MAX_REMEASURES; it is bounded at one per re-measure, and a refresh that is starved too is simply used
+    // as is — the attempt then stays starved and the run still fails as host-starved, never passes.
+    if (io.refreshStarvedBracket !== false && windowStarved(io.readSingle(singles[singles.length - 1]))) {
+      singles.push(await io.single(null));
+      bracketRefreshes++;
+    }
+    const before = singles.length - 1;
+    parallels.push(await io.parallel(todo[0], false));
+    singles.push(await io.single(null));
+    attemptIdx.push({ slot: todo[0], before, parallel: parallels.length - 1, after: singles.length - 1 });
+  }
+  return { singles, parallels, attemptIdx, bracketRefreshes, attempts: attempts() };
+}
+
+interface ScheduleFixture {
+  name: string;
+  slots: number;
+  /** Single-core windows in the order the schedule asks for them. */
+  singles: WindowMeasure[];
+  /** Parallel windows in the order the schedule asks for them. */
+  parallels: WindowMeasure[];
+  refresh: boolean;
+  expectReason: RunVerdict["reason"];
+  expectRemeasured: number;
+  expectRefreshes: number;
+  /** The slot of every attempt, in measurement order: the retry order itself. */
+  expectSlots: number[];
+}
+
+const CLEAN_S = { rate: 1600, stalledPct: 1 };
+const CLEAN_P = { rate: 5200, stalledPct: 2 };
+const STARVED = (rate: number) => ({ rate, stalledPct: 60 });
+
+/**
+ * Fixtures that drive `runSchedule` itself (review P2 on #2545: the RUN_FIXTURES above are completed attempt arrays,
+ * so removing the refresh could not change their result). Each scripts the windows the schedule will be handed and
+ * asserts the attempts it actually takes.
+ */
+export const SCHEDULE_FIXTURES: readonly ScheduleFixture[] = [
+  {
+    name: "schedule: every first parallel window starved and the final single-core window starved, later windows clean — the refresh replaces the starved bracket and all three slots decide within the three-retry budget",
+    slots: 3,
+    singles: [CLEAN_S, CLEAN_S, CLEAN_S, STARVED(500), CLEAN_S, CLEAN_S, CLEAN_S, CLEAN_S],
+    parallels: [STARVED(1200), STARVED(1100), STARVED(1300), CLEAN_P, CLEAN_P, CLEAN_P],
+    refresh: true,
+    expectReason: "pass",
+    expectRemeasured: 3,
+    expectRefreshes: 1,
+    expectSlots: [1, 2, 3, 1, 2, 3],
+  },
+  {
+    name: "control: the same windows with the refresh removed — the first re-measure reuses the starved S3, slot 1 is re-measured twice, slot 3 is never reached and the run fails host-starved",
+    slots: 3,
+    singles: [CLEAN_S, CLEAN_S, CLEAN_S, STARVED(500), CLEAN_S, CLEAN_S, CLEAN_S],
+    parallels: [STARVED(1200), STARVED(1100), STARVED(1300), CLEAN_P, CLEAN_P, CLEAN_P],
+    refresh: false,
+    expectReason: "host-starved",
+    expectRemeasured: 3,
+    expectRefreshes: 0,
+    expectSlots: [1, 2, 3, 1, 1, 2],
+  },
+  {
+    name: "continuous starvation: every window starved — one refresh per re-measure at most, the budget is spent, and the run fails host-starved, never passes",
+    slots: 3,
+    singles: Array.from({ length: 4 + 2 * MAX_REMEASURES }, () => STARVED(500)),
+    parallels: Array.from({ length: 3 + MAX_REMEASURES }, () => STARVED(1200)),
+    refresh: true,
+    expectReason: "host-starved",
+    expectRemeasured: 3,
+    expectRefreshes: 3,
+    expectSlots: [1, 2, 3, 1, 1, 1],
+  },
+  {
+    name: "collapse: a clean P1 at or below its clean brackets — judged at once, never re-measured or refreshed",
+    slots: 3,
+    singles: [CLEAN_S, CLEAN_S, CLEAN_S, CLEAN_S],
+    parallels: [{ rate: 1000, stalledPct: 1 }, CLEAN_P, CLEAN_P],
+    refresh: true,
+    expectReason: "collapse",
+    expectRemeasured: 0,
+    expectRefreshes: 0,
+    expectSlots: [1, 2, 3],
+  },
+];
+
+/** Drive `runSchedule` with each fixture's scripted windows. A fixture that asks for more windows than it scripts fails. */
+export async function scheduleSelfTest(): Promise<string[]> {
+  const failures: string[] = [];
+  for (const f of SCHEDULE_FIXTURES) {
+    let si = 0;
+    let pi = 0;
+    try {
+      const r = await runSchedule<WindowMeasure, WindowMeasure>({
+        pairCount: f.slots,
+        remeasure: true,
+        single: async () => {
+          if (si >= f.singles.length) throw new Error(`asked for single-core window ${si}, only ${f.singles.length} scripted`);
+          return f.singles[si++];
+        },
+        parallel: async () => {
+          if (pi >= f.parallels.length) throw new Error(`asked for parallel window ${pi}, only ${f.parallels.length} scripted`);
+          return f.parallels[pi++];
+        },
+        calibrate: () => {},
+        readSingle: (s) => s,
+        readParallel: (p) => p,
+        refreshStarvedBracket: f.refresh,
+      });
+      const v = judgeRun(r.attempts, f.slots);
+      const slots = r.attemptIdx.map((a) => a.slot);
+      if (v.reason !== f.expectReason) failures.push(`${f.name}: reason=${v.reason}, expected ${f.expectReason}`);
+      if (v.remeasured !== f.expectRemeasured) failures.push(`${f.name}: remeasured=${v.remeasured}, expected ${f.expectRemeasured}`);
+      if (r.bracketRefreshes !== f.expectRefreshes) failures.push(`${f.name}: bracketRefreshes=${r.bracketRefreshes}, expected ${f.expectRefreshes}`);
+      if (JSON.stringify(slots) !== JSON.stringify(f.expectSlots)) failures.push(`${f.name}: attempt slots ${JSON.stringify(slots)}, expected ${JSON.stringify(f.expectSlots)}`);
+      if (si !== f.singles.length || pi !== f.parallels.length) failures.push(`${f.name}: used ${si}/${f.singles.length} single-core and ${pi}/${f.parallels.length} parallel windows`);
+    } catch (error) {
+      failures.push(`${f.name}: ${String(error)}`);
+    }
+  }
+  return failures;
+}
+
 interface RunFixture {
   name: string;
   slots: number;
@@ -518,32 +709,6 @@ export const RUN_FIXTURES: readonly RunFixture[] = [
     expectRemeasure: [1],
     expectReason: "host-starved",
     expectParentRuleFails: false,
-  },
-  {
-    name: "Codex P2 on #2524: every first attempt starved and the last single-core window starved — the bench refreshes that bracket before each re-measure, so clean re-measures decide every slot and the run passes",
-    slots: 3,
-    attempts: [
-      ...scheduleAttempts([w(1600, 2), w(1600, 2), w(1600, 2), w(500, 60)], [w(1200, 70), w(1100, 65), w(1300, 55)]),
-      { slot: 1, before: w(1610, 1), parallel: w(5200, 3), after: w(1620, 1) },
-      { slot: 2, before: w(1620, 1), parallel: w(5100, 2), after: w(1590, 2) },
-      { slot: 3, before: w(1590, 2), parallel: w(5300, 2), after: w(1600, 1) },
-    ],
-    expectRemeasure: [],
-    expectReason: "pass",
-    expectParentRuleFails: true,
-  },
-  {
-    name: "control for the Codex P2 case: without the refresh, the first re-measure reuses the starved S3 as its before bracket and stays undecided — the budget runs out and the run fails host-starved, never passes",
-    slots: 3,
-    attempts: [
-      ...scheduleAttempts([w(1600, 2), w(1600, 2), w(1600, 2), w(500, 60)], [w(1200, 70), w(1100, 65), w(1300, 55)]),
-      { slot: 1, before: w(500, 60), parallel: w(5200, 3), after: w(1620, 1) },
-      { slot: 2, before: w(1620, 1), parallel: w(5100, 2), after: w(1590, 2) },
-      { slot: 3, before: w(1590, 2), parallel: w(5300, 2), after: w(1600, 1) },
-    ],
-    expectRemeasure: [1],
-    expectReason: "host-starved",
-    expectParentRuleFails: true,
   },
   {
     name: "review #2521 case A: a clean P at or below a clean bracket is a collapse even when the other bracket is starved — judged, not re-measured",

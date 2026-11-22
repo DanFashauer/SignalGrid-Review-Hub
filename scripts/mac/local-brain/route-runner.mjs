@@ -6,7 +6,10 @@
  * the brain's top eligible task (task-selector.mjs), resolves its route (scripts/lib/task-route.mjs,
  * DR-047 as data) and walks one JobState (job-state.mjs) through the passes:
  *
- *   pass 1  local LLM: intake, scoped plan, first implementation
+ *   pass 1  local LLM: intake, scoped plan, first implementation. When the local LLM is unavailable,
+ *           a task explicitly marked `privacy: "public"` is offloaded to the cloud-build executor at
+ *           its own routed tier instead of waiting; any other or missing privacy value never leaves
+ *           the Mac and stops with the missing-pass-1 hand, as before
  *   pass 2  a local session, Claude or Codex: review the first artifact
  *   pass 3  the OTHER local session: run the real checks (must return a verification)
  *   pass 4  handed to the cloud lane for the final review and landing
@@ -42,7 +45,7 @@ import { readFileSync } from "node:fs";
 import { selectEligible } from "./task-selector.mjs";
 import JobState from "./job-state.mjs";
 import { assessProof } from "./proof-policy.mjs";
-import { resolveRoute, loadRoutingTable } from "../../lib/task-route.mjs";
+import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE } from "../../lib/task-route.mjs";
 import { isMainModule } from "../../lib/is-main.mjs";
 
 const READ_ONLY_KINDS = new Set(["log-scan"]);
@@ -57,7 +60,7 @@ const CLOUD_PROVIDERS = new Set(["claude", "codex"]);
  * choice, and a missing or unknown provider is refused, never read as a waiver.
  */
 function expectation(pass, result) {
-  if (pass.pass === 4) return { effort: pass.effort, model: result?.provider === "claude" ? pass.claudeModel ?? null : null };
+  if (pass.pass === 4 || pass.lane === CLOUD_BUILD_LANE) return { effort: pass.effort, model: result?.provider === "claude" ? pass.claudeModel ?? null : null };
   return { effort: pass.effort ?? null, model: pass.model ?? null };
 }
 
@@ -70,8 +73,10 @@ function checkReceipt(pass, result, task, findings, headIn) {
   if ((pass.pass === 3 || pass.pass === 4) && result.head !== headIn) {
     return `reported head ${result.head}, but was given ${headIn} (pass ${pass.pass} must not change the artifact it was handed)`;
   }
-  if (pass.pass === 4 && !CLOUD_PROVIDERS.has(result.provider)) return `named no known cloud provider (got ${JSON.stringify(result.provider)}; claude or codex)`;
-  if (pass.pass === 4 && result.provider === "claude" && !pass.claudeModel) return "has a claude provider but the route names no claudeModel";
+  const cloudPass = pass.pass === 4 || pass.lane === CLOUD_BUILD_LANE;
+  if (cloudPass && !CLOUD_PROVIDERS.has(result.provider)) return `named no known cloud provider (got ${JSON.stringify(result.provider)}; claude or codex)`;
+  if (cloudPass && result.provider === "claude" && !pass.claudeModel) return "has a claude provider but the route names no claudeModel";
+  if (pass.lane === CLOUD_BUILD_LANE && (typeof result.model !== "string" || result.model.trim().length === 0)) return `offloaded pass named no model (got ${JSON.stringify(result.model)}); a cloud worker may choose its own model but must name it`;
   const want = expectation(pass, result);
   if (want.effort && result.effort !== want.effort) return `ran at effort ${JSON.stringify(result.effort)}, route asked for ${want.effort}`;
   if (want.model && result.model !== want.model) return `ran on ${JSON.stringify(result.model)}, route asked for ${want.model}`;
@@ -106,11 +111,14 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
   if (eligible.length === 0) return { status: "idle" };
   const task = eligible[0];
   if (typeof head !== "string" || !/^[0-9a-f]{40}$/.test(head)) return hand("no full starting head", "the 40-character commit the task starts from", { task: task.id });
-  const route = resolveRoute(table, task.kind, { reviewLane, localLlmAvailable, unavailableTiers });
+  // Offload pass 1 only when the local LLM is unavailable, a cloud-build executor is configured, and the
+  // task itself says it may leave the Mac. Missing, unknown or non-public privacy fails closed: no offload.
+  const cloudBuildAvailable = localLlmAvailable !== true && typeof executors?.[CLOUD_BUILD_LANE] === "function" && task.privacy === "public";
+  const route = resolveRoute(table, task.kind, { reviewLane, localLlmAvailable, unavailableTiers, cloudBuildAvailable });
   if (route.gap) return hand(`no route for kind ${JSON.stringify(task.kind)}`, `the capability-gap route: ${route.route ?? "fallback"}`, { task: task.id, route, who: "cloud lane" });
   if (route.pending) return hand(`route pending: ${route.why ?? "tier unavailable"}`, "the tier to come back; work waits, never runs lower", { task: task.id, route });
   if (route.refused) return hand(`route refused: ${route.why}`, "a supported lane configuration", { task: task.id, route });
-  if (route.complete !== true) return hand("pass 1 is missing: no local LLM build available", "the local LLM running (Bonsai)", { task: task.id, route });
+  if (route.complete !== true) return hand("pass 1 is missing: no local LLM build available", "the local LLM running (Bonsai), or a cloud-build executor and a task marked privacy \"public\"", { task: task.id, route });
   // A read-only kind changes no files, so pass 3's proof would be refused after three passes of
   // work (#2176). Refuse it here, before any job is claimed or any executor runs.
   if (READ_ONLY_KINDS.has(task.kind)) return hand(`read-only ${task.kind} has no proof-policy path yet`, "an explicit read-only proof path in proof-policy.mjs", { task: task.id, route });
@@ -142,7 +150,7 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
     }
     const bad = checkReceipt(pass, result, task, reviewFindings, current);
     if (bad) return stop(bad);
-    const receipt = { pass: pass.pass, lane, tier: pass.tier ?? null, provider: pass.pass === 4 ? result.provider : null, model: result.model ?? null, effort: result.effort ?? null, headIn: current, headOut: result.head };
+    const receipt = { pass: pass.pass, lane, tier: pass.tier ?? null, provider: pass.pass === 4 || lane === CLOUD_BUILD_LANE ? result.provider : null, model: result.model ?? null, effort: result.effort ?? null, headIn: current, headOut: result.head };
     if (pass.pass === 2) {
       reviewFindings = result.findings.map((f) => ({ ...f }));
       job.checkpoint({ type: "pass", details: { ...receipt, findings: reviewFindings } }, job.getVersion(), lane);
@@ -182,7 +190,7 @@ export function commandExecutor(argv, { timeoutMs = 4 * 60 * 60 * 1000 } = {}) {
   };
 }
 
-/** Executors from a config object: { "local-llm": [argv...], "local-claude": [...], "local-codex": [...], "cloud-final": [...] }. */
+/** Executors from a config object: { "local-llm": [argv...], "local-claude": [...], "local-codex": [...], "cloud-final": [...], "cloud-build": [...] (optional) }. */
 export function executorsFromConfig(config) {
   if (!config || typeof config !== "object" || Array.isArray(config)) throw new TypeError("the route-runner config must be an object of lane -> argv");
   const out = Object.create(null);

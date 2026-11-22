@@ -71,10 +71,12 @@ will not tolerate.`;
 // Limits (kept deliberately small; each is a way to hide a sentinel this parser does NOT catch):
 //   - CSS/attribute visibility of a correctly parsed paragraph: <span hidden>, style="display:none",
 //     <details> collapsed, <noscript>, other raw-text-like elements not listed above.
-//   - an image alt or a link title that spans lines, and reference-style image alt text.
+//   - a link title that spans lines, and reference-style image alt text.
 //   - a list item's content offset is approximated as "any indent", and a link-reference destination
 //     on its own line is not followed.
-//   - setext headings are not recognised (only an ATX heading satisfies the heading marker).
+//   - a table is recognised only by a delimiter row with the header's column count; setext headings by an underline
+//     directly under a paragraph. Only an ATX heading satisfies the heading marker.
+//   - a link-reference label spanning lines is followed only up to the paragraph's end.
 // Nothing here claims the sentinel is outside "every container": it is outside the ones named above.
 
 const ATX = /^#{1,6}(?:[ \t]|$)/;
@@ -83,7 +85,15 @@ const T1 = /^<(?:script|pre|style|textarea)(?:[ \t>]|$)/i;
 const T1_END = /<\/(?:script|pre|style|textarea)>/i;
 const T6 = /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t]|\/?>|$)/i;
 const T7 = /^(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][\w:.-]*(?:[ \t]*=[ \t]*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$/;
-const T_OTHER = /^<[?!](?!--)/;
+// HTML block types 2-5 (comment, processing instruction, declaration, CDATA): each ends only on the line
+// holding its terminator ("-->", "?>", ">", "]]>"), never at a blank line, and an unterminated one swallows
+// the rest of the document. Plain substring tests, not regexps: this models markdown-it, it is not a sanitizer.
+const OTHER_BLOCKS = [[/^<!--/, "-->"], [/^<\?/, "?>"], [/^<!\[CDATA\[/, "]]>"], [/^<![A-Z]/, ">"]];
+const otherBlock = (rest) => OTHER_BLOCKS.find(([re]) => re.test(rest));
+const THEMATIC = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const SETEXT = /^(?:=+|-+)[ \t]*$/;
+const DELIM_ROW = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const tableCells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").length;
 const TITLE_CLOSE = { '"': '"', "'": "'", "(": ")" };
 // A list item that cannot interrupt a paragraph: empty, or an ordered list starting at a number other than 1.
 const cannotInterrupt = (rest) => { const m = rest.match(/^(?:[-*+]|(\d{1,9})[.)])[ \t]*(.*)$/); return m[2] === "" || (m[1] !== undefined && Number(m[1]) !== 1); };
@@ -140,14 +150,20 @@ function nextUnescaped(line, ch, from) {
   return -1;
 }
 
-// Index of the last line of the paragraph that starts at line n (it ends at a blank line, a fence or a heading).
+// Does this line end the paragraph above it? A blank line, a fence, a heading, a blockquote, a thematic break,
+// an HTML block of types 1-6, or a list item that may interrupt a paragraph.
+function endsParagraph(line) {
+  const { cols, rest } = indentOf(line);
+  if (rest === "" || fenceOpener(rest, cols)) return true;
+  if (cols >= 4) return false;
+  return ATX.test(rest) || SETEXT.test(rest) || rest[0] === ">" || THEMATIC.test(rest) || T1.test(rest) || T6.test(rest) || otherBlock(rest) !== undefined ||
+    (LIST.test(rest) && !cannotInterrupt(rest));
+}
+
+// Index of the last line of the paragraph that starts at line n.
 function paragraphEnd(lines, n) {
   let m = n;
-  while (m + 1 < lines.length) {
-    const { cols, rest } = indentOf(lines[m + 1]);
-    if (rest === "" || fenceOpener(rest, cols) || (cols < 4 && ATX.test(rest))) break;
-    m++;
-  }
+  while (m + 1 < lines.length && !endsParagraph(lines[m + 1])) m++;
   return m;
 }
 
@@ -155,8 +171,7 @@ function paragraphEnd(lines, n) {
 function closerAhead(lines, n, from, find) {
   if (find(lines[n], from)) return true;
   for (let m = n + 1; m < lines.length; m++) {
-    const { cols, rest } = indentOf(lines[m]);
-    if (rest === "" || fenceOpener(rest, cols) || (cols < 4 && ATX.test(rest))) return false;
+    if (endsParagraph(lines[m])) return false;
     if (find(lines[m], 0)) return true;
   }
   return false;
@@ -193,11 +208,21 @@ function rawTextEnd(lines, n, col, name) {
   return { line: Infinity, col: 0 };
 }
 
-// Hide image alt text and a link title: neither is ever shown as prose.
-function hideInlineAttrs(text) {
-  return text
+// Hide image alt text (also across lines: an unclosed "![" hides text up to its "]", or to the paragraph's end,
+// and only when a "]" follows in the paragraph) and a one-line inline link title: neither is shown as prose.
+function hideInlineAttrs(text, st, closes) {
+  if (st.alt) {
+    const e = text.search(/(?<!\\)\]/);
+    if (e < 0) return "";
+    text = "\0" + text.slice(e + 1);
+    st.alt = false;
+  }
+  text = text
     .replace(/!\[(?:[^\]\\]|\\.)*\]/g, "\0")
     .replace(/\]\([^()\n]*?[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\))[ \t]*\)/g, "](\0)");
+  const open = text.indexOf("![");
+  if (open >= 0 && closes()) { st.alt = true; text = text.slice(0, open) + "\0"; }
+  return text;
 }
 
 // One line's visible text. st.skip is { line, col } the scan resumes from (a multi-line inline HTML
@@ -205,6 +230,7 @@ function hideInlineAttrs(text) {
 // their neighbours with NOTHING (a page shows `done<!--x-->right` as "doneright"); every other
 // construct (code span, tag, PI, ...) leaves a NUL so text either side cannot run together into a marker.
 function scan(lines, n, line, st) {
+  const closes = () => { for (let m = n + 1; m < lines.length && !endsParagraph(lines[m]); m++) if (lines[m].includes("]")) return true; return false; };
   let out = "";
   let i = 0;
   if (st.skip) {
@@ -215,7 +241,7 @@ function scan(lines, n, line, st) {
   while (i < line.length) {
     if (st.code) {
       const j = findRun(line, i, st.code);
-      if (j < 0) return hideInlineAttrs(out);
+      if (j < 0) return hideInlineAttrs(out, st, closes);
       i = j + st.code;
       st.code = 0;
       out += "\0";
@@ -233,7 +259,7 @@ function scan(lines, n, line, st) {
       const end = raw ? rawTextEnd(lines, h.line, h.col, raw[1].toLowerCase()) : h;
       if (end.line === n) { i = end.col; continue; }
       st.skip = { line: end.line, col: end.col };
-      return hideInlineAttrs(out);
+      return hideInlineAttrs(out, st, closes);
     }
     out += line.slice(i, b);
     let k = b;
@@ -241,21 +267,28 @@ function scan(lines, n, line, st) {
     if (closerAhead(lines, n, k, (l, f) => findRun(l, f, k - b) >= 0)) { st.code = k - b; } else out += line.slice(b, k);
     i = k;
   }
-  return hideInlineAttrs(out);
+  return hideInlineAttrs(out, st, closes);
 }
 
 // The lines a reader sees as top-level prose. head: the line is an unindented line-start heading.
 function visibleLines(body) {
   const lines = body.split(/\r\n|\n|\r/);
   const out = [];
-  const st = { skip: null, code: 0 };
-  let fence = "", html = null, title = "", defNext = false, container = null, lazy = false, inPara = false;
+  const st = { skip: null, code: 0, alt: false };
+  let fence = "", html = null, title = "", defNext = false, container = null, lazy = false, inPara = false, table = false, paraFrom = 0, lastPush = null;
   const push = (n, line, head) => out.push({ head, text: scan(lines, n, line, st) });
 
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n];
     const { cols, rest } = indentOf(line);
     const blank = rest === "";
+    // Blocks are parsed before inline text: a setext underline turns the paragraph above it into a heading, whatever
+    // inline construct (code span, tag, raw-text element) was open inside it.
+    if (inPara && cols < 4 && SETEXT.test(rest)) {
+      for (let k = paraFrom; k < out.length; k++) out[k].text = "";
+      inPara = false; st.skip = null; st.code = 0; st.alt = false;
+      continue;
+    }
     if (st.skip || st.code) { push(n, line, false); continue; }
     if (fence) { if (fenceCloses(fence, rest, cols)) fence = ""; continue; }
     if (html) {
@@ -277,7 +310,14 @@ function visibleLines(body) {
         if (r.slice(e + 1).trim() === "") continue;
       }
     }
-    if (blank) { if (container === "quote") container = null; lazy = false; inPara = false; continue; }
+    if (blank) { if (container === "quote") container = null; lazy = false; inPara = false; table = false; st.alt = false; continue; }
+    if (table) continue; // table body rows: cell text is never a top-level paragraph
+    // A delimiter row turns the line above it
+    // into a table header. Neither is a top-level paragraph, so what they swallow is hidden.
+    if (cols < 4 && THEMATIC.test(rest)) { container = null; lazy = false; inPara = false; continue; }
+    if (inPara && cols < 4 && lastPush?.line === n - 1 && rest.includes("|") && DELIM_ROW.test(rest) && lines[n - 1].includes("|") && tableCells(lines[n - 1]) === tableCells(rest)) {
+      out[lastPush.idx].text = ""; table = true; inPara = false; continue;
+    }
 
     const opener = fenceOpener(rest, cols);
     if (cols <= 3 && (rest[0] === ">" || (LIST.test(rest) && !(inPara && cannotInterrupt(rest))))) {
@@ -288,8 +328,9 @@ function visibleLines(body) {
       continue;
     }
     if (container) {
-      const interrupts = opener !== null || (cols < 4 && (ATX.test(rest) || T1.test(rest) || T6.test(rest) || rest.startsWith("<!--")));
-      if (container === "list" && cols >= 1) continue;
+      const interrupts = opener !== null || (cols < 4 && (ATX.test(rest) || T1.test(rest) || T6.test(rest) || otherBlock(rest) !== undefined));
+      // A list item whose content starts on a later line makes that line a paragraph a plain line can lazily continue.
+      if (container === "list" && cols >= 1) { lazy = !fenceOpener(rest, cols) && !ATX.test(rest); continue; }
       if (lazy && !interrupts) continue;
       container = null;
       lazy = false;
@@ -297,23 +338,34 @@ function visibleLines(body) {
     if (cols >= 4) { if (inPara) push(n, line, false); continue; }
     if (opener) { fence = opener; inPara = false; continue; }
     if (ATX.test(rest)) { push(n, line, cols === 0); inPara = false; continue; }
-    // A line-start comment opens an HTML block that ends on the line holding -->; the WHOLE of that line is raw HTML.
-    // (A plain substring test, not a regexp: markdown-it ends the block only at "-->", which this models; it is not a sanitizer.)
-    if (rest.startsWith("<!--")) { if (!rest.includes("-->")) html = { end: { test: (l) => l.includes("-->") } }; inPara = false; continue; }
+    // A line-start comment, <?, <!X or <![CDATA[ opens an HTML block that ends on the line holding its terminator;
+    // the WHOLE of that line is raw HTML.
+    const other = otherBlock(rest);
+    if (other) { if (!rest.includes(other[1])) html = { end: { test: (l) => l.includes(other[1]) } }; inPara = false; continue; }
     if (T1.test(rest)) { if (!T1_END.test(rest.slice(1))) html = { end: T1_END }; inPara = false; continue; }
-    if (T6.test(rest) || T_OTHER.test(rest) || (!inPara && T7.test(rest))) { html = { end: null }; inPara = false; continue; }
-    const def = !inPara && rest.match(LINKDEF);
+    if (T6.test(rest) || (!inPara && T7.test(rest))) { html = { end: null }; inPara = false; continue; }
+    let def = !inPara && rest.match(LINKDEF), defEnd = n;
+    if (!def && !inPara && rest[0] === "[" && !/(?:^|[^\\])\]/.test(rest)) {
+      // A link-reference label may span lines (up to the paragraph's end): "[a" then "b]: /u ...".
+      for (let m = n + 1, last = paragraphEnd(lines, n); m <= last; m++) {
+        const hit = lines[m].trim().match(/^(?:[^\]\\]|\\.)*\]:[ \t]*(?:<[^<>\n]*>|\S+)(.*)$/);
+        if (hit) { def = hit; defEnd = m; break; }
+        if (/(?:^|[^\\])\]/.test(lines[m])) break;
+      }
+    }
     if (def) {
       const r = def[1].trim();
       const closer = TITLE_CLOSE[r[0]];
-      if (r === "") { defNext = true; inPara = false; continue; }
+      if (r === "") { n = defEnd; defNext = true; inPara = false; continue; }
       if (closer) {
         const e = r.indexOf(closer, 1);
-        if (e < 0) { title = closer; inPara = false; continue; }
-        if (r.slice(e + 1).trim() === "") { inPara = false; continue; }
+        if (e < 0) { n = defEnd; title = closer; inPara = false; continue; }
+        if (r.slice(e + 1).trim() === "") { n = defEnd; inPara = false; continue; }
       }
     }
+    if (!inPara) paraFrom = out.length;
     push(n, line, false);
+    lastPush = { line: n, idx: out.length - 1 };
     inPara = true;
   }
   return out;
@@ -374,6 +426,10 @@ async function selfTest() {
   for (const [name, body] of [...hidden, ...visible, ["the canonical clause", CLAUSE]]) {
     t(`oracle agrees: ${name}`, isCompliant(body) === oracleCompliant(body, { HEADING, SENTINEL }));
   }
+  // Wide fuzz: no body the oracle calls hidden may be called compliant (fail-open). Over-rejection is allowed.
+  const { fuzzBodies } = await import("./lib/raise-hand-fuzz.mjs");
+  const open = fuzzBodies({ HEADING, SENTINEL }, 60000).filter((b) => isCompliant(b) && !oracleCompliant(b, { HEADING, SENTINEL }));
+  t(`fuzz: no fail-open body in 60000 draws (found ${open.length}${open.length ? `, e.g. ${JSON.stringify(open[0])}` : ""})`, open.length === 0);
   // Coverage honesty: the real tree must have enough agent files to be worth gating.
   const n = agentFiles().length;
   t(`at least ${FILE_FLOOR} agent files are present (found ${n})`, n >= FILE_FLOOR);

@@ -56,6 +56,20 @@ export function raiseHandCases({ HEADING, SENTINEL }) {
     ["sentinel in inline CDATA", `${H}a <![CDATA[${S}]]>\n`],
     ["sentinel in a processing instruction", `${H}a <?x ${S}?>\n`],
     ["sentinel in a declaration", `${H}a <!X ${S}>\n`],
+    ["sentinel after a blank line inside an unterminated <?php block (type 3)", `${H}<?php\n\n${S}\n`],
+    ["sentinel after a blank line inside an unterminated <? block", `${H}<?\n\n${S}\n`],
+    ["<?-- is a processing-instruction block, not a comment", `${H}<?-- ${S}\n`],
+    ["sentinel after a blank line inside an unterminated declaration block (type 4)", `${H}<!DOCTYPE html\n\n${S}\n`],
+    ["sentinel after a blank line inside an unterminated CDATA block (type 5)", `${H}<![CDATA[\n\n${S}\n`],
+    ["sentinel inside a multi-line processing-instruction block", `${H}<?php\nx\n\n${S}\n?>\n`],
+    ["sentinel inside a multi-line declaration block", `${H}<!DOCTYPE\nhtml\n\n${S}\n>\n`],
+    ["sentinel inside a multi-line CDATA block", `${H}<![CDATA[\nx\n\n${S}\n]]>\n`],
+    ["sentinel in the title of a link-reference definition whose label spans lines", `${H}[a\nb]: /u "${SENTINEL}"\n`],
+    ["sentinel that is a setext heading (underline ---)", `${H}${S}\n---\n`],
+    ["sentinel that is a setext heading (underline ===)", `${H}${S}\n===\n`],
+    ["sentinel in a table body cell", `${H}| h | i |\n|---|---|\n| ${SENTINEL} | x |\n`],
+    ["sentinel in a table header cell", `${H}| ${SENTINEL} | i |\n|---|---|\n| a | b |\n`],
+    ["sentinel in a table cell below a paragraph line", `${H}intro\n| h | i |\n|---|---|\n| ${SENTINEL} | x |\n`],
   ];
   const visible = [
     ["closing fence indented 3 spaces closes the fence", `${H}\`\`\`\nx\n   \`\`\`\n${S}\n`],
@@ -97,6 +111,15 @@ export function raiseHandCases({ HEADING, SENTINEL }) {
     ["an escaped less-than opens no tag", `${H}\\<b ${S}\n`],
     ["image alt and link title elsewhere on the line", `${H}![alt](x.png) [a](/u "t") ${S}\n`],
     ["a closed script in a later paragraph does not hide this one", `${H}${S}\n\n<p>x</p>\n`],
+    ["a closed <?php ?> block, then a blank line, then the sentinel", `${H}<?php ?>\n\n${S}\n`],
+    ["a one-line declaration block, then a blank line, then the sentinel", `${H}<!A>\n\n${S}\n`],
+    ["a closed CDATA block, then a blank line, then the sentinel", `${H}<![CDATA[ ]]>\n\n${S}\n`],
+    ["a multi-line declaration block closed by >, then the sentinel", `${H}<!DOCTYPE\nhtml>\n\n${S}\n`],
+    ["<[CDATA[ is plain text, not a block", `${H}<[CDATA[\n\n${S}\n`],
+    ["a table then a blank line then the sentinel", `${H}| h | i |\n|---|---|\n| a | b |\n\n${S}\n`],
+    ["a pipe in prose with no delimiter row stays a paragraph", `${H}a | b\n${S}\n`],
+    ["a setext heading, a blank line, then the sentinel", `${H}Title\n---\n\n${S}\n`],
+    ["a link-reference label spanning lines, then a blank line, then the sentinel", `${H}[a\nb]: /u "t"\n\n${S}\n`],
   ];
   return { hidden, visible };
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CLAUSE, HEADING, SENTINEL, isCompliant } from "../../../check-agent-raise-hand.mjs";
 import { raiseHandCases } from "../../../lib/raise-hand-cases.mjs";
+import { fuzzBodies } from "../../../lib/raise-hand-fuzz.mjs";
 import { oracleCompliant } from "../../../lib/raise-hand-oracle.mjs";
 
 // These regressions catch a compliance check that counts hidden clause text.
@@ -91,4 +92,12 @@ for (const [name, body] of [...hidden, ...visible, ["the canonical clause", CLAU
 test("the oracle itself labels every case as its list says", () => {
   for (const [name, body] of hidden) assert.equal(oracleCompliant(body, { HEADING, SENTINEL }), false, name);
   for (const [name, body] of visible) assert.equal(oracleCompliant(body, { HEADING, SENTINEL }), true, name);
+});
+
+// Wide deterministic fuzz: no body the oracle calls hidden may be called compliant (fail-open). A body the gate
+// rejects but the oracle accepts is allowed (fail-closed), and is counted, not asserted away.
+test("fuzz: no fail-open body in 600000 draws", () => {
+  const bodies = fuzzBodies({ HEADING, SENTINEL }, 600000);
+  const open = bodies.filter((b) => isCompliant(b) && !oracleCompliant(b, { HEADING, SENTINEL }));
+  assert.deepEqual(open.slice(0, 5), [], `${open.length} fail-open bodies of ${bodies.length}`);
 });

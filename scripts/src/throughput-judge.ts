@@ -1,6 +1,8 @@
 /**
  * The parallel-collapse judge for `throughput-bench.ts`, kept free of timing so
- * it can be proved against fixtures on every run.
+ * it can be proved against fixtures on every run. Two rules live here: the
+ * #2485 pooled rule (`judgePairs`, reported) and the starved-pair rule
+ * (`judgeRun`, the gate since 2026-11-22).
  *
  * WHY PAIRS (BUILD_BACKLOG, "Decision-throughput saturation gate fails about
  * one in five hosted macOS slice-4 jobs", 2026-11-21). The gate used to compare
@@ -15,6 +17,10 @@
  * bracketed by single-core windows taken on either side of it. Pair i judges
  * P_i against the HIGHER of its two brackets, so a slow single-core window can
  * never make a parallel window look better than it is.
+ *
+ * SUPERSEDED AS THE GATE ON 2026-11-22 by the starved-pair rule further down (`judgeRun`). `judgePairs` and its
+ * fixtures stay: they are the parent gate's rule, still run as a self-test and printed on every run as "what the
+ * #2485 rule would have said", so the two can be compared on real hosts. The paragraphs below describe it as it was.
  *
  * THE POOLED-THROUGHPUT CONTRACT. The gate FAILS when the pooled ratio
  * — Σ parallel / Σ bracket, over all pairs — is ≤ 1: the parallel windows taken
@@ -111,7 +117,7 @@ export function judgePairs(singles: readonly number[], parallels: readonly numbe
   };
 }
 
-interface Fixture {
+interface PooledFixture {
   name: string;
   singles: number[];
   parallels: number[];
@@ -127,7 +133,7 @@ interface Fixture {
  * run predates moving the single-core windows into a worker, so its S rates
  * were taken on the main thread); the rest are constructed edges.
  */
-export const JUDGE_FIXTURES: readonly Fixture[] = [
+export const POOLED_FIXTURES: readonly PooledFixture[] = [
   {
     name: "recorded: workers serialised on one fair ticket lock (--inject=lock) — contention drags every pair",
     singles: [1404, 1620, 1143, 1765],
@@ -186,10 +192,356 @@ export const JUDGE_FIXTURES: readonly Fixture[] = [
   },
 ];
 
-/** Returns failure messages; empty means the judge classified every fixture correctly. */
-export function judgeSelfTest(): string[] {
+/*
+ * ───────────────────────── THE STARVED-PAIR RULE (2026-11-22) ─────────────────────────
+ *
+ * What the pooled rule above could not do. PR #2516's slice-4 job 137084524010 (run 44982070185) failed it at 1.00x
+ * pooled. Its BENCH-RECORD shows every parallel window stalled 51.2–66.9% (ops slower than 10x the single-core p50,
+ * p99 ≈ 65 ms against a p50 of 0.71 ms), and S1 stalled 31.9%. The same head's next run passed. Pooling cannot help
+ * when every window in the run is starved: there is no clean window left to outvote the starved ones. And pooling
+ * did the opposite of what is wanted on a CLEAN collapse: `--inject=intermittent-lock:2` (one shared lock in P2 only,
+ * stalled 2.9%, 0.67x) passed at 2.41x pooled.
+ *
+ * The rule. Each pair attempt is three windows (the S before, the P, the S after), each with the share of its time
+ * lost to stalls. An attempt is STARVED when any of its three windows lost more than `STARVED_STALL_PCT` of its time;
+ * otherwise it is CLEAN. Then:
+ *
+ *   • A clean attempt is a measurement and is judged as it stands: P ≤ max(S before, S after) is a collapse, and ONE
+ *     clean collapse fails the run. No outvoting — contention that a clean window shows is not excused by another
+ *     window gaining.
+ *   • A starved attempt is NOT a measurement of the code. It is never judged as a pass and never as a collapse; its
+ *     slot is re-measured (`P S`, bracketed by the last single-core window and a fresh one), up to
+ *     `MAX_REMEASURES` extra attempts per run, shared across slots.
+ *   • A slot still starved when the budget runs out fails the run as HOST-STARVED (inconclusive), labelled as such.
+ *     A run never passes on a starved measurement.
+ *   • Every slot clean and none collapsed: the run passes (the pooled ratio over the clean attempts is then > 1 by
+ *     construction, and is still checked).
+ *
+ * Why this cannot pass a real collapse. Contention present in a window either leaves the window clean — and then
+ * that window's collapse fails the run outright (`--inject=lock`: stalled 0.9–9.0%, 0.62–0.71x) — or makes it look
+ * starved, in which case the slot is re-measured, the contention recurs, and the slot either collapses clean or
+ * exhausts the budget starved: FAIL either way. The only path to PASS is a clean attempt in every slot, each beating
+ * the higher of its two single-core brackets. The stated limit: an in-code cause that shows ONLY in a window that
+ * also looks starved, and is gone when that slot is re-measured, passes. The parent rule passed that case too (and
+ * passed a clean intermittent collapse besides), so the rule is strictly no looser.
+ */
+
+/**
+ * A window that lost more than this share of its wall time to stalls (ops slower than 10x the single-core p50) is
+ * starved. Where the number came from (`--seconds=2`, 4 cores): the cloud-lane container on 2026-11-22 recorded every
+ * clean window at 0–4.0% across five plain runs, and the lock windows of three `--inject=lock` and five
+ * `--inject=intermittent-lock` runs at 0.9–9.0% (so a serialised window reads CLEAN and its collapse is judged;
+ * one that read starved would be re-measured, recur, and fail anyway); hosted macOS slice 4 recorded its clean
+ * single-core windows at 0–3.8% in job 137084524010; the starved windows of that job sat at 31.9% (S1) and 51.2–66.9%
+ * (P1–P3), and `--inject=host-stall:1` put P1 at 84.2%. 20% is five times the highest clean window, twice the highest lock window, and
+ * below the lowest starved one.
+ */
+export const STARVED_STALL_PCT = 20;
+
+/**
+ * Extra pair attempts per run, shared across slots: one per default pair. Each costs two windows (P, S), so at
+ * `--seconds=2` the worst case adds 3 × 2 × 2 s = 12 s to the 7 × 2 s schedule.
+ */
+export const MAX_REMEASURES = 3;
+
+export interface WindowMeasure {
+  /** Decisions per second (aggregate for a parallel window). */
+  rate: number;
+  /** Share of the window's wall time lost to stalls, in percent. */
+  stalledPct: number;
+}
+
+export interface PairAttempt {
+  /** 1-based pair slot this attempt measures. */
+  slot: number;
+  before: WindowMeasure;
+  parallel: WindowMeasure;
+  after: WindowMeasure;
+}
+
+function checkWindow(w: WindowMeasure, what: string): void {
+  if (!Number.isFinite(w.rate) || w.rate < 0) throw new Error(`${what}: rate ${w.rate} is not a finite non-negative number`);
+  // An unreadable stall figure is an unreadable measurement: refused, never read as clean.
+  if (!Number.isFinite(w.stalledPct) || w.stalledPct < 0 || w.stalledPct > 100) {
+    throw new Error(`${what}: stalled share ${w.stalledPct} is not a percentage`);
+  }
+}
+
+/** True when any of the attempt's three windows lost more than STARVED_STALL_PCT of its time. */
+export function attemptStarved(a: PairAttempt): boolean {
+  return [a.before, a.parallel, a.after].some((w) => w.stalledPct > STARVED_STALL_PCT);
+}
+
+/** Slots whose latest attempt is starved, ascending: what the bench re-measures next. */
+export function slotsToRemeasure(attempts: readonly PairAttempt[]): number[] {
+  const latest = new Map<number, PairAttempt>();
+  for (const a of attempts) latest.set(a.slot, a);
+  return [...latest.values()].filter(attemptStarved).map((a) => a.slot).sort((x, y) => x - y);
+}
+
+export interface RunVerdict {
+  /** The clean attempt judged for each slot that has one, in slot order. */
+  judged: PairJudgement[];
+  /** Slots with no clean attempt: never measured, only starved. */
+  starvedSlots: number[];
+  /** Attempts beyond the first per slot. */
+  remeasured: number;
+  collapsedPairs: number;
+  /** Σ parallel / Σ reference over the judged (clean) attempts; 0 when none. */
+  pooledRatio: number;
+  fail: boolean;
+  /** "collapse": a clean pair did not beat one core. "host-starved": no collapse seen, but some slot never measured clean. */
+  reason: "pass" | "collapse" | "host-starved";
+  /** The #2485 pooled rule on each slot's FIRST attempt, stall ignored: what the parent gate would have said. */
+  parentRuleFails: boolean;
+  /** The pre-2026-11-21 rule (P1 against S0 alone, first attempt). */
+  firstPairOnlyRuleFails: boolean;
+}
+
+/**
+ * Judge a run of `slotCount` pair slots from its attempts in measurement order. Fail-closed on malformed input: a
+ * slot with no attempt, an attempt after a clean one (that would be re-rolling a measurement), more re-measures than
+ * the budget, or an unreadable rate or stall share is refused, not judged.
+ */
+export function judgeRun(attempts: readonly PairAttempt[], slotCount: number): RunVerdict {
+  if (!Number.isInteger(slotCount) || slotCount < 1) throw new Error(`judgeRun: slotCount ${slotCount} must be a positive integer`);
+  const bySlot = new Map<number, PairAttempt[]>();
+  for (const a of attempts) {
+    if (!Number.isInteger(a.slot) || a.slot < 1 || a.slot > slotCount) throw new Error(`judgeRun: slot ${a.slot} is outside 1..${slotCount}`);
+    checkWindow(a.before, `slot ${a.slot} single-core before`);
+    checkWindow(a.parallel, `slot ${a.slot} parallel`);
+    checkWindow(a.after, `slot ${a.slot} single-core after`);
+    const list = bySlot.get(a.slot) ?? [];
+    if (list.length > 0 && !attemptStarved(list[list.length - 1])) {
+      throw new Error(`judgeRun: slot ${a.slot} was re-measured after a clean attempt — a clean measurement is judged, not re-rolled`);
+    }
+    list.push(a);
+    bySlot.set(a.slot, list);
+  }
+  for (let slot = 1; slot <= slotCount; slot++) {
+    if (!bySlot.has(slot)) throw new Error(`judgeRun: slot ${slot} has no attempt`);
+  }
+  const remeasured = attempts.length - slotCount;
+  if (remeasured > MAX_REMEASURES) throw new Error(`judgeRun: ${remeasured} re-measures exceed the budget of ${MAX_REMEASURES}`);
+
+  const judged: PairJudgement[] = [];
+  const starvedSlots: number[] = [];
+  for (let slot = 1; slot <= slotCount; slot++) {
+    const clean = bySlot.get(slot)!.find((a) => !attemptStarved(a));
+    if (!clean) {
+      starvedSlots.push(slot);
+      continue;
+    }
+    const reference = Math.max(clean.before.rate, clean.after.rate);
+    judged.push({
+      pair: slot,
+      singleBefore: clean.before.rate,
+      singleAfter: clean.after.rate,
+      reference,
+      parallel: clean.parallel.rate,
+      ratio: reference > 0 ? clean.parallel.rate / reference : 0,
+      collapsed: clean.parallel.rate <= reference,
+    });
+  }
+  const collapsedPairs = judged.filter((p) => p.collapsed).length;
+  const sumParallel = judged.reduce((a, p) => a + p.parallel, 0);
+  const sumReference = judged.reduce((a, p) => a + p.reference, 0);
+  const pooledRatio = sumReference > 0 ? sumParallel / sumReference : 0;
+  const reason: RunVerdict["reason"] =
+    collapsedPairs > 0 || (judged.length > 0 && sumParallel <= sumReference) ? "collapse" : starvedSlots.length > 0 ? "host-starved" : "pass";
+
+  const first = Array.from({ length: slotCount }, (_, i) => bySlot.get(i + 1)![0]);
+  const parent = judgePairs([first[0].before.rate, ...first.map((a) => a.after.rate)], first.map((a) => a.parallel.rate));
+  return {
+    judged,
+    starvedSlots,
+    remeasured,
+    collapsedPairs,
+    pooledRatio,
+    fail: reason !== "pass",
+    reason,
+    parentRuleFails: parent.fail,
+    firstPairOnlyRuleFails: parent.firstPairOnlyRuleFails,
+  };
+}
+
+/** Build the main schedule's attempts (S0 P1 S1 … Pk Sk) from per-window rates and stall shares. */
+export function scheduleAttempts(singles: readonly WindowMeasure[], parallels: readonly WindowMeasure[]): PairAttempt[] {
+  if (singles.length !== parallels.length + 1) throw new Error(`scheduleAttempts: ${parallels.length} parallel windows need ${parallels.length + 1} single-core windows`);
+  return parallels.map((parallel, i) => ({ slot: i + 1, before: singles[i], parallel, after: singles[i + 1] }));
+}
+
+interface RunFixture {
+  name: string;
+  slots: number;
+  attempts: PairAttempt[];
+  /** Slots the bench must re-measure next, given these attempts. */
+  expectRemeasure: number[];
+  expectReason: RunVerdict["reason"];
+  /** What the #2485 pooled rule said on the first attempts (the parent's verdict, for the record). */
+  expectParentRuleFails: boolean;
+}
+
+const w = (rate: number, stalledPct: number): WindowMeasure => ({ rate, stalledPct });
+
+/** PR #2516, job 137084524010, run 44982070185, 2026-11-22T04:04:45Z — the failure this rule exists for. */
+const RECORD_2516 = scheduleAttempts(
+  [w(1264, 3.8), w(495, 31.9), w(1298, 0), w(1267, 1.6)],
+  [w(1299, 66.9), w(1123, 65.5), w(1429, 51.2)],
+);
+
+/**
+ * Fixtures for the starved-pair rule. "recorded" rates and stall shares were printed by this bench (BENCH-RECORD);
+ * the clean re-measures appended to RECORD_2516 are the cloud-lane container's plain run of 2026-11-22 (P 5157/5823/
+ * 5513 at 3.2/2.1/2.5% stalled, S 1518/1509/1576), standing in for the hosted re-run that passed. The rest are
+ * constructed edges.
+ */
+export const RUN_FIXTURES: readonly RunFixture[] = [
+  {
+    name: "recorded: PR #2516 slice 4 — every pair starved: re-measure all three, never a collapse verdict, and with no re-measure yet it cannot pass",
+    slots: 3,
+    attempts: RECORD_2516,
+    expectRemeasure: [1, 2, 3],
+    expectReason: "host-starved",
+    expectParentRuleFails: true,
+  },
+  {
+    name: "recorded: PR #2516 slice 4, then each slot re-measured clean and gaining — PASS on clean pairs only",
+    slots: 3,
+    attempts: [
+      ...RECORD_2516,
+      { slot: 1, before: w(1267, 1.6), parallel: w(5157, 3.2), after: w(1518, 0.6) },
+      { slot: 2, before: w(1518, 0.6), parallel: w(5823, 2.1), after: w(1509, 0.8) },
+      { slot: 3, before: w(1509, 0.8), parallel: w(5513, 2.5), after: w(1576, 0) },
+    ],
+    expectRemeasure: [],
+    expectReason: "pass",
+    expectParentRuleFails: true,
+  },
+  {
+    name: "constructed: PR #2516 slice 4 with every re-measure starved too — FAIL as host-starved, not a pass",
+    slots: 3,
+    attempts: [
+      ...RECORD_2516,
+      { slot: 1, before: w(1267, 1.6), parallel: w(4000, 45), after: w(1300, 2) },
+      { slot: 2, before: w(1300, 2), parallel: w(4100, 38), after: w(1310, 1) },
+      { slot: 3, before: w(1310, 1), parallel: w(3900, 41), after: w(1290, 3) },
+    ],
+    expectRemeasure: [1, 2, 3],
+    expectReason: "host-starved",
+    expectParentRuleFails: true,
+  },
+  {
+    name: "recorded: --inject=lock (fair ticket lock in every window, 2026-11-22) — lock windows read CLEAN, so every pair is a judged collapse",
+    slots: 3,
+    attempts: scheduleAttempts([w(1628, 0), w(1602, 0), w(1495, 1.1), w(1661, 0)], [w(1104, 2.4), w(1096, 3), w(1073, 0.9)]),
+    expectRemeasure: [],
+    expectReason: "collapse",
+    expectParentRuleFails: true,
+  },
+  {
+    name: "constructed: --inject=lock on a host where the lock wait reads as a stall — re-measured, the lock recurs, budget spent: still FAIL",
+    slots: 3,
+    attempts: [
+      ...scheduleAttempts([w(1600, 0), w(1600, 0), w(1600, 0), w(1600, 0)], [w(1050, 90), w(1050, 90), w(1050, 90)]),
+      { slot: 1, before: w(1600, 0), parallel: w(1050, 90), after: w(1600, 0) },
+      { slot: 2, before: w(1600, 0), parallel: w(1050, 90), after: w(1600, 0) },
+      { slot: 3, before: w(1600, 0), parallel: w(1050, 90), after: w(1600, 0) },
+    ],
+    expectRemeasure: [1, 2, 3],
+    expectReason: "host-starved",
+    expectParentRuleFails: true,
+  },
+  {
+    name: "recorded: --inject=intermittent-lock:2 (2026-11-22) — P2 clean at 2.9% stalled and 0.67x: ONE clean collapse fails, no outvoting (the parent passed it at 2.41x pooled)",
+    slots: 3,
+    attempts: scheduleAttempts([w(1619, 0.4), w(1690, 0), w(1669, 0), w(1614, 0.6)], [w(5505, 2.4), w(1140, 2.9), w(5525, 1.5)]),
+    expectRemeasure: [],
+    expectReason: "collapse",
+    expectParentRuleFails: false,
+  },
+  {
+    name: "recorded: --inject=host-stall:1 (2026-11-22) — P1 starved at 84.2%: P1 is re-measured, not judged and not outvoted",
+    slots: 3,
+    attempts: scheduleAttempts([w(1505, 0), w(1531, 2.4), w(1486, 0), w(1511, 0.5)], [w(962, 84.2), w(5004, 3), w(5241, 1.5)]),
+    expectRemeasure: [1],
+    expectReason: "host-starved",
+    expectParentRuleFails: false,
+  },
+  {
+    name: "constructed: a clean collapse beside a starved slot fails as a COLLAPSE — evidence of contention is not held back for a re-measure (the parent passed it at 1.48x pooled)",
+    slots: 3,
+    attempts: scheduleAttempts([w(1600, 0), w(1600, 0), w(1600, 0), w(1600, 0)], [w(1200, 2), w(900, 70), w(5000, 2)]),
+    expectRemeasure: [2],
+    expectReason: "collapse",
+    expectParentRuleFails: false,
+  },
+  {
+    name: "edge: a starved single-core bracket starves the attempt — a low reference cannot make a parallel window pass",
+    slots: 1,
+    attempts: scheduleAttempts([w(300, 60), w(310, 55)], [w(1400, 2)]),
+    expectRemeasure: [1],
+    expectReason: "host-starved",
+    expectParentRuleFails: false,
+  },
+  {
+    name: "edge: stalled exactly at the threshold is clean (> starves), and P equal to its bracket is collapse (≤)",
+    slots: 1,
+    attempts: scheduleAttempts([w(1000, STARVED_STALL_PCT), w(1000, 0)], [w(1000, STARVED_STALL_PCT)]),
+    expectRemeasure: [],
+    expectReason: "collapse",
+    expectParentRuleFails: true,
+  },
+];
+
+function runSelfTest(): string[] {
   const failures: string[] = [];
-  for (const f of JUDGE_FIXTURES) {
+  for (const f of RUN_FIXTURES) {
+    let v: RunVerdict;
+    try {
+      v = judgeRun(f.attempts, f.slots);
+    } catch (error) {
+      failures.push(`${f.name}: refused — ${String(error)}`);
+      continue;
+    }
+    const again = slotsToRemeasure(f.attempts);
+    if (v.reason !== f.expectReason) failures.push(`${f.name}: reason=${v.reason}, expected ${f.expectReason}`);
+    if (v.fail !== (f.expectReason !== "pass")) failures.push(`${f.name}: fail=${v.fail} disagrees with reason ${v.reason}`);
+    if (JSON.stringify(again) !== JSON.stringify(f.expectRemeasure)) failures.push(`${f.name}: re-measure ${JSON.stringify(again)}, expected ${JSON.stringify(f.expectRemeasure)}`);
+    if (v.parentRuleFails !== f.expectParentRuleFails) failures.push(`${f.name}: parentRuleFails=${v.parentRuleFails}, expected ${f.expectParentRuleFails}`);
+  }
+  const clean = w(1500, 0);
+  const malformed: Array<[string, PairAttempt[], number]> = [
+    ["a slot with no attempt", scheduleAttempts([clean, clean], [w(3000, 0)]), 2],
+    ["an unreadable stall share", [{ slot: 1, before: clean, parallel: w(3000, Number.NaN), after: clean }], 1],
+    ["a stall share above 100%", [{ slot: 1, before: clean, parallel: w(3000, 101), after: clean }], 1],
+    ["a negative rate", [{ slot: 1, before: w(-1, 0), parallel: w(3000, 0), after: clean }], 1],
+    ["a re-measure after a clean attempt (re-rolling)", [{ slot: 1, before: clean, parallel: w(1000, 0), after: clean }, { slot: 1, before: clean, parallel: w(3000, 0), after: clean }], 1],
+    [
+      "more re-measures than the budget",
+      Array.from({ length: MAX_REMEASURES + 2 }, () => ({ slot: 1, before: clean, parallel: w(3000, 90), after: clean })),
+      1,
+    ],
+  ];
+  for (const [what, attempts, slots] of malformed) {
+    let threw = false;
+    try {
+      judgeRun(attempts, slots);
+    } catch {
+      threw = true;
+    }
+    if (!threw) failures.push(`starved-pair rule: ${what} was judged instead of refused`);
+  }
+  return failures;
+}
+
+/** Malformed inputs each judge must refuse (reported by the bench's self-test line). */
+export const MALFORMED_INPUTS = 5 + 6;
+
+/** Returns failure messages; empty means both judges classified every fixture correctly. */
+export function judgeSelfTest(): string[] {
+  const failures: string[] = [...runSelfTest()];
+  for (const f of POOLED_FIXTURES) {
     const v = judgePairs(f.singles, f.parallels);
     if (v.fail !== f.expectFail) failures.push(`${f.name}: fail=${v.fail}, expected ${f.expectFail}`);
     if (v.mixed !== f.expectMixed) failures.push(`${f.name}: mixed=${v.mixed}, expected ${f.expectMixed}`);

@@ -29,14 +29,23 @@
  * `throughput-judge.ts` holds the rule
  * and the fixtures that prove it, and runs them before every measurement.
  *
+ * Why starved pairs are re-measured (2026-11-22, PR #2516 slice 4, job 137084524010): bracketing and pooling did
+ * not help a run in which EVERY parallel window was starved (51–67% of each lost to stalls, S1 32%) — it failed at
+ * 1.00x pooled and passed on the next run of the same head. And pooling outvoted a clean in-code collapse
+ * (`--inject=intermittent-lock:2`, 0.67x, passed at 2.41x pooled). Now each window's stalled share decides whether
+ * it is a measurement at all: a pair with any window over `STARVED_STALL_PCT` is re-measured (`P S`, at most
+ * `MAX_REMEASURES` per run), never judged; one CLEAN collapse fails the run; a slot never measured clean fails it
+ * as HOST-STARVED (inconclusive). See throughput-judge.ts, the starved-pair rule.
+ *
  * Demonstration modes, never on by default: `--inject=lock` (every thread
  * serialised on one fair ticket lock in every window: must FAIL),
- * `--inject=intermittent-lock:<pair>` (the same lock in one P window only) and
- * `--inject=host-stall:<pair>` (busy threads over one P window). The last two
- * give the same kind of mixed result — one pair collapses, the others gain —
- * from causes inside and outside the process, which is why a mixed result is
- * reported as MIXED WINDOWS with its cause NOT determined. `--self-test` runs
- * the self-tests only.
+ * `--inject=intermittent-lock:<pair>` (the same lock in one pair slot only,
+ * re-measures included: must FAIL — its window reads clean, so its collapse is
+ * judged and not outvoted), `--inject=host-stall:<pair>` (busy threads over
+ * that slot's first parallel window: it reads starved, is re-measured, and the
+ * run passes on clean pairs) and `--inject=host-stall-persistent:<pair>` (busy
+ * threads over every attempt at that slot: must FAIL as host-starved, and is the
+ * worst-case runtime). `--self-test` runs the self-tests only.
  *
  * WHAT THIS MEASURES, stated plainly so a number from it is never quoted as
  * more than it is: the in-memory decision core only — `SignalGridCore.demo()`
@@ -59,11 +68,13 @@
  *     Measured headroom today is several thousand times this floor — the gate
  *     is a collapse detector (a sync network call, an O(n²) blowup), not a
  *     performance target, and it is set where it cannot flake on a busy runner.
- *   • No parallel collapse: N saturated cores must beat one core — pooled over
- *     the bracketed pairs, each P judged against the higher of the S windows on
- *     either side of it. Gaining nothing from N cores is consistent with
- *     contention on shared state, and it fails on any machine; the rates do not
- *     establish the cause (see throughput-judge.ts, the pooled contract).
+ *   • No parallel collapse: N saturated cores must beat one core in EVERY
+ *     clean bracketed pair, each P judged against the higher of the S windows
+ *     on either side of it. Gaining nothing from N cores is consistent with
+ *     contention on shared state, and it fails on any machine. A pair whose
+ *     windows were starved is re-measured, never judged, and a slot that never
+ *     measures clean fails as host-starved (see throughput-judge.ts, the
+ *     starved-pair rule).
  *   • Determinism under concurrency: every worker must produce byte-identical
  *     verdicts to the single-threaded pass. Same input, same output, no matter
  *     how many threads are evaluating at once. This is the assertion worth
@@ -83,6 +94,8 @@
  *   pnpm run bench:decision-throughput
  *   pnpm run bench:decision-throughput -- --seconds=5 --workers=4 --pairs=3
  *   pnpm run bench:decision-throughput -- --seconds=2 --inject=lock   # must FAIL
+ *   pnpm run bench:decision-throughput -- --seconds=2 --inject=intermittent-lock:2   # must FAIL
+ *   pnpm run bench:decision-throughput -- --seconds=2 --inject=host-stall-persistent:1   # must FAIL (host-starved)
  *   pnpm run bench:decision-throughput -- --self-test
  *
  * Wired into preflight and into both the per-PR and scheduled workflows at
@@ -653,7 +666,7 @@ async function main(): Promise<void> {
     for (const f of selfTestFailures) console.error(`FAIL: ${f}`);
     console.log(
       selfTestFailures.length === 0
-        ? `Throughput-bench self-test: collapse judge (${judge.JUDGE_FIXTURES.length} fixtures, 5 malformed inputs) and determinism gate (${FIELD_MUTATIONS.length} single-field timed-window divergences fail, control passes, unclassified field refused) and worker pool (failure after readiness rejects the window and tears down, control resolves) and worker entry (strips cleanly under strip-only, parameter-property control rejected) classified correctly.`
+        ? `Throughput-bench self-test: collapse judge (${judge.RUN_FIXTURES.length} starved-pair and ${judge.POOLED_FIXTURES.length} pooled-rule fixtures, ${judge.MALFORMED_INPUTS} malformed inputs) and determinism gate (${FIELD_MUTATIONS.length} single-field timed-window divergences fail, control passes, unclassified field refused) and worker pool (failure after readiness rejects the window and tears down, control resolves) and worker entry (strips cleanly under strip-only, parameter-property control rejected) classified correctly.`
         : `Throughput-bench self-test FAILED: ${selfTestFailures.length} problem(s).`,
     );
     process.exitCode = selfTestFailures.length === 0 ? 0 : 1;
@@ -676,16 +689,18 @@ async function main(): Promise<void> {
   let lockEveryWindow = false;
   let lockPair = 0;
   let hogPair = 0;
+  let hogPersistent = false;
   let divergeWorker = -1;
   if (inject !== undefined) {
-    const hog = /^host-stall:(\d+)$/.exec(inject);
+    const hog = /^host-stall(-persistent)?:(\d+)$/.exec(inject);
     const intermittent = /^intermittent-lock:(\d+)$/.exec(inject);
     if (inject === "lock") {
       lockBuffer = new SharedArrayBuffer(8);
       lockEveryWindow = true;
     }
-    // In-code serialisation exercised in ONE parallel window only: a cause inside the process that produces the same
-    // mixed rates a starved host does. The control that keeps the mixed result neutral.
+    // In-code serialisation in ONE pair slot only — every attempt at that slot, re-measures included, because an
+    // in-code cause recurs when the same code runs again. Its window reads CLEAN (stall 0.9–9.0% measured), so its
+    // collapse is judged and fails the run: the starved-pair rule does not outvote it, unlike the #2485 pooled rule.
     else if (intermittent && Number(intermittent[1]) >= 1 && Number(intermittent[1]) <= pairCount) {
       lockBuffer = new SharedArrayBuffer(8);
       lockPair = Number(intermittent[1]);
@@ -693,9 +708,14 @@ async function main(): Promise<void> {
     // The LAST worker: single-core windows release worker 1 alone, so with more than one worker the divergence is
     // confined to the parallel windows, the condition #2484 says went unchecked.
     else if (inject === "diverge-after-release") divergeWorker = workerCount - 1;
-    else if (hog && Number(hog[1]) >= 1 && Number(hog[1]) <= pairCount) hogPair = Number(hog[1]);
+    // Busy threads over one slot's FIRST parallel window (a transient starved host: its re-measure is clean), or over
+    // every attempt at that slot with `host-stall-persistent` (a host that stays starved: must FAIL as host-starved).
+    else if (hog && Number(hog[2]) >= 1 && Number(hog[2]) <= pairCount) {
+      hogPair = Number(hog[2]);
+      hogPersistent = hog[1] !== undefined;
+    }
     else {
-      console.error(`Invalid --inject=${inject}: expected "lock", "diverge-after-release", "intermittent-lock:<pair 1..${pairCount}>" or "host-stall:<pair 1..${pairCount}>".`);
+      console.error(`Invalid --inject=${inject}: expected "lock", "diverge-after-release", "intermittent-lock:<pair 1..${pairCount}>", "host-stall:<pair 1..${pairCount}>" or "host-stall-persistent:<pair 1..${pairCount}>".`);
       process.exit(1);
     }
   }
@@ -704,7 +724,7 @@ async function main(): Promise<void> {
   console.log(
     `Cores available: ${cores} | workers: ${workerCount} | window: ${seconds}s | schedule: S0` +
       Array.from({ length: pairCount }, (_, i) => ` P${i + 1} S${i + 1}`).join("") +
-      ` (${pairCount} pair${pairCount === 1 ? "" : "s"}, each parallel window bracketed by single-core windows)`,
+      ` (${pairCount} pair${pairCount === 1 ? "" : "s"}, each parallel window bracketed by single-core windows; up to ${judge.MAX_REMEASURES} starved pairs re-measured)`,
   );
   if (inject) {
     console.log(
@@ -715,7 +735,7 @@ async function main(): Promise<void> {
             ? `every thread serialised on one shared lock in P${lockPair} only (intermittent in-code contention)`
           : divergeWorker >= 0
             ? `worker ${divergeWorker + 1}'s verdicts flip from its 100th timed call; its pre-release fingerprint is unchanged`
-            : `${HOG_THREADS_PER_CORE * cores} CPU-hog threads over P${hogPair} only (outside load on the host)`
+            : `${HOG_THREADS_PER_CORE * cores} CPU-hog threads over P${hogPair} ${hogPersistent ? "in every attempt (a host that stays starved)" : "on its first attempt only (a transient starved host)"}`
       }` +
         " — a demonstration run, not a measurement of the core.",
     );
@@ -726,68 +746,116 @@ async function main(): Promise<void> {
   const { signature } = prepare(core, workload);
   const pool = await Pool.start(workerCount, durationMs, lockBuffer, divergeWorker);
 
+  // The parallel-collapse gate is genuinely VACUOUS at one worker — there is no
+  // parallelism to collapse. That is fine; what was not fine is that the summary line
+  // below announced it as one of the gates unconditionally, so a single-core runner
+  // printed "no parallel collapse" for a property that had not been exercised. A check
+  // that did not run must never be reported as a check that passed.
+  const parallelCollapseExercised = workerCount > 1;
+
+  type Parallel = { slot: number; runs: Run[]; releaseNs: bigint; aggregateRate: number; meanWindowMs: number; totalOps: number };
+  /** Every single-core window in measurement order: S0..Sk, then one per re-measure. */
   const singles: Run[] = [];
-  const parallels: Array<{ runs: Run[]; releaseNs: bigint; aggregateRate: number; meanWindowMs: number; totalOps: number }> = [];
+  /** Every parallel window in measurement order: P1..Pk, then the re-measures. */
+  const parallels: Parallel[] = [];
+  /** Each pair attempt as indices into `singles` / `parallels`. */
+  const attemptIdx: Array<{ slot: number; before: number; parallel: number; after: number }> = [];
   const single = async () => (await pool.run(1, lockEveryWindow)).runs[0];
+  const parallelWindow = async (slot: number, firstAttempt: boolean): Promise<Parallel> => {
+    // host-stall models a TRANSIENT starved host (its slot's first attempt only); host-stall-persistent a host that
+    // stays starved; intermittent-lock is an in-code cause, so it recurs whenever its slot is measured.
+    const hogging = slot === hogPair && (firstAttempt || hogPersistent);
+    const hogs = hogging ? startHogs(HOG_THREADS_PER_CORE * cores, durationMs + 250) : [];
+    const { runs, releaseNs } = await pool.run(undefined, lockEveryWindow || slot === lockPair);
+    await Promise.all(hogs.map((h) => h.terminate()));
+    const totalOps = runs.reduce((sum, r) => sum + r.ops, 0);
+    const meanWindowMs = runs.reduce((sum, r) => sum + r.elapsedMs, 0) / runs.length;
+    return { slot, runs, releaseNs, totalOps, meanWindowMs, aggregateRate: totalOps / (meanWindowMs / 1000) };
+  };
+
+  // A stall is an operation slower than 10x the median single-core service time, the median taken over the main
+  // schedule's single-core windows and then fixed for the run. The share of a window lost to stalls decides whether
+  // that window is a measurement at all (judge.STARVED_STALL_PCT); it never excuses a CLEAN collapse.
+  let singleMedianMs = 0;
+  let stallThresholdMs = 0;
+  const singleStalledPct = (s: Run) => Math.min(100, (stalledMs(s.samples, stallThresholdMs) / s.elapsedMs) * 100);
+  const parallelStalledMs = (p: Parallel) => p.runs.reduce((sum, r) => sum + stalledMs(r.samples, stallThresholdMs), 0) / p.runs.length;
+  const parallelStalledPct = (p: Parallel) => Math.min(100, (parallelStalledMs(p) / p.meanWindowMs) * 100);
+  const attempts = () =>
+    attemptIdx.map((a) => ({
+      slot: a.slot,
+      before: { rate: opsPerSec(singles[a.before]), stalledPct: singleStalledPct(singles[a.before]) },
+      parallel: { rate: parallels[a.parallel].aggregateRate, stalledPct: parallelStalledPct(parallels[a.parallel]) },
+      after: { rate: opsPerSec(singles[a.after]), stalledPct: singleStalledPct(singles[a.after]) },
+    }));
+
   try {
     singles.push(await single());
-    for (let pair = 1; pair <= pairCount; pair++) {
-      const hogs = pair === hogPair ? startHogs(HOG_THREADS_PER_CORE * cores, durationMs + 250) : [];
-      const { runs, releaseNs } = await pool.run(undefined, lockEveryWindow || pair === lockPair);
-      await Promise.all(hogs.map((h) => h.terminate()));
-      const totalOps = runs.reduce((sum, r) => sum + r.ops, 0);
-      const meanWindowMs = runs.reduce((sum, r) => sum + r.elapsedMs, 0) / runs.length;
-      parallels.push({ runs, releaseNs, totalOps, meanWindowMs, aggregateRate: totalOps / (meanWindowMs / 1000) });
+    for (let slot = 1; slot <= pairCount; slot++) {
+      parallels.push(await parallelWindow(slot, true));
       singles.push(await single());
+      attemptIdx.push({ slot, before: singles.length - 2, parallel: parallels.length - 1, after: singles.length - 1 });
+    }
+    singleMedianMs = workload.percentile(sortedCopy(singles.flatMap((s) => Array.from(s.samples))), 50);
+    stallThresholdMs = 10 * singleMedianMs;
+    // Re-measure starved slots, bounded: each re-measure is `P S`, bracketed by the last single-core window and a
+    // fresh one. The judge refuses a re-measure of a clean slot, so a clean collapse can never be re-rolled.
+    for (let n = 0; parallelCollapseExercised && n < judge.MAX_REMEASURES; n++) {
+      const todo = judge.slotsToRemeasure(attempts());
+      if (todo.length === 0) break;
+      const before = singles.length - 1;
+      parallels.push(await parallelWindow(todo[0], false));
+      singles.push(await single());
+      attemptIdx.push({ slot: todo[0], before, parallel: parallels.length - 1, after: singles.length - 1 });
     }
   } finally {
     await pool.close();
   }
 
   const singleRates = singles.map(opsPerSec);
-  const verdict = judge.judgePairs(singleRates, parallels.map((p) => p.aggregateRate));
-
-  // A stall is an operation slower than 10x the median single-core service time. Reported only, never asserted and
-  // never used to excuse a pair — the judge alone decides. It describes WHERE time went in a window; it does not tell
-  // outside load on the host from an in-code cause (a lock held across many operations also shows as long gaps).
-  const singleMedianMs = workload.percentile(sortedCopy(singles.flatMap((s) => Array.from(s.samples))), 50);
-  const stallThresholdMs = 10 * singleMedianMs;
+  const runAttempts = attempts();
+  const verdict = judge.judgeRun(runAttempts, pairCount);
+  const starvedMark = (pct: number) => (pct > judge.STARVED_STALL_PCT ? "  STARVED" : "");
 
   console.log("Single-core windows (worker 1 alone; the other workers idle at the barrier)");
   singles.forEach((s, i) => {
     const stall = stalledMs(s.samples, stallThresholdMs);
     console.log(
       `  S${i}  ${s.ops.toLocaleString("en-US").padStart(9)} in ${(s.elapsedMs / 1000).toFixed(2)}s  ${Math.round(singleRates[i]).toLocaleString("en-US").padStart(7)}/sec` +
-        `  stalled ${stall.toFixed(0)} ms (${((stall / s.elapsedMs) * 100).toFixed(1)}%)`,
+        `  stalled ${stall.toFixed(0)} ms (${singleStalledPct(s).toFixed(1)}%)${starvedMark(singleStalledPct(s))}`,
     );
   });
   console.log("");
 
   const parallelStats: Array<{ p99Ms: number; maxMs: number; stalledPct: number }> = [];
-  console.log(`Parallel windows — ${workerCount} worker${workerCount === 1 ? "" : "s"}, saturated`);
+  console.log(
+    `Parallel windows — ${workerCount} worker${workerCount === 1 ? "" : "s"}, saturated (a window or bracket that lost > ${judge.STARVED_STALL_PCT}% of its time to stalls is STARVED: re-measured, never judged)`,
+  );
   parallels.forEach((p, i) => {
-    const j = verdict.pairs[i];
+    const a = runAttempts[i];
+    const idx = attemptIdx[i];
+    const attemptNo = attemptIdx.slice(0, i + 1).filter((x) => x.slot === p.slot).length;
+    const reference = Math.max(a.before.rate, a.after.rate);
+    const ratio = reference > 0 ? p.aggregateRate / reference : 0;
+    const starved = judge.attemptStarved(a);
     const starts = p.runs.map((r) => BigInt(r.startNs));
-    const firstStart = starts.reduce((a, b) => (b < a ? b : a));
-    const lastStart = starts.reduce((a, b) => (b > a ? b : a));
+    const firstStart = starts.reduce((x, y) => (y < x ? y : x));
+    const lastStart = starts.reduce((x, y) => (y > x ? y : x));
     const merged = sortedCopy(p.runs.flatMap((r) => Array.from(r.samples)));
-    const stallPerWorker = p.runs.reduce((sum, r) => sum + stalledMs(r.samples, stallThresholdMs), 0) / p.runs.length;
-    parallelStats.push({
-      p99Ms: workload.percentile(merged, 99),
-      maxMs: merged[merged.length - 1] ?? 0,
-      stalledPct: (stallPerWorker / p.meanWindowMs) * 100,
-    });
+    const stallPerWorker = parallelStalledMs(p);
+    parallelStats.push({ p99Ms: workload.percentile(merged, 99), maxMs: merged[merged.length - 1] ?? 0, stalledPct: parallelStalledPct(p) });
     console.log(
-      `  P${j.pair}  ${p.totalOps.toLocaleString("en-US").padStart(9)} in ${(p.meanWindowMs / 1000).toFixed(2)}s  ${Math.round(p.aggregateRate).toLocaleString("en-US").padStart(7)}/sec aggregate` +
-        `  vs max(S${i}, S${i + 1}) = ${Math.round(j.reference).toLocaleString("en-US")}/sec  →  ${j.ratio.toFixed(2)}x  ${j.collapsed ? "COLLAPSED" : "gain"}`,
+      `  P${p.slot}${attemptNo > 1 ? ` (re-measure ${attemptNo - 1})` : ""}  ${p.totalOps.toLocaleString("en-US").padStart(9)} in ${(p.meanWindowMs / 1000).toFixed(2)}s  ${Math.round(p.aggregateRate).toLocaleString("en-US").padStart(7)}/sec aggregate` +
+        `  vs max(S${idx.before}, S${idx.after}) = ${Math.round(reference).toLocaleString("en-US")}/sec  →  ${ratio.toFixed(2)}x  ` +
+        (starved ? "STARVED (not judged)" : p.aggregateRate <= reference ? "COLLAPSED" : "gain"),
     );
     console.log(
-      `      per worker ${Math.round(p.aggregateRate / workerCount).toLocaleString("en-US")}/sec (${((p.aggregateRate / (j.reference * workerCount)) * 100).toFixed(0)}% of linear)` +
+      `      per worker ${Math.round(p.aggregateRate / workerCount).toLocaleString("en-US")}/sec (${((p.aggregateRate / (reference * workerCount)) * 100).toFixed(0)}% of linear)` +
         `  p50 ${workload.percentile(merged, 50).toFixed(4)} ms (single-core p50 ${singleMedianMs.toFixed(4)} ms)` +
         `  p95 ${workload.percentile(merged, 95).toFixed(4)}  p99 ${workload.percentile(merged, 99).toFixed(4)}  max ${(merged[merged.length - 1] ?? 0).toFixed(4)} ms`,
     );
     console.log(
-      `      stalled ${stallPerWorker.toFixed(0)} ms per worker (${((stallPerWorker / p.meanWindowMs) * 100).toFixed(1)}% of the window, ops > ${stallThresholdMs.toFixed(2)} ms)` +
+      `      stalled ${stallPerWorker.toFixed(0)} ms per worker (${parallelStalledPct(p).toFixed(1)}% of the window, ops > ${stallThresholdMs.toFixed(2)} ms)` +
         `  window starts ${(Number(lastStart - firstStart) / 1e6).toFixed(3)} ms apart; last began ${(Number(lastStart - p.releaseNs) / 1e6).toFixed(3)} ms after the release`,
     );
   });
@@ -800,35 +868,31 @@ async function main(): Promise<void> {
       `single-core throughput ${minSingle.toFixed(2)}/sec (lowest of ${singleRates.length} windows) is below the ${FLOOR_OPS_PER_SEC.toFixed(2)}/sec implied by the ${PILOT_GATE_P95_MS} ms p95 pilot gate`,
     );
   }
-  // The parallel-collapse gate is genuinely VACUOUS at one worker — there is no
-  // parallelism to collapse. That is fine; what was not fine is that the summary line
-  // below announced it as one of the gates unconditionally, so a single-core runner
-  // printed "no parallel collapse" for a property that had not been exercised. A check
-  // that did not run must never be reported as a check that passed.
-  const parallelCollapseExercised = workerCount > 1;
-  if (parallelCollapseExercised && verdict.fail) {
+  if (parallelCollapseExercised && verdict.reason === "collapse") {
     failures.push(
-      `no parallel gain: pooled over ${pairCount} bracketed pair${pairCount === 1 ? "" : "s"} the ${workerCount} workers sustained ${verdict.pooledRatio.toFixed(2)}x one core (` +
-        verdict.pairs.map((p) => `P${p.pair} ${Math.round(p.parallel)}/sec vs ${Math.round(p.reference)}/sec`).join(", ") +
-        `; ${verdict.collapsedPairs}/${pairCount} pairs collapsed)`,
+      `no parallel gain: ${verdict.collapsedPairs}/${verdict.judged.length} clean bracketed pair${verdict.judged.length === 1 ? "" : "s"} did not beat one core with ${workerCount} workers (` +
+        verdict.judged.map((p) => `P${p.pair} ${Math.round(p.parallel)}/sec vs ${Math.round(p.reference)}/sec = ${p.ratio.toFixed(2)}x`).join(", ") +
+        `; pooled ${verdict.pooledRatio.toFixed(2)}x). A clean window's collapse is never outvoted` +
+        (verdict.starvedSlots.length > 0 ? `; P${verdict.starvedSlots.join(", P")} also never measured clean` : ""),
     );
   }
-  if (parallelCollapseExercised && verdict.mixed) {
-    const lost = verdict.pairs.filter((p) => p.collapsed).map((p) => `P${p.pair} (${p.ratio.toFixed(2)}x)`);
-    const gained = verdict.pairs.filter((p) => !p.collapsed).map((p) => `P${p.pair} (${p.ratio.toFixed(2)}x)`);
-    console.log(
-      `MIXED WINDOWS (reported, not hidden): ${lost.join(", ")} collapsed while ${gained.join(", ")} gained; pooled ${verdict.pooledRatio.toFixed(2)}x passes the pooled-throughput contract. ` +
-        "Cause not determined: rates alone cannot tell outside load on the host from intermittent contention, allocation or GC in the code.",
+  if (parallelCollapseExercised && verdict.reason === "host-starved") {
+    failures.push(
+      `host-starved, INCONCLUSIVE: P${verdict.starvedSlots.join(", P")} never measured clean — every attempt lost > ${judge.STARVED_STALL_PCT}% of a window to stalls, after ${verdict.remeasured} of ${judge.MAX_REMEASURES} re-measures. ` +
+        "No verdict on the code either way; a starved measurement never passes, so the gate fails. Re-run on a quieter host" +
+        (verdict.judged.length > 0 ? ` (clean pairs: ${verdict.judged.map((p) => `P${p.pair} ${p.ratio.toFixed(2)}x`).join(", ")})` : ""),
     );
   }
   if (parallelCollapseExercised) {
+    if (verdict.remeasured > 0) console.log(`Re-measured ${verdict.remeasured} starved pair${verdict.remeasured === 1 ? "" : "s"} (budget ${judge.MAX_REMEASURES}); only clean attempts were judged.`);
     console.log(
-      `First-pair-only rule (the gate before 2026-11-21, P1 against S0): ${verdict.firstPairOnlyRuleFails ? "would FAIL" : "would pass"}.`,
+      `Earlier rules on the first attempts, stall ignored: pooled (#2485) ${verdict.parentRuleFails ? "would FAIL" : "would pass"}; ` +
+        `P1 against S0 only (before 2026-11-21) ${verdict.firstPairOnlyRuleFails ? "would FAIL" : "would pass"}.`,
     );
   }
   const windows = [
     ...singles.map((run, i) => ({ label: `S${i}`, run })),
-    ...parallels.flatMap((p, i) => p.runs.map((run) => ({ label: `P${i + 1}/worker ${run.worker}`, run }))),
+    ...parallels.flatMap((p, i) => p.runs.map((run) => ({ label: `P${p.slot}#${i + 1}/worker ${run.worker}`, run }))),
   ];
   const timedVerdicts = windows.reduce((a, x) => a + x.run.ops, 0);
   failures.push(...determinismFailures(signature, windows));
@@ -836,34 +900,42 @@ async function main(): Promise<void> {
   console.log(
     "Gates: throughput floor (from the 750 ms p95 pilot gate) on every single-core window, " +
       (parallelCollapseExercised
-        ? `no parallel collapse (exercised at ${workerCount} workers over ${pairCount} bracketed pair${pairCount === 1 ? "" : "s"}; fails when the pooled ratio is ≤ 1x)`
+        ? `no parallel collapse (exercised at ${workerCount} workers over ${pairCount} bracketed pair${pairCount === 1 ? "" : "s"}; any CLEAN pair ≤ 1x fails, a slot never measured clean fails as host-starved)`
         : "no parallel collapse: NOT EXERCISED — 1 worker on this machine, so the property was not tested") +
       ", determinism under concurrency.",
   );
   // One public-safe line of numbers, printed pass or fail. scripts/preflight.mjs echoes `BENCH-RECORD ` lines into
   // its own log after the step's verdict, so the per-window figures survive in the CI artifacts that keep that log
   // (a passing step's output was otherwise dropped, which is why passing hosted-macOS rates could not be tabulated).
-  // No file is written: nothing lands in the tree, so sim-result provenance is untouched.
+  // No file is written: nothing lands in the tree, so sim-result provenance is untouched. v2 (2026-11-22): windows
+  // are in measurement order, `parallelSlot` names each parallel window's pair, and `ratios`/`pooled` are over the
+  // judged (clean) attempts.
   const round = (x: number, d = 2) => Number(x.toFixed(d));
   console.log(
     "BENCH-RECORD " +
       JSON.stringify({
         bench: "decision-throughput",
-        v: 1,
+        v: 2,
         cores,
         workers: workerCount,
         windowSec: seconds,
         pairs: pairCount,
         inject: inject ?? null,
         singlePerSec: singleRates.map((r) => Math.round(r)),
-        singleStalledPct: singles.map((x) => round((stalledMs(x.samples, stallThresholdMs) / x.elapsedMs) * 100, 1)),
+        singleStalledPct: singles.map((x) => round(singleStalledPct(x), 1)),
         singleP50Ms: round(singleMedianMs, 4),
+        parallelSlot: parallels.map((p) => p.slot),
         parallelPerSec: parallels.map((p) => Math.round(p.aggregateRate)),
-        ratios: verdict.pairs.map((p) => round(p.ratio)),
-        pooled: round(verdict.pooledRatio),
         p99Ms: parallelStats.map((x) => round(x.p99Ms, 1)),
         maxMs: parallelStats.map((x) => round(x.maxMs, 1)),
         parallelStalledPct: parallelStats.map((x) => round(x.stalledPct, 1)),
+        starvedStallPct: judge.STARVED_STALL_PCT,
+        remeasured: verdict.remeasured,
+        starvedSlots: verdict.starvedSlots,
+        ratios: verdict.judged.map((p) => round(p.ratio)),
+        pooled: round(verdict.pooledRatio),
+        reason: verdict.reason,
+        parentRuleFails: verdict.parentRuleFails,
         firstPairOnlyRuleFails: verdict.firstPairOnlyRuleFails,
         divergentTimedVerdicts: windows.reduce((a, x) => a + x.run.divergentOps, 0),
         verdict: failures.length > 0 ? "fail" : "pass",
@@ -874,10 +946,12 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  const best = verdict.pairs.reduce((a, b) => (b.ratio > a.ratio ? b : a));
+  const best = verdict.judged.reduce<(typeof verdict.judged)[number] | null>((a, b) => (a === null || b.ratio > a.ratio ? b : a), null);
   console.log(
     `PASS: ${Math.round(minSingle).toLocaleString("en-US")}–${Math.round(Math.max(...singleRates)).toLocaleString("en-US")}/sec on one core (floor ${FLOOR_OPS_PER_SEC.toFixed(2)}/sec), ` +
-      `${verdict.pooledRatio.toFixed(2)}x pooled under saturation (${verdict.pairs.map((p) => `P${p.pair} ${p.ratio.toFixed(2)}x`).join(", ")}; best P${best.pair})` +
+      `${verdict.pooledRatio.toFixed(2)}x pooled under saturation over clean pairs (${verdict.judged.map((p) => `P${p.pair} ${p.ratio.toFixed(2)}x`).join(", ")}${best ? `; best P${best.pair}` : ""}` +
+      (verdict.remeasured > 0 ? `; ${verdict.remeasured} starved pair${verdict.remeasured === 1 ? "" : "s"} re-measured` : "") +
+      ")" +
       (parallelCollapseExercised ? "" : " (1 worker — scaling not exercised)") +
       `, identical verdicts in all ${windows.length} windows (${timedVerdicts.toLocaleString("en-US")} timed verdicts each checked).`,
   );

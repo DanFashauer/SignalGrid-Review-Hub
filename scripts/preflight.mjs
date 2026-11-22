@@ -654,6 +654,8 @@ const STEPS = [
   // Fails only when a stall is past 3x its limit with NO hand raised; overdue hands are reported.
   { name: "Raised hands (nothing stuck past its limit without a hand raised)", cmd: ["node", "scripts/raised-hands.mjs", "--check"] },
   { name: "Raised hands self-test (the gate can actually fail)", cmd: ["node", "scripts/raised-hands.mjs", "--self-test"] },
+  // Owner, 2026-11-22: keep the Mac lane awake. Opt-in launchd caffeinate agent; split from #2550 (review 6014937235).
+  { name: "Keep-awake installer: --status reports absence only on launchctl's exact not-found answer, and a failed plist write never reaches launchctl (self-tested)", cmd: ["node", "scripts/check-keep-awake-installer.mjs", "--self-test"] },
   // Objective loop (DR-056 §5 pre-authorized; appended after #1019 landed, BUILD_BACKLOG row
   // "Register objective-loop --check"). The committed shared task state must be well-formed,
   // derived against the declared objective, and never stall silently (DR-054).

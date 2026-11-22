@@ -692,6 +692,8 @@ jobs:
         run: node scripts/check-lane-messages.mjs --self-test
       - name: Raised hands self-test (the gate can fail)
         run: node scripts/raised-hands.mjs --self-test
+      - name: "Keep-awake installer: --status reports absence only on launchctl's exact not-found answer, and a failed plist write never reaches launchctl (self-tested)"
+        run: node scripts/check-keep-awake-installer.mjs --self-test
       # DR-056 §5: the shared objective state is gated where the raised-hands register is.
       - name: Objective loop state (well-formed, derived against the declared objective, nothing stalls silently)
         run: node scripts/objective-loop.mjs --check

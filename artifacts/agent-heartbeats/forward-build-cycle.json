@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T10:12:17.764Z",
-  "result": "acted: landed #2528 (brain build for #2522, 9af9e1e6); B2 #2526 and B3 #2525 green in CI, under Opus refute (both workers' local preflight stopped at Shell lint: shellcheck missing in their containers, so cloud runs it); dispatched B4 sharding-tree-net-fixtures (S); integration #2524 (#2521, #2523, #2527, #2529, #2532, journal) gating on 17d7e252; in flight H/S/O = 0/1/0 + 2 PRs in review; sub-brains: signalgrid-mcp #17 unchanged (owner); owner queue #2488"
+  "firedAt": "2026-11-22T12:16:59.443Z",
+  "result": "acted 12:10Z: hold HELD by #2534 the whole fire (cc96d155), so nothing landed. Workers B1-B4 are archived. Cloud fixed #2535 itself: the umask-dependent mode fixture is fixed at 8496e1ca, pass 312/312 at umask 022/002/077. Dispatched one Sonnet fixer for #2526 F1 and the LOW items. Pre-reviewed brain build e3c4ed95 (a04bef6d): 25/25 on head, 12 RED on base; not yet published. Mail #2537 (c20/C18 disposition) waits on the window. In flight H/S/O sessions = 0/0/0 (+1 Sonnet subagent). Refill held back: the landing window, not build capacity, is the constraint (#2524, #2525, #2526, #2535, #2537 and the #2521 follow-up are queued). sub-brains: signalgrid-mcp #17 unchanged since 2026-10-27, no CI work. owner queue: #2488."
 }

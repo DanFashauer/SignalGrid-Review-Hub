@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T16:11:42.582Z",
-  "result": "acted: landed #2543 (f1378ce3, carrying #2541 and the steward heartbeat); dispatched B5 (build) raise-hand hidden containers; batch d #2545 fixed for review P2 (retry loop now driven by self-test), re-gating on 4b609646; in flight H/S/O = 0/1/0; sub-brains: not read, other repositories are outside this session's GitHub scope; owner queue: none new"
+  "firedAt": "2026-11-22T18:11:06.124Z",
+  "result": "acted: harvested B5 -> #2549 (draft, under Sonnet review + Opus refute); built #2550 Mac host health + keep-awake; #2545 reworked (raised-hands branch-ended stall fix), re-gating at 9319f443; no new dispatch: landing queue is 3 PRs and the Mac host is at 91-93% swap (STALL host_memory_pressure), more PRs only lengthen the queue; in flight H/S/O = 0/0/0 (+2 reviewers); sub-brains: not read, other repositories outside this session's scope; owner queue: Mac restart (quit Chrome, close apps)"
 }

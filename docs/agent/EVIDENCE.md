@@ -6253,3 +6253,35 @@ f5842ce6 is an ancestor of origin/SignalGrid_Alpha
 ```
 
 Verdict: holds for the merge, tree, ancestry and delta claims of both landings; each merge tree equals its qualified head. The local gate results are this lane's executions on the heads named; the CI, review and brain-side results are attributed receipts. Tonight this is the first task to run end to end through an automatic HOLD/START, an automatic publication, an automatic RESULT/RELEASE and a protected Cloud landing. It ran on the earlier hybrid route (cloud-assisted coding, per Root's board), before the C12+Root wiring of the qualified local implementation profile into managed admission. So it is not the strict local-model independence cycle, which still needs that combined graph qualified and installed and a later, distinct brain cycle. Independent operation is not claimed.
+
+## 2026-11-22 — #2518 (bb37690b) landed under DR-037: integration batch b, carrying the Mac tick's 23:53:58Z heartbeat
+
+What landed, in the RELEASE window `a29f4406` that followed #2520's automatic RESULT (07:31:28Z):
+
+- **#2518** (integration of #2489, #2507 and #2498, plus the #2516/#2519 journal and a covering raised hand) at 07:32Z as `bb37690b`, from exact head `d74360a2`. Before the merge, Cloud re-read the hold (07:31:38Z, RELEASE `a29f4406`), the head and the base (`f5842ce6`, not behind). Gating 137127802943 and Mac aggregate 137133264989 were green on that head. Cloud's local preflight exit 0 and breadth 58 passed on that head (06:47:24–07:21:57Z), with two DB proofs self-skipped. GitHub marked the inputs #2489, #2507 and #2498 merged.
+- The covering hand was needed because preflight on `3f93b521` exited 1 at the raised-hands step at 06:44:38Z: mainline's `mac-lane-tick` heartbeat (21:41:19Z) was past the 9-hour limit. #2520's stop at 07:31:26Z is recorded on the Mac board as a raised-hands failure in its own child-4 log. That attribution is the brain side's, read from its log; Cloud did not reproduce it.
+- After the landing, mainline's `mac-lane-tick` heartbeat reads 23:53:58Z with result "deferred: another SignalGrid verification chain holds the host lock". No later tick heartbeat had reached origin by 08:24Z. The hand now records that remaining dependency (see `artifacts/raised-hands/2026-11-22-mainline-s-artifacts-agent-heartbeats-mac-lane-t.json`).
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' bb37690b4c39c5c5d4220075ba78d403c8df9967
+git log -1 --format='%H tree=%T' d74360a210ad7a39abfdcd555bd1c2c9acd6ff66
+git merge-base --is-ancestor bb37690b4c39c5c5d4220075ba78d403c8df9967 origin/SignalGrid_Alpha && echo "bb37690b is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat f5842ce60a1b2166af2af040d57fcc075b73b80d bb37690b4c39c5c5d4220075ba78d403c8df9967 | tail -1
+git show bb37690b4c39c5c5d4220075ba78d403c8df9967:artifacts/agent-heartbeats/mac-lane-tick.json | grep firedAt
+```
+
+Output:
+
+```
+2026-11-22T08:25:56Z
+bb37690b4c39c5c5d4220075ba78d403c8df9967 parents=f5842ce60a1b2166af2af040d57fcc075b73b80d d74360a210ad7a39abfdcd555bd1c2c9acd6ff66 tree=f4d52e33972fca3f3e003e150f396b55d90a7c91
+d74360a210ad7a39abfdcd555bd1c2c9acd6ff66 tree=f4d52e33972fca3f3e003e150f396b55d90a7c91
+bb37690b is an ancestor of origin/SignalGrid_Alpha
+ 6 files changed, 86 insertions(+), 3 deletions(-)
+  "firedAt": "2026-11-21T23:53:58.994Z",
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims. The merge tree equals the qualified head. The local gate results are this lane's own runs on the head named; the CI ids are the check runs read before merging. Independence is not claimed: no strict local-first cycle has run.

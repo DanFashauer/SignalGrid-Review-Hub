@@ -298,7 +298,8 @@ function visibleLines(body) {
     if (opener) { fence = opener; inPara = false; continue; }
     if (ATX.test(rest)) { push(n, line, cols === 0); inPara = false; continue; }
     // A line-start comment opens an HTML block that ends on the line holding -->; the WHOLE of that line is raw HTML.
-    if (rest.startsWith("<!--")) { if (!/-->/.test(rest)) html = { end: /-->/ }; inPara = false; continue; }
+    // (A plain substring test, not a regexp: markdown-it ends the block only at "-->", which this models; it is not a sanitizer.)
+    if (rest.startsWith("<!--")) { if (!rest.includes("-->")) html = { end: { test: (l) => l.includes("-->") } }; inPara = false; continue; }
     if (T1.test(rest)) { if (!T1_END.test(rest.slice(1))) html = { end: T1_END }; inPara = false; continue; }
     if (T6.test(rest) || T_OTHER.test(rest) || (!inPara && T7.test(rest))) { html = { end: null }; inPara = false; continue; }
     const def = !inPara && rest.match(LINKDEF);

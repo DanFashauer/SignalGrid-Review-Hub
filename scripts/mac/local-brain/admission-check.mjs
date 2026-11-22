@@ -243,11 +243,10 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
         }
       }
     }
-    const grepArgs = ["grep", "-n", "-I", "-E", `#${n}\\b`, base, "--", ...SRC_EXT, ...SELF_PATHS.map((p) => `:(exclude)${p}`)];
-    const hit = git(repo, grepArgs);
-    if (hit.ok && hit.out.trim()) {
-      add("R3", "refuse", `already done: source at base cites #${n}`, { issue: n, firstMatch: hit.out.split("\n")[0] });
-    }
+    const hit = git(repo, ["grep", "-n", "-I", "-E", `#${n}\\b`, base, "--", ...SRC_EXT]);
+    // Filtered here, not by a pathspec exclusion: a gate's exclusions are registered subjects it cannot see.
+    const cited = hit.ok ? hit.out.split("\n").filter((l) => l.trim() && !SELF_PATHS.some((p) => l.slice(base.length + 1).startsWith(p))) : [];
+    if (cited.length > 0) add("R3", "refuse", `already done: source at base cites #${n}`, { issue: n, firstMatch: cited[0] });
   }
   for (const t of scope.createdTests) {
     if (atBase(t)) add("R3", "refuse", "already done: the test the task says to create already exists at base", { test: t });

@@ -336,7 +336,7 @@ if (cmd === "send") {
   const mine2 = me === "mac" ? /^origin\/mac\// : /^origin\/(claude|lane)\//;
   const unmerged = (() => {
     const r = spawnSync("git", ["branch", "-r", "--no-merged", "origin/SignalGrid_Alpha", "--format=%(refname:short)"], { cwd: repo, encoding: "utf8" });
-    return r.status === 0 ? r.stdout.split("\n").map((s) => s.trim()).filter((s) => mine2.test(s) && s !== "origin/lane/mailbox") : null;
+    return r.status === 0 ? r.stdout.split("\n").map((s) => s.trim()).filter((s) => mine2.test(s) && !/^origin\/lane\/mailbox(-[1-9][0-9]*)?$/.test(s)) : null;
   })();
   if (unmerged === null) console.log("  (could not list origin branches — is this a git checkout?)");
   else if (unmerged.length > 0) {

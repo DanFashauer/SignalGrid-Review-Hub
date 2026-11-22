@@ -794,8 +794,11 @@ const STEPS = [
   // report-only — what it can fail on any machine is a throughput floor derived
   // from the latency gate above, a collapse when cores are added, and a verdict
   // that changes with thread count. Seven two-second windows (S0 P1 S1 P2 S2 P3 S3,
-  // bracketed pairs so one starved window on a hosted VM is not read as contention)
-  // keep it under 20 s serial. Its BENCH-RECORD line is echoed after the verdict (see the step loop).
+  // bracketed pairs) take about 17 s serial. A pair with a window that lost > 20% of
+  // its time to stalls is starved: re-measured (P S, up to 3 per run), never judged,
+  // and a slot that never measures clean FAILS as host-starved — so the measured worst
+  // case is 13 windows, 29.4–29.5 s (cloud container, 2026-11-22, --inject=host-stall-persistent).
+  // One CLEAN collapsed pair fails the run. Its BENCH-RECORD line is echoed after the verdict (see the step loop).
   {
     name: "Decision-throughput saturation gate (bench)",
     cmd: ["pnpm", "run", "bench:decision-throughput", "--", "--seconds=2"],

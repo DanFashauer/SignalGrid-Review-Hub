@@ -69,10 +69,13 @@ export function parseChrome(text) {
     if (line.trim() === "") continue;
     const m = /^\s*(\d+)\s+(\S.*)$/.exec(line);
     if (!m) return null;
+    const bytes = Number(m[1]) * 1024;
+    if (!Number.isSafeInteger(bytes)) return null; // an rss no real process has is a malformed listing
     rows++;
     if (!/Google Chrome|Chromium/i.test(m[2])) continue;
     procs++;
-    rssBytes += Number(m[1]) * 1024;
+    rssBytes += bytes;
+    if (!Number.isSafeInteger(rssBytes)) return null;
   }
   return rows > 0 ? { procs, rssBytes } : null;
 }
@@ -199,6 +202,7 @@ function selfTest() {
     ["a healthy host's tick summary is just host=ok", tickSummary(judge({ platform: "darwin", freePct: 60, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: { procs: 2, rssBytes: 0.1 * GiB }, memBytes: G8 })) === "host=ok"],
     ["a failed ps read is null, never zero Chrome", parseChrome(null) === null],
     ["garbled ps output is null (unknown), never zero Chrome", parseChrome("garbled process output") === null && parseChrome("  2048 /usr/sbin/cfprefsd\nnot a row") === null],
+    ["an rss row with no command, or an rss no process can have, is null (unknown)", parseChrome("2048   \n") === null && parseChrome("9".repeat(400) + " /usr/sbin/cfprefsd\n") === null && parseChrome("9".repeat(400) + " /Applications/Google Chrome\n") === null],
     ["empty ps output is null (unknown): a real ps -ax always lists a process", parseChrome("") === null && parseChrome("\n  \n") === null],
     ...(() => {
       // Through the REAL measure → judge path with a scripted runner (review of #2550, 4659957776).

@@ -8,7 +8,11 @@
 // unreadable, so the family list would silently shrink: it is pushed onto `unreadable` for the
 // caller to fail on. An entry NAMED `resolve.ts` at the scan root is never a family directory:
 // it is reported too, since the per-family read of `resolve.ts/resolve.ts` would skip it as ENOENT.
-export function deriveEmitterFamilies(readDir, readFile, unreadable = [], isPresent = () => false) {
+// A top-level entry that is not a REACHABLE directory (a dangling symlink, or a link to a file) is reported
+// too: once such a replacement is committed, the child read and the child lstat both say ENOENT and git lists
+// only the link's own basename, so every view would agree on one family fewer. `isDirectory` follows links
+// (a stat in the real call); the gates always pass it, and fixtures that pass none keep the old behaviour.
+export function deriveEmitterFamilies(readDir, readFile, unreadable = [], isPresent = () => false, isDirectory = () => true) {
   const families = [];
   for (const entry of readDir()) {
     if (entry === "resolve.ts") {
@@ -20,6 +24,7 @@ export function deriveEmitterFamilies(readDir, readFile, unreadable = [], isPres
     catch (e) {
       if (e.code !== "ENOENT") unreadable.push(`${entry}/resolve.ts: ${e.message}`);
       else if (isPresent(`${entry}/resolve.ts`)) unreadable.push(`${entry}/resolve.ts: present but unreadable (${e.message})`);
+      else if (!isDirectory(entry)) unreadable.push(`${entry}: a top-level entry that is not a reachable directory (a dangling symlink or a link to a file), so a family there could not be read`);
       continue;
     }
     if (/createEmitterResolver/.test(src)) families.push(entry);
@@ -73,9 +78,9 @@ export function crossCheckEmitterFamilies(derived, listed) {
 }
 
 // The gates call this. `listFiles` throwing (not a git repo, git missing) is itself reported, never skipped.
-export function emitterFamilyScan(readDir, readFile, isPresent, listFiles) {
+export function emitterFamilyScan(readDir, readFile, isPresent, listFiles, isDirectory = () => true) {
   const unreadable = [];
-  const families = deriveEmitterFamilies(readDir, readFile, unreadable, isPresent);
+  const families = deriveEmitterFamilies(readDir, readFile, unreadable, isPresent, isDirectory);
   let listed = { resolvers: [], barrels: [] };
   try { listed = listedFamilies(listFiles, readFile, unreadable); }
   catch (e) { unreadable.push(`file listing failed: ${e.message}`); }

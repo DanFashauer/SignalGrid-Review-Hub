@@ -84,7 +84,7 @@
 // imports `createEmitterResolver` — so a seventh emitter family is covered the day it
 // is added, and a hand-maintained copy of the list cannot go stale.
 
-import { readFileSync, readdirSync, mkdtempSync, mkdirSync, rmSync, cpSync, lstatSync, symlinkSync } from "node:fs";
+import { readFileSync, readdirSync, mkdtempSync, mkdirSync, rmSync, cpSync, lstatSync, symlinkSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
 import { resolve, dirname, join } from "node:path";
@@ -795,6 +795,7 @@ const familyScan = emitterFamilyScan(
   (rel) => { try { lstatSync(resolve(repoRoot, SCAN_ROOT, rel)); return true; } catch { return false; } },
   () => execFileSync("git", ["ls-files", "-co", "--exclude-standard", SCAN_ROOT], { cwd: repoRoot, encoding: "utf8" })
     .split("\n").filter(Boolean).map((f) => f.slice(`${SCAN_ROOT}/`.length)),
+  (rel) => { try { return statSync(resolve(repoRoot, SCAN_ROOT, rel)).isDirectory(); } catch { return false; } },
 );
 const unreadableResolvers = familyScan.unreadable;
 const EMITTER_FAMILIES = familyScan.families;

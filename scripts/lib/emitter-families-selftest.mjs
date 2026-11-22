@@ -67,7 +67,23 @@ export function emitterFamilyE2eCases({ gateFile, repoRoot, scanRoot, extraRoots
   // A DANGLING SYMLINK resolve.ts: readFile says ENOENT, only the isPresent lstat knows it is there.
   const dangling = run((root) => mkdirSync(join(root, "zz-planted"), { recursive: true }),
     (root) => symlinkSync(join(root, "no-such-target.ts"), join(root, "zz-planted", "resolve.ts")));
+  // A family DIRECTORY replaced by a dangling symlink and COMMITTED: the child read and the child lstat both
+  // say ENOENT, and git lists only the link's own basename, so all three views agree on one family fewer.
+  // An uncommitted replacement is different (the old indexed child paths still fail the git-listed scan).
+  const danglingFamily = run((root) => {
+    rmSync(join(root, last), { recursive: true });
+    symlinkSync(join(root, "no-such-family-target"), join(root, last));
+  });
+  // Controls: an ordinary top-level directory with no resolver is NOT a family and must stay clean, and the
+  // unmutated tree must pass.
+  const plainDir = run((root) => { mkdirSync(join(root, "zz-not-a-family")); writeFileSync(join(root, "zz-not-a-family", "README.md"), "x"); });
+  const untouched = run(() => {});
   return [
+    [`e2e: the ${last} family directory replaced by a committed dangling symlink → gate exits 1 naming ${last}`,
+      danglingFamily.status === 1 && danglingFamily.text.includes(`${last}: `) && /not a reachable directory/.test(danglingFamily.text)],
+    ["e2e control: an ordinary top-level directory without a resolver is not a family and the gate still passes",
+      plainDir.status === 0],
+    ["e2e control: the unmutated scan root passes", untouched.status === 0],
     [`e2e: ${fam}/index.ts drops its ./resolve export while ${fam}/resolve.ts is intact → gate exits 1 naming ${fam}`,
       barrelDropped.status === 1 && barrelDropped.text.includes(`${fam}: `) && /DISAGREE/.test(barrelDropped.text)],
     ["e2e: a DIRECTORY named resolve.ts in a family directory → gate exits 1 naming the path (unreadable report)",

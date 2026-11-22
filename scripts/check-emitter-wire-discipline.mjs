@@ -40,7 +40,7 @@
 // That derivation is cross-checked against two sources that do not use its directory
 // listing; any family one source sees and another does not fails the gate, named.
 
-import { readdirSync, readFileSync, lstatSync } from "node:fs";
+import { readdirSync, readFileSync, lstatSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -396,6 +396,7 @@ const familyScan = emitterFamilyScan(
   (rel) => { try { lstatSync(resolve(repoRoot, SCAN_ROOT, rel)); return true; } catch { return false; } },
   () => execFileSync("git", ["ls-files", "-co", "--exclude-standard", SCAN_ROOT], { cwd: repoRoot, encoding: "utf8" })
     .split("\n").filter(Boolean).map((f) => f.slice(`${SCAN_ROOT}/`.length)),
+  (rel) => { try { return statSync(resolve(repoRoot, SCAN_ROOT, rel)).isDirectory(); } catch { return false; } },
 );
 const unreadableResolvers = familyScan.unreadable;
 const FAMILIES = familyScan.families;

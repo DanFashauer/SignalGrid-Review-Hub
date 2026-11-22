@@ -6332,7 +6332,7 @@ Verdict: the merge, tree, ancestry and delta claims hold, and the merge tree equ
 What landed, in the RELEASE window `dc04f54e` (#2540's RESULT, "the original build stopped", then RELEASE). The hold was re-read at 14:20:46Z (OPEN), and the merge happened at 14:20:57Z:
 
 - **#2538**, automatic Mac brain build `e3c4ed95e4d04385` for #2534, at its exact head `a04bef6d`, is carried by integration **#2524** as a no-ff merge. GitHub reads #2538 as merged. The public records show the flow:
-  - #2534's automatic START and HOLD `cc96d155` at 11:13:32Z;
+  - HOLD `cc96d155` committed at 11:13:32Z, and #2534's automatic START notice (comment 7078302783) created at 11:13:36Z. Neither timestamp establishes the private execution start;
   - the build branch commit;
   - PR #2538 published at 12:15:57Z;
   - an UNKNOWN RESULT attempt on the full #439, preserved;

@@ -6326,3 +6326,60 @@ a6664f305d421c92b22be7b9272f718573a84bc0 tree=e8ee419b29124a8c551a2503326822b3d9
 ```
 
 Verdict: the merge, tree, ancestry and delta claims hold, and the merge tree equals the qualified head. The local gate results are this lane's own executions on the head named. The CI ids are the check runs read before merging.
+
+## 2026-11-22 — #2524 (8b8a77fb) landed under DR-037: integration batch c, carrying brain build #2538 for #2534
+
+What landed, in the RELEASE window `dc04f54e` (#2540's RESULT, "the original build stopped", then RELEASE). The hold was re-read at 14:20:46Z (OPEN), and the merge happened at 14:20:57Z:
+
+- **#2538**, automatic Mac brain build `e3c4ed95e4d04385` for #2534, at its exact head `a04bef6d`, is carried by integration **#2524** as a no-ff merge. GitHub reads #2538 as merged. The public records show the flow:
+  - HOLD `cc96d155` committed at 11:13:32Z, and #2534's automatic START notice (comment 7078302783) created at 11:13:36Z. Neither timestamp establishes the private execution start;
+  - the build branch commit;
+  - PR #2538 published at 12:15:57Z;
+  - an UNKNOWN RESULT attempt on the full #439, preserved;
+  - one terminal RESULT notice on #2536 (comment 7079894333, 13:33:23Z);
+  - RELEASE `5d1b8870` (13:33:25Z).
+  Those records show automatic notices, not who or what initiated each step. No claim beyond them is made here.
+- **The #2538 correction**, on the landing head itself as Main asked (#2536 7079446441):
+  - F1: comment fragments are joined with nothing. On #2538's head, `done<!--x-->right` read as the clause; it does not now.
+  - F4: `--self-test` gains comment, fence and splice cases. They are RED on #2538's separator and RED with `visibleProse` removed.
+  - Both brain tests are registered directly. That is a second execution: they already ran through the shared local-brain suite at `preflight.mjs:848`, and my review's "wired into no runner" was false (corrected on #2538, comment 7079647940).
+- The other inputs, each at its exact head:
+  - #2521 (throughput judge);
+  - #2525 (row-status drift: deleted cited path);
+  - #2526 (shared emitter-family derivation). Main's P2 from review 6012421262 is fixed there: an unreachable top-level entry is now reported.
+  - #2535 (sharding tree-net fixtures; mode fixture pinned, 312/312 at umask 022/002/077);
+  - #2537 and #2539 (cloud mail and heartbeat);
+  - #2527, #2529, #2531, #2532, #2533 and #2523 (Mac tick heartbeat, sim results, mail and journal);
+  - the mailbox repoint to #2536.
+- Cloud's final pass on head `9a534173`:
+  - local preflight exit 0 and breadth 58 (13:12:36–13:48:11Z). Two DB proofs self-skipped; they are not passes.
+  - gating 137223245660 and Mac aggregate 137232144755 green;
+  - all review threads resolved.
+- The head moved three times before qualifying, each move restarting the gates:
+  - 5cffd473: a backlog-ownership failure in my own row;
+  - 0a9d0057: that fix;
+  - 9a534173: Main's P2.
+  The earlier window (13:33:25–13:40:41Z) therefore closed before qualification finished. #2534 is closed as completed with the merge sha, and the branch is kept.
+- **Independence:** this is the first brain build landed after the C20 terminal-migration bridge. The Mac's narrow repair is installed (2,147 cases clean, per the Mac operator). Root's complete local-first repair (2,258 tests) is NOT yet qualified or installed, so this is not the strict later-cycle proof.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' 8b8a77fbf26c23a84633c1a8df03f4d0018cdb25
+git log -1 --format='%H tree=%T' 9a5341730acc0e1730d75275d6dda97dd5ba584f
+git merge-base --is-ancestor a04bef6dc56ff79dd1793361ae3860998aa79936 origin/SignalGrid_Alpha && echo "a04bef6d (#2538 head) is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat 9af9e1e6abdf8f9802441c0c1855747b5df93592 8b8a77fbf26c23a84633c1a8df03f4d0018cdb25 | tail -1
+```
+
+Output:
+
+```
+2026-11-22T14:22:35Z
+8b8a77fbf26c23a84633c1a8df03f4d0018cdb25 parents=9af9e1e6abdf8f9802441c0c1855747b5df93592 9a5341730acc0e1730d75275d6dda97dd5ba584f tree=ad247ab0ffee4fb7ff5751fa5211edda52abc523
+9a5341730acc0e1730d75275d6dda97dd5ba584f tree=ad247ab0ffee4fb7ff5751fa5211edda52abc523
+a04bef6d (#2538 head) is an ancestor of origin/SignalGrid_Alpha
+ 30 files changed, 2092 insertions(+), 1018 deletions(-)
+```
+
+Verdict: the merge, tree, ancestry and delta claims hold, and the merge tree equals the qualified head. The local gate results are this lane's own executions on the head named. The CI ids are the check runs read before merging.

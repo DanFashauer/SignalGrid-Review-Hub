@@ -6212,3 +6212,44 @@ b7f8894f is an ancestor of origin/SignalGrid_Alpha
 ```
 
 Verdict: holds for the merge, tree, ancestry and delta claims; the merge tree equals the qualified head. The local gate results are this lane's executions on that head; the CI results are attributed receipts. The brain windows around it did not publish: #2512 (re-filed by the brain from #2283): its qualification parent exited 124 on the check-stage `wallclock_cap` at 03:11:49Z per Main's readback (#439 7073446410; four parallel slices given one serial budget; the Mac writer reports the timer fix installed at 03:22Z), automatic RESULT 7073386347 at 03:11:51Z and RELEASE `199c15f5` at 03:11:53Z; and #2514 (re-filed from #2287): automatic stopped RESULT 7073685621 at 03:39:18Z and RELEASE `efe7a085` at 03:39:21Z, with no PR (its exact worker-stop time is not established by public records). Independent operation is not claimed: Root's board at 03:38Z requires the current repair candidate and a fresh local-coding trial to qualify before a later, distinct brain cycle can count.
+
+
+## 2026-11-22 — #2519 (f5842ce6) landed under DR-037: the brain's own build for #2517, after #2516 (efbf5f83)
+
+What landed, in order, in one RELEASE window (`f42c7c9f`, after #2517's automatic RESULT):
+
+- **#2516** (journal of #2511, with Mac lane PR #2513) at 05:37Z as `efbf5f83`, from exact head `f9ab2b7f`. Hold re-read 05:37:17Z. Gating 137091452445, Mac aggregate 137094411906 and phase-pr-evidence 137096911517 were green; Cloud's local preflight exit 0 and breadth 58 passed on that head (04:05:10–04:40:24Z). It went first because #2519's CI had only just started.
+- **#2519**, automatic Mac brain build `9e2e2a57d4654fae` for #2517, at 06:15Z as `f5842ce6`. The brain re-filed the task itself from #2297 at 04:32:18Z after a no-fault stop, started it with no session, built it, ran its four-slice local qualification and both privacy decisions, published PR #2519 at 05:36Z and posted its own RESULT and RELEASE. Cloud's final pass:
+  - merged the new base into the branch (head `27c542c2` = `e5f4a318` + `efbf5f83`, a base merge only; Main 6010614255 verified both proposal blobs and the handoff marker preserved);
+  - ran local preflight exit 0 and breadth 58 on that head (05:38:06–06:14:48Z), covering the Build and E2E steps the Mac reported UNAVAILABLE;
+  - read gating 137112584661 and Mac aggregate 137116143713 green on that head;
+  - re-read the hold at 06:15:08Z and merged with the expected head.
+  The change: `attestedNativeSteps` attests nothing unless the Review-Hub HEAD is a full lowercase 40- or 64-character hex id, so two "unknown" placeholders can no longer bind to each other. The new regression passes 6/6 on the head; against the parent implementation it is 2 pass, 4 fail. The module self-test is 15/15. #2517 is closed as completed with the merge sha; the branch is kept.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' f5842ce60a1b2166af2af040d57fcc075b73b80d
+git log -1 --format='%H tree=%T' 27c542c2237f33b795abb05a6758dc15c37b4552
+git log -1 --format='%H parents=%P tree=%T' efbf5f83a1e051e9fa8f5f3cc51a9abdc1762473
+git log -1 --format='%H tree=%T' f9ab2b7f2b7bed6ce6b38f225655f25c3c3777ff
+git merge-base --is-ancestor f5842ce60a1b2166af2af040d57fcc075b73b80d origin/SignalGrid_Alpha && echo "f5842ce6 is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat efbf5f83a1e051e9fa8f5f3cc51a9abdc1762473 f5842ce60a1b2166af2af040d57fcc075b73b80d | tail -1
+git diff --stat b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f efbf5f83a1e051e9fa8f5f3cc51a9abdc1762473 | tail -1
+```
+
+Output, verbatim:
+
+```
+2026-11-22T06:15:48Z
+f5842ce60a1b2166af2af040d57fcc075b73b80d parents=efbf5f83a1e051e9fa8f5f3cc51a9abdc1762473 27c542c2237f33b795abb05a6758dc15c37b4552 tree=ec8d9ea5fcf2a3a4df8bb01b4406a5f2f7063186
+27c542c2237f33b795abb05a6758dc15c37b4552 tree=ec8d9ea5fcf2a3a4df8bb01b4406a5f2f7063186
+efbf5f83a1e051e9fa8f5f3cc51a9abdc1762473 parents=b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f f9ab2b7f2b7bed6ce6b38f225655f25c3c3777ff tree=2e913a6cad49ce3a8cd2cd7f6a5279f8870fd848
+f9ab2b7f2b7bed6ce6b38f225655f25c3c3777ff tree=2e913a6cad49ce3a8cd2cd7f6a5279f8870fd848
+f5842ce6 is an ancestor of origin/SignalGrid_Alpha
+ 2 files changed, 41 insertions(+), 1 deletion(-)
+ 3 files changed, 45 insertions(+), 1 deletion(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims of both landings; each merge tree equals its qualified head. The local gate results are this lane's executions on the heads named; the CI, review and brain-side results are attributed receipts. This is the first brain-chosen task tonight to go unattended through intake → build → publication → protected delivery. It ran on the earlier hybrid route (cloud-assisted coding, per Root's board), before the C12+Root wiring of the qualified local implementation profile into managed admission. So it is not the strict local-model independence cycle, which still needs that combined graph qualified and installed and a later, distinct brain cycle. Independent operation is not claimed.

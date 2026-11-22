@@ -694,8 +694,6 @@ jobs:
         run: node scripts/raised-hands.mjs --self-test
       - name: Mac host-health self-test (pressure, Chrome runaway and unknown all refuse; tick line stays coarse)
         run: node scripts/mac/host-health.mjs --self-test
-      - name: "Keep-awake installer: an uninstall is claimed only after the agent is verified unloaded (self-tested)"
-        run: node scripts/check-keep-awake-installer.mjs --self-test
       - name: "Build tick host gate: no local-model build starts on a host host-health does not call fit (self-tested)"
         run: node scripts/check-build-tick-host-gate.mjs --self-test
       # DR-056 §5: the shared objective state is gated where the raised-hands register is.

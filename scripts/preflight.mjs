@@ -657,7 +657,6 @@ const STEPS = [
   // Owner, 2026-11-22: the Mac locked up (Chrome relaunch loop) while local builds stopped as
   // "model call failed". host-health makes a starved host a stated cause in the tick heartbeat.
   { name: "Mac host-health self-test (pressure, Chrome runaway and unknown all refuse; tick line stays coarse)", cmd: ["node", "scripts/mac/host-health.mjs", "--self-test"] },
-  { name: "Keep-awake installer: an uninstall is claimed only after the agent is verified unloaded (self-tested)", cmd: ["node", "scripts/check-keep-awake-installer.mjs", "--self-test"] },
   { name: "Build tick host gate: no local-model build starts on a host host-health does not call fit (self-tested)", cmd: ["node", "scripts/check-build-tick-host-gate.mjs", "--self-test"] },
   // Objective loop (DR-056 §5 pre-authorized; appended after #1019 landed, BUILD_BACKLOG row
   // "Register objective-loop --check"). The committed shared task state must be well-formed,

@@ -2,7 +2,7 @@
 // scripts/lib/emitter-families.mjs. Each case runs the WHOLE gate as a child process against a
 // scratch git repo holding a copy of its scan root, so a removed `process.exit(1)` or a dropped
 // check inside the gate goes RED here, not just a unit call into the library.
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -14,7 +14,7 @@ export function emitterFamilyE2eCases({ gateFile, repoRoot, scanRoot, extraRoots
     () => readdirSync(resolve(repoRoot, scanRoot), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name),
     (rel) => readFileSync(resolve(repoRoot, scanRoot, rel), "utf8"),
   );
-  const run = (mutate) => {
+  const run = (mutate, afterIndex = () => {}) => {
     const tmp = mkdtempSync(join(tmpdir(), "emitter-family-e2e-"));
     try {
       for (const root of [scanRoot, ...extraRoots]) cpSync(resolve(repoRoot, root), join(tmp, root), { recursive: true });
@@ -24,6 +24,8 @@ export function emitterFamilyE2eCases({ gateFile, repoRoot, scanRoot, extraRoots
       mutate(join(tmp, scanRoot));
       scratchGitOk(tmp, ["init", "-q"]);
       scratchGitOk(tmp, ["add", "-A"]);
+      // After the index is built: a TRACKED dangling symlink would crash the scan before the derivation report.
+      afterIndex(join(tmp, scanRoot));
       const r = spawnSync(process.execPath, [`scripts/${gateFile}`], { cwd: tmp, encoding: "utf8", env: scratchGitEnv() });
       return { status: r.status, text: `${r.stdout}${r.stderr}` };
     } finally { rmSync(tmp, { recursive: true, force: true }); }
@@ -48,7 +50,30 @@ export function emitterFamilyE2eCases({ gateFile, repoRoot, scanRoot, extraRoots
   });
   // A resolve.ts deleted outright while its barrel still exports it.
   const deleted = run((root) => rmSync(join(root, fam, "resolve.ts")));
+  // A barrel drops its ./resolve export while resolve.ts stays intact: the derived and resolver
+  // views still list the family, only the barrel view lost it. Kills a cross-check that only
+  // reports a family when the top-level derivation is the one missing it.
+  const barrelDropped = run((root) => {
+    const idx = join(root, fam, "index.ts");
+    const before = readFileSync(idx, "utf8");
+    const after = before.replace(/export\s*\*\s*from\s*["']\.\/resolve(?:\.js|\.ts)?["'];?/g, "");
+    if (after === before) throw new Error(`self-test fixture drifted: ${fam}/index.ts has no ./resolve export to drop`);
+    writeFileSync(idx, after);
+  });
+  // An EXTRA family directory (not a real family) so the unreadable report is the only thing that can fail the run.
+  // A DIRECTORY named resolve.ts: present, unreadable (EISDIR). Not git-listed (empty directory), so only
+  // the unreadable report can fail the gate.
+  const dirResolver = run((root) => mkdirSync(join(root, "zz-planted", "resolve.ts"), { recursive: true }));
+  // A DANGLING SYMLINK resolve.ts: readFile says ENOENT, only the isPresent lstat knows it is there.
+  const dangling = run((root) => mkdirSync(join(root, "zz-planted"), { recursive: true }),
+    (root) => symlinkSync(join(root, "no-such-target.ts"), join(root, "zz-planted", "resolve.ts")));
   return [
+    [`e2e: ${fam}/index.ts drops its ./resolve export while ${fam}/resolve.ts is intact → gate exits 1 naming ${fam}`,
+      barrelDropped.status === 1 && barrelDropped.text.includes(`${fam}: `) && /DISAGREE/.test(barrelDropped.text)],
+    ["e2e: a DIRECTORY named resolve.ts in a family directory → gate exits 1 naming the path (unreadable report)",
+      dirResolver.status === 1 && dirResolver.text.includes("zz-planted/resolve.ts") && /EISDIR/.test(dirResolver.text)],
+    ["e2e: a DANGLING SYMLINK resolve.ts in a family directory → gate exits 1 naming the path (isPresent lstat)",
+      dangling.status === 1 && dangling.text.includes("zz-planted/resolve.ts: present but unreadable")],
     [`e2e: ${fam}/index.ts exports ./resolve but ${fam}/resolve.ts lost the factory import → gate exits 1 naming ${fam}`,
       stripped.status === 1 && stripped.text.includes(`${fam}: `) && /DISAGREE/.test(stripped.text)],
     [`e2e: ${fam}/resolve.ts deleted while its barrel still exports it → gate exits 1 naming ${fam}`,

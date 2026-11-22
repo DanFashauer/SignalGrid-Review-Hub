@@ -1138,9 +1138,9 @@ if (delegatedSites.length > 0) {
 }
 
 // FLOORS. Both derivations can silently stop matching, and a scan that finds
-// nothing reports everything as clean. Six emitter families exist; a change that
-// leaves a family that one source sees and another does not is a broken derivation, named by the
-// cross-check in lib/emitter-families.mjs; nothing pins the count at six.
+// nothing reports everything as clean. A family that one source sees and
+// another does not is a broken derivation, named by the cross-check in
+// lib/emitter-families.mjs; nothing here pins the number of families.
 if (unreadableResolvers.length > 0) {
   console.error(
     `\n✗ ${unreadableResolvers.length} emitter-family input unreadable or misplaced (a resolve.ts, an index.ts, a root entry, or the file listing) — a family may NOT have been derived, so its sources were never scanned:\n` +

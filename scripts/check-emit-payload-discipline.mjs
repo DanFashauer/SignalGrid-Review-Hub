@@ -73,7 +73,7 @@
 // for and reads as intentional ever after.
 //
 // SCOPE IS DERIVED, NOT LISTED. The families are the directories whose `resolve.ts`
-// imports `createEmitterResolver`, exactly as `scripts/src/emit-gate-proof.ts:331`
+// imports `createEmitterResolver`, exactly as `scripts/src/emit-gate-proof.ts:379-408`
 // derives them. The outbound modules within a family are those that call `fetch(`
 // or that payload-fields.ts declares a builder in — so syslog (which opens no
 // socket) and caep-events (which has no transport) are covered, while the three

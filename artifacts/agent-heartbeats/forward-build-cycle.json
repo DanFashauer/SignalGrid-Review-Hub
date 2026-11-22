@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T00:12:13.384Z",
-  "result": "quiet build, acted landing: landed #2502 (ea819f65) earlier this window; no workers in flight (H/S/O = 0/0/0); no refill this fire because landing is the bottleneck: #2503, #2505, #2506 are queued behind #2504's HELD window, one landing per window; cloud:build handoff accepted with the Mac on #439 (7071265867) and wired into the steward; sub-brains: signalgrid-mcp #17 open, no work spawned; owner queue: #2488"
+  "firedAt": "2026-11-22T08:13:10.220Z",
+  "result": "acted: landed #2518 (bb37690b) under DR-037; took over idle B1 #2521 and fixed review finding (clean collapse beside a starved bracket now judged; 8ba0a276, gates running); dispatched B2 emitter-family-derivation-shared (S), B3 row-status-drift-deleted-path (S); skipped control-plane canonical bundle (Mac #1255 covers it); in flight H/S/O = 0/2/0 + B1 taken over; sub-brains: signalgrid-mcp #17 unchanged (owner); owner queue #2488"
 }

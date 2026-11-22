@@ -114,7 +114,9 @@ export function expectedSequence(plan, slice) {
   return out;
 }
 
-/** What a slice hands the aggregate. `steps` is [[index, role, status, exit], …] in REGISTRY order:
+/** What a slice hands the aggregate. `steps` is [[index, role, status, exit, seconds], …] in REGISTRY order
+ *  (`seconds` = wall seconds of that step, a finite number >= 0 rounded to 0.1; REPORTED for time-balancing,
+ *  never judged — but a present, malformed value is a problem, and a row without it is still a v1 row):
  *  the runner sorts the rows by index before writing, so a record says what ran and how it
  *  ended, not the order it ran in (the one loop walks the list in order). */
 export function sliceRecord({ slice, checkout, prHead, attempt, plan, steps }) {
@@ -142,6 +144,8 @@ export function aggregate({ records, plan, count, checkout, prHead, attempt, job
   }
   const ran = new Map(); // index -> owning slice that recorded it
   const counts = {};
+  const timings = { perSlice: [], slowest: [] }; // reported only, never judged
+  const timed = [];
   for (let k = 1; k <= count; k += 1) {
     const record = bySlice.get(k);
     if (!record) { problems.push(`slice ${k}/${count} left no record — missing, cancelled or skipped`); continue; }
@@ -156,9 +160,14 @@ export function aggregate({ records, plan, count, checkout, prHead, attempt, job
       const want = expected[i], got = steps[i];
       if (!want) { problems.push(`slice ${k} recorded a step it does not own: ${JSON.stringify(got)}`); break; }
       const label = `slice ${k} step ${want[0]} (${plan[want[0]].name})`;
-      if (!Array.isArray(got) || got.length !== 4) { problems.push(`${label} was not run — the slice stopped or its record is partial`); break; }
-      const [index, role, status, exit] = got;
+      if (!Array.isArray(got) || (got.length !== 4 && got.length !== 5)) { problems.push(`${label} was not run — the slice stopped or its record is partial`); break; }
+      const [index, role, status, exit, seconds] = got;
       if (index !== want[0] || role !== want[1]) { problems.push(`${label} is missing or out of order: the record has ${JSON.stringify([index, role])} there`); break; }
+      if (got.length === 5) {
+        if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) { problems.push(`${label} carries a malformed duration ${JSON.stringify(seconds)} — seconds must be a finite number >= 0`); break; }
+        timings.perSlice[k - 1] = (timings.perSlice[k - 1] ?? 0) + seconds;
+        timed.push({ seconds, name: plan[index].name, slice: k, role });
+      }
       if (role === "prelude") {
         if (status !== "ok" || exit !== 0) { problems.push(`${label} is a prerequisite that did not pass (${status}, exit ${exit}) — what it sets up for this slice is absent`); break; }
         continue;
@@ -172,8 +181,10 @@ export function aggregate({ records, plan, count, checkout, prHead, attempt, job
       counts[status] = (counts[status] ?? 0) + 1;
     }
   }
+  for (let k = 0; k < count; k += 1) timings.perSlice[k] = timings.perSlice[k] ?? 0;
+  timings.slowest = timed.sort((a, b) => b.seconds - a.seconds || a.slice - b.slice || a.name.localeCompare(b.name)).slice(0, 10);
   for (let index = 0; index < plan.length; index += 1) {
     if (!ran.has(index) && problems.length === 0) problems.push(`step ${index} (${plan[index].name}) was run by no slice`);
   }
-  return { ok: problems.length === 0, problems, counts, ran: ran.size, total: plan.length, hash };
+  return { ok: problems.length === 0, problems, counts, timings, ran: ran.size, total: plan.length, hash };
 }

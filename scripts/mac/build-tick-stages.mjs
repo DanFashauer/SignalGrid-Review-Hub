@@ -1889,6 +1889,21 @@ git() {
     };
     const clean = judge(full());
     ok("slices: a complete set (every step once, prerequisite run first where owned later) is accepted", clean.ok && clean.ran === 10 && clean.counts.ok === 10, JSON.stringify(clean.problems));
+    // ── durations: a 5th element, reported and never judged; a v1 row without it still judges as before
+    const timedFull = (mutate = (r) => r) => full((r, k) => mutate({ ...r, steps: r.steps.map((row) => [...row, row[0] + k / 10]) }, k));
+    const timedClean = judge(timedFull());
+    ok("slices: durations are carried per step and the verdict is unchanged for a pass", timedClean.ok && timedClean.ran === 10 && timedClean.counts.ok === 10 && timedFull()[0].steps.every((row) => row.length === 5), JSON.stringify(timedClean.problems));
+    ok("slices: the aggregate reports per-slice seconds and the slowest steps (largest first, at most 10)",
+      timedClean.timings.perSlice.length === 4 && Math.abs(timedClean.timings.perSlice[0] - 3.3) < 1e-9 && timedClean.timings.slowest.length === 10 && timedClean.timings.slowest[0].seconds >= timedClean.timings.slowest[9].seconds && timedClean.timings.slowest[0].name === "step 9", JSON.stringify(timedClean.timings));
+    ok("slices: a row without a duration (v1 shape) is still accepted, and reports no time", judge(full()).ok && judge(full()).timings.slowest.length === 0);
+    const timedFail = judge(timedFull((r, k) => (k === 1 ? { ...r, steps: r.steps.map((row) => (row[0] === 1 ? [1, "owned", "failed", 1, 2.5] : row)) } : r)));
+    ok("slices: a FAILED step with a duration is still refused", timedFail.ok === false && timedFail.problems.some((p) => /FAILED/.test(p)), JSON.stringify(timedFail.problems));
+    for (const [label, bad] of [["negative", -1], ["NaN", NaN], ["Infinity", Infinity], ["a string", "3.1"], ["null", null]]) {
+      refused(`a ${label} duration is refused (never a pass)`, timedFull((r, k) => (k === 2 ? { ...r, steps: r.steps.map((row, i) => (i === 1 ? [row[0], row[1], row[2], row[3], bad] : row)) } : r)), /malformed duration/);
+      const both = judge(timedFull((r, k) => (k === 1 ? { ...r, steps: r.steps.map((row) => (row[0] === 1 ? [1, "owned", "failed", 1, bad] : row)) } : r)));
+      ok(`slices: a failing step with a ${label} duration still fails`, both.ok === false && both.problems.length > 0, JSON.stringify(both.problems));
+    }
+    refused("a row with six elements is refused", timedFull((r, k) => (k === 1 ? { ...r, steps: r.steps.map((row, i) => (i === 0 ? [...row, 1] : row)) } : r)), /was not run/);
     ok("slices: ownership is contiguous, covers every step once, and a later slice gets the prerequisite as a prelude",
       JSON.stringify([1, 2, 3, 4].map((k) => SLICE.expectedSequence(plan, { index: k, count }).map(([i, role]) => (role === "prelude" ? `p${i}` : i))))
         === JSON.stringify([[0, 1, 2], ["p2", 3, 4], ["p2", 5, 6, 7], ["p2", 8, 9]]));

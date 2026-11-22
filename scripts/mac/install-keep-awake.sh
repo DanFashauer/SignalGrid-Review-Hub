@@ -37,9 +37,16 @@ fi
 
 case "${1:-}" in
   --uninstall)
-    launchctl bootout "gui/$UID_NUM" "$PLIST" >/dev/null 2>&1 || true
+    # Success is claimed only after a readback shows the agent is no longer loaded. A failed
+    # bootout can leave caffeinate running (KeepAlive), and deleting the plist proves nothing,
+    # so the plist is kept for a retry and the exit is non-zero (Codex review of #2550).
+    launchctl bootout "gui/$UID_NUM" "$PLIST" >/dev/null 2>&1 || launchctl bootout "gui/$UID_NUM/$LABEL" >/dev/null 2>&1 || true
+    if launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1; then
+      echo "NOT removed: $LABEL is still loaded after bootout, so idle sleep is still prevented; plist kept at $PLIST. Retry, or run: launchctl bootout gui/$UID_NUM/$LABEL" >&2
+      exit 1
+    fi
     rm -f "$PLIST"
-    echo "removed $LABEL ($PLIST); the Mac sleeps normally again"
+    echo "removed $LABEL ($PLIST): no longer loaded; the Mac sleeps normally again"
     exit 0
     ;;
   --status)

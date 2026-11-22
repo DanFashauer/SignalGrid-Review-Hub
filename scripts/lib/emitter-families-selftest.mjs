@@ -67,9 +67,10 @@ export function emitterFamilyE2eCases({ gateFile, repoRoot, scanRoot, extraRoots
   // A DANGLING SYMLINK resolve.ts: readFile says ENOENT, only the isPresent lstat knows it is there.
   const dangling = run((root) => mkdirSync(join(root, "zz-planted"), { recursive: true }),
     (root) => symlinkSync(join(root, "no-such-target.ts"), join(root, "zz-planted", "resolve.ts")));
-  // A family DIRECTORY replaced by a dangling symlink and COMMITTED: the child read and the child lstat both
+  // A family DIRECTORY replaced by a dangling symlink and INDEXED (git add, before the gate runs; no commit is
+  // needed for the git ls-files condition): the child read and the child lstat both
   // say ENOENT, and git lists only the link's own basename, so all three views agree on one family fewer.
-  // An uncommitted replacement is different (the old indexed child paths still fail the git-listed scan).
+  // A replacement that is NOT indexed is different (the old indexed child paths still fail the git-listed scan).
   const danglingFamily = run((root) => {
     rmSync(join(root, last), { recursive: true });
     symlinkSync(join(root, "no-such-family-target"), join(root, last));
@@ -79,7 +80,7 @@ export function emitterFamilyE2eCases({ gateFile, repoRoot, scanRoot, extraRoots
   const plainDir = run((root) => { mkdirSync(join(root, "zz-not-a-family")); writeFileSync(join(root, "zz-not-a-family", "README.md"), "x"); });
   const untouched = run(() => {});
   return [
-    [`e2e: the ${last} family directory replaced by a committed dangling symlink → gate exits 1 naming ${last}`,
+    [`e2e: the ${last} family directory replaced by an indexed dangling symlink → gate exits 1 naming ${last}`,
       danglingFamily.status === 1 && danglingFamily.text.includes(`${last}: `) && /not a reachable directory/.test(danglingFamily.text)],
     ["e2e control: an ordinary top-level directory without a resolver is not a family and the gate still passes",
       plainDir.status === 0],

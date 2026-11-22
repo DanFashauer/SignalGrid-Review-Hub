@@ -244,6 +244,10 @@ export class JobState {
     if (saved.stateVersion < saved.checkpoints.length + 1) {
       throw new Error('Saved state version is inconsistent with checkpoints');
     }
+    if (saved.status === 'PENDING' &&
+        (saved.checkpoints.length !== 0 || saved.stateVersion !== 1)) {
+      throw new Error('Saved pending state is inconsistent: PENDING requires version 1 and no checkpoints');
+    }
     if (saved.status === 'COMPLETED' &&
         !freshVerification(saved.checkpoints.at(-1), saved.assignedWorkerId)) {
       throw new Error('Completed saved state requires fresh successful verification by the assigned worker');

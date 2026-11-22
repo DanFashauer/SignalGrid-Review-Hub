@@ -89,8 +89,10 @@ function visibleProse(body) {
           prose += line.slice(cursor);
           break;
         }
-        // Keep separated fragments from forming a marker across hidden text.
-        prose += `${line.slice(cursor, start)} `;
+        // Join the fragments either side of a comment with NOTHING. A rendered page shows `done<!--x-->right` as
+        // "doneright", so a space here would let a comment manufacture a marker no reader can see (head accepted
+        // "the job done<!--x-->right" while the base rejected it). An empty join never creates a word boundary.
+        prose += line.slice(cursor, start);
         cursor = start + 4;
         inComment = true;
       }
@@ -136,6 +138,12 @@ function selfTest() {
   t("a file with the sentinel but no heading FAILS",
     isCompliant(`## Escalation\n\n${SENTINEL}.`) === false);
   t("an empty body fails", isCompliant("") === false);
+  // Hidden text never satisfies the contract (removing visibleProse, or joining comment fragments with a space, fails these).
+  t("the clause inside an HTML comment FAILS", isCompliant(`<!--\n${CLAUSE}\n-->\n`) === false);
+  t("the clause inside a fenced block FAILS", isCompliant("```markdown\n" + CLAUSE + "\n```\n") === false);
+  t("a sentinel spliced by a comment FAILS (a rendered page shows the words run together)",
+    isCompliant(`${HEADING}\n\n${SENTINEL.replace(/ (\S+)$/, "<!--x-->$1")}\n`) === false);
+  t("ordinary prose after a closed comment and fence passes", isCompliant("<!-- x -->\n```\nx\n```\n" + CLAUSE + "\n") === true);
   // Coverage honesty: the real tree must have enough agent files to be worth gating.
   const n = agentFiles().length;
   t(`at least ${FILE_FLOOR} agent files are present (found ${n})`, n >= FILE_FLOOR);

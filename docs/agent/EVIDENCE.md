@@ -6253,3 +6253,76 @@ f5842ce6 is an ancestor of origin/SignalGrid_Alpha
 ```
 
 Verdict: holds for the merge, tree, ancestry and delta claims of both landings; each merge tree equals its qualified head. The local gate results are this lane's executions on the heads named; the CI, review and brain-side results are attributed receipts. Tonight this is the first task to run end to end through an automatic HOLD/START, an automatic publication, an automatic RESULT/RELEASE and a protected Cloud landing. It ran on the earlier hybrid route (cloud-assisted coding, per Root's board), before the C12+Root wiring of the qualified local implementation profile into managed admission. So it is not the strict local-model independence cycle, which still needs that combined graph qualified and installed and a later, distinct brain cycle. Independent operation is not claimed.
+
+## 2026-11-22 — #2518 (bb37690b) landed under DR-037: integration batch b, carrying the Mac tick's 23:53:58Z heartbeat
+
+What landed, in the RELEASE window `a29f4406` that followed #2520's automatic RESULT (07:31:28Z):
+
+- **#2518** (integration of #2489, #2507 and #2498, plus the #2516/#2519 journal and a covering raised hand) at 07:32Z as `bb37690b`, from exact head `d74360a2`. Before the merge, Cloud re-read the hold (07:31:38Z, RELEASE `a29f4406`), the head and the base (`f5842ce6`, not behind). Gating 137127802943 and Mac aggregate 137133264989 were green on that head. Cloud's local preflight exit 0 and breadth 58 passed on that head (06:47:24–07:21:57Z), with two DB proofs self-skipped. GitHub marked the inputs #2489, #2507 and #2498 merged.
+- The covering hand was needed because preflight on `3f93b521` exited 1 at the raised-hands step at 06:44:38Z: mainline's `mac-lane-tick` heartbeat (21:41:19Z) was past the 9-hour limit. #2520's stop at 07:31:26Z is recorded on the Mac board as a raised-hands failure in its own child-4 log. That attribution is the brain side's, read from its log; Cloud did not reproduce it.
+- After the landing, mainline's `mac-lane-tick` heartbeat reads 23:53:58Z with result "deferred: another SignalGrid verification chain holds the host lock". No later tick heartbeat had reached origin by 08:24Z. The hand now records that remaining dependency (see `artifacts/raised-hands/2026-11-22-mainline-s-artifacts-agent-heartbeats-mac-lane-t.json`).
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' bb37690b4c39c5c5d4220075ba78d403c8df9967
+git log -1 --format='%H tree=%T' d74360a210ad7a39abfdcd555bd1c2c9acd6ff66
+git merge-base --is-ancestor bb37690b4c39c5c5d4220075ba78d403c8df9967 origin/SignalGrid_Alpha && echo "bb37690b is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat f5842ce60a1b2166af2af040d57fcc075b73b80d bb37690b4c39c5c5d4220075ba78d403c8df9967 | tail -1
+git show bb37690b4c39c5c5d4220075ba78d403c8df9967:artifacts/agent-heartbeats/mac-lane-tick.json | grep firedAt
+```
+
+Output:
+
+```
+2026-11-22T08:25:56Z
+bb37690b4c39c5c5d4220075ba78d403c8df9967 parents=f5842ce60a1b2166af2af040d57fcc075b73b80d d74360a210ad7a39abfdcd555bd1c2c9acd6ff66 tree=f4d52e33972fca3f3e003e150f396b55d90a7c91
+d74360a210ad7a39abfdcd555bd1c2c9acd6ff66 tree=f4d52e33972fca3f3e003e150f396b55d90a7c91
+bb37690b is an ancestor of origin/SignalGrid_Alpha
+ 6 files changed, 86 insertions(+), 3 deletions(-)
+  "firedAt": "2026-11-21T23:53:58.994Z",
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims. The merge tree equals the qualified head. The local gate results are this lane's own runs on the head named; the CI ids are the check runs read before merging. Independence is not claimed: no strict local-first cycle has run.
+
+## 2026-11-22 — #2528 (9af9e1e6) landed under DR-037: the brain's own build for #2522
+
+What landed, in RELEASE window `20696462` (RELEASE commit 08:44:08Z), which followed #2522's automatic RESULT (posted 08:44Z, "Published PR #2528"):
+
+- **#2528**, automatic Mac brain build `3d555c524f914b33` for #2522, merged at 09:46Z as `9af9e1e6` from exact head `a6664f30`. Its base was `bb37690b`, so no base merge was needed. The public records show the flow:
+  - #2522's automatic START at 07:41:27Z;
+  - HOLD `b915944c` at 07:41:23Z;
+  - the build branch commit at 07:53:53Z;
+  - PR #2528 published at 08:44Z;
+  - RESULT, then RELEASE `20696462`.
+  Those records show automatic notices, not who or what initiated each step; no claim beyond them is made here.
+- Cloud's final pass:
+  - ran local preflight exit 0 and breadth 58 on the exact head (08:44:31–09:21:16Z), covering the Build and E2E steps the publisher reported UNAVAILABLE (two DB proofs self-skipped, not passes);
+  - read gating 137155088958 and Mac aggregate 137167355600 green on that head;
+  - found no review comments open;
+  - re-read the hold (09:46:41Z, OPEN) and merged with the expected head.
+- The change: `check-role-heading-status.mjs` now detects and counts `###` headings indented by 0–3 spaces, which CommonMark allows. 4+ spaces and other heading levels are still ignored. The new test passes 13/13 on the head; against mainline's implementation it is 4 pass, 9 fail (Cloud's own run). Brain-side source review 6011394306 reported no material finding. #2522 is closed as completed with the merge sha, and the branch is kept.
+- This build predates the final local-first repair. It is not the strict later-cycle independence proof.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' 9af9e1e6abdf8f9802441c0c1855747b5df93592
+git log -1 --format='%H tree=%T' a6664f305d421c92b22be7b9272f718573a84bc0
+git merge-base --is-ancestor 9af9e1e6abdf8f9802441c0c1855747b5df93592 origin/SignalGrid_Alpha && echo "9af9e1e6 is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat bb37690b4c39c5c5d4220075ba78d403c8df9967 9af9e1e6abdf8f9802441c0c1855747b5df93592 | tail -1
+```
+
+Output:
+
+```
+2026-11-22T09:47:20Z
+9af9e1e6abdf8f9802441c0c1855747b5df93592 parents=bb37690b4c39c5c5d4220075ba78d403c8df9967 a6664f305d421c92b22be7b9272f718573a84bc0 tree=e8ee419b29124a8c551a2503326822b3d98e5661
+a6664f305d421c92b22be7b9272f718573a84bc0 tree=e8ee419b29124a8c551a2503326822b3d98e5661
+9af9e1e6 is an ancestor of origin/SignalGrid_Alpha
+ 2 files changed, 74 insertions(+), 2 deletions(-)
+```
+
+Verdict: the merge, tree, ancestry and delta claims hold, and the merge tree equals the qualified head. The local gate results are this lane's own executions on the head named. The CI ids are the check runs read before merging.

@@ -648,6 +648,8 @@ const STEPS = [
   { name: "codeOnly offsets: an unterminated template never gains a closing backtick or interpolation delimiter", cmd: ["node", "scripts/mac/local-brain/test/code-only-offsets.test.mjs"] },
   { name: "Ratchet genesis: only an exact boolean false from the history probe is proven absence", cmd: ["node", "scripts/mac/local-brain/test/ratchet-history-shape.test.mjs"] },
   { name: "Sanitizer line continuation: a backslash-LF inside a literal keeps its newline at the same offset", cmd: ["node", "scripts/mac/local-brain/test/sanitize-line-continuation.test.mjs"] },
+  { name: "Role-heading indent: a 0-3 space role heading is still found (brain build #2528)", cmd: ["node", "scripts/mac/local-brain/test/role-heading-indent.test.mjs"] },
+  { name: "Raise-hand visible clause: hidden or spliced text never satisfies the contract (brain build #2538)", cmd: ["node", "scripts/mac/local-brain/test/raise-hand-visible-clause.test.mjs"] },
   // Raised hands (owner, 2026-09-23: "agents never raise their hand when they get stuck").
   // Fails only when a stall is past 3x its limit with NO hand raised; overdue hands are reported.
   { name: "Raised hands (nothing stuck past its limit without a hand raised)", cmd: ["node", "scripts/raised-hands.mjs", "--check"] },
@@ -794,8 +796,11 @@ const STEPS = [
   // report-only — what it can fail on any machine is a throughput floor derived
   // from the latency gate above, a collapse when cores are added, and a verdict
   // that changes with thread count. Seven two-second windows (S0 P1 S1 P2 S2 P3 S3,
-  // bracketed pairs so one starved window on a hosted VM is not read as contention)
-  // keep it under 20 s serial. Its BENCH-RECORD line is echoed after the verdict (see the step loop).
+  // bracketed pairs) take about 17 s serial. A pair with a window that lost > 20% of
+  // its time to stalls is starved: re-measured (P S, up to 3 per run), never judged,
+  // and a slot that never measures clean FAILS as host-starved — so the measured worst
+  // case is 13 windows, 29.4–29.5 s (cloud container, 2026-11-22, --inject=host-stall-persistent).
+  // One CLEAN collapsed pair fails the run. Its BENCH-RECORD line is echoed after the verdict (see the step loop).
   {
     name: "Decision-throughput saturation gate (bench)",
     cmd: ["pnpm", "run", "bench:decision-throughput", "--", "--seconds=2"],

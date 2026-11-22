@@ -1,9 +1,17 @@
 {
-  "$comment": "The standing mailbox pull request: a draft PR from lane/mailbox (one EMPTY commit, no file changes, never merged, never closed) whose comments wake the cloud lane's session at once. scripts/lane-deliver.mjs comments on it after every delivery when `gh` is on PATH, and prints its URL otherwise so a person can. The cloud lane subscribes to it (subscribe_pr_activity) at every session start and every steward cycle. Created 2026-09-05 in response to the owner's 'this is causing delay' — the alternative was the four-hour steward timer.",
-  "pr": 439,
-  "branch": "lane/mailbox",
+  "$comment": "The standing mailbox pull request: a draft PR from lane/mailbox (one EMPTY commit, no file changes, never merged, never closed) whose comments wake the cloud lane's session at once. scripts/lane-deliver.mjs comments on it after every delivery when `gh` is on PATH, and prints its URL otherwise so a person can. The cloud lane subscribes to it (subscribe_pr_activity) at every session start and every steward cycle. Created 2026-09-05 in response to the owner's 'this is causing delay' — the alternative was the four-hour steward timer. Moved 2026-11-22 from #439 (branch lane/mailbox) to #2536 (branch lane/mailbox-2): #439 reached GitHub's 2,500-comment limit and new comments return 403; edits to its existing comments still work.",
+  "pr": 2536,
+  "branch": "lane/mailbox-2",
   "base": "SignalGrid_Alpha",
-  "url": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/439",
-  "createdAt": "2026-09-05",
-  "wakes": "cloud"
+  "url": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2536",
+  "createdAt": "2026-11-22",
+  "wakes": "cloud",
+  "previous": [
+    {
+      "pr": 439,
+      "branch": "lane/mailbox",
+      "retired": "2026-11-22",
+      "reason": "2,500-comment limit"
+    }
+  ]
 }

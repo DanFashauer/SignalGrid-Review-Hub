@@ -756,6 +756,10 @@ jobs:
         run: node scripts/mac/local-brain/test/ratchet-history-shape.test.mjs
       - name: "Sanitizer line continuation: a backslash-LF inside a literal keeps its newline at the same offset"
         run: node scripts/mac/local-brain/test/sanitize-line-continuation.test.mjs
+      - name: "Role-heading indent: a 0-3 space role heading is still found (brain build #2528)"
+        run: node scripts/mac/local-brain/test/role-heading-indent.test.mjs
+      - name: "Raise-hand visible clause: hidden or spliced text never satisfies the contract (brain build #2538)"
+        run: node scripts/mac/local-brain/test/raise-hand-visible-clause.test.mjs
       - name: "E2E port allocator self-test (distinct free ports; an explicit or busy port is never reused)"
         run: node scripts/lib/e2e-ports.mjs --self-test
       # DR-060 rule 3, first slice: docs/agent/mcp-roster.json names which lane or

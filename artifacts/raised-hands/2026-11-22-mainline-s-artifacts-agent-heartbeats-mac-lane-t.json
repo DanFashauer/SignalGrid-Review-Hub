@@ -7,10 +7,13 @@
   "need": "the Mac lane confirms its launchd tick is running (bash scripts/mac/install-launchd.sh --status) and a fresh tick heartbeat is delivered; then this hand is cleared",
   "whoCanUnblock": "mac lane",
   "domain": "lane",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
   "where": "artifacts/agent-heartbeats/mac-lane-tick.json at 8b8a77fb; mailbox #2536",
   "covers": [
     "heartbeat:mac-lane-tick"
-  ]
+  ],
+  "resolvedAt": "2026-11-22T16:54:35.865Z",
+  "resolvedBy": "cloud",
+  "resolution": "The Mac tick delivered a fresh heartbeat (firedAt 2026-11-22T16:02:30.682Z, PR #2546), which lands in this same integration (#2545), so the tick is running."
 }

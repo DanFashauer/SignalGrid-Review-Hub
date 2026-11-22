@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLAUSE, isCompliant } from "../../../check-agent-raise-hand.mjs";
+import { CLAUSE, HEADING, SENTINEL, isCompliant } from "../../../check-agent-raise-hand.mjs";
 
 // These regressions catch a compliance check that counts hidden clause text.
 test("accepts the clause as ordinary prose", () => {
@@ -55,4 +55,15 @@ test("a fence inside an HTML comment does not hide later prose", () => {
 
 test("an HTML comment opener inside a fence does not hide later prose", () => {
   assert.equal(isCompliant(`~~~\n<!--\n~~~\n${CLAUSE}\n`), true);
+});
+
+test("a comment between two words never joins them into a marker", () => {
+  const spliced = SENTINEL.replace(/ (\S+)$/, "<!--x-->$1");
+  assert.notEqual(spliced, SENTINEL);
+  assert.equal(isCompliant(`${HEADING}\n\n${spliced}\n`), false);
+});
+
+test("a comment that replaces a space keeps the words apart", () => {
+  const split = SENTINEL.replace(/ (\S+)$/, " <!--x-->$1");
+  assert.equal(isCompliant(`${HEADING}\n\n${split}\n`), true);
 });

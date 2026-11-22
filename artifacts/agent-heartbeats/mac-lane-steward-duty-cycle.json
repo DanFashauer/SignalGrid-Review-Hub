@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T17:32:50.567Z",
-  "result": "acted: #2545 fully qualified at 9d19e583 (gating+Mac aggregate green, local gates green), held for next window (one landing per window; asked brain side 7082919363); built #2550 Mac host health + keep-awake after owner-reported Mac lockup; stall 7629e81984e44c51 at 32 min (host held); tally 24h 3 published / 9 stopped; hold RELEASE f1ee3337 open 84 min; tick heartbeat on mainline 08:37:24Z, fresh 16:02:30Z rides #2545; owner informed in session"
+  "firedAt": "2026-11-22T20:25:31.319Z",
+  "result": "acted: lane report 7085242778; stop-rate blocker re-posted at 12/15 stopped (80%) in the 24h to 20:24Z, causes asked for #2544/#2547/#2552; #2549 P1 posted (7085069354). hold HELD ecc9f977 #2555 since 19:37:50Z (47 min). tick: mainline 16:02:30Z, open lane PR #2551 carries 17:51Z. live-evidence 2026-11-22 04:54 (-05:00). owner not escalated."
 }

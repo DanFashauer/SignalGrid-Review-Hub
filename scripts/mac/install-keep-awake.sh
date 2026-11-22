@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# =============================================================================
+# SignalGrid — keep the Mac lane's machine awake, as a launchd user agent.
+# OPT-IN, ONE command, on the Mac that runs the local model:
+#
+#   bash scripts/mac/install-keep-awake.sh            # install / update
+#   bash scripts/mac/install-keep-awake.sh --status
+#   bash scripts/mac/install-keep-awake.sh --uninstall
+#
+# Why (owner, 2026-11-22): "make sure it's always on and that it's optimized for this
+# purpose". The lane tick and the local build lane only run while the Mac is awake; an
+# idle sleep stops both, and the cloud then sees a stale heartbeat.
+#
+# What it does: runs /usr/bin/caffeinate -i -m under launchd with KeepAlive, so idle
+# sleep and disk sleep are prevented for as long as the agent is loaded. -s (no system
+# sleep) is added only while on AC power, as caffeinate itself defines it. It does NOT
+# stop the lid-closed sleep of a laptop, change Energy Saver settings, or need sudo:
+# those are `pmset` changes and stay the owner's own decision. Remove it with
+# --uninstall and the Mac sleeps normally again.
+#
+# A separate installer, not a label inside install-launchd.sh: the same pattern as
+# install-build-tick.sh, so the lane tick's installer, and the registry check that
+# parses it (check-scheduled-routines.mjs), are unchanged.
+#
+# Stock macOS bash 3.2.
+# =============================================================================
+set -u
+
+LABEL="com.signalgrid.keep-awake"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+UID_NUM="$(id -u)"
+
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "install-keep-awake.sh: launchd and caffeinate are macOS-only; nothing to do on this host." >&2
+  exit 2
+fi
+
+case "${1:-}" in
+  --uninstall)
+    launchctl bootout "gui/$UID_NUM" "$PLIST" >/dev/null 2>&1 || true
+    rm -f "$PLIST"
+    echo "removed $LABEL ($PLIST); the Mac sleeps normally again"
+    exit 0
+    ;;
+  --status)
+    if launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1; then
+      echo "$LABEL is loaded: idle sleep is prevented (caffeinate -i -m)"
+      pgrep -fl "caffeinate -i -m" 2>/dev/null || echo "  but no caffeinate process is running right now: launchd will restart it"
+    else
+      echo "$LABEL is NOT loaded — run: bash scripts/mac/install-keep-awake.sh"
+      exit 1
+    fi
+    exit 0
+    ;;
+  "") ;;
+  *) echo "unknown flag: $1 (known: --uninstall, --status)" >&2; exit 2 ;;
+esac
+
+mkdir -p "$HOME/Library/LaunchAgents"
+cat > "$PLIST" <<PLIST_EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-i</string>
+    <string>-m</string>
+    <string>-s</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict>
+</plist>
+PLIST_EOF
+
+launchctl bootout "gui/$UID_NUM" "$PLIST" >/dev/null 2>&1 || true
+if launchctl bootstrap "gui/$UID_NUM" "$PLIST"; then
+  echo "installed $LABEL: idle sleep prevented while loaded (lid-closed sleep and Energy Saver unchanged)"
+  echo "check with: bash scripts/mac/install-keep-awake.sh --status"
+else
+  echo "launchctl bootstrap failed — see $PLIST" >&2
+  exit 1
+fi

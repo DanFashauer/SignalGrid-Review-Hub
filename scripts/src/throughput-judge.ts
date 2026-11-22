@@ -225,8 +225,13 @@ export const POOLED_FIXTURES: readonly PooledFixture[] = [
  * that window's collapse fails the run outright (`--inject=lock`: stalled 0.9–9.0%, 0.62–0.71x) — or makes it look
  * starved, in which case the slot is re-measured, the contention recurs, and the slot either collapses clean or
  * exhausts the budget starved: FAIL either way. The only path to PASS is a clean attempt in every slot, each beating
- * the higher of its two single-core brackets. The stated limit: an in-code cause that shows ONLY in a window that
- * also looks starved, and is gone when that slot is re-measured, passes; so does the even-slowdown case above. The
+ * the higher of its two single-core brackets. A starved bracket does not hide a collapse beside it: stall time can
+ * only LOWER a window's rate, so a clean parallel window at or below a CLEAN bracket is a proven collapse whatever
+ * the other bracket shows, and is judged at once instead of re-measured (`attemptProvesCollapse`; found by the
+ * fail-closed review of PR #2521, where a clean 1000/s P against a clean 1600/s bracket was thrown away because the
+ * other bracket read 40% stalled, and a non-recurring lock then passed on re-measure). The stated limit: an in-code
+ * cause that shows ONLY in a window that also looks starved — the parallel window itself, or both brackets — and is
+ * gone when that slot is re-measured, passes; so does the even-slowdown case above. The
  * parent rule passed both too (and passed a clean intermittent collapse besides), so the rule is strictly no looser.
  * A run of 11 or more workers on a fair global lock waits more than 10x per op, reads starved in every attempt, and
  * fails as host-starved rather than collapse: still a FAIL, with the cause stated as undetermined.
@@ -278,11 +283,25 @@ export function attemptStarved(a: PairAttempt): boolean {
   return [a.before, a.parallel, a.after].some((w) => w.stalledPct > STARVED_STALL_PCT);
 }
 
-/** Slots whose latest attempt is starved, ascending: what the bench re-measures next. */
+/**
+ * True when a starved attempt still proves a collapse: its parallel window is clean and at or below a CLEAN bracket.
+ * Stall time only lowers a window's rate, so the starved bracket could only have raised the reference further.
+ */
+export function attemptProvesCollapse(a: PairAttempt): boolean {
+  if (a.parallel.stalledPct > STARVED_STALL_PCT) return false;
+  return [a.before, a.after].some((b) => b.stalledPct <= STARVED_STALL_PCT && a.parallel.rate <= b.rate);
+}
+
+/** True when the attempt is judged rather than re-measured: clean, or starved but already a proven collapse. */
+export function attemptDecided(a: PairAttempt): boolean {
+  return !attemptStarved(a) || attemptProvesCollapse(a);
+}
+
+/** Slots whose latest attempt is undecided (starved, no proven collapse), ascending: what the bench re-measures next. */
 export function slotsToRemeasure(attempts: readonly PairAttempt[]): number[] {
   const latest = new Map<number, PairAttempt>();
   for (const a of attempts) latest.set(a.slot, a);
-  return [...latest.values()].filter(attemptStarved).map((a) => a.slot).sort((x, y) => x - y);
+  return [...latest.values()].filter((a) => !attemptDecided(a)).map((a) => a.slot).sort((x, y) => x - y);
 }
 
 export interface RunVerdict {
@@ -318,8 +337,8 @@ export function judgeRun(attempts: readonly PairAttempt[], slotCount: number): R
     checkWindow(a.parallel, `slot ${a.slot} parallel`);
     checkWindow(a.after, `slot ${a.slot} single-core after`);
     const list = bySlot.get(a.slot) ?? [];
-    if (list.length > 0 && !attemptStarved(list[list.length - 1])) {
-      throw new Error(`judgeRun: slot ${a.slot} was re-measured after a clean attempt — a clean measurement is judged, not re-rolled`);
+    if (list.length > 0 && attemptDecided(list[list.length - 1])) {
+      throw new Error(`judgeRun: slot ${a.slot} was re-measured after a decided attempt — a clean measurement or a proven collapse is judged, not re-rolled`);
     }
     list.push(a);
     bySlot.set(a.slot, list);
@@ -333,12 +352,14 @@ export function judgeRun(attempts: readonly PairAttempt[], slotCount: number): R
   const judged: PairJudgement[] = [];
   const starvedSlots: number[] = [];
   for (let slot = 1; slot <= slotCount; slot++) {
-    const clean = bySlot.get(slot)!.find((a) => !attemptStarved(a));
+    const clean = bySlot.get(slot)!.find(attemptDecided);
     if (!clean) {
       starvedSlots.push(slot);
       continue;
     }
-    const reference = Math.max(clean.before.rate, clean.after.rate);
+    // A clean attempt is judged against both brackets; a proven collapse against its clean bracket(s) only.
+    const brackets = attemptStarved(clean) ? [clean.before, clean.after].filter((b) => b.stalledPct <= STARVED_STALL_PCT) : [clean.before, clean.after];
+    const reference = Math.max(...brackets.map((b) => b.rate));
     judged.push({
       pair: slot,
       singleBefore: clean.before.rate,
@@ -491,6 +512,30 @@ export const RUN_FIXTURES: readonly RunFixture[] = [
     expectParentRuleFails: false,
   },
   {
+    name: "review #2521 case A: a clean P at or below a clean bracket is a collapse even when the other bracket is starved — judged, not re-measured",
+    slots: 1,
+    attempts: scheduleAttempts([w(1600, 2), w(1600, 40)], [w(1000, 2)]),
+    expectRemeasure: [],
+    expectReason: "collapse",
+    expectParentRuleFails: true,
+  },
+  {
+    name: "control for case A: a clean P ABOVE its clean bracket beside a starved bracket proves nothing — re-measured",
+    slots: 1,
+    attempts: scheduleAttempts([w(1600, 2), w(1600, 40)], [w(3000, 2)]),
+    expectRemeasure: [1],
+    expectReason: "host-starved",
+    expectParentRuleFails: false,
+  },
+  {
+    name: "control for case A: a STARVED P below a clean bracket proves nothing (stall lowers P) — re-measured",
+    slots: 1,
+    attempts: scheduleAttempts([w(1600, 2), w(1600, 2)], [w(1000, 50)]),
+    expectRemeasure: [1],
+    expectReason: "host-starved",
+    expectParentRuleFails: true,
+  },
+  {
     name: "edge: stalled exactly at the threshold is clean (> starves), and P equal to its bracket is collapse (≤)",
     slots: 1,
     attempts: scheduleAttempts([w(1000, STARVED_STALL_PCT), w(1000, 0)], [w(1000, STARVED_STALL_PCT)]),
@@ -522,6 +567,10 @@ function runSelfTest(): string[] {
     ["an unreadable stall share", [{ slot: 1, before: clean, parallel: w(3000, Number.NaN), after: clean }], 1],
     ["a stall share above 100%", [{ slot: 1, before: clean, parallel: w(3000, 101), after: clean }], 1],
     ["a negative rate", [{ slot: 1, before: w(-1, 0), parallel: w(3000, 0), after: clean }], 1],
+    ["a negative stall share", [{ slot: 1, before: clean, parallel: w(3000, -5), after: clean }], 1],
+    ["an unreadable rate on a re-measure", [{ slot: 1, before: clean, parallel: w(3000, 90), after: clean }, { slot: 1, before: w(Number.NaN, 0), parallel: w(3000, 0), after: clean }], 1],
+    ["a slot above the slot count", [{ slot: 1, before: clean, parallel: w(3000, 0), after: clean }, { slot: 2, before: clean, parallel: w(3000, 0), after: clean }], 1],
+    ["a re-measure after a proven collapse (re-rolling)", [{ slot: 1, before: clean, parallel: w(1000, 0), after: w(1500, 60) }, { slot: 1, before: clean, parallel: w(3000, 0), after: clean }], 1],
     ["a re-measure after a clean attempt (re-rolling)", [{ slot: 1, before: clean, parallel: w(1000, 0), after: clean }, { slot: 1, before: clean, parallel: w(3000, 0), after: clean }], 1],
     [
       "more re-measures than the budget",
@@ -542,7 +591,7 @@ function runSelfTest(): string[] {
 }
 
 /** Malformed inputs each judge must refuse (reported by the bench's self-test line). */
-export const MALFORMED_INPUTS = 5 + 6;
+export const MALFORMED_INPUTS = 5 + 10;
 
 /** Returns failure messages; empty means both judges classified every fixture correctly. */
 export function judgeSelfTest(): string[] {

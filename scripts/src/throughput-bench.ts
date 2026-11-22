@@ -818,7 +818,7 @@ async function main(): Promise<void> {
     singleMedianMs = workload.percentile(sortedCopy(singles.flatMap((s) => Array.from(s.samples))), 50);
     stallThresholdMs = 10 * singleMedianMs;
     // Re-measure starved slots, bounded: each re-measure is `P S`, bracketed by the last single-core window and a
-    // fresh one. The judge refuses a re-measure of a clean slot, so a clean collapse can never be re-rolled.
+    // fresh one. The judge refuses a re-measure of a decided slot (clean, or a proven collapse), so a collapse can never be re-rolled.
     for (let n = 0; parallelCollapseExercised && n < judge.MAX_REMEASURES; n++) {
       const todo = judge.slotsToRemeasure(attempts());
       if (todo.length === 0) break;
@@ -866,7 +866,7 @@ async function main(): Promise<void> {
     console.log(
       `  P${p.slot}${attemptNo > 1 ? ` (re-measure ${attemptNo - 1})` : ""}  ${p.totalOps.toLocaleString("en-US").padStart(9)} in ${(p.meanWindowMs / 1000).toFixed(2)}s  ${Math.round(p.aggregateRate).toLocaleString("en-US").padStart(7)}/sec aggregate` +
         `  vs max(S${idx.before}, S${idx.after}) = ${Math.round(reference).toLocaleString("en-US")}/sec  →  ${ratio.toFixed(2)}x  ` +
-        (starved ? "STARVED (not judged)" : p.aggregateRate <= reference ? "COLLAPSED" : "gain"),
+        (judge.attemptProvesCollapse(a) && starved ? "COLLAPSED (a bracket is starved; P is clean and at or below a clean bracket)" : starved ? "STARVED (not judged)" : p.aggregateRate <= reference ? "COLLAPSED" : "gain"),
     );
     console.log(
       `      per worker ${Math.round(p.aggregateRate / workerCount).toLocaleString("en-US")}/sec (${((p.aggregateRate / (reference * workerCount)) * 100).toFixed(0)}% of linear)` +

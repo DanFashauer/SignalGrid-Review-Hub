@@ -44,17 +44,23 @@ case "${1:-}" in
     # Only launchctl's own "no such service" answer (exit 113) proves the agent is gone. Any other
     # failure (launchctl missing, 127; an error) leaves the state UNKNOWN: plist kept, exit 1
     # (Codex Cloud follow-up on #2550, 7084507020).
-    launchctl print "gui/$UID_NUM/$LABEL" >/dev/null 2>&1
+    # The not-found answer must also be launchctl's exact diagnostic for THIS label and uid (retained
+    # macOS read, #2550 7085676769): a permission error, a foreign label or extra output is not absence.
+    _print_out="$(launchctl print "gui/$UID_NUM/$LABEL" 2>&1)"
     _print_rc=$?
     if [ "$_print_rc" -eq 0 ]; then
       echo "NOT removed: $LABEL is still loaded after bootout, so idle sleep is still prevented; plist kept at $PLIST. Retry, or run: launchctl bootout gui/$UID_NUM/$LABEL" >&2
       exit 1
     fi
-    if [ "$_print_rc" -ne 113 ]; then
+    _missing="$(printf 'Bad request.\nCould not find service "%s" in domain for user gui: %s' "$LABEL" "$UID_NUM")"
+    if [ "$_print_rc" -ne 113 ] || [ "$_print_out" != "$_missing" ]; then
       echo "NOT removed: could not read back whether $LABEL is still loaded (launchctl print exit $_print_rc); plist kept at $PLIST. Check with: launchctl print gui/$UID_NUM/$LABEL" >&2
       exit 1
     fi
-    rm -f "$PLIST"
+    if ! rm -f "$PLIST" || [ -e "$PLIST" ]; then
+      echo "NOT removed: $LABEL is unloaded but its plist could not be deleted ($PLIST); it would load again at next login" >&2
+      exit 1
+    fi
     echo "removed $LABEL ($PLIST): no longer loaded; the Mac sleeps normally again"
     exit 0
     ;;

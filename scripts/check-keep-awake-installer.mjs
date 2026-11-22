@@ -36,8 +36,11 @@ function uninstall(scriptText, scenario) {
     const prelude = [
       'uname(){ echo Darwin; }',
       'id(){ echo 501; }',
-      'launchctl(){ case "$1" in bootout) [ "$SCEN" = stuck ] && return 5; [ "$SCEN" = unreadable ] && return 5; return 0;; print) [ "$SCEN" = stuck ] && return 0; [ "$SCEN" = unreadable ] && return 127; return 113;; esac; return 0; }',
-      "export -f uname id launchctl",
+      // The not-found dialect is the retained macOS absence read (#2550 7085676769).
+      'nf(){ printf \'Bad request.\\nCould not find service "%s" in domain for user gui: %s\\n\' "$1" "$2" >&2; }',
+      'rm(){ [ "$SCEN" = rmfailure ] && return 5; command rm "$@"; }',
+      'launchctl(){ case "$1" in bootout) case "$SCEN" in stuck|unreadable) return 5;; esac; return 0;; print) case "$SCEN" in stuck) return 0;; unreadable) echo "launchctl: command not found" >&2; return 127;; permission) echo "Operation not permitted" >&2; return 1;; silent113) return 113;; foreignlabel) nf com.other.agent 501; return 113;; foreignuid) nf com.signalgrid.keep-awake 502; return 113;; extraerror) nf com.signalgrid.keep-awake 501; echo "additional unknown failure" >&2; return 113;; *) nf com.signalgrid.keep-awake 501; return 113;; esac;; esac; return 0; }',
+      "export -f uname id launchctl nf rm",
       `bash ${JSON.stringify(script)} --uninstall`,
     ].join("\n");
     const r = spawnSync("bash", ["-c", prelude], { encoding: "utf8", env: { ...process.env, HOME: home, SCEN: scenario }, timeout: 20000 });
@@ -56,6 +59,11 @@ function judge(scriptText) {
   const unreadable = uninstall(scriptText, "unreadable");
   if (unreadable.status === 0) failures.push(`bootout failed and the readback was unavailable, yet --uninstall exited 0 (${unreadable.out.trim().slice(0, 120)})`);
   if (!unreadable.plistKept) failures.push("bootout failed and the readback was unavailable, yet the plist was deleted");
+  for (const scen of ["permission", "silent113", "foreignlabel", "foreignuid", "extraerror", "rmfailure"]) {
+    const r = uninstall(scriptText, scen);
+    if (r.status === 0) failures.push(`a ${scen} readback is not proof of removal, yet --uninstall exited 0 (${r.out.trim().slice(0, 120)})`);
+    if (scen !== "rmfailure" && !r.plistKept) failures.push(`a ${scen} readback is not proof of removal, yet the plist was deleted`);
+  }
   const gone = uninstall(scriptText, "gone");
   if (gone.status !== 0 || gone.plistKept) failures.push(`a successful bootout must remove the plist and exit 0 (status ${gone.status}, plist kept ${gone.plistKept})`);
   const absent = uninstall(scriptText, "absent");
@@ -67,7 +75,7 @@ const real = readFileSync(SCRIPT, "utf8");
 const failures = judge(real);
 if (process.argv.includes("--self-test")) {
   // The pre-fix behaviour: discard the bootout result, delete, claim success.
-  const mutant = real.replace(/    launchctl print "gui\/\$UID_NUM\/\$LABEL" >\/dev\/null 2>&1\n[\s\S]*?\n    rm -f "\$PLIST"/, '    rm -f "$PLIST"');
+  const mutant = real.replace(/    # The not-found answer[\s\S]*?\n    fi\n    echo "removed/, '    rm -f "$PLIST"\n    echo "removed');
   if (mutant === real) failures.push("self-test could not build the unverified-uninstall mutant: the readback block was not found");
   else if (judge(mutant).length === 0) failures.push("the unverified-uninstall mutant passed: this check cannot fail");
 }

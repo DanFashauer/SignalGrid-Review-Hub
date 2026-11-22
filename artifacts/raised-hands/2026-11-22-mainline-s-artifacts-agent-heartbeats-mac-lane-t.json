@@ -7,10 +7,12 @@
   "need": "the Mac tick delivers its next heartbeat (its lane/mac-mail PR then lands in the next open hold window, cloud lane, DR-037); the host-lock holder is the brain side's to name and yield",
   "whoCanUnblock": "mac lane",
   "domain": "lane",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
   "where": "PR #2518 (landed bb37690b), #439",
   "covers": [
     "heartbeat:mac-lane-tick"
-  ]
+  ],
+  "resolvedAt": "2026-11-22T09:56:39.000Z",
+  "resolution": "the Mac tick's heartbeat firedAt 2026-11-22T08:37:24Z (lane PR #2527, head 3bfae5b5) lands in this integration (#2524); it had reached origin at 08:37Z and waited for the steward's protected landing"
 }

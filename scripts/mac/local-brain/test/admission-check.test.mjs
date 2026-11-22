@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scratchGit } from "../../../lib/scratch-git.mjs";
 import { admitIssue, parseScope, reachViaChecker } from "../admission-check.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -16,9 +17,7 @@ const SCRIPT = join(HERE, "..", "admission-check.mjs");
 const fixture = (n) => JSON.parse(readFileSync(join(HERE, "admission-fixtures", `issue-${n}.json`), "utf8"));
 
 const git = (cwd, ...args) => {
-  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
-  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[k];
-  const r = spawnSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd, env, encoding: "utf8" });
+  const r = scratchGit(cwd, args);
   assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 };

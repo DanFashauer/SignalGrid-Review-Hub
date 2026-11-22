@@ -10,9 +10,9 @@
     {
       "id": "readiness-floor",
       "scope": "machine",
-      "state": "met",
+      "state": "unmet",
       "measured": {
-        "headline": 100,
+        "headline": 0,
         "floor": 80
       },
       "source": "scripts/check-readiness-figure.mjs --json (headline, floor)"
@@ -20,10 +20,10 @@
     {
       "id": "evidence-fresh",
       "scope": "machine",
-      "state": "met",
+      "state": "unmet",
       "measured": {
-        "pct": 100,
-        "reason": "20/20 bound proofs/steps current (passed, matching manifest fingerprint and, for proofs, source digest) — green on both halves, 0 day(s) old, manifest 66e2c11f2042; launch items fully current 28/28"
+        "pct": 0,
+        "reason": "0/20 bound proofs/steps current — evidence covers manifest 66e2c11f2042, tree is 0c3813a55825; refresh on the Mac; launch items fully current 0/28"
       },
       "source": "scripts/check-readiness-figure.mjs --json (.details.evidence)"
     },
@@ -50,6 +50,8 @@
     }
   ],
   "unmet": [
+    "readiness-floor",
+    "evidence-fresh",
     "owner-real-in-hand"
   ],
   "unknown": [],
@@ -204,13 +206,27 @@
       "since": "2026-11-15T21:07:52.770Z"
     },
     {
+      "id": "readiness-floor-no-clearing-op",
+      "clears": "mac",
+      "asks": "readiness fell below the DR-036 floor — read the dimension that fell and re-mint or repair it",
+      "since": "2026-11-22T00:24:40.123Z"
+    },
+    {
       "id": "owner-real-in-hand",
       "clears": "owner",
       "asks": "Owner decision: is something real in hand for partners/collaborators (DR-033)? If yes, add a decision record carrying the attestation token and point attestedIn at it; if no, the loop keeps building the ranked queue.",
       "since": "2026-09-24T14:47:57.548Z"
     }
   ],
-  "queue": [],
+  "queue": [
+    {
+      "criterionId": "evidence-fresh",
+      "op": "evidence",
+      "clears": "artifacts/live-evidence/mac-run.json",
+      "id": "objective-loop-evidence-fresh-2026-11-22",
+      "queuedAs": "origin/mac/tick-20261121T211342Z (objective-loop-evidence-fresh-2026-11-21.json)"
+    }
+  ],
   "probeErrors": [],
   "report": {
     "pendingSimRequests": [],
@@ -222,8 +238,8 @@
     "partialRows": 5
   },
   "staleAfterHours": 3,
-  "derivedAt": "2026-11-17T00:21:41.137Z",
-  "derivedAtCommit": "b6f2b9a892aeb2a3f1242e0ddb68743ec3ae37ff",
+  "derivedAt": "2026-11-22T00:24:40.123Z",
+  "derivedAtCommit": "ea819f65145d9b28f60b8d521eba56ec8357a6e4",
   "workingTreeCleanAtEntry": true,
-  "decisionAddress": "9dfbca0e2468839724699edf642aa764ff9041906f06dd04cf405ee86869df85"
+  "decisionAddress": "51feb819b16a1e6f0d79964411651e4489aa89977b3c9c50e599a6621192dbf8"
 }

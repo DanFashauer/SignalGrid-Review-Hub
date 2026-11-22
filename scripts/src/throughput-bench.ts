@@ -663,6 +663,7 @@ async function main(): Promise<void> {
   // flight and still tear down; ~1-2 s). A gate that cannot fail cannot gate anything.
   const selfTestFailures = [
     ...judge.judgeSelfTest().map((f) => `collapse judge: ${f}`),
+    ...(await judge.scheduleSelfTest()).map((f) => `schedule: ${f}`),
     // Its own core: the fixture's decisions advance the per-evaluation sequence, and the measured run's
     // fingerprint must come from a FRESH core to match the workers'.
     ...determinismSelfTest(workload.SignalGridCore.demo(), workload).map((f) => `determinism gate: ${f}`),
@@ -673,7 +674,7 @@ async function main(): Promise<void> {
     for (const f of selfTestFailures) console.error(`FAIL: ${f}`);
     console.log(
       selfTestFailures.length === 0
-        ? `Throughput-bench self-test: collapse judge (${judge.RUN_FIXTURES.length} starved-pair and ${judge.POOLED_FIXTURES.length} pooled-rule fixtures, ${judge.MALFORMED_INPUTS} malformed inputs) and determinism gate (${FIELD_MUTATIONS.length} single-field timed-window divergences fail, control passes, unclassified field refused) and worker pool (failure after readiness rejects the window and tears down, control resolves) and worker entry (strips cleanly under strip-only, parameter-property control rejected) classified correctly.`
+        ? `Throughput-bench self-test: collapse judge (${judge.RUN_FIXTURES.length} starved-pair and ${judge.POOLED_FIXTURES.length} pooled-rule fixtures, ${judge.MALFORMED_INPUTS} malformed inputs) and schedule (${judge.SCHEDULE_FIXTURES.length} scripted runs driven through the production retry loop) and determinism gate (${FIELD_MUTATIONS.length} single-field timed-window divergences fail, control passes, unclassified field refused) and worker pool (failure after readiness rejects the window and tears down, control resolves) and worker entry (strips cleanly under strip-only, parameter-property control rejected) classified correctly.`
         : `Throughput-bench self-test FAILED: ${selfTestFailures.length} problem(s).`,
     );
     process.exitCode = selfTestFailures.length === 0 ? 0 : 1;
@@ -773,20 +774,12 @@ async function main(): Promise<void> {
   const parallelCollapseExercised = workerCount > 1;
 
   type Parallel = { slot: number; runs: Run[]; releaseNs: bigint; aggregateRate: number; meanWindowMs: number; totalOps: number };
-  /** Every single-core window in measurement order: S0..Sk, then one per re-measure. */
-  const singles: Run[] = [];
-  /** Every parallel window in measurement order: P1..Pk, then the re-measures. */
-  const parallels: Parallel[] = [];
-  /** Each pair attempt as indices into `singles` / `parallels`. */
-  const attemptIdx: Array<{ slot: number; before: number; parallel: number; after: number }> = [];
   const single = async (hog = false) => {
     const hogs = hog ? startHogs(HOG_THREADS_PER_CORE * cores, durationMs + 250) : [];
     const run = (await pool.run(1, lockEveryWindow)).runs[0];
     await Promise.all(hogs.map((h) => h.terminate()));
     return run;
   };
-  /** Single-core windows measured only to replace a starved `before` bracket; never a pair attempt of their own. */
-  let bracketRefreshes = 0;
   const parallelWindow = async (slot: number, firstAttempt: boolean): Promise<Parallel> => {
     // host-stall models a TRANSIENT starved host (its slot's first attempt only); host-stall-persistent a host that
     // stays starved; intermittent-lock is an in-code cause, so it recurs whenever its slot is measured.
@@ -811,45 +804,35 @@ async function main(): Promise<void> {
   const singleStalledPct = (s: Run) => stalledShare(s);
   const parallelStalledMs = (p: Parallel) => p.runs.reduce((sum, r) => sum + stalledMs(r.samples, stallThresholdMs), 0) / p.runs.length;
   const parallelStalledPct = (p: Parallel) => p.runs.reduce((sum, r) => sum + stalledShare(r), 0) / p.runs.length;
-  const attempts = () =>
-    attemptIdx.map((a) => ({
-      slot: a.slot,
-      before: { rate: opsPerSec(singles[a.before]), stalledPct: singleStalledPct(singles[a.before]) },
-      parallel: { rate: parallels[a.parallel].aggregateRate, stalledPct: parallelStalledPct(parallels[a.parallel]) },
-      after: { rate: opsPerSec(singles[a.after]), stalledPct: singleStalledPct(singles[a.after]) },
-    }));
 
+  // The schedule (S0 P1 S1 … Pk Sk, then bounded re-measures with the starved-bracket refresh) is judge.runSchedule,
+  // the same function the self-test drives with scripted windows. The judge refuses a re-measure of a decided slot
+  // (clean, or a proven collapse), so a collapse can never be re-rolled.
+  let schedule: Awaited<ReturnType<typeof judge.runSchedule<Run, Parallel>>>;
   try {
-    singles.push(await single());
-    for (let slot = 1; slot <= pairCount; slot++) {
-      parallels.push(await parallelWindow(slot, true));
-      singles.push(await single(hogTail && slot === hogPair));
-      attemptIdx.push({ slot, before: singles.length - 2, parallel: parallels.length - 1, after: singles.length - 1 });
-    }
-    singleMedianMs = workload.percentile(sortedCopy(singles.flatMap((s) => Array.from(s.samples))), 50);
-    stallThresholdMs = 10 * singleMedianMs;
-    // Re-measure starved slots, bounded: each re-measure is `P S`, bracketed by the last single-core window and a
-    // fresh one. The judge refuses a re-measure of a decided slot (clean, or a proven collapse), so a collapse can never be re-rolled.
-    for (let n = 0; parallelCollapseExercised && n < judge.MAX_REMEASURES; n++) {
-      const todo = judge.slotsToRemeasure(attempts());
-      if (todo.length === 0) break;
-      // A re-measure's `before` bracket is the last single-core window. If that window is itself starved, the attempt
-      // could never be decided and would spend a retry for nothing (review finding 4 on #2521; Codex P2 on #2524).
-      // Refresh it first with one fresh single-core window. The refresh is not a pair attempt, so it does not count
-      // against MAX_REMEASURES; it is bounded at one per re-measure, and a refresh that is starved too is simply used
-      // as is — the attempt then stays starved and the run still fails as host-starved, never passes.
-      if (judge.windowStarved({ rate: opsPerSec(singles[singles.length - 1]), stalledPct: singleStalledPct(singles[singles.length - 1]) })) {
-        singles.push(await single());
-        bracketRefreshes++;
-      }
-      const before = singles.length - 1;
-      parallels.push(await parallelWindow(todo[0], false));
-      singles.push(await single());
-      attemptIdx.push({ slot: todo[0], before, parallel: parallels.length - 1, after: singles.length - 1 });
-    }
+    schedule = await judge.runSchedule<Run, Parallel>({
+      pairCount,
+      remeasure: parallelCollapseExercised,
+      single: (mainSlot) => single(hogTail && mainSlot === hogPair),
+      parallel: parallelWindow,
+      calibrate: (main) => {
+        singleMedianMs = workload.percentile(sortedCopy(main.flatMap((s) => Array.from(s.samples))), 50);
+        stallThresholdMs = 10 * singleMedianMs;
+      },
+      readSingle: (s) => ({ rate: opsPerSec(s), stalledPct: singleStalledPct(s) }),
+      readParallel: (p) => ({ rate: p.aggregateRate, stalledPct: parallelStalledPct(p) }),
+    });
   } finally {
     await pool.close();
   }
+  /** Every single-core window in measurement order: S0..Sk, then refreshes and re-measures. */
+  const singles = schedule.singles;
+  /** Every parallel window in measurement order: P1..Pk, then the re-measures. */
+  const parallels = schedule.parallels;
+  /** Each pair attempt as indices into `singles` / `parallels`. */
+  const attemptIdx = schedule.attemptIdx;
+  const bracketRefreshes = schedule.bracketRefreshes;
+  const attempts = () => schedule.attempts;
 
   const singleRates = singles.map(opsPerSec);
   const runAttempts = attempts();

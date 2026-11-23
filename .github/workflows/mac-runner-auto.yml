@@ -26,6 +26,11 @@
 #                    against the shared posture-report contract. Read-only; no evidence
 #                    is minted (a runner-minted evidence file is its own decision record).
 #
+# DRAFTS. Draft PRs do not use macOS runners: mark the PR ready (or push after it is ready) to
+# run them. Under DR-037 a draft never lands, so nothing is lost. The aggregate still runs on a
+# draft and FAILS ("draft: Mac check not run"), because a skipped required check counts as
+# passing in branch protection and a draft must never look Mac-green.
+#
 # SECURITY. PR checks use a fresh GitHub-hosted Mac and public repository material.
 # The hardware/MCP nightly jobs retain the existing self-hosted runner. Do not
 # loosen GitHub's approval setting for outside collaborators. Standard hosted
@@ -39,6 +44,8 @@ name: Mac runner (automatic)
 on:
   pull_request:
     branches: [SignalGrid_Alpha]
+    # ready_for_review starts the Mac check the moment a draft is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
       - "artifacts/lane-messages/**"
       - "artifacts/agent-heartbeats/**"
@@ -61,7 +68,7 @@ jobs:
   # SAME list on its own runner under the SAME bound, and the aggregate job below, which keeps
   # the check's name, refuses anything short of every step run exactly once on this commit.
   pr-mac-slices:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     name: PR Mac slice ${{ matrix.slice }}/4 (preflight on macOS)
     strategy:
       fail-fast: false
@@ -234,6 +241,14 @@ jobs:
       group: mac-pr-${{ github.event.pull_request.number }}-aggregate
       cancel-in-progress: true
     steps:
+      # A draft ran no slices. Fail with the reason instead of skipping: GitHub counts a skipped
+      # required check as passing. A later step is skipped by this failure, so no verdict is minted.
+      - name: Refuse a draft (the Mac check did not run)
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::draft: Mac check not run. Mark PR #${{ github.event.pull_request.number }} ready for review to run it."
+          exit 1
+
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4

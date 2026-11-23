@@ -1202,6 +1202,13 @@ class StoredIdentityComparison(unittest.TestCase):
         self.assertFalse(self.same(None,self.REF))
         self.assertFalse(self.same({"dev":1,"ino":True},{"dev":1,"ino":1}))
 
+    def test_device_field_retains_nonnegative_integer_shape(self):
+        for dev in (None, True, "16777230", -1, {}, []):
+            bad = dict(self.REF, dev=dev)
+            self.assertFalse(self.same(bad, self.REF), repr(dev))
+            self.assertFalse(self.same(self.REF, bad), repr(dev))
+            self.assertFalse(self.same({"p": bad}, {"p": self.REF}), repr(dev))
+
 
 class HostAdmissionHelperBehaviour(unittest.TestCase):
     """The REAL sourced helper against a disposable lock file: real flock, real holder process, no fixture stubs."""

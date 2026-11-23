@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import * as fixtureFs from "node:fs";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import vm from "node:vm";
 import { performance } from "node:perf_hooks";
 import { classifyStep, playwrightFailureSummary, readStepReports } from "../../../lib/preflight-verdict.mjs";
@@ -12,7 +14,7 @@ import { checkOutcome } from "../../../raised-hands.mjs";
 import { registeredSteps, registeredProofs, stepSourceDigest } from "../../../check-launch-proof-bindings.mjs";
 import { evidenceDimension } from "../../../check-readiness-figure.mjs";
 import { ratchetObject, serializeRatchet } from "../../../check-claim-inventory-anchors.mjs";
-import { scratchGitEnv, scratchGitOk } from "../../../lib/scratch-git.mjs";
+import { scratchGit, scratchGitEnv, scratchGitOk } from "../../../lib/scratch-git.mjs";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const source = readFileSync(new URL("../../../preflight.mjs", import.meta.url), "utf8");
@@ -512,4 +514,28 @@ test("actual browser-failure consumer keeps the native case error despite a warn
   assert.match(p.captures[0].metadata.nativeReport, /playwright\.json$/);
   assert.equal(p.captures[0].metadata.exit, 1);
   assert(!p.results.some((r) => r.status === "ok"));
+});
+
+
+test("actual owned lane-fixture failure reports child exit and pipe-close frontier", async () => {
+  const fixture = readFileSync(join(root, "scripts/check-lane-delivery.mjs"), "utf8");
+  const setupStart = fixture.indexOf("const q=s=>"), setupEnd = fixture.indexOf("function check(label,fn)", setupStart);
+  const leaseStart = fixture.indexOf("function leaseTree(path)"), leaseEnd = fixture.indexOf("// P7: observed cross-device identity", leaseStart);
+  assert(setupStart > 0 && setupEnd > setupStart && leaseStart > 0 && leaseEnd > leaseStart);
+  const errors = [], context = vm.createContext({ ...fixtureFs, assert, createHash, spawn, spawnSync, scratchGit, dirname, join, tmpdir, process, setTimeout, clearTimeout, ROOT: root, passed: 0, failed: 0, console: { log: () => {}, error: (...args) => errors.push(args.join(" ")) } });
+  // Real disposable files/kernel ownership, cooperative original close, then a
+  // deliberately failed assertion: drive the unchanged actual failure producer.
+  await vm.runInContext(`(async()=>{${fixture.slice(setupStart, setupEnd)}
+${fixture.slice(leaseStart, leaseEnd)}
+await leaseControl('OWN diagnostic transport control', async(f,c)=>{const a=c.start('OWN-diagnostic-child');assert.equal((await a.next()).event,'ENTER');a.resume();assert.equal((await a.closed).code,0);throw Error('OWN forced diagnostic assertion');});})()`, context);
+  assert.equal(context.failed, 1, "the forced failure remains a failure");
+  assert.match(errors[0], /FAIL OWN diagnostic transport control: OWN forced diagnostic assertion$/, errors.join("\n"));
+  const row = errors.find((line) => line.startsWith("OWN fixture child "));
+  assert(row, errors.join("\n"));
+  const detail = JSON.parse(row.slice("OWN fixture child ".length));
+  assert.equal(detail.label, "OWN-diagnostic-child");
+  assert(detail.pid > 0); assert.deepEqual(detail.close, { code: 0, signal: null });
+  assert.equal(detail.exitCode, 0); assert.equal(detail.signalCode, null);
+  for (const event of ["spawn", "fixture-event", "exit", "close", "stdout-end", "stdout-close", "stderr-end", "stderr-close", "event-fd4-end", "event-fd4-close"]) assert(detail.trace.some((r) => r.event === event), event);
+  assert(errors.some((line) => line.includes("OWN OWN-diagnostic-child stdout:") && line.includes("OWN OWN-diagnostic-child stderr:")));
 });

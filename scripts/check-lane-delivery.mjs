@@ -1103,13 +1103,21 @@ function leaseContext(f){
   // Bash reads a file, so command substitution retains the original shell PPID.
   const scriptFile=join(f.parent,label+'-tick-lock.sh');writeFileSync(scriptFile,script,{flag:'wx',mode:0o600});
   const child=spawn('/bin/bash',[scriptFile],{cwd:checkout,env,detached,stdio:['pipe','pipe','pipe','ignore','pipe']});
-  const state={child,events:[],pending:[],stdout:'',stderr:'',result:null};children.push(state);
+  const state={child,events:[],pending:[],stdout:'',stderr:'',result:null,label,trace:[]};children.push(state);
+  // Failure-only fixture diagnostics distinguish direct exit from all-stdio close.
+  // Keep the existing close handle, event deadline and every ownership assertion.
+  const began=Date.now(),trace=(event,detail={})=>{if(state.trace.length<32)state.trace.push({event,ms:Date.now()-began,...detail})};
+  child.on('spawn',()=>trace('spawn',{pid:child.pid}));
+  child.on('exit',(code,signal)=>trace('exit',{code,signal}));
+  for(const [name,stream]of [['stdout',child.stdout],['stderr',child.stderr],['event-fd4',child.stdio[4]]]){
+   stream.on('end',()=>trace(name+'-end'));stream.on('close',()=>trace(name+'-close'));
+  }
   state.closed=new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',(code,signal)=>{
-   state.result={code,signal};for(const waiter of state.pending.splice(0))waiter({event:'CLOSED',code,signal});resolve(state.result);
+   trace('close',{code,signal});state.result={code,signal};for(const waiter of state.pending.splice(0))waiter({event:'CLOSED',code,signal});resolve(state.result);
   });});
   child.stdout.on('data',bytes=>{state.stdout+=bytes});child.stderr.on('data',bytes=>{state.stderr+=bytes});
   let buffer='';child.stdio[4].on('data',bytes=>{buffer+=bytes;let at;
-   while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at);buffer=buffer.slice(at+1);const event=JSON.parse(line);
+   while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at);buffer=buffer.slice(at+1);const event=JSON.parse(line);trace('fixture-event',{detail:event});
     if(state.pending.length)state.pending.shift()(event);else state.events.push(event);
    }
   });
@@ -1135,7 +1143,10 @@ function leaseContext(f){
 async function leaseControl(label,verify){
  const f=setup();let c;
  try{c=leaseContext(f);await verify(f,c);passed++;console.log('PASS '+label)}
- catch(error){failed++;console.error('FAIL '+label+': '+error.message);if(c)for(const item of c.children)console.error(item.stdout+item.stderr)}
+ catch(error){failed++;console.error('FAIL '+label+': '+error.message);if(c)for(const item of c.children){
+  console.error('OWN fixture child '+JSON.stringify({label:item.label,pid:item.child.pid,exitCode:item.child.exitCode,signalCode:item.child.signalCode,close:item.result,trace:item.trace,pendingEvents:item.events,pendingWaiters:item.pending.length}));
+  console.error('OWN '+item.label+' stdout:\n'+item.stdout+'\nOWN '+item.label+' stderr:\n'+item.stderr);
+ }}
  finally{if(c)await c.cleanup();rmSync(f.parent,{recursive:true,force:true})}
 }
 // P7: observed cross-device identity must fail at the REAL acquireTick consumer,

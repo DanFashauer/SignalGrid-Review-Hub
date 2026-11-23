@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T11:24:58.909Z",
-  "result": "acted: landed #2599 at 9faa6dfe (10:35Z; carried #2601 #2593 #2608 + 7 PRs, closed 10 as superseded); re-gated #2604 on 9faa6dfe (pf 0, br 0) | Mac tick last firedAt 2026-11-22T16:02:30Z (stale, raised hand on mainline); live-evidence 2026-11-22T09:54Z; hold OPEN RELEASE 0347e16e; Mac brain stalled on host memory pressure (owner informed)"
+  "firedAt": "2026-11-23T16:25:17.756Z",
+  "result": "acted: opened #2620 (P2 on #2594; Codex P2 fix pending gates); #2616 fix applied by worker (bdb980f4, CI running); #2617 held on owner CodeQL decision + Mac bench INCONCLUSIVE; diagnosed evidence refresh failing only on host-starved bench, worker building one post-run re-measure; mailbox #439 403 doc fix in integration-d | Mac tick last firedAt 2026-11-23T13:23:35Z; live-evidence 2026-11-22T09:54Z (refresh failed 15:59Z on bench); hold OPEN RELEASE 0347e16e 526 min; brain idle 526 min (cause named by Main: frame_plan_ref plan constructor missing); owner not escalated"
 }

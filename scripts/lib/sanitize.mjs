@@ -58,6 +58,43 @@ export function sanitize(text) {
     }
   };
 
+  // A `/` starts a regex literal (not division) when the last code token is an operator, an opening
+  // bracket, nothing, or one of these keywords. Masked strings/templates end in their quote, so they
+  // read as an operand (division), which is what they are.
+  const REGEX_AFTER_WORD = /(?:^|[^\w$])(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/;
+  // Scans backwards from the end of `out` (masked output is mostly spaces, so a trailing-whitespace
+  // regex over all of it backtracks quadratically — it hung the NaN gate on the full tree).
+  const regexAllowedHere = () => {
+    let k = out.length - 1;
+    while (k >= 0 && /\s/.test(out[k])) k -= 1;
+    if (k < 0) return true;
+    if ("(,=:[!&|?{};+-*%<>~^".includes(out[k])) return true;
+    if (!/[\w$]/.test(out[k])) return false;
+    return REGEX_AFTER_WORD.test(out.slice(Math.max(0, k - 11), k + 1));
+  };
+  // End index (exclusive, flags included) of the regex literal opening at i, or -1 when the line ends
+  // first (then it was not a regex). Braces, quotes and backticks inside it are pattern characters:
+  // counting them as code is how `${/[{]/.test(v)}` used to unbalance the interpolation and mask
+  // every line after it (#2599 review).
+  const regexEnd = (start) => {
+    let j = start + 1;
+    let inClass = false;
+    while (j < text.length) {
+      const ch = text[j];
+      if (ch === "\n") return -1;
+      if (ch === "\\") { j += 2; continue; }
+      if (inClass) { if (ch === "]") inClass = false; }
+      else if (ch === "[") inClass = true;
+      else if (ch === "/") {
+        j += 1;
+        while (j < text.length && /[a-z]/i.test(text[j])) j += 1;
+        return j;
+      }
+      j += 1;
+    }
+    return -1;
+  };
+
   // Walk code. With inExpr, stop (without consuming) at the `}` that closes the interpolation.
   const code = (inExpr) => {
     let depth = 0;
@@ -77,6 +114,15 @@ export function sanitize(text) {
         out += keepNewlines(text.slice(i, stop));
         i = stop;
         continue;
+      }
+      if (c === "/" && regexAllowedHere()) {
+        const end = regexEnd(i);
+        if (end !== -1) {
+          // Kept verbatim, as before: only its characters stop counting as braces/quotes.
+          out += text.slice(i, end);
+          i = end;
+          continue;
+        }
       }
       if (c === "`") {
         template();

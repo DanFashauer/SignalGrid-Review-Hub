@@ -76,3 +76,26 @@ test('malformed EOF: no synthesized closers, length preserved', () => {
     assert.ok(!out.endsWith('}') || src.endsWith('}'), src);
   }
 });
+
+// #2599 review (Codex P2): a regex literal's `{` inside an interpolation must not count as an
+// expression brace, or the interpolation never closes and every later line is masked from the gates.
+test('regex literal with a brace inside an interpolation does not mask later code', () => {
+  const out = sanitize('const s = `${/[{]/.test(v)}`;\nif (!Number.isNaN(exp) && exp <= now) return null;\n');
+  assert.match(out, /if \(!Number\.isNaN\(exp\) && exp <= now\) return null;/);
+});
+
+test('regex literals holding quotes or backticks do not open a string or template', () => {
+  const out = sanitize('const q = /["`\']/g;\nif (!Number.isNaN(exp) && exp <= now) return null;\n');
+  assert.match(out, /if \(!Number\.isNaN\(exp\) && exp <= now\) return null;/);
+  const ret = sanitize('function f() { return /}/.test(s); }\nafter = 1;\n');
+  assert.match(ret, /after = 1;/);
+});
+
+test('division is not read as a regex literal', () => {
+  const src = 'a = b / c; d = (e) / f / g[0] / h;\nlast = 1;\n';
+  assert.equal(sanitize(src), src);
+  const t = sanitize('x = `${a / b} t ${c / d}`;\ny = 1;\n');
+  assert.match(t, /\$\{a \/ b\}/);
+  assert.match(t, /\$\{c \/ d\}/);
+  assert.match(t, /y = 1;/);
+});

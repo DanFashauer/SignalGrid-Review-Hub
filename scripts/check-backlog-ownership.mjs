@@ -136,6 +136,17 @@ export function marks(text, marker) {
   for (const m of text.matchAll(re)) {
     const before = text.slice(Math.max(0, m.index - NEGATION_WINDOW), m.index);
     if (NEGATED.test(before)) continue;
+    // A negation covers the WHOLE partial marker it precedes: "not expected to be
+    // MOSTLY DONE" negates MOSTLY, and the DONE inside it must not escape the
+    // window and close the row on its own.
+    let start = m.index;
+    for (const p of PARTIAL_MARKERS) {
+      if (p === marker || !p.endsWith(` ${marker}`)) continue;
+      const lead = p.slice(0, p.length - marker.length).trim().replace(/ /g, "\\s+");
+      const hit = new RegExp(`(?<![\\w-])${lead}\\s+$`).exec(text.slice(0, m.index));
+      if (hit) start = Math.min(start, hit.index);
+    }
+    if (start !== m.index && NEGATED.test(text.slice(Math.max(0, start - NEGATION_WINDOW), start))) continue;
     return true;
   }
   return false;
@@ -387,6 +398,12 @@ function selfTest() {
   checks.push(["lower-case \"not\" negates too — the negation is matched case-insensitively", a.problems.some((p) => p.includes("nobody owns")) && a.closed.length === 0]);
 
   checks.push(["a negation four or more words back is another clause and does not reach the marker", marks("no longer a risk, and now it is DONE", "DONE") === true]);
+
+  a = auditBacklogOwnership(plan("1. **A thing** — not expected to be MOSTLY DONE, nobody owns it."), IDS);
+  checks.push(["a negated PARTIAL marker does not let its nested DONE close the row", a.problems.some((p) => p.includes("nobody owns")) && a.closed.length === 0]);
+
+  a = auditBacklogOwnership(plan("1. **A thing** — MOSTLY DONE, nobody owns it."), IDS);
+  checks.push(["an un-negated PARTIAL marker still counts partial, not closed", a.partial.length === 1 && a.closed.length === 0]);
 
   checks.push(["marks(): NOTE is not a negation — whole-token negation only", marks("NOTE: DONE", "DONE") === true]);
 

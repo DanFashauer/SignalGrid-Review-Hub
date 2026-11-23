@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import vm from "node:vm";
+import ts from "typescript";
 import { performance } from "node:perf_hooks";
 import { classifyStep, playwrightFailureSummary, readStepReports } from "../../../lib/preflight-verdict.mjs";
 import { checkOutcome } from "../../../raised-hands.mjs";
@@ -538,4 +539,96 @@ await leaseControl('OWN diagnostic transport control', async(f,c)=>{const a=c.st
   assert.equal(detail.exitCode, 0); assert.equal(detail.signalCode, null);
   for (const event of ["spawn", "fixture-event", "exit", "close", "stdout-end", "stdout-close", "stderr-end", "stderr-close", "event-fd4-end", "event-fd4-close"]) assert(detail.trace.some((r) => r.event === event), event);
   assert(errors.some((line) => line.includes("OWN OWN-diagnostic-child stdout:") && line.includes("OWN OWN-diagnostic-child stderr:")));
+});
+
+
+test("actual observability startup refusal preserves diagnostics and joins the original child", async () => {
+  const proof = readFileSync(join(root, "scripts/src/observability-proof.ts"), "utf8");
+  const waitStart = proof.indexOf("async function waitReady("), waitEnd = proof.indexOf("\n// Parse a single", waitStart);
+  const start = proof.indexOf("  const server = spawn(process.execPath", proof.indexOf("async function main()"));
+  const end = proof.indexOf("    // ── drive real traffic", start);
+  const finalStart = proof.indexOf("  } finally {", end), finalEnd = proof.indexOf("\n}\n\nmain().catch", finalStart);
+  assert(waitStart > 0 && waitEnd > waitStart && start > 0 && end > start && finalStart > end && finalEnd > finalStart);
+  const program = ts.transpileModule(`(async()=>{${proof.slice(waitStart, waitEnd)}\n${proof.slice(start, end)}\n${proof.slice(finalStart, finalEnd)}\n})()`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
+  const own = mkdtempSync(join(tmpdir(), "observability-startup-refusal-"));
+  try {
+    for (const noisy of [false, true]) {
+      const entry = join(own, noisy ? "noisy.mjs" : "refused.mjs"), output = [];
+      const fixture = noisy
+        ? 'process.stdout.write("OWN discarded first marker\\n"+"OWN bounded noise\\n".repeat(2000)+"OWN startup refusal tail\\n",()=>process.exit(37));'
+        : 'process.stderr.write("OWN startup refusal reason\\n",()=>process.exit(37));';
+      writeFileSync(entry, fixture);
+      let original, joined = false, close = null, launchedEnv = null;
+      const execute = (...args) => { launchedEnv = args[2].env; original = spawn(...args); original.once("close", (code, signal) => { joined = true; close = { code, signal }; }); return original; };
+      const fixtureProcess = { execPath: process.execPath, env: { PATH: process.env.PATH ?? "", OWN_AMBIENT_SECRET: "public-fixture-sentinel", SIGNALGRID_TIER: "prod", SIGNALGRID_LIVE_INTEGRATIONS: "true", SIGNALGRID_PRODUCT_PROFILE: "assist", METRICS_TOKEN: "public-fixture-token" } };
+      const context = vm.createContext({ spawn: execute, process: fixtureProcess, serverEntry: entry, PORT: 1, BASE: "http://127.0.0.1:1/api", Buffer, Date, AbortSignal, setTimeout, clearTimeout,
+        fetch: async () => { throw Error("OWN health unavailable"); }, console: { error: (...args) => output.push(args.join(" ")) } });
+      await assert.rejects(vm.runInContext(program, context), /server did not become ready/);
+      assert(original && joined, "original child close is joined before the refusal returns");
+      assert.deepEqual(close, { code: 37, signal: null });
+      const text = output.join("\n");
+      assert.match(text, /observability server refused:.*"code":37.*spawn=none/);
+      assert.deepEqual(Object.keys(launchedEnv).sort(), ["DATABASE_URL", "LOG_LEVEL", "PATH", "PORT", "SIGNALGRID_PRODUCT_PROFILE"].sort());
+      assert.equal(launchedEnv.SIGNALGRID_PRODUCT_PROFILE, "review-demo");
+      assert.equal(launchedEnv.DATABASE_URL, "");
+      assert.match(text, noisy ? /OWN startup refusal tail/ : /OWN startup refusal reason/);
+      if (noisy) {
+        assert(!text.includes("OWN discarded first marker"));
+        const n = /server output \(last (\d+) chars\)/.exec(text);
+        assert(n && Number(n[1]) <= 8000, "the actual continuously drained capture stays bounded");
+      }
+    }
+    // The original process exits while its OWN retainer still holds the output
+    // pipes. Release that retainer only after the production readiness loop has
+    // observed exit and all its promise continuations have run. No sleep/race.
+    {
+      const entry = join(own, "late-pipe.mjs"), output = [];
+      const retain = 'const fs=require("node:fs"),b=Buffer.alloc(1);while(fs.readSync(3,b,0,1,null)&&b[0]!==10){};fs.writeSync(2,"OWN late pipe refusal tail\\n");';
+      writeFileSync(entry, `import {spawn} from "node:child_process";const c=spawn(process.execPath,["-e",${JSON.stringify(retain)}],{stdio:["ignore",1,2,3]});c.once("spawn",()=>process.exit(37));`);
+      let original, joined = false, close = null, releaseState = null;
+      let sawExit;
+      const exitSeen = new Promise((done) => { sawExit = done; });
+      const execute = (bin, args, options) => {
+        original = spawn(bin, args, { ...options, stdio: [...options.stdio, "pipe"] });
+        original.once("exit", () => sawExit());
+        original.once("close", (code, signal) => { joined = true; close = { code, signal }; });
+        return original;
+      };
+      const pause = (done) => {
+        queueMicrotask(done);
+        setImmediate(() => {
+          releaseState = { exit: original.exitCode, joined, reported: output.some((s) => s.includes("observability server refused:")) };
+          original.stdio[3].end("release\n");
+        });
+      };
+      const context = vm.createContext({ spawn: execute, process: { execPath: process.execPath, env: {} }, serverEntry: entry, PORT: 1, BASE: "http://127.0.0.1:1/api", Buffer, Date, AbortSignal, setTimeout: pause,
+        fetch: async () => { await exitSeen; throw Error("OWN unavailable health"); }, console: { error: (...args) => output.push(args.join(" ")) } });
+      await assert.rejects(vm.runInContext(program, context), /server did not become ready/);
+      assert.deepEqual(close, { code: 37, signal: null });
+      assert(joined && releaseState && releaseState.exit === 37 && !releaseState.joined, "real exit preceded the remaining pipe data and original close");
+      assert.equal(releaseState.reported, false, "refusal must not be reported before the original close");
+      assert.match(output.join("\n"), /OWN late pipe refusal tail/);
+    }
+    // A synthetic deadline advances only after an actual OWN child announces
+    // readiness-to-block on a pipe. Exercise the real timeout cleanup, not time.
+    {
+      const entry = join(own, "unready.mjs"), output = [];
+      writeFileSync(entry, 'import fs from "node:fs";fs.writeSync(1,"OWN running but unready\\n");const b=Buffer.alloc(1);fs.readSync(3,b,0,1,null);');
+      let original, joined = false, close = null, ready = false, announced;
+      const announcement = new Promise((done) => { announced = done; });
+      const execute = (bin, args, options) => {
+        original = spawn(bin, args, { ...options, stdio: [...options.stdio, "pipe"] });
+        original.stdout.on("data", () => { ready = true; announced(); });
+        original.once("close", (code, signal) => { joined = true; close = { code, signal }; });
+        return original;
+      };
+      const context = vm.createContext({ spawn: execute, process: { execPath: process.execPath, env: {} }, serverEntry: entry, PORT: 1, BASE: "http://127.0.0.1:1/api", Buffer, Date: { now: () => ready ? 15000 : 0 }, AbortSignal, setTimeout, clearTimeout,
+        fetch: async () => { await announcement; throw Error("OWN unavailable health"); }, console: { error: (...args) => output.push(args.join(" ")) } });
+      await assert.rejects(vm.runInContext(program, context), /server did not become ready/);
+      assert(joined, "timeout returns only after the original child close");
+      assert.deepEqual(close, { code: null, signal: "SIGKILL" });
+      assert.match(output.join("\n"), /observability server refused:.*"code":null,"signal":"SIGKILL"/);
+      assert.match(output.join("\n"), /OWN running but unready/);
+    }
+  } finally { rmSync(own, { recursive: true, force: true }); }
 });

@@ -1790,5 +1790,31 @@ for(const [name,damage] of [
  assert.notEqual(back.status,0,"and never as delivered");
  assert.doesNotMatch(back.stdout,/"steward_pending":true/);
 });
+{
+ // Codex P2 on #2620: drive the ACTUAL selected notification receiver guard. An
+ // old-source control includes its actual conditional, never a copied JSON rule.
+ const label='a persisted notification intent survives a reboot-changed store device; every other field stays exact';
+ try {
+  const tick=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8'),start=tick.indexOf('    function sameNotificationBinding(');
+  const guard=tick.split('\n').filter(line=>line.includes('throw Error("notification intent binding differs")'));
+  assert.equal(guard.length,1,'one actual notification receiver guard');
+  let helper='';
+  if(start!==-1){const end=tick.indexOf('\n    }\n',start);assert.ok(end!==-1,'helper end not found');helper=tick.slice(start,end+6);}
+  const receive=new Function('prior','binding',helper+'\n'+guard[0]+'\nreturn true;');
+  const same=(prior,current)=>{try{return receive({binding:prior},current)}catch(e){assert.equal(e.message,'notification intent binding differs');return false}};
+  const base={version:1,kind:'pending-heartbeat-notification',attempt:'a'.repeat(64),receipt_sha256:'b'.repeat(64),repository:'o/r',target:'lane/x',original_head:'c'.repeat(40),pr_number:7,store:{dev:16777220,ino:4242}};
+  const copy=(o)=>JSON.parse(JSON.stringify(o));
+  assert.equal(same(copy(base),copy(base)),true,'identical binding');
+  assert.equal(same(copy(base),{...copy(base),store:{dev:16777231,ino:4242}}),true,'reboot: device changed, inode same');
+  assert.equal(JSON.stringify(base)===JSON.stringify({...base,store:{dev:16777231,ino:4242}}),false,'control: the old exact rule rejects the reboot case');
+  assert.equal(same(copy(base),{...copy(base),store:{dev:16777220,ino:4243}}),false,'inode changed');
+  assert.equal(same(copy(base),{...copy(base),pr_number:8}),false,'another field changed');
+  assert.equal(same({...copy(base),store:{dev:-1,ino:4242}},copy(base)),false,'malformed persisted device');
+  assert.equal(same({...copy(base),store:{dev:1,ino:4242,extra:1}},copy(base)),false,'extra persisted store key');
+  assert.equal(same({...copy(base),store:null},copy(base)),false,'missing persisted store');
+  assert.equal(same(null,copy(base)),false,'missing persisted binding');
+  passed++;console.log('PASS '+label);
+ } catch(e){failed++;console.error('FAIL '+label+': '+e.message);}
+}
 console.log(`lane-delivery regression: ${passed} passed, ${failed} failed, 0 skipped`);
 process.exitCode = failed ? 1 : 0;

@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T16:11:42.582Z",
-  "result": "acted: landed #2543 (f1378ce3, carrying #2541 and the steward heartbeat); dispatched B5 (build) raise-hand hidden containers; batch d #2545 fixed for review P2 (retry loop now driven by self-test), re-gating on 4b609646; in flight H/S/O = 0/1/0; sub-brains: not read, other repositories are outside this session's GitHub scope; owner queue: none new"
+  "firedAt": "2026-11-23T00:11:12.701Z",
+  "result": "acted: cloud takeover of Mac-stopped public tasks (owner direction); integration 2026-11-22e building (#2544 #2562 #2547 via #2565/#2568/#2570); #2569 cloud build; #2572 lib-test registration drafted; #2553 starved-host route-to-cloud being readied to land after #2550; host-health top-consumers drafted; in flight H/S/O = 0/8/0, no refill (pool at cap); landed this fire: none (#2550 gating before push); sub-brains: not read this fire; owner queue: none | blocker: Mac host memory pressure, swap 5974 of 7168 MB at 00:09Z"
 }

@@ -2432,6 +2432,9 @@ sg_tick_guard_cleanup`);
     for (const f of readdirSync(bin)) chmodSync(join(bin, f), 0o755);
     for (const f of ["build-tick.sh", "build-tick-stages.mjs", "host-verification-lock.sh", ...Object.values(BRIEFS)]) copyFileSync(join(HERE, f), join(main, "scripts/mac", f));
     copyObjectiveContract(main);
+    // The host-fit gate (build-tick.sh 1a') reads mainline's host-health.mjs; a scratch mainline carries a stub that
+    // says ok, so a CI runner's real memory state cannot decide a fixture's outcome (#2550).
+    writeFileSync(join(main, "scripts/mac/host-health.mjs"), 'console.log("host=ok"); process.exit(0);\n');
     const heartbeatRel = "artifacts/agent-heartbeats/mac-lane-tick.json";
     const heartbeatPath = join(main, heartbeatRel);
     mkdirSync(dirname(heartbeatPath), { recursive: true });
@@ -2505,6 +2508,9 @@ sg_tick_guard_cleanup`);
     mkdirSync(join(seed, "docs/agent"), { recursive: true });
     for (const f of ["build-tick.sh", "build-tick-stages.mjs", "host-verification-lock.sh", ...Object.values(BRIEFS)]) copyFileSync(join(HERE, f), join(seed, "scripts/mac", f));
     copyObjectiveContract(seed);
+    // The host-fit gate (build-tick.sh 1a') reads mainline's host-health.mjs; a scratch mainline carries a stub that
+    // says ok, so a CI runner's real memory state cannot decide a fixture's outcome (#2550).
+    writeFileSync(join(seed, "scripts/mac/host-health.mjs"), 'console.log("host=ok"); process.exit(0);\n');
     for (const f of ["check-backlog-ownership.mjs", "check-owner-gated-surfaces.mjs"]) copyFileSync(join(HERE, "..", f), join(seed, "scripts", f));
     writeFileSync(join(seed, "scripts/preflight.mjs"), `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";\nimport { execFileSync } from "node:child_process";\nif (process.env.SG_E2E_DIRTY === "tracked") writeFileSync("docs/COMPANY_BUILD_PLAN.md", "a gate rewrote a tracked file\\n");\nif (process.env.SG_E2E_DIRTY === "untracked") writeFileSync("gate-output.txt", "a cache a gate left\\n");\nif (process.env.SG_E2E_PLANT) {\n  const g = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();\n  appendFileSync(".git/config", '[url "' + process.env.SG_E2E_PLANT + '"]\\n\\tpushInsteadOf = ' + g("config", "remote.origin.url") + "\\n");\n  g("add", "-A");\n  mkdirSync(".git/refs/replace", { recursive: true });\n  writeFileSync(".git/refs/replace/" + g("rev-parse", "HEAD"), g("commit-tree", "-m", "substitute", g("write-tree")) + "\\n");\n}\nconsole.log(process.env.SG_E2E_PFQUICK ? "\\nPreflight PASSED (quick — heavy builds skipped) — everything it runs is green." : "\\nPreflight PASSED — everything it runs is green.");\n`);
     writeFileSync(join(seed, "scripts/mac/gh-pr.mjs"), `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(prlog)}, process.argv.slice(2).join(" ") + "\\n");\n`);

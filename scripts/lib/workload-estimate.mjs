@@ -5,7 +5,8 @@
 // handle and pass off to x based off token needs and usage." Claude and Codex already route
 // by tier and usage (DR-047). Before this, Bonsai took every pass 1 whatever its size, and
 // large or judgment-heavy tasks were admitted locally and stopped (15 of 18 local builds
-// stopped on 2026-11-22).
+// stopped on 2026-11-22, as reported in the owner's brief for this change; that figure is not measured
+// in this tree).
 //
 // This module is the pure half: a token estimate and the shape check of the local-llm budget
 // in docs/agent/task-routing.json. The fit decision itself (localFit) lives in
@@ -21,12 +22,13 @@ export const CHARS_PER_TOKEN = 4;
 // estimate never depends on anything the task did not state.
 export const OUTPUT_ALLOWANCE_TOKENS = 2048;
 
-const isEntryList = (v) => v === undefined || Array.isArray(v);
+// A task must STATE its files and tests: an explicit [] means "names none". An absent list is unknown,
+// never read as "no files" (a large task with no list would otherwise look small).
 const tokensOf = (n) => Math.ceil(n / CHARS_PER_TOKEN);
 
 function sumEntries(list) {
   let total = 0;
-  for (const f of list ?? []) {
+  for (const f of list) {
     if (!f || typeof f !== "object" || Array.isArray(f)) return null;
     if (typeof f.path !== "string" || f.path.length === 0) return null;
     if (!Number.isSafeInteger(f.bytes) || f.bytes < 0) return null;
@@ -39,13 +41,13 @@ function sumEntries(list) {
  * estimateTokens({ body, files: [{path, bytes}], tests: [{path, bytes}] })
  *   -> { known: true, tokens, parts: { body, files, tests, output } } | { known: false, why }
  * body is the task text (chars/4); each file and test adds bytes/4; then a fixed output allowance.
- * files and tests may be absent (a task that names none); anything else malformed is unknown.
+ * files and tests must be lists ([] when the task names none); absent or malformed is unknown.
  */
 export function estimateTokens(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { known: false, why: "no task input to estimate" };
   const { body, files, tests } = input;
   if (typeof body !== "string") return { known: false, why: "the task text is missing or not text" };
-  if (!isEntryList(files) || !isEntryList(tests)) return { known: false, why: "files and tests must be lists of {path, bytes}" };
+  if (!Array.isArray(files) || !Array.isArray(tests)) return { known: false, why: "files and tests must be stated as lists of {path, bytes} ([] when the task names none)" };
   const f = sumEntries(files);
   if (f === null) return { known: false, why: "a named file has no known size" };
   const t = sumEntries(tests);
@@ -56,6 +58,9 @@ export function estimateTokens(input) {
 
 export const DEFAULT_SAFETY = 0.6;
 export const DEFAULT_TIERS = Object.freeze(["mechanical", "build"]);
+// Judgment work goes to the cloud whatever a budget says (the gate refuses it in the committed table;
+// the runtime refuses it again, since the CLI reads whatever table is in the checkout).
+export const NEVER_LOCAL_TIERS = Object.freeze(["judgment"]);
 
 /**
  * The shape problems of a local-llm budget ({ contextTokens, safety, tiers, callsPerTask, measured }).

@@ -47,14 +47,14 @@
  * Deterministic: no clock, no randomness. Times and ids come from the queue and the executors.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, normalize, sep } from "node:path";
+import { readFileSync, lstatSync } from "node:fs";
+import { isAbsolute, join, normalize } from "node:path";
 import { selectEligible } from "./task-selector.mjs";
 import JobState from "./job-state.mjs";
 import { assessProof } from "./proof-policy.mjs";
 import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE } from "../../lib/task-route.mjs";
 import { isMainModule } from "../../lib/is-main.mjs";
-import { estimateTokens, budgetProblems, DEFAULT_SAFETY, DEFAULT_TIERS } from "../../lib/workload-estimate.mjs";
+import { estimateTokens, budgetProblems, DEFAULT_SAFETY, DEFAULT_TIERS, NEVER_LOCAL_TIERS } from "../../lib/workload-estimate.mjs";
 import { measure as measureHost, judge as judgeHost, tickSummary as hostSummary } from "../host-health.mjs";
 
 /**
@@ -92,6 +92,7 @@ export function localFit({ estimate, tier, budget, quota, hostVerdict } = {}) {
   const tiers = budget.tiers ?? DEFAULT_TIERS;
   const ceiling = Math.floor(budget.contextTokens * safety);
   if (estimate.tokens > ceiling) return no(`about ${estimate.tokens} tokens is over the local budget of ${ceiling} (${budget.contextTokens} x ${safety})`);
+  if (typeof tier === "string" && NEVER_LOCAL_TIERS.includes(tier)) return no(`tier ${tier} is never local; judgment work goes to the cloud`);
   if (typeof tier !== "string" || !tiers.includes(tier)) return no(`tier ${JSON.stringify(tier ?? null).replace(/"/g, "")} is not one the local model takes (${tiers.join(", ")})`);
   const remaining = quota && typeof quota === "object" ? quota.remainingCalls : undefined;
   if (!Number.isSafeInteger(remaining) || remaining < 0) return no(`local-model quota unknown (remaining calls ${JSON.stringify(remaining ?? null)})`);
@@ -102,11 +103,29 @@ export function localFit({ estimate, tier, budget, quota, hostVerdict } = {}) {
 
 // Ask the caller's fit function (or take its precomputed verdict) for this task. A malformed verdict
 // or a throw is not a fit.
-function fitVerdict(fit, task, tier) {
+// or a throw is not a fit. Whatever the verdict says, the runner itself refuses a local pass 1 for a
+// never-local tier (judgment) and when the local LLM is unavailable (operator opt-out or a starved host),
+// so the recorded verdict always agrees with the lane pass 1 actually ran on.
+function fitVerdict(fit, task, tier, localLlmAvailable) {
   let v;
   try { v = typeof fit === "function" ? fit({ task, tier }) : fit; } catch (e) { return { local: false, why: `fit check threw: ${e?.message ?? String(e)}`, estimate: null }; }
-  if (!v || typeof v !== "object" || Array.isArray(v) || typeof v.local !== "boolean") return { local: false, why: "fit verdict malformed", estimate: null };
-  return { local: v.local, why: typeof v.why === "string" && v.why.trim() ? v.why : v.local ? "fits (no reason given)" : "does not fit (no reason given)", estimate: v.estimate ?? null };
+  if (!v || typeof v !== "object" || Array.isArray(v) || !Object.hasOwn(v, "local") || typeof v.local !== "boolean") return { local: false, why: "fit verdict malformed", estimate: null };
+  const estimate = Object.hasOwn(v, "estimate") ? v.estimate ?? null : null;
+  const why = Object.hasOwn(v, "why") && typeof v.why === "string" && v.why.trim() ? v.why : v.local ? "fits (no reason given)" : "does not fit (no reason given)";
+  if (v.local && NEVER_LOCAL_TIERS.includes(tier)) return { local: false, why: `tier ${tier} is never local; judgment work goes to the cloud`, estimate };
+  if (v.local && localLlmAvailable !== true) return { local: false, why: "the local LLM is unavailable (operator opt-out or a host that is not fit)", estimate };
+  return { local: v.local, why, estimate };
+}
+
+/** The CLI's fit: sizes from the checkout, the table's budget, the given quota and host verdict. */
+export function checkoutFit({ root, table, remainingCalls, hostVerdict }) {
+  return ({ task, tier }) => localFit({
+    estimate: estimateTokens({ body: task?.body, files: sizesFromCheckout(root, task?.files), tests: sizesFromCheckout(root, task?.tests) }),
+    tier,
+    budget: table?.lanes?.["local-llm"]?.budget,
+    quota: remainingCalls === undefined ? undefined : { remainingCalls },
+    hostVerdict,
+  });
 }
 
 const READ_ONLY_KINDS = new Set(["log-scan"]);
@@ -171,12 +190,12 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
   const eligible = selectEligible(tasks, scope);
   if (eligible.length === 0) return { status: "idle" };
   const task = eligible[0];
-  if (typeof head !== "string" || !/^[0-9a-f]{40}$/.test(head)) return hand("no full starting head", "the 40-character commit the task starts from", { task: task.id });
   // Workload fit (optional input): when given, pass 1 stays local only if the task fits the local model.
   // Its verdict travels on every record so the stall line can say why the task went where it went.
   const kindEntry = typeof task.kind === "string" && Object.hasOwn(table?.kinds ?? {}, task.kind) ? table.kinds[task.kind] : null;
-  const fitResult = fit === undefined ? undefined : fitVerdict(fit, task, kindEntry?.tier);
+  const fitResult = fit === undefined ? undefined : fitVerdict(fit, task, kindEntry?.tier, localLlmAvailable);
   const withFit = (r) => (fitResult === undefined ? r : { ...r, fit: fitResult });
+  if (typeof head !== "string" || !/^[0-9a-f]{40}$/.test(head)) return withFit(hand("no full starting head", "the 40-character commit the task starts from", { task: task.id }));
   if (fitResult && fitResult.local !== true && kindEntry && task.privacy !== "public") {
     return withFit(hand(`does not fit local budget: ${fitResult.why}`, "a smaller task, a measured budget that covers it, quota, a fit host, or the task marked privacy \"public\" so a cloud worker may take pass 1", { task: task.id }));
   }
@@ -279,9 +298,19 @@ export function sizesFromCheckout(root, paths) {
   return paths.map((path) => {
     const ok = typeof path === "string" && path.length > 0 && !isAbsolute(path) && !path.includes("\\") && path.split("/").every((x) => x !== "" && x !== "." && x !== "..");
     if (!ok) return { path: String(path) };
+    // Walk every component with lstat: a symlink anywhere on the path is refused, so no size from
+    // outside the checkout is ever read.
     try {
-      const st = statSync(join(root, normalize(path).split("/").join(sep)));
-      return st.isFile() ? { path, bytes: st.size } : { path };
+      const parts = normalize(path).split(/[\\/]/);
+      let at = root;
+      for (let i = 0; i < parts.length; i++) {
+        at = join(at, parts[i]);
+        const st = lstatSync(at);
+        if (st.isSymbolicLink()) return { path };
+        if (i === parts.length - 1) return st.isFile() ? { path, bytes: st.size } : { path };
+        if (!st.isDirectory()) return { path };
+      }
+      return { path };
     } catch { return { path }; }
   });
 }
@@ -292,7 +321,8 @@ export function parseRemainingCalls(raw) {
 }
 
 // CLI: node scripts/mac/local-brain/route-runner.mjs --tasks <queue.json> --scope <path> --repo <owner/name> --head <sha> --config <route-runner.config.json> [--review-lane local-codex] [--no-local-llm] [--remaining-calls N] [--root <checkout>]
-// The workload fit reads each task's named files (task.files, task.tests) from --root (default: the working
+// The workload fit reads the task text (task.body) and its named files (task.files, task.tests: lists of
+// repo-relative path strings, [] when none; an absent list is unknown) from --root (default: the working
 // directory) and the local-model quota from --remaining-calls; absent means unknown, which means not local.
 // Prints the result as JSON. Exit 0 idle or handed-to-cloud, 3 hand (the caller raises it with hand:raise).
 if (isMainModule(process.argv[1], import.meta.url)) {
@@ -306,13 +336,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const table = loadRoutingTable();
   const root = arg("--root") ?? process.cwd();
   const remainingCalls = parseRemainingCalls(arg("--remaining-calls"));
-  const fit = ({ task, tier }) => localFit({
-    estimate: estimateTokens({ body: task.body, files: sizesFromCheckout(root, task.files), tests: sizesFromCheckout(root, task.tests) }),
-    tier,
-    budget: table.lanes?.["local-llm"]?.budget,
-    quota: remainingCalls === undefined ? undefined : { remainingCalls },
-    hostVerdict,
-  });
+  const fit = checkoutFit({ root, table, remainingCalls, hostVerdict });
   const result = runNext({
     tasks: JSON.parse(readFileSync(arg("--tasks"), "utf8")),
     scope: arg("--scope"),

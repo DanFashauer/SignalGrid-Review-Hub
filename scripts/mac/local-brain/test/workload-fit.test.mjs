@@ -3,8 +3,8 @@
 // fit host. Anything else is handed off (public) or stopped with a named hand (private).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runNext, localFit, sizesFromCheckout, parseRemainingCalls } from '../route-runner.mjs';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { runNext, localFit, sizesFromCheckout, parseRemainingCalls, checkoutFit } from '../route-runner.mjs';
+import { mkdtempSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { estimateTokens, OUTPUT_ALLOWANCE_TOKENS } from '../../../lib/workload-estimate.mjs';
@@ -32,9 +32,9 @@ function executors(calls) {
     'cloud-final': (r) => { calls.push(['cloud-final', r]); return { ok: true, head: r.head, provider: 'claude', model: r.pass.claudeModel, effort: r.pass.effort, deliveredRef: 'ref@' + r.head }; },
   };
 }
-const task = (over = {}) => ({ id: 't', status: 'queued', priority: 1, scope: 'scripts/mac', dependencies: [], kind: 'gate-or-proof', body: 'x'.repeat(400), files: [{ path: 'scripts/mac/x.mjs', bytes: 4000 }], ...over });
-const SMALL = estimateTokens({ body: 'x'.repeat(400), files: [{ path: 'a', bytes: 4000 }] });
-const BIG = estimateTokens({ body: 'x'.repeat(400), files: [{ path: 'a', bytes: 400000 }] });
+const task = (over = {}) => ({ id: 't', status: 'queued', priority: 1, scope: 'scripts/mac', dependencies: [], kind: 'gate-or-proof', body: 'x'.repeat(400), files: ['scripts/mac/x.mjs'], tests: [], ...over });
+const SMALL = estimateTokens({ body: 'x'.repeat(400), files: [{ path: 'a', bytes: 4000 }], tests: [] });
+const BIG = estimateTokens({ body: 'x'.repeat(400), files: [{ path: 'a', bytes: 400000 }], tests: [] });
 const args = (over = {}) => ({ estimate: SMALL, tier: 'build', budget: BUDGET, quota: { remainingCalls: 10 }, hostVerdict: 'ok', ...over });
 
 // The fit contract, as a list of [label, args, expectLocal]. Run against localFit, and against a mutant.
@@ -46,7 +46,9 @@ const CONTRACT = [
   ['quota 0', args({ quota: { remainingCalls: 0 } }), false],
   ['quota unknown', args({ quota: undefined }), false],
   ['quota malformed', args({ quota: { remainingCalls: '5' } }), false],
-  ['an unknown size', args({ estimate: estimateTokens({ body: 'x', files: [{ path: 'a' }] }) }), false],
+  ['an unknown size', args({ estimate: estimateTokens({ body: 'x', files: [{ path: 'a' }], tests: [] }) }), false],
+  ['no file list stated', args({ estimate: estimateTokens({ body: 'x' }) }), false],
+  ['a judgment tier even when the budget lists it', args({ tier: 'judgment', budget: { ...BUDGET, tiers: ['mechanical', 'build', 'judgment'] } }), false],
   ['no estimate at all', args({ estimate: undefined }), false],
   ['host pressure', args({ hostVerdict: 'pressure' }), false],
   ['host unknown', args({ hostVerdict: undefined }), false],
@@ -68,11 +70,12 @@ function contractFailures(fit) {
 test('estimateTokens: chars/4 for the body, bytes/4 for files and tests, plus the fixed output allowance', () => {
   const e = estimateTokens({ body: 'x'.repeat(401), files: [{ path: 'a', bytes: 4000 }], tests: [{ path: 't', bytes: 9 }] });
   assert.deepEqual(e, { known: true, tokens: 101 + 1000 + 3 + OUTPUT_ALLOWANCE_TOKENS, parts: { body: 101, files: 1000, tests: 3, output: OUTPUT_ALLOWANCE_TOKENS } });
-  assert.deepEqual(estimateTokens({ body: 'abc' }), estimateTokens({ body: 'abc' }), 'deterministic');
+  assert.deepEqual(estimateTokens({ body: 'abc', files: [], tests: [] }), estimateTokens({ body: 'abc', files: [], tests: [] }), 'deterministic');
+  assert.equal(estimateTokens({ body: 'abc', files: [], tests: [] }).known, true, 'an explicit [] names none');
 });
 
 test('estimateTokens: an unknown size or malformed input is { known: false }, never a small number', () => {
-  for (const input of [undefined, null, [], 'text', {}, { body: 42 }, { body: 'x', files: 'a' }, { body: 'x', files: [{ path: 'a' }] },
+  for (const input of [undefined, null, [], 'text', {}, { body: 42 }, { body: 'x' }, { body: 'x', files: [] }, { body: 'x', tests: [] }, { body: 'x', files: null, tests: [] }, { body: 'x', files: 'a' }, { body: 'x', files: [{ path: 'a' }] },
     { body: 'x', files: [{ path: 'a', bytes: -1 }] }, { body: 'x', files: [{ path: 'a', bytes: 1.5 }] }, { body: 'x', files: [{ path: '', bytes: 1 }] },
     { body: 'x', files: [{ bytes: 1 }] }, { body: 'x', files: [null] }, { body: 'x', tests: [{ path: 't', bytes: NaN }] }]) {
     const e = estimateTokens(input);
@@ -172,14 +175,63 @@ test('the CLI inputs: sizes come from the checkout, and a missing, unsafe or non
   mkdirSync(join(root, 'scripts'));
   writeFileSync(join(root, 'scripts', 'a.mjs'), 'x'.repeat(123));
   assert.deepEqual(sizesFromCheckout(root, ['scripts/a.mjs']), [{ path: 'scripts/a.mjs', bytes: 123 }]);
-  for (const p of ['scripts/missing.mjs', 'scripts', '../etc/passwd', '/etc/passwd', 'scripts/../scripts/a.mjs', '', 42]) {
+  symlinkSync(join(root, 'scripts', 'a.mjs'), join(root, 'scripts', 'link.mjs'));
+  symlinkSync(join(root, 'scripts'), join(root, 'dirlink'));
+  for (const p of ['scripts/missing.mjs', 'scripts', '../../../../../../etc/hostname', '/etc/hostname', 'scripts/../scripts/a.mjs', 'scripts/link.mjs', 'dirlink/a.mjs', '', 42]) {
     const [row] = sizesFromCheckout(root, [p]);
     assert.equal(row.bytes, undefined, `path ${JSON.stringify(p)} must have no size`);
   }
   assert.equal(sizesFromCheckout(root, undefined), undefined);
   assert.equal(estimateTokens({ body: 'x', files: sizesFromCheckout(root, 'scripts/a.mjs') }).known, false, 'a non-list of files is unknown');
-  assert.equal(estimateTokens({ body: 'x', files: sizesFromCheckout(root, ['scripts/missing.mjs']) }).known, false);
+  assert.equal(estimateTokens({ body: 'x', files: sizesFromCheckout(root, ['scripts/missing.mjs']), tests: [] }).known, false);
   assert.equal(parseRemainingCalls('5'), 5);
   assert.equal(parseRemainingCalls('0'), 0);
   for (const raw of [undefined, '', '-1', '1.5', 'many', '5x']) assert.equal(parseRemainingCalls(raw), undefined, `quota ${JSON.stringify(raw)} is unknown`);
+});
+
+test('the CLI fit end to end (checkoutFit): only stated, sized files can come out local; a judgment tier never does', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fit-'));
+  mkdirSync(join(root, 'scripts'));
+  writeFileSync(join(root, 'scripts', 'small.mjs'), 'x'.repeat(2000));
+  writeFileSync(join(root, 'scripts', 'huge.mjs'), 'x'.repeat(400000));
+  const fit = checkoutFit({ root, table, remainingCalls: 5, hostVerdict: 'ok' });
+  const go = (over) => { const calls = []; const r = runNext({ tasks: [task({ privacy: 'private', ...over })], scope: 'scripts', table, repo: 'org/repo', head: H0, executors: executors(calls), fit }); return { r, calls }; };
+  const small = go({ files: ['scripts/small.mjs'] });
+  assert.equal(small.r.fit.local, true, small.r.fit.why);
+  assert.equal(small.calls[0][0], 'local-llm');
+  const fileless = go({ files: [] });
+  assert.equal(fileless.r.fit.local, true, 'an explicit [] is a stated, empty list');
+  for (const [label, over] of [['no files field', { files: undefined }], ['no tests field', { tests: undefined }], ['no body', { body: undefined }], ['a missing file', { files: ['scripts/nope.mjs'] }],
+    ['the object shape', { files: [{ path: 'scripts/small.mjs', bytes: 10 }] }], ['a huge file', { files: ['scripts/huge.mjs'] }], ['a judgment kind', { kind: 'architecture', files: ['scripts/small.mjs'] }]]) {
+    const { r, calls } = go(over);
+    assert.equal(r.status, 'hand', label);
+    assert.equal(r.fit.local, false, label);
+    assert.match(r.why, /^does not fit local budget/, label);
+    assert.equal(calls.length, 0, `${label}: a private task that does not fit runs nothing`);
+  }
+  const noQuota = runNext({ tasks: [task({ privacy: 'private', files: ['scripts/small.mjs'] })], scope: 'scripts', table, repo: 'org/repo', head: H0, executors: executors([]), fit: checkoutFit({ root, table, remainingCalls: undefined, hostVerdict: 'ok' }) });
+  assert.match(noQuota.fit.why, /quota unknown/);
+});
+
+test('the runner refuses a local verdict it cannot stand behind: a judgment tier, an unavailable local LLM, an inherited local:true', () => {
+  const calls = [];
+  const judged = run(task({ kind: 'architecture', privacy: 'private' }), { local: true, why: 'trust me' }, { calls });
+  assert.equal(judged.status, 'hand');
+  assert.match(judged.why, /^does not fit local budget: tier judgment is never local/);
+  assert.equal(calls.length, 0);
+  const calls2 = [];
+  const off = run(task({ privacy: 'public' }), fitFor(), { calls: calls2, opts: { localLlmAvailable: false } });
+  assert.equal(calls2[0][0], 'cloud-build');
+  assert.equal(off.fit.local, false, 'the record agrees with the lane pass 1 ran on');
+  assert.equal(off.job.checkpoints.find((c) => c.type === 'pass' && c.details.pass === 1).details.fit.local, false);
+  const inherited = run(task({ privacy: 'private' }), Object.create({ local: true, why: 'from the prototype' }), { calls: [] });
+  assert.equal(inherited.status, 'hand');
+  assert.match(inherited.why, /fit verdict malformed/);
+});
+
+test('every result carries the verdict, the bad-head hand included', () => {
+  const r = runNext({ tasks: [task()], scope: 'scripts', table, repo: 'org/repo', head: 'short', executors: executors([]), fit: fitFor() });
+  assert.equal(r.status, 'hand');
+  assert.match(r.why, /no full starting head/);
+  assert.equal(r.fit.local, true);
 });

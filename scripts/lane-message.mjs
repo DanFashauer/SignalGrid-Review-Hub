@@ -242,6 +242,13 @@ if (cmd === "send") {
     console.error('usage: pnpm run lane:send "subject" "body…"');
     process.exit(2);
   }
+  // Subject and body are POSITIONAL. `send --to mac --subject … --body …` was
+  // accepted twice (2026-09-25 and 2026-11-23): the subject became "--to", the id
+  // "cloud-to", and the body the rest of the flags. Refuse a flag-shaped subject.
+  if (/^--?[A-Za-z]/.test(subject)) {
+    console.error(`refused: subject "${subject}" looks like a flag. Usage: pnpm run lane:send "subject" "body…" (positional; there are no --to/--subject/--body flags)`);
+    process.exit(2);
+  }
   // Slugged unconditionally, including an explicit --id: this value becomes a
   // FILENAME, and the sending lane is not always the lane that authored the
   // string. `../../something` must become `something`, not an escape.
@@ -252,6 +259,14 @@ if (cmd === "send") {
   }
   mkdirSync(MSG_DIR, { recursive: true });
   const path = join(MSG_DIR, `${id}.json`);
+  // Never overwrite a message: an existing id may already be acknowledged, and the
+  // audit matches acks by id alone, so a rewritten message would arrive pre-read
+  // and the original record would be lost (Codex P2 on #2621). Use a new subject
+  // or --id.
+  if (existsSync(path)) {
+    console.error(`refused: message id "${id}" already exists (${path}). Messages are never overwritten — give a different subject or --id.`);
+    process.exit(2);
+  }
   // schemaVersion 2 adds sentAt (2026-09-05): without an instant, nobody could
   // say how long a message had waited, and "delay" stayed a feeling. The ID is
   // still clock-free; only the FIELD carries the instant.

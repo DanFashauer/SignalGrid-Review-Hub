@@ -59,6 +59,13 @@ run is not proof, because a counted file can land between that run and the
 merge (lesson L12 in `docs/agent/LESSONS.md`; `.claude/skills/landing-under-dr-037/SKILL.md`,
 "Order, when several land in a row").
 
+The installer selects a committed detached linked source version. The tick updates
+only the separate mutable `.tick` worktree; publication, delivery and repair keep
+using that selected source. Linked versions retain the same existing common-dir
+journal and external publication state. Preparing source grants no publication
+approval. See the [runtime design](superpowers/specs/2026-11-23-immutable-tick-runtime-design.md)
+and [implementation plan](superpowers/plans/2026-11-23-immutable-tick-runtime.md).
+
 **Rule 3 — mail asks a person for judgment, never for a build.** A cloud→Mac
 message now carries only what a person must decide or physically do (enrol a
 device in Fleet, plug in the dock, approve a deletion). "Please build X",

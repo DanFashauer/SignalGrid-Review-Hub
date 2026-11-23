@@ -38,6 +38,9 @@ say()  { printf '\n\033[1m== %s\033[0m\n' "$1"; }
 ok()   { printf '   ok  %s\n' "$1"; }
 warn() { printf '   \033[33mWARN\033[0m %s\n' "$1"; PROBLEMS=$((PROBLEMS+1)); }
 
+# Source versions never become update destinations. This is a refusal, not authority.
+node "$REPO_ROOT/scripts/lib/tick-runtime.mjs" mutable "$REPO_ROOT" || exit 1
+
 # ── 1. git: come current without clobbering anything ─────────────────────────
 say "git — sync with origin"
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"

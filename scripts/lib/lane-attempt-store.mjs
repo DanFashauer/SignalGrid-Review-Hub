@@ -249,8 +249,23 @@ function assertOriginalGone(shellPid, { pgid = null, token = null, shellStart = 
   // A lane-deliver worktree process counts only when its whole ancestry started at or
   // after the original tick until it reaches pid 1 (orphaned with that tick): a live
   // delivery of another session or lane has an older living ancestor.
+  // A qualification guardian (scripts/mac/ci-host-verification.sh) is a child
+  // subreaper: orphans under it reparent to it instead of pid 1. It counts as that
+  // boundary only when it is a real ancestor of this process; a bogus value is ignored,
+  // and honouring it can only make more processes hold, never fewer.
+  const reaper = (() => {
+    const named = Number(process.env.SG_QUALIFICATION_SUBREAPER_PID);
+    if (!Number.isSafeInteger(named) || named <= 1) return null;
+    for (let pid = process.pid, hops = 0; pid > 1 && hops < 64; hops++) {
+      const row = table.get(pid);
+      if (!row) return null;
+      if (row.ppid === named) return named;
+      pid = row.ppid;
+    }
+    return null;
+  })();
   const orphanedSince = (pid) => {
-    for (let hops = 0; pid > 1 && hops < 64; hops++) {
+    for (let hops = 0; pid > 1 && pid !== reaper && hops < 64; hops++) {
       const row = table.get(pid);
       if (!row) return true; // unknown ancestry: fail closed
       if (!(row.started >= since)) return false;

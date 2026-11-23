@@ -1076,6 +1076,8 @@ function leaseContext(f){
   const temp=join(f.parent,label+'-tmp');mkdirSync(temp);
   const script=`set -u\nDRY=${dry}\nREPO_ROOT="$FIXTURE_CHECKOUT"\nRECORD_DIR="$TICK_TEST_STORE"\nsay(){ printf '%s\\n' "$1"; }\n${source.slice(a,b)}\n${pre}\nprintf '{"event":"ENTER"}\\n' >&4\nread -r release\nexit 0\n`;
   const env={PATH:pathPrefix+dirname(process.execPath)+':/usr/bin:/bin',HOME:f.parent,TMPDIR:temp,...(tz?{TZ:tz}:{}),
+   // Under a qualification guardian orphans reparent to it, and a real tick inherits this name.
+   ...(process.env.SG_QUALIFICATION_SUBREAPER_PID?{SG_QUALIFICATION_SUBREAPER_PID:process.env.SG_QUALIFICATION_SUBREAPER_PID}:{}),
    GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',FIXTURE_CHECKOUT:checkout,
    TICK_TEST_STORE:store,TICK_TEST_GATE_MODE:gate,TICK_TEST_GATE_USED:join(f.parent,label+'-gate-used'),TICK_TEST_DENY_STORE:join(f.parent,'deny-store'),
    NODE_OPTIONS:'--require='+preload};

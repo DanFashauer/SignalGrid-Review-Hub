@@ -85,6 +85,31 @@ export function parseChrome(text) {
  * only ever raise the verdict; an unreadable swap line is reported, and the verdict is
  * then decided by free memory alone.
  */
+/**
+ * `ps -axo rss=,comm=` → the top `n` process NAMES by summed RSS, as `name:NNNNMB,…`, or null.
+ * Names only: `comm=` carries a full path (which can hold the home directory), so only the text
+ * after the last "/" is kept, and the delimiters this field and the heartbeat use (`, ; : =`) are
+ * defanged. MB is rounded to 100 so a figure that wobbles by a few MB does not defeat the tick's
+ * identical-result throttle. Any unparseable row, or no usable row, gives null: never a fabricated field.
+ */
+export function topConsumers(listing, n = 3) {
+  if (listing === null || listing === undefined) return null;
+  const byName = new Map();
+  for (const line of String(listing).split("\n")) {
+    if (line.trim() === "") continue;
+    const m = /^\s*(\d+)\s+(\S.*)$/.exec(line);
+    if (!m) return null;
+    const kib = Number(m[1]);
+    if (!Number.isSafeInteger(kib * 1024)) return null;
+    const name = m[2].trim().split(/\s-/)[0].split("/").pop().replace(/[^\x20-\x7e]|[,;:=]/g, "_").trim().slice(0, 40);
+    if (name === "") continue;
+    byName.set(name, (byName.get(name) ?? 0) + kib);
+  }
+  const ranked = [...byName].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, n);
+  if (ranked.length === 0) return null;
+  return ranked.map(([name, kib]) => `${name}:${Math.max(100, Math.round(kib / 1024 / 100) * 100)}MB`).join(",");
+}
+
 export function judge({ platform, freePct, swap, chrome, memBytes }) {
   const reasons = [];
   if (platform !== "darwin") return { verdict: "unknown", reasons: [`not macOS (${platform}): host memory not measured`] };
@@ -116,11 +141,12 @@ export function judge({ platform, freePct, swap, chrome, memBytes }) {
   return { verdict, reasons };
 }
 
-export function summary(reading, { freePct, swap, chrome }) {
+export function summary(reading, { freePct, swap, chrome, top }) {
   const sw = swap ? `${(swap.usedBytes / GiB).toFixed(1)}/${(swap.totalBytes / GiB).toFixed(1)}G` : "?";
   const ch = chrome ? `${chrome.procs}p/${(chrome.rssBytes / GiB).toFixed(1)}G` : "?";
   const why = reading.reasons.length ? ` (${reading.reasons.join("; ")})` : "";
-  return `host=${reading.verdict} free=${freePct ?? "?"}% swap=${sw} chrome=${ch}${why}`;
+  const tp = top ? ` top=${top}` : "";
+  return `host=${reading.verdict} free=${freePct ?? "?"}% swap=${sw} chrome=${ch}${tp}${why}`;
 }
 
 /**
@@ -129,7 +155,7 @@ export function summary(reading, { freePct, swap, chrome }) {
  * (free 42% → 41%) would push a heartbeat commit to Alpha every five minutes. Causes are
  * named, never measured, here; --json and the plain line carry the numbers.
  */
-export function tickSummary(reading) {
+export function tickSummary(reading, top = null) {
   const tags = [];
   for (const r of reading.reasons) {
     if (/^free memory .*< 10%/.test(r)) tags.push("free<10%");
@@ -143,7 +169,10 @@ export function tickSummary(reading) {
     else if (/physical memory unreadable/.test(r)) tags.push("memsize-unreadable");
     else tags.push("other");
   }
-  return `host=${reading.verdict}${tags.length ? ` (${tags.join(",")})` : ""}`;
+  // top= only on a host that is NOT ok: a healthy tick stays exactly "host=ok" (build-tick.sh compares to that
+  // string, and a healthy host's top names would otherwise change the heartbeat every tick).
+  const tp = top && reading.verdict !== "ok" ? ` top=${top}` : "";
+  return `host=${reading.verdict}${tags.length ? ` (${tags.join(",")})` : ""}${tp}`;
 }
 
 /** `sysctl -n hw.memsize` → bytes, or null when the command failed or printed no positive integer. */
@@ -164,12 +193,14 @@ function run(cmd, args) {
 
 /** The live probe. `platform` and `runner` are injectable so the self-test drives the real measure → judge path. */
 export function measure({ platform = process.platform, runner = run } = {}) {
-  if (platform !== "darwin") return { platform, freePct: null, swap: null, chrome: null, memBytes: null };
+  if (platform !== "darwin") return { platform, freePct: null, swap: null, chrome: null, memBytes: null, top: null };
+  const psText = runner("ps", ["-axo", "rss=,comm="]); // one ps call feeds both readings
   return {
     platform,
     freePct: parseFreePct(runner("memory_pressure", ["-Q"])),
     swap: parseSwap(runner("sysctl", ["-n", "vm.swapusage"])),
-    chrome: parseChrome(runner("ps", ["-axo", "rss=,comm="])),
+    chrome: parseChrome(psText),
+    top: topConsumers(psText),
     memBytes: parseMemBytes(runner("sysctl", ["-n", "hw.memsize"])),
   };
 }
@@ -221,6 +252,40 @@ function selfTest() {
     ["ps failed on an otherwise healthy host is UNKNOWN (exit 4), never ok", (() => { const r = judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0.1 * GiB }, chrome: null, memBytes: G8 }); return r.verdict === "unknown" && EXIT[r.verdict] === 4 && tickSummary(r) === "host=unknown (chrome-unreadable)"; })()],
     ["hw.memsize failed on an otherwise healthy host is UNKNOWN, never ok", (() => { const r = judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0.1 * GiB }, chrome: { procs: 30, rssBytes: 4 * GiB }, memBytes: null }); return r.verdict === "unknown" && tickSummary(r) === "host=unknown (memsize-unreadable)"; })()],
     ["a known critical verdict stands when ps also failed, with the gap named", (() => { const r = judge({ platform: "darwin", freePct: 5, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: null, memBytes: G8 }); return r.verdict === "critical" && tickSummary(r) === "host=critical (free<10%,chrome-unreadable)"; })()],
+    ...(() => {
+      // topConsumers: the NAMES holding the memory, so a stall can be acted on without sitting at the Mac.
+      const L = [
+        "1075200 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "1075200 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome",
+        " 1843200 /Users/someone/bin/bonsai --secret-flag=hunter2", // args cannot appear in comm=, but must never leak if they did
+        "  921600 /Applications/Claude.app/Contents/MacOS/Claude",
+        "    2048 /usr/sbin/cfprefsd",
+      ].join("\n");
+      const t = topConsumers(L);
+      const leak = topConsumers("2048000 /Users/someone/Library/bin/leakyd\n 1024 /sbin/launchd\n");
+      return [
+        ["topConsumers groups rows by basename and sums RSS (two Chrome rows become one 2100MB entry)", typeof t === "string" && t.startsWith("Google Chrome:2100MB,")],
+        ["topConsumers orders descending and keeps N=3: Chrome, bonsai, Claude; cfprefsd cut", t === "Google Chrome:2100MB,bonsai:1800MB,Claude:900MB"],
+        ["topConsumers honours n", topConsumers(L, 1) === "Google Chrome:2100MB" && topConsumers(L, 2) === "Google Chrome:2100MB,bonsai:1800MB"],
+        ["topConsumers is basename-only: no path, home directory or slash in the output", typeof leak === "string" && leak === "leakyd:2000MB,launchd:100MB" && !/\/|someone|Users|Library/.test(leak) && !/\/Users\/|someone/.test(t)],
+        ["topConsumers: empty, whitespace and null input give no field", topConsumers("") === null && topConsumers("\n  \n") === null && topConsumers(null) === null && topConsumers(undefined) === null],
+        ["topConsumers: garbled input gives no field, never a fabricated one", topConsumers("garbled process output") === null && topConsumers("  2048 /usr/sbin/cfprefsd\nnot a row") === null && topConsumers("2048   \n") === null],
+        ["topConsumers: delimiters in a name cannot forge the field or the heartbeat's '; ' separator", (() => { const x = topConsumers("1048576 /tmp/a,b;c=d:e"); return typeof x === "string" && /^[^,;=]+:\d+MB$/.test(x); })()],
+        ["tick summary carries top= beside host= on a non-ok host, and stays exactly host=ok on a healthy one (build-tick compares to that string)", (() => {
+          const bad = judge({ platform: "darwin", freePct: 15, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 });
+          const ok = judge({ platform: "darwin", freePct: 60, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 });
+          return typeof t === "string" && tickSummary(bad, t) === "host=pressure (free<20%) top=" + t && tickSummary(bad, null) === "host=pressure (free<20%)" && tickSummary(ok, t) === "host=ok";
+        })()],
+        ["measure→judge→tickSummary: the real path surfaces top= from one ps listing, and a path never reaches the line", (() => {
+          const runner = (cmd, args) => cmd === "ps" ? "4194304 /Users/someone/Applications/bonsai\n 1024 /sbin/launchd\n" : cmd === "memory_pressure" ? "System-wide memory free percentage: 12%" : `${cmd} ${args.join(" ")}` === "sysctl -n vm.swapusage" ? "total = 2048.00M  used = 100.00M  free = 1948.00M" : `${cmd} ${args.join(" ")}` === "sysctl -n hw.memsize" ? String(G8) : null;
+          const m = measure({ platform: "darwin", runner });
+          const line = tickSummary(judge(m), m.top);
+          return line === "host=pressure (free<20%) top=bonsai:4100MB,launchd:100MB" && !/Users|someone/.test(line) && /top=bonsai:4100MB,launchd:100MB/.test(summary(judge(m), m));
+        })()],
+        // MUTANT: a grouper that keeps the path (what a leaking implementation would emit) must fail the basename-only assertion.
+        ["mutant: a path-keeping grouper is rejected by the same basename-only predicate", (() => { const mutant = (txt) => `${String(txt).split("\n")[0].replace(/^\s*\d+\s+/, "")}:2000MB`; const out = mutant("2048000 /Users/someone/Library/bin/leakyd"); const passesBasenameOnly = out === "leakyd:2000MB,launchd:100MB" && !/\/|someone|Users|Library/.test(out); return passesBasenameOnly === false; })()],
+      ];
+    })(),
     ["control: ps answered with no Chrome at all is a real zero, and the host stays ok", (() => { const c = parseChrome("  2048 /usr/sbin/cfprefsd\n"); const r = judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: c, memBytes: G8 }); return c.procs === 0 && r.verdict === "ok"; })()],
   ];
   let failed = 0;
@@ -235,7 +300,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const m = measure();
   const reading = judge(m);
   if (argv.includes("--json")) console.log(JSON.stringify({ ...m, ...reading }, null, 2));
-  else if (argv.includes("--tick-summary")) console.log(tickSummary(reading));
+  else if (argv.includes("--tick-summary")) console.log(tickSummary(reading, m.top));
   else console.log(summary(reading, m));
   process.exit(EXIT[reading.verdict]);
 }

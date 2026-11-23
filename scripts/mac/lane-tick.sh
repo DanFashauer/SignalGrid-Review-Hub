@@ -295,6 +295,9 @@ append_raised_hands_state() {
 # verdict is always printed: "host=unknown" when memory cannot be read, never silence.
 # --tick-summary is coarse (verdict + named causes, no figures) so the throttle on an
 # identical result still holds: an exact free-memory % would change every tick.
+# On a host that is not ok the line also carries `top=name:NNNNMB,…` (top 3 process NAMES by
+# RSS, basename only, MB rounded to 100) so a "STALL: host_memory_pressure" names WHAT is
+# using the memory; it rides inside $_hh, next to host=, and is absent when ps was unreadable.
 append_host_health_state() {
   _hh="$(node scripts/mac/host-health.mjs --tick-summary 2>/dev/null)"
   case "$_hh" in

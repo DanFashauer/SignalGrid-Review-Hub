@@ -464,11 +464,21 @@ heartbeat() {
       push_result_sha256: observed.push_result_sha256, store: { dev: store.dev, ino: store.ino } } :
       { version: 1, kind: "pending-heartbeat-notification", attempt, receipt_sha256: sha(raw), repository: original.repository,
       target: original.target, original_head: original.head, pr_number: observed.pr_number, store: { dev: store.dev, ino: store.ino } };
+    // A PERSISTED intent's store identity is compared reboot-tolerantly (same inode, valid
+    // device numbers that may differ after a reboot), like every other persisted record.
+    // Every other binding field stays exact; the live owner checks above stay strict.
+    function sameNotificationBinding(prior, current) {
+      if (!prior || typeof prior !== "object" || Array.isArray(prior)) return false;
+      const { store: ps, ...pr } = prior, { store: cs, ...cr } = current;
+      const ok = (n) => Number.isSafeInteger(n) && n >= 0;
+      return JSON.stringify(pr) === JSON.stringify(cr) && !!ps && typeof ps === "object" && !Array.isArray(ps) &&
+        Object.keys(ps).sort().join() === "dev,ino" && [ps.dev, ps.ino, cs.dev, cs.ino].every(ok) && ps.ino === cs.ino;
+    }
     let retryOf = null;
     if (typeof resumeArchivals === "function") resumeArchivals(records); // finish an interrupted notice archival first
     if (Object.values(files).some(exists)) {
       const prior = JSON.parse(read(files.intent).toString("utf8"));
-      if (JSON.stringify(prior.binding) !== JSON.stringify(binding)) throw Error("notification intent binding differs");
+      if (!sameNotificationBinding(prior.binding, binding)) throw Error("notification intent binding differs");
       read(files.ops); read(files.output);
       const terminal = JSON.parse(read(files.terminal).toString("utf8"));
       if (!Number.isInteger(terminal.status) || terminal.status < 0 || terminal.status > 255 || terminal.signal !== null || terminal.error !== null) throw Error("notification parent terminal unknown");

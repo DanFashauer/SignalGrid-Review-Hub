@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T22:11:08.450Z",
-  "result": "acted: #2550 pushed at 2c99a40e after both reviews' findings were fixed (local gates pf=0 br=0; gating check green; Mac slice 3/4 green, 1/2/4 running), lands this window when green; B5b pushed #2549 aa175613 after the P1, Mac aggregate re-run queued, re-review on green; CI host-observer-lock fix building (Sonnet, local). Dispatched none: queue #2550, #2554, #2549, #2553. In flight H/S/O = 0/2/0. Sub-brains: none reachable from this session. Owner queue: none."
+  "firedAt": "2026-11-23T00:11:12.701Z",
+  "result": "acted: cloud takeover of Mac-stopped public tasks (owner direction); integration 2026-11-22e building (#2544 #2562 #2547 via #2565/#2568/#2570); #2569 cloud build; #2572 lib-test registration drafted; #2553 starved-host route-to-cloud being readied to land after #2550; host-health top-consumers drafted; in flight H/S/O = 0/8/0, no refill (pool at cap); landed this fire: none (#2550 gating before push); sub-brains: not read this fire; owner queue: none | blocker: Mac host memory pressure, swap 5974 of 7168 MB at 00:09Z"
 }

@@ -87,7 +87,7 @@ for (const [gate, reason] of LOCAL_ONLY) {
 // ponytail: matches only the `node scripts/x.mjs … --warn` form; an alias run with
 // `-- --warn` is not seen. Widen when a second warn-only gate uses an alias.
 const CI_WARN_ONLY = new Map([
-  ["scripts/raised-hands.mjs", "DR-054 §5 (2026-09-24): stalls are other lanes' clocks — a Mac quiet 9h turned mainline red until the next push. CI warns on stalls; register integrity still fails; preflight stays fatal."],
+  ["scripts/raised-hands.mjs", "DR-054 §5 (2026-09-24): stalls are other lanes' clocks — a Mac quiet 9h turned mainline red until the next push. CI warns on stalls; register integrity still fails. Since the gate audit (2026-11-23) preflight warns too (it failed every PR's Mac slice 4 on another lane's heartbeat); the fatal form runs hourly and on mainline in raised-hands.yml `stall-gate`."],
 ]);
 /** Pure: every `scripts/x.mjs` a workflow invokes via `node` with `--warn` among its flags. */
 export function warnInvoked(rawWorkflowText) {

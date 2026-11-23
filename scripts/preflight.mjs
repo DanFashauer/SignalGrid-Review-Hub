@@ -13,7 +13,8 @@
 // "green preflight" means "CI will be green".
 import { spawnSync } from "node:child_process";
 import { freeE2ePorts } from "./lib/e2e-ports.mjs";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { performance } from "node:perf_hooks";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { uncoveredLines } from "./lib/ci-jobs.mjs";
@@ -469,7 +470,9 @@ const STEPS = [
   // is evidence of freshness, and that every copy that stays local says why.
   { name: "Freshness-divergence self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-freshness-divergence.mjs", "--self-test"] },
   { name: "Freshness divergence (one future/age rule, one body; exemptions REPORTED)", cmd: ["node", "scripts/check-freshness-divergence.mjs"] },
-  { name: "CI liveness (a sweep that stops running must fail a build; self-tested)", cmd: ["node", "scripts/check-ci-liveness.mjs"] },
+  // On a pull_request event a dark sweep is REPORTED, not fatal (gate audit 2026-11-23: another workflow's clock);
+  // fatal on the mainline push and the schedule. `surface` keeps a reported or unchecked run out of the "ok" column.
+  { name: "CI liveness (a sweep that stops running must fail a build; self-tested)", cmd: ["node", "scripts/check-ci-liveness.mjs"], surface: /^REPORTED — |NOT CHECKED — / },
   // Every `schedule:` workflow names what would notice it STOPPED, or carries a dated exemption
   // with a reason (sre roster item; row 53's follow-on). Static: reads YAML + the registry only.
   { name: "Scheduled-workflow liveness self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-scheduled-workflow-liveness.mjs", "--self-test"] },
@@ -654,7 +657,10 @@ const STEPS = [
   { name: "Raise-hand visible clause: hidden or spliced text never satisfies the contract (brain build #2538)", cmd: ["node", "scripts/mac/local-brain/test/raise-hand-visible-clause.test.mjs"] },
   // Raised hands (owner, 2026-09-23: "agents never raise their hand when they get stuck").
   // Fails only when a stall is past 3x its limit with NO hand raised; overdue hands are reported.
-  { name: "Raised hands (nothing stuck past its limit without a hand raised)", cmd: ["node", "scripts/raised-hands.mjs", "--check"] },
+  // --warn (gate audit 2026-11-23): a stall is another lane's clock, and this step failed every PR's
+  // Mac slice 4 on a heartbeat nobody on the PR owned. Stalls are REPORTED here (the `surface` names
+  // them); register integrity still fails; the fatal form runs hourly in raised-hands.yml `stall-gate`.
+  { name: "Raised hands (nothing stuck past its limit without a hand raised)", cmd: ["node", "scripts/raised-hands.mjs", "--check", "--warn"], surface: /WARN \(fatal on the hourly raised-hands schedule\)/ },
   { name: "Raised hands self-test (the gate can actually fail)", cmd: ["node", "scripts/raised-hands.mjs", "--self-test"] },
   // Objective loop (DR-056 §5 pre-authorized; appended after #1019 landed, BUILD_BACKLOG row
   // "Register objective-loop --check"). The committed shared task state must be well-formed,
@@ -805,8 +811,15 @@ const STEPS = [
   // One CLEAN collapsed pair fails the run. Its BENCH-RECORD line is echoed after the verdict (see the step loop).
   {
     name: "Decision-throughput saturation gate (bench)",
-    cmd: ["pnpm", "run", "bench:decision-throughput", "--", "--seconds=2"],
+    // --host-starved=report (gate audit 2026-11-23): every preflight host is shared (a laptop, a hosted runner,
+    // the Mac beside its local brain), and a slot that never measured clean is the host's state, not the code's.
+    // It is REPORTED (surface below), never passed; a clean collapse, the floor and determinism stay fatal.
+    cmd: ["pnpm", "run", "bench:decision-throughput", "--", "--seconds=2", "--host-starved=report"],
+    surface: /^REPORTED — host-starved/,
   },
+  // Holds the three gate-audit demotions (2026-11-23) from both sides: reported on PRs, still fatal on
+  // mainline/schedule, and the bench's report mode never swallowing a clean collapse (driven for real).
+  { name: "Blocking scope (clock- and host-dependent gates report on PRs and still block on mainline/schedule)", cmd: ["node", "scripts/check-blocking-scope.mjs"] },
   // Mirrors the supply-chain job's "SBOM is committed and up to date" gate:
   // regenerate the CycloneDX SBOM and fail if it drifted (e.g. a new dependency
   // was added but the committed SBOM wasn't regenerated). `git ls-files --error-unmatch`
@@ -946,11 +959,17 @@ for (const step of STEPS) {
   // Off CI, playwright.config.ts reuses any server already on its port, so a concurrent preflight would test the
   // other tree's build. Each E2E run gets its own free ports unless the caller pinned them (scripts/lib/e2e-ports.mjs).
   const portEnv = step.freeE2ePorts ? await freeE2ePorts(process.env) : {};
+  const stepStart = performance.now();
   const r = spawnSync(bin, args, {
     cwd: repo,
     encoding: "utf8",
     env: { ...process.env, ...portEnv, ...(step.env ?? {}) },
   });
+  // Opt-in per-step wall time (PREFLIGHT_TIMINGS=<file>, one JSON line per step) — what the gate audit
+  // (docs/agent/GATE_AUDIT_2026-11-23.md) was measured with. Off by default; it never changes a verdict.
+  if (process.env.PREFLIGHT_TIMINGS) {
+    appendFileSync(process.env.PREFLIGHT_TIMINGS, JSON.stringify({ index: stepIndex, name: step.name, exit: r.status, ms: Math.round(performance.now() - stepStart) }) + "\n");
+  }
   const combined = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   // A step may emit public-safe figures as `BENCH-RECORD {json}` lines (the decision-throughput bench does). They
   // are echoed after the verdict, pass or fail, so the numbers survive in the CI artifacts that keep this log; the

@@ -693,6 +693,12 @@ async function main(): Promise<void> {
   const durationMs = seconds * 1000;
 
   const inject = stringFlag("inject");
+  // Unknown values are refused, never read as "report": fail is the default and the strict side.
+  const hostStarvedMode = stringFlag("host-starved") ?? "fail";
+  if (hostStarvedMode !== "fail" && hostStarvedMode !== "report") {
+    console.error(`Invalid --host-starved=${hostStarvedMode}: expected "fail" (default, an isolated host) or "report" (a shared host).`);
+    process.exit(1);
+  }
   let lockBuffer: SharedArrayBuffer | null = null;
   let lockEveryWindow = false;
   let lockPair = 0;
@@ -884,6 +890,7 @@ async function main(): Promise<void> {
   console.log("");
 
   const failures: string[] = [];
+  const reportedStarved: string[] = [];
   const minSingle = Math.min(...singleRates);
   if (minSingle < FLOOR_OPS_PER_SEC) {
     failures.push(
@@ -896,6 +903,17 @@ async function main(): Promise<void> {
         verdict.judged.map((p) => `P${p.pair} ${Math.round(p.parallel)}/sec vs ${Math.round(p.reference)}/sec = ${p.ratio.toFixed(2)}x`).join(", ") +
         `; pooled ${verdict.pooledRatio.toFixed(2)}x). A clean window's collapse is never outvoted` +
         (verdict.starvedSlots.length > 0 ? `; P${verdict.starvedSlots.join(", P")} also never measured clean` : ""),
+    );
+  }
+  else if (parallelCollapseExercised && verdict.reason === "host-starved" && hostStarvedMode === "report") {
+    // --host-starved=report (gate audit 2026-11-23, docs/agent/GATE_AUDIT_2026-11-23.md): on a SHARED host a slot that
+    // never measured clean says the host was busy, not that the code is wrong — the same reason `test:load` reports its
+    // latency instead of asserting it. INCONCLUSIVE is printed as REPORTED (preflight's `surface` shows it as reported,
+    // never as a pass); a CLEAN collapsed pair, the floor and determinism above and below stay fatal in this mode.
+    reportedStarved.push(
+      `REPORTED — host-starved, INCONCLUSIVE (shared host, not judged): P${verdict.starvedSlots.join(", P")} never measured clean after ${verdict.remeasured} of ${judge.MAX_REMEASURES} re-measures` +
+        (verdict.judged.length > 0 ? `; clean pairs: ${verdict.judged.map((p) => `P${p.pair} ${p.ratio.toFixed(2)}x`).join(", ")}` : "; no clean pair") +
+        ". Fatal without --host-starved=report (an isolated host).",
     );
   }
   else if (parallelCollapseExercised && verdict.reason === "host-starved") {
@@ -964,12 +982,17 @@ async function main(): Promise<void> {
         parentRuleFails: verdict.parentRuleFails,
         firstPairOnlyRuleFails: verdict.firstPairOnlyRuleFails,
         divergentTimedVerdicts: windows.reduce((a, x) => a + x.run.divergentOps, 0),
-        verdict: failures.length > 0 ? "fail" : "pass",
+        verdict: failures.length > 0 ? "fail" : reportedStarved.length > 0 ? "reported" : "pass",
       }),
   );
   if (failures.length > 0) {
     for (const failure of failures) console.error(`FAIL: ${failure}.`);
     process.exitCode = 1;
+    return;
+  }
+  if (reportedStarved.length > 0) {
+    for (const line of reportedStarved) console.log(line);
+    console.log("Floor and determinism held; scaling was NOT judged on this run (no pass claimed).");
     return;
   }
   const best = verdict.judged.reduce<(typeof verdict.judged)[number] | null>((a, b) => (a === null || b.ratio > a.ratio ? b : a), null);

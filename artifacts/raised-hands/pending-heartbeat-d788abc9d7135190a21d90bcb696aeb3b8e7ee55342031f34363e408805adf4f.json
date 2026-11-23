@@ -7,6 +7,9 @@
   "need": "Cloud lane: inspect the current source, protected PR checks and findings. Preserve the original attempt as readback-only; this separate uncertainty notice grants no execution, landing or retry authority.",
   "whoCanUnblock": "cloud lane",
   "domain": "lane",
-  "status": "open",
-  "routedTo": null
+  "status": "resolved",
+  "routedTo": null,
+  "resolvedAt": "2026-11-23T03:49:22.743Z",
+  "resolvedBy": "cloud",
+  "resolution": "Cloud inspected: raised 2026-11-16T21:49Z; many Mac tick heartbeats landed on mainline after it, newest firedAt 2026-11-22T16:02:30Z (cbc62407). Original attempt left readback-only."
 }

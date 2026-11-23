@@ -7,7 +7,10 @@
   "need": "Cloud lane: inspect the current PR checks and source, then repair or land only through the existing protected review/CI route. This hand does not authorize resending, reposting or closing the original attempt.",
   "whoCanUnblock": "cloud lane",
   "domain": "lane",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
-  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2486"
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2486",
+  "resolvedAt": "2026-11-23T03:49:20.546Z",
+  "resolvedBy": "cloud",
+  "resolution": "Cloud inspected: heartbeat PR #2486 merged 2026-11-21T21:39Z (57d7a336 on mainline); later Mac tick heartbeats also landed, newest firedAt 2026-11-22T16:02:30Z (cbc62407). Original attempt left readback-only."
 }

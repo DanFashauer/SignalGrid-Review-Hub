@@ -9,7 +9,13 @@
   "unavailableTierResolvesTo": "judgment",
   "reviewTier": "judgment",
   "lanes": {
-    "local-llm": { "mode": "decision-only", "role": "intake, scoped plan and routing decisions (Bonsai); no implementation edits", "effort": "max" },
+    "local-llm": {
+      "mode": "decision-only", "role": "intake, scoped plan and routing decisions (Bonsai); no implementation edits", "effort": "max",
+      "budget": {
+        "$comment": "Decision workload fit (owner 2026-11-23, #2581 carried decisions-only under the owner rule of #2605): the Bonsai DECISION runs only when the task's token estimate (scripts/lib/workload-estimate.mjs) is at or under contextTokens x safety, its tier is listed, the remaining local quota covers callsPerTask, and the host is fit (route-runner.mjs decisionFit). A decision that does not fit stops with a named hand; it never moves implementation to a local model and never skips the decision. contextTokens is a conservative placeholder until the Mac/brain side replaces it with Bonsai's measured window and sets measured to true; check-task-routing.mjs reports an unmeasured budget and fails a malformed one.",
+        "contextTokens": 8192, "measured": false, "safety": 0.6, "tiers": ["mechanical", "build", "judgment"], "callsPerTask": 1
+      }
+    },
     "cloud-build": { "pass": 1, "role": "implementation within existing public-source and sharing grants", "required": true },
     "local-claude": { "pass": 2, "role": "review the first artifact and record findings" },
     "local-codex": { "pass": 2, "role": "review the first artifact and record findings" },

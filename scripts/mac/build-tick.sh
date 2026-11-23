@@ -490,7 +490,24 @@ fi
 # but ok skips this run BEFORE any row is claimed, with the coarse reason as the result, so the
 # heartbeat and the log say why. Unknown skips too: a host whose memory cannot be read is never
 # assumed fit. A dry run reports the verdict and carries on, so it can still show its plan.
-_host_fit="$(node "$REPO_ROOT/scripts/mac/host-health.mjs" --tick-summary 2>/dev/null)" || true
+# A real run loads host-health.mjs (and its one import) from the PINNED mainline sha, never from the
+# person's checkout: step 0 re-execs mainline's copy of this script without updating the checkout, so
+# a checkout older than this block has no host-health.mjs and every tick would read "unknown" and skip
+# forever on a healthy host (Codex review of #2550). Same pattern as host-verification-lock.sh below.
+_host_dir=""
+if [ "$DRY" = "0" ]; then
+  _host_dir="$(mktemp -d "${TMPDIR:-/tmp}/sg-host-health.XXXXXX")" || _host_dir=""
+  if [ -n "$_host_dir" ] && mkdir -p "$_host_dir/scripts/mac" "$_host_dir/scripts/lib" \
+    && git -C "$REPO_ROOT" show "$MAINLINE_SHA:scripts/mac/host-health.mjs" > "$_host_dir/scripts/mac/host-health.mjs" 2>/dev/null \
+    && git -C "$REPO_ROOT" show "$MAINLINE_SHA:scripts/lib/is-main.mjs" > "$_host_dir/scripts/lib/is-main.mjs" 2>/dev/null; then
+    _host_fit="$(node "$_host_dir/scripts/mac/host-health.mjs" --tick-summary 2>/dev/null)" || true
+  else
+    _host_fit="host=unknown (pinned mainline host-health.mjs could not be extracted)"
+  fi
+  [ -n "$_host_dir" ] && find "$_host_dir" -depth -delete 2>/dev/null
+else
+  _host_fit="$(node "$REPO_ROOT/scripts/mac/host-health.mjs" --tick-summary 2>/dev/null)" || true
+fi
 case "$_host_fit" in host=*) : ;; *) _host_fit="host=unknown (host-health.mjs gave no reading)" ;; esac
 if [ "$_host_fit" != "host=ok" ]; then
   if [ "$DRY" = "1" ]; then

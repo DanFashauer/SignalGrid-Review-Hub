@@ -58,12 +58,14 @@ import { createHash } from "node:crypto";
 import { readFileSync, lstatSync } from "node:fs";
 import { isAbsolute, join, normalize } from "node:path";
 import { selectEligible } from "./task-selector.mjs";
+import { types as utilTypes } from "node:util";
 import JobState from "./job-state.mjs";
 import { assessProof } from "./proof-policy.mjs";
 import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE } from "../../lib/task-route.mjs";
 import { isMainModule } from "../../lib/is-main.mjs";
 import { estimateTokens, budgetProblems, DEFAULT_SAFETY, DEFAULT_TIERS } from "../../lib/workload-estimate.mjs";
 import { measure as measureHost, judge as judgeHost, tickSummary as hostSummary } from "../host-health.mjs";
+const isProxy = (x) => utilTypes.isProxy(x);
 
 /**
  * Is the Bonsai DECISION prerequisite available to this run? Only when the operator has not said no
@@ -120,11 +122,23 @@ export function decisionFit({ estimate, tier, budget, quota, hostVerdict } = {})
 function fitVerdict(fit, task, tier, localLlmAvailable) {
   let v;
   try { v = typeof fit === "function" ? fit({ task, tier }) : fit; } catch (e) { return { fits: false, why: `fit check threw: ${e?.message ?? String(e)}`, estimate: null }; }
-  if (!v || typeof v !== "object" || Array.isArray(v) || !Object.hasOwn(v, "fits") || typeof v.fits !== "boolean") return { fits: false, why: "fit verdict malformed", estimate: null };
-  const estimate = Object.hasOwn(v, "estimate") ? v.estimate ?? null : null;
-  const why = Object.hasOwn(v, "why") && typeof v.why === "string" && v.why.trim() ? v.why : v.fits ? "fits (no reason given)" : "does not fit (no reason given)";
-  if (v.fits && localLlmAvailable !== true) return { fits: false, why: "Bonsai is unavailable (operator opt-out or a host that is not fit)", estimate };
-  return { fits: v.fits, why, estimate };
+  if (!v || typeof v !== "object" || Array.isArray(v) || isProxy(v)) return { fits: false, why: "fit verdict malformed", estimate: null };
+  // Read each field ONCE, as an own DATA property (#2617 review 7111197438): a getter or a proxy could
+  // answer true to validation and something else to the recorded row, so neither is accepted.
+  const field = (k) => {
+    const d = Object.getOwnPropertyDescriptor(v, k);
+    if (d === undefined) return { present: false };
+    if (!Object.hasOwn(d, "value")) return { accessor: true };
+    return { present: true, value: d.value };
+  };
+  const f = field("fits"), e = field("estimate"), w = field("why");
+  if (f.accessor || e.accessor || w.accessor) return { fits: false, why: "fit verdict malformed (accessor field)", estimate: null };
+  if (!f.present || typeof f.value !== "boolean") return { fits: false, why: "fit verdict malformed", estimate: null };
+  const fits = f.value;
+  const estimate = e.present ? e.value ?? null : null;
+  const why = w.present && typeof w.value === "string" && w.value.trim() ? w.value : fits ? "fits (no reason given)" : "does not fit (no reason given)";
+  if (fits && localLlmAvailable !== true) return { fits: false, why: "Bonsai is unavailable (operator opt-out or a host that is not fit)", estimate };
+  return { fits, why, estimate };
 }
 
 // Why no fit verdict is admission evidence yet (review of #2617). Every reason is a gap that a bound,
@@ -256,7 +270,8 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
   // A decision that does not fit Bonsai stops here, before any job or executor: never a local
   // implementation, never a skipped decision, never a Cloud bypass. Only a refusal acts here: a positive
   // or unknown verdict passes nothing on (authority: false); the gates below admit or refuse as without it.
-  if (fitResult.fits === false) return hand(`decision does not fit Bonsai budget: ${fitResult.why}`, "a smaller task, a measured decision budget that covers it, quota, or a fit host", { task: task.id, route });
+  // A SUPPLIED verdict refuses unless it is exactly fits:true; only an omitted fit is unknown/advisory.
+  if (fit !== undefined && fitResult.fits !== true) return hand(`decision does not fit Bonsai budget: ${fitResult.why}`, "a smaller task, a measured decision budget that covers it, quota, or a fit host", { task: task.id, route });
   if (route.complete !== true) return hand("pass 1 is missing: requires a Bonsai decision and authorized Cloud coding", "an available Bonsai decision executor and configured cloud-build within existing public-source and sharing grants", { task: task.id, route });
   if (typeof executors?.[route.decision.lane] !== "function") return hand("Bonsai decision executor is missing", "the configured decision-only local executor", { task: task.id, route });
 

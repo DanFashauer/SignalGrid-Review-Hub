@@ -209,6 +209,30 @@ test('a caller-supplied { fits: true } with no estimate is never admission, and 
   assert.match(m.fit.authorityWhy, /no fit producer is bound/);
 });
 
+test('a supplied fit verdict is read once as plain data: a changing accessor or proxy cannot pass validation and then slip past the veto (no job, no decision, no coding)', () => {
+  // A getter that answers true on the first read (validation) and null afterwards (the recorded row).
+  const flipping = () => { let n = 0; return Object.defineProperty({ why: 'trust me', estimate: SMALL }, 'fits', { enumerable: true, get: () => (n++ === 0 ? true : null) }); };
+  // A proxy whose descriptor trap answers differently on each call.
+  const proxied = () => { let n = 0; return new Proxy({ fits: true, why: 'trust me', estimate: SMALL }, { get: (t, k) => (k === 'fits' ? (n++ === 0 ? true : null) : t[k]) }); };
+  for (const [label, make] of [['accessor on fits', flipping], ['proxy that changes fits', proxied], ['accessor from a fit function', () => () => flipping()]]) {
+    const calls = [];
+    const r = runNext({ tasks: [task()], scope: 'scripts', table, repo: 'org/repo', head: H0, executors: executors(calls), fit: make() });
+    assert.equal(r.status, 'hand', `${label}: refused`);
+    assert.match(r.why, /decision does not fit Bonsai budget/, label);
+    assert.notEqual(r.fit.fits, true, `${label}: never recorded as a fit`);
+    assert.equal(r.fit.authority, false, label);
+    assert.equal(calls.length, 0, `${label}: no decision and no coding ran`);
+    assert.equal(r.job, undefined, `${label}: no job was created`);
+  }
+  // A supplied verdict that is anything but a boolean fits is refused, never read as "omitted, unknown".
+  for (const bad of [{ fits: null }, { fits: 'true' }, { fits: 1 }]) {
+    const calls = [];
+    const r = runNext({ tasks: [task()], scope: 'scripts', table, repo: 'org/repo', head: H0, executors: executors(calls), fit: bad });
+    assert.equal(r.status, 'hand', JSON.stringify(bad));
+    assert.equal(calls.length, 0, JSON.stringify(bad));
+  }
+});
+
 test('the CLI inputs: sizes come from the checkout, and a missing, unsafe or non-file path has no size; quota parses or is unknown', () => {
   const root = mkdtempSync(join(tmpdir(), 'fit-'));
   mkdirSync(join(root, 'scripts'));

@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T03:24:39.542Z",
-  "result": "non-quiet: landed #2550 (+#2578) at 4d50e6f6 03:22:35Z; hold OPEN since 01:13:30Z; mac-lane-tick last firedAt 2026-11-22T16:02:30Z, hand on mainline now; Mac blockers M1-M7 handed off (7089872263), M1 cause posted (7090312079); owner informed in chat"
+  "firedAt": "2026-11-23T11:24:58.909Z",
+  "result": "acted: landed #2599 at 9faa6dfe (10:35Z; carried #2601 #2593 #2608 + 7 PRs, closed 10 as superseded); re-gated #2604 on 9faa6dfe (pf 0, br 0) | Mac tick last firedAt 2026-11-22T16:02:30Z (stale, raised hand on mainline); live-evidence 2026-11-22T09:54Z; hold OPEN RELEASE 0347e16e; Mac brain stalled on host memory pressure (owner informed)"
 }

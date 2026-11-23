@@ -12,6 +12,7 @@
 // Exits non-zero on the first failing gate and prints a compact report, so
 // "green preflight" means "CI will be green".
 import { spawnSync } from "node:child_process";
+import { ensureCloudQualificationLease } from "./lib/cloud-qualification-lease.mjs";
 import { freeE2ePorts } from "./lib/e2e-ports.mjs";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
@@ -927,6 +928,8 @@ if (process.argv.includes("--list-steps")) {
 const results = [];
 let failed = null;
 for (const step of STEPS) {
+  // Admit before even orphan cleanup; metadata-only exits above start no work.
+  if (step === STEPS[0]) ensureCloudQualificationLease();
   const stepIndex = STEPS.indexOf(step);
   const role = slice ? roleOf(stepIndex, slicePlan, slice) : "owned";
   if (role === "other") continue;

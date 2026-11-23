@@ -94,6 +94,7 @@
 //   or a red run must never mint "evidence".
 
 import { spawnSync } from "node:child_process";
+import { ensureCloudQualificationLease, qualificationStdio } from "./lib/cloud-qualification-lease.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -133,6 +134,7 @@ const preflightNative = nativeBuildExclusion(repoRoot);
 // working tree, or not at all (scripts/lib/native-build-attestation.mjs). A VM failure never
 // aborts the run: the steps simply stay excluded, and the note says why.
 const vmNativeBuild = process.argv.includes("--vm-native-build");
+ensureCloudQualificationLease();
 let attestationPath = process.env.SIGNALGRID_NATIVE_BUILD_ATTESTATION || null;
 let vmNativeBuildNote = null;
 if (vmNativeBuild && preflightNative.excluded) {
@@ -162,8 +164,10 @@ function run(label, cmd, args, opts = {}) {
 // 1) Review-Hub gate: the per-push preflight PLUS the breadth lane. Since the
 // 2026-08-11 lane split (plan §11.4 step 4) preflight alone is the launch
 // surface only; "verify:all" keeps meaning ALL, so it runs both.
-const rhOk = run("Review-Hub preflight", "pnpm", ["run", "preflight"], { cwd: repoRoot });
-const breadthOk = run("Review-Hub breadth lane (deferred families + doctrine docs)", "pnpm", ["run", "verify:breadth"], { cwd: repoRoot });
+// Invoke the package aliases' actual Node targets directly: pnpm's intermediate
+// process does not forward FD 9. Only these children receive the verified lease.
+const rhOk = run("Review-Hub preflight", process.execPath, [resolve(repoRoot, "scripts/preflight.mjs")], { cwd: repoRoot, stdio: qualificationStdio() });
+const breadthOk = run("Review-Hub breadth lane (deferred families + doctrine docs)", process.execPath, [resolve(repoRoot, "scripts/verify-breadth.mjs")], { cwd: repoRoot, stdio: qualificationStdio() });
 
 // 2) Locate the signalgrid-mcp checkout (repos stay separate). An EXPLICIT
 // SIGNALGRID_MCP_PATH is AUTHORITATIVE: if it's set we use exactly that and fail if

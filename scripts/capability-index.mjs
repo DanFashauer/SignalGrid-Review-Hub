@@ -94,6 +94,13 @@ function headerLine(text) {
 
 const ls = (rel, ok) => (existsSync(join(ROOT, rel)) ? readdirSync(join(ROOT, rel)).filter(ok).sort(cmp) : []);
 
+// preflight may print an informational notice (macOS: "native web ... excluded") before the one JSON line; read that line, never the whole stream.
+export function parseStepsStream(stdout) {
+  const json = stdout.split(/\r?\n/).filter((l) => l.startsWith("[")).pop();
+  if (!json) throw new Error("preflight --list-steps printed no JSON line");
+  return JSON.parse(json);
+}
+
 // Each source returns entries or throws; buildIndex turns a throw into a stderr note.
 export const SOURCES = {
   skill: () => ls(".claude/skills", (d) => existsSync(join(ROOT, ".claude/skills", d, "SKILL.md"))).map((d) => {
@@ -109,7 +116,7 @@ export const SOURCES = {
   "preflight-step": () => {
     const r = spawnSync(process.execPath, ["scripts/preflight.mjs", "--list-steps"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 });
     if (r.status !== 0) throw new Error(`preflight --list-steps exited ${r.status}`);
-    return JSON.parse(r.stdout).map((s) => ({ kind: "preflight-step", id: s.name, path: "scripts/preflight.mjs", summary: clean(s.cmd.join(" ")) }));
+    return parseStepsStream(r.stdout).map((s) => ({ kind: "preflight-step", id: s.name, path: "scripts/preflight.mjs", summary: clean(s.cmd.join(" ")) }));
   },
   "npm-script": () => Object.entries(JSON.parse(read("package.json")).scripts ?? {}).map(([k, v]) => ({ kind: "npm-script", id: k, path: "package.json", summary: clean(v) })),
   "task-kind": () => Object.entries(JSON.parse(read("docs/agent/task-routing.json")).kinds ?? {}).map(([k, v]) => ({ kind: "task-kind", id: k, path: "docs/agent/task-routing.json", summary: clean(v.when) })),
@@ -176,6 +183,11 @@ function selfTest() {
   const { entries, notes } = buildIndex();
   ok("every source readable", notes.length === 0, notes.join("; "));
   for (const k of KINDS) ok(`index has ${k} entries`, entries.some((e) => e.kind === k));
+  const rows = '[{"name":"a b","cmd":["node","x.mjs"]}]';
+  let noJson = false;
+  try { parseStepsStream("ℹ native web build excluded on this platform\n"); } catch { noJson = true; }
+  ok("a notice line before the JSON line is skipped (macOS regression)", parseStepsStream(`ℹ native web build excluded\n${rows}\n`)[0].name === "a b");
+  ok("a stream with no JSON line fails closed", noJson);
   const fails = runChecks(entries);
   ok(`${CHECKS.length} known queries hit their known entries`, fails.length === 0, fails.join("; "));
   const n = cli(["--query", "zzqx flurbo wibblegrommet"]);

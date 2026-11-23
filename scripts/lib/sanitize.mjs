@@ -25,46 +25,96 @@ export function sanitize(text) {
   let out = "";
   let i = 0;
   const keepNewlines = (chunk) => chunk.replace(/[^\n]/g, " ");
-  while (i < text.length) {
-    const c = text[i];
-    const next = text[i + 1];
-    if (c === "/" && next === "/") {
-      const nl = text.indexOf("\n", i);
-      const stop = nl === -1 ? text.length : nl;
-      out += keepNewlines(text.slice(i, stop));
-      i = stop;
-      continue;
+
+  // Walk a backtick template starting AFTER its opening backtick: prose is masked,
+  // `${...}` expressions are walked as live code (recursively), `\${` is inert prose.
+  // Reaching EOF inside the template or an expression emits nothing extra.
+  const template = () => {
+    out += "`";
+    i += 1;
+    while (i < text.length) {
+      if (text[i] === "\\") {
+        out += keepNewlines(text.slice(i, i + 2));
+        i += 2;
+        continue;
+      }
+      if (text[i] === "`") {
+        out += "`";
+        i += 1;
+        return;
+      }
+      if (text[i] === "$" && text[i + 1] === "{") {
+        out += "${";
+        i += 2;
+        code(true);
+        if (i < text.length) {
+          out += "}";
+          i += 1;
+        }
+        continue;
+      }
+      out += text[i] === "\n" ? "\n" : " ";
+      i += 1;
     }
-    if (c === "/" && next === "*") {
-      const close = text.indexOf("*/", i + 2);
-      const stop = close === -1 ? text.length : close + 2;
-      out += keepNewlines(text.slice(i, stop));
-      i = stop;
-      continue;
-    }
-    if (c === '"' || c === "'" || c === "`") {
-      const quote = c;
+  };
+
+  // Walk code. With inExpr, stop (without consuming) at the `}` that closes the interpolation.
+  const code = (inExpr) => {
+    let depth = 0;
+    while (i < text.length) {
+      const c = text[i];
+      const next = text[i + 1];
+      if (c === "/" && next === "/") {
+        const nl = text.indexOf("\n", i);
+        const stop = nl === -1 ? text.length : nl;
+        out += keepNewlines(text.slice(i, stop));
+        i = stop;
+        continue;
+      }
+      if (c === "/" && next === "*") {
+        const close = text.indexOf("*/", i + 2);
+        const stop = close === -1 ? text.length : close + 2;
+        out += keepNewlines(text.slice(i, stop));
+        i = stop;
+        continue;
+      }
+      if (c === "`") {
+        template();
+        continue;
+      }
+      if (c === '"' || c === "'") {
+        const quote = c;
+        out += c;
+        i += 1;
+        while (i < text.length) {
+          if (text[i] === "\\") {
+            // Mask the escape but keep a newline it escapes (a line continuation), so line numbers stay true.
+            out += keepNewlines(text.slice(i, i + 2));
+            i += 2;
+            continue;
+          }
+          if (text[i] === quote) {
+            out += quote;
+            i += 1;
+            break;
+          }
+          out += text[i] === "\n" ? "\n" : " ";
+          i += 1;
+        }
+        continue;
+      }
+      if (inExpr) {
+        if (c === "{") depth += 1;
+        else if (c === "}") {
+          if (depth === 0) return;
+          depth -= 1;
+        }
+      }
       out += c;
       i += 1;
-      while (i < text.length) {
-        if (text[i] === "\\") {
-          // Mask the escape but keep a newline it escapes (a line continuation), so line numbers stay true.
-          out += keepNewlines(text.slice(i, i + 2));
-          i += 2;
-          continue;
-        }
-        if (text[i] === quote) {
-          out += quote;
-          i += 1;
-          break;
-        }
-        out += text[i] === "\n" ? "\n" : " ";
-        i += 1;
-      }
-      continue;
     }
-    out += c;
-    i += 1;
-  }
+  };
+
+  code(false);
   return out;
 }

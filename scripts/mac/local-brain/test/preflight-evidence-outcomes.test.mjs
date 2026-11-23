@@ -222,6 +222,8 @@ const earlySourceCommands = [
   ["node", "scripts/check-stamp-citations.mjs", "--self-test"],
   ["node", "scripts/check-cited-commands.mjs"],
   ["node", "scripts/check-cited-commands.mjs", "--self-test"],
+  ["node", "scripts/check-doc-line-counts.mjs", "--self-test"],
+  ["node", "scripts/check-doc-line-counts.mjs"],
 ];
 const commandKey = (cmd) => cmd.join("\0");
 function liveSteps() {
@@ -293,6 +295,35 @@ for (const kind of ["missing ShellCheck", "stale claim citation"]) {
     } finally { rmSync(own, { recursive: true, force: true }); }
   });
 }
+
+test("real stale line count refuses the actual registered producer before any later command", async () => {
+  const own = mkdtempSync(join(tmpdir(), "preflight-line-count-refusal-"));
+  try {
+    mkdirSync(join(own, "scripts/lib"), { recursive: true });
+    mkdirSync(join(own, "docs/agent"), { recursive: true });
+    for (const path of ["scripts/check-doc-line-counts.mjs", "scripts/lib/scratch-git.mjs"]) {
+      writeFileSync(join(own, path), readFileSync(join(root, path)));
+    }
+    writeFileSync(join(own, "scripts/fixture.mjs"), "// fixture\n".repeat(100));
+    writeFileSync(join(own, "docs/PLAN.md"), "scripts/fixture.mjs (100)\n".repeat(19) + "scripts/fixture.mjs (1)\n");
+    writeFileSync(join(own, "docs/agent/EVIDENCE.md"), "dated fixture scripts/fixture.mjs (999)\n");
+    scratchGitOk(own, ["init", "-q"]); scratchGitOk(own, ["add", "-A"]);
+    const target = ["node", "scripts/check-doc-line-counts.mjs", "--self-test"];
+    const actual = spawnSync(process.execPath, [join(own, target[1]), target[2]], { cwd: own, env: scratchGitEnv(), encoding: "utf8" });
+    assert.equal(actual.status, 1, actual.stdout + actual.stderr);
+    assert.match(actual.stdout, /FAIL.*real tree is clean/);
+    assert.match(actual.stdout, /self-test FAILED \(11\/12\)/);
+    const steps = liveSteps(), calls = [];
+    const p = await produce(steps, { execute: (bin, args) => {
+      const cmd = [bin, ...args]; calls.push(cmd);
+      return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: "fixture prerequisite satisfied", stderr: "" };
+    } });
+    assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
+    const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check"], ...earlySourceCommands].map(commandKey));
+    assert(calls.every((cmd) => allowed.has(commandKey(cmd))), `later work ran before refusal: ${JSON.stringify(calls.filter((cmd) => !allowed.has(commandKey(cmd))))}`);
+    assert.equal(calls.filter((cmd) => commandKey(cmd) === commandKey(target)).length, 1);
+  } finally { rmSync(own, { recursive: true, force: true }); }
+});
 
 for (const role of ["owned", "prelude"]) {
   test(`actual ${role} failure retains the early child error ahead of warning noise`, async () => {

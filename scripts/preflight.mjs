@@ -89,6 +89,10 @@ const STEPS = [
   { name: "Stamp-citation self-test (the gate can actually fail)", cmd: ["node", "scripts/check-stamp-citations.mjs", "--self-test"] },
   { name: "Cited commands (a command a document promises must still exist)", cmd: ["node", "scripts/check-cited-commands.mjs"] },
   { name: "Cited-command self-test (the gate can actually fail)", cmd: ["node", "scripts/check-cited-commands.mjs", "--self-test"] },
+  // The `path (N)` line counts in the build plan's tier lists: measured once,
+  // quoted forever — 20 of 29 were wrong on 2026-09-05, three by 100+ lines.
+  { name: "Doc line-count self-test (a planted drift must fail; the real tree must be clean)", cmd: ["node", "scripts/check-doc-line-counts.mjs", "--self-test"] },
+  { name: "Doc line counts (every `path (N)` figure is within max(25 lines, 5%) of the file it names)", cmd: ["node", "scripts/check-doc-line-counts.mjs"] },
   // Before build work: reap ORPHANED api-servers under THIS tree (DR-060, lesson L1 in
   // docs/agent/LESSONS.md). A killed run leaves a server holding a fixed test port, and
   // the next preflight fails at the OIDC middleware test with EADDRINUSE 127.0.0.1:5399.
@@ -222,10 +226,6 @@ const STEPS = [
   // request/folder counts, the proof-script count. All three were repaired by hand on
   // 2026-09-02 — a repair fixes the number and leaves the drift mechanism intact.
   { name: "Derived-doc-figure self-test (a planted drift in each live document must fail)", cmd: ["node", "scripts/check-derived-doc-figures.mjs", "--self-test"] },
-  // The `path (N)` line counts in the build plan's tier lists: measured once,
-  // quoted forever — 20 of 29 were wrong on 2026-09-05, three by 100+ lines.
-  { name: "Doc line-count self-test (a planted drift must fail; the real tree must be clean)", cmd: ["node", "scripts/check-doc-line-counts.mjs", "--self-test"] },
-  { name: "Doc line counts (every `path (N)` figure is within max(25 lines, 5%) of the file it names)", cmd: ["node", "scripts/check-doc-line-counts.mjs"] },
   // The four capacity figures RELIABILITY_SLO.md owns, wherever a document restates
   // them. `check-derived-doc-figures` sweeps tree-derived values and never read a bare
   // `240` or `585`; COMPANY_BUILD_PLAN.md carried the superseded 5,128 for twelve days.

@@ -7,6 +7,9 @@
   "need": "Owner decision: widen #2542 scope to allow a one-line marker/tweak in sign.ts or check-freshness-divergence.mjs",
   "whoCanUnblock": "owner",
   "domain": "",
-  "status": "open",
-  "routedTo": null
+  "status": "resolved",
+  "routedTo": null,
+  "resolvedAt": "2026-11-23T00:40:56.108Z",
+  "resolvedBy": "cloud",
+  "resolution": "Gate fixed, not sign.ts: check-freshness-divergence's local-skew-notion rule now ignores a bare-reference ${ident} interpolation (message text only); comparisons/calls inside interpolations still fire (self-test F4 + mutants). Scope widened per owner direction, mailbox #2536 7087022733."
 }

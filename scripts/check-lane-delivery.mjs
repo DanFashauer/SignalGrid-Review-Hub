@@ -72,6 +72,7 @@ require("node:module").syncBuiltinESMExports();\n`);
     // transport-only stub. No account trigger, real fire or GitHub call exists.
     file(join(repo, "scripts/check-scheduled-routines.mjs"), readFileSync(join(ROOT, "scripts/check-scheduled-routines.mjs")));
     file(join(repo, "scripts/lib/is-main.mjs"), readFileSync(join(ROOT, "scripts/lib/is-main.mjs")));
+    file(join(repo, "scripts/lib/clock-gate-scope.mjs"), readFileSync(join(ROOT, "scripts/lib/clock-gate-scope.mjs")));
     const today = new Date().toISOString().slice(0, 10);
     const row = { id: "mac-lane-tick", trigger: "trig_synthetic_first_heartbeat", cron: "0 1 * * *",
       authorizedBy: "Synthetic fixture owner", authorizedOn: today, authorizationEvidence: "Explicit synthetic test authorization; no live routine.",

@@ -127,45 +127,46 @@ export function expectedSequence(plan, slice) {
 /** What a slice hands the aggregate. `steps` is [[index, role, status, exit], …] in REGISTRY order:
  *  the runner sorts the rows by index before writing, so a record says what ran and how it
  *  ended, not the order it ran in (the one loop walks the list in order). */
-export function sliceRecord({ slice, checkout, prHead, attempt, plan, steps, remeasured = [] }) {
-  // `remeasured` (PR #2623 review): one receipt per step that was INCONCLUSIVE in the slice and re-run once after
-  // every other step — [{ index, attempts: [{ exit, line }, { exit, line }] }]. attempts[0] is the original
-  // inconclusive receipt, verbatim; the step's row carries only the final verdict. Absent only when nothing was re-run.
-  return { v: RECORD_VERSION, slice: slice.index, count: slice.count, checkout, prHead, attempt: attempt ?? null, plan: planHash(plan), total: plan.length, steps, ...(remeasured.length > 0 ? { remeasured } : {}) };
+export function sliceRecord({ slice, checkout, prHead, attempt, plan, steps, remeasures }) {
+  if (remeasures !== undefined) {
+    const problem = remeasureRefusal(remeasures, plan, steps);
+    if (problem) refuse(problem);
+  }
+  // Absence is legacy/unrecorded history, not evidence of a first-attempt pass.
+  return { v: RECORD_VERSION, slice: slice.index, count: slice.count, checkout, prHead, attempt: attempt ?? null, plan: planHash(plan), total: plan.length, steps,
+    ...(remeasures === undefined ? {} : { remeasures }) };
 }
 
-const RECEIPT_LINE_MAX = 4096;
-/** Pure: the problems with one record's `remeasured` receipts against its own rows and the plan. Every receipt must
- *  name a step THIS record owns, which declares an inconclusiveExit; attempt 1 must have ended with exactly that code
- *  (only an inconclusive is ever re-run); attempt 2 must be the exit the row records. A step may carry one receipt. */
-export function remeasureProblems(record, plan) {
-  if (record.remeasured === undefined) return [];
-  const k = record.slice;
-  if (!Array.isArray(record.remeasured) || record.remeasured.length === 0) return [`slice ${k} carries a malformed re-measure list`];
-  const problems = [];
+/** Two actual terminal observations of one owned, declared step. The enclosing
+ * record binds these to its unchanged checkout, PR head, plan and run attempt. */
+function remeasureRefusal(entries, plan, steps) {
+  if (!Array.isArray(entries)) return "re-measure history is not an array";
   const seen = new Set();
-  const rows = Array.isArray(record.steps) ? record.steps : [];
-  for (const receipt of record.remeasured) {
-    const index = receipt?.index;
-    const step = Number.isInteger(index) ? plan[index] : undefined;
-    const label = step ? `slice ${k} step ${index} (${step.name})` : `slice ${k} re-measure receipt ${JSON.stringify(index)}`;
-    if (!step) { problems.push(`${label} names no step in the plan`); continue; }
-    if (seen.has(index)) { problems.push(`${label} carries two re-measure receipts — one re-run, never a loop`); continue; }
-    seen.add(index);
-    if (!Number.isInteger(step.inconclusiveExit)) { problems.push(`${label} carries a re-measure receipt but does not declare inconclusiveExit`); continue; }
-    const row = rows.find((r) => Array.isArray(r) && r[0] === index && r[1] === "owned");
-    if (!row) { problems.push(`${label} carries a re-measure receipt for a step this slice does not own`); continue; }
-    const a = receipt.attempts;
-    const shaped = (x) => x && Number.isInteger(x.exit) && typeof x.line === "string" && x.line.length > 0 && x.line.length <= RECEIPT_LINE_MAX;
-    if (!Array.isArray(a) || a.length !== 2 || !a.every(shaped)) { problems.push(`${label} re-measure receipt is not exactly two attempts of { exit, line }`); continue; }
-    if (a[0].exit !== step.inconclusiveExit) { problems.push(`${label} re-measure receipt's attempt 1 ended exit ${a[0].exit}, not the inconclusive ${step.inconclusiveExit} — only an inconclusive is re-run`); continue; }
-    const [, , status, exit] = row;
-    const finalOk = status === "failed" ? a[1].exit !== 0 && a[1].exit !== step.inconclusiveExit && a[1].exit === exit
-      : status === "inconclusive" ? a[1].exit === step.inconclusiveExit && exit === step.inconclusiveExit
-      : ["ok", "reported", "unverified"].includes(status) ? a[1].exit === 0 && exit === 0 : false;
-    if (!finalOk) problems.push(`${label} re-measure receipt's attempt 2 (exit ${a[1].exit}) does not match the row (${status}, exit ${exit})`);
+  const keys = (value, expected) => value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).sort().join() === expected;
+  for (const entry of entries) {
+    if (!keys(entry, "attempts,index") || !Number.isInteger(entry.index) || entry.index < 0 || entry.index >= plan.length || seen.has(entry.index)) return "re-measure history has an invalid or duplicate step";
+    seen.add(entry.index);
+    const step = plan[entry.index], row = Array.isArray(steps) && steps.find((r) => Array.isArray(r) && r[0] === entry.index && r[1] === "owned");
+    if (!row || row.length !== 4 || !Number.isInteger(step.inconclusiveExit)) return "re-measure history names an unowned or undeclared step";
+    if (!Array.isArray(entry.attempts) || entry.attempts.length !== 2) return "re-measure history must retain exactly two attempts";
+    for (const a of entry.attempts) {
+      if (!keys(a, "error,exit,line,signal") || !(a.exit === null || (Number.isInteger(a.exit) && a.exit >= 0 && a.exit <= 255)) ||
+          !(a.signal === null || (typeof a.signal === "string" && /^SIG[A-Z0-9]{1,24}$/.test(a.signal))) ||
+          !(a.error === null || (typeof a.error === "string" && /^[A-Z0-9_]{1,64}$/.test(a.error))) ||
+          typeof a.line !== "string" || a.line.length < 1 || a.line.length > 4096 || /[\r\n]/.test(a.line)) return "re-measure history has a malformed terminal or marker excerpt";
+    }
+    const [first, second] = entry.attempts;
+    if (first.exit !== step.inconclusiveExit || first.signal !== null || first.error !== null) return "re-measure history did not start with the declared inconclusive exit";
+    const known = second.exit !== null && second.signal === null && second.error === null;
+    const expectedExit = second.exit ?? 1;
+    const statuses = known && second.exit === step.inconclusiveExit ? ["inconclusive"] : known && second.exit === 0 ? ["ok", "reported", "unverified", "failed"] : ["failed"];
+    if (row[3] !== expectedExit || !statuses.includes(row[2])) return "re-measure history contradicts the final step outcome";
   }
-  return problems;
+  // A stopped run can retain an initial inconclusive row without reaching the
+  // post-run phase. A complete new record must retain its second observation.
+  if (Array.isArray(steps) && !steps.some((r) => Array.isArray(r) && r[2] === "failed") &&
+      steps.some((r) => Array.isArray(r) && r[1] === "owned" && r[2] === "inconclusive" && !seen.has(r[0]))) return "missing re-measure history for a final inconclusive step";
+  return null;
 }
 
 /** "<run id>.<attempt>" -> { run, attemptNo }, or null where there is no CI (a local run). */
@@ -213,16 +214,19 @@ export function aggregate({ records, plan, count, checkout, prHead, attempt, job
   }
   const ran = new Map(); // index -> owning slice that recorded it
   const counts = {};
-  const remeasured = []; // { index, name, slice, attempts } — carried to the verdict, never folded into a bare ok
+  const remeasures = [], historyUnrecorded = [];
   for (let k = 1; k <= count; k += 1) {
     const record = bySlice.get(k);
     if (!record) { problems.push(`slice ${k}/${count} left no record — missing, cancelled or skipped`); continue; }
     if (record.plan !== hash || record.total !== plan.length) { problems.push(`slice ${k} ran another plan (${String(record.plan).slice(0, 12)}…, ${record.total} steps) than this checkout's (${hash.slice(0, 12)}…, ${plan.length} steps)`); continue; }
     if (record.checkout !== checkout) { problems.push(`slice ${k} ran checkout ${String(record.checkout).slice(0, 12)}, not ${String(checkout).slice(0, 12)}`); continue; }
     if ((record.prHead ?? null) !== (prHead ?? null)) { problems.push(`slice ${k} names PR head ${String(record.prHead).slice(0, 12)}, not ${String(prHead).slice(0, 12)}`); continue; }
-    const receiptProblems = remeasureProblems(record, plan);
-    if (receiptProblems.length > 0) { problems.push(...receiptProblems); continue; }
-    for (const receipt of record.remeasured ?? []) remeasured.push({ index: receipt.index, name: plan[receipt.index].name, slice: k, attempts: receipt.attempts.map((x) => ({ exit: x.exit, line: x.line })) });
+    if (record.remeasures === undefined) historyUnrecorded.push(k);
+    else {
+      const problem = remeasureRefusal(record.remeasures, plan, record.steps);
+      if (problem) { problems.push(`slice ${k}: ${problem}`); continue; }
+      remeasures.push(...record.remeasures.map((r) => ({ index: r.index, slice: k, attempts: r.attempts })));
+    }
     const expected = expectedSequence(plan, { index: k, count });
     const steps = Array.isArray(record.steps) ? record.steps : [];
     for (let i = 0; i < Math.max(expected.length, steps.length); i += 1) {
@@ -248,6 +252,5 @@ export function aggregate({ records, plan, count, checkout, prHead, attempt, job
   for (let index = 0; index < plan.length; index += 1) {
     if (!ran.has(index) && problems.length === 0) problems.push(`step ${index} (${plan[index].name}) was run by no slice`);
   }
-  remeasured.sort((a, b) => a.index - b.index);
-  return { ok: problems.length === 0, problems, counts, ran: ran.size, total: plan.length, hash, remeasured };
+  return { ok: problems.length === 0, problems, counts, ran: ran.size, total: plan.length, hash, remeasures, historyUnrecorded };
 }

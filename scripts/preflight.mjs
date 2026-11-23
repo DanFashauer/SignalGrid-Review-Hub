@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { uncoveredLines } from "./lib/ci-jobs.mjs";
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
 import { classifyStep } from "./lib/preflight-verdict.mjs";
-import { remeasureInconclusive, remeasureReceipts } from "./lib/preflight-remeasure.mjs";
+import { remeasureInconclusive } from "./lib/preflight-remeasure.mjs";
 import { aggregate, expectedSequence, parseSlice, planHash, planOf, roleOf, sliceRecord } from "./lib/preflight-slice.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -927,23 +927,17 @@ if (process.argv.includes("--aggregate")) {
   }
   const named = (status) => slicePlan.filter((_, index) => records.some((r) => r.steps.some((row) => row[0] === index && row[1] === "owned" && row[2] === status))).map((step) => step.name);
   console.log(`  every one of the ${verdict.total} steps is accounted for exactly once across ${count} slices: ${Object.entries(verdict.counts).map(([k, v]) => `${v} ${k}`).join(", ")}`);
+  if (verdict.remeasures.length > 0) {
+    console.log(`\n  ${verdict.remeasures.length} step(s) initially INCONCLUSIVE were re-measured once (two recorded attempts; one owning result):`);
+    for (const r of verdict.remeasures) console.log(`    · ${slicePlan[r.index].name} (slice ${r.slice})\n        attempt 1: exit ${r.attempts[0].exit} — ${r.attempts[0].line}; post-run re-measure: exit ${r.attempts[1].exit} — ${r.attempts[1].line}`);
+  }
+  if (verdict.historyUnrecorded.length > 0) console.log(`\n  Legacy slice record(s) ${verdict.historyUnrecorded.join(", ")} did not retain re-measurement history; first-attempt outcomes are not recorded. No first-attempt-pass claim is made for those records.`);
   if ((verdict.counts.inconclusive ?? 0) > 0) {
-    for (const name of named("inconclusive")) {
-      console.error(`  · INCONCLUSIVE: ${name}`);
-      const receipt = verdict.remeasured.find((r) => r.name === name);
-      if (receipt) for (const [i, a] of receipt.attempts.entries()) console.error(`      attempt ${i + 1}: exit ${a.exit} — ${a.line}`);
-    }
+    for (const name of named("inconclusive")) console.error(`  · INCONCLUSIVE: ${name}`);
     console.error(`\nPreflight NOT PASSED — ${verdict.counts.inconclusive} step(s) INCONCLUSIVE across ${count} slices (nothing failed; this is not a pass).`);
     process.exit(3);
   }
   console.log(`\nPreflight PASSED — everything it runs is green (${count} slices, aggregated).`);
-  // Carried from the slice records' receipts (PR #2623 review): a step that passed only on the post-run re-measure is
-  // named with BOTH attempts, never folded into the bare ok count.
-  const passedOnRemeasure = verdict.remeasured.filter((r) => r.attempts[1].exit === 0);
-  if (passedOnRemeasure.length > 0) {
-    console.log(`\n  ${passedOnRemeasure.length} step(s) were INCONCLUSIVE in their slice and passed only on the post-run re-measure (attempt 2 of 2, identical command):`);
-    for (const r of passedOnRemeasure) console.log(`    · ${r.name} (slice ${r.slice})\n        attempt 1: exit ${r.attempts[0].exit} — ${r.attempts[0].line}\n        attempt 2: exit ${r.attempts[1].exit} — ${r.attempts[1].line}`);
-  }
   // The same caveats plain preflight prints WITH its verdict: a step that did not verify, did not
   // run or could not run is named here, never folded into the green count.
   for (const [status, label] of [["unverified", "exited 0 WITHOUT verifying what they check — nothing they check was verified by this run"], ["reported", "REPORTED a finding and exited 0 — report-only, not a clean result"], ["skipped-db", "SELF-SKIPPED — they exited 0 without running; nothing they prove was verified by this run"], ["unavailable", "did NOT run — unavailable on the slices' platform, not passed"]]) {
@@ -974,7 +968,7 @@ async function runStep(step) {
   if (process.env.PREFLIGHT_TIMINGS) {
     appendFileSync(process.env.PREFLIGHT_TIMINGS, JSON.stringify({ index: STEPS.indexOf(step), name: step.name, exit: r.status, ms: Math.round(performance.now() - stepStart) }) + "\n");
   }
-  return { status: r.status, combined: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  return { status: r.status, signal: r.signal ?? null, error: r.error ? String(r.error.code ?? "UNKNOWN") : null, combined: `${r.stdout ?? ""}${r.stderr ?? ""}` };
 }
 // A step may emit public-safe figures as `BENCH-RECORD {json}` lines (the decision-throughput bench does). They
 // are echoed after the verdict, pass or fail, so the numbers survive in the CI artifacts that keep this log; the
@@ -995,6 +989,7 @@ if (process.argv.includes("--list-steps")) {
 
 const results = [];
 let failed = null;
+const remeasureEvidence = [];
 for (const step of STEPS) {
   const stepIndex = STEPS.indexOf(step);
   const role = slice ? roleOf(stepIndex, slicePlan, slice) : "owned";
@@ -1041,13 +1036,13 @@ for (const step of STEPS) {
     failed = step.name;
     break;
   }
-  if (step.inconclusiveExit !== undefined && r.status === step.inconclusiveExit) {
+  if (step.inconclusiveExit !== undefined && r.status === step.inconclusiveExit && r.signal === null && r.error === null) {
     // INCONCLUSIVE (owner ruling 2026-11-23): not failed, not passed. The run continues so every other step still
     // gets its verdict, and the final line is NOT PASSED with exit 3 — a code no lander may read as a pass.
     const line = combined.split("\n").find((l) => l.startsWith("INCONCLUSIVE — "))?.trim() ?? `exit ${r.status}`;
     console.log(`INCONCLUSIVE — not passed: ${line}`);
     echoRecords();
-    results.push({ name: step.name, status: "inconclusive", line, exit: r.status });
+    results.push({ name: step.name, status: "inconclusive", line, exit: r.status, signal: r.signal, error: r.error });
     continue;
   }
   if (c.verdict === "skipped-env") {
@@ -1100,14 +1095,13 @@ for (const step of STEPS) {
 // with the identical command. Exit 0 → ok, and it says so; the inconclusive code again → still INCONCLUSIVE (NOT
 // PASSED, exit 3, never 0); anything else → FAILED. Skipped when a step already failed: that run exits 1 regardless,
 // and a clean failure on attempt 1 is never re-run. One re-run, never a loop (owner ruling on PR #2604 unchanged).
-let failedRemeasure = null;
 if (!failed && results.some((r) => r.status === "inconclusive")) {
   const again = await remeasureInconclusive({ results, steps: STEPS, run: runStep, echo: (_step, combined) => echoBenchRecords(combined) });
+  remeasureEvidence.push(...again.remeasures.map((r) => ({ index: STEPS.findIndex((s) => s.name === r.name), attempts: r.attempts })));
   if (again.failed) {
     console.error(`\n─── ${again.failed} (post-run re-measure) output (tail) ───\n${again.failedOutput.trimEnd().split("\n").slice(-25).join("\n")}\n`);
     sliceRows.push([STEPS.findIndex((s) => s.name === again.failed), "owned", "failed", again.failedExit]);
     failed = again.failed;
-    failedRemeasure = { name: again.failed, remeasure: again.failedRemeasure };
   }
 }
 
@@ -1132,7 +1126,7 @@ if (slice) {
   const indexOf = new Map(slicePlan.map((entry) => [entry.name, entry.index]));
   for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, r.status === "inconclusive" ? r.exit : 0]);
   sliceRows.sort((a, b) => a[0] - b[0]);
-  writeFileSync(argAfter("--slice-record"), JSON.stringify(sliceRecord({ slice, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, plan: slicePlan, steps: sliceRows, remeasured: remeasureReceipts(results, (name) => indexOf.get(name), failedRemeasure) })) + "\n");
+  writeFileSync(argAfter("--slice-record"), JSON.stringify(sliceRecord({ slice, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, plan: slicePlan, steps: sliceRows, remeasures: remeasureEvidence })) + "\n");
   const owned = sliceRows.filter((row) => row[1] === "owned").length;
   if (failed) {
     console.error(`\nPreflight slice ${slice.index}/${slice.count} FAILED at: ${failed}.`);

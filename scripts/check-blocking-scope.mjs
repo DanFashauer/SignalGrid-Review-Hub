@@ -61,7 +61,7 @@ export function auditWiring({ preflight, rhYml, live, ci, routines, bench }) {
       && /Preflight NOT PASSED — \$\{inconclusive\.length\} step\(s\) INCONCLUSIVE/.test(preflight) && /process\.exit\(3\);/.test(preflight),
     "an inconclusive bench exits 3 and preflight ends NOT PASSED with exit 3 — never a pass DR-037 could count (owner ruling 2026-11-23)",
     "the bench's report mode must exit 3, its preflight step must declare inconclusiveExit: 3 (no surface), and preflight must end NOT PASSED with exit 3 on an inconclusive step");
-  check(/import \{ remeasureInconclusive, remeasureReceipts \} from "\.\/lib\/preflight-remeasure\.mjs";/.test(preflight) && /if \(!failed && results\.some\(\(r\) => r\.status === "inconclusive"\)\) \{\n  const again = await remeasureInconclusive\(\{ results, steps: STEPS, run: runStep,/.test(preflight)
+  check(/import \{ remeasureInconclusive \} from "\.\/lib\/preflight-remeasure\.mjs";/.test(preflight) && /if \(!failed && results\.some\(\(r\) => r\.status === "inconclusive"\)\) \{\n  const again = await remeasureInconclusive\(\{ results, steps: STEPS, run: runStep,/.test(preflight)
       && preflight.indexOf("await remeasureInconclusive(") > preflight.indexOf("for (const step of STEPS) {") && preflight.indexOf("await remeasureInconclusive(") < preflight.indexOf("── preflight summary ──"),
     "preflight re-measures an INCONCLUSIVE step once, after every other step, with the identical runner (exit 0 → ok, 3 again → NOT PASSED exit 3, else FAILED)",
     "preflight must call remeasureInconclusive({ results, steps: STEPS, run: runStep, … }) after its step loop and before the summary, only when nothing failed");

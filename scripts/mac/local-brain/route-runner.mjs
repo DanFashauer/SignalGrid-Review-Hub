@@ -7,13 +7,19 @@
  * DR-047 as data) and walks one JobState (job-state.mjs) through the passes:
  *
  *   prerequisite  Bonsai: intake, scoped plan and routing decisions; unchanged head, no edits
- *           Decision workload fit (owner 2026-11-23, #2581 carried decisions-only): given a `fit`
- *           input, the Bonsai decision runs only when the task FITS it (decisionFit: a known token
- *           estimate inside the decision budget in task-routing.json, a tier the budget lists, quota
- *           for its calls, a fit host). A decision that does not fit stops with the named hand
- *           "decision does not fit Bonsai budget: <why>" before any executor runs. The fit never
- *           routes implementation to a local model and never skips the decision. Every result and
- *           the decision record carry the verdict (estimate and reason).
+ *           Decision workload fit (owner 2026-11-23, #2581 carried decisions-only) is a PLANNING
+ *           estimate, not admission evidence (review of #2617). A negative or invalid verdict
+ *           (decisionFit: an unknown token estimate, over the decision budget in task-routing.json, a
+ *           tier the budget does not list, no quota, a host that is not fit) stops the run with the named
+ *           hand "decision does not fit Bonsai budget: <why>" before any executor runs. A POSITIVE
+ *           verdict is ADVISORY (authority: false, with the reason): the budget is unmeasured, the
+ *           sizes and quota are caller inputs, the checkout is not bound to the head, there is no
+ *           model or request memory envelope, and chars/4 + 2048 is not the full served frame. It
+ *           admits nothing; the decision is admitted only by the gates that admitted it without a fit
+ *           (route, measured host, executors, the decision receipt). An omitted fit is recorded as
+ *           unknown (unmeasured), never skipped as if it passed. The fit never routes implementation
+ *           to a local model and never skips the decision. Every result and the decision record
+ *           carry the verdict.
  *   pass 1  configured cloud-build: implementation at the task tier, only for an explicitly
  *           public task within existing source/privacy/sharing grants. The label is not a
  *           new grant. Missing Cloud capacity or permission never falls back to local coding.
@@ -83,6 +89,8 @@ export function localLlmAvailableFor({ operatorDisabled = false, hostVerdict } =
  *  - the host verdict is "ok" (localLlmAvailableFor above).
  * Anything unknown, missing or malformed is { fits: false } with the reason named: it never claims a
  * fit it cannot show. A non-fit is a hand, never a local implementation and never a skipped decision.
+ * A fit is a planning estimate only: runNext records it with authority: false (fitAuthority below) and
+ * never treats it as admission.
  * Pure: no clock, no randomness, no I/O.
  * @returns {{ fits: boolean, why: string, estimate: object|null }}
  */
@@ -117,6 +125,25 @@ function fitVerdict(fit, task, tier, localLlmAvailable) {
   const why = Object.hasOwn(v, "why") && typeof v.why === "string" && v.why.trim() ? v.why : v.fits ? "fits (no reason given)" : "does not fit (no reason given)";
   if (v.fits && localLlmAvailable !== true) return { fits: false, why: "Bonsai is unavailable (operator opt-out or a host that is not fit)", estimate };
   return { fits: v.fits, why, estimate };
+}
+
+// Why no fit verdict is admission evidence yet (review of #2617). Every reason is a gap that a bound,
+// mandatory verdict would have to close; until then the verdict is recorded and refuses, but never admits.
+const FIT_UNBOUND = "no fit producer is bound to the complete request, the current source and head, trusted quota and resource producers, and enforced limits; sizes, root and remaining calls are caller inputs, there is no model or request memory envelope, and chars/bytes / 4 + 2048 does not count the full served frame";
+
+/**
+ * The advisory record of a fit verdict. authority is ALWAYS false: a positive verdict never admits the
+ * decision by itself, a caller-supplied { fits: true } with no estimate says so, and an omitted fit is
+ * { fits: null, measured: false }: unknown, never read as a pass.
+ */
+export function fitAuthority(verdict, budget) {
+  const gaps = [];
+  if (!budget || typeof budget !== "object" || budget.measured !== true) gaps.push("the decision budget is unmeasured (measured is not true)");
+  if (verdict === undefined) {
+    return { fits: null, measured: false, why: "no fit verdict supplied: the decision fit is unknown (unmeasured), not passed", estimate: null, authority: false, authorityWhy: ["no fit verdict was supplied", ...gaps, FIT_UNBOUND].join("; ") };
+  }
+  if (verdict.fits === true && verdict.estimate === null) gaps.unshift("the positive verdict carries no estimate");
+  return { ...verdict, authority: false, authorityWhy: [verdict.fits === true ? "advisory only: a positive verdict does not admit the decision" : "refusal: a negative verdict stops the run", ...gaps, FIT_UNBOUND].join("; ") };
 }
 
 /** The CLI's decision fit: sizes from the checkout, the table's decision budget, the given quota and host verdict. */
@@ -207,11 +234,12 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
   if (eligible.length === 0) return { status: "idle" };
   const taskJson = JSON.stringify(eligible[0]);
   const task = JSON.parse(taskJson);
-  // Decision workload fit (optional input): when given, the Bonsai decision runs only if the task fits.
-  // Its verdict travels on every record so the stall line can say why the task stopped or ran.
+  // Decision workload fit: a planning estimate. A negative verdict refuses below; a positive one is
+  // advisory (authority: false) and an omitted one is recorded as unknown. Its verdict travels on every
+  // record so the stall line can say why the task stopped or ran.
   const kindEntry = typeof task.kind === "string" && Object.hasOwn(table?.kinds ?? {}, task.kind) ? table.kinds[task.kind] : null;
-  const fitResult = fit === undefined ? undefined : fitVerdict(fit, JSON.parse(taskJson), kindEntry?.tier, localLlmAvailable);
-  const withFit = (r) => (fitResult === undefined ? r : { ...r, fit: fitResult });
+  const fitResult = fitAuthority(fit === undefined ? undefined : fitVerdict(fit, JSON.parse(taskJson), kindEntry?.tier, localLlmAvailable), table?.lanes?.["local-llm"]?.budget);
+  const withFit = (r) => ({ ...r, fit: fitResult });
   const hand = (...a) => withFit(handOf(...a));
   if (typeof head !== "string" || !/^[0-9a-f]{40}$/.test(head)) return hand("no full starting head", "the 40-character commit the task starts from", { task: task.id });
   // This preserves the existing public-only boundary; it creates no source/data grant.
@@ -226,8 +254,9 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
   // decision/Cloud completeness check so the specific reason is reported (as it was before Bonsai became decision-only).
   if (READ_ONLY_KINDS.has(task.kind)) return hand(`read-only ${task.kind} has no proof-policy path yet`, "an explicit read-only proof path in proof-policy.mjs", { task: task.id, route });
   // A decision that does not fit Bonsai stops here, before any job or executor: never a local
-  // implementation, never a skipped decision, never a Cloud bypass.
-  if (fitResult && fitResult.fits !== true) return hand(`decision does not fit Bonsai budget: ${fitResult.why}`, "a smaller task, a measured decision budget that covers it, quota, or a fit host", { task: task.id, route });
+  // implementation, never a skipped decision, never a Cloud bypass. Only a refusal acts here: a positive
+  // or unknown verdict passes nothing on (authority: false); the gates below admit or refuse as without it.
+  if (fitResult.fits === false) return hand(`decision does not fit Bonsai budget: ${fitResult.why}`, "a smaller task, a measured decision budget that covers it, quota, or a fit host", { task: task.id, route });
   if (route.complete !== true) return hand("pass 1 is missing: requires a Bonsai decision and authorized Cloud coding", "an available Bonsai decision executor and configured cloud-build within existing public-source and sharing grants", { task: task.id, route });
   if (typeof executors?.[route.decision.lane] !== "function") return hand("Bonsai decision executor is missing", "the configured decision-only local executor", { task: task.id, route });
 
@@ -248,7 +277,7 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
   const decisionProblem = checkDecisionReceipt(decision, source, head);
   if (decisionProblem) return stopDecision(decisionProblem);
   decision = JSON.parse(JSON.stringify(decision));
-  job.checkpoint({ type: "decision", details: fitResult === undefined ? decision : { ...decision, fit: fitResult } }, job.getVersion(), route.decision.lane);
+  job.checkpoint({ type: "decision", details: { ...decision, fit: fitResult } }, job.getVersion(), route.decision.lane);
   let current = head;
   let reviewFindings = [];
   let answered = [];

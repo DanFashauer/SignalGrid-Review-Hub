@@ -97,7 +97,7 @@ test('a mutant that counts an unknown size as a fit is caught by the contract', 
 const run = (t, fit, extra = {}) => runNext({ tasks: [t], scope: 'scripts', table, repo: 'org/repo', head: H0, executors: executors(extra.calls ?? []), fit, ...extra.opts });
 const fitFor = (over = {}) => ({ tier }) => decisionFit(args({ ...over, tier }));
 
-test('fits: Bonsai decides (no edits), Cloud implements pass 1, and the records carry the estimate and the reason', () => {
+test('fits (advisory): Bonsai decides (no edits), Cloud implements pass 1, and the records carry the estimate, the reason and authority false', () => {
   const calls = [];
   const r = run(task(), fitFor(), { calls });
   assert.equal(r.status, 'handed-to-cloud');
@@ -109,6 +109,7 @@ test('fits: Bonsai decides (no edits), Cloud implements pass 1, and the records 
   assert.equal(rec.fit.fits, true);
   assert.deepEqual(rec.changedFiles, []);
   assert.match(rec.fit.why, /fits/);
+  assert.equal(rec.fit.authority, false, 'the recorded verdict is advisory');
 });
 
 // The owner rule: a non-fit is a hand. Never a local implementation, never a skipped decision, never a
@@ -148,12 +149,64 @@ test('the runner refuses a fit it cannot stand behind: Bonsai unavailable overri
   assert.equal(calls.length, 0);
 });
 
-test('no fit input: the runner behaves as #2605 (Bonsai decides, Cloud codes pass 1)', () => {
+test('no fit input: the gates of #2605 still admit (Bonsai decides, Cloud codes pass 1), and the fit is RECORDED as unknown, never skipped as passed', () => {
   const calls = [];
   const r = run(task(), undefined, { calls });
   assert.equal(r.status, 'handed-to-cloud');
   assert.deepEqual(calls.slice(0, 2).map(([l]) => l), ['local-llm', 'cloud-build']);
-  assert.equal(r.fit, undefined);
+  assert.equal(r.fit.fits, null, 'an omitted fit is unknown, not true');
+  assert.equal(r.fit.measured, false);
+  assert.equal(r.fit.authority, false);
+  assert.match(r.fit.why, /unknown \(unmeasured\), not passed/);
+  assert.match(r.fit.authorityWhy, /no fit verdict was supplied/);
+  const rec = r.job.checkpoints.find((c) => c.type === 'decision').details;
+  assert.equal(rec.fit.fits, null, 'the decision record says the fit was unknown');
+  assert.equal(rec.fit.authority, false);
+  const bad = runNext({ tasks: [task()], scope: 'scripts', table, repo: 'org/repo', head: 'short', executors: executors([]) });
+  assert.equal(bad.status, 'hand');
+  assert.equal(bad.fit.fits, null, 'a hand with no fit input also names the fit as unknown');
+});
+
+// Review of #2617: the fit is a planning estimate, not admission evidence. A positive verdict is ADVISORY:
+// recorded with authority: false and the unbound/unmeasured reason, and it admits nothing the same run
+// without a fit would not admit. A refusal still stops (the test above).
+test('a positive fit verdict is advisory: authority false with the unmeasured/unbound reason, and it admits nothing a fit-less run would not', () => {
+  const callsFit = [], callsNone = [];
+  const withFit = run(task(), fitFor(), { calls: callsFit });
+  const without = run(task(), undefined, { calls: callsNone });
+  assert.equal(withFit.fit.fits, true);
+  assert.equal(withFit.fit.authority, false, 'a positive verdict never carries authority');
+  assert.match(withFit.fit.authorityWhy, /advisory only: a positive verdict does not admit the decision/);
+  assert.match(withFit.fit.authorityWhy, /decision budget is unmeasured/);
+  assert.match(withFit.fit.authorityWhy, /no fit producer is bound to the complete request/);
+  assert.equal(withFit.job.checkpoints.find((c) => c.type === 'decision').details.fit.authority, false);
+  assert.deepEqual(callsFit.map(([l]) => l), callsNone.map(([l]) => l), 'same lanes run with or without the positive verdict');
+  assert.equal(withFit.status, without.status);
+  // Where the fit-less gates refuse, a positive verdict cannot open them: no cloud-build, a private task, Bonsai off.
+  for (const [label, t, opts, ex] of [
+    ['private task', task({ privacy: 'private' }), {}, undefined],
+    ['no cloud-build executor', task(), {}, (calls) => { const e = executors(calls); delete e['cloud-build']; return e; }],
+    ['no decision executor', task(), {}, (calls) => { const e = executors(calls); delete e['local-llm']; return e; }],
+  ]) {
+    const calls = [];
+    const r = runNext({ tasks: [t], scope: 'scripts', table, repo: 'org/repo', head: H0, executors: ex ? ex(calls) : executors(calls), fit: { fits: true, why: 'trust me', estimate: SMALL }, ...opts });
+    assert.equal(r.status, 'hand', label);
+    assert.equal(r.fit.authority, false, label);
+    assert.equal(calls.filter(([l]) => l !== 'local-llm').length, 0, `${label}: no coding on a positive verdict`);
+  }
+});
+
+test('a caller-supplied { fits: true } with no estimate is never admission, and even a measured budget does not bind authority', () => {
+  const r = run(task(), { fits: true, why: 'trust me' });
+  assert.equal(r.fit.authority, false);
+  assert.equal(r.fit.estimate, null);
+  assert.match(r.fit.authorityWhy, /the positive verdict carries no estimate/);
+  const measured = { ...table, lanes: { ...table.lanes, 'local-llm': { ...table.lanes['local-llm'], budget: { ...BUDGET, measured: true } } } };
+  const m = runNext({ tasks: [task()], scope: 'scripts', table: measured, repo: 'org/repo', head: H0, executors: executors([]), fit: fitFor() });
+  assert.equal(m.fit.fits, true);
+  assert.equal(m.fit.authority, false, 'a measured window alone does not bind the request, source, quota and resource producers');
+  assert.doesNotMatch(m.fit.authorityWhy, /unmeasured/);
+  assert.match(m.fit.authorityWhy, /no fit producer is bound/);
 });
 
 test('the CLI inputs: sizes come from the checkout, and a missing, unsafe or non-file path has no size; quota parses or is unknown', () => {
@@ -175,7 +228,7 @@ test('the CLI inputs: sizes come from the checkout, and a missing, unsafe or non
   for (const raw of [undefined, '', '-1', '1.5', 'many', '5x']) assert.equal(parseRemainingCalls(raw), undefined, `quota ${JSON.stringify(raw)} is unknown`);
 });
 
-test('the CLI fit end to end (checkoutFit): only stated, sized files let Bonsai decide; anything else is a hand with nothing run', () => {
+test('the CLI fit end to end (checkoutFit): only stated, sized files avoid the refusal (advisory, never admission); anything else is a hand with nothing run', () => {
   const root = mkdtempSync(join(tmpdir(), 'fit-'));
   mkdirSync(join(root, 'scripts'));
   writeFileSync(join(root, 'scripts', 'small.mjs'), 'x'.repeat(2000));

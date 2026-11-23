@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T16:26:16.421Z",
-  "result": "acted: landed #2543 (f1378ce3) in RELEASE window f1ee3337 (open since 16:08:07Z); #2544 stop checked: task well-formed, cause private (7082069145); lane report 7082069873. tick: mainline 08:37:24Z, open PR #2546 carries 16:02:30Z (deferred, host lock), so it lands first, no owner escalation; live evidence fingerprint matches manifest; owner not escalated"
+  "firedAt": "2026-11-23T01:25:14.529Z",
+  "result": "non-quiet: lane report 7089125421; hold OPEN since 01:13:30Z (RELEASE #2583); tally 24h 3 published / 18 stopped; mac-lane-tick last firedAt 2026-11-22T16:02:30Z (9.4h), hand raised on lane/cloud-mail-20261123-010557Z; live-evidence 2026-11-22T09:54Z; owner escalated in chat (tick silent + stop-rate)"
 }

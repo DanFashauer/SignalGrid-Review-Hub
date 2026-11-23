@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T20:10:58.385Z",
-  "result": "acted 20:10Z: landed #2621 (b79a375d, DR-037); #2616 (row 17b) re-gated on 94305d6c, CI running; #2617 accessor fix 83895013 pushed (waits owner CodeQL 285-289); no refill — serial landing (strict up-to-date + ~45min Mac CI) is the bottleneck. in flight H/S/O = 0/0/0. sub-brains: signalgrid-mcp #17 waits on owner secret (not re-read this fire). owner queue: dismiss CodeQL 285-289 (#2617, #2624); restart Mac (swap 4.1-4.3/5 GB, brain at 0 slots)."
+  "firedAt": "2026-11-23T22:11:41.795Z",
+  "result": "acted 22:11Z: landed #2616 (row 17b, 0befbdc1, DR-037); #2628 integration (3 heartbeats + 6 cloud hands resolved) gated, CI running; worker building run-requests host-health deferral for the evidence op (2 x ~40min host-starved failures today); #2617 waits owner CodeQL 285-289; no refill — serial landing is the bottleneck. in flight H/S/O = 0/1/0. sub-brains: signalgrid-mcp #17 waits on owner secret (not re-read). owner queue: dismiss CodeQL 285-289; restart Mac (swap peaked 8.4/9.2 GB)."
 }

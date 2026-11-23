@@ -10,7 +10,7 @@ The scheduled tick pulls mainline into the checkout containing its own executabl
 
 - Execution root: a committed, detached, versioned **linked** worktree, selected by the normal installer. Tick, publisher, repair, delivery, imports and host helper execute from this root. Updaters never check out or pull into it.
 - Work root: the existing mutable sibling `.tick` worktree of the canonical main checkout. Git refresh, sim work and generated results use this root. It must be physically distinct and share the execution root's real Git common directory.
-- State: the existing `signalgrid-lane-records` under that common directory, plus the existing OS-account publication, custody, preparation and job paths. Versions never create a new namespace, copy journals, reset UNKNOWN attempts or manufacture authority.
+- State: the existing `signalgrid-lane-records` under that common directory, plus the existing OS-account publication records, process ownership records, preparation records and job paths. Versions never create a new namespace, copy journals, reset UNKNOWN attempts or manufacture authority.
 
 Git's physical common directory and main-worktree registration identify the canonical checkout. A new flag or a caller-provided ready value grants no authority. Independent clones, aliases and root collisions refuse. An installed runtime requires the existing state marker; missing history is held, never initialized as a first run.
 
@@ -26,7 +26,7 @@ Physical Git configuration checks resolve the linked worktree's real administrat
 
 The existing qualified promotion policy must verify the exact protected mainline release, its reviewed PR, passing required CI, protections and a fresh expected-source comparison before activation. Origin byte equality alone is not approval; preparing a version does not promote it. This design does not require a separate manual approval for each release that qualifies under that policy.
 
-The private adapter must independently bind the same absolute execution root, command, working directory and complete dependency bundle through its existing qualification and approval process. Preserve the existing external state paths and every historical journal. Keep historical runtime commits reachable while original receipts require their producer source. Preserve the OS-account database, publication, custody, preparation and job paths; never derive a new state namespace from the runtime version. The runtime commit is not the fresh origin replay base. This public candidate reads or changes no private configuration and grants no publication or installation authority.
+The private adapter must independently bind the same absolute execution root, command, working directory and complete dependency bundle through its existing qualification and approval process. Preserve the existing external state paths and every historical journal. Keep historical runtime commits reachable while original receipts require their producer source. Preserve the OS-account database, publication records, process ownership records, preparation records and job paths; never derive a new state namespace from the runtime version. The runtime commit is not the fresh origin replay base. This public candidate reads or changes no private configuration and grants no publication or installation authority.
 
 ## Verification
 

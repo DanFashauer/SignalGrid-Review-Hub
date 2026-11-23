@@ -24,7 +24,7 @@ Every number below comes from command output captured on 2026-11-23 in the cloud
 |---|---|---|
 | Full local preflight | **FAILED at step 360** ("Raised hands") after **19.1 min** (`real 19m8s`): `heartbeat:mac-lane-tick silent 10.5h … NO hand raised`. Steps 361–453 never ran. | **PASSED** in **27.0 min** (`real 26m58s`), with the same stall shown as `REPORTED` |
 | Steps 0–360, same commands | 19.1 min | 18.9 min |
-| Steps 361–end | not reached | 8.1 min (includes the new 16.9 s gate) |
+| Steps 361–end | not reached | 8.1 min (included the first version of the new gate at 16.9 s; the deterministic version takes about 1.7 s) |
 | Throughput bench | 16.4 s here; passed in this run | unchanged cost; only its *host-starved* verdict changes |
 | PR failures in the 300-run sample caused by a gate fixed here | 2 of 8 (`Raised hands` on Mac slice 4: runs 45088787314 and 45090389817) | 0, by construction (falsified below) |
 | Scheduled failures caused by a gate fixed here | 1 of 1 (`Decision-throughput saturation gate`, self-hosted Mac: run 45039962447) | reported, not failed, on a shared host |
@@ -47,7 +47,7 @@ Every number below comes from command output captured on 2026-11-23 in the cloud
    - *Still fatal.* A **clean** collapsed pair, the single-core floor, and determinism under concurrency stay fatal under `report`. An isolated host keeps the strict verdict by omitting the flag.
 4. **New gate, `scripts/check-blocking-scope.mjs`.** It holds all three changes from both sides, in preflight and CI:
    - the wiring: `--warn` plus surface in preflight; a strict `--check` on schedule and mainline; `darkSweepBlocks(process.env)`; `--host-starved=report` everywhere the bench runs;
-   - the bench driven for real: a persistently starved slot gives 0 and REPORTED with the flag, and 1 without it; a shared lock (clean collapse) gives 1 with the flag;
+   - the bench's decision, deterministically: report-or-fail is the pure `starvedDisposition()`, which the bench self-tests with fixed inputs before every measurement (a clean collapse stays judged under `report`). The first version drove real bench runs; PR review pointed out that a real run's outcome depends on the host, so it was replaced (the gate now runs in about 1.7 s, not 16.9 s). The real-run demonstrations were still done once by hand: a persistently starved slot gave exit 0 and REPORTED with the flag and exit 1 without it, and a shared lock (clean collapse) gave exit 1 with the flag;
    - `--self-test` plants six mutants, one per wiring clause, and each fails; a copy-tree mutation run also fails with 3 findings.
 
 **Left unchanged on purpose.** Fail-closed decision-core gates, the launch-claims gate, the launch profile, the publication boundary, `review:invariants`, and `docs/DECISION_RECORDS.md`.

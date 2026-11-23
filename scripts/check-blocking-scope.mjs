@@ -9,11 +9,12 @@
 //   2. CI liveness and scheduled routines: both route their clock verdicts through
 //      scripts/lib/clock-gate-scope.mjs (false on pull_request, true on push/schedule/unknown;
 //      their own --self-tests drive that; this gate requires the calls).
-//   3. the throughput bench: `--host-starved=report` is passed where it runs on a shared host, and
-//      the bench itself still FAILS a clean collapse under that flag and REPORTS (exit 0) a
-//      persistently starved slot — both driven for real here with the bench's own --inject modes.
+//   3. the throughput bench: `--host-starved=report` is passed where it runs on a shared host, and the
+//      report-or-fail decision is the pure starvedDisposition(), which the bench self-tests with fixed
+//      inputs (a clean collapse stays judged). No timing outcome is asserted here: a real run depends on
+//      the host, which is the flakiness this gate removes (PR #2604 review).
 //
-//   node scripts/check-blocking-scope.mjs              # static wiring + two short bench runs (~15 s)
+//   node scripts/check-blocking-scope.mjs              # static wiring + the bench's deterministic self-test
 //   node scripts/check-blocking-scope.mjs --static     # wiring only (no bench run)
 //   node scripts/check-blocking-scope.mjs --self-test  # planted mutants of each wiring clause must fail
 
@@ -30,7 +31,7 @@ const fail = (msg) => { failures.push(msg); console.error(`  ✗ ${msg}`); };
 const stripComments = (yaml) => yaml.split("\n").map((l) => l.replace(/(^|\s)#.*$/, "")).join("\n");
 
 /** Pure: the wiring findings for the four texts. Returns [{ ok, msg }]. Driven by --self-test with planted mutants. */
-export function auditWiring({ preflight, rhYml, live, ci, routines }) {
+export function auditWiring({ preflight, rhYml, live, ci, routines, bench }) {
   const out = [];
   const check = (cond, okMsg, failMsg) => out.push(cond ? { ok: true, msg: okMsg } : { ok: false, msg: failMsg });
   const rhStep = preflight.split("\n").find((l) => l.includes('"scripts/raised-hands.mjs", "--check"'));
@@ -52,6 +53,9 @@ export function auditWiring({ preflight, rhYml, live, ci, routines }) {
   check(benchCi.length > 0 && benchCi.every((l) => l.includes("--host-starved=report")),
     "CI passes --host-starved=report to every throughput bench run (hosted runners are shared)",
     "review-hub-ci.yml must pass --host-starved=report to the throughput bench");
+  check(/export function starvedDisposition\(/.test(bench) && /starvedDisposition\(verdict\.reason, hostStarvedMode\) === "report"/.test(bench) && /\.\.\.starvedDispositionSelfTest\(\)/.test(bench),
+    "the bench decides report-vs-fail with starvedDisposition() and self-tests it before every measurement",
+    "throughput-bench.ts must decide host-starved report/fail via starvedDisposition(verdict.reason, hostStarvedMode) and include starvedDispositionSelfTest() in its self-tests");
   const benchPf = preflight.split("\n").filter((l) => l.includes('"bench:decision-throughput"'));
   check(benchPf.length > 0 && benchPf.every((l) => l.includes('"--host-starved=report"')),
     "preflight passes --host-starved=report to the throughput bench",
@@ -65,6 +69,7 @@ const texts = () => ({
   live: read("scripts/check-ci-liveness.mjs"),
   ci: read(".github/workflows/review-hub-ci.yml"),
   routines: read("scripts/check-scheduled-routines.mjs"),
+  bench: read("scripts/src/throughput-bench.ts"),
 });
 
 if (process.argv.includes("--self-test")) {
@@ -78,6 +83,8 @@ if (process.argv.includes("--self-test")) {
     ["planted: raised-hands.yml strict --check only in a comment fails", bad({ ...real, rhYml: real.rhYml.replace(/(run: node scripts\/raised-hands\.mjs --check)\s*$/m, "# $1") }) === 1],
     ["planted: ci-liveness without darkSweepBlocks(process.env) fails", bad({ ...real, live: real.live.replaceAll("darkSweepBlocks(process.env)", "false") }) === 1],
     ["planted: scheduled-routines main path without scopeClockFindings fails", bad({ ...real, routines: real.routines.replace("scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText), process.env)", "auditScheduledRoutines(registry, heartbeats, rosterText)") }) === 1],
+    ["planted: bench deciding host-starved by a raw string compare (bypassing starvedDisposition) fails", bad({ ...real, bench: real.bench.replace('starvedDisposition(verdict.reason, hostStarvedMode) === "report"', 'verdict.reason === "host-starved"') }) === 1],
+    ["planted: bench self-test list without the disposition cases fails", bad({ ...real, bench: real.bench.replace("...starvedDispositionSelfTest()", "...[]") }) === 1],
     ["planted: CI bench without --host-starved=report fails", bad({ ...real, ci: real.ci.replace("--seconds=2 --host-starved=report", "--seconds=2") }) === 1],
     ["planted: preflight bench without --host-starved=report fails", bad({ ...real, preflight: real.preflight.replace(', "--host-starved=report"]', "]") }) === 1],
   ];
@@ -90,20 +97,15 @@ if (process.argv.includes("--self-test")) {
 console.log("Blocking scope — clock- and host-dependent gates block only on mainline/schedule\n");
 for (const f of auditWiring(texts())) (f.ok ? ok : fail)(f.msg);
 
-// 3b. the bench's behaviour under the flag, driven for real
+// 3b. the bench's report mode, proved WITHOUT a timing outcome (PR #2604 review: a real run's result depends on
+// the host, which is the flakiness this gate exists to remove). The decision is starvedDisposition(), a pure
+// function the bench self-tests on every run before it measures anything; here we require that self-test to be
+// wired, to cover the clean-collapse case, and to pass — all deterministic.
 if (!process.argv.includes("--static")) {
-  const bench = (args) => spawnSync("pnpm", ["--filter", "@workspace/scripts", "exec", "tsx", "./src/throughput-bench.ts", "--seconds=0.5", "--pairs=1", "--workers=2", ...args], { cwd: repo, encoding: "utf8", timeout: 240_000 });
-  const starved = bench(["--inject=host-stall-persistent:1", "--host-starved=report"]);
-  const sOut = `${starved.stdout}${starved.stderr}`;
-  if (starved.status === 0 && /^REPORTED — host-starved/m.test(sOut) && !/^PASS:/m.test(sOut)) ok("a persistently starved slot under --host-starved=report exits 0 as REPORTED, never PASS");
-  else fail(`a persistently starved slot under --host-starved=report must exit 0 with a REPORTED line and no PASS (exit ${starved.status})\n${sOut.split("\n").slice(-6).join("\n")}`);
-  const strictStarved = bench(["--inject=host-stall-persistent:1"]);
-  if (strictStarved.status === 1) ok("…and without the flag the same run still FAILS (an isolated host keeps the strict verdict)");
-  else fail(`a persistently starved slot WITHOUT --host-starved=report must exit 1 (exit ${strictStarved.status})`);
-  const lock = bench(["--inject=lock", "--host-starved=report"]);
-  const lOut = `${lock.stdout}${lock.stderr}`;
-  if (lock.status === 1 && /FAIL: no parallel gain/.test(lOut)) ok("a clean collapse (a shared lock) still FAILS under --host-starved=report");
-  else fail(`a clean collapse must still fail under --host-starved=report (exit ${lock.status})\n${lOut.split("\n").slice(-6).join("\n")}`);
+  const r = spawnSync("pnpm", ["--filter", "@workspace/scripts", "exec", "tsx", "./src/throughput-bench.ts", "--self-test"], { cwd: repo, encoding: "utf8", timeout: 240_000 });
+  const out = `${r.stdout}${r.stderr}`;
+  if (r.status === 0 && /host-starved disposition \(report mode reports only host-starved; a clean collapse stays judged\)/.test(out)) ok("the bench self-test passes, including the host-starved disposition (report mode never swallows a clean collapse)");
+  else fail(`the throughput bench --self-test must pass and include the host-starved disposition cases (exit ${r.status})\n${out.split("\n").slice(-6).join("\n")}`);
 }
 
 if (failures.length > 0) {

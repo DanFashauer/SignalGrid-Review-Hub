@@ -472,7 +472,7 @@ const STEPS = [
   { name: "Freshness divergence (one future/age rule, one body; exemptions REPORTED)", cmd: ["node", "scripts/check-freshness-divergence.mjs"] },
   // On a pull_request event a dark sweep is REPORTED, not fatal (gate audit 2026-11-23: another workflow's clock);
   // fatal on the mainline push and the schedule. `surface` keeps a reported or unchecked run out of the "ok" column.
-  { name: "CI liveness (a sweep that stops running must fail a build; self-tested)", cmd: ["node", "scripts/check-ci-liveness.mjs"], surface: /^REPORTED — |NOT CHECKED — / },
+  { name: "CI liveness (a sweep that stops running must fail a build; self-tested)", cmd: ["node", "scripts/check-ci-liveness.mjs"], surface: /^(?:REPORTED — |\s*· NOT CHECKED — )/ },
   // Every `schedule:` workflow names what would notice it STOPPED, or carries a dated exemption
   // with a reason (sre roster item; row 53's follow-on). Static: reads YAML + the registry only.
   { name: "Scheduled-workflow liveness self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-scheduled-workflow-liveness.mjs", "--self-test"] },

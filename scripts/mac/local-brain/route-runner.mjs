@@ -140,11 +140,12 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
   if (route.gap) return hand(`no route for kind ${JSON.stringify(task.kind)}`, `the capability-gap route: ${route.route ?? "fallback"}`, { task: task.id, route, who: "cloud lane" });
   if (route.pending) return hand(`route pending: ${route.why ?? "tier unavailable"}`, "the tier to come back; work waits, never runs lower", { task: task.id, route });
   if (route.refused) return hand(`route refused: ${route.why}`, "a supported lane configuration", { task: task.id, route });
+  // A read-only kind changes no files, so pass 3's proof would be refused after three passes of
+  // work (#2176). Refuse it here, before any job is claimed or any executor runs, and before the
+  // decision/Cloud completeness check so the specific reason is reported (as it was before Bonsai became decision-only).
+  if (READ_ONLY_KINDS.has(task.kind)) return hand(`read-only ${task.kind} has no proof-policy path yet`, "an explicit read-only proof path in proof-policy.mjs", { task: task.id, route });
   if (route.complete !== true) return hand("pass 1 is missing: requires a Bonsai decision and authorized Cloud coding", "an available Bonsai decision executor and configured cloud-build within existing public-source and sharing grants", { task: task.id, route });
   if (typeof executors?.[route.decision.lane] !== "function") return hand("Bonsai decision executor is missing", "the configured decision-only local executor", { task: task.id, route });
-  // A read-only kind changes no files, so pass 3's proof would be refused after three passes of
-  // work (#2176). Refuse it here, before any job is claimed or any executor runs.
-  if (READ_ONLY_KINDS.has(task.kind)) return hand(`read-only ${task.kind} has no proof-policy path yet`, "an explicit read-only proof path in proof-policy.mjs", { task: task.id, route });
 
   const job = new JobState(task.id, repo, route.decision.lane, head);
   job.claim(route.decision.lane, job.getVersion());

@@ -1423,7 +1423,16 @@ function handEpisodes(steps,{ledger=null}={}){
  const q=s=>"'"+s.replaceAll("'","'\\''")+"'";
  const actions=steps.map((step,i)=>`export DELIVERY_RC=${step.code??0} PHASE=${q(step.phase)} DELIVERY_EXISTS=${step.exists?1:''}\nSTAMP=202610${i<1?'30':'31'}T010000Z\n${step.missing?'rm -f "$RECORDS"/*.exit\n':''}raise_hand 'same source-backed fixture blocker'`).join('\n');
  const script=`set -u\nDRY=0\nCACHE="$CACHE_PATH"\nREPO_ROOT="$FIXTURE_ROOT"\nRUN_LOG="$FIXTURE_ROOT/run.log"\nsay(){ printf '%s\\n' "$1"; }\nnode(){ if [ "$1" = "$REPO_ROOT/scripts/lib/lane-attempt-store.mjs" ]; then printf '%s\\n' "$RECORDS"; else "$FIXTURE_NODE" "$@"; fi; }\n${source.slice(start,end)}\n${actions}\ntrue\n`;
- try {const r=bashNoRc(['-c',script],{cwd:root,env:{PATH:'/usr/bin:/bin',HOME: process.env.HOME,FIXTURE_ROOT:root,FIXTURE_NODE:process.execPath,CACHE_PATH:cache,RECORDS:records},encoding:'utf8',timeout:10000});assert.equal(r.status,0,r.stderr);const sent=readFileSync(calls,'utf8').trim().split('\n').map(JSON.parse);return {sent,stdout:r.stdout};}
+ try {const began=Date.now(),r=bashNoRc(['-c',script],{cwd:root,env:{PATH:'/usr/bin:/bin',HOME: process.env.HOME,FIXTURE_ROOT:root,FIXTURE_NODE:process.execPath,CACHE_PATH:cache,RECORDS:records},encoding:'utf8',timeout:10000});
+  if(r.status!==0){
+   const stdout=r.stdout??'',stderr=r.stderr??'';
+   const excerpt=text=>{const marker='\n[... omitted ...]\n';return text.length>4096?text.slice(0,2048)+marker+text.slice(-(2048-marker.length)):text;};
+   console.error('OWN handEpisodes outer failure '+JSON.stringify({pid:r.pid??null,status:r.status??null,signal:r.signal??null,
+    error:r.error?{code:r.error.code??null,message:r.error.message}:null,elapsedMs:Date.now()-began,
+    stdoutBytes:Buffer.byteLength(stdout),stderrBytes:Buffer.byteLength(stderr),
+    stdout:excerpt(stdout),stderr:excerpt(stderr),stdoutTruncated:stdout.length>4096,stderrTruncated:stderr.length>4096}));
+  }
+  assert.equal(r.status,0,r.stderr);const sent=readFileSync(calls,'utf8').trim().split('\n').map(JSON.parse);return {sent,stdout:r.stdout};}
  finally{rmSync(root,{recursive:true,force:true});}
 }
 const cases=[

@@ -700,3 +700,48 @@ test("actual observability startup refusal preserves diagnostics and joins the o
     }
   } finally { rmSync(own, { recursive: true, force: true }); }
 });
+
+
+test("actual handEpisodes abnormal shell retains its result before cleanup", () => {
+  const handSource = readFileSync(join(root, "scripts/check-lane-delivery.mjs"), "utf8");
+  const start = handSource.indexOf("function handEpisodes("), end = handSource.indexOf("\nconst cases=[", start);
+  assert(start > 0 && end > start, "actual handEpisodes source boundaries must exist");
+  let actual, ownRoot, loggedBeforeCleanup = false;
+  const records = [];
+  const context = { assert, ROOT: root, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync,
+    join, tmpdir, createHash, scratchGit, process, Buffer,
+    console: { error: (line) => { loggedBeforeCleanup = existsSync(ownRoot); records.push(line); } },
+    bashNoRc: (args, options) => {
+      assert.equal(args[0], "-c");
+      assert.equal(options.timeout, 10000, "the actual fixture readiness bound must stay unchanged");
+      ownRoot = options.cwd;
+      // A genuine owned shell emits both streams, then execs its sole sleeper.
+      // The EXISTING 10000ms spawnSync timeout produces real error/signal fields.
+      actual = spawnSync("/bin/bash", ["--noprofile", "--norc", "-c",
+        "printf 'OWN_STDOUT_START\\n'; printf '%08000d' 0; printf '\\nOWN_STDOUT_END\\n'; " +
+        "{ printf 'OWN_STDERR_START\\n'; printf '%08000d' 0; printf '\\nOWN_STDERR_END\\n'; } >&2; exec /bin/sleep 30"],
+        { ...options, stdio: ["ignore", "pipe", "pipe"] });
+      return actual;
+    },
+  };
+  assert.throws(() => vm.runInNewContext(handSource.slice(start, end) + "\nhandEpisodes([]);", context),
+    (error) => error.code === "ERR_ASSERTION");
+  assert.equal(actual.status, null);
+  assert.equal(actual.error?.code, "ETIMEDOUT");
+  assert.equal(actual.signal, "SIGTERM");
+  assert(actual.pid > 0);
+  assert.equal(existsSync(ownRoot), false, "original finally still removes its owned fixture");
+  assert.equal(records.length, 1, "actual abnormal-shell details must survive the assertion and cleanup");
+  assert.equal(loggedBeforeCleanup, true);
+  const prefix = "OWN handEpisodes outer failure ";
+  assert(records[0].startsWith(prefix));
+  const detail = JSON.parse(records[0].slice(prefix.length));
+  assert.equal(detail.pid, actual.pid); assert.equal(detail.status, actual.status); assert.equal(detail.signal, actual.signal);
+  assert.deepEqual(detail.error, { code: actual.error.code, message: actual.error.message });
+  assert(Number.isFinite(detail.elapsedMs) && detail.elapsedMs >= 0);
+  assert.equal(detail.stdoutBytes, Buffer.byteLength(actual.stdout)); assert.equal(detail.stderrBytes, Buffer.byteLength(actual.stderr));
+  for (const [name, marker] of [["stdout", "STDOUT"], ["stderr", "STDERR"]]) {
+    assert.equal(detail[name + "Truncated"], true); assert(detail[name].length <= 4096);
+    assert.match(detail[name], new RegExp("OWN_" + marker + "_START")); assert.match(detail[name], new RegExp("OWN_" + marker + "_END"));
+  }
+});

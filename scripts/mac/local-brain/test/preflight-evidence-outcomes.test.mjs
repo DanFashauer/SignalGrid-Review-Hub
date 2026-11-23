@@ -186,6 +186,96 @@ test("missing, malformed, duplicate or stale producer metadata refuses emission"
   }
 });
 
+const publicationDiagnosticSource = readFileSync(join(root, "scripts/check-sim-scripts-selfcheck.mjs"), "utf8");
+function publicationDiagnosticControl({ program = "process.stderr.write('Ran 94 tests in 0.001s\\n\\nOK\\n')", missing = false, collision = false, gateSource = publicationDiagnosticSource } = {}) {
+  const start = gateSource.indexOf('const publicationHarness = join(MAC_DIR, "test_tick_auto_publish.py");');
+  const end = gateSource.indexOf("\n// Rule (f)'s REPORTED half", start);
+  assert(start > 0 && end > start, "the actual nested Python producer must exist");
+  const own = mkdtempSync(join(tmpdir(), "publication-diagnostic-control-")), problems = [], output = [];
+  let actual;
+  try {
+    const context = {
+      join, Buffer, createHash, performance, process, MAC_DIR: join(root, "scripts/mac"), repo: root, problems,
+      tmpdir: () => own, writeFileSync,
+      mkdtempSync: (prefix) => {
+        const dir = mkdtempSync(prefix);
+        if (collision) mkdirSync(join(dir, "wrapper-original-terminal.json"));
+        return dir;
+      },
+      spawnSync: (command, args, options) => {
+        assert.equal(command, "python3"); assert.equal(args.join("\0"), "-B\0" + join(root, "scripts/mac/test_tick_auto_publish.py"));
+        assert.equal(options.timeout, 900000); assert.equal(options.maxBuffer, 8 << 20); assert.equal(options.encoding, "utf8");
+        actual = spawnSync(missing ? join(own, "absent-child") : process.execPath, missing ? [] : ["-e", program], options);
+        return actual;
+      },
+      console: { log: (...args) => output.push(args.join(" ")) },
+    };
+    vm.runInNewContext(gateSource.slice(start, end), context, { filename: "actual-publication-producer.mjs" });
+    const dirs = readdirSync(own).filter(name => name.startsWith("sg-tick-publication-"));
+    const dir = dirs.length === 1 ? join(own, dirs[0]) : null;
+    const terminal = dir && join(dir, "wrapper-original-terminal.json");
+    const retained = terminal && statSync(terminal).isFile() ? JSON.parse(readFileSync(terminal, "utf8")) : null;
+    return { actual, problems, output, retained,
+      stdout: dir && existsSync(join(dir, "python.stdout.raw")) ? readFileSync(join(dir, "python.stdout.raw")) : null,
+      stderr: dir && existsSync(join(dir, "python.stderr.raw")) ? readFileSync(join(dir, "python.stderr.raw")) : null };
+  } finally { rmSync(own, { recursive: true, force: true }); }
+}
+
+test("actual Python publication failure retains the early case and stack before warning noise", () => {
+  const text = "ERROR: OWN_early_case (OWN_suite)\nTraceback: OWN_FIRST_STACK\n" + "warning noise\n".repeat(600) + "Ran 94 tests in 0.001s\n\nFAILED (errors=2)\n";
+  const r = publicationDiagnosticControl({ program: `process.stderr.write(${JSON.stringify(text)});process.exitCode=1` });
+  assert.equal(r.problems.length, 1); assert.equal(r.problems[0].label, "tick publication");
+  assert(r.retained, "the actual original terminal must survive before the bounded failure summary");
+  assert.equal(r.stderr.toString(), r.actual.stderr); assert.match(r.stderr.toString(), /OWN_early_case.*\nTraceback: OWN_FIRST_STACK/);
+  assert.equal(r.retained.pid, r.actual.pid); assert.equal(r.retained.status, 1); assert.equal(r.retained.signal, null); assert.equal(r.retained.error, null);
+  assert.equal(r.retained.stderr.capturedBytes, Buffer.byteLength(r.actual.stderr)); assert.equal(r.retained.stderr.truncated, false);
+  assert.match(r.problems[0].detail, /Original Python evidence: /);
+});
+
+test("actual Python publication normal result retains fields without changing its verdict", () => {
+  const r = publicationDiagnosticControl();
+  assert.equal(r.problems.length, 0); assert(r.retained); assert.equal(r.retained.status, 0); assert.equal(r.retained.signal, null); assert.equal(r.retained.error, null);
+  assert.equal(r.retained.pid, r.actual.pid); assert(Number.isFinite(r.retained.elapsedMs) && r.retained.elapsedMs >= 0);
+  assert.equal(r.retained.timeoutMs, 900000); assert.equal(r.retained.maxBufferBytes, 8 << 20);
+  assert.equal(r.retained.captureMayBeIncomplete, false); assert.match(r.output.join("\n"), /94 behavioral tests passed/);
+});
+
+test("actual Python publication long error label stays bounded while raw evidence remains exact", () => {
+  const label = "ERROR: OWN_LONG_CASE_" + "L".repeat(9000);
+  const text = label + "\n" + "warning noise\n".repeat(600) + "Ran 94 tests in 0.001s\n\nFAILED (errors=2)\n";
+  const r = publicationDiagnosticControl({ program: `process.stderr.write(${JSON.stringify(text)});process.exitCode=1` });
+  assert.equal(r.problems.length, 1); assert(r.retained); assert.equal(r.stderr.toString(), text);
+  const at = r.problems[0].detail.indexOf("ERROR: OWN_LONG_CASE_"); assert(at >= 0);
+  const summaryLabel = r.problems[0].detail.slice(at).split("\n")[0];
+  assert(summaryLabel.length <= 512, "the actual extracted error label must be bounded to 512 characters");
+  assert.equal(summaryLabel, label.slice(0, 512));
+  assert.equal(r.retained.stderr.capturedSha256, createHash("sha256").update(text).digest("hex"));
+  assert.equal(r.retained.stderr.truncated, false);
+});
+
+test("actual Python publication spawn refusal retains original abnormal fields", () => {
+  const r = publicationDiagnosticControl({ missing: true });
+  assert.equal(r.problems.length, 1); assert(r.retained); assert.equal(r.retained.status, null); assert.equal(r.retained.signal, null);
+  assert.equal(r.retained.error.code, "ENOENT"); assert.equal(r.retained.error.message, r.actual.error.message);
+  assert.equal(r.retained.captureMayBeIncomplete, true);
+});
+
+test("actual Python publication capture remains bounded after native buffer refusal", () => {
+  const r = publicationDiagnosticControl({ program: "process.stdout.write('X'.repeat(10 << 20))" });
+  assert.equal(r.problems.length, 1); assert(r.actual.error); assert.equal(r.actual.error.code, "ENOBUFS"); assert(r.retained);
+  assert.equal(r.retained.error.code, "ENOBUFS"); assert.equal(r.retained.captureMayBeIncomplete, true);
+  assert(r.stdout.length <= (8 << 20)); assert.equal(r.retained.stdout.retainedBytes, r.stdout.length);
+  assert.equal(r.retained.stdout.capturedBytes, Buffer.byteLength(r.actual.stdout));
+  assert.equal(r.retained.stdout.truncated, r.retained.stdout.capturedBytes > r.stdout.length);
+});
+
+test("actual Python publication retention failure refuses without claiming retained evidence", () => {
+  const r = publicationDiagnosticControl({ collision: true });
+  assert.equal(r.actual.status, 0); assert.equal(r.problems.length, 1); assert.equal(r.problems[0].label, "tick publication diagnostics");
+  assert.equal(r.retained, null); assert.match(r.problems[0].detail, /retention unavailable/i);
+  assert.doesNotMatch(r.output.join("\n"), /Original Python evidence:/);
+});
+
 test("actual live registry preserves ratified clock reporting and nonpassing throughput", async () => {
   const r = spawnSync(process.execPath, [root + "/scripts/preflight.mjs", "--list-steps"], { cwd: root, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
   assert.equal(r.status, 0, r.stderr);

@@ -76,6 +76,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import { clockVerdictsBlock } from "./lib/clock-gate-scope.mjs";
 
 const REPO = process.env.GITHUB_REPOSITORY || "DanFashauer/SignalGrid-Review-Hub";
 const WORKFLOW_FILE = "scheduled-verification.yml";
@@ -117,6 +118,19 @@ export function tokenProblem({ inCi, token }) {
   return "no GITHUB_TOKEN/GH_TOKEN in the environment — in CI this gate refuses to fall back to an " +
     "unauthenticated call (a 60-per-hour per-address budget that this step ran on, unnoticed, until " +
     "2026-09-26). Hand the step the token: env: GITHUB_TOKEN: ${{ github.token }}";
+}
+
+// ── where a dark sweep BLOCKS (gate audit 2026-11-23, docs/agent/GATE_AUDIT_2026-11-23.md) ──
+// Whether the scheduled sweep ran recently is a fact about the wall clock and another workflow,
+// never about the pull request under test: a sweep that went dark at 03:00 reddened every PR opened
+// after it, and each then paid a re-run for a defect it did not carry. So on a `pull_request`
+// event the three clock/network verdicts below (API unreachable, state unreadable, sweep stale)
+// are REPORTED loudly and exit 0; on every other CI event — a push to mainline, the schedule,
+// a manual dispatch, an event name this file has never seen — they stay FATAL, so the signal
+// still turns mainline and the scheduled lane red. A missing token is a broken STEP, not a clock,
+// and stays fatal everywhere. Pure.
+export function darkSweepBlocks(env) {
+  return clockVerdictsBlock(env); // one rule for every clock-dependent gate (scripts/lib/clock-gate-scope.mjs)
 }
 
 // ── the decision, as a pure function so it can be tested without a network ────
@@ -162,8 +176,17 @@ export function evaluateLiveness({ lastSuccessIso, nowMs, staleAfterHours }) {
     const p = tokenProblem(input);
     if ((p === null) !== expectNull || (p !== null && !/github\.token/.test(p))) bad.push([name]);
   }
-  SELF_TEST.ran += cases.length + 4;
-  SELF_TEST.passed += cases.length + 4 - bad.length;
+  const scopeCases = [
+    ["scope: CI push to mainline → BLOCKS", { CI: "true", GITHUB_EVENT_NAME: "push" }, true],
+    ["scope: CI schedule → BLOCKS", { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "schedule" }, true],
+    ["scope: CI with NO event name → BLOCKS (unknown tightens)", { CI: "true" }, true],
+    ["scope: CI unknown event → BLOCKS", { CI: "true", GITHUB_EVENT_NAME: "merge_group" }, true],
+    ["scope: CI pull_request → REPORTED, does not block", { CI: "true", GITHUB_EVENT_NAME: "pull_request" }, false],
+    ["scope: local → REPORTED, does not block", { GITHUB_EVENT_NAME: "push" }, false],
+  ];
+  for (const [name, env, expected] of scopeCases) if (darkSweepBlocks(env) !== expected) bad.push([name]);
+  SELF_TEST.ran += cases.length + 4 + scopeCases.length;
+  SELF_TEST.passed += cases.length + 4 + scopeCases.length - bad.length;
   if (bad.length > 0) {
     console.error(
       "✗ SELF-TEST FAILED — these cases did not behave as required:\n" +
@@ -875,11 +898,24 @@ console.log("CI liveness — a sweep that stops running must fail a build, not g
   }
 }
 
+const BLOCKS = darkSweepBlocks(process.env);
+/** On a pull_request event a clock/network verdict is REPORTED, loudly, and exits 0 (see darkSweepBlocks). */
+function reportOnPullRequest(msg) {
+  console.log(
+    `REPORTED — ${msg}\n` +
+      "      Not fatal on a pull_request: whether the scheduled sweep ran is the wall clock's and another\n" +
+      "      workflow's state, not this branch's. It is FATAL on the mainline push and the schedule.",
+  );
+  console.log("\nci-liveness: REPORTED on a pull request (blocks on mainline push and schedule); self-test green");
+  process.exit(0);
+}
+
 let found;
 try {
   found = await resolveSweep(api, { nowMs: Date.now(), staleAfterHours: STALE_AFTER_HOURS });
 } catch (err) {
   const msg = `could not reach the GitHub Actions API: ${err.message}`;
+  if (IN_CI && !BLOCKS) reportOnPullRequest(msg);
   if (IN_CI) {
     console.error(
       `  ✗ ${msg}\n` +
@@ -907,6 +943,7 @@ try {
 // token must not have their preflight reddened by GitHub's response shape.
 if (found?.status === "could-not-look") {
   const msg = `could not determine whether the sweep is alive — ${found.why}`;
+  if (IN_CI && !BLOCKS) reportOnPullRequest(msg);
   if (IN_CI) {
     console.error(
       `  ✗ ${msg}\n` +
@@ -930,6 +967,7 @@ const verdict = evaluateLiveness({
   staleAfterHours: STALE_AFTER_HOURS,
 });
 
+if (!verdict.ok && !BLOCKS) reportOnPullRequest(`the mutation sweep is not demonstrably alive — ${verdict.reason}${found?.runUrl ? ` (last run inspected: ${found.runUrl})` : ""}`);
 if (!verdict.ok) {
   console.error(
     `  ✗ The mutation sweep is not demonstrably alive — ${verdict.reason}.\n` +

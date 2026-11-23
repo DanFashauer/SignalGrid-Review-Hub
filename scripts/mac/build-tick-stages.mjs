@@ -1894,7 +1894,7 @@ git() {
     // ── the pure judgement, on a ten-step plan whose step 2 is a declared prerequisite
     const steps = Array.from({ length: 10 }, (_, i) => ({ name: `step ${i}`, cmd: ["node", `gate-${i}.mjs`] }));
     steps[2].prerequisiteForLater = true;
-    steps[4].env = { ROOT: "/checkout/a/x" }; steps[6].selfSkipsWithout = "DATABASE_URL"; steps[7].surface = /REPORTED, not fatal/; steps[8].needsNativeBuild = true;
+    steps[4].env = { ROOT: "/checkout/a/x" }; steps[6].selfSkipsWithout = "DATABASE_URL"; steps[7].surface = /REPORTED, not fatal/; steps[8].needsNativeBuild = true; steps[9].inconclusiveExit = 3;
     const plan = SLICE.planOf(steps, "/checkout/a"), count = 4;
     const full = (mutate = (r) => r) => [1, 2, 3, 4].map((k) => mutate(SLICE.sliceRecord({ slice: { index: k, count }, checkout: sha("a"), prHead: sha("b"), plan,
       steps: SLICE.expectedSequence(plan, { index: k, count }).map(([index, role]) => [index, role, "ok", 0]) }), k)).filter(Boolean);
@@ -1933,6 +1933,17 @@ git() {
       nonpass.ok && nonpass.counts["skipped-db"] === 1 && nonpass.counts.reported === 1 && nonpass.counts.unavailable === 1 && nonpass.counts.ok === 7, JSON.stringify(nonpass));
     const unverified = judge(full((r) => ({ ...r, steps: r.steps.map((row) => (row[0] === 7 && row[1] === "owned" ? [7, "owned", "unverified", 0] : row)) })));
     ok("slices: a step that declares a surface may be recorded unverified, and is counted as that", unverified.ok && unverified.counts.unverified === 1);
+    // INCONCLUSIVE (owner ruling 2026-11-23, PR #2604): only a step declaring inconclusiveExit, only with exactly
+    // that exit code, and counted as its own status — preflight's aggregate prints NOT PASSED and exits 3 for it.
+    const inconc = judge(full((r) => ({ ...r, steps: r.steps.map((row) => (row[0] === 9 && row[1] === "owned" ? [9, "owned", "inconclusive", 3] : row)) })));
+    ok("slices: a step that declares inconclusiveExit 3 may be recorded inconclusive with exit 3, counted as that (never as ok)", inconc.ok && inconc.counts.inconclusive === 1 && inconc.counts.ok === 9, JSON.stringify(inconc));
+    refused("an inconclusive recorded with exit 0 is refused (it can never look like a pass)", full((r) => ({ ...r, steps: r.steps.map((row) => (row[0] === 9 && row[1] === "owned" ? [9, "owned", "inconclusive", 0] : row)) })), /recorded inconclusive with exit 0/);
+    refused("an ordinary gate recorded inconclusive is refused", full((r, k) => (k === 1 ? { ...r, steps: r.steps.map((row) => (row[0] === 1 ? [1, "owned", "inconclusive", 3] : row)) } : r)), /which this step does not declare it can be/);
+    for (const badCode of [0, 1, "3", 126]) {
+      let threw = false;
+      try { SLICE.planOf(steps.map((st, i) => (i === 9 ? { ...st, inconclusiveExit: badCode } : st)), "/checkout/a"); } catch { threw = true; }
+      ok(`slices: a plan declaring inconclusiveExit ${JSON.stringify(badCode)} is refused (1 is FAILED, 0 is a pass)`, threw);
+    }
     // No record can talk an ordinary gate out of running: every owned row of an unmarked step
     // rewritten to a non-pass must lose the verdict, whichever non-pass it claims.
     for (const status of ["skipped", "unavailable", "skipped-db", "reported", "unverified"]) {

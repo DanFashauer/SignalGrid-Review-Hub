@@ -13,7 +13,8 @@
 // "green preflight" means "CI will be green".
 import { spawnSync } from "node:child_process";
 import { freeE2ePorts } from "./lib/e2e-ports.mjs";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { performance } from "node:perf_hooks";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { uncoveredLines } from "./lib/ci-jobs.mjs";
@@ -470,7 +471,9 @@ const STEPS = [
   // is evidence of freshness, and that every copy that stays local says why.
   { name: "Freshness-divergence self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-freshness-divergence.mjs", "--self-test"] },
   { name: "Freshness divergence (one future/age rule, one body; exemptions REPORTED)", cmd: ["node", "scripts/check-freshness-divergence.mjs"] },
-  { name: "CI liveness (a sweep that stops running must fail a build; self-tested)", cmd: ["node", "scripts/check-ci-liveness.mjs"] },
+  // On a pull_request event a dark sweep is REPORTED, not fatal (gate audit 2026-11-23: another workflow's clock);
+  // fatal on the mainline push and the schedule. `surface` keeps a reported or unchecked run out of the "ok" column.
+  { name: "CI liveness (a sweep that stops running must fail a build; self-tested)", cmd: ["node", "scripts/check-ci-liveness.mjs"], surface: /^(?:REPORTED — |\s*· NOT CHECKED — )/ },
   // Every `schedule:` workflow names what would notice it STOPPED, or carries a dated exemption
   // with a reason (sre roster item; row 53's follow-on). Static: reads YAML + the registry only.
   { name: "Scheduled-workflow liveness self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-scheduled-workflow-liveness.mjs", "--self-test"] },
@@ -655,7 +658,10 @@ const STEPS = [
   { name: "Raise-hand visible clause: hidden or spliced text never satisfies the contract (brain build #2538)", cmd: ["node", "scripts/mac/local-brain/test/raise-hand-visible-clause.test.mjs"] },
   // Raised hands (owner, 2026-09-23: "agents never raise their hand when they get stuck").
   // Fails only when a stall is past 3x its limit with NO hand raised; overdue hands are reported.
-  { name: "Raised hands (nothing stuck past its limit without a hand raised)", cmd: ["node", "scripts/raised-hands.mjs", "--check"] },
+  // --warn (gate audit 2026-11-23): a stall is another lane's clock, and this step failed every PR's
+  // Mac slice 4 on a heartbeat nobody on the PR owned. Stalls are REPORTED here (the `surface` names
+  // them); register integrity still fails; the fatal form runs hourly in raised-hands.yml `stall-gate`.
+  { name: "Raised hands (nothing stuck past its limit without a hand raised)", cmd: ["node", "scripts/raised-hands.mjs", "--check", "--warn"], surface: /WARN \(fatal on the hourly raised-hands schedule\)/ },
   { name: "Raised hands self-test (the gate can actually fail)", cmd: ["node", "scripts/raised-hands.mjs", "--self-test"] },
   // Owner, 2026-11-22: the Mac locked up (Chrome relaunch loop) while local builds stopped as
   // "model call failed". host-health makes a starved host a stated cause in the tick heartbeat.
@@ -812,8 +818,16 @@ const STEPS = [
   // One CLEAN collapsed pair fails the run. Its BENCH-RECORD line is echoed after the verdict (see the step loop).
   {
     name: "Decision-throughput saturation gate (bench)",
-    cmd: ["pnpm", "run", "bench:decision-throughput", "--", "--seconds=2"],
+    // --host-starved=report (gate audit 2026-11-23; owner ruling on PR #2604): every preflight host is shared, and a
+    // slot that never measured clean is the host's state, not the code's. That run exits 3 = INCONCLUSIVE: preflight
+    // keeps going, then ends "NOT PASSED" with exit 3 — never 0, so DR-037 can never read it as a pass. A clean
+    // collapse, the floor and determinism stay exit 1 (FAILED). A rerun on a quieter host clears an inconclusive.
+    cmd: ["pnpm", "run", "bench:decision-throughput", "--", "--seconds=2", "--host-starved=report"],
+    inconclusiveExit: 3,
   },
+  // Holds the three gate-audit demotions (2026-11-23) from both sides: reported on PRs, still fatal on
+  // mainline/schedule, and the bench's report mode never swallowing a clean collapse (driven for real).
+  { name: "Blocking scope (clock- and host-dependent gates report on PRs and still block on mainline/schedule)", cmd: ["node", "scripts/check-blocking-scope.mjs"] },
   // Mirrors the supply-chain job's "SBOM is committed and up to date" gate:
   // regenerate the CycloneDX SBOM and fail if it drifted (e.g. a new dependency
   // was added but the committed SBOM wasn't regenerated). `git ls-files --error-unmatch`
@@ -905,6 +919,11 @@ if (process.argv.includes("--aggregate")) {
   }
   const named = (status) => slicePlan.filter((_, index) => records.some((r) => r.steps.some((row) => row[0] === index && row[1] === "owned" && row[2] === status))).map((step) => step.name);
   console.log(`  every one of the ${verdict.total} steps is accounted for exactly once across ${count} slices: ${Object.entries(verdict.counts).map(([k, v]) => `${v} ${k}`).join(", ")}`);
+  if ((verdict.counts.inconclusive ?? 0) > 0) {
+    for (const name of named("inconclusive")) console.error(`  · INCONCLUSIVE: ${name}`);
+    console.error(`\nPreflight NOT PASSED — ${verdict.counts.inconclusive} step(s) INCONCLUSIVE across ${count} slices (nothing failed; this is not a pass).`);
+    process.exit(3);
+  }
   console.log(`\nPreflight PASSED — everything it runs is green (${count} slices, aggregated).`);
   // The same caveats plain preflight prints WITH its verdict: a step that did not verify, did not
   // run or could not run is named here, never folded into the green count.
@@ -954,11 +973,17 @@ for (const step of STEPS) {
   // Off CI, playwright.config.ts reuses any server already on its port, so a concurrent preflight would test the
   // other tree's build. Each E2E run gets its own free ports unless the caller pinned them (scripts/lib/e2e-ports.mjs).
   const portEnv = step.freeE2ePorts ? await freeE2ePorts(process.env) : {};
+  const stepStart = performance.now();
   const r = spawnSync(bin, args, {
     cwd: repo,
     encoding: "utf8",
     env: { ...process.env, ...portEnv, ...(step.env ?? {}) },
   });
+  // Opt-in per-step wall time (PREFLIGHT_TIMINGS=<file>, one JSON line per step) — what the gate audit
+  // (docs/agent/GATE_AUDIT_2026-11-23.md) was measured with. Off by default; it never changes a verdict.
+  if (process.env.PREFLIGHT_TIMINGS) {
+    appendFileSync(process.env.PREFLIGHT_TIMINGS, JSON.stringify({ index: stepIndex, name: step.name, exit: r.status, ms: Math.round(performance.now() - stepStart) }) + "\n");
+  }
   const combined = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   // A step may emit public-safe figures as `BENCH-RECORD {json}` lines (the decision-throughput bench does). They
   // are echoed after the verdict, pass or fail, so the numbers survive in the CI artifacts that keep this log; the
@@ -988,6 +1013,15 @@ for (const step of STEPS) {
     sliceRows.push([stepIndex, "prelude", "failed", r.status ?? 1]);
     failed = step.name;
     break;
+  }
+  if (step.inconclusiveExit !== undefined && r.status === step.inconclusiveExit) {
+    // INCONCLUSIVE (owner ruling 2026-11-23): not failed, not passed. The run continues so every other step still
+    // gets its verdict, and the final line is NOT PASSED with exit 3 — a code no lander may read as a pass.
+    const line = combined.split("\n").find((l) => l.startsWith("INCONCLUSIVE — "))?.trim() ?? `exit ${r.status}`;
+    console.log(`INCONCLUSIVE — not passed: ${line}`);
+    echoRecords();
+    results.push({ name: step.name, status: "inconclusive", line, exit: r.status });
+    continue;
   }
   if (c.verdict === "skipped-env") {
     console.log(`SELF-SKIPPED (${step.selfSkipsWithout} unset — not run, not passed)`);
@@ -1043,6 +1077,7 @@ for (const r of results) {
     : r.status === "skipped-db" ? ` (SELF-SKIPPED — ${r.env} unset; not run, not passed)`
     : r.status === "unverified" ? ` (NOT VERIFIED — ${r.line})`
     : r.status === "reported" ? ` (REPORTED — ${r.line})`
+    : r.status === "inconclusive" ? ` (INCONCLUSIVE — not passed: ${r.line})`
     : "";
   console.log(`  ${mark} ${r.name}${note}`);
 }
@@ -1051,7 +1086,7 @@ if (slice) {
   // A SLICE IS A SUBSET. It writes its record and stops here: the verdict line below is never
   // reached in slice mode, pass or fail. Only `--aggregate` may say the list passed.
   const indexOf = new Map(slicePlan.map((entry) => [entry.name, entry.index]));
-  for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, 0]);
+  for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, r.status === "inconclusive" ? r.exit : 0]);
   sliceRows.sort((a, b) => a[0] - b[0]);
   writeFileSync(argAfter("--slice-record"), JSON.stringify(sliceRecord({ slice, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, plan: slicePlan, steps: sliceRows })) + "\n");
   const owned = sliceRows.filter((row) => row[1] === "owned").length;
@@ -1065,6 +1100,14 @@ if (slice) {
 if (failed) {
   console.error(`\nPreflight FAILED at: ${failed}. Fix before pushing.`);
   process.exit(1);
+}
+const inconclusive = results.filter((r) => r.status === "inconclusive");
+if (inconclusive.length > 0) {
+  // Owner ruling 2026-11-23 (PR #2604): an inconclusive measurement is not evidence either way, so the run is NOT
+  // PASSED and exits 3. Nothing failed; a rerun on a host that is not starved clears it.
+  console.error(`\nPreflight NOT PASSED — ${inconclusive.length} step(s) INCONCLUSIVE (nothing failed; this is not a pass — rerun on a quieter host):`);
+  for (const r of inconclusive) console.error(`  · ${r.name}\n      ${r.line}`);
+  process.exit(3);
 }
 // "Safe to push" was an overstatement, and it was believed. The sentence that used
 // to sit here said "This harness mirrors THREE of the six CI jobs; the other three

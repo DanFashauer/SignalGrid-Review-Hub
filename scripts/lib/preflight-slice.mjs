@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 export const RECORD_VERSION = 1;
 /** Every field a STEPS entry may carry. An unknown field is refused, not silently left out of
  *  the hash: a field that changes what runs or how it is judged must change the plan. */
-const STEP_FIELDS = new Set(["name", "cmd", "env", "heavy", "needsNativeBuild", "selfSkipsWithout", "surface", "prerequisiteForLater", "freeE2ePorts"]);
+const STEP_FIELDS = new Set(["name", "cmd", "env", "heavy", "needsNativeBuild", "selfSkipsWithout", "surface", "prerequisiteForLater", "freeE2ePorts", "inconclusiveExit"]);
 /** A non-pass is accepted only where the STEP'S OWN DECLARATION allows it, exactly as plain
  *  preflight can only produce it there (scripts/lib/preflight-verdict.mjs and the runner's two
  *  skips). A record cannot talk an ordinary gate into "unavailable" or "self-skipped".
@@ -32,6 +32,9 @@ export function statusAllowed(status, step) {
   if (status === "reported" || status === "unverified") return step.surface !== null;
   if (status === "skipped-db") return step.selfSkipsWithout !== null;
   if (status === "unavailable") return step.needsNativeBuild === true;
+  // INCONCLUSIVE (owner ruling 2026-11-23, PR #2604): a step that declares an `inconclusiveExit` code
+  // may end with exactly that code; it is never a pass, and the aggregate says NOT PASSED for it.
+  if (status === "inconclusive") return Number.isInteger(step.inconclusiveExit);
   return false;
 }
 
@@ -81,8 +84,15 @@ export function planOf(steps, repo) {
       heavy: flag("heavy"), needsNativeBuild: flag("needsNativeBuild"), prerequisiteForLater: flag("prerequisiteForLater"), freeE2ePorts: flag("freeE2ePorts"),
       selfSkipsWithout: step.selfSkipsWithout === undefined ? null : text(step.selfSkipsWithout, `step ${index} selfSkipsWithout`),
       surface,
+      ...(step.inconclusiveExit === undefined ? {} : { inconclusiveExit: inconclusiveCode(step.inconclusiveExit, index) }),
     };
   });
+}
+
+/** An `inconclusiveExit` is a single non-zero code other than 1 (1 is FAILED); anything else is refused. */
+function inconclusiveCode(value, index) {
+  if (!Number.isInteger(value) || value <= 1 || value > 125) refuse(`step ${index} inconclusiveExit must be an integer 2..125`);
+  return value;
 }
 
 export const planHash = (plan) => createHash("sha256").update(JSON.stringify(plan)).digest("hex");
@@ -166,9 +176,9 @@ export function aggregate({ records, plan, count, checkout, prHead, attempt, job
       if (ran.has(index)) { problems.push(`${label} was also run by slice ${ran.get(index)}`); break; }
       ran.set(index, k);
       if (status === "failed") { problems.push(`${label} FAILED (exit ${exit})`); break; }
-      if (!["ok", "reported", "unverified", "skipped-db", "unavailable", "skipped"].includes(status)) { problems.push(`${label} has an unknown status ${JSON.stringify(status)} (exit ${exit})`); break; }
+      if (!["ok", "reported", "unverified", "skipped-db", "unavailable", "skipped", "inconclusive"].includes(status)) { problems.push(`${label} has an unknown status ${JSON.stringify(status)} (exit ${exit})`); break; }
       if (!statusAllowed(status, plan[index])) { problems.push(`${label} is recorded ${status}, which this step does not declare it can be — an ordinary gate is run and passes, or the slice fails`); break; }
-      if (exit !== 0) { problems.push(`${label} is recorded ${status} with exit ${exit}`); break; }
+      if (status === "inconclusive" ? exit !== plan[index].inconclusiveExit : exit !== 0) { problems.push(`${label} is recorded ${status} with exit ${exit}`); break; }
       counts[status] = (counts[status] ?? 0) + 1;
     }
   }

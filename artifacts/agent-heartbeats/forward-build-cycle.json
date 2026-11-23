@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T02:10:42.581Z",
-  "result": "acted: integration #2578 re-qualified (0cffc858, tick hand + heartbeats), Mac slices 3/4 green, landing next; #2550 re-qualifying on top; dispatched: #2583 cloud build, #2542b, capability-index, mac-ci-skip-drafts, qualification-lease (brain successor e1770a5e), gate audit (owner ask 02:00Z); in flight H/S/O = 0/9/4, over cap, no refill from backlog; landed this fire: none yet; sub-brains: not read; owner queue: none | blocker: Mac host memory (swap 89% peak 02:03Z), dispatcher admits while limited, mac-lane-tick silent since 16:02Z"
+  "firedAt": "2026-11-23T16:16:01.049Z",
+  "result": "acted: opened #2620 (P2 on #2594; Codex P2 fixed locally cf6d0b7e, pushing after gates); dispatched preflight-remeasure-inconclusive (judgment) and #2616 fix applier (judgment); in flight H/S/O = 0/0/4 (B1 #2616, B2 #2617, applier, remeasure); no refill: landing is the bottleneck (#2617 awaits owner CodeQL decision + Mac bench inconclusive; one landing per window); sub-brains: signalgrid-mcp not readable from this session's repo scope; owner queue: #2617 CodeQL alerts 285-289"
 }

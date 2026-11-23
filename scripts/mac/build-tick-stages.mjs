@@ -1855,8 +1855,8 @@ git() {
       && /mcp-verify\npnpm:run verify:all --require-mcp\nteardown\n$/.test(readFileSync(events, "utf8")), `${mcp.status} ${mcp.stderr}`);
     const pin = "24eff86a940099e0725d474d1d5520bfbc71d368";
     // runSteps: the PR workflow has the one owning heavy step (run by each slice) and the
-    // aggregate's step, which runs no gate; the nightly workflow still has exactly one.
-    for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 2], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
+    // aggregate's two steps (the draft refusal and the verdict), which run no gate; the nightly workflow still has exactly one.
+    for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 3], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
       const workflow = readFileSync(join(HERE, "../../.github/workflows", file), "utf8");
       const owns = (text) => new RegExp(`^    timeout-minutes: ${total}$`, "m").test(text)
         && text.includes(`bash scripts/mac/ci-host-verification.sh ${pin} ${admission} ${work} <<'CI_CHAIN'`)
@@ -1867,6 +1867,22 @@ git() {
       ok(`CI ${file} puts the complete heavy chain in one owning step with separate admission/work bounds`, owns(workflow)
         && !owns(workflow.replace("bash scripts/mac/ci-host-verification.sh", "bash unguarded.sh")));
     }
+  });
+
+  guard2(ok, "mac-runner-auto: a draft PR runs no macOS slice and can never produce a Mac-green aggregate", () => {
+    const text = readFileSync(join(HERE, "../../.github/workflows/mac-runner-auto.yml"), "utf8");
+    const slices = text.slice(text.indexOf("  pr-mac-slices:"), text.indexOf("  pr-mac-checks:"));
+    const agg = text.slice(text.indexOf("  pr-mac-checks:"), text.indexOf("  nightly-both:"));
+    const draftStep = agg.indexOf("if: github.event.pull_request.draft");
+    ok("draft: the pull_request trigger names ready_for_review (marking ready starts the Mac check)",
+      /types: \[opened, synchronize, reopened, ready_for_review\]/.test(text) && !/converted_to_draft/.test(text));
+    ok("draft: the slices skip drafts", /^    if: github\.event_name == 'pull_request' && !github\.event\.pull_request\.draft$/m.test(slices));
+    ok("draft: the aggregate still RUNS on a draft (a skipped required check reads as passing)",
+      /^    if: always\(\) && github\.event_name == 'pull_request'$/m.test(agg) && !/^    if:.*draft/m.test(agg));
+    ok("draft: the aggregate's FIRST step fails a draft, before any verdict step",
+      draftStep > 0 && draftStep < agg.indexOf("actions/checkout") && /exit 1/.test(agg.slice(draftStep, agg.indexOf("actions/checkout")))
+      && /draft: Mac check not run/.test(agg));
+    ok("draft: the aggregate verdict still reads the slice jobs' result (skipped is refused)", /--jobs-result "\$SLICE_JOBS_RESULT"/.test(agg));
   });
 
   guard2(ok, "preflight slices: one list, four machines, one verdict", () => {

@@ -130,6 +130,7 @@ const STEPS = [
   { name: "Local worker task-selector proofs", cmd: ["node", "scripts/mac/local-brain/test/task-selector.test.mjs"] },
   { name: "Local worker task-selector C0 regressions", cmd: ["node", "scripts/mac/local-brain/test/task-selector-control-scope.test.mjs"] },
   { name: "Entry identity: a query or fragment import is never the entry (#2185)", cmd: ["node", "scripts/mac/local-brain/test/entry-guard-url.test.mjs"] },
+  { name: "Preflight verdict: indented unread diagnostic stays unverified (#2583)", cmd: ["node", "scripts/mac/local-brain/test/preflight-verdict-indent.test.mjs"] },
   { name: "Local worker task-selector C0 proof envelope", cmd: ["node", "scripts/check-local-worker-task-selector-proof.mjs"] },
   { name: "Local worker proof-policy proofs", cmd: ["node", "scripts/mac/local-brain/test/proof-policy.test.mjs"] },
   { name: "Local worker route-runner proofs (queue -> local LLM -> local sessions -> cloud, fail-closed)", cmd: ["node", "scripts/mac/local-brain/test/route-runner.test.mjs"] },
@@ -666,6 +667,8 @@ const STEPS = [
   // "model call failed". host-health makes a starved host a stated cause in the tick heartbeat.
   { name: "Mac host-health self-test (pressure, Chrome runaway and unknown all refuse; tick line stays coarse)", cmd: ["node", "scripts/mac/host-health.mjs", "--self-test"] },
   { name: "Build tick host gate: no local-model build starts on a host host-health does not call fit (self-tested)", cmd: ["node", "scripts/check-build-tick-host-gate.mjs", "--self-test"] },
+  // Owner, 2026-11-22: keep the Mac lane awake. Opt-in launchd caffeinate agent; split from #2550 (review 6014937235).
+  { name: "Keep-awake installer: --status reports absence only on launchctl's exact not-found answer, and a failed plist write never reaches launchctl (self-tested)", cmd: ["node", "scripts/check-keep-awake-installer.mjs", "--self-test"] },
   // Objective loop (DR-056 §5 pre-authorized; appended after #1019 landed, BUILD_BACKLOG row
   // "Register objective-loop --check"). The committed shared task state must be well-formed,
   // derived against the declared objective, and never stall silently (DR-054).
@@ -866,6 +869,7 @@ const STEPS = [
   { name: "Shared build-regression runner self-test (hash, case-count, counter-forgery, symlink and discovery defects must fail)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--self-test"] },
   { name: "Changed regression targets vs canonical (shared runner; an empty diff is not proof a build's regression ran)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--changed", "--base-optional"] },
   { name: "Local-brain regression suite (shared runner; every tracked build regression keeps running after it lands)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--suite", "scripts/mac/local-brain/test"] },
+  { name: "scripts/lib regression suite (shared runner; every tracked scripts/lib test keeps running after it lands)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--suite", "scripts/lib"] },
 ];
 
 // Is the native web build structurally impossible here? Derived from the committed

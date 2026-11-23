@@ -117,6 +117,9 @@ jobs:
       - name: Local-brain regression suite (shared runner; every tracked build regression keeps running after it lands)
         run: node scripts/check-local-build-regressions.mjs --suite scripts/mac/local-brain/test
 
+      - name: scripts/lib regression suite (shared runner; every tracked scripts/lib test keeps running after it lands)
+        run: node scripts/check-local-build-regressions.mjs --suite scripts/lib
+
       - name: Invariant review self-test (a default-less switch / stray clock read must fail)
         run: node scripts/review-invariants.mjs --self-test
       - name: Invariant review (fail-closed / determinism / Assist / truth)
@@ -700,6 +703,8 @@ jobs:
         run: node scripts/mac/host-health.mjs --self-test
       - name: "Build tick host gate: no local-model build starts on a host host-health does not call fit (self-tested)"
         run: node scripts/check-build-tick-host-gate.mjs --self-test
+      - name: "Keep-awake installer: --status reports absence only on launchctl's exact not-found answer, and a failed plist write never reaches launchctl (self-tested)"
+        run: node scripts/check-keep-awake-installer.mjs --self-test
       # DR-056 §5: the shared objective state is gated where the raised-hands register is.
       - name: Objective loop state (well-formed, derived against the declared objective, nothing stalls silently)
         run: node scripts/objective-loop.mjs --check
@@ -748,6 +753,8 @@ jobs:
         run: node scripts/mac/local-brain/test/task-selector-control-scope.test.mjs
       - name: "Entry identity: a query or fragment import is never the entry (#2185)"
         run: node scripts/mac/local-brain/test/entry-guard-url.test.mjs
+      - name: "Preflight verdict: indented unread diagnostic stays unverified (#2583)"
+        run: node scripts/mac/local-brain/test/preflight-verdict-indent.test.mjs
       - name: "Local worker task-selector C0 proof envelope"
         run: node scripts/check-local-worker-task-selector-proof.mjs
       - name: "Local worker proof-policy proofs"

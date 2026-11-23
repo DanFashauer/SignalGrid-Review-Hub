@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T16:11:42.582Z",
-  "result": "acted: landed #2543 (f1378ce3, carrying #2541 and the steward heartbeat); dispatched B5 (build) raise-hand hidden containers; batch d #2545 fixed for review P2 (retry loop now driven by self-test), re-gating on 4b609646; in flight H/S/O = 0/1/0; sub-brains: not read, other repositories are outside this session's GitHub scope; owner queue: none new"
+  "firedAt": "2026-11-23T02:10:42.581Z",
+  "result": "acted: integration #2578 re-qualified (0cffc858, tick hand + heartbeats), Mac slices 3/4 green, landing next; #2550 re-qualifying on top; dispatched: #2583 cloud build, #2542b, capability-index, mac-ci-skip-drafts, qualification-lease (brain successor e1770a5e), gate audit (owner ask 02:00Z); in flight H/S/O = 0/9/4, over cap, no refill from backlog; landed this fire: none yet; sub-brains: not read; owner queue: none | blocker: Mac host memory (swap 89% peak 02:03Z), dispatcher admits while limited, mac-lane-tick silent since 16:02Z"
 }

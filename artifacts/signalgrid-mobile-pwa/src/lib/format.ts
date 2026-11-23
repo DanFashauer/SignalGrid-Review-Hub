@@ -7,6 +7,8 @@ import { formatDistanceToNow } from "date-fns";
  */
 export function formatRate(fraction: number | undefined): string {
   if (fraction === undefined || !Number.isFinite(fraction)) return "–";
+  // A fraction outside 0..1 is malformed metric input, not a measurement: never clamp it.
+  if (fraction < 0 || fraction > 1) return "–";
   return `${(fraction * 100).toFixed(1)}%`;
 }
 

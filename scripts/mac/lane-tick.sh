@@ -1030,6 +1030,17 @@ def need(ok):
     if not ok:
         raise Refusal()
 
+def same_identity(stored, live):
+    # A STORED identity against a FRESH stat. macOS assigns st_dev when a volume is mounted, so it
+    # can change across a reboot while the file is unchanged (same path, same inode). Records keep
+    # 'dev', but a stored-vs-live comparison ignores it and compares every other field exactly:
+    # path, ino, sha256, bytes, mode, uid. The key sets must still match, and nested reference maps
+    # (dependency_refs) follow the same rule. Never used for same-run comparisons of one open file.
+    if isinstance(stored, dict) and isinstance(live, dict):
+        return (set(stored) == set(live)
+                and all(same_identity(stored[key], live[key]) for key in stored if key != 'dev'))
+    return type(stored) is type(live) and stored == live
+
 def account_home():
     return Path(pwd.getpwuid(UID).pw_dir)
 
@@ -1152,9 +1163,9 @@ def need_sourced_host_helper():
 
 def need_source_pins(intent):
     # The publisher, this tick and every declared dependency are still the bytes the intent recorded.
-    need(read_file(PUBLISHER.resolve(strict=True), private=False)[1] == intent['publisher_ref'])
-    need(read_file(TICK_SOURCE, private=False)[1] == intent['tick_ref'])
-    need(dependency_refs() == intent['dependency_refs'])
+    need(same_identity(intent['publisher_ref'], read_file(PUBLISHER.resolve(strict=True), private=False)[1]))
+    need(same_identity(intent['tick_ref'], read_file(TICK_SOURCE, private=False)[1]))
+    need(same_identity(intent['dependency_refs'], dependency_refs()))
 
 def activation():
     state = canonical_directory(RAW_STATE)
@@ -1191,7 +1202,7 @@ def custody(state, active_ref):
          and anchor.get('activation_sha256') == active_ref['sha256'])
     for name, path in (('state', state), ('mirror', mirror), ('attempts', attempts)):
         st = directory(path)
-        need(anchor.get(name) == {'path': str(path), 'dev': st.st_dev, 'ino': st.st_ino})
+        need(same_identity(anchor.get(name), {'path': str(path), 'dev': st.st_dev, 'ino': st.st_ino}))
     return mirror, attempts
 
 def need_inert_worktree_config(prefix, env):
@@ -1284,7 +1295,7 @@ def preparation_custody(state, active, active_ref):
     paths = {'preparations': state / 'preparations', 'preparation_mirror': mirror / 'preparations'}
     for name, path in paths.items():
         st = directory(path)
-        need(anchor.get(name) == {'path': str(path), 'dev': st.st_dev, 'ino': st.st_ino})
+        need(same_identity(anchor.get(name), {'path': str(path), 'dev': st.st_dev, 'ino': st.st_ino}))
     return paths['preparation_mirror'], paths['preparations']
 
 def preparation_jobs(active):
@@ -1297,7 +1308,7 @@ def preparation_intent(state, active, job, active_ref):
     intent, _ = read_json(preparations / job / 'intent.json')
     need(item == intent and intent.get('format') == 'signalgrid-brain-privacy-preparation-intent/v1'
          and intent.get('job_id') == job and intent.get('activation_ref', {}).get('sha256') == active_ref['sha256']
-         and intent.get('attempt_identity') == {'dev': st.st_dev, 'ino': st.st_ino})
+         and same_identity(intent.get('attempt_identity'), {'dev': st.st_dev, 'ino': st.st_ino}))
     return preparations / job, intent
 
 def consumed_claim(mirror_file, attempt, job, *, preparation):
@@ -1315,7 +1326,7 @@ def consumed_claim(mirror_file, attempt, job, *, preparation):
          and re.fullmatch(r'[0-9a-f]{64}', ref['sha256']) is not None)
     if preparation:
         need(intent.get('format') == 'signalgrid-brain-privacy-preparation-intent/v1'
-             and intent.get('attempt_identity') == {'dev': st.st_dev, 'ino': st.st_ino})
+             and same_identity(intent.get('attempt_identity'), {'dev': st.st_dev, 'ino': st.st_ino}))
     else:
         need(intent.get('format') == 'signalgrid-brain-publication-intent/v1')
 
@@ -1338,7 +1349,7 @@ def prepared_request(attempt, intent):
          and 'started_receipt_error' in terminal and terminal['started_receipt_error'] is None)
     raw, raw_ref = read_file(attempt / 'stdout.raw')
     _, err_ref = read_file(attempt / 'stderr.raw')
-    need(len(raw) <= 1048576 and raw_ref == terminal.get('stdout_ref') and err_ref == terminal.get('stderr_ref'))
+    need(len(raw) <= 1048576 and same_identity(terminal.get('stdout_ref'), raw_ref) and same_identity(terminal.get('stderr_ref'), err_ref))
     need_source_pins(intent)
     lines = raw.decode('utf-8', errors='strict').splitlines()
     values = []
@@ -1573,7 +1584,7 @@ def verify_publication(attempt, intent):
              and terminal.get('started_receipt_error') is None)
         stdout_bytes, stdout_ref = read_file(attempt / 'stdout.raw')
         _, stderr_ref = read_file(attempt / 'stderr.raw')
-        need(stdout_ref == terminal.get('stdout_ref') and stderr_ref == terminal.get('stderr_ref'))
+        need(same_identity(terminal.get('stdout_ref'), stdout_ref) and same_identity(terminal.get('stderr_ref'), stderr_ref))
         lines = stdout_bytes.decode('utf-8', errors='strict').splitlines()
         marker = 'SIGNALGRID_PUBLICATION_FACTS '
         facts = [json.loads(line[len(marker):]) for line in lines if line.startswith(marker)]

@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import vm from "node:vm";
 import { classifyStep, readStepReports } from "../../../lib/preflight-verdict.mjs";
 import { checkOutcome } from "../../../raised-hands.mjs";
 import { registeredSteps, registeredProofs } from "../../../check-launch-proof-bindings.mjs";
+import { ratchetObject, serializeRatchet } from "../../../check-claim-inventory-anchors.mjs";
+import { scratchGitEnv, scratchGitOk } from "../../../lib/scratch-git.mjs";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const source = readFileSync(new URL("../../../preflight.mjs", import.meta.url), "utf8");
@@ -51,13 +55,13 @@ async function nativeExcludedListing(steps) {
   return stdout;
 }
 
-async function produce(steps) {
+async function produce(steps, { execute = spawnSync, admit = () => {} } = {}) {
   const context = {
     STEPS: steps, results: [], failed: null, slice: null, slicePlan: null,
     quick: false, nativeExclusion: { excluded: false }, sliceRows: [], repo: root,
-    classifyStep, ensureCloudQualificationLease: () => {},
+    classifyStep, ensureCloudQualificationLease: admit,
     // Only this deterministic Node fixture runs. No full entrypoint or benchmark worker.
-    spawnSync, process: { env: {}, stdout: { write: () => {} } },
+    spawnSync: execute, process: { env: {}, stdout: { write: () => {} } },
     console: { log: () => {}, error: () => {} },
   };
   const c = vm.createContext(context);
@@ -194,3 +198,87 @@ test("strict refusal stops the actual producer before later expensive work", asy
   assert.equal(p.failed, strict.name);
   assert.equal(p.results.length, 0);
 });
+
+const earlySourceCommands = [
+  ["node", "scripts/check-shell.mjs"],
+  ["node", "scripts/gen-claim-inventory-md.mjs", "--check"],
+  ["node", "scripts/gen-claim-inventory-md.mjs", "--self-test"],
+  ["node", "scripts/check-claim-inventory-anchors.mjs"],
+  ["node", "scripts/check-claim-inventory-anchors.mjs", "--self-test"],
+  ["node", "scripts/check-cited-paths.mjs"],
+  ["node", "scripts/check-cited-paths.mjs", "--self-test"],
+  ["node", "scripts/check-stamp-citations.mjs"],
+  ["node", "scripts/check-stamp-citations.mjs", "--self-test"],
+  ["node", "scripts/check-cited-commands.mjs"],
+  ["node", "scripts/check-cited-commands.mjs", "--self-test"],
+];
+const commandKey = (cmd) => cmd.join("\0");
+function liveSteps() {
+  const r = spawnSync(process.execPath, [root + "/scripts/preflight.mjs", "--list-steps"], { cwd: root, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
+  assert.equal(r.status, 0, r.stderr);
+  const line = r.stdout.split("\n").filter((l) => l.trim() !== "").pop();
+  readStepReports(r.stdout, registeredSteps(source));
+  return JSON.parse(line);
+}
+
+test("actual registered source gates precede cleanup and successful prefix admits later work", async () => {
+  const steps = liveSteps(), calls = [];
+  const cleanup = steps.find((s) => s.cmd.includes("scripts/mac/free-test-port.sh"));
+  assert(cleanup);
+  let admissions = 0;
+  const p = await produce(steps, {
+    admit: () => { admissions++; },
+    execute: (bin, args) => {
+      const cmd = [bin, ...args]; calls.push(cmd);
+      // Stop at the first later command; no cleanup or heavy worker executes.
+      return { status: commandKey(cmd) === commandKey(cleanup.cmd) ? 1 : 0, stdout: "fixture", stderr: "" };
+    },
+  });
+  assert.equal(admissions, 1);
+  assert.equal(p.failed, cleanup.name);
+  assert.deepEqual(calls, [["node", "scripts/raised-hands.mjs", "--check"], ...earlySourceCommands, cleanup.cmd]);
+  assert.equal(p.results.length, earlySourceCommands.length + 1);
+});
+
+for (const kind of ["missing ShellCheck", "stale claim citation"]) {
+  test(`real ${kind} refuses the actual registered producer before any later command`, async () => {
+    const own = mkdtempSync(join(tmpdir(), "preflight-source-refusal-"));
+    try {
+      const steps = liveSteps(), calls = [];
+      const target = kind === "missing ShellCheck" ? earlySourceCommands[0] : earlySourceCommands[3];
+      let run;
+      if (kind === "missing ShellCheck") {
+        const bin = join(own, "bin"); mkdirSync(bin);
+        const git = spawnSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" });
+        assert.equal(git.status, 0, git.stderr);
+        symlinkSync(git.stdout.trim(), join(bin, "git"));
+        run = () => spawnSync(process.execPath, [join(root, target[1])], { cwd: root, env: { ...process.env, PATH: bin }, encoding: "utf8" });
+      } else {
+        mkdirSync(join(own, "docs/agent"), { recursive: true }); mkdirSync(join(own, "scripts"));
+        writeFileSync(join(own, "README.md"), "fixture claim quotation\n");
+        writeFileSync(join(own, "scripts/preflight.mjs"), "// padding\n".repeat(20) + "fixture cited quotation\n");
+        writeFileSync(join(own, "docs/agent/CLAIM_INVENTORY.json"), JSON.stringify({ rows: [{ file: "README.md", line: "1", claim: '"fixture claim quotation"', action: "keep", evidence: 'scripts/preflight.mjs:1 ("fixture cited quotation")' }] }));
+        const ratchet = "docs/agent/claim-inventory-anchors-ratchet.json";
+        writeFileSync(join(own, ratchet), serializeRatchet(ratchetObject({ absent: [], removeStillPresent: [], absentByFile: {} }, { absent: [] }, { mismatch: [] })));
+        scratchGitOk(own, ["init", "-q"]); scratchGitOk(own, ["add", "--", ratchet]);
+        run = () => spawnSync(process.execPath, [join(root, target[1])], { cwd: own, env: scratchGitEnv(), encoding: "utf8" });
+      }
+      const actual = run();
+      assert.equal(actual.status, 1, actual.stdout + actual.stderr);
+      assert.match(actual.stdout + actual.stderr, kind === "missing ShellCheck" ? /shellcheck is not installed/ : /1 evidence citation\(s\).*more than 10 lines/);
+      const p = await produce(steps, { execute: (bin, args) => {
+        const cmd = [bin, ...args]; calls.push(cmd);
+        return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: "fixture prerequisite satisfied", stderr: "" };
+      } });
+      assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
+      const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check"], ...earlySourceCommands].map(commandKey));
+      assert(calls.every((cmd) => allowed.has(commandKey(cmd))), `later work ran before refusal: ${JSON.stringify(calls.filter((cmd) => !allowed.has(commandKey(cmd))))}`);
+      assert.equal(calls.filter((cmd) => commandKey(cmd) === commandKey(target)).length, 1);
+      if (kind === "stale claim citation") {
+        const fixed = spawnSync(process.execPath, [join(root, target[1]), "--write"], { cwd: own, env: scratchGitEnv(), encoding: "utf8" });
+        assert.equal(fixed.status, 0, fixed.stdout + fixed.stderr);
+        const green = run(); assert.equal(green.status, 0, green.stdout + green.stderr);
+      }
+    } finally { rmSync(own, { recursive: true, force: true }); }
+  });
+}

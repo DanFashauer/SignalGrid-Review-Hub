@@ -662,6 +662,10 @@ const STEPS = [
   // them); register integrity still fails; the fatal form runs hourly in raised-hands.yml `stall-gate`.
   { name: "Raised hands (nothing stuck past its limit without a hand raised)", cmd: ["node", "scripts/raised-hands.mjs", "--check", "--warn"], surface: /WARN \(fatal on the hourly raised-hands schedule\)/ },
   { name: "Raised hands self-test (the gate can actually fail)", cmd: ["node", "scripts/raised-hands.mjs", "--self-test"] },
+  // Owner, 2026-11-22: the Mac locked up (Chrome relaunch loop) while local builds stopped as
+  // "model call failed". host-health makes a starved host a stated cause in the tick heartbeat.
+  { name: "Mac host-health self-test (pressure, Chrome runaway and unknown all refuse; tick line stays coarse)", cmd: ["node", "scripts/mac/host-health.mjs", "--self-test"] },
+  { name: "Build tick host gate: no local-model build starts on a host host-health does not call fit (self-tested)", cmd: ["node", "scripts/check-build-tick-host-gate.mjs", "--self-test"] },
   // Objective loop (DR-056 §5 pre-authorized; appended after #1019 landed, BUILD_BACKLOG row
   // "Register objective-loop --check"). The committed shared task state must be well-formed,
   // derived against the declared objective, and never stall silently (DR-054).

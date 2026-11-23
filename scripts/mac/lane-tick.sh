@@ -444,7 +444,7 @@ heartbeat() {
     function activeOwner() {
       const owner = checkTickOwner(guardRoot, guardToken, shellPid), named = fs.lstatSync(records);
       if (owner.directory !== records || owner.token !== guardToken || owner.shellPid !== Number(shellPid) ||
-          !named.isDirectory() || named.dev !== owner.store.dev || named.ino !== owner.store.ino ||
+          !named.isDirectory() || named.ino !== owner.store.ino || // stored store identity vs live lstat: dev may change across a reboot
           (typeof process.getuid === "function" && named.uid !== process.getuid()) || (named.mode & 0o022)) throw Error("original notification store or owner changed");
       return owner;
     }

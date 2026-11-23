@@ -330,7 +330,7 @@ callerCase('CW14','a retried attempt that already had repair DATA keeps that req
  assert.ok(f.entries().some(e=>e.argv[0]==='request'&&e.argv[3]===next),'the exit-3 retry queues its own request');
  const own=f.cli(['request',f.root,'build',next]);assert.equal(own.status,0,'and that request is valid: '+own.stderr);
  const text=readFileSync(join(SOURCE,'scripts/mac/lane-tick.sh'),'utf8'),a=text.indexOf('# Resolve once before use_tick_worktree'),b=text.indexOf('# An UNCHANGED tick',a);
- const script=join(f.parent,'drain-caller.sh');put(script,`set -u\nDRY=0\nREPO_ROOT=${quote(f.root)}\nsay(){ printf '%s\\n' "$1"; }\n${text.slice(a,b)}\nexit 0\n`);
+ const script=join(f.parent,'drain-caller.sh');put(script,`set -u\nDRY=0\nREPO_ROOT=${quote(f.root)}\nEXECUTION_ROOT=${quote(f.root)}\nTICK_RUNTIME_KIND=mutable\nsay(){ printf '%s\\n' "$1"; }\n${text.slice(a,b)}\nexit 0\n`);
  for(let i=0;i<2;i++)acceptOwned(spawnSync('/bin/bash',[script],{cwd:f.root,env:f.env,encoding:'utf8'}));
  const ids=new Set(f.repairs().map(c=>c.ops[0].id));
  assert.ok(ids.has('repair-build-'+sha('hand-'+cause)),'draining the original request still sends its notice');assert.ok(ids.has('repair-build-'+sha(next.split('/').at(-1))),'the retry request drains too');
@@ -361,7 +361,7 @@ callerCase('CW08','a new unattended normal build hand targets Cloud source inspe
 callerCase('CW09','actual lane tick startup drains one queued request exactly once under its real FD8 owner',f=>{
  const o=original(f,'build',{exit:2,legacy:true});request(f,o);
  const text=readFileSync(join(SOURCE,'scripts/mac/lane-tick.sh'),'utf8'),a=text.indexOf('# Resolve once before use_tick_worktree'),b=text.indexOf('# An UNCHANGED tick',a);assert.ok(a>=0&&b>a);
- const script=join(f.parent,'startup-caller.sh');put(script,`set -u\nDRY=0\nREPO_ROOT=${quote(f.root)}\nsay(){ printf '%s\\n' "$1"; }\n${text.slice(a,b)}\nexit 0\n`);
+ const script=join(f.parent,'startup-caller.sh');put(script,`set -u\nDRY=0\nREPO_ROOT=${quote(f.root)}\nEXECUTION_ROOT=${quote(f.root)}\nTICK_RUNTIME_KIND=mutable\nsay(){ printf '%s\\n' "$1"; }\n${text.slice(a,b)}\nexit 0\n`);
  const first=spawnSync('/bin/bash',[script],{cwd:f.root,env:f.env,encoding:'utf8'});acceptOwned(first);
  const drains=f.entries().filter(e=>e.argv[0]==='drain');assert.equal(drains.length,1,'actual startup invokes one drain');assert.equal(drains[0].ppid,Number(drains[0].argv[3]));oneDifferentRepair(f,o);
  const second=spawnSync('/bin/bash',[script],{cwd:f.root,env:f.env,encoding:'utf8'});acceptOwned(second);assert.equal(f.entries().filter(e=>e.argv[0]==='drain').length,2);oneDifferentRepair(f,o);
@@ -415,13 +415,14 @@ DRY=0
 SG_VERIFY_LOCK_HELD=0
 HOME=${quote(root)}
 REPO_ROOT=${quote(root)}
+EXECUTION_ROOT=${quote(root)}
 RECORD_DIR=${quote(root)}
 CALLS=${quote(log)}
 export CALLS
 say() { :; }
 heartbeat() { printf 'heartbeat\\n' >> "$CALLS"; }
 gh() { return 99; }
-git() { case "$1" in rev-parse) printf 'fixture\\n';; show) cat ${quote(helper)};; *) return 99;; esac; }
+git() { [ "$#" -gt 0 ] || return 99; if [ "$1" = -C ]; then [ "$#" -ge 3 ] && [ "$2" = "$EXECUTION_ROOT" ] || return 99; shift 2; fi; case "$1" in rev-parse) printf 'fixture\\n';; show) cat ${quote(helper)};; *) return 99;; esac; }
 fixture_publication_step() {
  printf '%s\\n' "$1" >> "$CALLS"
  case "$1" in

@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T02:10:42.581Z",
-  "result": "acted: integration #2578 re-qualified (0cffc858, tick hand + heartbeats), Mac slices 3/4 green, landing next; #2550 re-qualifying on top; dispatched: #2583 cloud build, #2542b, capability-index, mac-ci-skip-drafts, qualification-lease (brain successor e1770a5e), gate audit (owner ask 02:00Z); in flight H/S/O = 0/9/4, over cap, no refill from backlog; landed this fire: none yet; sub-brains: not read; owner queue: none | blocker: Mac host memory (swap 89% peak 02:03Z), dispatcher admits while limited, mac-lane-tick silent since 16:02Z"
+  "firedAt": "2026-11-23T18:11:29.161Z",
+  "result": "acted 18:11Z: landed #2620 (2af0966c, DR-037); #2621 integration-d CI green except Mac slices; #2616 (row 17b) last Mac slice running; #2617 advisory-fit fix re-gating (worker); no refill — landing is the bottleneck (Mac runner latency). in flight H/S/O = 0/0/1. sub-brains: signalgrid-mcp #17 waits on owner secret. owner queue: #2617 CodeQL alerts 285-289 disposition; Mac restart (swap ~3.5/4 GB)."
 }

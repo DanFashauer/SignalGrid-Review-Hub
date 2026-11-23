@@ -945,16 +945,6 @@ if (process.argv.includes("--aggregate")) {
   process.exit(0);
 }
 
-// `--list-steps` prints the list the loop below iterates, as one JSON line, and stops. The registration gate
-// (scripts/check-gate-self-tests-run.mjs) reads what is registered from HERE rather than parsing this file's source:
-// source can be written to look like a step without being one, the list the loop runs cannot. Keep this block
-// directly above the loop; the gate checks that it is.
-if (process.argv.includes("--list-steps")) {
-  // wait for the write to flush: process.exit() straight after a pipe write cuts the output at the 64 KiB pipe buffer
-  await new Promise((done) => process.stdout.write(JSON.stringify(STEPS.map((s) => ({ name: s.name, cmd: s.cmd, heavy: s.heavy === true, needsNativeBuild: s.needsNativeBuild === true }))) + "\n", done));
-  process.exit(0);
-}
-
 // Runs ONE step's command. The loop and the post-run re-measure both call this, so attempt 2 is the identical command
 // with the identical environment as attempt 1.
 async function runStep(step) {
@@ -980,6 +970,16 @@ async function runStep(step) {
 // rest of a passing step's output is still dropped. Bounded: at most 4 lines of 4 KB each.
 function echoBenchRecords(combined) {
   for (const line of combined.split("\n").filter((l) => l.startsWith("BENCH-RECORD ")).slice(0, 4)) console.log(`  ↳ ${line.slice(0, 4096)}`);
+}
+
+// `--list-steps` prints the list the loop below iterates, as one JSON line, and stops. The registration gate
+// (scripts/check-gate-self-tests-run.mjs) reads what is registered from HERE rather than parsing this file's source:
+// source can be written to look like a step without being one, the list the loop runs cannot. Keep this block
+// directly above the loop; the gate checks that it is.
+if (process.argv.includes("--list-steps")) {
+  // wait for the write to flush: process.exit() straight after a pipe write cuts the output at the 64 KiB pipe buffer
+  await new Promise((done) => process.stdout.write(JSON.stringify(STEPS.map((s) => ({ name: s.name, cmd: s.cmd, heavy: s.heavy === true, needsNativeBuild: s.needsNativeBuild === true }))) + "\n", done));
+  process.exit(0);
 }
 
 const results = [];

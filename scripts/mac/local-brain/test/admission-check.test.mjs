@@ -93,6 +93,16 @@ test("R1: a body with no parseable write set or planned test refuses as unparsea
     assert.equal(r.rules[0].reason, "unparseable scope");
   }
 });
+test("HTML comments: nested or unclosed markers cannot leave a scope behind, and an unclosed one never admits", () => {
+  const ok = fixture(2544).body;
+  assert.equal(run({ ...fixture(2544), body: ok.replace("Correct job", "<!<!---->-- hidden --> Correct job") }).verdict, "admit");
+  assert.deepEqual(parseScope("a <!<!---->-- Change only `a/b.mjs` -->").writeSet, []);
+  const unclosed = run({ ...fixture(2544), body: `${ok}\n<!-- never closed` });
+  assert.equal(unclosed.verdict, "admit");
+  const cut = run({ ...fixture(2544), body: `<!-- never closed\n${ok}` });
+  assert.equal(cut.verdict, "refuse");
+  assert.equal(cut.rules[0].id, "R1");
+});
 test("R0: a closed issue refuses", () => {
   assert.equal(run({ ...fixture(2544), state: "closed" }).rules[0].id, "R0");
 });

@@ -68,8 +68,16 @@ const git = (repo, args) => {
 };
 
 // ── parsing ──────────────────────────────────────────────────────────────────
-const stripNoise = (body) =>
-  String(body ?? "").replace(/```[\s\S]*?```/g, "\n").replace(/<!--[\s\S]*?-->/g, "").replace(/\r/g, "");
+// HTML comments are removed until none is left, and an UNCLOSED `<!--` drops the rest of the text: a
+// single pass leaves `<!<!---->--` re-formed, and a half-open comment hides nothing from a parser that
+// ignores it. Dropping more can only make a scope unparseable (R1 refuses), never admit a task.
+const stripComments = (text) => {
+  let prev;
+  let out = text;
+  do { prev = out; out = out.replace(/<!--[\s\S]*?-->/g, ""); } while (out !== prev);
+  return out.replace(/<!--[\s\S]*$/, "");
+};
+const stripNoise = (body) => stripComments(String(body ?? "").replace(/```[\s\S]*?```/g, "\n")).replace(/\r/g, "");
 
 const pathsIn = (text) => {
   const plain = text.replace(/\bhttps?:\/\/[^\s)>\]]+/g, " ");

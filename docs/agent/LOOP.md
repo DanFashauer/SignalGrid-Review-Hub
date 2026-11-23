@@ -31,10 +31,14 @@ individually reported success.
 ## Which role and harness for what
 
 Routine bounded selection and execution are delegated to the local second brain
-and its repository steward. A supervised local coding harness may inspect source,
-select eligible work, and make and test isolated edits within actual grants and
-exclusive ownership. Local Ollama is primary; Claude/Codex supply necessary
-escalation and genuine source review within saved limits.
+and its repository steward. Bonsai is the only permitted local LLM and performs
+intake, planning and routing decisions; it does not author implementation edits.
+Implementation uses the configured Cloud coding executor within the existing
+public-source, privacy and sharing grants. A public label is not a new data grant.
+Missing authorization or Cloud capacity stops coding; it never falls back to local
+model implementation. Existing source review, validation, ownership and saved
+limits still apply. This placement does not claim current model availability,
+resource fit or an unattended delivery cycle.
 
 Tool brands do not create permissions or require the owner to route every task.
 Current owner directions, source scope, independent source review, full applicable

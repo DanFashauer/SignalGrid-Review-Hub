@@ -82,7 +82,7 @@ ci_capped() {
     # guardian and qualification root; ordinary descendants still receive none.
     my $qualification = @ARGV && $ARGV[0] eq "--qualification-lease" ? shift(@ARGV) : "";
     my $cloud = $qualification && $^O eq "linux";
-    my $peek;
+    my ($peek, $reap_adopted);
     my $ticket = "";
     if ($cloud) {
       $SIG{CHLD} = "DEFAULT"; # The guardian, never inherited auto-reap, owns waits.
@@ -103,6 +103,21 @@ ci_capped() {
         return undef unless $who == $child && $signo == POSIX::SIGCHLD() && !$error
           && ($event == 1 || $event == 2 || $event == 3) && $status >= 0 && $status <= 255;
         return [$event == 1 ? $status : 128 + $status];
+      };
+      # Observe exited direct children without consuming the pinned root.
+      # waitid WNOWAIT pins each returned child until this exact waitpid joins it.
+      $reap_adopted = sub {
+        my ($leader) = @_;
+        while (1) {
+          my $info = "\0" x 128;
+          return undef if syscall(&SYS_waitid, 0, 0, $info, 0x01000005, 0) != 0;
+          my ($signo, $error, $event, $who, $uid, $status) = unpack("l3 x4 l3", $info);
+          return 1 if !$who;
+          return undef unless $who > 0 && $signo == POSIX::SIGCHLD() && !$error
+            && ($event == 1 || $event == 2 || $event == 3) && $status >= 0 && $status <= 255;
+          return 1 if $who == $leader; # Never reap the group/session identity here.
+          return undef unless waitpid($who, WNOHANG) == $who;
+        }
       };
     }
     my $ready_seconds = 10;
@@ -162,6 +177,7 @@ ci_capped() {
         my $ended = $peek->($pid);
         if (!defined($ended)) { $code = 125; $group_pinned = 0; last }
         if (@$ended) { $code = $ended->[0]; last }
+        if (!defined($reap_adopted->($pid))) { $code = 125; $group_pinned = 0; last }
       } else {
         my $done = waitpid($pid, WNOHANG);
         if ($done == $pid) { $code = ($? & 127) ? 128 + ($? & 127) : $? >> 8; $reaped = 1; last }

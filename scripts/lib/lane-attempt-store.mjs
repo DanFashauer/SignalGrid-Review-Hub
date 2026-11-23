@@ -2,8 +2,9 @@
 // Initialize separately after preserving old receipts and verifying no old attempt is in flight.
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { userInfo } from "node:os";
 import { fileURLToPath } from "node:url";
 
 export function deliveryRecordDirectory(root, initialize = false) {
@@ -215,6 +216,79 @@ const startEpochOf = (pid) => {
   return Number.isFinite(ms) ? ms : null;
 };
 const recordedEpoch = (iso) => (typeof iso === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(iso) ? Date.parse(iso) : NaN);
+// Read-only identity for recovery running inside an existing qualification.
+// A label, argv or env flag is never proof. The current ancestry must contain a
+// same-account setsid root and its direct parent, BOTH holding the canonical
+// inode's actual exclusive FLOCK on FD9. fdinfo observes the kernel open-file
+// description without opening, borrowing or unlocking another process's FD.
+// The result only makes an adopted orphan HOLD recovery; it grants no admission.
+export function verifiedCloudQualificationCustodian({
+  lockPath = resolve(userInfo().homedir, "Library/Caches/signalgrid/host-verification.lock"),
+  platform = process.platform,
+} = {}) {
+  if (platform !== "linux") return null;
+  try {
+    const uid = userInfo().uid;
+    let canonical = null;
+    try { canonical = statSync(lockPath, { bigint: true }); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+    if (canonical && (!canonical.isFile() || canonical.uid !== BigInt(uid))) throw Error("canonical reservation identity unavailable");
+    const snapshot = (pid) => {
+      const base = `/proc/${pid}`;
+      const owner = statSync(base).uid;
+      if (owner !== uid) return null; // the existing qualifier never changes account
+      const text = readFileSync(`${base}/stat`, "utf8");
+      const end = text.lastIndexOf(")");
+      const fields = text.slice(end + 2).trim().split(/\s+/);
+      const [ppid, group, session] = fields.slice(1, 4).map(Number);
+      if (!text.startsWith(`${pid} (`) || end < 0 || ![ppid, group, session].every(Number.isSafeInteger) || ppid < 0 || group < 1 || session < 1 || !/^\d+$/.test(fields[19] ?? "")) throw Error("process identity unreadable");
+      return { pid, ppid, group, session, born: fields[19], uid: owner };
+    };
+    const descriptor = (pid) => {
+      const fd = `/proc/${pid}/fd/9`;
+      let entry;
+      try { entry = statSync(fd, { bigint: true }); }
+      catch (error) { if (error.code === "ENOENT") return null; throw error; }
+      if (!entry.isFile()) return null;
+      const info = readFileSync(`/proc/${pid}/fdinfo/9`, "utf8");
+      const inode = /^ino:\s*(\d+)\s*$/m.exec(info);
+      if (!inode || BigInt(inode[1]) !== entry.ino) throw Error("reservation descriptor changed");
+      const lock = /^lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+\S+\s+\S+:(\d+)\s+0\s+EOF\s*$/m.exec(info);
+      return { dev: entry.dev, ino: entry.ino, locked: !!lock && BigInt(lock[1]) === entry.ino };
+    };
+    const sameFile = (a, b) => !!a && !!b && a.dev === b.dev && a.ino === b.ino;
+    const chain = [], seen = new Set();
+    let pid = process.pid, sawHeld = false;
+    for (let hops = 0; pid > 1 && hops < 64; hops++) {
+      if (seen.has(pid)) throw Error("cyclic process ancestry");
+      seen.add(pid);
+      const current = snapshot(pid);
+      if (!current) break;
+      current.descriptor = descriptor(pid);
+      sawHeld ||= !!current.descriptor?.locked && sameFile(current.descriptor, canonical);
+      const child = chain.at(-1);
+      chain.push(current);
+      if (child?.descriptor?.locked && current.descriptor?.locked && sameFile(child.descriptor, current.descriptor) && child.ppid === current.pid && child.group === child.pid && child.session === child.pid) {
+        if (!sameFile(current.descriptor, canonical)) throw Error("qualification reservation inode moved");
+        for (const before of chain) {
+          const after = snapshot(before.pid);
+          if (!after || ["ppid", "group", "session", "born", "uid"].some((key) => before[key] !== after[key])) throw Error("qualification ancestry changed");
+        }
+        const childFD = descriptor(child.pid), parentFD = descriptor(current.pid);
+        const currentCanonical = statSync(lockPath, { bigint: true });
+        if (!childFD?.locked || !parentFD?.locked || !sameFile(childFD, canonical) || !sameFile(parentFD, canonical) || !sameFile(currentCanonical, canonical)) throw Error("qualification reservation changed");
+        return { pid: current.pid, born: current.born };
+      }
+      pid = current.ppid;
+    }
+    if (pid > 1 && chain.length === 64) throw Error("qualification ancestry exceeds bound");
+    if (sawHeld) throw Error("qualification root identity incomplete");
+    return null;
+  } catch {
+    throw Error("Cloud qualification ancestry or kernel reservation is unverified; holding");
+  }
+}
+
 function assertOriginalGone(shellPid, { pgid = null, token = null, shellStart = null, openedMs = null } = {}) {
   // An unparseable recorded start degrades to PID-only liveness (never a silent exit).
   const recorded = Number.isFinite(recordedEpoch(shellStart)) ? recordedEpoch(shellStart) : null;
@@ -239,11 +313,16 @@ function assertOriginalGone(shellPid, { pgid = null, token = null, shellStart = 
     if (!m || !Number.isFinite(started)) throw Error("a process table line is unparseable; holding");
     table.set(Number(m[1]), { ppid: Number(m[2]), group: Number(m[3]), started, command: m[5] });
   }
+  const qualificationCustodian = verifiedCloudQualificationCustodian();
   // A lane-deliver worktree process counts only when its whole ancestry started at or
   // after the original tick until it reaches pid 1 (orphaned with that tick): a live
   // delivery of another session or lane has an older living ancestor.
   const orphanedSince = (pid) => {
     for (let hops = 0; pid > 1 && hops < 64; hops++) {
+      // The actual current qualification custodian adopts exited parents' children.
+      // This kernel-bound boundary only HOLDS recovery; arbitrary older parents
+      // still take the unchanged refusal below. No label or PPID alone qualifies.
+      if (pid === qualificationCustodian?.pid) return true;
       const row = table.get(pid);
       if (!row) return true; // unknown ancestry: fail closed
       if (!(row.started >= since)) return false;

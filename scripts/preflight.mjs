@@ -12,6 +12,7 @@
 // Exits non-zero on the first failing gate and prints a compact report, so
 // "green preflight" means "CI will be green".
 import { spawnSync } from "node:child_process";
+import { ensureCloudQualificationLease } from "./lib/cloud-qualification-lease.mjs";
 import { freeE2ePorts } from "./lib/e2e-ports.mjs";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
@@ -57,7 +58,10 @@ const slice = process.argv.includes("--slice") ? parseSlice(argAfter("--slice"))
 // footer says what that leaves out, recomputed from `.github/workflows/` on
 // every run. `heavy` steps (full monorepo build) are skipped only under --quick.
 const STEPS = [
-  // FIRST OF ALL: reap ORPHANED api-servers under THIS tree (DR-060, lesson L1 in
+  // Same strict DR-054 gate, run before expensive work so a known stall refuses early.
+  // CI's separately ratified --warn path does not change local qualification.
+  { name: "Raised hands (nothing stuck past its limit without a hand raised)", cmd: ["node", "scripts/raised-hands.mjs", "--check"] },
+  // Before build work: reap ORPHANED api-servers under THIS tree (DR-060, lesson L1 in
   // docs/agent/LESSONS.md). A killed run leaves a server holding a fixed test port, and
   // the next preflight fails at the OIDC middleware test with EADDRINUSE 127.0.0.1:5399.
   // FREE_TEST_PORT_ORPHANS_ONLY limits the kill to servers whose parent is gone (ppid 1),
@@ -652,9 +656,7 @@ const STEPS = [
   { name: "Sanitizer line continuation: a backslash-LF inside a literal keeps its newline at the same offset", cmd: ["node", "scripts/mac/local-brain/test/sanitize-line-continuation.test.mjs"] },
   { name: "Role-heading indent: a 0-3 space role heading is still found (brain build #2528)", cmd: ["node", "scripts/mac/local-brain/test/role-heading-indent.test.mjs"] },
   { name: "Raise-hand visible clause: hidden or spliced text never satisfies the contract (brain build #2538)", cmd: ["node", "scripts/mac/local-brain/test/raise-hand-visible-clause.test.mjs"] },
-  // Raised hands (owner, 2026-09-23: "agents never raise their hand when they get stuck").
-  // Fails only when a stall is past 3x its limit with NO hand raised; overdue hands are reported.
-  { name: "Raised hands (nothing stuck past its limit without a hand raised)", cmd: ["node", "scripts/raised-hands.mjs", "--check"] },
+  // The strict raised-hands gate runs first; keep its self-test registered too.
   { name: "Raised hands self-test (the gate can actually fail)", cmd: ["node", "scripts/raised-hands.mjs", "--self-test"] },
   // Owner, 2026-11-22: the Mac locked up (Chrome relaunch loop) while local builds stopped as
   // "model call failed". host-health makes a starved host a stated cause in the tick heartbeat.
@@ -864,7 +866,7 @@ if (nativeExclusion.excluded) {
 }
 
 // The slice plan is the COMPLETE step list, every field (the `--list-steps` projection below is
-// a registration view and omits env, selfSkipsWithout and surface, so it is never the hash input).
+// a registration view and omits env and the surface regex, so it is never the hash input).
 const slicePlan = slice || process.argv.includes("--aggregate") || process.argv.includes("--slice-plan") ? planOf(STEPS, repo) : null;
 const sliceRows = [];
 const gitHead = () => spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).stdout.trim();
@@ -920,13 +922,15 @@ if (process.argv.includes("--aggregate")) {
 // directly above the loop; the gate checks that it is.
 if (process.argv.includes("--list-steps")) {
   // wait for the write to flush: process.exit() straight after a pipe write cuts the output at the 64 KiB pipe buffer
-  await new Promise((done) => process.stdout.write(JSON.stringify(STEPS.map((s) => ({ name: s.name, cmd: s.cmd, heavy: s.heavy === true, needsNativeBuild: s.needsNativeBuild === true }))) + "\n", done));
+  await new Promise((done) => process.stdout.write(JSON.stringify(STEPS.map((s) => ({ name: s.name, cmd: s.cmd, heavy: s.heavy === true, needsNativeBuild: s.needsNativeBuild === true, reportOnly: s.surface !== undefined, selfSkipsWithout: s.selfSkipsWithout ?? null }))) + "\n", done));
   process.exit(0);
 }
 
 const results = [];
 let failed = null;
 for (const step of STEPS) {
+  // Admit before even orphan cleanup; metadata-only exits above start no work.
+  if (step === STEPS[0]) ensureCloudQualificationLease();
   const stepIndex = STEPS.indexOf(step);
   const role = slice ? roleOf(stepIndex, slicePlan, slice) : "owned";
   if (role === "other") continue;
@@ -997,6 +1001,7 @@ for (const step of STEPS) {
   }
   if (c.verdict === "reported") {
     console.log(`ok — REPORTED: ${c.line}`);
+    echoRecords();
     results.push({ name: step.name, status: "reported", line: c.line });
     continue;
   }

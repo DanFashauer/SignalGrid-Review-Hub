@@ -34,3 +34,24 @@ export function classifyStep({ status, combined, selfSkipsWithout, envSet, surfa
   if (hit) return { verdict: "reported", line: hit.trim() };
   return { verdict: "ok" };
 }
+
+// Read the actual producer's metadata-only projection. A green aggregate cannot
+// distinguish a diagnostic step's clean output from reported/unverified output,
+// so evidence conservatively excludes every step that can report without passing.
+// Missing, duplicate, stale or untyped metadata refuses emission, never defaults green.
+export function readStepReports(listing, registered) {
+  // Same transport as selfTestFilesInListing: native exclusions print a banner
+  // before the one JSON line. Parse only the last nonempty line; malformed
+  // trailing output must refuse rather than falling back to an earlier array.
+  const line = String(listing ?? "").split("\n").filter((l) => l.trim() !== "").pop() ?? "";
+  const rows = JSON.parse(line);
+  if (!Array.isArray(rows) || rows.length === 0 || rows.length !== registered.size) throw new Error("preflight evidence: step metadata does not match the registry");
+  const out = new Map();
+  for (const row of rows) {
+    if (!row || typeof row.name !== "string" || !registered.has(row.name) || out.has(row.name) || typeof row.reportOnly !== "boolean" || (row.selfSkipsWithout !== null && (typeof row.selfSkipsWithout !== "string" || row.selfSkipsWithout.trim().length === 0)) || !Array.isArray(row.cmd) || row.cmd.length === 0 || row.cmd.some((part) => typeof part !== "string" || part.length === 0)) {
+      throw new Error("preflight evidence: invalid or duplicate step metadata");
+    }
+    out.set(row.name, { reportOnly: row.reportOnly, selfSkipsWithout: row.selfSkipsWithout, cmd: row.cmd });
+  }
+  return out;
+}

@@ -941,7 +941,7 @@ the no-dual-accept rule — is §6 of
 Do not restate the numbers here; that document's figures are gated by
 `scripts/check-derived-doc-figures.mjs` and this one's would not be.
 
-- **`proof:webhooks` (246 checks)** — the tier gate and its per-tier refusal reasons,
+- **`proof:webhooks` (258 checks)** — the tier gate and its per-tier refusal reasons,
   SSRF and HTTPS target validation (including IPv4-mapped/IPv4-compatible IPv6
   literal spellings of the same loopback/metadata/private targets), retry
   permanence, the missing-secret refusal, and the v2 signing scheme end to end
@@ -951,7 +951,9 @@ Do not restate the numbers here; that document's figures are gated by
   the timestamp moves by one millisecond, and is identical across three retries — one
   signature, one timestamp. Plus the receiver helper `verifySignedWebhook` across
   acceptance, staleness, future skew, absent/repeated/malformed headers, tampering,
-  wrong secret, and v1 refusal.
+  wrong secret, and v1 refusal. And the create path's generated signing secret
+  (#2607): returned once as `_newSecret`, matching the stored hash, absent for a
+  caller-supplied secret, and never exposed by get/list/event lookup or console output.
 
 **Inbound verification is NOT a deployed path.** `verifySignedWebhook` is the
 reference implementation a receiver ports, driven by the proof above as an oracle. No

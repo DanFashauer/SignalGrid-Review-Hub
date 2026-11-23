@@ -142,6 +142,16 @@ export async function createWebhook(
 
   // Return webhook (without secret hash for security)
   const { secretHash: _, ...safeWebhook } = webhook;
+
+  // A GENERATED secret is returned here, ONCE, as `_newSecret` — the same shape
+  // `updateWebhook` uses for rotation (#2607). Only the hash is stored, so this
+  // response is the only moment the plaintext exists for a caller; without it no one
+  // could ever configure the secret dispatch needs, and every delivery would record
+  // SIGNING_SECRET_MISSING. A caller-supplied secret is NOT echoed: the caller has it.
+  // Never log this object. get/list/getWebhooksForEvent do not carry it.
+  if (!input.secret) {
+    return { ...safeWebhook, _newSecret: secret } as unknown as WebhookConfig;
+  }
   return safeWebhook as WebhookConfig;
 }
 

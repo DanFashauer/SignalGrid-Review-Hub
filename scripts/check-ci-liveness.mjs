@@ -76,6 +76,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import { clockVerdictsBlock } from "./lib/clock-gate-scope.mjs";
 
 const REPO = process.env.GITHUB_REPOSITORY || "DanFashauer/SignalGrid-Review-Hub";
 const WORKFLOW_FILE = "scheduled-verification.yml";
@@ -129,9 +130,7 @@ export function tokenProblem({ inCi, token }) {
 // still turns mainline and the scheduled lane red. A missing token is a broken STEP, not a clock,
 // and stays fatal everywhere. Pure.
 export function darkSweepBlocks(env) {
-  const inCi = Boolean(env.CI || env.GITHUB_ACTIONS);
-  if (!inCi) return false; // local: already REPORTED (no token), unchanged
-  return !(env.GITHUB_EVENT_NAME === "pull_request" || env.GITHUB_EVENT_NAME === "pull_request_target");
+  return clockVerdictsBlock(env); // one rule for every clock-dependent gate (scripts/lib/clock-gate-scope.mjs)
 }
 
 // ── the decision, as a pure function so it can be tested without a network ────

@@ -106,3 +106,90 @@ test("preflight.mjs re-measures AFTER its step loop and before the summary/verdi
   assert.ok(call > loopStart && call < summary, "the re-measure call sits between the loop and the summary");
   assert.match(src.slice(call - 200, call), /if \(!failed\b/);
 });
+
+// ── slice → aggregate (PR #2623 review): the receipt of attempt 1 must survive the machine-readable path ──────────
+import { aggregate, expectedSequence, planOf, sliceRecord } from "./preflight-slice.mjs";
+import { remeasureReceipts } from "./preflight-remeasure.mjs";
+
+const SHA = "a".repeat(40);
+/** Run a 2-slice preflight over fixture steps the way scripts/preflight.mjs does: each slice runs the steps it owns,
+ *  re-measures its inconclusive ones once after the rest, and writes a record carrying the receipts. */
+async function slicedRun(dir, benchCodes) {
+  const bench = fixtureStep(dir, "bench", benchCodes);
+  const others = ["a", "b", "c"].map((n) => { const f = fixtureStep(dir, n, [0]); delete f.step.inconclusiveExit; return f; });
+  const steps = [bench.step, ...others.map((o) => o.step)];
+  const plan = planOf(steps, dir);
+  const records = [];
+  for (const k of [1, 2]) {
+    const results = [];
+    for (const [index, role] of expectedSequence(plan, { index: k, count: 2 })) {
+      assert.equal(role, "owned");
+      results.push(await firstAttempt(steps[index]));
+    }
+    const out = await remeasureInconclusive({ results, steps, run, log: () => {} });
+    const indexOf = (name) => steps.findIndex((s) => s.name === name);
+    const rows = results.map((r) => [indexOf(r.name), "owned", r.status, r.status === "inconclusive" ? r.exit : 0]);
+    if (out.failed) rows.push([indexOf(out.failed), "owned", "failed", out.failedExit]);
+    rows.sort((x, y) => x[0] - y[0]);
+    const failedRemeasure = out.failed ? { name: out.failed, remeasure: out.failedRemeasure } : null;
+    records.push(sliceRecord({ slice: { index: k, count: 2 }, checkout: SHA, prHead: null, attempt: null, plan, steps: rows, remeasured: remeasureReceipts(results, indexOf, failedRemeasure) }));
+  }
+  return { plan, records, bench };
+}
+const judge = (plan, records) => aggregate({ records, plan, count: 2, checkout: SHA, prHead: null, attempt: null, jobResult: null });
+
+test("slice/aggregate 3→0: aggregate passes AND carries the original inconclusive receipt (never a bare ok)", () => withDir(async (dir) => {
+  const { plan, records, bench } = await slicedRun(dir, [3, 0]);
+  assert.equal(bench.calls(), 2);
+  const owner = records.find((r) => r.remeasured);
+  assert.ok(owner, "the slice that owned the bench writes a remeasured receipt");
+  assert.deepEqual(owner.remeasured[0].attempts.map((a) => a.exit), [3, 0]);
+  assert.match(owner.remeasured[0].attempts[0].line, /^INCONCLUSIVE — host-starved: P1 never measured clean \(call 1\)$/, "attempt 1 is kept verbatim");
+  const v = judge(plan, records);
+  assert.equal(v.ok, true, JSON.stringify(v.problems));
+  assert.equal(v.counts.ok, 4);
+  assert.equal(v.remeasured.length, 1);
+  assert.equal(v.remeasured[0].name, "bench");
+  assert.deepEqual(v.remeasured[0].attempts.map((a) => a.exit), [3, 0]);
+}));
+
+test("slice/aggregate 3→3: still inconclusive in the aggregate, both attempts carried", () => withDir(async (dir) => {
+  const { plan, records } = await slicedRun(dir, [3, 3]);
+  const v = judge(plan, records);
+  assert.equal(v.ok, true, JSON.stringify(v.problems));
+  assert.equal(v.counts.inconclusive, 1);
+  assert.deepEqual(v.remeasured[0].attempts.map((a) => a.exit), [3, 3]);
+}));
+
+test("slice/aggregate 3→1: the aggregate FAILS, and the receipt still records both attempts", () => withDir(async (dir) => {
+  const { plan, records } = await slicedRun(dir, [3, 1]);
+  const owner = records.find((r) => r.remeasured);
+  assert.deepEqual(owner.remeasured[0].attempts.map((a) => a.exit), [3, 1]);
+  const v = judge(plan, records);
+  assert.equal(v.ok, false);
+  assert.ok(v.problems.some((p) => /bench\) FAILED \(exit 1\)/.test(p)), JSON.stringify(v.problems));
+}));
+
+test("forged or malformed receipts are refused by the aggregate", () => withDir(async (dir) => {
+  const { plan, records } = await slicedRun(dir, [3, 0]);
+  const k = records.findIndex((r) => r.remeasured);
+  const other = records.findIndex((r) => !r.remeasured);
+  const withReceipt = (mutate) => records.map((r, i) => (i === k ? mutate(structuredClone(r)) : r));
+  const refused = (recs, re) => { const v = judge(plan, recs); assert.equal(v.ok, false); assert.ok(v.problems.some((p) => re.test(p)), JSON.stringify(v.problems)); };
+  refused(withReceipt((r) => { r.remeasured[0].attempts[0].exit = 0; return r; }), /only an inconclusive is re-run/);
+  refused(withReceipt((r) => { r.remeasured[0].attempts[1].exit = 3; return r; }), /does not match the row/);
+  refused(withReceipt((r) => { r.remeasured[0].attempts.pop(); return r; }), /not exactly two attempts/);
+  refused(withReceipt((r) => { r.remeasured.push(structuredClone(r.remeasured[0])); return r; }), /two re-measure receipts/);
+  refused(withReceipt((r) => { r.remeasured = []; return r; }), /malformed re-measure list/);
+  // a receipt on an ordinary step (no inconclusiveExit), and one for a step another slice owns
+  const ordinary = records[other].steps[0][0];
+  refused(records.map((r, i) => (i === other ? { ...structuredClone(r), remeasured: [{ index: ordinary, attempts: [{ exit: 3, line: "x" }, { exit: 0, line: "y" }] }] } : r)), /does not declare inconclusiveExit/);
+  refused(records.map((r, i) => (i === other ? { ...structuredClone(r), remeasured: structuredClone(records[k].remeasured) } : r)), /does not own/);
+}));
+
+test("preflight.mjs writes the receipts into the slice record and the aggregate prints them", () => {
+  const src = readFileSync(join(repo, "scripts/preflight.mjs"), "utf8");
+  assert.match(src, /sliceRecord\(\{[^\n]*remeasured: remeasureReceipts\(results, \(name\) => indexOf\.get\(name\), failedRemeasure\) \}\)/);
+  assert.match(src, /const passedOnRemeasure = verdict\.remeasured\.filter\(\(r\) => r\.attempts\[1\]\.exit === 0\);/);
+  assert.match(src, /const receipt = verdict\.remeasured\.find\(\(r\) => r\.name === name\);/);
+});

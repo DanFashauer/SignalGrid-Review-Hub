@@ -25,7 +25,7 @@ import { classifyStep } from "./preflight-verdict.mjs";
  * @param {(step) => Promise<{status:number|null, combined:string}>} o.run         runs ONE step's command, identically to the loop
  * @param {(line:string) => void} [o.log]                                          progress output
  * @param {(step, combined:string) => void} [o.echo]                               echo a run's BENCH-RECORD lines
- * @returns {Promise<{failed:string|null, failedExit:number|null, failedOutput:string|null}>}
+ * @returns {Promise<{failed:string|null, failedExit:number|null, failedOutput:string|null, failedRemeasure:object|null}>}
  */
 export async function remeasureInconclusive({ results, steps, run, log = (l) => console.log(l), echo = () => {} }) {
   const byName = new Map(steps.map((s) => [s.name, s]));
@@ -37,11 +37,12 @@ export async function remeasureInconclusive({ results, steps, run, log = (l) => 
   }
   for (const row of pending) {
     const step = byName.get(row.name);
-    const first = { exit: row.exit, line: row.line };
+    // The original inconclusive receipt, kept verbatim and never rewritten: the slice record carries it to the aggregate.
+    const first = Object.freeze({ exit: row.exit, line: row.line });
     log(`▶ ${step.name} (post-run re-measure — attempt 2 of 2, after every other step; attempt 1: ${first.line})`);
     const r = await run(step);
-    const second = { exit: r.status, line: lastMarker(r.combined) ?? `exit ${r.status}` };
-    row.remeasure = { attempts: [first, second] };
+    const second = Object.freeze({ exit: r.status ?? 1, line: lastMarker(r.combined) ?? (r.status === null ? "killed by a signal" : `exit ${r.status}`) });
+    row.remeasure = Object.freeze({ attempts: Object.freeze([first, second]) });
     if (r.status === step.inconclusiveExit) {
       row.status = "inconclusive";
       row.exit = r.status;
@@ -65,9 +66,17 @@ export async function remeasureInconclusive({ results, steps, run, log = (l) => 
     log("  FAILED (post-run re-measure)");
     echo(step, r.combined);
     results.splice(results.indexOf(row), 1);
-    return { failed: step.name, failedExit: r.status ?? 1, failedOutput: r.combined };
+    return { failed: step.name, failedExit: r.status ?? 1, failedOutput: r.combined, failedRemeasure: row.remeasure };
   }
-  return { failed: null, failedExit: null, failedOutput: null };
+  return { failed: null, failedExit: null, failedOutput: null, failedRemeasure: null };
 }
 
 const lastMarker = (combined) => combined.split("\n").find((l) => /^(INCONCLUSIVE|FAILED) — /.test(l))?.trim() ?? null;
+
+/** The slice record's `remeasured` receipts: one per step re-run after the run, attempt 1 verbatim. `indexOf` maps a
+ *  step name to its plan index. `failedRemeasure` is the receipt of a re-measure that FAILED (its row left `results`). */
+export function remeasureReceipts(results, indexOf, failed = null) {
+  const out = results.filter((r) => r.remeasure).map((r) => ({ index: indexOf(r.name), attempts: r.remeasure.attempts.map((x) => ({ exit: x.exit, line: x.line })) }));
+  if (failed?.name && failed.remeasure) out.push({ index: indexOf(failed.name), attempts: failed.remeasure.attempts.map((x) => ({ exit: x.exit, line: x.line })) });
+  return out.sort((a, b) => a.index - b.index);
+}

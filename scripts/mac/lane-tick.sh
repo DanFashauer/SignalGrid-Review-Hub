@@ -289,6 +289,20 @@ append_raised_hands_state() {
   esac
 }
 
+# Fold the host's memory state into the heartbeat (owner, 2026-11-22: the Mac locked up and
+# Chrome kept relaunching a dashboard while local builds stopped as "model call failed").
+# A starved host is now a stated reason the steward can read from the heartbeat FILE. The
+# verdict is always printed: "host=unknown" when memory cannot be read, never silence.
+# --tick-summary is coarse (verdict + named causes, no figures) so the throttle on an
+# identical result still holds: an exact free-memory % would change every tick.
+append_host_health_state() {
+  _hh="$(node scripts/mac/host-health.mjs --tick-summary 2>/dev/null)"
+  case "$_hh" in
+    host=*) RESULT="$RESULT; $_hh" ;;
+    *) RESULT="$RESULT; host=unknown (host-health.mjs gave no reading)" ;;
+  esac
+}
+
 heartbeat() {
   if [ -n "${TICK_RECOVERED:-}" ]; then RESULT="$RESULT; recovered: $TICK_RECOVERED"; fi
   # A cause refused past its retry cap is held; say so on every heartbeat (DR-054).
@@ -300,6 +314,7 @@ heartbeat() {
   fi
   append_unread_state
   append_raised_hands_state
+  append_host_health_state
   # Retain an estate failure until a later actual success. Successful PR counts
   # stay in the private log; their hourly churn is not a changed heartbeat outcome.
   if [ -e "$ESTATE_RESULT" ] || [ -L "$ESTATE_RESULT" ]; then

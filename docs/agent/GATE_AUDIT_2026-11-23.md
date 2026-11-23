@@ -57,7 +57,7 @@ Every number below comes from command output captured on 2026-11-23 in the cloud
 These read the clock but either only REPORT on it or fail only on a long, owned bound:
 
 - **Report only:** `check-sim-requests` (pending is reported), `check-lane-messages` (unread is reported), `check-memory-freshness`, the RELIABILITY_SLO age in `check-proof-figures`, `check-mainline-workflow-streaks`, and `objective-loop`, whose one clock line is age reporting.
-- **Long bound, kept:** `check-scheduled-routines` is fatal past 168 h never-fired or 30 days awaiting activation. That is a long fuse about registry truth, and it was not seen failing in the sample. It is listed as a proposed fix below.
+- **Scheduled routines (FIX, done in the follow-up commit):** `check-scheduled-routines` was fatal past 168 h never-fired or 30 days awaiting activation, on another lane's routine. Those two clock-only findings now go through the same rule as CI liveness (`scripts/lib/clock-gate-scope.mjs`): REPORTED on a pull request, fatal on the mainline push and the schedule. Every other finding stays fatal everywhere. Four self-test cases cover it (63/63).
 
 ## Owner decision needed
 
@@ -69,12 +69,12 @@ These are left unchanged. Each needs a call that is the owner's, either because 
    - *Why it needs you.* Several are lane-coordination machinery (`docs/LANE_COORDINATION.md`), and rescoping them changes what the Mac lane relies on.
 2. **Re-run of one failed Mac slice forces all four.** `pr-mac-checks` reads only the current attempt's slice records, so "Re-run failed jobs" is refused and a full four-slice re-run (about 4 × 40 min of macOS) is the only path. That happened in runs 45038539041 and 45084757145; the second had all four slices green.
    - *Proposal.* Accept the newest record per slice whose `prHead` and plan hash match.
-   - *Why not done here.* Open PR #2554 edits the same `scripts/lib/preflight-slice.mjs`.
-3. **DR-037 full re-gate on every base move.** About 40 min local plus about 45 min CI each time the base moves. Narrowing it, for example a full re-gate only when the merge touches `scripts/**`, `.github/**` or `lib/**`, is a doctrine change.
-4. **`check-scheduled-routines` long-fuse clock failures.** The same policy as finding 2 (report on PRs, fatal on schedule) could apply. It was not seen failing, so it is left as is.
+   - *In flight.* Draft PR #2597 (`claude/mac-aggregate-partial-rerun`) implements exactly this; it was not duplicated here.
+3. **DR-037 full re-gate on every base move.** About 40 min local plus about 45 min CI each time the base moves. Narrowing it, for example a full re-gate only when the merge touches `scripts/**`, `.github/**` or `lib/**`, is a doctrine change and still needs your decision. Related, in flight: draft PR #2600 (one full preflight/breadth per host via a qualification lease).
+4. **`check-scheduled-routines` long-fuse clock failures.** Done after the owner's go-ahead on 2026-11-23 (see "Clock-dependent gates checked" above).
 5. **No RETIRE.** 50 steps have zero commit mentions, but they are cheap (most run under 1 s) and a zero count is not evidence of zero value. Retiring any of them should go row by row.
 
-Lead #3 (Mac slices on drafts) belongs to `claude/mac-ci-skip-drafts` and was not touched; that branch was not on origin when this audit ran.
+Lead #3 (Mac slices on drafts) is PR #2593 (`claude/mac-ci-skip-drafts`) and was not touched here. The silent `mac-lane-tick` heartbeat behind the raised-hands failures has its own fix in flight (draft PR #2594, a lane tick that survives a Mac reboot) and stale heartbeat hands are being cleared in drafts #2595 and #2596.
 
 ## Per-step table
 

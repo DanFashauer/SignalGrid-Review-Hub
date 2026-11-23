@@ -238,6 +238,7 @@ export const STEP_SOURCES = {
   "Browser E2E (review console, website, admin)": [
     "scripts/playwright.config.ts",
     "scripts/src/e2e",
+    "docs/evidence-coverage.html",
     "artifacts/api-server",
     "artifacts/signalgrid-app",
     "artifacts/signalgrid-review",

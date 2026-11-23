@@ -8,7 +8,8 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { classifyStep, playwrightFailureSummary, readStepReports } from "../../../lib/preflight-verdict.mjs";
 import { checkOutcome } from "../../../raised-hands.mjs";
-import { registeredSteps, registeredProofs } from "../../../check-launch-proof-bindings.mjs";
+import { registeredSteps, registeredProofs, stepSourceDigest } from "../../../check-launch-proof-bindings.mjs";
+import { evidenceDimension } from "../../../check-readiness-figure.mjs";
 import { ratchetObject, serializeRatchet } from "../../../check-claim-inventory-anchors.mjs";
 import { scratchGitEnv, scratchGitOk } from "../../../lib/scratch-git.mjs";
 
@@ -224,6 +225,10 @@ const earlySourceCommands = [
   ["node", "scripts/check-cited-commands.mjs", "--self-test"],
   ["node", "scripts/check-doc-line-counts.mjs", "--self-test"],
   ["node", "scripts/check-doc-line-counts.mjs"],
+  ["node", "scripts/check-status-figures.mjs"],
+  ["node", "scripts/check-status-figures.mjs", "--self-test"],
+  ["node", "scripts/check-gate-census.mjs"],
+  ["node", "scripts/check-gate-census.mjs", "--self-test"],
 ];
 const commandKey = (cmd) => cmd.join("\0");
 function liveSteps() {
@@ -322,6 +327,77 @@ test("real stale line count refuses the actual registered producer before any la
     const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check"], ...earlySourceCommands].map(commandKey));
     assert(calls.every((cmd) => allowed.has(commandKey(cmd))), `later work ran before refusal: ${JSON.stringify(calls.filter((cmd) => !allowed.has(commandKey(cmd))))}`);
     assert.equal(calls.filter((cmd) => commandKey(cmd) === commandKey(target)).length, 1);
+  } finally { rmSync(own, { recursive: true, force: true }); }
+});
+
+test("real stale STATUS inventory refuses the actual producer before later work", async () => {
+  const own = mkdtempSync(join(tmpdir(), "preflight-status-refusal-"));
+  try {
+    for (const dir of ["scripts/src/e2e", "docs", ".github/workflows"]) mkdirSync(join(own, dir), { recursive: true });
+    for (const path of ["scripts/check-status-figures.mjs", "scripts/status-summary.mjs"]) writeFileSync(join(own, path), readFileSync(join(root, path)));
+    writeFileSync(join(own, "package.json"), JSON.stringify({ scripts: { "proof:fixture": "fixture" } }));
+    writeFileSync(join(own, "scripts/src/e2e/one.spec.ts"), "// OWN fixture\n");
+    writeFileSync(join(own, "scripts/src/e2e/two.spec.ts"), "// OWN fixture\n");
+    writeFileSync(join(own, ".github/workflows/fixture.yml"), "name: OWN fixture\n");
+    writeFileSync(join(own, "docs/STATUS.md"), "- proof gates: **1** · live-vendor lanes: **4** · browser E2E specs: **1** · CI workflows: **1**\n");
+    const target = ["node", "scripts/check-status-figures.mjs"];
+    const actual = spawnSync(process.execPath, [join(own, target[1])], { cwd: own, encoding: "utf8" });
+    assert.equal(actual.status, 1, actual.stdout + actual.stderr);
+    assert.match(actual.stdout, /DRIFT.*browser E2E specs: says 1, repo has 2/);
+    const steps = liveSteps(), calls = [], cleanup = steps.find((s) => s.cmd.includes("scripts/mac/free-test-port.sh"));
+    const p = await produce(steps, { execute: (bin, args) => {
+      const cmd = [bin, ...args]; calls.push(cmd);
+      if (commandKey(cmd) === commandKey(target)) return actual;
+      // A simulated later-work sentinel stops the old ordering; no cleanup runs.
+      return { status: commandKey(cmd) === commandKey(cleanup.cmd) ? 1 : 0, stdout: "OWN later-work sentinel", stderr: "" };
+    } });
+    assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
+    const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check"], ...earlySourceCommands].map(commandKey));
+    assert(calls.every((cmd) => allowed.has(commandKey(cmd))));
+    assert.equal(calls.filter((cmd) => commandKey(cmd) === commandKey(target)).length, 1);
+  } finally { rmSync(own, { recursive: true, force: true }); }
+});
+
+test("actual discovery dispatch follows lockfile validation and precedes slow work", async () => {
+  const steps = liveSteps(), calls = [];
+  const discovery = steps.find((s) => s.cmd.includes("scripts/check-test-execution.mjs"));
+  const lockfile = steps.find((s) => s.cmd.includes("--frozen-lockfile"));
+  const slow = steps.find((s) => s.cmd.includes("scripts/check-pruner-exact-ref.mjs"));
+  assert(discovery && lockfile && slow);
+  const p = await produce(steps, { execute: (bin, args) => {
+    const cmd = [bin, ...args]; calls.push(cmd);
+    // Explicit dispatcher control: no parser body, cleanup or slow fixture runs.
+    return { status: [discovery, slow].some((s) => commandKey(cmd) === commandKey(s.cmd)) ? 1 : 0, stdout: "OWN dispatch control", stderr: "" };
+  } });
+  assert.equal(p.failed, discovery.name);
+  const lockAt = calls.findIndex((c) => commandKey(c) === commandKey(lockfile.cmd));
+  const discoveryAt = calls.findIndex((c) => commandKey(c) === commandKey(discovery.cmd));
+  assert(lockAt >= 0 && discoveryAt > lockAt);
+  assert.equal(calls.filter((c) => commandKey(c) === commandKey(discovery.cmd)).length, 1);
+  assert(!calls.some((c) => commandKey(c) === commandKey(slow.cmd)));
+});
+
+test("an HTML-only change invalidates old Browser evidence in the actual readiness consumer", () => {
+  const own = mkdtempSync(join(tmpdir(), "browser-source-binding-"));
+  try {
+    mkdirSync(join(own, "scripts")); mkdirSync(join(own, "docs"));
+    writeFileSync(join(own, "scripts/playwright.config.ts"), "// stable OWN browser source\n");
+    const html = readFileSync(join(root, "docs/evidence-coverage.html"));
+    writeFileSync(join(own, "docs/evidence-coverage.html"), html);
+    scratchGitOk(own, ["init", "-q"]); scratchGitOk(own, ["add", "-A"]); scratchGitOk(own, ["commit", "-qm", "OWN baseline"]);
+    const step = "Browser E2E (review console, website, admin)", name = `step:${step}`, fp = "OWN-fixture-fingerprint";
+    const before = stepSourceDigest(own, step, new Map());
+    const evidence = { reviewHubPass: true, mcpPass: true, manifestFingerprint: fp, proofs: { steps: { [step]: { status: "passed", manifestFingerprint: fp, sourceDigest: before } } } };
+    assert.equal(evidenceDimension(evidence, 0, fp, [name], new Map([[name, before]])).pct, 100);
+    writeFileSync(join(own, "docs/evidence-coverage.html"), Buffer.concat([html, Buffer.from("\n<!-- OWN changed document -->\n")]));
+    scratchGitOk(own, ["add", "--", "docs/evidence-coverage.html"]); scratchGitOk(own, ["commit", "-qm", "OWN document-only change"]);
+    const after = stepSourceDigest(own, step, new Map());
+    const stale = evidenceDimension(evidence, 0, fp, [name], new Map([[name, after]]));
+    assert.equal(stale.pct, 0);
+    assert.deepEqual(stale.missing, [name]);
+    assert.notEqual(after, before);
+    evidence.proofs.steps[step].sourceDigest = after;
+    assert.equal(evidenceDimension(evidence, 0, fp, [name], new Map([[name, after]])).pct, 100);
   } finally { rmSync(own, { recursive: true, force: true }); }
 });
 

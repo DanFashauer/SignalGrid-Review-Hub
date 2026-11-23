@@ -93,6 +93,17 @@ const STEPS = [
   // quoted forever — 20 of 29 were wrong on 2026-09-05, three by 100+ lines.
   { name: "Doc line-count self-test (a planted drift must fail; the real tree must be clean)", cmd: ["node", "scripts/check-doc-line-counts.mjs", "--self-test"] },
   { name: "Doc line counts (every `path (N)` figure is within max(25 lines, 5%) of the file it names)", cmd: ["node", "scripts/check-doc-line-counts.mjs"] },
+  // NOT a regenerate-and-diff gate, unlike build-artifact syncs, and the difference is
+  // load-bearing: docs/STATUS.md embeds the HEAD sha by design (its own staleness
+  // tell), so the commit that adds it changes HEAD and it can never equal its own
+  // regeneration. Its generator is also slow and hits the network. So gate the part
+  // that actually rots — the inventory counts, which are cheap and offline. They had
+  // drifted to 95 proof gates against a real 122, 8 E2E specs against 10, and 12 CI
+  // workflows against 16.
+  { name: "STATUS.md figures still describe the repo", cmd: ["node", "scripts/check-status-figures.mjs"] },
+  { name: "STATUS.md figure gate self-test (the gate can actually fail)", cmd: ["node", "scripts/check-status-figures.mjs", "--self-test"] },
+  { name: "Gate census (every gate runs somewhere; self-test proves it can fail)", cmd: ["node", "scripts/check-gate-census.mjs"] },
+  { name: "Gate census self-test", cmd: ["node", "scripts/check-gate-census.mjs", "--self-test"] },
   // Before build work: reap ORPHANED api-servers under THIS tree (DR-060, lesson L1 in
   // docs/agent/LESSONS.md). A killed run leaves a server holding a fixed test port, and
   // the next preflight fails at the OIDC middleware test with EADDRINUSE 127.0.0.1:5399.
@@ -125,7 +136,10 @@ const STEPS = [
   // `--lockfile-only` resolves without fetching tarballs: exit 0 when consistent
   // even with an unwarmed store, exit 1 on a real mismatch. Both verified.
   { name: "Lockfile matches manifests (what CI installs with)", cmd: ["pnpm", "install", "--frozen-lockfile", "--lockfile-only"] },
-  // Immediately after the lockfile gate, and for the same reason: the Docker-compose
+  // Discovery needs the normal frozen dependency setup (TypeScript).
+  // Validate it after the lockfile, before slow process fixtures or builds.
+  { name: "Test execution (a test no runner reaches is not coverage; self-tested)", cmd: ["node", "scripts/check-test-execution.mjs"] },
+  // After lockfile/discovery validation, and for the same reason: the Docker-compose
   // smoke is one of the CI jobs this file does NOT mirror (the count is derived and
   // printed with the verdict — it is not three, and this line used to say it was), so
   // anything only a `docker build` can see is invisible here by construction. A root lifecycle hook
@@ -202,8 +216,6 @@ const STEPS = [
   // The #336 self-check tooling, wired in 2026-08-31 after ECC's first pass
   // found (and this lane fixed) four fail-closed inversions in it. Latent
   // standalone scripts are how check:postman rotted; these run here now.
-  { name: "Gate census (every gate runs somewhere; self-test proves it can fail)", cmd: ["node", "scripts/check-gate-census.mjs"] },
-  { name: "Gate census self-test", cmd: ["node", "scripts/check-gate-census.mjs", "--self-test"] },
   { name: "Failure-diagnosis registry audit (evidence paths still exist)", cmd: ["node", "scripts/classify-failure.mjs", "--audit"] },
   { name: "Failure classifier self-test (exit contract + evidence parser)", cmd: ["node", "scripts/classify-failure.mjs", "--self-test"] },
   { name: "Gap scan (blocking findings fail; degraded scan is blocking)", cmd: ["node", "scripts/scan-gaps.mjs"] },
@@ -448,7 +460,6 @@ const STEPS = [
   { name: "Site figures (a number on the site is bound to the artifact it counts)", cmd: ["node", "scripts/check-site-figures.mjs"] },
   { name: "Permission enforcement (no declared scope goes unrequired — DR-002; self-tested)", cmd: ["node", "scripts/check-permission-enforcement.mjs"] },
   { name: "Decision-record format (every call states how it gets undone; self-tested)", cmd: ["node", "scripts/check-decision-record-format.mjs"] },
-  { name: "Test execution (a test no runner reaches is not coverage; self-tested)", cmd: ["node", "scripts/check-test-execution.mjs"] },
   { name: "Accuracy doctrine (DR-015 — unsourced citations, bare external statistics; self-tested)", cmd: ["node", "scripts/check-accuracy-doctrine.mjs"] },
   { name: "Agent roster (DR-016 — tier, charter, disjoint write boundary, vendor drift; self-tested)", cmd: ["node", "scripts/check-agent-roster.mjs"] },
   { name: "Skill-plane conformance self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-skill-plane-conformance.mjs", "--self-test"] },
@@ -790,15 +801,6 @@ const STEPS = [
   // weeks before this gate — every core change since the last rebuild was invisible
   // in the console. The build also runs the shell's sigClass vectors.
   { name: "Room Entry console committed in sync (and its signal colours pass their vectors)", cmd: ["bash", "-c", "git ls-files --error-unmatch docs/room-entry-console.html >/dev/null && pnpm run build:room-console && git diff --exit-code -- docs/room-entry-console.html"] },
-  // NOT a regenerate-and-diff gate, unlike the three above, and the difference is
-  // load-bearing: docs/STATUS.md embeds the HEAD sha by design (its own staleness
-  // tell), so the commit that adds it changes HEAD and it can never equal its own
-  // regeneration. Its generator is also slow and hits the network. So gate the part
-  // that actually rots — the inventory counts, which are cheap and offline. They had
-  // drifted to 95 proof gates against a real 122, 8 E2E specs against 10, and 12 CI
-  // workflows against 16.
-  { name: "STATUS.md figures still describe the repo", cmd: ["node", "scripts/check-status-figures.mjs"] },
-  { name: "STATUS.md figure gate self-test (the gate can actually fail)", cmd: ["node", "scripts/check-status-figures.mjs", "--self-test"] },
   { name: "Decision-latency pilot gate (bench)", cmd: ["pnpm", "run", "bench:decision-latency"] },
   // The saturation companion. Its ops/sec figures are hardware-specific and
   // report-only — what it can fail on any machine is a throughput floor derived

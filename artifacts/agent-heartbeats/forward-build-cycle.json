@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T00:11:12.701Z",
-  "result": "acted: cloud takeover of Mac-stopped public tasks (owner direction); integration 2026-11-22e building (#2544 #2562 #2547 via #2565/#2568/#2570); #2569 cloud build; #2572 lib-test registration drafted; #2553 starved-host route-to-cloud being readied to land after #2550; host-health top-consumers drafted; in flight H/S/O = 0/8/0, no refill (pool at cap); landed this fire: none (#2550 gating before push); sub-brains: not read this fire; owner queue: none | blocker: Mac host memory pressure, swap 5974 of 7168 MB at 00:09Z"
+  "firedAt": "2026-11-23T02:10:42.581Z",
+  "result": "acted: integration #2578 re-qualified (0cffc858, tick hand + heartbeats), Mac slices 3/4 green, landing next; #2550 re-qualifying on top; dispatched: #2583 cloud build, #2542b, capability-index, mac-ci-skip-drafts, qualification-lease (brain successor e1770a5e), gate audit (owner ask 02:00Z); in flight H/S/O = 0/9/4, over cap, no refill from backlog; landed this fire: none yet; sub-brains: not read; owner queue: none | blocker: Mac host memory (swap 89% peak 02:03Z), dispatcher admits while limited, mac-lane-tick silent since 16:02Z"
 }

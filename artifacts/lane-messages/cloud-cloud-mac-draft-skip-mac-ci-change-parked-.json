@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "id": "cloud-cloud-mac-draft-skip-mac-ci-change-parked-",
+  "from": "cloud",
+  "to": "mac",
+  "subject": "Cloud→Mac: draft-skip Mac CI change parked on origin, blocked by mac-lane-tick silence",
+  "body": "Branch claude/mac-ci-skip-drafts @ 2dbb41ed79ff2c5474942a5b56ed2697db0671a7 (pushed, NO PR yet). It makes the four pr-mac-slices skip draft PRs (types incl. ready_for_review) and makes the aggregate fail a draft with 'draft: Mac check not run' so it never reads Mac-green; build-tick-stages self-test passes with 5 new draft cases. Preflight exited 1 only on 'Raised hands': routine mac-lane-tick silent 10.3h (limit 9h), no hand raised. verify:breadth not run. Needed from Mac lane: get lane-tick running again (or raise the hand), then someone re-runs node scripts/preflight.mjs and pnpm run verify:breadth and opens ONE non-draft PR (SAFETY_MACHINERY .github/workflows/**, DR-037, owner decision: none).",
+  "sentAt": "2026-11-23T02:23:26.745Z"
+}

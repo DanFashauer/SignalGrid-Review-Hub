@@ -43,11 +43,16 @@
 // owner's issue, never fatal — a gate cannot make a person act, only make the wait
 // impossible to miss. Incoherent rows are fatal.
 //
-// --warn (CI only, DR-054 §5, 2026-09-24). A stall is somebody else's clock: in CI a
-// Mac quiet for 9h turned mainline and every PR red until the next push. Under --warn
-// the stalls print as `WARN (would fail locally):` and do not fail; the register's
-// OWN integrity (an unreadable hand, a route naming a missing agent or skill, a sim
-// gate that printed nothing) still exits 1. Local preflight runs without --warn.
+// --warn (DR-054 §5, 2026-09-24; widened by the gate audit 2026-11-23). A stall is somebody
+// else's clock: in CI a Mac quiet for 9h turned mainline and every PR red until the next push,
+// and because local preflight ran WITHOUT --warn, every PR's Mac preflight slice 4 kept failing
+// on it (runs 45088787314, 45090389817) long after CI's own step was made lenient. Under --warn
+// the stalls print as `WARN (fatal on the hourly raised-hands schedule):` and do not fail; the
+// register's OWN integrity (an unreadable hand, a route naming a missing agent or skill, a sim
+// gate that printed nothing) still exits 1. Preflight and CI both run --warn now; the FATAL form
+// (no --warn) runs in .github/workflows/raised-hands.yml's `stall-gate` job, hourly and on every
+// mainline push, so the signal still turns a run red — just never an unrelated branch's. The local change from
+// fatal to --warn was RATIFIED by the owner on 2026-11-23 (PR #2604), superseding DR-054 §5's "preflight stays fatal".
 //
 // STALLS ARE MEASURED AT ORIGIN'S TIP (DR-054, B54b). The heartbeat, mailbox, sim-request and
 // objective files are read from a throwaway checkout of origin/SignalGrid_Alpha, never from the
@@ -915,14 +920,14 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   if (exempt.length) console.log(`  · EXEMPT from the stale-hand rule (cover no auto-stall — owner or lane decisions, not measurable): ${exempt.join(", ")}`);
   if (argv.includes("--check")) {
     const { code, fatal, warned } = checkOutcome([...problems, ...stale.unknown], [...view.fatal, ...stale.fatal], { warn: argv.includes("--warn") });
-    for (const w of warned) console.log(`  WARN (would fail locally): ${w}`);
+    for (const w of warned) console.log(`  WARN (fatal on the hourly raised-hands schedule): ${w}`);
     if (code !== 0) {
       console.error(`\nRaised hands check FAILED: ${fatal.length} problem(s).`);
       for (const f of fatal) console.error(`  ✗ ${f}`);
       process.exit(1);
     }
     console.log(warned.length
-      ? `\nRaised hands check passed in --warn mode — ${warned.length} stall(s) past the limit WARNED above (fatal in local preflight); the register itself is coherent.`
+      ? `\nRaised hands check passed in --warn mode — ${warned.length} stall(s) past the limit WARNED above (fatal on the hourly raised-hands schedule); the register itself is coherent.`
       : "\nRaised hands check passed — nothing is stuck past its limit without a hand raised.");
   }
 }

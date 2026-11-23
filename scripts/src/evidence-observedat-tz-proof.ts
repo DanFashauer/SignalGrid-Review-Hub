@@ -9,10 +9,12 @@
 // same rule that already governs an unparseable stamp.
 //
 // The fixture runs as a SEPARATE CHILD PROCESS per TZ value, so this process's
-// own TZ cannot mask the defect. Asia/Tokyo (+09:00) is the zone that reorders
+// own TZ cannot mask the defect (one child per call, run concurrently — see the
+// harness note above inZone). Asia/Tokyo (+09:00) is the zone that reorders
 // the two readings; UTC and America/New_York alone already agree today.
 
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
   buildEvidence,
@@ -720,12 +722,77 @@ if (process.argv[2] === "--worker") {
   process.exit(0);
 }
 
+// ── the child-process harness ────────────────────────────────────────────────
+// Every inZone() call is still its OWN child process with its own TZ — never an
+// in-process TZ switch, never a batch of calls sharing one process. What changed
+// (2026-11-23, preflight timing) is only WHEN they run: ~450 cold tsx starts in
+// series were the whole wall time. The body below is executed in DISCOVERY passes
+// that record every call it makes — keyed by (tz, argv, and which occurrence of that
+// exact call it is, so a call the body makes twice still spawns twice) — with every
+// line of output suppressed. The recorded calls then run concurrently, bounded by
+// os.availableParallelism(). Passes repeat until one records nothing new (a call
+// whose arguments depend on an earlier answer is found in a later pass). Only THEN
+// does the body run for real, printing in source order; in that pass every answer
+// comes from a finished child, and a call with no recorded answer THROWS instead of
+// guessing — the proof cannot conclude on a value no child produced.
+type Job = { key: string; tz: string; args: string[] };
+const answers = new Map<string, string>();
+const PENDING = "PENDING|PENDING|PENDING";
+let discovering = true;
+let recorded: Job[] = [];
+let recordedKeys = new Set<string>();
+let occurrences = new Map<string, number>();
+
 function inZone(tz: string, ...args: string[]): string {
-  const r = spawnSync(process.execPath, ["--import", "tsx", SELF, "--worker", ...args], {
-    env: { ...process.env, TZ: tz }, encoding: "utf8",
+  const call = JSON.stringify([tz, ...args]);
+  const n = (occurrences.get(call) ?? 0) + 1;
+  occurrences.set(call, n);
+  const key = `${call}#${n}`;
+  const got = answers.get(key);
+  if (got !== undefined) return got;
+  if (!discovering) throw new Error(`inZone ${key}: no child process answered this call before the reporting pass — refusing to conclude`);
+  if (!recordedKeys.has(key)) { recordedKeys.add(key); recorded.push({ key, tz, args }); }
+  return PENDING;
+}
+
+/** One child, exactly the argv and env the serial harness used. */
+function runChild(tz: string, args: string[]): Promise<string> {
+  return new Promise((done) => {
+    let settled = false;
+    const finish = (v: string) => { if (!settled) { settled = true; done(v); } };
+    const child = spawn(process.execPath, ["--import", "tsx", SELF, "--worker", ...args], {
+      env: { ...process.env, TZ: tz }, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (d: string) => { stdout += d; });
+    child.stderr.on("data", (d: string) => { stderr += d; });
+    child.on("error", (e) => finish(`CRASH(status=null) ${String(e.message).slice(0, 200)}`));
+    child.on("close", (status) => {
+      const m = /^VERDICT (.+)$/m.exec(stdout);
+      finish(m ? m[1]! : `CRASH(status=${status}) ${stderr.slice(0, 200)}`);
+    });
   });
-  const m = /^VERDICT (.+)$/m.exec(r.stdout ?? "");
-  return m ? m[1]! : `CRASH(status=${r.status}) ${(r.stderr ?? "").slice(0, 200)}`;
+}
+
+// Scheduling only, never results: the long-running modes (measured 2026-11-23:
+// zonefacts ~7 s, dstclass ~1.6 s, class ~0.6 s, against ~0.2 s for the rest) start
+// first so none of them becomes the tail. A stable sort, so the order is fixed.
+const SLOW_FIRST = ["zonefacts", "dstclass", "class"];
+const slowRank = (j: Job) => { const i = SLOW_FIRST.indexOf(j.args[0] ?? ""); return i === -1 ? SLOW_FIRST.length : i; };
+
+async function runAll(batch: Job[]): Promise<void> {
+  const jobs = [...batch].sort((a, b) => slowRank(a) - slowRank(b));
+  let next = 0;
+  const width = Math.max(1, Math.min(availableParallelism(), jobs.length));
+  await Promise.all(Array.from({ length: width }, async () => {
+    while (next < jobs.length) {
+      const job = jobs[next++]!;
+      answers.set(job.key, await runChild(job.tz, job.args));
+    }
+  }));
 }
 
 const failures: string[] = [];
@@ -735,6 +802,7 @@ const check = (name: string, ok: boolean, detail = "") => {
   else { failures.push(name); console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ""}`); }
 };
 
+function body(): void {
 const ZONES = ["UTC", "America/New_York", "Asia/Tokyo"];
 const OFFSETLESS = "2026-07-13T08:00:00";
 
@@ -1269,6 +1337,26 @@ for (const [which, expectPrefix, expectCode, label] of [
   check("the offset model is every host: from 1979-10-03 every zone the runtime ships sits on the quarter-hour grid in [-12:00, +14:00], steps at most 3h after 2012-01-08, and never has two transitions within 156 hours",
     / problems=0$/.test(facts), facts);
 }
+
+} // end body()
+
+const MAX_DISCOVERY_PASSES = 64;
+let passes = 0;
+for (let pass = 1; ; pass++) {
+  passes = pass;
+  if (pass > MAX_DISCOVERY_PASSES) throw new Error(`discovery did not settle after ${MAX_DISCOVERY_PASSES} passes — refusing to conclude`);
+  recorded = []; recordedKeys = new Set(); occurrences = new Map(); failures.length = 0; passed = 0;
+  const { log, error } = console;
+  console.log = () => {}; console.error = () => {};
+  try { body(); } catch { /* a placeholder answer can throw; the call it needed is recorded, or the reporting pass rethrows it */ }
+  finally { console.log = log; console.error = error; }
+  if (recorded.length === 0) break;
+  await runAll(recorded);
+}
+discovering = false;
+occurrences = new Map(); failures.length = 0; passed = 0;
+body();
+console.log(`children: ${answers.size} (each its own process and TZ; ${passes} discovery pass(es), up to ${availableParallelism()} at a time)`);
 
 console.log(`\nsummary=${failures.length === 0 ? "pass" : "FAIL"} (${passed}/${passed + failures.length})`);
 if (failures.length > 0) { for (const f of failures) console.error(`  - ${f}`); process.exit(1); }

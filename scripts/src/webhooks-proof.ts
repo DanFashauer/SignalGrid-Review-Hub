@@ -17,7 +17,7 @@
 // Pure and offline: the gate is a function of the environment, so this asserts it
 // without a network, a server, or a fixture endpoint.
 
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import {
   resolveWebhookDelivery,
   validateWebhookUrl,
@@ -39,7 +39,17 @@ import {
   WEBHOOK_URL_REFUSAL_REASONS,
 } from "@workspace/integrations/webhooks";
 import { SIGNING_SECRET_MISSING } from "@workspace/integrations/emit-gate/signing";
-import { addToDLQ, createWebhook, getDeliveryLogs, listDLQ, updateWebhook } from "@workspace/integrations/webhooks/store";
+import {
+  addToDLQ,
+  createWebhook,
+  getDeliveryLogs,
+  getWebhook,
+  getWebhookSecretHash,
+  getWebhooksForEvent,
+  listDLQ,
+  listWebhooks,
+  updateWebhook,
+} from "@workspace/integrations/webhooks/store";
 import { MemoryStore, deliverEvent, fixedClock } from "@workspace/signalgrid-core";
 
 let passed = 0;
@@ -374,6 +384,80 @@ check(
       await refuses(() => updateWebhook("no-such-webhook", { rotateSecrets: true } as never)));
     const updated = await updateWebhook(good.id, { status: "disabled" });
     check("...and a well-formed update still SUCCEEDS", updated?.status === "disabled");
+  } finally {
+    if (savedRedis === undefined) delete process.env.REDIS_URL; else process.env.REDIS_URL = savedRedis;
+  }
+}
+
+// 5b-SECRET. A GENERATED SIGNING SECRET IS RETURNED ONCE, FROM CREATE (#2607).
+//
+// `createWebhook` minted `randomBytes(32)` when the caller gave no `secret`, stored
+// only its hash, and returned the config without it. Nobody could ever learn that
+// secret, so dispatch (which needs the plaintext, from `_secret` or
+// `WEBHOOK_SECRET_<id8>`) recorded SIGNING_SECRET_MISSING on every delivery: closed,
+// but silently dead. The fix mirrors `updateWebhook`'s rotation shape — `_newSecret`
+// on the create response, exactly once. The negative controls are the half that
+// matters for safety: the secret must not come back from get/list/event lookup, must
+// not be logged, and must not be what the store holds.
+{
+  const savedRedis = process.env.REDIS_URL;
+  delete process.env.REDIS_URL; // in-memory store; no network, no database
+  const sha256 = (v: string): string => createHash("sha256").update(v).digest("hex");
+  // Capture every console channel across the create, so a logged secret is caught.
+  const logged: string[] = [];
+  const channels = ["log", "info", "warn", "error", "debug"] as const;
+  const saved = channels.map((c) => console[c]);
+  try {
+    channels.forEach((c) => {
+      console[c] = (...args: unknown[]) => { logged.push(args.map((a) => typeof a === "string" ? a : JSON.stringify(a)).join(" ")); };
+    });
+    let generated: Record<string, unknown> | undefined;
+    let explicit: Record<string, unknown> | undefined;
+    try {
+      // `telemetry.sync.failed` is this block's own event type (see the note in 5b).
+      generated = await createWebhook({ name: "secret-once", url: "https://hooks.example.test/s", events: ["telemetry.sync.failed"] } as never) as unknown as Record<string, unknown>;
+      explicit = await createWebhook({
+        name: "secret-explicit", url: "https://hooks.example.test/e", events: ["telemetry.sync.failed"], secret: "e".repeat(40),
+      } as never) as unknown as Record<string, unknown>;
+    } finally {
+      channels.forEach((c, i) => { console[c] = saved[i] as never; });
+    }
+    const secret = generated?._newSecret;
+    check("createWebhook with no `secret` RETURNS the generated one as a 64-hex `_newSecret`",
+      typeof secret === "string" && /^[0-9a-f]{64}$/.test(secret));
+    const id = String(generated?.id ?? "");
+    const storedHash = await getWebhookSecretHash(id);
+    check("...and it IS the stored secret: sha256(_newSecret) equals getWebhookSecretHash(id)",
+      typeof secret === "string" && storedHash === sha256(secret));
+    check("...the store holds the hash, never the plaintext",
+      typeof secret === "string" && storedHash !== secret);
+    check("...and the create response still carries no `secretHash`",
+      generated !== undefined && !("secretHash" in generated));
+    check("createWebhook with an EXPLICIT `secret` returns NO `_newSecret` — the caller already has it",
+      explicit !== undefined && !("_newSecret" in explicit) && !("secretHash" in explicit));
+    check("...and that explicit secret is not echoed anywhere in the response",
+      explicit !== undefined && !JSON.stringify(explicit).includes("e".repeat(40)));
+
+    const got = await getWebhook(id) as unknown as Record<string, unknown> | null;
+    check("getWebhook NEVER exposes `_newSecret` or `secretHash` (once means once)",
+      got !== null && !("_newSecret" in got) && !("secretHash" in got));
+    check("...and the secret value appears nowhere in getWebhook's output",
+      typeof secret === "string" && !JSON.stringify(got).includes(secret));
+    const listed = await listWebhooks() as unknown as Record<string, unknown>[];
+    const mine = listed.filter((w) => w.id === id);
+    check("listWebhooks NEVER exposes `_newSecret` or `secretHash`",
+      mine.length === 1 && listed.every((w) => !("_newSecret" in w) && !("secretHash" in w)));
+    check("...and the secret value appears nowhere in listWebhooks' output",
+      typeof secret === "string" && !JSON.stringify(listed).includes(secret));
+    const forEvent = await getWebhooksForEvent("telemetry.sync.failed") as unknown as Record<string, unknown>[];
+    check("getWebhooksForEvent (the dispatch read path) NEVER exposes the secret",
+      forEvent.some((w) => w.id === id) && typeof secret === "string" && !JSON.stringify(forEvent).includes(secret)
+        && forEvent.every((w) => !("_newSecret" in w) && !("secretHash" in w)));
+    check("the generated secret is NEVER logged during create (console captured)",
+      typeof secret === "string" && logged.every((l) => !l.includes(secret)));
+    // Disable both so they cannot join another block's fan-out.
+    await updateWebhook(id, { status: "disabled" });
+    if (typeof explicit?.id === "string") await updateWebhook(explicit.id, { status: "disabled" });
   } finally {
     if (savedRedis === undefined) delete process.env.REDIS_URL; else process.env.REDIS_URL = savedRedis;
   }

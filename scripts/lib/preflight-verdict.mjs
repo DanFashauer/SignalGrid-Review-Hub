@@ -20,7 +20,7 @@
 // Returns { verdict: "ok" | "skipped-env" | "unverified" | "reported" | "failed", line? }.
 // `line` is the matching output line (trimmed) for `unverified` and `reported`.
 
-const UNREAD = /^REPORTED — could not read/;
+const UNREAD = /^[ \t]*REPORTED — could not read/;
 
 export function classifyStep({ status, combined, selfSkipsWithout, envSet, surface }) {
   if (status !== 0) return { verdict: "failed" };

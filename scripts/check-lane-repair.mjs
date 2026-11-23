@@ -247,6 +247,16 @@ function refusedInPlace(f){
  rmSync(refused,{recursive:true});return {o,r,idn,refused,terminal:join(f.store,idn+'.terminal.json')};
 }
 function drainOnce(f){return owned(f,`${quote(process.execPath)} ${quote(join(f.root,MODULE))} drain ${quote(f.root)} "$TICK_OWNER_TOKEN" "$$" || :`,{extra:{FIXTURE_LS_REMOTE:'absent'}});}
+frozen('R36','a repair cursor whose stored dev predates a reboot (same inode) still advances the next drain',f=>{
+ const originals=['heartbeat','build'].map(p=>original(f,p));for(const o of originals)request(f,o);
+ const cmd=`${quote(process.execPath)} ${quote(join(f.root,MODULE))} drain ${quote(f.root)} "$TICK_OWNER_TOKEN" "$$"`;
+ acceptOwned(owned(f,cmd+' || exit $?'));oneRepair(f,1);
+ const path=join(f.store,'repair-drain.cursor'),raw=readFileSync(path),frame=raw.subarray(raw.length-512);
+ const v=JSON.parse(frame.toString('utf8').trimEnd());const payload={v:v.v,s:v.s,k:v.k,d:v.d+1,i:v.i,t:v.t,h:v.h,c:v.c};
+ const body=Buffer.from(JSON.stringify({...payload,x:createHash('sha256').update(JSON.stringify(payload)+'\n').digest('hex')}));
+ const next=Buffer.alloc(512,32);body.copy(next);next[511]=10;chmodSync(path,0o600);writeFileSync(path,Buffer.concat([raw.subarray(0,raw.length-512),next]),{mode:0o600});
+ acceptOwned(owned(f,cmd+' || exit $?'));oneRepair(f,2);for(const o of originals)preserved(o.prefix,o.initial);
+});
 frozen('R24','a notice killed during its child (no terminal, no receipt, no push capture) is recovered by the next drain',f=>{
  const x=refusedInPlace(f);rmSync(x.terminal);acceptOwned(drainOnce(f));oneRepair(f,2);assert.ok(existsSync(join(x.refused,x.idn+'.refused-1.attempt.json')));preserved(x.o.prefix,x.o.initial);
 });

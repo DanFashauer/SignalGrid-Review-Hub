@@ -103,3 +103,30 @@ jobs:
             const body = `The raised-hands job FAILED, so the list above may be stale. Run: ${runUrl}`;
             if (open.length > 0) await github.rest.issues.createComment({ ...context.repo, issue_number: open[0].number, body });
             else await github.rest.issues.create({ ...context.repo, title: "Raised hands — what is stuck", body, labels: ["raised-hands"] });
+
+  # The FATAL stall gate (gate audit 2026-11-23). Preflight and SignalGrid CI run
+  # `raised-hands.mjs --check --warn`: a stall is another lane's clock and must not fail an
+  # unrelated pull request. The signal still has to turn something red, so the strict form runs
+  # here — hourly and on every mainline push — in its own job, so a stall is a red run of THIS
+  # workflow and never trips the "this job itself failed" comment above.
+  stall-gate:
+    name: Raised hands stall gate (fatal; hourly and on mainline)
+    needs: hands
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: SignalGrid_Alpha
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Fetch the mainline tip (stalls are measured there)
+        run: git fetch --no-tags origin +SignalGrid_Alpha:refs/remotes/origin/SignalGrid_Alpha
+      - name: Raised hands (stalls FATAL here; reported on PRs)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/raised-hands.mjs --check

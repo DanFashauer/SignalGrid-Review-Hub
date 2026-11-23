@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T00:25:32.786Z",
-  "result": "non-quiet: lane report 7088336845; hold OPEN since 23:44:57Z (RELEASE #2569), no START; zero-capacity blocker, Mac STALL host_memory_pressure swap 5649/7168MB at 00:24:37Z; tally 24h 3 published / 15 stopped; tick heartbeat on mainline 2026-11-22T16:02:30Z but live lane reports at 00:24Z (Mac ticking); live-evidence 2026-11-22 09:54Z; owner informed in chat, no separate escalation"
+  "firedAt": "2026-11-23T11:24:58.909Z",
+  "result": "acted: landed #2599 at 9faa6dfe (10:35Z; carried #2601 #2593 #2608 + 7 PRs, closed 10 as superseded); re-gated #2604 on 9faa6dfe (pf 0, br 0) | Mac tick last firedAt 2026-11-22T16:02:30Z (stale, raised hand on mainline); live-evidence 2026-11-22T09:54Z; hold OPEN RELEASE 0347e16e; Mac brain stalled on host memory pressure (owner informed)"
 }

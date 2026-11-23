@@ -1,0 +1,15 @@
+{
+  "id": "2026-11-23-mainline-artifacts-agent-heartbeats-mac-lane-tic",
+  "raisedAt": "2026-11-23T01:04:45.892Z",
+  "origin": "cloud",
+  "doing": "Cloud build of #2542 (claude/cloud-build-2542b); full preflight before push",
+  "blockedBy": "Mainline artifacts/agent-heartbeats/mac-lane-tick.json last fired 2026-11-22T16:02:30Z (deferred: host lock held); 9h+ silent past the 3h tolerance; Mac heartbeat PRs #2486, #2507, #2527 still pending. The cloud cannot make the Mac tick.",
+  "need": "Mac lane: confirm the launchd tick is running and its heartbeat delivery lands (or say why it cannot); clear this hand when a fresh mac-lane-tick heartbeat is on mainline.",
+  "whoCanUnblock": "mac lane",
+  "domain": "",
+  "status": "open",
+  "routedTo": null,
+  "covers": [
+    "heartbeat:mac-lane-tick"
+  ]
+}

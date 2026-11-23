@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
+import { performance } from "node:perf_hooks";
 import { classifyStep, playwrightFailureSummary, readStepReports } from "../../../lib/preflight-verdict.mjs";
 import { checkOutcome } from "../../../raised-hands.mjs";
 import { registeredSteps, registeredProofs, stepSourceDigest } from "../../../check-launch-proof-bindings.mjs";
@@ -64,7 +65,7 @@ async function produce(steps, { execute = spawnSync, admit = () => {}, role = "o
     quick: false, nativeExclusion: { excluded: false }, sliceRows: [], repo: own,
     roleOf: () => role, gitHead: () => "fixture-head",
     mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync, join, Buffer, playwrightFailureSummary,
-    classifyStep, ensureCloudQualificationLease: admit,
+    classifyStep, performance, ensureCloudQualificationLease: admit,
     // Only this deterministic Node fixture runs. No full entrypoint or benchmark worker.
     spawnSync: execute, process: { env: {}, stdout: { write: () => {} } },
     console: { log: (...args) => output.push(args.join(" ")), error: (...args) => output.push(args.join(" ")) },
@@ -182,7 +183,7 @@ test("missing, malformed, duplicate or stale producer metadata refuses emission"
   }
 });
 
-test("actual live registry keeps strict local stall and throughput gates", async () => {
+test("actual live registry preserves ratified clock reporting and nonpassing throughput", async () => {
   const r = spawnSync(process.execPath, [root + "/scripts/preflight.mjs", "--list-steps"], { cwd: root, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
   assert.equal(r.status, 0, r.stderr);
   // Keep the real CLI read, then also drive THESE assertions with the actual
@@ -195,12 +196,72 @@ test("actual live registry keeps strict local stall and throughput gates", async
     const line = String(stdout ?? "").split("\n").filter((l) => l.trim() !== "").pop() ?? "";
     const rows = JSON.parse(line), first = rows[0];
     assert.equal(readStepReports(stdout, registeredSteps(source)).size, rows.length);
-    assert.deepEqual(first.cmd, ["node", "scripts/raised-hands.mjs", "--check"]);
+    assert.deepEqual(first.cmd, ["node", "scripts/raised-hands.mjs", "--check", "--warn"]);
+    assert.equal(first.reportOnly, true);
     assert(rows.every((s) => typeof s.reportOnly === "boolean"));
     const bench = rows.find((s) => s.cmd.includes("bench:decision-throughput"));
-    assert(bench && !bench.cmd.includes("--report-inconclusive"));
-    assert.equal(checkOutcome([], ["heartbeat:fixture stalled"], { warn: first.cmd.includes("--warn") }).code, 1);
+    assert(bench && bench.cmd.includes("--host-starved=report"));
+    assert.equal(bench.reportOnly, false);
+    assert.equal(checkOutcome([], ["heartbeat:fixture stalled"], { warn: first.cmd.includes("--warn") }).code, 0);
+    const monitor = readFileSync(join(root, ".github/workflows/raised-hands.yml"), "utf8");
+    assert.match(monitor, /^  stall-gate:/m);
+    assert.match(monitor, /run: node scripts\/raised-hands\.mjs --check\s*$/m);
+    assert.equal(checkOutcome([], ["heartbeat:fixture stalled"]).code, 1);
   }
+});
+
+test("scheduled-routine clock reports survive the actual registered producer and evidence emitter", async () => {
+  const row = source.split("\n").find((line) => line.includes('cmd: ["node", "scripts/check-scheduled-routines.mjs"]'));
+  assert(row, "actual scheduled-routines registration is required");
+  const step = vm.runInNewContext("(" + row.trim().replace(/,$/, "") + ")");
+  const own = mkdtempSync(join(tmpdir(), "scheduled-report-transport-"));
+  try {
+    mkdirSync(join(own, "docs/agent"), { recursive: true });
+    const base = { id: "owned-fixture", cron: "0 1 * * *", authorizedBy: "fixture human", authorizationEvidence: "fixture authorization", writeScope: "OWN fixture only", escalationBoundary: "fixture held", heartbeatPath: "artifacts/agent-heartbeats/owned-fixture.json", cadenceToleranceHours: 50, authorizedOn: "2000-01-01" };
+    const run = (routine, event) => {
+      writeFileSync(join(own, "docs/agent/scheduled-routines.json"), JSON.stringify({ transcribedFrom: "OWN fixture", routines: [routine] }));
+      return spawnSync(process.execPath, [join(root, step.cmd[1])], { cwd: own, encoding: "utf8", env: { ...process.env, SIGNALGRID_LANE_REPO: own, CI: event ? "true" : "", GITHUB_ACTIONS: event ? "true" : "", GITHUB_EVENT_NAME: event || "" } });
+    };
+    for (const routine of [base, { ...base, status: "awaiting-activation", awaitingSince: "2000-01-01", awaitingReason: "OWN fixture deliberately waiting for a missing fixture host prerequisite" }]) {
+      for (const event of [null, "pull_request"]) {
+        const actual = run(routine, event);
+        assert.equal(actual.status, 0, actual.stdout + actual.stderr);
+        assert.match(actual.stdout, /  · REPORTED: \(clock bound/);
+        const p = await produce([step], { execute: () => actual });
+        assert.equal(p.failed, null);
+        assert.equal(p.results[0].status, "reported", actual.stdout);
+        assert.match(p.output, /REPORTED:.*owned-fixture/);
+        assert.equal(p.results.some((r) => r.status === "ok"), false);
+        const e = emit([step]);
+        assert.equal(e.steps[step.name], undefined);
+        assert(e.stepsExcluded.includes(step.name));
+      }
+      for (const event of ["push", "schedule", "unknown-event"]) {
+        const actual = run(routine, event);
+        assert.equal(actual.status, 1, actual.stdout + actual.stderr);
+        assert.equal((await produce([step], { execute: () => actual })).failed, step.name);
+      }
+    }
+    const malformed = run({ ...base, authorizedBy: null }, null);
+    assert.equal(malformed.status, 1, malformed.stdout + malformed.stderr);
+    assert.match(malformed.stderr, /no authorizing human/);
+    assert.equal((await produce([step], { execute: () => malformed })).failed, step.name);
+  } finally { rmSync(own, { recursive: true, force: true }); }
+});
+
+test("actual inconclusive producer and final verdict cannot admit evidence publication", async () => {
+  const s = child("host-starved fixture", "INCONCLUSIVE — host-starved fixture", { inconclusiveExit: 3 }, 3);
+  const later = child("later deterministic fixture", "passed");
+  const p = await produce([s, later]);
+  assert.equal(p.failed, null);
+  assert.deepEqual(Array.from(p.results, (r) => r.status), ["inconclusive", "ok"]);
+  const start = source.indexOf('const inconclusive = results.filter');
+  const end = source.indexOf('\n// "Safe to push"', start);
+  assert(start > 0 && end > start);
+  const exited = { code: null }, lines = [];
+  assert.throws(() => vm.runInNewContext(source.slice(start, end), { results: p.results, console: { error: (...args) => lines.push(args.join(" ")) }, process: { exit: (code) => { exited.code = code; throw exited; } } }), (error) => error === exited && error.code === 3);
+  assert.match(lines.join("\n"), /Preflight NOT PASSED.*INCONCLUSIVE/);
+  assert.equal(vm.runInNewContext(greenExpression, { rhOk: exited.code === 0, breadthOk: true, mcpCheckoutFound: true, mcpRan: true, mcpOk: true }), false);
 });
 
 test("strict refusal stops the actual producer before later expensive work", async () => {
@@ -254,7 +315,7 @@ test("actual registered source gates precede cleanup and successful prefix admit
   });
   assert.equal(admissions, 1);
   assert.equal(p.failed, cleanup.name);
-  assert.deepEqual(calls, [["node", "scripts/raised-hands.mjs", "--check"], ...earlySourceCommands, cleanup.cmd]);
+  assert.deepEqual(calls, [["node", "scripts/raised-hands.mjs", "--check", "--warn"], ...earlySourceCommands, cleanup.cmd]);
   assert.equal(p.results.length, earlySourceCommands.length + 1);
 });
 
@@ -289,7 +350,7 @@ for (const kind of ["missing ShellCheck", "stale claim citation"]) {
         return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: "fixture prerequisite satisfied", stderr: "" };
       } });
       assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
-      const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check"], ...earlySourceCommands].map(commandKey));
+      const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check", "--warn"], ...earlySourceCommands].map(commandKey));
       assert(calls.every((cmd) => allowed.has(commandKey(cmd))), `later work ran before refusal: ${JSON.stringify(calls.filter((cmd) => !allowed.has(commandKey(cmd))))}`);
       assert.equal(calls.filter((cmd) => commandKey(cmd) === commandKey(target)).length, 1);
       if (kind === "stale claim citation") {
@@ -324,7 +385,7 @@ test("real stale line count refuses the actual registered producer before any la
       return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: "fixture prerequisite satisfied", stderr: "" };
     } });
     assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
-    const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check"], ...earlySourceCommands].map(commandKey));
+    const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check", "--warn"], ...earlySourceCommands].map(commandKey));
     assert(calls.every((cmd) => allowed.has(commandKey(cmd))), `later work ran before refusal: ${JSON.stringify(calls.filter((cmd) => !allowed.has(commandKey(cmd))))}`);
     assert.equal(calls.filter((cmd) => commandKey(cmd) === commandKey(target)).length, 1);
   } finally { rmSync(own, { recursive: true, force: true }); }
@@ -352,7 +413,7 @@ test("real stale STATUS inventory refuses the actual producer before later work"
       return { status: commandKey(cmd) === commandKey(cleanup.cmd) ? 1 : 0, stdout: "OWN later-work sentinel", stderr: "" };
     } });
     assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
-    const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check"], ...earlySourceCommands].map(commandKey));
+    const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check", "--warn"], ...earlySourceCommands].map(commandKey));
     assert(calls.every((cmd) => allowed.has(commandKey(cmd))));
     assert.equal(calls.filter((cmd) => commandKey(cmd) === commandKey(target)).length, 1);
   } finally { rmSync(own, { recursive: true, force: true }); }

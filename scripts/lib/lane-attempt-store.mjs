@@ -31,7 +31,8 @@ export function deliveryRecordDirectory(root, initialize = false) {
     record = JSON.parse(readFileSync(fd, "utf8"));
   } finally { closeSync(fd); }
   const st = lstatSync(directory);
-  if (record.version !== 1 || record.directory !== directory || !st.isDirectory() || record.dev !== st.dev || record.ino !== st.ino) throw Error("delivery store missing, replaced or incompatible; preserve evidence, readback only");
+  // A persisted marker may carry the pre-reboot dev; fresh guard checks stay strict.
+  if (record.version !== 1 || record.directory !== directory || !st.isDirectory() || !sameStoredIdentity(record, identity(st))) throw Error("delivery store missing, replaced or incompatible; preserve evidence, readback only");
   return directory;
 }
 
@@ -101,7 +102,11 @@ const GUARD_BYTES = Buffer.from("SignalGrid tick serialization guard v1\n");
 const TOKEN = /^[0-9a-f]{32}$/;
 const HASH = /^[0-9a-f]{64}$/;
 const identity = (st) => ({ dev: st.dev, ino: st.ino });
-const sameIdentity = (a, b) => a?.dev === b?.dev && a?.ino === b?.ino;
+// Only persisted marker/slot/owner comparisons tolerate a pre-reboot dev value.
+// The identity fields remain nonnegative safe integers; no malformed value is a waiver.
+const sameStoredIdentity = (a, b) => [a?.dev, a?.ino, b?.dev, b?.ino].every((n) => Number.isSafeInteger(n) && n >= 0) && a.ino === b.ino;
+// Live FD-to-path and same-run custody checks must still identify the same device.
+const sameIdentity = (a, b) => sameStoredIdentity(a, b) && a.dev === b.dev;
 const digest = (raw) => createHash("sha256").update(raw).digest("hex");
 const encoded = (value) => Buffer.from(JSON.stringify(value) + "\n");
 
@@ -169,7 +174,7 @@ function assertBinding(value, binding) {
   validIdentity(value.store);
   validIdentity(value.guard);
   if (value.version !== 1 || value.directory !== binding.directory ||
-      !sameIdentity(value.store, binding.store) || !sameIdentity(value.guard, binding.guard)) {
+      !sameStoredIdentity(value.store, binding.store) || !sameStoredIdentity(value.guard, binding.guard)) {
     throw Error("tick record belongs to a different store or guard");
   }
 }
@@ -363,13 +368,16 @@ function tickBinding(root) {
   keysExactly(marker, ["version", "directory", "store", "guard"]);
   validIdentity(marker.store);
   validIdentity(marker.guard);
-  if (marker.version !== 1 || marker.directory !== directory || !sameIdentity(marker.store, identity(lstatSync(directory)))) {
+  const store = lstatSync(directory);
+  if (marker.version !== 1 || marker.directory !== directory || !store.isDirectory() || !sameStoredIdentity(marker.store, identity(store))) {
     throw Error("tick guard store identity differs");
   }
   const guardPath = join(directory, "tick.guard");
   const guard = readTickBytes(guardPath);
-  if (!sameIdentity(marker.guard, identity(guard.info)) || !guard.raw.equals(GUARD_BYTES)) throw Error("tick guard is missing, replaced or changed");
-  return { ...marker, guardPath };
+  if (!sameStoredIdentity(marker.guard, identity(guard.info)) || !guard.raw.equals(GUARD_BYTES)) throw Error("tick guard is missing, replaced or changed");
+  // Persisted values establish compatibility only. Transfer fresh identities to
+  // inherited-FD validation and every later recheck in this tick lifetime.
+  return { ...marker, store: identity(store), guard: identity(guard.info), guardPath };
 }
 
 function assertInheritedGuard(binding) {

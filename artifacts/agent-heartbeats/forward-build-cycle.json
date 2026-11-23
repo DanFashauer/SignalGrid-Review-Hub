@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T16:16:01.049Z",
-  "result": "acted: opened #2620 (P2 on #2594; Codex P2 fixed locally cf6d0b7e, pushing after gates); dispatched preflight-remeasure-inconclusive (judgment) and #2616 fix applier (judgment); in flight H/S/O = 0/0/4 (B1 #2616, B2 #2617, applier, remeasure); no refill: landing is the bottleneck (#2617 awaits owner CodeQL decision + Mac bench inconclusive; one landing per window); sub-brains: signalgrid-mcp not readable from this session's repo scope; owner queue: #2617 CodeQL alerts 285-289"
+  "firedAt": "2026-11-23T18:11:29.161Z",
+  "result": "acted 18:11Z: landed #2620 (2af0966c, DR-037); #2621 integration-d CI green except Mac slices; #2616 (row 17b) last Mac slice running; #2617 advisory-fit fix re-gating (worker); no refill — landing is the bottleneck (Mac runner latency). in flight H/S/O = 0/0/1. sub-brains: signalgrid-mcp #17 waits on owner secret. owner queue: #2617 CodeQL alerts 285-289 disposition; Mac restart (swap ~3.5/4 GB)."
 }

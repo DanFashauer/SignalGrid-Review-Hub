@@ -47,6 +47,20 @@ import JobState from "./job-state.mjs";
 import { assessProof } from "./proof-policy.mjs";
 import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE } from "../../lib/task-route.mjs";
 import { isMainModule } from "../../lib/is-main.mjs";
+import { measure as measureHost, judge as judgeHost, tickSummary as hostSummary } from "../host-health.mjs";
+
+/**
+ * Is pass 1's local LLM available to this run? Only when the operator has not said no
+ * (`--no-local-llm`) AND the host is fit (`host-health.mjs` verdict "ok"). Owner, 2026-11-22: the Mac
+ * ran at 91–95% swap while local builds stopped as "model call failed"; a model call cannot finish on a
+ * host that is out of memory. A starved or unreadable host therefore counts as "local LLM unavailable",
+ * and the runner's existing hand-off applies: a task marked privacy "public" goes to the cloud-build
+ * executor at its routed tier, and any other task stops with the missing-pass-1 hand. Pressure,
+ * critical and unknown all read unavailable; no verdict reads available except "ok".
+ */
+export function localLlmAvailableFor({ operatorDisabled = false, hostVerdict } = {}) {
+  return operatorDisabled !== true && hostVerdict === "ok";
+}
 
 const READ_ONLY_KINDS = new Set(["log-scan"]);
 const hand = (why, need, extra = {}) => ({ status: "hand", why, need, whoCanUnblock: extra.who ?? "mac lane", ...extra });
@@ -204,6 +218,10 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
   const need = ["--tasks", "--scope", "--repo", "--head", "--config"].filter((n) => !arg(n));
   if (need.length) { console.error(`route-runner: missing ${need.join(", ")}`); process.exit(2); }
+  let hostVerdict = "unknown", hostLine = "host=unknown (host-health threw)";
+  try { const reading = judgeHost(measureHost()); hostVerdict = reading.verdict; hostLine = hostSummary(reading); } catch { /* unknown: never assumed fit */ }
+  const localLlmAvailable = localLlmAvailableFor({ operatorDisabled: process.argv.includes("--no-local-llm"), hostVerdict });
+  if (!localLlmAvailable && hostVerdict !== "ok") console.error(`route-runner: local LLM treated as unavailable: ${hostLine}`);
   const result = runNext({
     tasks: JSON.parse(readFileSync(arg("--tasks"), "utf8")),
     scope: arg("--scope"),
@@ -212,7 +230,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     head: arg("--head"),
     executors: executorsFromConfig(JSON.parse(readFileSync(arg("--config"), "utf8"))),
     reviewLane: arg("--review-lane") ?? "local-claude",
-    localLlmAvailable: !process.argv.includes("--no-local-llm"),
+    localLlmAvailable,
   });
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.status === "hand" ? 3 : 0);

@@ -33,7 +33,7 @@ Every number below comes from command output captured on 2026-11-23 in the cloud
 
 ## Findings and what was done
 
-1. **Raised hands (`scripts/raised-hands.mjs --check`): DEMOTE (done).**
+1. **Raised hands (`scripts/raised-hands.mjs --check`): DEMOTE (done; ratified by the owner on 2026-11-23 on PR #2604, superseding DR-054 §5's "preflight stays fatal").**
    - *Problem.* Its stall verdict is another lane's heartbeat measured against the wall clock. CI's own step had used `--warn` since DR-054 §5 (2026-09-24), but local preflight did not, and the four Mac PR slices run preflight's list. So every PR's slice 4 failed whenever the Mac's lane tick went quiet for 9 h, and so did mainline's own local preflight (measured above).
    - *Change.* Preflight now runs `--check --warn`, with a `surface` so the stall prints as `REPORTED`, never as a bare pass. Register integrity (an unreadable hand, a route naming a missing agent) still fails everywhere.
    - *Where it still blocks.* The strict `--check` runs in a new `stall-gate` job in `.github/workflows/raised-hands.yml`, hourly and on every mainline push. It is a separate job, so a stall is a red run of that workflow and does not trip the "this job itself failed" comment. The hourly issue still lists every stall.
@@ -43,7 +43,7 @@ Every number below comes from command output captured on 2026-11-23 in the cloud
    - *Where it still blocks.* Push, schedule, a manual dispatch and an unknown event name stay fatal (unknown tightens). A missing token is a broken step and stays fatal everywhere. Six new self-test cases cover the scope; the self-test now passes 66/66.
 3. **Decision-throughput bench (`scripts/src/throughput-bench.ts`): FIX (done).**
    - *Problem.* `host-starved, INCONCLUSIVE` means a slot never measured clean because the host was busy. The bench itself says the cause is not determined. On a shared host it failed full preflight whenever a second workload ran.
-   - *Change.* New `--host-starved=report|fail`; `fail` is the default and any other value is refused. Preflight and CI pass `report`, the same rule `test:load` already follows for latency. A report run prints `REPORTED — host-starved …` and `BENCH-RECORD … "verdict":"reported"`, never `PASS`.
+   - *Change.* New `--host-starved=report|fail`; `fail` is the default and any other value is refused. Preflight and CI pass `report`. A host-starved run in report mode prints `INCONCLUSIVE — host-starved …` and `BENCH-RECORD … "verdict":"inconclusive"` and exits **3**, never 0. Preflight declares `inconclusiveExit: 3` for the step: it keeps running the other steps, then ends `Preflight NOT PASSED — N step(s) INCONCLUSIVE` with exit 3, and the slice aggregate does the same. So DR-037, which reads exit 0 as passed, can never count an unmeasured run (owner ruling 2026-11-23, after the steward lane's objection on PR #2604). A rerun on a quieter host clears it.
    - *Still fatal.* A **clean** collapsed pair, the single-core floor, and determinism under concurrency stay fatal under `report`. An isolated host keeps the strict verdict by omitting the flag.
 4. **New gate, `scripts/check-blocking-scope.mjs`.** It holds all three changes from both sides, in preflight and CI:
    - the wiring: `--warn` plus surface in preflight; a strict `--check` on schedule and mainline; `darkSweepBlocks(process.env)`; `--host-starved=report` everywhere the bench runs;

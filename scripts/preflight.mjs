@@ -815,11 +815,12 @@ const STEPS = [
   // One CLEAN collapsed pair fails the run. Its BENCH-RECORD line is echoed after the verdict (see the step loop).
   {
     name: "Decision-throughput saturation gate (bench)",
-    // --host-starved=report (gate audit 2026-11-23): every preflight host is shared (a laptop, a hosted runner,
-    // the Mac beside its local brain), and a slot that never measured clean is the host's state, not the code's.
-    // It is REPORTED (surface below), never passed; a clean collapse, the floor and determinism stay fatal.
+    // --host-starved=report (gate audit 2026-11-23; owner ruling on PR #2604): every preflight host is shared, and a
+    // slot that never measured clean is the host's state, not the code's. That run exits 3 = INCONCLUSIVE: preflight
+    // keeps going, then ends "NOT PASSED" with exit 3 — never 0, so DR-037 can never read it as a pass. A clean
+    // collapse, the floor and determinism stay exit 1 (FAILED). A rerun on a quieter host clears an inconclusive.
     cmd: ["pnpm", "run", "bench:decision-throughput", "--", "--seconds=2", "--host-starved=report"],
-    surface: /^REPORTED — host-starved/,
+    inconclusiveExit: 3,
   },
   // Holds the three gate-audit demotions (2026-11-23) from both sides: reported on PRs, still fatal on
   // mainline/schedule, and the bench's report mode never swallowing a clean collapse (driven for real).
@@ -914,6 +915,11 @@ if (process.argv.includes("--aggregate")) {
   }
   const named = (status) => slicePlan.filter((_, index) => records.some((r) => r.steps.some((row) => row[0] === index && row[1] === "owned" && row[2] === status))).map((step) => step.name);
   console.log(`  every one of the ${verdict.total} steps is accounted for exactly once across ${count} slices: ${Object.entries(verdict.counts).map(([k, v]) => `${v} ${k}`).join(", ")}`);
+  if ((verdict.counts.inconclusive ?? 0) > 0) {
+    for (const name of named("inconclusive")) console.error(`  · INCONCLUSIVE: ${name}`);
+    console.error(`\nPreflight NOT PASSED — ${verdict.counts.inconclusive} step(s) INCONCLUSIVE across ${count} slices (nothing failed; this is not a pass).`);
+    process.exit(3);
+  }
   console.log(`\nPreflight PASSED — everything it runs is green (${count} slices, aggregated).`);
   // The same caveats plain preflight prints WITH its verdict: a step that did not verify, did not
   // run or could not run is named here, never folded into the green count.
@@ -1004,6 +1010,15 @@ for (const step of STEPS) {
     failed = step.name;
     break;
   }
+  if (step.inconclusiveExit !== undefined && r.status === step.inconclusiveExit) {
+    // INCONCLUSIVE (owner ruling 2026-11-23): not failed, not passed. The run continues so every other step still
+    // gets its verdict, and the final line is NOT PASSED with exit 3 — a code no lander may read as a pass.
+    const line = combined.split("\n").find((l) => l.startsWith("INCONCLUSIVE — "))?.trim() ?? `exit ${r.status}`;
+    console.log(`INCONCLUSIVE — not passed: ${line}`);
+    echoRecords();
+    results.push({ name: step.name, status: "inconclusive", line, exit: r.status });
+    continue;
+  }
   if (c.verdict === "skipped-env") {
     console.log(`SELF-SKIPPED (${step.selfSkipsWithout} unset — not run, not passed)`);
     results.push({ name: step.name, status: "skipped-db", env: step.selfSkipsWithout });
@@ -1058,6 +1073,7 @@ for (const r of results) {
     : r.status === "skipped-db" ? ` (SELF-SKIPPED — ${r.env} unset; not run, not passed)`
     : r.status === "unverified" ? ` (NOT VERIFIED — ${r.line})`
     : r.status === "reported" ? ` (REPORTED — ${r.line})`
+    : r.status === "inconclusive" ? ` (INCONCLUSIVE — not passed: ${r.line})`
     : "";
   console.log(`  ${mark} ${r.name}${note}`);
 }
@@ -1066,7 +1082,7 @@ if (slice) {
   // A SLICE IS A SUBSET. It writes its record and stops here: the verdict line below is never
   // reached in slice mode, pass or fail. Only `--aggregate` may say the list passed.
   const indexOf = new Map(slicePlan.map((entry) => [entry.name, entry.index]));
-  for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, 0]);
+  for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, r.status === "inconclusive" ? r.exit : 0]);
   sliceRows.sort((a, b) => a[0] - b[0]);
   writeFileSync(argAfter("--slice-record"), JSON.stringify(sliceRecord({ slice, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, plan: slicePlan, steps: sliceRows })) + "\n");
   const owned = sliceRows.filter((row) => row[1] === "owned").length;
@@ -1080,6 +1096,14 @@ if (slice) {
 if (failed) {
   console.error(`\nPreflight FAILED at: ${failed}. Fix before pushing.`);
   process.exit(1);
+}
+const inconclusive = results.filter((r) => r.status === "inconclusive");
+if (inconclusive.length > 0) {
+  // Owner ruling 2026-11-23 (PR #2604): an inconclusive measurement is not evidence either way, so the run is NOT
+  // PASSED and exits 3. Nothing failed; a rerun on a host that is not starved clears it.
+  console.error(`\nPreflight NOT PASSED — ${inconclusive.length} step(s) INCONCLUSIVE (nothing failed; this is not a pass — rerun on a quieter host):`);
+  for (const r of inconclusive) console.error(`  · ${r.name}\n      ${r.line}`);
+  process.exit(3);
 }
 // "Safe to push" was an overstatement, and it was believed. The sentence that used
 // to sit here said "This harness mirrors THREE of the six CI jobs; the other three

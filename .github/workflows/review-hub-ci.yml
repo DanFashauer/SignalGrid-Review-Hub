@@ -1405,8 +1405,9 @@ jobs:
       # a throughput floor derived from the 750 ms p95 gate, no gain from adding
       # cores, or a verdict that changes under concurrency.
       - name: Decision-throughput saturation gate
-        # --host-starved=report: a hosted runner is a shared host; INCONCLUSIVE is reported, never passed
-        # (gate audit 2026-11-23). A clean collapse, the floor and determinism still fail the PR.
+        # --host-starved=report: a slot that never measured clean exits 3 (INCONCLUSIVE — not passed, owner ruling
+        # 2026-11-23 on PR #2604), distinct from a clean collapse, floor or determinism failure (exit 1). Either way
+        # the step is not green; a rerun on an unstarved runner clears an inconclusive.
         run: pnpm run bench:decision-throughput -- --seconds=2 --host-starved=report
       - name: Blocking scope (clock- and host-dependent gates report on PRs and still block on mainline/schedule)
         run: node scripts/check-blocking-scope.mjs

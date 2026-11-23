@@ -936,10 +936,10 @@ async function main(): Promise<void> {
   else if (parallelCollapseExercised && starvedDisposition(verdict.reason, hostStarvedMode) === "report") {
     // --host-starved=report (gate audit 2026-11-23, docs/agent/GATE_AUDIT_2026-11-23.md): on a SHARED host a slot that
     // never measured clean says the host was busy, not that the code is wrong — the same reason `test:load` reports its
-    // latency instead of asserting it. INCONCLUSIVE is printed as REPORTED (preflight's `surface` shows it as reported,
-    // never as a pass); a CLEAN collapsed pair, the floor and determinism above and below stay fatal in this mode.
+    // latency instead of asserting it. INCONCLUSIVE exits 3 (never 0, never a pass); a CLEAN collapsed pair, the floor
+    // and determinism above and below stay exit 1 in this mode.
     reportedStarved.push(
-      `REPORTED — host-starved, INCONCLUSIVE (shared host, not judged): P${verdict.starvedSlots.join(", P")} never measured clean after ${verdict.remeasured} of ${judge.MAX_REMEASURES} re-measures` +
+      `INCONCLUSIVE — host-starved (shared host, not judged): P${verdict.starvedSlots.join(", P")} never measured clean after ${verdict.remeasured} of ${judge.MAX_REMEASURES} re-measures` +
         (verdict.judged.length > 0 ? `; clean pairs: ${verdict.judged.map((p) => `P${p.pair} ${p.ratio.toFixed(2)}x`).join(", ")}` : "; no clean pair") +
         ". Fatal without --host-starved=report (an isolated host).",
     );
@@ -1010,7 +1010,7 @@ async function main(): Promise<void> {
         parentRuleFails: verdict.parentRuleFails,
         firstPairOnlyRuleFails: verdict.firstPairOnlyRuleFails,
         divergentTimedVerdicts: windows.reduce((a, x) => a + x.run.divergentOps, 0),
-        verdict: failures.length > 0 ? "fail" : reportedStarved.length > 0 ? "reported" : "pass",
+        verdict: failures.length > 0 ? "fail" : reportedStarved.length > 0 ? "inconclusive" : "pass",
       }),
   );
   if (failures.length > 0) {
@@ -1019,8 +1019,11 @@ async function main(): Promise<void> {
     return;
   }
   if (reportedStarved.length > 0) {
+    // Exit 3 = INCONCLUSIVE (owner ruling 2026-11-23, PR #2604): not a failure, and never exit 0, so nothing that
+    // reads exit codes as "passed" (DR-037) can count it. Preflight declares inconclusiveExit: 3 for this step.
     for (const line of reportedStarved) console.log(line);
-    console.log("Floor and determinism held; scaling was NOT judged on this run (no pass claimed).");
+    console.log("Floor and determinism held; scaling was NOT judged on this run — INCONCLUSIVE, not passed.");
+    process.exitCode = 3;
     return;
   }
   const best = verdict.judged.reduce<(typeof verdict.judged)[number] | null>((a, b) => (a === null || b.ratio > a.ratio ? b : a), null);

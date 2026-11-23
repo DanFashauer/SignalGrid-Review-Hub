@@ -51,7 +51,8 @@
 // register's OWN integrity (an unreadable hand, a route naming a missing agent or skill, a sim
 // gate that printed nothing) still exits 1. Preflight and CI both run --warn now; the FATAL form
 // (no --warn) runs in .github/workflows/raised-hands.yml's `stall-gate` job, hourly and on every
-// mainline push, so the signal still turns a run red — just never an unrelated branch's.
+// mainline push, so the signal still turns a run red — just never an unrelated branch's. The local change from
+// fatal to --warn was RATIFIED by the owner on 2026-11-23 (PR #2604), superseding DR-054 §5's "preflight stays fatal".
 //
 // STALLS ARE MEASURED AT ORIGIN'S TIP (DR-054, B54b). The heartbeat, mailbox, sim-request and
 // objective files are read from a throwaway checkout of origin/SignalGrid_Alpha, never from the

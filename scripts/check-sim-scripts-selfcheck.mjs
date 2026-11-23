@@ -108,8 +108,8 @@
 // directions, including the ratchet. A gate that has never failed proves nothing.
 
 import { chmodSync, closeSync, fstatSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -583,6 +583,43 @@ function referencedChecks(absPath, label, namedBy, cwd) {
   return { problems, declares };
 }
 
+// ── the sharded Python suite (pure) ──────────────────────────────────────────
+
+/** Parse the listing: one `SHARD <id>` or `ALONE <id>` line per test. Ids are returned
+ *  relative to the module (`Class.test_x`), the form unittest.main() takes as argv. Any
+ *  line of another shape, or an id outside the module, is a drifted listing: null. */
+export function parseTestListing(stdout, moduleName) {
+  const shard = [];
+  const alone = [];
+  for (const line of stdout.split("\n").filter((l) => l.trim() !== "")) {
+    const m = /^(SHARD|ALONE) (\S+)$/.exec(line);
+    if (!m || !m[2].startsWith(`${moduleName}.`)) return null;
+    (m[1] === "ALONE" ? alone : shard).push(m[2].slice(moduleName.length + 1));
+  }
+  return { shard, alone };
+}
+
+/** Judge every process of a sharded unittest run by the rules the single run used —
+ *  no error, exit 0, no signal, exactly one "Ran N tests", N > 0, ending in OK, no skip /
+ *  expected failure / unexpected success — PLUS: N equals the ids that process was
+ *  handed, and the N's sum to `expectedTotal`. */
+export function judgeShardedRuns(runs, expectedTotal) {
+  let ran = 0;
+  if (runs.length === 0) return { ok: false, ran, detail: "no unittest process ran" };
+  for (const r of runs) {
+    const counts = [...r.raw.matchAll(/^Ran (\d+) tests? in [0-9.]+s$/gm)];
+    const passed = !r.error && r.status === 0 && r.signal === null && counts.length === 1 &&
+      Number(counts[0][1]) > 0 && /\nOK\s*$/.test(r.raw) &&
+      !/\b(?:skipped|expected failures|unexpected successes)\b/i.test(r.raw);
+    if (!passed) return { ok: false, ran, detail: `a shard of ${r.ids.length} test(s) did not pass: ` + (r.error?.message ?? r.raw) };
+    const n = Number(counts[0][1]);
+    if (n !== r.ids.length) return { ok: false, ran, detail: `a shard was handed ${r.ids.length} test(s) and ran ${n}` };
+    ran += n;
+  }
+  if (ran !== expectedTotal) return { ok: false, ran, detail: `the shards ran ${ran} test(s) but the suite lists ${expectedTotal}` };
+  return { ok: true, ran, detail: "" };
+}
+
 // ── self-test ────────────────────────────────────────────────────────────────
 const FIXTURES = {
   "clean-selfcheck.sh": `#!/usr/bin/env bash\nset -euo pipefail\nROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"\nOUT="artifacts/x"\nif [ "\${1:-}" = "--self-check" ]; then d="$(mktemp -d)"; : >"$d/build.log"; echo "self-check ok"; exit 0; fi\n( cd sub && echo hi >"$ROOT/$OUT/build.log" )\n`,
@@ -812,6 +849,23 @@ function selfTest() {
     });
     expect("derivation reads argv", derived.size === 1 && derived.get("scripts/mac/run-everything.sh")?.length === 2,
       `derivation returned ${JSON.stringify([...derived])} — it must find mac shell scripts and only those`);
+
+    // The sharded Python suite: the listing parse and the per-shard judgement, both directions.
+    const lst = parseTestListing("SHARD mod.A.test_1\nALONE mod.B.test_2\nSHARD mod.A.test_3\n", "mod");
+    expect("listing splits SHARD and ALONE ids", JSON.stringify(lst) === JSON.stringify({ shard: ["A.test_1", "A.test_3"], alone: ["B.test_2"] }), JSON.stringify(lst));
+    expect("a listing line of another shape is a drifted listing", parseTestListing("SHARD mod.A.test_1\nTraceback (most recent call last):\n", "mod") === null, "a stray line was accepted");
+    expect("a listed id outside the module is a drifted listing", parseTestListing("SHARD other.A.test_1\n", "mod") === null, "a foreign id was accepted");
+    const okRun = (ids) => ({ error: null, status: 0, signal: null, ids, raw: `..\n${"-".repeat(70)}\nRan ${ids.length} test${ids.length === 1 ? "" : "s"} in 0.5s\n\nOK\n` });
+    expect("clean shards summing to the listing pass", judgeShardedRuns([okRun(["a", "b"]), okRun(["c"])], 3).ok === true, judgeShardedRuns([okRun(["a", "b"]), okRun(["c"])], 3).detail);
+    expect("shards summing SHORT of the listing fail", judgeShardedRuns([okRun(["a", "b"])], 3).ok === false, "a dropped shard was accepted");
+    expect("a shard that ran fewer tests than it was handed fails",
+      judgeShardedRuns([{ ...okRun(["a", "b"]), raw: "Ran 1 test in 0.1s\n\nOK\n" }], 2).ok === false, "a short shard was accepted");
+    expect("a shard with a skip fails", judgeShardedRuns([{ ...okRun(["a"]), raw: "Ran 1 test in 0.1s\n\nOK (skipped=1)\n" }], 1).ok === false, "a skip was accepted");
+    expect("a shard exiting non-zero fails", judgeShardedRuns([{ ...okRun(["a"]), status: 1 }], 1).ok === false, "a non-zero exit was accepted");
+    expect("a shard killed by a signal fails", judgeShardedRuns([{ ...okRun(["a"]), signal: "SIGKILL" }], 1).ok === false, "a signalled shard was accepted");
+    expect("a shard with a spawn/timeout error fails", judgeShardedRuns([{ ...okRun(["a"]), error: new Error("timed out") }], 1).ok === false, "an errored shard was accepted");
+    expect("a FAILED shard fails", judgeShardedRuns([{ ...okRun(["a"]), raw: "Ran 1 test in 0.1s\n\nFAILED (failures=1)\n" }], 1).ok === false, "a failed shard was accepted");
+    expect("no shard at all fails", judgeShardedRuns([], 0).ok === false, "an empty run was accepted");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -888,28 +942,64 @@ if (notSelfChecking.length > NOT_SELF_CHECKING_CEILING) {
 
 // The tick publication regression is part of this existing mandatory gate.
 // Its target is file-derived and every external service remains a fixture.
+//
+// It runs SHARDED (2026-11-23, preflight timing: the serial suite was ~78 of this
+// gate's ~80 s on a 4-vCPU box, 201 s natively on the Mac). Nothing is dropped: the
+// test ids are LISTED by the same loader unittest.main() uses, every id goes to
+// exactly one shard, each shard is the same entry point (`python3 -B <harness>
+// <Class.test> ...`) judged by the same strict rules the single run was, and the
+// shards' "Ran N" counts must add up to the listed total — a shard that ran fewer
+// tests than it was handed fails. Classes declaring RUN_ALONE (they assert
+// wall-clock UPPER bounds) run in one process of their own AFTER the concurrent
+// shards, so contention can never be what makes them pass or fail.
 const publicationHarness = join(MAC_DIR, "test_tick_auto_publish.py");
-const publicationTests = spawnSync("python3", ["-B", publicationHarness], {
-  cwd: repo,
-  env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", SIGNALGRID_AUTOPUBLISH_TEST_REPO: repo },
-  // A kill limit for this deterministic child, not a pass condition. The 83-method suite measured
+const publicationEnv = { ...process.env, PYTHONDONTWRITEBYTECODE: "1", SIGNALGRID_AUTOPUBLISH_TEST_REPO: repo };
+const LIST_TESTS_PY = [
+  "import sys, unittest",
+  "sys.path.insert(0, sys.argv[1])",
+  "import test_tick_auto_publish as m",
+  "def walk(s):",
+  "    for t in s:",
+  "        if isinstance(t, unittest.TestSuite): yield from walk(t)",
+  "        else: yield t",
+  "for t in walk(unittest.defaultTestLoader.loadTestsFromModule(m)):",
+  "    print(('ALONE ' if getattr(type(t), 'RUN_ALONE', False) is True else 'SHARD ') + t.id())",
+].join("\n");
+const listing = spawnSync("python3", ["-B", "-c", LIST_TESTS_PY, MAC_DIR], { cwd: repo, env: publicationEnv, encoding: "utf8", timeout: 120000 });
+const listed = listing.status === 0 && !listing.error ? parseTestListing(listing.stdout ?? "", "test_tick_auto_publish") : null;
+if (listed === null || listed.shard.length + listed.alone.length === 0) {
+  problems.push({ label: "tick publication", rule: "behavior",
+    detail: "Could not list the Python tick suite's tests, so it was NOT run — refusing to report a suite it did not execute. " +
+      (listing.error?.message ?? `${listing.stdout ?? ""}${listing.stderr ?? ""}`).slice(-4000) });
+} else {
+  // A kill limit for each deterministic child, not a pass condition. The 83-method suite measured
   // about 119 to 120 s natively on the Mac (2026-11-13), which left no headroom under 120 s. By
   // 2026-11-15 the 84-method suite took 201 s natively and passed 300 s on a hosted macOS runner
   // (PR #2146 slice 2, spawnSync ETIMEDOUT), so the limit is 900 s: still a hang guard, never a speed gate.
-  encoding: "utf8", timeout: 900000, maxBuffer: 8 << 20,
-});
-const publicationRaw = (publicationTests.stdout ?? "") + (publicationTests.stderr ?? "");
-const publicationCount = [...publicationRaw.matchAll(/^Ran (\d+) tests? in [0-9.]+s$/gm)];
-const publicationPassed = !publicationTests.error && publicationTests.status === 0 &&
-  publicationTests.signal === null && publicationCount.length === 1 &&
-  Number(publicationCount[0][1]) > 0 && /\nOK\s*$/.test(publicationRaw) &&
-  !/\b(?:skipped|expected failures|unexpected successes)\b/i.test(publicationRaw);
-if (!publicationPassed) {
-  problems.push({ label: "tick publication", rule: "behavior",
-    detail: "The Python tick suite must run normally with positive test count and zero errors, skips or expected failures. " +
-      (publicationTests.error?.message ?? publicationRaw).slice(-4000) });
-} else {
-  console.log(`  TICK PUBLICATION: ${publicationCount[0][1]} behavioral tests passed; service boundaries stayed in fixtures.`);
+  const runPython = (ids) => new Promise((done) => {
+    const child = spawn("python3", ["-B", publicationHarness, ...ids], { cwd: repo, env: publicationEnv, stdio: ["ignore", "pipe", "pipe"] });
+    let raw = "";
+    let error = null;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (d) => { raw += d; });
+    child.stderr.on("data", (d) => { raw += d; });
+    const timer = setTimeout(() => { error = new Error(`python3 ${publicationHarness} timed out after 900 s`); child.kill("SIGKILL"); }, 900000);
+    child.on("error", (e) => { error = error ?? e; });
+    child.on("close", (status, signal) => { clearTimeout(timer); done({ error, status, signal, raw, ids }); });
+  });
+  const width = Math.max(1, Math.min(availableParallelism(), listed.shard.length));
+  const shards = Array.from({ length: width }, (_, i) => listed.shard.filter((_, j) => j % width === i)).filter((g) => g.length > 0);
+  const concurrent = await Promise.all(shards.map(runPython));
+  const runs = listed.alone.length > 0 ? [...concurrent, await runPython(listed.alone)] : concurrent;
+  const verdict = judgeShardedRuns(runs, listed.shard.length + listed.alone.length);
+  if (!verdict.ok) {
+    problems.push({ label: "tick publication", rule: "behavior",
+      detail: "The Python tick suite must run normally with positive test count and zero errors, skips or expected failures. " + verdict.detail.slice(-4000) });
+  } else {
+    console.log(`  TICK PUBLICATION: ${verdict.ran} behavioral tests passed; service boundaries stayed in fixtures.` +
+      ` (${runs.length} process(es): ${shards.length} concurrent shard(s)${listed.alone.length > 0 ? `, then ${listed.alone.length} RUN_ALONE test(s) by themselves` : ""})`);
+  }
 }
 
 // Rule (f)'s REPORTED half, stated so nobody reads "0 problems" as "every grep in

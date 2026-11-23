@@ -1152,6 +1152,11 @@ sg_host_verify_acquire_bounded() {
 
 class HostAdmissionHelperBehaviour(unittest.TestCase):
     """The REAL sourced helper against a disposable lock file: real flock, real holder process, no fixture stubs."""
+    # Read by scripts/check-sim-scripts-selfcheck.mjs, which runs the other classes' tests
+    # concurrently: these assert wall-clock UPPER bounds (assertLess(elapsed, 1.0)), so they
+    # run in a process of their own after the concurrent shards, never beside them. A new
+    # class that asserts an elapsed-time ceiling needs the same attribute.
+    RUN_ALONE=True
     HELPER=REPO/HOST_HELPER
     HOLDER="import fcntl,os,sys,time\nfd=os.open(sys.argv[1],os.O_RDWR|os.O_CREAT,0o600)\nfcntl.flock(fd,fcntl.LOCK_EX)\nopen(sys.argv[2]+'.held','w').close()\ntime.sleep(float(sys.argv[3]))\nopen(sys.argv[2]+'.released-by-self','w').close()\n"
     def setUp(self):

@@ -800,6 +800,11 @@ check('store marker with a different dev but the same inode is accepted (reboot)
  rewrite(directory+'.json',v=>{v.dev+=1;});
  const r=run(process.execPath,[module,'path',f.root],f.root);assert.equal(r.status,0,r.stderr);assert.equal(r.stdout.trim(),directory);
 });
+for(const dev of [null,true,'1',-1,{},[]])check('persisted store marker rejects malformed device '+JSON.stringify(dev),f=>{
+ const {module,directory,rewrite}=rebootFixture(f);
+ rewrite(directory+'.json',v=>{v.dev=dev;});
+ const r=run(process.execPath,[module,'path',f.root],f.root);assert.notEqual(r.status,0,'ignored device values must retain their integer shape');
+});
 check('store marker with a different inode is still refused',f=>{
  const {module,directory,rewrite}=rebootFixture(f);
  rewrite(directory+'.json',v=>{v.ino+=1;});
@@ -1054,11 +1059,25 @@ function leaseContext(f){
  const source=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8');
  const a=source.indexOf('# ── one tick at a time'),b=source.indexOf('# An UNCHANGED tick',a);assert.ok(a>=0&&b>a);
  const preload=join(f.parent,'ownership-gate.cjs');
- // Instrument only the boundary BEFORE a real source write. Kernel flock and
- // every filesystem operation/decision remain actual. One gate spans the
- // synchronous helper processes of this single Bash invocation.
- writeFileSync(preload,`const fs=require('node:fs'),open=fs.openSync,write=fs.writeFileSync,close=fs.closeSync;
+ // Instrument the existing owned write gates and, only for named P7 cases,
+ // the observed stat metadata boundary. Filesystem I/O, kernel flock and child
+ // waits remain real; synthetic device values are not a live-volume observation.
+ writeFileSync(preload,`const fs=require('node:fs'),open=fs.openSync,write=fs.writeFileSync,close=fs.closeSync,stat=fs.fstatSync,named=fs.lstatSync,cp=require('node:child_process'),spawn=cp.spawnSync;
  const store=process.env.TICK_TEST_STORE+'/',mode=process.env.TICK_TEST_GATE_MODE;
+ const directory=process.env.TICK_TEST_STORE,guard=directory+'/tick.guard',identity=process.env.TICK_TEST_IDENTITY,watched=new Set();
+ let replaced=false,announced=false;
+ const acquiring=process.argv[2]==='tick-acquire';
+ function announce(event){if(!announced){announced=true;fs.writeSync(4,JSON.stringify({event})+'\\n')}}
+ function otherDevice(st){st.dev+=1;return st}
+ // Synthetic metadata ONLY at the actual fs boundary. The actual guard consumer,
+ // canonical files, inherited FD and kernel flock/child waits remain real.
+ fs.fstatSync=function(fd,...v){const st=Reflect.apply(stat,this,[fd,...v]);
+  if(acquiring&&identity==='fd-device'&&fd===8){announce('FD8_DEVICE_MISMATCH');return otherDevice(st)}
+  return replaced&&watched.has(fd)?otherDevice(st):st};
+ fs.lstatSync=function(p,...v){const st=Reflect.apply(named,this,[p,...v]);return replaced&&(p===directory||p===guard)?otherDevice(st):st};
+ cp.spawnSync=function(bin,args,...v){const result=Reflect.apply(spawn,this,[bin,args,...v]);
+  if(acquiring&&identity==='same-run-device'&&bin==='perl'&&args?.[0]==='-MFcntl=:flock'&&result.status===0&&!replaced){replaced=true;announce('CURRENT_DEVICE_REPLACED')}
+  return result};
  function gate(p){if(typeof p!=='string'||!p.startsWith(store)||!mode)return;
   if(mode==='owner'&&!/^tick-[0-9a-f]{32}\\.opened\\.json$/.test(p.slice(store.length)))return;
   try{const fd=open(process.env.TICK_TEST_GATE_USED,'wx',0o600);close(fd)}catch(e){if(e.code==='EEXIST')return;throw e}
@@ -1068,16 +1087,17 @@ function leaseContext(f){
  const denied=process.env.TICK_TEST_DENY_STORE;
  function deny(p){if(typeof p==='string'&&p.startsWith(store)&&denied&&fs.existsSync(denied)){const e=Error("EACCES: permission denied, '"+p+"'");e.code='EACCES';throw e}}
  for(const n of ['renameSync','unlinkSync','linkSync','mkdirSync','appendFileSync','copyFileSync','symlinkSync']){const o=fs[n];fs[n]=function(...v){deny(v[0]);if(n==='renameSync'||n==='linkSync'||n==='copyFileSync')deny(v[1]);return Reflect.apply(o,this,v)}}
- fs.openSync=function(...v){const f=v[1],w=typeof f==='number'?Boolean(f&(fs.constants.O_WRONLY|fs.constants.O_RDWR|fs.constants.O_CREAT)):/[wa+]/.test(String(f));if(w){gate(v[0]);deny(v[0])}return Reflect.apply(open,this,v)};
+ fs.openSync=function(...v){const f=v[1],w=typeof f==='number'?Boolean(f&(fs.constants.O_WRONLY|fs.constants.O_RDWR|fs.constants.O_CREAT)):/[wa+]/.test(String(f));if(w){gate(v[0]);deny(v[0])}const fd=Reflect.apply(open,this,v);if(v[0]===guard)watched.add(fd);return fd};
+ fs.closeSync=function(fd,...v){watched.delete(fd);return Reflect.apply(close,this,[fd,...v])};
  fs.writeFileSync=function(...v){gate(v[0]);deny(v[0]);return Reflect.apply(write,this,v)};
  require('node:module').syncBuiltinESMExports();\n`);
  const children=[];
- function start(label,{checkout=f.root,gate='',pre='',detached=false,dry=1,tz=null,pathPrefix=''}={}){
+ function start(label,{checkout=f.root,gate='',pre='',detached=false,dry=1,tz=null,pathPrefix='',identity=''}={}){
   const temp=join(f.parent,label+'-tmp');mkdirSync(temp);
   const script=`set -u\nDRY=${dry}\nREPO_ROOT="$FIXTURE_CHECKOUT"\nRECORD_DIR="$TICK_TEST_STORE"\nsay(){ printf '%s\\n' "$1"; }\n${source.slice(a,b)}\n${pre}\nprintf '{"event":"ENTER"}\\n' >&4\nread -r release\nexit 0\n`;
   const env={PATH:pathPrefix+dirname(process.execPath)+':/usr/bin:/bin',HOME:f.parent,TMPDIR:temp,...(tz?{TZ:tz}:{}),
    GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',FIXTURE_CHECKOUT:checkout,
-   TICK_TEST_STORE:store,TICK_TEST_GATE_MODE:gate,TICK_TEST_GATE_USED:join(f.parent,label+'-gate-used'),TICK_TEST_DENY_STORE:join(f.parent,'deny-store'),
+   TICK_TEST_STORE:store,TICK_TEST_IDENTITY:identity,TICK_TEST_GATE_MODE:gate,TICK_TEST_GATE_USED:join(f.parent,label+'-gate-used'),TICK_TEST_DENY_STORE:join(f.parent,'deny-store'),
    NODE_OPTIONS:'--require='+preload};
   // Match the real launchd entry and the independent subprocess acceptance:
   // Bash reads a file, so command substitution retains the original shell PPID.
@@ -1118,6 +1138,37 @@ async function leaseControl(label,verify){
  catch(error){failed++;console.error('FAIL '+label+': '+error.message);if(c)for(const item of c.children)console.error(item.stdout+item.stderr)}
  finally{if(c)await c.cleanup();rmSync(f.parent,{recursive:true,force:true})}
 }
+// P7: observed cross-device identity must fail at the REAL acquireTick consumer,
+// before any slot/owner write. No alternate volume, mount or OS policy is changed.
+await leaseControl('live inherited FD device mismatch refuses before tick ownership writes',async(f,c)=>{
+ const before=leaseTree(c.store),a=c.start('fd-device',{identity:'fd-device'});
+ assert.equal((await a.next()).event,'FD8_DEVICE_MISMATCH','the actual FD8 stat boundary was reached');
+ assert.equal((await a.next()).event,'CLOSED','an inode collision must not enter the tick');
+ assert.notEqual((await a.closed).code,0);
+ assert.match(a.stderr,/FD8 is not the original tick guard/);
+ assert.equal(c.state(),'READY');assert.deepEqual(leaseTree(c.store),before);c.kernelAvailable();
+});
+await leaseControl('same-run canonical device replacement refuses after the real kernel probe before writes',async(f,c)=>{
+ const before=leaseTree(c.store),a=c.start('same-run-device',{identity:'same-run-device'});
+ assert.equal((await a.next()).event,'CURRENT_DEVICE_REPLACED','the real kernel probe completed before synthetic replacement');
+ assert.equal((await a.next()).event,'CLOSED','same-run replacement must not enter the tick');
+ assert.notEqual((await a.closed).code,0);
+ assert.match(a.stderr,/original tick store or guard was replaced/);
+ assert.equal(c.state(),'READY');assert.deepEqual(leaseTree(c.store),before);c.kernelAvailable();
+});
+await leaseControl('persisted pre-reboot device values admit an actual current FD and retain marker bytes',async(f,c)=>{
+ const marker=c.store+'.json',guard=join(c.store,'tick.guard.json');
+ for(const path of [marker,guard,c.slot]){
+  const value=JSON.parse(readFileSync(path,'utf8'));
+  if(path===marker)value.dev+=1;else{value.store.dev+=1;value.guard.dev+=1}
+  chmodSync(path,0o600);writeFileSync(path,JSON.stringify(value)+'\n');
+ }
+ const markerBytes=readFileSync(marker),guardBytes=readFileSync(guard);
+ const a=c.start('pre-reboot-markers');assert.equal((await a.next()).event,'ENTER');assert.equal(c.state(),'OPEN');
+ a.resume();assert.equal((await a.closed).code,0);assert.equal(c.state(),'CLOSED');
+ assert.deepEqual(readFileSync(marker),markerBytes);assert.deepEqual(readFileSync(guard),guardBytes);c.kernelAvailable();
+});
+
 await leaseControl('actual FD8 excludes another checkout before the first ownership write',async(f,c)=>{
  const a=c.start('startup-A',{gate:'slot'});assert.equal((await a.next()).event,'BEFORE_SLOT');assert.equal(c.state(),'READY');
  const original=leaseTree(c.store),b=c.start('startup-B',{checkout:f.linked});assert.equal((await b.next()).event,'CLOSED');await b.closed;

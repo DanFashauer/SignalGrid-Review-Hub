@@ -444,7 +444,7 @@ heartbeat() {
     function activeOwner() {
       const owner = checkTickOwner(guardRoot, guardToken, shellPid), named = fs.lstatSync(records);
       if (owner.directory !== records || owner.token !== guardToken || owner.shellPid !== Number(shellPid) ||
-          !named.isDirectory() || named.ino !== owner.store.ino || // stored store identity vs live lstat: dev may change across a reboot
+          !named.isDirectory() || named.dev !== owner.store.dev || named.ino !== owner.store.ino ||
           (typeof process.getuid === "function" && named.uid !== process.getuid()) || (named.mode & 0o022)) throw Error("original notification store or owner changed");
       return owner;
     }
@@ -1037,8 +1037,12 @@ def same_identity(stored, live):
     # path, ino, sha256, bytes, mode, uid. The key sets must still match, and nested reference maps
     # (dependency_refs) follow the same rule. Never used for same-run comparisons of one open file.
     if isinstance(stored, dict) and isinstance(live, dict):
-        return (set(stored) == set(live)
-                and all(same_identity(stored[key], live[key]) for key in stored if key != 'dev'))
+        if set(stored) != set(live):
+            return False
+        if 'dev' in stored and any(type(value) is not int or value < 0
+                                   for value in (stored['dev'], live['dev'])):
+            return False
+        return all(same_identity(stored[key], live[key]) for key in stored if key != 'dev')
     return type(stored) is type(live) and stored == live
 
 def account_home():

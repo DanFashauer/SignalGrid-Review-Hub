@@ -14,7 +14,7 @@
 import { spawnSync } from "node:child_process";
 import { ensureCloudQualificationLease } from "./lib/cloud-qualification-lease.mjs";
 import { freeE2ePorts } from "./lib/e2e-ports.mjs";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1020,8 +1020,19 @@ for (const step of STEPS) {
       console.error(`\nFailure artifacts: ${diagnosticDir}\nexit=${r.status} signal=${r.signal ?? "none"} spawn=${r.error?.code ?? "none"}; capture may be incomplete=${capture.captureMayBeIncomplete}`);
       if (browserReport) {
         try {
-          if (statSync(browserReport).size > 4 * 1024 * 1024) throw new Error("native report exceeds bounded summary input");
-          console.error(playwrightFailureSummary(readFileSync(browserReport, "utf8")));
+          // Pin the opened file, refuse links/non-files, and bound actual bytes
+          // even if the child grows or replaces its report after the stat.
+          const fd = openSync(browserReport, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+          try {
+            const limit = 4 * 1024 * 1024, info = fstatSync(fd);
+            if (!info.isFile()) throw new Error("native report is not a regular file");
+            if (info.size > limit) throw new Error("native report exceeds bounded summary input");
+            const bytes = Buffer.alloc(limit + 1);
+            let length = 0, count;
+            while (length < bytes.length && (count = readSync(fd, bytes, length, bytes.length - length, null)) > 0) length += count;
+            if (length > limit) throw new Error("native report exceeds bounded summary input");
+            console.error(playwrightFailureSummary(bytes.toString("utf8", 0, length)));
+          } finally { closeSync(fd); }
         } catch (error) { console.error(`Playwright summary unavailable: ${error.message}; consult the retained streams/native report.`); }
       }
     } catch (error) { console.error(`Failure-artifact retention unavailable: ${error.message}`); }

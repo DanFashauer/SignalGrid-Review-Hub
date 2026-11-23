@@ -60,14 +60,14 @@ async function nativeExcludedListing(steps) {
   return stdout;
 }
 
-async function produce(steps, { execute = spawnSync, admit = () => {}, role = "owned", prepare = () => {} } = {}) {
+async function produce(steps, { execute = spawnSync, admit = () => {}, role = "owned", prepare = () => {}, filesystem = {} } = {}) {
   const own = mkdtempSync(join(tmpdir(), "preflight-producer-")), output = [];
   prepare(own);
   const context = {
     STEPS: steps, results: [], failed: null, slice: role === "prelude" ? { index: 2, count: 4 } : null, slicePlan: null,
     quick: false, nativeExclusion: { excluded: false }, sliceRows: [], repo: own,
     roleOf: () => role, gitHead: () => "fixture-head",
-    mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync, join, Buffer, playwrightFailureSummary,
+    ...fixtureFs, join, Buffer, playwrightFailureSummary, ...filesystem,
     classifyStep, performance, ensureCloudQualificationLease: admit,
     // Only this deterministic Node fixture runs. No full entrypoint or benchmark worker.
     spawnSync: execute, process: { env: {}, stdout: { write: () => {} } },
@@ -516,6 +516,74 @@ test("actual browser-failure consumer keeps the native case error despite a warn
   assert.equal(p.captures[0].metadata.exit, 1);
   assert(!p.results.some((r) => r.status === "ok"));
 });
+
+
+const nativeFailureReport = (message) => JSON.stringify({ suites: [], errors: [{ message }] });
+async function nativeReportControl(writeReport, filesystem = {}) {
+  const step = { name: "native report race fixture", cmd: ["pnpm", "run", "test:e2e"] };
+  const p = await produce([step], { filesystem, execute: (_bin, _args, options) => {
+    writeReport(options.env.PLAYWRIGHT_JSON_OUTPUT_FILE);
+    return { status: 1, stdout: "OWN failed browser stdout", stderr: "OWN failed browser stderr" };
+  } });
+  assert.equal(p.failed, step.name);
+  assert.equal(p.captures.length, 1);
+  assert.equal(p.captures[0].metadata.exit, 1);
+  assert(!p.results.some((r) => r.status === "ok"));
+  return p;
+}
+
+test("actual native report consumer reads the pinned file after path replacement", async () => {
+  let reportPath, swaps = 0, opens = 0, closes = 0;
+  const replace = (info) => {
+    if (++swaps === 1) {
+      fixtureFs.renameSync(reportPath, reportPath + ".opened");
+      writeFileSync(reportPath + ".replacement", nativeFailureReport("OWN replacement report"));
+      symlinkSync(reportPath + ".replacement", reportPath);
+    }
+    return info;
+  };
+  const p = await nativeReportControl((path) => { reportPath = path; writeFileSync(path, nativeFailureReport("OWN original opened report")); }, {
+    // Both real stat boundaries are controlled so this same assertion falsifies
+    // the old path-stat/path-read producer as well as testing the current one.
+    statSync: (path) => replace(statSync(path)),
+    fstatSync: (fd) => replace(fixtureFs.fstatSync(fd)),
+    openSync: (...args) => { opens++; return fixtureFs.openSync(...args); },
+    closeSync: (fd) => { closes++; return fixtureFs.closeSync(fd); },
+  });
+  assert.match(p.output, /OWN original opened report/);
+  assert.doesNotMatch(p.output, /OWN replacement report/);
+  assert.equal(swaps, 1); assert.equal(opens, 1); assert.equal(closes, 1);
+});
+
+test("actual native report consumer bounds growth after the descriptor stat", async () => {
+  let path, reads = 0, bytesRead = 0, closes = 0;
+  const p = await nativeReportControl((value) => { path = value; writeFileSync(path, nativeFailureReport("OWN report before growth")); }, {
+    fstatSync: (fd) => { const info = fixtureFs.fstatSync(fd); fixtureFs.appendFileSync(path, " ".repeat(4 * 1024 * 1024)); return info; },
+    readSync: (...args) => { reads++; const count = fixtureFs.readSync(...args); bytesRead += count; return count; },
+    closeSync: (fd) => { closes++; return fixtureFs.closeSync(fd); },
+  });
+  assert.match(p.output, /Playwright summary unavailable: native report exceeds bounded summary input/);
+  assert.doesNotMatch(p.output, /Playwright global\/launch error/);
+  assert(reads > 0); assert.equal(bytesRead, 4 * 1024 * 1024 + 1); assert.equal(closes, 1);
+});
+
+for (const kind of ["symlink", "directory", "oversize"]) {
+  test(`actual native report consumer refuses ${kind} without reading its contents`, async () => {
+    let reads = 0, opens = 0, closes = 0;
+    const p = await nativeReportControl((path) => {
+      if (kind === "directory") mkdirSync(path);
+      else if (kind === "symlink") { writeFileSync(path + ".target", nativeFailureReport("OWN symlink target must not be read")); symlinkSync(path + ".target", path); }
+      else writeFileSync(path, " ".repeat(4 * 1024 * 1024 + 1));
+    }, {
+      openSync: (...args) => { const fd = fixtureFs.openSync(...args); opens++; return fd; },
+      readSync: (...args) => { reads++; return fixtureFs.readSync(...args); },
+      closeSync: (fd) => { closes++; return fixtureFs.closeSync(fd); },
+    });
+    assert.match(p.output, kind === "symlink" ? /Playwright summary unavailable: .*ELOOP/ : kind === "directory" ? /native report is not a regular file/ : /native report exceeds bounded summary input/);
+    assert.doesNotMatch(p.output, /OWN symlink target must not be read/);
+    assert.equal(reads, 0); assert.equal(closes, opens);
+  });
+}
 
 
 test("actual owned lane-fixture failure reports child exit and pipe-close frontier", async () => {

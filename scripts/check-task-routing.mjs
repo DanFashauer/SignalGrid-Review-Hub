@@ -23,11 +23,16 @@
 //  12. decision-core, decision-record and launch-surface stay routed and ownerGated whatever their
 //      skills say, and any kind using the decision-record skill is ownerGated;
 //  13. pass 2 review runs on the review tier (judgment, DR-060 rule 1) whatever the task
-//      tier, and waits rather than downgrades when that tier is unavailable.
+//      tier, and waits rather than downgrades when that tier is unavailable;
+//  14. the local LLM carries a well-formed workload budget (contextTokens, safety, tiers,
+//      callsPerTask, measured; scripts/lib/workload-estimate.mjs), its tiers are known tiers
+//      and never judgment. A malformed budget FAILS; an unmeasured one (measured: false, the
+//      public placeholder until the Mac/brain side fills in Bonsai's real window) is REPORTED.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LOCAL_SESSION_LANES, resolveRoute } from "./lib/task-route.mjs";
+import { budgetProblems } from "./lib/workload-estimate.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => JSON.parse(readFileSync(join(ROOT, rel), "utf8"));
@@ -71,6 +76,9 @@ export function problems(table, { roles, skillExists, handRoutes }) {
     else if (table.kinds[gated].ownerGated !== true) out.push(`${gated}: must be ownerGated whatever its skills say`);
   }
   if (table.lanes?.["local-llm"]?.effort !== "max") out.push("the local LLM pass must run at max effort");
+  const budget = table.lanes?.["local-llm"]?.budget;
+  for (const p of budgetProblems(budget, { required: true, knownTiers: Object.keys(table.tiers ?? {}) })) out.push(`local-llm budget: ${p}`);
+  if (Array.isArray(budget?.tiers) && budget.tiers.includes("judgment")) out.push("local-llm budget: judgment work goes to the cloud, never to the local model");
   const kinds = Object.entries(table.kinds ?? {});
   if (!kinds.length) out.push("no task kinds are routed");
   for (const [kind, k] of kinds) {
@@ -159,6 +167,15 @@ function selfTest() {
     ["a non-gated kind given the decision-record skill", (t) => { t.kinds.architecture.skills = ["documentation-and-adrs"]; }],
     ["review tier set to the build tier", (t) => { t.reviewTier = "build"; }],
     ["review tier missing", (t) => { delete t.reviewTier; }],
+    ["a local-llm budget removed", (t) => { delete t.lanes["local-llm"].budget; }],
+    ["a budget contextTokens as a string", (t) => { t.lanes["local-llm"].budget.contextTokens = "8192"; }],
+    ["a budget contextTokens of zero", (t) => { t.lanes["local-llm"].budget.contextTokens = 0; }],
+    ["a budget safety above 1", (t) => { t.lanes["local-llm"].budget.safety = 1.5; }],
+    ["a budget safety missing", (t) => { delete t.lanes["local-llm"].budget.safety; }],
+    ["a budget with an unknown tier", (t) => { t.lanes["local-llm"].budget.tiers = ["mechanical", "bargain"]; }],
+    ["a budget admitting judgment work locally", (t) => { t.lanes["local-llm"].budget.tiers = ["mechanical", "build", "judgment"]; }],
+    ["a budget with no callsPerTask", (t) => { delete t.lanes["local-llm"].budget.callsPerTask; }],
+    ["a budget measured flag that is not a boolean", (t) => { t.lanes["local-llm"].budget.measured = "no"; }],
   ];
   let passed = 0, failed = 0;
   const clean = problems(base, ctx);
@@ -200,3 +217,6 @@ for (const p of found) console.error(`task-routing: ${p}`);
 if (found.length) process.exit(1);
 const table = read("docs/agent/task-routing.json");
 console.log(`task-routing: ${Object.keys(table.kinds).length} kinds routed across ${Object.keys(table.tiers).length} tiers; unknown kinds go to ${table.fallback.route}`);
+const budget = table.lanes["local-llm"].budget;
+if (budget.measured !== true) console.log(`task-routing: REPORT local-llm budget is UNMEASURED (contextTokens ${budget.contextTokens} is a placeholder); the Mac/brain side replaces it with Bonsai's measured window and sets measured: true`);
+else console.log(`task-routing: local-llm budget measured: ${budget.contextTokens} tokens x ${budget.safety}`);

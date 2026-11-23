@@ -132,6 +132,7 @@ const STEPS = [
   { name: "Local worker task-selector C0 proof envelope", cmd: ["node", "scripts/check-local-worker-task-selector-proof.mjs"] },
   { name: "Local worker proof-policy proofs", cmd: ["node", "scripts/mac/local-brain/test/proof-policy.test.mjs"] },
   { name: "Local worker route-runner proofs (queue -> local LLM -> local sessions -> cloud, fail-closed)", cmd: ["node", "scripts/mac/local-brain/test/route-runner.test.mjs"] },
+  { name: "Local worker workload fit: pass 1 stays on the local model only when the task fits (tokens, tier, quota, host)", cmd: ["node", "scripts/mac/local-brain/test/workload-fit.test.mjs"] },
   { name: "Local worker log-scan early refusal (no executor call before the hand)", cmd: ["node", "scripts/mac/local-brain/test/log-scan.test.mjs"] },
   { name: "Untracked-ignore input: a non-string is never ignored scratch and no coercion hook runs", cmd: ["node", "scripts/mac/local-brain/test/untracked-ignore-input.test.mjs"] },
   // DR-060 rule 3, first slice: docs/agent/mcp-roster.json names which lane or

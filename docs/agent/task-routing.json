@@ -9,7 +9,13 @@
   "unavailableTierResolvesTo": "judgment",
   "reviewTier": "judgment",
   "lanes": {
-    "local-llm": { "pass": 1, "role": "intake, scoped plan and first implementation (Bonsai)", "effort": "max" },
+    "local-llm": {
+      "pass": 1, "role": "intake, scoped plan and first implementation (Bonsai)", "effort": "max",
+      "budget": {
+        "$comment": "Workload fit (owner 2026-11-23): pass 1 stays local only when the task's token estimate (scripts/lib/workload-estimate.mjs) is at or under contextTokens x safety, its tier is listed, the remaining local quota covers callsPerTask, and the host is fit (route-runner.mjs localFit). contextTokens is a conservative placeholder until the Mac/brain side replaces it with Bonsai's measured window and sets measured to true; check-task-routing.mjs reports an unmeasured budget and fails a malformed one.",
+        "contextTokens": 8192, "measured": false, "safety": 0.6, "tiers": ["mechanical", "build"], "callsPerTask": 1
+      }
+    },
     "local-claude": { "pass": 2, "role": "review the first artifact and record findings" },
     "local-codex": { "pass": 2, "role": "review the first artifact and record findings" },
     "local-validate": { "pass": 3, "role": "run the real checks and consume pass 2 findings", "lanes": ["local-claude", "local-codex"], "rule": "the validating lane is never the pass-2 lane" },

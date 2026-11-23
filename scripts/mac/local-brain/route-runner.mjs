@@ -10,6 +10,12 @@
  *           a task explicitly marked `privacy: "public"` is offloaded to the cloud-build executor at
  *           its own routed tier instead of waiting; any other or missing privacy value never leaves
  *           the Mac and stops with the missing-pass-1 hand, as before
+ *           Workload fit (owner 2026-11-23): given a `fit` input, pass 1 stays local only when the task
+ *           FITS the local model (localFit: a known token estimate inside the budget in task-routing.json,
+ *           a tier the local model takes, quota for its calls, a fit host). A task that does not fit is
+ *           treated as "local LLM unavailable" for pass 1: public goes to cloud-build at its own tier,
+ *           any other stops with the named hand "does not fit local budget: <why>". Every result and the
+ *           pass-1 receipt carry the verdict (estimate and reason).
  *   pass 2  a local session, Claude or Codex: review the first artifact
  *   pass 3  the OTHER local session: run the real checks (must return a verification)
  *   pass 4  handed to the cloud lane for the final review and landing
@@ -41,12 +47,14 @@
  * Deterministic: no clock, no randomness. Times and ids come from the queue and the executors.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, normalize, sep } from "node:path";
 import { selectEligible } from "./task-selector.mjs";
 import JobState from "./job-state.mjs";
 import { assessProof } from "./proof-policy.mjs";
 import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE } from "../../lib/task-route.mjs";
 import { isMainModule } from "../../lib/is-main.mjs";
+import { estimateTokens, budgetProblems, DEFAULT_SAFETY, DEFAULT_TIERS } from "../../lib/workload-estimate.mjs";
 import { measure as measureHost, judge as judgeHost, tickSummary as hostSummary } from "../host-health.mjs";
 
 /**
@@ -60,6 +68,45 @@ import { measure as measureHost, judge as judgeHost, tickSummary as hostSummary 
  */
 export function localLlmAvailableFor({ operatorDisabled = false, hostVerdict } = {}) {
   return operatorDisabled !== true && hostVerdict === "ok";
+}
+
+/**
+ * Does this task FIT the local model? (Owner, 2026-11-23: route Bonsai by token need and usage, as
+ * Claude and Codex already route by tier and usage under DR-047.) Local only when ALL hold:
+ *  - the estimate is known and at or under budget.contextTokens * budget.safety (default 0.6);
+ *  - the task tier is in budget.tiers (default mechanical and build; judgment goes to the cloud);
+ *  - the remaining local-model quota covers budget.callsPerTask;
+ *  - the host verdict is "ok" (localLlmAvailableFor above).
+ * Anything unknown, missing or malformed is { local: false } with the reason named: it never claims a
+ * fit it cannot show. Pure: no clock, no randomness, no I/O.
+ * @returns {{ local: boolean, why: string, estimate: object|null }}
+ */
+export function localFit({ estimate, tier, budget, quota, hostVerdict } = {}) {
+  const no = (why) => ({ local: false, why, estimate: estimate ?? null });
+  const bad = budgetProblems(budget);
+  if (bad.length) return no(`local-llm budget unusable: ${bad[0]}`);
+  if (!estimate || typeof estimate !== "object" || estimate.known !== true || !Number.isSafeInteger(estimate.tokens) || estimate.tokens < 0) {
+    return no(`token estimate unknown${estimate && typeof estimate.why === "string" ? ` (${estimate.why})` : ""}`);
+  }
+  const safety = budget.safety ?? DEFAULT_SAFETY;
+  const tiers = budget.tiers ?? DEFAULT_TIERS;
+  const ceiling = Math.floor(budget.contextTokens * safety);
+  if (estimate.tokens > ceiling) return no(`about ${estimate.tokens} tokens is over the local budget of ${ceiling} (${budget.contextTokens} x ${safety})`);
+  if (typeof tier !== "string" || !tiers.includes(tier)) return no(`tier ${JSON.stringify(tier ?? null).replace(/"/g, "")} is not one the local model takes (${tiers.join(", ")})`);
+  const remaining = quota && typeof quota === "object" ? quota.remainingCalls : undefined;
+  if (!Number.isSafeInteger(remaining) || remaining < 0) return no(`local-model quota unknown (remaining calls ${JSON.stringify(remaining ?? null)})`);
+  if (remaining < budget.callsPerTask) return no(`local-model quota ${remaining} does not cover ${budget.callsPerTask} call(s) per task`);
+  if (!localLlmAvailableFor({ hostVerdict })) return no(`host is not fit for a local model call (verdict ${JSON.stringify(hostVerdict ?? null)})`);
+  return { local: true, why: `fits: about ${estimate.tokens} of ${ceiling} tokens, tier ${tier}, quota ${remaining} >= ${budget.callsPerTask}, host ok`, estimate };
+}
+
+// Ask the caller's fit function (or take its precomputed verdict) for this task. A malformed verdict
+// or a throw is not a fit.
+function fitVerdict(fit, task, tier) {
+  let v;
+  try { v = typeof fit === "function" ? fit({ task, tier }) : fit; } catch (e) { return { local: false, why: `fit check threw: ${e?.message ?? String(e)}`, estimate: null }; }
+  if (!v || typeof v !== "object" || Array.isArray(v) || typeof v.local !== "boolean") return { local: false, why: "fit verdict malformed", estimate: null };
+  return { local: v.local, why: typeof v.why === "string" && v.why.trim() ? v.why : v.local ? "fits (no reason given)" : "does not fit (no reason given)", estimate: v.estimate ?? null };
 }
 
 const READ_ONLY_KINDS = new Set(["log-scan"]);
@@ -120,22 +167,31 @@ function checkReceipt(pass, result, task, findings, headIn) {
  * Run the brain's next task through its route.
  * @returns {{status:"idle"} | {status:"handed-to-cloud", task, route, job} | {status:"hand", why, need, whoCanUnblock, task?, route?, job?}}
  */
-export function runNext({ tasks, scope, table, repo, head, executors, reviewLane = "local-claude", localLlmAvailable = true, unavailableTiers = [] }) {
+export function runNext({ tasks, scope, table, repo, head, executors, reviewLane = "local-claude", localLlmAvailable = true, unavailableTiers = [], fit }) {
   const eligible = selectEligible(tasks, scope);
   if (eligible.length === 0) return { status: "idle" };
   const task = eligible[0];
   if (typeof head !== "string" || !/^[0-9a-f]{40}$/.test(head)) return hand("no full starting head", "the 40-character commit the task starts from", { task: task.id });
+  // Workload fit (optional input): when given, pass 1 stays local only if the task fits the local model.
+  // Its verdict travels on every record so the stall line can say why the task went where it went.
+  const kindEntry = typeof task.kind === "string" && Object.hasOwn(table?.kinds ?? {}, task.kind) ? table.kinds[task.kind] : null;
+  const fitResult = fit === undefined ? undefined : fitVerdict(fit, task, kindEntry?.tier);
+  const withFit = (r) => (fitResult === undefined ? r : { ...r, fit: fitResult });
+  if (fitResult && fitResult.local !== true && kindEntry && task.privacy !== "public") {
+    return withFit(hand(`does not fit local budget: ${fitResult.why}`, "a smaller task, a measured budget that covers it, quota, a fit host, or the task marked privacy \"public\" so a cloud worker may take pass 1", { task: task.id }));
+  }
+  if (fitResult && fitResult.local !== true) localLlmAvailable = false;
   // Offload pass 1 only when the local LLM is unavailable, a cloud-build executor is configured, and the
   // task itself says it may leave the Mac. Missing, unknown or non-public privacy fails closed: no offload.
   const cloudBuildAvailable = localLlmAvailable !== true && typeof executors?.[CLOUD_BUILD_LANE] === "function" && task.privacy === "public";
   const route = resolveRoute(table, task.kind, { reviewLane, localLlmAvailable, unavailableTiers, cloudBuildAvailable });
-  if (route.gap) return hand(`no route for kind ${JSON.stringify(task.kind)}`, `the capability-gap route: ${route.route ?? "fallback"}`, { task: task.id, route, who: "cloud lane" });
-  if (route.pending) return hand(`route pending: ${route.why ?? "tier unavailable"}`, "the tier to come back; work waits, never runs lower", { task: task.id, route });
-  if (route.refused) return hand(`route refused: ${route.why}`, "a supported lane configuration", { task: task.id, route });
-  if (route.complete !== true) return hand("pass 1 is missing: no local LLM build available", "the local LLM running (Bonsai), or a cloud-build executor and a task marked privacy \"public\"", { task: task.id, route });
+  if (route.gap) return withFit(hand(`no route for kind ${JSON.stringify(task.kind)}`, `the capability-gap route: ${route.route ?? "fallback"}`, { task: task.id, route, who: "cloud lane" }));
+  if (route.pending) return withFit(hand(`route pending: ${route.why ?? "tier unavailable"}`, "the tier to come back; work waits, never runs lower", { task: task.id, route }));
+  if (route.refused) return withFit(hand(`route refused: ${route.why}`, "a supported lane configuration", { task: task.id, route }));
+  if (route.complete !== true) return withFit(hand(`pass 1 is missing: no local LLM build available${fitResult && fitResult.local !== true ? ` (does not fit local budget: ${fitResult.why})` : ""}`, "the local LLM running (Bonsai), or a cloud-build executor and a task marked privacy \"public\"", { task: task.id, route }));
   // A read-only kind changes no files, so pass 3's proof would be refused after three passes of
   // work (#2176). Refuse it here, before any job is claimed or any executor runs.
-  if (READ_ONLY_KINDS.has(task.kind)) return hand(`read-only ${task.kind} has no proof-policy path yet`, "an explicit read-only proof path in proof-policy.mjs", { task: task.id, route });
+  if (READ_ONLY_KINDS.has(task.kind)) return withFit(hand(`read-only ${task.kind} has no proof-policy path yet`, "an explicit read-only proof path in proof-policy.mjs", { task: task.id, route }));
 
   const job = new JobState(task.id, repo, route.passes[0].lane, head);
   job.claim(route.passes[0].lane, job.getVersion());
@@ -150,7 +206,7 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
     const stop = (why) => {
       const reason = `pass ${pass.pass} on ${lane} ${why}`;
       job.interrupt(reason, job.getVersion(), lane);
-      return hand(reason, `a working ${lane} executor`, { task: task.id, route, job: job.snapshot() });
+      return withFit(hand(reason, `a working ${lane} executor`, { task: task.id, route, job: job.snapshot() }));
     };
     if (typeof run !== "function") return stop("has no executor configured");
     let result;
@@ -164,7 +220,7 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
     }
     const bad = checkReceipt(pass, result, task, reviewFindings, current);
     if (bad) return stop(bad);
-    const receipt = { pass: pass.pass, lane, tier: pass.tier ?? null, provider: pass.pass === 4 || lane === CLOUD_BUILD_LANE ? result.provider : null, model: result.model ?? null, effort: result.effort ?? null, headIn: current, headOut: result.head };
+    const receipt = { ...(pass.pass === 1 && fitResult !== undefined ? { fit: fitResult } : {}), pass: pass.pass, lane, tier: pass.tier ?? null, provider: pass.pass === 4 || lane === CLOUD_BUILD_LANE ? result.provider : null, model: result.model ?? null, effort: result.effort ?? null, headIn: current, headOut: result.head };
     if (pass.pass === 2) {
       reviewFindings = result.findings.map((f) => ({ ...f }));
       job.checkpoint({ type: "pass", details: { ...receipt, findings: reviewFindings } }, job.getVersion(), lane);
@@ -188,7 +244,7 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
   }
   // The job stays ASSIGNED to cloud-final: the cloud lane completes it after its final review,
   // with its own verification (JobState refuses completion without one).
-  return { status: "handed-to-cloud", task: task.id, route, job: job.snapshot() };
+  return withFit({ status: "handed-to-cloud", task: task.id, route, job: job.snapshot() });
 }
 
 /** An executor that runs `argv` with the request as JSON on stdin and parses its JSON stdout. */
@@ -212,7 +268,32 @@ export function executorsFromConfig(config) {
   return out;
 }
 
-// CLI: node scripts/mac/local-brain/route-runner.mjs --tasks <queue.json> --scope <path> --repo <owner/name> --head <sha> --config <route-runner.config.json> [--review-lane local-codex] [--no-local-llm]
+/**
+ * The sizes of a task's named files, read from a checkout. A path that is not a plain repo-relative path,
+ * or does not name a readable regular file, gets no size, so the estimate is unknown and the task is
+ * not local. Never guesses a size.
+ */
+export function sizesFromCheckout(root, paths) {
+  if (paths === undefined) return undefined;
+  if (!Array.isArray(paths)) return null;
+  return paths.map((path) => {
+    const ok = typeof path === "string" && path.length > 0 && !isAbsolute(path) && !path.includes("\\") && path.split("/").every((x) => x !== "" && x !== "." && x !== "..");
+    if (!ok) return { path: String(path) };
+    try {
+      const st = statSync(join(root, normalize(path).split("/").join(sep)));
+      return st.isFile() ? { path, bytes: st.size } : { path };
+    } catch { return { path }; }
+  });
+}
+
+/** Parse --remaining-calls: a non-negative integer, or undefined (unknown, which is not local). */
+export function parseRemainingCalls(raw) {
+  return typeof raw === "string" && /^[0-9]{1,9}$/.test(raw) ? Number(raw) : undefined;
+}
+
+// CLI: node scripts/mac/local-brain/route-runner.mjs --tasks <queue.json> --scope <path> --repo <owner/name> --head <sha> --config <route-runner.config.json> [--review-lane local-codex] [--no-local-llm] [--remaining-calls N] [--root <checkout>]
+// The workload fit reads each task's named files (task.files, task.tests) from --root (default: the working
+// directory) and the local-model quota from --remaining-calls; absent means unknown, which means not local.
 // Prints the result as JSON. Exit 0 idle or handed-to-cloud, 3 hand (the caller raises it with hand:raise).
 if (isMainModule(process.argv[1], import.meta.url)) {
   const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -222,10 +303,21 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   try { const reading = judgeHost(measureHost()); hostVerdict = reading.verdict; hostLine = hostSummary(reading); } catch { /* unknown: never assumed fit */ }
   const localLlmAvailable = localLlmAvailableFor({ operatorDisabled: process.argv.includes("--no-local-llm"), hostVerdict });
   if (!localLlmAvailable && hostVerdict !== "ok") console.error(`route-runner: local LLM treated as unavailable: ${hostLine}`);
+  const table = loadRoutingTable();
+  const root = arg("--root") ?? process.cwd();
+  const remainingCalls = parseRemainingCalls(arg("--remaining-calls"));
+  const fit = ({ task, tier }) => localFit({
+    estimate: estimateTokens({ body: task.body, files: sizesFromCheckout(root, task.files), tests: sizesFromCheckout(root, task.tests) }),
+    tier,
+    budget: table.lanes?.["local-llm"]?.budget,
+    quota: remainingCalls === undefined ? undefined : { remainingCalls },
+    hostVerdict,
+  });
   const result = runNext({
     tasks: JSON.parse(readFileSync(arg("--tasks"), "utf8")),
     scope: arg("--scope"),
-    table: loadRoutingTable(),
+    table,
+    fit,
     repo: arg("--repo"),
     head: arg("--head"),
     executors: executorsFromConfig(JSON.parse(readFileSync(arg("--config"), "utf8"))),

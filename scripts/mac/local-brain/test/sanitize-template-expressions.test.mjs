@@ -117,3 +117,12 @@ test('division after an object literal is not a regex, inside or outside a templ
   const t = sanitize('x = `${ {a: 1}.a / 2 } and ${ ({b: 2}) / c }`; const p = "a/b";\nafter = 1;\n');
   assert.match(t, /after = 1;/);
 });
+
+// #2599 review (Codex P2, fourth): a keyword used as a member name is an operand. Keywords no longer
+// open a regex at all; only punctuation after which division is invalid JavaScript does.
+test('a keyword-named member before a slash is division, not a regex', () => {
+  const src = 'const s = `${obj.return / total} a/b`;\nif (!Number.isNaN(exp) && exp <= now) return null;\n';
+  assert.match(sanitize(src), /if \(!Number\.isNaN\(exp\) && exp <= now\) return null;/);
+  const t = sanitize('x = `${a.typeof / 2} ${b.in / 3} ${c.of / 4}`; const p = "a/b";\nafter = 1;\n');
+  assert.match(t, /after = 1;/);
+});

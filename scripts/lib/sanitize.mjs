@@ -58,22 +58,18 @@ export function sanitize(text) {
     }
   };
 
-  // A `/` starts a regex literal (not division) when the last code token is an operator, an opening
-  // bracket, nothing, or one of these keywords. Masked strings/templates end in their quote, so they
-  // read as an operand (division), which is what they are.
-  const REGEX_AFTER_WORD = /(?:^|[^\w$])(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/;
+  // A `/` opens a regex literal ONLY right after punctuation that cannot end an operand:
+  // `( , = : [ ! & | ? { ;` (or nothing). After any of these, division is not valid JavaScript, so
+  // no division is ever misread as a regex. Keywords (`return /x/`) are deliberately NOT a trigger:
+  // a word may be a member name (`obj.return / n`, #2599 review), and a regex missed there only costs
+  // what mainline costs. Sound by construction, not by enumerating cases.
   // Scans backwards from the end of `out` (masked output is mostly spaces, so a trailing-whitespace
   // regex over all of it backtracks quadratically — it hung the NaN gate on the full tree).
   const regexAllowedHere = () => {
     let k = out.length - 1;
     while (k >= 0 && /\s/.test(out[k])) k -= 1;
     if (k < 0) return true;
-    // Only unambiguous expression-start punctuation opens a regex. `}` `)` `]` and arithmetic
-    // operators are left out on purpose: after them a `/` is far more often division (an object
-    // literal, a postfix ++/--), and a regex misread as division only costs what mainline costs.
-    if ("(,=:[!&|?{;".includes(out[k])) return true;
-    if (!/[\w$]/.test(out[k])) return false;
-    return REGEX_AFTER_WORD.test(out.slice(Math.max(0, k - 11), k + 1));
+    return "(,=:[!&|?{;".includes(out[k]);
   };
   // End index (exclusive, flags included) of the regex literal opening at i, or -1 when the line ends
   // first (then it was not a regex). Braces, quotes and backticks inside it are pattern characters:

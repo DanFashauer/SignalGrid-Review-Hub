@@ -7,7 +7,10 @@
   "need": "Cloud lane: inspect the current PR checks and source, then repair or land only through the existing protected review/CI route. This hand does not authorize resending, reposting or closing the original attempt.",
   "whoCanUnblock": "cloud lane",
   "domain": "lane",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
-  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2619"
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2619",
+  "resolvedAt": "2026-11-23T20:24:02.000Z",
+  "resolvedBy": "cloud",
+  "resolution": "Resolved: the heartbeat this hand names (Mac heartbeat #2619, 527bb21a, lane/mac-mail-20261123-160240Z-dd6285a8b221, firedAt 2026-11-23T16:02:40.923Z) was merged unchanged into integration PR #2621 and reached mainline as b79a375d at 2026-11-23T19:26Z under DR-037. Nothing was resent; the original attempt stays readback-only. A later Mac tick heartbeat (firedAt 2026-11-23T20:19:02.425Z) rides the next integration."
 }

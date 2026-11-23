@@ -7,6 +7,9 @@
   "need": "Cloud lane: inspect the current source, protected PR checks and findings. Preserve the original attempt as readback-only; this separate uncertainty notice grants no execution, landing or retry authority.",
   "whoCanUnblock": "cloud lane",
   "domain": "lane",
-  "status": "open",
-  "routedTo": null
+  "status": "resolved",
+  "routedTo": null,
+  "resolvedAt": "2026-11-23T20:24:02.000Z",
+  "resolvedBy": "cloud",
+  "resolution": "Superseded, not retried. The Mac's only heartbeat routine is mac-lane-tick, and heartbeats are latest-wins. A newer one is on mainline: firedAt 2026-11-23T16:02:40.923Z (Mac heartbeat #2619, 527bb21a), delivered by #2621 (b79a375d, merged 2026-11-23T19:26Z), after this notice was raised (2026-11-21T08:12:42.876Z). Whether the original attempt published or not, it can no longer change the heartbeat state. Read-only inspection; the original attempt stays readback-only."
 }

@@ -247,7 +247,10 @@ ci_capped() {
 # against a 1 s retry loop that then holds the host for a whole job: measured
 # 2026-11-01, zero brain admissions in a day with 32 dispatch items queued. So once
 # CI has SEEN the lock free (acquired it), and the brain reports queued work blocked
-# on the host, CI releases it and sleeps past one brain poll. Budget is wall time from
+# on the host, CI sleeps past one brain poll. The tentative reservation is released
+# BEFORE the status is observed (the probe never runs under it, and its subshell closes
+# fd 9), and only a FRESH acquisition after a clean observation authorizes work. Budget
+# is wall time from
 # the first such yield, so waiting behind another chain never spends it, and a brain
 # that is not starved costs one probe per admission, not one per retry.
 # Fail-closed toward CI: no brain, no node, HTTP error, bad JSON — no yield.
@@ -260,7 +263,9 @@ if [ "${#SG_CI_BRAIN_YIELD_SECONDS}" -gt 3 ] || [ "$SG_CI_BRAIN_YIELD_SECONDS" -
 # whitespace, so they are blanked first. SG_BRAIN_PROBE keeps the answer's reason so
 # an admission without a yield says why (it was silent, so production could not show it).
 sg_brain_wants_host() {
-  SG_BRAIN_PROBE=$(curl -q -s -f --noproxy '*' --max-filesize 8000000 -m 3 "$SG_CI_BRAIN_URL" 2>/dev/null | node -e '
+  SG_BRAIN_PROBE=$(
+    exec 9>&- # Observers never inherit a host reservation.
+    curl -q -s -f --noproxy '*' --max-filesize 8000000 -m 3 "$SG_CI_BRAIN_URL" 2>/dev/null | node -e '
 let s = ""; process.stdin.on("data", (d) => { s += d; }).on("end", () => {
   if (!s) { console.log("no reply"); process.exit(1); }
   let b; try { b = JSON.parse(s.replace(/[\u0000-\u001f]/g, " ")); } catch { console.log("unparseable reply"); process.exit(1); }
@@ -283,20 +288,29 @@ sg_brain_yield_left() {
 
 START_SECONDS=$SECONDS
 WAIT_NOTED=0
-BRAIN_YIELD_START="" SG_BRAIN_PROBE=""
+BRAIN_YIELD_START="" SG_BRAIN_PROBE="" BRAIN_PROBE_FRESH=0
 while :; do
   if sg_host_verify_acquire "$HOME/Library/Caches/signalgrid/host-verification.lock"; then
-    if sg_brain_yield_left && sg_brain_wants_host; then
+    if [ "$BRAIN_PROBE_FRESH" = 0 ] && sg_brain_yield_left; then
+      # Release the tentative reservation, observe without it, and re-acquire: an
+      # observation taken while holding it (or before a competitor won) never authorizes work.
       sg_host_verify_release
-      if [ -z "$BRAIN_YIELD_START" ]; then
-        BRAIN_YIELD_START=$SECONDS
-        echo 'ci-host-verification: yielding the host to the queued local brain'
+      if sg_brain_wants_host; then
+        if [ -z "$BRAIN_YIELD_START" ]; then
+          BRAIN_YIELD_START=$SECONDS
+          echo 'ci-host-verification: yielding the host to the queued local brain'
+        fi
+        sleep 3
+      else
+        BRAIN_PROBE_FRESH=1
       fi
-      sleep 3; continue
+      continue
     fi
     [ -z "${SG_BRAIN_PROBE:-}" ] || echo "ci-host-verification: brain probe at admission: $SG_BRAIN_PROBE"
     break
   else _ci_admit=$?; fi
+  # A competitor won after observation: discard it and re-probe on the next free slot.
+  BRAIN_PROBE_FRESH=0 SG_BRAIN_PROBE=""
   if [ "$_ci_admit" != 75 ]; then
     echo "ci-host-verification: admission failed ($_ci_admit): $SG_VERIFY_LOCK_REASON" >&2
     exit "$_ci_admit"

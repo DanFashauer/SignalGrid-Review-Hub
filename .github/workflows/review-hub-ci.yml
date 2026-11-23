@@ -353,6 +353,10 @@ jobs:
         run: node scripts/check-screen-inventory.mjs
       - name: Sim-script self-check self-test (the gate must be able to fail)
         run: node scripts/check-sim-scripts-selfcheck.mjs --self-test
+      - name: CI host observer lock self-test (the gate must be able to fail)
+        run: node scripts/check-ci-host-observer-lock.mjs --self-test
+      - name: CI host observer lock (the brain is observed without the host reservation or fd 9; only a fresh acquisition authorizes work)
+        run: node scripts/check-ci-host-observer-lock.mjs
       - name: Sim-request runner self-test (awaiting-landing classifier, both directions)
         run: node scripts/mac/run-requests.mjs --self-test
       - name: Brain proposal-PR route self-test (review build only; governance, decision-path and non-applying patches refused; publish idempotent)

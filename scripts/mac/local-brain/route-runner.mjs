@@ -6,10 +6,10 @@
  * the brain's top eligible task (task-selector.mjs), resolves its route (scripts/lib/task-route.mjs,
  * DR-047 as data) and walks one JobState (job-state.mjs) through the passes:
  *
- *   pass 1  local LLM: intake, scoped plan, first implementation. When the local LLM is unavailable,
- *           a task explicitly marked `privacy: "public"` is offloaded to the cloud-build executor at
- *           its own routed tier instead of waiting; any other or missing privacy value never leaves
- *           the Mac and stops with the missing-pass-1 hand, as before
+ *   prerequisite  Bonsai: intake, scoped plan and routing decisions; unchanged head, no edits
+ *   pass 1  configured cloud-build: implementation at the task tier, only for an explicitly
+ *           public task within existing source/privacy/sharing grants. The label is not a
+ *           new grant. Missing Cloud capacity or permission never falls back to local coding.
  *   pass 2  a local session, Claude or Codex: review the first artifact
  *   pass 3  the OTHER local session: run the real checks (must return a verification)
  *   pass 4  handed to the cloud lane for the final review and landing
@@ -41,6 +41,7 @@
  * Deterministic: no clock, no randomness. Times and ids come from the queue and the executors.
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { selectEligible } from "./task-selector.mjs";
 import JobState from "./job-state.mjs";
@@ -50,13 +51,14 @@ import { isMainModule } from "../../lib/is-main.mjs";
 import { measure as measureHost, judge as judgeHost, tickSummary as hostSummary } from "../host-health.mjs";
 
 /**
- * Is pass 1's local LLM available to this run? Only when the operator has not said no
+ * Is the Bonsai DECISION prerequisite available to this run? Only when the operator has not said no
  * (`--no-local-llm`) AND the host is fit (`host-health.mjs` verdict "ok"). Owner, 2026-11-22: the Mac
- * ran at 91–95% swap while local builds stopped as "model call failed"; a model call cannot finish on a
- * host that is out of memory. A starved or unreadable host therefore counts as "local LLM unavailable",
- * and the runner's existing hand-off applies: a task marked privacy "public" goes to the cloud-build
- * executor at its routed tier, and any other task stops with the missing-pass-1 hand. Pressure,
- * critical and unknown all read unavailable; no verdict reads available except "ok".
+ * ran at 91–95% swap while local model calls stopped as "model call failed"; a model call cannot finish
+ * on a host that is out of memory. A starved or unreadable host therefore counts as "local LLM
+ * unavailable". Under the owner rule (Bonsai decides, Cloud implements pass 1) that means no Bonsai
+ * decision, so the run stops with a hand; it is never a reason to implement locally, and never a
+ * reason to skip the decision. Pressure, critical and unknown all read unavailable; no verdict reads
+ * available except "ok". No fit or coding claim.
  */
 export function localLlmAvailableFor({ operatorDisabled = false, hostVerdict } = {}) {
   return operatorDisabled !== true && hostVerdict === "ok";
@@ -116,6 +118,20 @@ function checkReceipt(pass, result, task, findings, headIn) {
   return null;
 }
 
+/** Decision receipts never authorize edits, grant sharing, or substitute for a numbered pass. */
+function checkDecisionReceipt(result, source, head) {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return "did not return a usable decision";
+  if (result.ok !== true) return `reported failure: ${typeof result.why === "string" ? result.why : "no reason given"}`;
+  const keys = ["ok", "head", "model", "effort", "source", "plan", "changedFiles"];
+  if (Object.keys(result).length !== keys.length || !keys.every((k) => Object.hasOwn(result, k))) return "returned unsupported or missing decision fields";
+  if (result.head !== head) return "changed the original head; Bonsai decisions must not implement edits";
+  if (result.model !== "bonsai" || result.effort !== "max") return "must identify Bonsai at max effort";
+  if (typeof result.plan !== "string" || !result.plan.trim()) return "returned no scoped plan";
+  if (!Array.isArray(result.changedFiles) || result.changedFiles.length !== 0) return "reported edits; the local model is decision-only";
+  if (!result.source || typeof result.source !== "object" || Array.isArray(result.source) || Object.keys(result.source).length !== Object.keys(source).length || !Object.entries(source).every(([key, value]) => Object.hasOwn(result.source, key) && result.source[key] === value)) return "did not bind the original task, repository, scope and head";
+  return null;
+}
+
 /**
  * Run the brain's next task through its route.
  * @returns {{status:"idle"} | {status:"handed-to-cloud", task, route, job} | {status:"hand", why, need, whoCanUnblock, task?, route?, job?}}
@@ -123,22 +139,41 @@ function checkReceipt(pass, result, task, findings, headIn) {
 export function runNext({ tasks, scope, table, repo, head, executors, reviewLane = "local-claude", localLlmAvailable = true, unavailableTiers = [] }) {
   const eligible = selectEligible(tasks, scope);
   if (eligible.length === 0) return { status: "idle" };
-  const task = eligible[0];
+  const taskJson = JSON.stringify(eligible[0]);
+  const task = JSON.parse(taskJson);
   if (typeof head !== "string" || !/^[0-9a-f]{40}$/.test(head)) return hand("no full starting head", "the 40-character commit the task starts from", { task: task.id });
-  // Offload pass 1 only when the local LLM is unavailable, a cloud-build executor is configured, and the
-  // task itself says it may leave the Mac. Missing, unknown or non-public privacy fails closed: no offload.
-  const cloudBuildAvailable = localLlmAvailable !== true && typeof executors?.[CLOUD_BUILD_LANE] === "function" && task.privacy === "public";
+  // This preserves the existing public-only boundary; it creates no source/data grant.
+  // The configured Cloud adapter must still enforce its existing authorization checks.
+  const cloudBuildAvailable = typeof executors?.[CLOUD_BUILD_LANE] === "function" && task.privacy === "public";
   const route = resolveRoute(table, task.kind, { reviewLane, localLlmAvailable, unavailableTiers, cloudBuildAvailable });
   if (route.gap) return hand(`no route for kind ${JSON.stringify(task.kind)}`, `the capability-gap route: ${route.route ?? "fallback"}`, { task: task.id, route, who: "cloud lane" });
   if (route.pending) return hand(`route pending: ${route.why ?? "tier unavailable"}`, "the tier to come back; work waits, never runs lower", { task: task.id, route });
   if (route.refused) return hand(`route refused: ${route.why}`, "a supported lane configuration", { task: task.id, route });
-  if (route.complete !== true) return hand("pass 1 is missing: no local LLM build available", "the local LLM running (Bonsai), or a cloud-build executor and a task marked privacy \"public\"", { task: task.id, route });
   // A read-only kind changes no files, so pass 3's proof would be refused after three passes of
-  // work (#2176). Refuse it here, before any job is claimed or any executor runs.
+  // work (#2176). Refuse it here, before any job is claimed or any executor runs, and before the
+  // decision/Cloud completeness check so the specific reason is reported (as it was before Bonsai became decision-only).
   if (READ_ONLY_KINDS.has(task.kind)) return hand(`read-only ${task.kind} has no proof-policy path yet`, "an explicit read-only proof path in proof-policy.mjs", { task: task.id, route });
+  if (route.complete !== true) return hand("pass 1 is missing: requires a Bonsai decision and authorized Cloud coding", "an available Bonsai decision executor and configured cloud-build within existing public-source and sharing grants", { task: task.id, route });
+  if (typeof executors?.[route.decision.lane] !== "function") return hand("Bonsai decision executor is missing", "the configured decision-only local executor", { task: task.id, route });
 
-  const job = new JobState(task.id, repo, route.passes[0].lane, head);
-  job.claim(route.passes[0].lane, job.getVersion());
+  const job = new JobState(task.id, repo, route.decision.lane, head);
+  job.claim(route.decision.lane, job.getVersion());
+  const source = { repository: repo, head, taskId: task.id, scope: task.scope, taskSha256: createHash("sha256").update(taskJson).digest("hex") };
+  const stopDecision = (why) => {
+    const reason = `pass 1 decision on ${route.decision.lane} ${why}`;
+    job.interrupt(reason, job.getVersion(), route.decision.lane);
+    return hand(reason, "a valid decision-only Bonsai receipt", { task: task.id, route, job: job.snapshot() });
+  };
+  let decision;
+  try {
+    decision = executors[route.decision.lane]({ task: JSON.parse(taskJson), repo, head, source: { ...source }, pass: { ...route.decision }, role: route.role, skills: [...route.skills], validators: [...route.validators], ownerGated: route.ownerGated });
+  } catch (e) {
+    return stopDecision(`threw: ${e?.message ?? String(e)}`);
+  }
+  const decisionProblem = checkDecisionReceipt(decision, source, head);
+  if (decisionProblem) return stopDecision(decisionProblem);
+  decision = JSON.parse(JSON.stringify(decision));
+  job.checkpoint({ type: "decision", details: decision }, job.getVersion(), route.decision.lane);
   let current = head;
   let reviewFindings = [];
   let answered = [];
@@ -155,7 +190,7 @@ export function runNext({ tasks, scope, table, repo, head, executors, reviewLane
     if (typeof run !== "function") return stop("has no executor configured");
     let result;
     try {
-      result = run({ task, pass, head: current, role: route.role, skills: route.skills, validators: route.validators, ownerGated: route.ownerGated,
+      result = run({ task: JSON.parse(taskJson), repo, source: { ...source }, decision: JSON.parse(JSON.stringify(decision)), pass, head: current, role: route.role, skills: route.skills, validators: route.validators, ownerGated: route.ownerGated,
         reviewFindings: pass.pass >= 3 ? reviewFindings : undefined,
         findingsAnswered: pass.pass === 4 ? answered : undefined,
         openFindings: pass.pass === 4 ? openFindings : undefined });
@@ -204,7 +239,7 @@ export function commandExecutor(argv, { timeoutMs = 4 * 60 * 60 * 1000 } = {}) {
   };
 }
 
-/** Executors from a config object: { "local-llm": [argv...], "local-claude": [...], "local-codex": [...], "cloud-final": [...], "cloud-build": [...] (optional) }. */
+/** Executors from a config object: { "local-llm": [argv...], "local-claude": [...], "local-codex": [...], "cloud-final": [...], "cloud-build": [...] (required for implementation) }. */
 export function executorsFromConfig(config) {
   if (!config || typeof config !== "object" || Array.isArray(config)) throw new TypeError("the route-runner config must be an object of lane -> argv");
   const out = Object.create(null);
@@ -221,7 +256,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   let hostVerdict = "unknown", hostLine = "host=unknown (host-health threw)";
   try { const reading = judgeHost(measureHost()); hostVerdict = reading.verdict; hostLine = hostSummary(reading); } catch { /* unknown: never assumed fit */ }
   const localLlmAvailable = localLlmAvailableFor({ operatorDisabled: process.argv.includes("--no-local-llm"), hostVerdict });
-  if (!localLlmAvailable && hostVerdict !== "ok") console.error(`route-runner: local LLM treated as unavailable: ${hostLine}`);
+  if (!localLlmAvailable) console.error(`route-runner: Bonsai decisions unavailable: ${hostVerdict !== "ok" ? hostLine : "operator opt-out (--no-local-llm)"}`);
   const result = runNext({
     tasks: JSON.parse(readFileSync(arg("--tasks"), "utf8")),
     scope: arg("--scope"),

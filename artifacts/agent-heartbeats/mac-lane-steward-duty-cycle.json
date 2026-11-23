@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T23:24:56.232Z",
-  "result": "acted: landed #2563 (CI host observer-lock) as 4ee70d30 at 22:59Z in RELEASE df74f8f8; cloud takeover of stopped public tasks #2562/#2555/#2547/#2544/#2542 per owner direction (7087022733); feasibility audit posted (7087096592); lane report 7087555047. Hold OPEN since 22:32:41Z (52 min idle). Tally 24h: 3 published / 13 stopped. Tick: mainline 16:02:30Z, lane PR #2551 carries 17:51Z. Live-evidence 2026-11-22 04:54 (-05:00). Owner not escalated by message; owner directed the takeover in session."
+  "firedAt": "2026-11-23T00:25:32.786Z",
+  "result": "non-quiet: lane report 7088336845; hold OPEN since 23:44:57Z (RELEASE #2569), no START; zero-capacity blocker, Mac STALL host_memory_pressure swap 5649/7168MB at 00:24:37Z; tally 24h 3 published / 15 stopped; tick heartbeat on mainline 2026-11-22T16:02:30Z but live lane reports at 00:24Z (Mac ticking); live-evidence 2026-11-22 09:54Z; owner informed in chat, no separate escalation"
 }

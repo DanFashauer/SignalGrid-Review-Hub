@@ -7,7 +7,10 @@
   "need": "Cloud lane: inspect the current PR checks and source, then repair or land only through the existing protected review/CI route. This hand does not authorize resending, reposting or closing the original attempt.",
   "whoCanUnblock": "cloud lane",
   "domain": "lane",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
-  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2527"
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2527",
+  "resolvedAt": "2026-11-23T03:48:11.734Z",
+  "resolvedBy": "cloud",
+  "resolution": "heartbeat commit 3bfae5b55c8ab3bf17580e635337719bc78a52dc (PR #2527's original topic) is an ancestor of mainline 4d50e6f66 (git merge-base --is-ancestor); PR #2527 is closed; nothing was resent or reposted"
 }

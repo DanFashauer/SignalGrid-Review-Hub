@@ -211,15 +211,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          # Named for this run ATTEMPT: a re-run of some jobs cannot pick up an earlier attempt's record.
+          # Named for this run ATTEMPT: the aggregate judges the latest attempt's record per slice.
           name: mac-pr-slice-record-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.slice }}
           path: preflight-slice-${{ matrix.slice }}.json
           if-no-files-found: ignore
 
   pr-mac-checks:
     # Runs even when a slice failed, was cancelled or was skipped: that is what it refuses.
-    # A re-run is judged on its own attempt only: "Re-run failed jobs" leaves the slices that
-    # passed without a record for the new attempt, and this job refuses the set. Use "Re-run all jobs".
+    # A partial re-run is judged on the latest attempt's record per slice: "Re-run failed jobs"
+    # keeps the passed slices' earlier records. Records of another run or a later attempt are refused.
     if: always() && github.event_name == 'pull_request'
     needs: pr-mac-slices
     name: PR — Mac-only checks (full-clone provenance, preflight on macOS)
@@ -243,9 +243,12 @@ jobs:
       - name: Download the four slice records
         uses: actions/download-artifact@v4
         with:
-          pattern: mac-pr-slice-record-${{ github.run_id }}-${{ github.run_attempt }}-*
+          # Every attempt of THIS run, one folder per artifact: a "Re-run failed jobs" leaves the
+          # slices that passed with their earlier attempt's record, and the aggregate judges the
+          # latest attempt's record per slice. A different run's records are never matched.
+          pattern: mac-pr-slice-record-${{ github.run_id }}-*
           path: slices
-          merge-multiple: true
+          merge-multiple: false
 
       - name: Aggregate the slices into the one preflight verdict
         env:

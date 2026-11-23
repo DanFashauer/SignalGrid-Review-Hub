@@ -884,8 +884,15 @@ if (process.argv.includes("--aggregate")) {
   const jobResult = argAfter("--jobs-result");
   let records = null;
   try {
-    records = readdirSync(dir).filter((n) => /^preflight-slice-\d+\.json$/.test(n)).sort().map((n) => {
-      try { return JSON.parse(readFileSync(join(dir, n), "utf8")); } catch { return null; }
+    // The records sit at the top of <dir> or, when CI keeps one folder per artifact (one per run
+    // attempt), one folder down. Reading both lets a partial re-run find its earlier attempt's records.
+    const files = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isFile() && /^preflight-slice-\d+\.json$/.test(entry.name)) files.push(join(dir, entry.name));
+      else if (entry.isDirectory()) for (const n of readdirSync(join(dir, entry.name))) if (/^preflight-slice-\d+\.json$/.test(n)) files.push(join(dir, entry.name, n));
+    }
+    records = files.sort().map((f) => {
+      try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; }
     });
   } catch { records = null; }
   const verdict = aggregate({ records, plan: slicePlan, count, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, jobResult: jobResult ?? "" });

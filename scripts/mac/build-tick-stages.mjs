@@ -1941,8 +1941,10 @@ git() {
     // One run attempt, never a mix.
     const attempted = (a) => full((r) => ({ ...r, attempt: a }));
     ok("slices: records of the aggregate's own run attempt are accepted", judge(attempted("77.2"), { attempt: "77.2" }).ok);
-    refused("records of an EARLIER attempt are refused by a later attempt's aggregate", attempted("77.1"), /belongs to run attempt "77\.1", not "77\.2"/, { attempt: "77.2" });
-    refused("a MIXED set (one slice kept from an earlier attempt) is refused", full((r, k) => ({ ...r, attempt: k === 3 ? "77.1" : "77.2" })), /never combined/, { attempt: "77.2" });
+    // A partial re-run keeps the passed slices' earlier records (same run, earlier attempt); another run or a LATER attempt is never combined.
+    ok("slices: a MIXED set (one slice kept from an earlier attempt of the same run) is accepted", judge(full((r, k) => ({ ...r, attempt: k === 3 ? "77.1" : "77.2" })), { attempt: "77.2" }).ok);
+    refused("records of ANOTHER RUN are refused", attempted("99.1"), /never combined/, { attempt: "77.2" });
+    refused("a record of a LATER attempt is refused by an earlier attempt's aggregate", full((r, k) => ({ ...r, attempt: k === 3 ? "77.3" : "77.2" })), /never combined/, { attempt: "77.2" });
     refused("records that name an attempt are refused where the aggregate has none, and the reverse", attempted("77.2"), /never combined/);
     refused("records with no attempt are refused by an aggregate that has one", full(), /never combined/, { attempt: "77.2" });
 
@@ -1999,7 +2001,7 @@ git() {
     ok("slices: the aggregate verdict carries plain preflight's caveats — 'accounted for', and the derived NOT-covered list",
       /steps is accounted for exactly once/.test(good.stdout) && !/was run exactly once/.test(good.stdout) && /NOT covered by this harness/.test(good.stdout)
       && good.stdout.split("NOT covered by this harness")[1].split("\n").filter((l) => l.startsWith("    · ")).length > 0, good.stdout.slice(-400));
-    never("refuses records of another run attempt than its own", aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "2" }));
+    never("refuses records that name no attempt where it has one", aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "2" }));
     writeAll((r) => ({ ...r, steps: r.steps.map((row) => (row[1] === "owned" ? [row[0], "owned", "skipped", 0] : row)) }));
     never("refuses the real plan with every gate recorded skipped", aggregateRun());
     writeAll((r) => ({ ...r, steps: r.steps.map((row) => (row[1] === "owned" ? [row[0], "owned", "unavailable", 0] : row)) }));
@@ -2007,7 +2009,23 @@ git() {
     writeAll((r) => ({ ...r, attempt: "5.2" }));
     const attemptGood = aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "2" });
     ok("slices: the real aggregate accepts records of exactly its own run attempt", attemptGood.status === 0 && VERDICT.test(attemptGood.stdout), `${attemptGood.status} ${attemptGood.stderr}`);
-    never("refuses those same records in the next attempt", aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "3" }));
+    const nextAttempt = aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "3" });
+    ok("slices: the real aggregate accepts those same records in the NEXT attempt of the same run (a partial re-run keeps them)", nextAttempt.status === 0 && VERDICT.test(nextAttempt.stdout), `${nextAttempt.status} ${nextAttempt.stderr}`);
+    {
+      // CI keeps one folder per artifact (one per attempt): slice 2 kept from attempt 1, the rest re-run in attempt 2.
+      rmSync(dir, { recursive: true }); mkdirSync(dir);
+      for (const k of [1, 2, 3, 4]) {
+        const attempt = k === 2 ? "5.1" : "5.2", sub = join(dir, `mac-pr-slice-record-${attempt.replace(".", "-")}-${k}`); mkdirSync(sub);
+        writeFileSync(join(sub, `preflight-slice-${k}.json`), JSON.stringify({ v: 1, slice: k, count: 4, checkout: head, prHead: null, plan: planned.plan, total: planned.total, attempt, steps: planned.sequences[k].map(([i, role]) => [i, role, "ok", 0]) }));
+      }
+      const folders = aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "2" });
+      ok("slices: the real aggregate reads one folder per artifact and accepts a partial re-run's mixed attempts of one run", folders.status === 0 && VERDICT.test(folders.stdout), `${folders.status} ${folders.stderr}`);
+      never("refuses that folder layout when a slice's record is missing", (rmSync(join(dir, "mac-pr-slice-record-5-1-2"), { recursive: true }), aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "2" })));
+      rmSync(dir, { recursive: true }); mkdirSync(dir);
+    }
+    writeAll((r) => ({ ...r, attempt: "5.2" }));
+    never("refuses those same records in an EARLIER attempt than theirs", aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "1" }));
+    never("refuses those same records in ANOTHER run", aggregateRun("success", { GITHUB_RUN_ID: "6", GITHUB_RUN_ATTEMPT: "2" }));
     writeAll();
     never("refuses slice jobs that were cancelled, with complete records on disk", aggregateRun("cancelled"));
     never("refuses a missing --jobs-result value", spawnSync(node, [preflight, "--aggregate", dir, "--slices", "4"], { cwd: repoRoot, encoding: "utf8", env: bare }));
@@ -2046,7 +2064,7 @@ git() {
       && slices.includes("group: mac-pr-${{ github.event.pull_request.number }}-slice-${{ matrix.slice }}") && /\n    timeout-minutes: 60\n/.test(slices)
       && slices.includes("pnpm run proof:sim-requests || code=$?") && !slices.includes("node scripts/preflight.mjs >")
       && slices.includes("name: mac-pr-slice-record-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.slice }}")
-      && agg.includes("pattern: mac-pr-slice-record-${{ github.run_id }}-${{ github.run_attempt }}-*"));
+      && agg.includes("pattern: mac-pr-slice-record-${{ github.run_id }}-*") && agg.includes("merge-multiple: false"));
     ok("slices: the aggregate keeps the check's exact name, runs after any slice outcome, and passes the slice jobs' result in",
       agg.includes("\n    name: PR — Mac-only checks (full-clone provenance, preflight on macOS)\n") && agg.includes("\n    if: always() && github.event_name == 'pull_request'\n")
       && agg.includes("\n    needs: pr-mac-slices\n") && agg.includes("SLICE_JOBS_RESULT: ${{ needs.pr-mac-slices.result }}")

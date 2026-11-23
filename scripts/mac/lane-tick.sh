@@ -9,6 +9,9 @@
 #
 #   bash scripts/mac/lane-tick.sh            # one tick, prints what it did
 #   bash scripts/mac/lane-tick.sh --dry-run  # say what would run, run nothing
+#   bash scripts/mac/lane-tick.sh --supersede-preparation <JOB>
+#        # retire ONE stale privacy preparation claimed under an EARLIER activation id:
+#        # writes preparations/<JOB>/SUPERSEDED, keeps every original file, runs no tick
 #
 # WHY THIS EXISTS (owner, 2026-09-05, second time: "this isn't working and causing
 # delay"). Everything the cloud lane asked the Mac for waited on a HUMAN opening a
@@ -55,12 +58,29 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT" || { echo "cannot enter $REPO_ROOT" >&2; exit 1; }
 
 DRY=0
-for arg in "$@"; do
-  case "$arg" in
+# Never inherited: only the explicit flag below selects the one-job retirement path.
+SG_SUPERSEDE_JOB=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --dry-run) DRY=1 ;;
-    *) echo "unknown flag: $arg (known: --dry-run)" >&2; exit 2 ;;
+    --supersede-preparation)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "--supersede-preparation needs a job id" >&2; exit 2; }
+      SG_SUPERSEDE_JOB="$2"; shift ;;
+    *) echo "unknown flag: $1 (known: --dry-run, --supersede-preparation <JOB>)" >&2; exit 2 ;;
   esac
+  shift
 done
+
+# Supported retirement of a stale preparation (see the d3 step's prepare-supersede). It runs
+# ONLY the d3 publication step's own definition, never a tick phase: no fetch, no sim
+# request, no publication, no heartbeat. The step itself refuses unless the claim is coherent
+# custody made under a DIFFERENT, readable activation id than the current one.
+if [ -n "$SG_SUPERSEDE_JOB" ]; then
+  _sg_d3="$(sed -n '/^# ── d3\. /,/^# ── e\. heartbeat/p' "$REPO_ROOT/scripts/mac/lane-tick.sh")"
+  case "$_sg_d3" in *'brain_publication_step prepare-supersede'*) : ;; *) echo "supersede step not found; nothing written" >&2; exit 1 ;; esac
+  REPO_ROOT="$REPO_ROOT" SG_SUPERSEDE_JOB="$SG_SUPERSEDE_JOB" /bin/bash -c "$_sg_d3"
+  exit $?
+fi
 
 # launchd starts with a minimal PATH; the tools this repo needs live in the usual
 # places. Appended, never prepended, so a person's PATH still wins when run by hand.
@@ -1303,6 +1323,72 @@ def consumed_claim(mirror_file, attempt, job, *, preparation):
              and intent.get('attempt_identity') == {'dev': st.st_dev, 'ino': st.st_ino})
     else:
         need(intent.get('format') == 'signalgrid-brain-publication-intent/v1')
+    if preparation:
+        # A retired claim is still a consumed claim: it is passed over, never prepared again.
+        # A marker that is present but not coherent refuses like any other damaged custody.
+        return 'superseded' if superseded_marker(attempt, intent) is not None else 'consumed'
+    return 'consumed'
+
+SUPERSEDED_FORMAT = 'signalgrid-brain-preparation-superseded/v1'
+SUPERSEDED_REASON = ('preparation claimed under an earlier activation; its once-only intent '
+                     'can never pass the current review; retired as consumed, never replayed')
+
+def superseded_marker(attempt, intent):
+    # None when absent. Present: it must name this job and the exact activation ids it was
+    # written for, and those ids must differ. The timestamp is a record only, never a decision.
+    path = attempt / 'SUPERSEDED'
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return None
+    marker, _ = read_json(path)
+    need(set(marker) == {'format', 'job_id', 'reason', 'superseded_at', 'preparation_activation_id',
+                         'current_activation_id', 'intent_sha256', 'retry_forbidden'}
+         and marker['format'] == SUPERSEDED_FORMAT and marker['job_id'] == intent.get('job_id')
+         and marker['reason'] == SUPERSEDED_REASON and marker['retry_forbidden'] is True
+         and isinstance(marker['superseded_at'], str)
+         and marker['preparation_activation_id'] == intent.get('activation_id')
+         and isinstance(marker['current_activation_id'], str)
+         and JOB_RE.fullmatch(marker['current_activation_id']) is not None
+         and marker['current_activation_id'] != marker['preparation_activation_id']
+         and marker['intent_sha256'] == read_file(attempt / 'intent.json')[1]['sha256'])
+    return marker
+
+def supersede_preparation(mirror, preparations, active):
+    # The one supported retirement. Additive only: one new file inside the attempt directory;
+    # the intent, mirror, outputs and outcome stay byte for byte where they are.
+    attempt = preparations / JOB
+    kind = consumed_claim(mirror / (JOB + '.json'), attempt, JOB, preparation=True)
+    if kind == 'superseded':
+        return 'ALREADY_SUPERSEDED'
+    intent, intent_ref = read_json(attempt / 'intent.json')
+    old, current = intent.get('activation_id'), active.get('activation_id')
+    # Unreadable on either side refuses; the same id refuses: only an EARLIER activation retires.
+    need(isinstance(old, str) and JOB_RE.fullmatch(old) is not None
+         and isinstance(current, str) and JOB_RE.fullmatch(current) is not None and old != current)
+    tmp = attempt / 'SUPERSEDED.tmp'
+    write_new(tmp, {'format': SUPERSEDED_FORMAT, 'job_id': JOB, 'reason': SUPERSEDED_REASON,
+                    'superseded_at': utc(), 'preparation_activation_id': old,
+                    'current_activation_id': current, 'intent_sha256': intent_ref['sha256'],
+                    'retry_forbidden': True})
+    # link() never replaces an existing marker; a crash between link and unlink leaves a
+    # two-link file, which read_file refuses, so the claim reads incomplete, never fresh.
+    os.link(tmp, attempt / 'SUPERSEDED')
+    os.unlink(tmp)
+    sync_dir(attempt)
+    need(consumed_claim(mirror / (JOB + '.json'), attempt, JOB, preparation=True) == 'superseded')
+    return 'SUPERSEDED'
+
+def superseded_count(mirror, preparations):
+    # Every retired claim is reported, whatever the per-tick budget reached. Any marker that is
+    # not coherent custody refuses the whole count, so it is never quietly folded into a number.
+    count = 0
+    for entry in sorted(preparations.iterdir()):
+        if (entry / 'SUPERSEDED').exists() or (entry / 'SUPERSEDED.tmp').exists():
+            need(JOB_RE.fullmatch(entry.name) is not None and not (entry / 'SUPERSEDED.tmp').exists())
+            need(consumed_claim(mirror / (entry.name + '.json'), entry, entry.name, preparation=True) == 'superseded')
+            count += 1
+    return count
 
 def strict_prepared_json(text):
     def pairs(rows):
@@ -1388,15 +1474,24 @@ def preparation_step(state, active, active_ref, source_ref, tick_ref):
         for job in preparation_jobs(active):
             print(job)
         return
+    if MODE == 'prepare-superseded-count':
+        try:
+            print('SUPERSEDED %d' % superseded_count(mirror, preparations))
+        except (OSError, Refusal, ValueError, TypeError):
+            print('SUPERSEDED_INVALID_READBACK_ONLY')
+        return
     need(JOB_RE.fullmatch(JOB) is not None)
+    if MODE == 'prepare-supersede':
+        print(supersede_preparation(mirror, preparations, active))
+        return
     if MODE == 'prepare-preflight':
         if (mirror / (JOB + '.json')).exists() or (preparations / JOB).exists():
             try:
-                consumed_claim(mirror / (JOB + '.json'), preparations / JOB, JOB, preparation=True)
+                kind = consumed_claim(mirror / (JOB + '.json'), preparations / JOB, JOB, preparation=True)
             except (OSError, Refusal, ValueError, TypeError):
                 print('CUSTODY_INCOMPLETE_READBACK_ONLY')
             else:
-                print('CONSUMED')
+                print('SUPERSEDED' if kind == 'superseded' else 'CONSUMED')
             return
         publish_mirror, publish_attempts = custody(state, active_ref)
         if (publish_mirror / (JOB + '.json')).exists() or (publish_attempts / JOB).exists():
@@ -1614,7 +1709,7 @@ def verify_publication(attempt, intent):
     return outcome, url
 
 try:
-    need(MODE in ('inspect', 'preflight', 'claim', 'run', 'finish', 'prepare-inspect', 'prepare-preflight', 'prepare-claim', 'prepare-run', 'prepare-finish'))
+    need(MODE in ('inspect', 'preflight', 'claim', 'run', 'finish', 'prepare-inspect', 'prepare-preflight', 'prepare-claim', 'prepare-run', 'prepare-finish', 'prepare-supersede', 'prepare-superseded-count'))
     state, active, active_ref, source_ref, tick_ref = activation()
     mirror, attempts = custody(state, active_ref)
     if MODE.startswith('prepare-'):
@@ -1676,6 +1771,13 @@ except Exception:
 PY_BRAIN_PUBLICATION
 }
 
+# Reached only through --supersede-preparation (the top of this file runs this region alone).
+if [ -n "${SG_SUPERSEDE_JOB:-}" ]; then
+  _sup="$(brain_publication_step prepare-supersede "$SG_SUPERSEDE_JOB" 2>/dev/null)"
+  printf '%s\n' "${_sup:-UNAVAILABLE}"
+  case "$_sup" in SUPERSEDED|ALREADY_SUPERSEDED) exit 0 ;; *) exit 1 ;; esac
+fi
+
 # Do not borrow the earlier sim/objective reservation for publication metadata.
 if [ "${SG_VERIFY_LOCK_HELD:-0}" = "1" ]; then sg_host_verify_release; fi
 _pub_n=0
@@ -1734,7 +1836,7 @@ if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v gh >/dev/null 2>&1 && 
         [ "$_pub_n" -lt "$PUBLISH_MAX" ] || break
         _prep_preflight="$(brain_publication_step prepare-preflight "$_job" 2>/dev/null)"
         case "$_prep_preflight" in
-          CONSUMED|EXISTS_READBACK_ONLY) continue ;;
+          CONSUMED|SUPERSEDED|EXISTS_READBACK_ONLY) continue ;;
           CUSTODY_INCOMPLETE_READBACK_ONLY) RESULT="$RESULT; privacy request custody incomplete; readback required"; break ;;
           ABSENT) : ;;
           *) RESULT="$RESULT; privacy request preparation unavailable"; break ;;
@@ -1758,7 +1860,14 @@ if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v gh >/dev/null 2>&1 && 
           PREPARED_PRIVATE_REQUEST) RESULT="$RESULT; private privacy-review request prepared" ;;
           *) RESULT="$RESULT; privacy request is readback only" ;;
         esac
-      done ;;
+      done
+      # Retired claims are consumed, not held: counted on their own line, never silently.
+      _prep_superseded="$(brain_publication_step prepare-superseded-count 2>/dev/null)"
+      case "$_prep_superseded" in
+        "SUPERSEDED 0") : ;;
+        SUPERSEDED\ [0-9]*) RESULT="$RESULT; superseded: ${_prep_superseded#SUPERSEDED }" ;;
+        *) RESULT="$RESULT; superseded preparation marker invalid; readback required" ;;
+      esac ;;
   esac
 fi
 

@@ -466,7 +466,7 @@ class TickAutoPublishRegression(unittest.TestCase):
         return [json.loads(x) for x in p.read_text().splitlines() if x] if p.exists() else []
     def calls(self):
         return self.jsonlines("calls.jsonl")
-    def run_step(self):
+    def run_step(self,expect_rc=0):
         source=(REPO/"scripts/mac/lane-tick.sh").read_text()
         a=source.find(START)
         b=source.find(END,a)
@@ -530,6 +530,11 @@ sg_host_verify_acquire_bounded() {
         # environment flag or model/queue cap is changed or introduced.
         if self.cfg.get("drop_bounded_helper"):
             wrapper=wrapper.replace("sg_host_verify_acquire_bounded() {","unused_fixture_bounded() {",1)
+        if self.cfg.get("mutant_superseded_not_consumed"):
+            # Mutant: a retired claim no longer reads as consumed in the preparation preflight.
+            old="print('SUPERSEDED' if kind == 'superseded' else 'CONSUMED')"
+            self.assertEqual(wrapper.count(old),1,"the mutated preflight line must exist")
+            wrapper=wrapper.replace(old,"print('ABSENT' if kind == 'superseded' else 'CONSUMED')")
         if self.cfg.get("hang_publish"):
             wrapper=wrapper.replace("PUBLICATION_TIMEOUT_SEC = 600", "PUBLICATION_TIMEOUT_SEC = 0.25")
         env={**os.environ,"HOME":str(self.home),"PATH":str(self.bin)+os.pathsep+os.environ["PATH"],
@@ -541,7 +546,9 @@ sg_host_verify_acquire_bounded() {
         for name in [key for key,value in env.items() if value is None]:
             del env[name]
         p=subprocess.run(["/bin/bash","-c",wrapper],cwd=self.work,env=env,capture_output=True,text=True,timeout=20)
-        self.assertEqual(p.returncode,0,p.stderr)
+        self.last_rc=p.returncode
+        if expect_rc is not None:
+            self.assertEqual(p.returncode,expect_rc,p.stderr)
         return p.stdout,p.stderr
     # ── bounded ordinary admission on the two publication acquisitions, and the sourced helper binding ──
     def bootstrap_custody_again(self):
@@ -1077,6 +1084,143 @@ sg_host_verify_acquire_bounded() {
         ("activation digest malformed", lambda t,d,m: [t.rewrite_private_json(q,lambda v: v["activation_ref"].__setitem__("sha256","not-a-digest")) for q in (m,d/"intent.json")]),
         ("intent missing", lambda t,d,m: (d/"intent.json").unlink()),
     )
+    # ── supported retirement of a stale preparation (SUPERSEDED marker) ──
+    def stale_preparation(self):
+        # One failed, retry_forbidden preparation claimed under the activation id that is then replaced.
+        self.enable_preparation(); self.cfg["prepare_error"]=True
+        self.run_step()
+        self.activation["activation_id"]="synthetic-autopublish-next"
+        self.write_activation(); self.bootstrap_custody_again()
+        return self.state/"preparations/freshA", self.mirror/"preparations/freshA.json"
+    def supersede(self,job="freshA"):
+        saved=dict(self.extra_env)
+        self.extra_env={**saved,"SG_SUPERSEDE_JOB":job}
+        try:
+            out,err=self.run_step(expect_rc=None)
+        finally:
+            self.extra_env=saved
+        return self.last_rc,out.strip().splitlines()[-1] if out.strip() else "",err
+    def no_replay_after_supersede(self):
+        attempt,mirror=self.stale_preparation()
+        rc,line,err=self.supersede()
+        self.assertEqual((rc,line),(0,"SUPERSEDED"),err)
+        self.cfg={"jobs":[],"prepare_jobs":["freshA","freshB"]}
+        out,_=self.run_step()
+        return self.jobs_called("prepare-calls.jsonl"),self.result_line(out),attempt,mirror
+
+    def test_superseded_preparation_is_never_re_prepared_with_its_mirror_present(self):
+        jobs,result,attempt,_=self.no_replay_after_supersede()
+        self.assertEqual(jobs,["freshA","freshB"],"the retired job is passed over as consumed; the next job proceeds")
+        self.assertIn("superseded: 1",result)
+        self.assertNotIn("custody incomplete",result); self.assertNotIn("privacy request preparation unavailable",result)
+        out,_=self.run_step()
+        self.assertEqual(self.jobs_called("prepare-calls.jsonl"),["freshA","freshB"],"a later tick still never replays it")
+        self.assertIn("superseded: 1",self.result_line(out))
+        marker=json.loads((attempt/"SUPERSEDED").read_text())
+        self.assertEqual({k:marker[k] for k in ("format","job_id","preparation_activation_id","current_activation_id","retry_forbidden")},
+            {"format":"signalgrid-brain-preparation-superseded/v1","job_id":"freshA","preparation_activation_id":"synthetic-autopublish-test",
+             "current_activation_id":"synthetic-autopublish-next","retry_forbidden":True})
+        self.assertEqual(marker["intent_sha256"],hashlib.sha256((attempt/"intent.json").read_bytes()).hexdigest())
+        self.assertEqual((attempt/"SUPERSEDED").stat().st_mode & 0o777,0o400)
+        self.assertFalse((attempt/"SUPERSEDED.tmp").exists())
+
+    def test_superseded_preparation_is_never_re_prepared_with_its_mirror_lost(self):
+        attempt,mirror=self.stale_preparation()
+        self.assertEqual(self.supersede()[:2],(0,"SUPERSEDED"))
+        mirror.unlink()
+        self.cfg={"jobs":[],"prepare_jobs":["freshA","freshB"]}
+        out,_=self.run_step()
+        self.assertEqual(self.jobs_called("prepare-calls.jsonl"),["freshA"],"lost custody stops the loop; nothing is replayed")
+        self.assertIn("custody incomplete",self.result_line(out))
+        self.assertIn("superseded preparation marker invalid",self.result_line(out),"a damaged retired claim is never counted quietly")
+        self.assertFalse(mirror.exists(),"the mirror is never recreated")
+
+    def test_superseded_mutant_that_stops_counting_as_consumed_fails_the_no_replay_check(self):
+        attempt,mirror=self.stale_preparation()
+        self.assertEqual(self.supersede()[:2],(0,"SUPERSEDED"))
+        self.cfg={"jobs":[],"prepare_jobs":["freshA","freshB"],"mutant_superseded_not_consumed":True}
+        out,_=self.run_step()
+        jobs,result=self.jobs_called("prepare-calls.jsonl"),self.result_line(out)
+        # The no-replay test's own assertion must not hold under this mutant.
+        self.assertNotEqual(jobs,["freshA","freshB"],"the mutant must be caught by the no-replay check")
+        self.assertIn("privacy request preparation unavailable",result)
+
+    def test_superseded_claim_is_not_held_and_is_reported_separately(self):
+        attempt,_=self.stale_preparation()
+        self.cfg={"jobs":[],"prepare_jobs":["freshA"]}
+        out,_=self.run_step()
+        self.assertNotIn("superseded",self.result_line(out),"nothing is reported as retired before retirement")
+        self.assertEqual(self.supersede()[:2],(0,"SUPERSEDED"))
+        self.assertEqual(self.supersede()[:2],(0,"ALREADY_SUPERSEDED"),"retiring twice changes nothing")
+        out,_=self.run_step()
+        result=self.result_line(out)
+        self.assertIn("superseded: 1",result)
+        for held in ("custody incomplete","readback","privacy request preparation unavailable","deferred"):
+            self.assertNotIn(held,result)
+        self.assertNotIn("freshA",out,"job identifiers never reach the public result")
+
+    def test_damaged_superseded_marker_reads_as_incomplete_custody(self):
+        attempt,_=self.stale_preparation()
+        self.assertEqual(self.supersede()[:2],(0,"SUPERSEDED"))
+        self.rewrite_private_json(attempt/"SUPERSEDED",lambda v: v.__setitem__("current_activation_id","synthetic-autopublish-test"))
+        self.cfg={"jobs":[],"prepare_jobs":["freshA","freshB"]}
+        out,_=self.run_step()
+        self.assertIn("custody incomplete",self.result_line(out))
+        self.assertEqual(self.jobs_called("prepare-calls.jsonl"),["freshA"])
+
+    def test_supersede_refuses_a_claim_from_the_current_activation(self):
+        self.enable_preparation(); self.cfg["prepare_error"]=True
+        self.run_step()
+        attempt=self.state/"preparations/freshA"
+        before=self.custody_snapshot(attempt,self.mirror/"preparations/freshA.json")
+        rc,line,_=self.supersede()
+        self.assertEqual((rc,line),(1,"UNAVAILABLE"))
+        self.refresh_epoch()  # new activation bytes, SAME activation id: still the current activation
+        rc,line,_=self.supersede()
+        self.assertEqual((rc,line),(1,"UNAVAILABLE"))
+        self.assertFalse((attempt/"SUPERSEDED").exists()); self.assertFalse((attempt/"SUPERSEDED.tmp").exists())
+        self.assertEqual(self.custody_snapshot(attempt,self.mirror/"preparations/freshA.json"),before)
+
+    def test_supersede_refuses_an_unreadable_activation_id_on_either_side(self):
+        cases=(("preparation id absent",lambda t,d,m: [t.rewrite_private_json(q,lambda v: v.pop("activation_id")) for q in (m,d/"intent.json")]),
+               ("preparation id not a string",lambda t,d,m: [t.rewrite_private_json(q,lambda v: v.__setitem__("activation_id",7)) for q in (m,d/"intent.json")]),
+               ("current id empty",lambda t,d,m: (t.activation.__setitem__("activation_id",""),t.write_activation(),t.bootstrap_custody_again())),
+               ("current id absent",lambda t,d,m: (t.activation.pop("activation_id"),t.write_activation(),t.bootstrap_custody_again())))
+        for label,damage in cases:
+            with self.subTest(damage=label):
+                self.tearDown(); self.setUp()
+                attempt,mirror=self.stale_preparation()
+                damage(self,attempt,mirror)
+                before=self.custody_snapshot(attempt,mirror)
+                rc,line,_=self.supersede()
+                self.assertEqual((rc,line),(1,"UNAVAILABLE"))
+                self.assertEqual(self.custody_snapshot(attempt,mirror),before)
+
+    def test_supersede_keeps_every_archive_file_unchanged(self):
+        attempt,mirror=self.stale_preparation()
+        before=self.custody_snapshot(attempt,mirror); directory_ino=attempt.stat().st_ino
+        self.assertEqual(self.supersede()[:2],(0,"SUPERSEDED"))
+        after=self.custody_snapshot(attempt,mirror)
+        self.assertEqual({k:v for k,v in after.items() if not k.endswith("/SUPERSEDED")},before,"originals: same bytes, modes, inodes")
+        self.assertEqual(sorted(set(after)-set(before)),[str(attempt/"SUPERSEDED")],"exactly one file is added")
+        self.assertEqual(attempt.stat().st_ino,directory_ino,"the attempt directory is never replaced")
+
+    def test_supersede_flag_runs_only_the_step_and_never_a_tick_phase(self):
+        shim=self.root/"shim"; shim.mkdir()
+        (shim/"uname").write_text("#!/bin/sh\necho Darwin\n"); (shim/"uname").chmod(0o700)
+        env={**os.environ,"HOME":str(self.home),"PATH":os.pathsep.join([str(shim),str(self.bin),os.environ["PATH"]]),
+             "SG_TEST_ROOT":str(self.root),"SIGNALGRID_BRAIN_PUBLICATION_STATE":str(self.state)}
+        (self.root/"fixture.json").write_text(json.dumps(self.cfg))
+        tick=str(REPO/"scripts/mac/lane-tick.sh")
+        p=subprocess.run(["/bin/bash",tick,"--supersede-preparation"],env=env,capture_output=True,text=True,timeout=30)
+        self.assertEqual(p.returncode,2,p.stderr)
+        p=subprocess.run(["/bin/bash",tick,"--supersede-preparation","freshA"],env=env,capture_output=True,text=True,timeout=60)
+        # Outside the fixture's trusted seams the real custody is absent here, so the step refuses.
+        self.assertEqual((p.returncode,p.stdout.strip().splitlines()[-1:]),(1,["UNAVAILABLE"]),p.stdout+p.stderr)
+        self.assertNotIn("unknown flag",p.stderr)
+        self.assertEqual(self.jsonlines("client-context.jsonl"),[],"no tick phase ran: not even the lane store was touched")
+        self.assertEqual(self.state_files(),[],"nothing was written")
+
     def test_damaged_old_epoch_preparation_claims_still_stop_the_loop(self):
         cases=self.DAMAGED_OLD_CLAIMS+(("attempt directory replaced", lambda t,d,m: (shutil.copytree(d,d.with_name("copy")),shutil.rmtree(d),d.with_name("copy").rename(d))),)
         for label,damage in cases:

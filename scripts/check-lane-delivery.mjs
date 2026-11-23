@@ -789,6 +789,33 @@ check('inherited Git environment cannot redirect the shared attempt store',f=>{
   assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,expected.stdout,'caller Git variables cannot fork the store into another repository');
  }finally{rmSync(other.parent,{recursive:true,force:true});}
 });
+// macOS assigns st_dev at mount, so a reboot can change it while path and inode stay the same.
+// Retained records keep the pre-reboot dev; stored-vs-live identity checks ignore dev, never ino.
+function rebootFixture(f){const module=join(f.root,'scripts/lib/lane-attempt-store.mjs');
+ const directory=run(process.execPath,[module,'path',f.root],f.root).stdout.trim();assert.ok(directory);
+ const rewrite=(file,edit)=>{const v=JSON.parse(readFileSync(file,'utf8'));edit(v);chmodSync(file,0o600);writeFileSync(file,JSON.stringify(v)+'\n');};
+ return {module,directory,rewrite};}
+check('store marker with a different dev but the same inode is accepted (reboot)',f=>{
+ const {module,directory,rewrite}=rebootFixture(f);
+ rewrite(directory+'.json',v=>{v.dev+=1;});
+ const r=run(process.execPath,[module,'path',f.root],f.root);assert.equal(r.status,0,r.stderr);assert.equal(r.stdout.trim(),directory);
+});
+check('store marker with a different inode is still refused',f=>{
+ const {module,directory,rewrite}=rebootFixture(f);
+ rewrite(directory+'.json',v=>{v.ino+=1;});
+ const r=run(process.execPath,[module,'path',f.root],f.root);assert.notEqual(r.status,0);assert.match(r.stderr,/delivery store missing, replaced or incompatible/);
+});
+check('tick guard binding with pre-reboot devs but the same inodes is accepted',f=>{
+ const {module,directory,rewrite}=rebootFixture(f);
+ rewrite(directory+'.json',v=>{v.dev+=1;});
+ for(const name of ['tick.guard.json','tick.slot.json'])rewrite(join(directory,name),v=>{v.store.dev+=1;v.guard.dev+=1;});
+ const r=run(process.execPath,[module,'tick-guard',f.root],f.root);assert.equal(r.status,0,r.stderr);
+});
+for(const field of ['store','guard'])check(`tick guard binding with a different ${field} inode is still refused`,f=>{
+ const {module,directory,rewrite}=rebootFixture(f);
+ rewrite(join(directory,'tick.guard.json'),v=>{v[field].dev+=1;v[field].ino+=1;});
+ const r=run(process.execPath,[module,'tick-guard',f.root],f.root);assert.notEqual(r.status,0,'an inode change is a replaced object');
+});
 check('the read-only imported contract accepts a non-file argv label without initializing state',f=>{
  const module=join(f.root,'scripts/lib/lane-attempt-store.mjs');
  const observed=run(process.execPath,[module,'path',f.root],f.root);assert.equal(observed.status,0,observed.stderr);

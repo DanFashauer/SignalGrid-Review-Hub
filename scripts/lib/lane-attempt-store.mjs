@@ -30,7 +30,8 @@ export function deliveryRecordDirectory(root, initialize = false) {
     record = JSON.parse(readFileSync(fd, "utf8"));
   } finally { closeSync(fd); }
   const st = lstatSync(directory);
-  if (record.version !== 1 || record.directory !== directory || !st.isDirectory() || record.dev !== st.dev || record.ino !== st.ino) throw Error("delivery store missing, replaced or incompatible; preserve evidence, readback only");
+  // A stored marker against a fresh lstat: dev is ignored (see sameIdentity), ino stays exact.
+  if (record.version !== 1 || record.directory !== directory || !st.isDirectory() || !sameIdentity(record, identity(st))) throw Error("delivery store missing, replaced or incompatible; preserve evidence, readback only");
   return directory;
 }
 
@@ -100,7 +101,13 @@ const GUARD_BYTES = Buffer.from("SignalGrid tick serialization guard v1\n");
 const TOKEN = /^[0-9a-f]{32}$/;
 const HASH = /^[0-9a-f]{64}$/;
 const identity = (st) => ({ dev: st.dev, ino: st.ino });
-const sameIdentity = (a, b) => a?.dev === b?.dev && a?.ino === b?.ino;
+// Every caller compares a STORED {dev, ino} (marker, tick.guard.json, slot, owner records) with a
+// fresh stat or with another stored copy. macOS assigns st_dev when a volume is mounted, so it can
+// change across a reboot while the object is unchanged; retained records are never rewritten, so
+// they keep the pre-reboot dev. dev must still be present and a safe integer, but only ino is
+// compared. Same-run checks of one open file (sameRead) and live-vs-live checks stay strict.
+const sameIdentity = (a, b) => Number.isSafeInteger(a?.dev) && Number.isSafeInteger(b?.dev) &&
+  Number.isSafeInteger(a?.ino) && a.ino === b?.ino;
 const digest = (raw) => createHash("sha256").update(raw).digest("hex");
 const encoded = (value) => Buffer.from(JSON.stringify(value) + "\n");
 

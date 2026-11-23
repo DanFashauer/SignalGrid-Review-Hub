@@ -68,6 +68,8 @@ export function sanitize(text) {
     let k = out.length - 1;
     while (k >= 0 && /\s/.test(out[k])) k -= 1;
     if (k < 0) return true;
+    // A postfix `x++ / y` or `x-- / y` is an operand followed by division, never a regex (#2599 review).
+    if ((out[k] === "+" || out[k] === "-") && out[k - 1] === out[k]) return false;
     if ("(,=:[!&|?{};+-*%<>~^".includes(out[k])) return true;
     if (!/[\w$]/.test(out[k])) return false;
     return REGEX_AFTER_WORD.test(out.slice(Math.max(0, k - 11), k + 1));

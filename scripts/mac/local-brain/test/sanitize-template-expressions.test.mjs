@@ -99,3 +99,12 @@ test('division is not read as a regex literal', () => {
   assert.match(t, /\$\{c \/ d\}/);
   assert.match(t, /y = 1;/);
 });
+
+// #2599 review (Codex P2, second): division after a postfix ++/-- must not open a regex that then
+// swallows a quote and desynchronises every later line.
+test('division after a postfix increment or decrement is not a regex', () => {
+  const src = 'const ratio = count++ / total; const path = "a/b";\nif (!Number.isNaN(exp) && exp <= now) return null;\n';
+  assert.match(sanitize(src), /if \(!Number\.isNaN\(exp\) && exp <= now\) return null;/);
+  const dec = sanitize('const r = n-- / d; const s = \'x/y\';\nafter = 1;\n');
+  assert.match(dec, /after = 1;/);
+});

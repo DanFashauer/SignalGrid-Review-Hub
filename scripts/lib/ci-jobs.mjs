@@ -136,14 +136,19 @@ export function readCiWorkflows(dir) {
     if (at < 0) continue;
     parsed.push(file);
     const body = text.slice(at);
-    for (const m of body.matchAll(/^ {2}([a-zA-Z0-9_-]+):$/gm)) {
-      const after = body.slice(m.index + m[0].length, m.index + m[0].length + 400);
-      const named = after.match(/^\s+name:\s*(.+)$/m);
+    const keys = [...body.matchAll(/^ {2}([a-zA-Z0-9_-]+):$/gm)];
+    keys.forEach((m, i) => {
+      // The job's own block ends where the next job key starts; only a DIRECT
+      // (4-space) `name:` inside it is the job's display name. Nested step names
+      // and sibling jobs' names are not this job's.
+      const end = i + 1 < keys.length ? keys[i + 1].index : body.length;
+      const block = body.slice(m.index + m[0].length, end);
+      const named = block.match(/^ {4}name:[ \t]*(.+)$/m);
       jobs.push({
         id: `${file}:${m[1]}`,
         label: named ? named[1].trim().replace(/^['"]|['"]$/g, "") : m[1],
       });
-    }
+    });
   }
   return { files, parsed, jobs: jobs.sort((a, b) => a.id.localeCompare(b.id)) };
 }

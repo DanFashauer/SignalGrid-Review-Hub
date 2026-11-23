@@ -75,7 +75,12 @@ done
 # ONLY the d3 publication step's own definition, never a tick phase: no fetch, no sim
 # request, no publication, no heartbeat. The step itself refuses unless the claim is coherent
 # custody made under a DIFFERENT, readable activation id than the current one.
+# It writes a permanent record, so --dry-run with it is refused, never silently ignored. It does not
+# take the tick guard: a tick racing the few-millisecond write can read the half-written marker as
+# invalid/incomplete for that one tick; it can never prepare or replay, because a stale claim never
+# matches the current activation, and the next tick reads the finished marker.
 if [ -n "$SG_SUPERSEDE_JOB" ]; then
+  if [ "$DRY" = "1" ]; then echo "--supersede-preparation writes a permanent marker; it has no dry run" >&2; exit 2; fi
   _sg_d3="$(sed -n '/^# ── d3\. /,/^# ── e\. heartbeat/p' "$REPO_ROOT/scripts/mac/lane-tick.sh")"
   case "$_sg_d3" in *'brain_publication_step prepare-supersede'*) : ;; *) echo "supersede step not found; nothing written" >&2; exit 1 ;; esac
   REPO_ROOT="$REPO_ROOT" SG_SUPERSEDE_JOB="$SG_SUPERSEDE_JOB" /bin/bash -c "$_sg_d3"
@@ -1358,15 +1363,31 @@ def supersede_preparation(mirror, preparations, active):
     # The one supported retirement. Additive only: one new file inside the attempt directory;
     # the intent, mirror, outputs and outcome stay byte for byte where they are.
     attempt = preparations / JOB
-    kind = consumed_claim(mirror / (JOB + '.json'), attempt, JOB, preparation=True)
+    tmp, final = attempt / 'SUPERSEDED.tmp', attempt / 'SUPERSEDED'
+    # Finish this command's own interrupted run, never another writer's file. SUPERSEDED.tmp is a
+    # name only this function creates and nothing else reads as custody.
+    directory(attempt)
+    if tmp.is_symlink() or tmp.exists():
+        need(not tmp.is_symlink() and tmp.is_file())
+        if final.exists() or final.is_symlink():
+            # Crash between link and unlink: both names are the one finished marker.
+            need(not final.is_symlink() and os.path.samefile(tmp, final))
+        # Otherwise a crash before link: an unpublished scratch file, rewritten below from current state.
+        os.unlink(tmp)
+        sync_dir(attempt)
+    try:
+        kind = consumed_claim(mirror / (JOB + '.json'), attempt, JOB, preparation=True)
+    except (OSError, Refusal, ValueError, TypeError):
+        return 'REFUSED_CUSTODY'
     if kind == 'superseded':
         return 'ALREADY_SUPERSEDED'
     intent, intent_ref = read_json(attempt / 'intent.json')
     old, current = intent.get('activation_id'), active.get('activation_id')
     # Unreadable on either side refuses; the same id refuses: only an EARLIER activation retires.
-    need(isinstance(old, str) and JOB_RE.fullmatch(old) is not None
-         and isinstance(current, str) and JOB_RE.fullmatch(current) is not None and old != current)
-    tmp = attempt / 'SUPERSEDED.tmp'
+    # (activation() already refuses an unreadable current id; this re-check is defence in depth.)
+    if not (isinstance(old, str) and JOB_RE.fullmatch(old) is not None
+            and isinstance(current, str) and JOB_RE.fullmatch(current) is not None and old != current):
+        return 'REFUSED_ACTIVATION_ID'
     write_new(tmp, {'format': SUPERSEDED_FORMAT, 'job_id': JOB, 'reason': SUPERSEDED_REASON,
                     'superseded_at': utc(), 'preparation_activation_id': old,
                     'current_activation_id': current, 'intent_sha256': intent_ref['sha256'],

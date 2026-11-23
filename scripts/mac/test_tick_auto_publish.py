@@ -1174,10 +1174,10 @@ sg_host_verify_acquire_bounded() {
         attempt=self.state/"preparations/freshA"
         before=self.custody_snapshot(attempt,self.mirror/"preparations/freshA.json")
         rc,line,_=self.supersede()
-        self.assertEqual((rc,line),(1,"UNAVAILABLE"))
+        self.assertEqual((rc,line),(1,"REFUSED_ACTIVATION_ID"))
         self.refresh_epoch()  # new activation bytes, SAME activation id: still the current activation
         rc,line,_=self.supersede()
-        self.assertEqual((rc,line),(1,"UNAVAILABLE"))
+        self.assertEqual((rc,line),(1,"REFUSED_ACTIVATION_ID"))
         self.assertFalse((attempt/"SUPERSEDED").exists()); self.assertFalse((attempt/"SUPERSEDED.tmp").exists())
         self.assertEqual(self.custody_snapshot(attempt,self.mirror/"preparations/freshA.json"),before)
 
@@ -1186,6 +1186,10 @@ sg_host_verify_acquire_bounded() {
                ("preparation id not a string",lambda t,d,m: [t.rewrite_private_json(q,lambda v: v.__setitem__("activation_id",7)) for q in (m,d/"intent.json")]),
                ("current id empty",lambda t,d,m: (t.activation.__setitem__("activation_id",""),t.write_activation(),t.bootstrap_custody_again())),
                ("current id absent",lambda t,d,m: (t.activation.pop("activation_id"),t.write_activation(),t.bootstrap_custody_again())))
+        # The preparation side refuses in the step; an unreadable CURRENT activation is refused
+        # before any custody is read at all.
+        expected={"preparation id absent":"REFUSED_ACTIVATION_ID","preparation id not a string":"REFUSED_ACTIVATION_ID",
+                  "current id empty":"UNAVAILABLE","current id absent":"UNAVAILABLE"}
         for label,damage in cases:
             with self.subTest(damage=label):
                 self.tearDown(); self.setUp()
@@ -1193,7 +1197,7 @@ sg_host_verify_acquire_bounded() {
                 damage(self,attempt,mirror)
                 before=self.custody_snapshot(attempt,mirror)
                 rc,line,_=self.supersede()
-                self.assertEqual((rc,line),(1,"UNAVAILABLE"))
+                self.assertEqual((rc,line),(1,expected[label]))
                 self.assertEqual(self.custody_snapshot(attempt,mirror),before)
 
     def test_supersede_keeps_every_archive_file_unchanged(self):
@@ -1204,6 +1208,70 @@ sg_host_verify_acquire_bounded() {
         self.assertEqual({k:v for k,v in after.items() if not k.endswith("/SUPERSEDED")},before,"originals: same bytes, modes, inodes")
         self.assertEqual(sorted(set(after)-set(before)),[str(attempt/"SUPERSEDED")],"exactly one file is added")
         self.assertEqual(attempt.stat().st_ino,directory_ino,"the attempt directory is never replaced")
+
+    def test_supersede_refuses_damaged_custody_with_its_own_reason(self):
+        attempt,mirror=self.stale_preparation()
+        mirror.unlink()
+        self.assertEqual(self.supersede()[:2],(1,"REFUSED_CUSTODY"))
+        self.assertFalse((attempt/"SUPERSEDED").exists())
+
+    def test_supersede_with_dry_run_is_refused_not_ignored(self):
+        source=(REPO/"scripts/mac/lane-tick.sh").read_text()
+        a=source.find('if [ -n "$SG_SUPERSEDE_JOB" ]; then'); b=source.find("\nfi\n",a)
+        block=source[a:b+4]
+        self.assertIn('if [ "$DRY" = "1" ]',block,"the dry-run refusal must sit inside the supersede block")
+        p=subprocess.run(["/bin/bash","-c","DRY=1\nSG_SUPERSEDE_JOB=freshA\nREPO_ROOT=/nonexistent\n"+block+"\necho FELL_THROUGH"],capture_output=True,text=True,timeout=10)
+        self.assertEqual(p.returncode,2,p.stdout+p.stderr); self.assertNotIn("FELL_THROUGH",p.stdout)
+
+    def test_supersede_finishes_its_own_interrupted_run(self):
+        for window in ("before link","between link and unlink"):
+            with self.subTest(window=window):
+                self.tearDown(); self.setUp()
+                attempt,mirror=self.stale_preparation()
+                before=self.custody_snapshot(attempt,mirror)
+                self.assertEqual(self.supersede()[:2],(0,"SUPERSEDED"))
+                final,tmp=attempt/"SUPERSEDED",attempt/"SUPERSEDED.tmp"
+                if window=="before link":
+                    os.link(final,tmp); final.unlink()   # only the unpublished scratch file remains
+                else:
+                    os.link(final,tmp)                   # both names, one two-link marker
+                self.cfg={"jobs":[],"prepare_jobs":["freshA","freshB"]}
+                out,_=self.run_step()
+                if window=="before link":
+                    # No marker was published: still a plain consumed claim, passed over; the stray scratch file is reported.
+                    self.assertEqual(self.jobs_called("prepare-calls.jsonl"),["freshA","freshB"])
+                    self.assertIn("superseded preparation marker invalid",self.result_line(out))
+                else:
+                    # A two-link marker is unreadable custody: the loop stops and nothing else runs.
+                    self.assertEqual(self.jobs_called("prepare-calls.jsonl"),["freshA"])
+                    self.assertIn("custody incomplete",self.result_line(out))
+                self.assertEqual(self.supersede()[:2],(0,"SUPERSEDED" if window=="before link" else "ALREADY_SUPERSEDED"),"re-running the command recovers")
+                self.assertFalse(tmp.exists()); self.assertEqual(final.stat().st_nlink,1)
+                after=self.custody_snapshot(attempt,mirror)
+                self.assertEqual({k:v for k,v in after.items() if not k.endswith("/SUPERSEDED")},before)
+                out,_=self.run_step()
+                self.assertIn("superseded: 1",self.result_line(out))
+                self.assertEqual(self.jobs_called("prepare-calls.jsonl"),["freshA","freshB"])
+
+    def test_stray_superseded_tmp_is_reported_invalid_never_counted(self):
+        attempt,mirror=self.stale_preparation()
+        self.assertEqual(self.supersede()[:2],(0,"SUPERSEDED"))
+        (attempt/"SUPERSEDED.tmp").write_text("{}"); (attempt/"SUPERSEDED.tmp").chmod(0o400)
+        self.cfg={"jobs":[],"prepare_jobs":["freshA"]}
+        out,_=self.run_step()
+        self.assertIn("superseded preparation marker invalid",self.result_line(out))
+        self.assertNotIn("superseded: 1",self.result_line(out))
+
+    def test_marker_is_bound_to_the_exact_intent_bytes(self):
+        attempt,mirror=self.stale_preparation()
+        self.assertEqual(self.supersede()[:2],(0,"SUPERSEDED"))
+        # The intent and its mirror change together (still a coherent pair); the marker no longer binds them.
+        for q in (mirror,attempt/"intent.json"):
+            self.rewrite_private_json(q,lambda v: v.__setitem__("at","1999-01-01T00:00:00+00:00"))
+        self.cfg={"jobs":[],"prepare_jobs":["freshA","freshB"]}
+        out,_=self.run_step()
+        self.assertIn("custody incomplete",self.result_line(out))
+        self.assertEqual(self.jobs_called("prepare-calls.jsonl"),["freshA"])
 
     def test_supersede_flag_runs_only_the_step_and_never_a_tick_phase(self):
         shim=self.root/"shim"; shim.mkdir()

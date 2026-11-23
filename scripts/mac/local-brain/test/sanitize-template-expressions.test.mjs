@@ -84,11 +84,11 @@ test('regex literal with a brace inside an interpolation does not mask later cod
   assert.match(out, /if \(!Number\.isNaN\(exp\) && exp <= now\) return null;/);
 });
 
-test('regex literals holding quotes or backticks do not open a string or template', () => {
-  const out = sanitize('const q = /["`\']/g;\nif (!Number.isNaN(exp) && exp <= now) return null;\n');
+test('regex literals holding quotes or backticks inside an interpolation do not open a string or template', () => {
+  const out = sanitize('const m = `${s.replace(/["`\']/g, "")}`;\nif (!Number.isNaN(exp) && exp <= now) return null;\n');
   assert.match(out, /if \(!Number\.isNaN\(exp\) && exp <= now\) return null;/);
-  const ret = sanitize('function f() { return /}/.test(s); }\nafter = 1;\n');
-  assert.match(ret, /after = 1;/);
+  const brace = sanitize('const m = `${(/}/).test(s)}`;\nafter = 1;\n');
+  assert.match(brace, /after = 1;/);
 });
 
 test('division is not read as a regex literal', () => {
@@ -107,4 +107,13 @@ test('division after a postfix increment or decrement is not a regex', () => {
   assert.match(sanitize(src), /if \(!Number\.isNaN\(exp\) && exp <= now\) return null;/);
   const dec = sanitize('const r = n-- / d; const s = \'x/y\';\nafter = 1;\n');
   assert.match(dec, /after = 1;/);
+});
+
+// #2599 review (Codex P2, third): a slash after a closing object-literal brace is division. Outside a
+// template no regex is recognised at all, so the walk is exactly mainline's.
+test('division after an object literal is not a regex, inside or outside a template', () => {
+  const src = 'const ratio = { valueOf: () => 1 } / total; const path = "a/b";\nif (!Number.isNaN(exp) && exp <= now) return null;\n';
+  assert.match(sanitize(src), /if \(!Number\.isNaN\(exp\) && exp <= now\) return null;/);
+  const t = sanitize('x = `${ {a: 1}.a / 2 } and ${ ({b: 2}) / c }`; const p = "a/b";\nafter = 1;\n');
+  assert.match(t, /after = 1;/);
 });

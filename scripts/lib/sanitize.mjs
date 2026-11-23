@@ -68,9 +68,10 @@ export function sanitize(text) {
     let k = out.length - 1;
     while (k >= 0 && /\s/.test(out[k])) k -= 1;
     if (k < 0) return true;
-    // A postfix `x++ / y` or `x-- / y` is an operand followed by division, never a regex (#2599 review).
-    if ((out[k] === "+" || out[k] === "-") && out[k - 1] === out[k]) return false;
-    if ("(,=:[!&|?{};+-*%<>~^".includes(out[k])) return true;
+    // Only unambiguous expression-start punctuation opens a regex. `}` `)` `]` and arithmetic
+    // operators are left out on purpose: after them a `/` is far more often division (an object
+    // literal, a postfix ++/--), and a regex misread as division only costs what mainline costs.
+    if ("(,=:[!&|?{;".includes(out[k])) return true;
     if (!/[\w$]/.test(out[k])) return false;
     return REGEX_AFTER_WORD.test(out.slice(Math.max(0, k - 11), k + 1));
   };
@@ -117,7 +118,10 @@ export function sanitize(text) {
         i = stop;
         continue;
       }
-      if (c === "/" && regexAllowedHere()) {
+      // Regex literals are recognised ONLY inside a `${...}` interpolation, the one place a
+      // misread brace unbalances the walk (#2599 review). Code outside templates is walked exactly
+      // as before this change, so no heuristic here can mask a line mainline would have shown.
+      if (inExpr && c === "/" && regexAllowedHere()) {
         const end = regexEnd(i);
         if (end !== -1) {
           // Kept verbatim, as before: only its characters stop counting as braces/quotes.

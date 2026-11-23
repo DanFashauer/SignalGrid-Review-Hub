@@ -41,6 +41,8 @@ import {
   type AccessGovernanceVerdict,
 } from "@workspace/integrations/access-governance";
 
+import { isRedirectStatus, redirectRefusal } from "@workspace/integrations/emit-gate/redirect";
+
 const REALM = "sg-access-gov";
 const CAPTURE = resolve(dirname(fileURLToPath(import.meta.url)), "../../artifacts/live-captures/keycloak-access-governance.json");
 
@@ -156,7 +158,8 @@ export function reportFromAdmin(resp: AdminResp, expected: readonly string[] | u
  *  a non-JSON body -> bad_response. */
 async function kcGet(fetchFn: typeof fetch, url: string, token: string): Promise<unknown> {
   const path = url.replace(/^https?:\/\/[^/]+/, "");
-  const res = await fetchFn(url, { method: "GET", headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+  const res = await fetchFn(url, { redirect: "manual", method: "GET", headers: { authorization: `Bearer ${token}`, accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+  if (isRedirectStatus(res.status)) throw new AccessGovernanceConnectorError("upstream_error", redirectRefusal(res.status, res.headers.get("location")), res.status);
   if (!res.ok) {
     throw new AccessGovernanceConnectorError(res.status === 401 || res.status === 403 ? "auth_failed" : "upstream_error", `GET ${path} -> ${res.status}`, res.status);
   }
@@ -174,7 +177,8 @@ function makeKeycloakAdminTransport(
   fetchFn: typeof fetch,
   onRaw?: (user: string, report: AccessGovernanceReportRaw) => void,
 ): AccessGovernanceReportTransport {
-  const root = `${baseUrl.replace(/\/+$/, "")}/admin/realms/${encodeURIComponent(realm)}`;
+  if (realm !== REALM) throw new Error("Keycloak bridge refuses a different realm");
+  const root = `${canonicalLabBase(baseUrl, "Keycloak bridge")}/admin/realms/${REALM}`;
   return async ({ principalId, token }) => {
     const get = (p: string) => kcGet(fetchFn, root + p, token);
     const hits = await get(`/users?username=${encodeURIComponent(principalId)}&exact=true`);
@@ -182,7 +186,7 @@ function makeKeycloakAdminTransport(
     if (!hit || typeof hit.id !== "string" || hit.username !== principalId) {
       throw new AccessGovernanceConnectorError("upstream_error", `expected exactly one user named ${principalId}`, 404);
     }
-    const id = encodeURIComponent(hit.id);
+    const id = encodedId(hit.id);
     const realmComposite = await get(`/users/${id}/role-mappings/realm/composite`);
     const clients = await get("/clients");
     let clientComposite: unknown = undefined;
@@ -197,7 +201,7 @@ function makeKeycloakAdminTransport(
       const acc: Record<string, unknown> = Object.create(null);
       for (const c of clients as Record<string, unknown>[]) {
         if (typeof c?.id !== "string" || typeof c.clientId !== "string") throw new AccessGovernanceConnectorError("bad_response", "a client without id/clientId", 200);
-        const roles = await get(`/users/${id}/role-mappings/clients/${encodeURIComponent(c.id)}/composite`);
+        const roles = await get(`/users/${id}/role-mappings/clients/${encodedId(c.id)}/composite`);
         if (!Array.isArray(roles) || roles.length > 0) acc[c.clientId] = roles; // a non-array stays visible so the mapper grades unknown
       }
       clientComposite = acc;
@@ -314,7 +318,7 @@ const UNREPORTED = "certification=unknown sod=null privilege=unknown/null lifecy
 // ── OFFLINE ──────────────────────────────────────────────────────────────────
 async function offline(): Promise<Map<string, Graded>> {
   console.log("-- offline: RECORDED admin shapes through the real connector");
-  const base = "http://offline.invalid";
+  const base = "http://127.0.0.1:1";
   const g = await gradeAll(base, stubFetch(RECORDED));
 
   for (const p of PERSONAS) {
@@ -499,26 +503,65 @@ const SEED_ROUTE = [
   "default roles NOT seeded: Keycloak assigns them itself, which is what is under test",
 ];
 
-/** Loopback only, BEFORE any credentialed request: the admin password goes over plain HTTP. */
-function assertLoopback(base: string, what: string): void {
-  const host = new URL(base).hostname;
-  if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(host)) {
-    throw new Error(`${what} refuses a non-loopback host (${host}); the lab admin credentials go over plain HTTP`);
+/** Canonical loopback HTTP(S), optionally under a literal context prefix such as /auth.
+ * Reject parser-normalized escapes BEFORE URL parsing: a URL is not reset consent. */
+function canonicalLabBase(base: string, what: string): string {
+  if (!/^https?:\/\//i.test(base) || /[\\\s?#]/.test(base)) throw new Error(`${what} requires a canonical HTTP(S) lab URL`);
+  const rawPath = base.match(/^https?:\/\/[^/]+(.*)$/i)?.[1] ?? "";
+  const prefix = rawPath.replace(/\/$/, "");
+  if (prefix !== "" && (!/^(\/[A-Za-z0-9_~.-]+)+$/.test(prefix) || prefix.split("/").some((s) => s === "." || s === ".."))) {
+    throw new Error(`${what} refuses an ambiguous lab context path`);
   }
+  const url = new URL(base);
+  if (url.username || url.password || /^https?:\/\/[^/]*@/i.test(base)) throw new Error(`${what} refuses URL userinfo`);
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    throw new Error(`${what} refuses a non-loopback host; lab credentials must stay on loopback`);
+  }
+  return url.origin + prefix;
 }
 
-/** The one realm the seed may touch (besides creating it): REALM itself or a path UNDER it,
- *  never a sibling that merely shares the prefix (sg-access-gov-prod). */
-const seedPathAllowed = (path: string): boolean =>
-  path === "/admin/realms" || path === `/admin/realms/${REALM}` || path.startsWith(`/admin/realms/${REALM}/`);
+function requireDisposableRealm(declaration: string | undefined): void {
+  if (declaration !== REALM) throw new Error(
+    `REFUSED: require SIGNALGRID_KEYCLOAK_DISPOSABLE_REALM=${REALM}; this explicitly authorizes deleting and recreating only that disposable lab realm. URL and credentials are not reset consent`,
+  );
+}
+
+/** Path segments are literal, bounded IDs, never URL syntax or dot segments. */
+function encodedId(value: unknown): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_~.-]{1,200}$/.test(value) || value === "." || value === "..") {
+    throw new Error("Keycloak returned an invalid path ID");
+  }
+  return encodeURIComponent(value);
+}
+
+/** Fixed realm, exact optional query, and literal segments: normalization cannot escape. */
+const seedPathAllowed = (path: string): boolean => {
+  const pathname = path.endsWith("/clients?clientId=realm-management") ? path.split("?")[0] as string : path;
+  if (!/^(\/[A-Za-z0-9_~.-]+)+$/.test(pathname) || pathname.split("/").some((s) => s === "." || s === "..")) return false;
+  return pathname === "/admin/realms" || pathname === `/admin/realms/${REALM}` || pathname.startsWith(`/admin/realms/${REALM}/`);
+};
+
+/** A Location is an identifier only when it names the exact newly created collection. */
+function createdId(res: Response, base: string, collection: string): string {
+  const location = res.headers.get("location");
+  if (!location || /[\\\s?#]/.test(location)) throw new Error("Keycloak returned an invalid created Location");
+  const url = new URL(location, base + "/");
+  const id = encodedId(url.pathname.split("/").pop());
+  const expected = `${base}${collection}/${id}`;
+  if (url.href !== expected || (location !== expected && location !== new URL(expected).pathname)) throw new Error("Keycloak created Location escaped the requested collection");
+  return id;
+}
 
 async function adminToken(base: string, adminUser: string, adminPass: string, fetchFn: typeof fetch = fetch): Promise<string> {
+  base = canonicalLabBase(base, "adminToken");
   const res = await fetchFn(`${base}/realms/master/protocol/openid-connect/token`, {
     method: "POST",
+    redirect: "manual",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: "admin-cli", grant_type: "password", username: adminUser, password: adminPass }),
     signal: AbortSignal.timeout(15000),
   });
+  if (isRedirectStatus(res.status)) throw new Error(redirectRefusal(res.status, res.headers.get("location")));
   const j = (await res.json().catch(() => ({}))) as { access_token?: unknown };
   if (!res.ok || typeof j.access_token !== "string") throw new Error(`admin token request failed (${res.status})`);
   return j.access_token;
@@ -528,9 +571,11 @@ async function adminToken(base: string, adminUser: string, adminPass: string, fe
  *  could not (dead port, wrong password, non-loopback host) so L1 fails by name. */
 async function reachKeycloak(base: string, adminUser: string, adminPass: string, fetchFn: typeof fetch = fetch): Promise<{ version: string } | { error: string }> {
   try {
-    assertLoopback(base, "the live half");
+    base = canonicalLabBase(base, "the live half");
     const token = await adminToken(base, adminUser, adminPass, fetchFn);
-    const res = await fetchFn(`${base}/admin/serverinfo`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+    const res = await fetchFn(`${base}/admin/serverinfo`, { redirect: "manual", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+    if (isRedirectStatus(res.status)) throw new Error(redirectRefusal(res.status, res.headers.get("location")));
+    if (!res.ok) throw new Error(`serverinfo request failed (${res.status})`);
     const info = (await res.json().catch(() => ({}))) as { systemInfo?: { version?: unknown } };
     const v = info.systemInfo?.version;
     return typeof v === "string" && v !== "" ? { version: v } : { error: `no version in /admin/serverinfo (${res.status})` };
@@ -539,21 +584,24 @@ async function reachKeycloak(base: string, adminUser: string, adminPass: string,
   }
 }
 
-async function seedLabRealm(base: string, adminUser: string, adminPass: string): Promise<void> {
-  assertLoopback(base, "seedLabRealm");
+async function seedLabRealm(base: string, adminUser: string, adminPass: string, declaration: string | undefined): Promise<void> {
+  requireDisposableRealm(declaration);
+  base = canonicalLabBase(base, "seedLabRealm");
   const w = async (method: string, path: string, body?: unknown, okStatuses: number[] = []): Promise<Response> => {
     // the only realm this function may touch (besides creating it) is REALM
     if (!seedPathAllowed(path)) throw new Error(`seed refused path ${path}`);
+    if (path === "/admin/realms" && (method !== "POST" || (body as { realm?: unknown } | undefined)?.realm !== REALM)) throw new Error("seed refused a different realm creation");
     const res = await fetch(base + path, {
       method,
+      redirect: "manual",
       headers: { authorization: `Bearer ${await adminToken(base, adminUser, adminPass)}`, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(30000),
     });
+    if (isRedirectStatus(res.status)) throw new Error(redirectRefusal(res.status, res.headers.get("location")));
     if (!res.ok && !okStatuses.includes(res.status)) throw new Error(`seed ${method} ${path} -> ${res.status}`);
     return res;
   };
-  const idFrom = (r: Response) => (r.headers.get("location") ?? "").split("/").pop() ?? "";
   const R_ = `/admin/realms/${REALM}`;
   const getJson = async (path: string) => (await (await w("GET", path)).json()) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -561,12 +609,14 @@ async function seedLabRealm(base: string, adminUser: string, adminPass: string):
   await w("POST", "/admin/realms", { realm: REALM, enabled: true });
   for (const name of ["ward-nurse", "pharmacy-admin"]) await w("POST", `${R_}/roles`, { name });
   const gid: Record<string, string> = {};
-  for (const name of ["ward-a", "it-helpdesk"]) gid[name] = idFrom(await w("POST", `${R_}/groups`, { name }));
-  const rm = (await getJson(`${R_}/clients?clientId=realm-management`))[0];
-  const manageUsers = await getJson(`${R_}/clients/${rm.id}/roles/manage-users`);
-  await w("POST", `${R_}/groups/${gid["it-helpdesk"]}/role-mappings/clients/${rm.id}`, [manageUsers]);
+  for (const name of ["ward-a", "it-helpdesk"]) gid[name] = createdId(await w("POST", `${R_}/groups`, { name }), base, `${R_}/groups`);
+  const clients = await getJson(`${R_}/clients?clientId=realm-management`);
+  if (!Array.isArray(clients) || clients.length !== 1) throw new Error("seed expected exactly one realm-management client");
+  const rmId = encodedId(clients[0]?.id);
+  const manageUsers = await getJson(`${R_}/clients/${rmId}/roles/manage-users`);
+  await w("POST", `${R_}/groups/${gid["it-helpdesk"]}/role-mappings/clients/${rmId}`, [manageUsers]);
   for (const p of PERSONAS) {
-    const uid = idFrom(await w("POST", `${R_}/users`, { username: p.username, enabled: p.enabled, groups: p.groups }));
+    const uid = createdId(await w("POST", `${R_}/users`, { username: p.username, enabled: p.enabled, groups: p.groups }), base, `${R_}/users`);
     if (p.roles.length > 0) {
       const reps = [];
       for (const r of p.roles) reps.push(await getJson(`${R_}/roles/${r}`));
@@ -576,7 +626,9 @@ async function seedLabRealm(base: string, adminUser: string, adminPass: string):
 }
 
 // ── LIVE ─────────────────────────────────────────────────────────────────────
-async function live(base: string, adminUser: string, adminPass: string, fixture: Map<string, Graded>): Promise<boolean> {
+async function live(base: string, adminUser: string, adminPass: string, fixture: Map<string, Graded>, declaration: string | undefined): Promise<boolean> {
+  requireDisposableRealm(declaration);
+  base = canonicalLabBase(base, "the live half");
   console.log(`-- live: ${base}`);
   const before = failures.length;
   const reached = await reachKeycloak(base, adminUser, adminPass);
@@ -584,10 +636,8 @@ async function live(base: string, adminUser: string, adminPass: string, fixture:
   check("L1 reached a live Keycloak (serverinfo version read)", version !== "", "error" in reached ? reached.error : "");
   if (version === "") return false;
 
-  await seedLabRealm(base, adminUser, adminPass);
-  const users = (await (await fetch(`${base}/admin/realms/${REALM}/users?max=100`, {
-    headers: { authorization: `Bearer ${await adminToken(base, adminUser, adminPass)}` },
-  })).json().catch(() => [])) as unknown[];
+  await seedLabRealm(base, adminUser, adminPass, declaration);
+  const users = await kcGet(fetch, `${base}/admin/realms/${REALM}/users?max=100`, await adminToken(base, adminUser, adminPass)) as unknown[];
   check(`L2 the seed created ${PERSONAS.length} users in ${REALM}`, Array.isArray(users) && users.length === PERSONAS.length, `found ${Array.isArray(users) ? users.length : "?"}`);
 
   const token = await adminToken(base, adminUser, adminPass);
@@ -674,12 +724,167 @@ async function live(base: string, adminUser: string, adminPass: string, fixture:
   return failures.length === before;
 }
 
+// All transports below are in-memory. No real fetch is used, even for positive controls.
+async function offlineSecurity(): Promise<void> {
+  console.log("-- offline: credential redirects and disposable-realm boundary");
+  const base = "http://127.0.0.1:8480/auth";
+  const declaration = "sg-access-gov";
+  const withFetch = async (f: typeof fetch, run: () => Promise<unknown>) => {
+    const prior = globalThis.fetch;
+    globalThis.fetch = f;
+    try { return await run(); } finally { globalThis.fetch = prior; }
+  };
+  const failureOf = async (run: () => Promise<unknown>): Promise<string> => {
+    try { await run(); return ""; } catch (e) { return e instanceof Error ? e.message : String(e); }
+  };
+  const tokenResponse = () => new Response(JSON.stringify({ access_token: "synthetic-token" }));
+  let userId = 0, groupId = 0;
+  const seedResponse = (url: string, init?: RequestInit): Response => {
+    if (url.endsWith("/token")) return tokenResponse();
+    if (url.endsWith("/serverinfo")) return new Response(JSON.stringify({ systemInfo: { version: "offline" } }));
+    if (url.endsWith("/clients?clientId=realm-management")) return new Response(JSON.stringify([{ id: "realm-client" }]));
+    if (init?.method === "POST" && url.endsWith("/groups")) {
+      return new Response(null, { status: 201, headers: { location: base + "/admin/realms/sg-access-gov/groups/group-" + (++groupId) } });
+    }
+    if (init?.method === "POST" && url.endsWith("/users")) {
+      return new Response(null, { status: 201, headers: { location: base + "/admin/realms/sg-access-gov/users/user-" + (++userId) } });
+    }
+    return new Response(JSON.stringify({ id: "synthetic-role", name: "manage-users" }), { status: 200 });
+  };
+  for (const status of [301, 302, 303, 307, 308]) {
+    for (const sink of ["adminToken", "serverinfo", "seed", "kcGet", "live users"]) {
+      let reads = 0;
+      const calls: { url: string; manual: boolean }[] = [];
+      const stub = (async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({ url, manual: init?.redirect === "manual" });
+        const target = sink === "adminToken" ? url.endsWith("/token")
+          : sink === "serverinfo" ? url.endsWith("/serverinfo")
+          : sink === "seed" ? init?.method === "DELETE"
+          : sink === "kcGet" ? true : url.endsWith("/users?max=100");
+        if (!target) return seedResponse(url, init);
+        const r = new Response(null, { status, headers: { location: "https://unapproved.invalid/private?credential=unapproved" } });
+        r.text = async () => { reads++; return "{}"; };
+        r.json = async () => { reads++; return { access_token: "redirected-token", systemInfo: { version: "redirected" } }; };
+        return r;
+      }) as typeof fetch;
+      let error = "";
+      if (sink === "adminToken") error = await failureOf(() => adminToken(base, "u", "p", stub));
+      else if (sink === "serverinfo") {
+        const result = await reachKeycloak(base, "u", "p", stub);
+        error = "error" in result ? result.error : "";
+      } else if (sink === "kcGet") error = await failureOf(() => kcGet(stub, base + "/admin/realms/sg-access-gov/users", "synthetic-token"));
+      else error = await withFetch(stub, () => failureOf(() => sink === "seed"
+        ? seedLabRealm(base, "u", "p", declaration)
+        : live(base, "u", "p", new Map(), declaration))) as string;
+      check(`S1 ${sink} HTTP ${status}: manual, named refusal, unread body, no second hop`,
+        /REDIRECT_REFUSED/.test(error) && !error.includes("credential=unapproved") &&
+        reads === 0 && calls.length > 0 && calls.every((c) => c.manual && c.url.startsWith(base + "/")),
+        `calls=${calls.length} reads=${reads} error=${error}`);
+    }
+  }
+
+  for (const authorization of [undefined, "", "true", "1", "sg-access-gov-prod", " sg-access-gov", "sg-access-gov "]) {
+    for (const sink of ["seed", "live"]) {
+      let calls = 0;
+      const stub = (async () => { calls++; throw new Error("unexpected synthetic request"); }) as typeof fetch;
+      const error = await withFetch(stub, () => failureOf(() => sink === "seed"
+        ? seedLabRealm(base, "u", "p", authorization)
+        : live(base, "u", "p", new Map(), authorization))) as string;
+      check(`S2 ${sink}: exact disposable declaration required (${JSON.stringify(authorization)})`,
+        calls === 0 && /SIGNALGRID_KEYCLOAK_DISPOSABLE_REALM=sg-access-gov/.test(error), `calls=${calls} error=${error}`);
+    }
+  }
+
+  for (const unsafe of [
+    "ftp://127.0.0.1", "http://u:p@localhost", "http://@localhost", "http://localhost/?x=1", "http://localhost/#x",
+    "http://localhost/../auth", "http://localhost/%2e%2e/auth", "http://localhost/auth%2f..",
+    "http://localhost/auth\\other", "http://localhost/auth//other", "http://localhost/auth/./other",
+    "http://unapproved.invalid/auth",
+  ]) {
+    let calls = 0;
+    const stub = (async () => { calls++; return tokenResponse(); }) as typeof fetch;
+    const result = await reachKeycloak(unsafe, "u", "p", stub);
+    check(`S3 unsafe base rejected before credentials: ${unsafe}`, calls === 0 && "error" in result);
+  }
+  for (const good of ["http://127.0.0.1:8480", "https://localhost/auth", "http://[::1]:8480/auth/"]) {
+    const urls: string[] = [];
+    const r = await reachKeycloak(good, "u", "p", (async (input: unknown, init?: RequestInit) => {
+      urls.push(String(input));
+      if (init?.redirect !== "manual") throw new Error("not manual");
+      return String(input).endsWith("/token") ? tokenResponse() : new Response(JSON.stringify({ systemInfo: { version: "offline" } }));
+    }) as typeof fetch);
+    check(`S3 canonical loopback/context-prefix accepted: ${good}`,
+      "version" in r && urls.length === 2 && urls.every((u) => u.startsWith(good.replace(/\/$/, "") + "/")));
+  }
+  for (const path of [
+    "/admin/realms/sg-access-gov/../master", "/admin/realms/sg-access-gov/%2e%2e/master",
+    "/admin/realms/sg-access-gov/users/%2fmaster", "/admin/realms/sg-access-gov/users/..",
+    "/admin/realms/sg-access-gov//master", "/admin/realms/sg-access-gov/users#fragment",
+    "/admin/realms/sg-access-gov-prod/users",
+  ]) check(`S4 seed path refuses escaped/sibling path: ${path}`, !seedPathAllowed(path));
+
+  const positive: { url: string; init?: RequestInit }[] = [];
+  const goodSeed = (async (input: unknown, init?: RequestInit) => {
+    const url = String(input); positive.push({ url, init }); return seedResponse(url, init);
+  }) as typeof fetch;
+  const seedError = await withFetch(goodSeed, () => failureOf(() => seedLabRealm(base + "/", "u", "p", declaration))) as string;
+  check("S5 explicitly disposable lab seeds fixed realm under /auth with manual mode",
+    seedError === "" && positive.some((c) => c.init?.method === "DELETE") &&
+    positive.every((c) => c.url.startsWith(base + "/") && c.init?.redirect === "manual"), seedError);
+
+  for (const location of [
+    "https://unapproved.invalid/admin/realms/sg-access-gov/groups/g",
+    base + "/admin/realms/master/groups/g",
+    base + "/admin/realms/sg-access-gov/groups/..",
+    base + "/admin/realms/sg-access-gov/groups/%2e%2e",
+    base + "/admin/realms/sg-access-gov/groups/other/../g",
+    base + "/admin/realms/sg-access-gov/groups/./g",
+    base + "/admin/realms/sg-access-gov/groups/a%2fb",
+    base + "/admin/realms/sg-access-gov/groups/g?x=1",
+    base + "/admin/realms/sg-access-gov/groups/g#x",
+    base + "/admin/realms/sg-access-gov/groups/",
+  ]) {
+    let mappings = 0;
+    const stub = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/role-mappings/")) mappings++;
+      return init?.method === "POST" && url.endsWith("/groups")
+        ? new Response(null, { status: 201, headers: { location } }) : seedResponse(url, init);
+    }) as typeof fetch;
+    const error = await withFetch(stub, () => failureOf(() => seedLabRealm(base, "u", "p", declaration))) as string;
+    check(`S6 unsafe returned Location refused before role mapping: ${location}`, !!error && mappings === 0, error);
+  }
+  for (const id of ["../master", ".", "..", "a/b", "a%2fb", "", null]) {
+    let mappings = 0;
+    const stub = (async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/role-mappings/") || /\/clients\/[^/]+\/roles/.test(url)) mappings++;
+      return url.endsWith("/clients?clientId=realm-management")
+        ? new Response(JSON.stringify([{ id }])) : seedResponse(url, init);
+    }) as typeof fetch;
+    const error = await withFetch(stub, () => failureOf(() => seedLabRealm(base, "u", "p", declaration))) as string;
+    check(`S6 unsafe returned client ID refused before path use: ${JSON.stringify(id)}`, !!error && mappings === 0, error);
+  }
+  for (const realm of ["master", "sg-access-gov-prod", "../master", "sg-access-gov/../master"]) {
+    let calls = 0;
+    const stub = (async () => { calls++; return new Response("[]"); }) as typeof fetch;
+    const error = await failureOf(async () => {
+      const t = makeKeycloakAdminTransport(base, realm, stub);
+      await t({ principalId: "ag-nurse", token: "t" });
+    });
+    check(`S7 read transport is bound to fixed realm: ${realm}`, !!error && calls === 0, error);
+  }
+}
+
 async function main(): Promise<void> {
   const fixture = await offline();
+  await offlineSecurity();
   console.log(`offline summary=${failures.length === 0 ? "pass" : "fail"} (${passed}/${total})`);
   if (failures.length > 0) process.exit(1);
 
-  const base = process.env.KEYCLOAK_URL?.replace(/\/$/, "");
+  if (process.argv.includes("--offline-only")) return;
+  const base = process.env.KEYCLOAK_URL;
   const adminUser = process.env.KEYCLOAK_ADMIN_USER;
   const adminPass = process.env.KEYCLOAK_ADMIN_PASSWORD;
   if (!base || !adminUser || !adminPass) {
@@ -688,7 +893,9 @@ async function main(): Promise<void> {
     );
     process.exit(2);
   }
-  await live(base, adminUser, adminPass, fixture);
+  const declaration = process.env.SIGNALGRID_KEYCLOAK_DISPOSABLE_REALM;
+  requireDisposableRealm(declaration);
+  await live(base, adminUser, adminPass, fixture, declaration);
   console.log(`summary=${failures.length === 0 ? "pass" : "fail"} (${passed}/${total})`);
   process.exit(failures.length === 0 ? 0 : 1);
 }

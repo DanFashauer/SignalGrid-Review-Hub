@@ -276,10 +276,11 @@ if [ "$SIM_ONLY" != "--sim-only" ]; then
       continue
     fi
     # proof:live-keycloak-access-governance SEEDS and reads its own realm, so it needs the
-    # lab's admin login as well as the URL — a host with only KEYCLOAK_URL set (for the
+    # lab's admin login and exact disposable-realm declaration — a URL is not deletion consent.
+    # A host with only KEYCLOAK_URL set (for the
     # DPoP proof) must skip it, not fail it.
-    if [ "$p" = "proof:live-keycloak-access-governance" ] && { [ -z "${KEYCLOAK_URL:-}" ] || [ -z "${KEYCLOAK_ADMIN_USER:-}" ] || [ -z "${KEYCLOAK_ADMIN_PASSWORD:-}" ]; }; then
-      skip "$p" "needs a live Keycloak + admin env; run ./scripts/run-live-lanes.sh --only keycloak"
+    if [ "$p" = "proof:live-keycloak-access-governance" ] && { [ -z "${KEYCLOAK_URL:-}" ] || [ -z "${KEYCLOAK_ADMIN_USER:-}" ] || [ -z "${KEYCLOAK_ADMIN_PASSWORD:-}" ] || [ "${SIGNALGRID_KEYCLOAK_DISPOSABLE_REALM:-}" != "sg-access-gov" ]; }; then
+      skip "$p" "REFUSED: needs a live Keycloak + admin env + exact SIGNALGRID_KEYCLOAK_DISPOSABLE_REALM=sg-access-gov declaration (deletes/recreates that realm)"
       continue
     fi
     # proof:live-glpi joined after this guard block was written and never got its

@@ -14,12 +14,12 @@
 import { spawnSync } from "node:child_process";
 import { ensureCloudQualificationLease } from "./lib/cloud-qualification-lease.mjs";
 import { freeE2ePorts } from "./lib/e2e-ports.mjs";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { uncoveredLines } from "./lib/ci-jobs.mjs";
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
-import { classifyStep } from "./lib/preflight-verdict.mjs";
+import { classifyStep, playwrightFailureSummary } from "./lib/preflight-verdict.mjs";
 import { aggregate, expectedSequence, parseSlice, planHash, planOf, roleOf, sliceRecord } from "./lib/preflight-slice.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -954,12 +954,48 @@ for (const step of STEPS) {
   // Off CI, playwright.config.ts reuses any server already on its port, so a concurrent preflight would test the
   // other tree's build. Each E2E run gets its own free ports unless the caller pinned them (scripts/lib/e2e-ports.mjs).
   const portEnv = step.freeE2ePorts ? await freeE2ePorts(process.env) : {};
+  const diagnosticsDirectory = () => {
+    const parent = join(repo, "scripts/playwright-report");
+    mkdirSync(parent, { recursive: true });
+    return mkdtempSync(join(parent, "preflight-"));
+  };
+  const browserStep = bin === "pnpm" && args.join("\0") === "run\0test:e2e";
+  let diagnosticDir = browserStep ? diagnosticsDirectory() : null;
+  const browserReport = diagnosticDir ? join(diagnosticDir, "playwright.json") : null;
   const r = spawnSync(bin, args, {
     cwd: repo,
     encoding: "utf8",
-    env: { ...process.env, ...portEnv, ...(step.env ?? {}) },
+    env: { ...process.env, ...portEnv, ...(step.env ?? {}), ...(browserReport ? { PLAYWRIGHT_JSON_OUTPUT_FILE: browserReport } : {}) },
   });
   const combined = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  // Retain this invocation's captured streams BEFORE reducing the failure to a
+  // bounded excerpt. A unique native-report path cannot borrow an older result.
+  const failureOutput = () => {
+    try {
+      diagnosticDir ??= diagnosticsDirectory();
+      writeFileSync(join(diagnosticDir, "stdout.log"), r.stdout ?? "");
+      writeFileSync(join(diagnosticDir, "stderr.log"), r.stderr ?? "");
+      const capture = {
+        step: step.name, command: step.cmd, head: gitHead(), exit: r.status, signal: r.signal ?? null,
+        spawnError: r.error ? { code: r.error.code ?? null, message: r.error.message } : null,
+        capturedStdoutBytes: Buffer.byteLength(r.stdout ?? ""), capturedStderrBytes: Buffer.byteLength(r.stderr ?? ""),
+        captureMayBeIncomplete: Boolean(r.error || r.signal), nativeReport: browserReport,
+      };
+      writeFileSync(join(diagnosticDir, "capture.json"), JSON.stringify(capture, null, 2) + "\n");
+      console.error(`\nFailure artifacts: ${diagnosticDir}\nexit=${r.status} signal=${r.signal ?? "none"} spawn=${r.error?.code ?? "none"}; capture may be incomplete=${capture.captureMayBeIncomplete}`);
+      if (browserReport) {
+        try {
+          if (statSync(browserReport).size > 4 * 1024 * 1024) throw new Error("native report exceeds bounded summary input");
+          console.error(playwrightFailureSummary(readFileSync(browserReport, "utf8")));
+        } catch (error) { console.error(`Playwright summary unavailable: ${error.message}; consult the retained streams/native report.`); }
+      }
+    } catch (error) { console.error(`Failure-artifact retention unavailable: ${error.message}`); }
+    for (const [stream, text] of [["stdout", r.stdout ?? ""], ["stderr", r.stderr ?? ""]]) {
+      const lines = text.trimEnd().split("\n");
+      const selected = lines.length > 45 ? [...lines.slice(0, 20), "[middle omitted from bounded excerpt]", ...lines.slice(-25)] : lines;
+      console.error(`\n─── ${step.name} ${stream} excerpt ───\n${selected.map((line) => line.slice(0, 4096)).join("\n")}\n`);
+    }
+  };
   // A step may emit public-safe figures as `BENCH-RECORD {json}` lines (the decision-throughput bench does). They
   // are echoed after the verdict, pass or fail, so the numbers survive in the CI artifacts that keep this log; the
   // rest of a passing step's output is still dropped. Bounded: at most 4 lines of 4 KB each.
@@ -984,7 +1020,7 @@ for (const step of STEPS) {
       continue;
     }
     console.log("FAILED");
-    console.error(`\n─── ${step.name} (prelude) output (tail) ───\n${combined.trimEnd().split("\n").slice(-25).join("\n")}\n`);
+    failureOutput();
     sliceRows.push([stepIndex, "prelude", "failed", r.status ?? 1]);
     failed = step.name;
     break;
@@ -1020,15 +1056,14 @@ for (const step of STEPS) {
         `declared selfSkipsWithout: "${step.selfSkipsWithout}" (unset here) but exited 0 without printing SKIPPED.\n` +
         `Either the proof no longer self-skips — remove the marker — or it ran without the input it needs.\n`,
     );
+    failureOutput();
     sliceRows.push([stepIndex, "owned", "failed", 0]);
     failed = step.name;
     break;
   } else {
     console.log("FAILED");
     echoRecords();
-    // Surface the tail of the failing output so the cause is visible inline.
-    const out = combined.trimEnd().split("\n").slice(-25).join("\n");
-    console.error(`\n─── ${step.name} output (tail) ───\n${out}\n`);
+    failureOutput();
     sliceRows.push([stepIndex, "owned", "failed", r.status ?? 1]);
     failed = step.name;
     break;

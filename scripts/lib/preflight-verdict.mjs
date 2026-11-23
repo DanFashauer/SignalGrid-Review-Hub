@@ -55,3 +55,63 @@ export function readStepReports(listing, registered) {
   }
   return out;
 }
+
+// Diagnostics for an ALREADY FAILED browser step, never a verdict or a source of
+// passing counts. Playwright's JSON reporter also records launch/global errors
+// without a spec. Bound input, traversal and output; the caller retains the raw
+// report and reports an unavailable summary when this parser refuses it.
+export function playwrightFailureSummary(raw) {
+  const refuse = () => { throw new TypeError("preflight: unavailable or malformed Playwright JSON report"); };
+  const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  if (typeof raw !== "string" || !raw.trim() || Buffer.byteLength(raw, "utf8") > 4 * 1024 * 1024) refuse();
+  const report = JSON.parse(raw);
+  if (!object(report) || !Array.isArray(report.suites) || !Array.isArray(report.errors)) refuse();
+  let visited = 0, shown = 0, omitted = false;
+  const clean = (text) => text.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
+  const clip = (text, limit) => {
+    const bytes = Buffer.from(text, "utf8");
+    if (bytes.length <= limit) return text;
+    return bytes.subarray(0, limit - 20).toString("utf8").replace(/\ufffd$/, "") + "\n[truncated]";
+  };
+  const label = (text, limit) => clip(clean(text).replace(/\s+/g, " "), limit);
+  const errorText = (error) => {
+    if (++visited > 20000 || !object(error)) refuse();
+    for (const key of ["message", "stack", "value"]) if (error[key] !== undefined && typeof error[key] !== "string") refuse();
+    const message = clean(error.message ?? error.value ?? ""), stack = clean(error.stack ?? "");
+    return clip(stack && (!message || stack.includes(message)) ? stack : [message, stack].filter(Boolean).join("\n"), 4096) || "No error message or stack was recorded.";
+  };
+  const indentedError = (text) => clip("  " + text.replace(/\n/g, "\n  "), 4096);
+  const blocks = [], globalErrors = report.errors.map(errorText);
+  for (const error of globalErrors.slice(0, 6)) blocks.push("Playwright global/launch error:\n" + indentedError(error));
+  if (globalErrors.length > 6) blocks.push("Further global errors omitted from this bounded summary.");
+  const pending = report.suites.map((suite) => ({ suite, titles: [], depth: 0 })).reverse();
+  const outcomes = new Set(["expected", "unexpected", "flaky", "skipped"]);
+  const statuses = new Set(["passed", "failed", "timedOut", "skipped", "interrupted"]);
+  while (pending.length) {
+    const { suite, titles, depth } = pending.pop();
+    if (++visited > 20000 || depth > 64 || !object(suite) || typeof suite.title !== "string" || !Array.isArray(suite.specs) || (suite.suites !== undefined && !Array.isArray(suite.suites))) refuse();
+    const path = [...titles, suite.title];
+    for (const spec of suite.specs) {
+      if (++visited > 20000 || !object(spec) || typeof spec.id !== "string" || !spec.id || typeof spec.file !== "string" || !spec.file || !Number.isSafeInteger(spec.line) || spec.line < 1 || typeof spec.title !== "string" || !spec.title || !Array.isArray(spec.tests) || !spec.tests.length) refuse();
+      for (const test of spec.tests) {
+        if (++visited > 20000 || !object(test) || !outcomes.has(test.status) || !Array.isArray(test.results) || (test.projectName !== undefined && typeof test.projectName !== "string")) refuse();
+        const errors = [];
+        for (const result of test.results) {
+          if (++visited > 20000 || !object(result) || (result.status !== undefined && !statuses.has(result.status)) || !Array.isArray(result.errors)) refuse();
+          if (result.error !== undefined) errors.push(errorText(result.error));
+          for (const error of result.errors) errors.push(errorText(error));
+        }
+        if (test.status !== "unexpected") continue;
+        if (shown === 6) { omitted = true; continue; }
+        shown++;
+        const project = test.projectName ? " [" + label(test.projectName, 128) + "]" : "";
+        const detail = clip([...new Set(errors)].join("\n\n") || "No error message or stack was recorded for this unexpected case.", 4096);
+        blocks.push("FAILED " + label(spec.id, 160) + " " + label(spec.file, 512) + ":" + spec.line + project + " " + label([...path, spec.title].filter(Boolean).join(" > "), 1024) + "\n" + indentedError(detail));
+      }
+    }
+    for (const child of [...(suite.suites ?? [])].reverse()) pending.push({ suite: child, titles: path, depth: depth + 1 });
+  }
+  if (omitted) blocks.push("Further unexpected cases omitted from this bounded summary.");
+  if (!blocks.length) blocks.push("Playwright failed, but its JSON report recorded no unexpected case or global error; no passing result is inferred.");
+  return clip(blocks.join("\n\n"), 64 * 1024);
+}

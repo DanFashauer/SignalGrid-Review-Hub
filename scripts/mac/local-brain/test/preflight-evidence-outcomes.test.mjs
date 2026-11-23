@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
-import { classifyStep, readStepReports } from "../../../lib/preflight-verdict.mjs";
+import { classifyStep, playwrightFailureSummary, readStepReports } from "../../../lib/preflight-verdict.mjs";
 import { checkOutcome } from "../../../raised-hands.mjs";
 import { registeredSteps, registeredProofs } from "../../../check-launch-proof-bindings.mjs";
 import { ratchetObject, serializeRatchet } from "../../../check-claim-inventory-anchors.mjs";
@@ -55,18 +55,29 @@ async function nativeExcludedListing(steps) {
   return stdout;
 }
 
-async function produce(steps, { execute = spawnSync, admit = () => {} } = {}) {
+async function produce(steps, { execute = spawnSync, admit = () => {}, role = "owned", prepare = () => {} } = {}) {
+  const own = mkdtempSync(join(tmpdir(), "preflight-producer-")), output = [];
+  prepare(own);
   const context = {
-    STEPS: steps, results: [], failed: null, slice: null, slicePlan: null,
-    quick: false, nativeExclusion: { excluded: false }, sliceRows: [], repo: root,
+    STEPS: steps, results: [], failed: null, slice: role === "prelude" ? { index: 2, count: 4 } : null, slicePlan: null,
+    quick: false, nativeExclusion: { excluded: false }, sliceRows: [], repo: own,
+    roleOf: () => role, gitHead: () => "fixture-head",
+    mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync, join, Buffer, playwrightFailureSummary,
     classifyStep, ensureCloudQualificationLease: admit,
     // Only this deterministic Node fixture runs. No full entrypoint or benchmark worker.
     spawnSync: execute, process: { env: {}, stdout: { write: () => {} } },
-    console: { log: () => {}, error: () => {} },
+    console: { log: (...args) => output.push(args.join(" ")), error: (...args) => output.push(args.join(" ")) },
   };
-  const c = vm.createContext(context);
-  await vm.runInContext(`(async()=>{${loop}})()`, c, { timeout: 1000 });
-  return { results: context.results, failed: context.failed };
+  try {
+    const c = vm.createContext(context);
+    await vm.runInContext(`(async()=>{${loop}})()`, c, { timeout: 1000 });
+    const parent = join(own, "scripts/playwright-report");
+    const captures = existsSync(parent) && statSync(parent).isDirectory() ? readdirSync(parent).map((dir) => {
+      const path = join(parent, dir);
+      return { metadata: JSON.parse(readFileSync(join(path, "capture.json"), "utf8")), stdout: readFileSync(join(path, "stdout.log"), "utf8"), stderr: readFileSync(join(path, "stderr.log"), "utf8") };
+    }) : [];
+    return { results: context.results, failed: context.failed, output: output.join("\n"), captures };
+  } finally { rmSync(own, { recursive: true, force: true }); }
 }
 
 function emit(steps, { listing = metadata(steps), attested = [], breadth = "" } = {}) {
@@ -282,3 +293,55 @@ for (const kind of ["missing ShellCheck", "stale claim citation"]) {
     } finally { rmSync(own, { recursive: true, force: true }); }
   });
 }
+
+for (const role of ["owned", "prelude"]) {
+  test(`actual ${role} failure retains the early child error ahead of warning noise`, async () => {
+    const code = 'console.log("ACTIONABLE fixture hook error");console.log("stdout detail");console.error("warning noise\\n".repeat(80));process.exitCode=1';
+    const step = { name: "noisy failing child", cmd: [process.execPath, "-e", code] };
+    let actual;
+    const p = await produce([step], { role, execute: (bin, args, options) => { actual = spawnSync(bin, args, options); return actual; } });
+    assert.equal(p.failed, step.name);
+    assert.match(p.output, /ACTIONABLE fixture hook error/);
+    assert.match(p.output, /Failure artifacts: .*preflight-/);
+    assert.match(p.output, /exit=1 signal=none spawn=none/);
+    assert.equal(p.captures.length, 1);
+    assert.equal(p.captures[0].stdout, actual.stdout);
+    assert.equal(p.captures[0].stderr, actual.stderr);
+    assert.equal(p.captures[0].metadata.exit, 1);
+    assert.equal(p.captures[0].metadata.captureMayBeIncomplete, false);
+  });
+}
+
+test("actual retention failure never claims the omitted stream was retained", async () => {
+  const step = child("retention write failure", "ACTIONABLE retention fixture\n" + "warning noise\n".repeat(80), {}, 1);
+  const p = await produce([step], { prepare: (own) => {
+    mkdirSync(join(own, "scripts"));
+    // A real OWN filesystem conflict makes the production artifact write fail.
+    writeFileSync(join(own, "scripts/playwright-report"), "OWN fixture blocks directory creation");
+  } });
+  assert.equal(p.failed, step.name);
+  assert.match(p.output, /Failure-artifact retention unavailable: .*EEXIST/);
+  assert.match(p.output, /ACTIONABLE retention fixture/);
+  assert.match(p.output, /middle omitted/);
+  assert.doesNotMatch(p.output, /full captured stream retained/);
+  assert.equal(p.captures.length, 0);
+  assert(!p.results.some((r) => r.status === "ok"));
+});
+
+test("actual browser-failure consumer keeps the native case error despite a warning-only tail", async () => {
+  const error = { message: "fixture navigation refused", stack: "Error: fixture navigation refused\n at fixture.spec.ts:7:3" };
+  const report = { suites: [{ title: "fixture.spec.ts", specs: [{ id: "fixture-case-id", file: "fixture.spec.ts", line: 7, title: "navigation failure", tests: [{ status: "unexpected", results: [{ status: "failed", error, errors: [error] }] }] }] }], errors: [] };
+  const step = { name: "browser failure fixture", cmd: ["pnpm", "run", "test:e2e"] };
+  const p = await produce([step], { execute: (_bin, _args, options) => {
+    const path = options.env.PLAYWRIGHT_JSON_OUTPUT_FILE;
+    if (path) writeFileSync(path, JSON.stringify(report));
+    return spawnSync(process.execPath, ["-e", 'console.error("browser warning\\n".repeat(80));process.exitCode=1'], { encoding: "utf8" });
+  } });
+  assert.equal(p.failed, step.name);
+  assert.match(p.output, /FAILED fixture-case-id fixture\.spec\.ts:7/);
+  assert.match(p.output, /fixture navigation refused/);
+  assert.equal(p.captures.length, 1);
+  assert.match(p.captures[0].metadata.nativeReport, /playwright\.json$/);
+  assert.equal(p.captures[0].metadata.exit, 1);
+  assert(!p.results.some((r) => r.status === "ok"));
+});

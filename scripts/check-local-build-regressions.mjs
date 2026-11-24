@@ -230,6 +230,9 @@ const pgid = child.pid;
 // First stderr line, written synchronously before any test output can be forwarded: the outer runner
 // reads only a PGID line at offset 0, so a test cannot forge the group it will clean.
 if (pgid > 0) require("node:fs").writeSync(2, "SG_LBR_PGID " + pgid + "\\n");
+// Optional ledger (self-test nesting): record the group THIS supervisor created the moment it exists, so a
+// caller that kills an outer probe can still find and close a nested target group it never saw directly.
+if (pgid > 0 && process.env.SG_LBR_GROUP_LEDGER) { try { require("node:fs").appendFileSync(process.env.SG_LBR_GROUP_LEDGER, pgid + "\\n"); } catch {} }
 ${groupState.toString()}
 const probe = () => groupState(pgid, require("node:fs"), process.platform);
 const killGroup = () => { if (pgid > 0) { try { process.kill(-pgid, "SIGKILL"); } catch {} } };
@@ -362,9 +365,9 @@ function git(root, args, timeoutMs = GIT_PROBE_TIMEOUT_MS) {
   return { ok: true, out: r.stdout };
 }
 
-function resolveRev(root, rev) {
+function resolveRev(root, rev, bound = (ms) => ms) {
   if (typeof rev !== "string" || rev === "" || rev.startsWith("-") || rev.includes("\0")) return null;
-  const g = git(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${rev}^{commit}`]);
+  const g = git(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${rev}^{commit}`], bound(GIT_PROBE_TIMEOUT_MS));
   return g.ok ? g.out.toString("utf8").trim() : null;
 }
 
@@ -405,12 +408,15 @@ export function classify(entries) {
 const EMPTY_DIFF_NOTE = "an empty diff is NOT proof that any specific build's regression ran; frozen mode (--target/--sha256/--cases) is";
 
 /** Discovery. base/head are revs; head undefined = working tree (incl. untracked) vs base. */
+// `opts.bound(ms)` (optional) caps every internal blocking call — each git probe and each target run — to
+// what remains of a caller's budget; it never raises a bound. Without it every call keeps its own bound.
 export function discover(opts) {
+  const bound = typeof opts.bound === "function" ? opts.bound : (ms) => ms;
   const { root, base, head, baseOptional = false } = opts;
   const out = (s) => process.stdout.write(`${s}\n`);
-  let baseRev = base === undefined ? null : resolveRev(root, base);
+  let baseRev = base === undefined ? null : resolveRev(root, base, bound);
   if (base === undefined) {
-    const mb = git(root, ["merge-base", "HEAD", "origin/SignalGrid_Alpha"]);
+    const mb = git(root, ["merge-base", "HEAD", "origin/SignalGrid_Alpha"], bound(GIT_PROBE_TIMEOUT_MS));
     baseRev = mb.ok ? mb.out.toString("utf8").trim() : null;
   }
   if (!baseRev) {
@@ -423,16 +429,16 @@ export function discover(opts) {
   }
   let headRev = null;
   if (head !== undefined) {
-    headRev = resolveRev(root, head);
+    headRev = resolveRev(root, head, bound);
     if (!headRev) return { code: 2, reason: `cannot resolve head revision '${head}'` };
   }
-  const d = git(root, ["diff", "--name-status", "-z", "--find-renames", baseRev, ...(headRev ? [headRev] : []), "--"]);
+  const d = git(root, ["diff", "--name-status", "-z", "--find-renames", baseRev, ...(headRev ? [headRev] : []), "--"], bound(GIT_PROBE_TIMEOUT_MS));
   if (!d.ok) return { code: 2, reason: `git diff failed: ${d.err}` };
   const parsed = parseNameStatusZ(d.out);
   if (parsed.reason) return { code: 2, reason: parsed.reason };
   const entries = parsed.entries;
   if (!headRev) {
-    const u = git(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
+    const u = git(root, ["ls-files", "--others", "--exclude-standard", "-z"], bound(GIT_PROBE_TIMEOUT_MS));
     if (!u.ok) return { code: 2, reason: `git ls-files failed: ${u.err}` };
     for (const p of u.out.toString("utf8").split("\0")) if (p) entries.push({ status: "A", path: p });
   }
@@ -441,7 +447,7 @@ export function discover(opts) {
   for (const rel of targets) {
     // No parent-side read before runTarget: it applies the allowlist, the per-component symlink and
     // regular-file refusal, and only then hashes (a FIFO or an intermediate symlink is refused unread).
-    const r = runTarget({ root, rel, mode: "changed-target", timeoutMs: opts.timeoutMs, maxBytes: opts.maxBytes });
+    const r = runTarget({ root, rel, mode: "changed-target", timeoutMs: bound(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS), maxBytes: opts.maxBytes });
     if (r.ok) out(JSON.stringify(r.record)); else failures.push(r.reason);
   }
   for (const p of deleted) out(JSON.stringify({ mode: "changed-deleted", path: p, result: "reported-not-executed" }));
@@ -458,18 +464,19 @@ export function discover(opts) {
  * tracked allowlisted test is a refusal, never a pass over nothing.
  */
 export function runSuite(opts) {
+  const bound = typeof opts.bound === "function" ? opts.bound : (ms) => ms;
   const { root, dir } = opts;
   const out = (s) => process.stdout.write(`${s}\n`);
   if (typeof dir !== "string" || !/^(?:scripts|lib)(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/.test(dir) || dir.split("/").some((s) => s === ".." || s === ".")) {
     return { code: 2, reason: `--suite needs a relative directory under scripts/ or lib/ (got ${JSON.stringify(dir)})` };
   }
-  const g = git(root, ["ls-files", "-z", "--", `${dir}/`]);
+  const g = git(root, ["ls-files", "-z", "--", `${dir}/`], bound(GIT_PROBE_TIMEOUT_MS));
   if (!g.ok) return { code: 2, reason: `git ls-files failed: ${g.err}` };
   const targets = g.out.toString("utf8").split("\0").filter((p) => p && allowlistRefusal(p) === null).sort();
   if (targets.length === 0) return { code: 1, reason: `suite ${dir}: no tracked allowlisted test found (refusing rather than passing over nothing)` };
   const failures = [];
   for (const rel of targets) {
-    const r = runTarget({ root, rel, mode: "suite-target", timeoutMs: opts.timeoutMs, maxBytes: opts.maxBytes });
+    const r = runTarget({ root, rel, mode: "suite-target", timeoutMs: bound(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS), maxBytes: opts.maxBytes });
     if (r.ok) out(JSON.stringify(r.record)); else failures.push(r.reason);
   }
   out(JSON.stringify({ mode: "suite", dir, targets: targets.length, failed: failures.length, result: failures.length ? "fail" : "pass" }));
@@ -496,6 +503,29 @@ export function runSupervisedCommand(cmd, { cwd, env, timeoutMs, maxBytes = DEFA
   });
   const settled = settleSupervisedGroup(r);
   return { status: r.status, signal: r.signal, error: r.error ?? null, stdout: r.stdout ?? "", stderr: String(r.stderr ?? "").replace(/^SG_LBR_PGID [0-9]+\n/, ""), settled };
+}
+
+/** Close every group a supervisor recorded in `ledger` (SG_LBR_GROUP_LEDGER). Only groups this run's own
+ *  supervisors created are listed, so nothing foreign is signalled. Returns problems; [] means every group
+ *  is empty (a group still alive is killed and named, since it outlived the probe that owned it). */
+export function settleGroupLedger(ledger, fs = { readdirSync, readFileSync }) {
+  let text;
+  try { text = readFileSync(ledger, "utf8"); } catch (e) { return e?.code === "ENOENT" ? [] : [`group ledger unreadable: ${e?.code}`]; }
+  const problems = [];
+  for (const line of text.split("\n").filter(Boolean)) {
+    const pgid = Number(line);
+    if (!(Number.isSafeInteger(pgid) && pgid > 1)) { problems.push(`group ledger entry not a group id: ${line.slice(0, 20)}`); continue; }
+    let st = groupState(pgid, fs, process.platform);
+    if (st === "alive") {
+      for (let waited = 0; st === "alive" && waited < 3000; waited += 25) {
+        try { process.kill(-pgid, "SIGKILL"); } catch {}
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+        st = groupState(pgid, fs, process.platform);
+      }
+      problems.push(st === "empty" ? `group ${pgid} outlived its probe; killed and now empty` : `group ${pgid} is ${st} after cleanup`);
+    } else if (st !== "empty") problems.push(`group ${pgid} is ${st}`);
+  }
+  return problems;
 }
 
 export class BudgetExhausted extends Error {}
@@ -757,52 +787,52 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
     const captured = [];
     const realWrite = process.stdout.write.bind(process.stdout);
     const capture = (label, fn) => { stage(label); captured.length = 0; process.stdout.write = (s) => { captured.push(String(s)); return true; }; try { return fn(); } finally { process.stdout.write = realWrite; } };
-    let d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c1, head: c2 }));
+    let d = capture("discover", () => discover({ bound: clamp, root: repo, base: c1, head: c2 }));
     let text = captured.join("");
     check("discovery: A/M/R run, D reported, others ignored", d.code === 0 && /"path":"scripts\/add\.test\.mjs","sha256":"[0-9a-f]{64}","cases":3/.test(text) && /"path":"scripts\/mod\.test\.mjs"[^}]*"cases":2/.test(text) && /"path":"scripts\/ren2\.test\.mjs"[^}]*"cases":2/.test(text) && /"mode":"changed-deleted","path":"scripts\/del\.test\.mjs"/.test(text) && !/helper/.test(text.replace(/ignored/g, "")) && /3 changed regression targets \(2 deleted\/renamed-away reported, 2 changed paths/.test(text), `${d.code} ${d.reason ?? ""} ${text}`);
     check("discovery: deleted file is not executed", !/"mode":"changed-target","path":"scripts\/del\.test\.mjs"/.test(text));
-    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c2, head: c2 }));
+    d = capture("discover", () => discover({ bound: clamp, root: repo, base: c2, head: c2 }));
     text = captured.join("");
     check("discovery: empty diff exits 0 and says it is not proof", d.code === 0 && /0 changed regression targets/.test(text) && /NOT proof that any specific build's regression ran/.test(text), text);
     // working tree: modified + untracked + failing
     mk(repo, "scripts/untracked.test.mjs", T(1));
-    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c2 }));
+    d = capture("discover", () => discover({ bound: clamp, root: repo, base: c2 }));
     text = captured.join("");
     check("discovery: untracked test in working tree is picked up", d.code === 0 && /"path":"scripts\/untracked\.test\.mjs"/.test(text), text);
     mk(repo, "scripts/bad.test.mjs", `${HEAD}test("x",()=>assert.equal(1,2));\n`);
-    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c2 }));
+    d = capture("discover", () => discover({ bound: clamp, root: repo, base: c2 }));
     check("discovery: a failing changed test fails the run", d.code === 1 && /bad\.test\.mjs/.test(d.reason ?? ""), d.reason);
     rmSync(join(repo, "scripts/bad.test.mjs"));
     symlinkSync(join(root, rel), join(repo, "scripts/sym.test.mjs"));
-    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c2 }));
+    d = capture("discover", () => discover({ bound: clamp, root: repo, base: c2 }));
     check("discovery: a changed symlink test is refused, not followed", d.code === 1 && /symlink|regular|cannot read/.test(d.reason ?? ""), d.reason);
     rmSync(join(repo, "scripts/sym.test.mjs"));
-    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: "no-such-rev" }));
+    d = capture("discover", () => discover({ bound: clamp, root: repo, base: "no-such-rev" }));
     check("discovery: unresolvable base refuses (exit 2) without --base-optional", d.code === 2, JSON.stringify(d));
-    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: "no-such-rev", baseOptional: true }));
+    d = capture("discover", () => discover({ bound: clamp, root: repo, base: "no-such-rev", baseOptional: true }));
     text = captured.join("");
     check("discovery: --base-optional skips loudly with exit 0", d.code === 0 && /SKIPPED/.test(text) && /"result":"skipped"/.test(text), text);
-    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: "--output=/tmp/x" }));
+    d = capture("discover", () => discover({ bound: clamp, root: repo, base: "--output=/tmp/x" }));
     check("discovery: option-shaped base refused", d.code === 2);
-    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo }));
+    d = capture("discover", () => discover({ bound: clamp, root: repo }));
     check("discovery: no origin/SignalGrid_Alpha and no --base refuses (exit 2)", d.code === 2 && /pass --base/.test(d.reason ?? ""), JSON.stringify(d));
 
     // 12b suite mode on the same repo: every TRACKED allowlisted test under the directory, every time
     rmSync(join(repo, "scripts/untracked.test.mjs"));
-    let sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts" }));
+    let sres = capture("runSuite", () => runSuite({ bound: clamp, root: repo, dir: "scripts" }));
     text = captured.join("");
     check("suite: runs every tracked test under the directory and passes", sres.code === 0 && /"mode":"suite","dir":"scripts","targets":3,"failed":0,"result":"pass"/.test(text) && /"mode":"suite-target","path":"scripts\/add\.test\.mjs"/.test(text), `${sres.code} ${sres.reason ?? ""} ${text}`);
     mk(repo, "scripts/bad.test.mjs", `${HEAD}test("x",()=>assert.equal(1,2));\n`);
     G("add", "scripts/bad.test.mjs");
-    sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts" }));
+    sres = capture("runSuite", () => runSuite({ bound: clamp, root: repo, dir: "scripts" }));
     check("suite: one failing tracked test fails the suite", sres.code === 1 && /bad\.test\.mjs/.test(sres.reason ?? ""), sres.reason);
     G("rm", "-q", "-f", "scripts/bad.test.mjs");
     mk(repo, "scripts/empty/README.md", "x\n"); G("add", "-A");
-    sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts/empty" }));
+    sres = capture("runSuite", () => runSuite({ bound: clamp, root: repo, dir: "scripts/empty" }));
     check("suite: a directory with no tracked test refuses (exit 1), never passes over nothing", sres.code === 1 && /no tracked allowlisted test/.test(sres.reason ?? ""), JSON.stringify(sres));
-    sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "../etc" }));
+    sres = capture("runSuite", () => runSuite({ bound: clamp, root: repo, dir: "../etc" }));
     check("suite: a directory outside scripts/ or lib/ is refused (exit 2)", sres.code === 2, JSON.stringify(sres));
-    sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts/../docs" }));
+    sres = capture("runSuite", () => runSuite({ bound: clamp, root: repo, dir: "scripts/../docs" }));
     check("suite: a '..' segment is refused (exit 2)", sres.code === 2, JSON.stringify(sres));
     // A tracked target swapped for a FIFO, or reached through an intermediate symlink, is refused by
     // runTarget's component check with no parent-side read first; both runs return promptly.
@@ -815,10 +845,10 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
     const mf = spawnSync("mkfifo", [join(repo, "scripts/sub/fifo.test.mjs")], { timeout: clamp(GIT_PROBE_TIMEOUT_MS), killSignal: "SIGKILL" });
     if (mf.status === 0) {
       const t0 = process.hrtime.bigint();
-      sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts/sub", timeoutMs: 5000 }));
+      sres = capture("runSuite", () => runSuite({ bound: clamp, root: repo, dir: "scripts/sub", timeoutMs: 5000 }));
       const ms = Number(process.hrtime.bigint() - t0) / 1e6;
       check("suite: a tracked target swapped for a FIFO is refused unread, promptly", sres.code === 1 && /not a regular file/.test(sres.reason ?? "") && ms < 4000, `${ms}ms ${JSON.stringify(sres)}`);
-      d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c2 }));
+      d = capture("discover", () => discover({ bound: clamp, root: repo, base: c2 }));
       check("discovery: a changed target that is a FIFO is refused unread", d.code === 1 && /fifo\.test\.mjs[^|]*not a regular file/.test(d.reason ?? ""), JSON.stringify(d));
       rmSync(join(repo, "scripts/sub/fifo.test.mjs"));
     } else {
@@ -829,7 +859,7 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
     writeFileSync(join(outside, "via.test.mjs"), T(1));
     rmSync(join(repo, "scripts/sub2"), { recursive: true, force: true });
     symlinkSync(outside, join(repo, "scripts/sub2"));
-    sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts/sub2" }));
+    sres = capture("runSuite", () => runSuite({ bound: clamp, root: repo, dir: "scripts/sub2" }));
     check("suite: a tracked target behind an intermediate symlink is refused, never read", sres.code === 1 && /symlink at path component scripts\/sub2/.test(sres.reason ?? ""), JSON.stringify(sres));
     rmSync(join(repo, "scripts/sub2"));
     G("checkout", "-q", "--", "scripts/sub", "scripts/sub2");
@@ -846,9 +876,19 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
     }
 
     // 13 CLI exit codes through a real child process
+    const cliProblems = [];
+    let probeN = 0;
+    const probe = (cmd, timeoutMs) => {
+      const ledger = join(tmp, `ledger-${++probeN}`);
+      const r = runSupervisedCommand(cmd, { cwd: root, env: { ...process.env, NODE_TEST_CONTEXT: "", SG_LBR_GROUP_LEDGER: ledger }, timeoutMs });
+      const leftover = settleGroupLedger(ledger);
+      const settled = [r.settled, ...leftover].filter(Boolean).join("; ") || null;
+      if (settled) cliProblems.push(settled);
+      return { ...r, settled };
+    };
     const cli = (args) => {
       stage(`cli ${args.join(" ")}`);
-      return runSupervisedCommand([fileURLToPath(import.meta.url), "--root", root, ...args], { cwd: root, env: { ...process.env, NODE_TEST_CONTEXT: "" }, timeoutMs: clamp(DEFAULT_TIMEOUT_MS) });
+      return probe([fileURLToPath(import.meta.url), "--root", root, ...args], clamp(DEFAULT_TIMEOUT_MS));
     };
     let c = cli(["--target", rel, "--sha256", sha, "--cases", "3"]);
     check("CLI frozen pass: exit 0 and one JSON record", c.status === 0 && JSON.parse(c.stdout.trim()).result === "pass", c.stderr);
@@ -864,6 +904,7 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
     check("CLI non-numeric --cases: exit 2", c.status === 2, c.stderr);
     c = cli(["--min-allowlisted", "0", "--self-test"]);
     check("CLI --min-allowlisted 0 refused (a floor of 0 is a gate scanning nothing)", c.status === 2 && /floor/.test(c.stderr), c.stderr);
+    check("CLI probes: every owned group, outer and nested, settled empty", cliProblems.length === 0, cliProblems.join(" | "));
 
     // 13b bounded probes (2026-11-24): each control fails on the pre-change helper.
     {
@@ -888,6 +929,34 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
       const ms1 = nowMs() - t1;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
       check("bounded: a hung nested probe exits at its deadline with its whole group closed", h.status === SUP_EXIT.timeout && h.settled === null && ms1 < 8000 && !existsSync(mark), `${ms1}ms status=${h.status} settled=${h.settled} survivor=${existsSync(mark)}`);
+      // nested topology: an outer CLI probe killed at its deadline while its own runTarget's supervisor is
+      // running a detached target group. The ledger finds and closes that inner group.
+      const nmark = join(tmp, "nested-survivor");
+      const shaN = mk(root, "scripts/nesthang.test.mjs", `import test from "node:test";import {spawn} from "node:child_process";
+test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node:fs").writeFileSync(process.argv[1],"alive"),3500);setInterval(()=>{},1000)',${JSON.stringify(nmark)}],{stdio:"ignore"});await new Promise(()=>{});});\n`);
+      stage("nested CLI probe deadline control");
+      const before = cliProblems.length;
+      const nested = probe([fileURLToPath(import.meta.url), "--root", root, "--target", "scripts/nesthang.test.mjs", "--sha256", shaN, "--cases", "1", "--timeout-ms", "60000"], 2500);
+      const nestedNamed = cliProblems.slice(before).join(" | ");
+      cliProblems.length = before; // this control EXPECTS a leftover group; it is judged here, not below
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000);
+      check("nested: a killed CLI probe's inner target group is found through the ledger, closed and named; nothing survives",
+        nested.status === SUP_EXIT.timeout && /outlived its probe; killed and now empty/.test(nestedNamed) && !existsSync(nmark), `status=${nested.status} named=${nestedNamed} survivor=${existsSync(nmark)}`);
+      // multi-target budget: two targets of ~1.2 s under a 2 s budget; the SECOND must get only what remains.
+      const mrepo = join(tmp, "mrepo");
+      mkdirSync(mrepo);
+      const slow = `${HEAD}test("s",async()=>{await new Promise((r)=>setTimeout(r,1200));});\n`;
+      mk(mrepo, "scripts/m/a.test.mjs", slow); mk(mrepo, "scripts/m/b.test.mjs", slow);
+      scratchGit(mrepo, ["init", "-q"], { timeout: clamp(GIT_PROBE_TIMEOUT_MS) });
+      scratchGit(mrepo, ["add", "-A"], { timeout: clamp(GIT_PROBE_TIMEOUT_MS) });
+      stage("multi-target budget control");
+      const mb = makeBudget({ totalMs: 2000, now: nowMs, write: () => {}, nextCase: () => 0 });
+      const rw = process.stdout.write.bind(process.stdout);
+      process.stdout.write = () => true;
+      let ms2;
+      try { ms2 = runSuite({ root: mrepo, dir: "scripts/m", bound: mb.clamp }); } finally { process.stdout.write = rw; }
+      check("budget reaches inside runSuite: the second target is cut to what remains, so the suite fails instead of overrunning",
+        ms2.code === 1 && /timed out after [0-9]+ ms/.test(ms2.reason ?? "") && mb.elapsed() < 2000 + 4000, `${mb.elapsed()}ms ${JSON.stringify(ms2)}`);
       // budget + progress: the case line is written before the call, labels are bounded, a spent budget refuses.
       const lines = [];
       let clock = 0;

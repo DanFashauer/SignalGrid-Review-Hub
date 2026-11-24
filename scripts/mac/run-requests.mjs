@@ -144,7 +144,11 @@ export function hostStarvedCooldown({ results, nowIso, hours = HOST_STARVED_COOL
   let latest = null;
   for (const r of results ?? []) {
     if (!r || r.json === null || typeof r.json !== "object") return { until: null, summary: `cooldown: result ${r?.source ?? "?"} unreadable` };
-    const rows = Array.isArray(r.json.runs) ? r.json.runs.filter((x) => ISOLATED_HOST_OPERATIONS.includes(x?.operation)) : [];
+    // Only rows that actually EXECUTED can start or clear a cooldown: a refused or skipped row (e.g. a Linux
+    // refused_platform for evidence) ran nothing and says nothing about the Mac's host.
+    const rows = Array.isArray(r.json.runs)
+      ? r.json.runs.filter((x) => ISOLATED_HOST_OPERATIONS.includes(x?.operation) && EXECUTED_STATUSES.includes(x?.status))
+      : [];
     if (rows.length === 0) continue;
     const starved = rows.some((x) => x.status === "failed" && HOST_STARVED_MARK.test((Array.isArray(x.tail) ? x.tail : []).join("\n")));
     const at = Date.parse(r.json.completedAt ?? "");
@@ -158,6 +162,12 @@ export function hostStarvedCooldown({ results, nowIso, hours = HOST_STARVED_COOL
   const until = latest.at + hours * 3600e3;
   if (now >= until) return null;
   return { until: new Date(until).toISOString(), summary: `cooldown: ${latest.source} was host-starved; isolated-host runs wait until ${new Date(until).toISOString()}` };
+}
+
+/** Adds a result this invocation just wrote to the cooldown input and recomputes. Mutates `results`. */
+export function refreshCooldown(results, written, nowIso) {
+  results.push(written);
+  return hostStarvedCooldown({ results, nowIso });
 }
 
 /** Should this request wait for a healthy host? Pure apart from the injected `readHost`,
@@ -404,7 +414,9 @@ function main() {
       }
     }
   }
-  const cooldown = hostStarvedCooldown({ results: cooldownResults, nowIso });
+  // Recomputed after every result this invocation writes, so a host-starved failure in one request
+  // defers the isolated-host runs of every request after it in the same run.
+  let cooldown = hostStarvedCooldown({ results: cooldownResults, nowIso });
   if (cooldown) console.log(`\n${cooldown.summary}`);
   const awaitingRoster = [];
   let ran = 0;
@@ -469,6 +481,9 @@ function main() {
         mkdirSync(RES_DIR, { recursive: true });
         writeFileSync(join(RES_DIR, `${rid}.json`), `${JSON.stringify(result, null, 2)}\n`, "utf8");
         console.log(`\nwrote artifacts/sim-results/${rid}.json`);
+        const before = cooldown;
+        cooldown = refreshCooldown(cooldownResults, { source: `${rid}.json`, json: result }, new Date().toISOString());
+        if (cooldown && !before) console.log(`\n${cooldown.summary}`);
       },
       plan,
     });
@@ -625,6 +640,13 @@ function selfTest() {
     && cd([{ source: "a", json: { ...STARVED, runs: [{ operation: "evidence", status: "failed", tail: ["gate X failed"] }] } }], "2026-11-24T01:00:00Z") === null);
   t("cooldown: results without an isolated-host operation are ignored",
     cd([{ source: "a", json: { completedAt: "2026-11-24T00:00:00Z", runs: [{ operation: "simulator", status: "failed", tail: ["host-starved"] }] } }], "2026-11-24T01:00:00Z") === null);
+  t("cooldown: a refused or skipped evidence row is not an execution and never clears a host-starved cooldown",
+    cd([{ source: "a", json: STARVED }, { source: "b", json: { completedAt: "2026-11-24T01:00:00Z", runs: [{ operation: "evidence", status: "refused_platform", tail: [] }] } }], "2026-11-24T02:00:00Z") !== null
+    && cd([{ source: "a", json: STARVED }, { source: "b", json: { completedAt: "2026-11-24T01:00:00Z", runs: [{ operation: "evidence", status: "skipped_by_operator", tail: [] }] } }], "2026-11-24T02:00:00Z") !== null);
+  t("cooldown: a host-starved result written mid-invocation defers the next request in the same run (refreshCooldown)",
+    (() => { const acc = []; const first = hostStarvedCooldown({ results: acc, nowIso: "2026-11-24T00:10:00Z" });
+      const next = refreshCooldown(acc, { source: "r1.json", json: STARVED }, "2026-11-24T00:10:00Z");
+      return first === null && next !== null && acc.length === 1; })());
   t("cooldown branch window: a tick branch is kept until its result's cooldown can have ended (stamp is the tick START)",
     tickBranchInCooldownWindow("origin/mac/tick-20261123T233138Z", "2026-11-24T05:45:00Z") === true
     && tickBranchInCooldownWindow("origin/mac/tick-20261123T233138Z", "2026-11-24T11:31:37Z") === true

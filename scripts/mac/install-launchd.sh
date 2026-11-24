@@ -56,6 +56,11 @@ case "${1:-}" in
   *) echo "unknown flag: $1 (known: --uninstall, --status)" >&2; exit 2 ;;
 esac
 
+# Prepare committed linked source only. This creates no activation or approval.
+RUNTIME_ROOT="$(node "$REPO_ROOT/scripts/lib/tick-runtime.mjs" prepare "$REPO_ROOT")" || exit 1
+# Runtime selection validates existing history; it never bootstraps a new store.
+node "$REPO_ROOT/scripts/lib/lane-attempt-store.mjs" path "$REPO_ROOT" >/dev/null || exit 1
+
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 cat > "$PLIST" <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -66,9 +71,9 @@ cat > "$PLIST" <<PLIST_EOF
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>$REPO_ROOT/scripts/mac/lane-tick.sh</string>
+    <string>$RUNTIME_ROOT/scripts/mac/lane-tick.sh</string>
   </array>
-  <key>WorkingDirectory</key><string>$REPO_ROOT</string>
+  <key>WorkingDirectory</key><string>$RUNTIME_ROOT</string>
   <key>StartInterval</key><integer>$INTERVAL_SECONDS</integer>
   <key>RunAtLoad</key><true/>
   <key>StandardOutPath</key><string>$LOG</string>

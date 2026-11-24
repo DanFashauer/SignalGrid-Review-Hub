@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 export const RECORD_VERSION = 1;
 /** Every field a STEPS entry may carry. An unknown field is refused, not silently left out of
  *  the hash: a field that changes what runs or how it is judged must change the plan. */
-const STEP_FIELDS = new Set(["name", "cmd", "env", "heavy", "needsNativeBuild", "selfSkipsWithout", "surface", "prerequisiteForLater", "freeE2ePorts"]);
+const STEP_FIELDS = new Set(["name", "cmd", "env", "heavy", "needsNativeBuild", "selfSkipsWithout", "surface", "prerequisiteForLater", "freeE2ePorts", "inconclusiveExit"]);
 /** A non-pass is accepted only where the STEP'S OWN DECLARATION allows it, exactly as plain
  *  preflight can only produce it there (scripts/lib/preflight-verdict.mjs and the runner's two
  *  skips). A record cannot talk an ordinary gate into "unavailable" or "self-skipped".
@@ -32,6 +32,9 @@ export function statusAllowed(status, step) {
   if (status === "reported" || status === "unverified") return step.surface !== null;
   if (status === "skipped-db") return step.selfSkipsWithout !== null;
   if (status === "unavailable") return step.needsNativeBuild === true;
+  // INCONCLUSIVE (owner ruling 2026-11-23, PR #2604): a step that declares an `inconclusiveExit` code
+  // may end with exactly that code; it is never a pass, and the aggregate says NOT PASSED for it.
+  if (status === "inconclusive") return Number.isInteger(step.inconclusiveExit);
   return false;
 }
 
@@ -81,8 +84,15 @@ export function planOf(steps, repo) {
       heavy: flag("heavy"), needsNativeBuild: flag("needsNativeBuild"), prerequisiteForLater: flag("prerequisiteForLater"), freeE2ePorts: flag("freeE2ePorts"),
       selfSkipsWithout: step.selfSkipsWithout === undefined ? null : text(step.selfSkipsWithout, `step ${index} selfSkipsWithout`),
       surface,
+      ...(step.inconclusiveExit === undefined ? {} : { inconclusiveExit: inconclusiveCode(step.inconclusiveExit, index) }),
     };
   });
+}
+
+/** An `inconclusiveExit` is a single non-zero code other than 1 (1 is FAILED); anything else is refused. */
+function inconclusiveCode(value, index) {
+  if (!Number.isInteger(value) || value <= 1 || value > 125) refuse(`step ${index} inconclusiveExit must be an integer 2..125`);
+  return value;
 }
 
 export const planHash = (plan) => createHash("sha256").update(JSON.stringify(plan)).digest("hex");
@@ -121,6 +131,21 @@ export function sliceRecord({ slice, checkout, prHead, attempt, plan, steps }) {
   return { v: RECORD_VERSION, slice: slice.index, count: slice.count, checkout, prHead, attempt: attempt ?? null, plan: planHash(plan), total: plan.length, steps };
 }
 
+/** "<run id>.<attempt>" -> { run, attemptNo }, or null where there is no CI (a local run). */
+export function attemptOf(value) {
+  if (value === null || value === undefined) return null;
+  const m = /^(\d+)\.(\d+)$/.exec(String(value));
+  return m ? { run: m[1], attemptNo: Number(m[2]) } : { run: null, attemptNo: NaN };
+}
+
+/** A record may be combined with this attempt only when both name the same run and the record's
+ *  attempt is not later than this one; with no CI on either side (null, null) there is nothing to combine. */
+export function sameRunNotLater(theirs, mine) {
+  if (theirs === null || mine === null) return theirs === mine;
+  if (theirs.run === null || mine.run === null) return false;
+  return theirs.run === mine.run && theirs.attemptNo <= mine.attemptNo;
+}
+
 const SHA = /^[0-9a-f]{40}$/;
 
 /** Judge a set of slice records against THIS checkout's plan. Returns { ok, problems, counts }.
@@ -137,8 +162,17 @@ export function aggregate({ records, plan, count, checkout, prHead, attempt, job
   for (const record of records) {
     if (!record || typeof record !== "object" || record.v !== RECORD_VERSION) { problems.push(`a record is not a version-${RECORD_VERSION} slice record`); continue; }
     if (!Number.isInteger(record.slice) || record.slice < 1 || record.slice > count || record.count !== count) { problems.push(`a record names slice ${JSON.stringify(record.slice)} of ${JSON.stringify(record.count)}, not one of ${count}`); continue; }
-    if (bySlice.has(record.slice)) { problems.push(`slice ${record.slice} was recorded twice`); continue; }
-    bySlice.set(record.slice, record);
+    // One workflow RUN, any of its attempts up to this one. A partial re-run ("Re-run failed jobs")
+    // leaves the slices that passed with their earlier attempt's record, and that record IS their
+    // result: the same run is one head commit, and the plan, checkout and PR head are still checked
+    // below. A record from another run, from a LATER attempt, or with no attempt in CI is refused.
+    const theirs = attemptOf(record.attempt), mine = attemptOf(attempt);
+    if (!sameRunNotLater(theirs, mine)) { problems.push(`slice ${record.slice} belongs to run attempt ${JSON.stringify(record.attempt ?? null)}, which is not this run (${JSON.stringify(attempt ?? null)}) or an earlier attempt of it — records of different runs are never combined`); continue; }
+    const no = theirs === null ? 0 : theirs.attemptNo; // no CI on either side: one attempt, numbered 0
+    const held = bySlice.get(record.slice);
+    if (held && held.attemptNo === no) { problems.push(`slice ${record.slice} was recorded twice`); continue; }
+    // The latest attempt's record per slice is the one judged: a slice re-run after a failure is judged on the re-run.
+    if (!held || no > held.attemptNo) bySlice.set(record.slice, { ...record, attemptNo: no });
   }
   const ran = new Map(); // index -> owning slice that recorded it
   const counts = {};
@@ -148,8 +182,6 @@ export function aggregate({ records, plan, count, checkout, prHead, attempt, job
     if (record.plan !== hash || record.total !== plan.length) { problems.push(`slice ${k} ran another plan (${String(record.plan).slice(0, 12)}…, ${record.total} steps) than this checkout's (${hash.slice(0, 12)}…, ${plan.length} steps)`); continue; }
     if (record.checkout !== checkout) { problems.push(`slice ${k} ran checkout ${String(record.checkout).slice(0, 12)}, not ${String(checkout).slice(0, 12)}`); continue; }
     if ((record.prHead ?? null) !== (prHead ?? null)) { problems.push(`slice ${k} names PR head ${String(record.prHead).slice(0, 12)}, not ${String(prHead).slice(0, 12)}`); continue; }
-    // One workflow run ATTEMPT, never a mix: a record kept from an earlier attempt is not this attempt's result.
-    if ((record.attempt ?? null) !== (attempt ?? null)) { problems.push(`slice ${k} belongs to run attempt ${JSON.stringify(record.attempt ?? null)}, not ${JSON.stringify(attempt ?? null)} — records of different attempts are never combined`); continue; }
     const expected = expectedSequence(plan, { index: k, count });
     const steps = Array.isArray(record.steps) ? record.steps : [];
     for (let i = 0; i < Math.max(expected.length, steps.length); i += 1) {
@@ -166,9 +198,9 @@ export function aggregate({ records, plan, count, checkout, prHead, attempt, job
       if (ran.has(index)) { problems.push(`${label} was also run by slice ${ran.get(index)}`); break; }
       ran.set(index, k);
       if (status === "failed") { problems.push(`${label} FAILED (exit ${exit})`); break; }
-      if (!["ok", "reported", "unverified", "skipped-db", "unavailable", "skipped"].includes(status)) { problems.push(`${label} has an unknown status ${JSON.stringify(status)} (exit ${exit})`); break; }
+      if (!["ok", "reported", "unverified", "skipped-db", "unavailable", "skipped", "inconclusive"].includes(status)) { problems.push(`${label} has an unknown status ${JSON.stringify(status)} (exit ${exit})`); break; }
       if (!statusAllowed(status, plan[index])) { problems.push(`${label} is recorded ${status}, which this step does not declare it can be — an ordinary gate is run and passes, or the slice fails`); break; }
-      if (exit !== 0) { problems.push(`${label} is recorded ${status} with exit ${exit}`); break; }
+      if (status === "inconclusive" ? exit !== plan[index].inconclusiveExit : exit !== 0) { problems.push(`${label} is recorded ${status} with exit ${exit}`); break; }
       counts[status] = (counts[status] ?? 0) + 1;
     }
   }

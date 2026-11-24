@@ -444,6 +444,20 @@ const staleKeys = (files, decls) => {
   });
   // the real preflight registration is read from the real runner (not only from the workflow)
   const suiteLive = suiteDirsFromListing(preflightListing).includes("scripts/mac/local-brain/test");
+  // scripts/lib is a registered suite too: a NEW tracked scripts/lib/**/*.test.{mjs,cjs,js} is persistently
+  // covered with no per-test edit. Live = the real preflight lists the step AND the CI workflow runs it
+  // (a preflight-only registration would leave CI blind). Fail-closed both ways: an untracked file and a
+  // non-allowlisted extension are NOT reached, and a dir the suite is not registered for credits nothing.
+  const libSuiteLive =
+    suiteDirsFromListing(preflightListing).includes("scripts/lib") &&
+    workflowTexts.some((t) => suiteDirsFromWorkflow(t).includes("scripts/lib"));
+  const libTracked = new Set(["scripts/lib/x.test.mjs", "scripts/lib/deep/y.test.cjs", "scripts/lib/z.test.ts"]);
+  const libReach =
+    suiteReaches("scripts/lib/x.test.mjs", suiteDirs, libTracked) &&
+    suiteReaches("scripts/lib/deep/y.test.cjs", suiteDirs, libTracked) &&
+    !suiteReaches("scripts/lib/untracked.test.mjs", suiteDirs, libTracked) &&
+    !suiteReaches("scripts/lib/z.test.ts", suiteDirs, libTracked) &&
+    !suiteReaches("scripts/other/x.test.mjs", suiteDirs, new Set(["scripts/other/x.test.mjs"]));
   const suiteCustody =
     trackedFiles.size > 0 &&
     overridden.size === trackedFiles.size &&
@@ -459,6 +473,8 @@ const staleKeys = (files, decls) => {
     !suitePositive ||
     !suiteNegative ||
     !suiteLive ||
+    !libSuiteLive ||
+    !libReach ||
     !suiteCustody
   ) {
     console.error(
@@ -466,7 +482,7 @@ const staleKeys = (files, decls) => {
         `testFiles=${testFiles.length} (floor ${FILE_FLOOR}), reachedScripts=${reachedScriptNames.size} ` +
         `(floor ${SCRIPT_FLOOR}), knownReached=${knownReached ?? "(none found)"}, positive=${positive}, ` +
         `negative=${negative}, stalePositive=${stalePositive}, staleNegative=${staleNegative}, ` +
-        `suitePositive=${suitePositive}, suiteNegative=${suiteNegative}, suiteLive=${suiteLive}, suiteCustody=${suiteCustody}. ` +
+        `suitePositive=${suitePositive}, suiteNegative=${suiteNegative}, suiteLive=${suiteLive}, libSuiteLive=${libSuiteLive}, libReach=${libReach}, suiteCustody=${suiteCustody}. ` +
         "The reachability derivation has drifted from how this repo invokes tests; " +
         "a gate that resolves nothing is green about nothing.",
     );

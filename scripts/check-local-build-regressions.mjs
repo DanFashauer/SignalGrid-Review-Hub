@@ -525,6 +525,11 @@ export function runSupervisedCommand(cmd, { cwd, env, timeoutMs, maxBytes = DEFA
  *  matching GROUP/NOGROUP line (a supervisor killed between spawn and record) is reported as unknown
  *  ownership, never as clean. Only groups this run's own supervisors recorded are ever signalled. A group
  *  still alive is killed and named, since it outlived the probe that owned it. Returns problems. */
+// A process or process-group id this ledger may name: canonical decimal, 2..0x7fffffff (POSIX pid_t range,
+// excluding 0 and 1). Anything else cannot be a supervisor or group this run created.
+const MAX_PID = 0x7fffffff;
+const validPid = (tok) => { const n = Number(tok); return Number.isSafeInteger(n) && n >= 2 && n <= MAX_PID && String(n) === tok; };
+
 export function settleGroupLedger(ledger, fs = { readdirSync, readFileSync }) {
   let text;
   try { text = readFileSync(ledger, "utf8"); } catch (e) { return [`ownership ledger ${e?.code === "ENOENT" ? "missing" : `unreadable (${e?.code})`}: ownership unknown`]; }
@@ -539,9 +544,12 @@ export function settleGroupLedger(ledger, fs = { readdirSync, readFileSync }) {
     // cannot be the supervisor that wrote the line, so the whole line is ownership UNKNOWN and nothing it
     // names is paired, admitted or signalled.
     const supTok = m[1] === "group" ? m[3] : m[2];
-    const supNum = Number(supTok);
-    if (!(Number.isSafeInteger(supNum) && supNum > 1 && String(supNum) === supTok)) {
+    if (!validPid(supTok)) {
       problems.push(`ownership ledger supervisor id invalid (${String(supTok).slice(0, 20)}): ownership unknown, nothing signalled`);
+      continue;
+    }
+    if (m[1] === "group" && !validPid(m[2])) {
+      problems.push(`ownership ledger group id invalid (${String(m[2]).slice(0, 20)}): ownership unknown, nothing signalled`);
       continue;
     }
     if (m[1] === "intent" && m[3] === undefined) intents.set(m[2], (intents.get(m[2]) ?? 0) + 1);
@@ -563,7 +571,7 @@ export function settleGroupLedger(ledger, fs = { readdirSync, readFileSync }) {
     if (!intents.has(sup)) problems.push(`${done.map((d) => (d.kind === "group" ? `group ${d.pgid}` : "nogroup")).join(", ")} recorded by supervisor ${sup} with no intent: ownership unknown, nothing signalled`);
   }
   for (const pgid of groups) {
-    if (!(Number.isSafeInteger(pgid) && pgid > 1)) { problems.push(`ownership ledger group id invalid: ${pgid}`); continue; }
+    if (!validPid(String(pgid))) { problems.push(`ownership ledger group id invalid: ${pgid}`); continue; }
     let st = groupState(pgid, fs, process.platform);
     if (st === "alive") {
       for (let waited = 0; st === "alive" && waited < 3000; waited += 25) {
@@ -1064,11 +1072,17 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
       const zeroAlive = groupState(zero.pid, { readdirSync, readFileSync }, process.platform) === "alive";
       try { process.kill(-zero.pid, "SIGKILL"); } catch {}
       const nLedger = join(tmp, "ledger-zero-nogroup");
-      writeFileSync(nLedger, "intent 0\nnogroup 0\nintent 1\nnogroup 1\nintent 0123\nnogroup 0123\nintent 99999999999999999999\nnogroup 99999999999999999999\n");
+      writeFileSync(nLedger, "intent 0\nnogroup 0\nintent 1\nnogroup 1\nintent 0123\nnogroup 0123\nintent 99999999999999999999\nnogroup 99999999999999999999\nintent 2147483648\nnogroup 2147483648\n");
       const np = settleGroupLedger(nLedger);
-      check("ledger: supervisor ids 0, 1, leading-zero and unsafe never pair or admit cleanup; an own live group named under 0 is untouched",
-        zeroAlive && zp.length === 2 && zp.every((x) => /supervisor id invalid/.test(x)) && np.length === 8 && np.every((x) => /supervisor id invalid/.test(x)),
-        `alive=${zeroAlive} zero=${zp.join(" | ")} n=${np.length}`);
+      // range edges: 2147483647 (0x7fffffff) is a valid id and pairs; a group id of 2147483648 under a valid
+      // supervisor is refused before admission (that supervisor's intent is then left unmatched).
+      const eLedger = join(tmp, "ledger-range-edges");
+      writeFileSync(eLedger, "intent 2147483647\nnogroup 2147483647\nintent 4242\ngroup 2147483648 4242\n");
+      const ep = settleGroupLedger(eLedger);
+      check("ledger: ids outside 2..0x7fffffff (0, 1, 2147483648), leading-zero or unsafe never pair or admit cleanup; an own live group named under 0 is untouched",
+        zeroAlive && zp.length === 2 && zp.every((x) => /supervisor id invalid/.test(x)) && np.length === 10 && np.every((x) => /supervisor id invalid/.test(x))
+          && ep.length === 2 && ep.some((x) => /group id invalid \(2147483648\)/.test(x)) && ep.some((x) => /supervisor 4242 recorded intent but no group/.test(x)),
+        `alive=${zeroAlive} zero=${zp.join(" | ")} n=${np.length} edges=${ep.join(" | ")}`);
       // (e) mixed debt: the nested control's splitter keeps any entry beyond the one permitted survivor.
       const mixed = splitNestedDebt(["group 4242 outlived its probe; killed and now empty", "supervisor 818181 recorded intent but no group: ownership unknown"]);
       const twoSurvivors = splitNestedDebt(["group 1 outlived its probe; killed and now empty", "group 2 outlived its probe; killed and now empty"]);

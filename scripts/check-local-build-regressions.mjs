@@ -35,7 +35,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync,
-  readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -48,6 +48,12 @@ export const MAX_TIMEOUT_MS = 600_000;
 export const DEFAULT_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 export const MAX_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MIN_ALLOWLISTED = 5;
+// Bounds for every blocking call that is not a supervised target run (2026-11-24). Source-backed, not new
+// numbers: one git probe gets the 60 s scripts/lib/scratch-git.mjs already gives every scratch git call,
+// and the WHOLE self-test must fit inside one target's default budget (measured 18.5 s for 101 cases).
+export const GIT_PROBE_TIMEOUT_MS = 60_000;
+export const SELF_TEST_BUDGET_MS = DEFAULT_TIMEOUT_MS;
+const CASE_LABEL_MAX = 160;
 const SELF_TEST_MIN_CASES = 40;
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -196,7 +202,9 @@ export function groupState(pgid, fs, platform) {
 const SUPERVISOR_GRACE_MS = 10_000;
 // Exit codes the supervisor owns. `node --test` itself exits 0 or 1.
 const SUP_EXIT = { timeout: 124, overflow: 125, signal: 126, spawn: 127, survivor: 128, unverified: 129 };
-// Runs as `node -e`: argv = [timeoutMs, maxBytes, rel]. Stdout is forwarded byte for byte (it is the TAP).
+// Runs as `node -e`: argv = [timeoutMs, maxBytes, rel, ...cmd]. Stdout is forwarded byte for byte (it is the TAP).
+// With no cmd it runs `node --test --test-reporter=tap rel` (every target run). The self-test passes a cmd
+// to run its nested CLI probes under the same owned group, timeout, output cap and cleanup.
 // The target runs in a process group the supervisor owns (pgid = the coordinator's pid). On EVERY exit
 // path the supervisor proves that group is empty with kill(-pgid, 0) === ESRCH:
 //   - after a normal finish, any member still alive is a SURVIVOR: it is killed, and the run FAILS
@@ -209,13 +217,13 @@ const SUP_EXIT = { timeout: 124, overflow: 125, signal: 126, spawn: 127, survivo
 const SUPERVISOR_SRC = `
 "use strict";
 const { spawn } = require("node:child_process");
-const [t, m, rel] = process.argv.slice(1);
+const [t, m, rel, ...cmd] = process.argv.slice(1);
 const timeoutMs = Number(t), maxBytes = Number(m);
 const QUIESCE_MS = 3000;
 const say = (tag, detail) => process.stderr.write("SG_LBR_" + tag + (detail ? " " + detail : "") + "\\n");
 if (process.platform === "win32") { say("UNVERIFIED", "no process-group probe on win32"); process.exit(129); }
 let bytes = 0, verdict = null;
-const child = spawn(process.execPath, ["--test", "--test-reporter=tap", rel], {
+const child = spawn(process.execPath, cmd.length ? cmd : ["--test", "--test-reporter=tap", rel], {
   detached: true, stdio: ["ignore", "pipe", "pipe"], env: process.env,
 });
 const pgid = child.pid;
@@ -259,6 +267,32 @@ child.on("close", (code, sig) => {
 });
 `;
 
+/** After ANY supervisor exit, its owned group must be empty. Returns null when it is, else the reason.
+ *  If the supervisor died (backstop timeout, buffer cap, a signal, a crash) its own cleanup never ran,
+ *  so the group is closed here. Shared by target runs and the self-test's nested CLI probes. */
+function settleSupervisedGroup(r) {
+  const pg = /^SG_LBR_PGID ([0-9]+)\n/.exec(r.stderr ?? "");
+  const spawnFailed = r.status === SUP_EXIT.spawn || (r.status === SUP_EXIT.unverified && /^SG_LBR_UNVERIFIED no process-group probe/.test(r.stderr ?? ""));
+  if (!pg && !spawnFailed) {
+    return (`supervisor ended without naming its target process group (status ${r.status}, signal ${r.signal ?? "none"}): cleanup debt, nothing verified`);
+  }
+  if (pg) {
+    const pgid = Number(pg[1]);
+    const fsApi = { readdirSync, readFileSync };
+    let st = groupState(pgid, fsApi, process.platform);
+    if (st === "alive") {
+      for (let waited = 0; st === "alive" && waited < 3000; waited += 25) {
+        try { process.kill(-pgid, "SIGKILL"); } catch {}
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+        st = groupState(pgid, fsApi, process.platform);
+      }
+      if (st === "empty") return (`target process group ${pgid} outlived its supervisor (status ${r.status}, signal ${r.signal ?? "none"}); the group was killed and is now empty`);
+    }
+    if (st !== "empty") return (`process cleanup could not be verified after the supervisor ended (group ${pgid} is ${st})`);
+  }
+  return null;
+}
+
 /**
  * Run one target. Returns {ok:true, record} or {ok:false, reason}.
  * opts: root, rel, sha256 (required), cases (optional), mode label, timeoutMs, maxBytes.
@@ -290,25 +324,8 @@ export function runTarget(opts) {
   });
   // Whatever happened to the supervisor, its target group must be empty now. If the supervisor died
   // (backstop timeout, buffer cap, a signal, a crash) its own cleanup never ran: close the group here.
-  const pg = /^SG_LBR_PGID ([0-9]+)\n/.exec(r.stderr ?? "");
-  const spawnFailed = r.status === SUP_EXIT.spawn || (r.status === SUP_EXIT.unverified && /^SG_LBR_UNVERIFIED no process-group probe/.test(r.stderr ?? ""));
-  if (!pg && !spawnFailed) {
-    return bad(`supervisor ended without naming its target process group (status ${r.status}, signal ${r.signal ?? "none"}): cleanup debt, nothing verified`);
-  }
-  if (pg) {
-    const pgid = Number(pg[1]);
-    const fsApi = { readdirSync, readFileSync };
-    let st = groupState(pgid, fsApi, process.platform);
-    if (st === "alive") {
-      for (let waited = 0; st === "alive" && waited < 3000; waited += 25) {
-        try { process.kill(-pgid, "SIGKILL"); } catch {}
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
-        st = groupState(pgid, fsApi, process.platform);
-      }
-      if (st === "empty") return bad(`target process group ${pgid} outlived its supervisor (status ${r.status}, signal ${r.signal ?? "none"}); the group was killed and is now empty`);
-    }
-    if (st !== "empty") return bad(`process cleanup could not be verified after the supervisor ended (group ${pgid} is ${st})`);
-  }
+  const settled = settleSupervisedGroup(r);
+  if (settled) return bad(settled);
   if (r.error) {
     if (r.error.code === "ETIMEDOUT") return bad(`supervisor timed out after ${timeoutMs + SUPERVISOR_GRACE_MS} ms`);
     if (r.error.code === "ENOBUFS") return bad(`output exceeded the ${maxBytes}-byte cap`);
@@ -335,11 +352,12 @@ export function runTarget(opts) {
 
 // ---------- discovery ----------
 
-function git(root, args) {
+function git(root, args, timeoutMs = GIT_PROBE_TIMEOUT_MS) {
   // cwd decides the repository; an inherited GIT_DIR/GIT_WORK_TREE (a hook, a worktree helper) must not.
   const env = { ...process.env };
   for (const k of SCRATCH_GIT_SCRUB) delete env[k];
-  const r = spawnSync("git", args, { cwd: root, env, shell: false, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync("git", args, { cwd: root, env, shell: false, encoding: "buffer", maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, killSignal: "SIGKILL" });
+  if (r.error?.code === "ETIMEDOUT" || (r.status === null && r.signal)) return { ok: false, err: `git ${String(args[0])} did not finish within ${timeoutMs} ms (signal ${r.signal ?? "none"})` };
   if (r.error || r.status !== 0) return { ok: false, err: (r.error?.message ?? String(r.stderr ?? "")).trim() };
   return { ok: true, out: r.stdout };
 }
@@ -466,11 +484,45 @@ export function countAllowlisted(root) {
   return g.out.toString("utf8").split("\0").filter((p) => p && allowlistRefusal(p) === null).length;
 }
 
+// ---------- bounded probes and self-test progress (2026-11-24) ----------
+
+/** Run `node <cmd...>` under the SAME supervisor a target run uses: its own process group, a finite
+ *  timeout, the output cap, and the group proven empty on every exit path (settleSupervisedGroup).
+ *  Returns { status, signal, stdout, stderr, settled } with the supervisor's PGID line removed. */
+export function runSupervisedCommand(cmd, { cwd, env, timeoutMs, maxBytes = DEFAULT_MAX_OUTPUT_BYTES }) {
+  const r = spawnSync(process.execPath, ["-e", SUPERVISOR_SRC, "--", String(timeoutMs), String(maxBytes), "-", ...cmd], {
+    cwd, env, shell: false, encoding: "utf8", timeout: timeoutMs + SUPERVISOR_GRACE_MS, killSignal: "SIGKILL",
+    maxBuffer: maxBytes + 4096, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const settled = settleSupervisedGroup(r);
+  return { status: r.status, signal: r.signal, error: r.error ?? null, stdout: r.stdout ?? "", stderr: String(r.stderr ?? "").replace(/^SG_LBR_PGID [0-9]+\n/, ""), settled };
+}
+
+export class BudgetExhausted extends Error {}
+
+/** A finite budget plus progress lines. `stage(label)` refuses once the budget is spent, and otherwise
+ *  writes `SG_LBR_CASE <n> <label>` BEFORE the blocking call it names, so a run that is later killed
+ *  still says which case it was in. Labels are bounded and reduced to a safe character set. */
+export function makeBudget({ totalMs, now, write, nextCase }) {
+  const start = now();
+  const remaining = () => totalMs - (now() - start);
+  const safe = (label) => String(label).replace(/[^A-Za-z0-9._\/:= -]/g, "?").slice(0, CASE_LABEL_MAX);
+  const stage = (label) => {
+    if (remaining() <= 0) throw new BudgetExhausted(`budget of ${totalMs} ms exhausted before case ${nextCase()}: ${safe(label)}`);
+    write(`SG_LBR_CASE ${nextCase()} ${safe(label)}\n`);
+  };
+  const clamp = (ms) => Math.max(1, Math.min(ms, Math.floor(remaining())));
+  return { stage, remaining, clamp, elapsed: () => now() - start, safe };
+}
+
 // ---------- self-test ----------
 
 function selfTest({ minAllowlisted }) {
   const results = [];
   const check = (name, cond, detail = "") => results.push({ name, ok: !!cond, detail });
+  const nowMs = () => Number(process.hrtime.bigint() / 1_000_000n);
+  const budget = makeBudget({ totalMs: SELF_TEST_BUDGET_MS, now: nowMs, write: (line) => writeSync(2, line), nextCase: () => results.length + 1 });
+  const { stage, clamp } = budget;
   const tmp = mkdtempSync(join(tmpdir(), "sg-lbr-"));
   try {
     const mk = (root, rel, body) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), body); return sha256Hex(Buffer.from(body)); };
@@ -480,7 +532,7 @@ function selfTest({ minAllowlisted }) {
     const body3 = `${HEAD}test("a",()=>assert.ok(true));test("b",()=>assert.ok(true));test("c",()=>assert.ok(true));\n`;
     const rel = "scripts/ok.test.mjs";
     const sha = mk(root, rel, body3);
-    const run = (o) => runTarget({ root, ...o });
+    const run = (o) => { stage(`runTarget ${o.rel}`); return runTarget({ root, ...o, timeoutMs: clamp(o.timeoutMs ?? DEFAULT_TIMEOUT_MS) }); };
 
     // 1 passing target
     let r = run({ rel, sha256: sha, cases: 3 });
@@ -685,7 +737,7 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
     // 12 discovery on a real throwaway git repo
     const repo = join(tmp, "repo");
     mkdirSync(repo);
-    const G = (...a) => scratchGit(repo, a);
+    const G = (...a) => { stage(`git ${a[0]}`); return scratchGit(repo, a, { timeout: clamp(GIT_PROBE_TIMEOUT_MS) }); };
     G("init", "-q");
     const T = (n) => `${HEAD}${Array.from({ length: n }, (_, i) => `test("t${i}",()=>assert.ok(true));`).join("")}\n`;
     mk(repo, "scripts/mod.test.mjs", T(1));
@@ -704,53 +756,53 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
     const c2 = G("rev-parse", "HEAD").stdout.trim();
     const captured = [];
     const realWrite = process.stdout.write.bind(process.stdout);
-    const capture = (fn) => { captured.length = 0; process.stdout.write = (s) => { captured.push(String(s)); return true; }; try { return fn(); } finally { process.stdout.write = realWrite; } };
-    let d = capture(() => discover({ root: repo, base: c1, head: c2 }));
+    const capture = (label, fn) => { stage(label); captured.length = 0; process.stdout.write = (s) => { captured.push(String(s)); return true; }; try { return fn(); } finally { process.stdout.write = realWrite; } };
+    let d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c1, head: c2 }));
     let text = captured.join("");
     check("discovery: A/M/R run, D reported, others ignored", d.code === 0 && /"path":"scripts\/add\.test\.mjs","sha256":"[0-9a-f]{64}","cases":3/.test(text) && /"path":"scripts\/mod\.test\.mjs"[^}]*"cases":2/.test(text) && /"path":"scripts\/ren2\.test\.mjs"[^}]*"cases":2/.test(text) && /"mode":"changed-deleted","path":"scripts\/del\.test\.mjs"/.test(text) && !/helper/.test(text.replace(/ignored/g, "")) && /3 changed regression targets \(2 deleted\/renamed-away reported, 2 changed paths/.test(text), `${d.code} ${d.reason ?? ""} ${text}`);
     check("discovery: deleted file is not executed", !/"mode":"changed-target","path":"scripts\/del\.test\.mjs"/.test(text));
-    d = capture(() => discover({ root: repo, base: c2, head: c2 }));
+    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c2, head: c2 }));
     text = captured.join("");
     check("discovery: empty diff exits 0 and says it is not proof", d.code === 0 && /0 changed regression targets/.test(text) && /NOT proof that any specific build's regression ran/.test(text), text);
     // working tree: modified + untracked + failing
     mk(repo, "scripts/untracked.test.mjs", T(1));
-    d = capture(() => discover({ root: repo, base: c2 }));
+    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c2 }));
     text = captured.join("");
     check("discovery: untracked test in working tree is picked up", d.code === 0 && /"path":"scripts\/untracked\.test\.mjs"/.test(text), text);
     mk(repo, "scripts/bad.test.mjs", `${HEAD}test("x",()=>assert.equal(1,2));\n`);
-    d = capture(() => discover({ root: repo, base: c2 }));
+    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c2 }));
     check("discovery: a failing changed test fails the run", d.code === 1 && /bad\.test\.mjs/.test(d.reason ?? ""), d.reason);
     rmSync(join(repo, "scripts/bad.test.mjs"));
     symlinkSync(join(root, rel), join(repo, "scripts/sym.test.mjs"));
-    d = capture(() => discover({ root: repo, base: c2 }));
+    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c2 }));
     check("discovery: a changed symlink test is refused, not followed", d.code === 1 && /symlink|regular|cannot read/.test(d.reason ?? ""), d.reason);
     rmSync(join(repo, "scripts/sym.test.mjs"));
-    d = capture(() => discover({ root: repo, base: "no-such-rev" }));
+    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: "no-such-rev" }));
     check("discovery: unresolvable base refuses (exit 2) without --base-optional", d.code === 2, JSON.stringify(d));
-    d = capture(() => discover({ root: repo, base: "no-such-rev", baseOptional: true }));
+    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: "no-such-rev", baseOptional: true }));
     text = captured.join("");
     check("discovery: --base-optional skips loudly with exit 0", d.code === 0 && /SKIPPED/.test(text) && /"result":"skipped"/.test(text), text);
-    d = capture(() => discover({ root: repo, base: "--output=/tmp/x" }));
+    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: "--output=/tmp/x" }));
     check("discovery: option-shaped base refused", d.code === 2);
-    d = capture(() => discover({ root: repo }));
+    d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo }));
     check("discovery: no origin/SignalGrid_Alpha and no --base refuses (exit 2)", d.code === 2 && /pass --base/.test(d.reason ?? ""), JSON.stringify(d));
 
     // 12b suite mode on the same repo: every TRACKED allowlisted test under the directory, every time
     rmSync(join(repo, "scripts/untracked.test.mjs"));
-    let sres = capture(() => runSuite({ root: repo, dir: "scripts" }));
+    let sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts" }));
     text = captured.join("");
     check("suite: runs every tracked test under the directory and passes", sres.code === 0 && /"mode":"suite","dir":"scripts","targets":3,"failed":0,"result":"pass"/.test(text) && /"mode":"suite-target","path":"scripts\/add\.test\.mjs"/.test(text), `${sres.code} ${sres.reason ?? ""} ${text}`);
     mk(repo, "scripts/bad.test.mjs", `${HEAD}test("x",()=>assert.equal(1,2));\n`);
     G("add", "scripts/bad.test.mjs");
-    sres = capture(() => runSuite({ root: repo, dir: "scripts" }));
+    sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts" }));
     check("suite: one failing tracked test fails the suite", sres.code === 1 && /bad\.test\.mjs/.test(sres.reason ?? ""), sres.reason);
     G("rm", "-q", "-f", "scripts/bad.test.mjs");
     mk(repo, "scripts/empty/README.md", "x\n"); G("add", "-A");
-    sres = capture(() => runSuite({ root: repo, dir: "scripts/empty" }));
+    sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts/empty" }));
     check("suite: a directory with no tracked test refuses (exit 1), never passes over nothing", sres.code === 1 && /no tracked allowlisted test/.test(sres.reason ?? ""), JSON.stringify(sres));
-    sres = capture(() => runSuite({ root: repo, dir: "../etc" }));
+    sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "../etc" }));
     check("suite: a directory outside scripts/ or lib/ is refused (exit 2)", sres.code === 2, JSON.stringify(sres));
-    sres = capture(() => runSuite({ root: repo, dir: "scripts/../docs" }));
+    sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts/../docs" }));
     check("suite: a '..' segment is refused (exit 2)", sres.code === 2, JSON.stringify(sres));
     // A tracked target swapped for a FIFO, or reached through an intermediate symlink, is refused by
     // runTarget's component check with no parent-side read first; both runs return promptly.
@@ -759,13 +811,14 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
     mk(repo, "scripts/sub2/via.test.mjs", T(1));
     G("add", "-A"); G("commit", "-q", "-m", "subs");
     rmSync(join(repo, "scripts/sub/fifo.test.mjs"));
-    const mf = spawnSync("mkfifo", [join(repo, "scripts/sub/fifo.test.mjs")]);
+    stage("mkfifo");
+    const mf = spawnSync("mkfifo", [join(repo, "scripts/sub/fifo.test.mjs")], { timeout: clamp(GIT_PROBE_TIMEOUT_MS), killSignal: "SIGKILL" });
     if (mf.status === 0) {
       const t0 = process.hrtime.bigint();
-      sres = capture(() => runSuite({ root: repo, dir: "scripts/sub", timeoutMs: 5000 }));
+      sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts/sub", timeoutMs: 5000 }));
       const ms = Number(process.hrtime.bigint() - t0) / 1e6;
       check("suite: a tracked target swapped for a FIFO is refused unread, promptly", sres.code === 1 && /not a regular file/.test(sres.reason ?? "") && ms < 4000, `${ms}ms ${JSON.stringify(sres)}`);
-      d = capture(() => discover({ root: repo, base: c2 }));
+      d = capture("discover", () => discover({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, base: c2 }));
       check("discovery: a changed target that is a FIFO is refused unread", d.code === 1 && /fifo\.test\.mjs[^|]*not a regular file/.test(d.reason ?? ""), JSON.stringify(d));
       rmSync(join(repo, "scripts/sub/fifo.test.mjs"));
     } else {
@@ -776,7 +829,7 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
     writeFileSync(join(outside, "via.test.mjs"), T(1));
     rmSync(join(repo, "scripts/sub2"), { recursive: true, force: true });
     symlinkSync(outside, join(repo, "scripts/sub2"));
-    sres = capture(() => runSuite({ root: repo, dir: "scripts/sub2" }));
+    sres = capture("runSuite", () => runSuite({ timeoutMs: clamp(DEFAULT_TIMEOUT_MS), root: repo, dir: "scripts/sub2" }));
     check("suite: a tracked target behind an intermediate symlink is refused, never read", sres.code === 1 && /symlink at path component scripts\/sub2/.test(sres.reason ?? ""), JSON.stringify(sres));
     rmSync(join(repo, "scripts/sub2"));
     G("checkout", "-q", "--", "scripts/sub", "scripts/sub2");
@@ -793,7 +846,10 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
     }
 
     // 13 CLI exit codes through a real child process
-    const cli = (args) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--root", root, ...args], { encoding: "utf8", env: { ...process.env, NODE_TEST_CONTEXT: "" } });
+    const cli = (args) => {
+      stage(`cli ${args.join(" ")}`);
+      return runSupervisedCommand([fileURLToPath(import.meta.url), "--root", root, ...args], { cwd: root, env: { ...process.env, NODE_TEST_CONTEXT: "" }, timeoutMs: clamp(DEFAULT_TIMEOUT_MS) });
+    };
     let c = cli(["--target", rel, "--sha256", sha, "--cases", "3"]);
     check("CLI frozen pass: exit 0 and one JSON record", c.status === 0 && JSON.parse(c.stdout.trim()).result === "pass", c.stderr);
     c = cli(["--target", rel, "--sha256", sha, "--cases", "4"]);
@@ -809,10 +865,51 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
     c = cli(["--min-allowlisted", "0", "--self-test"]);
     check("CLI --min-allowlisted 0 refused (a floor of 0 is a gate scanning nothing)", c.status === 2 && /floor/.test(c.stderr), c.stderr);
 
+    // 13b bounded probes (2026-11-24): each control fails on the pre-change helper.
+    {
+      // git probe deadline: a `git` that never returns is cut at the bound, not waited on.
+      const fake = join(tmp, "fakebin");
+      mkdirSync(fake);
+      writeFileSync(join(fake, "git"), "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+      const savedPath = process.env.PATH;
+      process.env.PATH = `${fake}:${savedPath}`;
+      stage("git probe deadline control");
+      const t0 = nowMs();
+      let g;
+      try { g = git(root, ["status"], 400); } finally { process.env.PATH = savedPath; }
+      const ms = nowMs() - t0;
+      check("bounded: a hung git probe is cut at its deadline and named", g && !g.ok && /did not finish within 400 ms/.test(g.err) && ms < 5000, `${ms}ms ${JSON.stringify(g)}`);
+      // nested CLI probe deadline: a hung command and its descendant are killed and the group is empty.
+      const mark = join(tmp, "probe-survivor");
+      const hang = `require("node:child_process").spawn(process.execPath,["-e",'setTimeout(()=>require("node:fs").writeFileSync(process.argv[1],"alive"),2500);setInterval(()=>{},1000)',${JSON.stringify(mark)}],{stdio:"ignore"});setInterval(()=>{},1000);`;
+      stage("supervised probe deadline control");
+      const t1 = nowMs();
+      const h = runSupervisedCommand(["-e", hang], { cwd: tmp, env: process.env, timeoutMs: 500 });
+      const ms1 = nowMs() - t1;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+      check("bounded: a hung nested probe exits at its deadline with its whole group closed", h.status === SUP_EXIT.timeout && h.settled === null && ms1 < 8000 && !existsSync(mark), `${ms1}ms status=${h.status} settled=${h.settled} survivor=${existsSync(mark)}`);
+      // budget + progress: the case line is written before the call, labels are bounded, a spent budget refuses.
+      const lines = [];
+      let clock = 0;
+      const b = makeBudget({ totalMs: 100, now: () => clock, write: (l) => lines.push(l), nextCase: () => 7 });
+      b.stage("cli --target scripts/a.test.mjs\n\u0007" + "x".repeat(400));
+      check("progress: the case id and a bounded, safe label are written before the blocking call", lines.length === 1 && /^SG_LBR_CASE 7 cli --target scripts\/a\.test\.mjs\?\?x+\n$/.test(lines[0]) && lines[0].length <= "SG_LBR_CASE 7 ".length + CASE_LABEL_MAX + 1, JSON.stringify(lines[0]?.slice(0, 80)));
+      check("budget: clamp never raises a bound and never reaches zero", b.clamp(50) === 50 && b.clamp(10_000) === 100 && (clock = 99, b.clamp(10_000)) === 1);
+      clock = 100;
+      let refused = null;
+      try { b.stage("late call"); } catch (e) { refused = e; }
+      check("budget: once spent, the next stage refuses (BudgetExhausted) and writes nothing", refused instanceof BudgetExhausted && /exhausted before case 7: late call/.test(refused.message) && lines.length === 1, String(refused));
+    }
+
     // 14 derived floors on the REAL tree: the allowlist must still match real tests
+    stage("countAllowlisted real tree");
     const found = countAllowlisted(REPO_ROOT);
     check(`real tree: allowlist matches >= ${minAllowlisted} tracked test files (found ${found})`, found >= minAllowlisted);
     check(`self-test ran >= ${SELF_TEST_MIN_CASES} cases`, results.length + 1 >= SELF_TEST_MIN_CASES);
+    check(`self-test finished inside its ${SELF_TEST_BUDGET_MS} ms budget (${budget.elapsed()} ms)`, budget.remaining() > 0);
+  } catch (e) {
+    if (!(e instanceof BudgetExhausted)) throw e;
+    results.push({ name: `self-test ${e.message}`, ok: false, detail: "" });
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

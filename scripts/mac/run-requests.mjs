@@ -350,6 +350,32 @@ function runOperation(key) {
   };
 }
 
+/** Host-starved cooldown input: local results plus the results each recent mac/tick-* branch adds (a tick
+ *  pushes its result to its own branch before mainline carries it). Outside main() so main's callers can
+ *  drive it without a real git. Fail-closed: refs that cannot be listed, a branch that cannot be diffed, or a
+ *  result that cannot be read each enter as an unreadable entry, which defers. */
+export function collectCooldownResults(nowIso) {
+  const cooldownResults = listJson(RES_DIR).map((f) => {
+    try { return { source: f, json: JSON.parse(readFileSync(join(RES_DIR, f), "utf8")) }; } catch { return { source: f, json: null }; }
+  });
+  const refs = spawnSync("git", ["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"], { cwd: repo, encoding: "utf8" });
+  if (refs.status !== 0) { cooldownResults.push({ source: "refs/remotes/origin/mac/tick-*", json: null }); return cooldownResults; }
+  // A branch is named for its tick's START; its result completes later (an evidence run alone is ~35 min).
+  // tickBranchInCooldownWindow reads every branch that began within the cooldown plus a run allowance, and
+  // each result's own completedAt decides inside hostStarvedCooldown. Reading more only adds input.
+  for (const ref of refs.stdout.split("\n").filter(Boolean)) {
+    if (!tickBranchInCooldownWindow(ref, nowIso)) continue;
+    const d = spawnSync("git", ["diff", "--name-only", "--diff-filter=AM", `HEAD...${ref}`, "--", "artifacts/sim-results/"], { cwd: repo, encoding: "utf8" });
+    if (d.status !== 0) { cooldownResults.push({ source: ref, json: null }); continue; }
+    for (const path of d.stdout.split("\n").filter(Boolean)) {
+      const sh = spawnSync("git", ["show", `${ref}:${path}`], { cwd: repo, encoding: "utf8" });
+      let json = null; try { json = sh.status === 0 ? JSON.parse(sh.stdout) : null; } catch { json = null; }
+      cooldownResults.push({ source: `${ref}:${path}`, json });
+    }
+  }
+  return cooldownResults;
+}
+
 // Request-level observations from the actual execution path, never from --plan.
 // "executed" means at least one operation returned passed/failed; a result file
 // containing only refusals is not execution. The footer is ephemeral CLI output.
@@ -391,29 +417,8 @@ function main() {
     },
     readRequest: (file) => readJson(join(REQ_DIR, file)),
   });
-  // Host-starved cooldown input: local results plus the results each recent mac/tick-*
-  // branch adds (a tick pushes its result to its own branch before mainline carries it).
-  // Only branches named inside the cooldown window are read, so this stays cheap.
   const nowIso = new Date().toISOString();
-  const cooldownResults = listJson(RES_DIR).map((f) => {
-    try { return { source: f, json: JSON.parse(readFileSync(join(RES_DIR, f), "utf8")) }; } catch { return { source: f, json: null }; }
-  });
-  {
-    const refs = spawnSync("git", ["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"], { cwd: repo, encoding: "utf8" });
-    // A branch is named for its tick's START; its result completes later (an evidence run alone is ~35 min).
-    // tickBranchInCooldownWindow reads every branch that began within the cooldown plus a run allowance, and
-    // each result's own completedAt decides inside hostStarvedCooldown. Reading more only adds input.
-    for (const ref of refs.status === 0 ? refs.stdout.split("\n").filter(Boolean) : []) {
-      if (!tickBranchInCooldownWindow(ref, nowIso)) continue;
-      const d = spawnSync("git", ["diff", "--name-only", "--diff-filter=AM", `HEAD...${ref}`, "--", "artifacts/sim-results/"], { cwd: repo, encoding: "utf8" });
-      if (d.status !== 0) { cooldownResults.push({ source: ref, json: null }); continue; }
-      for (const path of d.stdout.split("\n").filter(Boolean)) {
-        const sh = spawnSync("git", ["show", `${ref}:${path}`], { cwd: repo, encoding: "utf8" });
-        let json = null; try { json = sh.status === 0 ? JSON.parse(sh.stdout) : null; } catch { json = null; }
-        cooldownResults.push({ source: `${ref}:${path}`, json });
-      }
-    }
-  }
+  const cooldownResults = collectCooldownResults(nowIso);
   // Recomputed after every result this invocation writes, so a host-starved failure in one request
   // defers the isolated-host runs of every request after it in the same run.
   let cooldown = hostStarvedCooldown({ results: cooldownResults, nowIso });

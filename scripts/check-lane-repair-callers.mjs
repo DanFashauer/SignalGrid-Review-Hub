@@ -486,7 +486,7 @@ function normalSimProducer(rows) {
   join,process:{platform:'darwin'},spawnSync:()=>{throw Error('unexpected real subprocess');},
   executeRequest:({req})=>rows[req.index],readHostVerdict:()=>{throw Error('unexpected host probe');},
   runOperation:()=>{throw Error('unexpected operation');},provenance:()=>{},mkdirSync:()=>{},writeFileSync:()=>{},
-  EXECUTED_STATUSES:['passed','failed'],console:{log:s=>lines.push(String(s)),error:s=>lines.push(String(s))},
+  EXECUTED_STATUSES:['passed','failed'],collectCooldownResults:()=>[],hostStarvedCooldown:()=>null,refreshCooldown:()=>null,console:{log:s=>lines.push(String(s)),error:s=>lines.push(String(s))},
  });
  return {output:lines.join('\n')+'\n',status:result};
 }

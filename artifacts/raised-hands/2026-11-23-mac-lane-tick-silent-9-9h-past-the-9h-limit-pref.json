@@ -1,0 +1,15 @@
+{
+  "id": "2026-11-23-mac-lane-tick-silent-9-9h-past-the-9h-limit-pref",
+  "raisedAt": "2026-11-23T01:54:21.906Z",
+  "origin": "cloud",
+  "doing": "Cloud takeover of #2583 (Mac local model out of memory); running full preflight",
+  "blockedBy": "mac-lane-tick silent 9.9h, past the 9h limit; preflight Raised-hands gate fails on it, unrelated to #2583's diff",
+  "need": "Mac lane: restore the lane tick (bash scripts/mac/install-launchd.sh --status) or say why it cannot run",
+  "whoCanUnblock": "mac lane",
+  "domain": "",
+  "status": "open",
+  "routedTo": null,
+  "covers": [
+    "heartbeat:mac-lane-tick"
+  ]
+}

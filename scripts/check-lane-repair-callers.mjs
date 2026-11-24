@@ -9,6 +9,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { dirname, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import control from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { closeSync, constants, fstatSync, openSync } from 'node:fs';
 import { scratchGit, scratchGitEnv } from './lib/scratch-git.mjs';
@@ -207,7 +208,7 @@ function sourceFunction(file,start,end) {
 function heartbeatScript(f,body) {
  const text=readFileSync(join(SOURCE,'scripts/mac/lane-tick.sh'),'utf8'),a=text.indexOf('heartbeat() {'),b=text.indexOf('\n}\n',a)+3;
  const w=text.indexOf('tick_record() {'),we=text.indexOf('\nJS\n}\n',w)+7;
- assert.ok(a>=0&&b>a&&w>=0&&we>w);return `${text.slice(w,we)}\nDRY=0\nRESULT=quiet\nQUIET_HEARTBEAT_MIN=120\nSTAMP=20261101T010000Z\nHB_LAST_RESULT=${quote(join(f.store,'.sg-last-heartbeat-result'))}\nHB_LAST_ATTEMPT=${quote(join(f.store,'.sg-last-heartbeat-attempt'))}\nESTATE_RESULT=${quote(join(f.store,'.sg-estate-result'))}\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\n${text.slice(a,b)}\n${body}`;
+ assert.ok(a>=0&&b>a&&w>=0&&we>w);return `${text.slice(w,we)}\nEXECUTION_ROOT=${quote(f.root)}\nDRY=0\nRESULT=quiet\nQUIET_HEARTBEAT_MIN=120\nSTAMP=20261101T010000Z\nHB_LAST_RESULT=${quote(join(f.store,'.sg-last-heartbeat-result'))}\nHB_LAST_ATTEMPT=${quote(join(f.store,'.sg-last-heartbeat-attempt'))}\nESTATE_RESULT=${quote(join(f.store,'.sg-estate-result'))}\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\n${text.slice(a,b)}\n${body}`;
 }
 function runBuild(f,body,{extra={}}={}) {
  const source=sourceFunction('scripts/mac/build-tick.sh','raise_hand() {','\nfail() {');
@@ -222,7 +223,7 @@ function emitObjective(f,{existingState=false,rounds=1}={}) {
  const state={decisionAddress:'same frozen decision',derivedAt:'2026-11-01T01:00:00Z',derivedAtCommit:f.head,queue:[],escalations:[escalation],criteria:[],tasks:[],verdict:'building'};
  if(existingState)put(join(f.root,'frozen-state.json'),enc(state));
  const file=join(f.parent,'objective-caller-'+(++serial)+'.mjs');
- put(file,`import {createHash,randomBytes} from 'node:crypto';import {spawnSync} from 'node:child_process';import {lstatSync,mkdirSync,readFileSync,readdirSync,renameSync,existsSync,writeFileSync,rmSync} from 'node:fs';import {dirname,join} from 'node:path';import {fileURLToPath} from 'node:url';import {deliveryRecordDirectory,retryHead,setAsideRefusedAttempt} from ${JSON.stringify('file://'+join(f.root,'scripts/lib/lane-attempt-store.mjs'))};\nconst ROOT=${JSON.stringify(f.root)},STATE_REL='frozen-state.json',STAMP_REL='node_modules/frozen-objective-stamp.json';\nconst queueWork=()=>{throw Error('escalation fixture unexpectedly queried a request')};const queuedWhere=queueWork,requestIdTaken=queueWork,nextFreeRequestId=queueWork,decisionAddress=queueWork;\n${text.slice(a,b)}\nconst state=${JSON.stringify(state)};for(let n=0;n<${rounds};n++){const r=emit(state,{write:true,deliver:true});console.log(r.lines.join('\\n'));}\n`);
+ put(file,`import {createHash,randomBytes} from 'node:crypto';import {spawnSync} from 'node:child_process';import {lstatSync,mkdirSync,readFileSync,readdirSync,renameSync,existsSync,writeFileSync,rmSync} from 'node:fs';import {dirname,join} from 'node:path';import {fileURLToPath} from 'node:url';import {deliveryRecordDirectory,retryHead,setAsideRefusedAttempt} from ${JSON.stringify('file://'+join(f.root,'scripts/lib/lane-attempt-store.mjs'))};\nconst ROOT=${JSON.stringify(f.root)},SOURCE_ROOT=${JSON.stringify(f.root)},STATE_REL='frozen-state.json',STAMP_REL='node_modules/frozen-objective-stamp.json';\nconst queueWork=()=>{throw Error('escalation fixture unexpectedly queried a request')};const queuedWhere=queueWork,requestIdTaken=queueWork,nextFreeRequestId=queueWork,decisionAddress=queueWork;\n${text.slice(a,b)}\nconst state=${JSON.stringify(state)};for(let n=0;n<${rounds};n++){const r=emit(state,{write:true,deliver:true});console.log(r.lines.join('\\n'));}\n`);
  return spawnSync(process.execPath,[file],{cwd:f.root,env:f.env,encoding:'utf8'});
 }
 function exactRequest(f,o,{atLeast=1}={}) {
@@ -330,7 +331,7 @@ callerCase('CW14','a retried attempt that already had repair DATA keeps that req
  assert.ok(f.entries().some(e=>e.argv[0]==='request'&&e.argv[3]===next),'the exit-3 retry queues its own request');
  const own=f.cli(['request',f.root,'build',next]);assert.equal(own.status,0,'and that request is valid: '+own.stderr);
  const text=readFileSync(join(SOURCE,'scripts/mac/lane-tick.sh'),'utf8'),a=text.indexOf('# Resolve once before use_tick_worktree'),b=text.indexOf('# An UNCHANGED tick',a);
- const script=join(f.parent,'drain-caller.sh');put(script,`set -u\nDRY=0\nREPO_ROOT=${quote(f.root)}\nsay(){ printf '%s\\n' "$1"; }\n${text.slice(a,b)}\nexit 0\n`);
+ const script=join(f.parent,'drain-caller.sh');put(script,`set -u\nDRY=0\nREPO_ROOT=${quote(f.root)}\nEXECUTION_ROOT=${quote(f.root)}\nTICK_RUNTIME_KIND=mutable\nsay(){ printf '%s\\n' "$1"; }\n${text.slice(a,b)}\nexit 0\n`);
  for(let i=0;i<2;i++)acceptOwned(spawnSync('/bin/bash',[script],{cwd:f.root,env:f.env,encoding:'utf8'}));
  const ids=new Set(f.repairs().map(c=>c.ops[0].id));
  assert.ok(ids.has('repair-build-'+sha('hand-'+cause)),'draining the original request still sends its notice');assert.ok(ids.has('repair-build-'+sha(next.split('/').at(-1))),'the retry request drains too');
@@ -361,7 +362,7 @@ callerCase('CW08','a new unattended normal build hand targets Cloud source inspe
 callerCase('CW09','actual lane tick startup drains one queued request exactly once under its real FD8 owner',f=>{
  const o=original(f,'build',{exit:2,legacy:true});request(f,o);
  const text=readFileSync(join(SOURCE,'scripts/mac/lane-tick.sh'),'utf8'),a=text.indexOf('# Resolve once before use_tick_worktree'),b=text.indexOf('# An UNCHANGED tick',a);assert.ok(a>=0&&b>a);
- const script=join(f.parent,'startup-caller.sh');put(script,`set -u\nDRY=0\nREPO_ROOT=${quote(f.root)}\nsay(){ printf '%s\\n' "$1"; }\n${text.slice(a,b)}\nexit 0\n`);
+ const script=join(f.parent,'startup-caller.sh');put(script,`set -u\nDRY=0\nREPO_ROOT=${quote(f.root)}\nEXECUTION_ROOT=${quote(f.root)}\nTICK_RUNTIME_KIND=mutable\nsay(){ printf '%s\\n' "$1"; }\n${text.slice(a,b)}\nexit 0\n`);
  const first=spawnSync('/bin/bash',[script],{cwd:f.root,env:f.env,encoding:'utf8'});acceptOwned(first);
  const drains=f.entries().filter(e=>e.argv[0]==='drain');assert.equal(drains.length,1,'actual startup invokes one drain');assert.equal(drains[0].ppid,Number(drains[0].argv[3]));oneDifferentRepair(f,o);
  const second=spawnSync('/bin/bash',[script],{cwd:f.root,env:f.env,encoding:'utf8'});acceptOwned(second);assert.equal(f.entries().filter(e=>e.argv[0]==='drain').length,2);oneDifferentRepair(f,o);
@@ -415,13 +416,14 @@ DRY=0
 SG_VERIFY_LOCK_HELD=0
 HOME=${quote(root)}
 REPO_ROOT=${quote(root)}
+EXECUTION_ROOT=${quote(root)}
 RECORD_DIR=${quote(root)}
 CALLS=${quote(log)}
 export CALLS
 say() { :; }
 heartbeat() { printf 'heartbeat\\n' >> "$CALLS"; }
 gh() { return 99; }
-git() { case "$1" in rev-parse) printf 'fixture\\n';; show) cat ${quote(helper)};; *) return 99;; esac; }
+git() { [ "$#" -gt 0 ] || return 99; if [ "$1" = -C ]; then [ "$#" -ge 3 ] && [ "$2" = "$EXECUTION_ROOT" ] || return 99; shift 2; fi; case "$1" in rev-parse) printf 'fixture\\n';; show) cat ${quote(helper)};; *) return 99;; esac; }
 fixture_publication_step() {
  printf '%s\\n' "$1" >> "$CALLS"
  case "$1" in
@@ -466,4 +468,116 @@ control('busy sim host never replays an already consumed publication',()=>{
 control('busy sim host cannot turn unavailable activation into publication authority',()=>{
  assert.deepEqual(publicationAfterBusyHost('disabled',true),
   ['inspect','prepare-inspect','heartbeat']);
+});
+
+// Drive the shipped main() collector with OWN operation results, then feed its
+// actual stdout/exit to the shipped normal tick c/d shell. No real operation,
+// host probe, result publication or remote command runs in these fixtures.
+function normalSimProducer(rows) {
+ const text=readFileSync(join(SOURCE,'scripts/mac/run-requests.mjs'),'utf8');
+ const start=text.indexOf('// Request-level observations');
+ const end=text.indexOf('// `process.exitCode`',start);
+ assert.ok(start>=0&&end>start,'actual outcome collector and main required');
+ const lines=[];
+ const result=runInNewContext(`${text.slice(start,end).replace('export function outcomeSummary','function outcomeSummary')}\nmain();`,{
+  listJson:()=>rows.map((_,i)=>`q${i}.json`),REQ_DIR:'req',RES_DIR:'res',plan:false,rerun:false,onlyId:null,
+  settledIdsIn:()=>new Set(),awaitingOnBranches:()=>new Map(),
+  readJson:p=>{const i=Number(p.match(/q(\d+)/)[1]);if(rows[i].malformed)throw Error('OWN invalid JSON');return {runs:['simulator'],reason:'OWN request',index:i};},
+  join,process:{platform:'darwin'},spawnSync:()=>{throw Error('unexpected real subprocess');},
+  executeRequest:({req})=>rows[req.index],readHostVerdict:()=>{throw Error('unexpected host probe');},
+  runOperation:()=>{throw Error('unexpected operation');},provenance:()=>{},mkdirSync:()=>{},writeFileSync:()=>{},
+  EXECUTED_STATUSES:['passed','failed'],console:{log:s=>lines.push(String(s)),error:s=>lines.push(String(s))},
+ });
+ return {output:lines.join('\n')+'\n',status:result};
+}
+function normalSimTick({output,status,dirty=false,pushFails=false,pending=2}) {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'sg-sim-outcome-caller-')));
+ try {
+  const text=readFileSync(join(SOURCE,'scripts/mac/lane-tick.sh'),'utf8');
+  const start=text.indexOf('# ── c. run what the cloud asked for');
+  const end=text.indexOf('# Unread mail reaches RESULT',start);
+  assert.ok(start>=0&&end>start,'actual normal runner and all delivery result branches required');
+  const outcomeFile=join(root,'runner.stdout'),calls=join(root,'calls');
+  put(outcomeFile,output);
+  const script=`set -u
+DRY=0
+RESULT=quiet
+EXECUTION_ROOT=${quote(root)}
+TICK_WT=${quote(root)}
+STAMP=fixture
+IN_TICK_WT=1
+OUTCOME_FILE=${quote(outcomeFile)}
+CALLS=${quote(calls)}
+say() { printf '%s\\n' "$*"; }
+heartbeat() { :; }
+node() {
+ case "$1" in
+ scripts/mac/run-requests.mjs) ${Array.from({length:pending},(_,i)=>`printf '  PENDING q${i}\\n'`).join('; ')||':'}; printf '%s\\n' '--plan: ${pending} request(s) PENDING';;
+ "$EXECUTION_ROOT/scripts/objective-loop.mjs") printf 'objective-loop: fixture\\n';;
+ -e) ${quote(process.execPath)} "$@";;
+ *) return 99;;
+ esac
+}
+pnpm() { printf 'runner\\n' >> "$CALLS"; cat "$OUTCOME_FILE"; return ${status}; }
+git() {
+ printf '%s\\n' "$*" >> "$CALLS"
+ case "$1" in
+ status) ${dirty?"printf ' M docs/agent/objective-state.json\\n'":':'};;
+ push) return ${pushFails?1:0};;
+ ls-files) return 1;;
+ checkout|add|commit|reset|clean) :;;
+ *) return 99;;
+ esac
+}
+gh() { return 99; }
+${text.slice(start,end)}
+printf '__RESULT__%s\\n' "$RESULT"
+`;
+  const r=spawnSync('/bin/bash',['-c',script],{cwd:root,env:parentEnv,encoding:'utf8',timeout:5000});
+  assert.equal(r.status,0,r.stderr);assert.equal(r.signal,null);
+  const recorded=jsonLines(calls);
+  assert.equal(recorded.filter(x=>x==='runner').length,pending?1:0,'one normal invocation, no retry');
+  return {stdout:r.stdout,result:r.stdout.split('\n').find(l=>l.startsWith('__RESULT__')).slice(10)};
+ } finally { rmSync(root,{recursive:true,force:false}); }
+}
+const simDeferred={deferred:{verdict:'pressure',summary:'OWN pressure'},runs:[],anyFailed:false,wrote:false};
+const simPassed={deferred:null,runs:[{status:'passed'}],anyFailed:false,wrote:true};
+const simFailed={deferred:null,runs:[{status:'failed'}],anyFailed:true,wrote:true};
+const simRefused={deferred:null,runs:[{status:'refused_platform'}],anyFailed:false,wrote:true};
+for(const [name,dirty,pushFails] of [['no files',false,false],['objective-only push',true,false],['failed push',true,true]]) {
+ control(`normal tick keeps all-deferred work deferred with ${name}`,()=>{
+  const r=normalSimTick({...normalSimProducer([simDeferred,simDeferred]),dirty,pushFails});
+  assert.match(r.result,/executed operations in 0 request\(s\); deferred 2; not run 0; failed 0/);
+  assert.doesNotMatch(r.stdout,/acted: ran|sim requests ran/);
+  assert.equal(r.result.startsWith('failed:'),pushFails);
+ });
+}
+control('normal tick reports actual mixed execution, deferral and refusal counts',()=>{
+ const r=normalSimTick({...normalSimProducer([simPassed,simDeferred,simRefused]),pending:3,dirty:true});
+ assert.match(r.result,/executed operations in 1 request\(s\); deferred 1; not run 1; failed 0/);
+});
+control('normal tick distinguishes failed execution and malformed not-run requests',()=>{
+ const r=normalSimTick({...normalSimProducer([simFailed,{malformed:true}]),dirty:true});
+ assert.match(r.result,/executed operations in 1 request\(s\); deferred 0; not run 1; failed 2/);
+});
+control('normal tick reports one actual healthy execution rather than the plan count',()=>{
+ const r=normalSimTick({...normalSimProducer([simPassed]),pending:2});
+ assert.match(r.result,/executed operations in 1 request\(s\); deferred 0; not run 0; failed 0/);
+});
+control('normal tick reports no sim execution for objective-only changes and no pending requests',()=>{
+ const r=normalSimTick({output:'',status:0,pending:0,dirty:true});
+ assert.match(r.result,/sim: no pending requests; changes on/);
+});
+for(const [name,output,status] of [
+ ['missing','OWN pre-summary error\n',1],
+ ['abnormal',normalSimProducer([simPassed]).output,137],
+ ['inconsistent exit',normalSimProducer([simFailed]).output,0],
+ ['duplicate',normalSimProducer([simPassed]).output.repeat(2),0],
+ ['malformed','--outcomes: {broken\n',0],
+ ['extra key','--outcomes: '+JSON.stringify({schema:'signalgrid-sim-request-outcomes/v1',considered:1,executed:1,deferred:0,notRun:0,failed:0,extra:true})+'\n',0],
+ ['inconsistent counts','--outcomes: '+JSON.stringify({schema:'signalgrid-sim-request-outcomes/v1',considered:2,executed:1,deferred:0,notRun:0,failed:0})+'\n',0],
+]) control(`normal tick preserves UNKNOWN for ${name} outcome`,()=>{
+ const r=normalSimTick({output,status,dirty:true});
+ assert.match(r.result,/sim-request outcome UNKNOWN/);
+ assert.doesNotMatch(r.stdout,/acted: ran|sim requests ran|sim: executed operations/);
 });

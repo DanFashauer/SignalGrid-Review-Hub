@@ -117,6 +117,9 @@ jobs:
       - name: Local-brain regression suite (shared runner; every tracked build regression keeps running after it lands)
         run: node scripts/check-local-build-regressions.mjs --suite scripts/mac/local-brain/test
 
+      - name: scripts/lib regression suite (shared runner; every tracked scripts/lib test keeps running after it lands)
+        run: node scripts/check-local-build-regressions.mjs --suite scripts/lib
+
       - name: Invariant review self-test (a default-less switch / stray clock read must fail)
         run: node scripts/review-invariants.mjs --self-test
       - name: Invariant review (fail-closed / determinism / Assist / truth)
@@ -700,6 +703,8 @@ jobs:
         run: node scripts/mac/host-health.mjs --self-test
       - name: "Build tick host gate: no local-model build starts on a host host-health does not call fit (self-tested)"
         run: node scripts/check-build-tick-host-gate.mjs --self-test
+      - name: "Keep-awake installer: --status reports absence only on launchctl's exact not-found answer, and a failed plist write never reaches launchctl (self-tested)"
+        run: node scripts/check-keep-awake-installer.mjs --self-test
       # DR-056 §5: the shared objective state is gated where the raised-hands register is.
       - name: Objective loop state (well-formed, derived against the declared objective, nothing stalls silently)
         run: node scripts/objective-loop.mjs --check
@@ -748,6 +753,8 @@ jobs:
         run: node scripts/mac/local-brain/test/task-selector-control-scope.test.mjs
       - name: "Entry identity: a query or fragment import is never the entry (#2185)"
         run: node scripts/mac/local-brain/test/entry-guard-url.test.mjs
+      - name: "Preflight verdict: indented unread diagnostic stays unverified (#2583)"
+        run: node scripts/mac/local-brain/test/preflight-verdict-indent.test.mjs
       - name: "Local worker task-selector C0 proof envelope"
         run: node scripts/check-local-worker-task-selector-proof.mjs
       - name: "Local worker proof-policy proofs"
@@ -1405,7 +1412,12 @@ jobs:
       # a throughput floor derived from the 750 ms p95 gate, no gain from adding
       # cores, or a verdict that changes under concurrency.
       - name: Decision-throughput saturation gate
-        run: pnpm run bench:decision-throughput -- --seconds=2
+        # --host-starved=report: a slot that never measured clean exits 3 (INCONCLUSIVE — not passed, owner ruling
+        # 2026-11-23 on PR #2604), distinct from a clean collapse, floor or determinism failure (exit 1). Either way
+        # the step is not green; a rerun on an unstarved runner clears an inconclusive.
+        run: pnpm run bench:decision-throughput -- --seconds=2 --host-starved=report
+      - name: Blocking scope (clock- and host-dependent gates report on PRs and still block on mainline/schedule)
+        run: node scripts/check-blocking-scope.mjs
 
   # Shard 2/3 of the proof scaffold: the tz-ordering proof, the device-management
   # proof, the lane delivery/push/repair/readback family, the sim-script self-check

@@ -262,7 +262,7 @@ console.error('forbidden fixture gh mutation');process.exit(9);
             'no_replay': True, 'repair_only': True}
         diagnostic.update(changes or {})
         payload = self.root / 'typed-refusal-diagnostic.json'; payload.write_text(json.dumps(diagnostic))
-        wrapper = '#!/bin/sh\nif [ "$1" = scripts/lane-deliver.mjs ] && [ "$2" = readback ]; then\n'
+        wrapper = '#!/bin/sh\nif [ "$1" = ' + shlex.quote(str(self.repo / 'scripts/lane-deliver.mjs')) + ' ] && [ "$2" = readback ]; then\n'
         wrapper += ' exec ' + json.dumps(NODE) + ' ' + json.dumps(str(self.root / 'readback-protocol-seam.mjs')) + ' "$3"\nfi\nexec ' + json.dumps(NODE) + ' "$@"\n'
         path = self.bin / 'node'; path.write_text(wrapper); path.chmod(0o755)
         js = f'''import fs from 'node:fs';const a=process.argv.slice(2);fs.appendFileSync({json.dumps(str(self.protocol_calls))},JSON.stringify(a)+'\\n');
@@ -308,7 +308,7 @@ console.log({json.dumps(PREFIX)}+fs.readFileSync({json.dumps(str(payload))},'utf
         # tested queued-repair drain between those regions. DRY is reset below
         # before the actual heartbeat and its original refusal-hand assertions.
         script = self.root / 'actual-current-heartbeat.sh'
-        script.write_text('set -u\nREPO_ROOT=' + json.dumps(str(self.repo)) + '\nRECORD_DIR=' + json.dumps(str(self.records)) + '\n' +
+        script.write_text('set -u\nREPO_ROOT=' + json.dumps(str(self.repo)) + '\nEXECUTION_ROOT=' + json.dumps(str(self.repo)) + '\nRECORD_DIR=' + json.dumps(str(self.records)) + '\n' +
             'say(){ printf \'%s\\n\' "$1"; }\nDRY=1\n' + source[start:end] + '\n' +
             'DRY=0\nSTAMP=20261031T120000Z\nRESULT="new independent observation"\nQUIET_HEARTBEAT_MIN=120\n' +
             'HB_LAST_RESULT="$RECORD_DIR/.sg-last-heartbeat-result"\nHB_LAST_ATTEMPT="$RECORD_DIR/.sg-last-heartbeat-attempt"\nESTATE_RESULT="$RECORD_DIR/.sg-estate-result"\n' +

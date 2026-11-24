@@ -153,7 +153,7 @@ function judge(parsed, expectedCases, rel) {
  * Linux: kill(-pgid, 0) also succeeds for a group holding only zombies, and a container PID 1 that
  * never reaps leaves them forever (Codex P2 on #2326, reproduced as PID 1 of a new PID namespace:
  * 67/72). Zombies run nothing, so only members not in state Z/X count as alive. A group that answers
- * kill but shows no member in /proc reads "alive" (fail closed: the caller retries, then refuses).
+ * kill but shows no member in /proc needs a fresh ESRCH; otherwise it stays alive/unknown.
  */
 export function groupState(pgid, fs, platform) {
   if (!(Number.isSafeInteger(pgid) && pgid > 1)) return "unknown:no-group-id";
@@ -183,7 +183,13 @@ export function groupState(pgid, fs, platform) {
   }
   if (live > 0) return "alive";
   if (unreadable) return "unknown:proc-stat-" + unreadable;
-  if (seen === 0) return "alive";
+  if (seen === 0) {
+    // The final member may be reaped after the first probe but before /proc.
+    // A fresh ESRCH proves quiet; an empty scan alone still proves nothing.
+    try { process.kill(-pgid, 0); }
+    catch (e) { return e && e.code === "ESRCH" ? "empty" : "unknown:" + (e && e.code); }
+    return "alive";
+  }
   return "empty";
 }
 
@@ -603,6 +609,33 @@ function selfTest({ minAllowlisted }) {
       check("groupState: unreadable /proc is unknown, never empty", groupState(pgid, { readdirSync: () => { throw new Error("EACCES"); }, readFileSync: () => "" }, "linux").startsWith("unknown"));
       check("groupState: kill answers but /proc shows no member reads alive (fail closed)", groupState(pgid, fake({}), "linux") === "alive");
       check("groupState: no group id is unknown", groupState(0, fake({}), "linux").startsWith("unknown"));
+      // Compile the same production function body used by both real callers.
+      // Controlled observations keep these Linux-branch controls portable;
+      // they never signal a process or treat an empty scan as evidence alone.
+      for (const [label, second, shape, expected, probes] of [
+        ["fresh ESRCH confirms an emptied scan", "ESRCH", {}, "empty", 2],
+        ["a still-present group with no observed member stays alive", null, {}, "alive", 2],
+        ["fresh EPERM stays unknown", "EPERM", {}, "unknown:EPERM", 2],
+        ["another fresh probe error stays unknown", "EIO", {}, "unknown:EIO", 2],
+        ["unreadable proc evidence wins over later ESRCH", "ESRCH", { unreadable: true }, "unknown:proc-unreadable", 1],
+        ["an observed live member wins over later ESRCH", "ESRCH", { live: true }, "alive", 1],
+      ]) {
+        const events = [];
+        const observedProcess = { kill(pid, signal) {
+          events.push(["kill", pid, signal]);
+          if (events.filter((row) => row[0] === "kill").length === 2 && second) { const e = Error(second); e.code = second; throw e; }
+        } };
+        const actual = new Function("process", "return (" + groupState.toString() + ");")(observedProcess);
+        const observed = actual(4242, {
+          readdirSync(path) { events.push(["proc", path]); if (shape.unreadable) throw Error("EACCES"); return shape.live ? ["4242"] : []; },
+          readFileSync(path) { events.push(["stat", path]); return stat(4242, "owned-control", "S", 4242); },
+        }, "linux");
+        const signals = events.filter((row) => row[0] === "kill");
+        const order = probes === 2 ? "kill,proc,kill" : shape.live ? "kill,proc,stat" : "kill,proc";
+        check("groupState: " + label, observed === expected && signals.length === probes &&
+          signals.every((row) => row[1] === -4242 && row[2] === 0) && events.map((row) => row[0]).join() === order,
+          JSON.stringify({ observed, events }));
+      }
       // a partial /proc read: one readable zombie of the group plus one entry that cannot be read
       const failing = (lines, bad, code) => ({
         readdirSync: () => [...Object.keys(lines), bad],

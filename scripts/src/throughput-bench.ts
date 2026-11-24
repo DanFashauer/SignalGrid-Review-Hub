@@ -654,6 +654,32 @@ function workerEntrySelfTest(): string[] {
   return failures;
 }
 
+/**
+ * Pure: what a run's collapse-judge reason means under `--host-starved=<mode>` (gate audit 2026-11-23). Only
+ * "host-starved" — a slot that never measured clean, cause undetermined — can become "report", and only in report
+ * mode; every other reason (a CLEAN collapse included) is "judged" by the rules that already apply, so report mode
+ * can never swallow a real collapse. Self-tested below with fixed inputs, so no host timing decides the proof.
+ */
+export function starvedDisposition(reason: string, mode: "fail" | "report"): "judged" | "report" | "fail" {
+  if (reason !== "host-starved") return "judged";
+  return mode === "report" ? "report" : "fail";
+}
+
+function starvedDispositionSelfTest(): string[] {
+  const cases: [string, "fail" | "report", ReturnType<typeof starvedDisposition>][] = [
+    ["host-starved", "report", "report"],
+    ["host-starved", "fail", "fail"],
+    ["collapse", "report", "judged"],
+    ["collapse", "fail", "judged"],
+    ["pass", "report", "judged"],
+    ["", "report", "judged"],
+    ["HOST-STARVED", "report", "judged"],
+  ];
+  return cases
+    .filter(([reason, mode, want]) => starvedDisposition(reason, mode) !== want)
+    .map(([reason, mode, want]) => `starvedDisposition(${JSON.stringify(reason)}, ${mode}) should be ${want}`);
+}
+
 async function main(): Promise<void> {
   const judge = await import("./throughput-judge.js");
   const workload = await loadWorkload();
@@ -669,12 +695,13 @@ async function main(): Promise<void> {
     ...determinismSelfTest(workload.SignalGridCore.demo(), workload).map((f) => `determinism gate: ${f}`),
     ...(await poolSelfTest()).map((f) => `worker pool: ${f}`),
     ...workerEntrySelfTest().map((f) => `worker entry: ${f}`),
+    ...starvedDispositionSelfTest().map((f) => `host-starved disposition: ${f}`),
   ];
   if (process.argv.includes("--self-test")) {
     for (const f of selfTestFailures) console.error(`FAIL: ${f}`);
     console.log(
       selfTestFailures.length === 0
-        ? `Throughput-bench self-test: collapse judge (${judge.RUN_FIXTURES.length} starved-pair and ${judge.POOLED_FIXTURES.length} pooled-rule fixtures, ${judge.MALFORMED_INPUTS} malformed inputs) and schedule (${judge.SCHEDULE_FIXTURES.length} scripted runs driven through the production retry loop) and determinism gate (${FIELD_MUTATIONS.length} single-field timed-window divergences fail, control passes, unclassified field refused) and worker pool (failure after readiness rejects the window and tears down, control resolves) and worker entry (strips cleanly under strip-only, parameter-property control rejected) classified correctly.`
+        ? `Throughput-bench self-test: collapse judge (${judge.RUN_FIXTURES.length} starved-pair and ${judge.POOLED_FIXTURES.length} pooled-rule fixtures, ${judge.MALFORMED_INPUTS} malformed inputs) and schedule (${judge.SCHEDULE_FIXTURES.length} scripted runs driven through the production retry loop) and determinism gate (${FIELD_MUTATIONS.length} single-field timed-window divergences fail, control passes, unclassified field refused) and worker pool (failure after readiness rejects the window and tears down, control resolves) and worker entry (strips cleanly under strip-only, parameter-property control rejected) and host-starved disposition (report mode reports only host-starved; a clean collapse stays judged) classified correctly.`
         : `Throughput-bench self-test FAILED: ${selfTestFailures.length} problem(s).`,
     );
     process.exitCode = selfTestFailures.length === 0 ? 0 : 1;
@@ -693,6 +720,13 @@ async function main(): Promise<void> {
   const durationMs = seconds * 1000;
 
   const inject = stringFlag("inject");
+  // Unknown values are refused, never read as "report": fail is the default and the strict side.
+  const hostStarvedFlag = stringFlag("host-starved") ?? "fail";
+  if (hostStarvedFlag !== "fail" && hostStarvedFlag !== "report") {
+    console.error(`Invalid --host-starved=${hostStarvedFlag}: expected "fail" (default, an isolated host) or "report" (a shared host).`);
+    process.exit(1);
+  }
+  const hostStarvedMode: "fail" | "report" = hostStarvedFlag;
   let lockBuffer: SharedArrayBuffer | null = null;
   let lockEveryWindow = false;
   let lockPair = 0;
@@ -884,6 +918,7 @@ async function main(): Promise<void> {
   console.log("");
 
   const failures: string[] = [];
+  const reportedStarved: string[] = [];
   const minSingle = Math.min(...singleRates);
   if (minSingle < FLOOR_OPS_PER_SEC) {
     failures.push(
@@ -896,6 +931,17 @@ async function main(): Promise<void> {
         verdict.judged.map((p) => `P${p.pair} ${Math.round(p.parallel)}/sec vs ${Math.round(p.reference)}/sec = ${p.ratio.toFixed(2)}x`).join(", ") +
         `; pooled ${verdict.pooledRatio.toFixed(2)}x). A clean window's collapse is never outvoted` +
         (verdict.starvedSlots.length > 0 ? `; P${verdict.starvedSlots.join(", P")} also never measured clean` : ""),
+    );
+  }
+  else if (parallelCollapseExercised && starvedDisposition(verdict.reason, hostStarvedMode) === "report") {
+    // --host-starved=report (gate audit 2026-11-23, docs/agent/GATE_AUDIT_2026-11-23.md): on a SHARED host a slot that
+    // never measured clean says the host was busy, not that the code is wrong — the same reason `test:load` reports its
+    // latency instead of asserting it. INCONCLUSIVE exits 3 (never 0, never a pass); a CLEAN collapsed pair, the floor
+    // and determinism above and below stay exit 1 in this mode.
+    reportedStarved.push(
+      `INCONCLUSIVE — host-starved (shared host, not judged): P${verdict.starvedSlots.join(", P")} never measured clean after ${verdict.remeasured} of ${judge.MAX_REMEASURES} re-measures` +
+        (verdict.judged.length > 0 ? `; clean pairs: ${verdict.judged.map((p) => `P${p.pair} ${p.ratio.toFixed(2)}x`).join(", ")}` : "; no clean pair") +
+        ". Fatal without --host-starved=report (an isolated host).",
     );
   }
   else if (parallelCollapseExercised && verdict.reason === "host-starved") {
@@ -964,12 +1010,20 @@ async function main(): Promise<void> {
         parentRuleFails: verdict.parentRuleFails,
         firstPairOnlyRuleFails: verdict.firstPairOnlyRuleFails,
         divergentTimedVerdicts: windows.reduce((a, x) => a + x.run.divergentOps, 0),
-        verdict: failures.length > 0 ? "fail" : "pass",
+        verdict: failures.length > 0 ? "fail" : reportedStarved.length > 0 ? "inconclusive" : "pass",
       }),
   );
   if (failures.length > 0) {
     for (const failure of failures) console.error(`FAIL: ${failure}.`);
     process.exitCode = 1;
+    return;
+  }
+  if (reportedStarved.length > 0) {
+    // Exit 3 = INCONCLUSIVE (owner ruling 2026-11-23, PR #2604): not a failure, and never exit 0, so nothing that
+    // reads exit codes as "passed" (DR-037) can count it. Preflight declares inconclusiveExit: 3 for this step.
+    for (const line of reportedStarved) console.log(line);
+    console.log("Floor and determinism held; scaling was NOT judged on this run — INCONCLUSIVE, not passed.");
+    process.exitCode = 3;
     return;
   }
   const best = verdict.judged.reduce<(typeof verdict.judged)[number] | null>((a, b) => (a === null || b.ratio > a.ratio ? b : a), null);

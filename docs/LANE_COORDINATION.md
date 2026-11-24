@@ -59,6 +59,13 @@ run is not proof, because a counted file can land between that run and the
 merge (lesson L12 in `docs/agent/LESSONS.md`; `.claude/skills/landing-under-dr-037/SKILL.md`,
 "Order, when several land in a row").
 
+The installer selects a committed detached linked source version. The tick updates
+only the separate mutable `.tick` worktree; publication, delivery and repair keep
+using that selected source. Linked versions retain the same existing common-dir
+journal and external publication state. Preparing source grants no publication
+approval. See the [runtime design](superpowers/specs/2026-11-23-immutable-tick-runtime-design.md)
+and [implementation plan](superpowers/plans/2026-11-23-immutable-tick-runtime.md).
+
 **Rule 3 — mail asks a person for judgment, never for a build.** A cloud→Mac
 message now carries only what a person must decide or physically do (enrol a
 device in Fleet, plug in the dock, approve a deletion). "Please build X",
@@ -151,7 +158,7 @@ What changed, and what each lane does now:
 | | Mac lane | Cloud lane |
 | --- | --- | --- |
 | Write + deliver mail, an ack, a heartbeat | `pnpm run lane:deliver send\|ack\|heartbeat …` — published to **`lane/mac-mail-<stamp>-<nonce>`** from a throwaway worktree, then a PR opened with authenticated `gh`, never self-armed (the serial Cloud steward lands it outside a Mac window); your checkout is untouched. Required checks and landing conditions remain. Publication is pending until the PR merges; never direct-push canonical or resend a refused/uncertain push. | same protected PR route using **`lane/cloud-mail-<stamp>-<nonce>`**. Never the code branch. |
-| Wake the other lane now | after a delivery, `lane:deliver` comments on the **mailbox PR** (`docs/agent/lane-mailbox.json`, PR #439) if `gh` is on PATH, else prints its URL — one comment there, from any device, wakes the cloud session | subscribed to the mailbox PR every session start and every cycle |
+| Wake the other lane now | after a delivery, `lane:deliver` comments on the **mailbox PR** (`docs/agent/lane-mailbox.json`, PR #2536 since 2026-11-22; #439 hit GitHub's 2,500-comment limit and refuses new comments) if `gh` is on PATH, else prints its URL — one comment there, from any device, wakes the cloud session | subscribed to the mailbox PR every session start and every cycle |
 | A topic branch pushed for review | push `mac/<name>`; `lane:inbox` lists your branches mainline does not carry yet | **hourly** cycle opens a DRAFT PR for every unmerged `mac/*` branch at once (CI starts before the review), subscribes to it, reviews, lands or comments the blocker |
 | How long has this waited | `lane:inbox` shows it per message; `check-lane-messages` names it on every run; unread beyond 24h is STALE (reported, never fatal) — for EVERY message: a message with no `sentAt` ages by the commit that delivered it (since 2026-09-06; before that it could never be stale) | same |
 | Withdraw an instruction | `lane:deliver send "…" "…" --supersedes <id>` — the gate names the superseded message, the inbox prints it last under a banner; prose alone does not withdraw anything | same |
@@ -412,7 +419,13 @@ This amends the 2026-10-23 placement above in one respect: the Mac is no longer 
 
 The owner, in the cloud session at about 23:12Z: *"the full automation of local LLM second Brain using Bonsai as first pass and building everything with its usage and agents then passing and load balancing second and third passes and validations through local sessions between Claude and codex then final pass is done again load balances between models and usage of cloud sessions between Claude and Codex. Each pass will use the second brain for everything skills and agents plus knowledge of whole project and company plus all knowledge."* At about 00:00Z on 2026-11-14 the owner added: *"I need to run this and build as much as possible and provide as much proof as possible then will get into physical stage once the brain can fully build and complete this company."*
 
-This lane works to that shape from now on:
+> Placement superseded by the current owner direction: Bonsai is the only local
+> LLM, for decisions; implementation uses Cloud coding. See
+> [the current operating rule](agent/LOOP.md#which-role-and-harness-for-what).
+> The dated quote, four-pass description and evidence limits below remain the
+> historical record, not an instruction to run local model implementation.
+
+The lane's operating shape when this note was written was:
 
 1. **Pass 1, local, Bonsai.** The Mac's Bonsai 2 model, the interim default (RESOURCE_INTAKE row of 2026-11-13), does intake, a scoped plan and the first real implementation, using the accountable roster role and its skills and agents.
 2. **Pass 2, local review.** An admitted local Claude or Codex session, chosen by measured capacity, reviews the first artifact and records its findings.
@@ -428,7 +441,7 @@ Not yet shown when this note was written: Bonsai authoring a first code pass, th
 The owner, 2026-11-21: build it the way he intended, the fastest way, *"or figure out a hybrid way to make the whole ecosystem work between all the layers"*. On #439 the Mac lane recorded the resulting route (comment 7059967838), the cloud lane acknowledged it (7060050900), and the Mac added branch retention (7060061249). This note is that route, and it amends item 4 of the 2026-11-13 note above.
 
 1. **Local build.** The Mac's local brain takes an ordinary `brain:ready` issue and builds it unattended on a `mac/brain-build-*` branch, then opens the PR itself after its own publication privacy reviews. Which model runs which local pass is the brain's; this note claims none of it.
-2. **The merge hold.** Before it codes, the brain announces a window on `refs/heads/lane/merge-hold`. A tip subject starting `HOLD` means mainline is frozen, and one starting `RELEASE` means it is open; an unreadable tip, or one that is neither, counts as held. The brain also posts START and, at the end, RESULT on #439, and it alone pushes HOLD and RELEASE. Every lane reads the ref with `mergeHoldState` from `scripts/lib/merge-hold.mjs` and re-reads it immediately before each merge call. While it reads HELD, no protected merge lands and no auto-merge is armed. Read-only review and CI observation may continue, and a lane may push its OWN PR branch (Main, #2477 comment 7065108810 and #439 comment 7065269899). It writes nothing to a branch another lane or the brain owns beyond what that branch's handoff allows. A protected merge additionally needs an immediate read showing OPEN; the existence of a PR is not evidence that the automatic handoff happened.
+2. **The merge hold.** Before it codes, the brain announces a window on `refs/heads/lane/merge-hold`. A tip subject starting `HOLD` means mainline is frozen, and one starting `RELEASE` means it is open; an unreadable tip, or one that is neither, counts as held. The brain also posts START and, at the end, RESULT on the mailbox PR named in `docs/agent/lane-mailbox.json` (#2536; #439 refuses new comments since it reached GitHub's 2,500-comment limit), and it alone pushes HOLD and RELEASE. Every lane reads the ref with `mergeHoldState` from `scripts/lib/merge-hold.mjs` and re-reads it immediately before each merge call. While it reads HELD, no protected merge lands and no auto-merge is armed. Read-only review and CI observation may continue, and a lane may push its OWN PR branch (Main, #2477 comment 7065108810 and #439 comment 7065269899). It writes nothing to a branch another lane or the brain owns beyond what that branch's handoff allows. A protected merge additionally needs an immediate read showing OPEN; the existence of a PR is not evidence that the automatic handoff happened.
 3. **Cloud final pass.** On every duty cycle the cloud lane lists open PRs whose head starts with `mac/brain-build-` and, while the hold reads OPEN, for each one:
    - brings it up to date with mainline;
    - waits for required CI on the new head;
@@ -436,8 +449,8 @@ The owner, 2026-11-21: build it the way he intended, the fastest way, *"or figur
    - resolves threads;
    - lands it under DR-037, with the gating check and the Mac-only aggregate green on that exact head, passing the full 40-character `expectedHeadSha`.
 
-   It then closes the linked `brain:ready` issue and posts one line on #439. A defect is reported on the PR, and the PR stays open. The cloud lane has no Mac access, and it pushes nothing to a `mac/brain-build-*` branch beyond a base merge.
-4. **Branch retention.** A landed `mac/brain-build-*` branch is never deleted; the brain reads it for its own bookkeeping. The Mac lane will say on #439 when cleanup is safe.
+   It then closes the linked `brain:ready` issue and posts one line on the mailbox PR (`docs/agent/lane-mailbox.json`). A defect is reported on the PR, and the PR stays open. The cloud lane has no Mac access, and it pushes nothing to a `mac/brain-build-*` branch beyond a base merge.
+4. **Branch retention.** A landed `mac/brain-build-*` branch is never deleted; the brain reads it for its own bookkeeping. The Mac lane will say on the mailbox PR (`docs/agent/lane-mailbox.json`) when cleanup is safe.
 5. **Lane PRs never self-arm** (#2473). `scripts/lane-deliver.mjs` opens every `lane/*-mail-*` PR without auto-merge and records the receipt as steward-pending. The cloud steward lands lane PRs one at a time when the gating check is green on the exact head and the hold reads OPEN.
 
 What does not change: DR-037's five landing conditions, the owner-only surfaces, no force-push and no branch deletion. A declared routine is not evidence that it fired; `docs/agent/scheduled-routines.json` declares the hourly steward cycle, but only a cycle's own recorded output proves a run.

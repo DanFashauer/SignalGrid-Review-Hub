@@ -7,9 +7,12 @@
   "need": "Mac lane: confirm the launchd tick is running and its heartbeat delivery lands (or say why it cannot); clear this hand when a fresh mac-lane-tick heartbeat is on mainline.",
   "whoCanUnblock": "mac lane",
   "domain": "",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
   "covers": [
     "heartbeat:mac-lane-tick"
-  ]
+  ],
+  "resolvedAt": "2026-11-24T00:07:18.324Z",
+  "resolvedBy": "cloud",
+  "resolution": "fresh mac-lane-tick heartbeat on mainline: artifacts/agent-heartbeats/mac-lane-tick.json firedAt 2026-11-23T22:26:35.194Z, landed via #2630 at 9b690a3e; raised-hands --check reports this heartbeat's stall no longer measured"
 }

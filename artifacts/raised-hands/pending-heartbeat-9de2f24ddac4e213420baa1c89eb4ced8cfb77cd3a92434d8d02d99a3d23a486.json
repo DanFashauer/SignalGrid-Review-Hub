@@ -7,7 +7,10 @@
   "need": "Cloud lane: inspect the current PR checks and source, then repair or land only through the existing protected review/CI route. This hand does not authorize resending, reposting or closing the original attempt.",
   "whoCanUnblock": "cloud lane",
   "domain": "lane",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
-  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2546"
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2546",
+  "resolvedAt": "2026-11-24T00:12:00Z",
+  "resolvedBy": "cloud",
+  "resolution": "PR #2546 merged 2026-11-22T18:21:40Z as eb1a704da08168a816a335db2fa7d430595703a6 through the protected review/CI route; its topic commit cbc62407208d438c3a23e5bc053c69cf43d1f486 is an ancestor of SignalGrid_Alpha (checked 2026-11-24 against 9b690a3e). Original attempt left as is; nothing resent or reposted."
 }

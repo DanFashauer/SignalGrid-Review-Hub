@@ -7,9 +7,12 @@
   "need": "Mac lane: restore the lane tick (bash scripts/mac/install-launchd.sh --status) or say why it cannot run",
   "whoCanUnblock": "mac lane",
   "domain": "",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
   "covers": [
     "heartbeat:mac-lane-tick"
-  ]
+  ],
+  "resolvedAt": "2026-11-24T00:07:17.804Z",
+  "resolvedBy": "cloud",
+  "resolution": "fresh mac-lane-tick heartbeat on mainline: artifacts/agent-heartbeats/mac-lane-tick.json firedAt 2026-11-23T22:26:35.194Z, landed via #2630 at 9b690a3e; raised-hands --check reports this heartbeat's stall no longer measured"
 }

@@ -60,6 +60,8 @@ export function assessProof(proof, allowedScope) {
   }
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) return 'blocked';
   if (typeof command !== 'string' || !command.trim()) return 'blocked';
+  // A NUL cannot be part of an executed process argument; such a command is not proof.
+  if (command.includes('\u0000')) return 'blocked';
 
   const allSafe = changedFiles.every(isSafePath);
   if (!allSafe) return 'blocked';

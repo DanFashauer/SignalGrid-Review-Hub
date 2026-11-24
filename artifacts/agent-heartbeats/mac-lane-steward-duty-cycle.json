@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T11:24:58.909Z",
-  "result": "acted: landed #2599 at 9faa6dfe (10:35Z; carried #2601 #2593 #2608 + 7 PRs, closed 10 as superseded); re-gated #2604 on 9faa6dfe (pf 0, br 0) | Mac tick last firedAt 2026-11-22T16:02:30Z (stale, raised hand on mainline); live-evidence 2026-11-22T09:54Z; hold OPEN RELEASE 0347e16e; Mac brain stalled on host memory pressure (owner informed)"
+  "firedAt": "2026-11-23T18:26:04.976Z",
+  "result": "18:25Z: hold OPEN (RELEASE 0347e16e 07:38:43Z, 10h47m); brain IDLE 647 min, oldest ready #2065; Mac tick firedAt on mainline 13:23:35Z (newer tick heartbeat #2619 rides #2621); live evidence 2026-11-22T09:54Z (<3d); landed #2620; #2621 re-gating ac92d05f after base move; owner not escalated (brain-side cause named by Main)."
 }

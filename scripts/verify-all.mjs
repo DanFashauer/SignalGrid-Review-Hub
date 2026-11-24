@@ -102,6 +102,7 @@ import { fileURLToPath } from "node:url";
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
 import { attestedNativeSteps, readAttestation } from "./lib/native-build-attestation.mjs";
 import { isIgnoredUntracked } from "./lib/untracked-ignore.mjs";
+import { readStepReports } from "./lib/preflight-verdict.mjs";
 // The proof/step roster a green run COVERS, and the per-proof source-fingerprint
 // derivation, read through the SAME functions the binding gate and the readiness
 // figure use — one reading, so the roster and digests the evidence records cannot
@@ -510,10 +511,17 @@ if (emitEvidence) {
         // so every registered proof/step passed — EXCEPT a proof that skips
         // itself when an env var is unset (a green run cannot distinguish that
         // from a pass; listed, never counted) or a step this machine's toolchain
-        // structurally excludes (see nativeBuildExclusion at the top of this
-        // file; listed in `stepsExcluded`, never counted either).
+        // structurally excludes, or a diagnostic declaration that can report
+        // without verifying (listed in `stepsExcluded`, never counted either).
         proofs: (() => {
           const selfSkipping = liveSelfSkipping(repoRoot);
+          const preflightStepsReg = registeredSteps(readFileSync(resolve(repoRoot, "scripts/preflight.mjs"), "utf8"));
+          // Metadata only: executes no gate and starts no qualification. Derive the
+          // diagnostic declarations from the same runtime STEPS objects, not source regex.
+          const stepListing = spawnSync(process.execPath, [resolve(repoRoot, "scripts/preflight.mjs"), "--list-steps"], { cwd: repoRoot, encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 });
+          if (stepListing.status !== 0) throw new Error("preflight evidence: cannot read step metadata");
+          const stepReports = readStepReports(stepListing.stdout, preflightStepsReg);
+          const diagnosticProofs = new Set([...stepReports.values()].filter((row) => row.reportOnly || row.selfSkipsWithout).flatMap((row) => [...registeredProofs(`{ cmd: ${JSON.stringify(row.cmd)} }`)]));
           const registered = new Set([
             ...registeredProofs(readFileSync(resolve(repoRoot, "scripts/preflight.mjs"), "utf8")),
             ...registeredProofs(readFileSync(resolve(repoRoot, "scripts/verify-breadth.mjs"), "utf8")),
@@ -524,7 +532,7 @@ if (emitEvidence) {
           const pkgDirs = workspacePackageDirs(repoRoot);
           const passed = {};
           for (const name of [...registered].sort()) {
-            if (selfSkipping.has(name)) continue;
+            if (selfSkipping.has(name) || diagnosticProofs.has(name)) continue;
             const relPath = files.get(name);
             // A proof this cannot resolve to a file still passed (the run was
             // green), but its currency can never be VERIFIED against source —
@@ -534,22 +542,23 @@ if (emitEvidence) {
             const sourceDigest = relPath ? proofSourceDigest(repoRoot, relPath, pkgDirs) : null;
             passed[name] = { status: "passed", manifestFingerprint: manifest.fingerprint, reviewHubCommit, sourceDigest };
           }
-          const preflightStepsReg = registeredSteps(readFileSync(resolve(repoRoot, "scripts/preflight.mjs"), "utf8"));
           const steps = {};
           const stepsExcluded = [];
           for (const [name, info] of preflightStepsReg) {
+            // Diagnostic and self-skipping declarations cannot be certified by
+            // an aggregate exit0, even when they also have a native attestation.
+            if (info.selfSkipsWithout || stepReports.get(name).selfSkipsWithout || stepReports.get(name).reportOnly) { stepsExcluded.push(name); continue; }
             if (info.needsNativeBuild && preflightNative.excluded) {
               if (!attestedSet.has(name)) { stepsExcluded.push(name); continue; }
               steps[name] = { status: "passed", manifestFingerprint: manifest.fingerprint, sourceDigest: stepSourceDigest(repoRoot, name, pkgDirs), attestedBy: "native-build-attestation/v1 (Linux VM on this tree)" };
               continue;
             }
-            if (info.selfSkipsWithout) { stepsExcluded.push(name); continue; } // green cannot say it ran
             steps[name] = { status: "passed", manifestFingerprint: manifest.fingerprint, sourceDigest: stepSourceDigest(repoRoot, name, pkgDirs) };
           }
           return {
-            recordedFrom: "scripts/preflight.mjs + scripts/verify-breadth.mjs STEPS at mint time; both lanes green",
+            recordedFrom: "scripts/preflight.mjs + scripts/verify-breadth.mjs STEPS at mint time; both lanes green; diagnostic declarations excluded",
             passed,
-            notRecorded: [...registered].filter((n) => selfSkipping.has(n)).sort(),
+            notRecorded: [...registered].filter((n) => selfSkipping.has(n) || diagnosticProofs.has(n)).sort(),
             steps,
             stepsExcluded: stepsExcluded.sort(),
           };

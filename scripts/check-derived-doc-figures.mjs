@@ -752,6 +752,16 @@ export const SWEEP_EXEMPT = [
       "it absorbs nothing again — count 0, kept as a trip-wire should the figure return to 148 or 154.",
   },
   {
+    doc: "docs/agent/EVIDENCE.md",
+    near: /stayed green \(auditor: 157/,
+    count: 1,
+    reason:
+      "a dated review record: '157/157' is the ASSERTION total one proof printed with a guard deleted, not the " +
+      "number of proof:* scripts. It collides with the derived figure only while that figure is 157 " +
+      "(proof:live-keycloak-access-governance, row 17b, revived 2026-11-23). Rewriting a quoted run would falsify " +
+      "the record; drops to 0 when the figure moves, and the count must follow.",
+  },
+  {
     doc: "docs/agent/ORG_SELF_EVALUATION_2026-09-12.md",
     near: /154 `-- self-skipping proofs/,
     count: 0,

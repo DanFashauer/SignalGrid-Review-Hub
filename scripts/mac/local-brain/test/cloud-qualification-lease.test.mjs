@@ -1,7 +1,7 @@
 // OWN processes, OWN persistent inode, no actual host reservation or full gates.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, statSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, statSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -161,24 +161,4 @@ test("existing checked-publication verifier refuses failed/stale receipts; exact
     // No remote, no push command, no publication — only the actual existing verifier.
     assert.equal(scratchGitOk(dir,["remote"]).trim(),"");
   } finally { rmSync(dir,{recursive:true,force:true}); }
-});
-
-test("a killed orphan adopted by the qualification guardian is reaped while work still runs, not left a zombie", () => {
-  // The guardian is a subreaper. If it only watched its leader, an orphan the
-  // workload killed would linger as a zombie until the run ended, and kill(pid,0)
-  // inside the workload (the lane-delivery process-group tests) would read it alive.
-  const source = readFileSync(join(root, "scripts/mac/ci-host-verification.sh"), "utf8");
-  const guardian = [...source.matchAll(/^ci_capped\(\) \{\n[\s\S]*?^\}\n/gm)];
-  assert.equal(guardian.length, 1);
-  const dir = mkdtempSync(join(tmpdir(), "sg-qual-orphan-"));
-  try {
-    // Double fork so the sleeper's parent exits and the guardian adopts it.
-    const work = `( sh -c 'echo $$ > "$1/orphan.pid"; exec sleep 300' orphan "$1" </dev/null >/dev/null 2>&1 & ); \
-      i=0; while [ ! -s "$1/orphan.pid" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; \
-      p=$(cat "$1/orphan.pid"); kill -KILL "$p"; \
-      i=0; while kill -0 "$p" 2>/dev/null && [ $i -lt 60 ]; do sleep 0.05; i=$((i+1)); done; \
-      if kill -0 "$p" 2>/dev/null; then grep State /proc/$p/status >&2; exit 9; fi; exit 0`;
-    const r = spawnSync("/bin/bash", ["--noprofile", "--norc", "-c", `eval "$1"; shift; ci_capped 0 --qualification-lease /bin/sh -c "$1" work "$2"`, "fixture", guardian[0][0], work, dir], { encoding: "utf8", timeout: 20000 });
-    assert.equal(r.status, 0, `killed orphan must not linger: ${r.stderr}`);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

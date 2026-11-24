@@ -318,6 +318,9 @@ test('a Cloud Codex implementation may choose its own model but must name it: mi
   assert.equal(rec.model, 'codex-own-choice', 'the receipt records the model the worker named');
 });
 
+
+// Carry #2553 strict host predicate coverage. Its older public-coding fallback
+// expectation is superseded by the bound Bonsai-decision prerequisite.
 // Host fitness (owner, 2026-11-22: the Mac ran at 91-95% swap while builds stopped as "model call failed").
 test('local LLM is available only on a fit host with no operator opt-out: pressure, critical, unknown and a missing verdict all read unavailable', () => {
   assert.equal(localLlmAvailableFor({ hostVerdict: 'ok' }), true);
@@ -345,4 +348,23 @@ test('a starved host gives no Bonsai decision: public and private tasks both sto
       assert.ok(!calls.some(([lane]) => lane === 'cloud-build'), 'no decision means no Cloud coding either');
     }
   }
+});
+
+test('a starved host refuses required Bonsai decisions and starts no public or private coding', () => {
+  const avail = localLlmAvailableFor({ hostVerdict: 'pressure' });
+  const calls = [];
+  const pub = runNext(base(withCloudBuild(calls), { tasks: queue({ privacy: 'public' }), localLlmAvailable: avail }));
+  assert.equal(pub.status, 'hand');
+  assert.match(pub.why, /Bonsai decision/);
+  assert.ok(!calls.some(([lane]) => lane === 'local-llm'), 'the local LLM is never called on a starved host');
+  assert.equal(calls.length, 0, 'Cloud coding never bypasses the required unavailable decision');
+  const calls2 = [];
+  const priv = runNext(base(withCloudBuild(calls2), { tasks: queue({ privacy: 'private' }), localLlmAvailable: avail }));
+  assert.equal(priv.status, 'hand');
+  assert.ok(!calls2.some(([lane]) => lane === 'local-llm' || lane === 'cloud-build'), 'a private task neither runs locally nor leaves the Mac');
+  assert.equal(calls2.length, 0);
+  const healthy = [];
+  const admitted = runNext(base(withCloudBuild(healthy), { tasks: queue({ privacy: 'public' }), localLlmAvailable: localLlmAvailableFor({ hostVerdict: 'ok' }) }));
+  assert.equal(admitted.status, 'handed-to-cloud');
+  assert.deepEqual(healthy.slice(0, 2).map(([lane]) => lane), ['local-llm', 'cloud-build'], 'a healthy host permits decisions, then Cloud implementation');
 });

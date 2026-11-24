@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, constants, fstatSync, openSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -463,7 +463,7 @@ function heartbeatFixture({ age = 30, result = "quiet", dry = false,
   const declarations = tick.split("\n").filter((line) => /^(QUIET_HEARTBEAT_MIN|HB_[A-Z_]+|ESTATE_RESULT)=/.test(line)).join("\n");
   const quote = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
   return { root, runTick(body = "heartbeat") {
-    const script = `set -u\nREPO_ROOT=${quote(root)}\nRECORD_DIR=${quote(cache)}\n${declarations}\nSTAMP=20261030T010000Z\nDRY=${dry ? 1 : 0}\nRESULT=${quote(result)}\nDELIVERY_RC=${deliveryCode}\nESTATE_RC=0\nESTATE_OUTPUT='estate: 0 open ()'\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\ngh(){ return 0; }\nnode(){ if [ "$1" = scripts/lane-deliver.mjs ]; then if [ "$2" = readback ]; then printf 'readback\\n' >> "$FIXTURE_READBACK_LOG"; if [ "\${READBACK_RC:-$DELIVERY_RC}" = 0 ]; then printf 'canonical fixture merge verified\\n'; else printf 'original fixture PR still pending or unavailable\\n'; fi; return "\${READBACK_RC:-$DELIVERY_RC}"; fi; printf '%s\\n' "$*" >> ${quote(deliveries)}; for _arg in "$@"; do if [ "\${_want_receipt:-0}" = 1 ]; then printf '{"fixtureSubmission":true,"target":"lane/mac-mail-20261030-010000Z-0123456789ab","head":"cccccccccccccccccccccccccccccccccccccccc","blobs":[]}\\n' > "$_arg"; _want_receipt=0; fi; if [ "$_arg" = --receipt ]; then _want_receipt=1; fi; done; printf 'untrusted fixture output: exit_code=0\\n'; return "$DELIVERY_RC"; elif [ "$1" = scripts/mac/estate-queue.mjs ]; then printf '%s\\n' "$ESTATE_OUTPUT"; return "$ESTATE_RC"; else "$FIXTURE_NODE" "$@"; fi; }\n${recordHelper}\n${heartbeat}\nrun_estate(){\n${estate}\n}\n${body}\ntrue\n`;
+    const script = `set -u\nREPO_ROOT=${quote(root)}\nEXECUTION_ROOT=${quote(root)}\nRECORD_DIR=${quote(cache)}\n${declarations}\nSTAMP=20261030T010000Z\nDRY=${dry ? 1 : 0}\nRESULT=${quote(result)}\nDELIVERY_RC=${deliveryCode}\nESTATE_RC=0\nESTATE_OUTPUT='estate: 0 open ()'\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\ngh(){ return 0; }\nnode(){ if [ "$1" = "$EXECUTION_ROOT/scripts/lane-deliver.mjs" ]; then if [ "$2" = readback ]; then printf 'readback\\n' >> "$FIXTURE_READBACK_LOG"; if [ "\${READBACK_RC:-$DELIVERY_RC}" = 0 ]; then printf 'canonical fixture merge verified\\n'; else printf 'original fixture PR still pending or unavailable\\n'; fi; return "\${READBACK_RC:-$DELIVERY_RC}"; fi; printf '%s\\n' "$*" >> ${quote(deliveries)}; for _arg in "$@"; do if [ "\${_want_receipt:-0}" = 1 ]; then printf '{"fixtureSubmission":true,"target":"lane/mac-mail-20261030-010000Z-0123456789ab","head":"cccccccccccccccccccccccccccccccccccccccc","blobs":[]}\\n' > "$_arg"; _want_receipt=0; fi; if [ "$_arg" = --receipt ]; then _want_receipt=1; fi; done; printf 'untrusted fixture output: exit_code=0\\n'; return "$DELIVERY_RC"; elif [ "$1" = scripts/mac/estate-queue.mjs ]; then printf '%s\\n' "$ESTATE_OUTPUT"; return "$ESTATE_RC"; else "$FIXTURE_NODE" "$@"; fi; }\n${recordHelper}\n${heartbeat}\nrun_estate(){\n${estate}\n}\n${body}\ntrue\n`;
     return bashNoRc(["-c", script], { cwd: root,
       env: { PATH: join(root, "bin") + ":/usr/bin:/bin", HOME: process.env.HOME, LANG: "C", FIXTURE_NODE:process.execPath, FIXTURE_READBACK_LOG:readbacks }, encoding: "utf8", timeout: 10000 });
   }, deliveries: () => linesOrNone(deliveries), readbacks: () => linesOrNone(readbacks) };
@@ -564,7 +564,7 @@ function objectiveCaller(rc) {
 import {lstatSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {createHash} from 'node:crypto';
-const deliveryRecordDirectory=()=>${JSON.stringify(join(root,'node_modules'))};const retryHead=(_dir,name)=>name,setAsideRefusedAttempt=()=>null; // no refused (1/2) attempts in this fixture\nconst ROOT=${JSON.stringify(root)},STATE_REL='state.json',STAMP_REL='node_modules/.sg-objective-loop-last.json';
+const deliveryRecordDirectory=()=>${JSON.stringify(join(root,'node_modules'))};const retryHead=(_dir,name)=>name,setAsideRefusedAttempt=()=>null; // no refused (1/2) attempts in this fixture\nconst ROOT=${JSON.stringify(root)},SOURCE_ROOT=${JSON.stringify(root)},STATE_REL='state.json',STAMP_REL='node_modules/.sg-objective-loop-last.json';
 const calls=[];
 function spawnSync(_cmd,args){if(args[0].endsWith('/scripts/lane-deliver.mjs')){calls.push(1);return {status:${rc},stdout:'fixture raw output',stderr:''};}if(args[0].endsWith('/scripts/lib/lane-repair.mjs')&&['repair-status','request'].includes(args[1]))return {status:0,stdout:'fixture DATA only',stderr:''};throw Error('unexpected fixture operation');}
 ${objectiveEmitterFixtureSource(source)}
@@ -743,8 +743,8 @@ control("a hardlinked heartbeat pointer cannot truncate its other inode name",{t
 {
  const source=readFileSync(join(ROOT,"scripts/mac/lane-tick.sh"),"utf8"),start=source.indexOf('LOOP_VERDICT="not run"'),end=source.indexOf('# ── d. deliver results',start);
  try{
-  assert.ok(start>=0&&end>start);const script=`set -u\nDRY=0\nsay(){ printf '%s\\n' "$1"; }\nnode(){ printf '%s\\n' 'objective-loop: fixture — summary' 'RAISED HAND: original delivery held' 'WARN fixture terminal recording failed'; return 0; }\n${source.slice(start,end)}\n`;
-  const r=bashNoRc(['-c',script],{encoding:'utf8',env:{PATH:'/usr/bin:/bin'}});assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/RAISED HAND: original delivery held/);assert.match(r.stdout,/WARN fixture terminal recording failed/);
+  assert.ok(start>=0&&end>start);const script=`set -u\nEXECUTION_ROOT="$FIXTURE_EXECUTION_ROOT"\nTICK_WT="$FIXTURE_WORK_ROOT"\nDRY=0\nsay(){ printf '%s\\n' "$1"; }\nnode(){ printf '%s\\n' 'objective-loop: fixture — summary' 'RAISED HAND: original delivery held' 'WARN fixture terminal recording failed'; return 0; }\n${source.slice(start,end)}\n`;
+  const r=bashNoRc(['-c',script],{encoding:'utf8',env:{PATH:'/usr/bin:/bin',FIXTURE_EXECUTION_ROOT:ROOT,FIXTURE_WORK_ROOT:ROOT+'.tick'}});assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/RAISED HAND: original delivery held/);assert.match(r.stdout,/WARN fixture terminal recording failed/);
   passed++;console.log('PASS successful objective summary preserves its held-delivery warnings');
  }catch(e){failed++;console.error('FAIL successful objective warning visibility: '+e.message);}
 }
@@ -763,12 +763,19 @@ function setup(){const parent=mkdtempSync(join(tmpdir(),'sg-shared-record-test-'
  return {parent,root,linked};
 }
 function check(label,fn){const f=setup();try{fn(f);passed++;console.log('PASS '+label)}catch(e){failed++;console.error('FAIL '+label+': '+e.message)}finally{rmSync(f.parent,{recursive:true,force:true})}}
+// Execute the actual startup mode selection, with fixture roots supplied separately.
+function recordStoreStartup(tick){
+ const assignments=tick.split("\n").filter(line=>line.startsWith("RECORD_DIR="));assert.equal(assignments.length,1,"one actual startup store assignment");
+ const start=tick.indexOf("_record_mode=ensure\n"),assignment=tick.indexOf(assignments[0],start);
+ assert.ok(start>=0&&assignment>start,"actual runtime store-mode selection required");
+ return tick.slice(start,assignment+assignments[0].length);
+}
 function heartbeat(f,cwd){mkdirSync(join(cwd,'node_modules'),{recursive:true});const tick=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8');
  const start=tick.indexOf('heartbeat() {'),end=tick.indexOf('\n}\n',start)+3,ws=tick.indexOf('tick_record() {'),we=tick.indexOf('\nJS\n}\n',ws)+7;
  assert.ok(start>=0&&end>start&&ws>=0&&we>ws);
  const declarations=tick.split('\n').filter(l=>/^(QUIET_HEARTBEAT_MIN|HB_[A-Z_]+|ESTATE_RESULT)=/.test(l)).join('\n');
- const assignments=tick.split("\n").filter(line=>line.startsWith("RECORD_DIR="));assert.equal(assignments.length,1,"one actual startup store assignment");
- const script=`set -u\nREPO_ROOT=${q(cwd)}\n${assignments[0]}\n${declarations}\nSTAMP=20261031T010000Z\nDRY=0\nRESULT=quiet\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\nnode(){ if [ "$1" = scripts/lane-deliver.mjs ]; then if [ "$2" = readback ]; then return 4; fi; printf 'mutation\\n' >> "$FIXTURE_CALLS"; for _arg in "$@"; do if [ "\${want:-0}" = 1 ]; then printf '{"fixture":true}\\n' > "$_arg"; want=0; fi; if [ "$_arg" = --receipt ]; then want=1; fi; done; return 0; else "$FIXTURE_NODE" "$@"; fi; }\n${tick.slice(ws,we)}\n${tick.slice(start,end)}\nheartbeat\ntrue\n`;
+ const startup=recordStoreStartup(tick);
+ const script=`set -u\nREPO_ROOT=${q(cwd)}\nEXECUTION_ROOT=${q(f.root)}\nTICK_RUNTIME_KIND=mutable\n${startup}\n${declarations}\nSTAMP=20261031T010000Z\nDRY=0\nRESULT=quiet\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\nnode(){ if [ "$1" = "$EXECUTION_ROOT/scripts/lane-deliver.mjs" ]; then if [ "$2" = readback ]; then return 4; fi; printf 'mutation\\n' >> "$FIXTURE_CALLS"; for _arg in "$@"; do if [ "\${want:-0}" = 1 ]; then printf '{"fixture":true}\\n' > "$_arg"; want=0; fi; if [ "$_arg" = --receipt ]; then want=1; fi; done; return 0; else "$FIXTURE_NODE" "$@"; fi; }\n${tick.slice(ws,we)}\n${tick.slice(start,end)}\nheartbeat\ntrue\n`;
  const r=run('/bin/bash',['-c',script],cwd,{FIXTURE_NODE:process.execPath,FIXTURE_CALLS:join(f.parent,'calls')});assert.equal(r.status,0,r.stderr);
 }
 function calls(f){return readFileSync(join(f.parent,'calls'),'utf8').trim().split('\n').length}
@@ -776,7 +783,7 @@ check('pending heartbeat is one chain across primary and linked tick worktree',f
 check('removing both node_modules cannot erase a pending heartbeat fence',f=>{heartbeat(f,f.root);rmSync(join(f.root,'node_modules'),{recursive:true});heartbeat(f,f.root);assert.equal(calls(f),1)});
 for(const purge of [false,true])check('one escalation across '+(purge?'dependency purge':'linked checkouts'),f=>{
  const source=readFileSync(join(ROOT,'scripts/objective-loop.mjs'),'utf8');
- const harness=join(f.parent,'objective.mjs');writeFileSync(harness,`import {lstatSync,mkdirSync,readFileSync,readdirSync,renameSync,rmSync,writeFileSync} from 'node:fs';import {dirname,join} from 'node:path';import {createHash,randomBytes} from 'node:crypto';import {deliveryRecordDirectory,retryHead,setAsideRefusedAttempt} from ${JSON.stringify('file://'+join(f.root,'scripts/lib/lane-attempt-store.mjs'))};\nlet ROOT=${JSON.stringify(f.root)};const STATE_REL='state.json',STAMP_REL='node_modules/stamp.json';let calls=0;function spawnSync(_cmd,args){if(args[0].endsWith('/scripts/lane-deliver.mjs')){calls++;return {status:3,stdout:'raw fixture',stderr:''}}if(args[0].endsWith('/scripts/lib/lane-repair.mjs')&&['repair-status','request'].includes(args[1]))return {status:0,stdout:'fixture DATA only',stderr:''};throw Error('unexpected fixture operation')}\n${objectiveEmitterFixtureSource(source)}\nconst state={decisionAddress:'d',derivedAt:'2026-10-31T01:00:00Z',queue:[],escalations:[{id:'same-source-escalation',clears:'cloud',asks:'repair'}],criteria:[],tasks:[],verdict:'building'};emit(state,{write:true,deliver:true});rmSync(join(ROOT,STATE_REL),{force:true});${purge?"rmSync(join(ROOT,'node_modules'),{recursive:true,force:true});":"ROOT="+JSON.stringify(f.linked)+";"}emit(state,{write:true,deliver:true});console.log(calls);`);
+ const harness=join(f.parent,'objective.mjs');writeFileSync(harness,`import {lstatSync,mkdirSync,readFileSync,readdirSync,renameSync,rmSync,writeFileSync} from 'node:fs';import {dirname,join} from 'node:path';import {createHash,randomBytes} from 'node:crypto';import {deliveryRecordDirectory,retryHead,setAsideRefusedAttempt} from ${JSON.stringify('file://'+join(f.root,'scripts/lib/lane-attempt-store.mjs'))};\nconst SOURCE_ROOT=${JSON.stringify(f.root)};let ROOT=${JSON.stringify(f.root)};const STATE_REL='state.json',STAMP_REL='node_modules/stamp.json';let calls=0;function spawnSync(_cmd,args){if(args[0].endsWith('/scripts/lane-deliver.mjs')){calls++;return {status:3,stdout:'raw fixture',stderr:''}}if(args[0].endsWith('/scripts/lib/lane-repair.mjs')&&['repair-status','request'].includes(args[1]))return {status:0,stdout:'fixture DATA only',stderr:''};throw Error('unexpected fixture operation')}\n${objectiveEmitterFixtureSource(source)}\nconst state={decisionAddress:'d',derivedAt:'2026-10-31T01:00:00Z',queue:[],escalations:[{id:'same-source-escalation',clears:'cloud',asks:'repair'}],criteria:[],tasks:[],verdict:'building'};emit(state,{write:true,deliver:true});rmSync(join(ROOT,STATE_REL),{force:true});${purge?"rmSync(join(ROOT,'node_modules'),{recursive:true,force:true});":"ROOT="+JSON.stringify(f.linked)+";"}emit(state,{write:true,deliver:true});console.log(calls);`);
  const r=run(process.execPath,[harness],f.root);assert.equal(r.status,0,r.stderr);assert.equal(Number(r.stdout.trim()),1);
 });
 
@@ -799,6 +806,11 @@ check('store marker with a different dev but the same inode is accepted (reboot)
  const {module,directory,rewrite}=rebootFixture(f);
  rewrite(directory+'.json',v=>{v.dev+=1;});
  const r=run(process.execPath,[module,'path',f.root],f.root);assert.equal(r.status,0,r.stderr);assert.equal(r.stdout.trim(),directory);
+});
+for(const dev of [null,true,'1',-1,{},[]])check('persisted store marker rejects malformed device '+JSON.stringify(dev),f=>{
+ const {module,directory,rewrite}=rebootFixture(f);
+ rewrite(directory+'.json',v=>{v.dev=dev;});
+ const r=run(process.execPath,[module,'path',f.root],f.root);assert.notEqual(r.status,0,'ignored device values must retain their integer shape');
 });
 check('store marker with a different inode is still refused',f=>{
  const {module,directory,rewrite}=rebootFixture(f);
@@ -827,8 +839,8 @@ check('the live tick initializes a never-initialized record store instead of exi
  const module=join(f.root,'scripts/lib/lane-attempt-store.mjs');
  const directory=run(process.execPath,[module,'path',f.root],f.root).stdout.trim();assert.ok(directory);
  rmSync(directory+'.json');rmSync(directory,{recursive:true});
- const line=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8').split('\n').find(l=>l.startsWith('RECORD_DIR='));
- const r=run('/bin/bash',['-c',`set -u\nREPO_ROOT=${q(f.linked)}\n${line}\nprintf '%s' "$RECORD_DIR"\n`],f.linked);
+ const startup=recordStoreStartup(readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8'));
+ const r=run('/bin/bash',['-c',`set -u\nREPO_ROOT=${q(f.linked)}\nEXECUTION_ROOT=${q(f.root)}\nTICK_RUNTIME_KIND=mutable\n${startup}\nprintf '%s' "$RECORD_DIR"\n`],f.linked);
  assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,directory);
  assert.equal(run(process.execPath,[module,'tick-guard',f.root],f.root).status,0,'a usable tick guard exists after recovery');
 });
@@ -1054,11 +1066,25 @@ function leaseContext(f){
  const source=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8');
  const a=source.indexOf('# ── one tick at a time'),b=source.indexOf('# An UNCHANGED tick',a);assert.ok(a>=0&&b>a);
  const preload=join(f.parent,'ownership-gate.cjs');
- // Instrument only the boundary BEFORE a real source write. Kernel flock and
- // every filesystem operation/decision remain actual. One gate spans the
- // synchronous helper processes of this single Bash invocation.
- writeFileSync(preload,`const fs=require('node:fs'),open=fs.openSync,write=fs.writeFileSync,close=fs.closeSync;
+ // Instrument the existing owned write gates and, only for named P7 cases,
+ // the observed stat metadata boundary. Filesystem I/O, kernel flock and child
+ // waits remain real; synthetic device values are not a live-volume observation.
+ writeFileSync(preload,`const fs=require('node:fs'),open=fs.openSync,write=fs.writeFileSync,close=fs.closeSync,stat=fs.fstatSync,named=fs.lstatSync,cp=require('node:child_process'),spawn=cp.spawnSync;
  const store=process.env.TICK_TEST_STORE+'/',mode=process.env.TICK_TEST_GATE_MODE;
+ const directory=process.env.TICK_TEST_STORE,guard=directory+'/tick.guard',identity=process.env.TICK_TEST_IDENTITY,watched=new Set();
+ let replaced=false,announced=false;
+ const acquiring=process.argv[2]==='tick-acquire';
+ function announce(event){if(!announced){announced=true;fs.writeSync(4,JSON.stringify({event})+'\\n')}}
+ function otherDevice(st){st.dev+=1;return st}
+ // Synthetic metadata ONLY at the actual fs boundary. The actual guard consumer,
+ // canonical files, inherited FD and kernel flock/child waits remain real.
+ fs.fstatSync=function(fd,...v){const st=Reflect.apply(stat,this,[fd,...v]);
+  if(acquiring&&identity==='fd-device'&&fd===8){announce('FD8_DEVICE_MISMATCH');return otherDevice(st)}
+  return replaced&&watched.has(fd)?otherDevice(st):st};
+ fs.lstatSync=function(p,...v){const st=Reflect.apply(named,this,[p,...v]);return replaced&&(p===directory||p===guard)?otherDevice(st):st};
+ cp.spawnSync=function(bin,args,...v){const result=Reflect.apply(spawn,this,[bin,args,...v]);
+  if(acquiring&&identity==='same-run-device'&&bin==='perl'&&args?.[0]==='-MFcntl=:flock'&&result.status===0&&!replaced){replaced=true;announce('CURRENT_DEVICE_REPLACED')}
+  return result};
  function gate(p){if(typeof p!=='string'||!p.startsWith(store)||!mode)return;
   if(mode==='owner'&&!/^tick-[0-9a-f]{32}\\.opened\\.json$/.test(p.slice(store.length)))return;
   try{const fd=open(process.env.TICK_TEST_GATE_USED,'wx',0o600);close(fd)}catch(e){if(e.code==='EEXIST')return;throw e}
@@ -1068,30 +1094,37 @@ function leaseContext(f){
  const denied=process.env.TICK_TEST_DENY_STORE;
  function deny(p){if(typeof p==='string'&&p.startsWith(store)&&denied&&fs.existsSync(denied)){const e=Error("EACCES: permission denied, '"+p+"'");e.code='EACCES';throw e}}
  for(const n of ['renameSync','unlinkSync','linkSync','mkdirSync','appendFileSync','copyFileSync','symlinkSync']){const o=fs[n];fs[n]=function(...v){deny(v[0]);if(n==='renameSync'||n==='linkSync'||n==='copyFileSync')deny(v[1]);return Reflect.apply(o,this,v)}}
- fs.openSync=function(...v){const f=v[1],w=typeof f==='number'?Boolean(f&(fs.constants.O_WRONLY|fs.constants.O_RDWR|fs.constants.O_CREAT)):/[wa+]/.test(String(f));if(w){gate(v[0]);deny(v[0])}return Reflect.apply(open,this,v)};
+ fs.openSync=function(...v){const f=v[1],w=typeof f==='number'?Boolean(f&(fs.constants.O_WRONLY|fs.constants.O_RDWR|fs.constants.O_CREAT)):/[wa+]/.test(String(f));if(w){gate(v[0]);deny(v[0])}const fd=Reflect.apply(open,this,v);if(v[0]===guard)watched.add(fd);return fd};
+ fs.closeSync=function(fd,...v){watched.delete(fd);return Reflect.apply(close,this,[fd,...v])};
  fs.writeFileSync=function(...v){gate(v[0]);deny(v[0]);return Reflect.apply(write,this,v)};
  require('node:module').syncBuiltinESMExports();\n`);
  const children=[];
- function start(label,{checkout=f.root,gate='',pre='',detached=false,dry=1,tz=null,pathPrefix=''}={}){
+ function start(label,{checkout=f.root,gate='',pre='',detached=false,dry=1,tz=null,pathPrefix='',identity=''}={}){
   const temp=join(f.parent,label+'-tmp');mkdirSync(temp);
   const script=`set -u\nDRY=${dry}\nREPO_ROOT="$FIXTURE_CHECKOUT"\nRECORD_DIR="$TICK_TEST_STORE"\nsay(){ printf '%s\\n' "$1"; }\n${source.slice(a,b)}\n${pre}\nprintf '{"event":"ENTER"}\\n' >&4\nread -r release\nexit 0\n`;
   const env={PATH:pathPrefix+dirname(process.execPath)+':/usr/bin:/bin',HOME:f.parent,TMPDIR:temp,...(tz?{TZ:tz}:{}),
-   // Under a qualification guardian orphans reparent to it, and a real tick inherits this name.
-   ...(process.env.SG_QUALIFICATION_SUBREAPER_PID?{SG_QUALIFICATION_SUBREAPER_PID:process.env.SG_QUALIFICATION_SUBREAPER_PID}:{}),
    GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',FIXTURE_CHECKOUT:checkout,
-   TICK_TEST_STORE:store,TICK_TEST_GATE_MODE:gate,TICK_TEST_GATE_USED:join(f.parent,label+'-gate-used'),TICK_TEST_DENY_STORE:join(f.parent,'deny-store'),
+   TICK_TEST_STORE:store,TICK_TEST_IDENTITY:identity,TICK_TEST_GATE_MODE:gate,TICK_TEST_GATE_USED:join(f.parent,label+'-gate-used'),TICK_TEST_DENY_STORE:join(f.parent,'deny-store'),
    NODE_OPTIONS:'--require='+preload};
   // Match the real launchd entry and the independent subprocess acceptance:
   // Bash reads a file, so command substitution retains the original shell PPID.
   const scriptFile=join(f.parent,label+'-tick-lock.sh');writeFileSync(scriptFile,script,{flag:'wx',mode:0o600});
   const child=spawn('/bin/bash',[scriptFile],{cwd:checkout,env,detached,stdio:['pipe','pipe','pipe','ignore','pipe']});
-  const state={child,events:[],pending:[],stdout:'',stderr:'',result:null};children.push(state);
+  const state={child,events:[],pending:[],stdout:'',stderr:'',result:null,label,trace:[]};children.push(state);
+  // Failure-only fixture diagnostics distinguish direct exit from all-stdio close.
+  // Keep the existing close handle, event deadline and every ownership assertion.
+  const began=Date.now(),trace=(event,detail={})=>{if(state.trace.length<32)state.trace.push({event,ms:Date.now()-began,...detail})};
+  child.on('spawn',()=>trace('spawn',{pid:child.pid}));
+  child.on('exit',(code,signal)=>trace('exit',{code,signal}));
+  for(const [name,stream]of [['stdout',child.stdout],['stderr',child.stderr],['event-fd4',child.stdio[4]]]){
+   stream.on('end',()=>trace(name+'-end'));stream.on('close',()=>trace(name+'-close'));
+  }
   state.closed=new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',(code,signal)=>{
-   state.result={code,signal};for(const waiter of state.pending.splice(0))waiter({event:'CLOSED',code,signal});resolve(state.result);
+   trace('close',{code,signal});state.result={code,signal};for(const waiter of state.pending.splice(0))waiter({event:'CLOSED',code,signal});resolve(state.result);
   });});
   child.stdout.on('data',bytes=>{state.stdout+=bytes});child.stderr.on('data',bytes=>{state.stderr+=bytes});
   let buffer='';child.stdio[4].on('data',bytes=>{buffer+=bytes;let at;
-   while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at);buffer=buffer.slice(at+1);const event=JSON.parse(line);
+   while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at);buffer=buffer.slice(at+1);const event=JSON.parse(line);trace('fixture-event',{detail:event});
     if(state.pending.length)state.pending.shift()(event);else state.events.push(event);
    }
   });
@@ -1117,9 +1150,43 @@ function leaseContext(f){
 async function leaseControl(label,verify){
  const f=setup();let c;
  try{c=leaseContext(f);await verify(f,c);passed++;console.log('PASS '+label)}
- catch(error){failed++;console.error('FAIL '+label+': '+error.message);if(c)for(const item of c.children)console.error(item.stdout+item.stderr)}
+ catch(error){failed++;console.error('FAIL '+label+': '+error.message);if(c)for(const item of c.children){
+  console.error('OWN fixture child '+JSON.stringify({label:item.label,pid:item.child.pid,exitCode:item.child.exitCode,signalCode:item.child.signalCode,close:item.result,trace:item.trace,pendingEvents:item.events,pendingWaiters:item.pending.length}));
+  console.error('OWN '+item.label+' stdout:\n'+item.stdout+'\nOWN '+item.label+' stderr:\n'+item.stderr);
+ }}
  finally{if(c)await c.cleanup();rmSync(f.parent,{recursive:true,force:true})}
 }
+// P7: observed cross-device identity must fail at the REAL acquireTick consumer,
+// before any slot/owner write. No alternate volume, mount or OS policy is changed.
+await leaseControl('live inherited FD device mismatch refuses before tick ownership writes',async(f,c)=>{
+ const before=leaseTree(c.store),a=c.start('fd-device',{identity:'fd-device'});
+ assert.equal((await a.next()).event,'FD8_DEVICE_MISMATCH','the actual FD8 stat boundary was reached');
+ assert.equal((await a.next()).event,'CLOSED','an inode collision must not enter the tick');
+ assert.notEqual((await a.closed).code,0);
+ assert.match(a.stderr,/FD8 is not the original tick guard/);
+ assert.equal(c.state(),'READY');assert.deepEqual(leaseTree(c.store),before);c.kernelAvailable();
+});
+await leaseControl('same-run canonical device replacement refuses after the real kernel probe before writes',async(f,c)=>{
+ const before=leaseTree(c.store),a=c.start('same-run-device',{identity:'same-run-device'});
+ assert.equal((await a.next()).event,'CURRENT_DEVICE_REPLACED','the real kernel probe completed before synthetic replacement');
+ assert.equal((await a.next()).event,'CLOSED','same-run replacement must not enter the tick');
+ assert.notEqual((await a.closed).code,0);
+ assert.match(a.stderr,/original tick store or guard was replaced/);
+ assert.equal(c.state(),'READY');assert.deepEqual(leaseTree(c.store),before);c.kernelAvailable();
+});
+await leaseControl('persisted pre-reboot device values admit an actual current FD and retain marker bytes',async(f,c)=>{
+ const marker=c.store+'.json',guard=join(c.store,'tick.guard.json');
+ for(const path of [marker,guard,c.slot]){
+  const value=JSON.parse(readFileSync(path,'utf8'));
+  if(path===marker)value.dev+=1;else{value.store.dev+=1;value.guard.dev+=1}
+  chmodSync(path,0o600);writeFileSync(path,JSON.stringify(value)+'\n');
+ }
+ const markerBytes=readFileSync(marker),guardBytes=readFileSync(guard);
+ const a=c.start('pre-reboot-markers');assert.equal((await a.next()).event,'ENTER');assert.equal(c.state(),'OPEN');
+ a.resume();assert.equal((await a.closed).code,0);assert.equal(c.state(),'CLOSED');
+ assert.deepEqual(readFileSync(marker),markerBytes);assert.deepEqual(readFileSync(guard),guardBytes);c.kernelAvailable();
+});
+
 await leaseControl('actual FD8 excludes another checkout before the first ownership write',async(f,c)=>{
  const a=c.start('startup-A',{gate:'slot'});assert.equal((await a.next()).event,'BEFORE_SLOT');assert.equal(c.state(),'READY');
  const original=leaseTree(c.store),b=c.start('startup-B',{checkout:f.linked});assert.equal((await b.next()).event,'CLOSED');await b.closed;
@@ -1356,7 +1423,16 @@ function handEpisodes(steps,{ledger=null}={}){
  const q=s=>"'"+s.replaceAll("'","'\\''")+"'";
  const actions=steps.map((step,i)=>`export DELIVERY_RC=${step.code??0} PHASE=${q(step.phase)} DELIVERY_EXISTS=${step.exists?1:''}\nSTAMP=202610${i<1?'30':'31'}T010000Z\n${step.missing?'rm -f "$RECORDS"/*.exit\n':''}raise_hand 'same source-backed fixture blocker'`).join('\n');
  const script=`set -u\nDRY=0\nCACHE="$CACHE_PATH"\nREPO_ROOT="$FIXTURE_ROOT"\nRUN_LOG="$FIXTURE_ROOT/run.log"\nsay(){ printf '%s\\n' "$1"; }\nnode(){ if [ "$1" = "$REPO_ROOT/scripts/lib/lane-attempt-store.mjs" ]; then printf '%s\\n' "$RECORDS"; else "$FIXTURE_NODE" "$@"; fi; }\n${source.slice(start,end)}\n${actions}\ntrue\n`;
- try {const r=bashNoRc(['-c',script],{cwd:root,env:{PATH:'/usr/bin:/bin',HOME: process.env.HOME,FIXTURE_ROOT:root,FIXTURE_NODE:process.execPath,CACHE_PATH:cache,RECORDS:records},encoding:'utf8',timeout:10000});assert.equal(r.status,0,r.stderr);const sent=readFileSync(calls,'utf8').trim().split('\n').map(JSON.parse);return {sent,stdout:r.stdout};}
+ try {const began=Date.now(),r=bashNoRc(['-c',script],{cwd:root,env:{PATH:'/usr/bin:/bin',HOME: process.env.HOME,FIXTURE_ROOT:root,FIXTURE_NODE:process.execPath,CACHE_PATH:cache,RECORDS:records},encoding:'utf8',timeout:10000});
+  if(r.status!==0){
+   const stdout=r.stdout??'',stderr=r.stderr??'';
+   const excerpt=text=>{const marker='\n[... omitted ...]\n';return text.length>4096?text.slice(0,2048)+marker+text.slice(-(2048-marker.length)):text;};
+   console.error('OWN handEpisodes outer failure '+JSON.stringify({pid:r.pid??null,status:r.status??null,signal:r.signal??null,
+    error:r.error?{code:r.error.code??null,message:r.error.message}:null,elapsedMs:Date.now()-began,
+    stdoutBytes:Buffer.byteLength(stdout),stderrBytes:Buffer.byteLength(stderr),
+    stdout:excerpt(stdout),stderr:excerpt(stderr),stdoutTruncated:stdout.length>4096,stderrTruncated:stderr.length>4096}));
+  }
+  assert.equal(r.status,0,r.stderr);const sent=readFileSync(calls,'utf8').trim().split('\n').map(JSON.parse);return {sent,stdout:r.stdout};}
  finally{rmSync(root,{recursive:true,force:true});}
 }
 const cases=[
@@ -1475,16 +1551,22 @@ for(const item of [
 
 {
  // A hung network must not hold the tick: the actual sync block, a git that never answers.
- const root=mkdtempSync(join(tmpdir(),'sg-fetch-timeout-'));
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'sg-fetch-timeout-')));
  try {
-  const tick=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8'),a=tick.indexOf('# ── a. sync'),b=tick.indexOf('if [ -n "$(git status --porcelain)" ]',a);
+  const tick=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8'),a=tick.indexOf("# ── the tick's own worktree"),b=tick.indexOf('# ── b. fast-forward',a);
   assert.ok(a>=0&&b>a,'actual sync block must be present');
+  // Execute the real work-root transition: source stays in this owned checkout,
+  // while the mutable linked worktree shares its original Git common directory.
+  const execution=join(root,'repo'),work=execution+'.tick';mkdirSync(join(execution,'scripts/lib'),{recursive:true});
+  for(const name of ['tick-runtime.mjs','scratch-git.mjs','is-main.mjs'])writeFileSync(join(execution,'scripts/lib',name),readFileSync(join(ROOT,'scripts/lib',name)));
+  const git=args=>{const r=scratchGit(execution,args,{env:{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'}});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
+  git(['init','-q','-b',BASE]);git(['add','.']);git(['commit','-qm','owned execution source']);git(['update-ref','refs/remotes/origin/'+BASE,'HEAD']);
   const childPid=join(root,'child.pid');
   const fd8=join(root,'fd8'),guard=join(root,'tick.guard');writeFileSync(guard,'guard\n');
-  mkdirSync(join(root,'bin'));writeFileSync(join(root,'bin/git'),'#!/bin/sh\nif { true >&8; } 2>/dev/null; then echo HELD > "$FIXTURE_FD8"; else echo CLOSED > "$FIXTURE_FD8"; fi\nsh -c \'echo $$ > "$FIXTURE_CHILD_PID"; exec sleep 300\' </dev/null >/dev/null 2>&1 &\nwait\n',{mode:0o755});
+  mkdirSync(join(root,'bin'));writeFileSync(join(root,'bin/git'),'#!/bin/sh\nif [ "$1" != fetch ]; then exec "$FIXTURE_GIT" "$@"; fi\nif { true >&8; } 2>/dev/null; then echo HELD > "$FIXTURE_FD8"; else echo CLOSED > "$FIXTURE_FD8"; fi\nsh -c \'echo $$ > "$FIXTURE_CHILD_PID"; exec sleep 300\' </dev/null >/dev/null 2>&1 &\nwait\n',{mode:0o755});
   // The script holds the guard's kernel lock on FD8, as the real tick does.
-  const script=`set -u\nexec 8<'${guard}'\nperl -MFcntl=:flock -e 'open(my $l,"<&=8") or exit 2; flock($l,LOCK_EX|LOCK_NB) or exit 3'\nsay(){ printf '%s\\n' "$1"; }\nheartbeat(){ printf 'HEARTBEAT %s\\n' "$RESULT"; }\n${tick.slice(a,b)}\necho NOT_REACHED\n`;
-  const began=Date.now(),r=bashNoRc(['-c',script],{cwd:root,encoding:'utf8',timeout:15000,env:{PATH:join(root,'bin')+':/usr/bin:/bin',SIGNALGRID_TICK_FETCH_TIMEOUT_SEC:'3',FIXTURE_CHILD_PID:childPid,FIXTURE_FD8:fd8}});
+  const script=`set -u\nEXECUTION_ROOT="$FIXTURE_EXECUTION_ROOT"\nTICK_WT="$FIXTURE_WORK_ROOT"\nexec 8<"$FIXTURE_GUARD"\nperl -MFcntl=:flock -e 'open(my $l,"<&=8") or exit 2; flock($l,LOCK_EX|LOCK_NB) or exit 3'\nsay(){ printf '%s\\n' "$1"; }\nheartbeat(){ printf 'HEARTBEAT %s\\n' "$RESULT"; }\n${tick.slice(a,b)}\necho NOT_REACHED\n`;
+  const began=Date.now(),r=bashNoRc(['-c',script],{cwd:execution,encoding:'utf8',timeout:15000,env:{PATH:join(root,'bin')+':'+dirname(process.execPath)+':/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',SIGNALGRID_TICK_FETCH_TIMEOUT_SEC:'3',FIXTURE_GIT:GIT,FIXTURE_EXECUTION_ROOT:execution,FIXTURE_WORK_ROOT:work,FIXTURE_GUARD:guard,FIXTURE_CHILD_PID:childPid,FIXTURE_FD8:fd8}});
   assert.equal(r.status,0,'the tick must not hang on fetch: '+(r.error?.code??r.stderr));assert.match(r.stdout,/HEARTBEAT skipped: origin unreachable/);assert.ok(Date.now()-began<10000);
   const pid=pidWhenWritten(childPid);assert.ok(pid>0);let gone=false;
   for(let i=0;i<40&&!gone;i++){try{process.kill(pid,0);spawnSync('/bin/sleep',['0.1']);}catch(e){gone=e.code==='ESRCH';if(!gone)throw e;}}
@@ -1706,7 +1788,7 @@ for(const item of [
  assert.equal(observed.auto_merge_requested,item.armed,"auto_merge_requested reports the real arming state, never null-as-armed");
  assert.equal(observed.steward_pending,item.armed?undefined:true);
  const records=join(f.root,"records");mkdirSync(records,{recursive:true});
- const c=spawnSync(process.execPath,["-",receipt,back.stdout,records,"20261121T100000Z-4242","","",String(process.pid)],{cwd:f.repo,input:tickPendingConsumer(),encoding:"utf8",timeout:60000});
+ const c=spawnSync(process.execPath,["-",receipt,back.stdout,records,"20261121T100000Z-4242","","",String(process.pid),f.repo],{cwd:f.repo,input:tickPendingConsumer(),encoding:"utf8",timeout:60000});
  const out=c.stdout+c.stderr;
  assert.doesNotMatch(out,/pending scalar schema differs|pending metadata missing, stale or foreign|one original delivery observation required|original binding differs|pending input differs/,"the real consumer refused the real producer: "+out);
  if(item.want==="current"){assert.equal(c.status,0,out);assert.match(c.stdout,/pending heartbeat metadata is current; no new notification needed/);}
@@ -1730,5 +1812,31 @@ for(const [name,damage] of [
  assert.notEqual(back.status,0,"and never as delivered");
  assert.doesNotMatch(back.stdout,/"steward_pending":true/);
 });
+{
+ // Codex P2 on #2620: drive the ACTUAL selected notification receiver guard. An
+ // old-source control includes its actual conditional, never a copied JSON rule.
+ const label='a persisted notification intent survives a reboot-changed store device; every other field stays exact';
+ try {
+  const tick=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8'),start=tick.indexOf('    function sameNotificationBinding(');
+  const guard=tick.split('\n').filter(line=>line.includes('throw Error("notification intent binding differs")'));
+  assert.equal(guard.length,1,'one actual notification receiver guard');
+  let helper='';
+  if(start!==-1){const end=tick.indexOf('\n    }\n',start);assert.ok(end!==-1,'helper end not found');helper=tick.slice(start,end+6);}
+  const receive=new Function('prior','binding',helper+'\n'+guard[0]+'\nreturn true;');
+  const same=(prior,current)=>{try{return receive({binding:prior},current)}catch(e){assert.equal(e.message,'notification intent binding differs');return false}};
+  const base={version:1,kind:'pending-heartbeat-notification',attempt:'a'.repeat(64),receipt_sha256:'b'.repeat(64),repository:'o/r',target:'lane/x',original_head:'c'.repeat(40),pr_number:7,store:{dev:16777220,ino:4242}};
+  const copy=(o)=>JSON.parse(JSON.stringify(o));
+  assert.equal(same(copy(base),copy(base)),true,'identical binding');
+  assert.equal(same(copy(base),{...copy(base),store:{dev:16777231,ino:4242}}),true,'reboot: device changed, inode same');
+  assert.equal(JSON.stringify(base)===JSON.stringify({...base,store:{dev:16777231,ino:4242}}),false,'control: the old exact rule rejects the reboot case');
+  assert.equal(same(copy(base),{...copy(base),store:{dev:16777220,ino:4243}}),false,'inode changed');
+  assert.equal(same(copy(base),{...copy(base),pr_number:8}),false,'another field changed');
+  assert.equal(same({...copy(base),store:{dev:-1,ino:4242}},copy(base)),false,'malformed persisted device');
+  assert.equal(same({...copy(base),store:{dev:1,ino:4242,extra:1}},copy(base)),false,'extra persisted store key');
+  assert.equal(same({...copy(base),store:null},copy(base)),false,'missing persisted store');
+  assert.equal(same(null,copy(base)),false,'missing persisted binding');
+  passed++;console.log('PASS '+label);
+ } catch(e){failed++;console.error('FAIL '+label+': '+e.message);}
+}
 console.log(`lane-delivery regression: ${passed} passed, ${failed} failed, 0 skipped`);
 process.exitCode = failed ? 1 : 0;

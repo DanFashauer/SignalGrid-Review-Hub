@@ -82,16 +82,13 @@ ci_capped() {
     # guardian and qualification root; ordinary descendants still receive none.
     my $qualification = @ARGV && $ARGV[0] eq "--qualification-lease" ? shift(@ARGV) : "";
     my $cloud = $qualification && $^O eq "linux";
-    my $peek;
+    my ($peek, $reap_adopted);
     my $ticket = "";
     if ($cloud) {
       $SIG{CHLD} = "DEFAULT"; # The guardian, never inherited auto-reap, owns waits.
       require "syscall.ph"; require Config;
       $Config::Config{ptrsize} == 8 or die "qualification wait ABI unsupported";
       syscall(&SYS_prctl, 36, 1, 0, 0, 0) == 0 or die "qualification subreaper unavailable: $!";
-      # Orphans now reparent here, not to pid 1. Name this reaper so orphan
-      # detectors (lane-attempt-store) treat it as their pid-1 boundary.
-      $ENV{SG_QUALIFICATION_SUBREAPER_PID} = $$;
       open(my $random, "<", "/dev/urandom") or die "qualification custody nonce unavailable";
       read($random, my $bytes, 16) == 16 or die "qualification custody nonce truncated";
       close $random; $ticket = unpack("H*", $bytes);
@@ -106,6 +103,21 @@ ci_capped() {
         return undef unless $who == $child && $signo == POSIX::SIGCHLD() && !$error
           && ($event == 1 || $event == 2 || $event == 3) && $status >= 0 && $status <= 255;
         return [$event == 1 ? $status : 128 + $status];
+      };
+      # Observe exited direct children without consuming the pinned root.
+      # waitid WNOWAIT pins each returned child until this exact waitpid joins it.
+      $reap_adopted = sub {
+        my ($leader) = @_;
+        while (1) {
+          my $info = "\0" x 128;
+          return undef if syscall(&SYS_waitid, 0, 0, $info, 0x01000005, 0) != 0;
+          my ($signo, $error, $event, $who, $uid, $status) = unpack("l3 x4 l3", $info);
+          return 1 if !$who;
+          return undef unless $who > 0 && $signo == POSIX::SIGCHLD() && !$error
+            && ($event == 1 || $event == 2 || $event == 3) && $status >= 0 && $status <= 255;
+          return 1 if $who == $leader; # Never reap the group/session identity here.
+          return undef unless waitpid($who, WNOHANG) == $who;
+        }
       };
     }
     my $ready_seconds = 10;
@@ -162,20 +174,10 @@ ci_capped() {
       if ($cloud) {
         # Keep the leader unreaped: its session/group id cannot be reused while
         # cleanup signals that exact group. No guessed or foreign pid is used.
-        # As subreaper, reap only finished NON-leader children now, so an orphan the
-        # workload killed is gone rather than a zombie it still sees as alive. The
-        # exact zombie is peeked (WNOWAIT) then joined by pid; the leader is never
-        # reaped here, so it keeps pinning the group that cleanup may signal.
-        for (1 .. 64) {
-          my $info = "\0" x 128;
-          last if syscall(&SYS_waitid, 0, 0, $info, 0x01000005, 0) != 0;
-          my ($signo, $error, $event, $who) = unpack("l3 x4 l", $info);
-          last if !$who || $who == $pid;
-          last unless waitpid($who, WNOHANG) == $who;
-        }
         my $ended = $peek->($pid);
         if (!defined($ended)) { $code = 125; $group_pinned = 0; last }
         if (@$ended) { $code = $ended->[0]; last }
+        if (!defined($reap_adopted->($pid))) { $code = 125; $group_pinned = 0; last }
       } else {
         my $done = waitpid($pid, WNOHANG);
         if ($done == $pid) { $code = ($? & 127) ? 128 + ($? & 127) : $? >> 8; $reaped = 1; last }

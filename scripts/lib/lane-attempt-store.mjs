@@ -2,8 +2,9 @@
 // Initialize separately after preserving old receipts and verifying no old attempt is in flight.
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { userInfo } from "node:os";
 import { fileURLToPath } from "node:url";
 
 export function deliveryRecordDirectory(root, initialize = false) {
@@ -30,8 +31,8 @@ export function deliveryRecordDirectory(root, initialize = false) {
     record = JSON.parse(readFileSync(fd, "utf8"));
   } finally { closeSync(fd); }
   const st = lstatSync(directory);
-  // A stored marker against a fresh lstat: dev is ignored (see sameIdentity), ino stays exact.
-  if (record.version !== 1 || record.directory !== directory || !st.isDirectory() || !sameIdentity(record, identity(st))) throw Error("delivery store missing, replaced or incompatible; preserve evidence, readback only");
+  // A persisted marker may carry the pre-reboot dev; fresh guard checks stay strict.
+  if (record.version !== 1 || record.directory !== directory || !st.isDirectory() || !sameStoredIdentity(record, identity(st))) throw Error("delivery store missing, replaced or incompatible; preserve evidence, readback only");
   return directory;
 }
 
@@ -101,13 +102,11 @@ const GUARD_BYTES = Buffer.from("SignalGrid tick serialization guard v1\n");
 const TOKEN = /^[0-9a-f]{32}$/;
 const HASH = /^[0-9a-f]{64}$/;
 const identity = (st) => ({ dev: st.dev, ino: st.ino });
-// Every caller compares a STORED {dev, ino} (marker, tick.guard.json, slot, owner records) with a
-// fresh stat or with another stored copy. macOS assigns st_dev when a volume is mounted, so it can
-// change across a reboot while the object is unchanged; retained records are never rewritten, so
-// they keep the pre-reboot dev. dev must still be present and a safe integer, but only ino is
-// compared. Same-run checks of one open file (sameRead) and live-vs-live checks stay strict.
-const sameIdentity = (a, b) => Number.isSafeInteger(a?.dev) && Number.isSafeInteger(b?.dev) &&
-  Number.isSafeInteger(a?.ino) && a.ino === b?.ino;
+// Only persisted marker/slot/owner comparisons tolerate a pre-reboot dev value.
+// The identity fields remain nonnegative safe integers; no malformed value is a waiver.
+const sameStoredIdentity = (a, b) => [a?.dev, a?.ino, b?.dev, b?.ino].every((n) => Number.isSafeInteger(n) && n >= 0) && a.ino === b.ino;
+// Live FD-to-path and same-run custody checks must still identify the same device.
+const sameIdentity = (a, b) => sameStoredIdentity(a, b) && a.dev === b.dev;
 const digest = (raw) => createHash("sha256").update(raw).digest("hex");
 const encoded = (value) => Buffer.from(JSON.stringify(value) + "\n");
 
@@ -175,7 +174,7 @@ function assertBinding(value, binding) {
   validIdentity(value.store);
   validIdentity(value.guard);
   if (value.version !== 1 || value.directory !== binding.directory ||
-      !sameIdentity(value.store, binding.store) || !sameIdentity(value.guard, binding.guard)) {
+      !sameStoredIdentity(value.store, binding.store) || !sameStoredIdentity(value.guard, binding.guard)) {
     throw Error("tick record belongs to a different store or guard");
   }
 }
@@ -222,6 +221,79 @@ const startEpochOf = (pid) => {
   return Number.isFinite(ms) ? ms : null;
 };
 const recordedEpoch = (iso) => (typeof iso === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(iso) ? Date.parse(iso) : NaN);
+// Read-only identity for recovery running inside an existing qualification.
+// A label, argv or env flag is never proof. The current ancestry must contain a
+// same-account setsid root and its direct parent, BOTH holding the canonical
+// inode's actual exclusive FLOCK on FD9. fdinfo observes the kernel open-file
+// description without opening, borrowing or unlocking another process's FD.
+// The result only makes an adopted orphan HOLD recovery; it grants no admission.
+export function verifiedCloudQualificationCustodian({
+  lockPath = resolve(userInfo().homedir, "Library/Caches/signalgrid/host-verification.lock"),
+  platform = process.platform,
+} = {}) {
+  if (platform !== "linux") return null;
+  try {
+    const uid = userInfo().uid;
+    let canonical = null;
+    try { canonical = statSync(lockPath, { bigint: true }); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+    if (canonical && (!canonical.isFile() || canonical.uid !== BigInt(uid))) throw Error("canonical reservation identity unavailable");
+    const snapshot = (pid) => {
+      const base = `/proc/${pid}`;
+      const owner = statSync(base).uid;
+      if (owner !== uid) return null; // the existing qualifier never changes account
+      const text = readFileSync(`${base}/stat`, "utf8");
+      const end = text.lastIndexOf(")");
+      const fields = text.slice(end + 2).trim().split(/\s+/);
+      const [ppid, group, session] = fields.slice(1, 4).map(Number);
+      if (!text.startsWith(`${pid} (`) || end < 0 || ![ppid, group, session].every(Number.isSafeInteger) || ppid < 0 || group < 1 || session < 1 || !/^\d+$/.test(fields[19] ?? "")) throw Error("process identity unreadable");
+      return { pid, ppid, group, session, born: fields[19], uid: owner };
+    };
+    const descriptor = (pid) => {
+      const fd = `/proc/${pid}/fd/9`;
+      let entry;
+      try { entry = statSync(fd, { bigint: true }); }
+      catch (error) { if (error.code === "ENOENT") return null; throw error; }
+      if (!entry.isFile()) return null;
+      const info = readFileSync(`/proc/${pid}/fdinfo/9`, "utf8");
+      const inode = /^ino:\s*(\d+)\s*$/m.exec(info);
+      if (!inode || BigInt(inode[1]) !== entry.ino) throw Error("reservation descriptor changed");
+      const lock = /^lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+\S+\s+\S+:(\d+)\s+0\s+EOF\s*$/m.exec(info);
+      return { dev: entry.dev, ino: entry.ino, locked: !!lock && BigInt(lock[1]) === entry.ino };
+    };
+    const sameFile = (a, b) => !!a && !!b && a.dev === b.dev && a.ino === b.ino;
+    const chain = [], seen = new Set();
+    let pid = process.pid, sawHeld = false;
+    for (let hops = 0; pid > 1 && hops < 64; hops++) {
+      if (seen.has(pid)) throw Error("cyclic process ancestry");
+      seen.add(pid);
+      const current = snapshot(pid);
+      if (!current) break;
+      current.descriptor = descriptor(pid);
+      sawHeld ||= !!current.descriptor?.locked && sameFile(current.descriptor, canonical);
+      const child = chain.at(-1);
+      chain.push(current);
+      if (child?.descriptor?.locked && current.descriptor?.locked && sameFile(child.descriptor, current.descriptor) && child.ppid === current.pid && child.group === child.pid && child.session === child.pid) {
+        if (!sameFile(current.descriptor, canonical)) throw Error("qualification reservation inode moved");
+        for (const before of chain) {
+          const after = snapshot(before.pid);
+          if (!after || ["ppid", "group", "session", "born", "uid"].some((key) => before[key] !== after[key])) throw Error("qualification ancestry changed");
+        }
+        const childFD = descriptor(child.pid), parentFD = descriptor(current.pid);
+        const currentCanonical = statSync(lockPath, { bigint: true });
+        if (!childFD?.locked || !parentFD?.locked || !sameFile(childFD, canonical) || !sameFile(parentFD, canonical) || !sameFile(currentCanonical, canonical)) throw Error("qualification reservation changed");
+        return { pid: current.pid, born: current.born };
+      }
+      pid = current.ppid;
+    }
+    if (pid > 1 && chain.length === 64) throw Error("qualification ancestry exceeds bound");
+    if (sawHeld) throw Error("qualification root identity incomplete");
+    return null;
+  } catch {
+    throw Error("Cloud qualification ancestry or kernel reservation is unverified; holding");
+  }
+}
+
 function assertOriginalGone(shellPid, { pgid = null, token = null, shellStart = null, openedMs = null } = {}) {
   // An unparseable recorded start degrades to PID-only liveness (never a silent exit).
   const recorded = Number.isFinite(recordedEpoch(shellStart)) ? recordedEpoch(shellStart) : null;
@@ -246,26 +318,16 @@ function assertOriginalGone(shellPid, { pgid = null, token = null, shellStart = 
     if (!m || !Number.isFinite(started)) throw Error("a process table line is unparseable; holding");
     table.set(Number(m[1]), { ppid: Number(m[2]), group: Number(m[3]), started, command: m[5] });
   }
+  const qualificationCustodian = verifiedCloudQualificationCustodian();
   // A lane-deliver worktree process counts only when its whole ancestry started at or
   // after the original tick until it reaches pid 1 (orphaned with that tick): a live
   // delivery of another session or lane has an older living ancestor.
-  // A qualification guardian (scripts/mac/ci-host-verification.sh) is a child
-  // subreaper: orphans under it reparent to it instead of pid 1. It counts as that
-  // boundary only when it is a real ancestor of this process; a bogus value is ignored,
-  // and honouring it can only make more processes hold, never fewer.
-  const reaper = (() => {
-    const named = Number(process.env.SG_QUALIFICATION_SUBREAPER_PID);
-    if (!Number.isSafeInteger(named) || named <= 1) return null;
-    for (let pid = process.pid, hops = 0; pid > 1 && hops < 64; hops++) {
-      const row = table.get(pid);
-      if (!row) return null;
-      if (row.ppid === named) return named;
-      pid = row.ppid;
-    }
-    return null;
-  })();
   const orphanedSince = (pid) => {
-    for (let hops = 0; pid > 1 && pid !== reaper && hops < 64; hops++) {
+    for (let hops = 0; pid > 1 && hops < 64; hops++) {
+      // The actual current qualification custodian adopts exited parents' children.
+      // This kernel-bound boundary only HOLDS recovery; arbitrary older parents
+      // still take the unchanged refusal below. No label or PPID alone qualifies.
+      if (pid === qualificationCustodian?.pid) return true;
       const row = table.get(pid);
       if (!row) return true; // unknown ancestry: fail closed
       if (!(row.started >= since)) return false;
@@ -306,13 +368,16 @@ function tickBinding(root) {
   keysExactly(marker, ["version", "directory", "store", "guard"]);
   validIdentity(marker.store);
   validIdentity(marker.guard);
-  if (marker.version !== 1 || marker.directory !== directory || !sameIdentity(marker.store, identity(lstatSync(directory)))) {
+  const store = lstatSync(directory);
+  if (marker.version !== 1 || marker.directory !== directory || !store.isDirectory() || !sameStoredIdentity(marker.store, identity(store))) {
     throw Error("tick guard store identity differs");
   }
   const guardPath = join(directory, "tick.guard");
   const guard = readTickBytes(guardPath);
-  if (!sameIdentity(marker.guard, identity(guard.info)) || !guard.raw.equals(GUARD_BYTES)) throw Error("tick guard is missing, replaced or changed");
-  return { ...marker, guardPath };
+  if (!sameStoredIdentity(marker.guard, identity(guard.info)) || !guard.raw.equals(GUARD_BYTES)) throw Error("tick guard is missing, replaced or changed");
+  // Persisted values establish compatibility only. Transfer fresh identities to
+  // inherited-FD validation and every later recheck in this tick lifetime.
+  return { ...marker, store: identity(store), guard: identity(guard.info), guardPath };
 }
 
 function assertInheritedGuard(binding) {

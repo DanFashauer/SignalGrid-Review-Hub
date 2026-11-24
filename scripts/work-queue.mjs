@@ -67,6 +67,7 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import JobState from "./mac/local-brain/job-state.mjs";
 
 const REPO = process.env.SIGNALGRID_REPO ?? "DanFashauer/SignalGrid-Review-Hub";
 const BASE = "SignalGrid_Alpha";
@@ -86,6 +87,8 @@ export const TRANSITIONS = {
 const FINAL = new Set(["merged", "done"]);
 export const LEASE_MIN = { min: 5, max: 720, default: 120 };
 const SHA = /^[0-9a-f]{40}$/;
+const DIGEST = /^[0-9a-f]{64}$/;
+const ROUTE_UNITS = ["decision", "pass:1", "pass:2", "pass:3", "pass:4"];
 
 // ── ids ──────────────────────────────────────────────────────────────────────
 // 120 characters → 240 hex: stays inside one ref path component on every filesystem.
@@ -99,6 +102,154 @@ const hash = (token) => createHash("sha256").update(String(token)).digest("hex")
 
 const nullOr = (v, ok) => v === undefined || v === null || ok(v);
 const validReview = (rv) => rv && typeof rv === "object" && Number.isSafeInteger(rv.pr) && SHA.test(rv.headSha ?? "");
+const exactKeys = (value, keys) => value !== null && typeof value === "object" && !Array.isArray(value)
+  && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+const textField = (value, max) => typeof value === "string" && value.length <= max && value.trim().length > 0;
+const optionalKeys = (value, required, optional) => exactKeys(value,
+  [...required, ...optional.filter((key) => value && Object.hasOwn(value, key))]);
+
+function validParentTerminal(terminal, disposition) {
+  if (terminal === null) return disposition === null;
+  if (!exactKeys(terminal, ["status", "signal", "spawnError", "ownedChildrenJoined", "resultRef"])) return false;
+  const { status, signal, spawnError, ownedChildrenJoined, resultRef } = terminal;
+  if (!(status === null || (Number.isInteger(status) && status >= 0 && status <= 255))
+    || !(signal === null || (typeof signal === "string" && /^SIG[A-Z0-9]{2,12}$/.test(signal)))
+    || !(spawnError === null || (typeof spawnError === "string" && /^[A-Z0-9_]{1,32}$/.test(spawnError)))
+    || (status !== null && signal !== null)
+    || typeof ownedChildrenJoined !== "boolean"
+    || !(resultRef === null || (typeof resultRef === "string" && DIGEST.test(resultRef)))) return false;
+  if (disposition === null) return true;
+  if (!ownedChildrenJoined || resultRef === null) return false;
+  if (disposition === "completed") return status === 0 && signal === null && spawnError === null;
+  if (disposition === "not_started") return signal === null && (status !== null || spawnError !== null);
+  return status !== null || signal !== null || spawnError !== null;
+}
+
+const PROOF_COUNTS = ["failed", "errors", "cancelled", "todo"];
+const PASS_FIELDS = ["pass", "lane", "tier", "provider", "model", "effort", "headIn", "headOut"];
+const findings = (rows) => Array.isArray(rows) && rows.every((row) => optionalKeys(row, ["id"], ["severity", "text"])
+  && textField(row.id, 256) && ["severity", "text"].every((key) => !Object.hasOwn(row, key) || typeof row[key] === "string"));
+const answers = (rows) => Array.isArray(rows) && rows.every((row) => exactKeys(row, ["id", "disposition"])
+  && textField(row.id, 256) && typeof row.disposition === "string");
+
+// The coordinator supplies public-safe receipt text. Only the documented receipt fields
+// cross into the claim, so unused payload fields cannot carry raw account/host observations.
+function publicPass(details, unit) {
+  const fields = unit === 2 ? ["findings"]
+    : unit === 3 ? ["proof", "findingsAnswered", "openFindings"]
+      : unit === 4 ? ["deliveredRef", "ownerGated", "reviewFindings", "findingsAnswered", "openFindings"] : [];
+  if (!exactKeys(details, [...PASS_FIELDS, ...fields]) || details.pass !== unit
+    || !["headIn", "headOut"].every((key) => typeof details[key] === "string" && SHA.test(details[key]))
+    || !["tier", "provider", "model", "effort"].every((key) => details[key] === null || typeof details[key] === "string")) return false;
+  if (unit === 2) return findings(details.findings);
+  if (unit === 3) return answers(details.findingsAnswered) && findings(details.openFindings)
+    && optionalKeys(details.proof, ["command", "exitCode", "tests", "pass", "fail", "skipped", "changedFiles"], PROOF_COUNTS)
+    && typeof details.proof.command === "string" && Array.isArray(details.proof.changedFiles)
+    && details.proof.changedFiles.every((path) => typeof path === "string")
+    && ["exitCode", "tests", "pass", "fail", "skipped", ...PROOF_COUNTS].every((key) =>
+      !Object.hasOwn(details.proof, key) || Number.isSafeInteger(details.proof[key]));
+  return unit !== 4 || (typeof details.ownerGated === "boolean" && textField(details.deliveredRef, 4096)
+    && findings(details.reviewFindings) && answers(details.findingsAnswered) && findings(details.openFindings));
+}
+
+function completedUnits(job, binding) {
+  if (job.status === "PENDING") return 0;
+  const checkpoints = job.checkpoints;
+  const decision = checkpoints[0];
+  if (job.stateVersion !== checkpoints.length + 2 || decision?.type !== "decision"
+    || !checkpoints.every((entry) => exactKeys(entry, ["id", "type", "timestamp", "workerId", "details"]))) return -1;
+  const first = decision.details;
+  if (!exactKeys(first, ["ok", "head", "model", "effort", "source", "plan", "changedFiles"])
+    || first.ok !== true || first.head !== binding.startingCommit || first.model !== "bonsai" || first.effort !== "max"
+    || typeof first.plan !== "string" || !Array.isArray(first.changedFiles) || first.changedFiles.length !== 0
+    || !exactKeys(first.source, ["repository", "head", "taskId", "scope", "taskSha256"])
+    || first.source.repository !== binding.repository || first.source.head !== binding.startingCommit
+    || first.source.taskId !== binding.taskId || first.source.taskSha256 !== binding.taskSha256 || typeof first.source.scope !== "string") return -1;
+  let unit = 1;
+  let index = 1;
+  let worker = decision.workerId;
+  let head = first.head;
+  while (index < checkpoints.length) {
+    const handoff = checkpoints[index].type === "handoff" ? checkpoints[index++] : null;
+    if (handoff) {
+      if (handoff.workerId !== worker || !exactKeys(handoff.details, ["from", "to"]) || handoff.details.from !== worker
+        || handoff.details.to === worker || typeof handoff.details.to !== "string") return -1;
+      worker = handoff.details.to;
+    }
+    const entry = checkpoints[index++];
+    if (unit >= ROUTE_UNITS.length || entry?.type !== (unit === 4 ? "cloud-handoff" : "pass")
+      || entry.workerId !== worker || !publicPass(entry.details, unit) || entry.details.lane !== worker || entry.details.headIn !== head
+      || (unit >= 3 && entry.details.headOut !== head)) return -1;
+    head = entry.details.headOut;
+    if (unit === 3) {
+      const verification = checkpoints[index++];
+      if (verification?.type !== "verification" || verification.workerId !== worker
+        || !optionalKeys(verification.details, ["command", "exitCode", "passed"], ["tests", "pass", "fail", "skipped", ...PROOF_COUNTS])) return -1;
+      const proof = entry.details.proof;
+      const expected = { command: proof.command, exitCode: proof.exitCode, passed: proof.pass };
+      for (const key of ["tests", "pass", "fail", "skipped", ...PROOF_COUNTS]) {
+        if (Object.hasOwn(proof, key)) expected[key] = proof[key];
+      }
+      if (!exactKeys(verification.details, Object.keys(expected))
+        || !Object.entries(expected).every(([key, value]) => verification.details[key] === value)) return -1;
+    }
+    unit++;
+  }
+  return job.assignedWorkerId === worker ? unit : -1;
+}
+
+function validRoute(route, taskId) {
+  const keys = ["v", "binding", "job", "attempt"];
+  if (route && Object.hasOwn(route, "pending")) keys.push("pending");
+  if (!exactKeys(route, keys) || route.v !== 1) return false;
+  const { binding, job, attempt, pending } = route;
+  if (!exactKeys(binding, ["repository", "taskId", "taskSha256", "startingCommit", "routeSha256"])
+    || binding.taskId !== taskId || !textField(binding.repository, 180)
+    || typeof binding.startingCommit !== "string" || !SHA.test(binding.startingCommit)
+    || typeof binding.taskSha256 !== "string" || !DIGEST.test(binding.taskSha256)
+    || typeof binding.routeSha256 !== "string" || !DIGEST.test(binding.routeSha256)) return false;
+  if (!exactKeys(job, ["jobId", "repository", "assignedWorkerId", "startingCommit", "status", "stateVersion", "checkpoints"])) return false;
+  if (job.jobId !== taskId || job.repository !== binding.repository || job.startingCommit !== binding.startingCommit || !["PENDING", "ASSIGNED"].includes(job.status)) return false;
+  try { JobState.restore(job); } catch { return false; }
+  const completed = completedUnits(job, binding);
+  if (completed < 0) return false;
+  if (attempt !== null) {
+    if (!exactKeys(attempt, ["id", "unit", "lane", "state", "disposition", "parentTerminal"])
+      || typeof attempt.id !== "string" || !/^[0-9a-f]{32}$/.test(attempt.id)
+      || !ROUTE_UNITS.includes(attempt.unit) || !textField(attempt.lane, 80)
+      || !["intent", "closed", "unknown"].includes(attempt.state)) return false;
+    if (attempt.state === "closed" ? !["completed", "not_started", "failed"].includes(attempt.disposition) : attempt.disposition !== null) return false;
+    if (attempt.state === "intent" && attempt.parentTerminal !== null) return false;
+    if (!validParentTerminal(attempt.parentTerminal, attempt.disposition)) return false;
+    if (attempt.unit !== ROUTE_UNITS[attempt.disposition === "completed" ? completed - 1 : completed]) return false;
+    if (attempt.disposition === "completed" && attempt.lane !== job.assignedWorkerId) return false;
+    if (attempt.unit === "decision" && attempt.lane !== job.assignedWorkerId) return false;
+  } else if (completed !== 0) {
+    return false;
+  }
+  if (Object.hasOwn(route, "pending")) {
+    if (!exactKeys(pending, ["unit", "reasonCode", "observationRef", "wakeAtMs"]) || !ROUTE_UNITS.includes(pending.unit)
+      || pending.unit !== ROUTE_UNITS[completed]
+      || (attempt !== null && !(attempt.state === "closed" && ["completed", "not_started"].includes(attempt.disposition)))
+      || pending.reasonCode !== "provider_unavailable"
+      || !(pending.wakeAtMs === null || (Number.isSafeInteger(pending.wakeAtMs) && pending.wakeAtMs > 0))) return false;
+    const ref = pending.observationRef;
+    if (ref !== null && (!exactKeys(ref, ["sha256", "producerSha256"]) || typeof ref.sha256 !== "string" || !DIGEST.test(ref.sha256)
+      || typeof ref.producerSha256 !== "string" || !DIGEST.test(ref.producerSha256))) return false;
+  }
+  return Buffer.byteLength(JSON.stringify(route), "utf8") <= 64 * 1024;
+}
+
+const untouchedRoute = (route) => route.attempt === null && !Object.hasOwn(route, "pending")
+  && route.job.status === "PENDING" && route.job.checkpoints.length === 0 && route.job.stateVersion === 1;
+
+function handedOffHead(route) {
+  const attempt = route.attempt;
+  const last = route.job.checkpoints.at(-1);
+  return attempt?.unit === "pass:4" && attempt.state === "closed" && attempt.disposition === "completed"
+    && last?.type === "cloud-handoff" ? last.details.headOut : null;
+}
+
 /** The stored claim, validated EXACTLY; anything else is held evidence, never normalised. */
 export function parseClaim(message, taskId) {
   try {
@@ -111,6 +262,13 @@ export function parseClaim(message, taskId) {
     if (c.state === "pr" && !(Number.isSafeInteger(c.pr) && SHA.test(c.headSha ?? ""))) return null;
     if (!nullOr(c.reviews, (rv) => typeof rv === "object" && !Array.isArray(rv) && Object.entries(rv).every(([k, v]) => REVIEW_LANES.has(k) && validReview(v)))) return null;
     if (!nullOr(c.recoveryNote, (x) => typeof x === "object" && typeof x.witness === "string" && x.witness.length > 0 && x.witness.length <= 200)) return null;
+    if (Object.hasOwn(c, "route")) {
+      if (c.state === "released" || !validRoute(c.route, taskId)) return null;
+      if (c.state !== "claimed") {
+        const routedHead = handedOffHead(c.route);
+        if (!routedHead || (["pr", "merged", "done"].includes(c.state) && c.headSha !== routedHead)) return null;
+      }
+    }
     return c;
   } catch { return null; }
 }
@@ -248,10 +406,13 @@ function settle(id, forge, ourSha) {
 
 /**
  * Claim one task. Reads claims lazily in priority order and stops at the first free one.
- * Returns { ok, task, token } — the token is shown once; only its hash is stored.
+ * Returns { ok, task, token, claimSha } — the token is shown once; only its hash is stored.
  */
-export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now = Date.now(), forge = ghForge, token = randomBytes(16).toString("hex") }) {
+export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now = Date.now(), forge = ghForge, token = randomBytes(16).toString("hex"), route }) {
   if (!LANES.has(lane)) return { ok: false, why: `unknown lane ${lane}` };
+  if (route !== undefined && (!validTaskId(taskId) || !validRoute(route, taskId) || !untouchedRoute(route) || !textField(token, 256))) {
+    return { ok: false, why: "a route claim requires an explicit task and an untouched bound route snapshot" };
+  }
   let lease; try { lease = clampLease(leaseMin); } catch (e) { return { ok: false, why: e.message }; }
   const list = taskId ? tasks.filter((t) => t.id === taskId) : tasks;
   if (!list.length) return { ok: false, why: taskId ? `unknown task ${taskId}` : "the queue is empty" };
@@ -260,6 +421,9 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
     let r;
     try { r = readOne(t.id, forge); } catch { return { ok: false, why: "could not read the claims; not claiming (an unread claim may be someone else's)" }; }
     if (!isFree(r, t)) continue;
+    if (route !== undefined && (r.sha !== null || route.binding.taskSha256 !== hash(JSON.stringify(t)))) {
+      return { ok: false, why: "route continuation must be initialized in a new claim for the exact bound task" };
+    }
     base ??= forge.mainline();
     // Claiming a RELEASED task that already had a PR carries the PR, head and reviews: an
     // open PR must not be orphaned. A done claim starts a fresh cycle.
@@ -272,15 +436,16 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
       ? { state: "claimed", pr: r.claim.pr, headSha: head, reviews: head === r.claim.headSha ? (r.claim.reviews ?? {}) : {} }
       : { state: "claimed", pr: null, headSha: head, reviews: {} };
     const body = { v: 2, task: t.id, action: t.action ?? null, lane, holder: hash(token), model, leaseMin: lease, ...inherit };
+    if (route !== undefined) body.route = route;
     // Never write a claim this file would itself refuse to read: it would hold the task for good.
     if (parseClaim(JSON.stringify(body), t.id) === null) return { ok: false, why: "the claim would be invalid as stored (check --model ≤80 chars and the task's fields); nothing written" };
     let ours = null;
     try {
       ours = forge.commit(JSON.stringify(body), base.tree, r.sha ?? base.sha);
       if (r.sha) forge.fastForward(refName(t.id), ours); else forge.createRef(refName(t.id), ours);
-      return { ok: true, task: t, token, claim: body };
+      return { ok: true, task: t, token, claim: body, claimSha: ours };
     } catch (e) {
-      if (ours && settle(t.id, forge, ours)) return { ok: true, task: t, token, claim: body }; // landed; only the response was lost
+      if (ours && settle(t.id, forge, ours)) return { ok: true, task: t, token, claim: body, claimSha: ours }; // landed; only the response was lost
       if (e.status === 422) continue; // a real lost race: take the next task
       return { ok: false, why: `forge error while claiming ${t.id} (${String(e.message ?? e).slice(0, 120)}); stopped, nothing else claimed` };
     }
@@ -295,11 +460,66 @@ function write(id, r, next, forge) {
   try {
     ours = forge.commit(JSON.stringify(next), base.tree, r.sha);
     forge.fastForward(refName(id), ours);
-    return { ok: true, claim: next };
+    return { ok: true, claim: next, claimSha: ours };
   } catch (e) {
-    if (ours && settle(id, forge, ours)) return { ok: true, claim: next };
+    if (ours && settle(id, forge, ours)) return { ok: true, claim: next, claimSha: ours };
     return { ok: false, why: e.status === 422 ? "the claim moved since it was read (lost a race); re-read" : `forge error (${String(e.message ?? e).slice(0, 120)})` };
   }
+}
+
+function readRouteTip({ lane, token, taskId, expectedClaimSha, forge }) {
+  if (!LANES.has(lane) || !textField(token, 256) || !validTaskId(taskId) || typeof expectedClaimSha !== "string" || !SHA.test(expectedClaimSha)) {
+    return { ok: false, why: "route continuation needs holder credentials and the expected claim tip" };
+  }
+  let current;
+  try { current = readOne(taskId, forge); } catch { return { ok: false, why: "could not read the claim" }; }
+  if (!current.claim || current.sha !== expectedClaimSha || current.claim.lane !== lane || current.claim.holder !== hash(token)) {
+    return { ok: false, why: "claim is unreadable, changed, or held by another lane or token" };
+  }
+  if (current.claim.state !== "claimed" || !current.claim.route) {
+    return { ok: false, why: "claim has no active bound route continuation" };
+  }
+  return { ok: true, current };
+}
+
+/** Read the exact active claim observation. A missing tip is never authority to resume. */
+export function readRouteClaim({ forge = ghForge, ...owned }) {
+  const result = readRouteTip({ ...owned, forge });
+  if (!result.ok) return result;
+  return { ok: true, claimSha: result.current.sha, route: result.current.claim.route };
+}
+
+/** Record one unit intent or its known completion, without changing prior checkpoint bytes. */
+export function saveRouteClaim({ route, forge = ghForge, ...owned }) {
+  const result = readRouteTip({ ...owned, forge });
+  if (!result.ok) return result;
+  const { current } = result;
+  const prior = current.claim.route;
+  if (!validRoute(route, owned.taskId) || JSON.stringify(route.binding) !== JSON.stringify(prior.binding)) {
+    return { ok: false, why: "route binding or snapshot is invalid" };
+  }
+  const prefix = prior.job.checkpoints;
+  const next = route.job.checkpoints;
+  const samePrefix = next.length >= prefix.length && prefix.every((entry, i) => JSON.stringify(entry) === JSON.stringify(next[i]));
+  const sameJob = JSON.stringify(route.job) === JSON.stringify(prior.job);
+  const before = prior.attempt;
+  const after = route.attempt;
+  const ready = before === null || (before.state === "closed" && ["completed", "not_started"].includes(before.disposition));
+  const priorCompleted = completedUnits(prior.job, prior.binding);
+  const nextUnit = ROUTE_UNITS[priorCompleted];
+  const begin = ready && nextUnit !== undefined && after?.state === "intent" && after.unit === nextUnit
+    && after.id !== before?.id && sameJob && !Object.hasOwn(route, "pending");
+  const defer = ready && nextUnit !== undefined && route.pending?.unit === nextUnit && sameJob
+    && JSON.stringify(before) === JSON.stringify(after);
+  const sameAttempt = before?.state === "intent" && after?.id === before.id && after.unit === before.unit && after.lane === before.lane;
+  const close = sameAttempt && !Object.hasOwn(route, "pending") && (after.state === "unknown" && sameJob
+    || after.state === "closed" && (after.disposition === "completed"
+      ? samePrefix && next.length > prefix.length && completedUnits(route.job, route.binding) === priorCompleted + 1
+        && route.job.stateVersion > prior.job.stateVersion
+      : sameJob));
+  if (!begin && !defer && !close) return { ok: false, why: "route intent and completed history cannot be reset or skipped" };
+  const written = write(owned.taskId, current, { ...current.claim, route }, forge);
+  return written.ok ? { ok: true, claimSha: written.claimSha, route } : written;
 }
 
 /** The holder moves its claim along the transition table. Resolved by ref, not by the task list. */
@@ -308,6 +528,10 @@ export function move({ lane, token, taskId, state, pr = null, headSha = null, le
   let r; try { r = readOne(taskId, forge); } catch { return { ok: false, why: "could not read the claim" }; }
   if (!r.claim) return { ok: false, why: r.held ? "claim unreadable or for another task; held" : `task ${taskId} is not claimed` };
   if (r.claim.lane !== lane || r.claim.holder !== hash(token)) return { ok: false, why: "not the holder (lane or token does not match)" };
+  const routedHead = r.claim.route && handedOffHead(r.claim.route);
+  if (r.claim.route && (state === "released" || (state !== "claimed" && !routedHead))) {
+    return { ok: false, why: "bound route history still owns the claim" };
+  }
   // An expired lease does not fence the holder out: nobody else can take a stale claim,
   // so the holder may still finish, renew, or release it.
   if (!(TRANSITIONS[r.claim.state] ?? []).includes(state)) return { ok: false, why: `${r.claim.state} → ${state} is not an allowed move` };
@@ -317,6 +541,7 @@ export function move({ lane, token, taskId, state, pr = null, headSha = null, le
   if (state === "pr") {
     const p = pr ?? r.claim.pr, h = headSha ?? r.claim.headSha;
     if (!Number.isSafeInteger(p) || !SHA.test(h ?? "")) return { ok: false, why: "pr needs --pr N and --head <40-char sha>" };
+    if (routedHead && h !== routedHead) return { ok: false, why: "PR head must match the completed route handoff" };
     const bound = /^pr:(\d+)$/.exec(taskId);
     if (bound && Number(bound[1]) !== p) return { ok: false, why: `task ${taskId} is PR #${bound[1]}; it cannot record PR #${p}` };
     next.pr = p; next.headSha = h;
@@ -644,6 +869,106 @@ function selfTest() {
     { id: "b", status: "open", whoCanUnblock: "owner" },
     { id: "c", status: "resolved", whoCanUnblock: "cloud lane" },
   ]).map((t) => `${t.id}:${t.suggestedLane}`).join() === "hand:a:mac-brain");
+  {
+    const f = mk();
+    const task = T[0];
+    const repo = "fixture/repo";
+    const initial = {
+      v: 1,
+      binding: { repository: repo, taskId: task.id, taskSha256: hash(JSON.stringify(task)), startingCommit: H, routeSha256: "c".repeat(64) },
+      job: new JobState(task.id, repo, "local-llm", H).snapshot(),
+      attempt: null,
+    };
+    const a = claim({ tasks: T, taskId: task.id, lane: "mac-brain", route: initial, forge: f });
+    const owned = { lane: "mac-brain", token: a.token, taskId: task.id, forge: f };
+    const initialRead = readRouteClaim({ ...owned, expectedClaimSha: a.claimSha });
+    check("route history is part of the initial claim commit before the holder token is issued",
+      a.ok && initialRead.ok && initialRead.claimSha === f.refs.get(refName(task.id)) && JSON.stringify(initialRead.route) === JSON.stringify(initial));
+    check("route read refuses missing expected tip, wrong holder and wrong token",
+      !readRouteClaim(owned).ok && !readRouteClaim({ ...owned, lane: "owner", expectedClaimSha: a.claimSha }).ok
+      && !readRouteClaim({ ...owned, token: "another-token", expectedClaimSha: a.claimSha }).ok);
+    const intent = {
+      ...initial,
+      attempt: { id: "a".repeat(32), unit: "decision", lane: "local-llm", state: "intent", disposition: null, parentTerminal: null },
+    };
+    const b = saveRouteClaim({ ...owned, expectedClaimSha: a.claimSha, route: intent });
+    const stale = saveRouteClaim({ ...owned, expectedClaimSha: a.claimSha, route: intent });
+    const reset = saveRouteClaim({ ...owned, expectedClaimSha: b.claimSha, route: initial });
+    const release = move({ ...owned, state: "released" });
+    check("one expected-tip intent wins; a stale write, reset and holder release cannot replay it",
+      b.ok && !stale.ok && !reset.ok && !release.ok && f.refs.get(refName(task.id)) === b.claimSha);
+    const job = JobState.restore(intent.job);
+    job.claim(job.assignedWorkerId, job.getVersion());
+    job.checkpoint({ type: "decision", details: {
+      ok: true, head: H, model: "bonsai", effort: "max", plan: "Public fixture plan", changedFiles: [],
+      source: { repository: repo, head: H, taskId: task.id, scope: "scripts", taskSha256: initial.binding.taskSha256 },
+    } }, job.getVersion(), job.assignedWorkerId);
+    const terminal = { status: 0, signal: null, spawnError: null, ownedChildrenJoined: true, resultRef: "b".repeat(64) };
+    const closed = {
+      ...intent, job: job.snapshot(),
+      attempt: { ...intent.attempt, state: "closed", disposition: "completed", parentTerminal: terminal },
+    };
+    const unjoined = { ...closed, attempt: { ...closed.attempt, parentTerminal: { ...terminal, ownedChildrenJoined: false } } };
+    const wrongPhase = { ...closed, job: { ...closed.job, checkpoints: [{ ...closed.job.checkpoints[0], type: "pass" }] } };
+    const beforeClose = { ...owned, expectedClaimSha: b.claimSha };
+    const noSubmitUnknown = { ...intent, attempt: {
+      ...intent.attempt, state: "closed", disposition: "not_started", parentTerminal: { ...terminal, status: null },
+    } };
+    const noSubmitWrite = saveRouteClaim({ ...beforeClose, route: noSubmitUnknown });
+    check("a no-submit label and joined flag cannot close an unknown original terminal",
+      !noSubmitWrite.ok && f.refs.get(refName(task.id)) === b.claimSha
+      && parseClaim(JSON.stringify({ ...a.claim, route: noSubmitUnknown }), task.id) === null);
+    const c = saveRouteClaim({ ...beforeClose, route: unjoined });
+    const d = saveRouteClaim({ ...beforeClose, route: wrongPhase });
+    const privateExtra = JobState.restore(closed.job);
+    privateExtra.checkpoints[0].details = { ...privateExtra.checkpoints[0].details, accountScope: "example-private-field" };
+    const extra = saveRouteClaim({ ...beforeClose, route: { ...closed, job: privateExtra.snapshot() } });
+    const e = saveRouteClaim({ ...beforeClose, route: closed });
+    check("only the matching next checkpoint and known joined terminal close an original",
+      !c.ok && !d.ok && !extra.ok && e.ok && f.refs.get(refName(task.id)) === e.claimSha);
+    check("persisted later claim states require an exact completed handoff",
+      parseClaim(JSON.stringify({ ...a.claim, state: "merged", route: closed }), task.id) === null);
+    const fullJob = JobState.restore(closed.job);
+    const proof = { command: "fixture validation", exitCode: 0, tests: 1, pass: 1, fail: 0, skipped: 0, changedFiles: ["scripts/fixture.mjs"] };
+    for (const [index, lane] of ["cloud-build", "local-claude", "local-codex", "cloud-final"].entries()) {
+      const phase = index + 1;
+      fullJob.handoff(lane, fullJob.getVersion(), fullJob.assignedWorkerId);
+      const details = { pass: phase, lane, tier: "fixture-tier", provider: "claude", model: "fixture-model", effort: "max", headIn: H, headOut: H };
+      if (phase === 2) details.findings = [];
+      if (phase === 3) Object.assign(details, { proof, findingsAnswered: [], openFindings: [] });
+      if (phase === 4) Object.assign(details, { deliveredRef: "fixture-review", ownerGated: false, reviewFindings: [], findingsAnswered: [], openFindings: [] });
+      fullJob.checkpoint({ type: phase === 4 ? "cloud-handoff" : "pass", details }, fullJob.getVersion(), lane);
+      if (phase === 3) fullJob.checkpoint({
+        type: "verification", details: { command: proof.command, exitCode: 0, passed: 1, tests: 1, pass: 1, fail: 0, skipped: 0 },
+      }, fullJob.getVersion(), lane);
+    }
+    const full = { ...closed, job: fullJob.snapshot(), attempt: { ...closed.attempt, unit: "pass:4", lane: "cloud-final" } };
+    const serialized = JSON.stringify({ ...a.claim, route: full });
+    const changedValidation = JSON.parse(serialized);
+    changedValidation.route.job.checkpoints.find((row) => row.type === "verification").details.command = "different validation";
+    const movedHeads = [3, 4].map((phase) => {
+      const changed = JSON.parse(serialized);
+      changed.route.job.checkpoints.find((row) => row.details?.pass === phase).details.headOut = H2;
+      if (phase === 3) {
+        const handoff = changed.route.job.checkpoints.find((row) => row.details?.pass === 4);
+        handoff.details.headIn = H2;
+        handoff.details.headOut = H2;
+      }
+      return JSON.stringify(changed);
+    });
+    check("stored validation and final handoff retain the validated head and exact cited proof",
+      parseClaim(serialized, task.id) !== null && parseClaim(JSON.stringify(changedValidation), task.id) === null
+      && movedHeads.every((message) => parseClaim(message, task.id) === null));
+    const lost = { ...initial, attempt: { ...intent.attempt, unit: "pass:1" } };
+    check("rewriting the prefix after a closed original is refused",
+      !saveRouteClaim({ ...owned, expectedClaimSha: e.claimSha, route: lost }).ok);
+    const legacy = mk();
+    const old = claim({ tasks: T, taskId: task.id, lane: "mac-brain", forge: legacy });
+    const oldOwner = { ...owned, token: old.token, forge: legacy, expectedClaimSha: old.claimSha };
+    check("legacy claim remains readable through its original path and cannot be backfilled",
+      old.ok && !readRouteClaim(oldOwner).ok && !saveRouteClaim({ ...oldOwner, route: initial }).ok
+      && !claim({ tasks: T, taskId: task.id, lane: "mac-brain", route: initial, forge: legacy }).ok);
+  }
   const pass = res.filter(Boolean).length;
   console.log(`work-queue self-test: ${pass}/${res.length} passed`);
   return pass === res.length;
@@ -680,7 +1005,7 @@ async function main(argv) {
   }
   if (cmd === "claim") {
     const r = claim({ tasks, lane, taskId: arg(argv, "--task") ?? null, model: arg(argv, "--model") ?? null, leaseMin: arg(argv, "--lease-min") });
-    console.log(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim } : r));
+    console.log(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim, claimSha: r.claimSha } : r));
     return r.ok ? 0 : 3;
   }
   console.error("use: list | claim | move | review | --self-test");

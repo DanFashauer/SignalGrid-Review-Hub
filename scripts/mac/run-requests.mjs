@@ -111,15 +111,53 @@ export function readHostVerdict({ measure = measureHost, judge = judgeHost } = {
   }
 }
 
+/** HOST-STARVED COOLDOWN (2026-11-24). The host reading is ONE sample taken at launch;
+ *  `evidence` then runs ~35 minutes. On 2026-11-23 the host read "ok" at 23:31Z, memory
+ *  pressure returned a minute later, and the bench inside the run came back INCONCLUSIVE
+ *  ("host-starved"), recorded as a failure — the third such run that day. The objective
+ *  loop re-queues at once, so every tick that catches a momentary "ok" spends another ~35
+ *  minutes of a starved Mac and cannot pass. After a host-starved result for an isolated
+ *  operation, wait this long before trying again. It only ever DEFERS: a request it holds
+ *  stays PENDING with no result, exactly like a host deferral. */
+export const HOST_STARVED_COOLDOWN_HOURS = 6;
+const HOST_STARVED_MARK = /host-starved/i;
+
+/** Pure. `results` is [{ source, json }] where json is the parsed result, or null when the
+ *  file could not be read or parsed. Returns null to allow, or { until, summary } to defer.
+ *  Fail-closed: an unreadable result, an unparseable clock, or a host-starved result with
+ *  an unparseable completedAt all defer — an unknown never admits a 35-minute run. */
+export function hostStarvedCooldown({ results, nowIso, hours = HOST_STARVED_COOLDOWN_HOURS }) {
+  const now = Date.parse(nowIso ?? "");
+  if (!Number.isFinite(now)) return { until: null, summary: "cooldown: clock unreadable" };
+  let latest = null;
+  for (const r of results ?? []) {
+    if (!r || r.json === null || typeof r.json !== "object") return { until: null, summary: `cooldown: result ${r?.source ?? "?"} unreadable` };
+    const rows = Array.isArray(r.json.runs) ? r.json.runs.filter((x) => ISOLATED_HOST_OPERATIONS.includes(x?.operation)) : [];
+    if (rows.length === 0) continue;
+    const starved = rows.some((x) => x.status === "failed" && HOST_STARVED_MARK.test((Array.isArray(x.tail) ? x.tail : []).join("\n")));
+    const at = Date.parse(r.json.completedAt ?? "");
+    if (!Number.isFinite(at)) {
+      if (starved) return { until: null, summary: `cooldown: host-starved result ${r.source} has no readable completedAt` };
+      continue;
+    }
+    if (!latest || at > latest.at) latest = { at, starved, source: r.source };
+  }
+  if (!latest || !latest.starved) return null;
+  const until = latest.at + hours * 3600e3;
+  if (now >= until) return null;
+  return { until: new Date(until).toISOString(), summary: `cooldown: ${latest.source} was host-starved; isolated-host runs wait until ${new Date(until).toISOString()}` };
+}
+
 /** Should this request wait for a healthy host? Pure apart from the injected `readHost`,
  *  which is only called when the request names an isolated-host operation this platform
  *  would actually run (on Linux `evidence` is refused_platform before any host question,
  *  exactly as before). Returns null to run, or { verdict, summary, ops } to defer.
  *  Strict equality with HOST_HEALTHY: a missing, malformed or thrown reading defers. */
-export function hostDeferral({ runs, platform, readHost }) {
+export function hostDeferral({ runs, platform, readHost, cooldown = null }) {
   const ops = (runs ?? []).filter((k) =>
     ISOLATED_HOST_OPERATIONS.includes(k) && !(SIM_OPERATIONS[k]?.platform === "macos" && platform !== "darwin"));
   if (ops.length === 0) return null;
+  if (cooldown) return { verdict: "cooldown", summary: cooldown.summary, ops };
   let reading;
   try { reading = readHost(); } catch (e) { reading = { verdict: "unknown", summary: `host=unknown (host reading threw: ${e.message})` }; }
   if (reading && reading.verdict === HOST_HEALTHY) return null;
@@ -132,8 +170,8 @@ export function hostDeferral({ runs, platform, readHost }) {
  *  A DEFERRAL runs nothing and writes nothing: no result is what keeps the request
  *  PENDING (the gate and objective-loop both read pending as "no result file"), so a
  *  later tick retries it, and it is never a pass, a failure, or a closed request. */
-export function executeRequest({ id, req, platform, readHost, runOp, provenance: prov, writeResult, plan: isPlan, log = console.log, now = () => new Date().toISOString() }) {
-  const deferral = hostDeferral({ runs: req.runs, platform, readHost });
+export function executeRequest({ id, req, platform, readHost, cooldown = null, runOp, provenance: prov, writeResult, plan: isPlan, log = console.log, now = () => new Date().toISOString() }) {
+  const deferral = hostDeferral({ runs: req.runs, platform, readHost, cooldown });
   if (deferral) {
     log(`   deferred: host ${deferral.verdict} (${deferral.summary}); ${deferral.ops.join(", ")} needs an isolated host — not run, no result written, still PENDING`);
     return { deferred: deferral, runs: [], anyFailed: false, wrote: false };
@@ -331,6 +369,30 @@ function main() {
     },
     readRequest: (file) => readJson(join(REQ_DIR, file)),
   });
+  // Host-starved cooldown input: local results plus the results each recent mac/tick-*
+  // branch adds (a tick pushes its result to its own branch before mainline carries it).
+  // Only branches named inside the cooldown window are read, so this stays cheap.
+  const nowIso = new Date().toISOString();
+  const cooldownResults = listJson(RES_DIR).map((f) => {
+    try { return { source: f, json: JSON.parse(readFileSync(join(RES_DIR, f), "utf8")) }; } catch { return { source: f, json: null }; }
+  });
+  {
+    const refs = spawnSync("git", ["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"], { cwd: repo, encoding: "utf8" });
+    const horizon = Date.parse(nowIso) - HOST_STARVED_COOLDOWN_HOURS * 3600e3;
+    for (const ref of refs.status === 0 ? refs.stdout.split("\n").filter(Boolean) : []) {
+      const m = /tick-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/.exec(ref);
+      if (!m || Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`) < horizon) continue;
+      const d = spawnSync("git", ["diff", "--name-only", "--diff-filter=AM", `HEAD...${ref}`, "--", "artifacts/sim-results/"], { cwd: repo, encoding: "utf8" });
+      if (d.status !== 0) { cooldownResults.push({ source: ref, json: null }); continue; }
+      for (const path of d.stdout.split("\n").filter(Boolean)) {
+        const sh = spawnSync("git", ["show", `${ref}:${path}`], { cwd: repo, encoding: "utf8" });
+        let json = null; try { json = sh.status === 0 ? JSON.parse(sh.stdout) : null; } catch { json = null; }
+        cooldownResults.push({ source: `${ref}:${path}`, json });
+      }
+    }
+  }
+  const cooldown = hostStarvedCooldown({ results: cooldownResults, nowIso });
+  if (cooldown) console.log(`\n${cooldown.summary}`);
   const awaitingRoster = [];
   let ran = 0;
   const outcomes = [];
@@ -387,6 +449,7 @@ function main() {
       req,
       platform: process.platform,
       readHost: () => readHostVerdict(),
+      cooldown,
       runOp: runOperation,
       provenance,
       writeResult: (rid, result) => {
@@ -527,6 +590,34 @@ function selfTest() {
     (() => { const r = drive({ verdict: "critical", summary: "x" }, ["simulator"]); return r.hostReads === 0 && r.executed.join() === "simulator" && r.wrote; })());
   t("off macOS, evidence is not deferred (no host question): the op runner records its platform refusal as before",
     (() => { const r = drive({ verdict: "unknown", summary: "x" }, ["evidence"], "linux"); return r.hostReads === 0 && r.executed.join() === "evidence" && r.wrote; })());
+  // HOST-STARVED COOLDOWN (2026-11-24): the real 23:31Z failure shape, driven through
+  // executeRequest with a healthy host reading — the cooldown, not the host, defers it.
+  const STARVED = { completedAt: "2026-11-24T00:06:39.997Z", runs: [{ operation: "evidence", status: "failed", exitCode: 1,
+    tail: ["Preflight NOT PASSED — 1 step(s) INCONCLUSIVE", "      INCONCLUSIVE — host-starved (shared host, not judged): P1, P2, P3 never measured clean"] }] };
+  const cd = (results, nowIso) => hostStarvedCooldown({ results, nowIso });
+  const driveCd = (cooldown) => {
+    const executed = []; let reads = 0;
+    const out = executeRequest({ id: "q", req: { id: "q", runs: ["evidence"] }, platform: "darwin", plan: false, log: () => {}, cooldown,
+      readHost: () => { reads += 1; return { verdict: "ok", summary: "host=ok" }; },
+      runOp: (key) => { executed.push(key); return { operation: key, status: "passed", exitCode: 0, durationMs: 1, tail: [] }; },
+      provenance: () => ({}), writeResult: () => { executed.push("WROTE"); }, now: () => "x" });
+    return { out, executed, reads };
+  };
+  t("cooldown: a host-starved evidence result 1h old defers the next evidence run even though the host reads ok — nothing run, nothing written",
+    (() => { const c = cd([{ source: "a", json: STARVED }], "2026-11-24T01:06:00Z"); const r = driveCd(c); return c && r.out.deferred?.verdict === "cooldown" && r.executed.length === 0 && r.reads === 0; })());
+  t("cooldown: the same result 6h+ old no longer defers, and the run proceeds on a healthy host",
+    cd([{ source: "a", json: STARVED }], "2026-11-24T06:07:00Z") === null && driveCd(null).executed.join() === "evidence,WROTE");
+  t("cooldown: a LATER passing evidence result clears it; a failure that was NOT host-starved never starts one",
+    cd([{ source: "a", json: STARVED }, { source: "b", json: { completedAt: "2026-11-24T00:30:00Z", runs: [{ operation: "evidence", status: "passed", tail: [] }] } }], "2026-11-24T01:00:00Z") === null
+    && cd([{ source: "a", json: { ...STARVED, runs: [{ operation: "evidence", status: "failed", tail: ["gate X failed"] }] } }], "2026-11-24T01:00:00Z") === null);
+  t("cooldown: results without an isolated-host operation are ignored",
+    cd([{ source: "a", json: { completedAt: "2026-11-24T00:00:00Z", runs: [{ operation: "simulator", status: "failed", tail: ["host-starved"] }] } }], "2026-11-24T01:00:00Z") === null);
+  t("cooldown fail-closed: an unreadable result, an unreadable clock, or a host-starved result with no readable completedAt all defer",
+    cd([{ source: "a", json: null }], "2026-11-24T01:00:00Z") !== null && cd([], "not a time") !== null
+    && cd([{ source: "a", json: { ...STARVED, completedAt: "garbage" } }], "2026-11-24T01:00:00Z") !== null);
+  t("cooldown never touches a request with no isolated-host operation",
+    hostDeferral({ runs: ["simulator"], platform: "darwin", readHost: () => ({ verdict: "ok" }), cooldown: { summary: "x" } }) === null);
+
   t("readHostVerdict: a measure that throws reads unknown, never ok",
     readHostVerdict({ measure: () => { throw new Error("no memory_pressure"); } }).verdict === "unknown");
   t("readHostVerdict: the real judge on a non-macOS reading is unknown, never ok",

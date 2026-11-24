@@ -31,10 +31,14 @@ individually reported success.
 ## Which role and harness for what
 
 Routine bounded selection and execution are delegated to the local second brain
-and its repository steward. A supervised local coding harness may inspect source,
-select eligible work, and make and test isolated edits within actual grants and
-exclusive ownership. Local Ollama is primary; Claude/Codex supply necessary
-escalation and genuine source review within saved limits.
+and its repository steward. Bonsai is the only permitted local LLM and performs
+intake, planning and routing decisions; it does not author implementation edits.
+Implementation uses the configured Cloud coding executor within the existing
+public-source, privacy and sharing grants. A public label is not a new data grant.
+Missing authorization or Cloud capacity stops coding; it never falls back to local
+model implementation. Existing source review, validation, ownership and saved
+limits still apply. This placement does not claim current model availability,
+resource fit or an unattended delivery cycle.
 
 Tool brands do not create permissions or require the owner to route every task.
 Current owner directions, source scope, independent source review, full applicable
@@ -2332,7 +2336,7 @@ PREVIOUSLY:   owner: merge #1246 #1322 #1357, #1416 #1417 #1422 #1424, signalgri
    frozen" until 2026-09-02 — two days after this file's own STATE section
    recorded DR-021 — which is the contradiction a doc can hold against itself
    when no gate reads English.*
-3. **Nobody has used the product.** 156 proof gates and four native surfaces do
+3. **Nobody has used the product.** 157 proof gates and four native surfaces do
    not change that number. Only a conversation does.
 
 ---

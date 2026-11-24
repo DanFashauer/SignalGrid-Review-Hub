@@ -77,6 +77,49 @@ fi
 ci_capped() {
   exec perl -MPOSIX=setsid,WNOHANG,strftime -MTime::HiRes=time,sleep -e '
     my $seconds = shift @ARGV;
+    # Only bare qualification requests opt into this mode. CI keeps its existing
+    # bounds, closed payload FD and guardian path. Cloud keeps the same FD in the
+    # guardian and qualification root; ordinary descendants still receive none.
+    my $qualification = @ARGV && $ARGV[0] eq "--qualification-lease" ? shift(@ARGV) : "";
+    my $cloud = $qualification && $^O eq "linux";
+    my ($peek, $reap_adopted);
+    my $ticket = "";
+    if ($cloud) {
+      $SIG{CHLD} = "DEFAULT"; # The guardian, never inherited auto-reap, owns waits.
+      require "syscall.ph"; require Config;
+      $Config::Config{ptrsize} == 8 or die "qualification wait ABI unsupported";
+      syscall(&SYS_prctl, 36, 1, 0, 0, 0) == 0 or die "qualification subreaper unavailable: $!";
+      open(my $random, "<", "/dev/urandom") or die "qualification custody nonce unavailable";
+      read($random, my $bytes, 16) == 16 or die "qualification custody nonce truncated";
+      close $random; $ticket = unpack("H*", $bytes);
+      my $buffer = "\0" x 128;
+      syscall(&SYS_waitid, 1, 0 + $$, $buffer, 0x01000005, 0) == -1 && $!{ECHILD}
+        or die "qualification non-reaping wait unavailable";
+      $peek = sub {
+        my ($child) = @_; my $info = "\0" x 128;
+        return undef if syscall(&SYS_waitid, 1, 0 + $child, $info, 0x01000005, 0) != 0;
+        my ($signo, $error, $event, $who, $uid, $status) = unpack("l3 x4 l3", $info);
+        return [] if !$who;
+        return undef unless $who == $child && $signo == POSIX::SIGCHLD() && !$error
+          && ($event == 1 || $event == 2 || $event == 3) && $status >= 0 && $status <= 255;
+        return [$event == 1 ? $status : 128 + $status];
+      };
+      # Observe exited direct children without consuming the pinned root.
+      # waitid WNOWAIT pins each returned child until this exact waitpid joins it.
+      $reap_adopted = sub {
+        my ($leader) = @_;
+        while (1) {
+          my $info = "\0" x 128;
+          return undef if syscall(&SYS_waitid, 0, 0, $info, 0x01000005, 0) != 0;
+          my ($signo, $error, $event, $who, $uid, $status) = unpack("l3 x4 l3", $info);
+          return 1 if !$who;
+          return undef unless $who > 0 && $signo == POSIX::SIGCHLD() && !$error
+            && ($event == 1 || $event == 2 || $event == 3) && $status >= 0 && $status <= 255;
+          return 1 if $who == $leader; # Never reap the group/session identity here.
+          return undef unless waitpid($who, WNOHANG) == $who;
+        }
+      };
+    }
     my $ready_seconds = 10;
     my $inspect_seconds = 10;
     my $inspector_reap_seconds = 2;
@@ -97,37 +140,79 @@ ci_capped() {
     my $pid = fork(); defined($pid) or die "fork: $!";
     if (!$pid) {
       close $ready; close $go_write;
-      POSIX::close(9); # Only the guardian/supervisor owns the reservation.
+      POSIX::close(9) unless $qualification; # The guardian always retains its copy.
       $SIG{INT} = $SIG{TERM} = $SIG{HUP} = "DEFAULT";
       my $sid = setsid(); defined($sid) && $sid >= 0 && getpgrp() == $$ or die "setsid: $!";
-      print {$notify} "ready\n"; close $notify;
+      if ($cloud) { print {$notify} "ready $ticket $$ " . getpgrp() . "\n"; }
+      else { print {$notify} "ready\n"; }
+      close $notify;
       # No work before the supervisor acknowledges this session: a late or unseen "ready" never runs the chain.
-      my $go = <$go_read>; POSIX::_exit(126) unless defined($go) && $go eq "go\n";
+      my $go = <$go_read>;
+      my $expected_go = $cloud ? "go $ticket\n" : "go\n";
+      POSIX::_exit(126) unless defined($go) && $go eq $expected_go;
       close $go_read;
       exec { $ARGV[0] } @ARGV; exit 127;
     }
     close $notify; close $go_read;
     $SIG{PIPE} = "IGNORE";
     my $started = $line_within->($ready, $ready_seconds); close $ready;
-    if (!defined($started) || $started ne "ready\n") {
+    my $expected_ready = $cloud ? "ready $ticket $pid $pid\n" : "ready\n";
+    if (!defined($started) || $started ne $expected_ready) {
       close $go_write; # never released: this child cannot start work or have descendants
       $mark->("readiness not established; the child was never released to start work");
       kill "KILL", $pid; # still our unreaped child, so this pid is the one we forked
       waitpid($pid, 0);  # the reservation stays with this supervisor until it is reaped
       exit 125;
     }
-    print {$go_write} "go\n"; close $go_write;
+    if ($cloud) { print {$go_write} "go $ticket\n"; }
+    else { print {$go_write} "go\n"; }
+    close $go_write;
     $mark->("started, bound ${seconds}s");
-    my $deadline = time() + $seconds;
-    my ($code, $reaped) = (0, 0);
+    my $deadline = $seconds > 0 ? time() + $seconds : undef;
+    my ($code, $reaped, $group_pinned) = (0, 0, 1);
     while (1) {
-      my $done = waitpid($pid, WNOHANG);
-      if ($done == $pid) { $code = ($? & 127) ? 128 + ($? & 127) : $? >> 8; $reaped = 1; last }
+      if ($cloud) {
+        # Keep the leader unreaped: its session/group id cannot be reused while
+        # cleanup signals that exact group. No guessed or foreign pid is used.
+        my $ended = $peek->($pid);
+        if (!defined($ended)) { $code = 125; $group_pinned = 0; last }
+        if (@$ended) { $code = $ended->[0]; last }
+        if (!defined($reap_adopted->($pid))) { $code = 125; $group_pinned = 0; last }
+      } else {
+        my $done = waitpid($pid, WNOHANG);
+        if ($done == $pid) { $code = ($? & 127) ? 128 + ($? & 127) : $? >> 8; $reaped = 1; last }
+      }
       if ($signal) { $code = $signal; last }
-      if (time() >= $deadline) { print STDERR "ci-host-verification: work/cleanup deadline exceeded\n"; $code = 124; last }
+      if (defined($deadline) && time() >= $deadline) { print STDERR "ci-host-verification: work/cleanup deadline exceeded\n"; $code = 124; last }
       sleep 0.05;
     }
     $mark->("ended with $code; ending the owned group");
+    if ($cloud) {
+      if ($group_pinned) {
+        kill "TERM", -$pid; # unreaped, acknowledged session leader pins this id
+        my $grace = time() + 1;
+        while (time() < $grace) { sleep 0.05 }
+        kill "KILL", -$pid; # still pinned; only this OWN group is targeted
+        waitpid($pid, 0); # no handoff until the actual parent joins its leader
+      }
+      # An unknown wait never licenses a group signal. Actual child joins below
+      # still retain the lease until quiet, and unknown work status stays failed.
+      my $noted = 0;
+      while (1) {
+        my $joined = waitpid(-1, WNOHANG);
+        next if $joined > 0;
+        if ($joined == -1 && $!{ECHILD}) {
+          $mark->("cleanup confirmed: owned children joined"); exit $code;
+        }
+        $mark->("own child live or join unknown; retaining host reservation") unless $noted++;
+        # Escaped descendants are adopted by this subreaper, even after closing
+        # all descriptors. Wait for their actual exits, not a group-name absence.
+        # They cannot be handed to a sibling custodian. Unknown keeps the lease.
+        my $done = waitpid(-1, 0);
+        next if $done > 0;
+        sleep 0.2 unless $!{ECHILD};
+      }
+    }
     # Parent exit is not group exit: reap redirected descendants on every outcome.
     # 1 = live members, 0 = positively none, undef = the inspection failed, stalled or never finished.
     # Inspectors this process forked, killed and has not yet reaped. They hold no reservation and

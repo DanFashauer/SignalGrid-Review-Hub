@@ -63,7 +63,10 @@ export default defineConfig({
   // only launder a real regression into a "flake".
   retries: 0,
   workers: 3,
-  reporter: [["list"]],
+  reporter: [
+    ["list"],
+    ["json", { outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_FILE ?? "test-results/e2e-report.json" }],
+  ],
   timeout: 60_000,
   expect: { timeout: 10_000 },
   use: {
@@ -75,7 +78,7 @@ export default defineConfig({
       // Operator/review console: static SPA, no backend — the decision core
       // runs in the browser, which is exactly what these tests must witness.
       command:
-        "pnpm --filter @workspace/signalgrid-review run build && pnpm --filter @workspace/signalgrid-review run serve",
+        "pnpm --filter @workspace/signalgrid-review run build && node -e \"require('node:fs').copyFileSync('docs/evidence-coverage.html', 'artifacts/signalgrid-review/dist/public/evidence-coverage.html')\" && pnpm --filter @workspace/signalgrid-review run serve",
       cwd: repoRoot,
       env: { PORT: String(PORTS.review) },
       url: `http://localhost:${PORTS.review}/`,

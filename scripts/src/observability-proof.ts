@@ -35,11 +35,17 @@ let passed = 0;
 const failures: string[] = [];
 const check = (name: string, ok: boolean) => { ok ? (passed += 1) : failures.push(name); };
 
-async function waitReady(ms = 15000): Promise<boolean> {
-  const start = Date.now();
-  while (Date.now() - start < ms) {
-    try { if ((await fetch(`${BASE}/healthz`)).ok) return true; } catch { /* not up */ }
-    await new Promise((r) => setTimeout(r, 200));
+async function waitReady(exited: () => boolean, ms = 15000): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (exited()) return false;
+    try {
+      // Keep each health probe INSIDE the existing total readiness budget.
+      const remaining = Math.max(1, deadline - Date.now());
+      if ((await fetch(`${BASE}/healthz`, { signal: AbortSignal.timeout(Math.min(2000, remaining)) })).ok) return true;
+    } catch { /* not up; the original child's state and bounded output explain a refusal */ }
+    const remaining = deadline - Date.now();
+    if (remaining > 0) await new Promise((r) => setTimeout(r, Math.min(200, remaining)));
   }
   return false;
 }
@@ -572,11 +578,35 @@ async function main() {
   await scrapeTracksHeldState();
 
   const server = spawn(process.execPath, ["--enable-source-maps", serverEntry], {
-    env: { ...process.env, PORT: String(PORT), DATABASE_URL: "" },
-    stdio: "ignore",
+    // Same public fixture posture as run-bruno-collection: do not hand an
+    // in-memory proof server ambient credentials or production/live selectors.
+    // The production entry and its boot guards are unchanged.
+    env: {
+      PATH: process.env.PATH ?? "",
+      PORT: String(PORT),
+      DATABASE_URL: "",
+      SIGNALGRID_PRODUCT_PROFILE: "review-demo",
+      LOG_LEVEL: "error",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  // The adjacent Bruno runner keeps this same bounded, continuously drained
+  // startup output. Print it only on refusal; never call a signal a close witness.
+  let output = "";
+  const keep = (chunk: Buffer) => { output = (output + chunk.toString()).slice(-8000); };
+  server.stdout.on("data", keep);
+  server.stderr.on("data", keep);
+  let exited: { code: number | null; signal: string | null } | null = null;
+  let spawnError: string | null = null;
+  const closed = new Promise<void>((done) => server.once("close", () => done()));
+  server.once("error", (error) => { spawnError = error.message; });
+  server.once("exit", (code, signal) => { exited = { code, signal }; });
+  let startupRefused = false;
   try {
-    if (!(await waitReady())) throw new Error("server did not become ready");
+    if (!(await waitReady(() => spawnError !== null || exited !== null))) {
+      startupRefused = true;
+      throw new Error("server did not become ready");
+    }
 
     // ── drive real traffic ────────────────────────────────────────────────────
     await fetch(`${BASE}/healthz`);
@@ -627,7 +657,13 @@ async function main() {
       console.log("Operational metrics verified — request counts, latency histogram, decision outcomes, liveness at /metrics.");
     }
   } finally {
-    server.kill("SIGKILL");
+    if (server.exitCode === null && server.signalCode === null) server.kill("SIGKILL");
+    await closed;
+    // Exit can precede final pipe data; report only after the original close.
+    if (startupRefused) {
+      console.error(`observability server refused: entry=${serverEntry} port=${PORT} exit=${JSON.stringify(exited)} spawn=${spawnError ?? "none"}`);
+      console.error(output.trim() ? `server output (last ${output.length} chars):\n${output.trimEnd()}` : "server output: (none)");
+    }
   }
 }
 

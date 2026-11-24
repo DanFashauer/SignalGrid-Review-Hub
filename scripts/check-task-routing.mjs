@@ -18,8 +18,8 @@
 //      an unsupported lane is refused with no passes;
 //   9. when the judgment tier is unavailable too, the route is pending, never scheduled;
 //  10. tiers rank upward (judgment = opus at max), so fail-UP is a capability, not a label;
-//  11. each pass carries its stage (Bonsai first implementation, local review, real checks,
-//      cloud final); a missing local LLM build is a missing pass 1, never a complete route;
+//  11. Bonsai is a decision-only prerequisite; implementation is always Cloud pass 1;
+//      missing Bonsai or authorized Cloud coding cannot become local implementation;
 //  12. decision-core, decision-record and launch-surface stay routed and ownerGated whatever their
 //      skills say, and any kind using the decision-record skill is ownerGated;
 //  13. pass 2 review runs on the review tier (judgment, DR-060 rule 1) whatever the task
@@ -27,7 +27,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LOCAL_SESSION_LANES, resolveRoute } from "./lib/task-route.mjs";
+import { LOCAL_SESSION_LANES, CLOUD_BUILD_LANE, resolveRoute } from "./lib/task-route.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => JSON.parse(readFileSync(join(ROOT, rel), "utf8"));
@@ -42,7 +42,7 @@ const FAMILY_RANK = { haiku: 0, sonnet: 1, opus: 2 };
 const EFFORT_RANK = { low: 0, medium: 1, high: 2, xhigh: 3, max: 4 };
 const TIER_ORDER = ["mechanical", "build", "judgment"];
 const STAGES = [
-  [1, "local-llm", /first implementation/],
+  [1, CLOUD_BUILD_LANE, /implementation/],
   [2, null, /review/],
   [3, null, /real checks/],
   [4, "cloud-final", /final review/],
@@ -70,7 +70,9 @@ export function problems(table, { roles, skillExists, handRoutes }) {
     if (!Object.hasOwn(table.kinds ?? {}, gated)) out.push(`${gated}: this owner-gated kind must stay routed`);
     else if (table.kinds[gated].ownerGated !== true) out.push(`${gated}: must be ownerGated whatever its skills say`);
   }
-  if (table.lanes?.["local-llm"]?.effort !== "max") out.push("the local LLM pass must run at max effort");
+  if (table.lanes?.["local-llm"]?.effort !== "max") out.push("the Bonsai decision prerequisite must run at max effort");
+  if (table.lanes?.["local-llm"]?.mode !== "decision-only") out.push("the local LLM must be decision-only");
+  if (table.lanes?.[CLOUD_BUILD_LANE]?.pass !== 1 || table.lanes?.[CLOUD_BUILD_LANE]?.required !== true) out.push("Cloud implementation must be required pass 1");
   const kinds = Object.entries(table.kinds ?? {});
   if (!kinds.length) out.push("no task kinds are routed");
   for (const [kind, k] of kinds) {
@@ -92,10 +94,11 @@ export function problems(table, { roles, skillExists, handRoutes }) {
   if (!unknown.gap || unknown.tier || unknown.route !== route) out.push("the resolver must return the fallback route, not a tier, for an unknown kind");
   for (const [kind] of kinds) {
     for (const lane of LOCAL_SESSION_LANES) {
-      const r = resolveRoute(table, kind, { reviewLane: lane });
+      const r = resolveRoute(table, kind, { reviewLane: lane, cloudBuildAvailable: true });
       const v = r.passes?.[2]?.lane;
       if (r.refused || !LOCAL_SESSION_LANES.includes(v) || v === lane) out.push(`${kind}: no supported validation lane distinct from the pass-2 lane ${lane}`);
-      if (r.passes?.[0]?.effort !== "max") out.push(`${kind}: pass 1 is not at max effort`);
+      if (r.decision?.effort !== "max" || r.decision?.model !== "bonsai" || r.decision?.lane !== "local-llm") out.push(`${kind}: Bonsai decisions must be separate from Cloud implementation`);
+      if (r.passes?.[0]?.tier !== r.tier || r.passes?.[0]?.effort !== table.tiers?.[r.tier]?.effort) out.push(`${kind}: Cloud implementation must retain the task tier`);
       const rv = r.passes?.[1];
       if (rv && (rv.tier !== table.reviewTier || rv.effort !== table.tiers?.[table.reviewTier]?.effort || (lane === "local-claude" && rv.model !== table.tiers?.[table.reviewTier]?.model))) out.push(`${kind}: pass 2 review does not run on the review tier`);
       const fr = r.passes?.[3];
@@ -110,7 +113,9 @@ export function problems(table, { roles, skillExists, handRoutes }) {
       if (!r.refused || r.passes) out.push(`${kind}: an unsupported pass-2 lane ${JSON.stringify(bad)} produced a route`);
     }
     const noBonsai = resolveRoute(table, kind, { localLlmAvailable: false });
-    if (noBonsai.complete !== false || noBonsai.passes?.[0]?.missing !== true) out.push(`${kind}: a missing local LLM build is not reported as a missing pass 1`);
+    if (noBonsai.complete !== false || noBonsai.passes?.[0]?.missing !== true) out.push(`${kind}: a missing Bonsai decision is not reported as an incomplete pass 1`);
+    const noCloud = resolveRoute(table, kind, { cloudBuildAvailable: false });
+    if (noCloud.complete !== false || noCloud.passes?.[0]?.lane !== CLOUD_BUILD_LANE || noCloud.passes?.[0]?.missing !== true) out.push(`${kind}: unavailable Cloud coding fell back to local implementation`);
     const up = resolveRoute(table, kind, { unavailableTiers: Object.keys(table.tiers ?? {}).filter((t) => t !== "judgment") });
     if (!up.gap && up.tier !== "judgment") out.push(`${kind}: an unavailable tier did not resolve up to judgment`);
     const noReview = resolveRoute(table, kind, { unavailableTiers: [table.reviewTier] });
@@ -136,6 +141,8 @@ function selfTest() {
   const mutants = [
     ["a model id instead of a family", (t) => { t.tiers.build.model = "sonnet-5-5-20260101"; }],
     ["an unavailable tier resolving down", (t) => { t.unavailableTierResolvesTo = "mechanical"; }],
+    ["local implementation instead of decision-only", (t) => { t.lanes["local-llm"].mode = "implementation"; }],
+    ["Cloud implementation removed", (t) => { delete t.lanes[CLOUD_BUILD_LANE]; }],
     ["the local LLM below max effort", (t) => { t.lanes["local-llm"].effort = "high"; }],
     ["a role missing from the roster", (t) => { t.kinds["gate-or-proof"].role = "imaginary-role"; }],
     ["a validator missing from the roster", (t) => { t.kinds["web-ui"].validators = ["imaginary-validator"]; }],
@@ -168,9 +175,9 @@ function selfTest() {
     const found = problems(t, ctx);
     if (found.length) { passed++; console.log(`PASS refuses ${label}`); } else { failed++; console.error(`FAIL did not refuse ${label}`); }
   }
-  const r = resolveRoute(base, "gate-or-proof", { reviewLane: "local-codex" });
-  const ok = r.complete === true && r.passes[0].effort === "max" && /first implementation/.test(r.passes[0].does) && r.passes[1].lane === "local-codex" && /review/.test(r.passes[1].does) && r.passes[2].lane === "local-claude" && /real checks/.test(r.passes[2].does) && r.passes[3].lane === "cloud-final" && r.tier === "build";
-  if (ok) { passed++; console.log("PASS a routed kind runs Bonsai (max: intake, plan, first implementation) -> local review -> checks on the other local session -> cloud final"); } else { failed++; console.error("FAIL the four-pass route is wrong: " + JSON.stringify(r.passes)); }
+  const r = resolveRoute(base, "gate-or-proof", { reviewLane: "local-codex", cloudBuildAvailable: true });
+  const ok = r.complete === true && r.decision?.effort === "max" && r.decision?.model === "bonsai" && r.passes[0].lane === CLOUD_BUILD_LANE && r.passes[0].effort === "high" && /implementation/.test(r.passes[0].does) && r.passes[1].lane === "local-codex" && /review/.test(r.passes[1].does) && r.passes[2].lane === "local-claude" && /real checks/.test(r.passes[2].does) && r.passes[3].lane === "cloud-final" && r.tier === "build";
+  if (ok) { passed++; console.log("PASS a routed kind requires Bonsai decisions -> Cloud implementation -> local review -> independent checks -> Cloud final"); } else { failed++; console.error("FAIL the four-pass route is wrong: " + JSON.stringify(r.passes)); }
   let laneOk = true;
   for (const bad of ["cloud-final", "cloud-claude", "", "local-claud", null, 42]) { const x = resolveRoute(base, "gate-or-proof", { reviewLane: bad }); if (!x.refused || x.passes) laneOk = false; }
   if (laneOk) { passed++; console.log("PASS an unsupported pass-2 lane (cloud-final, cloud-claude, empty, misspelled, null, number) is refused with no passes"); } else { failed++; console.error("FAIL an unsupported pass-2 lane produced a route"); }
@@ -180,7 +187,7 @@ function selfTest() {
   const fin = [resolveRoute(base, "docs-restamp"), resolveRoute(base, "gate-or-proof", { reviewLane: "local-codex" })].map((x) => x.passes?.[3]);
   if (fin.every((p) => p && p.tier === "judgment" && p.claudeModel === "opus" && p.effort === "max")) { passed++; console.log("PASS the final review (pass 4) names the review tier, its Claude family and its effort, whatever the task tier"); } else { failed++; console.error("FAIL the final review does not carry the review tier: " + JSON.stringify(fin)); }
   const nb = resolveRoute(base, "gate-or-proof", { localLlmAvailable: false });
-  if (nb.complete === false && nb.passes[0].missing === true) { passed++; console.log("PASS a missing local LLM build is a missing pass 1 and the route is not complete"); } else { failed++; console.error("FAIL a missing Bonsai build was folded into a complete route"); }
+  if (nb.complete === false && nb.passes[0].missing === true) { passed++; console.log("PASS missing Bonsai decisions leave pass 1 incomplete; Cloud cannot bypass the prerequisite"); } else { failed++; console.error("FAIL missing Bonsai decisions were folded into a complete route"); }
   const waits = resolveRoute(base, "architecture", { unavailableTiers: ["judgment"] });
   if (waits.pending === true && !waits.passes) { passed++; console.log("PASS judgment work with the judgment tier unavailable is pending, not scheduled"); } else { failed++; console.error("FAIL judgment work was scheduled on an unavailable tier: " + JSON.stringify(waits)); }
   const exhausted = resolveRoute(base, "web-ui", { unavailableTiers: ["build", "judgment"] });

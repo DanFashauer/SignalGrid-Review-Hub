@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { guardEgress } from "./egress-guard";
 
 /**
@@ -12,9 +13,11 @@ import { guardEgress } from "./egress-guard";
  * `pnpm run build:evidence-coverage` produces valid HTML whether or not the model linked
  * in, whether or not the toggles wire up, and whether or not anything renders at all.
  *
- * So it is loaded from a `file://` URL — exactly how it will be opened when it is emailed
- * rather than published — and asserted against the same measured figures the proof and the
- * api suite pin by equality. No webServer is involved.
+ * The existing review preview serves an exact copy of that generated document. Each
+ * response is compared byte-for-byte with the committed HTML, so an SPA fallback cannot
+ * stand in for it. Only that document may load; every off-document request is refused.
+ * This verifies the standalone bytes and behavior over loopback HTTP. It does not
+ * certify file-protocol permission: managed browsers can refuse `file://` navigation.
  *
  * ASSERTIONS ARE DELIBERATELY NOT ALL KEYED ON `data-*`. A review demonstrated the cost of
  * that habit: inverting every coverage badge's TEXT, swapping the answerable and dark stat
@@ -24,14 +27,18 @@ import { guardEgress } from "./egress-guard";
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAGE_URL = `file://${path.resolve(here, "../../../docs/evidence-coverage.html")}`;
+const PAGE_FILE = path.resolve(here, "../../../docs/evidence-coverage.html");
+const PAGE_URL = `http://localhost:${process.env.E2E_REVIEW_PORT ?? 4611}/evidence-coverage.html`;
 
-// Only the file itself passes; every other request — localhost included — is off-page
+// Only this document passes; every other request — localhost included — is off-page
 // and fails the test (the shared guard's afterEach; see the first test below).
-guardEgress(test, [], { serves: "file" });
+guardEgress(test, [], { documentUrl: PAGE_URL });
 
 test.beforeEach(async ({ page }) => {
-  await page.goto(PAGE_URL, { waitUntil: "domcontentloaded" });
+  const response = await page.goto(PAGE_URL, { waitUntil: "domcontentloaded" });
+  expect(response).not.toBeNull();
+  expect(response!.status()).toBe(200);
+  expect(await response!.body()).toEqual(readFileSync(PAGE_FILE));
 });
 
 async function stat(page: Page, testId: string): Promise<number> {
@@ -54,7 +61,7 @@ test("the page reaches nothing outside itself", async ({ page }) => {
   // Aborting is the setup; the assertion is the test. It now lives in
   // `egress-guard.ts` and runs after EVERY test here and in each spec that serves a page
   // (plan row 147); this test keeps the load-only case named on its own.
-  await expect(page).toHaveURL(/^file:/);
+  await expect(page).toHaveURL(PAGE_URL);
 });
 
 test("the standalone page renders the real model, not an empty shell", async ({ page }) => {

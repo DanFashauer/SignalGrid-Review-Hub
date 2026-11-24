@@ -86,3 +86,32 @@ defaults (`master` / `sg-dpop` / `sg-dpop-secret`).
 Plain HTTP on loopback is deliberate: a disposable local server holding nothing. A
 Keycloak holding anything real belongs behind TLS, with `NODE_EXTRA_CA_CERTS` set —
 and the admin credentials above are demo values that must never leave a laptop.
+
+## Access-governance disposable-realm proof
+
+`proof:live-keycloak-access-governance` deletes and recreates **only** the
+`sg-access-gov` realm. A URL, admin credentials, or a successful readiness check
+is not consent to reset it. Set the exact declaration only for a throwaway lab
+realm; neither launcher sets it automatically:
+
+```bash
+SIGNALGRID_KEYCLOAK_DISPOSABLE_REALM=sg-access-gov \
+  ./scripts/run-live-lanes.sh --only keycloak --keep
+```
+
+For a separately prepared disposable instance, also supply `KEYCLOAK_URL`,
+`KEYCLOAK_ADMIN_USER`, and `KEYCLOAK_ADMIN_PASSWORD`. The proof accepts a canonical
+HTTP(S) loopback base, including a literal context prefix such as `/auth`.
+It refuses URL userinfo, query strings, fragments, ambiguous paths, and every
+redirect before reading the redirect body. Credentials are never resent to a
+redirect target.
+
+The complete fixture route needs no Keycloak or admin credentials and never
+uses a real transport, even if live environment variables are present:
+
+```bash
+pnpm run proof:live-keycloak-access-governance -- --offline-only
+```
+
+Offline assertions preserve unknown fields and never infer `in_scope`. They do
+not qualify a live integration or overwrite the recorded wire capture.

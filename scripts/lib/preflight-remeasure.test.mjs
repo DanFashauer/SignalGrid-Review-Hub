@@ -117,8 +117,14 @@ function sliceFixture(codes, verify) {
     mkdirSync(join(own, ".github/workflows"), { recursive: true });
     mkdirSync(join(own, "records"));
     writeFileSync(join(own, "package.json"), '{"type":"module"}\n');
-    for (const file of ["preflight-slice.mjs", "preflight-remeasure.mjs", "preflight-verdict.mjs", "ci-jobs.mjs", "platform-native-build.mjs", "e2e-ports.mjs", "is-main.mjs"]) {
+    for (const file of ["preflight-slice.mjs", "preflight-remeasure.mjs", "preflight-verdict.mjs", "ci-jobs.mjs", "platform-native-build.mjs", "e2e-ports.mjs", "is-main.mjs", "cloud-qualification-lease.mjs"]) {
       writeFileSync(join(own, "scripts/lib", file), readFileSync(join(repo, "scripts/lib", file)));
+    }
+    // The cloud-qualification lease preflight admits before its first step resolves its helper and guardian
+    // beside itself. Copy the actual ones: the admission path runs unmodified, it is not stubbed out.
+    mkdirSync(join(own, "scripts/mac"), { recursive: true });
+    for (const file of ["host-verification-lock.sh", "ci-host-verification.sh"]) {
+      writeFileSync(join(own, "scripts/mac", file), readFileSync(join(repo, "scripts/mac", file)));
     }
     const bench = fixtureStep(own, "bench", codes), ordinary = fixtureStep(own, "ordinary", [0]);
     delete ordinary.step.inconclusiveExit;

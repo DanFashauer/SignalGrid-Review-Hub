@@ -7,7 +7,10 @@
   "need": "Cloud lane: inspect the current PR checks and source, then repair or land only through the existing protected review/CI route. This hand does not authorize resending, reposting or closing the original attempt.",
   "whoCanUnblock": "cloud lane",
   "domain": "lane",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
-  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2639"
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2639",
+  "resolvedAt": "2026-11-24T03:09:56.643Z",
+  "resolvedBy": "cloud",
+  "resolution": "Topic lane/mac-mail-20261124-004806Z-d93f91640871 @ 9e0f885cc29a1591fe03ed5869461c471e01a9dc is folded into claude/integrate-batch-20261124 and reaches SignalGrid_Alpha in the same protected-route merge that carries this record, so the record is on mainline only once the heartbeat is. PR #2639 itself left as is; nothing resent or reposted."
 }

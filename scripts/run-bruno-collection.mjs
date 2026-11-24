@@ -72,23 +72,30 @@ const PORT = await new Promise((resolvePort) => {
 // a missing build, a throw at import) used to be indistinguishable from a slow one:
 // the runner waited out the whole deadline and printed only "did not answer"
 // (2026-11-08, Mac job 128762340027). It now fails at once, naming the exit.
-export function waitForServer(exitedOf, timeoutMs = 15000, port = PORT) {
-  const deadline = Date.now() + timeoutMs;
+export function waitForServer(exitedOf, timeoutMs = 15000, port = PORT, { fetchImpl = fetch, now = Date.now } = {}) {
+  const deadline = now() + timeoutMs;
   return new Promise((resolveWait, reject) => {
     const tick = async () => {
       const exited = exitedOf();
       if (exited) return reject(new Error(`server exited before answering /healthz (code ${exited.code}, signal ${exited.signal})`));
+      // Each probe gets only what is LEFT of the deadline (never the original budget again), and nothing is
+      // started once it has passed.
+      const left = deadline - now();
+      if (left <= 0) return reject(new Error(`server did not answer /healthz within ${timeoutMs} ms (still running)`));
+      let ok = false;
       try {
         // Bounded per probe: a listener that accepts and never answers (another
         // process holding the port) would otherwise park this loop forever, past
         // both the exit check and the deadline.
-        const res = await fetch(`http://localhost:${port}/api/healthz`, { signal: AbortSignal.timeout(Math.min(2000, Math.max(1, timeoutMs))) });
-        if (res.ok) return resolveWait();
+        const res = await fetchImpl(`http://localhost:${port}/api/healthz`, { signal: AbortSignal.timeout(Math.max(1, Math.min(2000, left))) });
+        ok = !!res?.ok;
       } catch {
         // not up yet
       }
-      if (Date.now() > deadline) return reject(new Error(`server did not answer /healthz within ${timeoutMs} ms (still running)`));
-      setTimeout(tick, 250);
+      // Readiness counts only inside the deadline: an answer that arrives after it is a late answer, not a pass.
+      if (now() > deadline) return reject(new Error(`server did not answer /healthz within ${timeoutMs} ms${ok ? " (it answered late)" : " (still running)"}`));
+      if (ok) return resolveWait();
+      setTimeout(tick, Math.max(1, Math.min(250, deadline - now())));
     };
     tick();
   });
@@ -117,16 +124,25 @@ function runBru(target, outFile, timeoutMs) {
  *  supervisor times out, caps and proves empty. Returns { status, reason } — reason is null only on a
  *  normal exit whose group was proven empty. */
 export function runSupervisedProgram(file, args, { cwd, env, timeoutMs }) {
+  // The shim passes the program's REAL termination through: an exit status as its own exit status, and a
+  // signal by re-raising that signal on itself, so the supervisor records "terminated by signal X" instead
+  // of a made-up exit 1.
   const shim = `const r=require("node:child_process").spawnSync(${JSON.stringify(file)},${JSON.stringify(args)},{stdio:"inherit"});`
-    + `if(r.error){process.stderr.write("spawn error: "+(r.error.code||r.error.message)+"\\n");process.exit(127);}process.exit(r.status===null?1:r.status);`;
+    + `if(r.error){process.stderr.write("spawn error: "+(r.error.code||r.error.message)+"\\n");process.exit(127);}`
+    + `if(r.signal){process.stderr.write("SG_BRUNO_CHILD_SIGNAL "+r.signal+"\\n");process.kill(process.pid,r.signal);setTimeout(()=>process.exit(126),2000);}`
+    + `else process.exit(r.status);`;
   const r = runSupervisedCommand(["-e", shim], { cwd, env, timeoutMs });
   if (r.settled) return { status: r.status, reason: r.settled, stdout: r.stdout };
   if (r.error) return { status: r.status, reason: `supervisor error: ${r.error.code ?? r.error.message}`, stdout: r.stdout };
   if (r.status === 124) return { status: r.status, reason: `did not finish within ${timeoutMs} ms (whole group killed and proven empty)`, stdout: r.stdout };
   if (r.status === 125) return { status: r.status, reason: "output exceeded the cap (whole group killed)", stdout: r.stdout };
   if (r.status === 128) return { status: r.status, reason: "left a process running after it finished (killed)", stdout: r.stdout };
-  if (r.status === 126 || r.status === 129) return { status: r.status, reason: `supervisor exit ${r.status}: ${r.stderr.trim().split("\n").pop() ?? ""}`, stdout: r.stdout };
-  return { status: r.status, reason: null, stdout: r.stdout };
+  const childSignal = /^SG_BRUNO_CHILD_SIGNAL (\S+)$/m.exec(r.stderr)?.[1] ?? null;
+  if (childSignal) return { status: r.status, signal: childSignal, reason: `terminated by signal ${childSignal}`, stdout: r.stdout };
+  if (r.status === 126) return { status: r.status, signal: /SG_LBR_SIGNAL (\S+)/.exec(r.stderr)?.[1] ?? null, reason: `terminated by signal ${/SG_LBR_SIGNAL (\S+)/.exec(r.stderr)?.[1] ?? "unknown"}`, stdout: r.stdout };
+  if (r.status === 129) return { status: r.status, signal: null, reason: `supervisor exit 129: ${r.stderr.trim().split("\n").pop() ?? ""}`, stdout: r.stdout };
+  if (r.status === null) return { status: null, signal: r.signal ?? null, reason: `supervisor ended without a status (signal ${r.signal ?? "none"})`, stdout: r.stdout };
+  return { status: r.status, signal: null, reason: null, stdout: r.stdout };
 }
 
 /** Start a process in its OWN process group with drained, bounded output. */
@@ -196,7 +212,7 @@ function auditResults(outFile, label) {
   return problems;
 }
 
-async function pass(profile, targets, outPrefix, budget) {
+export async function pass(profile, targets, outPrefix, budget, { server = ["node", ["--enable-source-maps", SERVER]], port = PORT } = {}) {
   // EXPLICIT MINIMAL ENV for the child, not `...process.env`. The api-server here
   // runs in fixture mode (in-memory demo core), so it needs only its port, the
   // product profile, and a log level — plus PATH so `node` itself resolves.
@@ -207,9 +223,9 @@ async function pass(profile, targets, outPrefix, budget) {
   // and SIGNALGRID_LIVE_INTEGRATIONS is deliberate: tier then resolves to "dev",
   // which can never make a live vendor call — the fixture-safe direction.
   budget.stage(`${profile}: start api-server`);
-  const owned = spawnOwned("node", ["--enable-source-maps", SERVER], {
+  const owned = spawnOwned(server[0], server[1], {
       PATH: process.env.PATH ?? "",
-      PORT: String(PORT),
+      PORT: String(port),
       SIGNALGRID_PRODUCT_PROFILE: profile,
       // "error", not "silent": a listen failure is logged at error level and then
       // exits, and a silent logger made that exit carry no reason at all.
@@ -223,10 +239,10 @@ async function pass(profile, targets, outPrefix, budget) {
   try {
     try {
       budget.stage(`${profile}: wait for /healthz`);
-      await waitForServer(owned.exited, budget.clamp(15000));
+      await waitForServer(owned.exited, budget.clamp(15000), port);
     } catch (e) {
       if (e instanceof BudgetExhausted) throw e;
-      console.error(`  ${profile}: ${e.message} on port ${PORT}`);
+      console.error(`  ${profile}: ${e.message} on port ${port}`);
       console.error(output().trim() ? `  server output (last ${output().length} chars):\n${output().trimEnd()}` : "  server output: (none)");
       throw e;
     }

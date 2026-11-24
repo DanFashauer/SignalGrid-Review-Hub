@@ -98,3 +98,61 @@ test("each phase is named before its call, labels are bounded, and a spent unit 
   assert.throws(() => b.stage("gateway: start api-server"), (e) => e instanceof BudgetExhausted && /exhausted before case 3/.test(e.message));
   assert.equal(lines.length, 2);
 });
+
+// ---- 2026-11-24 re-review: readiness deadline, true termination, and the real pass() wiring ----
+import { createServer } from "node:net";
+import { pass, waitForServer } from "../run-bruno-collection.mjs";
+
+const freePort = () => new Promise((r) => { const p = createServer(); p.listen(0, () => { const n = p.address().port; p.close(() => r(n)); }); });
+
+test("readiness: once the deadline has passed no further probe starts", { timeout: 30_000 }, async () => {
+  // The clock also moves between probes (every now() read advances it), so the deadline passes during the
+  // wait after the first refused probe. The second probe must never start.
+  let clock = 0, probes = 0;
+  const fetchImpl = async () => { probes += 1; clock += 300; throw new Error("refused"); };
+  await assert.rejects(waitForServer(() => null, 500, 1, { fetchImpl, now: () => (clock += 100) }), /did not answer \/healthz within 500 ms \(still running\)/);
+  assert.equal(probes, 1, `a probe started after the deadline (probes: ${probes})`);
+});
+
+test("readiness: an answer that arrives after the deadline is rejected as late, not accepted", { timeout: 30_000 }, async () => {
+  let clock = 0;
+  const fetchImpl = async () => { clock += 1000; return { ok: true }; };
+  await assert.rejects(waitForServer(() => null, 500, 1, { fetchImpl, now: () => clock }), /within 500 ms \(it answered late\)/);
+});
+
+test("termination: a program killed by a signal is reported with that signal, never as exit 1", { timeout: 30_000 }, () => {
+  const r = runSupervisedProgram(process.execPath, ["-e", "process.kill(process.pid,'SIGTERM')"], { cwd: tmpdir(), env: process.env, timeoutMs: 10_000 });
+  assert.equal(r.signal, "SIGTERM", JSON.stringify(r));
+  assert.match(r.reason ?? "", /terminated by signal SIGTERM/);
+  assert.notEqual(r.status, 0);
+});
+
+test("pass() wiring: a server that becomes ready only after the unit budget fails the pass and its group is closed", { timeout: 30_000 }, async () => {
+  const port = await freePort();
+  const late = `setTimeout(()=>require("node:http").createServer((q,r)=>r.end("ok")).listen(Number(process.env.PORT)),2500);setInterval(()=>{},1000);`;
+  const budget = unitBudget({ totalMs: 1200, write: () => {} });
+  const log = console.log, err = console.error;
+  const lines = [];
+  console.log = (...a) => lines.push(a.join(" ")); console.error = (...a) => lines.push(a.join(" "));
+  try {
+    await assert.rejects(pass("review-demo", [], "fixture", budget, { server: [process.execPath, ["-e", late]], port }));
+  } finally { console.log = log; console.error = err; }
+  const close = lines.find((l) => /api-server group close: (normal|escalated)/.test(l));
+  assert.ok(close, `no truthful group close line: ${lines.join(" | ")}`);
+  const pgid = Number(/group ([0-9]+)/.exec(close)[1]);
+  assert.equal(groupState(pgid, fsApi, process.platform), "empty");
+});
+
+test("pass() wiring: a server ready inside the budget passes with no problems and closes normally", { timeout: 30_000 }, async () => {
+  const port = await freePort();
+  const ready = `require("node:http").createServer((q,r)=>r.end("ok")).listen(Number(process.env.PORT));`;
+  const budget = unitBudget({ totalMs: 20_000, write: () => {} });
+  const log = console.log;
+  const lines = [];
+  console.log = (...a) => lines.push(a.join(" "));
+  let problems;
+  try { problems = await pass("review-demo", [], "fixture", budget, { server: [process.execPath, ["-e", ready]], port }); }
+  finally { console.log = log; }
+  assert.deepEqual(problems, []);
+  assert.ok(lines.some((l) => /api-server group close: normal/.test(l)), lines.join(" | "));
+});

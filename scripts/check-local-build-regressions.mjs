@@ -223,6 +223,13 @@ const QUIESCE_MS = 3000;
 const say = (tag, detail) => process.stderr.write("SG_LBR_" + tag + (detail ? " " + detail : "") + "\\n");
 if (process.platform === "win32") { say("UNVERIFIED", "no process-group probe on win32"); process.exit(129); }
 let bytes = 0, verdict = null;
+// Optional ownership ledger (self-test nesting only). INTENT is written before the spawn and GROUP after it,
+// both synchronously, so a supervisor killed between them leaves an intent with no group, which the reader
+// treats as UNKNOWN ownership, never as clean. An intent that cannot be written refuses the spawn; a group
+// line that cannot be written kills the group it just made and fails.
+const LEDGER = process.env.SG_LBR_GROUP_LEDGER;
+const ledger = (line) => require("node:fs").appendFileSync(LEDGER, line + "\\n");
+if (LEDGER) { try { ledger("intent " + process.pid); } catch (e) { say("UNVERIFIED", "ownership ledger unwritable before spawn (" + (e && e.code) + "); nothing started"); process.exit(129); } }
 const child = spawn(process.execPath, cmd.length ? cmd : ["--test", "--test-reporter=tap", rel], {
   detached: true, stdio: ["ignore", "pipe", "pipe"], env: process.env,
 });
@@ -230,9 +237,11 @@ const pgid = child.pid;
 // First stderr line, written synchronously before any test output can be forwarded: the outer runner
 // reads only a PGID line at offset 0, so a test cannot forge the group it will clean.
 if (pgid > 0) require("node:fs").writeSync(2, "SG_LBR_PGID " + pgid + "\\n");
-// Optional ledger (self-test nesting): record the group THIS supervisor created the moment it exists, so a
-// caller that kills an outer probe can still find and close a nested target group it never saw directly.
-if (pgid > 0 && process.env.SG_LBR_GROUP_LEDGER) { try { require("node:fs").appendFileSync(process.env.SG_LBR_GROUP_LEDGER, pgid + "\\n"); } catch {} }
+let ledgerFailed = null;
+if (LEDGER) {
+  try { ledger(pgid > 0 ? "group " + pgid + " " + process.pid : "nogroup " + process.pid); }
+  catch (e) { ledgerFailed = "ownership ledger unwritable after spawn (" + (e && e.code) + ")"; }
+}
 ${groupState.toString()}
 const probe = () => groupState(pgid, require("node:fs"), process.platform);
 const killGroup = () => { if (pgid > 0) { try { process.kill(-pgid, "SIGKILL"); } catch {} } };
@@ -246,6 +255,12 @@ const quiesce = () => {
     sleep(25);
   }
 };
+if (ledgerFailed) {
+  killGroup();
+  const s = quiesce();
+  say("UNVERIFIED", ledgerFailed + "; group " + pgid + " killed and is " + s);
+  process.exit(129);
+}
 const fwd = (out) => (d) => {
   if (verdict) return;
   bytes += d.length;
@@ -485,8 +500,8 @@ export function runSuite(opts) {
 }
 
 /** How many tracked files the allowlist matches in a git tree (derived, never listed). */
-export function countAllowlisted(root) {
-  const g = git(root, ["ls-files", "-z"]);
+export function countAllowlisted(root, timeoutMs = GIT_PROBE_TIMEOUT_MS) {
+  const g = git(root, ["ls-files", "-z"], timeoutMs);
   if (!g.ok) return -1;
   return g.out.toString("utf8").split("\0").filter((p) => p && allowlistRefusal(p) === null).length;
 }
@@ -505,16 +520,29 @@ export function runSupervisedCommand(cmd, { cwd, env, timeoutMs, maxBytes = DEFA
   return { status: r.status, signal: r.signal, error: r.error ?? null, stdout: r.stdout ?? "", stderr: String(r.stderr ?? "").replace(/^SG_LBR_PGID [0-9]+\n/, ""), settled };
 }
 
-/** Close every group a supervisor recorded in `ledger` (SG_LBR_GROUP_LEDGER). Only groups this run's own
- *  supervisors created are listed, so nothing foreign is signalled. Returns problems; [] means every group
- *  is empty (a group still alive is killed and named, since it outlived the probe that owned it). */
+/** Close every group a supervisor recorded in `ledger` (SG_LBR_GROUP_LEDGER) and require each to be empty.
+ *  Fail-closed on ownership metadata: a missing or unreadable ledger, a malformed line, or an INTENT with no
+ *  matching GROUP/NOGROUP line (a supervisor killed between spawn and record) is reported as unknown
+ *  ownership, never as clean. Only groups this run's own supervisors recorded are ever signalled. A group
+ *  still alive is killed and named, since it outlived the probe that owned it. Returns problems. */
 export function settleGroupLedger(ledger, fs = { readdirSync, readFileSync }) {
   let text;
-  try { text = readFileSync(ledger, "utf8"); } catch (e) { return e?.code === "ENOENT" ? [] : [`group ledger unreadable: ${e?.code}`]; }
+  try { text = readFileSync(ledger, "utf8"); } catch (e) { return [`ownership ledger ${e?.code === "ENOENT" ? "missing" : `unreadable (${e?.code})`}: ownership unknown`]; }
   const problems = [];
-  for (const line of text.split("\n").filter(Boolean)) {
-    const pgid = Number(line);
-    if (!(Number.isSafeInteger(pgid) && pgid > 1)) { problems.push(`group ledger entry not a group id: ${line.slice(0, 20)}`); continue; }
+  const intents = new Set(), recorded = new Set(), groups = [];
+  const lines = text.split("\n").filter(Boolean);
+  if (lines.length === 0) problems.push("ownership ledger empty: ownership unknown");
+  for (const line of lines) {
+    const m = /^(intent|group|nogroup) ([0-9]+)(?: ([0-9]+))?$/.exec(line);
+    if (!m) { problems.push(`ownership ledger line malformed: ${line.slice(0, 40).replace(/[^ -~]/g, "?")}`); continue; }
+    if (m[1] === "intent" && m[3] === undefined) intents.add(m[2]);
+    else if (m[1] === "nogroup" && m[3] === undefined) recorded.add(m[2]);
+    else if (m[1] === "group" && m[3] !== undefined) { recorded.add(m[3]); groups.push(Number(m[2])); }
+    else problems.push(`ownership ledger line malformed: ${line.slice(0, 40)}`);
+  }
+  for (const sup of intents) if (!recorded.has(sup)) problems.push(`supervisor ${sup} recorded intent but no group: ownership unknown`);
+  for (const pgid of groups) {
+    if (!(Number.isSafeInteger(pgid) && pgid > 1)) { problems.push(`ownership ledger group id invalid: ${pgid}`); continue; }
     let st = groupState(pgid, fs, process.platform);
     if (st === "alive") {
       for (let waited = 0; st === "alive" && waited < 3000; waited += 25) {
@@ -541,7 +569,13 @@ export function makeBudget({ totalMs, now, write, nextCase }) {
     if (remaining() <= 0) throw new BudgetExhausted(`budget of ${totalMs} ms exhausted before case ${nextCase()}: ${safe(label)}`);
     write(`SG_LBR_CASE ${nextCase()} ${safe(label)}\n`);
   };
-  const clamp = (ms) => Math.max(1, Math.min(ms, Math.floor(remaining())));
+  // Refuses at expiry instead of handing out a nominal 1 ms: every caller applies it immediately before the
+  // blocking call it bounds, so nothing starts once the budget is spent.
+  const clamp = (ms) => {
+    const left = Math.floor(remaining());
+    if (left <= 0) throw new BudgetExhausted(`budget of ${totalMs} ms exhausted before a bounded call (case ${nextCase()})`);
+    return Math.min(ms, left);
+  };
   return { stage, remaining, clamp, elapsed: () => now() - start, safe };
 }
 
@@ -942,6 +976,37 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000);
       check("nested: a killed CLI probe's inner target group is found through the ledger, closed and named; nothing survives",
         nested.status === SUP_EXIT.timeout && /outlived its probe; killed and now empty/.test(nestedNamed) && !existsSync(nmark), `status=${nested.status} named=${nestedNamed} survivor=${existsSync(nmark)}`);
+      // ownership metadata fails closed. (a) an unwritable ledger: the supervisor refuses before spawning, so
+      // nothing starts, and the missing ledger reads as unknown ownership, not clean.
+      const fmark = join(tmp, "ledger-refused-ran");
+      const writer = `require("node:fs").writeFileSync(${JSON.stringify(fmark)},"ran")`;
+      stage("failed ledger control");
+      const badLedger = join(tmp, "no-such-dir", "ledger");
+      const fr = runSupervisedCommand(["-e", writer], { cwd: root, env: { ...process.env, SG_LBR_GROUP_LEDGER: badLedger }, timeoutMs: clamp(10_000) });
+      const fp = settleGroupLedger(badLedger);
+      check("ledger: an unwritable ledger refuses the spawn (nothing runs) and never settles clean",
+        fr.status === SUP_EXIT.unverified && /ownership ledger unwritable before spawn/.test(fr.stderr) && !existsSync(fmark) && fp.length > 0 && /missing: ownership unknown/.test(fp.join(" ")), `status=${fr.status} stderr=${fr.stderr.trim().slice(0, 160)} ran=${existsSync(fmark)} settle=${fp.join("|")}`);
+      // (b) partial metadata: a real probe's ledger also holds an intent with no group (a supervisor killed
+      // between spawn and record). The real groups are still closed; the orphan intent is named, not ignored.
+      const pLedger = join(tmp, "ledger-partial");
+      writeFileSync(pLedger, "intent 424242\n");
+      stage("partial ledger control");
+      const pr = runSupervisedCommand(["-e", "setTimeout(()=>{},50)"], { cwd: root, env: { ...process.env, SG_LBR_GROUP_LEDGER: pLedger }, timeoutMs: clamp(10_000) });
+      const pp = settleGroupLedger(pLedger);
+      const realGroup = /^group ([0-9]+) [0-9]+$/m.exec(readFileSync(pLedger, "utf8"));
+      check("ledger: an intent with no group is unknown ownership while the real recorded group is still settled empty",
+        pr.status === 0 && pr.settled === null && realGroup && groupState(Number(realGroup[1]), { readdirSync, readFileSync }, process.platform) === "empty"
+          && pp.length === 1 && /supervisor 424242 recorded intent but no group: ownership unknown/.test(pp[0]), `status=${pr.status} settled=${pr.settled} settle=${pp.join("|")}`);
+      // (c) missing metadata: a ledger removed before settlement is unknown ownership, never a clean closure;
+      //     a malformed line is named too.
+      stage("missing ledger control");
+      const mLedger = join(tmp, "ledger-missing");
+      const mr = runSupervisedCommand(["-e", "setTimeout(()=>{},50)"], { cwd: root, env: { ...process.env, SG_LBR_GROUP_LEDGER: mLedger }, timeoutMs: clamp(10_000) });
+      rmSync(mLedger, { force: true });
+      const mp = settleGroupLedger(mLedger);
+      writeFileSync(join(tmp, "ledger-junk"), "group 12x\n");
+      check("ledger: a missing ledger or a malformed line is reported, never read as clean",
+        mr.status === 0 && mp.length === 1 && /missing: ownership unknown/.test(mp[0]) && /malformed/.test(settleGroupLedger(join(tmp, "ledger-junk")).join(" ")), `status=${mr.status} settle=${mp.join("|")}`);
       // multi-target budget: two targets of ~1.2 s under a 2 s budget; the SECOND must get only what remains.
       const mrepo = join(tmp, "mrepo");
       mkdirSync(mrepo);
@@ -963,7 +1028,10 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
       const b = makeBudget({ totalMs: 100, now: () => clock, write: (l) => lines.push(l), nextCase: () => 7 });
       b.stage("cli --target scripts/a.test.mjs\n\u0007" + "x".repeat(400));
       check("progress: the case id and a bounded, safe label are written before the blocking call", lines.length === 1 && /^SG_LBR_CASE 7 cli --target scripts\/a\.test\.mjs\?\?x+\n$/.test(lines[0]) && lines[0].length <= "SG_LBR_CASE 7 ".length + CASE_LABEL_MAX + 1, JSON.stringify(lines[0]?.slice(0, 80)));
-      check("budget: clamp never raises a bound and never reaches zero", b.clamp(50) === 50 && b.clamp(10_000) === 100 && (clock = 99, b.clamp(10_000)) === 1);
+      let clampRefused = null;
+      try { clock = 100; b.clamp(10_000); } catch (e) { clampRefused = e; }
+      clock = 0;
+      check("budget: clamp never raises a bound, gives exactly what remains, and REFUSES at expiry (no nominal 1 ms)", b.clamp(50) === 50 && b.clamp(10_000) === 100 && (clock = 99, b.clamp(10_000)) === 1 && clampRefused instanceof BudgetExhausted);
       clock = 100;
       let refused = null;
       try { b.stage("late call"); } catch (e) { refused = e; }
@@ -972,7 +1040,7 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
 
     // 14 derived floors on the REAL tree: the allowlist must still match real tests
     stage("countAllowlisted real tree");
-    const found = countAllowlisted(REPO_ROOT);
+    const found = countAllowlisted(REPO_ROOT, clamp(GIT_PROBE_TIMEOUT_MS));
     check(`real tree: allowlist matches >= ${minAllowlisted} tracked test files (found ${found})`, found >= minAllowlisted);
     check(`self-test ran >= ${SELF_TEST_MIN_CASES} cases`, results.length + 1 >= SELF_TEST_MIN_CASES);
     check(`self-test finished inside its ${SELF_TEST_BUDGET_MS} ms budget (${budget.elapsed()} ms)`, budget.remaining() > 0);

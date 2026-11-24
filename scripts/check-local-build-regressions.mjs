@@ -529,18 +529,30 @@ export function settleGroupLedger(ledger, fs = { readdirSync, readFileSync }) {
   let text;
   try { text = readFileSync(ledger, "utf8"); } catch (e) { return [`ownership ledger ${e?.code === "ENOENT" ? "missing" : `unreadable (${e?.code})`}: ownership unknown`]; }
   const problems = [];
-  const intents = new Set(), recorded = new Set(), groups = [];
+  const intents = new Map(), completions = new Map(); // supervisor pid -> count / [completion...]
   const lines = text.split("\n").filter(Boolean);
   if (lines.length === 0) problems.push("ownership ledger empty: ownership unknown");
   for (const line of lines) {
     const m = /^(intent|group|nogroup) ([0-9]+)(?: ([0-9]+))?$/.exec(line);
     if (!m) { problems.push(`ownership ledger line malformed: ${line.slice(0, 40).replace(/[^ -~]/g, "?")}`); continue; }
-    if (m[1] === "intent" && m[3] === undefined) intents.add(m[2]);
-    else if (m[1] === "nogroup" && m[3] === undefined) recorded.add(m[2]);
-    else if (m[1] === "group" && m[3] !== undefined) { recorded.add(m[3]); groups.push(Number(m[2])); }
+    if (m[1] === "intent" && m[3] === undefined) intents.set(m[2], (intents.get(m[2]) ?? 0) + 1);
+    else if (m[1] === "nogroup" && m[3] === undefined) completions.set(m[2], [...(completions.get(m[2]) ?? []), { kind: "nogroup" }]);
+    else if (m[1] === "group" && m[3] !== undefined) completions.set(m[3], [...(completions.get(m[3]) ?? []), { kind: "group", pgid: Number(m[2]) }]);
     else problems.push(`ownership ledger line malformed: ${line.slice(0, 40)}`);
   }
-  for (const sup of intents) if (!recorded.has(sup)) problems.push(`supervisor ${sup} recorded intent but no group: ownership unknown`);
+  // A group is OWNED only when exactly one intent and exactly one completion name the same supervisor. Every
+  // other shape (an intent with no completion, a completion with no intent, duplicate intents, or two
+  // completions for one supervisor) is ownership UNKNOWN: reported, and nothing it names is signalled.
+  const groups = [];
+  for (const [sup, n] of intents) {
+    const done = completions.get(sup) ?? [];
+    if (done.length === 0) problems.push(`supervisor ${sup} recorded intent but no group: ownership unknown`);
+    else if (n !== 1 || done.length !== 1) problems.push(`supervisor ${sup} has ${n} intent(s) and ${done.length} completion(s): ownership unknown, nothing signalled`);
+    else if (done[0].kind === "group") groups.push(done[0].pgid);
+  }
+  for (const [sup, done] of completions) {
+    if (!intents.has(sup)) problems.push(`${done.map((d) => (d.kind === "group" ? `group ${d.pgid}` : "nogroup")).join(", ")} recorded by supervisor ${sup} with no intent: ownership unknown, nothing signalled`);
+  }
   for (const pgid of groups) {
     if (!(Number.isSafeInteger(pgid) && pgid > 1)) { problems.push(`ownership ledger group id invalid: ${pgid}`); continue; }
     let st = groupState(pgid, fs, process.platform);
@@ -911,13 +923,22 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
 
     // 13 CLI exit codes through a real child process
     const cliProblems = [];
+    // The nested control's permitted outcome is exactly ONE survivor ("group N outlived its probe; killed and
+    // now empty"). Everything else it produced is returned as unexpected debt, never dropped.
+    const splitNestedDebt = (added) => {
+      const parts = added.map(String);
+      const survivors = parts.filter((x) => /^group [0-9]+ outlived its probe; killed and now empty$/.test(x));
+      const survivorOnly = survivors.length === 1 ? survivors : [];
+      return { survivorOnly, unexpected: parts.filter((x) => !survivorOnly.includes(x)) };
+    };
     let probeN = 0;
     const probe = (cmd, timeoutMs) => {
       const ledger = join(tmp, `ledger-${++probeN}`);
       const r = runSupervisedCommand(cmd, { cwd: root, env: { ...process.env, NODE_TEST_CONTEXT: "", SG_LBR_GROUP_LEDGER: ledger }, timeoutMs });
       const leftover = settleGroupLedger(ledger);
-      const settled = [r.settled, ...leftover].filter(Boolean).join("; ") || null;
-      if (settled) cliProblems.push(settled);
+      const list = [r.settled, ...leftover].filter(Boolean);
+      cliProblems.push(...list); // one entry per problem, never joined, so no problem text is ever split
+      const settled = list.join(" | ") || null;
       return { ...r, settled };
     };
     const cli = (args) => {
@@ -971,11 +992,15 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
       stage("nested CLI probe deadline control");
       const before = cliProblems.length;
       const nested = probe([fileURLToPath(import.meta.url), "--root", root, "--target", "scripts/nesthang.test.mjs", "--sha256", shaN, "--cases", "1", "--timeout-ms", "60000"], 2500);
-      const nestedNamed = cliProblems.slice(before).join(" | ");
-      cliProblems.length = before; // this control EXPECTS a leftover group; it is judged here, not below
+      // This control EXPECTS exactly one problem: the inner target group outliving its killed probe. Only that
+      // one entry is taken out of the shared debt; anything else (another survivor, an ownership-unknown
+      // entry) stays in cliProblems and fails the aggregate check below.
+      const { survivorOnly, unexpected } = splitNestedDebt(cliProblems.splice(before));
+      cliProblems.push(...unexpected);
+      const nestedNamed = survivorOnly.join(" | ");
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000);
       check("nested: a killed CLI probe's inner target group is found through the ledger, closed and named; nothing survives",
-        nested.status === SUP_EXIT.timeout && /outlived its probe; killed and now empty/.test(nestedNamed) && !existsSync(nmark), `status=${nested.status} named=${nestedNamed} survivor=${existsSync(nmark)}`);
+        nested.status === SUP_EXIT.timeout && survivorOnly.length === 1 && unexpected.length === 0 && !existsSync(nmark), `status=${nested.status} named=${nestedNamed} unexpected=${unexpected.join(" | ")} survivor=${existsSync(nmark)}`);
       // ownership metadata fails closed. (a) an unwritable ledger: the supervisor refuses before spawning, so
       // nothing starts, and the missing ledger reads as unknown ownership, not clean.
       const fmark = join(tmp, "ledger-refused-ran");
@@ -1007,6 +1032,25 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
       writeFileSync(join(tmp, "ledger-junk"), "group 12x\n");
       check("ledger: a missing ledger or a malformed line is reported, never read as clean",
         mr.status === 0 && mp.length === 1 && /missing: ownership unknown/.test(mp[0]) && /malformed/.test(settleGroupLedger(join(tmp, "ledger-junk")).join(" ")), `status=${mr.status} settle=${mp.join("|")}`);
+      // (d) completions without intent and conflicting entries are UNKNOWN and are never signalled: a live group
+      //     this test owns, recorded with no intent, must still be alive after settlement (the test then closes it).
+      const orphan = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { detached: true, stdio: "ignore" });
+      const oLedger = join(tmp, "ledger-orphans");
+      writeFileSync(oLedger, `group ${orphan.pid} 515151\nnogroup 616161\nintent 717171\ngroup ${orphan.pid} 717171\nnogroup 717171\n`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      const op = settleGroupLedger(oLedger);
+      const orphanAlive = groupState(orphan.pid, { readdirSync, readFileSync }, process.platform) === "alive";
+      try { process.kill(-orphan.pid, "SIGKILL"); } catch {}
+      check("ledger: GROUP or NOGROUP without intent, and an intent with two completions, are unknown and nothing they name is signalled",
+        orphanAlive && op.length === 3 && op.some((p) => /group [0-9]+ recorded by supervisor 515151 with no intent/.test(p))
+          && op.some((p) => /nogroup recorded by supervisor 616161 with no intent/.test(p)) && op.some((p) => /supervisor 717171 has 1 intent\(s\) and 2 completion\(s\)/.test(p)),
+        `alive=${orphanAlive} settle=${op.join(" | ")}`);
+      // (e) mixed debt: the nested control's splitter keeps any entry beyond the one permitted survivor.
+      const mixed = splitNestedDebt(["group 4242 outlived its probe; killed and now empty", "supervisor 818181 recorded intent but no group: ownership unknown"]);
+      const twoSurvivors = splitNestedDebt(["group 1 outlived its probe; killed and now empty", "group 2 outlived its probe; killed and now empty"]);
+      check("nested: one permitted survivor is taken; any other debt (an ownership-unknown entry, a second survivor) is kept",
+        mixed.survivorOnly.length === 1 && mixed.unexpected.length === 1 && /818181/.test(mixed.unexpected[0])
+          && twoSurvivors.survivorOnly.length === 0 && twoSurvivors.unexpected.length === 2, JSON.stringify({ mixed, twoSurvivors }));
       // multi-target budget: two targets of ~1.2 s under a 2 s budget; the SECOND must get only what remains.
       const mrepo = join(tmp, "mrepo");
       mkdirSync(mrepo);

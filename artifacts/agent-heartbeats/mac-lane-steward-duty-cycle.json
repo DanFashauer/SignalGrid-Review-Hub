@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T16:26:16.421Z",
-  "result": "acted: landed #2543 (f1378ce3) in RELEASE window f1ee3337 (open since 16:08:07Z); #2544 stop checked: task well-formed, cause private (7082069145); lane report 7082069873. tick: mainline 08:37:24Z, open PR #2546 carries 16:02:30Z (deferred, host lock), so it lands first, no owner escalation; live evidence fingerprint matches manifest; owner not escalated"
+  "firedAt": "2026-11-24T00:25:15.531Z",
+  "result": "acted: no merge (next default merge held behind single combined #2624, disposition 7117424250); new mac/tick-20261123T233138Z (evidence-fresh-2026-11-23-3 FAILED: bench INCONCLUSIVE host-starved after 2097s) queued behind #2624; root cause reproduced from source — verify-all started the 12 GB VM before preflight's timing benches — fix on claude/evidence-host-starved-cooldown, gates running; tick last firedAt 2026-11-23T22:26:35Z; live evidence 2026-11-22T09:54Z (1.6d); hold OPEN since 2026-11-23T07:38:43Z (16h46m, no START); 24h local builds 0 published / 4 stopped; owner not escalated (brain side has named cause)"
 }

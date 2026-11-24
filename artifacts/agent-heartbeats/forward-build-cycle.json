@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-22T16:11:42.582Z",
-  "result": "acted: landed #2543 (f1378ce3, carrying #2541 and the steward heartbeat); dispatched B5 (build) raise-hand hidden containers; batch d #2545 fixed for review P2 (retry loop now driven by self-test), re-gating on 4b609646; in flight H/S/O = 0/1/0; sub-brains: not read, other repositories are outside this session's GitHub scope; owner queue: none new"
+  "firedAt": "2026-11-24T00:11:29.565Z",
+  "result": "acted: none landed — next default merge is held behind the single combined #2624 (peer disposition 7117424250 on #2536); records fix claude/records-after-2624-hands @64bf8e18 queued behind it (clears 3 stale tick-silence hands failing the hourly stall gate); in flight H/S/O = 0/0/0, no new wave while nothing can land; sub-brains: signalgrid-mcp #17 green, behind, waits on owner secret; owner queue: CodeQL alerts 285-289 (#2617), Mac memory pressure"
 }

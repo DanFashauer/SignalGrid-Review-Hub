@@ -22,9 +22,9 @@
 // writing) and exists only to catch a parser that has stopped matching.
 
 import { readdirSync, readFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runBounded, runBoundedControls } from "./lib/run-bounded.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const docsDir = join(repoRoot, "docs");
@@ -139,8 +139,12 @@ function readDocs() {
     .map((f) => [f, readFileSync(join(docsDir, f), "utf8")]);
 }
 
-function selfTest() {
+async function selfTest() {
   const checks = [];
+
+  // The concurrent runner must reproduce spawnSync's semantics, live, or every
+  // no-summary branch below is judged against results it can no longer produce.
+  for (const [name, ok] of await runBoundedControls()) checks.push([`runner: ${name}`, ok]);
 
   // The pattern must extract a documented count.
   const good = parseClaims([["a.md", "`pnpm run proof:pacs-access` (68 checks)"]]);
@@ -242,7 +246,7 @@ function selfTest() {
   return failed.length === 0 ? 0 : 1;
 }
 
-if (process.argv.includes("--self-test")) process.exit(selfTest());
+if (process.argv.includes("--self-test")) process.exit(await selfTest());
 
 const { claims, disagreements } = parseClaims(readDocs());
 for (const d of disagreements) {
@@ -260,15 +264,19 @@ if (claims.size < CLAIM_FLOOR) {
 }
 
 const faults = [];
-for (const [name, { count, files }] of [...claims].sort()) {
-  const started = performance.now();
-  const run = spawnSync("pnpm", ["run", `proof:${name}`], {
-    cwd: repoRoot,
-    encoding: "utf8",
-    // Proofs are offline and fast; a generous per-proof ceiling still bounds the gate.
-    timeout: PROOF_CEILING_MS,
-  });
-  const elapsed = performance.now() - started;
+const ordered = [...claims].sort();
+// Every documented proof is still run, and each is judged in the same sorted order the
+// serial loop used; only the waiting is concurrent (scripts/lib/run-bounded.mjs, bounded by
+// os.availableParallelism()). The results are spawnSync-shaped, so the branches below —
+// and the self-test's wiring checks on them — are unchanged.
+const runs = await runBounded(
+  ordered.map(([name]) => ({ cmd: "pnpm", args: ["run", `proof:${name}`] })),
+  // Proofs are offline and fast; a generous per-proof ceiling still bounds the gate.
+  { cwd: repoRoot, timeout: PROOF_CEILING_MS },
+);
+for (const [i, [name, { count, files }]] of ordered.entries()) {
+  const run = runs[i];
+  const elapsed = run.elapsedMs;
   const output = `${run.stdout ?? ""}${run.stderr ?? ""}`;
   const summary = output.match(/summary=(pass|fail) \((\d+)\/(\d+)\)/);
   if (!summary) {

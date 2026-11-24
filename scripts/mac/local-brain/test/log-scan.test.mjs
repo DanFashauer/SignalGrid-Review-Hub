@@ -7,8 +7,8 @@ import { loadRoutingTable } from '../../../lib/task-route.mjs';
 test('log-scan is handed off before JobState or any executor call', () => {
   const calls = [];
   const spy = (lane) => (r) => { calls.push(lane); return { ok: true, head: r.head }; };
-  const executors = Object.fromEntries(['local-llm', 'local-claude', 'local-codex', 'cloud-final'].map((l) => [l, spy(l)]));
-  const tasks = [{ id: 'scan', status: 'queued', priority: 1, scope: 'scripts', dependencies: [], kind: 'log-scan' }];
+  const executors = Object.fromEntries(['local-llm', 'cloud-build', 'local-claude', 'local-codex', 'cloud-final'].map((l) => [l, spy(l)]));
+  const tasks = [{ id: 'scan', status: 'queued', priority: 1, scope: 'scripts', dependencies: [], kind: 'log-scan', privacy: 'public' }];
   const r = runNext({ tasks, scope: 'scripts', table: loadRoutingTable(), repo: 'org/repo', head: 'a'.repeat(40), executors });
   assert.equal(r.status, 'hand');
   assert.equal(r.task, 'scan');

@@ -31,8 +31,8 @@ const blank = (s) => s.replace(/[^\n]/g, " ");
 
 /**
  * A line's content without its line ending. The text is split on LF, so a CRLF line keeps a trailing CR that is
- * part of its line ending (§2.1), not content. Used by the HTML block and paragraph tests only; the fence
- * predicates keep their original contract unchanged.
+ * part of its line ending (§2.1), not content. Used by the HTML block and paragraph tests, and by the fence
+ * predicates so a CRLF fence is recognised exactly as its LF twin (#2588).
  */
 const content = (line) => (line.endsWith("\r") ? line.slice(0, -1) : line);
 
@@ -41,7 +41,8 @@ const isBlank = (line) => /^[ \t]*$/.test(content(line));
 
 /** A fence opener: 0–3 spaces, then 3+ backticks or tildes; a backtick fence's info string has no backtick. */
 function fenceOpener(line) {
-  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  // A CRLF line keeps its CR after the LF split; the CR is the line ending (§2.1), never fence content (#2588).
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(content(line));
   if (!m) return null;
   const [, marker, rest] = m;
   if (marker[0] === "`" && rest.includes("`")) return null;
@@ -50,7 +51,7 @@ function fenceOpener(line) {
 
 /** Whether `line` closes the fence `open`: same character, at least as long, nothing after it. */
 function closesFence(line, open) {
-  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(content(line));
   return Boolean(m && m[1][0] === open.char && m[1].length >= open.len && m[2].trim() === "");
 }
 

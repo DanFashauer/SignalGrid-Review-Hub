@@ -258,7 +258,7 @@ class TickAutoPublishRegression(unittest.TestCase):
         self.activation["publisher_sha256"]=hashlib.sha256((REPO/"scripts/mac/brain-proposal-pr.mjs").read_bytes()).hexdigest()
         self.activation["tick_sha256"]=hashlib.sha256((REPO/"scripts/mac/lane-tick.sh").read_bytes()).hexdigest()
         self.activation["dependency_sha256"]={p:hashlib.sha256((REPO/p).read_bytes()).hexdigest() for p in (
-            "scripts/check-owner-gated-surfaces.mjs", "scripts/lib/is-main.mjs", "scripts/lib/scratch-git.mjs", ".githooks/pre-push", HOST_HELPER)}
+            "scripts/check-owner-gated-surfaces.mjs", "scripts/lib/is-main.mjs", "scripts/lib/scratch-git.mjs", "scripts/lib/tick-runtime.mjs", ".githooks/pre-push", HOST_HELPER)}
         self.write_activation()
         self.bootstrap_custody()
         self.cfg={"jobs":["freshA"]}
@@ -610,7 +610,8 @@ sg_host_verify_acquire_bounded() {
         intents=[json.loads(p.read_text()) for p in self.state.rglob("intent.json")]
         self.assertEqual(len(intents),1)
         self.assertEqual(intents[0]["dependency_refs"][HOST_HELPER]["sha256"],hashlib.sha256((REPO/HOST_HELPER).read_bytes()).hexdigest())
-        self.assertEqual(len(intents[0]["dependency_refs"]),5)
+        self.assertEqual(len(intents[0]["dependency_refs"]),6)
+        self.assertEqual(intents[0]["dependency_refs"]["scripts/lib/tick-runtime.mjs"]["sha256"],hashlib.sha256((REPO/"scripts/lib/tick-runtime.mjs").read_bytes()).hexdigest())
 
     # ── per-worktree configuration on the canonical checkout: the physical file is validated, never trusted ──
     INERT_WORKTREE_CONFIG="[codex]\n\tlocalEnvironmentConfigPath = __none__\n"
@@ -859,6 +860,22 @@ sg_host_verify_acquire_bounded() {
         self.assertTrue((self.root/"tampered").exists())
         self.assertNotIn("verified publication",out.split("__RESULT__")[-1])
         self.assertEqual(len(self.calls()),1)
+
+    def test_activation_must_bind_the_runtime_root_resolver(self):
+        self.activation["dependency_sha256"].pop("scripts/lib/tick-runtime.mjs")
+        self.write_activation()
+        self.anchor.unlink(); self.mirror.rmdir(); (self.state/"attempts").rmdir()
+        self.bootstrap_custody()
+        self.run_step()
+        self.assertEqual(self.calls(),[])
+
+    def test_activation_bound_to_other_runtime_resolver_bytes_refuses(self):
+        self.activation["dependency_sha256"]["scripts/lib/tick-runtime.mjs"]="0"*64
+        self.write_activation()
+        self.anchor.unlink(); self.mirror.rmdir(); (self.state/"attempts").rmdir()
+        self.bootstrap_custody()
+        self.run_step()
+        self.assertEqual(self.calls(),[])
 
     def test_imported_source_pins_are_required(self):
         self.activation.pop("dependency_sha256")
@@ -1148,6 +1165,66 @@ sg_host_verify_acquire_bounded() {
         self.run_step()
         self.assertEqual(self.jobs_called("calls.jsonl"),["freshA"])
         self.assertFalse((self.state/"attempts/freshB").exists())
+
+    def reanchor(self,name,field,delta):
+        anchor=json.loads(self.anchor.read_text()); self.anchor.chmod(0o600)
+        anchor[name][field]+=delta
+        self.anchor.write_text(json.dumps(anchor,sort_keys=True)+"\n"); self.anchor.chmod(0o400)
+    def test_custody_after_reboot_dev_change_with_same_path_and_inode_still_publishes(self):
+        # macOS reassigns st_dev at mount: after a restart the stored dev differs, path and inode do not.
+        for name in ("state","mirror","attempts"):
+            self.reanchor(name,"dev",1)
+        out,_=self.run_step()
+        self.assertEqual(self.jobs_called("calls.jsonl"),["freshA"])
+        self.assertIn("verified brain publication:",out.split("__RESULT__")[-1])
+    def test_custody_with_a_different_inode_is_still_refused(self):
+        self.reanchor("attempts","ino",1)
+        self.run_step()
+        self.assertEqual(self.calls(),[])
+        self.assertFalse((self.state/"attempts/freshA").exists())
+    def test_preparation_custody_after_reboot_dev_change_still_prepares(self):
+        self.enable_preparation()
+        for name in ("state","mirror","attempts","preparations","preparation_mirror"):
+            self.reanchor(name,"dev",1)
+        self.run_step()
+        self.assertTrue((self.state/"preparations/freshA/request.json").exists())
+
+
+class StoredIdentityComparison(unittest.TestCase):
+    """The tick's own same_identity, extracted from the embedded Python: stored record vs fresh stat."""
+    @classmethod
+    def setUpClass(cls):
+        import ast
+        source=(REPO/"scripts/mac/lane-tick.sh").read_text().split("<<'PY_BRAIN_PUBLICATION'\n",1)[1].split("\nPY_BRAIN_PUBLICATION",1)[0]
+        node=next(n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name=="same_identity")
+        namespace={}
+        exec(compile(ast.Module(body=[node],type_ignores=[]),"lane-tick.sh","exec"),namespace)
+        cls.same=staticmethod(namespace["same_identity"])
+    REF={"path":"/x/brain-proposal-pr.mjs","sha256":"a"*64,"mode":0o644,"uid":501,"bytes":10,"dev":16777230,"ino":42}
+    def test_dev_differs_path_and_inode_match_is_accepted(self):
+        self.assertTrue(self.same(self.REF,dict(self.REF,dev=16777231)))
+        self.assertTrue(self.same({"dev":1,"ino":7},{"dev":2,"ino":7}))
+        self.assertTrue(self.same({"p":self.REF},{"p":dict(self.REF,dev=3)}))
+    def test_inode_differs_is_refused(self):
+        self.assertFalse(self.same(self.REF,dict(self.REF,ino=43)))
+        self.assertFalse(self.same({"dev":1,"ino":7},{"dev":1,"ino":8}))
+        self.assertFalse(self.same({"p":self.REF},{"p":dict(self.REF,dev=3,ino=43)}))
+    def test_every_other_field_still_compares_exactly(self):
+        for key,value in (("path","/y"),("sha256","b"*64),("mode",0o600),("uid",0),("bytes",11)):
+            self.assertFalse(self.same(self.REF,dict(self.REF,**{key:value})),key)
+    def test_shape_is_not_loosened(self):
+        live={k:v for k,v in self.REF.items() if k!="dev"}
+        self.assertFalse(self.same(self.REF,live))
+        self.assertFalse(self.same(live,self.REF))
+        self.assertFalse(self.same(None,self.REF))
+        self.assertFalse(self.same({"dev":1,"ino":True},{"dev":1,"ino":1}))
+
+    def test_device_field_retains_nonnegative_integer_shape(self):
+        for dev in (None, True, "16777230", -1, {}, []):
+            bad = dict(self.REF, dev=dev)
+            self.assertFalse(self.same(bad, self.REF), repr(dev))
+            self.assertFalse(self.same(self.REF, bad), repr(dev))
+            self.assertFalse(self.same({"p": bad}, {"p": self.REF}), repr(dev))
 
 
 class HostAdmissionHelperBehaviour(unittest.TestCase):

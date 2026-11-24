@@ -1,0 +1,19 @@
+{
+  "id": "2026-11-23-artifacts-agent-heartbeats-mac-lane-tick-json-on",
+  "raisedAt": "2026-11-23T01:05:58.268Z",
+  "origin": "cloud",
+  "doing": "Cloud steward reading the mac-lane-tick heartbeat while landing integration #2578",
+  "blockedBy": "artifacts/agent-heartbeats/mac-lane-tick.json on mainline last fired 2026-11-22T16:02:30Z (9h+ at 01:03Z); no newer lane/mac-mail-* heartbeat branch exists. The private brain's lane report is live (00:56Z) and shows STALL host_memory_pressure (swap ~5.5-6.2 of 7.2 GB), so the public lane tick may be skipping or failing to deliver. The raised-hands gate now fails every PR's Mac slice 4 (#2578 run 45088787314).",
+  "need": "Mac lane: check scripts/mac/lane-tick.sh under launchd (bash scripts/mac/install-launchd.sh --status) and its last log; deliver a tick heartbeat, or name why the tick is silent. Owner: free host memory if the tick is starved.",
+  "whoCanUnblock": "mac lane",
+  "domain": "lane",
+  "status": "resolved",
+  "routedTo": null,
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2536",
+  "covers": [
+    "heartbeat:mac-lane-tick"
+  ],
+  "resolvedAt": "2026-11-24T00:07:39.692Z",
+  "resolvedBy": "cloud",
+  "resolution": "fresh mac-lane-tick heartbeat on mainline: artifacts/agent-heartbeats/mac-lane-tick.json firedAt 2026-11-23T22:26:35.194Z, landed via #2630 at 9b690a3e; the tick is delivering again. Host memory pressure persists separately (owner-only), reported in the #2536 lane report"
+}

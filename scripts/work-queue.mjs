@@ -2,6 +2,7 @@
 // work-queue.mjs — ONE queue every lane claims from, so no two lanes build the same task.
 //
 //   node scripts/work-queue.mjs list [--json]
+//   node scripts/work-queue.mjs cloud-intake --snapshot <open-issues.json>   (read only)
 //   node scripts/work-queue.mjs claim  --lane <lane> [--task <id>] [--model <m>] [--lease-min N]
 //                                      → prints {task, token}; keep the token, it is the holder's proof
 //   node scripts/work-queue.mjs move   --lane <lane> --token <t> --task <id> --state <s> [--pr N --head <sha>]
@@ -399,6 +400,48 @@ export function readQueue(tasks, forge, now = Date.now()) {
   return out;
 }
 
+/** Discover public Cloud issue leads without adding them to the claimable task list. */
+export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.now()) {
+  if (snapshot?.repository !== REPO || !Array.isArray(snapshot.issues)) {
+    return { ok: false, why: "expected an issue snapshot for this repository" };
+  }
+  const repositoryUrl = `https://api.github.com/repos/${REPO}`.toLowerCase();
+  const seen = new Set();
+  const leads = [];
+  for (const issue of snapshot.issues) {
+    if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || seen.has(issue.number)
+      || !["open", "closed"].includes(issue.state) || !Array.isArray(issue.labels)) {
+      return { ok: false, why: "invalid or duplicate issue in the snapshot" };
+    }
+    if (typeof issue.repository_url !== "string" || issue.repository_url.toLowerCase() !== repositoryUrl
+      || typeof issue.url !== "string" || issue.url.toLowerCase() !== `${repositoryUrl}/issues/${issue.number}`) {
+      return { ok: false, why: "issue row does not match its repository and issue number" };
+    }
+    if (issue.labels.some((label) => typeof label?.name !== "string" || !label.name.trim())) {
+      return { ok: false, why: "issue snapshot contains an invalid label" };
+    }
+    seen.add(issue.number);
+    if (issue.state !== "open" || Object.hasOwn(issue, "pull_request")) continue;
+    const labels = new Set(issue.labels.map(({ name }) => name));
+    const signal = labels.has("cloud:build") ? "cloud:build"
+      : labels.has("brain:ready") && labels.has("brain:attempt-3") ? "brain:ready+brain:attempt-3" : null;
+    if (signal) leads.push({ id: `issue:${issue.number}`, issue: issue.number, signal });
+  }
+  leads.sort((a, b) => a.issue - b.issue);
+  const queue = readQueue(leads, forge, now);
+  if (queue === null) return { ok: false, why: "could not read the existing issue claims" };
+  const candidates = queue.map(({ id, issue, signal, claim: prior, held, stale }) => {
+    const pr = Number.isSafeInteger(prior?.pr) && prior.pr > 0 ? prior.pr : null;
+    let state;
+    if (FINAL.has(prior?.state)) state = "completed";
+    else if (pr !== null) state = "existing-pr";
+    else if (held || (prior && prior.state !== "released")) state = "held";
+    else state = signal === "cloud:build" ? "needs-qualified-handoff" : "needs-explicit-handoff";
+    return { id, issue, signal, state, pr, stale };
+  });
+  return { ok: true, repository: REPO, candidates };
+}
+
 /** After an error that is not a clean 422, find out what actually happened to the ref. */
 function settle(id, forge, ourSha) {
   try { return forge.read(refName(id))?.sha === ourSha; } catch { return false; }
@@ -619,6 +662,60 @@ function selfTest() {
     { id: "pr:11:refresh", kind: "pr-refresh", priority: 30 },
   ]);
   const res = []; const check = (name, ok) => { res.push(ok); if (!ok) console.error(`FAIL: ${name}`); };
+  {
+    const f = mk();
+    const repoUrl = `https://api.github.com/repos/${REPO}`;
+    const issue = (number, labels, fields = {}) => ({
+      number, repository_url: repoUrl, url: `${repoUrl}/issues/${number}`,
+      state: "open", labels: labels.map((name) => ({ name })), ...fields,
+    });
+    const snapshot = { repository: REPO, issues: [
+      issue(20, ["cloud:build"]), issue(21, ["brain:ready", "brain:attempt-3"]),
+      issue(22, ["brain:ready", "brain:attempt-2"]), issue(23, ["cloud:build"], { pull_request: {} }),
+      issue(24, ["cloud:build"], { state: "closed" }), issue(25, ["cloud:build"]),
+      issue(26, ["cloud:build"]), issue(27, ["cloud:build"]),
+    ] };
+    const held = claim({ tasks: [{ id: "issue:25" }], lane: "mac-brain", leaseMin: 5, now: f.clock, forge: f });
+    const attached = claim({ tasks: [{ id: "issue:26" }], lane: "mac-brain", now: f.clock, forge: f });
+    move({ lane: "mac-brain", token: attached.token, taskId: "issue:26", state: "pr", pr: 88, headSha: H, now: f.clock, forge: f });
+    const completed = claim({ tasks: [{ id: "issue:27" }], lane: "mac-brain", now: f.clock, forge: f });
+    const completedOwner = { lane: "mac-brain", token: completed.token, taskId: "issue:27", now: f.clock, forge: f };
+    move({ ...completedOwner, state: "pr", pr: 89, headSha: H });
+    review({ lane: "codex", taskId: "issue:27", pr: 89, headSha: H, forge: f });
+    review({ lane: "cloud-claude", taskId: "issue:27", pr: 89, headSha: H, forge: f });
+    move({ ...completedOwner, state: "merged" });
+    move({ ...completedOwner, state: "done" });
+    const writes = () => f.calls.create + f.calls.ff;
+    const before = writes();
+    const report = (...args) => typeof inspectCloudIssueIntake === "function" ? inspectCloudIssueIntake(...args) : null;
+    const result = report(snapshot, f, f.clock + 6 * 60000);
+    check("cloud intake shows explicit and aged issues without treating labels as authorization",
+      result?.ok === true && JSON.stringify(result.candidates.map((row) => [row.id, row.state])) === JSON.stringify([
+        ["issue:20", "needs-qualified-handoff"], ["issue:21", "needs-explicit-handoff"],
+        ["issue:25", "held"], ["issue:26", "existing-pr"], ["issue:27", "completed"],
+      ]) && writes() === before);
+    check("cloud intake preserves original ownership and sends an existing PR back to its normal queue",
+      held.ok && result?.candidates.find((row) => row.id === "issue:25")?.stale === true
+      && result?.candidates.find((row) => row.id === "issue:26")?.pr === 88
+      && Object.keys(result.candidates[2]).sort().join(",") === "id,issue,pr,signal,stale,state");
+    const reads = f.calls.read;
+    check("cloud intake rejects a foreign or duplicate snapshot before looking up claims",
+      report({ ...snapshot, repository: "other/forge" }, f)?.ok === false
+      && report({ repository: REPO, issues: [snapshot.issues[0], snapshot.issues[0]] }, f)?.ok === false
+      && f.calls.read === reads);
+    check("cloud intake rejects rows from a foreign repository or a different issue before reading claims",
+      report({ ...snapshot, issues: [issue(20, ["cloud:build"], {
+        repository_url: "https://api.github.com/repos/other/forge", url: "https://api.github.com/repos/other/forge/issues/20",
+      })] }, f)?.ok === false
+      && report({ ...snapshot, issues: [issue(20, ["cloud:build"], { url: `${repoUrl}/issues/21` })] }, f)?.ok === false
+      && f.calls.read === reads);
+    check("cloud intake refuses a malformed label before reading claims",
+      report({ ...snapshot, issues: [issue(20, [], { labels: [{ name: "cloud:build" }, null] })] }, f)?.ok === false
+      && f.calls.read === reads);
+    f.unreadable = true;
+    check("cloud intake refuses to infer an issue is free when claim data cannot be read",
+      report(snapshot, f)?.ok === false && writes() === before);
+  }
   {
     const f = mk();
     const a = claim({ tasks: T, lane: "mac-brain", now: f.clock, forge: f });
@@ -982,6 +1079,19 @@ async function main(argv) {
   if (argv.includes("--self-test")) return selfTest() ? 0 : 1;
   const cmd = argv[0] ?? "list";
   const lane = arg(argv, "--lane");
+  if (cmd === "cloud-intake") {
+    const path = arg(argv, "--snapshot");
+    if (!path || path.startsWith("--")) {
+      console.error("work-queue: cloud-intake needs --snapshot <open-issues.json>");
+      return 2;
+    }
+    let snapshot;
+    try { snapshot = JSON.parse(readFileSync(path, "utf8")); }
+    catch { console.error("work-queue: could not read the issue snapshot as JSON"); return 2; }
+    const result = inspectCloudIssueIntake(snapshot);
+    console.log(JSON.stringify(result, null, 2));
+    return result.ok ? 0 : 1;
+  }
   if (cmd === "move") {
     const r = move({ lane, token: arg(argv, "--token"), taskId: arg(argv, "--task"), state: arg(argv, "--state"), pr: num(arg(argv, "--pr")), headSha: arg(argv, "--head") ?? null, leaseMin: arg(argv, "--lease-min") });
     console.log(JSON.stringify(r)); return r.ok ? 0 : 3;
@@ -1008,7 +1118,7 @@ async function main(argv) {
     console.log(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim, claimSha: r.claimSha } : r));
     return r.ok ? 0 : 3;
   }
-  console.error("use: list | claim | move | review | --self-test");
+  console.error("use: list | cloud-intake | claim | move | review | --self-test");
   return 2;
 }
 

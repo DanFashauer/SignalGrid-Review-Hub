@@ -419,6 +419,127 @@ test('a configured executor without qualified admission performs no claim or dis
   }
 });
 
+test('missing host adapter services are distinguished before any claim or executor', () => {
+  for (const missing of ['beforeUnit', 'continuation', 'forge', 'lane', 'token']) {
+    const calls = [];
+    const opts = controlledRoute(base(honest(calls)));
+    const forge = opts.continuation.forge;
+    if (missing === 'beforeUnit' || missing === 'continuation') opts[missing] = undefined;
+    else opts.continuation[missing] = undefined;
+    const held = runManaged(opts);
+    assert.equal(held.status, 'hand');
+    assert.equal(held.pending, true);
+    assert.equal(held.reasonCode, 'host_adapter_required', missing);
+    assert.match(held.why, /host adapter/i);
+    assert.equal(Object.hasOwn(held, 'wakeAtMs'), false);
+    assert.equal(forge.refs.size, 0);
+    assert.equal(forge.commits.size, 0);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('a held route returns only its recorded reset hint and never treats it as admission', () => {
+  const calls = [];
+  const opts = controlledRoute(base(honest(calls)), { observation: (request, full) => request.unit === 'pass:2' && !request.planning
+    ? { ...full, ordinaryUsageAllowed: false, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: full.observedAtMs / 1000 + 60 } } : full });
+  const first = runManaged(opts);
+  const retained = readOwned(opts);
+  assert.equal(first.reasonCode, 'provider_unavailable');
+  assert.equal(first.wakeAtMs, retained.route.pending.wakeAtMs);
+  assert.ok(first.wakeAtMs > 0);
+  assert.deepEqual(calls.map(([lane]) => lane), ['local-llm', 'cloud-build']);
+  const commits = opts.continuation.forge.commits.size;
+  const waiting = runManaged(resume(opts, first));
+  assert.equal(waiting.wakeAtMs, first.wakeAtMs);
+  assert.equal(waiting.claimSha, first.claimSha);
+  assert.equal(opts.continuation.forge.commits.size, commits, 'an equal retained observation needs no new claim write');
+  assert.equal(calls.length, 2, 'a hint never admits or retries the blocked unit');
+  assert.deepEqual(readOwned(opts).route.job.checkpoints, retained.route.job.checkpoints);
+  assert.doesNotMatch(JSON.stringify(waiting), /accountScope|limitId|fixture\.local-claude/);
+});
+
+test('a failed pending hint write cannot return a new or stale reset hint', () => {
+  const calls = [];
+  let resetSeconds = 60;
+  const opts = controlledRoute(base(honest(calls)), { observation: (request, full) => request.unit === 'pass:2' && !request.planning
+    ? { ...full, ordinaryUsageAllowed: false, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: full.observedAtMs / 1000 + resetSeconds } } : full });
+  const first = runManaged(opts);
+  const retained = readOwned(opts);
+  assert.ok(retained.route.pending.wakeAtMs > 0);
+  resetSeconds = 120;
+  const forge = opts.continuation.forge;
+  const fastForward = forge.fastForward;
+  forge.fastForward = (name, sha) => {
+    const next = JSON.parse(forge.commits.get(sha).message);
+    if (next.route?.pending) throw Object.assign(new Error('fixture pending-write conflict'), { status: 422 });
+    return fastForward(name, sha);
+  };
+  const held = runManaged(resume(opts, first));
+  assert.equal(held.reasonCode, 'provider_unavailable');
+  assert.equal(Object.hasOwn(held, 'wakeAtMs'), false, 'an unrecorded observation cannot publish a hint');
+  assert.equal(held.claimSha, retained.claimSha);
+  assert.deepEqual(readOwned(opts), retained, 'the prior claim and checkpoint prefix stay intact');
+  assert.equal(calls.length, 2);
+});
+
+test('a planning reset hint is not returned before a claim exists', () => {
+  const calls = [];
+  const opts = controlledRoute(base(honest(calls)), { observation: (request, full) => request.unit === 'pass:2'
+    ? { ...full, ordinaryUsageAllowed: false, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: full.observedAtMs / 1000 + 60 } } : full });
+  const held = runManaged(opts);
+  assert.equal(held.status, 'hand');
+  assert.equal(held.reasonCode, 'provider_unavailable');
+  assert.equal(Object.hasOwn(held, 'wakeAtMs'), false);
+  assert.equal(opts.continuation.forge.refs.size, 0);
+  assert.equal(calls.length, 0);
+});
+
+test('unqualified denied observations cannot expose a subscribed reset hint', () => {
+  const cases = [
+    { name: 'unknown state', fields: { state: 'unknown', reasonCode: 'usage_observation_unknown' } },
+    { name: 'missing evidence', fields: { observationRef: null } },
+    { name: 'malformed evidence', fields: { observationRef: { sha256: 'not-a-digest', producerSha256: '3'.repeat(64) } } },
+    { name: 'non-null executor reference', fields: { executorRef: { issuerKind: 'subscription' } } },
+    { name: 'non-reset exhaustion', fields: { reasonCode: 'spend_control_reached' } },
+    { name: 'local decision', unit: 'decision', fields: {} },
+    { name: 'invalid timestamp', fields: { wakeAtMs: 0 } },
+  ];
+  const exposed = [];
+  for (const item of cases) {
+    const calls = [];
+    const opts = controlledRoute(base(honest(calls)), { beforeUnit: (request, observed) => request.planning || request.unit !== (item.unit ?? 'pass:2')
+      ? observed : { ...observed, state: 'exhausted', reasonCode: 'rate_limit_reached', executorRef: null,
+        wakeAtMs: 1_790_000_060_000, ...item.fields } });
+    const held = runManaged(opts);
+    assert.equal(held.status, 'hand', item.name);
+    assert.equal(held.pending, true, item.name);
+    assert.equal(held.reasonCode, 'provider_unavailable', item.name);
+    assert.equal(calls.length, item.unit === 'decision' ? 0 : 2, item.name);
+    assert.equal(readOwned(opts).route.pending.unit, item.unit ?? 'pass:2', item.name);
+    assert.equal(readOwned(opts).route.pending.wakeAtMs, null, `${item.name}: unqualified hint must not be retained`);
+    exposed.push([item.name, Object.hasOwn(held, 'wakeAtMs')]);
+  }
+  assert.deepEqual(exposed, cases.map(({ name }) => [name, false]));
+});
+
+test('invalid resume identity is distinct from missing host adapter services', () => {
+  const calls = [];
+  const opts = controlledRoute(base(honest(calls)));
+  let reads = 0;
+  const forge = opts.continuation.forge;
+  const read = forge.read;
+  forge.read = (...args) => { reads++; return read(...args); };
+  const held = runManaged({ ...opts, continuation: { ...opts.continuation, taskId: 'job:top', expectedClaimSha: 'not-a-claim-sha' } });
+  assert.equal(held.status, 'hand');
+  assert.equal(held.pending, true);
+  assert.equal(held.reasonCode, 'resume_identity_invalid');
+  assert.equal(Object.hasOwn(held, 'wakeAtMs'), false);
+  assert.equal(reads, 0);
+  assert.equal(forge.refs.size, 0);
+  assert.equal(forge.commits.size, 0);
+  assert.equal(calls.length, 0);
+});
+
 test('a fresh claim rechecks the exact claim tip instead of dispatching from its planning read', () => {
   const calls = [];
   let planning;

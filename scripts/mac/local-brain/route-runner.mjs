@@ -405,7 +405,8 @@ function claimedLifecycle(selected, owned, tip, initial, beforeUnit) {
   let claimSha = tip;
   let saved = initial;
   const identity = () => ({ claimSha });
-  const pending = () => pendingHand(selected, { ...identity(), job: saved.job });
+  const pending = (recordedPending = null) => pendingHand(selected, { ...identity(), job: saved.job,
+    ...(recordedPending?.wakeAtMs != null ? { wakeAtMs: recordedPending.wakeAtMs } : {}) });
   const write = (route) => {
     let report;
     try { report = saveRouteClaim({ ...owned, expectedClaimSha: claimSha, route }); } catch { return false; }
@@ -420,10 +421,15 @@ function claimedLifecycle(selected, owned, tip, initial, beforeUnit) {
       const request = observationRequest(selected, unit, head, claimSha);
       const observed = observe(beforeUnit, request);
       if (!admitted(observed, unit)) {
-        const snapshot = { unit: unit.id, reasonCode: "provider_unavailable", observationRef: observationRef(observed?.observationRef),
-          wakeAtMs: Number.isSafeInteger(observed?.wakeAtMs) && observed.wakeAtMs > 0 ? observed.wakeAtMs : null };
-        if (!isDeepStrictEqual(saved.pending, snapshot)) write({ ...saved, pending: snapshot });
-        return { hand: pending() };
+        const evidence = observationRef(observed?.observationRef);
+        const resetHint = unit.id !== "decision" && observed?.state === "exhausted"
+          && ["rate_limit_reached", "ordinary_usage_disallowed"].includes(observed.reasonCode)
+          && observed.executorRef === null && evidence !== null
+          && Number.isSafeInteger(observed.wakeAtMs) && observed.wakeAtMs > 0;
+        const snapshot = { unit: unit.id, reasonCode: "provider_unavailable", observationRef: evidence,
+          wakeAtMs: resetHint ? observed.wakeAtMs : null };
+        const retained = isDeepStrictEqual(saved.pending, snapshot) || write({ ...saved, pending: snapshot });
+        return { hand: pending(retained && resetHint ? snapshot : null) };
       }
       const executorRef = jsonCopy(observed.executorRef);
       const admission = { request, observationRef: observationRef(observed.observationRef) };
@@ -487,9 +493,15 @@ export function runNext(options) {
   const owned = { lane, token, taskId: task.id, forge };
   let selected = selectRoute(options, task, { restoring: resuming });
   if (selected.status && !resuming) return selected;
-  if (typeof beforeUnit !== "function" || !forge || typeof forge !== "object" || typeof lane !== "string" || typeof token !== "string" || !token.trim()
-    || (resuming && (taskId === undefined || !isSha(expectedClaimSha)))) {
-    return pendingHand(selected.status ? { task, route: selected.route } : selected);
+  if (typeof beforeUnit !== "function" || !forge || typeof forge !== "object" || typeof lane !== "string" || typeof token !== "string" || !token.trim()) {
+    return hand("route host adapter is not configured", "the qualified host coordinator's admission callback and claim services", {
+      pending: true, reasonCode: "host_adapter_required", task: task.id, route: selected.route,
+    });
+  }
+  if (resuming && (taskId === undefined || !isSha(expectedClaimSha))) {
+    return hand("route resume identity is invalid", "the original bound task and exact claim tip", {
+      pending: true, reasonCode: "resume_identity_invalid", task: task.id, route: selected.route,
+    });
   }
   let saved;
   let tip;

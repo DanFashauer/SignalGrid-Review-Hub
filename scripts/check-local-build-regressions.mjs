@@ -535,6 +535,15 @@ export function settleGroupLedger(ledger, fs = { readdirSync, readFileSync }) {
   for (const line of lines) {
     const m = /^(intent|group|nogroup) ([0-9]+)(?: ([0-9]+))?$/.exec(line);
     if (!m) { problems.push(`ownership ledger line malformed: ${line.slice(0, 40).replace(/[^ -~]/g, "?")}`); continue; }
+    // The supervisor token must be a real process id (a safe integer above 1); 0, 1 or an unsafe number
+    // cannot be the supervisor that wrote the line, so the whole line is ownership UNKNOWN and nothing it
+    // names is paired, admitted or signalled.
+    const supTok = m[1] === "group" ? m[3] : m[2];
+    const supNum = Number(supTok);
+    if (!(Number.isSafeInteger(supNum) && supNum > 1 && String(supNum) === supTok)) {
+      problems.push(`ownership ledger supervisor id invalid (${String(supTok).slice(0, 20)}): ownership unknown, nothing signalled`);
+      continue;
+    }
     if (m[1] === "intent" && m[3] === undefined) intents.set(m[2], (intents.get(m[2]) ?? 0) + 1);
     else if (m[1] === "nogroup" && m[3] === undefined) completions.set(m[2], [...(completions.get(m[2]) ?? []), { kind: "nogroup" }]);
     else if (m[1] === "group" && m[3] !== undefined) completions.set(m[3], [...(completions.get(m[3]) ?? []), { kind: "group", pgid: Number(m[2]) }]);
@@ -1045,6 +1054,21 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
         orphanAlive && op.length === 3 && op.some((p) => /group [0-9]+ recorded by supervisor 515151 with no intent/.test(p))
           && op.some((p) => /nogroup recorded by supervisor 616161 with no intent/.test(p)) && op.some((p) => /supervisor 717171 has 1 intent\(s\) and 2 completion\(s\)/.test(p)),
         `alive=${orphanAlive} settle=${op.join(" | ")}`);
+      // (d2) an invalid supervisor id (0, 1, a leading zero, an unsafe number) never pairs or admits cleanup:
+      //      a live group this test owns, named under supervisor 0, is still alive afterwards.
+      const zero = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { detached: true, stdio: "ignore" });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      const zLedger = join(tmp, "ledger-zero");
+      writeFileSync(zLedger, `intent 0\ngroup ${zero.pid} 0\n`);
+      const zp = settleGroupLedger(zLedger);
+      const zeroAlive = groupState(zero.pid, { readdirSync, readFileSync }, process.platform) === "alive";
+      try { process.kill(-zero.pid, "SIGKILL"); } catch {}
+      const nLedger = join(tmp, "ledger-zero-nogroup");
+      writeFileSync(nLedger, "intent 0\nnogroup 0\nintent 1\nnogroup 1\nintent 0123\nnogroup 0123\nintent 99999999999999999999\nnogroup 99999999999999999999\n");
+      const np = settleGroupLedger(nLedger);
+      check("ledger: supervisor ids 0, 1, leading-zero and unsafe never pair or admit cleanup; an own live group named under 0 is untouched",
+        zeroAlive && zp.length === 2 && zp.every((x) => /supervisor id invalid/.test(x)) && np.length === 8 && np.every((x) => /supervisor id invalid/.test(x)),
+        `alive=${zeroAlive} zero=${zp.join(" | ")} n=${np.length}`);
       // (e) mixed debt: the nested control's splitter keeps any entry beyond the one permitted survivor.
       const mixed = splitNestedDebt(["group 4242 outlived its probe; killed and now empty", "supervisor 818181 recorded intent but no group: ownership unknown"]);
       const twoSurvivors = splitNestedDebt(["group 1 outlived its probe; killed and now empty", "group 2 outlived its probe; killed and now empty"]);

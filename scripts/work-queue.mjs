@@ -400,12 +400,39 @@ export function readQueue(tasks, forge, now = Date.now()) {
   return out;
 }
 
+/** Index the read-only GitHub closing references without changing queue ownership. */
+function openPullRequestsByIssue(rows) {
+  if (!Array.isArray(rows)) return null;
+  const webRepo = `https://github.com/${REPO}`.toLowerCase();
+  const seen = new Set();
+  const byIssue = new Map();
+  for (const pr of rows) {
+    if (!Number.isSafeInteger(pr?.number) || pr.number < 1 || seen.has(pr.number)
+      || pr.state !== "OPEN" || pr.baseRefName !== BASE || !Array.isArray(pr.closingIssuesReferences)
+      || typeof pr.url !== "string" || pr.url.toLowerCase() !== `${webRepo}/pull/${pr.number}`) return null;
+    seen.add(pr.number);
+    for (const issue of pr.closingIssuesReferences) {
+      const issueUrl = typeof issue?.url === "string"
+        ? /^(https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+)\/issues\/([1-9][0-9]*)$/i.exec(issue.url)
+        : null;
+      if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || !issueUrl || issueUrl[2] !== String(issue.number)) return null;
+      if (issueUrl[1].toLowerCase() !== webRepo) continue;
+      let linked = byIssue.get(issue.number);
+      if (!linked) byIssue.set(issue.number, linked = new Set());
+      linked.add(pr.number);
+    }
+  }
+  return byIssue;
+}
+
 /** Discover public Cloud issue leads without adding them to the claimable task list. */
 export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.now()) {
   if (snapshot?.repository !== REPO || !Array.isArray(snapshot.issues)) {
     return { ok: false, why: "expected an issue snapshot for this repository" };
   }
   const repositoryUrl = `https://api.github.com/repos/${REPO}`.toLowerCase();
+  const linked = openPullRequestsByIssue(Object.hasOwn(snapshot, "openPullRequests") ? snapshot.openPullRequests : []);
+  if (linked === null) return { ok: false, why: "invalid open pull requests in the snapshot" };
   const seen = new Set();
   const leads = [];
   for (const issue of snapshot.issues) {
@@ -431,13 +458,16 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
   const queue = readQueue(leads, forge, now);
   if (queue === null) return { ok: false, why: "could not read the existing issue claims" };
   const candidates = queue.map(({ id, issue, signal, claim: prior, held, stale }) => {
-    const pr = Number.isSafeInteger(prior?.pr) && prior.pr > 0 ? prior.pr : null;
+    const claimPr = Number.isSafeInteger(prior?.pr) && prior.pr > 0 ? prior.pr : null;
+    const linkedOpenPrs = [...(linked.get(issue) ?? [])].sort((a, b) => a - b);
     let state;
     if (FINAL.has(prior?.state)) state = "completed";
-    else if (pr !== null) state = "existing-pr";
+    else if (claimPr !== null) state = "existing-pr";
     else if (held || (prior && prior.state !== "released")) state = "held";
+    else if (linkedOpenPrs.length > 0) state = "existing-pr";
     else state = signal === "cloud:build" ? "needs-qualified-handoff" : "needs-explicit-handoff";
-    return { id, issue, signal, state, pr, stale };
+    const pr = claimPr ?? (state === "existing-pr" && linkedOpenPrs.length === 1 ? linkedOpenPrs[0] : null);
+    return { id, issue, signal, state, pr, stale, ...(linkedOpenPrs.length > 0 ? { linkedOpenPrs } : {}) };
   });
   return { ok: true, repository: REPO, candidates };
 }
@@ -712,6 +742,35 @@ function selfTest() {
     check("cloud intake refuses a malformed label before reading claims",
       report({ ...snapshot, issues: [issue(20, [], { labels: [{ name: "cloud:build" }, null] })] }, f)?.ok === false
       && f.calls.read === reads);
+    const webRepo = `https://github.com/${REPO}`;
+    const prRow = (number, ...issues) => ({
+      number, url: `${webRepo}/pull/${number}`, state: "OPEN", baseRefName: BASE,
+      closingIssuesReferences: issues.map((number) => ({ number, url: `${webRepo}/issues/${number}` })),
+    });
+    const linked = report({ ...snapshot, openPullRequests: [prRow(90, 21, 25, 26), prRow(91, 20), prRow(92, 20)] }, f, f.clock + 6 * 60000);
+    const linkedRows = new Map((linked?.candidates ?? []).map((row) => [row.issue, row]));
+    check("cloud intake recognizes a GitHub closing link even without a recorded claim",
+      linkedRows.get(21)?.state === "existing-pr" && linkedRows.get(21)?.pr === 90
+      && JSON.stringify(linkedRows.get(21)?.linkedOpenPrs) === "[90]" && writes() === before);
+    check("cloud intake reports competing open links without choosing an owner",
+      linkedRows.get(20)?.state === "existing-pr" && linkedRows.get(20)?.pr === null
+      && JSON.stringify(linkedRows.get(20)?.linkedOpenPrs) === "[91,92]" && writes() === before);
+    check("cloud intake keeps the original claim and PR authoritative",
+      linkedRows.get(25)?.state === "held" && linkedRows.get(25)?.pr === null
+      && linkedRows.get(25)?.stale === true && JSON.stringify(linkedRows.get(25)?.linkedOpenPrs) === "[90]"
+      && linkedRows.get(26)?.pr === 88 && JSON.stringify(linkedRows.get(26)?.linkedOpenPrs) === "[90]");
+    const foreignIssue = prRow(90);
+    foreignIssue.closingIssuesReferences.push({ number: 21, url: "https://github.com/other/forge/issues/21" });
+    check("a foreign closing issue with the same number does not produce a local link",
+      report({ ...snapshot, openPullRequests: [foreignIssue] }, f)?.candidates.find((row) => row.issue === 21)?.state === "needs-explicit-handoff");
+    const readsBeforeBadPr = f.calls.read;
+    check("cloud intake rejects malformed, foreign, non-mainline or duplicate PR rows before claim reads",
+      [null, [{ ...prRow(90, 21), url: "https://github.com/other/forge/pull/90" }],
+        [{ ...prRow(90, 21), baseRefName: "future" }], [{ ...prRow(90, 21), state: "CLOSED" }],
+        [prRow(90, 21), prRow(90, 22)],
+        [{ ...prRow(90), closingIssuesReferences: [{ number: 21, url: `${webRepo}/issues/22` }] }]]
+        .every((openPullRequests) => report({ ...snapshot, openPullRequests }, f)?.ok === false)
+      && f.calls.read === readsBeforeBadPr && writes() === before);
     f.unreadable = true;
     check("cloud intake refuses to infer an issue is free when claim data cannot be read",
       report(snapshot, f)?.ok === false && writes() === before);

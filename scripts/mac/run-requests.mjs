@@ -290,10 +290,25 @@ function runOperation(key) {
   };
 }
 
+// Request-level observations from the actual execution path, never from --plan.
+// "executed" means at least one operation returned passed/failed; a result file
+// containing only refusals is not execution. The footer is ephemeral CLI output.
+export function outcomeSummary(outcomes) {
+  return {
+    schema: "signalgrid-sim-request-outcomes/v1",
+    considered: outcomes.length,
+    executed: outcomes.filter((o) => !o.deferred && o.runs.some((r) => EXECUTED_STATUSES.includes(r.status))).length,
+    deferred: outcomes.filter((o) => o.deferred).length,
+    notRun: outcomes.filter((o) => !o.deferred && !o.runs.some((r) => EXECUTED_STATUSES.includes(r.status))).length,
+    failed: outcomes.filter((o) => o.anyFailed).length,
+  };
+}
+
 function main() {
   const requestFiles = listJson(REQ_DIR);
   if (requestFiles.length === 0) {
     console.log("No requests in artifacts/sim-requests — nothing to run.");
+    if (!plan) console.log(`--outcomes: ${JSON.stringify(outcomeSummary([]))}`);
     return 0;
   }
 
@@ -318,6 +333,7 @@ function main() {
   });
   const awaitingRoster = [];
   let ran = 0;
+  const outcomes = [];
   const deferredRoster = [];
   let considered = 0;
   let anyFailed = false;
@@ -342,6 +358,8 @@ function main() {
       // fail the run so the exit code and the launchd log both show it.
       console.error(`\n== request ${id} == does not parse: ${e.message} — skipped, still PENDING`);
       anyFailed = true;
+      considered += 1;
+      outcomes.push({ deferred: null, runs: [], anyFailed: true });
       continue;
     }
     // A superseded request is retired work — but only a VALIDATED retirement
@@ -378,10 +396,11 @@ function main() {
       },
       plan,
     });
+    outcomes.push(out);
     if (out.deferred) deferredRoster.push({ id, ...out.deferred });
     if (plan) pendingRoster.push({ id, runs: req.runs ?? [], deferred: out.deferred });
     if (out.anyFailed) anyFailed = true;
-    if (out.wrote) ran += 1;
+    if (out.runs.some((r) => EXECUTED_STATUSES.includes(r.status))) ran += 1;
   }
 
   if (plan) {
@@ -427,14 +446,15 @@ function main() {
   } else if (ran === 0 && deferredRoster.length === considered) {
     // Every considered request deferred; the DEFERRED lines above say why.
   } else if (ran === 0) {
-    console.log("\nEvery request already has a result. Use --rerun to run them again.");
+    console.log("\nNo request operations executed; refusals or invalid requests remain pending (see above).");
   } else {
-    console.log(`\nRan ${ran} request(s). Commit artifacts/sim-results/ and push so the cloud lane can read them:`);
+    console.log(`\nExecuted operations in ${ran} request(s). Commit artifacts/sim-results/ and push so the cloud lane can read them:`);
     console.log("  git add artifacts/sim-results && git commit -m 'sim results' && git push");
   }
   // A failing simulation is a real signal, and this exits non-zero on it — but
   // the RESULT is still written first, because a failure the cloud lane can read
   // is worth more than a clean exit code.
+  if (!plan) console.log(`--outcomes: ${JSON.stringify(outcomeSummary(outcomes))}`);
   return anyFailed ? 1 : 0;
 }
 

@@ -855,6 +855,7 @@ if [ "$PLAN_STATUS" != "0" ] || ! printf '%s\n' "$PLAN_OUT" | grep -q '^--plan: 
 fi
 PENDING="$(printf '%s\n' "$PLAN_OUT" | grep -c '^  PENDING')"
 PENDING="${PENDING:-0}"
+SIM_RESULT="sim: no pending requests"
 if [ "$PENDING" = "0" ]; then
   say "no pending sim requests"
 else
@@ -862,17 +863,31 @@ else
   if [ "$DRY" = "1" ]; then
     say "dry-run: would pnpm run sim:run-requests"
   else
-    # A per-operation FAILURE writes a result with its status recorded — but a runner
-    # CRASH (a malformed request, a write error) writes NOTHING. Those two exit-1 cases
-    # were indistinguishable while stderr was thrown away, and the else-branch claimed
-    # "recorded in the results" even on the crash. Keep stderr (drop the inner 2>&1) so
-    # the trace reaches the launchd log, and let step d's `git status` on the results dir
-    # be the honest test of whether any result actually landed. (DR-054.)
-    if pnpm run sim:run-requests >/dev/null; then
-      say "sim requests ran"
-    else
-      say "sim requests exited non-zero — see stderr in the log; whether any result landed is decided in step d"
+    # Preserve the actual runner roster and exit. A safe host deferral exits 0
+    # without running/writing anything; the earlier plan is not an execution receipt.
+    RUN_OUT="$(pnpm run sim:run-requests)"
+    RUN_STATUS=$?
+    printf '%s\n' "$RUN_OUT" | while IFS= read -r _l; do say "  $_l"; done
+    SIM_RESULT="$(printf '%s\n' "$RUN_OUT" | node -e '
+const lines = require("node:fs").readFileSync(0, "utf8").split("\n").filter(l => l.startsWith("--outcomes: "));
+try {
+  if (lines.length !== 1) throw Error("missing or duplicate summary");
+  const s = JSON.parse(lines[0].slice("--outcomes: ".length));
+  const counts = ["considered", "executed", "deferred", "notRun", "failed"];
+  const keys = ["schema", ...counts].sort();
+  if (Object.keys(s).sort().join() !== keys.join() || s.schema !== "signalgrid-sim-request-outcomes/v1" ||
+      !counts.every(k => Number.isSafeInteger(s[k]) && s[k] >= 0) ||
+      s.executed + s.deferred + s.notRun !== s.considered || s.failed > s.executed + s.notRun ||
+      process.argv[1] !== String(s.failed > 0 ? 1 : 0)) throw Error("invalid counts or exit");
+  console.log(`sim: executed operations in ${s.executed} request(s); deferred ${s.deferred}; not run ${s.notRun}; failed ${s.failed}`);
+} catch {
+  process.exitCode = 1;
+}
+' "$RUN_STATUS")"
+    if [ "$?" != "0" ]; then
+      SIM_RESULT="sim-request outcome UNKNOWN (runner exit $RUN_STATUS; missing or invalid summary); planned $PENDING — see run log, no execution count inferred"
     fi
+    say "$SIM_RESULT"
   fi
 fi
 
@@ -934,15 +949,15 @@ if [ -n "$(git status --porcelain -- artifacts/sim-results artifacts/live-eviden
       && { node scripts/check-surface-review-coverage.mjs --write >/dev/null 2>&1 \
            || say "WARN could not re-derive docs/agent/SURFACE_REVIEW_COVERAGE.md — the PR will fail the coverage gate until it is"; } \
       && git add docs/agent/SURFACE_REVIEW_COVERAGE.md 2>/dev/null \
-      && git commit -q -m "Mac tick $STAMP: sim results ($PENDING request(s)); objective loop: $LOOP_VERDICT" \
+      && git commit -q -m "Mac tick $STAMP: sim outcomes; objective loop: $LOOP_VERDICT" \
       && git push -q -u origin "$TICK_BRANCH"; then
       say "pushed $TICK_BRANCH (the cloud steward opens its PR within the hour)"
-      RESULT="acted: ran $PENDING sim request(s); results on $TICK_BRANCH"
+      RESULT="$SIM_RESULT; changes on $TICK_BRANCH"
       if command -v gh >/dev/null 2>&1; then
         gh pr create --base SignalGrid_Alpha --head "$TICK_BRANCH" --fill >/dev/null 2>&1 && say "opened the PR for $TICK_BRANCH"
       fi
     else
-      RESULT="failed: ran $PENDING sim request(s) and produced results, but the $TICK_BRANCH commit/push chain broke — the cloud lane CANNOT see them; they are still in this checkout"
+      RESULT="failed: $SIM_RESULT; the $TICK_BRANCH commit/push chain broke — the cloud lane CANNOT see the changes; they are still in this checkout"
       say "$RESULT"
       # The loop's own writes are put back so the next tick does not find a dirty
       # worktree and skip forever (a latched-off executor is the silent stall DR-054
@@ -967,7 +982,7 @@ if [ -n "$(git status --porcelain -- artifacts/sim-results artifacts/live-eviden
     fi
   fi
 elif [ "$PENDING" != "0" ] && [ "$DRY" = "0" ]; then
-  RESULT="acted: ran $PENDING sim request(s); no new result files (see the run log)"
+  RESULT="$SIM_RESULT; no new result files (see the run log)"
 fi
 
 # Unread mail reaches RESULT through append_unread_state (check-lane-messages.mjs

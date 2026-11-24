@@ -9,6 +9,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { dirname, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import control from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { closeSync, constants, fstatSync, openSync } from 'node:fs';
 import { scratchGit, scratchGitEnv } from './lib/scratch-git.mjs';
@@ -467,4 +468,116 @@ control('busy sim host never replays an already consumed publication',()=>{
 control('busy sim host cannot turn unavailable activation into publication authority',()=>{
  assert.deepEqual(publicationAfterBusyHost('disabled',true),
   ['inspect','prepare-inspect','heartbeat']);
+});
+
+// Drive the shipped main() collector with OWN operation results, then feed its
+// actual stdout/exit to the shipped normal tick c/d shell. No real operation,
+// host probe, result publication or remote command runs in these fixtures.
+function normalSimProducer(rows) {
+ const text=readFileSync(join(SOURCE,'scripts/mac/run-requests.mjs'),'utf8');
+ const start=text.indexOf('// Request-level observations');
+ const end=text.indexOf('// `process.exitCode`',start);
+ assert.ok(start>=0&&end>start,'actual outcome collector and main required');
+ const lines=[];
+ const result=runInNewContext(`${text.slice(start,end).replace('export function outcomeSummary','function outcomeSummary')}\nmain();`,{
+  listJson:()=>rows.map((_,i)=>`q${i}.json`),REQ_DIR:'req',RES_DIR:'res',plan:false,rerun:false,onlyId:null,
+  settledIdsIn:()=>new Set(),awaitingOnBranches:()=>new Map(),
+  readJson:p=>{const i=Number(p.match(/q(\d+)/)[1]);if(rows[i].malformed)throw Error('OWN invalid JSON');return {runs:['simulator'],reason:'OWN request',index:i};},
+  join,process:{platform:'darwin'},spawnSync:()=>{throw Error('unexpected real subprocess');},
+  executeRequest:({req})=>rows[req.index],readHostVerdict:()=>{throw Error('unexpected host probe');},
+  runOperation:()=>{throw Error('unexpected operation');},provenance:()=>{},mkdirSync:()=>{},writeFileSync:()=>{},
+  EXECUTED_STATUSES:['passed','failed'],console:{log:s=>lines.push(String(s)),error:s=>lines.push(String(s))},
+ });
+ return {output:lines.join('\n')+'\n',status:result};
+}
+function normalSimTick({output,status,dirty=false,pushFails=false,pending=2}) {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'sg-sim-outcome-caller-')));
+ try {
+  const text=readFileSync(join(SOURCE,'scripts/mac/lane-tick.sh'),'utf8');
+  const start=text.indexOf('# ── c. run what the cloud asked for');
+  const end=text.indexOf('# Unread mail reaches RESULT',start);
+  assert.ok(start>=0&&end>start,'actual normal runner and all delivery result branches required');
+  const outcomeFile=join(root,'runner.stdout'),calls=join(root,'calls');
+  put(outcomeFile,output);
+  const script=`set -u
+DRY=0
+RESULT=quiet
+EXECUTION_ROOT=${quote(root)}
+TICK_WT=${quote(root)}
+STAMP=fixture
+IN_TICK_WT=1
+OUTCOME_FILE=${quote(outcomeFile)}
+CALLS=${quote(calls)}
+say() { printf '%s\\n' "$*"; }
+heartbeat() { :; }
+node() {
+ case "$1" in
+ scripts/mac/run-requests.mjs) ${Array.from({length:pending},(_,i)=>`printf '  PENDING q${i}\\n'`).join('; ')||':'}; printf '%s\\n' '--plan: ${pending} request(s) PENDING';;
+ "$EXECUTION_ROOT/scripts/objective-loop.mjs") printf 'objective-loop: fixture\\n';;
+ -e) ${quote(process.execPath)} "$@";;
+ *) return 99;;
+ esac
+}
+pnpm() { printf 'runner\\n' >> "$CALLS"; cat "$OUTCOME_FILE"; return ${status}; }
+git() {
+ printf '%s\\n' "$*" >> "$CALLS"
+ case "$1" in
+ status) ${dirty?"printf ' M docs/agent/objective-state.json\\n'":':'};;
+ push) return ${pushFails?1:0};;
+ ls-files) return 1;;
+ checkout|add|commit|reset|clean) :;;
+ *) return 99;;
+ esac
+}
+gh() { return 99; }
+${text.slice(start,end)}
+printf '__RESULT__%s\\n' "$RESULT"
+`;
+  const r=spawnSync('/bin/bash',['-c',script],{cwd:root,env:parentEnv,encoding:'utf8',timeout:5000});
+  assert.equal(r.status,0,r.stderr);assert.equal(r.signal,null);
+  const recorded=jsonLines(calls);
+  assert.equal(recorded.filter(x=>x==='runner').length,pending?1:0,'one normal invocation, no retry');
+  return {stdout:r.stdout,result:r.stdout.split('\n').find(l=>l.startsWith('__RESULT__')).slice(10)};
+ } finally { rmSync(root,{recursive:true,force:false}); }
+}
+const simDeferred={deferred:{verdict:'pressure',summary:'OWN pressure'},runs:[],anyFailed:false,wrote:false};
+const simPassed={deferred:null,runs:[{status:'passed'}],anyFailed:false,wrote:true};
+const simFailed={deferred:null,runs:[{status:'failed'}],anyFailed:true,wrote:true};
+const simRefused={deferred:null,runs:[{status:'refused_platform'}],anyFailed:false,wrote:true};
+for(const [name,dirty,pushFails] of [['no files',false,false],['objective-only push',true,false],['failed push',true,true]]) {
+ control(`normal tick keeps all-deferred work deferred with ${name}`,()=>{
+  const r=normalSimTick({...normalSimProducer([simDeferred,simDeferred]),dirty,pushFails});
+  assert.match(r.result,/executed operations in 0 request\(s\); deferred 2; not run 0; failed 0/);
+  assert.doesNotMatch(r.stdout,/acted: ran|sim requests ran/);
+  assert.equal(r.result.startsWith('failed:'),pushFails);
+ });
+}
+control('normal tick reports actual mixed execution, deferral and refusal counts',()=>{
+ const r=normalSimTick({...normalSimProducer([simPassed,simDeferred,simRefused]),pending:3,dirty:true});
+ assert.match(r.result,/executed operations in 1 request\(s\); deferred 1; not run 1; failed 0/);
+});
+control('normal tick distinguishes failed execution and malformed not-run requests',()=>{
+ const r=normalSimTick({...normalSimProducer([simFailed,{malformed:true}]),dirty:true});
+ assert.match(r.result,/executed operations in 1 request\(s\); deferred 0; not run 1; failed 2/);
+});
+control('normal tick reports one actual healthy execution rather than the plan count',()=>{
+ const r=normalSimTick({...normalSimProducer([simPassed]),pending:2});
+ assert.match(r.result,/executed operations in 1 request\(s\); deferred 0; not run 0; failed 0/);
+});
+control('normal tick reports no sim execution for objective-only changes and no pending requests',()=>{
+ const r=normalSimTick({output:'',status:0,pending:0,dirty:true});
+ assert.match(r.result,/sim: no pending requests; changes on/);
+});
+for(const [name,output,status] of [
+ ['missing','OWN pre-summary error\n',1],
+ ['abnormal',normalSimProducer([simPassed]).output,137],
+ ['inconsistent exit',normalSimProducer([simFailed]).output,0],
+ ['duplicate',normalSimProducer([simPassed]).output.repeat(2),0],
+ ['malformed','--outcomes: {broken\n',0],
+ ['extra key','--outcomes: '+JSON.stringify({schema:'signalgrid-sim-request-outcomes/v1',considered:1,executed:1,deferred:0,notRun:0,failed:0,extra:true})+'\n',0],
+ ['inconsistent counts','--outcomes: '+JSON.stringify({schema:'signalgrid-sim-request-outcomes/v1',considered:2,executed:1,deferred:0,notRun:0,failed:0})+'\n',0],
+]) control(`normal tick preserves UNKNOWN for ${name} outcome`,()=>{
+ const r=normalSimTick({output,status,dirty:true});
+ assert.match(r.result,/sim-request outcome UNKNOWN/);
+ assert.doesNotMatch(r.stdout,/acted: ran|sim requests ran|sim: executed operations/);
 });

@@ -258,7 +258,7 @@ class TickAutoPublishRegression(unittest.TestCase):
         self.activation["publisher_sha256"]=hashlib.sha256((REPO/"scripts/mac/brain-proposal-pr.mjs").read_bytes()).hexdigest()
         self.activation["tick_sha256"]=hashlib.sha256((REPO/"scripts/mac/lane-tick.sh").read_bytes()).hexdigest()
         self.activation["dependency_sha256"]={p:hashlib.sha256((REPO/p).read_bytes()).hexdigest() for p in (
-            "scripts/check-owner-gated-surfaces.mjs", "scripts/lib/is-main.mjs", "scripts/lib/scratch-git.mjs", ".githooks/pre-push", HOST_HELPER)}
+            "scripts/check-owner-gated-surfaces.mjs", "scripts/lib/is-main.mjs", "scripts/lib/scratch-git.mjs", "scripts/lib/tick-runtime.mjs", ".githooks/pre-push", HOST_HELPER)}
         self.write_activation()
         self.bootstrap_custody()
         self.cfg={"jobs":["freshA"]}
@@ -610,7 +610,8 @@ sg_host_verify_acquire_bounded() {
         intents=[json.loads(p.read_text()) for p in self.state.rglob("intent.json")]
         self.assertEqual(len(intents),1)
         self.assertEqual(intents[0]["dependency_refs"][HOST_HELPER]["sha256"],hashlib.sha256((REPO/HOST_HELPER).read_bytes()).hexdigest())
-        self.assertEqual(len(intents[0]["dependency_refs"]),5)
+        self.assertEqual(len(intents[0]["dependency_refs"]),6)
+        self.assertEqual(intents[0]["dependency_refs"]["scripts/lib/tick-runtime.mjs"]["sha256"],hashlib.sha256((REPO/"scripts/lib/tick-runtime.mjs").read_bytes()).hexdigest())
 
     # ── per-worktree configuration on the canonical checkout: the physical file is validated, never trusted ──
     INERT_WORKTREE_CONFIG="[codex]\n\tlocalEnvironmentConfigPath = __none__\n"
@@ -859,6 +860,22 @@ sg_host_verify_acquire_bounded() {
         self.assertTrue((self.root/"tampered").exists())
         self.assertNotIn("verified publication",out.split("__RESULT__")[-1])
         self.assertEqual(len(self.calls()),1)
+
+    def test_activation_must_bind_the_runtime_root_resolver(self):
+        self.activation["dependency_sha256"].pop("scripts/lib/tick-runtime.mjs")
+        self.write_activation()
+        self.anchor.unlink(); self.mirror.rmdir(); (self.state/"attempts").rmdir()
+        self.bootstrap_custody()
+        self.run_step()
+        self.assertEqual(self.calls(),[])
+
+    def test_activation_bound_to_other_runtime_resolver_bytes_refuses(self):
+        self.activation["dependency_sha256"]["scripts/lib/tick-runtime.mjs"]="0"*64
+        self.write_activation()
+        self.anchor.unlink(); self.mirror.rmdir(); (self.state/"attempts").rmdir()
+        self.bootstrap_custody()
+        self.run_step()
+        self.assertEqual(self.calls(),[])
 
     def test_imported_source_pins_are_required(self):
         self.activation.pop("dependency_sha256")

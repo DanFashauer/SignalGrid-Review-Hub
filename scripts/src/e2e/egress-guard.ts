@@ -33,6 +33,8 @@ import { expect, type test as baseTest } from "@playwright/test";
  */
 export interface EgressOptions {
   serves?: "localhost" | "file";
+  /** Restrict a standalone fixture to one exact loopback HTTP document URL. */
+  documentUrl?: string;
   settleMs?: number;
 }
 
@@ -41,11 +43,15 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
 export function guardEgress(
   test: typeof baseTest,
   allowedHosts: readonly string[] = [],
-  { serves = "localhost", settleMs = 300 }: EgressOptions = {},
+  { serves = "localhost", documentUrl, settleMs = 300 }: EgressOptions = {},
 ): void {
   let unexpected: string[] = [];
+  const document = documentUrl === undefined ? null : new URL(documentUrl);
+  if (document && (serves !== "localhost" || document.protocol !== "http:" || !LOCAL_HOSTS.has(document.hostname) || document.username || document.password)) {
+    throw new Error("a standalone document fixture must use an exact loopback HTTP URL");
+  }
   const isServed = (url: URL): boolean =>
-    serves === "file" ? url.protocol === "file:" : LOCAL_HOSTS.has(url.hostname);
+    document ? url.href === document.href : serves === "file" ? url.protocol === "file:" : LOCAL_HOSTS.has(url.hostname);
   const record = (url: URL): void => {
     if (!allowedHosts.includes(url.hostname)) unexpected.push(url.href);
   };

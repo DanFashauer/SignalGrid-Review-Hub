@@ -78,9 +78,11 @@ import { SIM_OPERATIONS } from "./lib/sim-operations.mjs";
 import { SOFT_LIMIT_H } from "./lib/raised-hand-kinds.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import { scratchGitOk, scratchGitEnv } from "./lib/scratch-git.mjs";
+import { runtimeContext } from "./lib/tick-runtime.mjs";
 
 const HERE = fileURLToPath(import.meta.url);
-const ROOT = resolve(dirname(HERE), "..");
+const SOURCE_ROOT = resolve(dirname(HERE), "..");
+let ROOT = SOURCE_ROOT; // only data/results follow the validated linked work root
 const OBJECTIVE_REL = "docs/agent/objective.json";
 const STATE_REL = "docs/agent/objective-state.json";
 const PLAN_REL = "docs/COMPANY_BUILD_PLAN.md";
@@ -640,14 +642,14 @@ function emit(state, { write, deliver }) {
     const queueRepair = attempt => {
       // This producer records DATA only. The actual lane-tick FD8 consumer owns
       // any different uncertainty notice; the original escalation stays consumed.
-      const status = spawnSync(process.execPath, [join(ROOT, "scripts/lib/lane-repair.mjs"),
-        "repair-status", ROOT, "objective", attempt], { cwd: ROOT, encoding: "utf8" });
+      const status = spawnSync(process.execPath, [join(SOURCE_ROOT, "scripts/lib/lane-repair.mjs"),
+        "repair-status", SOURCE_ROOT, "objective", attempt], { cwd: SOURCE_ROOT, encoding: "utf8" });
       if (!status.error && !status.signal && status.status === 2) {
         lines.push("Original escalation parent and source-bound push completed normally; no uncertainty repair DATA needed. Canonical landing remains unverified");
         return false;
       }
-      const repair = spawnSync(process.execPath, [join(ROOT, "scripts/lib/lane-repair.mjs"),
-        "request", ROOT, "objective", attempt], { cwd: ROOT, encoding: "utf8" });
+      const repair = spawnSync(process.execPath, [join(SOURCE_ROOT, "scripts/lib/lane-repair.mjs"),
+        "request", SOURCE_ROOT, "objective", attempt], { cwd: SOURCE_ROOT, encoding: "utf8" });
       if (repair.error || repair.signal || repair.status !== 0) {
         lines.push("RAISED HAND: escalation repair DATA request is unconfirmed; original remains READBACK ONLY");
       } else lines.push("Escalation repair DATA recorded; original delivery remains unverified");
@@ -689,7 +691,7 @@ function emit(state, { write, deliver }) {
         lines.push(`RAISED HAND: escalation ${e.id} already attempted or its intent cannot be preserved; READBACK ONLY (${attempt ? attempt + ".submission.json" : "shared record store unavailable"})`);
         continue;
       }
-      const r = spawnSync(process.execPath, [join(ROOT, "scripts/lane-deliver.mjs"), "send", `objective-loop: ${e.id} — needs ${e.clears}`, `${e.asks}\n\n(Raised by scripts/objective-loop.mjs on the Mac tick, DR-056. Verdict ${state.verdict}; state ${STATE_REL} @ ${state.derivedAtCommit ?? "?"}. Sent once, on the first tick this escalation appeared; it stays in the state file until cleared.)`, "--receipt", attempt + ".submission.json"], { cwd: ROOT, encoding: "utf8" });
+      const r = spawnSync(process.execPath, [join(SOURCE_ROOT, "scripts/lane-deliver.mjs"), "send", `objective-loop: ${e.id} — needs ${e.clears}`, `${e.asks}\n\n(Raised by scripts/objective-loop.mjs on the Mac tick, DR-056. Verdict ${state.verdict}; state ${STATE_REL} @ ${state.derivedAtCommit ?? "?"}. Sent once, on the first tick this escalation appeared; it stays in the state file until cleared.)`, "--receipt", attempt + ".submission.json"], { cwd: SOURCE_ROOT, encoding: "utf8" });
       // Sync the actual independent parent terminal before requesting repair DATA.
       let terminalRecorded = false;
       try {
@@ -1089,7 +1091,7 @@ function selfTest() {
   const emitRuns = (() => {
     const fixtureRoot = mkdtempSync(join(tmpdir(), "objective-loop-emit-"));
     try {
-      const closure = ["scripts/objective-loop.mjs", "scripts/lib/is-main.mjs", "scripts/lib/raised-hand-kinds.mjs", "scripts/lib/sim-operations.mjs", "scripts/check-backlog-ownership.mjs", "scripts/lib/lane-attempt-store.mjs", "scripts/lib/scratch-git.mjs"];
+      const closure = ["scripts/objective-loop.mjs", "scripts/lib/is-main.mjs", "scripts/lib/raised-hand-kinds.mjs", "scripts/lib/sim-operations.mjs", "scripts/check-backlog-ownership.mjs", "scripts/lib/lane-attempt-store.mjs", "scripts/lib/scratch-git.mjs", "scripts/lib/tick-runtime.mjs"];
       for (const rel of closure) { mkdirSync(dirname(join(fixtureRoot, rel)), { recursive: true }); copyFileSync(join(ROOT, rel), join(fixtureRoot, rel)); }
       const copied = join(fixtureRoot, "scripts/objective-loop.mjs");
       if (!/^export function emit\(/m.test(readFileSync(copied, "utf8"))) writeFileSync(copied, readFileSync(copied, "utf8") + "\nexport { emit };\n");
@@ -1140,6 +1142,13 @@ console.log(JSON.stringify(res));
 
 function main() {
   const argv = process.argv.slice(2);
+  const workIndex = argv.indexOf("--work-root");
+  if (workIndex !== -1) {
+    try {
+      if (argv.lastIndexOf("--work-root") !== workIndex || !argv[workIndex + 1] || argv[workIndex + 1].startsWith("--")) throw Error("--work-root needs one linked directory");
+      ROOT = runtimeContext(SOURCE_ROOT, argv[workIndex + 1]).workRoot;
+    } catch (error) { console.error(`objective-loop: REFUSED: ${error.message}`); return process.exit(2); }
+  }
   if (argv.includes("--self-test")) return process.exit(selfTest());
   if (argv.includes("--check")) return process.exit(runCheck());
   const write = argv.includes("--write");

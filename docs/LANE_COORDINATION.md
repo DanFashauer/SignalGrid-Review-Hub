@@ -59,6 +59,13 @@ run is not proof, because a counted file can land between that run and the
 merge (lesson L12 in `docs/agent/LESSONS.md`; `.claude/skills/landing-under-dr-037/SKILL.md`,
 "Order, when several land in a row").
 
+The installer selects a committed detached linked source version. The tick updates
+only the separate mutable `.tick` worktree; publication, delivery and repair keep
+using that selected source. Linked versions retain the same existing common-dir
+journal and external publication state. Preparing source grants no publication
+approval. See the [runtime design](superpowers/specs/2026-11-23-immutable-tick-runtime-design.md)
+and [implementation plan](superpowers/plans/2026-11-23-immutable-tick-runtime.md).
+
 **Rule 3 — mail asks a person for judgment, never for a build.** A cloud→Mac
 message now carries only what a person must decide or physically do (enrol a
 device in Fleet, plug in the dock, approve a deletion). "Please build X",
@@ -412,7 +419,13 @@ This amends the 2026-10-23 placement above in one respect: the Mac is no longer 
 
 The owner, in the cloud session at about 23:12Z: *"the full automation of local LLM second Brain using Bonsai as first pass and building everything with its usage and agents then passing and load balancing second and third passes and validations through local sessions between Claude and codex then final pass is done again load balances between models and usage of cloud sessions between Claude and Codex. Each pass will use the second brain for everything skills and agents plus knowledge of whole project and company plus all knowledge."* At about 00:00Z on 2026-11-14 the owner added: *"I need to run this and build as much as possible and provide as much proof as possible then will get into physical stage once the brain can fully build and complete this company."*
 
-This lane works to that shape from now on:
+> Placement superseded by the current owner direction: Bonsai is the only local
+> LLM, for decisions; implementation uses Cloud coding. See
+> [the current operating rule](agent/LOOP.md#which-role-and-harness-for-what).
+> The dated quote, four-pass description and evidence limits below remain the
+> historical record, not an instruction to run local model implementation.
+
+The lane's operating shape when this note was written was:
 
 1. **Pass 1, local, Bonsai.** The Mac's Bonsai 2 model, the interim default (RESOURCE_INTAKE row of 2026-11-13), does intake, a scoped plan and the first real implementation, using the accountable roster role and its skills and agents.
 2. **Pass 2, local review.** An admitted local Claude or Codex session, chosen by measured capacity, reviews the first artifact and records its findings.

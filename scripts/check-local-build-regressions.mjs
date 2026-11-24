@@ -993,11 +993,12 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
       const ms = nowMs() - t0;
       check("bounded: a hung git probe is cut at its deadline and named", g && !g.ok && /did not finish within 400 ms/.test(g.err) && ms < 5000, `${ms}ms ${JSON.stringify(g)}`);
       // nested CLI probe deadline: a hung command and its descendant are killed and the group is empty.
+      // The marker path reaches the fixture as an argument, never spliced into the code it runs.
       const mark = join(tmp, "probe-survivor");
-      const hang = `require("node:child_process").spawn(process.execPath,["-e",'setTimeout(()=>require("node:fs").writeFileSync(process.argv[1],"alive"),2500);setInterval(()=>{},1000)',${JSON.stringify(mark)}],{stdio:"ignore"});setInterval(()=>{},1000);`;
+      const hang = `require("node:child_process").spawn(process.execPath,["-e",'setTimeout(()=>require("node:fs").writeFileSync(process.argv[1],"alive"),2500);setInterval(()=>{},1000)',process.argv[1]],{stdio:"ignore"});setInterval(()=>{},1000);`;
       stage("supervised probe deadline control");
       const t1 = nowMs();
-      const h = runSupervisedCommand(["-e", hang], { cwd: tmp, env: process.env, timeoutMs: 500 });
+      const h = runSupervisedCommand(["-e", hang, mark], { cwd: tmp, env: process.env, timeoutMs: 500 });
       const ms1 = nowMs() - t1;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
       check("bounded: a hung nested probe exits at its deadline with its whole group closed", h.status === SUP_EXIT.timeout && h.settled === null && ms1 < 8000 && !existsSync(mark), `${ms1}ms status=${h.status} settled=${h.settled} survivor=${existsSync(mark)}`);

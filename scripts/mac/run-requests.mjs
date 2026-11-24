@@ -120,6 +120,18 @@ export function readHostVerdict({ measure = measureHost, judge = judgeHost } = {
  *  operation, wait this long before trying again. It only ever DEFERS: a request it holds
  *  stays PENDING with no result, exactly like a host deferral. */
 export const HOST_STARVED_COOLDOWN_HOURS = 6;
+/** Extra hours of tick branches read for the cooldown: a branch is stamped at the tick's START. */
+export const TICK_BRANCH_RUN_ALLOWANCE_HOURS = 6;
+/** True when a mac/tick-* ref may carry a result still inside the cooldown. An unparseable name is read
+ *  (more input, never less): its results are judged by their own completedAt. */
+export function tickBranchInCooldownWindow(ref, nowIso) {
+  const m = /tick-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/.exec(ref);
+  if (!m) return true;
+  const started = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`);
+  const now = Date.parse(nowIso);
+  if (!Number.isFinite(started) || !Number.isFinite(now)) return true;
+  return started >= now - (HOST_STARVED_COOLDOWN_HOURS + TICK_BRANCH_RUN_ALLOWANCE_HOURS) * 3600e3;
+}
 const HOST_STARVED_MARK = /host-starved/i;
 
 /** Pure. `results` is [{ source, json }] where json is the parsed result, or null when the
@@ -378,10 +390,11 @@ function main() {
   });
   {
     const refs = spawnSync("git", ["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"], { cwd: repo, encoding: "utf8" });
-    const horizon = Date.parse(nowIso) - HOST_STARVED_COOLDOWN_HOURS * 3600e3;
+    // A branch is named for its tick's START; its result completes later (an evidence run alone is ~35 min).
+    // tickBranchInCooldownWindow reads every branch that began within the cooldown plus a run allowance, and
+    // each result's own completedAt decides inside hostStarvedCooldown. Reading more only adds input.
     for (const ref of refs.status === 0 ? refs.stdout.split("\n").filter(Boolean) : []) {
-      const m = /tick-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/.exec(ref);
-      if (!m || Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`) < horizon) continue;
+      if (!tickBranchInCooldownWindow(ref, nowIso)) continue;
       const d = spawnSync("git", ["diff", "--name-only", "--diff-filter=AM", `HEAD...${ref}`, "--", "artifacts/sim-results/"], { cwd: repo, encoding: "utf8" });
       if (d.status !== 0) { cooldownResults.push({ source: ref, json: null }); continue; }
       for (const path of d.stdout.split("\n").filter(Boolean)) {
@@ -612,6 +625,11 @@ function selfTest() {
     && cd([{ source: "a", json: { ...STARVED, runs: [{ operation: "evidence", status: "failed", tail: ["gate X failed"] }] } }], "2026-11-24T01:00:00Z") === null);
   t("cooldown: results without an isolated-host operation are ignored",
     cd([{ source: "a", json: { completedAt: "2026-11-24T00:00:00Z", runs: [{ operation: "simulator", status: "failed", tail: ["host-starved"] }] } }], "2026-11-24T01:00:00Z") === null);
+  t("cooldown branch window: a tick branch is kept until its result's cooldown can have ended (stamp is the tick START)",
+    tickBranchInCooldownWindow("origin/mac/tick-20261123T233138Z", "2026-11-24T05:45:00Z") === true
+    && tickBranchInCooldownWindow("origin/mac/tick-20261123T233138Z", "2026-11-24T11:31:37Z") === true
+    && tickBranchInCooldownWindow("origin/mac/tick-20261123T233138Z", "2026-11-24T11:31:39Z") === false
+    && tickBranchInCooldownWindow("origin/mac/tick-unparseable", "2026-11-24T05:45:00Z") === true);
   t("cooldown fail-closed: an unreadable result, an unreadable clock, or a host-starved result with no readable completedAt all defer",
     cd([{ source: "a", json: null }], "2026-11-24T01:00:00Z") !== null && cd([], "not a time") !== null
     && cd([{ source: "a", json: { ...STARVED, completedAt: "garbage" } }], "2026-11-24T01:00:00Z") !== null);

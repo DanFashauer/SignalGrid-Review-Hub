@@ -271,6 +271,9 @@ child.stdout.on("data", fwd(process.stdout));
 child.stderr.on("data", fwd(process.stderr));
 const timer = setTimeout(() => { if (!verdict) verdict = 124; killGroup(); }, timeoutMs);
 child.on("error", (e) => { verdict = verdict || 127; say("SPAWN", e && e.code); killGroup(); });
+// The target group is detached, so a TERM/INT/HUP sent to the caller's group no longer reaches it. The
+// supervisor does receive it: close the owned group first, then die by the same signal (default action).
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.once(sig, () => { killGroup(); quiesce(); process.kill(process.pid, sig); });
 child.on("close", (code, sig) => {
   clearTimeout(timer);
   let s = probe();
@@ -1101,10 +1104,15 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
       const mb = makeBudget({ totalMs: 2000, now: nowMs, write: () => {}, nextCase: () => 0 });
       const rw = process.stdout.write.bind(process.stdout);
       process.stdout.write = () => true;
-      let ms2;
-      try { ms2 = runSuite({ root: mrepo, dir: "scripts/m", bound: mb.clamp }); } finally { process.stdout.write = rw; }
-      check("budget reaches inside runSuite: the second target is cut to what remains, so the suite fails instead of overrunning",
-        ms2.code === 1 && /timed out after [0-9]+ ms/.test(ms2.reason ?? "") && mb.elapsed() < 2000 + 4000, `${mb.elapsed()}ms ${JSON.stringify(ms2)}`);
+      let ms2, exhausted = null;
+      // On a slow host the first target can spend the whole 2 s; runSuite then refuses the second outright
+      // (BudgetExhausted). That is the other bounded outcome, not a failure of the control.
+      try { ms2 = runSuite({ root: mrepo, dir: "scripts/m", bound: mb.clamp }); }
+      catch (e) { if (!(e instanceof BudgetExhausted)) throw e; exhausted = e; }
+      finally { process.stdout.write = rw; }
+      check("budget reaches inside runSuite: the second target is cut to what remains, or refused once it is spent, never run past the budget",
+        (exhausted ? true : ms2.code === 1 && /timed out after [0-9]+ ms/.test(ms2.reason ?? "")) && mb.elapsed() < 2000 + 4000,
+        `${mb.elapsed()}ms ${exhausted ? `refused: ${exhausted.message}` : JSON.stringify(ms2)}`);
       // budget + progress: the case line is written before the call, labels are bounded, a spent budget refuses.
       const lines = [];
       let clock = 0;

@@ -323,7 +323,11 @@ function plan(options, selected) {
   // Selection may use the existing upward fallback once. Never apply ordinary
   // account observations to a pinned claim's route or consider them execution permission.
   for (let choice = 0; choice < 2; choice++) {
-    const denied = routeUnits(selected.route).filter(unit => !admitted(observe(options.beforeUnit,
+    // A local implementation can finish while final review is waiting. Its
+    // final unit is still admitted against the claimed tip and verified head.
+    const deferFinalReview = LOCAL_SESSION_LANES.includes(selected.route.passes[0].lane);
+    const planningUnits = routeUnits(selected.route).filter(unit => !deferFinalReview || unit.id !== "pass:4");
+    const denied = planningUnits.filter(unit => !admitted(observe(options.beforeUnit,
       observationRequest(selected, unit, selected.binding.startingCommit, null)), unit));
     if (denied.length === 0) return selected;
     if (denied.some(unit => !unit.pass.tier)) return pendingHand(selected);

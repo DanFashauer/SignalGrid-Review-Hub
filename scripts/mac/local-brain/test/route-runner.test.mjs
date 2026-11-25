@@ -6,6 +6,7 @@ import { loadRoutingTable, resolveRoute, legacyRoutingTable } from '../../../lib
 import JobState from '../job-state.mjs';
 import { claim, readRouteClaim, refName, saveRouteClaim } from '../../../work-queue.mjs';
 import { controlledRoute, fixtureForge, runFixture as runNext } from './route-runner-fixture.mjs';
+import './route-runner-local-first.test.mjs';
 
 // Preserve every original Cloud-first assertion against its exact historical policy.
 const table = legacyRoutingTable(loadRoutingTable());

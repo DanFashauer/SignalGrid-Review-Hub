@@ -56,6 +56,55 @@ test('local-first causal: unknown local admission cannot silently invoke the con
   assert.equal(f.forge.refs.size, 0);
 });
 
+for (const [implementationLane, reviewLane] of [['local-codex', 'local-claude'], ['local-claude', 'local-codex']]) {
+  test(`local-first keeps completed local work while final Cloud review is unavailable (${implementationLane})`, () => {
+    let finalAvailable = false;
+    const finalRequests = [];
+    const f = fixture({ implementationLane, reviewLane, beforeUnit: (request, result) => {
+      if (request.unit !== 'pass:4') return result;
+      finalRequests.push({ planning: request.planning, claimSha: request.claimSha, head: request.head });
+      return finalAvailable ? result
+        : { ...result, state: 'unknown', reasonCode: 'usage_observation_unknown', executorRef: null };
+    } });
+
+    const first = f.run();
+    assert.equal(first.status, 'hand');
+    assert.equal(first.pending, true);
+    assert.deepEqual(f.calls.map(([lane, phase]) => [lane, phase]), [
+      ['local-llm', 'decision'], [implementationLane, 1], [reviewLane, 2], [implementationLane, 3],
+    ], 'local work should finish before checking the remote final stage');
+    const tip = f.forge.read(refName(task.id));
+    const held = JSON.parse(tip.message).route;
+    assert.equal(held.pending.unit, 'pass:4');
+    assert.equal(held.attempt.unit, 'pass:3');
+    assert.equal(held.attempt.disposition, 'completed');
+    assert.deepEqual(finalRequests.map(({ planning, head }) => [planning, head]), [[false, H1]]);
+    assert.match(finalRequests[0].claimSha, /^[0-9a-f]{40}$/);
+
+    finalAvailable = true;
+    const result = runNext({ ...f.args, continuation: {
+      ...f.args.continuation, taskId: task.id, expectedClaimSha: tip.sha,
+    } });
+    assert.equal(result.status, 'handed-to-cloud');
+    assert.deepEqual(f.calls.map(([lane, phase, id]) => [lane, phase, id]), [
+      ['local-llm', 'decision', task.id], [implementationLane, 1, task.id],
+      [reviewLane, 2, task.id], [implementationLane, 3, task.id], ['cloud-final', 4, task.id],
+    ]);
+    assert.deepEqual(result.job.checkpoints.slice(0, held.job.checkpoints.length), held.job.checkpoints);
+    assert.deepEqual(finalRequests.at(-1), { planning: false, claimSha: tip.sha, head: H1 });
+  });
+}
+
+for (const [label, options] of [['explicit', { implementationLane: 'cloud-build' }], ['legacy', { table: legacyTable() }]]) {
+  test(`a ${label} Cloud build still checks final review availability before claiming work`, () => {
+    const f = fixture({ ...options, beforeUnit: (request, result) => request.unit === 'pass:4'
+      ? { ...result, state: 'unknown', reasonCode: 'usage_observation_unknown', executorRef: null } : result });
+    assert.equal(f.run().status, 'hand');
+    assert.deepEqual(f.calls, []);
+    assert.equal(f.forge.refs.size, 0);
+  });
+}
+
 test('local-first causal: current bound ordinary usage admits a local implementation unit', () => {
   const now = 1_800_000_000_000;
   const binding = { binding: { repository: 'fixture/repo', taskId: task.id, taskSha256: '4'.repeat(64), startingCommit: H0, routeSha256: '6'.repeat(64) }, unit: 'pass:1', lane: 'local-codex', head: H0, claimSha: '8'.repeat(40), planning: false };

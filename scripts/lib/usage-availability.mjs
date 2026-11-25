@@ -59,9 +59,9 @@ function executorSnapshot(value) {
 }
 
 function subscriptionScope({ unit, lane }, { client, provider }) {
-  if (unit === "pass:1") return lane === "cloud-build";
+  if (unit === "pass:1" && lane === "cloud-build") return true;
   if (unit === "pass:4") return lane === "cloud-final";
-  if (unit !== "pass:2" && unit !== "pass:3") return false;
+  if (!["pass:1", "pass:2", "pass:3"].includes(unit)) return false;
   return (lane === "local-codex" && client === "codex-cli" && provider === "codex")
     || (lane === "local-claude" && client === "claude-code" && provider === "claude");
 }

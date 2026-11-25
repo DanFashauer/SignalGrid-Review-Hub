@@ -80,5 +80,10 @@
       "Search the sibling repositories for a tool to absorb (pnpm run scan:estate; docs/agent/RESOURCE_INTAKE.md rules).",
       "If none fits, raise a capability-gap hand: blocker-dispatcher writes the spec and agent-platform-steward builds and registers the agent or skill, then the kind is added here."
     ]
+  },
+  "implementationPolicy": {
+    "mode": "local-first",
+    "preferredLane": "local-codex",
+    "cloudEscalation": "explicit"
   }
 }

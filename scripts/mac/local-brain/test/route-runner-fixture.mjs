@@ -40,12 +40,13 @@ export function fixtureForge() {
 export function controlledRoute(args, {
   forge = fixtureForge(), beforeUnit, observation, terminal, provider = args.fixtureProviders ?? {}, client = {}, model = {},
 } = {}) {
-  const executorRefs = ({ binding, lane }) => {
+  const executorRefs = ({ binding, lane, unit }) => {
     if (lane === 'local-llm') return { issuerKind: 'local-decision', provider: 'bonsai', policySha256: POLICY.policySha256,
       sourceSha256: '3'.repeat(64), model: 'bonsai', requestClass: 'decision-only' };
     const task = args.tasks.find(row => row.id === binding.taskId);
-    const route = resolveRoute(args.table, task.kind, { reviewLane: args.reviewLane, unavailableTiers: args.unavailableTiers, cloudBuildAvailable: true });
-    const pass = route.passes?.find(entry => entry.lane === lane);
+    const route = resolveRoute(args.table, task.kind, { reviewLane: args.reviewLane, implementationLane: args.implementationLane,
+      unavailableTiers: args.unavailableTiers, cloudBuildAvailable: true, localBuildAvailable: true });
+    const pass = route.passes?.find(entry => entry.lane === lane && `pass:${entry.pass}` === unit);
     const upstream = provider[lane] ?? (lane === 'local-codex' ? 'codex' : 'claude');
     const clientId = client[lane] ?? (lane === 'local-codex' ? 'codex-cli' : lane === 'local-claude' ? 'claude-code' : 'cloud-worker');
     const modelId = model[lane] ?? (upstream === 'codex' ? 'codex-own-choice' : pass?.model ?? pass?.claudeModel);

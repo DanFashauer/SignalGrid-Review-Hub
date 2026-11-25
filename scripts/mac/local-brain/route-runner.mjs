@@ -7,9 +7,10 @@
  * DR-047 as data) and walks one JobState (job-state.mjs) through the passes:
  *
  *   prerequisite  Bonsai: intake, scoped plan and routing decisions; unchanged head, no edits
- *   pass 1  configured cloud-build: implementation at the task tier, only for an explicitly
- *           public task within existing source/privacy/sharing grants. The label is not a
- *           new grant. Missing Cloud capacity or permission never falls back to local coding.
+ *   pass 1  the selected local session implements at the task tier; an explicit Cloud
+ *           selection requires its own qualified source, sharing and account admission.
+ *           Only public tasks enter this public claim/final-review path. A planning
+ *           preference, missing executor or uncertain capacity never authorizes a retry.
  *   pass 2  a local session, Claude or Codex: review the first artifact
  *   pass 3  the OTHER local session: run the real checks (must return a verification)
  *   pass 4  handed to the cloud lane for the final review and landing
@@ -48,7 +49,8 @@ import { isDeepStrictEqual, types } from "node:util";
 import { selectEligible } from "./task-selector.mjs";
 import JobState from "./job-state.mjs";
 import { assessProof } from "./proof-policy.mjs";
-import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE } from "../../lib/task-route.mjs";
+import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE, LOCAL_SESSION_LANES,
+  legacyRoutingTable, implementationPolicyValid } from "../../lib/task-route.mjs";
 import { claim, readRouteClaim, saveRouteClaim } from "../../work-queue.mjs";
 import { isMainModule } from "../../lib/is-main.mjs";
 import { measure as measureHost, judge as judgeHost, tickSummary as hostSummary } from "../host-health.mjs";
@@ -106,8 +108,11 @@ function checkReceipt(pass, result, task, findings, headIn) {
   }
   const cloudPass = pass.pass === 4 || pass.lane === CLOUD_BUILD_LANE;
   if (cloudPass && !CLOUD_PROVIDERS.has(result.provider)) return `named no known cloud provider (got ${JSON.stringify(result.provider)}; claude or codex)`;
+  if (pass.pass === 1 && !CLOUD_PROVIDERS.has(result.provider)) return `named no known implementation provider (got ${JSON.stringify(result.provider)}; claude or codex)`;
   if (cloudPass && result.provider === "claude" && !pass.claudeModel) return "has a claude provider but the route names no claudeModel";
-  if (pass.lane === CLOUD_BUILD_LANE && (typeof result.model !== "string" || result.model.trim().length === 0)) return `offloaded pass named no model (got ${JSON.stringify(result.model)}); a cloud worker may choose its own model but must name it`;
+  if (pass.pass === 1 && (typeof result.model !== "string" || result.model.trim().length === 0)) return pass.lane === CLOUD_BUILD_LANE
+    ? `offloaded pass named no model (got ${JSON.stringify(result.model)}); a cloud worker may choose its own model but must name it`
+    : `implementation pass named no model (got ${JSON.stringify(result.model)}); the qualified worker must name its actual model`;
   const want = expectation(pass, result);
   if (want.effort && result.effort !== want.effort) return `ran at effort ${JSON.stringify(result.effort)}, route asked for ${want.effort}`;
   if (want.model && result.model !== want.model) return `ran on ${JSON.stringify(result.model)}, route asked for ${want.model}`;
@@ -152,16 +157,23 @@ function selectTask(tasks, scope, taskId) {
   return taskId === undefined ? eligible[0] : eligible.find(t => t.id === taskId);
 }
 
-function selectRoute({ table, repo, head, executors, reviewLane = "local-claude", localLlmAvailable = true, unavailableTiers = [] }, task, { restoring = false } = {}) {
+function selectRoute({ table, repo, head, executors, implementationLane, reviewLane, localLlmAvailable = true, unavailableTiers = [] }, task, { restoring = false } = {}) {
   if (!isSha(head)) return hand("no full starting head", "the 40-character commit the task starts from", { task: task.id });
   // A public label does not confer Cloud execution authority. Resuming a known
   // route can read its past checkpoints without the earlier executors installed.
-  const cloudBuildAvailable = task.privacy === "public" && (restoring || typeof executors?.[CLOUD_BUILD_LANE] === "function");
-  const route = resolveRoute(table, task.kind, { reviewLane, localLlmAvailable: restoring || localLlmAvailable === true, unavailableTiers, cloudBuildAvailable });
+  const requested = implementationLane === undefined ? table.implementationPolicy?.preferredLane ?? CLOUD_BUILD_LANE : implementationLane;
+  const publicTask = task.privacy === "public";
+  const cloudBuildAvailable = publicTask && (restoring || typeof executors?.[CLOUD_BUILD_LANE] === "function");
+  const localBuildAvailable = publicTask && LOCAL_SESSION_LANES.includes(requested)
+    && (restoring || typeof executors?.[requested] === "function");
+  const route = resolveRoute(table, task.kind, { implementationLane, reviewLane,
+    localLlmAvailable: restoring || localLlmAvailable === true, unavailableTiers, cloudBuildAvailable, localBuildAvailable });
   if (route.gap) return hand(`no route for kind ${JSON.stringify(task.kind)}`, `the capability-gap route: ${route.route ?? "fallback"}`, { task: task.id, route, who: "cloud lane" });
   if (route.pending) return hand(`route pending: ${route.why ?? "tier unavailable"}`, "the tier to come back; work waits, never runs lower", { task: task.id, route, pending: true });
   if (route.refused) return hand(`route refused: ${route.why}`, "a supported lane configuration", { task: task.id, route });
-  if (route.complete !== true) return hand("pass 1 is missing: requires a Bonsai decision and authorized Cloud coding", "an available Bonsai decision executor and configured cloud-build within existing public-source and sharing grants", { task: task.id, route });
+  if (route.complete !== true) return route.passes?.[0]?.lane === CLOUD_BUILD_LANE
+    ? hand("pass 1 is missing: requires a Bonsai decision and authorized Cloud coding", "an available Bonsai decision executor and configured cloud-build within existing public-source and sharing grants", { task: task.id, route })
+    : hand("pass 1 is missing: requires Bonsai decisions and the selected local implementation", "the selected local executor for an explicitly public task within existing source and scope grants", { task: task.id, route });
   if (!restoring && typeof executors?.[route.decision.lane] !== "function") return hand("Bonsai decision executor is missing", "the configured decision-only local executor", { task: task.id, route });
   if (READ_ONLY_KINDS.has(task.kind)) return hand(`read-only ${task.kind} has no proof-policy path yet`, "an explicit read-only proof path in proof-policy.mjs", { task: task.id, route });
   const source = { repository: repo, head, taskId: task.id, scope: task.scope, taskSha256: digest(task) };
@@ -180,7 +192,7 @@ function initialRoute({ binding, route }) {
 
 function passDetails(pass, result, context) {
   const details = { pass: pass.pass, lane: pass.lane, tier: pass.tier ?? null,
-    provider: pass.pass === 4 || pass.lane === CLOUD_BUILD_LANE ? result.provider : null,
+    provider: pass.pass === 4 || pass.pass === 1 ? result.provider : null,
     model: result.model ?? null, effort: result.effort ?? null, headIn: context.current, headOut: result.head };
   if (pass.pass === 2) details.findings = result.findings.map(f => ({ ...f }));
   if (pass.pass === 3) Object.assign(details, { proof: result.proof,
@@ -322,10 +334,24 @@ function plan(options, selected) {
 }
 
 function resumeSelection(options, task, saved) {
-  const primary = selectRoute({ ...options, unavailableTiers: [] }, task, { restoring: true });
-  if (primary.status || primary.binding.routeSha256 === saved.binding.routeSha256) return primary;
-  const alternative = selectRoute({ ...options, unavailableTiers: [primary.route.tier] }, task, { restoring: true });
-  return !alternative.status && alternative.binding.routeSha256 === saved.binding.routeSha256 ? alternative : primary;
+  if (!implementationPolicyValid(options.table)) return hand("claimed route policy is invalid", "the original valid canonical policy and exact claim", { task: task.id, pending: true });
+  // Reconstruct only finite canonical choices. Current capacity, a new preference,
+  // and a missing executor cannot change a claimed route's identity or actor.
+  const policies = [options.table];
+  if (Object.hasOwn(options.table, "implementationPolicy")) policies.push(legacyRoutingTable(options.table));
+  const matches = [];
+  for (const table of policies) {
+    const implementations = Object.hasOwn(table, "implementationPolicy") ? [...LOCAL_SESSION_LANES, CLOUD_BUILD_LANE] : [CLOUD_BUILD_LANE];
+    for (const implementationLane of implementations) for (const reviewLane of LOCAL_SESSION_LANES) {
+      const base = { ...options, table, implementationLane, reviewLane };
+      const primary = selectRoute({ ...base, unavailableTiers: [] }, task, { restoring: true });
+      if (primary.status) continue;
+      const candidates = [primary, selectRoute({ ...base, unavailableTiers: [primary.route.tier] }, task, { restoring: true })];
+      for (const candidate of candidates) if (!candidate.status && isDeepStrictEqual(candidate.binding, saved.binding)
+        && !matches.some(row => isDeepStrictEqual(row.binding, candidate.binding))) matches.push(candidate);
+    }
+  }
+  return matches.length === 1 ? matches[0] : hand("claimed history has no exact current or retained legacy route", "the original bound task, policy, head and claim; never a newly selected route", { task: task.id, pending: true });
 }
 
 /** Results from the executor are child JSON. Only its qualified parent can supply this callback. */
@@ -546,7 +572,7 @@ export function commandExecutor(argv, { timeoutMs = 4 * 60 * 60 * 1000 } = {}) {
   };
 }
 
-/** Executors from a config object: { "local-llm": [argv...], "local-claude": [...], "local-codex": [...], "cloud-final": [...], "cloud-build": [...] (required for implementation) }. */
+/** Existing lane commands. A configured command is not admission or a Cloud escalation grant. */
 export function executorsFromConfig(config) {
   if (!config || typeof config !== "object" || Array.isArray(config)) throw new TypeError("the route-runner config must be an object of lane -> argv");
   const out = Object.create(null);
@@ -571,7 +597,8 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     repo: arg("--repo"),
     head: arg("--head"),
     executors: executorsFromConfig(JSON.parse(readFileSync(arg("--config"), "utf8"))),
-    reviewLane: arg("--review-lane") ?? "local-claude",
+    implementationLane: arg("--implementation-lane"),
+    reviewLane: arg("--review-lane"),
     localLlmAvailable,
   });
   console.log(JSON.stringify(result, null, 2));

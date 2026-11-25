@@ -18,8 +18,8 @@
 //      an unsupported lane is refused with no passes;
 //   9. when the judgment tier is unavailable too, the route is pending, never scheduled;
 //  10. tiers rank upward (judgment = opus at max), so fail-UP is a capability, not a label;
-//  11. Bonsai is a decision-only prerequisite; implementation is always Cloud pass 1;
-//      missing Bonsai or authorized Cloud coding cannot become local implementation;
+//  11. Bonsai is a decision-only prerequisite; the legacy Cloud route stays exact.
+//      The additive local-first policy never turns missing local admission into Cloud;
 //  12. decision-core, decision-record and launch-surface stay routed and ownerGated whatever their
 //      skills say, and any kind using the decision-record skill is ownerGated;
 //  13. pass 2 review runs on the review tier (judgment, DR-060 rule 1) whatever the task
@@ -27,7 +27,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LOCAL_SESSION_LANES, CLOUD_BUILD_LANE, resolveRoute } from "./lib/task-route.mjs";
+import { LOCAL_SESSION_LANES, CLOUD_BUILD_LANE, implementationPolicyValid, legacyRoutingTable, resolveRoute } from "./lib/task-route.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => JSON.parse(readFileSync(join(ROOT, rel), "utf8"));
@@ -48,7 +48,7 @@ const STAGES = [
   [4, "cloud-final", /final review/],
 ];
 
-export function problems(table, { roles, skillExists, handRoutes }) {
+function legacyProblems(table, { roles, skillExists, handRoutes }) {
   const out = [];
   for (const [name, tier] of Object.entries(table.tiers ?? {})) {
     if (!FAMILIES.has(tier?.model)) out.push(`tier ${name}: model must be a DR-047 family (${[...FAMILIES].join("/")}), got ${JSON.stringify(tier?.model)}`);
@@ -126,6 +126,47 @@ export function problems(table, { roles, skillExists, handRoutes }) {
   return out;
 }
 
+export function problems(table, ctx) {
+  // Keep every pre-policy control on its exact old table. A current policy is
+  // checked additionally, never substituted for the historical routing rules.
+  const out = legacyProblems(legacyRoutingTable(table), ctx);
+  if (!Object.hasOwn(table, "implementationPolicy")) return out;
+  if (!implementationPolicyValid(table)) {
+    out.push("implementationPolicy must contain only mode=local-first, a supported local preferredLane, and cloudEscalation=explicit");
+    return out;
+  }
+  for (const kind of Object.keys(table.kinds ?? {})) {
+    const preferred = resolveRoute(table, kind, { localBuildAvailable: true });
+    if (preferred.complete !== true || preferred.passes?.[0]?.lane !== table.implementationPolicy.preferredLane || preferred.offloaded !== false) out.push(`${kind}: local-first planning does not select the qualified preferred local lane`);
+    for (const lane of LOCAL_SESSION_LANES) {
+      const r = resolveRoute(table, kind, { implementationLane: lane, localBuildAvailable: true });
+      const writer = r.passes?.[0], reviewer = r.passes?.[1], validator = r.passes?.[2], final = r.passes?.[3];
+      if (r.refused || r.complete !== true || writer?.lane !== lane || writer.model !== (lane === "local-claude" ? table.tiers?.[r.tier]?.model : null) || writer.tier !== r.tier || writer.effort !== table.tiers?.[r.tier]?.effort || writer.offloaded !== false) out.push(`${kind}: selected local implementation does not retain its lane, model contract and task tier`);
+      if (reviewer?.lane === lane || !LOCAL_SESSION_LANES.includes(reviewer?.lane) || reviewer?.tier !== table.reviewTier || reviewer?.effort !== table.tiers?.[table.reviewTier]?.effort || reviewer?.model !== (reviewer?.lane === "local-claude" ? table.tiers?.[table.reviewTier]?.model : null)) out.push(`${kind}: local implementation needs an independent local review on the review tier`);
+      if (!LOCAL_SESSION_LANES.includes(validator?.lane) || validator?.lane === reviewer?.lane || validator?.tier !== r.tier) out.push(`${kind}: local validation must retain the task tier and differ from review`);
+      if (final?.lane !== "cloud-final" || final?.tier !== table.reviewTier || final?.claudeModel !== table.tiers?.[table.reviewTier]?.model || final?.effort !== table.tiers?.[table.reviewTier]?.effort || r.passes?.length !== 4) out.push(`${kind}: local implementation cannot waive the fourth Cloud final review`);
+      if (r.decision?.lane !== "local-llm" || r.decision?.model !== "bonsai" || r.decision?.effort !== "max" || r.ownerGated !== (table.kinds[kind].ownerGated === true)) out.push(`${kind}: local implementation changed the Bonsai or owner gate contract`);
+      const selfReview = resolveRoute(table, kind, { implementationLane: lane, reviewLane: lane, localBuildAvailable: true });
+      if (!selfReview.refused || selfReview.passes) out.push(`${kind}: the local writer can review its own artifact`);
+    }
+    for (const available of [false, null, undefined, "true", 1]) {
+      const held = resolveRoute(table, kind, { localBuildAvailable: available, cloudBuildAvailable: true });
+      if (held.complete !== false || held.passes?.[0]?.lane !== table.implementationPolicy.preferredLane || held.passes?.[0]?.missing !== true || held.offloaded !== false) out.push(`${kind}: unavailable or unknown local planning admission silently escalated to Cloud`);
+    }
+    const noBonsai = resolveRoute(table, kind, { localBuildAvailable: true, localLlmAvailable: false });
+    if (noBonsai.complete !== false || noBonsai.passes?.[0]?.missing !== true) out.push(`${kind}: local implementation bypassed the missing Bonsai prerequisite`);
+    const cloud = resolveRoute(table, kind, { implementationLane: CLOUD_BUILD_LANE, cloudBuildAvailable: true });
+    if (cloud.complete !== true || cloud.passes?.[0]?.lane !== CLOUD_BUILD_LANE || cloud.passes?.[1]?.lane !== "local-claude" || cloud.passes?.[2]?.lane !== "local-codex" || cloud.passes?.[3]?.lane !== "cloud-final") out.push(`${kind}: explicit Cloud planning changed the four-pass route`);
+    const noCloud = resolveRoute(table, kind, { implementationLane: CLOUD_BUILD_LANE, localBuildAvailable: true });
+    if (noCloud.complete !== false || noCloud.passes?.[0]?.lane !== CLOUD_BUILD_LANE || noCloud.passes?.[0]?.missing !== true) out.push(`${kind}: explicit Cloud planning inferred admission from local availability`);
+    for (const lane of ["local-llm", "cloud-final", "", null, 42]) {
+      const bad = resolveRoute(table, kind, { implementationLane: lane });
+      if (!bad.refused || bad.passes) out.push(`${kind}: unsupported implementation lane ${JSON.stringify(lane)} produced passes`);
+    }
+  }
+  return out;
+}
+
 function context() {
   const roster = read("docs/agent/org-roster.json");
   return {
@@ -136,7 +177,7 @@ function context() {
 }
 
 function selfTest() {
-  const ctx = context(), base = read("docs/agent/task-routing.json");
+  const ctx = context(), current = read("docs/agent/task-routing.json"), base = legacyRoutingTable(current);
   const clone = () => JSON.parse(JSON.stringify(base));
   const mutants = [
     ["a model id instead of a family", (t) => { t.tiers.build.model = "sonnet-5-5-20260101"; }],
@@ -197,12 +238,33 @@ function selfTest() {
     if (g.gap && !g.tier) passed++; else { failed++; console.error(`FAIL a malformed kind ${JSON.stringify(bad)} got a tier`); }
   }
   console.log("PASS malformed kinds (empty, uppercase, path, null, number, prototype keys) all resolve to the capability gap");
+  // The 42 controls above deliberately keep their original legacy table and
+  // behavior. These additions exercise the new policy separately.
+  const check = (ok, label) => {
+    if (ok) { passed++; console.log(`PASS ${label}`); }
+    else { failed++; console.error(`FAIL ${label}`); }
+  };
+  check(Object.hasOwn(current, "implementationPolicy") && problems(current, ctx).length === 0, "the current local-first table retains all legacy controls and the independent four-pass route");
+  const marked = { ...current, preservedMarker: { keep: true } }, stripped = legacyRoutingTable(marked);
+  check(!Object.hasOwn(stripped, "implementationPolicy") && Object.hasOwn(marked, "implementationPolicy") && stripped.preservedMarker === marked.preservedMarker && JSON.stringify(legacyRoutingTable(current)) === JSON.stringify(base), "legacy restoration strips only the additive policy without mutating the table");
+  check(JSON.stringify(resolveRoute(base, "gate-or-proof", { implementationLane: "local-codex", localBuildAvailable: true, cloudBuildAvailable: true })) === JSON.stringify(resolveRoute(base, "gate-or-proof", { cloudBuildAvailable: true })), "an absent policy preserves the exact legacy route despite new planning options");
+  for (const policy of [null, false, [], {}, { ...current.implementationPolicy, extra: true }, { ...current.implementationPolicy, mode: "automatic" }, { ...current.implementationPolicy, preferredLane: CLOUD_BUILD_LANE }, { ...current.implementationPolicy, cloudEscalation: "on-quota" }]) {
+    const t = { ...base, implementationPolicy: policy }, route = resolveRoute(t, "gate-or-proof");
+    check(problems(t, ctx).length > 0 && route.refused === true && !route.passes, `a malformed present implementation policy ${JSON.stringify(policy)} is refused rather than restored as legacy`);
+  }
+  const preferred = resolveRoute(current, "gate-or-proof", { localBuildAvailable: true });
+  check(preferred.complete === true && preferred.passes?.[0]?.lane === "local-codex" && preferred.passes?.[1]?.lane === "local-claude", "the committed default selects local Codex implementation and independent Claude review");
+  const unknownLocal = resolveRoute(current, "gate-or-proof", { cloudBuildAvailable: true });
+  check(unknownLocal.complete === false && unknownLocal.passes?.[0]?.lane === "local-codex" && unknownLocal.passes?.[0]?.missing === true, "unknown local admission cannot automatically select available Cloud coding");
+  const explicitCloud = resolveRoute(current, "gate-or-proof", { implementationLane: CLOUD_BUILD_LANE, cloudBuildAvailable: true });
+  check(explicitCloud.complete === true && explicitCloud.passes?.[0]?.lane === CLOUD_BUILD_LANE && explicitCloud.passes?.[3]?.lane === "cloud-final", "explicit Cloud planning retains Cloud implementation and final review without granting dispatch authority");
   console.log(`task-routing self-test: ${passed} passed, ${failed} failed`);
   return failed === 0;
 }
 
 if (process.argv.includes("--self-test")) process.exit(selfTest() ? 0 : 1);
 const found = problems(read("docs/agent/task-routing.json"), context());
+if (!Object.hasOwn(read("docs/agent/task-routing.json"), "implementationPolicy")) found.push("the current committed table must declare its local-first implementationPolicy");
 for (const p of found) console.error(`task-routing: ${p}`);
 if (found.length) process.exit(1);
 const table = read("docs/agent/task-routing.json");

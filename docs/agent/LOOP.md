@@ -33,12 +33,21 @@ individually reported success.
 Routine bounded selection and execution are delegated to the local second brain
 and its repository steward. Bonsai is the only permitted local LLM and performs
 intake, planning and routing decisions; it does not author implementation edits.
-Implementation uses the configured Cloud coding executor within the existing
-public-source, privacy and sharing grants. A public label is not a new data grant.
-Missing authorization or Cloud capacity stops coding; it never falls back to local
-model implementation. Existing source review, validation, ownership and saved
-limits still apply. This placement does not claim current model availability,
-resource fit or an unattended delivery cycle.
+The owner's November 24, 2026 operating model selects a qualified local Claude or
+Codex session for implementation before claiming a new task. Cloud implementation
+is an explicit handoff with its own source, sharing and fresh admission evidence;
+missing or uncertain local capacity is a pause, never permission for a Cloud retry.
+Bonsai remains decision-only. The local writer and reviewer use different lanes,
+and the existing independent validation and final Cloud review still gate delivery.
+The work ID stays constant; each attempt, source revision, artifact and actual
+terminal outcome keeps its own immutable evidence. Existing claimed Cloud-first
+routes retain their exact prior policy and completed prefix rather than migrating.
+This public path still accepts only public tasks: labels and route preferences
+grant no access. The configured host must supply real context, scope, role and
+account admission; these fixtures do not prove that integration, Bonsai fit or an
+unattended cycle. Obsidian remains the private context connection, and OmniRoute
+remains a proposed transport; neither substitutes for the original execution and
+protected-delivery receipts. Existing ownership and saved limits still apply.
 
 Tool brands do not create permissions or require the owner to route every task.
 Current owner directions, source scope, independent source review, full applicable

@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as runner from '../route-runner.mjs';
-import { loadRoutingTable, resolveRoute } from '../../../lib/task-route.mjs';
+import { loadRoutingTable, resolveRoute, legacyRoutingTable } from '../../../lib/task-route.mjs';
 import { runFixture as runNext } from './route-runner-fixture.mjs';
 
 const { localLlmAvailableFor } = runner;
 
-const table = loadRoutingTable();
+// These unchanged assertions describe the still-resumable historical route.
+const table = legacyRoutingTable(loadRoutingTable());
 const H0 = 'a'.repeat(40), H1 = 'b'.repeat(40);
 const task = { id: 'job:public-one', status: 'queued', priority: 1, scope: 'scripts/mac', dependencies: [], kind: 'gate-or-proof', privacy: 'public' };
 function fixture({ decision = {}, cloud = {}, omit = [], extra = {} } = {}) {

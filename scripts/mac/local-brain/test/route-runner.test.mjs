@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { runNext as runManaged, commandExecutor, executorsFromConfig, localLlmAvailableFor } from '../route-runner.mjs';
-import { loadRoutingTable, resolveRoute } from '../../../lib/task-route.mjs';
+import { loadRoutingTable, resolveRoute, legacyRoutingTable } from '../../../lib/task-route.mjs';
 import JobState from '../job-state.mjs';
 import { claim, readRouteClaim, refName, saveRouteClaim } from '../../../work-queue.mjs';
 import { controlledRoute, fixtureForge, runFixture as runNext } from './route-runner-fixture.mjs';
 
-const table = loadRoutingTable();
+// Preserve every original Cloud-first assertion against its exact historical policy.
+const table = legacyRoutingTable(loadRoutingTable());
 const H0 = 'a'.repeat(40), H1 = 'b'.repeat(40), H2 = 'c'.repeat(40), H3 = 'd'.repeat(40);
 // Passes 1 and 2 may produce a new head; pass 3 validates, and pass 4 hands off, the head it was given.
 const queue = (over = {}) => [

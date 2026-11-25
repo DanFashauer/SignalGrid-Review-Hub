@@ -176,6 +176,24 @@ test("client and upstream provider/model bind independently without adding a sec
   assert.equal(reads, 1);
 });
 
+test("local implementation admission keeps the exact subscription client and upstream provider", () => {
+  for (const [lane, client, provider] of [
+    ["local-codex", "codex-cli", "codex"],
+    ["local-claude", "claude-code", "claude"],
+  ]) {
+    const binding = { ...REQUEST, unit: "pass:1", lane };
+    const executor = { ...SUBSCRIPTION, client, provider };
+    assert.equal(reduce(read({}, binding, executor), expected(binding, executor)).state, "available");
+    for (const mismatch of [
+      { ...executor, client: "cloud-worker" },
+      { ...executor, client: client === "codex-cli" ? "claude-code" : "codex-cli" },
+      { ...executor, provider: provider === "codex" ? "claude" : "codex" },
+    ]) {
+      assert.equal(reduce(read({}, binding, mismatch), expected(binding, mismatch)).state, "unknown");
+    }
+  }
+});
+
 test("windows stay separate and only a future full-window reset is a wake hint", () => {
   const primary = window(NOW / 1000 + 30);
   const secondary = window(NOW / 1000 + 20);

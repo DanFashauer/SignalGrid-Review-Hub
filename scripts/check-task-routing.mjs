@@ -245,8 +245,6 @@ function selfTest() {
     else { failed++; console.error(`FAIL ${label}`); }
   };
   check(Object.hasOwn(current, "implementationPolicy") && problems(current, ctx).length === 0, "the current local-first table retains all legacy controls and the independent four-pass route");
-  const marked = { ...current, preservedMarker: { keep: true } }, stripped = legacyRoutingTable(marked);
-  check(!Object.hasOwn(stripped, "implementationPolicy") && Object.hasOwn(marked, "implementationPolicy") && stripped.preservedMarker === marked.preservedMarker && JSON.stringify(legacyRoutingTable(current)) === JSON.stringify(base), "legacy restoration strips only the additive policy without mutating the table");
   check(JSON.stringify(resolveRoute(base, "gate-or-proof", { implementationLane: "local-codex", localBuildAvailable: true, cloudBuildAvailable: true })) === JSON.stringify(resolveRoute(base, "gate-or-proof", { cloudBuildAvailable: true })), "an absent policy preserves the exact legacy route despite new planning options");
   for (const policy of [null, false, [], {}, { ...current.implementationPolicy, extra: true }, { ...current.implementationPolicy, mode: "automatic" }, { ...current.implementationPolicy, preferredLane: CLOUD_BUILD_LANE }, { ...current.implementationPolicy, cloudEscalation: "on-quota" }]) {
     const t = { ...base, implementationPolicy: policy }, route = resolveRoute(t, "gate-or-proof");

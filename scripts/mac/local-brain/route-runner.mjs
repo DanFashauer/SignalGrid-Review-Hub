@@ -109,6 +109,8 @@ function checkReceipt(pass, result, task, findings, headIn) {
   const cloudPass = pass.pass === 4 || pass.lane === CLOUD_BUILD_LANE;
   if (cloudPass && !CLOUD_PROVIDERS.has(result.provider)) return `named no known cloud provider (got ${JSON.stringify(result.provider)}; claude or codex)`;
   if (pass.pass === 1 && !CLOUD_PROVIDERS.has(result.provider)) return `named no known implementation provider (got ${JSON.stringify(result.provider)}; claude or codex)`;
+  if (pass.pass === 1 && ((pass.lane === "local-codex" && result.provider !== "codex")
+    || (pass.lane === "local-claude" && result.provider !== "claude"))) return "implementation provider contradicts its local lane";
   if (cloudPass && result.provider === "claude" && !pass.claudeModel) return "has a claude provider but the route names no claudeModel";
   if (pass.pass === 1 && (typeof result.model !== "string" || result.model.trim().length === 0)) return pass.lane === CLOUD_BUILD_LANE
     ? `offloaded pass named no model (got ${JSON.stringify(result.model)}); a cloud worker may choose its own model but must name it`

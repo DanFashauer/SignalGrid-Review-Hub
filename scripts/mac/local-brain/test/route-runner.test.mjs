@@ -851,3 +851,37 @@ test('an optional Codex model cannot contradict the qualified parent identity', 
   assert.equal(readOwned(opts).route.attempt.disposition, 'failed');
   assert.deepEqual(calls.map(([lane]) => lane), ['local-llm', 'cloud-build', 'local-claude', 'local-codex']);
 });
+
+for (const implementationLane of ['local-codex', 'local-claude']) {
+  test(`local history causal: ${implementationLane} cannot restore an implementation attributed to the opposite provider`, () => {
+    const calls = [];
+    const ex = honest(calls);
+    const original = ex[implementationLane];
+    ex[implementationLane] = request => {
+      if (request.pass.pass !== 1) return original(request);
+      calls.push([implementationLane, request]);
+      return { ok: true, head: H1, provider: implementationLane === 'local-codex' ? 'codex' : 'claude',
+        model: implementationLane === 'local-codex' ? 'codex-own-choice' : request.pass.model, effort: request.pass.effort };
+    };
+    const current = { ...table, implementationPolicy: { mode: 'local-first', preferredLane: 'local-codex', cloudEscalation: 'explicit' } };
+    let pause = true;
+    const opts = controlledRoute(base(ex, { table: current, implementationLane }), {
+      beforeUnit: (request, result) => pause && !request.planning && request.unit === 'pass:2'
+        ? { ...result, state: 'unknown', reasonCode: 'usage_observation_unknown', executorRef: null } : result,
+    });
+    assert.equal(runManaged(opts).status, 'hand');
+    assert.equal(calls.length, 2, 'only the genuine decision and local implementation completed');
+    const name = refName('job:top');
+    const old = opts.continuation.forge.read(name);
+    const damaged = JSON.parse(old.message);
+    const implementation = damaged.route.job.checkpoints.find(row => row.type === 'pass' && row.details.pass === 1);
+    implementation.details.provider = implementationLane === 'local-codex' ? 'claude' : 'codex';
+    const mutatedTip = opts.continuation.forge.commit(JSON.stringify(damaged), 'b'.repeat(40), old.sha);
+    opts.continuation.forge.fastForward(name, mutatedTip);
+    pause = false;
+    const held = runManaged({ ...opts, continuation: { ...opts.continuation, taskId: 'job:top', expectedClaimSha: mutatedTip } });
+    assert.equal(held.status, 'hand', 'a contradictory stored provider must refuse before review or validation');
+    assert.equal(calls.length, 2, 'no later executor may consume contradictory history');
+    assert.equal(opts.continuation.forge.read(name).sha, mutatedTip, 'readback must leave the original record unchanged');
+  });
+}

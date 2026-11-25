@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as runner from '../route-runner.mjs';
 import { loadRoutingTable, resolveRoute } from '../../../lib/task-route.mjs';
+import { runFixture as runNext } from './route-runner-fixture.mjs';
 
-const { runNext, localLlmAvailableFor } = runner;
+const { localLlmAvailableFor } = runner;
 
 const table = loadRoutingTable();
 const H0 = 'a'.repeat(40), H1 = 'b'.repeat(40);
-const task = { id: 'public-one', status: 'queued', priority: 1, scope: 'scripts/mac', dependencies: [], kind: 'gate-or-proof', privacy: 'public' };
+const task = { id: 'job:public-one', status: 'queued', priority: 1, scope: 'scripts/mac', dependencies: [], kind: 'gate-or-proof', privacy: 'public' };
 function fixture({ decision = {}, cloud = {}, omit = [], extra = {} } = {}) {
   const calls = [];
   const executors = {
@@ -38,7 +39,7 @@ test('Bonsai decisions precede Cloud implementation even while Bonsai is availab
   assert.equal(f.calls[1][1].decision.source.repository, 'example/public-fixture');
   assert.equal(f.calls[1][1].decision.source.scope, task.scope);
   assert.equal(f.calls[1][1].decision.source.head, H0);
-  assert.equal(f.calls[1][1].decision.source.taskSha256, 'f604bfcb67f8c89ab1221145aa368e45af72f71fbaab19dcbf025aad1eee49f5');
+  assert.equal(f.calls[1][1].decision.source.taskSha256, 'f49e824bed9f622afe678f494ffb96724ecdf39fe88473bb0bcc98539ff5a688');
   const rec = r.job.checkpoints.find((c) => c.type === 'decision');
   assert.deepEqual(rec.details.changedFiles, []);
   assert.equal(rec.details.head, H0);

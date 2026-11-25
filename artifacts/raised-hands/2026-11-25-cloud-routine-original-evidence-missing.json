@@ -1,0 +1,17 @@
+{
+  "id": "2026-11-25-cloud-routine-original-evidence-missing",
+  "raisedAt": "2026-11-25T05:12:45.171Z",
+  "origin": "cloud",
+  "doing": "Reconciling current routine firing and delivery evidence while preparing the existing serial PR2642 repair",
+  "blockedBy": "Canonical07a5c382 records forward-build-cycle firedAt2026-11-23T22:11:41.795Z and mac-lane-steward-duty-cycle firedAt2026-11-23T18:26:04.976Z beyond their18h and9h hard reporting limits, with no OPEN hand covering either routine. The current Codex automation list does not expose their original trigger scheduler or execution receipts; no scheduler failure or current host state is inferred. PR2642 carries newer dated records, also outside tolerance today.",
+  "need": "Existing Cloud routine owner: reconcile each retained original with its actual scheduler and delivery receipt; deliver genuine current firing evidence or record the concrete inability through the normal serial metadata path. Preserve all originals, current claims and PR2642 ownership/order. Clear only after actual canonical recovery is verified. Do not replay unknown work, manufacture firedAt, change schedule/accounts or create another dispatcher. Current Mac tick is separately covered by the two existing OPEN2026-11-23 Mac hands; preserve those records and Mac runtime ownership.",
+  "whoCanUnblock": "cloud lane",
+  "domain": "lane",
+  "status": "open",
+  "routedTo": null,
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2536",
+  "covers": [
+    "heartbeat:forward-build-cycle",
+    "heartbeat:mac-lane-steward-duty-cycle"
+  ]
+}

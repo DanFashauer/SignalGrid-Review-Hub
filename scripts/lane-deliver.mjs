@@ -494,9 +494,19 @@ const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").rep
 
 // ── 1. a throwaway worktree at the CURRENT mainline ───────────────────────────
 console.log(`lane-deliver — this machine is the ${lane.toUpperCase()} lane`);
-const fetched = git(["fetch", "--quiet", "origin", MAINLINE]);
+const mainlineRef = `refs/heads/${MAINLINE}`;
+const namedMainline = git(["ls-remote", "--exit-code", "origin", mainlineRef]);
+const namedMainlineRow = namedMainline.out.trim().split(/\s+/);
+if (namedMainline.code !== 0 || namedMainlineRow.length !== 2 || !/^[a-f0-9]{40}$/.test(namedMainlineRow[0]) || namedMainlineRow[1] !== mainlineRef) {
+  die(`cannot read exact ${mainlineRef} from origin — no operations prepared`, 1);
+}
+const advertisedBase = namedMainlineRow[0];
+const fetched = git(["fetch", "--quiet", "--no-tags", "origin", mainlineRef]);
 if (fetched.code !== 0) die(`cannot fetch origin/${MAINLINE}: ${fetched.err.trim()} — a delivery needs the remote`, 1);
-const base = mustGit(["rev-parse", `origin/${MAINLINE}`], repo, "resolving mainline");
+// An explicit fetch need not update origin/SignalGrid_Alpha when the caller has
+// a restricted fetch mapping. Capture this fetch before any later hold fetch.
+const base = mustGit(["rev-parse", "--verify", "FETCH_HEAD^{commit}"], repo, "resolving fetched mainline");
+if (base !== advertisedBase) die(`mainline changed or fetched commit differs (${advertisedBase} -> ${base}) — no operations prepared`, 1);
 const wt = mkdtempSync(join(tmpdir(), "sg-lane-deliver-"));
 // The exit hook covers success, refusals and dry runs. A cleanup failure after
 // publication keeps the original attempt readback-only; an abrupt kill may leave it.

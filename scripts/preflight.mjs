@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { uncoveredLines } from "./lib/ci-jobs.mjs";
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
 import { classifyStep, playwrightFailureSummary } from "./lib/preflight-verdict.mjs";
+import { remeasureInconclusive } from "./lib/preflight-remeasure.mjs";
 import { aggregate, expectedSequence, parseSlice, planHash, planOf, roleOf, sliceRecord } from "./lib/preflight-slice.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -928,6 +929,11 @@ if (process.argv.includes("--aggregate")) {
   }
   const named = (status) => slicePlan.filter((_, index) => records.some((r) => r.steps.some((row) => row[0] === index && row[1] === "owned" && row[2] === status))).map((step) => step.name);
   console.log(`  every one of the ${verdict.total} steps is accounted for exactly once across ${count} slices: ${Object.entries(verdict.counts).map(([k, v]) => `${v} ${k}`).join(", ")}`);
+  if (verdict.remeasures.length > 0) {
+    console.log(`\n  ${verdict.remeasures.length} step(s) initially INCONCLUSIVE were re-measured once (two recorded attempts; one owning result):`);
+    for (const r of verdict.remeasures) console.log(`    · ${slicePlan[r.index].name} (slice ${r.slice})\n        attempt 1: exit ${r.attempts[0].exit} — ${r.attempts[0].line}; post-run re-measure: exit ${r.attempts[1].exit} — ${r.attempts[1].line}`);
+  }
+  if (verdict.historyUnrecorded.length > 0) console.log(`\n  Legacy slice record(s) ${verdict.historyUnrecorded.join(", ")} did not retain re-measurement history; first-attempt outcomes are not recorded. No first-attempt-pass claim is made for those records.`);
   if ((verdict.counts.inconclusive ?? 0) > 0) {
     for (const name of named("inconclusive")) console.error(`  · INCONCLUSIVE: ${name}`);
     console.error(`\nPreflight NOT PASSED — ${verdict.counts.inconclusive} step(s) INCONCLUSIVE across ${count} slices (nothing failed; this is not a pass).`);
@@ -946,6 +952,85 @@ if (process.argv.includes("--aggregate")) {
   process.exit(0);
 }
 
+// Runs ONE step's command. The loop and the post-run re-measure both call this, so attempt 2 is the identical command
+// with the identical environment as attempt 1.
+function diagnosticsDirectory() {
+  const parent = join(repo, "scripts/playwright-report");
+  mkdirSync(parent, { recursive: true });
+  return mkdtempSync(join(parent, "preflight-"));
+}
+async function runStep(step) {
+  const [bin, ...args] = step.cmd;
+  // Off CI, playwright.config.ts reuses any server already on its port, so a concurrent preflight would test the
+  // other tree's build. Each E2E run gets its own free ports unless the caller pinned them (scripts/lib/e2e-ports.mjs).
+  const portEnv = step.freeE2ePorts ? await freeE2ePorts(process.env) : {};
+  const browserStep = bin === "pnpm" && args.join("\0") === "run\0test:e2e";
+  const diagnosticDir = browserStep ? diagnosticsDirectory() : null;
+  const browserReport = diagnosticDir ? join(diagnosticDir, "playwright.json") : null;
+  const stepStart = performance.now();
+  const r = spawnSync(bin, args, {
+    cwd: repo,
+    encoding: "utf8",
+    env: { ...process.env, ...portEnv, ...(step.env ?? {}), ...(browserReport ? { PLAYWRIGHT_JSON_OUTPUT_FILE: browserReport } : {}) },
+  });
+  // Opt-in per-step wall time (PREFLIGHT_TIMINGS=<file>, one JSON line per step) — what the gate audit
+  // (docs/agent/GATE_AUDIT_2026-11-23.md) was measured with. Off by default; it never changes a verdict.
+  if (process.env.PREFLIGHT_TIMINGS) {
+    appendFileSync(process.env.PREFLIGHT_TIMINGS, JSON.stringify({ index: STEPS.indexOf(step), name: step.name, exit: r.status, ms: Math.round(performance.now() - stepStart) }) + "\n");
+  }
+  return {
+    status: r.status, signal: r.signal ?? null, error: r.error ? String(r.error.code ?? "UNKNOWN") : null, combined: `${r.stdout ?? ""}${r.stderr ?? ""}`,
+    spawn: r, diagnosticDir, browserReport,
+  };
+}
+// Retain this invocation's captured streams BEFORE reducing the failure to a
+// bounded excerpt. A unique native-report path cannot borrow an older result.
+function retainFailure(step, run) {
+  const r = run.spawn, browserReport = run.browserReport;
+  let diagnosticDir = run.diagnosticDir;
+  try {
+    diagnosticDir ??= diagnosticsDirectory();
+    writeFileSync(join(diagnosticDir, "stdout.log"), r.stdout ?? "");
+    writeFileSync(join(diagnosticDir, "stderr.log"), r.stderr ?? "");
+    const capture = {
+      step: step.name, command: step.cmd, head: gitHead(), exit: r.status, signal: r.signal ?? null,
+      spawnError: r.error ? { code: r.error.code ?? null, message: r.error.message } : null,
+      capturedStdoutBytes: Buffer.byteLength(r.stdout ?? ""), capturedStderrBytes: Buffer.byteLength(r.stderr ?? ""),
+      captureMayBeIncomplete: Boolean(r.error || r.signal), nativeReport: browserReport,
+    };
+    writeFileSync(join(diagnosticDir, "capture.json"), JSON.stringify(capture, null, 2) + "\n");
+    console.error(`\nFailure artifacts: ${diagnosticDir}\nexit=${r.status} signal=${r.signal ?? "none"} spawn=${r.error?.code ?? "none"}; capture may be incomplete=${capture.captureMayBeIncomplete}`);
+    if (browserReport) {
+      try {
+        // Pin the opened file, refuse links/non-files, and bound actual bytes
+        // even if the child grows or replaces its report after the stat.
+        const fd = openSync(browserReport, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          const limit = 4 * 1024 * 1024, info = fstatSync(fd);
+          if (!info.isFile()) throw new Error("native report is not a regular file");
+          if (info.size > limit) throw new Error("native report exceeds bounded summary input");
+          const bytes = Buffer.alloc(limit + 1);
+          let length = 0, count;
+          while (length < bytes.length && (count = readSync(fd, bytes, length, bytes.length - length, null)) > 0) length += count;
+          if (length > limit) throw new Error("native report exceeds bounded summary input");
+          console.error(playwrightFailureSummary(bytes.toString("utf8", 0, length)));
+        } finally { closeSync(fd); }
+      } catch (error) { console.error(`Playwright summary unavailable: ${error.message}; consult the retained streams/native report.`); }
+    }
+  } catch (error) { console.error(`Failure-artifact retention unavailable: ${error.message}`); }
+  for (const [stream, text] of [["stdout", r.stdout ?? ""], ["stderr", r.stderr ?? ""]]) {
+    const lines = text.trimEnd().split("\n");
+    const selected = lines.length > 45 ? [...lines.slice(0, 20), "[middle omitted from bounded excerpt]", ...lines.slice(-25)] : lines;
+    console.error(`\n─── ${step.name} ${stream} excerpt ───\n${selected.map((line) => line.slice(0, 4096)).join("\n")}\n`);
+  }
+}
+// A step may emit public-safe figures as `BENCH-RECORD {json}` lines (the decision-throughput bench does). They
+// are echoed after the verdict, pass or fail, so the numbers survive in the CI artifacts that keep this log; the
+// rest of a passing step's output is still dropped. Bounded: at most 4 lines of 4 KB each.
+function echoBenchRecords(combined) {
+  for (const line of combined.split("\n").filter((l) => l.startsWith("BENCH-RECORD ")).slice(0, 4)) console.log(`  ↳ ${line.slice(0, 4096)}`);
+}
+
 // `--list-steps` prints the list the loop below iterates, as one JSON line, and stops. The registration gate
 // (scripts/check-gate-self-tests-run.mjs) reads what is registered from HERE rather than parsing this file's source:
 // source can be written to look like a step without being one, the list the loop runs cannot. Keep this block
@@ -958,6 +1043,7 @@ if (process.argv.includes("--list-steps")) {
 
 const results = [];
 let failed = null;
+const remeasureEvidence = [];
 for (const step of STEPS) {
   // Admit before even orphan cleanup; metadata-only exits above start no work.
   if (step === STEPS[0]) ensureCloudQualificationLease();
@@ -980,75 +1066,10 @@ for (const step of STEPS) {
     continue;
   }
   process.stdout.write(`▶ ${step.name} … `);
-  const [bin, ...args] = step.cmd;
-  // Off CI, playwright.config.ts reuses any server already on its port, so a concurrent preflight would test the
-  // other tree's build. Each E2E run gets its own free ports unless the caller pinned them (scripts/lib/e2e-ports.mjs).
-  const portEnv = step.freeE2ePorts ? await freeE2ePorts(process.env) : {};
-  const diagnosticsDirectory = () => {
-    const parent = join(repo, "scripts/playwright-report");
-    mkdirSync(parent, { recursive: true });
-    return mkdtempSync(join(parent, "preflight-"));
-  };
-  const browserStep = bin === "pnpm" && args.join("\0") === "run\0test:e2e";
-  let diagnosticDir = browserStep ? diagnosticsDirectory() : null;
-  const browserReport = diagnosticDir ? join(diagnosticDir, "playwright.json") : null;
-  const stepStart = performance.now();
-  const r = spawnSync(bin, args, {
-    cwd: repo,
-    encoding: "utf8",
-    env: { ...process.env, ...portEnv, ...(step.env ?? {}), ...(browserReport ? { PLAYWRIGHT_JSON_OUTPUT_FILE: browserReport } : {}) },
-  });
-  // Opt-in per-step wall time (PREFLIGHT_TIMINGS=<file>, one JSON line per step) — what the gate audit
-  // (docs/agent/GATE_AUDIT_2026-11-23.md) was measured with. Off by default; it never changes a verdict.
-  if (process.env.PREFLIGHT_TIMINGS) {
-    appendFileSync(process.env.PREFLIGHT_TIMINGS, JSON.stringify({ index: stepIndex, name: step.name, exit: r.status, ms: Math.round(performance.now() - stepStart) }) + "\n");
-  }
-  const combined = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  // Retain this invocation's captured streams BEFORE reducing the failure to a
-  // bounded excerpt. A unique native-report path cannot borrow an older result.
-  const failureOutput = () => {
-    try {
-      diagnosticDir ??= diagnosticsDirectory();
-      writeFileSync(join(diagnosticDir, "stdout.log"), r.stdout ?? "");
-      writeFileSync(join(diagnosticDir, "stderr.log"), r.stderr ?? "");
-      const capture = {
-        step: step.name, command: step.cmd, head: gitHead(), exit: r.status, signal: r.signal ?? null,
-        spawnError: r.error ? { code: r.error.code ?? null, message: r.error.message } : null,
-        capturedStdoutBytes: Buffer.byteLength(r.stdout ?? ""), capturedStderrBytes: Buffer.byteLength(r.stderr ?? ""),
-        captureMayBeIncomplete: Boolean(r.error || r.signal), nativeReport: browserReport,
-      };
-      writeFileSync(join(diagnosticDir, "capture.json"), JSON.stringify(capture, null, 2) + "\n");
-      console.error(`\nFailure artifacts: ${diagnosticDir}\nexit=${r.status} signal=${r.signal ?? "none"} spawn=${r.error?.code ?? "none"}; capture may be incomplete=${capture.captureMayBeIncomplete}`);
-      if (browserReport) {
-        try {
-          // Pin the opened file, refuse links/non-files, and bound actual bytes
-          // even if the child grows or replaces its report after the stat.
-          const fd = openSync(browserReport, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-          try {
-            const limit = 4 * 1024 * 1024, info = fstatSync(fd);
-            if (!info.isFile()) throw new Error("native report is not a regular file");
-            if (info.size > limit) throw new Error("native report exceeds bounded summary input");
-            const bytes = Buffer.alloc(limit + 1);
-            let length = 0, count;
-            while (length < bytes.length && (count = readSync(fd, bytes, length, bytes.length - length, null)) > 0) length += count;
-            if (length > limit) throw new Error("native report exceeds bounded summary input");
-            console.error(playwrightFailureSummary(bytes.toString("utf8", 0, length)));
-          } finally { closeSync(fd); }
-        } catch (error) { console.error(`Playwright summary unavailable: ${error.message}; consult the retained streams/native report.`); }
-      }
-    } catch (error) { console.error(`Failure-artifact retention unavailable: ${error.message}`); }
-    for (const [stream, text] of [["stdout", r.stdout ?? ""], ["stderr", r.stderr ?? ""]]) {
-      const lines = text.trimEnd().split("\n");
-      const selected = lines.length > 45 ? [...lines.slice(0, 20), "[middle omitted from bounded excerpt]", ...lines.slice(-25)] : lines;
-      console.error(`\n─── ${step.name} ${stream} excerpt ───\n${selected.map((line) => line.slice(0, 4096)).join("\n")}\n`);
-    }
-  };
-  // A step may emit public-safe figures as `BENCH-RECORD {json}` lines (the decision-throughput bench does). They
-  // are echoed after the verdict, pass or fail, so the numbers survive in the CI artifacts that keep this log; the
-  // rest of a passing step's output is still dropped. Bounded: at most 4 lines of 4 KB each.
-  const echoRecords = () => {
-    for (const line of combined.split("\n").filter((l) => l.startsWith("BENCH-RECORD ")).slice(0, 4)) console.log(`  ↳ ${line.slice(0, 4096)}`);
-  };
+  const r = await runStep(step);
+  const combined = r.combined;
+  const failureOutput = () => retainFailure(step, r);
+  const echoRecords = () => echoBenchRecords(combined);
   // Exit 0 is not evidence. A proof that SELF-SKIPS prints one line and exits 0; a report-only
   // check that could not read its input, or found something it does not fail on, exits 0
   // too. Classify each rather than tick it (scripts/lib/preflight-verdict.mjs).
@@ -1072,13 +1093,13 @@ for (const step of STEPS) {
     failed = step.name;
     break;
   }
-  if (step.inconclusiveExit !== undefined && r.status === step.inconclusiveExit) {
+  if (step.inconclusiveExit !== undefined && r.status === step.inconclusiveExit && r.signal === null && r.error === null) {
     // INCONCLUSIVE (owner ruling 2026-11-23): not failed, not passed. The run continues so every other step still
     // gets its verdict, and the final line is NOT PASSED with exit 3 — a code no lander may read as a pass.
     const line = combined.split("\n").find((l) => l.startsWith("INCONCLUSIVE — "))?.trim() ?? `exit ${r.status}`;
     console.log(`INCONCLUSIVE — not passed: ${line}`);
     echoRecords();
-    results.push({ name: step.name, status: "inconclusive", line, exit: r.status });
+    results.push({ name: step.name, status: "inconclusive", line, exit: r.status, signal: r.signal, error: r.error });
     continue;
   }
   if (c.verdict === "skipped-env") {
@@ -1126,6 +1147,21 @@ for (const step of STEPS) {
   }
 }
 
+// POST-RUN RE-MEASURE (scripts/lib/preflight-remeasure.mjs). A step that returned its declared inconclusiveExit is
+// run ONCE more, now that every other step of this run (or this slice) has finished and the run's own load is gone,
+// with the identical command. Exit 0 → ok, and it says so; the inconclusive code again → still INCONCLUSIVE (NOT
+// PASSED, exit 3, never 0); anything else → FAILED. Skipped when a step already failed: that run exits 1 regardless,
+// and a clean failure on attempt 1 is never re-run. One re-run, never a loop (owner ruling on PR #2604 unchanged).
+if (!failed && results.some((r) => r.status === "inconclusive")) {
+  const again = await remeasureInconclusive({ results, steps: STEPS, run: runStep, echo: (_step, combined) => echoBenchRecords(combined) });
+  remeasureEvidence.push(...again.remeasures.map((r) => ({ index: STEPS.findIndex((s) => s.name === r.name), attempts: r.attempts })));
+  if (again.failed) {
+    console.error(`\n─── ${again.failed} (post-run re-measure) output (tail) ───\n${again.failedOutput.trimEnd().split("\n").slice(-25).join("\n")}\n`);
+    sliceRows.push([STEPS.findIndex((s) => s.name === again.failed), "owned", "failed", again.failedExit]);
+    failed = again.failed;
+  }
+}
+
 console.log("\n── preflight summary ──");
 for (const r of results) {
   const mark = r.status === "ok" || r.status === "reported" ? "✓" : "–";
@@ -1136,6 +1172,7 @@ for (const r of results) {
     : r.status === "unverified" ? ` (NOT VERIFIED — ${r.line})`
     : r.status === "reported" ? ` (REPORTED — ${r.line})`
     : r.status === "inconclusive" ? ` (INCONCLUSIVE — not passed: ${r.line})`
+    : r.remeasure ? ` (${r.line})`
     : "";
   console.log(`  ${mark} ${r.name}${note}`);
 }
@@ -1146,7 +1183,7 @@ if (slice) {
   const indexOf = new Map(slicePlan.map((entry) => [entry.name, entry.index]));
   for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, r.status === "inconclusive" ? r.exit : 0]);
   sliceRows.sort((a, b) => a[0] - b[0]);
-  writeFileSync(argAfter("--slice-record"), JSON.stringify(sliceRecord({ slice, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, plan: slicePlan, steps: sliceRows })) + "\n");
+  writeFileSync(argAfter("--slice-record"), JSON.stringify(sliceRecord({ slice, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, plan: slicePlan, steps: sliceRows, remeasures: remeasureEvidence })) + "\n");
   const owned = sliceRows.filter((row) => row[1] === "owned").length;
   if (failed) {
     console.error(`\nPreflight slice ${slice.index}/${slice.count} FAILED at: ${failed}.`);
@@ -1197,7 +1234,12 @@ const selfSkipped = results.filter((r) => r.status === "skipped-db");
 // having found something it does not fail on (`reported`). Both used to print a bare "ok".
 const unverified = results.filter((r) => r.status === "unverified");
 const reported = results.filter((r) => r.status === "reported");
+const remeasured = results.filter((r) => r.remeasure);
 console.log(`\nPreflight PASSED${quick ? " (quick — heavy builds skipped)" : ""} — everything it runs is green.`);
+if (remeasured.length > 0) {
+  console.log(`\n  ${remeasured.length} step(s) were INCONCLUSIVE in the run and passed on the post-run re-measure (attempt 2 of 2, identical command):`);
+  for (const r of remeasured) console.log(`    · ${r.name}\n        ${r.line}`);
+}
 if (unverified.length > 0) {
   console.log(`\n  ${unverified.length} step(s) exited 0 WITHOUT verifying what they check — they could not read their input:`);
   for (const r of unverified) console.log(`    · ${r.name}\n        ${r.line}`);

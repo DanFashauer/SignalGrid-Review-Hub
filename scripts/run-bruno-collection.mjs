@@ -145,9 +145,23 @@ export function runSupervisedProgram(file, args, { cwd, env, timeoutMs }) {
   return { status: r.status, signal: null, reason: null, stdout: r.stdout };
 }
 
+/** Groups this runner owns and has not yet closed. A detached group does not receive a signal sent to the
+ *  runner's group, and a signal's default action skips `finally`, so interruption closes them explicitly. */
+export const liveGroups = new Set();
+export function closeLiveGroups(groups = liveGroups, kill = (pgid, sig) => process.kill(pgid, sig)) {
+  for (const pgid of groups) { try { kill(-pgid, "SIGKILL"); } catch {} }
+  groups.clear();
+}
+/** TERM/INT/HUP: close every owned group, then die by the same signal. A synchronous phase cannot run this
+ *  handler until it returns, but that phase's supervisor receives the same signal and closes its own group. */
+export function installInterruptCleanup() {
+  for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.once(sig, () => { closeLiveGroups(); process.kill(process.pid, sig); });
+}
+
 /** Start a process in its OWN process group with drained, bounded output. */
 export function spawnOwned(cmd, args, env) {
   const child = spawn(cmd, args, { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  if (child.pid > 0) liveGroups.add(child.pid);
   let output = "";
   const keep = (chunk) => { output = (output + chunk).slice(-8000); };
   child.stdout.on("data", keep);
@@ -261,6 +275,7 @@ export async function pass(profile, targets, outPrefix, budget, { server = ["nod
     return problems;
   } finally {
     const closed = await closeOwnedGroup(owned);
+    if (closed.result !== "unverified") liveGroups.delete(owned.pgid);
     console.log(`  ${profile}: api-server group close: ${closed.result} (${closed.detail})`);
     if (closed.result === "unverified") problems.push(`${profile}: api-server process group cleanup not verified — ${closed.detail}`);
   }
@@ -273,6 +288,7 @@ export function unitBudget({ totalMs = UNIT_BUDGET_MS, now = () => Number(proces
 }
 
 const main = async () => {
+  installInterruptCleanup();
   mkdirSync(OUT_DIR, { recursive: true });
   const budget = unitBudget();
   budget.stage("build api-server");

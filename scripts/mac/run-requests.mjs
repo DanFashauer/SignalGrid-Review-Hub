@@ -120,6 +120,18 @@ export function readHostVerdict({ measure = measureHost, judge = judgeHost } = {
  *  operation, wait this long before trying again. It only ever DEFERS: a request it holds
  *  stays PENDING with no result, exactly like a host deferral. */
 export const HOST_STARVED_COOLDOWN_HOURS = 6;
+/** Extra hours of tick branches read for the cooldown: a branch is stamped at the tick's START. */
+export const TICK_BRANCH_RUN_ALLOWANCE_HOURS = 6;
+/** True when a mac/tick-* ref may carry a result still inside the cooldown. An unparseable name is read
+ *  (more input, never less): its results are judged by their own completedAt. */
+export function tickBranchInCooldownWindow(ref, nowIso) {
+  const m = /tick-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/.exec(ref);
+  if (!m) return true;
+  const started = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`);
+  const now = Date.parse(nowIso);
+  if (!Number.isFinite(started) || !Number.isFinite(now)) return true;
+  return started >= now - (HOST_STARVED_COOLDOWN_HOURS + TICK_BRANCH_RUN_ALLOWANCE_HOURS) * 3600e3;
+}
 const HOST_STARVED_MARK = /host-starved/i;
 
 /** Pure. `results` is [{ source, json }] where json is the parsed result, or null when the
@@ -132,7 +144,11 @@ export function hostStarvedCooldown({ results, nowIso, hours = HOST_STARVED_COOL
   let latest = null;
   for (const r of results ?? []) {
     if (!r || r.json === null || typeof r.json !== "object") return { until: null, summary: `cooldown: result ${r?.source ?? "?"} unreadable` };
-    const rows = Array.isArray(r.json.runs) ? r.json.runs.filter((x) => ISOLATED_HOST_OPERATIONS.includes(x?.operation)) : [];
+    // Only rows that actually EXECUTED can start or clear a cooldown: a refused or skipped row (e.g. a Linux
+    // refused_platform for evidence) ran nothing and says nothing about the Mac's host.
+    const rows = Array.isArray(r.json.runs)
+      ? r.json.runs.filter((x) => ISOLATED_HOST_OPERATIONS.includes(x?.operation) && EXECUTED_STATUSES.includes(x?.status))
+      : [];
     if (rows.length === 0) continue;
     const starved = rows.some((x) => x.status === "failed" && HOST_STARVED_MARK.test((Array.isArray(x.tail) ? x.tail : []).join("\n")));
     const at = Date.parse(r.json.completedAt ?? "");
@@ -146,6 +162,12 @@ export function hostStarvedCooldown({ results, nowIso, hours = HOST_STARVED_COOL
   const until = latest.at + hours * 3600e3;
   if (now >= until) return null;
   return { until: new Date(until).toISOString(), summary: `cooldown: ${latest.source} was host-starved; isolated-host runs wait until ${new Date(until).toISOString()}` };
+}
+
+/** Adds a result this invocation just wrote to the cooldown input and recomputes. Mutates `results`. */
+export function refreshCooldown(results, written, nowIso) {
+  results.push(written);
+  return hostStarvedCooldown({ results, nowIso });
 }
 
 /** Should this request wait for a healthy host? Pure apart from the injected `readHost`,
@@ -328,6 +350,32 @@ function runOperation(key) {
   };
 }
 
+/** Host-starved cooldown input: local results plus the results each recent mac/tick-* branch adds (a tick
+ *  pushes its result to its own branch before mainline carries it). Outside main() so main's callers can
+ *  drive it without a real git. Fail-closed: refs that cannot be listed, a branch that cannot be diffed, or a
+ *  result that cannot be read each enter as an unreadable entry, which defers. */
+export function collectCooldownResults(nowIso) {
+  const cooldownResults = listJson(RES_DIR).map((f) => {
+    try { return { source: f, json: JSON.parse(readFileSync(join(RES_DIR, f), "utf8")) }; } catch { return { source: f, json: null }; }
+  });
+  const refs = spawnSync("git", ["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"], { cwd: repo, encoding: "utf8" });
+  if (refs.status !== 0) { cooldownResults.push({ source: "refs/remotes/origin/mac/tick-*", json: null }); return cooldownResults; }
+  // A branch is named for its tick's START; its result completes later (an evidence run alone is ~35 min).
+  // tickBranchInCooldownWindow reads every branch that began within the cooldown plus a run allowance, and
+  // each result's own completedAt decides inside hostStarvedCooldown. Reading more only adds input.
+  for (const ref of refs.stdout.split("\n").filter(Boolean)) {
+    if (!tickBranchInCooldownWindow(ref, nowIso)) continue;
+    const d = spawnSync("git", ["diff", "--name-only", "--diff-filter=AM", `HEAD...${ref}`, "--", "artifacts/sim-results/"], { cwd: repo, encoding: "utf8" });
+    if (d.status !== 0) { cooldownResults.push({ source: ref, json: null }); continue; }
+    for (const path of d.stdout.split("\n").filter(Boolean)) {
+      const sh = spawnSync("git", ["show", `${ref}:${path}`], { cwd: repo, encoding: "utf8" });
+      let json = null; try { json = sh.status === 0 ? JSON.parse(sh.stdout) : null; } catch { json = null; }
+      cooldownResults.push({ source: `${ref}:${path}`, json });
+    }
+  }
+  return cooldownResults;
+}
+
 // Request-level observations from the actual execution path, never from --plan.
 // "executed" means at least one operation returned passed/failed; a result file
 // containing only refusals is not execution. The footer is ephemeral CLI output.
@@ -369,29 +417,11 @@ function main() {
     },
     readRequest: (file) => readJson(join(REQ_DIR, file)),
   });
-  // Host-starved cooldown input: local results plus the results each recent mac/tick-*
-  // branch adds (a tick pushes its result to its own branch before mainline carries it).
-  // Only branches named inside the cooldown window are read, so this stays cheap.
   const nowIso = new Date().toISOString();
-  const cooldownResults = listJson(RES_DIR).map((f) => {
-    try { return { source: f, json: JSON.parse(readFileSync(join(RES_DIR, f), "utf8")) }; } catch { return { source: f, json: null }; }
-  });
-  {
-    const refs = spawnSync("git", ["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"], { cwd: repo, encoding: "utf8" });
-    const horizon = Date.parse(nowIso) - HOST_STARVED_COOLDOWN_HOURS * 3600e3;
-    for (const ref of refs.status === 0 ? refs.stdout.split("\n").filter(Boolean) : []) {
-      const m = /tick-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/.exec(ref);
-      if (!m || Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`) < horizon) continue;
-      const d = spawnSync("git", ["diff", "--name-only", "--diff-filter=AM", `HEAD...${ref}`, "--", "artifacts/sim-results/"], { cwd: repo, encoding: "utf8" });
-      if (d.status !== 0) { cooldownResults.push({ source: ref, json: null }); continue; }
-      for (const path of d.stdout.split("\n").filter(Boolean)) {
-        const sh = spawnSync("git", ["show", `${ref}:${path}`], { cwd: repo, encoding: "utf8" });
-        let json = null; try { json = sh.status === 0 ? JSON.parse(sh.stdout) : null; } catch { json = null; }
-        cooldownResults.push({ source: `${ref}:${path}`, json });
-      }
-    }
-  }
-  const cooldown = hostStarvedCooldown({ results: cooldownResults, nowIso });
+  const cooldownResults = collectCooldownResults(nowIso);
+  // Recomputed after every result this invocation writes, so a host-starved failure in one request
+  // defers the isolated-host runs of every request after it in the same run.
+  let cooldown = hostStarvedCooldown({ results: cooldownResults, nowIso });
   if (cooldown) console.log(`\n${cooldown.summary}`);
   const awaitingRoster = [];
   let ran = 0;
@@ -456,6 +486,9 @@ function main() {
         mkdirSync(RES_DIR, { recursive: true });
         writeFileSync(join(RES_DIR, `${rid}.json`), `${JSON.stringify(result, null, 2)}\n`, "utf8");
         console.log(`\nwrote artifacts/sim-results/${rid}.json`);
+        const before = cooldown;
+        cooldown = refreshCooldown(cooldownResults, { source: `${rid}.json`, json: result }, new Date().toISOString());
+        if (cooldown && !before) console.log(`\n${cooldown.summary}`);
       },
       plan,
     });
@@ -612,6 +645,18 @@ function selfTest() {
     && cd([{ source: "a", json: { ...STARVED, runs: [{ operation: "evidence", status: "failed", tail: ["gate X failed"] }] } }], "2026-11-24T01:00:00Z") === null);
   t("cooldown: results without an isolated-host operation are ignored",
     cd([{ source: "a", json: { completedAt: "2026-11-24T00:00:00Z", runs: [{ operation: "simulator", status: "failed", tail: ["host-starved"] }] } }], "2026-11-24T01:00:00Z") === null);
+  t("cooldown: a refused or skipped evidence row is not an execution and never clears a host-starved cooldown",
+    cd([{ source: "a", json: STARVED }, { source: "b", json: { completedAt: "2026-11-24T01:00:00Z", runs: [{ operation: "evidence", status: "refused_platform", tail: [] }] } }], "2026-11-24T02:00:00Z") !== null
+    && cd([{ source: "a", json: STARVED }, { source: "b", json: { completedAt: "2026-11-24T01:00:00Z", runs: [{ operation: "evidence", status: "skipped_by_operator", tail: [] }] } }], "2026-11-24T02:00:00Z") !== null);
+  t("cooldown: a host-starved result written mid-invocation defers the next request in the same run (refreshCooldown)",
+    (() => { const acc = []; const first = hostStarvedCooldown({ results: acc, nowIso: "2026-11-24T00:10:00Z" });
+      const next = refreshCooldown(acc, { source: "r1.json", json: STARVED }, "2026-11-24T00:10:00Z");
+      return first === null && next !== null && acc.length === 1; })());
+  t("cooldown branch window: a tick branch is kept until its result's cooldown can have ended (stamp is the tick START)",
+    tickBranchInCooldownWindow("origin/mac/tick-20261123T233138Z", "2026-11-24T05:45:00Z") === true
+    && tickBranchInCooldownWindow("origin/mac/tick-20261123T233138Z", "2026-11-24T11:31:37Z") === true
+    && tickBranchInCooldownWindow("origin/mac/tick-20261123T233138Z", "2026-11-24T11:31:39Z") === false
+    && tickBranchInCooldownWindow("origin/mac/tick-unparseable", "2026-11-24T05:45:00Z") === true);
   t("cooldown fail-closed: an unreadable result, an unreadable clock, or a host-starved result with no readable completedAt all defer",
     cd([{ source: "a", json: null }], "2026-11-24T01:00:00Z") !== null && cd([], "not a time") !== null
     && cd([{ source: "a", json: { ...STARVED, completedAt: "garbage" } }], "2026-11-24T01:00:00Z") !== null);

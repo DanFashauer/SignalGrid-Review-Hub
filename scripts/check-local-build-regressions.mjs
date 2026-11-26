@@ -271,6 +271,9 @@ child.stdout.on("data", fwd(process.stdout));
 child.stderr.on("data", fwd(process.stderr));
 const timer = setTimeout(() => { if (!verdict) verdict = 124; killGroup(); }, timeoutMs);
 child.on("error", (e) => { verdict = verdict || 127; say("SPAWN", e && e.code); killGroup(); });
+// The target group is detached, so a TERM/INT/HUP sent to the caller's group no longer reaches it. The
+// supervisor does receive it: close the owned group first, then die by the same signal (default action).
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.once(sig, () => { killGroup(); quiesce(); process.kill(process.pid, sig); });
 child.on("close", (code, sig) => {
   clearTimeout(timer);
   let s = probe();
@@ -525,24 +528,53 @@ export function runSupervisedCommand(cmd, { cwd, env, timeoutMs, maxBytes = DEFA
  *  matching GROUP/NOGROUP line (a supervisor killed between spawn and record) is reported as unknown
  *  ownership, never as clean. Only groups this run's own supervisors recorded are ever signalled. A group
  *  still alive is killed and named, since it outlived the probe that owned it. Returns problems. */
+// A process or process-group id this ledger may name: canonical decimal, 2..0x7fffffff (POSIX pid_t range,
+// excluding 0 and 1). Anything else cannot be a supervisor or group this run created.
+const MAX_PID = 0x7fffffff;
+const validPid = (tok) => { const n = Number(tok); return Number.isSafeInteger(n) && n >= 2 && n <= MAX_PID && String(n) === tok; };
+
 export function settleGroupLedger(ledger, fs = { readdirSync, readFileSync }) {
   let text;
   try { text = readFileSync(ledger, "utf8"); } catch (e) { return [`ownership ledger ${e?.code === "ENOENT" ? "missing" : `unreadable (${e?.code})`}: ownership unknown`]; }
   const problems = [];
-  const intents = new Set(), recorded = new Set(), groups = [];
+  const intents = new Map(), completions = new Map(); // supervisor pid -> count / [completion...]
   const lines = text.split("\n").filter(Boolean);
   if (lines.length === 0) problems.push("ownership ledger empty: ownership unknown");
   for (const line of lines) {
     const m = /^(intent|group|nogroup) ([0-9]+)(?: ([0-9]+))?$/.exec(line);
     if (!m) { problems.push(`ownership ledger line malformed: ${line.slice(0, 40).replace(/[^ -~]/g, "?")}`); continue; }
-    if (m[1] === "intent" && m[3] === undefined) intents.add(m[2]);
-    else if (m[1] === "nogroup" && m[3] === undefined) recorded.add(m[2]);
-    else if (m[1] === "group" && m[3] !== undefined) { recorded.add(m[3]); groups.push(Number(m[2])); }
+    // The supervisor token must be a real process id (a safe integer above 1); 0, 1 or an unsafe number
+    // cannot be the supervisor that wrote the line, so the whole line is ownership UNKNOWN and nothing it
+    // names is paired, admitted or signalled.
+    const supTok = m[1] === "group" ? m[3] : m[2];
+    if (!validPid(supTok)) {
+      problems.push(`ownership ledger supervisor id invalid (${String(supTok).slice(0, 20)}): ownership unknown, nothing signalled`);
+      continue;
+    }
+    if (m[1] === "group" && !validPid(m[2])) {
+      problems.push(`ownership ledger group id invalid (${String(m[2]).slice(0, 20)}): ownership unknown, nothing signalled`);
+      continue;
+    }
+    if (m[1] === "intent" && m[3] === undefined) intents.set(m[2], (intents.get(m[2]) ?? 0) + 1);
+    else if (m[1] === "nogroup" && m[3] === undefined) completions.set(m[2], [...(completions.get(m[2]) ?? []), { kind: "nogroup" }]);
+    else if (m[1] === "group" && m[3] !== undefined) completions.set(m[3], [...(completions.get(m[3]) ?? []), { kind: "group", pgid: Number(m[2]) }]);
     else problems.push(`ownership ledger line malformed: ${line.slice(0, 40)}`);
   }
-  for (const sup of intents) if (!recorded.has(sup)) problems.push(`supervisor ${sup} recorded intent but no group: ownership unknown`);
+  // A group is OWNED only when exactly one intent and exactly one completion name the same supervisor. Every
+  // other shape (an intent with no completion, a completion with no intent, duplicate intents, or two
+  // completions for one supervisor) is ownership UNKNOWN: reported, and nothing it names is signalled.
+  const groups = [];
+  for (const [sup, n] of intents) {
+    const done = completions.get(sup) ?? [];
+    if (done.length === 0) problems.push(`supervisor ${sup} recorded intent but no group: ownership unknown`);
+    else if (n !== 1 || done.length !== 1) problems.push(`supervisor ${sup} has ${n} intent(s) and ${done.length} completion(s): ownership unknown, nothing signalled`);
+    else if (done[0].kind === "group") groups.push(done[0].pgid);
+  }
+  for (const [sup, done] of completions) {
+    if (!intents.has(sup)) problems.push(`${done.map((d) => (d.kind === "group" ? `group ${d.pgid}` : "nogroup")).join(", ")} recorded by supervisor ${sup} with no intent: ownership unknown, nothing signalled`);
+  }
   for (const pgid of groups) {
-    if (!(Number.isSafeInteger(pgid) && pgid > 1)) { problems.push(`ownership ledger group id invalid: ${pgid}`); continue; }
+    if (!validPid(String(pgid))) { problems.push(`ownership ledger group id invalid: ${pgid}`); continue; }
     let st = groupState(pgid, fs, process.platform);
     if (st === "alive") {
       for (let waited = 0; st === "alive" && waited < 3000; waited += 25) {
@@ -911,13 +943,22 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
 
     // 13 CLI exit codes through a real child process
     const cliProblems = [];
+    // The nested control's permitted outcome is exactly ONE survivor ("group N outlived its probe; killed and
+    // now empty"). Everything else it produced is returned as unexpected debt, never dropped.
+    const splitNestedDebt = (added) => {
+      const parts = added.map(String);
+      const survivors = parts.filter((x) => /^group [0-9]+ outlived its probe; killed and now empty$/.test(x));
+      const survivorOnly = survivors.length === 1 ? survivors : [];
+      return { survivorOnly, unexpected: parts.filter((x) => !survivorOnly.includes(x)) };
+    };
     let probeN = 0;
     const probe = (cmd, timeoutMs) => {
       const ledger = join(tmp, `ledger-${++probeN}`);
       const r = runSupervisedCommand(cmd, { cwd: root, env: { ...process.env, NODE_TEST_CONTEXT: "", SG_LBR_GROUP_LEDGER: ledger }, timeoutMs });
       const leftover = settleGroupLedger(ledger);
-      const settled = [r.settled, ...leftover].filter(Boolean).join("; ") || null;
-      if (settled) cliProblems.push(settled);
+      const list = [r.settled, ...leftover].filter(Boolean);
+      cliProblems.push(...list); // one entry per problem, never joined, so no problem text is ever split
+      const settled = list.join(" | ") || null;
       return { ...r, settled };
     };
     const cli = (args) => {
@@ -955,11 +996,12 @@ test("a",async()=>{const sup=Number(ps("ppid",process.ppid));if(!(sup>1)||!ps("a
       const ms = nowMs() - t0;
       check("bounded: a hung git probe is cut at its deadline and named", g && !g.ok && /did not finish within 400 ms/.test(g.err) && ms < 5000, `${ms}ms ${JSON.stringify(g)}`);
       // nested CLI probe deadline: a hung command and its descendant are killed and the group is empty.
+      // The marker path reaches the fixture as an argument, never spliced into the code it runs.
       const mark = join(tmp, "probe-survivor");
-      const hang = `require("node:child_process").spawn(process.execPath,["-e",'setTimeout(()=>require("node:fs").writeFileSync(process.argv[1],"alive"),2500);setInterval(()=>{},1000)',${JSON.stringify(mark)}],{stdio:"ignore"});setInterval(()=>{},1000);`;
+      const hang = `require("node:child_process").spawn(process.execPath,["-e",'setTimeout(()=>require("node:fs").writeFileSync(process.argv[1],"alive"),2500);setInterval(()=>{},1000)',process.argv[1]],{stdio:"ignore"});setInterval(()=>{},1000);`;
       stage("supervised probe deadline control");
       const t1 = nowMs();
-      const h = runSupervisedCommand(["-e", hang], { cwd: tmp, env: process.env, timeoutMs: 500 });
+      const h = runSupervisedCommand(["-e", hang, mark], { cwd: tmp, env: process.env, timeoutMs: 500 });
       const ms1 = nowMs() - t1;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
       check("bounded: a hung nested probe exits at its deadline with its whole group closed", h.status === SUP_EXIT.timeout && h.settled === null && ms1 < 8000 && !existsSync(mark), `${ms1}ms status=${h.status} settled=${h.settled} survivor=${existsSync(mark)}`);
@@ -971,11 +1013,15 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
       stage("nested CLI probe deadline control");
       const before = cliProblems.length;
       const nested = probe([fileURLToPath(import.meta.url), "--root", root, "--target", "scripts/nesthang.test.mjs", "--sha256", shaN, "--cases", "1", "--timeout-ms", "60000"], 2500);
-      const nestedNamed = cliProblems.slice(before).join(" | ");
-      cliProblems.length = before; // this control EXPECTS a leftover group; it is judged here, not below
+      // This control EXPECTS exactly one problem: the inner target group outliving its killed probe. Only that
+      // one entry is taken out of the shared debt; anything else (another survivor, an ownership-unknown
+      // entry) stays in cliProblems and fails the aggregate check below.
+      const { survivorOnly, unexpected } = splitNestedDebt(cliProblems.splice(before));
+      cliProblems.push(...unexpected);
+      const nestedNamed = survivorOnly.join(" | ");
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000);
       check("nested: a killed CLI probe's inner target group is found through the ledger, closed and named; nothing survives",
-        nested.status === SUP_EXIT.timeout && /outlived its probe; killed and now empty/.test(nestedNamed) && !existsSync(nmark), `status=${nested.status} named=${nestedNamed} survivor=${existsSync(nmark)}`);
+        nested.status === SUP_EXIT.timeout && survivorOnly.length === 1 && unexpected.length === 0 && !existsSync(nmark), `status=${nested.status} named=${nestedNamed} unexpected=${unexpected.join(" | ")} survivor=${existsSync(nmark)}`);
       // ownership metadata fails closed. (a) an unwritable ledger: the supervisor refuses before spawning, so
       // nothing starts, and the missing ledger reads as unknown ownership, not clean.
       const fmark = join(tmp, "ledger-refused-ran");
@@ -1007,6 +1053,46 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
       writeFileSync(join(tmp, "ledger-junk"), "group 12x\n");
       check("ledger: a missing ledger or a malformed line is reported, never read as clean",
         mr.status === 0 && mp.length === 1 && /missing: ownership unknown/.test(mp[0]) && /malformed/.test(settleGroupLedger(join(tmp, "ledger-junk")).join(" ")), `status=${mr.status} settle=${mp.join("|")}`);
+      // (d) completions without intent and conflicting entries are UNKNOWN and are never signalled: a live group
+      //     this test owns, recorded with no intent, must still be alive after settlement (the test then closes it).
+      const orphan = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { detached: true, stdio: "ignore" });
+      const oLedger = join(tmp, "ledger-orphans");
+      writeFileSync(oLedger, `group ${orphan.pid} 515151\nnogroup 616161\nintent 717171\ngroup ${orphan.pid} 717171\nnogroup 717171\n`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      const op = settleGroupLedger(oLedger);
+      const orphanAlive = groupState(orphan.pid, { readdirSync, readFileSync }, process.platform) === "alive";
+      try { process.kill(-orphan.pid, "SIGKILL"); } catch {}
+      check("ledger: GROUP or NOGROUP without intent, and an intent with two completions, are unknown and nothing they name is signalled",
+        orphanAlive && op.length === 3 && op.some((p) => /group [0-9]+ recorded by supervisor 515151 with no intent/.test(p))
+          && op.some((p) => /nogroup recorded by supervisor 616161 with no intent/.test(p)) && op.some((p) => /supervisor 717171 has 1 intent\(s\) and 2 completion\(s\)/.test(p)),
+        `alive=${orphanAlive} settle=${op.join(" | ")}`);
+      // (d2) an invalid supervisor id (0, 1, a leading zero, an unsafe number) never pairs or admits cleanup:
+      //      a live group this test owns, named under supervisor 0, is still alive afterwards.
+      const zero = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { detached: true, stdio: "ignore" });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      const zLedger = join(tmp, "ledger-zero");
+      writeFileSync(zLedger, `intent 0\ngroup ${zero.pid} 0\n`);
+      const zp = settleGroupLedger(zLedger);
+      const zeroAlive = groupState(zero.pid, { readdirSync, readFileSync }, process.platform) === "alive";
+      try { process.kill(-zero.pid, "SIGKILL"); } catch {}
+      const nLedger = join(tmp, "ledger-zero-nogroup");
+      writeFileSync(nLedger, "intent 0\nnogroup 0\nintent 1\nnogroup 1\nintent 0123\nnogroup 0123\nintent 99999999999999999999\nnogroup 99999999999999999999\nintent 2147483648\nnogroup 2147483648\n");
+      const np = settleGroupLedger(nLedger);
+      // range edges: 2147483647 (0x7fffffff) is a valid id and pairs; a group id of 2147483648 under a valid
+      // supervisor is refused before admission (that supervisor's intent is then left unmatched).
+      const eLedger = join(tmp, "ledger-range-edges");
+      writeFileSync(eLedger, "intent 2147483647\nnogroup 2147483647\nintent 4242\ngroup 2147483648 4242\n");
+      const ep = settleGroupLedger(eLedger);
+      check("ledger: ids outside 2..0x7fffffff (0, 1, 2147483648), leading-zero or unsafe never pair or admit cleanup; an own live group named under 0 is untouched",
+        zeroAlive && zp.length === 2 && zp.every((x) => /supervisor id invalid/.test(x)) && np.length === 10 && np.every((x) => /supervisor id invalid/.test(x))
+          && ep.length === 2 && ep.some((x) => /group id invalid \(2147483648\)/.test(x)) && ep.some((x) => /supervisor 4242 recorded intent but no group/.test(x)),
+        `alive=${zeroAlive} zero=${zp.join(" | ")} n=${np.length} edges=${ep.join(" | ")}`);
+      // (e) mixed debt: the nested control's splitter keeps any entry beyond the one permitted survivor.
+      const mixed = splitNestedDebt(["group 4242 outlived its probe; killed and now empty", "supervisor 818181 recorded intent but no group: ownership unknown"]);
+      const twoSurvivors = splitNestedDebt(["group 1 outlived its probe; killed and now empty", "group 2 outlived its probe; killed and now empty"]);
+      check("nested: one permitted survivor is taken; any other debt (an ownership-unknown entry, a second survivor) is kept",
+        mixed.survivorOnly.length === 1 && mixed.unexpected.length === 1 && /818181/.test(mixed.unexpected[0])
+          && twoSurvivors.survivorOnly.length === 0 && twoSurvivors.unexpected.length === 2, JSON.stringify({ mixed, twoSurvivors }));
       // multi-target budget: two targets of ~1.2 s under a 2 s budget; the SECOND must get only what remains.
       const mrepo = join(tmp, "mrepo");
       mkdirSync(mrepo);
@@ -1018,10 +1104,15 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
       const mb = makeBudget({ totalMs: 2000, now: nowMs, write: () => {}, nextCase: () => 0 });
       const rw = process.stdout.write.bind(process.stdout);
       process.stdout.write = () => true;
-      let ms2;
-      try { ms2 = runSuite({ root: mrepo, dir: "scripts/m", bound: mb.clamp }); } finally { process.stdout.write = rw; }
-      check("budget reaches inside runSuite: the second target is cut to what remains, so the suite fails instead of overrunning",
-        ms2.code === 1 && /timed out after [0-9]+ ms/.test(ms2.reason ?? "") && mb.elapsed() < 2000 + 4000, `${mb.elapsed()}ms ${JSON.stringify(ms2)}`);
+      let ms2, exhausted = null;
+      // On a slow host the first target can spend the whole 2 s; runSuite then refuses the second outright
+      // (BudgetExhausted). That is the other bounded outcome, not a failure of the control.
+      try { ms2 = runSuite({ root: mrepo, dir: "scripts/m", bound: mb.clamp }); }
+      catch (e) { if (!(e instanceof BudgetExhausted)) throw e; exhausted = e; }
+      finally { process.stdout.write = rw; }
+      check("budget reaches inside runSuite: the second target is cut to what remains, or refused once it is spent, never run past the budget",
+        (exhausted ? true : ms2.code === 1 && /timed out after [0-9]+ ms/.test(ms2.reason ?? "")) && mb.elapsed() < 2000 + 4000,
+        `${mb.elapsed()}ms ${exhausted ? `refused: ${exhausted.message}` : JSON.stringify(ms2)}`);
       // budget + progress: the case line is written before the call, labels are bounded, a spent budget refuses.
       const lines = [];
       let clock = 0;

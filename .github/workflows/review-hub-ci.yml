@@ -764,6 +764,8 @@ jobs:
         run: node scripts/mac/local-brain/test/proof-policy.test.mjs
       - name: "Local worker route-runner proofs (queue -> local LLM -> local sessions -> cloud, fail-closed)"
         run: node scripts/mac/local-brain/test/route-runner.test.mjs
+      - name: "Shared work queue self-test (claims, route continuation and read-only Cloud intake)"
+        run: node scripts/work-queue.mjs --self-test
       - name: "Local worker log-scan early refusal (no executor call before the hand)"
         run: node scripts/mac/local-brain/test/log-scan.test.mjs
       - name: "Untracked-ignore input: a non-string is never ignored scratch and no coercion hook runs"

@@ -6383,3 +6383,40 @@ a04bef6d (#2538 head) is an ancestor of origin/SignalGrid_Alpha
 ```
 
 Verdict: the merge, tree, ancestry and delta claims hold, and the merge tree equals the qualified head. The local gate results are this lane's own executions on the head named. The CI ids are the check runs read before merging.
+
+
+## 2026-11-24 UTC — PR #2624 landed the exact Q17-qualified tree
+
+Claim: the lane's own non-native repair landed under DR-037 as `0d608ac52a728f0128d815d8d288675ee0d9adbe` at 01:26:25Z. Its parents are canonical `9b690a3eae170e8fa043ab7b0eac4bee17c25901` and qualified head `7c19399f8e9b224bf468c97d4c1d9b85daf14ac0`; the merged and qualified trees are both `f932e72ccbce6a8661d9225254f131ef7071d5f5`.
+
+Command (the actual qualification commands, before the branch push):
+
+```bash
+node scripts/preflight.mjs
+node scripts/verify-breadth.mjs
+```
+
+Output (original terminal lines):
+
+```text
+PREFLIGHT_EXIT 0 7c19399f8e9b224bf468c97d4c1d9b85daf14ac0
+BREADTH_EXIT 0 7c19399f8e9b224bf468c97d4c1d9b85daf14ac0
+ci-host-verification: 2026-11-24T00:52:31Z +2654s current-combined-full-controller.mjs: cleanup confirmed: owned children joined
+```
+
+Preflight ran 00:08:18.275–00:50:53.255Z; direct-Node breadth ran 00:50:53.360–00:52:30.213Z, 58/58. Both closed exit 0/signal null on the unchanged clean head. Three REPORTED findings (stale forward-build and steward heartbeats, unavailable Actions-liveness fetch) and three SELF-SKIPS (two database proofs and the token-dependent workflow watch) remain outside clean passes.
+
+The immutable original terminal packet is Gitblob `c542767755e42acbba7ebc013aa414133912f68b`, 107700 bytes, SHA256 `eff9d2b693a5f63fecf73f2ab86cf6efe65c8545e5db575709b64b59acba2534`; all eight raw files were fetched back exact. The finite caller/metadata Source packet is `48277582b8ec01069b0119bb39deb8d4c6837aa2`. Main's genuine COMMENT review 7118637859 accepted the terminal evidence. Current static finding disposition 7118881811 covers all 14 supplied annotations; all 15 conversations were resolved, with no approving vote, alert dismissal or check rewrite. The non-required CodeQL summary remains failed, with its static-review limits retained.
+
+All ten configured required checks passed on that head; gating check run `138138363477` and final phase check `138145840164` were read before the merge. The existing push gate passed, and the normal own-branch push exited 0. Immediately before the expected-head merge, the existing merge-hold reader returned OPEN at RELEASE `8e38bb7a6a69979817a559c23a6abbd1ac80b43f`, following #2637 RESULT 7118821152. The source classifier matched SAFETY_MACHINERY only across 55 paths. This own PR had no native-client paths; the additional native checks and automatic `mac/brain-build-*` aggregate rule did not apply. Hosted Mac jobs stayed uncredited, and the source branch was retained.
+
+Post-merge commands:
+
+```bash
+git rev-parse 0d608ac52a728f0128d815d8d288675ee0d9adbe^{tree}
+git merge-base --is-ancestor 7c19399f8e9b224bf468c97d4c1d9b85daf14ac0 0d608ac52a728f0128d815d8d288675ee0d9adbe
+```
+
+Output: `f932e72ccbce6a8661d9225254f131ef7071d5f5`; ancestry exit 0. The connector merge receipt returned `merged: true` and that merge SHA, independently read back with the exact parents/tree. No source changed between the qualified head and merged tree. Earlier failed originals and unknown causes remain unchanged. No installed/private runtime or fresh four-pass company result is claimed.
+
+Verdict: the source delivery, qualification, expected-head merge, tree and owned-work closure claims hold at their named revisions. This is the public-source delivery record, not a new runtime activation or measurement.

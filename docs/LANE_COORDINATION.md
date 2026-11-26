@@ -455,6 +455,10 @@ The owner, 2026-11-21: build it the way he intended, the fastest way, *"or figur
 
 What does not change: DR-037's five landing conditions, the owner-only surfaces, no force-push and no branch deletion. A declared routine is not evidence that it fired; `docs/agent/scheduled-routines.json` declares the hourly steward cycle, but only a cycle's own recorded output proves a run.
 
+**Cloud issue intake.** Use `node scripts/work-queue.mjs cloud-intake --snapshot <open-issues.json>` to inspect a public issue snapshot from the steward's existing read-only GitHub workflow. The JSON input contains `repository` (the repository's `owner/name`) and `issues` (the open issue API rows with `number`, `state`, `repository_url`, `url`, and `labels` with string `name` fields). Keep the `pull_request` property on PR rows so intake excludes them. The report lists `cloud:build` leads and `brain:ready` issues tagged `brain:attempt-3`. It reads the existing `issue:N` claims, points the steward to an already linked PR, and identifies claims that remain held even after their lease expires.
+
+Treat `needs-explicit-handoff` and `needs-qualified-handoff` as outstanding work. For a new Cloud assignment, the local lane still needs to provide a public-safe handoff bound to the issue, task revision, source head, and the original attempt's disposition. If a routed claim already exists, its holder continues it through the existing route. The report creates no claim and starts no build.
+
 Not yet shown when this note was written:
 - Three ordinary tasks did not end in a PR. #2476 failed before coding. #2479 stopped before coding at the hold readback. #2481 built and qualified, but its artifact privacy review refused publication, and no RESULT or RELEASE had followed for it yet.
 - Two earlier automatic builds were genuinely published and landed with public journals (#2465 and #2472). What is still unproved is a fresh, FULLY AUTOMATIC completion of the whole route described here, from issue to landing with journals, with no manual step anywhere.

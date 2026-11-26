@@ -156,3 +156,60 @@ test("pass() wiring: a server ready inside the budget passes with no problems an
   assert.deepEqual(problems, []);
   assert.ok(lines.some((l) => /api-server group close: normal/.test(l)), lines.join(" | "));
 });
+
+// ---- 2026-11-24 review: interruption closes the detached groups ----
+// A runner's group receiving TERM must not leave the detached api-server group, or a running phase's
+// detached target group, alive. Each runner is a fixture process in its OWN group, so the signal goes to
+// that group exactly as preflight cancellation would.
+import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
+const RUNNER = pathToFileURL(new URL("../run-bruno-collection.mjs", import.meta.url).pathname).href;
+const fixtureRunner = (src) => {
+  const child = spawn(process.execPath, ["--input-type=module", "-e", src], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; });
+  child.stderr.on("data", (d) => { out += d; });
+  const exited = new Promise((r) => child.on("exit", (code, signal) => r({ code, signal })));
+  return { child, out: () => out, exited };
+};
+const waitFor = async (pred, ms) => { for (let t = 0; t < ms; t += 50) { if (pred()) return true; await sleep(50); } return pred(); };
+
+for (const installed of [true, false]) {
+  test(`interruption while the api-server starts: ${installed ? "the server group is closed" : "control — without the handler the server group survives"}`, { timeout: 30_000 }, async () => {
+    const port = await freePort();
+    const r = fixtureRunner(`import { pass, unitBudget, installInterruptCleanup, liveGroups } from ${JSON.stringify(RUNNER)};
+${installed ? "installInterruptCleanup();" : ""}
+setTimeout(() => process.stdout.write("PGID " + [...liveGroups][0] + "\\n"), 300);
+await pass("review-demo", [], "fixture", unitBudget({ totalMs: 25_000, write: () => {} }), { server: [process.execPath, ["-e", "setInterval(()=>{},1000)"]], port: ${port} });`);
+    let pgid = 0;
+    try {
+      assert.ok(await waitFor(() => /PGID [0-9]+/.test(r.out()), 10_000), r.out());
+      pgid = Number(/PGID ([0-9]+)/.exec(r.out())[1]);
+      assert.equal(groupState(pgid, fsApi, process.platform), "alive");
+      process.kill(-r.child.pid, "SIGTERM");
+      const ex = await r.exited;
+      assert.equal(ex.signal, "SIGTERM", JSON.stringify(ex));
+      await sleep(300);
+      assert.equal(groupState(pgid, fsApi, process.platform), installed ? "empty" : "alive");
+    } finally { forceClose(r.child.pid); if (pgid) forceClose(pgid); }
+  });
+}
+
+// The runner here installs NO handler, so TERM kills it at once mid-spawnSync and its post-phase settle never
+// runs; only the supervisor's own handler can close the target group. (With installInterruptCleanup the
+// runner outlives the phase and its settle closes the group too — a second, independent layer.)
+test("interruption during a synchronous phase: the phase's detached target group is closed by its supervisor", { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sg-bruno-"));
+  const mark = join(dir, "phase-interrupt-survivor");
+  const r = fixtureRunner(`import { runSupervisedProgram } from ${JSON.stringify(RUNNER)};
+process.stdout.write("STARTED\\n");
+runSupervisedProgram(process.execPath, ["-e", ${JSON.stringify(leader(mark, 2500, false))}], { cwd: ${JSON.stringify(dir)}, env: process.env, timeoutMs: 20_000 });`);
+  try {
+    assert.ok(await waitFor(() => /STARTED/.test(r.out()), 10_000), r.out());
+    await sleep(800);
+    process.kill(-r.child.pid, "SIGTERM");
+    await r.exited;
+    await sleep(3000);
+    assert.equal(existsSync(mark), false, "the interrupted phase's descendant survived and wrote its marker");
+  } finally { forceClose(r.child.pid); rmSync(dir, { recursive: true, force: true }); }
+});

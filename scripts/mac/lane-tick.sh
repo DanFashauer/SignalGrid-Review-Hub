@@ -1063,11 +1063,18 @@ DEPENDENCIES = ('scripts/check-owner-gated-surfaces.mjs', 'scripts/lib/is-main.m
 HOST_HELPER = DEPENDENCIES[-1]
 
 class Refusal(Exception):
-    pass
+    # The only refusal reasons a tick may name. Each is a fixed word: no path, hash, job
+    # or raw error ever reaches RESULT. Anything else stays the one merged phrase.
+    # Kept on the class so a caller that lifts Refusal and need() alone still runs them.
+    REASONS = ('not-activated', 'switched-off', 'stale-pin')
 
-def need(ok):
+    def __init__(self, reason=None):
+        super().__init__()
+        self.reason = reason if reason in self.REASONS else None
+
+def need(ok, reason=None):
     if not ok:
-        raise Refusal()
+        raise Refusal(reason)
 
 def same_identity(stored, live):
     # A STORED identity against a FRESH stat. macOS assigns st_dev when a volume is mounted, so it
@@ -1216,9 +1223,14 @@ def activation():
     source_repo = PUBLISHER.resolve(strict=True).parents[2]
     need(not state.is_relative_to(cwd) and not state.is_relative_to(source_repo)
          and 'node_modules' not in state.parts and '.git' not in state.parts)
+    # lstat, not exists(): a dangling or unsafe entry is not "absent" and keeps the merged phrase.
+    try:
+        (state / 'activation.json').lstat()
+    except FileNotFoundError:
+        raise Refusal('not-activated')
     active, ref = read_json(state / 'activation.json')
-    need(active.get('format') == 'signalgrid-brain-publication-activation/v1'
-         and active.get('enabled') is True)
+    need(active.get('format') == 'signalgrid-brain-publication-activation/v1')
+    need(active.get('enabled') is True, 'switched-off' if active.get('enabled') is False else None)
     need(isinstance(active.get('activation_id'), str) and JOB_RE.fullmatch(active['activation_id']))
     cutover = active.get('not_before')
     need(isinstance(cutover, str) and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)', cutover))
@@ -1226,9 +1238,19 @@ def activation():
     need(parsed.tzinfo is not None and parsed <= dt.datetime.now(dt.timezone.utc))
     _, source_ref = read_file(PUBLISHER.resolve(strict=True), private=False)
     _, tick_ref = read_file(TICK_SOURCE, private=False)
-    need(active.get('publisher_sha256') == source_ref['sha256']
-         and active.get('tick_sha256') == tick_ref['sha256'])
-    need(active.get('dependency_sha256') == {name: ref['sha256'] for name, ref in dependency_refs().items()})
+    # A well-formed pin that no longer equals the file on disk is named, so a landing that
+    # touched a pinned file shows up as that and not as "disabled". A missing or malformed
+    # pin is not a stale one and keeps the merged phrase.
+    def pinned(value, live):
+        need(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) is not None)
+        need(value == live, 'stale-pin')
+    pinned(active.get('publisher_sha256'), source_ref['sha256'])
+    pinned(active.get('tick_sha256'), tick_ref['sha256'])
+    live_dependencies = {name: ref['sha256'] for name, ref in dependency_refs().items()}
+    stored_dependencies = active.get('dependency_sha256')
+    need(isinstance(stored_dependencies, dict) and set(stored_dependencies) == set(live_dependencies))
+    for name, live in live_dependencies.items():
+        pinned(stored_dependencies[name], live)
     return state, active, ref, source_ref, tick_ref
 
 def custody(state, active_ref):
@@ -1759,9 +1781,11 @@ try:
             attempt, intent = job_intent(state, JOB, active_ref)
             outcome, url = verify_publication(attempt, intent)
             print('VERIFIED ' + url if outcome == 'verified-publication' else 'UNVERIFIED_READBACK_ONLY')
-except Exception:
+except Exception as refusal:
     # Never expose private paths, raw errors or unaccepted worker text in RESULT.
-    print('UNAVAILABLE')
+    # Only the publication inspect names a reason, and only one of Refusal.REASONS.
+    reason = getattr(refusal, 'reason', None) if isinstance(refusal, Refusal) else None
+    print('UNAVAILABLE ' + reason if MODE == 'inspect' and reason in Refusal.REASONS else 'UNAVAILABLE')
 PY_BRAIN_PUBLICATION
 }
 
@@ -1806,6 +1830,9 @@ if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v gh >/dev/null 2>&1 && 
         esac
       done
       ;;
+    "UNAVAILABLE not-activated") RESULT="$RESULT; brain publication not activated on this Mac" ;;
+    "UNAVAILABLE switched-off") RESULT="$RESULT; brain publication switched off in its activation" ;;
+    "UNAVAILABLE stale-pin") RESULT="$RESULT; brain publication activation is stale: a pinned file changed since it was issued" ;;
     *) RESULT="$RESULT; brain publication disabled or unavailable" ;;
   esac
 else

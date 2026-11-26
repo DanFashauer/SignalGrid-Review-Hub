@@ -828,6 +828,42 @@ sg_host_verify_acquire_bounded() {
         self.assertLess(releases[0],acquisitions[1])
         self.assertLess(acquisitions[1],releases[1])
 
+    def refusal_result(self):
+        return self.run_step()[0].split("__RESULT__")[-1].strip()
+    def test_missing_activation_is_reported_as_not_activated(self):
+        (self.state/"activation.json").unlink()
+        self.assertIn("brain publication not activated on this Mac",self.refusal_result())
+        self.assertEqual(self.calls(),[])
+    def test_disabled_activation_is_reported_as_switched_off(self):
+        self.activation["enabled"]=False
+        self.write_activation()
+        self.assertIn("brain publication switched off in its activation",self.refusal_result())
+        self.assertEqual(self.calls(),[])
+    def test_tick_source_drift_is_reported_as_a_stale_pin(self):
+        self.activation["tick_sha256"]="0"*64
+        self.write_activation()
+        result=self.refusal_result()
+        self.assertIn("brain publication activation is stale: a pinned file changed since it was issued",result)
+        self.assertNotIn("disabled or unavailable",result)
+        self.assertEqual(self.calls(),[])
+    def test_dependency_drift_is_reported_as_a_stale_pin(self):
+        self.activation["dependency_sha256"]=dict(self.activation["dependency_sha256"])
+        first=sorted(self.activation["dependency_sha256"])[0]
+        self.activation["dependency_sha256"][first]="0"*64
+        self.write_activation()
+        self.assertIn("activation is stale",self.refusal_result())
+        self.assertEqual(self.calls(),[])
+    def test_refusal_reason_never_carries_private_paths_or_hashes(self):
+        self.activation["tick_sha256"]="0"*64
+        self.write_activation()
+        result=self.refusal_result()
+        self.assertNotIn(str(self.state),result)
+        self.assertNotIn(str(self.home),result)
+        self.assertIsNone(re.search(r"[0-9a-f]{16,}",result))
+    def test_an_unclassified_refusal_keeps_the_merged_phrase(self):
+        self.activation["activation_id"]="not a valid id!"
+        self.write_activation()
+        self.assertIn("brain publication disabled or unavailable",self.refusal_result())
     def test_publisher_source_pin_is_required_even_with_valid_custody(self):
         del self.activation["publisher_sha256"]
         self.write_activation()

@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-24T00:11:29.565Z",
-  "result": "acted: none landed — next default merge is held behind the single combined #2624 (peer disposition 7117424250 on #2536); records fix claude/records-after-2624-hands @64bf8e18 queued behind it (clears 3 stale tick-silence hands failing the hourly stall gate); in flight H/S/O = 0/0/0, no new wave while nothing can land; sub-brains: signalgrid-mcp #17 green, behind, waits on owner secret; owner queue: CodeQL alerts 285-289 (#2617), Mac memory pressure"
+  "firedAt": "2026-11-26T10:40:02.944Z",
+  "result": "acted: landed #2642 at ff2670d2 (integration batch; closes #2631 #2639 #2640 #2641 #2551). No fire ran between 2026-11-24 ~04:10Z and 2026-11-26 ~10:05Z because this session was out; none is claimed. In flight H/S/O = 0/0/0, no workers dispatched this fire. Queue behind this: #2646 and #2644 (Mac ticks), #2598, #2623, #2589, #2605. Owner queue: #2617 (CodeQL 285-289 decision). Sub-brains: signalgrid-mcp #17 green, waits on the owner's secret."
 }

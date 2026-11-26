@@ -7,9 +7,12 @@
   "need": "Mac lane: let mac-lane-tick fire again (bash scripts/mac/install-launchd.sh --status) or say why it cannot",
   "whoCanUnblock": "mac lane",
   "domain": "",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
   "covers": [
     "heartbeat:mac-lane-tick"
-  ]
+  ],
+  "resolvedAt": "2026-11-26T12:35:15.680Z",
+  "resolvedBy": "cloud",
+  "resolution": "The Mac tick fired again: mac-lane-tick heartbeat 2026-11-26T11:48:43Z landed in #2649 (44499f74). This hand rode an unlanded draft branch and is closed in the same merge that first lands it."
 }

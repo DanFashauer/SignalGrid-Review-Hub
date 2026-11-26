@@ -233,6 +233,7 @@
     "lane:inbox": "node scripts/lane-message.mjs inbox",
     "lane:messages": "node scripts/check-lane-messages.mjs",
     "lane:send": "node scripts/lane-message.mjs send",
+    "capability:find": "node scripts/capability-index.mjs --query",
     "check:absence": "node scripts/agent/absence-check.mjs",
     "check:cited-paths": "node scripts/check-cited-paths.mjs",
     "check:mcp-ecosystem-map": "node scripts/check-mcp-ecosystem-map.mjs",

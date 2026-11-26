@@ -130,23 +130,33 @@ const emitEvidence = process.argv.includes("--emit-evidence");
 // changes, and this file's whole job is to not do that.
 const preflightNative = nativeBuildExclusion(repoRoot);
 // --vm-native-build (Mac): when this machine cannot build natively, run the two native-build
-// steps inside the amd64 Linux VM first (scripts/mac/linux-web-build.sh --e2e --attest) and
-// let the emit step record them from the attestation — bound to THIS tree's HEAD and a clean
-// working tree, or not at all (scripts/lib/native-build-attestation.mjs). A VM failure never
-// aborts the run: the steps simply stay excluded, and the note says why.
+// steps inside the amd64 Linux VM (scripts/mac/linux-web-build.sh --e2e --attest) and let the
+// emit step record them from the attestation — bound to THIS tree's HEAD and a clean working
+// tree, or not at all (scripts/lib/native-build-attestation.mjs). A VM failure never aborts the
+// run: the steps simply stay excluded, and the note says why.
+//
+// ORDER (2026-11-24): the VM runs AFTER preflight and breadth, never before. It is started with
+// 12 GB (`-m 12g`); run first, it pushed the rest of the Mac — the local model included — into
+// swap, and preflight's timing benches then measured a host paging all of it back in. The
+// `evidence` run of 2026-11-23T23:31Z went VM → preflight and its throughput bench came back
+// INCONCLUSIVE (host-starved) after 2097 s, the third such run that day. The attestation is
+// only read at the emit step, so nothing earlier needs it. And when preflight, breadth or the
+// MCP half is not green, no evidence can be minted, so the VM is not started at all.
 const vmNativeBuild = process.argv.includes("--vm-native-build");
 ensureCloudQualificationLease();
 let attestationPath = process.env.SIGNALGRID_NATIVE_BUILD_ATTESTATION || null;
 let vmNativeBuildNote = null;
-if (vmNativeBuild && preflightNative.excluded) {
-  const tmp = resolve(process.env.TMPDIR || "/tmp", `signalgrid-native-build-attestation-${process.pid}.json`);
-  console.log(`\n=== Native build in the Linux VM (--vm-native-build): ${preflightNative.target} cannot build natively; running build + Browser E2E in Apple container ===`);
-  const r = spawnSync("bash", [resolve(repoRoot, "scripts/mac/linux-web-build.sh"), "--e2e", "--attest", tmp], { cwd: repoRoot, stdio: "inherit" });
-  if (r.status === 0) attestationPath = tmp;
-  else vmNativeBuildNote = `linux-web-build.sh --e2e exited ${r.status ?? r.signal} — the native-build steps stay EXCLUDED (nothing attested)`;
-  console.log(vmNativeBuildNote ?? `VM run passed; attestation at ${tmp}`);
-} else if (vmNativeBuild) {
-  vmNativeBuildNote = "--vm-native-build ignored: this platform builds natively, so the steps ran in preflight itself";
+function runVmNativeBuild() {
+  if (vmNativeBuild && preflightNative.excluded) {
+    const tmp = resolve(process.env.TMPDIR || "/tmp", `signalgrid-native-build-attestation-${process.pid}.json`);
+    console.log(`\n=== Native build in the Linux VM (--vm-native-build): ${preflightNative.target} cannot build natively; running build + Browser E2E in Apple container ===`);
+    const r = spawnSync("bash", [resolve(repoRoot, "scripts/mac/linux-web-build.sh"), "--e2e", "--attest", tmp], { cwd: repoRoot, stdio: "inherit" });
+    if (r.status === 0) attestationPath = tmp;
+    else vmNativeBuildNote = `linux-web-build.sh --e2e exited ${r.status ?? r.signal} — the native-build steps stay EXCLUDED (nothing attested)`;
+    console.log(vmNativeBuildNote ?? `VM run passed; attestation at ${tmp}`);
+  } else if (vmNativeBuild) {
+    vmNativeBuildNote = "--vm-native-build ignored: this platform builds natively, so the steps ran in preflight itself";
+  }
 }
 
 /** Are we on a hosted CI runner? Checked because the darwin test alone does NOT
@@ -322,6 +332,13 @@ console.log(`  Review-Hub breadth:   ${breadthOk ? "PASS" : "FAIL"}`);
 console.log(`  signalgrid-mcp:       ${mcpRan ? (mcpOk ? "PASS" : "FAIL") : "SKIPPED (not found)"}`);
 console.log(`  shared contract:      ${contractPath}`);
 if (!rhOk || !breadthOk || !mcpOk) process.exitCode = 1;
+
+// 3b) The VM half, only now (see ORDER above) and only when the rest is green.
+if (rhOk && breadthOk && mcpOk) runVmNativeBuild();
+else if (vmNativeBuild && preflightNative.excluded) {
+  vmNativeBuildNote = "VM native build not started: preflight, breadth or the MCP half is not green, so no evidence can be minted from this run";
+  console.log(`\n${vmNativeBuildNote}`);
+}
 
 // 4) Optional live-evidence emission (see header). Gated HARD on a fully-green
 // run of BOTH halves: reviewHubPass AND mcpCheckoutFound AND mcpPass — a skipped

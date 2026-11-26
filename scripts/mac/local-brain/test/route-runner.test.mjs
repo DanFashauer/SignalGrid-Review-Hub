@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runNext, commandExecutor, executorsFromConfig, localLlmAvailableFor } from '../route-runner.mjs';
-import { loadRoutingTable } from '../../../lib/task-route.mjs';
+import { createHash } from 'node:crypto';
+import { runNext as runManaged, commandExecutor, executorsFromConfig, localLlmAvailableFor } from '../route-runner.mjs';
+import { loadRoutingTable, resolveRoute } from '../../../lib/task-route.mjs';
+import JobState from '../job-state.mjs';
+import { claim, readRouteClaim, refName, saveRouteClaim } from '../../../work-queue.mjs';
+import { controlledRoute, fixtureForge, runFixture as runNext } from './route-runner-fixture.mjs';
 
 const table = loadRoutingTable();
 const H0 = 'a'.repeat(40), H1 = 'b'.repeat(40), H2 = 'c'.repeat(40), H3 = 'd'.repeat(40);
 // Passes 1 and 2 may produce a new head; pass 3 validates, and pass 4 hands off, the head it was given.
 const queue = (over = {}) => [
-  { id: 'low', status: 'queued', priority: 1, scope: 'scripts', dependencies: [], kind: 'docs-restamp', privacy: 'public' },
-  { id: 'top', status: 'queued', priority: 9, scope: 'scripts/mac', dependencies: [], kind: 'gate-or-proof', privacy: 'public', ...over },
+  { id: 'job:low', status: 'queued', priority: 1, scope: 'scripts', dependencies: [], kind: 'docs-restamp', privacy: 'public' },
+  { id: 'job:top', status: 'queued', priority: 9, scope: 'scripts/mac', dependencies: [], kind: 'gate-or-proof', privacy: 'public', ...over },
 ];
 const base = (executors, extra = {}) => ({ tasks: queue(), scope: 'scripts', table, repo: 'org/repo', head: H0, executors, ...extra });
 
@@ -45,7 +49,7 @@ test('the top-priority task runs Bonsai decisions -> Cloud implementation -> loc
   const calls = [];
   const r = runNext(base(honest(calls)));
   assert.equal(r.status, 'handed-to-cloud');
-  assert.equal(r.task, 'top');
+  assert.equal(r.task, 'job:top');
   assert.deepEqual(calls.map(([lane, req]) => [lane, req.pass.pass]), [['local-llm', 1], ['cloud-build', 1], ['local-claude', 2], ['local-codex', 3], ['cloud-final', 4]]);
   assert.deepEqual(calls.map(([, req]) => req.head), [H0, H0, H1, H2, H2]);
   assert.equal(r.job.checkpoints.find((c) => c.type === 'cloud-handoff').details.headOut, H2, 'the handed-off artifact is the validated one');
@@ -107,7 +111,7 @@ test('a task scoped under a dot-directory (.claude) is blocked by the proof poli
   const ex = honest();
   const f3 = ex['local-codex'];
   ex['local-codex'] = (r) => ({ ...f3(r), proof: { ...PROOF, changedFiles: ['.claude/skills/x/SKILL.md'] } });
-  const r = runNext(base(ex, { tasks: [{ id: 'skill', status: 'queued', priority: 5, scope: '.claude', dependencies: [], kind: 'agent-or-skill', privacy: 'public' }], scope: '.claude' }));
+  const r = runNext(base(ex, { tasks: [{ id: 'job:skill', status: 'queued', priority: 5, scope: '.claude', dependencies: [], kind: 'agent-or-skill', privacy: 'public' }], scope: '.claude' }));
   assert.equal(r.status, 'hand');
   assert.match(r.why, /did not pass the brain's proof policy/);
 });
@@ -116,7 +120,7 @@ test('a Codex cloud reviewer keeps its own model choice at the review effort, an
   const ex = honest();
   const f = ex['cloud-final'];
   ex['cloud-final'] = (r) => ({ ...f(r), provider: 'codex', model: 'codex-own-choice', effort: r.pass.effort });
-  const r = runNext(base(ex));
+  const r = runNext(base(ex, { fixtureProviders: { 'cloud-final': 'codex' } }));
   assert.equal(r.status, 'handed-to-cloud');
   const hand = r.job.checkpoints.find((c) => c.type === 'cloud-handoff').details;
   assert.equal(hand.provider, 'codex');
@@ -161,7 +165,7 @@ for (const [label, mutate, why] of [
   ['pass 3 open findings with a null row', (e) => { const f = e['local-codex']; e['local-codex'] = (r) => ({ ...f(r), openFindings: [null] }); }, /openFindings must be a list of \{id\} rows/],
   ['pass 3 proof that changed no files (a read-only kind has no policy path yet; Codex #2142/4578862890)', (e) => { const f = e['local-codex']; e['local-codex'] = (r) => ({ ...f(r), proof: { ...PROOF, changedFiles: [] } }); }, /changed no files: a read-only kind has no proof-policy path yet/],
   ['a review that returns no findings list', (e) => { const f = e['local-claude']; e['local-claude'] = (r) => { const x = f(r); if (r.pass.pass === 2) delete x.findings; return x; }; }, /returned no findings list/],
-  ['an executor that throws', (e) => { e['local-llm'] = () => { throw new Error('model not loaded'); }; }, /pass 1 decision on local-llm threw: model not loaded/],
+  ['an executor that throws', (e) => { e['local-llm'] = () => { throw new Error('model not loaded'); }; }, /pass 1 decision on local-llm has no proved original terminal and owned closure/],
   ['an executor that reports failure', (e) => { e['local-llm'] = () => ({ ok: false, why: 'out of memory' }); }, /reported failure: out of memory/],
   ['an executor that answers no head', (e) => { const f = e['local-llm']; e['local-llm'] = (r) => ({ ...f(r), head: 'abc' }); }, /changed the original head/],
   ['a Claude cloud reviewer reporting a smaller model (Root #2142/6896173894: provider claude, model haiku, effort max)', (e) => { const f = e['cloud-final']; e['cloud-final'] = (r) => ({ ...f(r), provider: 'claude', model: 'haiku', effort: 'max' }); }, /ran on "haiku", route asked for opus/],
@@ -300,19 +304,19 @@ test('Cloud implementation must name a known provider and the routed model and e
     assert.match(r.why, re);
     assert.equal(calls.length, 2, 'only the decision and refused implementation ran');
   }
-  const codex = runNext(base(withCloudBuild([], { provider: 'codex', model: 'codex-own-choice' }), { tasks: queue({ privacy: 'public' }) }));
+  const codex = runNext(base(withCloudBuild([], { provider: 'codex', model: 'codex-own-choice' }), { tasks: queue({ privacy: 'public' }), fixtureProviders: { 'cloud-build': 'codex' } }));
   assert.equal(codex.status, 'handed-to-cloud', 'a Codex cloud worker keeps its own model choice at the routed effort');
 });
 
 test('a Cloud Codex implementation may choose its own model but must name it: missing, blank or non-string is refused', () => {
   for (const model of [undefined, null, '', '   ', 42]) {
     const calls = [];
-    const r = runNext(base(withCloudBuild(calls, { provider: 'codex', model }), { tasks: queue({ privacy: 'public' }) }));
+    const r = runNext(base(withCloudBuild(calls, { provider: 'codex', model }), { tasks: queue({ privacy: 'public' }), fixtureProviders: { 'cloud-build': 'codex' } }));
     assert.equal(r.status, 'hand', `model ${JSON.stringify(model)} must be refused`);
     assert.match(r.why, /offloaded pass named no model/);
     assert.equal(calls.length, 2, 'only the decision and refused implementation ran');
   }
-  const r = runNext(base(withCloudBuild([], { provider: 'codex', model: 'codex-own-choice' }), { tasks: queue({ privacy: 'public' }) }));
+  const r = runNext(base(withCloudBuild([], { provider: 'codex', model: 'codex-own-choice' }), { tasks: queue({ privacy: 'public' }), fixtureProviders: { 'cloud-build': 'codex' } }));
   const rec = r.job.checkpoints.find((c) => c.type === 'pass' && c.details.pass === 1).details;
   assert.equal(rec.provider, 'codex');
   assert.equal(rec.model, 'codex-own-choice', 'the receipt records the model the worker named');
@@ -345,4 +349,383 @@ test('a starved host refuses required Bonsai decisions and starts no public or p
   const admitted = runNext(base(withCloudBuild(healthy), { tasks: queue({ privacy: 'public' }), localLlmAvailable: localLlmAvailableFor({ hostVerdict: 'ok' }) }));
   assert.equal(admitted.status, 'handed-to-cloud');
   assert.deepEqual(healthy.slice(0, 2).map(([lane]) => lane), ['local-llm', 'cloud-build'], 'a healthy host permits decisions, then Cloud implementation');
+});
+
+const resume = (args, tip, taskId = 'job:top', over = {}) => ({ ...args,
+  continuation: { ...args.continuation, taskId, expectedClaimSha: tip.claimSha, ...over } });
+const readOwned = (args) => readRouteClaim({ ...args.continuation, taskId: 'job:top', expectedClaimSha: args.continuation.forge.refs.get(refName('job:top')) });
+
+test('a newer higher-priority task cannot restart a claimed route with two completed units', () => {
+  const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const calls = [];
+  const [low, task] = queue();
+  const urgent = { ...task, id: 'job:urgent', priority: 100 };
+  const opts = controlledRoute(base(honest(calls), { tasks: [urgent, low, task] }));
+  const owned = { ...opts.continuation, taskId: task.id };
+  const route = resolveRoute(table, task.kind, { cloudBuildAvailable: true });
+  const source = { repository: opts.repo, head: H0, taskId: task.id, scope: task.scope, taskSha256: digest(task) };
+  const binding = { repository: opts.repo, taskId: task.id, taskSha256: source.taskSha256,
+    startingCommit: H0, routeSha256: digest({ table, route }) };
+  const job = new JobState(task.id, opts.repo, route.decision.lane, H0);
+  let current = { v: 1, binding, job: job.snapshot(), attempt: null };
+  let tip = claim({ ...owned, tasks: opts.tasks, route: current });
+  assert.equal(tip.ok, true, 'the independent OWN fixture uses a real new bound claim');
+  const save = (next) => {
+    tip = saveRouteClaim({ ...owned, expectedClaimSha: tip.claimSha, route: next });
+    assert.equal(tip.ok, true, tip.why);
+    current = tip.route;
+  };
+  const originals = honest();
+  const retain = (unit, id, pass, checkpoint) => {
+    const attempt = { id, unit, lane: pass.lane, state: 'intent', disposition: null, parentTerminal: null };
+    save({ ...current, attempt });
+    const result = originals[pass.lane]({ task, head: H0, source, pass });
+    assert.equal(result.ok, true);
+    checkpoint(result);
+    save({ ...current, job: job.snapshot(), attempt: { ...attempt, state: 'closed', disposition: 'completed', parentTerminal: {
+      status: 0, signal: null, spawnError: null, ownedChildrenJoined: true, resultRef: digest(result),
+    } } });
+  };
+  retain('decision', '1'.repeat(32), route.decision, result => {
+    job.claim(route.decision.lane, job.getVersion());
+    job.checkpoint({ type: 'decision', details: result }, job.getVersion(), route.decision.lane);
+  });
+  const build = route.passes[0];
+  retain('pass:1', '2'.repeat(32), build, result => {
+    job.handoff(build.lane, job.getVersion(), route.decision.lane);
+    job.checkpoint({ type: 'pass', details: { pass: 1, lane: build.lane, tier: build.tier, provider: result.provider,
+      model: result.model, effort: result.effort, headIn: H0, headOut: result.head } }, job.getVersion(), build.lane);
+  });
+  const saved = current.job.checkpoints;
+  const resumed = runManaged(resume(opts, tip, task.id));
+  assert.deepEqual(calls.map(([lane, request]) => [lane, request.task.id, request.head]), [
+    ['local-claude', task.id, H1], ['local-codex', task.id, H2], ['cloud-final', task.id, H2],
+  ], 'only unstarted units of the original claim may execute');
+  assert.equal(resumed.status, 'handed-to-cloud');
+  assert.equal(resumed.task, task.id);
+  assert.deepEqual(resumed.job.checkpoints.slice(0, saved.length), saved);
+});
+
+test('a configured executor without qualified admission performs no claim or dispatch', () => {
+  const calls = [];
+  const opts = controlledRoute(base(honest(calls)));
+  for (const beforeUnit of [(binding) => ({ state: 'unknown', reasonCode: 'usage_observation_unknown',
+    observationRef: null, wakeAtMs: null, binding, executorRef: null }), undefined]) {
+    const r = runManaged({ ...opts, beforeUnit });
+    assert.equal(calls.length, 0, 'unqualified availability must not execute the actual decision');
+    assert.equal(r.status, 'hand');
+    assert.equal(r.pending, true);
+    assert.equal(opts.continuation.forge.refs.size, 0);
+  }
+});
+
+test('a fresh claim rechecks the exact claim tip instead of dispatching from its planning read', () => {
+  const calls = [];
+  let planning;
+  const opts = controlledRoute(base(honest(calls)), { beforeUnit: (request, observed) => {
+    if (request.unit !== 'decision') return observed;
+    if (request.planning) { planning = observed; return observed; }
+    return planning;
+  } });
+  const blocked = runManaged(opts);
+  assert.equal(blocked.pending, true);
+  assert.equal(calls.length, 0);
+  const saved = readOwned(opts);
+  assert.equal(saved.route.attempt, null);
+  assert.equal(saved.route.job.status, 'PENDING');
+  assert.deepEqual(saved.route.pending, { unit: 'decision', reasonCode: 'provider_unavailable', observationRef: null, wakeAtMs: null });
+});
+
+test('a denied review preserves the completed prefix, then resumes the pinned task and hands off once', () => {
+  const calls = [];
+  let blocked = true;
+  const opts = controlledRoute(base(honest(calls)), { observation: (request, full) => blocked && request.unit === 'pass:2' && !request.planning
+    ? { ...full, ordinaryUsageAllowed: false, primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: full.observedAtMs / 1000 + 60 } } : full });
+  const first = runManaged(opts);
+  assert.equal(first.pending, true);
+  assert.deepEqual(calls.map(([lane]) => lane), ['local-llm', 'cloud-build']);
+  const retained = readOwned(opts).route;
+  assert.equal(retained.attempt.unit, 'pass:1');
+  assert.equal(retained.pending.unit, 'pass:2');
+  assert.ok(retained.pending.wakeAtMs > 0);
+  assert.doesNotMatch(JSON.stringify(retained), /accountScope|limitId|fixture\.local-claude/);
+  const waiting = runManaged(resume(opts, first));
+  assert.equal(waiting.claimSha, first.claimSha, 'same observation does not rewrite the pending claim');
+  assert.equal(calls.length, 2);
+  blocked = false;
+  opts.tasks = [{ ...opts.tasks[1], id: 'job:urgent', priority: 100 }, ...opts.tasks];
+  const done = runManaged(resume(opts, waiting));
+  assert.equal(done.status, 'handed-to-cloud');
+  assert.equal(done.task, 'job:top');
+  assert.deepEqual(calls.map(([lane, request]) => [lane, request.head]), [['local-llm', H0], ['cloud-build', H0], ['local-claude', H1], ['local-codex', H2], ['cloud-final', H2]]);
+  assert.deepEqual(done.job.checkpoints.slice(0, retained.job.checkpoints.length), retained.job.checkpoints);
+  assert.deepEqual(runManaged(resume(opts, done)), done);
+  assert.equal(calls.length, 5, 'readback of a completed handoff invokes no unit');
+});
+
+test('no matching terminal, a signalled original and a quota result without no-submit evidence stay held', () => {
+  for (const variant of ['missing', 'signal', 'quota', 'different-result']) {
+    const calls = [];
+    const ex = honest(calls);
+    if (variant === 'quota') ex['local-llm'] = () => { calls.push(['local-llm']); return { ok: false, why: 'quota 429' }; };
+    const opts = controlledRoute(base(ex), { terminal: (parent) => variant === 'missing' ? null
+      : variant === 'signal' ? { ...parent, parentTerminal: { ...parent.parentTerminal, status: null, signal: 'SIGTERM' } }
+        : variant === 'different-result' ? { ...parent, resultSha256: 'f'.repeat(64) } : { ...parent, submitted: null } });
+    const failed = runManaged(opts);
+    assert.equal(failed.status, 'hand');
+    assert.equal(calls.length, 1);
+    const saved = readOwned(opts).route;
+    assert.deepEqual(saved.job.checkpoints, []);
+    assert.equal(saved.attempt.state, variant === 'signal' ? 'closed' : 'unknown');
+    assert.equal(saved.attempt.disposition, variant === 'signal' ? 'failed' : null);
+    assert.equal(runManaged(resume(opts, failed)).pending, true);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test('a proved no-submit original can reconsider only the same next unit under fresh admission', () => {
+  const calls = [];
+  const ex = honest(calls);
+  const f = ex['local-llm'];
+  let deniedAtParent = true;
+  ex['local-llm'] = request => deniedAtParent ? { ok: false, why: 'refused before starting' } : f(request);
+  const opts = controlledRoute(base(ex), { terminal: (parent) => deniedAtParent ? { ...parent, submitted: false,
+    parentTerminal: { ...parent.parentTerminal, status: 75 } } : parent });
+  const first = runManaged(opts);
+  assert.equal(first.pending, true);
+  assert.equal(readOwned(opts).route.attempt.disposition, 'not_started');
+  assert.deepEqual(calls, []);
+  deniedAtParent = false;
+  assert.equal(runManaged(resume(opts, first)).status, 'handed-to-cloud');
+  assert.equal(calls[0][0], 'local-llm');
+});
+
+test('a joined no-submit label with an all-null original terminal remains unknown and cannot replay', () => {
+  const calls = [];
+  const ex = honest(calls);
+  ex['local-llm'] = () => {
+    calls.push(['local-llm']);
+    return { ok: false, why: 'refused without a known original terminal' };
+  };
+  const opts = controlledRoute(base(ex), { terminal: parent => ({
+    ...parent, submitted: false, parentTerminal: { ...parent.parentTerminal, status: null, signal: null, spawnError: null },
+  }) });
+  const held = runManaged(opts);
+  assert.equal(held.status, 'hand');
+  const saved = readOwned(opts).route;
+  assert.equal(saved.attempt.state, 'unknown');
+  assert.equal(saved.attempt.disposition, null);
+  assert.deepEqual(saved.job.checkpoints, []);
+  assert.deepEqual(saved.attempt.parentTerminal, {
+    status: null, signal: null, spawnError: null, ownedChildrenJoined: true,
+    resultRef: saved.attempt.parentTerminal.resultRef,
+  });
+  assert.equal(runManaged(resume(opts, held)).pending, true);
+  assert.equal(calls.length, 1);
+});
+
+test('a restored pending decision needs exact true host availability while omitted availability retains its default', () => {
+  const calls = [];
+  let defer = true;
+  const opts = controlledRoute(base(honest(calls)), { beforeUnit: (request, observed) =>
+    defer && !request.planning && request.unit === 'decision'
+      ? { ...observed, state: 'unknown', executorRef: null } : observed });
+  const pending = runManaged(opts);
+  const before = readOwned(opts);
+  assert.equal(pending.pending, true);
+  assert.equal(before.route.job.status, 'PENDING');
+  defer = false;
+  for (const localLlmAvailable of [false, null, 'unknown', 'true', 1, {}, []]) {
+    const held = runManaged({ ...resume(opts, pending), localLlmAvailable });
+    assert.equal(held.status, 'hand');
+    assert.match(held.why, /unavailable on this host/);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(readOwned(opts), before);
+  }
+  assert.equal(runManaged(resume(opts, pending)).status, 'handed-to-cloud');
+  assert.equal(calls.length, 5);
+});
+
+test('a completed decision can resume later units while local host availability is unknown', () => {
+  const calls = [];
+  let defer = true;
+  const opts = controlledRoute(base(honest(calls)), { beforeUnit: (request, observed) =>
+    defer && !request.planning && request.unit === 'pass:1'
+      ? { ...observed, state: 'unknown', executorRef: null } : observed });
+  const pending = runManaged(opts);
+  assert.equal(pending.pending, true);
+  assert.deepEqual(calls.map(([lane]) => lane), ['local-llm']);
+  const prefix = readOwned(opts).route.job.checkpoints;
+  defer = false;
+  const completed = runManaged({ ...resume(opts, pending), localLlmAvailable: null });
+  assert.equal(completed.status, 'handed-to-cloud');
+  assert.deepEqual(calls.map(([lane]) => lane), ['local-llm', 'cloud-build', 'local-claude', 'local-codex', 'cloud-final']);
+  assert.deepEqual(completed.job.checkpoints.slice(0, prefix.length), prefix);
+});
+
+test('competing controllers of one tip cannot both dispatch and an in-flight original refuses readmission', () => {
+  const forge = fixtureForge();
+  const calls = [];
+  let allow = false;
+  let contender;
+  let original;
+  let entered = false;
+  const ex = honest(calls);
+  const runDecision = ex['local-llm'];
+  ex['local-llm'] = request => {
+    calls.push(['in-flight readback', runManaged(resume(original, { claimSha: forge.refs.get(refName('job:top')) }))]);
+    return runDecision(request);
+  };
+  const opts = controlledRoute(base(ex), { forge, beforeUnit: (request, observed) => {
+    if (!request.planning && request.unit === 'decision' && !allow) return { ...observed, state: 'exhausted', executorRef: null };
+    if (!request.planning && request.unit === 'decision' && !entered) {
+      entered = true;
+      contender = runManaged(resume(opts, held));
+    }
+    return observed;
+  } });
+  original = opts;
+  const held = runManaged(opts);
+  allow = true;
+  const losing = runManaged(resume(opts, held));
+  assert.equal(losing.pending, true);
+  assert.equal(contender.status, 'handed-to-cloud');
+  assert.equal(calls[0][1].why, 'original route attempt is held');
+  assert.equal(calls.filter(([lane]) => lane === 'local-llm').length, 1);
+});
+
+test('only an exact lost intent-write response settlement permits invoking the original', () => {
+  for (const mode of ['settled', 'unknown']) {
+    const forge = fixtureForge();
+    const calls = [];
+    const ff = forge.fastForward;
+    let simulated = false;
+    forge.fastForward = (name, sha) => {
+      if (simulated) return ff(name, sha);
+      simulated = true;
+      if (mode === 'settled') ff(name, sha);
+      throw new Error('fixture ambiguous write response');
+    };
+    const r = runManaged(controlledRoute(base(honest(calls)), { forge }));
+    assert.equal(r.status, mode === 'settled' ? 'handed-to-cloud' : 'hand');
+    assert.equal(calls.length, mode === 'settled' ? 5 : 0);
+  }
+});
+
+test('wrong token, task body, repository, starting head and table fail before any resumed unit', () => {
+  const calls = [];
+  const opts = controlledRoute(base(honest(calls)), { observation: (request, full) => request.unit === 'pass:3' && !request.planning
+    ? { ...full, ordinaryUsageAllowed: false } : full });
+  const pending = runManaged(opts);
+  assert.equal(calls.length, 3);
+  const input = resume(opts, pending);
+  for (const changed of [resume(opts, pending, 'job:top', { token: 'foreign' }), resume(opts, pending, 'job:low'),
+    { ...input, tasks: [opts.tasks[0], { ...opts.tasks[1], revision: 2 }] }, { ...input, head: H3 },
+    { ...input, repo: 'foreign/repo' }, { ...input, table: { ...table, unusedRule: 'different exact source' } }]) {
+    assert.equal(runManaged(changed).status, 'hand');
+  }
+  assert.equal(calls.length, 3);
+});
+
+test('corrupt and mixed-source saved prefixes refuse even with a separately fresh observation', () => {
+  const calls = [];
+  const forge = fixtureForge();
+  const opts = controlledRoute(base(honest(calls)), { forge, observation: (request, full) => request.unit === 'pass:4' && !request.planning
+    ? { ...full, ordinaryUsageAllowed: false } : full });
+  const held = runManaged(opts);
+  const raw = forge.commits.get(held.claimSha);
+  const record = JSON.parse(raw.message);
+  const original = readOwned(opts).route;
+  for (const corrupt of [
+    (rows) => { rows[0].id = 3; },
+    (rows) => { rows.splice(3, 1); },
+    (rows) => { rows[0].details.source.scope = 'unsupported'; },
+    (rows) => { rows.find(r => r.type === 'pass' && r.details.pass === 3).details.headIn = H3; },
+    (rows) => { rows.at(-1).details.command = 'different validation'; },
+    (rows) => { rows.push({ ...rows.at(-1), id: rows.length + 1 }); },
+  ]) {
+    const route = structuredClone(original);
+    corrupt(route.job.checkpoints);
+    raw.message = JSON.stringify({ ...record, route });
+    assert.equal(runManaged(resume(opts, held)).status, 'hand');
+    assert.equal(calls.length, 4);
+  }
+});
+
+test('Bonsai and subscription admission must come from distinct issuers', () => {
+  for (const kind of ['local', 'account']) {
+    const calls = [];
+    const opts = controlledRoute(base(honest(calls)), { beforeUnit: (request, observed) => {
+      if (kind === 'local' && request.unit === 'decision') return { ...observed, executorRef: { ...observed.executorRef, issuerKind: 'subscription' } };
+      if (kind === 'account' && request.unit === 'pass:1') return { ...observed, executorRef: { ...observed.executorRef, issuerKind: 'local-decision' } };
+      return observed;
+    } });
+    assert.equal(runManaged(opts).pending, true);
+    assert.deepEqual(calls, []);
+    assert.equal(opts.continuation.forge.refs.size, 0);
+  }
+});
+
+
+test('an extra private field on a child finding cannot become a public checkpoint', () => {
+  const calls = [];
+  const ex = honest(calls);
+  const review = ex['local-claude'];
+  ex['local-claude'] = (request) => ({ ...review(request), findings: [{ id: 'F1', accountScope: 'fixture-private-account' }] });
+  const opts = controlledRoute(base(ex));
+  const held = runManaged(opts);
+  assert.equal(held.status, 'hand');
+  assert.deepEqual(calls.map(([lane]) => lane), ['local-llm', 'cloud-build', 'local-claude']);
+  const route = readOwned(opts).route;
+  assert.equal(route.attempt.state, 'intent');
+  assert.equal(route.attempt.unit, 'pass:2');
+  assert.doesNotMatch(JSON.stringify(held), /fixture-private-account|accountScope/);
+  assert.doesNotMatch(JSON.stringify([...opts.continuation.forge.commits.values()]), /fixture-private-account|accountScope/);
+  assert.equal(runManaged(resume(opts, held)).pending, true);
+  assert.equal(calls.length, 3);
+});
+
+test('the client label cannot substitute for the observed provider, model or local session', () => {
+  const positiveCalls = [];
+  const routed = controlledRoute(base(honest(positiveCalls)), { client: { 'cloud-build': 'codex-cli' } });
+  assert.equal(runManaged(routed).status, 'handed-to-cloud');
+  assert.equal(positiveCalls.length, 5, 'a qualified cloud client may use a different independently observed upstream');
+  for (const offered of [
+    { provider: { 'local-codex': 'claude' } },
+    { client: { 'local-claude': 'codex-cli' } },
+    { client: { 'local-codex': 'claude-code' } },
+    { model: { 'cloud-final': 'haiku' } },
+  ]) {
+    const calls = [];
+    const opts = controlledRoute(base(honest(calls)), offered);
+    assert.equal(runManaged(opts).pending, true);
+    assert.equal(calls.length, 0);
+    assert.equal(opts.continuation.forge.refs.size, 0);
+  }
+});
+
+test('a post-intent gateway identity change stays held despite an optimistic child result', () => {
+  const calls = [];
+  const opts = controlledRoute(base(honest(calls)), { terminal: (parent) => parent.unit === 'pass:1'
+    ? { ...parent, executorRefSha256: 'a'.repeat(64) } : parent });
+  const held = runManaged(opts);
+  const saved = readOwned(opts).route;
+  assert.equal(held.status, 'hand');
+  assert.deepEqual(calls.map(([lane]) => lane), ['local-llm', 'cloud-build']);
+  assert.equal(saved.attempt.state, 'unknown');
+  assert.deepEqual(saved.job.checkpoints.map(c => c.type), ['decision']);
+  assert.equal(runManaged(resume(opts, held)).pending, true);
+  assert.equal(calls.length, 2);
+});
+
+test('an optional Codex model cannot contradict the qualified parent identity', () => {
+  const calls = [];
+  const ex = honest(calls);
+  const validate = ex['local-codex'];
+  ex['local-codex'] = request => ({ ...validate(request), model: 'unapproved-model' });
+  const opts = controlledRoute(base(ex));
+  const stopped = runManaged(opts);
+  assert.match(stopped.why, /different model from the qualified executor/);
+  assert.equal(readOwned(opts).route.attempt.disposition, 'failed');
+  assert.deepEqual(calls.map(([lane]) => lane), ['local-llm', 'cloud-build', 'local-claude', 'local-codex']);
 });

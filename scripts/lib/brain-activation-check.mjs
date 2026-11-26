@@ -11,7 +11,7 @@
 // the reviewed-job list are still the tick's to check. It prints fixed words and repository
 // paths; never a hash, the state directory, or anything read from the private file.
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const TICK = "scripts/mac/lane-tick.sh";
@@ -28,10 +28,13 @@ export function pinnedDependencies(tickSource) {
 }
 
 function regularFile(path) {
-  // lstat, not stat: a symlink is not the file the tick would accept.
-  const st = lstatSync(path);
-  if (!st.isFile()) throw new Error("not a regular file");
-  return readFileSync(path);
+  // One descriptor for the check and the read: O_NOFOLLOW refuses a symlink at open, and the
+  // regular-file test is made on the opened file, so nothing can be swapped in between.
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error("not a regular file");
+    return readFileSync(fd);
+  } finally { closeSync(fd); }
 }
 
 function liveSha(repoRoot, rel) {

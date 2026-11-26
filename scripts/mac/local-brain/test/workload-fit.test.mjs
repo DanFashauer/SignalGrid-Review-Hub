@@ -500,3 +500,34 @@ test('review 5b: an accessor on estimate or why beside a plain-data fits:true is
     }
   }
 });
+
+// Landing hazard (review item 6 of #2655): the brain's private caller is not in this tree, so a CLI
+// that ALWAYS built a fit would refuse every Bonsai decision for a caller that predates the flag.
+// The CLI fit is therefore opt-in by --remaining-calls. Absent: no verdict is supplied, the result
+// records the fit as unknown (never as passed) and the run is admitted exactly as on mainline.
+// Present but unreadable: a supplied verdict with unknown quota, which refuses.
+test('review 6: the CLI evaluates the fit only when --remaining-calls is given; without it the fit is recorded unknown and nothing new is refused', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fit-cli-'));
+  writeFileSync(join(dir, 'tasks.json'), JSON.stringify([task({ files: [] })]));
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ 'local-llm': ['true'], 'cloud-build': ['true'] }));
+  const cli = (...extra) => {
+    const r = spawnSync(process.execPath, [RUNNER, '--tasks', join(dir, 'tasks.json'), '--scope', 'scripts', '--repo', 'org/repo', '--head', H0, '--config', join(dir, 'config.json'), '--root', dir, ...extra], { encoding: 'utf8' });
+    return { ...r, json: JSON.parse(r.stdout) };
+  };
+  const legacy = cli();
+  assert.equal(legacy.json.fit.fits, null, 'a caller without the flag supplies no verdict: unknown, not refused and not passed');
+  assert.equal(legacy.json.fit.authority, false);
+  assert.doesNotMatch(legacy.json.why ?? '', /does not fit Bonsai budget/);
+  assert.match(legacy.stderr, /decision fit not evaluated: --remaining-calls was not given/);
+  // Given, the fit IS evaluated: a boolean verdict with the checkout's estimate.
+  const given = cli('--remaining-calls', '5');
+  assert.equal(typeof given.json.fit.fits, 'boolean');
+  assert.doesNotMatch(given.stderr, /decision fit not evaluated/);
+  // Given but unreadable (blank, garbage, or the flag last): quota unknown, which is a refusal, never "omitted".
+  for (const bad of [['--remaining-calls', ''], ['--remaining-calls', 'many'], ['--remaining-calls']]) {
+    const r = cli(...bad);
+    assert.equal(r.json.fit.fits, false, JSON.stringify(bad));
+    assert.match(r.json.fit.why, /quota unknown/, JSON.stringify(bad));
+    assert.equal(r.status, 3);
+  }
+});

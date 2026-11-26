@@ -716,9 +716,13 @@ export function executorsFromConfig(config) {
 }
 
 // CLI: node scripts/mac/local-brain/route-runner.mjs --tasks <queue.json> --scope <path> --repo <owner/name> --head <sha> --config <route-runner.config.json> [--review-lane local-codex] [--no-local-llm] [--remaining-calls N] [--root <checkout>]
-// The decision fit reads the task text (task.body) and its named files (task.files, task.tests: lists of
-// repo-relative path strings, [] when none; an absent list is unknown) from --root (default: the working
-// directory) and the local-model quota from --remaining-calls; absent means unknown, which does not fit.
+// The decision fit is OPT-IN by --remaining-calls (#2655 review item 6): the brain's caller is not in this
+// tree, and a fit built on every call would refuse every Bonsai decision for a caller that predates the flag.
+//  - flag absent: no verdict is supplied. The result records the fit as unknown (fits: null, never a pass),
+//    stderr says so, and the run is admitted or refused exactly as before the fit existed.
+//  - flag present: the fit is evaluated from the task text (task.body) and its named files (task.files,
+//    task.tests: lists of repo-relative path strings, [] when none; an absent list is unknown) under --root
+//    (default: the working directory). A blank, missing or unparseable value is quota UNKNOWN, which refuses.
 // Prints the result as JSON. Exit 0 idle or handed-to-cloud, 3 hand (the caller raises it with hand:raise).
 if (isMainModule(process.argv[1], import.meta.url)) {
   const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -737,12 +741,14 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     if (typeof given !== "string" || !given.trim() || given.startsWith("--")) { console.error("route-runner: --root needs a checkout path (blank or missing value refused)"); process.exit(2); }
     root = given;
   }
-  const remainingCalls = parseRemainingCalls(arg("--remaining-calls"));
+  const fitRequested = process.argv.includes("--remaining-calls");
+  const remainingCalls = fitRequested ? parseRemainingCalls(arg("--remaining-calls")) : undefined;
+  if (!fitRequested) console.error("route-runner: decision fit not evaluated: --remaining-calls was not given (recorded as unknown, not passed)");
   const result = runNext({
     tasks: JSON.parse(readFileSync(arg("--tasks"), "utf8")),
     scope: arg("--scope"),
     table,
-    fit: checkoutFit({ root, table, remainingCalls, hostVerdict }),
+    fit: fitRequested ? checkoutFit({ root, table, remainingCalls, hostVerdict }) : undefined,
     repo: arg("--repo"),
     head: arg("--head"),
     executors: executorsFromConfig(JSON.parse(readFileSync(arg("--config"), "utf8"))),

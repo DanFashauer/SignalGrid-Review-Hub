@@ -1,0 +1,15 @@
+{
+  "id": "2026-11-23-raised-hands-gate-fails-preflight-routine-mac-la",
+  "raisedAt": "2026-11-23T01:33:27.417Z",
+  "origin": "cloud",
+  "doing": "Landing the capability-index PR (scripts/capability-index.mjs); full preflight must exit 0 before push",
+  "blockedBy": "Raised-hands gate fails preflight: routine mac-lane-tick silent 9.5h (tolerance 3h, limit 9h), no hand raised. Not caused by this change; origin/SignalGrid_Alpha has not moved.",
+  "need": "Mac lane: let mac-lane-tick fire again (bash scripts/mac/install-launchd.sh --status) or say why it cannot",
+  "whoCanUnblock": "mac lane",
+  "domain": "",
+  "status": "open",
+  "routedTo": null,
+  "covers": [
+    "heartbeat:mac-lane-tick"
+  ]
+}

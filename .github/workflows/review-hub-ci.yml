@@ -117,6 +117,9 @@ jobs:
       - name: Local-brain regression suite (shared runner; every tracked build regression keeps running after it lands)
         run: node scripts/check-local-build-regressions.mjs --suite scripts/mac/local-brain/test
 
+      - name: Capability index self-test (known queries hit known paths, nonsense exits 2, output is byte-identical, a dropped source must fail)
+        run: node scripts/capability-index.mjs --self-test
+
       - name: scripts/lib regression suite (shared runner; every tracked scripts/lib test keeps running after it lands)
         run: node scripts/check-local-build-regressions.mjs --suite scripts/lib
 

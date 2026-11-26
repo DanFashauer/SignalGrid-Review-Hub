@@ -463,6 +463,9 @@ Not yet shown when this note was written:
 - Three ordinary tasks did not end in a PR. #2476 failed before coding. #2479 stopped before coding at the hold readback. #2481 built and qualified, but its artifact privacy review refused publication, and no RESULT or RELEASE had followed for it yet.
 - Two earlier automatic builds were genuinely published and landed with public journals (#2465 and #2472). What is still unproved is a fresh, FULLY AUTOMATIC completion of the whole route described here, from issue to landing with journals, with no manual step anywhere.
 - No later scheduled cycle has yet run it without a manual step.
+### Operating notes, 2026-11-23 (ask the index before building)
+
+Every pass — Bonsai, a local session, a cloud session — runs `pnpm run capability:find "<task words>"` before building anything. It searches this repo's own skills, agents, scripts, preflight steps, package scripts, task kinds, roles and doc titles (`scripts/capability-index.mjs`, offline and deterministic). Exit 0 means an entry scored at or above the stated threshold: read it before writing a new one. Exit 2 means only "not found in this index", not "does not exist": run `pnpm run check:absence <topic>` and `pnpm run scan:estate` next, and build a new skill (the writing-skills skill, or the agent-platform-steward route) only if both also come back empty. The index sees this repo only; it does not read the private vault.
 
 ## Collision log
 

@@ -766,6 +766,8 @@ jobs:
         run: node scripts/mac/local-brain/test/route-runner.test.mjs
       - name: "Shared work queue self-test (claims, route continuation and read-only Cloud intake)"
         run: node scripts/work-queue.mjs --self-test
+      - name: "Local worker decision workload fit: the Bonsai decision runs only when the task fits (tokens, tier, quota, host); Cloud still codes pass 1"
+        run: node scripts/mac/local-brain/test/workload-fit.test.mjs
       - name: "Local worker log-scan early refusal (no executor call before the hand)"
         run: node scripts/mac/local-brain/test/log-scan.test.mjs
       - name: "Untracked-ignore input: a non-string is never ignored scratch and no coercion hook runs"

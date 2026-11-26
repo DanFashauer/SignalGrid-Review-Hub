@@ -112,6 +112,7 @@ test("preflight.mjs re-measures AFTER its step loop and before the summary/verdi
 // counter-file proof children and the unchanged aggregate consumer execute.
 function sliceFixture(codes, verify) {
   const own = mkdtempSync(join(tmpdir(), "pf-remeasure-slices-"));
+  const lockDir = mkdtempSync(join(tmpdir(), "pf-remeasure-lock-"));
   try {
     mkdirSync(join(own, "scripts/lib"), { recursive: true });
     mkdirSync(join(own, ".github/workflows"), { recursive: true });
@@ -131,7 +132,15 @@ function sliceFixture(codes, verify) {
     const source = readFileSync(join(repo, "scripts/preflight.mjs"), "utf8");
     const start = source.indexOf("const STEPS = ["), end = source.indexOf("\n];", start);
     assert(start > 0 && end > start);
-    writeFileSync(join(own, "scripts/preflight.mjs"), source.slice(0, start) + "const STEPS = " + JSON.stringify([bench.step, ordinary.step]) + ";" + source.slice(end + 3));
+    // The copy admits against an OWN lock inode, outside its checkout. With the account's real lock it
+    // exits 75 whenever another verification chain holds the host — including the preflight run that
+    // executes this very test — and every producer assertion below then fails for a reason unrelated to
+    // re-measurement. The admission code itself still runs unmodified; only the inode it contends on is OWN.
+    const admit = "ensureCloudQualificationLease()";
+    assert.equal(source.split(admit).length, 2, "preflight.mjs admits exactly once");
+    const ownLock = join(lockDir, "host-verification.lock");
+    const fixtureSource = source.slice(0, start) + "const STEPS = " + JSON.stringify([bench.step, ordinary.step]) + ";" + source.slice(end + 3);
+    writeFileSync(join(own, "scripts/preflight.mjs"), fixtureSource.replace(admit, `ensureCloudQualificationLease({ lockPath: ${JSON.stringify(ownLock)} })`));
     scratchGitOk(own, ["init", "-q"]);
     scratchGitOk(own, ["add", "."]);
     scratchGitOk(own, ["commit", "-qm", "OWN public counter fixture"]);
@@ -150,7 +159,7 @@ function sliceFixture(codes, verify) {
     const read = (n) => JSON.parse(readFileSync(recordPath(n), "utf8"));
     const write = (n, value) => writeFileSync(recordPath(n), JSON.stringify(value) + "\n");
     return verify({ first, second, aggregate, read, write, head, bench, ordinary });
-  } finally { rmSync(own, { recursive: true, force: true }); }
+  } finally { rmSync(own, { recursive: true, force: true }); rmSync(lockDir, { recursive: true, force: true }); }
 }
 
 test("actual 3→0 slice producer retains both attempts and the aggregate discloses the re-measure", () => sliceFixture([3, 0], (f) => {

@@ -23,14 +23,24 @@
 //  12. decision-core, decision-record and launch-surface stay routed and ownerGated whatever their
 //      skills say, and any kind using the decision-record skill is ownerGated;
 //  13. pass 2 review runs on the review tier (judgment, DR-060 rule 1) whatever the task
-//      tier, and waits rather than downgrades when that tier is unavailable.
-import { existsSync, readFileSync } from "node:fs";
+//      tier, and waits rather than downgrades when that tier is unavailable;
+//  14. the Bonsai decision carries a well-formed workload budget (contextTokens, safety, tiers,
+//      callsPerTask, measured; scripts/lib/workload-estimate.mjs) whose tiers are known tiers.
+//      The budget sizes the DECISION only: it never re-admits local implementation (rule 11
+//      holds whatever the budget says). A malformed budget FAILS; an unmeasured one (measured:
+//      false, the public placeholder until the Mac/brain side fills in Bonsai's real window) is REPORTED.
+//      contextTokens above MAX_CONTEXT_TOKENS (a stated sanity ceiling) FAILS, and measured: true FAILS
+//      unless `measurement` cites a measurement file that exists in this tree (#2655 review).
+import { existsSync, readFileSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LOCAL_SESSION_LANES, CLOUD_BUILD_LANE, resolveRoute } from "./lib/task-route.mjs";
+import { budgetProblems, MAX_CONTEXT_TOKENS } from "./lib/workload-estimate.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => JSON.parse(readFileSync(join(ROOT, rel), "utf8"));
+// A cited measurement must be a regular file in this tree (no symlink, no directory).
+const defaultMeasurementExists = (rel) => { try { return lstatSync(join(ROOT, rel)).isFile(); } catch { return false; } };
 const FAMILIES = new Set(["haiku", "sonnet", "opus"]);
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 // Skills whose work lands only on the owner's word: the decision core, and decision
@@ -48,7 +58,7 @@ const STAGES = [
   [4, "cloud-final", /final review/],
 ];
 
-export function problems(table, { roles, skillExists, handRoutes }) {
+export function problems(table, { roles, skillExists, handRoutes, measurementExists = defaultMeasurementExists }) {
   const out = [];
   for (const [name, tier] of Object.entries(table.tiers ?? {})) {
     if (!FAMILIES.has(tier?.model)) out.push(`tier ${name}: model must be a DR-047 family (${[...FAMILIES].join("/")}), got ${JSON.stringify(tier?.model)}`);
@@ -73,6 +83,7 @@ export function problems(table, { roles, skillExists, handRoutes }) {
   if (table.lanes?.["local-llm"]?.effort !== "max") out.push("the Bonsai decision prerequisite must run at max effort");
   if (table.lanes?.["local-llm"]?.mode !== "decision-only") out.push("the local LLM must be decision-only");
   if (table.lanes?.[CLOUD_BUILD_LANE]?.pass !== 1 || table.lanes?.[CLOUD_BUILD_LANE]?.required !== true) out.push("Cloud implementation must be required pass 1");
+  for (const p of budgetProblems(table.lanes?.["local-llm"]?.budget, { required: true, knownTiers: Object.keys(table.tiers ?? {}), measurementExists })) out.push(`local-llm decision budget: ${p}`);
   const kinds = Object.entries(table.kinds ?? {});
   if (!kinds.length) out.push("no task kinds are routed");
   for (const [kind, k] of kinds) {
@@ -166,10 +177,31 @@ function selfTest() {
     ["a non-gated kind given the decision-record skill", (t) => { t.kinds.architecture.skills = ["documentation-and-adrs"]; }],
     ["review tier set to the build tier", (t) => { t.reviewTier = "build"; }],
     ["review tier missing", (t) => { delete t.reviewTier; }],
+    ["a local-llm decision budget removed", (t) => { delete t.lanes["local-llm"].budget; }],
+    ["a budget contextTokens as a string", (t) => { t.lanes["local-llm"].budget.contextTokens = "8192"; }],
+    ["a budget contextTokens of zero", (t) => { t.lanes["local-llm"].budget.contextTokens = 0; }],
+    ["a budget safety above 1", (t) => { t.lanes["local-llm"].budget.safety = 1.5; }],
+    ["a budget safety missing", (t) => { delete t.lanes["local-llm"].budget.safety; }],
+    ["a budget with an unknown tier", (t) => { t.lanes["local-llm"].budget.tiers = ["mechanical", "bargain"]; }],
+    ["a budget with no callsPerTask", (t) => { delete t.lanes["local-llm"].budget.callsPerTask; }],
+    ["a budget measured flag that is not a boolean", (t) => { t.lanes["local-llm"].budget.measured = "no"; }],
+    ["a budget present but local implementation re-enabled", (t) => { t.lanes["local-llm"].mode = "implementation"; t.lanes["local-llm"].pass = 1; }],
+    ["a budget contextTokens above the stated ceiling", (t) => { t.lanes["local-llm"].budget.contextTokens = MAX_CONTEXT_TOKENS + 1; }],
+    ["a budget contextTokens of MAX_SAFE_INTEGER", (t) => { t.lanes["local-llm"].budget.contextTokens = Number.MAX_SAFE_INTEGER; }],
+    ["measured flipped to true with no measurement cited", (t) => { t.lanes["local-llm"].budget.measured = true; delete t.lanes["local-llm"].budget.measurement; }],
+    ["measured true citing an artifact that does not exist", (t) => { t.lanes["local-llm"].budget.measured = true; t.lanes["local-llm"].budget.measurement = "artifacts/bonsai-window/does-not-exist.json"; }],
+    ["measured true citing a path outside the tree", (t) => { t.lanes["local-llm"].budget.measured = true; t.lanes["local-llm"].budget.measurement = "../../etc/hostname"; }],
+    ["measured true citing an absolute path", (t) => { t.lanes["local-llm"].budget.measured = true; t.lanes["local-llm"].budget.measurement = "/etc/hostname"; }],
+    ["measured true citing a directory", (t) => { t.lanes["local-llm"].budget.measured = true; t.lanes["local-llm"].budget.measurement = "docs/agent"; }],
   ];
   let passed = 0, failed = 0;
   const clean = problems(base, ctx);
   if (clean.length) { failed++; console.error(`FAIL the committed table is not clean: ${clean[0]}`); } else { passed++; console.log("PASS the committed table is clean"); }
+  // The control for the measured mutants: measured true citing a file that exists is accepted, so the
+  // mutants above fail for the citation and not for the flag itself.
+  { const t = clone(); t.lanes["local-llm"].budget.measured = true; t.lanes["local-llm"].budget.measurement = "docs/agent/task-routing.json";
+    const found = problems(t, ctx);
+    if (found.length) { failed++; console.error(`FAIL measured true citing an existing file was refused: ${found[0]}`); } else { passed++; console.log("PASS measured true citing an existing measurement file is accepted (control)"); } }
   for (const [label, mutate] of mutants) {
     const t = clone(); mutate(t);
     const found = problems(t, ctx);
@@ -207,3 +239,6 @@ for (const p of found) console.error(`task-routing: ${p}`);
 if (found.length) process.exit(1);
 const table = read("docs/agent/task-routing.json");
 console.log(`task-routing: ${Object.keys(table.kinds).length} kinds routed across ${Object.keys(table.tiers).length} tiers; unknown kinds go to ${table.fallback.route}`);
+const budget = table.lanes["local-llm"].budget;
+if (budget.measured !== true) console.log(`task-routing: REPORT local-llm decision budget is UNMEASURED (contextTokens ${budget.contextTokens} is a placeholder); the Mac/brain side replaces it with Bonsai's measured window and sets measured: true`);
+else console.log(`task-routing: local-llm decision budget measured: ${budget.contextTokens} tokens x ${budget.safety} (measurement ${budget.measurement})`);

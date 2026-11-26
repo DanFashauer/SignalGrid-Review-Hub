@@ -7,6 +7,11 @@
  * DR-047 as data) and walks one JobState (job-state.mjs) through the passes:
  *
  *   prerequisite  Bonsai: intake, scoped plan and routing decisions; unchanged head, no edits
+ *           Decision workload fit (owner 2026-11-23; re-ported from #2617): a negative or invalid
+ *           verdict stops with "decision does not fit Bonsai budget: <why>" before any claim or
+ *           executor on a fresh run, and before the decision's admission write on a restore whose
+ *           decision has not completed. A positive verdict is advisory (authority: false); an omitted
+ *           one is recorded as unknown. The verdict is recomputed every call and never persisted (runNext).
  *   pass 1  configured cloud-build: implementation at the task tier, only for an explicitly
  *           public task within existing source/privacy/sharing grants. The label is not a
  *           new grant. Missing Cloud capacity or permission never falls back to local coding.
@@ -43,7 +48,8 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, lstatSync } from "node:fs";
+import { isAbsolute, join, normalize } from "node:path";
 import { isDeepStrictEqual, types } from "node:util";
 import { selectEligible } from "./task-selector.mjs";
 import JobState from "./job-state.mjs";
@@ -51,11 +57,144 @@ import { assessProof } from "./proof-policy.mjs";
 import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE } from "../../lib/task-route.mjs";
 import { claim, readRouteClaim, saveRouteClaim } from "../../work-queue.mjs";
 import { isMainModule } from "../../lib/is-main.mjs";
+import { estimateTokens, budgetProblems, DEFAULT_SAFETY, DEFAULT_TIERS } from "../../lib/workload-estimate.mjs";
 import { measure as measureHost, judge as judgeHost, tickSummary as hostSummary } from "../host-health.mjs";
 
 /** Only a known-ok host admits the Bonsai decision prerequisite. No fit or coding claim. */
 export function localLlmAvailableFor({ operatorDisabled = false, hostVerdict } = {}) {
   return operatorDisabled !== true && hostVerdict === "ok";
+}
+
+/**
+ * Does this task's DECISION fit Bonsai? (Owner, 2026-11-23: route Bonsai by token need and usage, as
+ * Claude and Codex already route by tier and usage under DR-047; carried for the decision step only,
+ * under the owner rule that Bonsai decides and Cloud codes.) Fits only when ALL hold:
+ *  - the estimate is known and at or under budget.contextTokens * budget.safety (default 0.6);
+ *  - the task tier is in budget.tiers;
+ *  - the remaining local-model quota covers budget.callsPerTask;
+ *  - the host verdict is "ok" (localLlmAvailableFor above).
+ * Anything unknown, missing or malformed is { fits: false } with the reason named: it never claims a
+ * fit it cannot show. A non-fit is a hand, never a local implementation and never a skipped decision.
+ * A fit is a planning estimate only: runNext records it with authority: false (fitAuthority below) and
+ * never treats it as admission.
+ * Pure: no clock, no randomness, no I/O.
+ * @returns {{ fits: boolean, why: string, estimate: object|null }}
+ */
+export function decisionFit({ estimate, tier, budget, quota, hostVerdict } = {}) {
+  const no = (why) => ({ fits: false, why, estimate: estimate ?? null });
+  const bad = budgetProblems(budget);
+  if (bad.length) return no(`local-llm decision budget unusable: ${bad[0]}`);
+  if (!estimate || typeof estimate !== "object" || estimate.known !== true || !Number.isSafeInteger(estimate.tokens) || estimate.tokens < 0) {
+    return no(`token estimate unknown${estimate && typeof estimate.why === "string" ? ` (${estimate.why})` : ""}`);
+  }
+  const safety = budget.safety ?? DEFAULT_SAFETY;
+  const tiers = budget.tiers ?? DEFAULT_TIERS;
+  const ceiling = Math.floor(budget.contextTokens * safety);
+  if (estimate.tokens > ceiling) return no(`about ${estimate.tokens} tokens is over the Bonsai decision budget of ${ceiling} (${budget.contextTokens} x ${safety})`);
+  if (typeof tier !== "string" || !tiers.includes(tier)) return no(`tier ${JSON.stringify(tier ?? null).replace(/"/g, "")} is not one the decision budget lists (${tiers.join(", ")})`);
+  const remaining = quota && typeof quota === "object" ? quota.remainingCalls : undefined;
+  if (!Number.isSafeInteger(remaining) || remaining < 0) return no(`local-model quota unknown (remaining calls ${JSON.stringify(remaining ?? null)})`);
+  if (remaining < budget.callsPerTask) return no(`local-model quota ${remaining} does not cover ${budget.callsPerTask} call(s) per task`);
+  if (!localLlmAvailableFor({ hostVerdict })) return no(`host is not fit for a Bonsai call (verdict ${JSON.stringify(hostVerdict ?? null)})`);
+  return { fits: true, why: `fits: about ${estimate.tokens} of ${ceiling} tokens, tier ${tier}, quota ${remaining} >= ${budget.callsPerTask}, host ok`, estimate };
+}
+
+// A thrown value's text, without letting a hostile throw escape: a null-prototype object, a throwing
+// `message` getter or a throwing toString all read as "an unprintable value" (#2655 review).
+function thrownText(e) {
+  try { if (typeof e?.message === "string") return e.message; } catch { /* fall through */ }
+  try { const s = String(e); return typeof s === "string" ? s : "an unprintable value"; } catch { return "an unprintable value"; }
+}
+
+// Ask the caller's fit function (or take its precomputed verdict) for this task. A malformed verdict, an
+// inherited field, an accessor, a proxy or a throw is not a fit. Whatever the verdict says, the runner itself
+// refuses a fit while the local LLM is unavailable (operator opt-out or a starved host), so the recorded
+// verdict always agrees with whether the decision could run.
+function fitVerdict(fit, task, tier, localLlmAvailable) {
+  let v;
+  try { v = typeof fit === "function" ? fit({ task, tier }) : fit; } catch (e) { return { fits: false, why: `fit check threw: ${thrownText(e)}`, estimate: null }; }
+  if (!v || typeof v !== "object" || Array.isArray(v) || types.isProxy(v)) return { fits: false, why: "fit verdict malformed", estimate: null };
+  // Read each field ONCE, as an own DATA property (#2617 review): a getter or a proxy could answer true
+  // to validation and something else to the recorded row, so neither is accepted.
+  const field = (k) => {
+    const d = Object.getOwnPropertyDescriptor(v, k);
+    if (d === undefined) return { present: false };
+    if (!Object.hasOwn(d, "value")) return { accessor: true };
+    return { present: true, value: d.value };
+  };
+  const f = field("fits"), e = field("estimate"), w = field("why");
+  if (f.accessor || e.accessor || w.accessor) return { fits: false, why: "fit verdict malformed (accessor field)", estimate: null };
+  if (!f.present || typeof f.value !== "boolean") return { fits: false, why: "fit verdict malformed", estimate: null };
+  const fits = f.value;
+  let estimate = e.present ? e.value ?? null : null;
+  try { estimate = estimate === null ? null : jsonCopy(estimate); } catch { return { fits: false, why: "fit verdict malformed (estimate is not plain data)", estimate: null }; }
+  const why = w.present && typeof w.value === "string" && w.value.trim() ? w.value : fits ? "fits (no reason given)" : "does not fit (no reason given)";
+  if (fits && localLlmAvailable !== true) return { fits: false, why: "Bonsai is unavailable (operator opt-out or a host that is not fit)", estimate };
+  return { fits, why, estimate };
+}
+
+// Why no fit verdict is admission evidence yet (review of #2617). Every reason is a gap that a bound,
+// mandatory verdict would have to close; until then the verdict is recorded and refuses, but never admits.
+const FIT_UNBOUND = "no fit producer is bound to the complete request, the current source and head, trusted quota and resource producers, and enforced limits; sizes, root and remaining calls are caller inputs, there is no model or request memory envelope; UTF-8 bytes / 4 + 2048 is a rough average, not an upper bound (Bonsai's tokenizer is unmeasured), and does not count the full served frame";
+
+/**
+ * The advisory record of a fit verdict. authority is ALWAYS false: a positive verdict never admits the
+ * decision by itself, a caller-supplied { fits: true } with no estimate says so, and an omitted fit is
+ * { fits: null, measured: false }: unknown, never read as a pass.
+ */
+export function fitAuthority(verdict, budget) {
+  const gaps = [];
+  if (!budget || typeof budget !== "object" || budget.measured !== true) gaps.push("the decision budget is unmeasured (measured is not true)");
+  else gaps.push(`the decision budget cites measurement ${JSON.stringify(budget.measurement)}, whose existence check-task-routing verifies for the committed table; this run does not re-read it`);
+  if (verdict === undefined) {
+    return { fits: null, measured: false, why: "no fit verdict supplied: the decision fit is unknown (unmeasured), not passed", estimate: null, authority: false, authorityWhy: ["no fit verdict was supplied", ...gaps, FIT_UNBOUND].join("; ") };
+  }
+  if (verdict.fits === true && verdict.estimate === null) gaps.unshift("the positive verdict carries no estimate");
+  return { ...verdict, authority: false, authorityWhy: [verdict.fits === true ? "advisory only: a positive verdict does not admit the decision" : "refusal: a negative verdict stops the run", ...gaps, FIT_UNBOUND].join("; ") };
+}
+
+/** The CLI's decision fit: sizes from the checkout, the table's decision budget, the given quota and host verdict. */
+export function checkoutFit({ root, table, remainingCalls, hostVerdict }) {
+  return ({ task, tier }) => decisionFit({
+    estimate: estimateTokens({ body: task?.body, files: sizesFromCheckout(root, task?.files), tests: sizesFromCheckout(root, task?.tests) }),
+    tier,
+    budget: table?.lanes?.["local-llm"]?.budget,
+    quota: remainingCalls === undefined ? undefined : { remainingCalls },
+    hostVerdict,
+  });
+}
+
+/**
+ * The sizes of a task's named files, read from a checkout. A path that is not a plain repo-relative path,
+ * or does not name a readable regular file, gets no size, so the estimate is unknown and the decision
+ * does not fit. Never guesses a size.
+ */
+export function sizesFromCheckout(root, paths) {
+  if (paths === undefined) return undefined;
+  if (!Array.isArray(paths)) return null;
+  return paths.map((path) => {
+    const ok = typeof path === "string" && path.length > 0 && !isAbsolute(path) && !path.includes("\\") && path.split("/").every((x) => x !== "" && x !== "." && x !== "..");
+    if (!ok) return { path: String(path) };
+    // Walk every component with lstat: a symlink anywhere on the path is refused, so no size from
+    // outside the checkout is ever read.
+    try {
+      const parts = normalize(path).split(/[\\/]/);
+      let at = root;
+      for (let i = 0; i < parts.length; i++) {
+        at = join(at, parts[i]);
+        const st = lstatSync(at);
+        if (st.isSymbolicLink()) return { path };
+        if (i === parts.length - 1) return st.isFile() ? { path, bytes: st.size } : { path };
+        if (!st.isDirectory()) return { path };
+      }
+      return { path };
+    } catch { return { path }; }
+  });
+}
+
+/** Parse --remaining-calls: a non-negative integer, or undefined (unknown, which does not fit). */
+export function parseRemainingCalls(raw) {
+  return typeof raw === "string" && /^[0-9]{1,9}$/.test(raw) ? Number(raw) : undefined;
 }
 
 const READ_ONLY_KINDS = new Set(["log-scan"]);
@@ -347,7 +486,7 @@ function terminalFor(value, attempt) {
   return { submitted: value.submitted, resultSha256: value.resultSha256, terminal: jsonCopy(terminal) };
 }
 
-function runRoute({ selected, executors, localLlmAvailable, restored, lifecycle }) {
+function runRoute({ selected, executors, localLlmAvailable, fitRefusal, restored, lifecycle }) {
   const { task, route, source } = selected;
   const { job, context, completed } = restored;
   let { decision } = restored;
@@ -360,6 +499,10 @@ function runRoute({ selected, executors, localLlmAvailable, restored, lifecycle 
     const run = executors?.[lane];
     if (typeof run !== "function") return stop("has no executor configured");
     if (deciding && localLlmAvailable !== true) return stop("is unavailable on this host");
+    // A restored route whose decision has not completed is refused here by a negative LIVE fit
+    // verdict, before any admission write or executor. A completed decision is never re-judged:
+    // the fit sizes the Bonsai decision only, and is not part of the saved evidence.
+    if (deciding && fitRefusal) return stop(`does not fit Bonsai budget: ${fitRefusal}`);
     const permit = lifecycle.begin(unit, context.current);
     if (permit.hand) return permit.hand;
     const req = { task, repo: source.repository, source, pass, head: context.current, role: route.role,
@@ -478,17 +621,45 @@ function claimedLifecycle(selected, owned, tip, initial, beforeUnit) {
   };
 }
 
-/** Run only the next units of an owned route under fresh, exact-tip admission. */
+/**
+ * Run only the next units of an owned route under fresh, exact-tip admission.
+ *
+ * Decision workload fit (owner 2026-11-23, #2581 carried decisions-only; re-ported from #2617 onto the
+ * resumable route). `fit` is a verdict `{ fits, why, estimate }` or a function `({ task, tier }) => verdict`.
+ * It is ADVISORY OUTPUT, recomputed on every call and never written into the claim, the binding or any
+ * checkpoint: its inputs (quota, host, budget) are live observations, not evidence of what a unit did.
+ *  - A SUPPLIED verdict that is not exactly fits:true refuses with "decision does not fit Bonsai budget: <why>":
+ *    on a fresh run before any claim, observation or executor; on a restore whose decision has not
+ *    completed, before that decision's admission write or executor (runRoute). A restore past the decision
+ *    is not re-judged.
+ *  - A positive verdict admits nothing (authority: false); an omitted one is recorded as unknown.
+ *  - Every result after task selection carries the verdict as `fit`.
+ */
 export function runNext(options) {
-  const { tasks, scope, executors, beforeUnit, continuation, localLlmAvailable = true } = options;
-  const { lane, token, taskId, expectedClaimSha, forge } = continuation ?? {};
-  const resuming = taskId !== undefined || expectedClaimSha !== undefined;
+  const { tasks, scope, continuation } = options;
+  const { taskId } = continuation ?? {};
+  const resuming = taskId !== undefined || continuation?.expectedClaimSha !== undefined;
   const taskRow = selectTask(tasks, scope, taskId);
   if (!taskRow) return !resuming ? { status: "idle" } : hand("claimed route task is no longer eligible", "the original bound task and scope", { task: taskId });
   const task = jsonCopy(taskRow);
+  const { table, fit, localLlmAvailable = true } = options;
+  const kindEntry = typeof task.kind === "string" && Object.hasOwn(table?.kinds ?? {}, task.kind) ? table.kinds[task.kind] : null;
+  const fitResult = fitAuthority(fit === undefined ? undefined : fitVerdict(fit, jsonCopy(task), kindEntry?.tier, localLlmAvailable), table?.lanes?.["local-llm"]?.budget);
+  const fitRefusal = fit !== undefined && fitResult.fits !== true ? fitResult.why : null;
+  return { ...runOwned(options, task, resuming, fitRefusal), fit: fitResult };
+}
+
+function runOwned(options, task, resuming, fitRefusal) {
+  const { executors, beforeUnit, continuation, localLlmAvailable = true } = options;
+  const { lane, token, taskId, expectedClaimSha, forge } = continuation ?? {};
   const owned = { lane, token, taskId: task.id, forge };
   let selected = selectRoute(options, task, { restoring: resuming });
   if (selected.status && !resuming) return selected;
+  // A fresh decision that does not fit stops here: before planning observations, any claim or any
+  // executor. Never a local implementation, never a skipped decision, never a Cloud bypass.
+  if (!resuming && fitRefusal) {
+    return hand(`decision does not fit Bonsai budget: ${fitRefusal}`, "a smaller task, a measured decision budget that covers it, quota, or a fit host", { task: task.id, route: selected.route });
+  }
   if (typeof beforeUnit !== "function" || !forge || typeof forge !== "object" || typeof lane !== "string" || typeof token !== "string" || !token.trim()
     || (resuming && (taskId === undefined || !isSha(expectedClaimSha)))) {
     return pendingHand(selected.status ? { task, route: selected.route } : selected);
@@ -520,7 +691,7 @@ export function runNext(options) {
   if (attempt !== null && (attempt.state !== "closed" || attempt.disposition === "failed")) {
     return hand("original route attempt is held", "the existing qualified disposition for that original", { task: task.id, pending: true, claimSha: tip, job: saved.job });
   }
-  return runRoute({ selected, executors, localLlmAvailable, restored, lifecycle: claimedLifecycle(selected, owned, tip, saved, beforeUnit) });
+  return runRoute({ selected, executors, localLlmAvailable, fitRefusal, restored, lifecycle: claimedLifecycle(selected, owned, tip, saved, beforeUnit) });
 }
 
 /** An executor that runs `argv` with the request as JSON on stdin and parses its JSON stdout. */
@@ -544,7 +715,15 @@ export function executorsFromConfig(config) {
   return out;
 }
 
-// CLI: node scripts/mac/local-brain/route-runner.mjs --tasks <queue.json> --scope <path> --repo <owner/name> --head <sha> --config <route-runner.config.json> [--review-lane local-codex] [--no-local-llm]
+// CLI: node scripts/mac/local-brain/route-runner.mjs --tasks <queue.json> --scope <path> --repo <owner/name> --head <sha> --config <route-runner.config.json> [--review-lane local-codex] [--no-local-llm] [--remaining-calls N] [--root <checkout>]
+// The decision fit is OPT-IN by --remaining-calls (#2655 review item 6): the brain's caller is not in this
+// tree, and a fit built on every call would refuse every Bonsai decision for a caller that predates the flag.
+//  - flag absent: no verdict is supplied. The result records the fit as unknown (fits: null, never a pass),
+//    stderr says so, and the run is admitted or refused exactly as before the fit existed.
+//  - flag present: the fit is evaluated from the task text (task.body) and its named files (task.files,
+//    task.tests: lists of repo-relative path strings, [] when none; an absent list is unknown) under --root
+//    (default: the working directory). A blank, missing or unparseable value is quota UNKNOWN, which refuses.
+//  - --root without --remaining-calls is a caller error (exit 2): a root only matters to the fit.
 // Prints the result as JSON. Exit 0 idle or handed-to-cloud, 3 hand (the caller raises it with hand:raise).
 if (isMainModule(process.argv[1], import.meta.url)) {
   const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -553,11 +732,26 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   let hostVerdict = "unknown", hostLine = "host=unknown (host-health threw)";
   try { const reading = judgeHost(measureHost()); hostVerdict = reading.verdict; hostLine = hostSummary(reading); } catch { /* unknown: never assumed fit */ }
   const localLlmAvailable = localLlmAvailableFor({ operatorDisabled: process.argv.includes("--no-local-llm"), hostVerdict });
-  if (!localLlmAvailable) console.error(`route-runner: Bonsai decisions unavailable: ${hostLine}`);
+  if (!localLlmAvailable) console.error(`route-runner: Bonsai decisions unavailable: ${hostVerdict !== "ok" ? hostLine : "operator opt-out (--no-local-llm)"}`);
+  const table = loadRoutingTable();
+  // --root, when given, must name a path: a blank value or a missing one (the flag last, or followed by
+  // another flag) is refused, never read as "the working directory" (#2655 review).
+  let root = process.cwd();
+  if (process.argv.includes("--root")) {
+    const given = arg("--root");
+    if (typeof given !== "string" || !given.trim() || given.startsWith("--")) { console.error("route-runner: --root needs a checkout path (blank or missing value refused)"); process.exit(2); }
+    root = given;
+  }
+  const fitRequested = process.argv.includes("--remaining-calls");
+  // A root only matters to the fit, so --root without --remaining-calls is a caller error, not a no-op.
+  if (process.argv.includes("--root") && !fitRequested) { console.error("route-runner: --root is only read by the decision fit; give --remaining-calls with it, or drop --root"); process.exit(2); }
+  const remainingCalls = fitRequested ? parseRemainingCalls(arg("--remaining-calls")) : undefined;
+  if (!fitRequested) console.error("route-runner: decision fit not evaluated: --remaining-calls was not given (recorded as unknown, not passed)");
   const result = runNext({
     tasks: JSON.parse(readFileSync(arg("--tasks"), "utf8")),
     scope: arg("--scope"),
-    table: loadRoutingTable(),
+    table,
+    fit: fitRequested ? checkoutFit({ root, table, remainingCalls, hostVerdict }) : undefined,
     repo: arg("--repo"),
     head: arg("--head"),
     executors: executorsFromConfig(JSON.parse(readFileSync(arg("--config"), "utf8"))),

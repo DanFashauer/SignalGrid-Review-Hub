@@ -325,11 +325,33 @@ test('a Cloud Codex implementation may choose its own model but must name it: mi
 
 // Carry #2553 strict host predicate coverage. Its older public-coding fallback
 // expectation is superseded by the bound Bonsai-decision prerequisite.
+// Host fitness (owner, 2026-11-22: the Mac ran at 91-95% swap while builds stopped as "model call failed").
 test('local LLM is available only on a fit host with no operator opt-out: pressure, critical, unknown and a missing verdict all read unavailable', () => {
   assert.equal(localLlmAvailableFor({ hostVerdict: 'ok' }), true);
   assert.equal(localLlmAvailableFor({ hostVerdict: 'ok', operatorDisabled: true }), false);
   for (const v of ['pressure', 'critical', 'unknown', undefined, null, '', 'OK']) assert.equal(localLlmAvailableFor({ hostVerdict: v }), false, `verdict ${JSON.stringify(v)} must read unavailable`);
   assert.equal(localLlmAvailableFor(), false);
+});
+
+// #2553 reworked for the owner rule (#2605), carried from #2617: a starved host means NO Bonsai decision,
+// so the run stops with a hand for public and private work alike. It is never a reason to implement locally,
+// and never a reason to skip the decision and code in the cloud. The control run proves the same queue DOES
+// proceed on an "ok" host, so the hand below is caused by the host verdict and nothing else.
+test('a starved host gives no Bonsai decision: public and private tasks both stop with a hand, nothing executes (owner rule)', () => {
+  const ctlCalls = [];
+  const ctl = runNext(base(withCloudBuild(ctlCalls), { tasks: queue({ privacy: 'public' }), localLlmAvailable: localLlmAvailableFor({ hostVerdict: 'ok' }) }));
+  assert.notEqual(ctl.status, 'hand', 'control: an ok host lets the public task proceed');
+  assert.ok(ctlCalls.length > 0, 'control: executors ran on an ok host');
+  for (const hostVerdict of ['pressure', 'critical', 'unknown', undefined]) {
+    const avail = localLlmAvailableFor({ hostVerdict });
+    for (const privacy of ['public', 'private']) {
+      const calls = [];
+      const r = runNext(base(withCloudBuild(calls), { tasks: queue({ privacy }), localLlmAvailable: avail }));
+      assert.equal(r.status, 'hand', `host=${hostVerdict} privacy=${privacy} must stop with a hand`);
+      assert.ok(!calls.some(([lane]) => lane === 'local-llm'), 'the local LLM is never called on a starved host');
+      assert.ok(!calls.some(([lane]) => lane === 'cloud-build'), 'no decision means no Cloud coding either');
+    }
+  }
 });
 
 test('a starved host refuses required Bonsai decisions and starts no public or private coding', () => {

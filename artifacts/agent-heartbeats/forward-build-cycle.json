@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T22:11:41.795Z",
-  "result": "acted 22:11Z: landed #2616 (row 17b, 0befbdc1, DR-037); #2628 integration (3 heartbeats + 6 cloud hands resolved) gated, CI running; worker building run-requests host-health deferral for the evidence op (2 x ~40min host-starved failures today); #2617 waits owner CodeQL 285-289; no refill — serial landing is the bottleneck. in flight H/S/O = 0/1/0. sub-brains: signalgrid-mcp #17 waits on owner secret (not re-read). owner queue: dismiss CodeQL 285-289; restart Mac (swap peaked 8.4/9.2 GB)."
+  "firedAt": "2026-11-24T00:11:29.565Z",
+  "result": "acted: none landed — next default merge is held behind the single combined #2624 (peer disposition 7117424250 on #2536); records fix claude/records-after-2624-hands @64bf8e18 queued behind it (clears 3 stale tick-silence hands failing the hourly stall gate); in flight H/S/O = 0/0/0, no new wave while nothing can land; sub-brains: signalgrid-mcp #17 green, behind, waits on owner secret; owner queue: CodeQL alerts 285-289 (#2617), Mac memory pressure"
 }

@@ -440,8 +440,8 @@ test('review 3: the CLI refuses a blank or missing --root value instead of readi
     assert.match(r.stderr, /--root needs a checkout path/);
   }
   // Control: a real --root gets past the root check (and then fails on the missing task file, not on --root).
-  const ok = spawnSync(process.execPath, [RUNNER, ...common, '--root', '.'], { encoding: 'utf8' });
-  assert.doesNotMatch(ok.stderr, /--root needs a checkout path/);
+  const ok = spawnSync(process.execPath, [RUNNER, ...common, '--root', '.', '--remaining-calls', '5'], { encoding: 'utf8' });
+  assert.doesNotMatch(ok.stderr, /--root needs a checkout path|--root is only read by the decision fit/);
 });
 
 test('review 4: the task text is counted in UTF-8 bytes like files, so non-ASCII text is not undercounted; the verdict says the estimate is no upper bound', () => {
@@ -511,21 +511,40 @@ test('review 6: the CLI evaluates the fit only when --remaining-calls is given; 
   writeFileSync(join(dir, 'tasks.json'), JSON.stringify([task({ files: [] })]));
   writeFileSync(join(dir, 'config.json'), JSON.stringify({ 'local-llm': ['true'], 'cloud-build': ['true'] }));
   const cli = (...extra) => {
-    const r = spawnSync(process.execPath, [RUNNER, '--tasks', join(dir, 'tasks.json'), '--scope', 'scripts', '--repo', 'org/repo', '--head', H0, '--config', join(dir, 'config.json'), '--root', dir, ...extra], { encoding: 'utf8' });
-    return { ...r, json: JSON.parse(r.stdout) };
+    const r = spawnSync(process.execPath, [RUNNER, '--tasks', join(dir, 'tasks.json'), '--scope', 'scripts', '--repo', 'org/repo', '--head', H0, '--config', join(dir, 'config.json'), ...extra], { encoding: 'utf8' });
+    return { ...r, json: r.stdout ? JSON.parse(r.stdout) : null };
   };
+  // (c) --root without --remaining-calls is a caller error: a root only matters to the fit.
+  const rootOnly = cli('--root', dir);
+  assert.equal(rootOnly.status, 2, `--root without the flag: exit ${rootOnly.status}`);
+  assert.match(rootOnly.stderr, /--root is only read by the decision fit/);
+  assert.equal(rootOnly.stdout, '', 'the runner was not reached');
+  // (a) no flag at all: the runner is reached with the fit omitted.
   const legacy = cli();
   assert.equal(legacy.json.fit.fits, null, 'a caller without the flag supplies no verdict: unknown, not refused and not passed');
   assert.equal(legacy.json.fit.authority, false);
   assert.doesNotMatch(legacy.json.why ?? '', /does not fit Bonsai budget/);
   assert.match(legacy.stderr, /decision fit not evaluated: --remaining-calls was not given/);
   // Given, the fit IS evaluated: a boolean verdict with the checkout's estimate.
-  const given = cli('--remaining-calls', '5');
+  // (d) control: the flag with a valid value still enforces, on the checkout under --root.
+  const given = cli('--remaining-calls', '5', '--root', dir);
   assert.equal(typeof given.json.fit.fits, 'boolean');
+  assert.equal(given.json.fit.estimate.known, true, 'the estimate was computed from the checkout');
   assert.doesNotMatch(given.stderr, /decision fit not evaluated/);
+  writeFileSync(join(dir, 'huge.mjs'), 'x'.repeat(400000));
+  writeFileSync(join(dir, 'tasks.json'), JSON.stringify([task({ files: ['huge.mjs'] })]));
+  const tooBig = cli('--remaining-calls', '5', '--root', dir);
+  assert.equal(tooBig.json.fit.fits, false);
+  assert.match(tooBig.json.fit.why, /over the Bonsai decision budget/);
+  assert.equal(tooBig.status, 3, 'with the flag, a task that does not fit ends as a hand (the hand text depends on this host; the in-process tests pin it)');
+  // A task without its lists still refuses when the check was asked for.
+  writeFileSync(join(dir, 'tasks.json'), JSON.stringify([task({ files: undefined })]));
+  assert.match(cli('--remaining-calls', '5', '--root', dir).json.fit.why, /token estimate unknown/);
+  writeFileSync(join(dir, 'tasks.json'), JSON.stringify([task({ files: [] })]));
   // Given but unreadable (blank, garbage, or the flag last): quota unknown, which is a refusal, never "omitted".
+  // (b) asked for but unreadable: never falls back to the omitted path.
   for (const bad of [['--remaining-calls', ''], ['--remaining-calls', 'many'], ['--remaining-calls']]) {
-    const r = cli(...bad);
+    const r = cli('--root', dir, ...bad);
     assert.equal(r.json.fit.fits, false, JSON.stringify(bad));
     assert.match(r.json.fit.why, /quota unknown/, JSON.stringify(bad));
     assert.equal(r.status, 3);

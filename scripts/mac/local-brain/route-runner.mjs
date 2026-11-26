@@ -723,6 +723,7 @@ export function executorsFromConfig(config) {
 //  - flag present: the fit is evaluated from the task text (task.body) and its named files (task.files,
 //    task.tests: lists of repo-relative path strings, [] when none; an absent list is unknown) under --root
 //    (default: the working directory). A blank, missing or unparseable value is quota UNKNOWN, which refuses.
+//  - --root without --remaining-calls is a caller error (exit 2): a root only matters to the fit.
 // Prints the result as JSON. Exit 0 idle or handed-to-cloud, 3 hand (the caller raises it with hand:raise).
 if (isMainModule(process.argv[1], import.meta.url)) {
   const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -742,6 +743,8 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     root = given;
   }
   const fitRequested = process.argv.includes("--remaining-calls");
+  // A root only matters to the fit, so --root without --remaining-calls is a caller error, not a no-op.
+  if (process.argv.includes("--root") && !fitRequested) { console.error("route-runner: --root is only read by the decision fit; give --remaining-calls with it, or drop --root"); process.exit(2); }
   const remainingCalls = fitRequested ? parseRemainingCalls(arg("--remaining-calls")) : undefined;
   if (!fitRequested) console.error("route-runner: decision fit not evaluated: --remaining-calls was not given (recorded as unknown, not passed)");
   const result = runNext({

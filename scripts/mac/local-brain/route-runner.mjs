@@ -99,13 +99,20 @@ export function decisionFit({ estimate, tier, budget, quota, hostVerdict } = {})
   return { fits: true, why: `fits: about ${estimate.tokens} of ${ceiling} tokens, tier ${tier}, quota ${remaining} >= ${budget.callsPerTask}, host ok`, estimate };
 }
 
+// A thrown value's text, without letting a hostile throw escape: a null-prototype object, a throwing
+// `message` getter or a throwing toString all read as "an unprintable value" (#2655 review).
+function thrownText(e) {
+  try { if (typeof e?.message === "string") return e.message; } catch { /* fall through */ }
+  try { const s = String(e); return typeof s === "string" ? s : "an unprintable value"; } catch { return "an unprintable value"; }
+}
+
 // Ask the caller's fit function (or take its precomputed verdict) for this task. A malformed verdict, an
 // inherited field, an accessor, a proxy or a throw is not a fit. Whatever the verdict says, the runner itself
 // refuses a fit while the local LLM is unavailable (operator opt-out or a starved host), so the recorded
 // verdict always agrees with whether the decision could run.
 function fitVerdict(fit, task, tier, localLlmAvailable) {
   let v;
-  try { v = typeof fit === "function" ? fit({ task, tier }) : fit; } catch (e) { return { fits: false, why: `fit check threw: ${e?.message ?? String(e)}`, estimate: null }; }
+  try { v = typeof fit === "function" ? fit({ task, tier }) : fit; } catch (e) { return { fits: false, why: `fit check threw: ${thrownText(e)}`, estimate: null }; }
   if (!v || typeof v !== "object" || Array.isArray(v) || types.isProxy(v)) return { fits: false, why: "fit verdict malformed", estimate: null };
   // Read each field ONCE, as an own DATA property (#2617 review): a getter or a proxy could answer true
   // to validation and something else to the recorded row, so neither is accepted.
@@ -128,7 +135,7 @@ function fitVerdict(fit, task, tier, localLlmAvailable) {
 
 // Why no fit verdict is admission evidence yet (review of #2617). Every reason is a gap that a bound,
 // mandatory verdict would have to close; until then the verdict is recorded and refuses, but never admits.
-const FIT_UNBOUND = "no fit producer is bound to the complete request, the current source and head, trusted quota and resource producers, and enforced limits; sizes, root and remaining calls are caller inputs, there is no model or request memory envelope, and chars/bytes / 4 + 2048 does not count the full served frame";
+const FIT_UNBOUND = "no fit producer is bound to the complete request, the current source and head, trusted quota and resource producers, and enforced limits; sizes, root and remaining calls are caller inputs, there is no model or request memory envelope; UTF-8 bytes / 4 + 2048 is a rough average, not an upper bound (Bonsai's tokenizer is unmeasured), and does not count the full served frame";
 
 /**
  * The advisory record of a fit verdict. authority is ALWAYS false: a positive verdict never admits the
@@ -138,6 +145,7 @@ const FIT_UNBOUND = "no fit producer is bound to the complete request, the curre
 export function fitAuthority(verdict, budget) {
   const gaps = [];
   if (!budget || typeof budget !== "object" || budget.measured !== true) gaps.push("the decision budget is unmeasured (measured is not true)");
+  else gaps.push(`the decision budget cites measurement ${JSON.stringify(budget.measurement)}, whose existence check-task-routing verifies for the committed table; this run does not re-read it`);
   if (verdict === undefined) {
     return { fits: null, measured: false, why: "no fit verdict supplied: the decision fit is unknown (unmeasured), not passed", estimate: null, authority: false, authorityWhy: ["no fit verdict was supplied", ...gaps, FIT_UNBOUND].join("; ") };
   }
@@ -721,7 +729,14 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const localLlmAvailable = localLlmAvailableFor({ operatorDisabled: process.argv.includes("--no-local-llm"), hostVerdict });
   if (!localLlmAvailable) console.error(`route-runner: Bonsai decisions unavailable: ${hostVerdict !== "ok" ? hostLine : "operator opt-out (--no-local-llm)"}`);
   const table = loadRoutingTable();
-  const root = arg("--root") ?? process.cwd();
+  // --root, when given, must name a path: a blank value or a missing one (the flag last, or followed by
+  // another flag) is refused, never read as "the working directory" (#2655 review).
+  let root = process.cwd();
+  if (process.argv.includes("--root")) {
+    const given = arg("--root");
+    if (typeof given !== "string" || !given.trim() || given.startsWith("--")) { console.error("route-runner: --root needs a checkout path (blank or missing value refused)"); process.exit(2); }
+    root = given;
+  }
   const remainingCalls = parseRemainingCalls(arg("--remaining-calls"));
   const result = runNext({
     tasks: JSON.parse(readFileSync(arg("--tasks"), "utf8")),

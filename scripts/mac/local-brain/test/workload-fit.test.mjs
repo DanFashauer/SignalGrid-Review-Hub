@@ -16,7 +16,9 @@ import { readRouteClaim, refName } from '../../../work-queue.mjs';
 import { mkdtempSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { estimateTokens, OUTPUT_ALLOWANCE_TOKENS } from '../../../lib/workload-estimate.mjs';
+import { estimateTokens, OUTPUT_ALLOWANCE_TOKENS, MAX_CONTEXT_TOKENS, budgetProblems } from '../../../lib/workload-estimate.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { loadRoutingTable } from '../../../lib/task-route.mjs';
 
 const table = loadRoutingTable();
@@ -220,11 +222,12 @@ test('a caller-supplied { fits: true } with no estimate is never admission, and 
   assert.equal(r.fit.authority, false);
   assert.equal(r.fit.estimate, null);
   assert.match(r.fit.authorityWhy, /the positive verdict carries no estimate/);
-  const measured = { ...table, lanes: { ...table.lanes, 'local-llm': { ...table.lanes['local-llm'], budget: { ...BUDGET, measured: true } } } };
+  const measured = { ...table, lanes: { ...table.lanes, 'local-llm': { ...table.lanes['local-llm'], budget: { ...BUDGET, measured: true, measurement: 'artifacts/bonsai-window/fixture.json' } } } };
   const m = runNext({ tasks: [task()], scope: 'scripts', table: measured, repo: 'org/repo', head: H0, executors: executors([]), fit: fitFor() });
   assert.equal(m.fit.fits, true);
   assert.equal(m.fit.authority, false, 'a measured window alone does not bind the request, source, quota and resource producers');
-  assert.doesNotMatch(m.fit.authorityWhy, /unmeasured/);
+  assert.doesNotMatch(m.fit.authorityWhy, /decision budget is unmeasured/, 'a cited measurement drops the unmeasured-budget gap');
+  assert.match(m.fit.authorityWhy, /cites measurement/);
   assert.match(m.fit.authorityWhy, /no fit producer is bound/);
 });
 
@@ -380,9 +383,120 @@ test('restore after the decision completed: same or different live verdict, the 
   }
 });
 
-test('the verdict is deterministic: the same inputs give the same fit record, with no clock or randomness', () => {
+// Same-in, same-out only. The no-clock / no-randomness claim is held by review 5a (trapped clock + planted mutants).
+test('the same inputs give the same fit record', () => {
   const a = run(task(), fitFor());
   const b = run(task(), fitFor());
   assert.deepEqual(a.fit, b.fit);
   assert.deepEqual(decisionFit(args()), decisionFit(args()));
+});
+
+// ── Landing-lane review of #2655 (head 4c8690a4) ────────────────────────────────────────────────────
+// Each test below was run against that head first and failed for its stated reason.
+
+test('review 1: an absurd or hand-flipped budget is refused at run time, not read as a fit or a measurement', () => {
+  const huge = estimateTokens({ body: 'x', files: [{ path: 'a', bytes: 400 * 1024 * 1024 }], tests: [] });
+  for (const budget of [{ ...BUDGET, contextTokens: Number.MAX_SAFE_INTEGER }, { ...BUDGET, contextTokens: MAX_CONTEXT_TOKENS + 1 }]) {
+    const v = decisionFit(args({ estimate: huge, budget }));
+    assert.equal(v.fits, false, `contextTokens ${budget.contextTokens}`);
+    assert.match(v.why, /decision budget unusable: contextTokens/);
+  }
+  assert.equal(decisionFit(args({ budget: { ...BUDGET, contextTokens: MAX_CONTEXT_TOKENS } })).fits, true, 'control: the ceiling itself is allowed');
+  // measured: true is a claim that needs a cited measurement, not a flag.
+  for (const measurement of [undefined, '', '/abs/path.json', '../x.json', 'a//b.json', 'a\\b.json', 42]) {
+    const budget = { ...BUDGET, measured: true, ...(measurement === undefined ? {} : { measurement }) };
+    assert.ok(budgetProblems(budget).some((p) => /measurement/.test(p)), `measured true with measurement ${JSON.stringify(measurement)} must be a problem`);
+    const r = run(task(), fitFor({ budget }), {});
+    assert.equal(r.status, 'hand', `measurement ${JSON.stringify(measurement)}`);
+    assert.match(r.fit.why, /measurement/);
+  }
+  assert.deepEqual(budgetProblems({ ...BUDGET, measured: true, measurement: 'artifacts/bonsai-window/run.json' }), [], 'control: a cited relative path is well-formed');
+});
+
+test('review 2: a fit check that throws an unprintable value is a hand that says it threw, never an exception out of runNext', () => {
+  const nasty = [
+    () => { throw Object.create(null); },
+    () => { throw Object.defineProperty(new Error('x'), 'message', { get() { throw new Error('getter'); } }); },
+    () => { throw { get message() { throw new Error('getter'); }, toString() { throw new Error('toString'); } }; },
+    () => { throw Symbol('s'); },
+  ];
+  for (const fit of nasty) {
+    const calls = [];
+    let r;
+    assert.doesNotThrow(() => { r = run(task(), fit, { calls }); });
+    assert.equal(r.status, 'hand');
+    assert.match(r.why, /^decision does not fit Bonsai budget: fit check threw/);
+    assert.equal(calls.length, 0);
+    assert.equal(lastForge.refs.size, 0);
+  }
+});
+
+const RUNNER = fileURLToPath(new URL('../route-runner.mjs', import.meta.url));
+test('review 3: the CLI refuses a blank or missing --root value instead of reading the working directory', () => {
+  const common = ['--tasks', 'no-such.json', '--scope', 'scripts', '--repo', 'org/repo', '--head', H0, '--config', 'no-such.json'];
+  for (const tail of [['--root', ''], ['--root'], ['--root', '   '], ['--root', '--remaining-calls']]) {
+    const r = spawnSync(process.execPath, [RUNNER, ...common, ...tail], { encoding: 'utf8' });
+    assert.equal(r.status, 2, `${JSON.stringify(tail)}: exit ${r.status}, stderr ${r.stderr}`);
+    assert.match(r.stderr, /--root needs a checkout path/);
+  }
+  // Control: a real --root gets past the root check (and then fails on the missing task file, not on --root).
+  const ok = spawnSync(process.execPath, [RUNNER, ...common, '--root', '.'], { encoding: 'utf8' });
+  assert.doesNotMatch(ok.stderr, /--root needs a checkout path/);
+});
+
+test('review 4: the task text is counted in UTF-8 bytes like files, so non-ASCII text is not undercounted; the verdict says the estimate is no upper bound', () => {
+  const cjk = '中'.repeat(10000);
+  const e = estimateTokens({ body: cjk, files: [], tests: [] });
+  assert.equal(e.parts.body, 7500, '10,000 CJK characters are 30,000 UTF-8 bytes, 7,500 at bytes/4');
+  const v = decisionFit(args({ estimate: e }));
+  assert.equal(v.fits, false, 'this text no longer fits under the 4915-token ceiling');
+  assert.equal(estimateTokens({ body: 'x'.repeat(401), files: [], tests: [] }).parts.body, 101, 'ASCII is unchanged');
+  const r = run(task(), fitFor());
+  assert.match(r.fit.authorityWhy, /not an upper bound/);
+  assert.match(r.fit.authorityWhy, /tokenizer is unmeasured/);
+});
+
+test('review 5a: the verdict reads no clock and no randomness: every pure fit function runs with the clock and RNG trapped, and a planted clock read is caught', () => {
+  const trapped = (fn) => {
+    const saved = { now: Date.now, random: Math.random, perf: globalThis.performance, D: globalThis.Date };
+    const boom = () => { throw new Error('clock or randomness read'); };
+    Date.now = boom; Math.random = boom;
+    Object.defineProperty(globalThis, 'performance', { value: { now: boom }, configurable: true, writable: true });
+    globalThis.Date = new Proxy(saved.D, { construct: boom, apply: boom });
+    try { return fn(); } finally {
+      Date.now = saved.now; Math.random = saved.random; globalThis.Date = saved.D;
+      Object.defineProperty(globalThis, 'performance', { value: saved.perf, configurable: true, writable: true });
+    }
+  };
+  const a = trapped(() => decisionFit(args()));
+  const b = trapped(() => decisionFit(args({ estimate: BIG })));
+  assert.equal(a.fits, true); assert.equal(b.fits, false);
+  assert.deepEqual(trapped(() => estimateTokens({ body: 'abc', files: [{ path: 'a', bytes: 9 }], tests: [] })), estimateTokens({ body: 'abc', files: [{ path: 'a', bytes: 9 }], tests: [] }));
+  // The fresh refusal path (verdict, authority record, hand) runs no clock either: it stops before JobState.
+  const refused = trapped(() => runManaged(controlledRoute({ tasks: [task()], scope: 'scripts', table, repo: 'org/repo', head: H0, executors: executors([]), fit: { fits: false, why: 'too big' } })));
+  assert.equal(refused.status, 'hand');
+  // The planted defect: a fit that reads the clock is caught by the trap, so the trap can fail.
+  const mutant = (x) => ({ ...decisionFit(x), checkedAt: Date.now() });
+  assert.throws(() => trapped(() => mutant(args())), /clock or randomness read/);
+  const mutantRandom = (x) => (Math.random() < 2 ? decisionFit(x) : null);
+  assert.throws(() => trapped(() => mutantRandom(args())), /clock or randomness read/);
+});
+
+test('review 5b: an accessor on estimate or why beside a plain-data fits:true is refused (the case the accessor check exists for)', () => {
+  const withGetter = (key) => {
+    const v = { fits: true };
+    if (key !== 'estimate') v.estimate = SMALL;
+    if (key !== 'why') v.why = 'trust me';
+    return Object.defineProperty(v, key, { enumerable: true, get: () => (key === 'estimate' ? SMALL : 'trust me') });
+  };
+  for (const key of ['estimate', 'why']) {
+    for (const fit of [withGetter(key), () => withGetter(key)]) {
+      const calls = [];
+      const r = run(task(), fit, { calls });
+      assert.equal(r.status, 'hand', `${key}: refused`);
+      assert.match(r.why, /accessor field/, key);
+      assert.equal(calls.length, 0);
+      assert.equal(lastForge.refs.size, 0);
+    }
+  }
 });

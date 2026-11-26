@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-26T10:40:02.944Z",
-  "result": "acted: landed #2642 at ff2670d2 (integration batch; closes #2631 #2639 #2640 #2641 #2551). No fire ran between 2026-11-24 ~04:10Z and 2026-11-26 ~10:05Z because this session was out; none is claimed. In flight H/S/O = 0/0/0, no workers dispatched this fire. Queue behind this: #2646 and #2644 (Mac ticks), #2598, #2623, #2589, #2605. Owner queue: #2617 (CodeQL 285-289 decision). Sub-brains: signalgrid-mcp #17 green, waits on the owner's secret."
+  "firedAt": "2026-11-26T13:59:05.258Z",
+  "result": "acted: landed #2648, #2651, #2652; opened draft #2650 (tick names why publication is refused; held for the Mac side because landing it needs a fresh activation). In flight H/S/O = 0/0/0, no workers dispatched. Owner queue: #2617 (CodeQL 285-289 decision, and it now needs a re-port after mainline rewrote route-runner; see its comment 7192910049). Sub-brains: signalgrid-mcp #17 green, waits on the owner's secret."
 }

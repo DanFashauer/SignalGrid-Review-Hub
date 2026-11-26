@@ -61,6 +61,10 @@ export function auditWiring({ preflight, rhYml, live, ci, routines, bench }) {
       && /Preflight NOT PASSED — \$\{inconclusive\.length\} step\(s\) INCONCLUSIVE/.test(preflight) && /process\.exit\(3\);/.test(preflight),
     "an inconclusive bench exits 3 and preflight ends NOT PASSED with exit 3 — never a pass DR-037 could count (owner ruling 2026-11-23)",
     "the bench's report mode must exit 3, its preflight step must declare inconclusiveExit: 3 (no surface), and preflight must end NOT PASSED with exit 3 on an inconclusive step");
+  check(/import \{ remeasureInconclusive \} from "\.\/lib\/preflight-remeasure\.mjs";/.test(preflight) && /if \(!failed && results\.some\(\(r\) => r\.status === "inconclusive"\)\) \{\n  const again = await remeasureInconclusive\(\{ results, steps: STEPS, run: runStep,/.test(preflight)
+      && preflight.indexOf("await remeasureInconclusive(") > preflight.indexOf("for (const step of STEPS) {") && preflight.indexOf("await remeasureInconclusive(") < preflight.indexOf("── preflight summary ──"),
+    "preflight re-measures an INCONCLUSIVE step once, after every other step, with the identical runner (exit 0 → ok, 3 again → NOT PASSED exit 3, else FAILED)",
+    "preflight must call remeasureInconclusive({ results, steps: STEPS, run: runStep, … }) after its step loop and before the summary, only when nothing failed");
   const benchPf = preflight.split("\n").filter((l) => l.includes('"bench:decision-throughput"'));
   check(benchPf.length > 0 && benchPf.every((l) => l.includes('"--host-starved=report"')),
     "preflight passes --host-starved=report to the throughput bench",
@@ -92,6 +96,8 @@ if (process.argv.includes("--self-test")) {
     ["planted: bench self-test list without the disposition cases fails", bad({ ...real, bench: real.bench.replace("...starvedDispositionSelfTest()", "...[]") }) === 1],
     ["planted: bench report mode exiting 0 fails (an inconclusive must never read as a pass)", bad({ ...real, bench: real.bench.replace("process.exitCode = 3;", "process.exitCode = 0;") }) === 1],
     ["planted: preflight bench step without inconclusiveExit fails", bad({ ...real, preflight: real.preflight.replace("    inconclusiveExit: 3,\n", "") }) === 1],
+    ["planted: preflight without the post-run re-measure fails", bad({ ...real, preflight: real.preflight.replace("const again = await remeasureInconclusive(", "const again = await Promise.resolve(") }) === 1],
+    ["planted: preflight re-measuring with a different runner than the loop fails", bad({ ...real, preflight: real.preflight.replace("run: runStep,", "run: otherRunner,") }) === 1],
     ["planted: CI bench without --host-starved=report fails", bad({ ...real, ci: real.ci.replace("--seconds=2 --host-starved=report", "--seconds=2") }) === 1],
     ["planted: preflight bench without --host-starved=report fails", bad({ ...real, preflight: real.preflight.replace(', "--host-starved=report"]', "]") }) === 1],
   ];

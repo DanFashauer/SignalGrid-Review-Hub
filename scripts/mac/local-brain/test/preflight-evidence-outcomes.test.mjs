@@ -11,6 +11,8 @@ import vm from "node:vm";
 import ts from "typescript";
 import { performance } from "node:perf_hooks";
 import { classifyStep, playwrightFailureSummary, readStepReports } from "../../../lib/preflight-verdict.mjs";
+import { remeasureInconclusive } from "../../../lib/preflight-remeasure.mjs";
+import { freeE2ePorts } from "../../../lib/e2e-ports.mjs";
 import { checkOutcome } from "../../../raised-hands.mjs";
 import { registeredSteps, registeredProofs, stepSourceDigest } from "../../../check-launch-proof-bindings.mjs";
 import { evidenceDimension } from "../../../check-readiness-figure.mjs";
@@ -24,6 +26,13 @@ const loopStart = source.indexOf("for (const step of STEPS) {");
 const loopEnd = source.indexOf('\nconsole.log("\\n── preflight summary', loopStart);
 assert(loopStart > 0 && loopEnd > loopStart);
 const loop = source.slice(loopStart, loopEnd);
+// The loop and the post-run re-measure share ONE step runner and its failure capture, defined above the
+// `--list-steps` block. Execute those real functions with the loop; never a copy of their bodies.
+const runnerStart = source.indexOf("// Runs ONE step's command.");
+const runnerEnd = source.indexOf("// `--list-steps` prints the list", runnerStart);
+assert(runnerStart > 0 && runnerEnd > runnerStart && runnerEnd < loopStart);
+const runner = source.slice(runnerStart, runnerEnd);
+for (const name of ["runStep", "retainFailure", "echoBenchRecords", "diagnosticsDirectory"]) assert.match(runner, new RegExp(`^(async )?function ${name}\\(`, "m"), `the shared runner must define ${name}`);
 const projection = /JSON\.stringify\(STEPS\.map\([^\n]+\)\)\s*\+/.exec(source)?.[0].replace(/\s*\+$/, "");
 assert(projection, "actual metadata producer must exist");
 const emitStart = emitter.indexOf("proofs: (() => {");
@@ -69,13 +78,14 @@ async function produce(steps, { execute = spawnSync, admit = () => {}, role = "o
     roleOf: () => role, gitHead: () => "fixture-head",
     ...fixtureFs, join, Buffer, playwrightFailureSummary, ...filesystem,
     classifyStep, performance, ensureCloudQualificationLease: admit,
+    remeasureInconclusive, remeasureEvidence: [], freeE2ePorts,
     // Only this deterministic Node fixture runs. No full entrypoint or benchmark worker.
     spawnSync: execute, process: { env: {}, stdout: { write: () => {} } },
     console: { log: (...args) => output.push(args.join(" ")), error: (...args) => output.push(args.join(" ")) },
   };
   try {
     const c = vm.createContext(context);
-    await vm.runInContext(`(async()=>{${loop}})()`, c, { timeout: 1000 });
+    await vm.runInContext(`(async()=>{${runner}\n${loop}})()`, c, { timeout: 1000 });
     const parent = join(own, "scripts/playwright-report");
     const captures = existsSync(parent) && statSync(parent).isDirectory() ? readdirSync(parent).map((dir) => {
       const path = join(parent, dir);

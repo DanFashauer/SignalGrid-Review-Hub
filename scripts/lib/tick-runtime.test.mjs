@@ -32,7 +32,7 @@ function tree(root) {
     cpSync(join(repo, "scripts/lib/scratch-git.mjs"), join(canonical, "scripts/lib/scratch-git.mjs"));
     cpSync(join(repo, "scripts/lib/is-main.mjs"), join(canonical, "scripts/lib/is-main.mjs"));
     cpSync(join(repo, "scripts/lib/lane-attempt-store.mjs"), join(canonical, "scripts/lib/lane-attempt-store.mjs"));
-    for (const rel of ["scripts/check-lane-messages.mjs", "scripts/lane-message.mjs", "scripts/lib/lane-identity.mjs", "scripts/check-raised-hands.mjs", "scripts/lib/raised-hand-kinds.mjs"]) {
+    for (const rel of ["scripts/check-lane-messages.mjs", "scripts/lane-message.mjs", "scripts/lib/lane-identity.mjs", "scripts/check-raised-hands.mjs", "scripts/lib/raised-hand-kinds.mjs", "scripts/lib/tick-stall-probes.mjs", "scripts/lib/brain-activation-check.mjs"]) {
       mkdirSync(dirname(join(canonical,rel)), { recursive: true }); cpSync(join(repo,rel),join(canonical,rel));
     }
     for (const rel of ["artifacts/lane-messages/acks", "artifacts/raised-hands", "docs/agent"]) {

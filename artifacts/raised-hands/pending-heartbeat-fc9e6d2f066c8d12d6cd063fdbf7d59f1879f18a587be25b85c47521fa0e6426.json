@@ -7,6 +7,9 @@
   "need": "Cloud lane: inspect the current source, protected PR checks and findings. Preserve the original attempt as readback-only; this separate uncertainty notice grants no execution, landing or retry authority.",
   "whoCanUnblock": "cloud lane",
   "domain": "lane",
-  "status": "open",
-  "routedTo": null
+  "status": "resolved",
+  "routedTo": null,
+  "resolvedAt": "2026-11-26T22:26:30.985Z",
+  "resolvedBy": "cloud",
+  "resolution": "Cloud inspected the public side at 2026-11-26T22:26Z, as asked, this time listing remote branches as well as pull requests. The Mac tick heartbeat fired 21:56:27Z was pushed as lane/mac-mail-20261126-215627Z-1555ae5e3a7b at 814fea94, opened as #2664, passed its gating check on that exact head (run 140193326146) with zero review threads, and was merged at that same head at 22:11Z (merge bbfdd39a); no base merge was needed, so the original pushed commit is the merged head. This hand was raised at 22:14:06Z, three minutes after that merge. Every lane/mac-mail-* and mac/* branch dated 2026-11-26 is an ancestor of SignalGrid_Alpha; none is unlanded and none lacks a pull request. The private evidence reference cannot be read from here, so which attempt it names is not confirmed; nothing was retried or replayed. Pattern for the Mac side: this is the third such notice today (15:29Z, 16:54Z, 22:14Z). The first and third followed heartbeats that had landed; the second followed the 16:38Z heartbeat, which was pushed without a pull request and landed later through #2660. The readback that raises them runs in the installed tick runtime; mainline cannot change it until scripts/mac/install-launchd.sh is run again on the Mac."
 }

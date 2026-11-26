@@ -7,6 +7,9 @@
   "need": "Cloud lane: inspect the current source, protected PR checks and findings. Preserve the original attempt as readback-only; this separate uncertainty notice grants no execution, landing or retry authority.",
   "whoCanUnblock": "cloud lane",
   "domain": "lane",
-  "status": "open",
-  "routedTo": null
+  "status": "resolved",
+  "routedTo": null,
+  "resolvedAt": "2026-11-26T17:07:20.154Z",
+  "resolvedBy": "cloud",
+  "resolution": "Cloud inspected the public side at 2026-11-26T17:07Z, as asked. Every Mac lane PR opened since 2026-11-23 is merged into SignalGrid_Alpha; none is open. The two Mac heartbeat PRs that waited longest are #2639 (opened 2026-11-24T00:48Z) and #2641 (opened 2026-11-24T02:59Z): both sat about 58 hours while the cloud steward session was out and both landed on 2026-11-26T10:39Z inside integration #2642 (merge ff2670d2), not by their own merge button, so their PR pages show merged with the integration as the carrier. Today's heartbeats landed at 12:03Z (#2649; merged after a base merge, so the PR head 50f9b694 differs from the original pushed head 5757bd67, which is an ancestor of mainline) and 14:29Z (#2654, original head 00b7ea43, an ancestor of mainline). The private evidence reference cannot be read from here, so which original attempt it names is not confirmed; nothing was retried, replayed or re-delivered. The tick's rule raises this notice for an original pending at least one hour or with a failed check: the 58-hour wait above is the only such case visible publicly, and it is over."
 }

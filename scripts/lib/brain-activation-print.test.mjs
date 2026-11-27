@@ -119,9 +119,12 @@ test("CLI: --self-test passes off CI on any OS", () => {
   assert.match(r.stdout, /^self-test: ok/);
 });
 
-test("CLI: a non-macOS machine is refused", { skip: process.platform === "darwin" ? "this is macOS" : false }, () => {
+// Never skipped: the shared regression runner counts a skipped test as a test that did not pass. On every OS
+// this incomplete invocation exits 2 with nothing on stdout; off macOS the refusal is the platform one.
+test("CLI: an incomplete invocation is refused on every OS, and off macOS the refusal names the Mac", () => {
   const r = cli(GOODARGS.slice(0, 1));
-  assert.equal(r.status, 2); assert.equal(r.stdout, ""); assert.match(r.stderr, /belongs to the Mac/);
+  assert.equal(r.status, 2, r.stderr); assert.equal(r.stdout, "");
+  if (process.platform !== "darwin") assert.match(r.stderr, /belongs to the Mac/);
 });
 
 test("CLI: bad --id, bad / future / fractional / hour-24 --not-before and a bad or misplaced digest are refused with empty stdout", () => {

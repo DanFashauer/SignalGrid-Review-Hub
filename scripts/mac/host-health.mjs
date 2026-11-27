@@ -35,6 +35,8 @@ export const SWAP_CRITICAL_SHARE = 0.8;
  * filled it has gone: on 2026-11-27T03:42Z the Mac read 46% free with 6.1 of 7.0 GiB swap used,
  * twice in 45 minutes, and every build was skipped. At or above this line the swap figure is
  * still reported in the plain line and --json, and does not raise the verdict.
+ * The 40 is as unmeasured as the 80% it qualifies: it comes from two readings on one day, and nothing
+ * ties it to the size of the model a build loads. The heartbeat tag "swap>=80%" now also implies free < 40%.
  */
 export const SWAP_STALE_FREE_PCT = 40;
 /** Chrome holding more than this share of physical memory is a runaway (the relaunch loop). */
@@ -96,7 +98,9 @@ export function parseChrome(text) {
 export function judge({ platform, freePct, swap, chrome, memBytes }) {
   const reasons = [];
   if (platform !== "darwin") return { verdict: "unknown", reasons: [`not macOS (${platform}): host memory not measured`] };
-  if (freePct === null || freePct === undefined) return { verdict: "unknown", reasons: ["memory_pressure unreadable: free memory unknown"] };
+  // Anything that is not a finite number in 0..100 is unreadable. No live caller can pass one (parseFreePct
+  // returns an integer or null), but a NaN would compare false against every threshold below and read ok.
+  if (typeof freePct !== "number" || !Number.isFinite(freePct) || freePct < 0 || freePct > 100) return { verdict: "unknown", reasons: ["memory_pressure unreadable: free memory unknown"] };
   let verdict = "ok";
   const raise = (v, why) => {
     const rank = { ok: 0, pressure: 1, critical: 2 };
@@ -198,7 +202,8 @@ function selfTest() {
     ["swap at 80% of total is critical while free memory is under the stale-swap line", judge({ platform: "darwin", freePct: 39, swap: { totalBytes: 4 * GiB, usedBytes: 3.5 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "critical"],
     ["the 2026-11-27 reading (46% free, 6.1 of 7.0G swap) is ok, and its tick line is exactly host=ok", (() => { const r = judge({ platform: "darwin", freePct: 46, swap: { totalBytes: 7 * GiB, usedBytes: 6.1 * GiB }, chrome: { procs: 12, rssBytes: 0.6 * GiB }, memBytes: 2 * G8 }); return r.verdict === "ok" && tickSummary(r) === "host=ok"; })()],
     ["the stale-swap line is a boundary: 40% free is not raised, 39% is", judge({ platform: "darwin", freePct: 40, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "ok" && judge({ platform: "darwin", freePct: 39, swap: { totalBytes: 4 * GiB, usedBytes: 3.2 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "critical"],
-    ["full swap never rescues low free memory: 15% free stays pressure, 5% stays critical", judge({ platform: "darwin", freePct: 15, swap: { totalBytes: 4 * GiB, usedBytes: 0 }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "pressure" && judge({ platform: "darwin", freePct: 5, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "critical"],
+    ["a free-memory value that is not a finite number in 0..100 is unknown, never ok, even with swap full", [NaN, "46", "abc", Infinity, 101, -1].every((f) => judge({ platform: "darwin", freePct: f, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "unknown")],
+    ["full swap with 25% free (above the pressure line, under the stale-swap line) is critical", judge({ platform: "darwin", freePct: 25, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "critical"],
     ["a Chrome relaunch storm (> 25% of RAM) is pressure even with free memory showing", (() => { const c = parseChrome(ps(40, 65536)); const r = judge({ platform: "darwin", freePct: 30, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: c, memBytes: G8 }); return r.verdict === "pressure" && /Chrome holds 2\.5G in 40 processes/.test(r.reasons.join()); })()],
     ["unreadable free memory is unknown (refuse, exit 4), never ok", (() => { const r = judge({ platform: "darwin", freePct: null, swap: null, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }); return r.verdict === "unknown" && EXIT[r.verdict] === 4; })()],
     ["not macOS is unknown, never ok", judge({ platform: "linux", freePct: 90, swap: null, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "unknown"],

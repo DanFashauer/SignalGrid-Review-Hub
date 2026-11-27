@@ -75,6 +75,18 @@ cloud's, the third is a sim request the tick runs.
 **What the owner does, once:** on the Mac, `bash scripts/mac/install-launchd.sh`.
 Then nothing — `bash scripts/mac/install-launchd.sh --status` shows it running.
 
+**Turning unattended publication back on (owner, on the Mac).** The tick publishes only while
+the private `activation.json` pins the exact bytes of the publisher, the tick and its listed
+dependencies. Re-installing the tick changes those files, and so does any later landing that
+touches one of them; either makes the existing file stale. In this order: (1) from the canonical
+checkout, `bash scripts/mac/install-launchd.sh`; (2) `pnpm run brain:activation-print -- --id <name> --not-before <UTC time>`,
+which reads the installed runtime, prints the current verdict and the file that would match, and
+writes nothing; (3) review it, then run the one command it prints to write the file; (4) re-seal
+the custody anchor to the printed digest (the printer cannot do this); (5)
+`pnpm run brain:activation-check` must say pins current. The tick still checks the anchor and the
+reviewed-job list on its own. Writing the file is the owner's decision, not the printer's, and a
+later change to any pinned file makes it stale again, so repeat from step 2 (and 4).
+
 **The build tick (DR-050 placement, DR-060 delegation; owner reaffirmed 2026-10-21).**
 The owner asked on October 21, 2026 to adapt and run the workers with available local,
 Codex and Claude resources. This worker authorization does not adopt the pending

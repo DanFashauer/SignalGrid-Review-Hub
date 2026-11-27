@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { windowJobLines, brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
+import { brainStateLine, brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const known = new Set(["preflight.mjs", "ci-host-verification.sh", "lane-tick.sh"]);
@@ -51,6 +51,7 @@ test("on a machine with no tick installed every line degrades to a stated unknow
       "brain=no-reply (nothing answered on the local brain status address)",
       "host-numbers=unreadable",
       "window=unreadable (no hold subject with an issue number and a window id)",
+      "brain-state=no-reply",
     ]);
     assert.ok(lines.every((l) => !l.includes(home)));
   } finally { rmSync(home, { recursive: true, force: true }); }
@@ -107,64 +108,42 @@ test("the host numbers line carries only the three measurements, and an unexpect
   for (const bad of ["host=ok", "", null, "host=ok free=41% swap=/Users/x chrome=1p/0.1G", "free=41% swap=1.0/2.0G chrome=1p/0.1G", "host=ok free=41% swap=1.0/2.0G chrome=1p/0.1G trailing"]) assert.equal(hostNumbersLine(bad), "host-numbers=unreadable");
 });
 
-test("the open window's job is reported coarsely: tokens and state words, never paths or free text", () => {
-  const id = "146d4883be3e49170dbc1762";
-  const reply = JSON.stringify({ coordinator: { jobs: [
-    { id, issue: 2690, status: "review", blocked_reason: "no admitted /Users/x coding capacity", worktree: "/Users/x/secret", prompt: "long private text", updated_at: "2026-11-27T17:20:00Z", attempts: 2 },
-    { id: "ffff", issue: 1, status: "done" },
-  ] } });
-  const lines = windowJobLines([["-api-brain", reply], ["-api-jobs", null], ["-api-x", "{bad"]], { windowId: id, issue: 2690 });
-  const job = lines.find((l) => l.startsWith("window-job in -api-brain:"));
-  assert.match(job, /status=review/);
-  assert.match(job, /attempts=2/);
-  assert.match(job, /blocked_reason="no admitted <x> coding capacity"/);
-  assert.match(job, /updated_at=2026-11-27T17:20:00Z/);
-  assert.match(job, /worktree=<text 15>/);
-  assert.match(job, /prompt=<text 17>/);
-  assert.ok(lines.every((l) => !l.includes("/Users") && !l.includes("private")));
-  assert.ok(lines.includes("brain-endpoint -api-jobs=no-reply"));
-  assert.ok(lines.includes("brain-endpoint -api-x=unparseable"));
-  assert.deepEqual(windowJobLines([["-a", JSON.stringify({ a: 1 })]], { windowId: id, issue: 2690 }).at(-1), "window-job in -a: not found");
+test("the brain-state line copies nothing out of the reply: closed-list words, small counts and booleans only", () => {
+  const reply = JSON.stringify({
+    coordinator: { active_job: null },
+    operations: { build: { state: "failed", result: "state_budget" }, activity: "audit", host_reserved: true, next_build_retry_seconds: 300 },
+    intake: { idle_refile: { status: "hold_not_released" }, ready_issues: { ready_observed: 22, status: "idle" } },
+    background: { audit_active: true, review_active: false, publication_active: false },
+    engine: { model_ready: true },
+    cloud: { providers: { claude: { eligible: true }, codex: { eligible: false } } },
+  });
+  assert.equal(brainStateLine(reply), "brain-state active-job=none build=failed build-result=state_budget activity=audit host-reserved=true retry-seconds=300 refile=hold_not_released ready-issues=22 ready-status=idle audit-active=true review-active=false publication-active=false model-ready=true claude-eligible=true codex-eligible=false");
+  assert.equal(brainStateLine(null), "brain-state=no-reply");
+  assert.equal(brainStateLine("{bad"), "brain-state=unparseable-reply");
+  assert.equal(brainStateLine("[]"), "brain-state=unparseable-reply");
 });
 
-const ghp = "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
-const hex64 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-const leakFixture = () => {
-  const id = "146d4883be3e49170dbc1762";
-  return { id, reply: JSON.stringify({
-    coordinator: {
-      active_job: { id, issue: 2690, status: "review", blocked_reason: "waiting for host free 41% attempts 2 at /Users/dfashauer/p", error: `Authorization: Bearer ${ghp} rejected`,
-        token: ghp, api_key: "sk-ant-api03-abc", sha256: hex64, value: hex64, message: "/Users/dfashauer/secret/notes.md", user: "dfashauer", host: "dans-mac.local", repo: "dfashauer/signalgrid", owner_email: "dan@example.com",
-        Meeting_with_Dr_Smith: "yes", link: "https://github.com/dfashauer/private/pull/1", short_token: ghp.slice(0, 40), updated_at: "2026-11-27T17:20:00Z", attempts: 2 },
-    },
-    background: { state: "idle", note: "Dr Smith patient file", reason: `deadbeef ${hex64} ${ghp}` },
-    engine: { status: "ok", detail: { reason: "free text that must not show", stage: "running" } },
-    background_events: [{ at: "2026-11-27T17:00:00Z", kind: "tick", message: `ran /Users/dfashauer/x with ${ghp} ok 3 times`, user: "dfashauer" }],
-  }) };
-};
-const LEAKS = [ghp, ghp.slice(0, 40), "sk-ant", hex64, "Bearer", "/Users", "dfashauer", "dans-mac", "example.com", "Meeting_with_Dr_Smith", "Dr Smith", "github.com", "signalgrid", "secret", "notes.md", "must not show"];
-
-test("a crafted reply leaks no token, hash, path, identity, key name or free text, while the plain facts still print", () => {
-  const { id, reply } = leakFixture();
-  const lines = windowJobLines([["-api-brain", reply]], { windowId: id, issue: 2690 });
-  const all = lines.join("\n");
-  for (const bad of LEAKS) assert.ok(!all.includes(bad), `leaked ${bad}:\n${all}`);
-  assert.ok(!lines.some((l) => /[A-Za-z0-9]{25,}/.test(l.replace(id, ""))), "no long identifier-shaped run survives");
-  const job = lines.find((l) => l.startsWith("window-job in -api-brain:"));
-  assert.match(job, /status=review/);
-  assert.match(job, /attempts=2/);
-  assert.match(job, /updated_at=2026-11-27T17:20:00Z/);
-  assert.match(job, /blocked_reason="waiting for host free 41% attempts 2 at <x>"/);
-  assert.match(job, /error="<x> <x> <x> rejected"/);
-  assert.match(job, /<key>=yes/);
-  assert.ok(lines.some((l) => l.includes("brain-state -api-brain.background_events[]: at=2026-11-27T17:00:00Z kind=tick message=\"ran <x> with <x> ok 3 times\"")));
-  assert.ok(lines.some((l) => /api-brain\.engine: detail\.reason=<text 28> detail\.stage=running status=ok/.test(l)));
-  assert.ok(!lines.some((l) => /detail\.reason="/.test(l)), "a fixed subtree never shows reason text");
+test("a hostile reply cannot put a secret, a name, a hash, a path or free text on the brain-state line", () => {
+  const secrets = ["hunter2", "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8", "sk_live_abc123", "dfashauer", "private-repo", "dan-divorce-notes",
+    "e3b0c44298fc1c149afb", "sha-e3b0c44298fc1c14", "summarize my therapy notes", "Users?dan", "555 123 4567", "divorce_lawyer_call"];
+  const s = (i) => secrets[i % secrets.length];
+  const reply = JSON.stringify({
+    coordinator: { active_job: { id: s(0), token: s(1), divorce_lawyer_call: true, pid: 4242 } },
+    operations: { build: { state: s(0), result: s(2) }, activity: s(3), host_reserved: s(4), next_build_retry_seconds: 5551234567, pid: 4242 },
+    intake: { idle_refile: { status: s(5) }, ready_issues: { ready_observed: s(6), status: s(8) } },
+    background: { audit_active: s(7), review_active: 1, publication_active: null, message: s(8) },
+    engine: { model_ready: s(9), model: s(4) },
+    cloud: { providers: { claude: { eligible: s(10), account: s(3) }, codex: { eligible: [true] } } },
+    [s(11)]: s(0), notes: [{ body: s(8), value: s(0) }],
+  });
+  const line = brainStateLine(reply);
+  assert.equal(line, "brain-state active-job=present build=other build-result=other activity=other host-reserved=unknown retry-seconds=unknown refile=other ready-issues=unknown ready-status=other audit-active=unknown review-active=unknown publication-active=unknown model-ready=unknown claude-eligible=unknown codex-eligible=unknown");
+  for (const secret of [...secrets, "4242", "5551234567"]) assert.ok(!line.includes(secret), secret);
 });
 
-test("mutant guard: the credential-prefix refusal is what keeps a short token from printing", () => {
-  // A word-shaped credential must not pass as a state word or a reason token.
-  const lines = windowJobLines([["-a", JSON.stringify({ issue: 2690, a: "sk-abcdefghij", b: "ghp_abcdefghijk", status: "sk-lowercase-word" })]], { issue: 2690 });
-  const all = lines.join("\n");
-  assert.ok(!all.includes("sk-abcdefghij") && !all.includes("ghp_abcdefghijk") && !all.includes("sk-lowercase-word"), all);
+test("a field reached only through a prototype is not read", () => {
+  const reply = '{"operations":{"__proto__":{"activity":"audit"}},"coordinator":{}}';
+  const line = brainStateLine(reply);
+  assert.match(line, /active-job=unknown/);
+  assert.match(line, / activity=unknown /);
 });

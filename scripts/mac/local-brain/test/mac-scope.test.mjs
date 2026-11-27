@@ -13,7 +13,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { classifyMacScope, decide, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE } from "../../mac-scope.mjs";
+import { classifyMacScope, decide, deriveExecuted, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE } from "../../mac-scope.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..", "..", "..");
@@ -21,7 +21,9 @@ const WORKFLOW = process.env.WORKFLOW_PATH || join(ROOT, ".github", "workflows",
 
 // ───────────────────────── Part 1: the pure function ─────────────────────────
 const f = (filename, extra = {}) => ({ filename, status: "modified", ...extra });
-const judge = (files, changedFiles = files?.length) => classifyMacScope({ files, changedFiles });
+// A small executed-set fixture: one gate script, one imported helper, one workspace package.
+const EXECUTED = { files: ["scripts/check-shell.mjs", "scripts/some-gate.mjs", "tools/helper.mjs"], dirs: ["lib/signalgrid-core/"] };
+const judge = (files, changedFiles = files?.length, executed = EXECUTED) => classifyMacScope({ files, changedFiles, executed });
 
 test("each sensitive pattern alone is sensitive", () => {
   for (const [path, pattern] of [
@@ -34,6 +36,20 @@ test("each sensitive pattern alone is sensitive", () => {
     ["tool.sh", "*.sh"],
     [".github/workflows/mac-runner-auto.yml", ".github/workflows/mac-*.yml"],
     [".github/workflows/mac-lane.yml", ".github/workflows/mac-*.yml"],
+    // the widened set (landing-lane review of #2671): what the slices run, not only the issue's five
+    ["scripts/preflight.mjs", "scripts/preflight.mjs"],
+    ["scripts/lib/preflight-slice.mjs", "scripts/lib/**"],
+    ["scripts/lib/is-main.mjs", "scripts/lib/**"],
+    ["package.json", "install/runtime input"], ["artifacts/api-server/package.json", "install/runtime input"],
+    ["pnpm-lock.yaml", "install/runtime input"], ["pnpm-workspace.yaml", "install/runtime input"],
+    [".nvmrc", "install/runtime input"], [".node-version", "install/runtime input"], [".npmrc", "install/runtime input"],
+    [".githooks/pre-push", ".githooks/**"],
+    ["tools/run.bash", "shell / Apple build input"], ["tools/run.zsh", "shell / Apple build input"], ["tools/Do.command", "shell / Apple build input"],
+    ["apps/Thing/View.swift", "shell / Apple build input"], ["apps/project.yml", "install/runtime input"], ["apps/x.xcconfig", "shell / Apple build input"],
+    ["apps/Info.plist", "shell / Apple build input"], ["apps/x.entitlements", "shell / Apple build input"],
+    ["scripts/check-shell.mjs", "file a preflight step executes"], ["tools/helper.mjs", "file a preflight step executes"],
+    ["lib/signalgrid-core/src/a.ts", "workspace package a preflight step uses"],
+    ["bin/runme", "extensionless file (may be a script)"], ["Makefile", "extensionless file (may be a script)"],
   ]) {
     const v = judge([f(path)]);
     assert.equal(v.sensitive, true, path);
@@ -43,9 +59,10 @@ test("each sensitive pattern alone is sensitive", () => {
 
 test("near misses are not sensitive", () => {
   for (const path of [
-    "docs/README.md", "lib/signalgrid-core/src/index.ts", "scripts/preflight.mjs", "artifacts/api-server/src/app.ts",
-    "scripts/macOS-notes.md", "scripts/machine/x.mjs", "nativeish/x.ts", "validate-sim-macos.shx", "docs/sh",
-    ".github/workflows/review-hub-ci.yml", ".github/workflows/macro.yml.txt", ".github/workflows/mac-x/nested.yml", "scripts/mac", "mac-lane.yml",
+    "docs/README.md", "docs/LICENSE", "docs/agent/LOOP.md", "artifacts/lane-messages/m.json", "artifacts/agent-heartbeats/h.json", "artifacts/raised-hands/r.md",
+    "artifacts/sim-results/x.json", "lib/other/src/index.ts", "scripts/some-unrun-tool.mjs", "scripts/preflight.mjs.bak",
+    "scripts/macOS-notes.md", "scripts/machine/x.mjs", "nativeish/x.ts", "validate-sim-macos.shx", "docs/sh", "scripts/shell.md",
+    ".github/workflows/review-hub-ci.yml", ".github/workflows/macro.yml.txt", ".github/workflows/mac-x/nested.yml", "mac-lane.yml",
   ]) {
     const v = judge([f(path)]);
     assert.equal(v.sensitive, false, `${path}: ${v.reason}`);
@@ -71,6 +88,9 @@ test("unreadable or ambiguous input is sensitive, never not-applicable", () => {
     "null input": null,
     "undefined input": undefined,
     "string input": "docs/a.md",
+    "executed set absent": { files: [f("docs/a.md")], changedFiles: 1 },
+    "executed set empty": { files: [f("docs/a.md")], changedFiles: 1, executed: { files: [], dirs: [] } },
+    "executed set malformed": { files: [f("docs/a.md")], changedFiles: 1, executed: { files: "x", dirs: [] } },
     "files not an array": { files: "docs/a.md", changedFiles: 1 },
     "files null (API error)": { files: null, changedFiles: 1 },
     "files an object (API error body)": { files: { message: "Bad credentials" }, changedFiles: 1 },
@@ -91,7 +111,8 @@ test("unreadable or ambiguous input is sensitive, never not-applicable", () => {
     "previous path not a string": { files: [f("docs/b.md", { status: "renamed", previous_filename: 5 })], changedFiles: 1 },
     "previous path empty": { files: [f("docs/b.md", { status: "renamed", previous_filename: "" })], changedFiles: 1 },
   };
-  for (const [name, input] of Object.entries(cases)) {
+  for (const [name, raw] of Object.entries(cases)) {
+    const input = raw && typeof raw === "object" && !name.startsWith("executed set") ? { executed: EXECUTED, ...raw } : raw;
     const v = classifyMacScope(input);
     assert.equal(v.sensitive, true, name);
     assert.notEqual(v.reason, NOT_APPLICABLE_TEXT, name);
@@ -128,12 +149,35 @@ test("matching is case-insensitive (the Mac filesystem is)", () => {
   for (const path of ["Native/x.swift", "SCRIPTS/MAC/x.mjs", "Validate-Sim-macOS.sh", "docs/RUN.SH"]) assert.equal(judge([f(path)]).sensitive, true, path);
 });
 
+test("the derived set: every file preflight executes classifies sensitive, a planted gap is caught, and a classifier edit cannot be exempt", () => {
+  const real = deriveExecuted(ROOT);
+  assert.ok(real.files.length > 100, `derived ${real.files.length} files`);
+  for (const must of ["scripts/preflight.mjs", "scripts/check-shell.mjs", "scripts/mac/build-tick-stages.mjs", "scripts/lib/preflight-slice.mjs"]) assert.ok(real.files.includes(must), `${must} is derived`);
+  // The GATE: nothing STEPS names, nor its static imports, may classify not-applicable.
+  const exempt = real.files.filter((p) => !classifyMacScope({ files: [f(p)], changedFiles: 1, executed: real }).sensitive);
+  assert.deepEqual(exempt, [], "executed files classified not-applicable");
+  // Planted control: with the derivation withheld (a fixture that lacks the gate), a plain gate file IS exempt,
+  // so the loop above can fail. scripts/check-shell.mjs is matched by no static pattern.
+  const withheld = { files: ["scripts/preflight.mjs"], dirs: [] };
+  assert.equal(classifyMacScope({ files: [f("scripts/check-shell.mjs")], changedFiles: 1, executed: withheld }).sensitive, false, "control: without the derived set the gate file is exempt");
+  assert.equal(classifyMacScope({ files: [f("scripts/check-shell.mjs")], changedFiles: 1, executed: real }).sensitive, true);
+  // A PR that edits the classifier, what it imports, or the workflow is sensitive by construction.
+  for (const p of ["scripts/mac/mac-scope.mjs", "scripts/lib/is-main.mjs", ".github/workflows/mac-runner-auto.yml", "scripts/mac/local-brain/test/mac-scope.test.mjs"]) {
+    assert.equal(classifyMacScope({ files: [f(p)], changedFiles: 1, executed: real }).sensitive, true, p);
+  }
+  // Documents and lane records stay exempt: the benefit of the change survives.
+  assert.equal(classifyMacScope({ files: [f("docs/x.md"), f("artifacts/lane-messages/a.json")], changedFiles: 2, executed: real }).sensitive, false);
+});
+
 test("decide(): a throwing fetch, a string count and output lines fail closed", () => {
-  const boom = decide({ fetchFiles: () => { throw new Error("HTTP 502"); }, changedFiles: "1" });
+  const derive = () => EXECUTED;
+  const boom = decide({ fetchFiles: () => { throw new Error("HTTP 502"); }, changedFiles: "1", derive });
   assert.equal(boom.sensitive, true);
-  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1" }).sensitive, false, "the workflow passes the count as a string");
-  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "" }).sensitive, true);
-  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: undefined }).sensitive, true);
+  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive }).sensitive, false, "the workflow passes the count as a string");
+  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "", derive }).sensitive, true);
+  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: undefined, derive }).sensitive, true);
+  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive: () => { throw new Error("no preflight"); } }).sensitive, true, "a derivation failure is sensitive");
+  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive: () => ({ files: [], dirs: [] }) }).sensitive, true, "an empty derived set is sensitive");
   assert.equal(outputLines({ sensitive: true, reason: "a\nb\r\nc" }), "sensitive=true\nreason=a b c\n");
 });
 
@@ -259,7 +303,7 @@ function properties(workflowText) {
   const bad = [];
   const expect = (name, cond) => { if (!cond) bad.push(name); };
   const attempt = (name, fn) => { try { fn(); } catch (e) { bad.push(`${name}: ${e.message}`); } };
-  const docs = [f("docs/a.md"), f("lib/core/x.ts")];
+  const docs = [f("docs/a.md"), f("docs/b.md"), f("artifacts/lane-messages/m.json")];
   const sens = [f("docs/a.md"), f("scripts/mac/x.mjs")];
 
   attempt("not-applicable branch", () => {
@@ -276,7 +320,7 @@ function properties(workflowText) {
   });
   for (const [name, input] of Object.entries({
     "gh API error": { files: docs, ghFails: true },
-    "truncated list (count says 3, got 2)": { files: docs, changedFiles: 3 },
+    "truncated list (one fewer entry than the PR changed)": { files: docs, changedFiles: docs.length + 1 },
     "unknown count": { files: docs, changedFiles: "" },
     "full page": { files: Array.from({ length: PAGE_SIZE }, (_, i) => f(`docs/d${i}.md`)) },
     "scope job itself failed": { files: docs, scopeFails: true },
@@ -316,6 +360,9 @@ function properties(workflowText) {
     expect("the aggregate keeps its name", agg.includes("name: PR — Mac-only checks (full-clone provenance, preflight on macOS)"));
     expect("the aggregate still passes the slice jobs' result to the judge", /--jobs-result "\$SLICE_JOBS_RESULT"/.test(agg) && agg.includes("SLICE_JOBS_RESULT: ${{ needs.pr-mac-slices.result }}"));
     expect("the per-slice record attempt naming (#2597) is untouched", slices.includes("name: mac-pr-slice-record-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.slice }}") && agg.includes("pattern: mac-pr-slice-record-${{ github.run_id }}-*"));
+    const scopeJob = jobOf(workflowText, "pr-mac-scope");
+    expect("the classifier runs from the BASE commit (a PR cannot grade its own classifier)", /uses: actions\/checkout@[^\n]*\n\s+with:\n\s+ref: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/.test(scopeJob));
+    expect("the scope step names shell: bash (bash -eo pipefail), as the test models", /id: scope\n\s+(?:#[^\n]*\n\s+)?shell: bash\n/.test(scopeJob));
     expect("the scope job is bounded", /^ {4}timeout-minutes: \d+$/m.test(jobOf(workflowText, "pr-mac-scope")));
   });
   return bad;
@@ -354,6 +401,8 @@ test("controls: each planted defect in the workflow is caught by the properties"
     "the aggregate is skippable (no always())": (t) => mutate(t, "if: always() && github.event_name == 'pull_request'", "if: github.event_name == 'pull_request'"),
     "the draft step is dropped": (t) => mutate(t, "if: github.event.pull_request.draft\n", "if: false\n"),
     "the full judgement still runs after not-applicable": (t) => mutate(t, "      - name: Aggregate the slices into the one preflight verdict\n        if: steps.not-applicable.outcome != 'success'\n", "      - name: Aggregate the slices into the one preflight verdict\n"),
+    "the scope job checks out the PR merge ref again": (t) => mutate(t, "          ref: ${{ github.event.pull_request.base.sha }}\n", ""),
+    "the scope step loses shell: bash": (t) => mutate(t, "        shell: bash\n", ""),
     "no scope job at all (the workflow as it was)": (t) => t.replace(/\n {2}pr-mac-scope:\n[\s\S]*?(?=\n {2}# THE PR MAC CHECK IS FOUR SLICES)/, "\n"),
   };
   for (const [name, plant] of Object.entries(plants)) {

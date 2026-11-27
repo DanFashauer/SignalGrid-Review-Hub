@@ -1892,7 +1892,8 @@ git() {
     // held reservation is what it reports — and it may appear at most once, in that file only. Any
     // other run step still counts as a heavy step and must be the owning one.
     const READ_ONLY_RUN = "        run: node scripts/mac/diagnose-independence.mjs";
-    const runLines = (text) => text.split("\n").filter((l) => /^ {8}run:/.test(l));
+    // Both spellings of a step's run key: `        run:` and the dash form `      - run:`.
+    const runLines = (text) => text.split("\n").filter((l) => /^ {8}run:|^ {6}- run:/.test(l));
     const heavyRuns = (text) => runLines(text).filter((l) => l !== READ_ONLY_RUN).length;
     const readOnlyRuns = (text) => runLines(text).filter((l) => l === READ_ONLY_RUN).length;
     for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 5], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
@@ -1905,7 +1906,8 @@ git() {
         && text.includes("        if: always()") && text.includes("uses: actions/upload-artifact@");
       ok(`CI ${file} puts the complete heavy chain in one owning step with separate admission/work bounds`, owns(workflow)
         && !owns(workflow.replace("bash scripts/mac/ci-host-verification.sh", "bash unguarded.sh"))
-        && !owns(`${workflow}\n      - name: planted\n        run: echo unguarded\n`));
+        && !owns(`${workflow}\n      - name: planted\n        run: echo unguarded\n`)
+        && !owns(`${workflow}\n      - run: echo unguarded-dash-form\n`));
       // The read-only allowance is exact: the same step with any other command, a second copy of it,
       // or the allowed line in the other workflow, is an unguarded step and is refused.
       ok(`CI ${file} refuses any run step outside the owning step except the one exact read-only diagnosis line`,

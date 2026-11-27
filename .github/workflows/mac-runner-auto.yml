@@ -38,9 +38,11 @@
 #
 # NOT APPLICABLE (#2635). The slices need the one hosted macOS pool, and a PR that changes nothing a
 # Mac can answer differently from Linux CI only queued behind it. The `pr-mac-scope` job lists the
-# PR's changed files and runs scripts/mac/mac-scope.mjs: when NONE of native/**, scripts/mac/**,
-# validate-sim-macos.sh, any *.sh or .github/workflows/mac-*.yml changed (a rename or deletion of
-# one counts), the slices are not started and the aggregate, which stays the required check and
+# PR's changed files and runs scripts/mac/mac-scope.mjs (from the BASE commit): when NONE of the
+# issue's five patterns (native/**, scripts/mac/**, validate-sim-macos.sh, any *.sh,
+# .github/workflows/mac-*.yml) NOR anything else a macOS preflight run executes or installs (see the
+# header of mac-scope.mjs; part of that set is derived from preflight's STEPS) changed (a rename or
+# deletion counts), the slices are not started and the aggregate, which stays the required check and
 # is never skipped, reports SUCCESS with "not applicable: no macOS-sensitive path". Anything the
 # scope job cannot tell (API error, truncated or full-page list, job failure) runs the slices.
 #
@@ -82,7 +84,13 @@ jobs:
       sensitive: ${{ steps.scope.outputs.sensitive }}
       reason: ${{ steps.scope.outputs.reason }}
     steps:
+      # THE CLASSIFIER RUNS FROM THE BASE COMMIT, not the PR's merge ref: a PR that edits it (or what
+      # it imports, or this workflow) must not grade itself. Those paths are sensitive by construction
+      # (scripts/mac/**, scripts/lib/**, mac-*.yml). Before this file exists on the base, the step fails
+      # and the failure is read as sensitive: the slices run.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
 
       - uses: actions/setup-node@v4
         with:
@@ -90,6 +98,8 @@ jobs:
 
       - name: Classify the PR's changed paths
         id: scope
+        # Explicit so a crash under the pipe below fails the step: bash -eo pipefail.
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

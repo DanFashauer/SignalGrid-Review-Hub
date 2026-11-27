@@ -121,6 +121,19 @@ export function validateNotBefore(value, now) {
   return value;
 }
 
+// What the PRINTER will write: stricter than what the checker tolerates. No fractional seconds, no hour 24,
+// only Z or +00:00, a real calendar date, and not in the future. assess() above keeps its older, wider reading.
+export const PRINTABLE_NOT_BEFORE_RE = /^\d{4}-\d\d-\d\dT([01]\d|2[0-3]):[0-5]\d:[0-5]\d(Z|\+00:00)$/;
+export function validatePrintableNotBefore(value, now) {
+  if (typeof value !== "string" || !PRINTABLE_NOT_BEFORE_RE.test(value)) throw new Error("not-before must look like 2026-11-27T09:00:00Z (UTC, whole seconds, with Z or +00:00)");
+  return validateNotBefore(value, now);
+}
+
+/** True only when `bytes` hash to the lowercase 64-hex `expected`. */
+export function digestMatches(bytes, expected) {
+  return typeof expected === "string" && SHA.test(expected) && createHash("sha256").update(bytes).digest("hex") === expected;
+}
+
 /** The activation object that assess() reads as "current" for the files under repoRoot. */
 export function buildActivation({ repoRoot, id, notBefore, now }) {
   validateActivationId(id);

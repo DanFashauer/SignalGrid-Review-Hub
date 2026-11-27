@@ -2,11 +2,12 @@
 // and state path in a temp directory; the real state directory is never read or written.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { PUBLISHER, TICK, activationBytes, assess, buildActivation, computePins, pinnedDependencies, validateActivationId, validateNotBefore } from "./brain-activation-check.mjs";
+import { PUBLISHER, TICK, activationBytes, assess, buildActivation, computePins, digestMatches, pinnedDependencies, validateActivationId, validateNotBefore, validatePrintableNotBefore } from "./brain-activation-check.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
@@ -80,3 +81,64 @@ test("the printed bytes are the activation object, enabled, with only the fields
   assert.equal(v.enabled, true);
   assert.match(v.tick_sha256, /^[0-9a-f]{64}$/);
 }));
+
+test("the printer's not-before is stricter than the checker's: no fractions, no hour 24, a real date, not future", () => {
+  assert.equal(validatePrintableNotBefore("2026-11-27T09:00:00Z", NOW), "2026-11-27T09:00:00Z");
+  assert.equal(validatePrintableNotBefore("2026-11-27T09:00:00+00:00", NOW), "2026-11-27T09:00:00+00:00");
+  for (const t of ["2026-11-27T09:00:00.123Z", "2026-11-27T09:00:00.123456+00:00", "2026-11-27T24:00:00Z", "2026-11-28T00:00:00Z", "2026-02-30T00:00:00Z", "2026-11-27T09:60:00Z", "2026-11-27T09:00:00+01:00", "2026-11-27T12:00:01Z", ""]) assert.throws(() => validatePrintableNotBefore(t, NOW), /not-before/, t);
+  // the checker's own reading is unchanged
+  assert.equal(validateNotBefore("2026-11-27T09:00:00.123456+00:00", NOW), "2026-11-27T09:00:00.123456+00:00");
+});
+
+test("digestMatches accepts only the exact lowercase sha256 of the bytes", () => {
+  const b = Buffer.from("abc\n");
+  const h = "ba5d4d5ac9ae5c2d1a8c8b9d3d9b0f33e0c6d7a31f9f1d2e7f6b6ab45a4b1b9e";
+  assert.equal(digestMatches(b, h), false);
+  const real = spawnSync("sha256sum", { input: b, encoding: "utf8" }).stdout?.slice(0, 64);
+  if (real) { assert.equal(digestMatches(b, real), true); assert.equal(digestMatches(b, real.toUpperCase()), false); }
+  assert.equal(digestMatches(b, undefined), false);
+});
+
+// The CLI, driven as a child process. On Linux it can be driven only as far as its refusals and --self-test:
+// reading the installed tick runtime needs macOS, so the --expect-sha256 MISMATCH path past the platform check
+// is covered by the library tests above, not here.
+const PRINT = join(repo, "scripts/brain-activation-print.mjs");
+const cli = (args, env = {}) => spawnSync(process.execPath, [PRINT, ...args], { encoding: "utf8", env: { ...process.env, CI: "", GITHUB_ACTIONS: "", ...env } });
+const GOODARGS = ["--json-only", "--id", "pub-1", "--not-before", "2026-11-27T09:00:00Z"];
+
+test("CLI: CI is refused, with exit 2 and nothing on stdout", () => {
+  for (const env of [{ CI: "true" }, { GITHUB_ACTIONS: "true" }]) {
+    const r = cli(GOODARGS, env);
+    assert.equal(r.status, 2); assert.equal(r.stdout, ""); assert.match(r.stderr, /REFUSED: this is CI/);
+  }
+});
+
+test("CLI: --self-test passes off CI on any OS", () => {
+  const r = cli(["--self-test"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^self-test: ok/);
+});
+
+test("CLI: a non-macOS machine is refused", { skip: process.platform === "darwin" ? "this is macOS" : false }, () => {
+  const r = cli(GOODARGS.slice(0, 1));
+  assert.equal(r.status, 2); assert.equal(r.stdout, ""); assert.match(r.stderr, /belongs to the Mac/);
+});
+
+test("CLI: bad --id, bad / future / fractional / hour-24 --not-before and a bad or misplaced digest are refused with empty stdout", () => {
+  const long = (over) => { const a = [...GOODARGS]; for (const [k, v] of Object.entries(over)) a[a.indexOf(k) + 1] = v; return a; };
+  const cases = [
+    [long({ "--id": "-bad id" }), /activation id/],
+    [long({ "--not-before": "2999-01-01T00:00:00Z" }), /future/],
+    [long({ "--not-before": "2026-11-27T09:00:00.5Z" }), /not-before/],
+    [long({ "--not-before": "2026-11-27T24:00:00Z" }), /not-before/],
+    [long({ "--not-before": "garbage" }), /not-before/],
+    [[...GOODARGS, "--expect-sha256", "ABC"], /64 lowercase hex/],
+    [["--id", "pub-1", "--expect-sha256", "a".repeat(64)], /belongs with --json-only/],
+    [[...GOODARGS, "--bogus"], /unknown argument/],
+    [[...GOODARGS, "--expect-sha256"], /needs a value/],
+  ];
+  for (const [args, re] of cases) {
+    const r = cli(args);
+    assert.equal(r.status, 2, args.join(" ")); assert.equal(r.stdout, "", args.join(" ")); assert.match(r.stderr, re, args.join(" "));
+  }
+});

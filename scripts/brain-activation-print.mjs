@@ -2,7 +2,7 @@
 // pnpm run brain:activation-print — PRINT-ONLY. Shows the activation file that would be current
 // for the files the tick pins, and the one command that would write it. It never writes a file,
 // never creates a directory, never touches the state directory except to read activation.json
-// the way brain:activation-check does. It does not turn publication on: writing the file does.
+// the way brain:activation-check does. It does not turn publication on: writing the file AND re-sealing the private anchor record does.
 //
 // Every pin comes from scripts/lib/brain-activation-check.mjs, the code the check compares with,
 // so the two cannot disagree. The CLI edge reads the clock only to test "not-before is in the
@@ -10,7 +10,8 @@
 //
 // Default source of the pinned bytes is the INSTALLED tick runtime (the launchd plist's
 // WorkingDirectory); --checkout uses this checkout instead. --json-only prints just the file
-// contents, for the redirect in the printed command. --self-test proves the round trip on a
+// contents, for the redirect in the printed command; with --expect-sha256 <hex> it prints nothing and exits
+// non-zero unless those bytes hash to that value. --self-test proves the round trip on a
 // throwaway directory and runs on any OS.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,7 +19,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PUBLISHER, TICK, activationBytes, assess, buildActivation, pinnedDependencies, render } from "./lib/brain-activation-check.mjs";
+import { PUBLISHER, TICK, activationBytes, assess, buildActivation, digestMatches, pinnedDependencies, render, validateActivationId, validatePrintableNotBefore } from "./lib/brain-activation-check.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import { runtimeRootFromPlist } from "./mac/diagnose-independence.mjs";
 
@@ -65,11 +66,21 @@ function main(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--checkout" || a === "--json-only" || a === "--self-test") flags.add(a);
-    else if (a === "--id" || a === "--not-before") { if (i + 1 >= argv.length) refuse(`${a} needs a value`); opt[a] = argv[++i]; }
-    else refuse(`unknown argument ${a} (known: --id <value> --not-before <UTC ISO> --checkout --json-only --self-test)`);
+    else if (a === "--id" || a === "--not-before" || a === "--expect-sha256") { if (i + 1 >= argv.length) refuse(`${a} needs a value`); opt[a] = argv[++i]; }
+    else refuse(`unknown argument ${a} (known: --id <value> --not-before <UTC ISO> --checkout --json-only [--expect-sha256 <hex>] --self-test)`);
   }
   if (IN_CI) refuse("this is CI. The activation lives on the Mac; nothing was printed.");
   if (flags.has("--self-test")) { selfTest(); return; }
+  const expect = opt["--expect-sha256"];
+  if (expect !== undefined && !flags.has("--json-only")) refuse("--expect-sha256 belongs with --json-only");
+  if (flags.has("--json-only")) {
+    // Argument problems are refused before anything is read, so they never depend on the machine.
+    try {
+      if (opt["--id"] !== undefined) validateActivationId(opt["--id"]);
+      if (opt["--not-before"] !== undefined) validatePrintableNotBefore(opt["--not-before"], Date.now());
+    } catch (e) { refuse(e.message); }
+    if (expect !== undefined && !/^[0-9a-f]{64}$/.test(expect)) refuse("--expect-sha256 must be 64 lowercase hex characters");
+  }
   if (process.platform !== "darwin") refuse("the activation belongs to the Mac that runs the tick. Run this on that Mac (or use --self-test).");
 
   const checkoutRoot = resolve(dirname(SCRIPT), "..");
@@ -88,10 +99,11 @@ function main(argv) {
   const id = opt["--id"], notBefore = opt["--not-before"];
   let bytes = null, problem = null;
   if (id !== undefined && notBefore !== undefined) {
-    try { bytes = activationBytes(buildActivation({ repoRoot: root, id, notBefore, now })); } catch (e) { problem = e.message; }
+    try { validatePrintableNotBefore(notBefore, now); bytes = activationBytes(buildActivation({ repoRoot: root, id, notBefore, now })); } catch (e) { problem = e.message; }
   }
   if (flags.has("--json-only")) {
     if (bytes === null) refuse(problem ?? "--json-only needs --id and --not-before");
+    if (expect !== undefined && !digestMatches(bytes, expect)) refuse("the bytes this would print do not hash to --expect-sha256; nothing was printed");
     process.stdout.write(bytes);
     return;
   }
@@ -111,15 +123,15 @@ function main(argv) {
     process.exit(2);
   }
   const temp = `${target}.new`;
-  const self = `node ${q(SCRIPT)} --json-only${flags.has("--checkout") ? " --checkout" : ""} --id ${q(id)} --not-before ${q(notBefore)}`;
+  const self = `node ${q(SCRIPT)} --json-only${flags.has("--checkout") ? " --checkout" : ""} --id ${q(id)} --not-before ${q(notBefore)} --expect-sha256 ${sha(bytes)}`;
   out.push("activation file that would be current for these files:", bytes.toString("utf8").trimEnd(), "");
   out.push(`belongs at: ${target}`);
   if (!existsSync(stateDir)) out.push("note: that directory does not exist. This tool does not create it; the tick needs it private (mode 700, yours).");
-  out.push("to write it, run:", `  (umask 077; ${self} > ${q(temp)}) && chmod 600 ${q(temp)} && mv ${q(temp)} ${q(target)}`);
+  out.push("to write it, run (noclobber: a leftover or planted file at the temporary name is refused; the temporary file is removed on failure):", `  (set -C; umask 077; ${self} > ${q(temp)}) && chmod 600 ${q(temp)} && mv ${q(temp)} ${q(target)} || { rm -f ${q(temp)}; false; }`);
   out.push("then confirm with:", "  pnpm run brain:activation-check");
   out.push("", `The custody anchor (~/.local/state/signalgrid/brain-publication-custody.json) binds the activation file's sha256, which will be ${sha(bytes)}.`);
   out.push("This tool cannot write or compute that anchor; a new activation file needs it re-sealed or the tick still refuses.");
-  out.push("", "Writing that file turns unattended publication on for exactly these bytes. It is your decision; this tool does not make it.");
+  out.push("", "Writing that file AND re-sealing the private anchor record is what turns unattended publication on, for exactly these bytes. It is your decision; this tool does not make it.");
   process.stdout.write(out.join("\n") + "\n");
 }
 

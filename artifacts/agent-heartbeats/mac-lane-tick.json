@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-27T17:15:12.055Z",
-  "result": "deferred: another SignalGrid verification chain holds the host lock; sim requests and objective evaluation not run; brain publication disabled or unavailable; unread=13 oldest=6d to mac; raised-hands=7 overdue=7; host=critical (swap>=80%)"
+  "firedAt": "2026-11-27T21:47:05.825Z",
+  "result": "quiet; objective: escalate; unread=13 oldest=6d to mac; raised-hands=7 overdue=7 publication=current hostlock=free; host=ok"
 }

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { brainLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
+import { brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const known = new Set(["preflight.mjs", "ci-host-verification.sh", "lane-tick.sh"]);
@@ -49,6 +49,7 @@ test("on a machine with no tick installed every line degrades to a stated unknow
       "hostlock=unknown",
       "host=unknown (not-macos) -> build-tick.sh skips every build until this reads host=ok",
       "brain=no-reply (nothing answered on the local brain status address)",
+      "host-numbers=unreadable",
     ]);
     assert.ok(lines.every((l) => !l.includes(home)));
   } finally { rmSync(home, { recursive: true, force: true }); }
@@ -97,4 +98,10 @@ test("the brain line prints counts and a short sanitized reason, and nothing els
   assert.equal(brainLine(JSON.stringify({ coordinator: {} })), "brain=reachable counts=unreadable blocked_reason=none");
   assert.equal(brainLine(JSON.stringify({ coordinator: { counts: { queued: 0 }, blocked_reason: "  " } })), "brain=reachable counts=queued=0 blocked_reason=none");
   assert.equal(brainLine('{"coordinator":{"counts":{"queued":1},"blocked_reason":"tab\there"}}'), "brain=reachable counts=queued=1 blocked_reason=tab here");
+});
+
+test("the host numbers line carries only the three measurements, and an unexpected shape is stated as unreadable", () => {
+  assert.equal(hostNumbersLine("host=critical free=41% swap=1.7/2.0G chrome=12p/0.9G (swap 1.7G of 2.0G used)\n"), "host-numbers free=41% swap=1.7G-used-of-2.0G chrome=12-processes-0.9G");
+  assert.equal(hostNumbersLine("host=unknown free=?% swap=? chrome=?"), "host-numbers free=unreadable swap=unreadable chrome=unreadable");
+  for (const bad of ["host=ok", "", null, "host=ok free=41% swap=/Users/x chrome=1p/0.1G", "free=41% swap=1.0/2.0G chrome=1p/0.1G", "host=ok free=41% swap=1.0/2.0G chrome=1p/0.1G trailing"]) assert.equal(hostNumbersLine(bad), "host-numbers=unreadable");
 });

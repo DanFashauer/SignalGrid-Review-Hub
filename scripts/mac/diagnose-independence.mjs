@@ -12,6 +12,7 @@
 //   hostlock       who else holds the host-verification lock, and for how long
 //   host           the same verdict build-tick.sh requires to read exactly "host=ok"
 //   brain          the local brain's own status: reachable or not, its coordinator's counts, and
+//   host-numbers   the free-memory percent, swap and Chrome figures behind the host verdict (numbers only)
 //                  the first 60 characters of the reason it gives for being blocked
 //
 // It writes nothing, starts nothing, stops nothing and changes no setting. The output goes into
@@ -83,6 +84,15 @@ function trackedScriptBasenames(repoRoot) {
  * text, paths, model output) is printed. No reply and an unparseable reply are stated, never
  * read as "idle".
  */
+/** host-health's plain line → its three measurements only (percent, GiB figures, a process count). No slash survives. */
+export function hostNumbersLine(text) {
+  const m = /^host=[a-z]+ free=(\d{1,3}|\?)% swap=(?:(\d{1,4}\.\d)\/(\d{1,4}\.\d)G|\?) chrome=(?:(\d{1,5})p\/(\d{1,4}\.\d)G|\?)(?: \(|$)/.exec(String(text ?? "").split("\n")[0]);
+  if (!m) return "host-numbers=unreadable";
+  const swap = m[2] === undefined ? "unreadable" : `${m[2]}G-used-of-${m[3]}G`;
+  const chrome = m[4] === undefined ? "unreadable" : `${m[4]}-processes-${m[5]}G`;
+  return `host-numbers free=${m[1] === "?" ? "unreadable" : m[1] + "%"} swap=${swap} chrome=${chrome}`;
+}
+
 export function brainLine(reply) {
   if (reply === null || reply === "") return "brain=no-reply (nothing answered on the local brain status address)";
   let b;
@@ -156,6 +166,9 @@ export function diagnose({ repoRoot, home = homedir(), env = process.env, now = 
     const reply = runner("curl", ["-q", "-s", "-f", "--noproxy", "*", "--max-filesize", "8000000", "-m", "3", "http://127.0.0.1:8765/api/brain"]);
     lines.push(brainLine(reply.ok && reply.status === 0 ? reply.stdout : null));
   } catch { lines.push("brain=unknown"); }
+  // 7. the measurements behind line 5, so a "critical" can be told apart from a rule that misreads a healthy host
+  const hn = runner(process.execPath, [join(repoRoot, "scripts/mac/host-health.mjs")]);
+  lines.push(hostNumbersLine(hn.ok ? hn.stdout : ""));
   return lines;
 }
 

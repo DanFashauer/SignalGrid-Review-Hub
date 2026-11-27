@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+// Read-only: why is this Mac not building and publishing unattended?
+//
+// Run on the Mac itself (by hand, or by .github/workflows/mac-runner-harness.yml with
+// lane=diagnose on the self-hosted runner). It reads four things the cloud lane cannot see and prints one coarse line for each:
+//
+//   tick-install   is the launchd tick installed, and which commit is its fixed runtime?
+//   runtime-age    how many mainline commits that runtime is behind (tick fixes do not reach
+//                  the Mac until scripts/mac/install-launchd.sh is run again)
+//   publication    does the private activation still match the INSTALLED runtime's pinned
+//                  files, and would it match THIS checkout if the tick were re-installed?
+//   hostlock       who else holds the host-verification lock, and for how long
+//   host           the same verdict build-tick.sh requires to read exactly "host=ok"
+//
+// It writes nothing, starts nothing, stops nothing and changes no setting. The output goes into
+// a CI log, so it is fixed words, public commit ids and repository script basenames only: never
+// a path, a pid, a hash from the private state, or a process argument that is not a file in
+// this repository's scripts/ tree. Unknown is printed as unknown, never as a good answer.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { assess } from "../lib/brain-activation-check.mjs";
+import { isMainModule } from "../lib/is-main.mjs";
+import { hostLockToken, ownChain, publicationToken, readLockHolders } from "../lib/tick-stall-probes.mjs";
+
+const LABEL = "com.signalgrid.lane-tick";
+const SHA = /^[0-9a-f]{40}$/;
+
+function run(cmd, args, opts = {}) {
+  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 10000, maxBuffer: 4 * 1024 * 1024, ...opts });
+  return { ok: !r.error && r.signal === null, status: r.status, stdout: r.stdout ?? "" };
+}
+
+/** The tick runtime root named by the installed plist's WorkingDirectory, or null. */
+export function runtimeRootFromPlist(text) {
+  const m = /<key>WorkingDirectory<\/key>\s*<string>([^<]+)<\/string>/.exec(String(text));
+  if (!m) return null;
+  const root = m[1].trim();
+  return root.startsWith("/") && !root.includes("\0") ? root : null;
+}
+
+/**
+ * A repository script named on a process's command line, as a basename, or null. Only a token
+ * that ends in scripts/<...>/<name>.(sh|mjs|py) AND whose basename is a file this checkout
+ * tracks under scripts/ is printed; anything else is private and stays unnamed.
+ */
+export function publicScriptOf(args, knownBasenames) {
+  for (const token of String(args).split(/\s+/)) {
+    const m = /(?:^|\/)scripts\/(?:[A-Za-z0-9._-]+\/)*([A-Za-z0-9._-]+\.(?:sh|mjs|py))$/.exec(token);
+    if (m && knownBasenames.has(m[1])) return m[1];
+  }
+  return null;
+}
+
+/** "held>6h:node:preflight.mjs", naming the oldest foreign holder and any public script in its chain. */
+export function describeHolders(rows, own, argsByPid, knownBasenames) {
+  const token = hostLockToken(rows, own);
+  if (!token.startsWith("hostlock=held")) return token;
+  const scripts = new Set();
+  for (const r of rows) {
+    if (own.has(r.pid)) continue;
+    const s = publicScriptOf(argsByPid.get(r.pid) ?? "", knownBasenames);
+    if (s) scripts.add(s);
+  }
+  return scripts.size ? `${token} scripts=${[...scripts].sort().join(",")}` : `${token} scripts=none-public`;
+}
+
+function trackedScriptBasenames(repoRoot) {
+  const r = run("git", ["-C", repoRoot, "ls-files", "scripts"]);
+  const out = new Set();
+  if (r.ok && r.status === 0) for (const line of r.stdout.split("\n")) if (/\.(sh|mjs|py)$/.test(line)) out.add(basename(line));
+  return out;
+}
+
+export function diagnose({ repoRoot, home = homedir(), env = process.env, now = Date.now(), runner = run } = {}) {
+  const lines = [];
+  // 1. tick install
+  let runtimeRoot = null, runtimeHead = null;
+  try {
+    const plist = join(home, "Library/LaunchAgents", `${LABEL}.plist`);
+    if (!existsSync(plist)) lines.push("tick-install=absent (no launchd plist for the lane tick)");
+    else {
+      runtimeRoot = runtimeRootFromPlist(readFileSync(plist, "utf8"));
+      const loaded = runner("launchctl", ["list", LABEL]);
+      const state = loaded.ok ? (loaded.status === 0 ? "loaded" : "not-loaded") : "load-state-unknown";
+      if (!runtimeRoot || !existsSync(join(runtimeRoot, "scripts/mac/lane-tick.sh"))) { lines.push(`tick-install=present ${state} runtime=unreadable`); runtimeRoot = null; }
+      else {
+        const head = runner("git", ["-C", runtimeRoot, "rev-parse", "HEAD"]);
+        runtimeHead = head.ok && head.status === 0 && SHA.test(head.stdout.trim()) ? head.stdout.trim() : null;
+        const kind = /\.tick-runtimes\/[0-9a-f]{40}$/.test(runtimeRoot) ? "versioned" : "mutable-checkout";
+        lines.push(`tick-install=present ${state} runtime=${kind} commit=${runtimeHead ?? "unknown"}`);
+      }
+    }
+  } catch { lines.push("tick-install=unknown"); }
+
+  // 2. runtime age against this checkout's mainline
+  if (runtimeHead) {
+    const known = runner("git", ["-C", repoRoot, "cat-file", "-e", `${runtimeHead}^{commit}`]);
+    const behind = known.ok && known.status === 0 ? runner("git", ["-C", repoRoot, "rev-list", "--count", `${runtimeHead}..HEAD`]) : null;
+    const date = known.ok && known.status === 0 ? runner("git", ["-C", repoRoot, "log", "-1", "--format=%cI", runtimeHead]) : null;
+    const tickChanged = known.ok && known.status === 0 ? runner("git", ["-C", repoRoot, "diff", "--name-only", runtimeHead, "HEAD", "--", "scripts/mac/lane-tick.sh", "scripts/lib/tick-runtime.mjs", "scripts/check-raised-hands.mjs", "scripts/lib/tick-stall-probes.mjs", "scripts/mac/run-requests.mjs", "scripts/mac/host-health.mjs"]) : null;
+    if (behind && behind.ok && behind.status === 0 && /^\d+$/.test(behind.stdout.trim())) {
+      const changed = tickChanged && tickChanged.ok && tickChanged.status === 0 ? tickChanged.stdout.split("\n").filter(Boolean).map((p) => basename(p)).sort().join(",") || "none" : "unknown";
+      lines.push(`runtime-age=behind-this-checkout-by ${behind.stdout.trim()} commits; installed-commit-date=${date?.stdout.trim() || "unknown"}; tick-files-changed-since=${changed}`);
+    } else lines.push("runtime-age=unknown (the installed commit is not in this checkout's history)");
+  } else lines.push("runtime-age=unknown (no readable installed runtime)");
+
+  // 3. publication activation, against the installed runtime and against this checkout
+  const stateDir = env.SIGNALGRID_BRAIN_PUBLICATION_STATE || join(home, ".local/state/signalgrid/brain-publications");
+  const pub = (root) => { try { return publicationToken(assess({ stateDir, repoRoot: root, now })).replace("publication=", ""); } catch { return "unknown"; } };
+  lines.push(`publication installed-runtime=${runtimeRoot ? pub(runtimeRoot) : "unknown"} this-checkout=${pub(repoRoot)}`);
+
+  // 4. host lock
+  try {
+    const lock = join(home, "Library/Caches/signalgrid/host-verification.lock");
+    const rows = readLockHolders(lock, runner);
+    const own = rows === null ? null : ownChain(process.pid, runner);
+    if (rows === null || own === null) lines.push("hostlock=unknown");
+    else {
+      const argsByPid = new Map();
+      for (const r of rows) { const a = runner("ps", ["-o", "args=", "-p", String(r.pid)]); if (a.ok && a.status === 0) argsByPid.set(r.pid, a.stdout.trim()); }
+      lines.push(describeHolders(rows, own, argsByPid, trackedScriptBasenames(repoRoot)));
+    }
+  } catch { lines.push("hostlock=unknown"); }
+
+  // 5. host health, exactly the line build-tick.sh compares to "host=ok"
+  const hh = runner(process.execPath, [join(repoRoot, "scripts/mac/host-health.mjs"), "--tick-summary"]);
+  const hhLine = hh.ok ? hh.stdout.trim().split("\n")[0] : "";
+  lines.push(/^host=[a-z]+( \([a-z0-9<>=%,-]+\))?$/.test(hhLine) ? `${hhLine}${hhLine === "host=ok" ? "" : " -> build-tick.sh skips every build until this reads host=ok"}` : "host=unknown (host-health.mjs gave no reading)");
+  return lines;
+}
+
+if (isMainModule(process.argv[1], import.meta.url)) {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  for (const line of diagnose({ repoRoot })) console.log(line);
+}

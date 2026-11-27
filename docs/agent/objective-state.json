@@ -10,9 +10,9 @@
     {
       "id": "readiness-floor",
       "scope": "machine",
-      "state": "unmet",
+      "state": "met",
       "measured": {
-        "headline": 0,
+        "headline": 100,
         "floor": 80
       },
       "source": "scripts/check-readiness-figure.mjs --json (headline, floor)"
@@ -20,10 +20,10 @@
     {
       "id": "evidence-fresh",
       "scope": "machine",
-      "state": "unmet",
+      "state": "met",
       "measured": {
-        "pct": 0,
-        "reason": "0/20 bound proofs/steps current — evidence covers manifest 0c3813a55825, tree is 3a771f1fd51c; refresh on the Mac; launch items fully current 0/28"
+        "pct": 100,
+        "reason": "20/20 bound proofs/steps current (passed, matching manifest fingerprint and, for proofs, source digest) — green on both halves, 0 day(s) old, manifest 3a771f1fd51c; launch items fully current 28/28"
       },
       "source": "scripts/check-readiness-figure.mjs --json (.details.evidence)"
     },
@@ -50,8 +50,6 @@
     }
   ],
   "unmet": [
-    "readiness-floor",
-    "evidence-fresh",
     "owner-real-in-hand"
   ],
   "unknown": [],
@@ -212,32 +210,16 @@
       "since": "2026-11-23T13:44:01.819Z"
     },
     {
-      "id": "readiness-floor-no-clearing-op",
-      "clears": "mac",
-      "asks": "readiness fell below the DR-036 floor — read the dimension that fell and re-mint or repair it",
-      "since": "2026-11-23T13:44:01.819Z"
-    },
-    {
       "id": "owner-real-in-hand",
       "clears": "owner",
       "asks": "Owner decision: is something real in hand for partners/collaborators (DR-033)? If yes, add a decision record carrying the attestation token and point attestedIn at it; if no, the loop keeps building the ranked queue.",
       "since": "2026-09-24T14:47:57.548Z"
     }
   ],
-  "queue": [
-    {
-      "criterionId": "evidence-fresh",
-      "op": "evidence",
-      "clears": "artifacts/live-evidence/mac-run.json",
-      "id": "objective-loop-evidence-fresh-2026-11-27",
-      "queuedAs": "working tree (objective-loop-evidence-fresh-2026-11-24.json)"
-    }
-  ],
+  "queue": [],
   "probeErrors": [],
   "report": {
-    "pendingSimRequests": [
-      "objective-loop-evidence-fresh-2026-11-24"
-    ],
+    "pendingSimRequests": [],
     "badRequestFiles": [],
     "needsExecutorCount": 0,
     "unmeasuredCount": 1,
@@ -246,8 +228,8 @@
     "partialRows": 5
   },
   "staleAfterHours": 3,
-  "derivedAt": "2026-11-27T01:51:06.533Z",
-  "derivedAtCommit": "26ffc243a52dac882f3c504a491e8a45965becd8",
-  "workingTreeCleanAtEntry": true,
-  "decisionAddress": "fc4928acae2e4d7e9ab094d193165127b3e483f3875569983aac574ed968665b"
+  "derivedAt": "2026-11-27T20:43:54.440Z",
+  "derivedAtCommit": "b26614da7c5ac942b64617a6ac51e98f7d5c8601",
+  "workingTreeCleanAtEntry": false,
+  "decisionAddress": "51ebe54fff3ccbdf48d360b0b1e9f871ec9fc1c9f5de22a0ad03e87a42821df9"
 }

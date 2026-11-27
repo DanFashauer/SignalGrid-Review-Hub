@@ -875,6 +875,7 @@ const STEPS = [
   { name: "Local-brain regression suite (shared runner; every tracked build regression keeps running after it lands)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--suite", "scripts/mac/local-brain/test"] },
   { name: "scripts/lib regression suite (shared runner; every tracked scripts/lib test keeps running after it lands)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--suite", "scripts/lib"] },
   { name: "Work queue self-test (claims and route continuation)", cmd: ["node", "scripts/work-queue.mjs", "--self-test"] },
+  { name: "Cloud build queue self-test (read-only lister and claim comments; held, claimed, unreadable and unstable-order defects must fail)", cmd: ["node", "scripts/cloud-build-queue.mjs", "--self-test"] },
 ];
 
 // Is the native web build structurally impossible here? Derived from the committed

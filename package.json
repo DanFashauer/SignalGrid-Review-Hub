@@ -231,6 +231,7 @@
     "lane:ack": "node scripts/lane-message.mjs ack",
     "lane:deliver": "node scripts/lane-deliver.mjs",
     "lane:inbox": "node scripts/lane-message.mjs inbox",
+    "cloud:queue": "node scripts/cloud-build-queue.mjs",
     "lane:messages": "node scripts/check-lane-messages.mjs",
     "lane:send": "node scripts/lane-message.mjs send",
     "brain:activation-check": "node scripts/brain-activation-check.mjs",

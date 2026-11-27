@@ -766,6 +766,8 @@ jobs:
         run: node scripts/mac/local-brain/test/route-runner.test.mjs
       - name: "Shared work queue self-test (claims, route continuation and read-only Cloud intake)"
         run: node scripts/work-queue.mjs --self-test
+      - name: "Cloud build queue self-test (read-only lister and claim comments; held, claimed, unreadable and unstable-order defects must fail)"
+        run: node scripts/cloud-build-queue.mjs --self-test
       - name: "Local worker decision workload fit: the Bonsai decision runs only when the task fits (tokens, tier, quota, host); Cloud still codes pass 1"
         run: node scripts/mac/local-brain/test/workload-fit.test.mjs
       - name: "Local worker log-scan early refusal (no executor call before the hand)"

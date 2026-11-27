@@ -107,14 +107,14 @@ export function brainLine(reply) {
 }
 
 const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
-const WHY_KEY = /reason|error|status|state|stage|phase|why|outcome|result|verdict|step|kind/i;
+const WHY_KEY = /reason|error|status|state|stage|phase|why|outcome|result|verdict|step|kind|message|note|repair|route|role|access|publication/i;
 const coarse = (v, n) => String(v).slice(0, n).replace(/[^ -~]/g, "?").replace(/[\/\\]/g, "?");
 
 function coarseScalar(k, v) {
   if (typeof v === "number" && Number.isFinite(v)) return `${k}=${v}`;
   if (typeof v === "boolean" || v === null) return `${k}=${v}`;
   if (typeof v === "string" && /^[A-Za-z0-9_.:+#-]{1,64}$/.test(v)) return `${k}=${v}`;
-  if (typeof v === "string" && WHY_KEY.test(k)) return `${k}="${coarse(v, 100)}"`;
+  if (typeof v === "string" && WHY_KEY.test(k)) return `${k}="${coarse(v, 200)}"`;
   if (typeof v === "string") return `${k}=<text ${v.length}>`;
   if (Array.isArray(v)) return `${k}=<array ${v.length}>`;
   return null;
@@ -169,15 +169,15 @@ export function windowJobLines(replies, { windowId = null, issue = null } = {}) 
     // The brain's own account of what it is doing and why: fixed sub-objects, formatted the same coarse way.
     if (!Array.isArray(b)) {
       const at = (path) => path.reduce((o, k) => (o !== null && typeof o === "object" && !Array.isArray(o) && Object.hasOwn(o, k) ? o[k] : undefined), b);
-      for (const path of [["background"], ["engine"], ["engine", "publication"], ["engine", "readiness"], ["integration"], ["new_build_publication"], ["pr_continuation"], ["local_slots"], ["coordinator", "active_job"], ["intake", "cloud_handoff"], ["cloud"], ["model"]]) {
+      for (const path of [["background"], ["engine"], ["engine", "publication"], ["engine", "readiness"], ["integration"], ["new_build_publication"], ["pr_continuation"], ["local_slots"], ["coordinator", "active_job"], ["intake", "cloud_handoff"], ["cloud"], ["cloud", "providers", "claude"], ["cloud", "providers", "codex"], ["model"], ["intake"], ["operations"], ["task_board"], ["repository_dispatch"]]) {
         const v = at(path);
         if (v === undefined) continue;
         out.push(`brain-state ${name}.${path.join(".")}: ${v !== null && typeof v === "object" && !Array.isArray(v) ? coarseObject(v, keysOf) : Array.isArray(v) ? `<array ${v.length}>` : coarseScalar("value", v)}`.slice(0, 1500));
       }
-      for (const path of [["coordinator", "events"], ["background_events"], ["coordinator", "jobs"], ["legacy_jobs"]]) {
+      for (const path of [["background_events"], ["new_build_publication", "items"], ["coordinator", "jobs"], ["legacy_jobs"]]) {
         const v = at(path);
         if (!Array.isArray(v)) continue;
-        const tail = path.at(-1).endsWith("jobs") ? v.filter((j) => j !== null && typeof j === "object" && Object.values(j).some((x) => typeof x === "string" && issue !== null && new RegExp(`(#|/issues/|issue[- ])${issue}\\b`).test(x))).slice(-3) : v.slice(-8);
+        const tail = path.at(-1).endsWith("jobs") ? v.filter((j) => j !== null && typeof j === "object" && Object.values(j).some((x) => typeof x === "string" && issue !== null && new RegExp(`(#|/issues/|issue[- ])${issue}\\b`).test(x))).slice(-3) : v.slice(path.at(-1) === "items" ? -3 : -14);
         for (const e of tail) out.push(`brain-state ${name}.${path.join(".")}[]: ${e !== null && typeof e === "object" && !Array.isArray(e) ? coarseObject(e, keysOf) : coarseScalar("value", e)}`.slice(0, 1200));
       }
     }

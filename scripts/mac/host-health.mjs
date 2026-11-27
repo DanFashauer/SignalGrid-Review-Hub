@@ -10,7 +10,8 @@
 // failure. This makes host pressure a measured, stated cause.
 //
 // Reads (macOS only, no sudo): `memory_pressure -Q`, `sysctl -n vm.swapusage`,
-// `sysctl -n hw.memsize`, and `ps -axo rss=,comm=`. Writes nothing.
+// `sysctl -n hw.memsize`, `sysctl -n kern.memorystatus_vm_pressure_level`,
+// and `ps -axo rss=,comm=`. Writes nothing.
 //
 // Usage:
 //   node scripts/mac/host-health.mjs              one status line; exit code below
@@ -26,19 +27,19 @@ import { isMainModule } from "../lib/is-main.mjs";
 
 /** Free memory below this share means pressure: do not start a local-model build. */
 export const PRESSURE_FREE_PCT = 20;
-/** Free memory below this share is critical; so is swap above SWAP_CRITICAL_SHARE of its total while free memory is under SWAP_STALE_FREE_PCT. */
+/** Free memory below this share is critical. */
 export const CRITICAL_FREE_PCT = 10;
-export const SWAP_CRITICAL_SHARE = 0.8;
 /**
- * A high swap share is critical only while free memory is below this. macOS does not page swap
- * back in until it is touched, so the used share stays high for hours after the pressure that
- * filled it has gone: on 2026-11-27T03:42Z the Mac read 46% free with 6.1 of 7.0 GiB swap used,
- * twice in 45 minutes, and every build was skipped. At or above this line the swap figure is
- * still reported in the plain line and --json, and does not raise the verdict.
- * The 40 is as unmeasured as the 80% it qualifies: it comes from two readings on one day, and nothing
- * ties it to the size of the model a build loads. The heartbeat tag "swap>=80%" now also implies free < 40%.
+ * Swap used at or above this share of its total is critical only while the kernel reports memory
+ * pressure (kern.memorystatus_vm_pressure_level 2 or 4) or free memory is under PRESSURE_FREE_PCT.
+ * macOS does not page swap back in until it is touched, so the used share stays high for hours after
+ * the pressure that filled it has gone: on 2026-11-27 the Mac sat at ~90% swap all day with a
+ * resident local model (~6.2G, peak 8.4G on 16G). `memory_pressure -Q` free% moved 32 -> 25 -> 43
+ * within 20 minutes while the kernel level read 1, 2, 1, so a free% line flaps and the kernel level
+ * is the signal (the brain's own memory alert already uses it). An unreadable level fails closed:
+ * swap alone stays critical, with the gap named. The swap figure is always in the plain line and --json.
  */
-export const SWAP_STALE_FREE_PCT = 40;
+export const SWAP_CRITICAL_SHARE = 0.8;
 /** Chrome holding more than this share of physical memory is a runaway (the relaunch loop). */
 export const CHROME_RUNAWAY_SHARE = 0.25;
 
@@ -62,6 +63,16 @@ export function parseSwap(text) {
   const usedBytes = Number(u[1]) * SIZE[u[2].toUpperCase()];
   if (!Number.isFinite(totalBytes) || !Number.isFinite(usedBytes) || totalBytes < 0 || usedBytes < 0) return null;
   return { totalBytes, usedBytes };
+}
+
+/**
+ * `sysctl -n kern.memorystatus_vm_pressure_level` → 1 (normal), 2 (warn) or 4 (critical), or null
+ * when the command failed or printed anything else. Unknown is null, never "normal".
+ */
+export function parseKernelLevel(text) {
+  if (text === null || text === undefined) return null;
+  const t = String(text).trim();
+  return t === "1" ? 1 : t === "2" ? 2 : t === "4" ? 4 : null;
 }
 
 /**
@@ -93,9 +104,13 @@ export function parseChrome(text) {
 /**
  * Pure verdict. Unknown free memory is "unknown" (refuse), never "ok". Swap and Chrome
  * only ever raise the verdict; an unreadable swap line is reported, and the verdict is
- * then decided by free memory alone.
+ * then decided by free memory alone. Kernel level 4 is critical by itself (the kernel says so; never
+ * less severe than the swap-only answer it replaced). High swap is critical when level >= 2, or free
+ * memory is under PRESSURE_FREE_PCT, or the level is not a known integer (1, 2, 4): unknown never
+ * loosens, so an unreadable level keeps the swap-only critical. With swap under the share (or
+ * unreadable) the level is not consulted unless it is 4, so an unreadable level changes nothing there.
  */
-export function judge({ platform, freePct, swap, chrome, memBytes }) {
+export function judge({ platform, freePct, swap, chrome, memBytes, level = null }) {
   const reasons = [];
   if (platform !== "darwin") return { verdict: "unknown", reasons: [`not macOS (${platform}): host memory not measured`] };
   // Anything that is not a finite number in 0..100 is unreadable. No live caller can pass one (parseFreePct
@@ -110,9 +125,15 @@ export function judge({ platform, freePct, swap, chrome, memBytes }) {
   if (freePct < CRITICAL_FREE_PCT) raise("critical", `free memory ${freePct}% < ${CRITICAL_FREE_PCT}%`);
   else if (freePct < PRESSURE_FREE_PCT) raise("pressure", `free memory ${freePct}% < ${PRESSURE_FREE_PCT}%`);
   if (swap === null) reasons.push("swap unreadable");
-  else if (swap.totalBytes > 0 && swap.usedBytes / swap.totalBytes >= SWAP_CRITICAL_SHARE && freePct < SWAP_STALE_FREE_PCT) {
-    raise("critical", `swap ${(swap.usedBytes / GiB).toFixed(1)}G of ${(swap.totalBytes / GiB).toFixed(1)}G used`);
+  else if (swap.totalBytes > 0 && swap.usedBytes / swap.totalBytes >= SWAP_CRITICAL_SHARE) {
+    const levelKnown = level === 1 || level === 2 || level === 4;
+    const swapWhy = `swap ${(swap.usedBytes / GiB).toFixed(1)}G of ${(swap.totalBytes / GiB).toFixed(1)}G used`;
+    if (!levelKnown) {
+      raise("critical", swapWhy);
+      reasons.push("kernel pressure level unreadable (swap alone decides)");
+    } else if (level >= 2 || freePct < PRESSURE_FREE_PCT) raise("critical", swapWhy);
   }
+  if (level === 4) raise("critical", "kernel memory pressure level 4 (critical)");
   // The Chrome runaway check needs both readings. If either failed, the check could not run: a
   // host that would otherwise read ok is UNKNOWN (refuse), and a known pressure or critical
   // verdict stands with the gap named. A failed probe never reads as a healthy zero.
@@ -148,6 +169,8 @@ export function tickSummary(reading) {
     else if (/^free memory /.test(r)) tags.push("free<20%");
     else if (/^swap .* used$/.test(r)) tags.push("swap>=80%");
     else if (/^Chrome holds /.test(r)) tags.push("chrome-runaway");
+    else if (/^kernel pressure level unreadable/.test(r)) tags.push("pressure-level-unreadable");
+    else if (/^kernel memory pressure level 4/.test(r)) tags.push("kernel-critical");
     else if (/^swap unreadable$/.test(r)) tags.push("swap-unreadable");
     else if (/memory_pressure unreadable/.test(r)) tags.push("memory-unreadable");
     else if (/^not macOS/.test(r)) tags.push("not-macos");
@@ -176,13 +199,14 @@ function run(cmd, args) {
 
 /** The live probe. `platform` and `runner` are injectable so the self-test drives the real measure → judge path. */
 export function measure({ platform = process.platform, runner = run } = {}) {
-  if (platform !== "darwin") return { platform, freePct: null, swap: null, chrome: null, memBytes: null };
+  if (platform !== "darwin") return { platform, freePct: null, swap: null, chrome: null, memBytes: null, level: null };
   return {
     platform,
     freePct: parseFreePct(runner("memory_pressure", ["-Q"])),
     swap: parseSwap(runner("sysctl", ["-n", "vm.swapusage"])),
     chrome: parseChrome(runner("ps", ["-axo", "rss=,comm="])),
     memBytes: parseMemBytes(runner("sysctl", ["-n", "hw.memsize"])),
+    level: parseKernelLevel(runner("sysctl", ["-n", "kern.memorystatus_vm_pressure_level"])),
   };
 }
 
@@ -199,11 +223,18 @@ function selfTest() {
     ["healthy host is ok (exit 0)", (() => { const r = judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0.2 * GiB }, chrome: { procs: 10, rssBytes: 0.8 * GiB }, memBytes: G8 }); return r.verdict === "ok" && EXIT[r.verdict] === 0; })()],
     ["low free memory is pressure (refuse, exit 3)", (() => { const r = judge({ platform: "darwin", freePct: 15, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }); return r.verdict === "pressure" && EXIT[r.verdict] === 3; })()],
     ["very low free memory is critical", judge({ platform: "darwin", freePct: 5, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "critical"],
-    ["swap at 80% of total is critical while free memory is under the stale-swap line", judge({ platform: "darwin", freePct: 39, swap: { totalBytes: 4 * GiB, usedBytes: 3.5 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "critical"],
-    ["the 2026-11-27 reading (46% free, 6.1 of 7.0G swap) is ok, and its tick line is exactly host=ok", (() => { const r = judge({ platform: "darwin", freePct: 46, swap: { totalBytes: 7 * GiB, usedBytes: 6.1 * GiB }, chrome: { procs: 12, rssBytes: 0.6 * GiB }, memBytes: 2 * G8 }); return r.verdict === "ok" && tickSummary(r) === "host=ok"; })()],
-    ["the stale-swap line is a boundary: 40% free is not raised, 39% is", judge({ platform: "darwin", freePct: 40, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "ok" && judge({ platform: "darwin", freePct: 39, swap: { totalBytes: 4 * GiB, usedBytes: 3.2 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "critical"],
+    ["swap at 80% of total with kernel level 2 is critical", judge({ platform: "darwin", freePct: 39, swap: { totalBytes: 4 * GiB, usedBytes: 3.5 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8, level: 2 }).verdict === "critical"],
+    ["the 2026-11-27 reading (46% free, 6.1 of 7.0G swap, kernel level 1) is ok, and its tick line is exactly host=ok", (() => { const r = judge({ platform: "darwin", freePct: 46, swap: { totalBytes: 7 * GiB, usedBytes: 6.1 * GiB }, chrome: { procs: 12, rssBytes: 0.6 * GiB }, memBytes: 2 * G8, level: 1 }); return r.verdict === "ok" && tickSummary(r) === "host=ok"; })()],
+    ["the pressure-line boundary with high swap and level 1: 20% free is not raised, 19% is (pressure line, critical via swap)", judge({ platform: "darwin", freePct: 20, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8, level: 1 }).verdict === "ok" && judge({ platform: "darwin", freePct: 19, swap: { totalBytes: 4 * GiB, usedBytes: 3.2 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8, level: 1 }).verdict === "critical"],
     ["a free-memory value that is not a finite number in 0..100 is unknown, never ok, even with swap full", [NaN, "46", "abc", Infinity, 101, -1].every((f) => judge({ platform: "darwin", freePct: f, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "unknown")],
-    ["full swap with 25% free (above the pressure line, under the stale-swap line) is critical", judge({ platform: "darwin", freePct: 25, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "critical"],
+    ["level 1 with high swap and 25% free (above the pressure line) is NOT critical: the flapping free% no longer decides", (() => { const r = judge({ platform: "darwin", freePct: 25, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8, level: 1 }); return r.verdict === "ok" && tickSummary(r) === "host=ok"; })()],
+    ["level 2 with high swap is critical even at 46% free", (() => { const r = judge({ platform: "darwin", freePct: 46, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8, level: 2 }); return r.verdict === "critical" && tickSummary(r) === "host=critical (swap>=80%)"; })()],
+    ["unreadable kernel level (null or missing) with high swap is critical, never ok, and the gap is named", (() => { const r = judge({ platform: "darwin", freePct: 46, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }); const r2 = judge({ platform: "darwin", freePct: 46, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }); return r.verdict === "critical" && r2.verdict === "critical" && tickSummary(r) === "host=critical (swap>=80%,pressure-level-unreadable)" && /kernel pressure level unreadable/.test(r.reasons.join()); })()],
+    ["a garbage kernel level (string, NaN, Infinity, 3, 0, 8) with high swap is critical; parseKernelLevel only accepts 1, 2, 4", ["garbage", "2", NaN, Infinity, 3, 0, 8, -1].every((l) => { const r = judge({ platform: "darwin", freePct: 46, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8, level: l }); return r.verdict === "critical"; }) && parseKernelLevel("garbage") === null && parseKernelLevel("") === null && parseKernelLevel(null) === null && parseKernelLevel("3") === null && parseKernelLevel("2.0") === null && parseKernelLevel("1\n") === 1 && parseKernelLevel("2\n") === 2 && parseKernelLevel("4\n") === 4],
+    ["low swap is unaffected by an unreadable or normal or warn level (ok stays ok)", [null, "garbage", 1, 2].every((l) => judge({ platform: "darwin", freePct: 46, swap: { totalBytes: 4 * GiB, usedBytes: 0.5 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8, level: l }).verdict === "ok")],
+    ["free memory under the pressure line with high swap is critical whatever the level says", [1, 2, 4, null, "garbage"].every((l) => judge({ platform: "darwin", freePct: 15, swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8, level: l }).verdict === "critical")],
+    ["kernel level 4 alone is critical (low swap, unreadable swap, 46% free): never less severe than the kernel says", [{ totalBytes: 4 * GiB, usedBytes: 0 }, null].every((sw) => judge({ platform: "darwin", freePct: 46, swap: sw, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8, level: 4 }).verdict === "critical")],
+    ["measure reads the kernel level through the runner (level 2 + high swap via scripted runner is critical; failed sysctl level is critical)", (() => { const mk = (lv) => (cmd, args) => cmd === "ps" ? "  2048 /usr/sbin/cfprefsd\n" : cmd === "memory_pressure" ? "System-wide memory free percentage: 46%" : args.join(" ") === "-n vm.swapusage" ? "total = 4096.00M  used = 4000.00M  free = 96.00M" : args.join(" ") === "-n hw.memsize" ? String(8 * GiB) : args.join(" ") === "-n kern.memorystatus_vm_pressure_level" ? lv : null; const v = (lv) => judge(measure({ platform: "darwin", runner: mk(lv) })).verdict; return v("1\n") === "ok" && v("2\n") === "critical" && v(null) === "critical" && v("zzz") === "critical"; })()],
     ["a Chrome relaunch storm (> 25% of RAM) is pressure even with free memory showing", (() => { const c = parseChrome(ps(40, 65536)); const r = judge({ platform: "darwin", freePct: 30, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: c, memBytes: G8 }); return r.verdict === "pressure" && /Chrome holds 2\.5G in 40 processes/.test(r.reasons.join()); })()],
     ["unreadable free memory is unknown (refuse, exit 4), never ok", (() => { const r = judge({ platform: "darwin", freePct: null, swap: null, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }); return r.verdict === "unknown" && EXIT[r.verdict] === 4; })()],
     ["not macOS is unknown, never ok", judge({ platform: "linux", freePct: 90, swap: null, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 }).verdict === "unknown"],

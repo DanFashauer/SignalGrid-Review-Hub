@@ -1,22 +1,24 @@
-// #2635 — the PR Mac check is "not applicable" when no macOS-sensitive path changed.
+// #2635 — the PR Mac check is "not applicable" only when EVERY changed path is on an explicit EXEMPT
+// allowlist of prose and record locations; anything else is applicable.
 //
-// Part 1: the pure classifier (scripts/mac/mac-scope.mjs). Part 2: the workflow's LOGIC, taken
-// from mac-runner-auto.yml itself — its `if:` expressions are evaluated and its `run:` scripts
-// (the real scope step, with a stub `gh` on PATH, and the real not-applicable step) are executed
-// in bash, for both branches. Part 3: planted-defect controls — the same properties run against
-// mutated copies of the workflow must FAIL, so the suite cannot pass on a workflow that lost the
-// change. (WORKFLOW_PATH=<file> runs the properties against another copy, e.g. the pre-change one.)
+// Part 1: the pure classifier (scripts/mac/mac-scope.mjs), and the CROSS-CHECK that no exempt pattern
+// can match a file a macOS preflight run executes (support/derive-executed.mjs, test-only), a native/**
+// path, or an Apple build file, with planted controls. Part 2: the workflow's LOGIC, taken from
+// mac-runner-auto.yml itself — its `if:` expressions are evaluated and its `run:` scripts (the real
+// scope step, with a stub `gh` on PATH, and the real not-applicable step) are executed in bash, for
+// both branches. Part 3: planted-defect controls — the same properties run against mutated copies of
+// the workflow must FAIL. (WORKFLOW_PATH=<file> runs the properties against another copy.)
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { classifyMacScope as rawClassify, decide as rawDecide, deriveExecuted, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE } from "../../mac-scope.mjs";
+import { classifyMacScope as rawClassify, decide as rawDecide, exemptPattern, EXEMPT, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE } from "../../mac-scope.mjs";
+import { deriveExecuted } from "./support/derive-executed.mjs";
 
-// Older cases do not care about the case-collision input: they get an empty tracked list unless they say otherwise.
-// A real checkout always tracks files; an EMPTY list is refused (finding b), so fixtures carry a neutral one.
+// A real checkout always tracks files; an EMPTY list is refused, so fixtures carry a neutral one.
 const TRACKED = ["docs/__fixture__.md"];
 const classifyMacScope = (i) => (i !== null && typeof i === "object" && !("tracked" in i) ? rawClassify({ tracked: TRACKED, ...i }) : rawClassify(i));
 const decide = (i) => rawDecide("listTracked" in i ? i : { listTracked: () => TRACKED, ...i });
@@ -27,50 +29,16 @@ const WORKFLOW = process.env.WORKFLOW_PATH || join(ROOT, ".github", "workflows",
 
 // ───────────────────────── Part 1: the pure function ─────────────────────────
 const f = (filename, extra = {}) => ({ filename, status: "modified", ...extra });
-// A small executed-set fixture: one gate script, one imported helper, one workspace package.
-const EXECUTED = { files: ["scripts/check-shell.mjs", "scripts/some-gate.mjs", "tools/helper.mjs"], dirs: ["lib/signalgrid-core/"] };
-const judge = (files, changedFiles = files?.length, executed = EXECUTED) => classifyMacScope({ files, changedFiles, executed });
+const judge = (files, changedFiles = files?.length) => classifyMacScope({ files, changedFiles });
 
-test("each sensitive pattern alone is sensitive", () => {
-  for (const [path, pattern] of [
-    ["native/ios/EnterpriseShell/App.swift", "native/**"],
-    ["native/README.md", "native/**"],
-    ["scripts/mac/lane-tick.sh", "scripts/mac/**"],
-    ["scripts/mac/build-tick-stages.mjs", "scripts/mac/**"],
-    ["validate-sim-macos.sh", "validate-sim-macos.sh"],
-    ["scripts/anything/deep/tool.sh", "*.sh"],
-    ["tool.sh", "*.sh"],
-    [".github/workflows/mac-runner-auto.yml", ".github/workflows/*.yml"],
-    [".github/workflows/mac-lane.yml", ".github/workflows/*.yml"],
-    [".github/workflows/review-hub-ci.yml", ".github/workflows/*.yml"], [".github/workflows/x/nested.yaml", ".github/workflows/*.yml"],
-    ["patches/pkg@1.0.0.patch", "patches/**"], ["tsconfig.json", "tsconfig"], ["lib/x/tsconfig.build.json", "tsconfig"],
-    // the widened set (landing-lane review of #2671): what the slices run, not only the issue's five
-    ["scripts/preflight.mjs", "scripts/preflight.mjs"],
-    ["scripts/lib/preflight-slice.mjs", "scripts/lib/**"],
-    ["scripts/lib/is-main.mjs", "scripts/lib/**"],
-    ["package.json", "install/runtime input"], ["artifacts/api-server/package.json", "install/runtime input"],
-    ["pnpm-lock.yaml", "install/runtime input"], ["pnpm-workspace.yaml", "install/runtime input"],
-    [".nvmrc", "install/runtime input"], [".node-version", "install/runtime input"], [".npmrc", "install/runtime input"],
-    [".githooks/pre-push", ".githooks/**"],
-    ["tools/run.bash", "shell / Apple build input"], ["tools/run.zsh", "shell / Apple build input"], ["tools/Do.command", "shell / Apple build input"],
-    ["apps/Thing/View.swift", "shell / Apple build input"], ["apps/project.yml", "install/runtime input"], ["apps/x.xcconfig", "shell / Apple build input"],
-    ["apps/Info.plist", "shell / Apple build input"], ["apps/x.entitlements", "shell / Apple build input"],
-    ["scripts/check-shell.mjs", "file a preflight step executes"], ["tools/helper.mjs", "file a preflight step executes"],
-    ["lib/signalgrid-core/src/a.ts", "workspace package a preflight step uses"],
-    ["bin/runme", "extensionless file (may be a script)"], ["Makefile", "extensionless file (may be a script)"],
-  ]) {
-    const v = judge([f(path)]);
-    assert.equal(v.sensitive, true, path);
-    assert.ok(v.matched[0].includes(pattern), `${path} -> ${v.matched}`);
-  }
-});
-
-test("near misses are not sensitive", () => {
+test("the exempt allowlist: prose under docs/ and the lane record directories are not applicable", () => {
   for (const path of [
-    "docs/README.md", "docs/LICENSE", "docs/agent/LOOP.md", "artifacts/lane-messages/m.json", "artifacts/agent-heartbeats/h.json", "artifacts/raised-hands/r.md",
-    "artifacts/sim-results/x.json", "lib/other/src/index.ts", "scripts/some-unrun-tool.mjs", "scripts/preflight.mjs.bak",
-    "scripts/macOS-notes.md", "scripts/machine/x.mjs", "nativeish/x.ts", "validate-sim-macos.shx", "docs/sh", "scripts/shell.md",
-    ".github/workflows/macro.yml.txt", "mac-lane.yml",
+    "docs/README.md", "docs/agent/LOOP.md", "docs/agent/deep/nested/x.md", "docs/café.md",
+    "artifacts/lane-messages/m.json", "artifacts/lane-messages/archive/m.json", "artifacts/lane-messages/README.md",
+    "artifacts/raised-hands/r.json", "artifacts/raised-hands/README.md",
+    "artifacts/agent-heartbeats/h.json", "artifacts/agent-heartbeats/README.md",
+    "artifacts/sim-requests/x.json",
+    "artifacts/sim-results/x.json", "artifacts/sim-results/README.md",
   ]) {
     const v = judge([f(path)]);
     assert.equal(v.sensitive, false, `${path}: ${v.reason}`);
@@ -78,11 +46,36 @@ test("near misses are not sensitive", () => {
   }
 });
 
-test("a mixed diff is sensitive when any one path is", () => {
-  const v = judge([f("docs/a.md"), f("lib/x.ts"), f("scripts/mac/x.mjs"), f("docs/b.md")]);
+test("every path NOT on the allowlist is applicable, including code no preflight step reaches", () => {
+  for (const path of [
+    // the issue's five, and what the slices run
+    "native/ios/EnterpriseShell/App.swift", "native/README.md", "scripts/mac/lane-tick.sh", "scripts/mac/mac-scope.mjs",
+    "validate-sim-macos.sh", "tool.sh", ".github/workflows/mac-runner-auto.yml", ".github/workflows/review-hub-ci.yml",
+    "scripts/preflight.mjs", "scripts/lib/is-main.mjs", "package.json", "pnpm-lock.yaml", ".nvmrc", ".githooks/pre-push",
+    "tsconfig.json", "patches/x.patch", "Makefile", "bin/runme",
+    // code the old resolver did NOT reach: under the inversion it is applicable without any derivation
+    "lib/other/src/index.ts", "scripts/some-unrun-tool.mjs", "tools/c.mjs", "nativeish/x.ts", "scripts/macOS-notes.md",
+    // look-alikes of exempt entries
+    "docs/x.json", "docs/x.html", "docs/agent/estate/x.sh", "docs/x.md.sh", "docs/x.mdx", "docs/x.MD", "docs/tsconfig.json", "docs",
+    "DOCS/x.md", "Docs/x.md", "docsx/a.md", "x/docs/a.md", "README.md", ".claude/skills/a/SKILL.md", ".claude/CLAUDE.md",
+    "artifacts/lane-messages-x/m.json", "artifacts/lane-messages.json", "artifacts/sim-results/shot.png", "artifacts/sim-results/run.log",
+    "artifacts/sim-results/x.body", "artifacts/sim-requests/x.sh", "artifacts/sim-requests/sub/x.mjs", "artifacts/raised-hands/r.js",
+    "artifacts/connector-emulator/results.json", "fixtures/connectors/emulator/a.json", "tools/x/shell.html", "artifacts/live-evidence/mac-run.json",
+    // malformed spellings of an exempt path
+    "/docs/a.md", "docs//a.md", "docs/./a.md", "docs/../scripts/a.md", "docs\\a.md", "docs/a\n.md", "docs/a.md ", "docs/.md",
+  ]) {
+    const v = judge([f(path)]);
+    assert.equal(v.sensitive, true, `${JSON.stringify(path)} must be applicable`);
+    assert.match(v.reason, /not on the exempt list/, path);
+  }
+});
+
+test("a mixed PR (one exempt file plus one non-exempt) is applicable; two exempt files are not (control)", () => {
+  const v = judge([f("docs/a.md"), f("lib/x.ts")]);
   assert.equal(v.sensitive, true);
-  assert.match(v.reason, /scripts\/mac\/x\.mjs/);
-  assert.equal(judge([f("docs/a.md"), f("lib/x.ts")]).sensitive, false);
+  assert.match(v.reason, /lib\/x\.ts/);
+  assert.deepEqual(v.matched, ["lib/x.ts"]);
+  assert.equal(judge([f("artifacts/lane-messages/a.json"), f("docs/b.md")]).sensitive, false);
 });
 
 test("an empty diff is not 'not applicable' (nothing was judged)", () => {
@@ -91,14 +84,11 @@ test("an empty diff is not 'not applicable' (nothing was judged)", () => {
   assert.match(v.reason, /empty diff/);
 });
 
-test("unreadable or ambiguous input is sensitive, never not-applicable", () => {
+test("unreadable or ambiguous input is applicable, never not-applicable", () => {
   const cases = {
     "null input": null,
     "undefined input": undefined,
     "string input": "docs/a.md",
-    "executed set absent": { files: [f("docs/a.md")], changedFiles: 1 },
-    "executed set empty": { files: [f("docs/a.md")], changedFiles: 1, executed: { files: [], dirs: [] } },
-    "executed set malformed": { files: [f("docs/a.md")], changedFiles: 1, executed: { files: "x", dirs: [] } },
     "files not an array": { files: "docs/a.md", changedFiles: 1 },
     "files null (API error)": { files: null, changedFiles: 1 },
     "files an object (API error body)": { files: { message: "Bad credentials" }, changedFiles: 1 },
@@ -118,16 +108,18 @@ test("unreadable or ambiguous input is sensitive, never not-applicable", () => {
     "copied with no previous path": { files: [f("docs/b.md", { status: "copied" })], changedFiles: 1 },
     "previous path not a string": { files: [f("docs/b.md", { status: "renamed", previous_filename: 5 })], changedFiles: 1 },
     "previous path empty": { files: [f("docs/b.md", { status: "renamed", previous_filename: "" })], changedFiles: 1 },
+    "tracked list absent": { files: [f("docs/a.md")], changedFiles: 1, tracked: undefined },
+    "tracked list empty": { files: [f("docs/a.md")], changedFiles: 1, tracked: [] },
+    "tracked list not an array": { files: [f("docs/a.md")], changedFiles: 1, tracked: "docs/a.md" },
   };
-  for (const [name, raw] of Object.entries(cases)) {
-    const input = raw && typeof raw === "object" && !name.startsWith("executed set") ? { executed: EXECUTED, ...raw } : raw;
-    const v = classifyMacScope(input);
+  for (const [name, input] of Object.entries(cases)) {
+    const v = name.startsWith("tracked") ? rawClassify(input) : classifyMacScope(input);
     assert.equal(v.sensitive, true, name);
     assert.notEqual(v.reason, NOT_APPLICABLE_TEXT, name);
   }
 });
 
-test("a list as long as one page is sensitive (a second page may exist); one short of it is judged", () => {
+test("a list as long as one page is applicable (a second page may exist); one short of it is judged", () => {
   const docs = (n) => Array.from({ length: n }, (_, i) => f(`docs/d${i}.md`));
   const full = judge(docs(PAGE_SIZE));
   assert.equal(full.sensitive, true);
@@ -136,115 +128,115 @@ test("a list as long as one page is sensitive (a second page may exist); one sho
   assert.equal(judge(docs(250), 250).sensitive, true);
 });
 
-test("a rename where only the OLD path is sensitive is sensitive", () => {
+test("a rename is judged on BOTH paths: either side off the list is applicable", () => {
   const v = judge([f("docs/moved.md", { status: "renamed", previous_filename: "scripts/mac/old-notes.md" })]);
   assert.equal(v.sensitive, true);
-  assert.match(v.matched[0], /scripts\/mac\/old-notes\.md/);
-  // ... and the mirror: only the NEW path is sensitive.
+  assert.deepEqual(v.matched, ["scripts/mac/old-notes.md"]);
   assert.equal(judge([f("native/new.md", { status: "renamed", previous_filename: "docs/old.md" })]).sensitive, true);
-  // A rename that touches neither side is still not applicable.
-  assert.equal(judge([f("docs/b.md", { status: "renamed", previous_filename: "docs/a.md" })]).sensitive, false);
+  assert.equal(judge([f("docs/new.md", { status: "copied", previous_filename: "lib/x/README.md" })]).sensitive, true);
+  assert.equal(judge([f("docs/b.md", { status: "renamed", previous_filename: "docs/a.md" })]).sensitive, false, "control");
 });
 
-test("a deleted sensitive file is sensitive", () => {
-  for (const path of ["native/ios/Old.swift", "scripts/mac/retired.mjs", "validate-sim-macos.sh", "scripts/x/retired.sh", ".github/workflows/mac-retired.yml"]) {
+test("a deletion is judged on the path it removed", () => {
+  for (const path of ["native/ios/Old.swift", "scripts/mac/retired.mjs", "validate-sim-macos.sh", "scripts/x/retired.sh", "lib/x/gone.ts"]) {
     assert.equal(judge([f(path, { status: "removed" })]).sensitive, true, path);
   }
   assert.equal(judge([f("docs/gone.md", { status: "removed" })]).sensitive, false);
 });
 
-test("matching is case-insensitive (the Mac filesystem is)", () => {
-  for (const path of ["Native/x.swift", "SCRIPTS/MAC/x.mjs", "Validate-Sim-macOS.sh", "docs/RUN.SH"]) assert.equal(judge([f(path)]).sensitive, true, path);
-});
-
-test("the derived set: every file preflight executes classifies sensitive, a planted gap is caught, and a classifier edit cannot be exempt", () => {
-  const real = deriveExecuted(ROOT);
-  assert.ok(real.files.length > 100, `derived ${real.files.length} files`);
-  for (const must of ["scripts/preflight.mjs", "scripts/check-shell.mjs", "scripts/mac/build-tick-stages.mjs", "scripts/lib/preflight-slice.mjs"]) assert.ok(real.files.includes(must), `${must} is derived`);
-  // The GATE: nothing STEPS names, nor its static imports, may classify not-applicable.
-  const exempt = real.files.filter((p) => !classifyMacScope({ files: [f(p)], changedFiles: 1, executed: real }).sensitive);
-  assert.deepEqual(exempt, [], "executed files classified not-applicable");
-  // Planted control: with the derivation withheld (a fixture that lacks the gate), a plain gate file IS exempt,
-  // so the loop above can fail. scripts/check-shell.mjs is matched by no static pattern.
-  const withheld = { files: ["scripts/preflight.mjs"], dirs: [] };
-  assert.equal(classifyMacScope({ files: [f("scripts/check-shell.mjs")], changedFiles: 1, executed: withheld }).sensitive, false, "control: without the derived set the gate file is exempt");
-  assert.equal(classifyMacScope({ files: [f("scripts/check-shell.mjs")], changedFiles: 1, executed: real }).sensitive, true);
-  // A PR that edits the classifier, what it imports, or the workflow is sensitive by construction.
-  for (const p of ["scripts/mac/mac-scope.mjs", "scripts/lib/is-main.mjs", ".github/workflows/mac-runner-auto.yml", "scripts/mac/local-brain/test/mac-scope.test.mjs"]) {
-    assert.equal(classifyMacScope({ files: [f(p)], changedFiles: 1, executed: real }).sensitive, true, p);
-  }
-  // Documents and lane records stay exempt: the benefit of the change survives.
-  assert.equal(classifyMacScope({ files: [f("docs/x.md"), f("artifacts/lane-messages/a.json")], changedFiles: 2, executed: real }).sensitive, false);
-});
-
-// The landing-lane re-review of #2671 (finding 1): `pnpm run X` -> root script `pnpm --filter <pkg> run Y` -> that
-// package's own script was never followed, so code preflight DOES execute classified "not applicable".
-test("the derived set follows pnpm run -> root script -> workspace package: every path preflight can execute is applicable", () => {
-  const real = deriveExecuted(ROOT);
-  for (const p of [
-    "scripts/src/signalgrid-grid-proof.ts", "lib/signalgrid-simulator/src/decisionEngine.ts",
-    "lib/integrations/src/integrations/webhooks/retry.ts", "artifacts/api-server/src/routes/v1.ts",
-    "scripts/enforce-pnpm.cjs", "tsconfig.json", "tsconfig.base.json", ".github/workflows/review-hub-ci.yml",
-  ]) {
-    const v = classifyMacScope({ files: [f(p)], changedFiles: 1, executed: real });
-    assert.equal(v.sensitive, true, `${p} must be applicable: ${v.reason}`);
-  }
-  // Workspace dependencies of an executed package, transitively, are executed too.
-  assert.ok(real.dirs.includes("lib/signalgrid-simulator/"), "simulator package is in the derived dirs");
-  // Control: a docs-only change stays not applicable.
-  assert.equal(classifyMacScope({ files: [f("docs/agent/LOOP.md"), f("docs/NEW.md")], changedFiles: 2, executed: real, tracked: TRACKED }).sensitive, false);
-});
-
-test("a step the derivation cannot resolve fails closed (throws, so decide() answers applicable)", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mac-scope-"));
-  try {
-    mkdirSync(join(dir, "scripts"), { recursive: true });
-    mkdirSync(join(dir, "lib", "a"), { recursive: true });
-    writeFileSync(join(dir, "lib", "a", "package.json"), JSON.stringify({ name: "@workspace/a", scripts: { y: "echo" } }));
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "r", scripts: { "x": "pnpm --filter @workspace/ghost run y" } }));
-    writeFileSync(join(dir, "scripts", "preflight.mjs"), `if (process.argv.includes("--list-steps")) console.log(JSON.stringify([{ cmd: ["pnpm", "run", "x"] }]));`);
-    assert.throws(() => deriveExecuted(dir), /ghost|unresolv/i);
-    const v = decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive: () => deriveExecuted(dir) });
-    assert.equal(v.sensitive, true);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
 test("a case-colliding path is applicable (docs/index.md beside an existing docs/INDEX.md)", () => {
-  const ex = { files: ["scripts/preflight.mjs"], dirs: [] };
-  const v = classifyMacScope({ files: [f("docs/index.md", { status: "added" })], changedFiles: 1, executed: ex, tracked: ["docs/INDEX.md", "docs/a.md"] });
+  const v = classifyMacScope({ files: [f("docs/index.md", { status: "added" })], changedFiles: 1, tracked: ["docs/INDEX.md", "docs/a.md"] });
   assert.equal(v.sensitive, true);
   assert.match(v.reason, /case/i);
-  // two paths in the same PR that differ only by case collide as well
-  assert.equal(classifyMacScope({ files: [f("docs/a.md", { status: "added" }), f("docs/A.md", { status: "added" })], changedFiles: 2, executed: ex, tracked: ["docs/other.md"] }).sensitive, true);
-  // an unrelated add is still exempt; a missing tracked list is unreadable input
-  assert.equal(classifyMacScope({ files: [f("docs/b.md", { status: "added" })], changedFiles: 1, executed: ex, tracked: ["docs/INDEX.md"] }).sensitive, false);
-  assert.equal(rawClassify({ files: [f("docs/b.md")], changedFiles: 1, executed: ex }).sensitive, true);
-  assert.equal(decide({ fetchFiles: () => [f("docs/b.md")], changedFiles: "1", derive: () => ex, listTracked: () => { throw new Error("no git"); } }).sensitive, true, "a failed tracked listing is applicable");
+  assert.equal(classifyMacScope({ files: [f("docs/a.md", { status: "added" }), f("docs/A.md", { status: "added" })], changedFiles: 2, tracked: ["docs/other.md"] }).sensitive, true);
+  // a rename's previous path collides too
+  assert.equal(classifyMacScope({ files: [f("docs/new.md", { status: "renamed", previous_filename: "docs/Old.md" })], changedFiles: 1, tracked: ["docs/old.md"] }).sensitive, true);
+  assert.equal(classifyMacScope({ files: [f("docs/b.md", { status: "added" })], changedFiles: 1, tracked: ["docs/INDEX.md"] }).sensitive, false, "control");
+  assert.equal(decide({ fetchFiles: () => [f("docs/b.md")], changedFiles: "1", listTracked: () => { throw new Error("no git"); } }).sensitive, true, "a failed tracked listing is applicable");
 });
 
-// Landing-lane third review, (a): an NFC and an NFD spelling are one file on a normalization-insensitive volume.
-test("(a) an NFC and an NFD spelling of one name collide (docs/café.md beside docs/café.md)", () => {
-  const ex = { files: ["scripts/preflight.mjs"], dirs: [] };
+test("an NFC and an NFD spelling of one name collide (docs/café.md beside docs/café.md)", () => {
   const nfc = "docs/café.md", nfd = "docs/café.md";
   assert.notEqual(nfc, nfd);
-  const v = classifyMacScope({ files: [f(nfd, { status: "added" })], changedFiles: 1, executed: ex, tracked: [nfc, "docs/a.md"] });
+  const v = classifyMacScope({ files: [f(nfd, { status: "added" })], changedFiles: 1, tracked: [nfc, "docs/a.md"] });
   assert.equal(v.sensitive, true); assert.match(v.reason, /collid/i);
-  // both spellings inside one PR
-  assert.equal(classifyMacScope({ files: [f(nfc, { status: "added" }), f(nfd, { status: "added" })], changedFiles: 2, executed: ex, tracked: ["docs/a.md"] }).sensitive, true);
-  // an NFC-vs-NFC and case-only collisions still hold, and a distinct name is exempt (control)
-  assert.equal(classifyMacScope({ files: [f("docs/cafÉ.md", { status: "added" })], changedFiles: 1, executed: ex, tracked: [nfc] }).sensitive, true);
-  assert.equal(classifyMacScope({ files: [f("docs/cafes.md", { status: "added" })], changedFiles: 1, executed: ex, tracked: [nfc] }).sensitive, false);
+  assert.equal(classifyMacScope({ files: [f(nfc, { status: "added" }), f(nfd, { status: "added" })], changedFiles: 2, tracked: ["docs/a.md"] }).sensitive, true);
+  assert.equal(classifyMacScope({ files: [f("docs/cafÉ.md", { status: "added" })], changedFiles: 1, tracked: [nfc] }).sensitive, true);
+  assert.equal(classifyMacScope({ files: [f("docs/cafes.md", { status: "added" })], changedFiles: 1, tracked: [nfc] }).sensitive, false, "control");
 });
 
-// (b): an empty collection is not proof of no collision.
-test("(b) an empty tracked list is refused (applicable), a non-empty one is judged", () => {
-  const ex = { files: ["scripts/preflight.mjs"], dirs: [] };
-  const v = rawClassify({ files: [f("docs/a.md")], changedFiles: 1, executed: ex, tracked: [] });
-  assert.equal(v.sensitive, true); assert.match(v.reason, /tracked/i);
-  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive: () => ex, listTracked: () => [] }).sensitive, true);
-  assert.equal(rawClassify({ files: [f("docs/a.md")], changedFiles: 1, executed: ex, tracked: ["docs/b.md"] }).sensitive, false, "control: a non-empty list is judged");
+test("decide(): a throwing fetch, a string count and output lines fail closed; the decision takes no derivation", () => {
+  const ok = decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1" });
+  assert.equal(ok.sensitive, false, "the workflow passes the count as a string; no derive() is needed");
+  assert.equal(decide({ fetchFiles: () => { throw new Error("HTTP 502"); }, changedFiles: "1" }).sensitive, true);
+  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "" }).sensitive, true);
+  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: undefined }).sensitive, true);
+  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", listTracked: () => [] }).sensitive, true);
+  // A derive() hook, if a caller still passes one, is never called: the verdict cannot depend on it.
+  let called = false;
+  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive: () => { called = true; throw new Error("x"); } }).sensitive, false);
+  assert.equal(called, false);
+  assert.equal(outputLines({ sensitive: true, reason: "a\nb\r\nc" }), "sensitive=true\nreason=a b c\n");
 });
 
+test("the decision module does not import or call the resolver", () => {
+  const src = readFileSync(join(ROOT, "scripts", "mac", "mac-scope.mjs"), "utf8");
+  assert.doesNotMatch(src, /from\s+["'][^"']*derive-executed|import\(\s*["'][^"']*derive-executed|deriveExecuted\s*\(|["']--list-steps["']/);
+  assert.match("import { deriveExecuted } from \"./x/derive-executed.mjs\";", /from\s+["'][^"']*derive-executed/, "control: the pattern catches an import");
+  assert.ok(Array.isArray(EXEMPT) && EXEMPT.length > 0 && EXEMPT.length <= 10, `a small allowlist (${EXEMPT.length})`);
+  for (const e of EXEMPT) assert.ok(e.pattern && e.re instanceof RegExp && e.why, `each entry is named, anchored and commented: ${e.pattern}`);
+});
+
+// ───────────────── the CROSS-CHECK: no exempt pattern may reach anything macOS executes ─────────────────
+const APPLE = /(^|\/)(project\.yml)$|\.(swift|plist|xcconfig|pbxproj|entitlements|sh|bash|zsh|command)$/i;
+/** Every way `list` would exempt something it must not. Empty = the list is safe against this tree. */
+function crossCheck(list, derived, tracked) {
+  const bad = [];
+  const hit = (p) => exemptPattern(p, list);
+  for (const p of derived.files) if (hit(p)) bad.push(`derived file ${p} matches ${hit(p)}`);
+  for (const p of tracked) {
+    if (derived.dirs.some((d) => p.startsWith(d)) && hit(p)) bad.push(`${p} (in a derived package) matches ${hit(p)}`);
+    if (p.startsWith("native/") && hit(p)) bad.push(`native path ${p} matches ${hit(p)}`);
+    if (APPLE.test(p) && hit(p)) bad.push(`Apple/shell build file ${p} matches ${hit(p)}`);
+  }
+  for (const p of ["native/README.md", "native/ios/x.md", "docs/x.swift", "docs/Info.plist", "docs/project.yml", "docs/x.xcconfig", "docs/x.pbxproj", "artifacts/sim-results/x.sh"]) if (hit(p)) bad.push(`synthetic ${p} matches ${hit(p)}`);
+  return bad;
+}
+const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean);
+const derived = deriveExecuted(ROOT);
+
+test("cross-check: no exempt pattern matches a derived file, a file in a derived package, a native/** path or an Apple build file", () => {
+  assert.ok(derived.files.length > 100, `derived ${derived.files.length} files`);
+  for (const must of ["scripts/preflight.mjs", "scripts/check-shell.mjs", "scripts/mac/build-tick-stages.mjs", "scripts/lib/preflight-slice.mjs"]) assert.ok(derived.files.includes(must), `${must} is derived`);
+  assert.ok(tracked.some((p) => p.startsWith("native/")) && tracked.some((p) => p.endsWith(".swift")), "the tree has native files to check");
+  assert.deepEqual(crossCheck(EXEMPT, derived, tracked), []);
+  // every derived file, and every tracked file in a derived package, classifies applicable through the real classifier
+  const leaked = derived.files.filter((p) => !classifyMacScope({ files: [f(p)], changedFiles: 1 }).sensitive);
+  assert.deepEqual(leaked, []);
+});
+
+test("cross-check controls: an exempt entry that overlaps the derived set, native/** or an Apple file FAILS the check", () => {
+  const plant = (pattern, re) => [...EXEMPT, { pattern, re, why: "planted" }];
+  for (const [pattern, re] of [
+    ["scripts/**", /^scripts\//],                                // overlaps the derived set
+    ["scripts/check-shell.mjs", /^scripts\/check-shell\.mjs$/],  // one derived file
+    ["lib/signalgrid-core/**", /^lib\/signalgrid-core\//],       // a derived package
+    ["**/*.md", /\.md$/],                                        // reaches native/**/*.md
+    ["**/*.swift", /\.swift$/], ["**/*.plist", /\.plist$/], ["**/project.yml", /(^|\/)project\.yml$/],
+  ]) {
+    assert.notDeepEqual(crossCheck(plant(pattern, re), derived, tracked), [], `planted ${pattern} not caught`);
+  }
+  // and the real list is clean, so the controls are not failing for another reason
+  assert.deepEqual(crossCheck(EXEMPT, derived, tracked), []);
+});
+
+test("the exempt list covers real traffic: a docs-only or lane-record-only PR is not applicable against the real tree", () => {
+  const sample = tracked.filter((p) => exemptPattern(p)).slice(0, 5);
+  assert.ok(sample.length === 5, "the tree has exempt files");
+  assert.equal(classifyMacScope({ files: sample.map((p) => f(p)), changedFiles: sample.length, tracked }).sensitive, false);
+});
+
+// ─────────── the resolver itself (test-only instrument of the cross-check), with its own controls ───────────
 // (c): resolver shapes. A fixture tree whose preflight lists `steps`; lib/a, lib/b (depends on a), tools/.
 function fixture(steps, { rootScripts = {}, extra = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "mac-scope-c-"));
@@ -259,7 +251,7 @@ function fixture(steps, { rootScripts = {}, extra = {} } = {}) {
   return dir;
 }
 const derives = (steps, opts) => { const d = fixture(steps, opts); try { return deriveExecuted(d); } finally { rmSync(d, { recursive: true, force: true }); } };
-const refuses = (steps, opts, re = /./) => { const d = fixture(steps, opts); try { assert.throws(() => deriveExecuted(d), re); const v = decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive: () => deriveExecuted(d) }); assert.equal(v.sensitive, true, "decide() answers applicable"); } finally { rmSync(d, { recursive: true, force: true }); } };
+const refuses = (steps, opts, re = /./) => { const d = fixture(steps, opts); try { assert.throws(() => deriveExecuted(d), re); } finally { rmSync(d, { recursive: true, force: true }); } };
 
 test("(c1) `pnpm test -r`: a flag after the subcommand is followed (every package), `pnpm test` is not (control)", () => {
   assert.ok(derives([{ cmd: ["pnpm", "test", "-r"] }], { rootScripts: { test: "echo root" } }).dirs.includes("lib/a/"));
@@ -316,18 +308,6 @@ test("(c7) a file token that does not resolve throws; a resolving one does not (
   refuses([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "node tools/missing.mjs" } }, /missing\.mjs|unresolv/i);
   refuses([{ cmd: ["bash", "./tools/missing.sh"] }], {}, /missing\.sh|unresolv/i);
   assert.ok(derives([{ cmd: ["node", "tools/b.mjs"] }]).files.includes("tools/b.mjs"));
-});
-
-test("decide(): a throwing fetch, a string count and output lines fail closed", () => {
-  const derive = () => EXECUTED;
-  const boom = decide({ fetchFiles: () => { throw new Error("HTTP 502"); }, changedFiles: "1", derive });
-  assert.equal(boom.sensitive, true);
-  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive }).sensitive, false, "the workflow passes the count as a string");
-  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "", derive }).sensitive, true);
-  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: undefined, derive }).sensitive, true);
-  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive: () => { throw new Error("no preflight"); } }).sensitive, true, "a derivation failure is sensitive");
-  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive: () => ({ files: [], dirs: [] }) }).sensitive, true, "an empty derived set is sensitive");
-  assert.equal(outputLines({ sensitive: true, reason: "a\nb\r\nc" }), "sensitive=true\nreason=a b c\n");
 });
 
 // ───────────────────────── Part 2: the workflow's logic ─────────────────────────

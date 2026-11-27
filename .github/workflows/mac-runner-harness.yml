@@ -23,19 +23,40 @@ on:
   workflow_dispatch:
     inputs:
       lane:
-        description: "harness = validate-sim-macos.sh (full, incl. web build); preflight = node scripts/preflight.mjs; both = harness+preflight; mcp = the signalgrid-mcp sibling verified on real macOS, then both halves against the shared posture-report contract (verify:all --require-mcp, no evidence minted)"
+        description: "harness = validate-sim-macos.sh (full, incl. web build); preflight = node scripts/preflight.mjs; both = harness+preflight; mcp = the signalgrid-mcp sibling verified on real macOS, then both halves against the shared posture-report contract (verify:all --require-mcp, no evidence minted); diagnose = read-only independence diagnosis (scripts/mac/diagnose-independence.mjs), no host reservation, nothing written"
         required: true
         default: both
         type: choice
-        options: [harness, preflight, both, mcp]
+        options: [harness, preflight, both, mcp, diagnose]
 
 concurrency:
   group: mac-runner
   cancel-in-progress: false
 
 jobs:
+  # Read-only, on demand only (lane=diagnose). The Mac lane stopped building and every cause the
+  # cloud can see sits on the Mac; this prints one coarse line each for the installed tick
+  # runtime, how far behind it is, the publication activation, who holds the host-verification
+  # lock, and host health. It deliberately takes NO host reservation: a held reservation is one
+  # of the things it reports. It writes nothing and uploads nothing.
+  mac-diagnose:
+    name: Read-only independence diagnosis on the SignalGrid Mac
+    if: ${{ inputs.lane == 'diagnose' }}
+    runs-on: [self-hosted, macOS, ARM64, signalgrid-mac]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Diagnose (read-only; coarse output only)
+        run: node scripts/mac/diagnose-independence.mjs
+
   mac-harness:
     name: Mac harness on the SignalGrid Mac
+    if: ${{ inputs.lane != 'diagnose' }}
     runs-on: [self-hosted, macOS, ARM64, signalgrid-mac]
     # 660m admission, 90m work (the previous job bound), 30m setup/upload margin.
     # Keep the owning step free of a declared timeout (step maximum is 360m).

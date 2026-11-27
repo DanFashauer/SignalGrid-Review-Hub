@@ -1,0 +1,84 @@
+// The Mac diagnosis prints into a CI log: it must stay coarse and name nothing private.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const known = new Set(["preflight.mjs", "ci-host-verification.sh", "lane-tick.sh"]);
+
+test("the runtime root comes from the plist's WorkingDirectory and nothing else", () => {
+  assert.equal(runtimeRootFromPlist("<key>WorkingDirectory</key><string>/a/b.tick-runtimes/" + "c".repeat(40) + "</string>"), "/a/b.tick-runtimes/" + "c".repeat(40));
+  assert.equal(runtimeRootFromPlist("<key>WorkingDirectory</key>\n  <string> /x/y </string>"), "/x/y");
+  assert.equal(runtimeRootFromPlist("<key>Other</key><string>/x</string>"), null);
+  assert.equal(runtimeRootFromPlist("<key>WorkingDirectory</key><string>relative/path</string>"), null);
+  assert.equal(runtimeRootFromPlist(""), null);
+});
+
+test("only a tracked repository script is ever named from a command line", () => {
+  assert.equal(publicScriptOf("/usr/local/bin/node /Users/x/repo/scripts/preflight.mjs --slice 1/4", known), "preflight.mjs");
+  assert.equal(publicScriptOf("bash /Users/x/repo/scripts/mac/ci-host-verification.sh abc 1 2", known), "ci-host-verification.sh");
+  assert.equal(publicScriptOf("/Users/x/private-brain/scripts/secret-brain.mjs", known), null, "a script this repository does not track");
+  assert.equal(publicScriptOf("node /Users/x/elsewhere/preflight.mjs", known), null, "not under a scripts/ directory");
+  assert.equal(publicScriptOf("ollama serve --model private", known), null);
+  assert.equal(publicScriptOf("", known), null);
+});
+
+test("holders are described by age bucket, allowlisted program and public scripts only", () => {
+  const own = new Set([10]);
+  const rows = [{ pid: 10, ppid: 1, etime: "00:01", comm: "node" }, { pid: 50, ppid: 1, etime: "1-02:00:00", comm: "/bin/bash" }, { pid: 51, ppid: 50, etime: "1-01:59:00", comm: "/usr/local/bin/node" }];
+  const args = new Map([[50, "bash /Users/x/repo/scripts/mac/ci-host-verification.sh abc 39600 5400"], [51, "node /Users/x/repo/scripts/preflight.mjs"], [10, "node /Users/x/repo/scripts/lane-tick.sh"]]);
+  assert.equal(describeHolders(rows, own, args, known), "hostlock=held>6h:bash scripts=ci-host-verification.sh,preflight.mjs");
+  assert.equal(describeHolders([rows[1]], own, new Map([[50, "/opt/private/thing --token abc"]]), known), "hostlock=held>6h:bash scripts=none-public");
+  assert.equal(describeHolders([], own, new Map(), known), "hostlock=free");
+  assert.equal(describeHolders(null, own, new Map(), known), "hostlock=unknown");
+});
+
+test("on a machine with no tick installed every line degrades to a stated unknown, and nothing private is printed", () => {
+  const home = mkdtempSync(join(tmpdir(), "mac-diagnose-home-"));
+  try {
+    const dead = (cmd) => cmd === process.execPath ? { ok: true, status: 4, stdout: "host=unknown (not-macos)\n" } : { ok: false, status: null, stdout: "" };
+    const lines = diagnose({ repoRoot: repo, home, env: {}, now: 0, runner: dead });
+    assert.deepEqual(lines, [
+      "tick-install=absent (no launchd plist for the lane tick)",
+      "runtime-age=unknown (no readable installed runtime)",
+      "publication installed-runtime=unknown this-checkout=not-activated",
+      "hostlock=unknown",
+      "host=unknown (not-macos) -> build-tick.sh skips every build until this reads host=ok",
+    ]);
+    assert.ok(lines.every((l) => !l.includes(home)));
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("an installed versioned runtime is reported by public commit id and never by path", () => {
+  const home = mkdtempSync(join(tmpdir(), "mac-diagnose-home-"));
+  try {
+    const sha = "a".repeat(40), root = join(home, "repo.tick-runtimes", sha);
+    mkdirSync(join(root, "scripts/mac"), { recursive: true });
+    writeFileSync(join(root, "scripts/mac/lane-tick.sh"), "#!/bin/bash\n");
+    mkdirSync(join(home, "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(join(home, "Library/LaunchAgents/com.signalgrid.lane-tick.plist"), `<plist><dict><key>WorkingDirectory</key><string>${root}</string></dict></plist>`);
+    const runner = (cmd, args) => {
+      if (cmd === "launchctl") return { ok: true, status: 0, stdout: "" };
+      if (cmd === "git" && args.includes("rev-parse")) return { ok: true, status: 0, stdout: sha + "\n" };
+      if (cmd === "git" && args.includes("cat-file")) return { ok: true, status: 0, stdout: "" };
+      if (cmd === "git" && args.includes("rev-list")) return { ok: true, status: 0, stdout: "37\n" };
+      if (cmd === "git" && args.includes("log")) return { ok: true, status: 0, stdout: "2026-11-23T20:00:00+00:00\n" };
+      if (cmd === "git" && args.includes("diff")) return { ok: true, status: 0, stdout: "scripts/mac/lane-tick.sh\nscripts/lib/tick-runtime.mjs\n" };
+      if (cmd === "lsof") return { ok: true, status: 1, stdout: "" };
+      if (cmd === "ps") return { ok: true, status: 0, stdout: " 1\n" };
+      if (cmd === "git") return { ok: true, status: 0, stdout: "" };
+      return { ok: true, status: 0, stdout: "host=ok\n" };
+    };
+    const lines = diagnose({ repoRoot: repo, home, env: {}, now: 0, runner });
+    assert.equal(lines[0], `tick-install=present loaded runtime=versioned commit=${sha}`);
+    assert.equal(lines[1], "runtime-age=behind-this-checkout-by 37 commits; installed-commit-date=2026-11-23T20:00:00+00:00; tick-files-changed-since=lane-tick.sh,tick-runtime.mjs");
+    assert.equal(lines[2], "publication installed-runtime=not-activated this-checkout=not-activated");
+    assert.equal(lines[3], "hostlock=free");
+    assert.equal(lines[4], "host=ok");
+    assert.ok(lines.every((l) => !l.includes(home) && !l.includes("/")), "no path in any line");
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

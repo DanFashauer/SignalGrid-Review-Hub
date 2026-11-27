@@ -41,7 +41,8 @@
 # PR's changed files and runs scripts/mac/mac-scope.mjs (from the BASE commit): only when EVERY
 # changed path (both sides of a rename; a deletion counts) is on that file's small EXEMPT allowlist of
 # prose and lane records (docs/**/*.md and record files under artifacts/lane-messages, raised-hands,
-# agent-heartbeats, sim-requests, sim-results) are the slices not started, and the aggregate, which
+# agent-heartbeats; NOT sim-requests or sim-results, whose provenance gates are fatal only on this
+# job's full clone) are the slices not started, and the aggregate, which
 # stays the required check and is never skipped, reports SUCCESS with "not applicable: no
 # macOS-sensitive path". Any other path is applicable. Anything the scope job cannot tell (API error,
 # truncated or full-page list, colliding path, job failure) runs the slices.

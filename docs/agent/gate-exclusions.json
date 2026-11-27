@@ -323,7 +323,7 @@
     {
       "path": "scripts/mac/mac-scope.mjs",
       "symbol": "EXEMPT",
-      "reason": "The allowlist of prose and lane-record locations (docs/**/*.md, record files under artifacts/lane-messages, raised-hands, agent-heartbeats, sim-requests, sim-results) for which the PR Mac check reports not applicable (#2635). It narrows only that one optional macOS run; Linux CI still judges every such PR in full, and mac-scope.test.mjs cross-checks that no entry matches a file preflight executes, a native/** path or an Apple build file.",
+      "reason": "The allowlist of prose and lane-record locations (docs/**/*.md, record files under artifacts/lane-messages, raised-hands, agent-heartbeats) for which the PR Mac check reports not applicable (#2635). It narrows only that one optional macOS run; Linux CI still judges every such PR in full, and mac-scope.test.mjs cross-checks that no entry matches a file preflight executes, a native/** path or an Apple build file.",
       "date": "2026-11-27"
     }
   ]

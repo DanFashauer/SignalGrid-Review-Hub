@@ -41,29 +41,33 @@ import { isMainModule } from "../lib/is-main.mjs";
 /** The listing endpoint's page size. A list this long may be only the first page. */
 export const PAGE_SIZE = 100;
 
+/** The change kinds the listing documents. An entry with any other status, or none, is unreadable. */
+const KNOWN_STATUS = new Set(["added", "modified", "removed", "renamed", "copied", "changed"]);
+
 /** Text the aggregate prints for the not-applicable verdict (the workflow echoes the same words). */
 export const NOT_APPLICABLE_TEXT = "not applicable: no macOS-sensitive path";
 
-// One file name: not a dotfile, any characters but `/`. Segment and character hygiene is checked first.
+// One path segment (file or directory): not a dot-name, any characters but `/`. Segment and character hygiene is checked first.
 const NAME = String.raw`[^/.][^/]*`;
 /**
  * THE EXEMPT ALLOWLIST. Each entry is prose or a lane record: nothing on macOS executes, installs,
  * bundles or compiles it. Preflight gates do READ some of these files as data (docs figures, the
- * mailbox, the hand ledger, the sim queue); they read them with node, which behaves the same on the
- * Linux CI that judges every PR. Chosen from what the last 100 first-parent merges changed. Left OUT on
+ * mailbox, the hand ledger); they read them with node, and their verdict does not depend on how deep
+ * the clone is, so the Linux CI that judges every PR gives the same answer. Chosen from what the last 100 first-parent merges changed. Left OUT on
  * purpose, so applicable: `.claude/**` (a gate pipes .claude/skills/**\/*.md into
  * `bash .claude/hooks/block-dangerous.sh` on the Mac's bash 3.2), every other file type under docs/
- * (json, html, sh), sim-results logs and screenshots, artifacts/live-evidence, every JSON a build
+ * (json, html, sh), ALL of artifacts/sim-results and artifacts/sim-requests (their provenance gates,
+ * check-sim-requests.mjs and check-sim-result-provenance.mjs, are fatal only on a FULL clone, and the
+ * Mac job is the only one that has one: a wrong provenance commit passes Linux CI's depth-1 clone),
+ * artifacts/live-evidence, every JSON a build
  * imports (fixtures/connectors/emulator/*.json, artifacts/connector-emulator/results.json), build
  * templates (tools/*\/shell.html), and everything under native/, scripts/, lib/, .github/ and the root.
  */
 export const EXEMPT = Object.freeze([
-  { pattern: "docs/**/*.md", re: new RegExp(`^docs/(?:[^/]+/)*${NAME}\\.md$`), why: "Markdown prose" },
-  { pattern: "artifacts/lane-messages/**/*.{json,md}", re: new RegExp(`^artifacts/lane-messages/(?:[^/]+/)*${NAME}\\.(?:json|md)$`), why: "lane mail records" },
+  { pattern: "docs/**/*.md", re: new RegExp(`^docs/(?:${NAME}/)*${NAME}\\.md$`), why: "Markdown prose" },
+  { pattern: "artifacts/lane-messages/**/*.{json,md}", re: new RegExp(`^artifacts/lane-messages/(?:${NAME}/)*${NAME}\\.(?:json|md)$`), why: "lane mail records" },
   { pattern: "artifacts/raised-hands/*.{json,md}", re: new RegExp(`^artifacts/raised-hands/${NAME}\\.(?:json|md)$`), why: "raised-hand records" },
   { pattern: "artifacts/agent-heartbeats/*.{json,md}", re: new RegExp(`^artifacts/agent-heartbeats/${NAME}\\.(?:json|md)$`), why: "routine heartbeat records" },
-  { pattern: "artifacts/sim-requests/*.json", re: new RegExp(`^artifacts/sim-requests/${NAME}\\.json$`), why: "queued sim-request records" },
-  { pattern: "artifacts/sim-results/*.{json,md}", re: new RegExp(`^artifacts/sim-results/${NAME}\\.(?:json|md)$`), why: "sim-result records" },
 ].map(Object.freeze));
 
 /** The EXEMPT entry `path` matches, as its pattern text, or null. `list` is injectable for the test's planted controls only. */
@@ -94,13 +98,18 @@ export function classifyMacScope(input) {
   if (files.length >= PAGE_SIZE) return closed(`list too long to trust: ${files.length} entries fills a ${PAGE_SIZE}-entry page`);
   if (files.length === 0) return closed("empty diff: nothing to judge, so the check runs");
   if (!Array.isArray(input.tracked) || input.tracked.length === 0) return closed("unreadable input: the tracked-path list is unavailable or empty");
+  if (input.tracked.some((t) => typeof t !== "string" || t.length === 0)) return closed("unreadable input: the tracked-path list holds an entry that is not a path");
 
   // Every path the PR names: the new path and, for a rename or copy, the previous one.
   const paths = [];
+  const seen = new Set();
   for (const entry of files) {
     if (entry === null || typeof entry !== "object") return closed("unreadable input: a list entry is not an object");
     const { filename, status, previous_filename: previous } = entry;
     if (typeof filename !== "string" || filename.length === 0) return closed("unreadable input: an entry has no path");
+    if (!KNOWN_STATUS.has(status)) return closed(`unreadable input: ${JSON.stringify(filename)} has a status this check does not know`);
+    if (seen.has(filename)) return closed(`ambiguous input: ${JSON.stringify(filename)} is listed twice`);
+    seen.add(filename);
     paths.push(filename);
     if (previous !== undefined && previous !== null) {
       if (typeof previous !== "string" || previous.length === 0) return closed("unreadable input: an entry's previous path is not a path");

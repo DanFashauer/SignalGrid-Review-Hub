@@ -37,8 +37,6 @@ test("the exempt allowlist: prose under docs/ and the lane record directories ar
     "artifacts/lane-messages/m.json", "artifacts/lane-messages/archive/m.json", "artifacts/lane-messages/README.md",
     "artifacts/raised-hands/r.json", "artifacts/raised-hands/README.md",
     "artifacts/agent-heartbeats/h.json", "artifacts/agent-heartbeats/README.md",
-    "artifacts/sim-requests/x.json",
-    "artifacts/sim-results/x.json", "artifacts/sim-results/README.md",
   ]) {
     const v = judge([f(path)]);
     assert.equal(v.sensitive, false, `${path}: ${v.reason}`);
@@ -539,4 +537,27 @@ test("controls: each planted defect in the workflow is caught by the properties"
   }
   // and the unmodified copy stays clean, so the controls above are not failing for another reason
   assert.deepEqual(properties(workflow), []);
+});
+
+// Fourth-review follow-up (landing lane, 2026-11-27).
+test("sim records are applicable: their provenance gates are fatal only on the Mac job's full clone", () => {
+  for (const path of ["artifacts/sim-results/x.json", "artifacts/sim-results/README.md", "artifacts/sim-requests/x.json"]) {
+    const v = judge([f(path)]);
+    assert.equal(v.sensitive, true, `${path}: ${v.reason}`);
+    assert.equal(exemptPattern(path), null);
+  }
+  assert.ok(EXEMPT.every((e) => !/sim-re(sults|quests)/.test(e.pattern)), "no exempt entry names a sim record directory");
+  // control: with the entry planted back, the same path would be exempt
+  assert.equal(exemptPattern("artifacts/sim-results/x.json", [{ pattern: "planted", re: /^artifacts\/sim-results\/[^/]+\.json$/ }]), "planted");
+});
+
+test("an unknown or missing status, a path listed twice, a dot-directory and a non-string tracked entry are all applicable", () => {
+  for (const status of ["unchanged", "weird", undefined, null, 7]) assert.equal(judge([{ filename: "docs/a.md", status }]).sensitive, true, `status ${String(status)}`);
+  assert.equal(judge([f("docs/a.md"), f("docs/a.md")]).sensitive, true);
+  assert.equal(judge([f("docs/.hidden/x.md")]).sensitive, true);
+  assert.equal(judge([f("artifacts/lane-messages/.x/m.json")]).sensitive, true);
+  assert.equal(rawClassify({ files: [f("docs/a.md")], changedFiles: 1, tracked: ["docs/b.md", null] }).sensitive, true);
+  // controls: the ordinary forms stay not applicable
+  for (const status of ["added", "modified", "removed", "changed"]) assert.equal(judge([{ filename: "docs/a.md", status }]).sensitive, false, status);
+  assert.equal(judge([f("docs/a.md"), f("docs/b.md")]).sensitive, false);
 });

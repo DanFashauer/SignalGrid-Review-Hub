@@ -24,12 +24,13 @@ sg_host_verify_acquire() {
 # SAME inode, retried once a second until the bound, then the caller's existing busy result (75). Only "held
 # by another chain" is waited on; a custody or open failure is returned at once. Nothing here signals,
 # unlinks or otherwise touches another holder. sg_host_verify_acquire itself is unchanged for every other caller.
-SG_VERIFY_WAIT_MAX_SEC=90
+# The ceiling is 240 s, below the 300 s lane-tick period, so no caller can name a wait that outlasts one tick.
+SG_VERIFY_WAIT_MAX_SEC=240
 sg_host_verify_acquire_bounded() {
   case "${2:-}" in
     ''|*[!0-9]*) SG_VERIFY_LOCK_REASON="invalid host admission bound"; return 2 ;;
   esac
-  if [ "${#2}" -gt 2 ] || [ "$2" -gt "$SG_VERIFY_WAIT_MAX_SEC" ]; then
+  if [ "${#2}" -gt 3 ] || [ "$2" -gt "$SG_VERIFY_WAIT_MAX_SEC" ]; then
     SG_VERIFY_LOCK_REASON="invalid host admission bound"; return 2
   fi
   # Elapsed time comes from the monotonic clock in whole milliseconds, never from Bash SECONDS:

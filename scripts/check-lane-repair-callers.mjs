@@ -403,8 +403,8 @@ function simAdmission({holdSec=0,bound=null,dropBounded=false}={}) {
   const end=text.indexOf('# A busy sim/objective lane skips only work',start);
   assert.ok(start>=0&&end>start,'real sim/objective admission region required');
   let region=text.slice(start,end);
-  const literal=/^( *)SIM_ADMISSION_WAIT_SEC=90$/m;
-  assert.equal([...region.matchAll(new RegExp(literal.source,'gm'))].length,1,'the sim admission bound must be one named constant, default 90');
+  const literal=/^( *)SIM_ADMISSION_WAIT_SEC=240$/m;
+  assert.equal([...region.matchAll(new RegExp(literal.source,'gm'))].length,1,'the sim admission bound must be one named constant, default 240');
   if(bound!==null)region=region.replace(literal,(_,indent)=>indent+'SIM_ADMISSION_WAIT_SEC='+bound);
   let helperText=readFileSync(join(SOURCE,'scripts/mac/host-verification-lock.sh'),'utf8');
   if(dropBounded){
@@ -462,7 +462,7 @@ control('sim admission: a sourced helper without the bounded function defers, ne
  assert.equal(r.held,'0');
  assert.match(r.result,/^deferred: .*; sim requests and objective evaluation not run$/);
 });
-for(const bad of ['0','-1','abc','""','91','999','1e3','" 5"']) control(`sim admission: an invalid bound ${bad} is refused, not waited on or skipped`,()=>{
+for(const bad of ['0','-1','abc','""','241','999','1e3','" 5"','0240']) control(`sim admission: an invalid bound ${bad} is refused, not waited on or skipped`,()=>{
  const r=simAdmission({bound:bad});         // the lock is FREE: any attempt would admit
  assert.equal(r.deferred,'1','invalid bound must defer: '+r.result);
  assert.equal(r.held,'0','no admission attempt is made on an invalid bound');
@@ -528,27 +528,27 @@ heartbeat
 }
 control('busy sim host still gives a cleared publication its own bounded admission',()=>{
  assert.deepEqual(publicationAfterBusyHost('publish',true),
-  ['bounded 90','inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
+  ['bounded 240','inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
 });
 control('busy sim host still gives privacy preparation its own bounded admission',()=>{
  assert.deepEqual(publicationAfterBusyHost('prepare',true),
-  ['bounded 90','inspect','prepare-inspect','prepare-preflight','bounded 90','prepare-claim','prepare-run','release','prepare-finish','heartbeat']);
+  ['bounded 240','inspect','prepare-inspect','prepare-preflight','bounded 90','prepare-claim','prepare-run','release','prepare-finish','heartbeat']);
 });
 control('busy publication admission creates no claim or worker call and still heartbeats',()=>{
  assert.deepEqual(publicationAfterBusyHost('publish',false),
-  ['bounded 90','inspect','preflight','bounded 90','prepare-inspect','heartbeat']);
+  ['bounded 240','inspect','preflight','bounded 90','prepare-inspect','heartbeat']);
 });
 control('busy sim host preserves the shared one-job publication and preparation limit',()=>{
  assert.deepEqual(publicationAfterBusyHost('both',true),
-  ['bounded 90','inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
+  ['bounded 240','inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
 });
 control('busy sim host never replays an already consumed publication',()=>{
  assert.deepEqual(publicationAfterBusyHost('consumed',true),
-  ['bounded 90','inspect','preflight','prepare-inspect','heartbeat']);
+  ['bounded 240','inspect','preflight','prepare-inspect','heartbeat']);
 });
 control('busy sim host cannot turn unavailable activation into publication authority',()=>{
  assert.deepEqual(publicationAfterBusyHost('disabled',true),
-  ['bounded 90','inspect','prepare-inspect','heartbeat']);
+  ['bounded 240','inspect','prepare-inspect','heartbeat']);
 });
 
 // Drive the shipped main() collector with OWN operation results, then feed its

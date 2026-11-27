@@ -1276,7 +1276,7 @@ class HostAdmissionHelperBehaviour(unittest.TestCase):
         p=subprocess.run(["/bin/bash","-c",'. "$1"\nsg_host_verify_acquire_bounded "$2" 90 2>/dev/null; echo "$?" "$SG_VERIFY_LOCK_HELD"\n',"bash",str(self.HELPER),str(blocked/"child"/"lock")],capture_output=True,text=True,timeout=20)
         self.assertEqual(p.stdout.split(),["2","0"]); self.assertLess(time.monotonic()-started,3,"A custody failure is not waited on")
     def test_invalid_or_larger_bound_is_refused_and_nothing_is_acquired(self):
-        for bound in ("abc","''","91","-1","1.5","9999"):
+        for bound in ("abc","''","241","-1","1.5","9999","0240"):
             with self.subTest(bound=bound):
                 out,elapsed,_=self.shell((self.ACQUIRE%bound)+'sg_host_verify_acquire "$2"; echo "$?"\n')
                 self.assertEqual(out,["2","0","0"],"Refused, nothing held, and the lock was still free"); self.assertLess(elapsed,3)

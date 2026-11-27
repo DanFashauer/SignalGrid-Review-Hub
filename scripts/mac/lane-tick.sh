@@ -810,14 +810,21 @@ if [ "$DRY" = "0" ]; then
   . "$_verify_helper" || { rm -f "$_verify_helper"; SG_VERIFY_LOCK_REASON="mainline host verification helper could not load"; defer_host_verification; exit 1; }
   rm -f "$_verify_helper"
   # Bounded ordinary admission, the same helper call publication uses: build-tick.sh takes this lock
-  # on the same 300 s launchd interval, so a single attempt can lose to a chain that frees it seconds
-  # later. Only "held by another chain" is waited on. The bound is fixed and checked here (1-90 s,
-  # the helper's ceiling): a bad value defers without any attempt rather than waiting forever or
-  # silently becoming a single attempt. A sourced helper without the bounded function also defers;
-  # there is no fallback admission. Once acquired, the lock is held exactly as long as before.
-  SIM_ADMISSION_WAIT_SEC=90
+  # on the same 300 s launchd interval, so a single attempt can lose to a chain that frees it later.
+  # The holder is the local brain's read-only audits, held for a whole model call. Measured on the Mac,
+  # 2026-11-27, over the last 32 audits: completion spacing min 92 s / median 134 s / max 313 s with a
+  # 28 s gap between audits, and the single attempt was deferred on 71-89% of ticks per day.
+  # 240 s covers the median with wide margin and most of the spread. Not 330: longer than the 300 s
+  # period. Not 180: covers the median but little of the tail. Overlap is not a concern at 240 s:
+  # launchd does not start a job that is still running and the tick guard (FD 8) makes a second
+  # tick exit without work. Only "held by another chain" is waited on. The bound is fixed and checked
+  # here (1-240 s, the helper's ceiling): a bad value defers without any attempt rather than waiting
+  # forever or silently becoming a single attempt. A sourced helper without the bounded function (or
+  # with an older, lower ceiling) also defers; there is no fallback admission. Once acquired, the lock
+  # is held exactly as long as before.
+  SIM_ADMISSION_WAIT_SEC=240
   case "$SIM_ADMISSION_WAIT_SEC" in
-    [1-9]|[1-8][0-9]|90) _sim_bound_ok=1 ;;
+    [1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-3][0-9]|240) _sim_bound_ok=1 ;;
     *) _sim_bound_ok=0 ;;
   esac
   if [ "$_sim_bound_ok" != "1" ]; then

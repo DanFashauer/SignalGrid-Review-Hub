@@ -12,7 +12,7 @@ const H0 = 'a'.repeat(40), H1 = 'b'.repeat(40), H2 = 'c'.repeat(40), H3 = 'd'.re
 // Passes 1 and 2 may produce a new head; pass 3 validates, and pass 4 hands off, the head it was given.
 const queue = (over = {}) => [
   { id: 'job:low', status: 'queued', priority: 1, scope: 'scripts', dependencies: [], kind: 'docs-restamp', privacy: 'public' },
-  { id: 'job:top', status: 'queued', priority: 9, scope: 'scripts/mac', dependencies: [], kind: 'gate-or-proof', privacy: 'public', ...over },
+  { id: 'job:top', status: 'queued', priority: 9, scope: 'scripts/mac', dependencies: [], kind: 'build-failure', privacy: 'public', ...over },
 ];
 const base = (executors, extra = {}) => ({ tasks: queue(), scope: 'scripts', table, repo: 'org/repo', head: H0, executors, ...extra });
 
@@ -111,7 +111,7 @@ test('a task scoped under a dot-directory (.claude) is blocked by the proof poli
   const ex = honest();
   const f3 = ex['local-codex'];
   ex['local-codex'] = (r) => ({ ...f3(r), proof: { ...PROOF, changedFiles: ['.claude/skills/x/SKILL.md'] } });
-  const r = runNext(base(ex, { tasks: [{ id: 'job:skill', status: 'queued', priority: 5, scope: '.claude', dependencies: [], kind: 'agent-or-skill', privacy: 'public' }], scope: '.claude' }));
+  const r = runNext(base(ex, { tasks: [{ id: 'job:skill', status: 'queued', priority: 5, scope: '.claude', dependencies: [], kind: 'build-failure', privacy: 'public' }], scope: '.claude' }));
   assert.equal(r.status, 'hand');
   assert.match(r.why, /did not pass the brain's proof policy/);
 });
@@ -246,7 +246,7 @@ test('a public task implements on cloud-build at its own tier after Bonsai decis
   assert.equal(r.route.offloaded, true);
   assert.deepEqual(calls.map(([lane, req]) => [lane, req.pass.pass]), [['local-llm', 1], ['cloud-build', 1], ['local-claude', 2], ['local-codex', 3], ['cloud-final', 4]]);
   const p1 = calls[1][1].pass;
-  assert.equal(p1.tier, 'build', 'gate-or-proof implementation retains the task tier');
+  assert.equal(p1.tier, 'build', 'build-failure implementation retains the task tier');
   assert.equal(p1.claudeModel, table.tiers.build.model);
   assert.equal(p1.effort, table.tiers.build.effort);
   const rec = r.job.checkpoints.find((c) => c.type === 'pass' && c.details.pass === 1).details;

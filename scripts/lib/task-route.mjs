@@ -10,12 +10,17 @@
 //     reset and is never scheduled on an exhausted tier (DR-047 rule 4);
 //   - an unsupported pass-2 lane, or no supported validation lane distinct from it, is
 //     REFUSED rather than returned with usable passes;
-//   - Bonsai decisions are a max-effort, no-edit prerequisite, not implementation;
+//   - Bonsai decisions are a max-effort, no-edit prerequisite, not implementation; the decision names the
+//     local model catalog and the escalation chain as descriptive fields only (local-model-select.mjs);
 //   - pass 1 implementation always uses the configured Cloud coding lane at the task tier;
 //   - passes 2 and 3 retain distinct local session lanes; pass 4 retains Cloud final review;
 //   - a missing local decision prerequisite or authorized Cloud coder is incomplete;
 //     neither is silently replaced and Bonsai never becomes the implementation fallback;
-//   - an owner-gated kind is marked so, and is never landed by a lane.
+//   - an owner-gated kind is marked so, and is never landed by a lane;
+//   - a kind that is not locally publishable (its change is SAFETY_MACHINERY, which the local
+//     brain's publication route refuses, scripts/mac/brain-proposal-pr.mjs) keeps pass 1 on the
+//     cloud-build lane but is never complete for the local runner, with or without cloud
+//     coding: it is handed to the cloud lane, never built locally and then refused at publish.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +39,15 @@ export const LOCAL_SESSION_LANES = Object.freeze(["local-claude", "local-codex"]
 // The existing Cloud implementation lane; selection is not a new source or data-sharing grant.
 export const CLOUD_BUILD_LANE = "cloud-build";
 
+// Descriptive only: the local model catalog ids and the escalation chain, when the table carries them.
+function catalogFields(table) {
+  const models = table.lanes?.["local-llm"]?.models;
+  return {
+    ...(Array.isArray(models) ? { catalog: models.map((m) => (m && typeof m.id === "string" ? m.id : null)) } : {}),
+    ...(Array.isArray(table.escalation) ? { escalation: [...table.escalation] } : {}),
+  };
+}
+
 // Bonsai decisions precede pass 1 Cloud implementation. Passes 2-4 keep their
 // existing source review, independent validation and final delivery contracts.
 export function resolveRoute(table, kind, { reviewLane = "local-claude", unavailableTiers = [], localLlmAvailable = true, cloudBuildAvailable = false } = {}) {
@@ -44,7 +58,11 @@ export function resolveRoute(table, kind, { reviewLane = "local-claude", unavail
   // Fail closed: a gate that is present but not the boolean false is an unknown, so it is owner-gated.
   // `in`, not hasOwn: a gate that reaches the entry through its prototype is still a gate. Only an absent
   // property or the boolean false leaves the kind lane-landable.
-  const ownerGated = entry !== null && typeof entry === "object" && "ownerGated" in entry && entry.ownerGated !== false;
+  const isEntryObject = entry !== null && typeof entry === "object";
+  const ownerGated = isEntryObject && "ownerGated" in entry && entry.ownerGated !== false;
+  // Fail closed: only an absent field or the boolean true is locally publishable; any other value is an
+  // unknown. `in` for the same reason: an inherited false must not read as publishable.
+  const localPublishable = !(isEntryObject && "localPublishable" in entry) || entry.localPublishable === true;
   const up = table.unavailableTierResolvesTo ?? "judgment";
   let tierName = Object.hasOwn(table.tiers ?? {}, entry.tier) ? entry.tier : up;
   if (unavailableTiers.includes(tierName)) tierName = up;
@@ -83,16 +101,20 @@ export function resolveRoute(table, kind, { reviewLane = "local-claude", unavail
     pending: false,
     refused: false,
     // Complete only when every stage has somewhere to run; a missing stage is reported, never folded in.
-    complete: bonsai && cloud,
+    complete: bonsai && cloud && localPublishable,
     offloaded: cloud,
-    decision: { pass: 1, phase: "decision", lane: "local-llm", model: "bonsai", effort: "max", missing: !bonsai, does: "intake, scoped plan and routing decisions only; no implementation edits" },
+    localPublishable,
+    ...(localPublishable ? {} : { handTo: "cloud lane", why: "the kind is not locally publishable (its change is SAFETY_MACHINERY, refused by the local brain publication route); build it on the cloud lane" }),
+    // The catalog ids and the escalation chain are DESCRIPTIVE: the model pick and the chain walk live in
+    // scripts/lib/local-model-select.mjs and gate nothing here (a table without them resolves exactly as before).
+    decision: { pass: 1, phase: "decision", lane: "local-llm", model: "bonsai", effort: "max", missing: !bonsai, does: "intake, scoped plan and routing decisions only; no implementation edits", ...catalogFields(table) },
     tier: tierName,
     ownerGated,
     role: entry.role,
     skills: [...(entry.skills ?? [])],
     validators: [...(entry.validators ?? [])],
     passes: [
-      { pass: 1, lane: CLOUD_BUILD_LANE, tier: tierName, claudeModel: tier.model, effort: tier.effort, missing: !(bonsai && cloud), offloaded: true, does: "Cloud implementation within existing public-source and sharing grants" },
+      { pass: 1, lane: CLOUD_BUILD_LANE, tier: tierName, claudeModel: tier.model, effort: tier.effort, missing: !(bonsai && cloud && localPublishable), offloaded: true, does: "Cloud implementation within existing public-source and sharing grants" },
       { pass: 2, lane: reviewLane, tier: reviewTierName, model: modelFor(reviewLane, reviewTier), effort: reviewTier.effort, does: "review the first artifact and record findings" },
       { pass: 3, lane: validateLane, tier: tierName, model: modelFor(validateLane, tier), effort: tier.effort, does: "run the real checks and consume pass 2 findings", validators: [...(entry.validators ?? [])] },
       // The final review is a review: it runs on the review tier like pass 2, never on the task tier. The cloud

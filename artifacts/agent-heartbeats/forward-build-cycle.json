@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-27T03:44:05.451Z",
-  "result": "acted: landed #2674, #2677; reviewed worker PRs #2670 and #2671 a second time with independent Sonnet readers and returned both with reproduced fail-open findings (comments 7208579104, 7208578870); #2676 (lane-tick bounded sim admission) stays a draft on a pinned file awaiting the owner. In flight H/S/O = 0/3/0; sub-brains: none dispatched this cycle; owner queue: tick re-approval, tick re-install, swap rule, cloud:build label policy."
+  "firedAt": "2026-11-27T16:56:49.150Z",
+  "result": "acted: landed #2671 (Mac check not-applicable only for an explicit exempt list; all four hosted Mac slices green) and six Mac heartbeat records. Inventory at 16:54Z: 7 raised hands open and overdue (6 owner, 1 mac lane), 13 messages unread by the Mac (6 superseded), 1 simulation request still queued, 35 brain:ready issues open with the Mac unable to build (host critical). Started cloud builds of the seven issues the local brain attempted twice (#2504 #2512 #2514 #2515 #2520 #2530 #2540), one worker per issue in its own worktree, to land as one serial PR after full local gates and an independent review. #2670 stays parked on the owner's cloud:build policy; #2676 and #2679 stay drafts."
 }

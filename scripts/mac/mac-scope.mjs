@@ -29,7 +29,7 @@
 //   prints `sensitive=true|false` and `reason=...` lines for $GITHUB_OUTPUT; always exits 0
 //   (an error is printed as sensitive=true). Tests: scripts/mac/local-brain/test/mac-scope.test.mjs
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "../lib/is-main.mjs";
 
 /** The listing endpoint's page size. A list this long may be only the first page. */
 export const PAGE_SIZE = 100;
@@ -116,4 +116,4 @@ function main(argv) {
   process.exit(0);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2));
+if (isMainModule(process.argv[1], import.meta.url)) main(process.argv.slice(2));

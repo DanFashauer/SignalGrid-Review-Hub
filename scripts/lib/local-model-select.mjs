@@ -76,8 +76,14 @@ function hostProblem(host) {
  * host is { totalBytes, availableBytes, verdict }; only verdict "ok" admits a model, as localLlmAvailableFor.
  * `tiers` is the default allowed-tier list (the lane budget's); an entry's own `tiers` overrides it.
  * `measured` is the picked entry's flag (null with no pick); a pick is never authoritative.
+ * `loadedId` (injected, optional) names the catalog model a resident server already holds. Its memory is already
+ * outside "free", so charging it again would refuse a model that is demonstrably serving: for the ONE entry whose
+ * id strictly equals a non-empty string `loadedId`, only the resident-memory test is skipped. Every other test
+ * (shape, tier, context window, host verdict exactly "ok") still binds it, and every other entry keeps the memory
+ * test. A `loadedId` that is not a non-empty string, or names no entry, is ignored: no coercion, no prefix or
+ * case-insensitive match. The caller supplies it; nothing here guesses what is loaded.
  */
-export function selectLocalModel({ estimate, tier, models, safety, host, tiers } = {}) {
+export function selectLocalModel({ estimate, tier, models, safety, host, tiers, loadedId } = {}) {
   const none = (why, candidates = []) => ({ model: null, why, candidates, measured: null, authority: false });
   if (!Array.isArray(models) || models.length === 0) return none("no catalog model fits: the models catalog is absent or empty");
   models = models.map(ownEntry);
@@ -105,6 +111,15 @@ export function selectLocalModel({ estimate, tier, models, safety, host, tiers }
     if (!allowed.includes(tier)) return no(`tier ${tier} is not one this model lists (${allowed.join(", ")})`);
     const ceiling = Math.floor(e.contextTokens * s);
     if (estimate.tokens > ceiling) return no(`about ${estimate.tokens} tokens is over its budget of ${ceiling} (${e.contextTokens} x ${s})`);
+    const loaded = typeof loadedId === "string" && loadedId.length > 0 && e.id === loadedId;
+    if (loaded) {
+      // Loaded: the model is demonstrably resident, so an unrecorded residentBytes does not block it and the memory
+      // figures (which may themselves be unreadable) are not consulted. The verdict must still be exactly "ok".
+      if (!host || typeof host !== "object" || Array.isArray(host) || host.verdict !== "ok") return no(hostProblem(host));
+      candidates.push({ id, fits: true, why: `fits: about ${estimate.tokens} of ${ceiling} tokens, loaded: resident memory not charged again${e.measured ? "" : " (unmeasured: advisory)"}` });
+      if (best === null || e.contextTokens < best.contextTokens || (e.contextTokens === best.contextTokens && e.id < best.id)) best = e;
+      return;
+    }
     if (e.residentBytes === null || e.residentBytes === undefined) return no("resident size unknown: a model whose memory is not recorded is never shown to fit");
     if (hostBad) return no(hostBad);
     const usable = host.availableBytes - headroom;

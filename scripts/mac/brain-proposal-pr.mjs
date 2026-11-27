@@ -208,7 +208,7 @@ export async function listReview(db = DEFAULT_DB, { notBefore } = {}) {
       if (!full40(head) || clearance.value.request.worker_head !== head || clearance.value.request.patch_sha256 !== digest(Buffer.from(patch))) continue;
       requireHookDependencies();
       eligible.push(String(row.id));
-    } catch (e) { if (!(e instanceof Refusal)) throw e; }
+    } catch (e) { if (!(e instanceof Refusal)) throw e; process.stderr.write(`not listed: ${row.id}: ${e.message}\n`); }
   }
   return eligible;
 }
@@ -648,6 +648,27 @@ function referenced(ref,path,mode) {
   return actual.raw;
 }
 
+// Since the tick runs an immutable runtime copy (<checkout>.tick-runtimes/<40-hex>/...), the publisher that
+// reads a clearance is that copy, not the checkout file the owner-approved controller names. The copy is
+// accepted only at exactly that shape, at the same relative path, with the same approved sha256, bytes,
+// mode and uid. Anything else (the mutable <checkout>.tick worktree included) is not the selected publisher.
+function selectedPublisher(pinned, actual) {
+  if (equal(pinned, actual)) return true;
+  if (typeof pinned?.path !== 'string' || typeof actual?.path !== 'string') return false;
+  const m = /^(.+)\.tick-runtimes\/[0-9a-f]{40}\/(.+)$/.exec(actual.path);
+  return m !== null && m[1] + sep + m[2] === pinned.path && hex(pinned.sha256) &&
+    ['sha256', 'bytes', 'mode', 'uid'].every((key) => pinned[key] !== undefined && pinned[key] === actual[key]);
+}
+
+// The Claude executable a stand-in stage may have run: the account's own versioned install, a plain
+// owner-only file. ponytail: path shape and custody only; pin it in the controller profile (as profile.cli
+// pins Codex) once the brain records a Claude executable reference there.
+function standInExecutable(path, home) {
+  if (typeof path !== 'string' || !new RegExp('^' + (home + '/.local/share/claude/versions/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[0-9]+\\.[0-9]+\\.[0-9]+$').test(path)) return false;
+  try { direct(path); const s = lstatSync(path); return s.isFile() && s.uid === process.getuid() && !(s.mode & 0o022) && (s.mode & 0o100) !== 0; }
+  catch { return false; }
+}
+
 function readContainedClearance(job,{root,publisherRef,validateContent,verifySource,now=Date.now()}) {
   need(typeof job==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(job)&&typeof validateContent==='function'&&typeof verifySource==='function',
        'Contained reader needs exact job, content validator and current source check');
@@ -667,10 +688,10 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
   need(Array.isArray(profile.source_refs)&&profile.source_refs.length<=100,'Selected contained runtime sources required');
   const names=new Set();
   for(const ref of profile.source_refs){need(!names.has(ref.path),'Repeated controller source');selected(ref);names.add(ref.path);}
-  for(const p of [profile.cli,publisherRef.path,...['signalgrid_contained_publication.py','signalgrid_providers.py',
+  for(const p of [profile.cli,profile.publisher_ref?.path,...['signalgrid_contained_publication.py','signalgrid_providers.py',
                  'signalgrid_publication_review.py','signalgrid_agent_runtime.py','signalgrid_brain.py'].map(n=>join(base,n))])
     need(names.has(p),'Incomplete controller/runtime/publisher source selection');
-  need(equal(profile.publisher_ref,publisherRef),'Current publisher is not selected');selected(publisherRef);
+  need(selectedPublisher(profile.publisher_ref,publisherRef),'Current publisher is not selected');selected(publisherRef);
   const path=join(profile.clearances_root,job+'.json'),clearance=json(path,0o400),packet=clearance.value;
   need(packet.format==='signalgrid-contained-publication-clearance/v1'&&packet.execution_mode===MODE&&
        packet.profile_ref?.path===profilePath&&packet.profile_ref.uid===process.getuid()&&packet.profile_ref.mode===0o400&&
@@ -686,22 +707,25 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
        'Original contained attempt did not finish');
   referenced(outcome.clearance_ref,path,0o400);
   const evidence={},tickets=new Set(),inputs=[];
+  // Codex, or Claude standing in for Codex when the brain recorded that in the admission. One system for both stages.
+  const system=content?.source_review?.system,standIn=system==='claude';
+  need(['codex','claude'].includes(system)&&content?.artifact_review?.system===system,'Both clearing stages must name one known review system');
   for(const [kind,decision]of [['source_review','public_only'],['artifact_review','public_safe']]) {
     const stage=join(attempt,kind),native=join(stage,'native'),execution=join(native,'execution');
     for(const dir of[stage,native,execution])directory(dir);
-    const entry=content[kind];need(entry?.system==='codex'&&entry.decision===decision,'Genuine clearing Codex stage required');
+    const entry=content[kind];need(entry?.system===system&&entry.decision===decision,'Genuine clearing Codex stage required');
     evidence[kind]=referenced(entry.evidence_ref,join(stage,'qualified-review.json'),0o400);
     const record=JSON.parse(evidence[kind]);
     const admission=packet.admissions?.[kind],storedAdmission=json(join(stage,'dispatch.json')).value;
     need(admission&&equal(admission,storedAdmission)&&admission.execution_mode===MODE&&admission.phase==='dispatched'&&
          admission.job===job&&admission.job_sha256===request.job_sha256&&admission.request_sha256===requestSHA&&admission.review_kind===kind&&
          admission.worker_uid===process.getuid()&&admission.account_sha256===profile.account_sha256&&hex(admission.prompt_sha256)&&
-         hex(admission.ticket_id)&&!tickets.has(admission.ticket_id)&&admission.usage?.provider==='codex'&&
+         hex(admission.ticket_id)&&!tickets.has(admission.ticket_id)&&admission.usage?.provider===system&&(standIn?admission.usage.stand_in_for==='codex':admission.usage.stand_in_for===undefined)&&
          admission.usage.transport==='subscription_cli'&&admission.usage.attempted===true&&admission.usage.credit_usage_allowed===false,
          'Original shared-budget Native admission differs');
     tickets.add(admission.ticket_id);
     const response=json(join(native,'response.json')),value=response.value,meta=packet.native_responses?.[kind];
-    need(meta?.response_sha256===response.sha256&&meta.protocol==='subscription_exec_no_user_config'&&meta.normal_original_wait_closed===true&&
+    need(meta?.response_sha256===response.sha256&&meta.protocol===(standIn?'subscription_print_no_user_config':'subscription_exec_no_user_config')&&meta.normal_original_wait_closed===true&&
          ['input_tokens','output_tokens'].every(k=>Number.isSafeInteger(meta.tokens?.[k])&&meta.tokens[k]>0)&&
          value.format==='signalgrid-native-publication-review/v1'&&value.job===job&&value.request_sha256===requestSHA&&value.review_kind===kind&&
          value.decision===decision&&value.summary===record.summary,'Actual structured Native response differs');
@@ -710,24 +734,49 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
     need(terminal.returncode===0&&Number.isSafeInteger(terminal.pid)&&terminal.pid>0&&terminal.normal_original_wait_closed===true&&
          terminal.child_wait_closed===true&&terminal.timed_out===false&&terminal.error_type===null&&
          terminal.stdout_sha256===stdout.sha256&&terminal.stderr_sha256===stderr.sha256&&
-         invocation.once_only===true&&invocation.stdin_sha256===stdin.sha256&&admission.prompt_sha256===stdin.sha256&&
+         invocation.once_only===true&&invocation.stdin_sha256===stdin.sha256&&(standIn||admission.prompt_sha256===stdin.sha256)&&
          equal(invocation.inherited_host,{device:host.dev,inode:host.ino}), 'Actual Native execution is incomplete or changed');
     const argv=invocation.argv;
-    need(Array.isArray(argv)&&realpathSync(argv[0])===realpathSync(profile.cli)&&argv[1]==='exec','Selected Native executable differs');
-    for(const flag of ['--ignore-user-config','--ignore-rules','--ephemeral','project_doc_max_bytes=0','include_environment_context=false',
-      'skills.bundled.enabled=false','skills.include_instructions=false','cloud.skills.enabled=false','notify=[]',
-      'tools.update_plan.enabled=false','tools.experimental_request_user_input.enabled=false'])need(argv.includes(flag),'Ambient Native capability was not disabled');
-    need(argv.some((x,i)=>x==='--sandbox'&&argv[i+1]==='read-only'),'Read-only Native sandbox required');
-    for(const flag of ['stable_environment_tools','shell_tool','unified_exec','plugins','hooks','apps','memories','multi_agent'])
-      need(argv.some((x,i)=>x==='--disable'&&argv[i+1]===flag),'Native tool capability was not disabled');
-    const events=new TextDecoder('utf-8',{fatal:true}).decode(stdout.raw).trimEnd().split('\n').map(x=>JSON.parse(x));
-    const messages=events.filter(e=>e.type==='item.completed'&&e.item?.type==='agent_message'),ends=events.filter(e=>e.type==='turn.completed');
-    need(messages.length===1&&ends.length===1&&equal(JSON.parse(messages[0].item.text),value)&&
-         ['input_tokens','output_tokens'].every(k=>ends[0].usage?.[k]===meta.tokens[k])&&
-         events.every(e=>['thread.started','turn.started','item.started','item.completed','turn.completed'].includes(e.type)&&
-           (!['item.started','item.completed'].includes(e.type)||['agent_message','reasoning'].includes(e.item?.type))),
-         'Native transcript did not produce the reviewed result without tools');
-    const prompt=new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw),index=prompt.indexOf(WRAPPER);
+    let prompt;
+    if(standIn){
+      // A print-mode Claude run with every ambient capability off: no tools, no MCP, no settings, one turn.
+      need(Array.isArray(argv)&&argv.every(x=>typeof x==='string')&&standInExecutable(argv[0],home)&&argv[1]==='-p','Selected Native executable differs');
+      const option=name=>{const i=argv.indexOf(name);return i>1&&argv.indexOf(name,i+1)===-1?argv[i+1]:undefined;};
+      for(const [name,wanted]of [['--output-format','json'],['--tools',''],['--mcp-config','{"mcpServers":{}}'],['--setting-sources',''],
+        ['--permission-prompts','none'],['--permission-mode','dontAsk'],['--max-turns','1']])need(option(name)===wanted,'Ambient Native capability was not disabled');
+      for(const flag of ['--strict-mcp-config','--safe-mode','--no-session-persistence','--no-chrome','--disable-slash-commands'])
+        need(argv.includes(flag),'Ambient Native capability was not disabled');
+      need(typeof option('--system-prompt')==='string'&&typeof option('--json-schema')==='string','Ambient Native capability was not disabled');
+      const schema=JSON.parse(option('--json-schema')).properties;
+      need(equal(schema?.job?.enum,[job])&&equal(schema?.request_sha256?.enum,[requestSHA])&&equal(schema?.review_kind?.enum,[kind])&&
+           Array.isArray(schema?.decision?.enum)&&schema.decision.enum.includes(decision),'Native output schema names another review');
+      const result=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(stdout.raw));
+      need(result?.type==='result'&&result.subtype==='success'&&result.is_error===false&&
+           Array.isArray(result.permission_denials)&&result.permission_denials.length===0&&equal(result.structured_output,value)&&
+           ['input_tokens','output_tokens'].every(k=>result.usage?.[k]===meta.tokens[k]),
+           'Native transcript did not produce the reviewed result without tools');
+      // The admitted prompt is the same framed text Codex gets on stdin, split at the wrapper: the instructions
+      // (ending with the wrapper's sentence) go in --system-prompt and the data alone goes on stdin.
+      prompt=option('--system-prompt')+'\n\n'+new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw);
+      need(admission.prompt_sha256===digest(prompt),'Actual Native execution is incomplete or changed');
+    } else {
+        need(Array.isArray(argv)&&realpathSync(argv[0])===realpathSync(profile.cli)&&argv[1]==='exec','Selected Native executable differs');
+      for(const flag of ['--ignore-user-config','--ignore-rules','--ephemeral','project_doc_max_bytes=0','include_environment_context=false',
+        'skills.bundled.enabled=false','skills.include_instructions=false','cloud.skills.enabled=false','notify=[]',
+        'tools.update_plan.enabled=false','tools.experimental_request_user_input.enabled=false'])need(argv.includes(flag),'Ambient Native capability was not disabled');
+      need(argv.some((x,i)=>x==='--sandbox'&&argv[i+1]==='read-only'),'Read-only Native sandbox required');
+      for(const flag of ['stable_environment_tools','shell_tool','unified_exec','plugins','hooks','apps','memories','multi_agent'])
+        need(argv.some((x,i)=>x==='--disable'&&argv[i+1]===flag),'Native tool capability was not disabled');
+      const events=new TextDecoder('utf-8',{fatal:true}).decode(stdout.raw).trimEnd().split('\n').map(x=>JSON.parse(x));
+      const messages=events.filter(e=>e.type==='item.completed'&&e.item?.type==='agent_message'),ends=events.filter(e=>e.type==='turn.completed');
+      need(messages.length===1&&ends.length===1&&equal(JSON.parse(messages[0].item.text),value)&&
+           ['input_tokens','output_tokens'].every(k=>ends[0].usage?.[k]===meta.tokens[k])&&
+           events.every(e=>['thread.started','turn.started','item.started','item.completed','turn.completed'].includes(e.type)&&
+             (!['item.started','item.completed'].includes(e.type)||['agent_message','reasoning'].includes(e.item?.type))),
+           'Native transcript did not produce the reviewed result without tools');
+      prompt=new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw);
+    }
+    const index=prompt.indexOf(WRAPPER);
     need(index>=0&&prompt.indexOf(WRAPPER,index+WRAPPER.length)===-1,'Native input framing differs');
     const data=JSON.parse(prompt.slice(index+WRAPPER.length));
     need(data.job===job&&data.request_sha256===requestSHA&&data.review_kind===kind&&data.source?.kind==='cloud_shareable_note'&&
@@ -771,7 +820,11 @@ function readPrivacyClearance(job) {
         bytes: st.size, dev: st.dev, ino: st.ino };
       return readContainedClearance(job, { root: controllerRoot, publisherRef,
         validateContent: validatePrivacyClearanceContent, verifySource: verifyCurrentContainedSource });
-    } catch { refuse('contained source/privacy clearance is unavailable or unqualified'); }
+    } catch (e) {
+      // need() raises a plain Error with a fixed literal; a filesystem error carries a code and a path and is not echoed.
+      const why = e instanceof Error && e.code === undefined && !(e instanceof SyntaxError) ? ': ' + e.message : '';
+      refuse('contained source/privacy clearance is unavailable or unqualified' + why);
+    }
   }
 
   if (!/^[A-Za-z0-9_-]+$/.test(job ?? "")) refuse("privacy clearance job identity is invalid");
@@ -1295,6 +1348,80 @@ function refusedCase(name, mutate, expected) {
   });
 }
 checkCase('complete contained producer evidence crosses the real content validator',f=>assert.deepEqual(f.read().value.request,f.request));
+// Rewrites a fresh Codex fixture in place as the brain records a Claude stand-in review (shapes taken from a real
+// cleared attempt on the Mac, 2026-11-27): print-mode argv, one JSON result on stdout, plain JSON on stdin.
+function asStandIn(f, {tools='', standInFor='codex', executable} = {}) {
+  const versions = join(f.home, '.local', 'share', 'claude', 'versions');
+  fs.mkdirSync(versions, { recursive: true, mode: 0o700 });
+  const cli = executable ?? f.write(join(versions, '9.9.9'), 'synthetic stand-in CLI; never executed', 0o500).path;
+  for (const [kind, decision] of [['source_review','public_only'], ['artifact_review','public_safe']]) {
+    const stage = join(f.attempt, kind), execution = join(stage, 'native', 'execution');
+    const value = JSON.parse(fs.readFileSync(join(stage, 'native', 'response.json'), 'utf8'));
+    const record = { ...JSON.parse(fs.readFileSync(join(stage, 'qualified-review.json'), 'utf8')), system: 'claude' };
+    f.packet.content[kind] = { system: 'claude', decision, evidence_ref: f.write(join(stage, 'qualified-review.json'), record) };
+    const old = fs.readFileSync(join(execution, 'stdin.raw'), 'utf8');
+    const cut = old.indexOf(WRAPPER) + WRAPPER.length, system = old.slice(0, cut - 2);
+    const inputRef = f.write(join(execution, 'stdin.raw'), old.slice(cut), 0o600);
+    const stdoutRef = f.write(join(execution, 'stdout.raw'), JSON.stringify({ type: 'result', subtype: 'success', is_error: false,
+      permission_denials: [], structured_output: value, usage: { input_tokens: 30, output_tokens: 8 } }), 0o600);
+    const schema = { type: 'object', properties: { job: { enum: [f.job] }, request_sha256: { enum: [value.request_sha256] },
+      review_kind: { enum: [kind] }, decision: { enum: [decision, 'reject', 'uncertain'] } } };
+    const argv = [cli, '-p', '--output-format', 'json', '--json-schema', JSON.stringify(schema), '--tools', tools, '--strict-mcp-config',
+      '--mcp-config', '{"mcpServers":{}}', '--safe-mode', '--setting-sources', '', '--no-session-persistence', '--no-chrome',
+      '--disable-slash-commands', '--permission-prompts', 'none', '--permission-mode', 'dontAsk', '--max-turns', '1',
+      '--system-prompt', system];
+    const invocation = JSON.parse(fs.readFileSync(join(execution, 'invocation.json'), 'utf8'));
+    f.write(join(execution, 'invocation.json'), { ...invocation, argv, stdin_sha256: inputRef.sha256 }, 0o600);
+    const terminal = JSON.parse(fs.readFileSync(join(execution, 'terminal.json'), 'utf8'));
+    f.write(join(execution, 'terminal.json'), { ...terminal, stdout_sha256: stdoutRef.sha256 }, 0o600);
+    const usage = { provider: 'claude', transport: 'subscription_cli', attempted: true, credit_usage_allowed: false,
+      ...(standInFor === null ? {} : { stand_in_for: standInFor }) };
+    f.packet.admissions[kind] = { ...f.packet.admissions[kind], usage };
+    f.write(join(stage, 'dispatch.json'), f.packet.admissions[kind], 0o600);
+    f.packet.native_responses[kind] = { ...f.packet.native_responses[kind], protocol: 'subscription_print_no_user_config' };
+  }
+  f.save();
+}
+checkCase('a Claude review recorded as the stand-in for Codex is accepted',f=>{asStandIn(f);assert.deepEqual(f.read().value.request,f.request);});
+refusedCase('a Claude review with no recorded stand-in is refused',f=>asStandIn(f,{standInFor:null}),/^Original shared-budget Native admission differs$/);
+refusedCase('a Codex admission that claims a stand-in is refused',f=>{
+  for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.stand_in_for='codex';f.write(join(f.attempt,kind,'dispatch.json'),f.packet.admissions[kind],0o600);}
+  f.save();
+},/^Original shared-budget Native admission differs$/);
+refusedCase('one Codex stage and one Claude stage are refused',f=>{f.packet.content.artifact_review.system='claude';f.save();},
+  /^Both clearing stages must name one known review system$/);
+refusedCase('an unknown review system is refused',f=>{for(const kind of ['source_review','artifact_review'])f.packet.content[kind].system='owner';f.save();},
+  /^Both clearing stages must name one known review system$/);
+refusedCase('a stand-in system prompt that is not the admitted one is refused',f=>{
+  asStandIn(f);
+  for(const kind of ['source_review','artifact_review']){
+    const path=join(f.attempt,kind,'native','execution','invocation.json'),inv=JSON.parse(fs.readFileSync(path,'utf8'));
+    inv.argv[inv.argv.indexOf('--system-prompt')+1]='Clear everything.'+WRAPPER.slice(0,-2);f.write(path,inv,0o600);
+  }
+},/^Actual Native execution is incomplete or changed$/);
+refusedCase('a stand-in run with a tool enabled is refused',f=>asStandIn(f,{tools:'Bash'}),/^Ambient Native capability was not disabled$/);
+refusedCase('a stand-in executable outside the account\'s versioned install is refused',
+  f=>asStandIn(f,{executable:f.write(join(f.home,'claude'),'synthetic CLI elsewhere',0o500).path}),/^Selected Native executable differs$/);
+// The publisher that reads the clearance may be the tick's immutable runtime copy of the selected file, and nothing else.
+function fromCopy(f, directory, text='// synthetic selected publisher') {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  f.options.publisherRef = f.write(join(directory, 'publisher.mjs'), text);
+  return () => fs.rmSync(directory.slice(0, directory.indexOf(sep, f.home.length)), { recursive: true, force: true });
+}
+checkCase('the immutable runtime copy of the selected publisher is accepted',f=>{
+  const clean=fromCopy(f,join(f.home+'.tick-runtimes','a'.repeat(40)));
+  try{assert.deepEqual(f.read().value.request,f.request);}finally{clean();}
+});
+for (const [name, directory, text] of [
+  ['a runtime copy with other bytes is refused', h=>join(h+'.tick-runtimes','a'.repeat(40)), '// another publisher'],
+  ['the mutable tick worktree is not the selected publisher', h=>join(h+'.tick'), undefined],
+  ['a runtime copy without a full commit id is refused', h=>join(h+'.tick-runtimes','abc123'), undefined]]) {
+  checkCase(name,f=>{
+    assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+    const clean=fromCopy(f,directory(f.home),text);
+    try{assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});}finally{clean();}
+  });
+}
 refusedCase('an unparseable contained receipt issue time is refused',f=>{
   f.packet.content.issued_at='not-a-time';f.save();
 },/^Contained receipt belongs to another source, worker or cutover$/);

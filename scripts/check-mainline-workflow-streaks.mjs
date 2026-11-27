@@ -68,6 +68,7 @@ export const NOT_WATCHED = new Map([
   [".github/workflows/pages.yml", "workflow_dispatch only: whoever runs the deploy sees its result"],
   [".github/workflows/branch-prune.yml", "workflow_dispatch only"],
   [".github/workflows/mac-runner-harness.yml", "workflow_call / workflow_dispatch only"],
+  [".github/workflows/mac-diagnose.yml", "workflow_dispatch only (read-only diagnosis on the self-hosted Mac; a person or the cloud lane starts it and reads it)"],
   [".github/workflows/phase-pr-evidence.yml", "pull_request / workflow_dispatch only: no mainline runs"],
   [".github/workflows/pr-triage.yml", "pull_request_target only: no mainline runs"],
 ]);

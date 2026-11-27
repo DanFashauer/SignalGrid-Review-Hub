@@ -58,6 +58,7 @@ import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE } from "../../lib/task
 import { claim, readRouteClaim, saveRouteClaim } from "../../work-queue.mjs";
 import { isMainModule } from "../../lib/is-main.mjs";
 import { estimateTokens, budgetProblems, DEFAULT_SAFETY, DEFAULT_TIERS } from "../../lib/workload-estimate.mjs";
+import { selectLocalModel, nextLane, hostMemoryFrom } from "../../lib/local-model-select.mjs";
 import { measure as measureHost, judge as judgeHost, tickSummary as hostSummary } from "../host-health.mjs";
 
 /** Only a known-ok host admits the Bonsai decision prerequisite. No fit or coding claim. */
@@ -80,7 +81,35 @@ export function localLlmAvailableFor({ operatorDisabled = false, hostVerdict } =
  * Pure: no clock, no randomness, no I/O.
  * @returns {{ fits: boolean, why: string, estimate: object|null }}
  */
-export function decisionFit({ estimate, tier, budget, quota, hostVerdict } = {}) {
+export function decisionFit(args = {}) {
+  const base = budgetFit(args);
+  // Callers that pass neither a catalog nor a chain get the verdict exactly as before.
+  if (args.models === undefined && args.chain === undefined) return base;
+  return withCatalog(base, args);
+}
+
+/**
+ * The local model catalog and escalation chain over a budget verdict (owner 2026-11-27; selectLocalModel and
+ * nextLane, scripts/lib/local-model-select.mjs). The verdict gains `selection` (the catalog pick, advisory:
+ * authority false) and, when it does not fit, `escalation` (the next enabled lane, or a named stop: a task
+ * that is not explicitly public is private and is never handed to a lane that leaves the Mac).
+ * The catalog GATES only once it holds a measured entry: an unmeasured catalog is advisory, as the unmeasured
+ * budget is, and the placeholder entry has no resident size so it could never admit anything. A gate can only
+ * tighten: a budget no-fit stays a no-fit.
+ */
+function withCatalog(base, { estimate, tier, budget, hostVerdict, hostMemory, models, chain, lanes, isPrivate }) {
+  const out = { ...base };
+  if (models !== undefined) {
+    const host = hostMemory && typeof hostMemory === "object" ? { ...hostMemory, verdict: hostVerdict } : undefined;
+    out.selection = selectLocalModel({ estimate, tier, models, safety: budget?.safety, host, tiers: budget?.tiers });
+    const gates = Array.isArray(models) && models.some((m) => m && m.measured === true);
+    if (base.fits && gates && out.selection.model === null) { out.fits = false; out.why = out.selection.why; }
+  }
+  if (!out.fits && chain !== undefined) out.escalation = nextLane({ chain, lanes, after: "local-llm", private: isPrivate });
+  return out;
+}
+
+function budgetFit({ estimate, tier, budget, quota, hostVerdict } = {}) {
   const no = (why) => ({ fits: false, why, estimate: estimate ?? null });
   const bad = budgetProblems(budget);
   if (bad.length) return no(`local-llm decision budget unusable: ${bad[0]}`);
@@ -129,8 +158,17 @@ function fitVerdict(fit, task, tier, localLlmAvailable) {
   let estimate = e.present ? e.value ?? null : null;
   try { estimate = estimate === null ? null : jsonCopy(estimate); } catch { return { fits: false, why: "fit verdict malformed (estimate is not plain data)", estimate: null }; }
   const why = w.present && typeof w.value === "string" && w.value.trim() ? w.value : fits ? "fits (no reason given)" : "does not fit (no reason given)";
-  if (fits && localLlmAvailable !== true) return { fits: false, why: "Bonsai is unavailable (operator opt-out or a host that is not fit)", estimate };
-  return { fits, why, estimate };
+  // The model selection and the escalation step are DESCRIPTIVE (local-model-select.mjs): carried as plain data
+  // when present, never read as admission. An accessor or non-plain value is malformed, like the fields above.
+  const extra = {};
+  for (const key of ["selection", "escalation"]) {
+    const x = field(key);
+    if (x.accessor) return { fits: false, why: `fit verdict malformed (accessor field ${key})`, estimate: null };
+    if (!x.present) continue;
+    try { extra[key] = jsonCopy(x.value); } catch { return { fits: false, why: `fit verdict malformed (${key} is not plain data)`, estimate: null }; }
+  }
+  if (fits && localLlmAvailable !== true) return { fits: false, why: "Bonsai is unavailable (operator opt-out or a host that is not fit)", estimate, ...extra };
+  return { fits, why, estimate, ...extra };
 }
 
 // Why no fit verdict is admission evidence yet (review of #2617). Every reason is a gap that a bound,
@@ -154,13 +192,15 @@ export function fitAuthority(verdict, budget) {
 }
 
 /** The CLI's decision fit: sizes from the checkout, the table's decision budget, the given quota and host verdict. */
-export function checkoutFit({ root, table, remainingCalls, hostVerdict }) {
+export function checkoutFit({ root, table, remainingCalls, hostVerdict, hostMemory }) {
   return ({ task, tier }) => decisionFit({
     estimate: estimateTokens({ body: task?.body, files: sizesFromCheckout(root, task?.files), tests: sizesFromCheckout(root, task?.tests) }),
     tier,
     budget: table?.lanes?.["local-llm"]?.budget,
     quota: remainingCalls === undefined ? undefined : { remainingCalls },
     hostVerdict,
+    ...(Array.isArray(table?.lanes?.["local-llm"]?.models) ? { models: table.lanes["local-llm"].models, hostMemory } : {}),
+    ...(Array.isArray(table?.escalation) ? { chain: table.escalation, lanes: table.lanes, isPrivate: task?.privacy !== "public" } : {}),
   });
 }
 
@@ -648,10 +688,10 @@ export function runNext(options) {
   const kindEntry = typeof task.kind === "string" && Object.hasOwn(table?.kinds ?? {}, task.kind) ? table.kinds[task.kind] : null;
   const fitResult = fitAuthority(fit === undefined ? undefined : fitVerdict(fit, jsonCopy(task), kindEntry?.tier, localLlmAvailable), table?.lanes?.["local-llm"]?.budget);
   const fitRefusal = fit !== undefined && fitResult.fits !== true ? fitResult.why : null;
-  return { ...runOwned(options, task, resuming, fitRefusal), fit: fitResult };
+  return { ...runOwned(options, task, resuming, fitRefusal, fitResult), fit: fitResult };
 }
 
-function runOwned(options, task, resuming, fitRefusal) {
+function runOwned(options, task, resuming, fitRefusal, fitResult) {
   const { executors, beforeUnit, continuation, localLlmAvailable = true } = options;
   const { lane, token, taskId, expectedClaimSha, forge } = continuation ?? {};
   const owned = { lane, token, taskId: task.id, forge };
@@ -660,7 +700,7 @@ function runOwned(options, task, resuming, fitRefusal) {
   // A fresh decision that does not fit stops here: before planning observations, any claim or any
   // executor. Never a local implementation, never a skipped decision, never a Cloud bypass.
   if (!resuming && fitRefusal) {
-    return hand(`decision does not fit Bonsai budget: ${fitRefusal}`, "a smaller task, a measured decision budget that covers it, quota, or a fit host", { task: task.id, route: selected.route });
+    return hand(`decision does not fit Bonsai budget: ${fitRefusal}`, "a smaller task, a measured decision budget that covers it, quota, or a fit host", { task: task.id, route: selected.route, ...(fitResult?.escalation ? { escalation: fitResult.escalation } : {}) });
   }
   if (typeof beforeUnit !== "function" || !forge || typeof forge !== "object" || typeof lane !== "string" || typeof token !== "string" || !token.trim()
     || (resuming && (taskId === undefined || !isSha(expectedClaimSha)))) {
@@ -731,8 +771,8 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
   const need = ["--tasks", "--scope", "--repo", "--head", "--config"].filter((n) => !arg(n));
   if (need.length) { console.error(`route-runner: missing ${need.join(", ")}`); process.exit(2); }
-  let hostVerdict = "unknown", hostLine = "host=unknown (host-health threw)";
-  try { const reading = judgeHost(measureHost()); hostVerdict = reading.verdict; hostLine = hostSummary(reading); } catch { /* unknown: never assumed fit */ }
+  let hostVerdict = "unknown", hostLine = "host=unknown (host-health threw)", hostMemory;
+  try { const measured = measureHost(); const reading = judgeHost(measured); hostVerdict = reading.verdict; hostLine = hostSummary(reading); hostMemory = hostMemoryFrom(measured) ?? undefined; } catch { /* unknown: never assumed fit */ }
   const localLlmAvailable = localLlmAvailableFor({ operatorDisabled: process.argv.includes("--no-local-llm"), hostVerdict });
   if (!localLlmAvailable) console.error(`route-runner: Bonsai decisions unavailable: ${hostVerdict !== "ok" ? hostLine : "operator opt-out (--no-local-llm)"}`);
   const table = loadRoutingTable();
@@ -753,7 +793,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     tasks: JSON.parse(readFileSync(arg("--tasks"), "utf8")),
     scope: arg("--scope"),
     table,
-    fit: fitRequested ? checkoutFit({ root, table, remainingCalls, hostVerdict }) : undefined,
+    fit: fitRequested ? checkoutFit({ root, table, remainingCalls, hostVerdict, hostMemory }) : undefined,
     repo: arg("--repo"),
     head: arg("--head"),
     executors: executorsFromConfig(JSON.parse(readFileSync(arg("--config"), "utf8"))),

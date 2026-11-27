@@ -8,15 +8,24 @@
   },
   "unavailableTierResolvesTo": "judgment",
   "reviewTier": "judgment",
+  "escalation": ["local-llm", "omniroute", "cloud-build"],
+  "escalationNote": "The order the brain offers a decision to (owner 2026-11-27): the local Bonsai model first, then the local gateway to other models, then the cloud lane. scripts/lib/local-model-select.mjs nextLane walks it: it skips a lane that is not enabled, never hands a private task to a lane whose leavesMac is not false, and stops with a named reason on a malformed chain, an unknown lane or a repeat. Unknown (size, memory, host, catalog) moves a decision UP this chain, never down. The chain routes the DECISION only; implementation stays Cloud pass 1.",
   "lanes": {
     "local-llm": {
-      "mode": "decision-only", "role": "intake, scoped plan and routing decisions (Bonsai); no implementation edits", "effort": "max",
+      "mode": "decision-only", "role": "intake, scoped plan and routing decisions (Bonsai); no implementation edits", "effort": "max", "leavesMac": false,
+      "models": [
+        { "$comment": "Local model catalog (owner 2026-11-27: the brain picks the Bonsai model from the task size, tier and host memory, scripts/lib/local-model-select.mjs selectLocalModel). This single entry only mirrors the placeholder budget below: same contextTokens, measured false, residentBytes null (unknown, so it never shows as a fit). The Mac lane replaces or extends it with MEASURED entries (id, contextTokens, residentBytes, measured true, measurement citing the file that records the measurement). An unmeasured entry is advisory exactly like the unmeasured budget; the selector gates a decision only once the catalog holds a measured entry.", "id": "bonsai-default", "contextTokens": 8192, "residentBytes": null, "measured": false }
+      ],
       "budget": {
         "$comment": "Decision workload fit (owner 2026-11-23, #2581 carried decisions-only under the owner rule of #2605): the Bonsai DECISION is refused unless the task's token estimate (scripts/lib/workload-estimate.mjs) is at or under contextTokens x safety, its tier is listed, the remaining local quota covers callsPerTask, and the host is fit (route-runner.mjs decisionFit). A decision that does not fit stops with a named hand; it never moves implementation to a local model and never skips the decision. A positive fit is a planning estimate, ADVISORY only (authority false, review of #2617): it never admits the decision by itself, and an omitted fit is recorded as unknown. contextTokens is a conservative placeholder until the Mac/brain side replaces it with Bonsai's measured window, sets measured to true and cites the measurement file in measurement; check-task-routing.mjs reports an unmeasured budget and fails a malformed one, a contextTokens above MAX_CONTEXT_TOKENS (262144, a stated sanity ceiling in scripts/lib/workload-estimate.mjs), and a measured: true whose measurement file does not exist. The estimate is UTF-8 bytes / 4 + 2048: a rough average, not an upper bound.",
         "contextTokens": 8192, "measured": false, "safety": 0.6, "tiers": ["mechanical", "build", "judgment"], "callsPerTask": 1
       }
     },
-    "cloud-build": { "pass": 1, "role": "implementation within existing public-source and sharing grants", "required": true },
+    "omniroute": {
+      "$comment": "A named, DISABLED step in the escalation chain: a local gateway to other models, some of them paid. It stays disabled until its decision record lands (set decisionRecord to its DR id with it) and the Mac reports what it reaches. Paid use additionally needs the owner's standing paid-model rule satisfied; nothing here names a provider or a price. It is read as leaving the Mac, so a private task is never handed to it.",
+      "enabled": false, "leavesMac": true, "role": "a local gateway to other models, offered after the local model and before the cloud lane (decision step only)"
+    },
+    "cloud-build": { "pass": 1, "role": "implementation within existing public-source and sharing grants", "required": true, "leavesMac": true },
     "local-claude": { "pass": 2, "role": "review the first artifact and record findings" },
     "local-codex": { "pass": 2, "role": "review the first artifact and record findings" },
     "local-validate": { "pass": 3, "role": "run the real checks and consume pass 2 findings", "lanes": ["local-claude", "local-codex"], "rule": "the validating lane is never the pass-2 lane" },

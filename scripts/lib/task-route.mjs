@@ -10,7 +10,8 @@
 //     reset and is never scheduled on an exhausted tier (DR-047 rule 4);
 //   - an unsupported pass-2 lane, or no supported validation lane distinct from it, is
 //     REFUSED rather than returned with usable passes;
-//   - Bonsai decisions are a max-effort, no-edit prerequisite, not implementation;
+//   - Bonsai decisions are a max-effort, no-edit prerequisite, not implementation; the decision names the
+//     local model catalog and the escalation chain as descriptive fields only (local-model-select.mjs);
 //   - pass 1 implementation always uses the configured Cloud coding lane at the task tier;
 //   - passes 2 and 3 retain distinct local session lanes; pass 4 retains Cloud final review;
 //   - a missing local decision prerequisite or authorized Cloud coder is incomplete;
@@ -37,6 +38,15 @@ const KIND = /^[a-z][a-z0-9-]{0,63}$/;
 export const LOCAL_SESSION_LANES = Object.freeze(["local-claude", "local-codex"]);
 // The existing Cloud implementation lane; selection is not a new source or data-sharing grant.
 export const CLOUD_BUILD_LANE = "cloud-build";
+
+// Descriptive only: the local model catalog ids and the escalation chain, when the table carries them.
+function catalogFields(table) {
+  const models = table.lanes?.["local-llm"]?.models;
+  return {
+    ...(Array.isArray(models) ? { catalog: models.map((m) => (m && typeof m.id === "string" ? m.id : null)) } : {}),
+    ...(Array.isArray(table.escalation) ? { escalation: [...table.escalation] } : {}),
+  };
+}
 
 // Bonsai decisions precede pass 1 Cloud implementation. Passes 2-4 keep their
 // existing source review, independent validation and final delivery contracts.
@@ -91,7 +101,9 @@ export function resolveRoute(table, kind, { reviewLane = "local-claude", unavail
     offloaded: cloud,
     localPublishable,
     ...(localPublishable ? {} : { handTo: "cloud lane", why: "the kind is not locally publishable (its change is SAFETY_MACHINERY, refused by the local brain publication route); build it on the cloud lane" }),
-    decision: { pass: 1, phase: "decision", lane: "local-llm", model: "bonsai", effort: "max", missing: !bonsai, does: "intake, scoped plan and routing decisions only; no implementation edits" },
+    // The catalog ids and the escalation chain are DESCRIPTIVE: the model pick and the chain walk live in
+    // scripts/lib/local-model-select.mjs and gate nothing here (a table without them resolves exactly as before).
+    decision: { pass: 1, phase: "decision", lane: "local-llm", model: "bonsai", effort: "max", missing: !bonsai, does: "intake, scoped plan and routing decisions only; no implementation edits", ...catalogFields(table) },
     tier: tierName,
     ownerGated,
     role: entry.role,

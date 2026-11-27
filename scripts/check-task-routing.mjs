@@ -31,6 +31,15 @@
 //      false, the public placeholder until the Mac/brain side fills in Bonsai's real window) is REPORTED.
 //      contextTokens above MAX_CONTEXT_TOKENS (a stated sanity ceiling) FAILS, and measured: true FAILS
 //      unless `measurement` cites a measurement file that exists in this tree (#2655 review).
+//  16. the local model catalog (lanes["local-llm"].models: id, contextTokens, residentBytes, measured,
+//      measurement; scripts/lib/local-model-select.mjs) is well formed: ids unique, contextTokens within
+//      MAX_CONTEXT_TOKENS, residentBytes null or a positive integer, measured: true cites an existing file;
+//      its tiers, when given, are known tiers. An unmeasured catalog is REPORTED, never failed.
+//  17. the escalation chain is DATA: it starts at local-llm, ends at cloud-build, names only lanes that exist,
+//      repeats none, and every lane in it states leavesMac (local-llm false; every other lane true, so a
+//      private task stops rather than leaves the Mac). omniroute is a lane in the chain with `enabled` a
+//      boolean; it may be true only when `decisionRecord` names a DR id (shape check only: this gate does not
+//      look the record up). It ships disabled, and nextLane skips it.
 //  15. a kind's optional `localPublishable` is the boolean false or true, never another value; a kind
 //      with it false is never complete for the local runner (with or without cloud coding), still
 //      routes pass 1 to the cloud-build lane and names the cloud lane as the hand. gate-or-proof,
@@ -40,6 +49,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LOCAL_SESSION_LANES, CLOUD_BUILD_LANE, resolveRoute } from "./lib/task-route.mjs";
 import { budgetProblems, MAX_CONTEXT_TOKENS } from "./lib/workload-estimate.mjs";
+import { catalogProblems, nextLane } from "./lib/local-model-select.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => JSON.parse(readFileSync(join(ROOT, rel), "utf8"));
@@ -52,6 +62,7 @@ const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const DECISION_SKILLS = new Set(["signalgrid-core", "documentation-and-adrs", "shipping-and-launch"]);
 // Kinds that are owner-gated by name, whatever their optional skill metadata says.
 const OWNER_GATED_KINDS = ["decision-core", "decision-record", "launch-surface"];
+const DR_ID = /^DR-[0-9]{1,5}$/;
 // Kinds whose changes the local brain publication route refuses (SAFETY_MACHINERY: scripts/**, workflows, .claude).
 const NOT_LOCALLY_PUBLISHABLE_KINDS = ["gate-or-proof", "ci-workflow", "agent-or-skill"];
 const FAMILY_RANK = { haiku: 0, sonnet: 1, opus: 2 };
@@ -90,6 +101,36 @@ export function problems(table, { roles, skillExists, handRoutes, measurementExi
   if (table.lanes?.["local-llm"]?.mode !== "decision-only") out.push("the local LLM must be decision-only");
   if (table.lanes?.[CLOUD_BUILD_LANE]?.pass !== 1 || table.lanes?.[CLOUD_BUILD_LANE]?.required !== true) out.push("Cloud implementation must be required pass 1");
   for (const p of budgetProblems(table.lanes?.["local-llm"]?.budget, { required: true, knownTiers: Object.keys(table.tiers ?? {}), measurementExists })) out.push(`local-llm decision budget: ${p}`);
+  const known = Object.keys(table.tiers ?? {});
+  for (const p of catalogProblems(table.lanes?.["local-llm"]?.models, { measurementExists })) out.push(`local-llm model catalog: ${p}`);
+  for (const e of Array.isArray(table.lanes?.["local-llm"]?.models) ? table.lanes["local-llm"].models : []) {
+    for (const t of Array.isArray(e?.tiers) ? e.tiers : []) if (!known.includes(t)) out.push(`local-llm model catalog: model ${e.id} names unknown tier ${JSON.stringify(t)}`);
+  }
+  const chain = table.escalation;
+  if (!Array.isArray(chain) || chain.length < 2 || !chain.every((c) => typeof c === "string" && c.length > 0)) out.push("escalation must be a list of at least two lane ids");
+  else {
+    if (new Set(chain).size !== chain.length) out.push("escalation names a lane twice (a cycle)");
+    if (chain[0] !== "local-llm") out.push("escalation must start at local-llm: the local model is offered the decision first");
+    if (chain[chain.length - 1] !== CLOUD_BUILD_LANE) out.push(`escalation must end at ${CLOUD_BUILD_LANE}`);
+    for (const id of chain) {
+      const lane = Object.hasOwn(table.lanes ?? {}, id) ? table.lanes[id] : null;
+      if (!lane || typeof lane !== "object") { out.push(`escalation names unknown lane ${JSON.stringify(id)}`); continue; }
+      // A private task must stop rather than leave the Mac: only the local model stays on it.
+      if (lane.leavesMac !== (id !== "local-llm")) out.push(`lane ${id}: leavesMac must be ${id !== "local-llm"} (only local-llm stays on the Mac)`);
+      if (Object.hasOwn(lane, "enabled") && typeof lane.enabled !== "boolean") out.push(`lane ${id}: enabled must be a boolean, got ${JSON.stringify(lane.enabled)}`);
+    }
+    const walk = nextLane({ chain, lanes: table.lanes, after: "local-llm", private: false });
+    if (walk.stop) out.push(`the escalation chain does not resolve from local-llm: ${walk.why}`);
+    const priv = nextLane({ chain, lanes: table.lanes, after: "local-llm", private: true });
+    if (!priv.stop) out.push(`a private task would be handed to ${priv.next}, which leaves the Mac`);
+  }
+  const omni = table.lanes?.omniroute;
+  if (Array.isArray(chain) && chain.includes("omniroute") && !omni) out.push("escalation names omniroute but lanes.omniroute is missing");
+  if (omni) {
+    if (typeof omni.enabled !== "boolean") out.push(`lanes.omniroute: enabled must be a boolean, got ${JSON.stringify(omni.enabled)}`);
+    if (typeof omni.role !== "string" || !omni.role.trim()) out.push("lanes.omniroute: says nothing about its role");
+    if (omni.enabled === true && !DR_ID.test(omni.decisionRecord ?? "")) out.push(`lanes.omniroute: enabled without a decisionRecord naming a DR id, got ${JSON.stringify(omni.decisionRecord ?? null)}`);
+  }
   const kinds = Object.entries(table.kinds ?? {});
   if (!kinds.length) out.push("no task kinds are routed");
   for (const [kind, k] of kinds) {
@@ -213,6 +254,28 @@ function selfTest() {
     ["measured true citing an artifact that does not exist", (t) => { t.lanes["local-llm"].budget.measured = true; t.lanes["local-llm"].budget.measurement = "artifacts/bonsai-window/does-not-exist.json"; }],
     ["measured true citing a path outside the tree", (t) => { t.lanes["local-llm"].budget.measured = true; t.lanes["local-llm"].budget.measurement = "../../etc/hostname"; }],
     ["measured true citing an absolute path", (t) => { t.lanes["local-llm"].budget.measured = true; t.lanes["local-llm"].budget.measurement = "/etc/hostname"; }],
+    ["the escalation chain removed", (t) => { delete t.escalation; }],
+    ["an escalation chain naming an unknown lane", (t) => { t.escalation = ["local-llm", "nowhere", CLOUD_BUILD_LANE]; }],
+    ["an escalation chain repeating a lane", (t) => { t.escalation = ["local-llm", "omniroute", "omniroute", CLOUD_BUILD_LANE]; }],
+    ["an escalation chain not starting at local-llm", (t) => { t.escalation = ["omniroute", "local-llm", CLOUD_BUILD_LANE]; }],
+    ["an escalation chain not ending at cloud-build", (t) => { t.escalation = ["local-llm", "omniroute"]; }],
+    ["an escalation chain as a string", (t) => { t.escalation = "local-llm,omniroute,cloud-build"; }],
+    ["omniroute enabled with no decision record", (t) => { t.lanes.omniroute.enabled = true; }],
+    ["omniroute enabled with a malformed decision record", (t) => { t.lanes.omniroute.enabled = true; t.lanes.omniroute.decisionRecord = "soon"; }],
+    ["omniroute enabled as a string", (t) => { t.lanes.omniroute.enabled = "false"; }],
+    ["omniroute lane removed while still in the chain", (t) => { delete t.lanes.omniroute; }],
+    ["omniroute not stating leavesMac", (t) => { delete t.lanes.omniroute.leavesMac; }],
+    ["cloud-build claimed to stay on the Mac", (t) => { t.lanes[CLOUD_BUILD_LANE].leavesMac = false; }],
+    ["local-llm claimed to leave the Mac", (t) => { t.lanes["local-llm"].leavesMac = true; }],
+    ["the local model catalog removed", (t) => { delete t.lanes["local-llm"].models; }],
+    ["an empty local model catalog", (t) => { t.lanes["local-llm"].models = []; }],
+    ["a duplicate model id", (t) => { t.lanes["local-llm"].models.push({ ...t.lanes["local-llm"].models[0] }); }],
+    ["a model contextTokens above the stated ceiling", (t) => { t.lanes["local-llm"].models[0].contextTokens = MAX_CONTEXT_TOKENS + 1; }],
+    ["a model residentBytes as a string", (t) => { t.lanes["local-llm"].models[0].residentBytes = "4294967296"; }],
+    ["a model residentBytes left out", (t) => { delete t.lanes["local-llm"].models[0].residentBytes; }],
+    ["a model measured with no measurement cited", (t) => { t.lanes["local-llm"].models[0].measured = true; }],
+    ["a model measured citing a file that does not exist", (t) => { t.lanes["local-llm"].models[0].measured = true; t.lanes["local-llm"].models[0].measurement = "artifacts/bonsai-window/does-not-exist.json"; }],
+    ["a model naming an unknown tier", (t) => { t.lanes["local-llm"].models[0].tiers = ["bargain"]; }],
     ["measured true citing a directory", (t) => { t.lanes["local-llm"].budget.measured = true; t.lanes["local-llm"].budget.measurement = "docs/agent"; }],
   ];
   let passed = 0, failed = 0;
@@ -223,11 +286,21 @@ function selfTest() {
   { const t = clone(); t.lanes["local-llm"].budget.measured = true; t.lanes["local-llm"].budget.measurement = "docs/agent/task-routing.json";
     const found = problems(t, ctx);
     if (found.length) { failed++; console.error(`FAIL measured true citing an existing file was refused: ${found[0]}`); } else { passed++; console.log("PASS measured true citing an existing measurement file is accepted (control)"); } }
+  // Controls for the new rules: a measured catalog entry citing an existing file, and an enabled omniroute
+  // that names a DR id, are accepted, so the mutants above fail for the missing field and not the flag.
+  { const t = clone(); Object.assign(t.lanes["local-llm"].models[0], { residentBytes: 4294967296, measured: true, measurement: "docs/agent/task-routing.json" });
+    const found = problems(t, ctx);
+    if (found.length) { failed++; console.error(`FAIL a measured catalog entry citing an existing file was refused: ${found[0]}`); } else { passed++; console.log("PASS a measured catalog entry citing an existing file is accepted (control)"); } }
+  { const t = clone(); t.lanes.omniroute.enabled = true; t.lanes.omniroute.decisionRecord = "DR-999";
+    const found = problems(t, ctx);
+    if (found.length) { failed++; console.error(`FAIL omniroute enabled with a DR id was refused: ${found[0]}`); } else { passed++; console.log("PASS omniroute enabled with a decisionRecord DR id is accepted (control)"); } }
   for (const [label, mutate] of mutants) {
     const t = clone(); mutate(t);
     const found = problems(t, ctx);
     if (found.length) { passed++; console.log(`PASS refuses ${label}`); } else { failed++; console.error(`FAIL did not refuse ${label}`); }
   }
+  { const w = nextLane({ chain: base.escalation, lanes: base.lanes, after: "local-llm", private: false }), pv = nextLane({ chain: base.escalation, lanes: base.lanes, after: "local-llm", private: true });
+    if (w.next === CLOUD_BUILD_LANE && base.lanes.omniroute.enabled === false && pv.stop === true && pv.next === null) { passed++; console.log("PASS the chain skips the disabled omniroute to cloud-build, and a private task stops instead of leaving the Mac"); } else { failed++; console.error("FAIL the escalation walk is wrong: " + JSON.stringify([w, pv])); } }
   const r = resolveRoute(base, "build-failure", { reviewLane: "local-codex", cloudBuildAvailable: true });
   const ok = r.complete === true && r.decision?.effort === "max" && r.decision?.model === "bonsai" && r.passes[0].lane === CLOUD_BUILD_LANE && r.passes[0].effort === "high" && /implementation/.test(r.passes[0].does) && r.passes[1].lane === "local-codex" && /review/.test(r.passes[1].does) && r.passes[2].lane === "local-claude" && /real checks/.test(r.passes[2].does) && r.passes[3].lane === "cloud-final" && r.tier === "build";
   if (ok) { passed++; console.log("PASS a routed kind requires Bonsai decisions -> Cloud implementation -> local review -> independent checks -> Cloud final"); } else { failed++; console.error("FAIL the four-pass route is wrong: " + JSON.stringify(r.passes)); }
@@ -263,5 +336,9 @@ if (found.length) process.exit(1);
 const table = read("docs/agent/task-routing.json");
 console.log(`task-routing: ${Object.keys(table.kinds).length} kinds routed across ${Object.keys(table.tiers).length} tiers; unknown kinds go to ${table.fallback.route}`);
 const budget = table.lanes["local-llm"].budget;
+const models = table.lanes["local-llm"].models;
+const unmeasured = models.filter((m) => m.measured !== true).map((m) => m.id);
+if (unmeasured.length) console.log(`task-routing: REPORT local-llm model catalog has ${unmeasured.length} UNMEASURED entr${unmeasured.length === 1 ? "y" : "ies"} (${unmeasured.join(", ")}): advisory only; the Mac lane replaces or extends it with measured entries`);
+console.log(`task-routing: escalation ${table.escalation.join(" -> ")}; disabled lanes are skipped (${table.escalation.filter((l) => table.lanes[l].enabled === false).join(", ") || "none"})`);
 if (budget.measured !== true) console.log(`task-routing: REPORT local-llm decision budget is UNMEASURED (contextTokens ${budget.contextTokens} is a placeholder); the Mac/brain side replaces it with Bonsai's measured window and sets measured: true`);
 else console.log(`task-routing: local-llm decision budget measured: ${budget.contextTokens} tokens x ${budget.safety} (measurement ${budget.measurement})`);

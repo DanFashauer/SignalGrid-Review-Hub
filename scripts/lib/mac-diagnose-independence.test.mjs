@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
+import { windowJobLines, brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const known = new Set(["preflight.mjs", "ci-host-verification.sh", "lane-tick.sh"]);
@@ -50,6 +50,7 @@ test("on a machine with no tick installed every line degrades to a stated unknow
       "host=unknown (not-macos) -> build-tick.sh skips every build until this reads host=ok",
       "brain=no-reply (nothing answered on the local brain status address)",
       "host-numbers=unreadable",
+      "window=unreadable (no hold subject with an issue number and a window id)",
     ]);
     assert.ok(lines.every((l) => !l.includes(home)));
   } finally { rmSync(home, { recursive: true, force: true }); }
@@ -104,4 +105,23 @@ test("the host numbers line carries only the three measurements, and an unexpect
   assert.equal(hostNumbersLine("host=critical free=41% swap=1.7/2.0G chrome=12p/0.9G (swap 1.7G of 2.0G used)\n"), "host-numbers free=41% swap=1.7G-used-of-2.0G chrome=12-processes-0.9G");
   assert.equal(hostNumbersLine("host=unknown free=?% swap=? chrome=?"), "host-numbers free=unreadable swap=unreadable chrome=unreadable");
   for (const bad of ["host=ok", "", null, "host=ok free=41% swap=/Users/x chrome=1p/0.1G", "free=41% swap=1.0/2.0G chrome=1p/0.1G", "host=ok free=41% swap=1.0/2.0G chrome=1p/0.1G trailing"]) assert.equal(hostNumbersLine(bad), "host-numbers=unreadable");
+});
+
+test("the open window's job is reported coarsely: tokens and state words, never paths or free text", () => {
+  const id = "146d4883be3e49170dbc1762";
+  const reply = JSON.stringify({ coordinator: { jobs: [
+    { id, issue: 2690, status: "review", blocked_reason: "no admitted /Users/x coding capacity", worktree: "/Users/x/secret", prompt: "long private text", updated_at: "2026-11-27T17:20:00Z", attempts: 2 },
+    { id: "ffff", issue: 1, status: "done" },
+  ] } });
+  const lines = windowJobLines([["-api-brain", reply], ["-api-jobs", null], ["-api-x", "{bad"]], { windowId: id, issue: 2690 });
+  const job = lines.find((l) => l.startsWith("window-job in -api-brain:"));
+  assert.match(job, /status=review/);
+  assert.match(job, /attempts=2/);
+  assert.match(job, /blocked_reason="no admitted \?Users\?x coding capacity"/);
+  assert.match(job, /worktree=<text 15>/);
+  assert.match(job, /prompt=<text 17>/);
+  assert.ok(lines.every((l) => !l.includes("/Users") && !l.includes("private")));
+  assert.ok(lines.includes("brain-endpoint -api-jobs=no-reply"));
+  assert.ok(lines.includes("brain-endpoint -api-x=unparseable"));
+  assert.deepEqual(windowJobLines([["-a", JSON.stringify({ a: 1 })]], { windowId: id, issue: 2690 }).at(-1), "window-job in -a: not found");
 });

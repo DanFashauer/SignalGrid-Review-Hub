@@ -135,7 +135,12 @@ export function readCiWorkflows(dir) {
     const at = text.search(/^jobs:/m);
     if (at < 0) continue;
     parsed.push(file);
-    const body = text.slice(at);
+    const rest = text.slice(at);
+    // The `jobs:` section ends at the next top-level key: a line whose first character
+    // is neither whitespace nor `#`. Keys under any later section are not jobs.
+    const firstNl = rest.indexOf("\n");
+    const stop = firstNl < 0 ? -1 : rest.slice(firstNl).search(/\n[^\s#]/);
+    const body = stop < 0 ? rest : rest.slice(0, firstNl + stop + 1);
     const keys = [...body.matchAll(/^ {2}([a-zA-Z0-9_-]+):$/gm)];
     keys.forEach((m, i) => {
       // The job's own block ends where the next job key starts; only a DIRECT

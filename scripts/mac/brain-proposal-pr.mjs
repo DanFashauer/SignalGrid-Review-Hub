@@ -721,7 +721,7 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
     need(admission&&equal(admission,storedAdmission)&&admission.execution_mode===MODE&&admission.phase==='dispatched'&&
          admission.job===job&&admission.job_sha256===request.job_sha256&&admission.request_sha256===requestSHA&&admission.review_kind===kind&&
          admission.worker_uid===process.getuid()&&admission.account_sha256===profile.account_sha256&&hex(admission.prompt_sha256)&&
-         hex(admission.ticket_id)&&!tickets.has(admission.ticket_id)&&admission.usage?.provider===system&&(system==='codex'||admission.usage.stand_in_for==='codex')&&
+         hex(admission.ticket_id)&&!tickets.has(admission.ticket_id)&&admission.usage?.provider===system&&(system==='codex'?admission.usage.stand_in_for===undefined:admission.usage.stand_in_for==='codex')&&
          admission.usage.transport==='subscription_cli'&&admission.usage.attempted===true&&admission.usage.credit_usage_allowed===false,
          'Original shared-budget Native admission differs');
     tickets.add(admission.ticket_id);
@@ -763,6 +763,11 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
       ['--permission-prompts','none'],['--permission-mode','dontAsk'],['--max-turns','1']])need(pair(flag,value),'Ambient stand-in capability was not disabled');
     for(const flag of ['--strict-mcp-config','--safe-mode','--no-session-persistence','--no-chrome','--disable-slash-commands'])
       need(argv.includes(flag),'Ambient stand-in capability was not disabled');
+    // The output schema the run was held to names this job, this request and this stage, and allows the clearing decision.
+    const schemas=argv.filter((x,i)=>i>0&&argv[i-1]==='--json-schema');
+    let schema;try{schema=JSON.parse(schemas[0]).properties;}catch{schema=undefined;}
+    need(schemas.length===1&&equal(schema?.job?.enum,[job])&&equal(schema?.request_sha256?.enum,[requestSHA])&&equal(schema?.review_kind?.enum,[kind])&&
+         Array.isArray(schema?.decision?.enum)&&schema.decision.enum.includes(decision),'Stand-in output schema names another review');
     const framing=argv.filter((x,i)=>i>0&&argv[i-1]==='--system-prompt'),userText=new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw);
     // The admission binds system prompt + wrapper + data; the stand-in receives the first two as its system prompt.
     need(framing.length===1&&framing[0].endsWith(WRAPPER.trimEnd())&&digest(framing[0]+'\n\n'+userText)===admission.prompt_sha256,'Stand-in input framing differs');
@@ -1303,7 +1308,8 @@ function fixture(system = 'codex') {
       subagent_stats:{spawned:0},structured_output:value,usage:{input_tokens:30,output_tokens:8}})+'\n' : [JSON.stringify({type:'item.completed',item:{id:'message1',type:'agent_message',text:JSON.stringify(value)}}),
       JSON.stringify({type:'turn.completed',usage:{input_tokens:30,output_tokens:8}})].join('\n')+'\n';
     const stdoutRef=write(join(execution,'stdout.raw'),stdout,0o600), stderrRef=write(join(execution,'stderr.raw'),'',0o600);
-    const argv=system!=='codex' ? [standIn.path,'-p','--output-format','json','--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
+    const argv=system!=='codex' ? [standIn.path,'-p','--output-format','json','--json-schema',JSON.stringify({type:'object',properties:{
+      job:{enum:[job]},request_sha256:{enum:[digest(request)]},review_kind:{enum:[kind]},decision:{enum:[decision,'reject','uncertain']}}}),'--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
       '--safe-mode','--setting-sources','','--no-session-persistence','--no-chrome','--disable-slash-commands','--permission-prompts','none',
       '--permission-mode','dontAsk','--max-turns','1','--system-prompt',framing] : [cliRef.path,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--sandbox','read-only',
       '-c','project_doc_max_bytes=0','-c','include_environment_context=false','-c','skills.bundled.enabled=false',
@@ -1405,6 +1411,20 @@ checkCase('a recorded Claude stand-in for Codex crosses the real reader',f=>asse
 refusedCase('a Claude stage that is not recorded as the Codex stand-in is refused',f=>{
   for(const kind of ['source_review','artifact_review']){delete f.packet.admissions[kind].usage.stand_in_for;redispatch(f,kind);}f.save();
 },/^Original shared-budget Native admission differs$/,'claude');
+refusedCase('a Codex admission that carries a stand-in claim is refused',f=>{
+  for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.stand_in_for='codex';redispatch(f,kind);}f.save();
+},/^Original shared-budget Native admission differs$/);
+for (const [name, edit] of [
+  ['a stand-in output schema that names another job is refused', p=>{p.job.enum=['anotherJob'];}],
+  ['a stand-in output schema that cannot return the clearing decision is refused', p=>{p.decision.enum=['reject','uncertain'];}]]) {
+  refusedCase(name,f=>{
+    const argv=f.invocations.source_review.argv,i=argv.indexOf('--json-schema')+1,schema=JSON.parse(argv[i]);
+    edit(schema.properties);argv[i]=JSON.stringify(schema);reinvoke(f,'source_review');
+  },/^Stand-in output schema names another review$/,'claude');
+}
+refusedCase('a stand-in run with no output schema is refused',f=>{
+  const argv=f.invocations.source_review.argv,i=argv.indexOf('--json-schema');argv.splice(i,2);reinvoke(f,'source_review');
+},/^Stand-in output schema names another review$/,'claude');
 refusedCase('a Claude usage row under a Codex stage label is refused',f=>{
   for(const kind of ['source_review','artifact_review'])f.packet.content[kind].system='codex';f.save();
 },/^Original shared-budget Native admission differs$/,'claude');

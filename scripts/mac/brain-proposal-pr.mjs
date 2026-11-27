@@ -84,7 +84,7 @@ const SCANNER_MANIFEST = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state"
 const PRIVACY_CLEARANCES = join(dirname(SCANNER_MANIFEST), "clearances");
 const MAX_PRIVACY_TTL_MS = 60 * 60 * 1000;
 const SCANNER_SHA = "af9afd0ae3a0ff6d7f08c4ec4e28686b7e4de6962fe1eadecc497d15cdf731e2";
-const CONFIG_SHA = "7d0c4be43036be1e9834c920c415afabaa9998c18e12b8a7bf5c35a6f7532e85";
+const CONFIG_SHA = "f8f048ee2de89e4e7932294673d66bdea4a2dafe3b6d1f6980a3df27789a9dce";
 const SCAN_CONTROL = /^(?:\.git|\.gitleaksignore|\.gitleaks\.(?:toml|ya?ml|json))$/i;
 const AWS_KEY = /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/;
 const MAX_SCAN_FILE = 1 << 20, MAX_SCAN_TOTAL = 16 << 20;
@@ -372,9 +372,24 @@ const PRIVATE_SCANNER_CASES = {
   "private-html": "&#47;Users&#47;fixture&#47;vault&#47;note.md",
   "private-obsidian": ".obsidian/workspace.json", "private-wikilink": "[[Private meeting note]]",
   "private-comment": "%% private meeting note %%",
+  // Kind-bearing entry names (issue #2696). A string value is a prose entry that must produce a finding.
+  // An object is { file, contents, returncode }: the entry name decides whether wiki-link and %% apply.
+  "prose-entry-wikilink": { file: "entry-000001.prose", contents: "[[Private note]]", returncode: 2 },
+  "prose-entry-comment": { file: "entry-000001.prose", contents: "%%comment%%", returncode: 2 },
+  "unsuffixed-entry-wikilink": { file: "entry-000001", contents: "[[Private note]]", returncode: 2 },
+  "unknown-suffix-entry-wikilink": { file: "entry-000001.txt", contents: "[[Private note]]", returncode: 2 },
+  "source-entry-nested-array": { file: "entry-000001.source", contents: "return [[...items]];\nconst m = [[1, 2]];", returncode: 0 },
+  "source-entry-comment-signature": { file: "entry-000001.source", contents: "printf '%%s\\n' x\n// %%comment%%", returncode: 0 },
+  "source-entry-note-link": { file: "entry-000001.source", contents: "// [[Private note|alias]]", returncode: 2 },
+  "source-entry-obsidian": { file: "entry-000001.source", contents: ".obsidian/workspace.json", returncode: 2 },
+  "source-entry-home-path": { file: "entry-000001.source", contents: "const p = \"/Users/fixture/note\";", returncode: 2 },
+  "source-entry-cloud-key": { file: "entry-000001.source", contents: "const k = \"" + "AKIA" + "QYLPMN5HHHFPZAM2" + "\";", returncode: 2 },
+  // A header alone is not a finding for the scanner's own rule (it wants a body and footer); the JavaScript screen covers the header.
+  "source-entry-private-key": { file: "entry-000001.source", contents: "-----BEGIN " + "PRIVATE KEY-----\n" + "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n".repeat(3) + "-----END " + "PRIVATE KEY-----", returncode: 2 },
 };
+const scannerCaseCode = (value) => typeof value === "string" ? 2 : value.returncode;
 const REQUIRED_SCANNER_CASES = { clean: 0, credential: 2, "credential-with-demo": 2, "credential-with-inline-allow": 2, "raw-svg-default-path-exclusion": 0, "opaque-svg-credential": 2, "model-local-overrides-not-imported": 2, "malformed-fixed-config": 1,
-  ...Object.fromEntries(Object.keys(PRIVATE_SCANNER_CASES).map((name) => [name, 2])) };
+  ...Object.fromEntries(Object.entries(PRIVATE_SCANNER_CASES).map(([name, value]) => [name, scannerCaseCode(value)])) };
 
 /** Offline setup, under an already admitted parent. No job, publication,
  * manifest installation or retry. Failed/unknown output stays consumed. */
@@ -416,7 +431,7 @@ function qualifyScanner(a) {
   const version = original("version", ["--version"]);
   if (version.returncode !== 0 || scannerRef(version.stdout_ref, null, 0o400).toString().trim() !== "gitleaks version 8.24.3" || scannerRef(version.stderr_ref, null, 0o400).length) refuse("qualification actual version differs");
   const versionRef = json(join(output, "results/version.json"), version), cases = [];
-  const scan = (name, contents, filename = "entry-000000", policy = config) => {
+  const scan = (name, contents, filename = "entry-000000.prose", policy = config) => {
     const root = join(output, "exports", name); mkdirSync(root, { mode: 0o700 });
     const input = save(join(root, filename), contents), report = join(output, "reports", name + ".json");
     const result = original(name, ["dir", "--redact=100", "--exit-code=2", "--no-banner", "--no-color", "--ignore-gitleaks-allow", "--config", policy.path, "--gitleaks-ignore-path", ignore.path, "--report-format=json", "--report-path", report, root]);
@@ -447,17 +462,17 @@ function qualifyScanner(a) {
   scan("credential-with-inline-allow", "synthetic credential " + token + " # gitleaks:allow\n");
   const svg = '<svg data-synthetic-credential="' + token + '"></svg>\n';
   const rawSvg = scan("raw-svg-default-path-exclusion", svg, "drawing.svg"), opaqueSvg = scan("opaque-svg-credential", svg);
-  const mapping = json(join(output, "mapping.json"), [{ name: "entry-000000", source: "files/drawing.svg", sha256: opaqueSvg.sha256 }]);
+  const mapping = json(join(output, "mapping.json"), [{ name: "entry-000000.prose", source: "files/drawing.svg", sha256: opaqueSvg.sha256 }]);
   save(join(cwd, ".gitleaks.toml"), '[extend]\nuseDefault = false\n[[rules]]\nid="never-match"\ndescription="Synthetic local override must not load"\nregex="a^"\n[allowlist]\nregexes=[".*"]\n');
   save(join(cwd, ".gitleaksignore"), "*\n");
   scan("model-local-overrides-not-imported", "synthetic credential " + token + "\n");
-  scan("malformed-fixed-config", "Public fixture.\n", "entry-000000", badConfig);
-  for (const [name, contents] of Object.entries(PRIVATE_SCANNER_CASES)) scan(name, contents + "\n");
+  scan("malformed-fixed-config", "Public fixture.\n", "entry-000000.prose", badConfig);
+  for (const [name, value] of Object.entries(PRIVATE_SCANNER_CASES)) scan(name, (typeof value === "string" ? value : value.contents) + "\n", typeof value === "string" ? undefined : value.file);
   for (const ref of refs) scannerRef(ref, null, ref.mode);
   if (!privateBytes(source, 0o500).equals(binaryBytes) || !readFileSync(join(REPO, "scripts/mac/publication-gitleaks.toml")).equals(configBytes)) refuse("qualification inputs changed");
-  json(join(output, "qualification.json"), { format: "signalgrid-gitleaks-qualification-result/v3", qualified: true, version: "8.24.3", at: new Date().toISOString(),
+  json(join(output, "qualification.json"), { format: "signalgrid-gitleaks-qualification-result/v4", qualified: true, version: "8.24.3", at: new Date().toISOString(),
     private_executable_ref: binary, strict_config_ref: config, empty_ignore_ref: ignore, version_result_ref: versionRef,
-    opaque_export_naming: "entry-[0-9]{6}", source_extension_skip_and_opaque_detection_verified: rawSvg.sha256 === opaqueSvg.sha256,
+    opaque_export_naming: "entry-[0-9]{6}.(prose|source)", source_extension_skip_and_opaque_detection_verified: rawSvg.sha256 === opaqueSvg.sha256,
     source_extension_control: { raw_named_case: "raw-svg-default-path-exclusion", opaque_case: "opaque-svg-credential", identical_bytes: true, raw_source_ref: rawSvg, opaque_export_ref: opaqueSvg, private_mapping_ref: mapping },
     cases, original_waits_complete: true, raws_fsynced: true, interruptions: [] });
   json(join(output, "child-closure.json"), { selected_child_completed: true, exit_code: 0, preservation_verified: true, own_inherited_descriptor_positive_closed: closed, interruptions: [] });
@@ -835,7 +850,7 @@ function scannerConfiguration() {
     qualified = JSON.parse(scannerRef(qualification, null, 0o400));
     closed = JSON.parse(scannerRef(closure, null, 0o400));
   } catch (e) { if (e instanceof Refusal) throw e; refuse("publication scanner qualification is invalid"); }
-  if (qualified.format !== "signalgrid-gitleaks-qualification-result/v3" || qualified.qualified !== true || qualified.version !== "8.24.3" || qualified.opaque_export_naming !== "entry-[0-9]{6}" || qualified.source_extension_skip_and_opaque_detection_verified !== true || !sameFields(qualified.private_executable_ref, binary) || !sameFields(qualified.strict_config_ref, config) || !Array.isArray(qualified.interruptions) || qualified.interruptions.length) refuse("publication scanner was not qualified for these bytes and opaque exports");
+  if (qualified.format !== "signalgrid-gitleaks-qualification-result/v4" || qualified.qualified !== true || qualified.version !== "8.24.3" || qualified.opaque_export_naming !== "entry-[0-9]{6}.(prose|source)" || qualified.source_extension_skip_and_opaque_detection_verified !== true || !sameFields(qualified.private_executable_ref, binary) || !sameFields(qualified.strict_config_ref, config) || !Array.isArray(qualified.interruptions) || qualified.interruptions.length) refuse("publication scanner was not qualified for these bytes and opaque exports");
   const requiredCases = REQUIRED_SCANNER_CASES;
   if (!Array.isArray(qualified.cases) || qualified.cases.length !== Object.keys(requiredCases).length || qualified.original_waits_complete !== true || qualified.raws_fsynced !== true) refuse("publication scanner qualification controls are incomplete");
   for (const [name, code] of Object.entries(requiredCases)) {
@@ -899,6 +914,9 @@ function refuseActiveFilters(wt, files) {
   }
 }
 
+/** Kind suffix of an opaque scanner entry name. Only a known source path is "source"; everything else is "prose". */
+const exportKind = (filePath) => isSourcePath(filePath) ? "source" : "prose";
+const EXPORT_NAME = /^entry-[0-9]{6}\.(?:prose|source)$/;
 // `path` is the published file path when the bytes are one file's content. Omitted, non-string or of an
 // unknown type means prose: screened with the full pattern. Refusal text keeps the old message as its
 // prefix and appends the rule class only, never the matched text or path.
@@ -952,7 +970,9 @@ function committedExport(wt, replayBase, wantedFiles, title, body) {
   const add = (name, bytes, filePath) => {
     if (bytes.length > MAX_SCAN_FILE || (total += bytes.length) > MAX_SCAN_TOTAL) refuse("publication export exceeds complete screening bounds");
     checkPublicText(bytes, filePath);
-    exports.push({ name: `entry-${String(exports.length).padStart(6, "0")}`, source: name, bytes, sha256: digest(bytes) });
+    // The scanner policy skips its wiki-link and %% rules only for a name ending .source; every other
+    // entry (title, body, commit, path list, deleted paths, unknown types) is written as .prose.
+    exports.push({ name: `entry-${String(exports.length).padStart(6, "0")}.${exportKind(filePath)}`, source: name, bytes, sha256: digest(bytes) });
   };
   for (const file of files) {
     const record = gitBytes(wt, ["ls-tree", "-z", head, "--", file]).toString("utf8");
@@ -985,7 +1005,7 @@ function scanPublication(artifact) {
     const mappingPath = join(root, "mapping.json");
     writeFileSync(mappingPath, mapping, { flag: "wx", mode: 0o400 });
     for (const item of artifact.exports) {
-      if (!/^entry-[0-9]{6}$/.test(item.name)) refuse("publication export name is not opaque");
+      if (!EXPORT_NAME.test(item.name)) refuse("publication export name is not opaque");
       const target = join(source, item.name);
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
       writeFileSync(target, item.bytes, { flag: "wx", mode: 0o400 });
@@ -1357,7 +1377,7 @@ const fs = require("node:fs"), path = require("node:path"), crypto = require("no
 const a = process.argv.slice(2), expected = ["dir", "--redact=100", "--exit-code=2", "--no-banner", "--no-color", "--ignore-gitleaks-allow", "--config", null, "--gitleaks-ignore-path", null, "--report-format=json", "--report-path", null, null];
 const fail = (reason = "fixture contract") => { console.error("SYNTHETIC_SCANNER_REFUSAL: " + reason); process.exit(1); };
 if (a.length !== expected.length || expected.some((v,i) => v !== null && a[i] !== v)) fail();
-if (crypto.createHash("sha256").update(fs.readFileSync(a[7])).digest("hex") !== "7d0c4be43036be1e9834c920c415afabaa9998c18e12b8a7bf5c35a6f7532e85" || fs.readFileSync(a[9]).length || fs.realpathSync(a[13]) !== fs.realpathSync(path.join(process.cwd(), "export"))) fail("config, ignore or physical export path");
+if (crypto.createHash("sha256").update(fs.readFileSync(a[7])).digest("hex") !== "f8f048ee2de89e4e7932294673d66bdea4a2dafe3b6d1f6980a3df27789a9dce" || fs.readFileSync(a[9]).length || fs.realpathSync(a[13]) !== fs.realpathSync(path.join(process.cwd(), "export"))) fail("config, ignore or physical export path");
 if (Object.keys(process.env).some(k => !["LANG", "LC_ALL", "TZ"].includes(k) && !(process.platform === "darwin" && k === "__CF_USER_TEXT_ENCODING"))) fail("environment keys: " + Object.keys(process.env).sort().join(","));
 let finding = false, seen = [];
 function walk(dir, prefix = "") {
@@ -1376,7 +1396,7 @@ function walk(dir, prefix = "") {
 }
 walk(a[13]);
 const mapping = JSON.parse(fs.readFileSync(path.join(process.cwd(), "mapping.json"), "utf8"));
-if (!Array.isArray(mapping) || mapping.length !== seen.length || !mapping.every(m => /^entry-[0-9]{6}$/.test(m.name) && seen.includes(m.name)) || !["metadata/title.txt", "metadata/body.md", "metadata/commit.txt", "metadata/paths.json"].every(p => mapping.some(m => m.source === p)) || !mapping.some(m => m.source.startsWith("files/") || m.source.startsWith("deleted/"))) fail();
+if (!Array.isArray(mapping) || mapping.length !== seen.length || !mapping.every(m => /^entry-[0-9]{6}\.(?:prose|source)$/.test(m.name) && seen.includes(m.name)) || !["metadata/title.txt", "metadata/body.md", "metadata/commit.txt", "metadata/paths.json"].every(p => mapping.some(m => m.source === p)) || !mapping.some(m => m.source.startsWith("files/") || m.source.startsWith("deleted/"))) fail();
 fs.writeFileSync(a[12], JSON.stringify(finding ? [{RuleID:"github-pat", Fingerprint:"synthetic:notes.md:1"}] : []), {flag:"wx",mode:384});
 process.exit(finding ? 2 : 0);
 `);
@@ -1643,6 +1663,20 @@ process.exit(finding ? 2 : 0);
       check("(prose/source) committed export: [[Private note]] in the PR body is refused", exportOf("src/b.ts", "export {};\n", "Synthetic public title", "see [[Private note]]").refusal === `${BASE_MSG} (wiki-link markup in prose)`);
       check("(prose/source) committed export: %% in the PR body is refused", exportOf("src/c.ts", "export {};\n", "Synthetic public title", "a %%x%% b").refusal === `${BASE_MSG} (private comment markup in prose)`);
       check("(prose/source) committed export: file with no extension is screened as prose", exportOf("docs/NOTES", "[[Private note]]\n").refusal === `${BASE_MSG} (wiki-link markup in prose)`);
+      // Scanner entry names carry the kind, never the real path (issue #2696). The toml skips wiki-link and %% only for .source.
+      {
+        const kinds = (name, content) => Object.fromEntries((exportOf(name, content).ok?.exports ?? []).map((e) => [e.source, e.name]));
+        const k = kinds("src/kind.ts", "export const m = [[1, 2]];\n"), q = kinds("docs/kind.md", "plain\n"), u = kinds("docs/NOTES", "plain\n");
+        check("(scanner-kind) a known source file is written as an opaque .source entry", /^entry-[0-9]{6}\.source$/.test(k["files/src/kind.ts"] ?? ""));
+        check("(scanner-kind) a prose file is written as an opaque .prose entry", /^entry-[0-9]{6}\.prose$/.test(q["files/docs/kind.md"] ?? ""));
+        check("(scanner-kind) a file of unknown type is written as .prose", /^entry-[0-9]{6}\.prose$/.test(u["files/docs/NOTES"] ?? ""));
+        check("(scanner-kind) title, body, commit and path list are written as .prose", ["metadata/title.txt", "metadata/body.md", "metadata/commit.txt", "metadata/paths.json"].every((m) => /^entry-[0-9]{6}\.prose$/.test(k[m] ?? "")));
+        check("(scanner-kind) entry names reveal nothing about the real path", Object.values(k).every((n) => !/kind|src|docs|ts$/.test(n.replace(/\.(?:source|prose)$/, "")) && !/\.ts$|\.md$/.test(n)));
+        const del = (() => { try { mkdirSync(join(ce, "src"), { recursive: true }); writeFileSync(join(ce, "src/gone.ts"), "[[1]]\n"); scratchGitOk(ce, ["add", "-A"]); scratchGitOk(ce, ["commit", "-q", "-m", "x"]); const b2 = scratchGitOk(ce, ["rev-parse", "HEAD"]).trim(); scratchGitOk(ce, ["rm", "-q", "src/gone.ts"]); scratchGitOk(ce, ["commit", "-q", "-m", "del"]); return committedExport(ce, b2, ["src/gone.ts"], "t", "b").exports; } catch { return []; } finally { scratchGitOk(ce, ["reset", "-q", "--hard", ceBase]); } })();
+        check("(scanner-kind) a deleted path record is written as .prose, even for a source path", del.length > 0 && del.filter((e) => e.source.startsWith("deleted/")).every((e) => e.name.endsWith(".prose")));
+        check("(scanner-kind) every qualification case names its kind and the required shapes exist", ["prose-entry-wikilink", "prose-entry-comment", "unsuffixed-entry-wikilink", "source-entry-nested-array", "source-entry-comment-signature", "source-entry-obsidian", "source-entry-home-path", "source-entry-cloud-key", "source-entry-private-key"].every((n) => PRIVATE_SCANNER_CASES[n]) && PRIVATE_SCANNER_CASES["source-entry-nested-array"].file.endsWith(".source") && PRIVATE_SCANNER_CASES["unsuffixed-entry-wikilink"].file === "entry-000001");
+        check("(scanner-kind) the fixed toml exempts only an exact .source entry name and keeps .obsidian for all", (() => { const t = readFileSync(join(REPO, "scripts/mac/publication-gitleaks.toml"), "utf8"); const allow = [...t.matchAll(/^paths = \[(.*)\]$/gm)].map((m) => m[1]); return allow.length === 1 && allow[0].includes("entry-[0-9]{6}\\.source$") && !allow[0].includes("prose") && /id = "publication-vault-path"\ndescription = "[^"]*"\nregex = '''\(\?i\)\\\.obsidian/.test(t); })());
+      }
     }
     const origin = join(root, "origin.git"), repo = join(root, "repo"), seed = join(root, "seed");
     scratchGitOk(root, ["init", "-q", "--bare", origin]);

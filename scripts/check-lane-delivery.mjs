@@ -366,6 +366,69 @@ control("SIGNALGRID_MERGE_HOLD=1 holds without any ref", { lane: "cloud" }, (f) 
     passed++; console.log(`PASS ${name}`);
   } catch (e) { failed++; console.error(`FAIL ${name}: ${e.message}`); }
 }
+{
+  const name = "mergeHoldState lease (#2637): live holds, expired opens as EXPIRED with a raised hand, every doubt stays held";
+  try {
+    const { mergeHoldState, MERGE_HOLD_LEASE_MS } = await import("./lib/merge-hold.mjs");
+    const S = "b".repeat(40), ls = { code: 0, out: `${S}\trefs/heads/lane/merge-hold\n` };
+    const T0 = Date.parse("2026-11-26T10:00:00Z"), MIN = 60000, at = (m) => T0 + m * MIN;
+    const st = (subject, now, commit = T0, extra = {}) =>
+      mergeHoldState({ env: {}, lsRemote: ls, subjectOf: () => subject, commitTimeOf: () => commit, now, ...extra });
+    // live
+    let r = st("HOLD until 2026-11-26T11:00:00Z Mac proof", at(30));
+    assert.equal(r.held, true); assert.match(r.why, /lease live until 2026-11-26T11:00:00\.000Z/); assert.equal(r.expired, undefined);
+    // expired: opens, says EXPIRED (not released), raises a hand naming the Mac lane
+    r = st("HOLD until 2026-11-26T11:00:00Z Mac proof", at(61));
+    assert.equal(r.held, false); assert.equal(r.expired, true); assert.match(r.why, /EXPIRED HOLD \(not a RELEASE\)/);
+    assert.equal(r.raiseHand.who, "mac lane"); assert.match(r.raiseHand.blocked, /no RELEASE/);
+    // a real RELEASE is open but is NOT expired and raises nothing
+    r = st("RELEASE Mac RESULT", at(500)); assert.equal(r.held, false); assert.equal(r.expired, undefined); assert.equal(r.raiseHand, undefined);
+    // exactly at the end is still live; the lease is not extended by offset spelling
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(60)).held, true, "boundary instant still held");
+    assert.equal(st("HOLD until 2026-11-26T12:30:00+02:00 x", at(61)).expired, true, "+02:00 offset honoured (10:30Z)... must NOT parse as 12:30Z");
+    // fail closed on malformed / over-long / future / no clock — even long after any lease
+    const far = at(100000);
+    for (const [label, subj] of [
+      ["no until token", "HOLD until"], ["empty until", "HOLD until  x"], ["unparseable", "HOLD until sometime x"],
+      ["date without zone", "HOLD until 2026-11-26T11:00:00 x"], ["impossible date", "HOLD until 2026-02-30T11:00:00Z x"],
+      ["over 90 min", "HOLD until 2026-11-26T11:31:00Z x"], ["until before commit", "HOLD until 2026-11-26T09:00:00Z x"],
+    ]) { r = st(subj, far); assert.equal(r.held, true, `${label} → held`); assert.equal(r.expired, undefined, `${label} never expired-open`); }
+    assert.equal(st("HOLD until 2026-11-26T11:30:00Z x", at(91)).expired, true, "exactly 90 min is the accepted maximum");
+    assert.equal(MERGE_HOLD_LEASE_MS, 90 * MIN);
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(-5)).held, true, "commit time in the future → held");
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(-5)).expired, undefined);
+    for (const bad of [NaN, Infinity, undefined, "2026", null]) assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", bad).held, true, `now=${String(bad)} → held`);
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(61), NaN).held, true, "unreadable commit time → held");
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(61), null).held, true);
+    assert.equal(mergeHoldState({ env: {}, lsRemote: ls, subjectOf: () => "HOLD until 2026-11-26T11:00:00Z x", now: far }).held, true, "no commitTimeOf supplied → held");
+    // legacy HOLD with no until: capped at 90 min from commit time, only when the commit time is sane
+    assert.equal(st("HOLD Mac proof #2481 START", at(89)).held, true);
+    r = st("HOLD Mac proof #2481 START", at(91)); assert.equal(r.held, false); assert.equal(r.expired, true); assert.match(r.why, /legacy/);
+    assert.equal(st("HOLD Mac proof #2481 START", far, NaN).held, true, "legacy with unreadable commit time → held");
+    assert.equal(st("HOLD Mac proof #2481 START", at(91), at(120)).held, true, "legacy with future commit time → held");
+    // the other states are unchanged by a clock
+    assert.equal(st("wip", far).held, true); assert.equal(st("HOLDING", far).held, true);
+    assert.equal(st("RELEASED-ish", far).held, true);
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", far, T0, { env: { SIGNALGRID_MERGE_HOLD: "1" } }).held, true, "env hold beats an expired lease");
+    // unreadable ref: no lease can be measured, so it stays held however late it is
+    assert.equal(mergeHoldState({ env: {}, lsRemote: { code: 128, out: "" }, subjectOf: () => null, commitTimeOf: () => T0, now: far }).held, true, "ls-remote failure stays held past any lease");
+    assert.equal(mergeHoldState({ env: {}, lsRemote: ls, subjectOf: () => null, commitTimeOf: () => T0, now: far }).held, true, "unfetchable tip stays held past any lease");
+    passed++; console.log(`PASS ${name}`);
+  } catch (e) { failed++; console.error(`FAIL ${name}: ${e.message}`); }
+}
+control("an expired HOLD on the real ref reads open-EXPIRED with a raise-hand line, never HELD or released", { lane: "cloud" }, (f) => {
+  const remote = join(f.root, "remote.git");
+  const tree = f.git(["rev-parse", `${f.base}^{tree}`], remote);
+  const old = "2020-01-01T00:00:00Z";
+  const c = spawnSync("git", ["--git-dir", remote, "-c", "user.name=Hold fixture", "-c", "user.email=hold@example.invalid", "commit-tree", tree, "-p", f.base, "-m", "HOLD until 2020-01-01T01:00:00Z Mac proof START"],
+    { encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: old, GIT_AUTHOR_DATE: old } });
+  assert.equal(c.status, 0, c.stderr);
+  f.git(["update-ref", "refs/heads/lane/merge-hold", c.stdout.trim()], remote);
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  assert.equal(autoArmed(f), false, "an expired hold is still not a licence to self-arm");
+  assert.match(r.stdout, /merge hold now: open \(EXPIRED HOLD, no RELEASE\) — .*EXPIRED HOLD \(not a RELEASE\)/);
+  assert.match(r.stdout, /raise-hand {2}pnpm run hand:raise .*--who "mac lane"/);
+});
 control("Mac --via-pr remains compatible", {}, (f) => {
   const r = f.run(["--via-pr"]); assert.equal(r.status, 0, r.stderr);
   assert.match(f.pushes()[0].at(-1), /^HEAD:refs\/heads\/lane\/mac-mail-/);

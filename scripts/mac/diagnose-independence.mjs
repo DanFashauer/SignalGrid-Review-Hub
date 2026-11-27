@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Read-only: why is this Mac not building and publishing unattended?
 //
-// Run on the Mac itself (by hand, or by .github/workflows/mac-diagnose.yml on the self-hosted
-// runner). It reads four things the cloud lane cannot see and prints one coarse line for each:
+// Run on the Mac itself (by hand, or by .github/workflows/mac-runner-harness.yml with
+// lane=diagnose on the self-hosted runner). It reads four things the cloud lane cannot see and prints one coarse line for each:
 //
 //   tick-install   is the launchd tick installed, and which commit is its fixed runtime?
 //   runtime-age    how many mainline commits that runtime is behind (tick fixes do not reach

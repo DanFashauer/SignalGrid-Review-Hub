@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-27T15:07:02.865Z",
-  "result": "sim: executed operations in 0 request(s); deferred 1; not run 0; failed 0; no new result files (see the run log); objective: escalate; brain publication disabled or unavailable; unread=13 oldest=6d to mac; raised-hands=7 overdue=7; host=critical (swap>=80%)"
+  "firedAt": "2026-11-27T21:47:05.825Z",
+  "result": "quiet; objective: escalate; unread=13 oldest=6d to mac; raised-hands=7 overdue=7 publication=current hostlock=free; host=ok"
 }

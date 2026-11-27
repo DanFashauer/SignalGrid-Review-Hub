@@ -234,6 +234,7 @@
     "lane:messages": "node scripts/check-lane-messages.mjs",
     "lane:send": "node scripts/lane-message.mjs send",
     "brain:activation-check": "node scripts/brain-activation-check.mjs",
+    "brain:activation-print": "node scripts/brain-activation-print.mjs",
     "capability:find": "node scripts/capability-index.mjs --query",
     "check:absence": "node scripts/agent/absence-check.mjs",
     "check:cited-paths": "node scripts/check-cited-paths.mjs",

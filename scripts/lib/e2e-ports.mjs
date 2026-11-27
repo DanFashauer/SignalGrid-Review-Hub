@@ -26,14 +26,32 @@ function listenOnFreePort() {
   });
 }
 
-/** Returns { VAR: "port" } for each E2E port variable not set in env. All picked ports are distinct. */
+/** Returns { VAR: "port" } for each E2E port variable not set in env. All picked ports are distinct and
+ *  never equal to a port an explicit E2E_*_PORT setting names (compared numerically). */
 export async function freeE2ePorts(env = process.env) {
   const missing = E2E_PORT_VARS.filter((v) => !env[v]);
+  const reserved = new Set();
+  for (const v of E2E_PORT_VARS) {
+    if (!env[v]) continue;
+    const n = Number(env[v]);
+    if (Number.isInteger(n) && n > 0) reserved.add(n);
+  }
+  const maxAttempts = missing.length * 8 + 8; // bounded: a repeated collision must not hang the job
   // Hold every socket open until all are picked, so the kernel cannot hand out one port twice.
   const servers = [];
+  const picked = [];
   try {
-    for (let i = 0; i < missing.length; i += 1) servers.push(await listenOnFreePort());
-    return Object.fromEntries(missing.map((v, i) => [v, String(servers[i].address().port)]));
+    let attempts = 0;
+    while (picked.length < missing.length) {
+      if (attempts >= maxAttempts) throw new Error(`freeE2ePorts: no free port distinct from the configured ones after ${attempts} attempts`);
+      attempts += 1;
+      const srv = await listenOnFreePort();
+      servers.push(srv);
+      const port = srv.address().port;
+      if (reserved.has(port) || picked.includes(port)) continue;
+      picked.push(port);
+    }
+    return Object.fromEntries(missing.map((v, i) => [v, String(picked[i])]));
   } finally {
     await Promise.all(servers.map((s) => new Promise((done) => s.close(() => done()))));
   }

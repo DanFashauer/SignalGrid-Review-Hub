@@ -190,7 +190,7 @@ function freshSince(row, cutoff) {
   } catch (e) { if (!(e instanceof Refusal)) throw e; return false; }
 }
 
-export async function listReview(db = DEFAULT_DB, { notBefore } = {}) {
+export async function listReview(db = DEFAULT_DB, { notBefore, withheld } = {}) {
   const cutoff = notBefore === undefined ? null : timestamp(notBefore);
   const rows = await reviewRows(db);
   // Manual listing is read-only and retains its unbounded historical view.
@@ -208,7 +208,7 @@ export async function listReview(db = DEFAULT_DB, { notBefore } = {}) {
       if (!full40(head) || clearance.value.request.worker_head !== head || clearance.value.request.patch_sha256 !== digest(Buffer.from(patch))) continue;
       requireHookDependencies();
       eligible.push(String(row.id));
-    } catch (e) { if (!(e instanceof Refusal)) throw e; }
+    } catch (e) { if (!(e instanceof Refusal)) throw e; withheld?.push([String(row.id), e.message]); }
   }
   return eligible;
 }
@@ -648,6 +648,28 @@ function referenced(ref,path,mode) {
   return actual.raw;
 }
 
+// Since PR #2624 the tick runs this publisher from an immutable per-commit copy beside the checkout
+// (<checkout>.tick-runtimes/<40-hex commit>/scripts/mac/brain-proposal-pr.mjs). The controller pins the checkout
+// file, so path and inode differ while the approved bytes do not. Accept exactly that shape, nothing looser.
+const PUBLISHER_REL=join('scripts','mac','brain-proposal-pr.mjs');
+function approvedRuntimeCopy(pin,actual) {
+  if(typeof pin?.path!=='string'||typeof actual?.path!=='string'||!pin.path.endsWith(sep+PUBLISHER_REL))return false;
+  const prefix=pin.path.slice(0,-(PUBLISHER_REL.length+1))+'.tick-runtimes'+sep;
+  if(!actual.path.startsWith(prefix))return false;
+  const rest=actual.path.slice(prefix.length);
+  return /^[0-9a-f]{40}$/.test(rest.slice(0,40))&&rest.slice(40)===sep+PUBLISHER_REL&&
+    ['sha256','bytes','mode','uid'].every(k=>pin[k]!==undefined&&pin[k]===actual[k]);
+}
+// The Claude stand-in runs only as a recorded substitute for the Codex reviewer. Its executable is the owner's own
+// installed Claude Code version file; like the Codex CLI it is never run here, only identified.
+function standInExecutable(path,home) {
+  try {
+    const real=realpathSync(path),st=lstatSync(real),root=join(home,'.local','share','claude','versions')+sep;
+    return real.startsWith(root)&&/^\d+\.\d+\.\d+$/.test(real.slice(root.length))&&st.isFile()&&st.uid===process.getuid()&&
+      st.nlink===1&&(st.mode&0o022)===0;
+  } catch { return false; }
+}
+
 function readContainedClearance(job,{root,publisherRef,validateContent,verifySource,now=Date.now()}) {
   need(typeof job==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(job)&&typeof validateContent==='function'&&typeof verifySource==='function',
        'Contained reader needs exact job, content validator and current source check');
@@ -667,10 +689,10 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
   need(Array.isArray(profile.source_refs)&&profile.source_refs.length<=100,'Selected contained runtime sources required');
   const names=new Set();
   for(const ref of profile.source_refs){need(!names.has(ref.path),'Repeated controller source');selected(ref);names.add(ref.path);}
-  for(const p of [profile.cli,publisherRef.path,...['signalgrid_contained_publication.py','signalgrid_providers.py',
+  for(const p of [profile.cli,profile.publisher_ref?.path,...['signalgrid_contained_publication.py','signalgrid_providers.py',
                  'signalgrid_publication_review.py','signalgrid_agent_runtime.py','signalgrid_brain.py'].map(n=>join(base,n))])
     need(names.has(p),'Incomplete controller/runtime/publisher source selection');
-  need(equal(profile.publisher_ref,publisherRef),'Current publisher is not selected');selected(publisherRef);
+  need(equal(profile.publisher_ref,publisherRef)||approvedRuntimeCopy(profile.publisher_ref,publisherRef),'Current publisher is not selected');selected(publisherRef);
   const path=join(profile.clearances_root,job+'.json'),clearance=json(path,0o400),packet=clearance.value;
   need(packet.format==='signalgrid-contained-publication-clearance/v1'&&packet.execution_mode===MODE&&
        packet.profile_ref?.path===profilePath&&packet.profile_ref.uid===process.getuid()&&packet.profile_ref.mode===0o400&&
@@ -685,23 +707,26 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
        outcome.execution_mode===MODE&&outcome.retry_forbidden===true&&outcome.public_egress_allowed===false,
        'Original contained attempt did not finish');
   referenced(outcome.clearance_ref,path,0o400);
-  const evidence={},tickets=new Set(),inputs=[];
+  const evidence={},tickets=new Set(),inputs=[],systems=new Set();
   for(const [kind,decision]of [['source_review','public_only'],['artifact_review','public_safe']]) {
     const stage=join(attempt,kind),native=join(stage,'native'),execution=join(native,'execution');
     for(const dir of[stage,native,execution])directory(dir);
-    const entry=content[kind];need(entry?.system==='codex'&&entry.decision===decision,'Genuine clearing Codex stage required');
+    const entry=content[kind],system=entry?.system;
+    // A Claude stage clears only as the recorded stand-in for Codex, in the content entry AND the admission usage.
+    need((system==='codex'||system==='claude')&&entry.decision===decision,'Genuine clearing Codex stage or recorded Claude stand-in required');
+    systems.add(system);need(systems.size===1,'Both clearing stages must use one review system');
     evidence[kind]=referenced(entry.evidence_ref,join(stage,'qualified-review.json'),0o400);
     const record=JSON.parse(evidence[kind]);
     const admission=packet.admissions?.[kind],storedAdmission=json(join(stage,'dispatch.json')).value;
     need(admission&&equal(admission,storedAdmission)&&admission.execution_mode===MODE&&admission.phase==='dispatched'&&
          admission.job===job&&admission.job_sha256===request.job_sha256&&admission.request_sha256===requestSHA&&admission.review_kind===kind&&
          admission.worker_uid===process.getuid()&&admission.account_sha256===profile.account_sha256&&hex(admission.prompt_sha256)&&
-         hex(admission.ticket_id)&&!tickets.has(admission.ticket_id)&&admission.usage?.provider==='codex'&&
+         hex(admission.ticket_id)&&!tickets.has(admission.ticket_id)&&admission.usage?.provider===system&&(system==='codex'||admission.usage.stand_in_for==='codex')&&
          admission.usage.transport==='subscription_cli'&&admission.usage.attempted===true&&admission.usage.credit_usage_allowed===false,
          'Original shared-budget Native admission differs');
     tickets.add(admission.ticket_id);
     const response=json(join(native,'response.json')),value=response.value,meta=packet.native_responses?.[kind];
-    need(meta?.response_sha256===response.sha256&&meta.protocol==='subscription_exec_no_user_config'&&meta.normal_original_wait_closed===true&&
+    need(meta?.response_sha256===response.sha256&&meta.protocol===(system==='codex'?'subscription_exec_no_user_config':'subscription_print_no_user_config')&&meta.normal_original_wait_closed===true&&
          ['input_tokens','output_tokens'].every(k=>Number.isSafeInteger(meta.tokens?.[k])&&meta.tokens[k]>0)&&
          value.format==='signalgrid-native-publication-review/v1'&&value.job===job&&value.request_sha256===requestSHA&&value.review_kind===kind&&
          value.decision===decision&&value.summary===record.summary,'Actual structured Native response differs');
@@ -710,9 +735,10 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
     need(terminal.returncode===0&&Number.isSafeInteger(terminal.pid)&&terminal.pid>0&&terminal.normal_original_wait_closed===true&&
          terminal.child_wait_closed===true&&terminal.timed_out===false&&terminal.error_type===null&&
          terminal.stdout_sha256===stdout.sha256&&terminal.stderr_sha256===stderr.sha256&&
-         invocation.once_only===true&&invocation.stdin_sha256===stdin.sha256&&admission.prompt_sha256===stdin.sha256&&
+         invocation.once_only===true&&invocation.stdin_sha256===stdin.sha256&&(system!=='codex'||admission.prompt_sha256===stdin.sha256)&&
          equal(invocation.inherited_host,{device:host.dev,inode:host.ino}), 'Actual Native execution is incomplete or changed');
-    const argv=invocation.argv;
+    const argv=invocation.argv;let data;
+    if(system==='codex'){
     need(Array.isArray(argv)&&realpathSync(argv[0])===realpathSync(profile.cli)&&argv[1]==='exec','Selected Native executable differs');
     for(const flag of ['--ignore-user-config','--ignore-rules','--ephemeral','project_doc_max_bytes=0','include_environment_context=false',
       'skills.bundled.enabled=false','skills.include_instructions=false','cloud.skills.enabled=false','notify=[]',
@@ -729,7 +755,24 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
          'Native transcript did not produce the reviewed result without tools');
     const prompt=new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw),index=prompt.indexOf(WRAPPER);
     need(index>=0&&prompt.indexOf(WRAPPER,index+WRAPPER.length)===-1,'Native input framing differs');
-    const data=JSON.parse(prompt.slice(index+WRAPPER.length));
+    data=JSON.parse(prompt.slice(index+WRAPPER.length));
+    }else{
+    need(Array.isArray(argv)&&argv.every(x=>typeof x==='string')&&standInExecutable(argv[0],home)&&argv[1]==='-p','Selected stand-in executable differs');
+    const pair=(flag,value)=>argv.some((x,i)=>i>0&&x===flag&&argv[i+1]===value);
+    for(const [flag,value] of [['--output-format','json'],['--tools',''],['--mcp-config','{"mcpServers":{}}'],['--setting-sources',''],
+      ['--permission-prompts','none'],['--permission-mode','dontAsk'],['--max-turns','1']])need(pair(flag,value),'Ambient stand-in capability was not disabled');
+    for(const flag of ['--strict-mcp-config','--safe-mode','--no-session-persistence','--no-chrome','--disable-slash-commands'])
+      need(argv.includes(flag),'Ambient stand-in capability was not disabled');
+    const framing=argv.filter((x,i)=>i>0&&argv[i-1]==='--system-prompt'),userText=new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw);
+    // The admission binds system prompt + wrapper + data; the stand-in receives the first two as its system prompt.
+    need(framing.length===1&&framing[0].endsWith(WRAPPER.trimEnd())&&digest(framing[0]+'\n\n'+userText)===admission.prompt_sha256,'Stand-in input framing differs');
+    const result=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(stdout.raw));
+    need(result?.type==='result'&&result.subtype==='success'&&result.is_error===false&&Array.isArray(result.permission_denials)&&
+         result.permission_denials.length===0&&result.subagent_stats?.spawned===0&&equal(result.structured_output,value)&&
+         ['input_tokens','output_tokens'].every(k=>result.usage?.[k]===meta.tokens[k]),
+         'Stand-in transcript did not produce the reviewed result without tools');
+    data=JSON.parse(userText);
+    }
     need(data.job===job&&data.request_sha256===requestSHA&&data.review_kind===kind&&data.source?.kind==='cloud_shareable_note'&&
          digest(data.source.body)===data.source.body_sha256&&data.artifact?.head===request.head&&data.artifact.tree===request.tree&&
          data.artifact.replay_base===request.replay_base&&Array.isArray(data.artifact.exports)&&data.artifact.exports.length===request.exports.length,
@@ -771,7 +814,11 @@ function readPrivacyClearance(job) {
         bytes: st.size, dev: st.dev, ino: st.ino };
       return readContainedClearance(job, { root: controllerRoot, publisherRef,
         validateContent: validatePrivacyClearanceContent, verifySource: verifyCurrentContainedSource });
-    } catch { refuse('contained source/privacy clearance is unavailable or unqualified'); }
+    } catch (e) {
+      // Reader refusals are fixed literals; anything else (paths, system errors) stays unnamed.
+      const why = e instanceof Error && /^[A-Za-z][A-Za-z ,'\/-]{0,119}$/.test(e.message) ? ': ' + e.message : '';
+      refuse('contained source/privacy clearance is unavailable or unqualified' + why);
+    }
   }
 
   if (!/^[A-Za-z0-9_-]+$/.test(job ?? "")) refuse("privacy clearance job identity is invalid");
@@ -1187,7 +1234,7 @@ const canonical = x => Array.isArray(x) ? x.map(canonical) : x && typeof x === '
 const digest = x => sha(JSON.stringify(canonical(x)));
 const WRAPPER = '\n\nReturn only the requested JSON review. Do not use tools.\n\n';
 
-function fixture() {
+function fixture(system = 'codex') {
   assert.equal(typeof reader, 'function', 'No contained publication reader exists');
   const home = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'contained-reader-')));
   const base = join(home, 'SignalGrid-Local-AI');
@@ -1212,6 +1259,8 @@ function fixture() {
                       'signalgrid_publication_review.py', 'signalgrid_agent_runtime.py', 'signalgrid_brain.py']) refs.push(write(join(base, name), '# selected synthetic source'));
   const cliRef = write(join(home, 'codex'), 'synthetic selected CLI; never executed', 0o500);
   const publisherRef = write(join(home, 'publisher.mjs'), '// synthetic selected publisher');
+  const versions = join(home, '.local', 'share', 'claude', 'versions'); fs.mkdirSync(versions, { recursive: true, mode: 0o700 });
+  const standIn = write(join(versions, '9.9.9'), 'synthetic stand-in CLI; never executed', 0o500), invocations = {};
   refs.push(cliRef, publisherRef);
   const hostPath = join(home, 'Library', 'Caches', 'signalgrid', 'host-verification.lock');
   fs.mkdirSync(join(home, 'Library', 'Caches', 'signalgrid'), { recursive: true, mode: 0o700 });
@@ -1243,32 +1292,36 @@ function fixture() {
       review_kind:kind,decision,summary:'Read the complete synthetic source and every export.' };
     const responseRef = write(join(native,'response.json'),value,0o600);
     const record = { format:'signalgrid-publication-privacy-review/v1',job,request_sha256:digest(request),
-      review_kind:kind,system:'codex',decision,summary:value.summary,reviewed_at:new Date(now-1).toISOString() };
-    content[kind] = {system:'codex',decision,evidence_ref:write(join(stage,'qualified-review.json'),record)};
+      review_kind:kind,system,decision,summary:value.summary,reviewed_at:new Date(now-1).toISOString() };
+    content[kind] = {system,decision,evidence_ref:write(join(stage,'qualified-review.json'),record)};
     const data = {review_kind:kind,job,request_sha256:digest(request),source,
       artifact:{head:request.head,tree:request.tree,replay_base:request.replay_base,exports}};
     const prompt = 'Synthetic fixed privacy instructions'+WRAPPER+JSON.stringify(canonical(data));
-    const inputRef = write(join(execution,'stdin.raw'),prompt,0o600);
-    const stdout = [JSON.stringify({type:'item.completed',item:{id:'message1',type:'agent_message',text:JSON.stringify(value)}}),
+    const framing = 'Synthetic fixed privacy instructions'+WRAPPER.trimEnd();
+    const inputRef = write(join(execution,'stdin.raw'),system==='codex'?prompt:JSON.stringify(canonical(data)),0o600);
+    const stdout = system!=='codex' ? JSON.stringify({type:'result',subtype:'success',is_error:false,permission_denials:[],
+      subagent_stats:{spawned:0},structured_output:value,usage:{input_tokens:30,output_tokens:8}})+'\n' : [JSON.stringify({type:'item.completed',item:{id:'message1',type:'agent_message',text:JSON.stringify(value)}}),
       JSON.stringify({type:'turn.completed',usage:{input_tokens:30,output_tokens:8}})].join('\n')+'\n';
     const stdoutRef=write(join(execution,'stdout.raw'),stdout,0o600), stderrRef=write(join(execution,'stderr.raw'),'',0o600);
-    const argv=[cliRef.path,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--sandbox','read-only',
+    const argv=system!=='codex' ? [standIn.path,'-p','--output-format','json','--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
+      '--safe-mode','--setting-sources','','--no-session-persistence','--no-chrome','--disable-slash-commands','--permission-prompts','none',
+      '--permission-mode','dontAsk','--max-turns','1','--system-prompt',framing] : [cliRef.path,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--sandbox','read-only',
       '-c','project_doc_max_bytes=0','-c','include_environment_context=false','-c','skills.bundled.enabled=false',
       '-c','skills.include_instructions=false','-c','cloud.skills.enabled=false','-c','notify=[]',
       '-c','tools.update_plan.enabled=false','-c','tools.experimental_request_user_input.enabled=false',
       '--disable','stable_environment_tools','--disable','shell_tool','--disable','unified_exec',
       '--disable','plugins','--disable','hooks','--disable','apps','--disable','memories','--disable','multi_agent'];
-    write(join(execution,'invocation.json'),{argv,once_only:true,stdin_sha256:inputRef.sha256,
-      inherited_host:{device:hs.dev,inode:hs.ino}},0o600);
+    invocations[kind]={argv,once_only:true,stdin_sha256:inputRef.sha256,inherited_host:{device:hs.dev,inode:hs.ino}};
+    write(join(execution,'invocation.json'),invocations[kind],0o600);
     write(join(execution,'terminal.json'),{pid:12345,returncode:0,normal_original_wait_closed:true,child_wait_closed:true,
       timed_out:false,error_type:null,stdout_sha256:stdoutRef.sha256,stderr_sha256:stderrRef.sha256},0o600);
     packet.admissions[kind]={job,job_sha256:request.job_sha256,request_sha256:digest(request),review_kind:kind,
-      worker_uid:process.getuid(),account_sha256:profile.account_sha256,prompt_sha256:sha(prompt),
+      worker_uid:process.getuid(),account_sha256:profile.account_sha256,prompt_sha256:sha(system==='codex'?prompt:framing+'\n\n'+JSON.stringify(canonical(data))),
       execution_mode:'contained_controller_v1',ticket_id:(kind==='source_review'?'b':'c').repeat(64),phase:'dispatched',
-      usage:{provider:'codex',transport:'subscription_cli',attempted:true,credit_usage_allowed:false}};
+      usage:{provider:system,transport:'subscription_cli',attempted:true,credit_usage_allowed:false,...(system==='codex'?{}:{stand_in_for:'codex'})}};
     write(join(stage,'dispatch.json'),packet.admissions[kind],0o600);
     packet.native_responses[kind]={response_sha256:responseRef.sha256,tokens:{input_tokens:30,output_tokens:8},
-      normal_original_wait_closed:true,protocol:'subscription_exec_no_user_config'};
+      normal_original_wait_closed:true,protocol:system==='codex'?'subscription_exec_no_user_config':'subscription_print_no_user_config'};
   }
   const path=join(clearances,job+'.json');
   function save() {
@@ -1279,20 +1332,20 @@ function fixture() {
   save();
   const options={root,publisherRef,validateContent:validatePrivacyClearanceContent,now,
     verifySource:()=>({format:'signalgrid-contained-source-check/v1',job,request_sha256:digest(request),current:true})};
-  return {home,root,job,packet,profile,request,options,write,save,path,attempt,
+  return {home,root,job,packet,profile,request,options,write,save,path,attempt,invocations,publisherRef,
     read:()=>reader(job,options),cleanup:()=>fs.rmSync(home,{recursive:true,force:true})};
 }
 
-function checkCase(name, run) { const f=fixture(); try { run(f); check('(contained) '+name, true); } catch { check('(contained) '+name, false); } finally { f.cleanup(); } }
+function checkCase(name, run, system) { const f=fixture(system); try { run(f); check('(contained) '+name, true); } catch { check('(contained) '+name, false); } finally { f.cleanup(); } }
 // A negative case first proves its own fresh fixture crosses the real reader, then mutates it:
 // a broken baseline would otherwise make every assert.throws pass for the wrong reason.
 // `expected` is the reader's exact refusal for that mutation, so one guard cannot stand in for another.
-function refusedCase(name, mutate, expected) {
+function refusedCase(name, mutate, expected, system) {
   checkCase(name, f => {
     assert.deepEqual(f.read().value.request, f.request, 'the unmutated fixture must be accepted first');
     mutate(f);
     assert.throws(() => f.read(), e => { assert.match(String(e.message), expected); return true; });
-  });
+  }, system);
 }
 checkCase('complete contained producer evidence crosses the real content validator',f=>assert.deepEqual(f.read().value.request,f.request));
 refusedCase('an unparseable contained receipt issue time is refused',f=>{
@@ -1344,6 +1397,55 @@ refusedCase('changed actual Native input cannot keep an old admission',f=>{f.wri
 refusedCase('current source permission is required immediately before publication',f=>{f.options.verifySource=()=>({current:false})},/^Current durable source permission did not qualify$/);
 refusedCase('a symlinked clearance is refused',f=>{const target=join(f.root,'saved.json');fs.renameSync(f.path,target);fs.symlinkSync(target,f.path)},/^Indirect contained controller path$/);
 refusedCase('unknown or unclosed Native terminal evidence is refused',f=>{f.write(join(f.attempt,'artifact_review/native/execution/terminal.json'),{returncode:0,normal_original_wait_closed:false},0o600)},/^Actual Native execution is incomplete or changed$/);
+
+// --- recorded Claude stand-in for the Codex reviewer, and the tick's approved runtime copy (#2721) ---
+const redispatch=(f,kind)=>f.write(join(f.attempt,kind,'dispatch.json'),f.packet.admissions[kind],0o600);
+const reinvoke=(f,kind)=>f.write(join(f.attempt,kind,'native/execution/invocation.json'),f.invocations[kind],0o600);
+checkCase('a recorded Claude stand-in for Codex crosses the real reader',f=>assert.deepEqual(f.read().value.request,f.request),'claude');
+refusedCase('a Claude stage that is not recorded as the Codex stand-in is refused',f=>{
+  for(const kind of ['source_review','artifact_review']){delete f.packet.admissions[kind].usage.stand_in_for;redispatch(f,kind);}f.save();
+},/^Original shared-budget Native admission differs$/,'claude');
+refusedCase('a Claude usage row under a Codex stage label is refused',f=>{
+  for(const kind of ['source_review','artifact_review'])f.packet.content[kind].system='codex';f.save();
+},/^Original shared-budget Native admission differs$/,'claude');
+refusedCase('mixed review systems are refused',f=>{f.packet.content.artifact_review.system='codex';f.save();
+},/^(Both clearing stages must use one review system|Original shared-budget Native admission differs)$/,'claude');
+refusedCase('any other review system is refused',f=>{
+  for(const kind of ['source_review','artifact_review'])f.packet.content[kind].system='owner';f.save();
+},/^Genuine clearing Codex stage or recorded Claude stand-in required$/,'claude');
+for(const flag of ['--safe-mode','--strict-mcp-config','--no-session-persistence','--disable-slash-commands'])
+  refusedCase('a stand-in run without '+flag+' is refused',f=>{
+    f.invocations.source_review.argv=f.invocations.source_review.argv.filter(x=>x!==flag);reinvoke(f,'source_review');
+  },/^Ambient stand-in capability was not disabled$/,'claude');
+refusedCase('a stand-in run with tools enabled is refused',f=>{
+  const argv=f.invocations.source_review.argv;argv[argv.indexOf('--tools')+1]='Bash';reinvoke(f,'source_review');
+},/^Ambient stand-in capability was not disabled$/,'claude');
+refusedCase('a stand-in executable outside the installed version directory is refused',f=>{
+  const other=f.write(join(f.home,'claude'),'elsewhere',0o500);f.invocations.source_review.argv[0]=other.path;reinvoke(f,'source_review');
+},/^Selected stand-in executable differs$/,'claude');
+refusedCase('a stand-in system prompt that is not the admitted framing is refused',f=>{
+  const argv=f.invocations.source_review.argv;argv[argv.indexOf('--system-prompt')+1]='Other instructions'+WRAPPER.trimEnd();reinvoke(f,'source_review');
+},/^Stand-in input framing differs$/,'claude');
+refusedCase('a stand-in transcript with a denied permission or a subagent is refused',f=>{
+  const p=join(f.attempt,'source_review/native/execution'),out=JSON.parse(fs.readFileSync(join(p,'stdout.raw'),'utf8'));
+  out.subagent_stats.spawned=1;const ref=f.write(join(p,'stdout.raw'),JSON.stringify(out)+'\n',0o600);
+  f.write(join(p,'terminal.json'),{pid:12345,returncode:0,normal_original_wait_closed:true,child_wait_closed:true,timed_out:false,error_type:null,
+    stdout_sha256:ref.sha256,stderr_sha256:sha('')},0o600);
+},/^Stand-in transcript did not produce the reviewed result without tools$/,'claude');
+function runtimeCopy(f,dir,body='// synthetic selected publisher'){
+  const rel=join('scripts','mac','brain-proposal-pr.mjs'),pinPath=join(f.home,'Hub',rel),copyPath=join(f.home,dir,rel);
+  for(const p of [pinPath,copyPath])fs.mkdirSync(dirname(p),{recursive:true,mode:0o700});
+  const pin=f.write(pinPath,'// synthetic selected publisher'),copy=f.write(copyPath,body);
+  f.profile.publisher_ref=pin;f.profile.source_refs.push(pin);f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();
+  f.options.publisherRef=copy;
+}
+checkCase('the tick runtime copy of the selected publisher is accepted',f=>{
+  runtimeCopy(f,join('Hub.tick-runtimes','a'.repeat(40)));assert.deepEqual(f.read().value.request,f.request);});
+for(const [name,dir,body] of [['a copy outside the tick runtime directory','Elsewhere'],['a runtime directory that is not a full commit id',join('Hub.tick-runtimes','abc')],
+    ['a runtime copy with other bytes',join('Hub.tick-runtimes','a'.repeat(40)),'// changed publisher']])
+  checkCase(name+' is refused',f=>{
+    assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+    runtimeCopy(f,dir,body);assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
 
 }
 
@@ -2316,7 +2418,10 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     }
     else if (a.includes("--list-review")) {
       if (a.includes("--not-before") && !opt("--not-before")) refuse("--not-before requires a timezone-bearing timestamp");
-      for (const id of await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before") })) console.log(id);
+      const withheld = [];
+      for (const id of await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld })) console.log(id);
+      // stdout stays the id list the tick parses; the reason a fresh job is withheld goes to stderr.
+      for (const [id, why] of withheld) console.error(`withheld ${id}: ${why}`);
     }
     else if (a.includes("--not-before")) refuse("--not-before applies only to the read-only listing actions");
     else await run({ job: opt("--job"), db: opt("--db") ?? DEFAULT_DB, publish: a.includes("--publish") });

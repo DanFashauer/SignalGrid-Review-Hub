@@ -11,6 +11,8 @@
 //                  files, and would it match THIS checkout if the tick were re-installed?
 //   hostlock       who else holds the host-verification lock, and for how long
 //   host           the same verdict build-tick.sh requires to read exactly "host=ok"
+//   brain          the local brain's own status: reachable or not, its coordinator's counts, and
+//                  the first 60 characters of the reason it gives for being blocked
 //
 // It writes nothing, starts nothing, stops nothing and changes no setting. The output goes into
 // a CI log, so it is fixed words, public commit ids and repository script basenames only: never
@@ -74,6 +76,26 @@ function trackedScriptBasenames(repoRoot) {
   return out;
 }
 
+/**
+ * The local brain's own status, as coarse as the line scripts/mac/ci-host-verification.sh already
+ * prints into CI logs for the same endpoint: whether it answers, its coordinator's integer counts,
+ * and the first 60 printable characters of its blocked reason. Nothing else from the reply (job
+ * text, paths, model output) is printed. No reply and an unparseable reply are stated, never
+ * read as "idle".
+ */
+export function brainLine(reply) {
+  if (reply === null || reply === "") return "brain=no-reply (nothing answered on the local brain status address)";
+  let b;
+  try { b = JSON.parse(String(reply).replace(/[\u0000-\u001f]/g, " ")); } catch { return "brain=unparseable-reply"; }
+  const c = b !== null && typeof b === "object" && !Array.isArray(b) ? b.coordinator : null;
+  if (c === null || typeof c !== "object" || Array.isArray(c)) return "brain=reachable coordinator=absent";
+  const counts = c.counts !== null && typeof c.counts === "object" && !Array.isArray(c.counts)
+    ? Object.keys(c.counts).filter((k) => /^[a-z_]{1,24}$/.test(k) && Number.isInteger(c.counts[k]) && c.counts[k] >= 0 && c.counts[k] < 1e6).sort().map((k) => `${k}=${c.counts[k]}`).join(",")
+    : "";
+  const reason = typeof c.blocked_reason === "string" && c.blocked_reason.trim() ? c.blocked_reason.slice(0, 60).replace(/[^ -~]/g, "?").replace(/[\/\\]/g, "?") : "none";
+  return `brain=reachable counts=${counts || "unreadable"} blocked_reason=${reason}`;
+}
+
 export function diagnose({ repoRoot, home = homedir(), env = process.env, now = Date.now(), runner = run } = {}) {
   const lines = [];
   // 1. tick install
@@ -129,6 +151,11 @@ export function diagnose({ repoRoot, home = homedir(), env = process.env, now = 
   const hh = runner(process.execPath, [join(repoRoot, "scripts/mac/host-health.mjs"), "--tick-summary"]);
   const hhLine = hh.ok ? hh.stdout.trim().split("\n")[0] : "";
   lines.push(/^host=[a-z]+( \([a-z0-9<>=%,-]+\))?$/.test(hhLine) ? `${hhLine}${hhLine === "host=ok" ? "" : " -> build-tick.sh skips every build until this reads host=ok"}` : "host=unknown (host-health.mjs gave no reading)");
+  // 6. the local brain's own account of why it is or is not working (read-only GET, loopback only)
+  try {
+    const reply = runner("curl", ["-q", "-s", "-f", "--noproxy", "*", "--max-filesize", "8000000", "-m", "3", "http://127.0.0.1:8765/api/brain"]);
+    lines.push(brainLine(reply.ok && reply.status === 0 ? reply.stdout : null));
+  } catch { lines.push("brain=unknown"); }
   return lines;
 }
 

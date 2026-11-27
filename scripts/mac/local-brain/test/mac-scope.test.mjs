@@ -16,8 +16,10 @@ import { fileURLToPath } from "node:url";
 import { classifyMacScope as rawClassify, decide as rawDecide, deriveExecuted, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE } from "../../mac-scope.mjs";
 
 // Older cases do not care about the case-collision input: they get an empty tracked list unless they say otherwise.
-const classifyMacScope = (i) => (i !== null && typeof i === "object" && !("tracked" in i) ? rawClassify({ tracked: [], ...i }) : rawClassify(i));
-const decide = (i) => rawDecide("listTracked" in i ? i : { listTracked: () => [], ...i });
+// A real checkout always tracks files; an EMPTY list is refused (finding b), so fixtures carry a neutral one.
+const TRACKED = ["docs/__fixture__.md"];
+const classifyMacScope = (i) => (i !== null && typeof i === "object" && !("tracked" in i) ? rawClassify({ tracked: TRACKED, ...i }) : rawClassify(i));
+const decide = (i) => rawDecide("listTracked" in i ? i : { listTracked: () => TRACKED, ...i });
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..", "..", "..");
@@ -190,7 +192,7 @@ test("the derived set follows pnpm run -> root script -> workspace package: ever
   // Workspace dependencies of an executed package, transitively, are executed too.
   assert.ok(real.dirs.includes("lib/signalgrid-simulator/"), "simulator package is in the derived dirs");
   // Control: a docs-only change stays not applicable.
-  assert.equal(classifyMacScope({ files: [f("docs/agent/LOOP.md"), f("docs/NEW.md")], changedFiles: 2, executed: real, tracked: [] }).sensitive, false);
+  assert.equal(classifyMacScope({ files: [f("docs/agent/LOOP.md"), f("docs/NEW.md")], changedFiles: 2, executed: real, tracked: TRACKED }).sensitive, false);
 });
 
 test("a step the derivation cannot resolve fails closed (throws, so decide() answers applicable)", () => {
@@ -213,11 +215,107 @@ test("a case-colliding path is applicable (docs/index.md beside an existing docs
   assert.equal(v.sensitive, true);
   assert.match(v.reason, /case/i);
   // two paths in the same PR that differ only by case collide as well
-  assert.equal(classifyMacScope({ files: [f("docs/a.md", { status: "added" }), f("docs/A.md", { status: "added" })], changedFiles: 2, executed: ex, tracked: [] }).sensitive, true);
+  assert.equal(classifyMacScope({ files: [f("docs/a.md", { status: "added" }), f("docs/A.md", { status: "added" })], changedFiles: 2, executed: ex, tracked: ["docs/other.md"] }).sensitive, true);
   // an unrelated add is still exempt; a missing tracked list is unreadable input
   assert.equal(classifyMacScope({ files: [f("docs/b.md", { status: "added" })], changedFiles: 1, executed: ex, tracked: ["docs/INDEX.md"] }).sensitive, false);
   assert.equal(rawClassify({ files: [f("docs/b.md")], changedFiles: 1, executed: ex }).sensitive, true);
   assert.equal(decide({ fetchFiles: () => [f("docs/b.md")], changedFiles: "1", derive: () => ex, listTracked: () => { throw new Error("no git"); } }).sensitive, true, "a failed tracked listing is applicable");
+});
+
+// Landing-lane third review, (a): an NFC and an NFD spelling are one file on a normalization-insensitive volume.
+test("(a) an NFC and an NFD spelling of one name collide (docs/café.md beside docs/café.md)", () => {
+  const ex = { files: ["scripts/preflight.mjs"], dirs: [] };
+  const nfc = "docs/café.md", nfd = "docs/café.md";
+  assert.notEqual(nfc, nfd);
+  const v = classifyMacScope({ files: [f(nfd, { status: "added" })], changedFiles: 1, executed: ex, tracked: [nfc, "docs/a.md"] });
+  assert.equal(v.sensitive, true); assert.match(v.reason, /collid/i);
+  // both spellings inside one PR
+  assert.equal(classifyMacScope({ files: [f(nfc, { status: "added" }), f(nfd, { status: "added" })], changedFiles: 2, executed: ex, tracked: ["docs/a.md"] }).sensitive, true);
+  // an NFC-vs-NFC and case-only collisions still hold, and a distinct name is exempt (control)
+  assert.equal(classifyMacScope({ files: [f("docs/cafÉ.md", { status: "added" })], changedFiles: 1, executed: ex, tracked: [nfc] }).sensitive, true);
+  assert.equal(classifyMacScope({ files: [f("docs/cafes.md", { status: "added" })], changedFiles: 1, executed: ex, tracked: [nfc] }).sensitive, false);
+});
+
+// (b): an empty collection is not proof of no collision.
+test("(b) an empty tracked list is refused (applicable), a non-empty one is judged", () => {
+  const ex = { files: ["scripts/preflight.mjs"], dirs: [] };
+  const v = rawClassify({ files: [f("docs/a.md")], changedFiles: 1, executed: ex, tracked: [] });
+  assert.equal(v.sensitive, true); assert.match(v.reason, /tracked/i);
+  assert.equal(decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive: () => ex, listTracked: () => [] }).sensitive, true);
+  assert.equal(rawClassify({ files: [f("docs/a.md")], changedFiles: 1, executed: ex, tracked: ["docs/b.md"] }).sensitive, false, "control: a non-empty list is judged");
+});
+
+// (c): resolver shapes. A fixture tree whose preflight lists `steps`; lib/a, lib/b (depends on a), tools/.
+function fixture(steps, { rootScripts = {}, extra = {} } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "mac-scope-c-"));
+  const put = (rel, text) => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); };
+  put("scripts/preflight.mjs", `if (process.argv.includes("--list-steps")) console.log(${JSON.stringify(JSON.stringify(steps))});`);
+  put("package.json", JSON.stringify({ name: "r", scripts: rootScripts }));
+  put("lib/a/package.json", JSON.stringify({ name: "@w/a", scripts: { test: "echo a", y: "node a.mjs" } }));
+  put("lib/a/a.mjs", "export {};");
+  put("lib/b/package.json", JSON.stringify({ name: "@w/b", dependencies: { "@w/a": "workspace:*" }, scripts: { test: "echo b" } }));
+  put("tools/b.mjs", "export {};");
+  for (const [rel, text] of Object.entries(extra)) put(rel, text);
+  return dir;
+}
+const derives = (steps, opts) => { const d = fixture(steps, opts); try { return deriveExecuted(d); } finally { rmSync(d, { recursive: true, force: true }); } };
+const refuses = (steps, opts, re = /./) => { const d = fixture(steps, opts); try { assert.throws(() => deriveExecuted(d), re); const v = decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive: () => deriveExecuted(d) }); assert.equal(v.sensitive, true, "decide() answers applicable"); } finally { rmSync(d, { recursive: true, force: true }); } };
+
+test("(c1) `pnpm test -r`: a flag after the subcommand is followed (every package), `pnpm test` is not (control)", () => {
+  assert.ok(derives([{ cmd: ["pnpm", "test", "-r"] }], { rootScripts: { test: "echo root" } }).dirs.includes("lib/a/"));
+  assert.ok(derives([{ cmd: ["pnpm", "test", "--filter", "@w/a"] }], { rootScripts: { test: "echo root" } }).dirs.includes("lib/a/"));
+  assert.deepEqual(derives([{ cmd: ["pnpm", "test"] }], { rootScripts: { test: "echo root" } }).dirs, []);
+  assert.ok(derives([{ cmd: ["pnpm", "run", "t"] }], { rootScripts: { t: "pnpm test -r", test: "echo r" } }).dirs.includes("lib/b/"), "inside a script too");
+  refuses([{ cmd: ["pnpm", "test", "--dir", "lib/a"] }], { rootScripts: { test: "echo" } }, /unresolv/i);
+});
+
+test("(c2) `bash -c '…pnpm…'` inside a script is followed; the same without pnpm adds nothing (control)", () => {
+  const out = derives([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "bash -c 'pnpm --filter @w/a run y'" } });
+  assert.ok(out.dirs.includes("lib/a/"), `dirs ${out.dirs}`);
+  assert.ok(derives([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "bash -c 'pnpm --filter @w/a run y && echo ok'" } }).dirs.includes("lib/a/"));
+  assert.ok(derives([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "echo $(pnpm --filter @w/a run y)" } }).dirs.includes("lib/a/"));
+  assert.deepEqual(derives([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "bash -c 'echo hi'" } }).dirs, []);
+  refuses([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "bash -c 'pnpm --filter @w/ghost run y'" } }, /ghost/);
+});
+
+test("(c3) `...@w/a` pulls in its dependents; plain `@w/a` does not (control)", () => {
+  assert.ok(derives([{ cmd: ["pnpm", "--filter", "...@w/a", "run", "test"] }]).dirs.includes("lib/b/"));
+  assert.ok(derives([{ cmd: ["pnpm", "--filter=...@w/a", "run", "test"] }]).dirs.includes("lib/b/"));
+  assert.ok(derives([{ cmd: ["pnpm", "-F", "...@w/a", "run", "test"] }]).dirs.includes("lib/b/"));
+  assert.ok(!derives([{ cmd: ["pnpm", "--filter", "@w/a", "run", "test"] }]).dirs.includes("lib/b/"));
+  assert.ok(derives([{ cmd: ["pnpm", "--filter", "@w/b...", "run", "test"] }]).dirs.includes("lib/a/"), "dependencies selector still works");
+});
+
+test("(c4) `cd x && node f` resolves f against x; an unresolvable cd throws; the file missing from the right dir throws (control)", () => {
+  assert.ok(derives([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "cd tools && node b.mjs" } }).files.includes("tools/b.mjs"));
+  assert.ok(derives([{ cmd: ["bash", "-c", "cd tools && node b.mjs"] }]).files.includes("tools/b.mjs"));
+  assert.ok(derives([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "cd lib/a && pnpm run y" } }).dirs.includes("lib/a/"), "pnpm after cd runs that package's script");
+  refuses([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "cd $TOOLS && node b.mjs" } }, /b\.mjs|cd|unresolv/i);
+  refuses([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "node b.mjs" } }, /b\.mjs|unresolv/i);
+});
+
+test("(c5) a step run with npm, yarn or another package runner throws; the pnpm step derives (control)", () => {
+  for (const cmd of [["npm", "run", "x"], ["yarn", "x"], ["npx", "x"], ["pnpx", "x"], ["bun", "run", "x"]]) refuses([{ cmd }], { rootScripts: { x: "echo" } }, /npm|yarn|npx|pnpx|bun|unresolv/i);
+  refuses([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "yarn --cwd lib/a test" } }, /yarn|unresolv/i);
+  refuses([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "bash -c 'npm run y'" } }, /npm|unresolv/i);
+  assert.ok(derives([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "echo" } }).files.includes("scripts/preflight.mjs"));
+});
+
+test("(c6) pnpm calls inside a shell script a step runs are followed; a script without them adds nothing (control)", () => {
+  const sh = (body) => ({ "tools/y.sh": `#!/usr/bin/env bash\n${body}\n` });
+  assert.ok(derives([{ cmd: ["bash", "tools/y.sh"] }], { extra: sh("pnpm --filter @w/a run y") }).dirs.includes("lib/a/"));
+  assert.ok(derives([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "bash tools/y.sh" }, extra: sh("pnpm --filter @w/a run y") }).dirs.includes("lib/a/"));
+  assert.ok(derives([{ cmd: ["bash", "tools/y.sh"] }], { extra: { ...sh("bash tools/z.sh"), "tools/z.sh": "pnpm --filter @w/a run y\n" } }).dirs.includes("lib/a/"), "transitively");
+  assert.deepEqual(derives([{ cmd: ["bash", "tools/y.sh"] }], { extra: sh("echo hi\n# pnpm --filter @w/ghost run y") }).dirs, [], "a comment is not a call");
+  refuses([{ cmd: ["bash", "tools/y.sh"] }], { extra: sh("pnpm --filter @w/ghost run y") }, /ghost/);
+  refuses([{ cmd: ["bash", "tools/y.sh"] }], { extra: sh("npm run y") }, /npm|unresolv/i);
+});
+
+test("(c7) a file token that does not resolve throws; a resolving one does not (control)", () => {
+  refuses([{ cmd: ["node", "tools/missing.mjs"] }], {}, /missing\.mjs|unresolv/i);
+  refuses([{ cmd: ["pnpm", "run", "x"] }], { rootScripts: { x: "node tools/missing.mjs" } }, /missing\.mjs|unresolv/i);
+  refuses([{ cmd: ["bash", "./tools/missing.sh"] }], {}, /missing\.sh|unresolv/i);
+  assert.ok(derives([{ cmd: ["node", "tools/b.mjs"] }]).files.includes("tools/b.mjs"));
 });
 
 test("decide(): a throwing fetch, a string count and output lines fail closed", () => {

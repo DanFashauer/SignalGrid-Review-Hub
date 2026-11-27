@@ -37,7 +37,8 @@
 //     a second one behind it);
 //   - an entry says `renamed`/`copied` without a previous path.
 //   - a path differs only by case from a tracked path or another path in the PR (one file on the Mac), or
-//     the tracked-path list (git ls-files of the base checkout) is unavailable.
+//     the tracked-path list (git ls-files of the base checkout) is unavailable or EMPTY. The collision key is
+//     NFC + lower-case, so an NFC and an NFD spelling of one name collide too.
 // A rename is judged on BOTH paths (a file moved OUT of scripts/mac/ is still a change to it),
 // and a deletion is judged on the path it removed.
 //
@@ -102,7 +103,7 @@ export function classifyMacScope(input) {
   const { files, changedFiles } = input;
   const ex = input.executed;
   if (!ex || !Array.isArray(ex.files) || ex.files.length === 0 || !Array.isArray(ex.dirs)) return closed("unreadable input: the set of files preflight executes is unavailable");
-  const executed = { files: new Set(ex.files.map((f) => String(f).toLowerCase())), dirs: ex.dirs.map((d) => String(d).toLowerCase()) };
+  const executed = { files: new Set(ex.files.map((f) => String(f).normalize("NFC").toLowerCase())), dirs: ex.dirs.map((d) => String(d).normalize("NFC").toLowerCase()) };
   if (!Array.isArray(files)) return closed("unreadable input: the changed-file list is not an array");
   if (!Number.isInteger(changedFiles) || changedFiles < 0) return closed("unreadable input: the PR's changed-file count is missing or not a count");
   if (files.length !== changedFiles) return closed(`incomplete list: ${files.length} entries for a PR that changed ${changedFiles}`);
@@ -110,14 +111,17 @@ export function classifyMacScope(input) {
   if (files.length === 0) return closed("empty diff: nothing to judge, so the check runs");
   // CASE COLLISIONS. A path that differs only by case from a tracked path (or another path in this PR) is ONE path
   // on the Mac's filesystem, and checking it out there fails or overwrites. Needs the tracked list: absent = unreadable.
-  if (!Array.isArray(input.tracked)) return closed("unreadable input: the tracked-path list is unavailable");
+  // The key is NFC + lower-case: an NFC and an NFD spelling are one file on a normalization-insensitive volume too.
+  // An EMPTY list is not proof of "no collision" (a real checkout always tracks files): refuse it.
+  if (!Array.isArray(input.tracked) || input.tracked.length === 0) return closed("unreadable input: the tracked-path list is unavailable or empty");
   const spellings = new Map();
-  const note = (p) => { const k = String(p).toLowerCase(); if (!spellings.has(k)) spellings.set(k, new Set()); spellings.get(k).add(String(p)); };
+  const key = (p) => String(p).normalize("NFC").toLowerCase();
+  const note = (p) => { const k = key(p); if (!spellings.has(k)) spellings.set(k, new Set()); spellings.get(k).add(String(p)); };
   for (const p of input.tracked) note(p);
   for (const e of files) if (e && typeof e === "object") { if (typeof e.filename === "string") note(e.filename); if (typeof e.previous_filename === "string") note(e.previous_filename); }
   for (const e of files) {
     const name = e && typeof e === "object" ? e.filename : null;
-    if (typeof name === "string" && spellings.get(name.toLowerCase())?.size > 1) return closed(`case-colliding path: ${name} differs only by case from another path (one file on a macOS filesystem)`);
+    if (typeof name === "string" && spellings.get(key(name))?.size > 1) return closed(`case-colliding path: ${name} differs only by case from another path (one file on a macOS filesystem)`);
   }
 
   const matched = [];
@@ -133,7 +137,7 @@ export function classifyMacScope(input) {
       return closed(`ambiguous input: ${JSON.stringify(filename)} is ${status} with no previous path`);
     }
     for (const p of paths) {
-      const hit = sensitivePattern(p.toLowerCase(), executed);
+      const hit = sensitivePattern(key(p), executed);
       if (hit) matched.push(`${p} (${hit})`);
     }
   }
@@ -176,6 +180,7 @@ export function deriveExecuted(root) {
 
   // `--filter` selector -> workspace entries. A selector that matches nothing is unresolvable: throw.
   const select = (sel) => {
+    const withDependents = sel.startsWith("...");
     let q = sel.replace(/^\.\.\./, "").replace(/\.\.\.$/, "");
     if (q.length === 0 || /[!{}[\]^]/.test(q)) throw new Error(`unresolvable pnpm filter ${JSON.stringify(sel)}`);
     const out = [];
@@ -188,44 +193,66 @@ export function deriveExecuted(root) {
       for (const [name, w] of workspaces) if (re.test(name)) out.push(w);
     }
     if (out.length === 0) throw new Error(`pnpm filter ${JSON.stringify(sel)} matches no workspace package`);
+    if (withDependents) {
+      // `...pkg`: pkg AND everything that depends on it, transitively.
+      const names = new Set(out.map((w) => w.pkg.name));
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const w of workspaces.values()) {
+          if (names.has(w.pkg.name)) continue;
+          if (["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].some((f) => Object.keys(w.pkg[f] ?? {}).some((d) => names.has(d)))) { names.add(w.pkg.name); out.push(w); grew = true; }
+        }
+      }
+    }
     return out;
   };
 
   const seen = new Set();
   const NO_SCRIPT = new Set(["install", "i", "add", "remove", "rm", "update", "up", "dedupe", "fetch", "store", "prune", "rebuild", "rb", "audit", "outdated", "list", "ls", "why", "licenses"]);
+  const VALUE_FLAGS = new Set(["--workspace-concurrency", "--reporter", "--loglevel", "--test-pattern", "--changed-files-ignore-pattern"]);
+  // Package runners this derivation does not follow: a step or script that uses one THROWS (applicable), never silently drops.
+  const OTHER_RUNNERS = /(?:^|[^\w./@-])(npm|yarn|npx|pnpx|bun|bunx)(?=\s|$)/;
+  const SHELLS = new Set(["bash", "sh", "zsh", "dash"]);
+  const INTERPRETERS = new Set(["node", "tsx", "ts-node", "python", "python3", "bash", "sh", "zsh", "dash", "ruby", "perl", "swift"]);
+  const base = (w) => w.slice(w.lastIndexOf("/") + 1);
+  // The workspace package whose directory contains `cwdRel` (longest prefix), else null (the root package).
+  const packageAt = (cwdRel) => { let best = null; for (const w of workspaces.values()) if ((cwdRel + "/").startsWith(w.dir) && (!best || w.dir.length > best.dir.length)) best = w; return best; };
   // `segment` is the argv of one `pnpm …` command. `cwdRel` is the directory the command runs in ("" = root).
-  const resolvePnpm = (argv, cwdRel, scripts, label) => {
-    const filters = [];
-    let recursive = false, i = 1;
-    for (; i < argv.length && argv[i].startsWith("-"); i++) {
+  const resolvePnpm = (argv, cwdRel, label) => {
+    if (cwdRel === null) throw new Error(`${label}: pnpm runs in a directory that cannot be resolved`);
+    // Every flag up to `--` counts, wherever it stands (`pnpm test -r`, `pnpm run x --filter y`): over-approximating is the safe side.
+    const filters = [], pos = [];
+    let recursive = false;
+    for (let i = 1; i < argv.length; i++) {
       const a = argv[i];
+      if (a === "--") break;
+      if (!a.startsWith("-") || a === "-") { pos.push(a); continue; }
       if (a === "--filter" || a === "-F" || a === "--filter-prod") { if (!argv[i + 1]) throw new Error(`${label}: --filter without a selector`); filters.push(argv[++i]); }
-      else if (a.startsWith("--filter=")) filters.push(a.slice(9));
+      else if (a.startsWith("--filter=") || a.startsWith("--filter-prod=")) filters.push(a.slice(a.indexOf("=") + 1));
       else if (a === "-r" || a === "--recursive") recursive = true;
-      else if (a === "--dir" || a === "-C" || a === "--workspace-root" || a === "-w") throw new Error(`${label}: unresolvable pnpm option ${a}`);
+      else if (a === "--dir" || a === "-C" || a === "--workspace-root" || a === "-w" || a.startsWith("--dir=")) throw new Error(`${label}: unresolvable pnpm option ${a}`);
+      else if (VALUE_FLAGS.has(a)) i++;
     }
-    // Any remaining leading flags before the subcommand (--if-present, --frozen-lockfile…) were consumed above; skip bare ones after.
-    let sub = argv[i];
+    const sub = pos[0];
     if (!sub) return;
-    if (sub === "exec" || sub === "dlx" || sub === "-c") throw new Error(`${label}: unresolvable pnpm ${sub}`);
-    let script, rest;
-    if (sub === "run" || sub === "run-script") {
-      let j = i + 1;
-      while (argv[j] && argv[j].startsWith("-")) { if (argv[j] === "--if-present") { j++; continue; } if (argv[j] === "--filter" || argv[j] === "-F") { filters.push(argv[j + 1]); j += 2; continue; } if (argv[j] === "-r" || argv[j] === "--recursive") { recursive = true; j++; continue; } j++; }
-      script = argv[j]; rest = argv.slice(j + 1);
-    } else if (NO_SCRIPT.has(sub)) return;
-    else { script = sub; rest = argv.slice(i + 1); } // `pnpm test`, `pnpm build`: a script name
+    if (["exec", "dlx", "recursive", "multi", "m", "create", "init"].includes(sub)) throw new Error(`${label}: unresolvable pnpm ${sub}`);
+    let script;
+    if (sub === "run" || sub === "run-script") script = pos[1];
+    else if (NO_SCRIPT.has(sub)) return;
+    else script = sub; // `pnpm test`, `pnpm build`: a script name
     if (!script) throw new Error(`${label}: pnpm run without a script`);
-    void rest;
     const targets = recursive && filters.length === 0 ? [...workspaces.values()] : filters.flatMap(select);
     if (targets.length === 0) {
-      // runs in the current package (root, or the package whose script text this is)
+      // runs in the current package: the one at cwd, else the root
+      const here = packageAt(cwdRel);
+      const scripts = here ? here.pkg.scripts : rootPkg.scripts;
+      if (here) dirs.add(here.dir);
       const text = scripts && typeof scripts[script] === "string" ? scripts[script] : null;
       if (text === null) throw new Error(`${label}: script ${JSON.stringify(script)} is not defined where it runs`);
       const key = `${cwdRel}|${script}`;
       if (seen.has(key)) return;
       seen.add(key);
-      resolveScriptText(text, cwdRel, scripts, `${label} > ${script}`);
+      resolveScriptText(text, here ? here.dir.replace(/\/$/, "") : "", `${label} > ${script}`);
       return;
     }
     for (const w of targets) {
@@ -236,25 +263,77 @@ export function deriveExecuted(root) {
       const key = `${w.dir}|${script}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      resolveScriptText(text, w.dir, w.pkg.scripts, `${label} > ${w.pkg.name}:${script}`);
+      resolveScriptText(text, w.dir.replace(/\/$/, ""), `${label} > ${w.pkg.name}:${script}`);
     }
   };
-  // One shell string -> files named, and every `pnpm …` command inside it followed.
-  const resolveScriptText = (text, cwdRel, scripts, label) => {
-    addTokens(text, cwdRel);
-    for (const seg of text.split(/&&|\|\||;|\|/)) {
-      const m = seg.match(/(?:^|\s)pnpm\s+(.*)$/);
-      if (!m) continue;
-      const argv = ["pnpm", ...(m[1].match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((t) => t.replace(/^["']|["']$/g, ""))];
-      resolvePnpm(argv, cwdRel, scripts, label);
+  // The file a word names, tried in the command's directory, then the script's own, then the root; null when none exists.
+  const resolveWord = (t, dirsToTry) => {
+    for (const d of dirsToTry) { if (d === null) continue; const n = normalize(d ? join(d, t) : t).replace(/\\/g, "/"); if (!n.startsWith("..") && existsSync(join(root, n)) && statSync(join(root, n)).isFile()) return n; }
+    return null;
+  };
+  // A file a command EXECUTES (the argument after an interpreter, or a path used as the command): it must resolve, or this throws.
+  const mustResolve = (t, dirsToTry, label) => {
+    const n = resolveWord(t.replace(/^\.\//, ""), dirsToTry);
+    if (n === null) throw new Error(`${label}: ${JSON.stringify(t)} does not resolve to a file`);
+    addFile(n);
+  };
+  // Words of one simple command -> the executed file (strict) and the other file-like words (lenient).
+  const resolveWords = (words, cwd, home, label) => {
+    const tryDirs = [cwd, home, ""];
+    const cmd = words.findIndex((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+    if (cmd < 0) return;
+    const head = words[cmd];
+    if (OTHER_RUNNERS.test(` ${head} `)) throw new Error(`${label}: ${head} is not followed`);
+    if (INTERPRETERS.has(base(head))) {
+      const shellC = SHELLS.has(base(head)) && words.slice(cmd + 1).some((w) => /^-[a-z]*c$/.test(w));
+      if (!shellC) {
+        const i = words.findIndex((w, k) => k > cmd && FILE_TOKEN.test(w));
+        if (i > 0) mustResolve(words[i], tryDirs, label);
+      }
+    } else if (/\//.test(head) && FILE_TOKEN.test(head)) mustResolve(head, tryDirs, label);
+    for (const t of words.slice(cmd + 1)) if (FILE_TOKEN.test(t)) { const n = resolveWord(t.replace(/^\.\//, ""), tryDirs); if (n) addFile(n); }
+  };
+  // One shell string -> files named, `cd` tracked, and every `pnpm …` command inside it followed.
+  // `cwdRel` is the directory it runs in; an unresolvable `cd` makes the directory unknown (null), and any pnpm call or executed file after it throws.
+  const resolveScriptText = (text, cwdRel, label) => {
+    let cwd = cwdRel;
+    for (const raw of text.split(/&&|\|\||;|\||\r?\n/)) {
+      const seg = raw.trim();
+      if (seg === "" || seg.startsWith("#")) continue;
+      const words = (seg.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((t) => t.replace(/^[("'`{]+|[)"'`}]+$/g, "")).filter((t) => t !== "");
+      if (words.length === 0) continue;
+      const first = words.findIndex((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+      if (first >= 0 && (words[first] === "pushd" || words[first] === "popd")) { cwd = null; continue; }
+      if (first >= 0 && words[first] === "cd") {
+        const target = words[first + 1];
+        if (!target || target === "-" || /[$`*?~]/.test(target)) { cwd = null; continue; }
+        const next = normalize(join(cwd ?? "", target)).replace(/\\/g, "/").replace(/\/$/, "");
+        if (cwd === null || next.startsWith("..") || !existsSync(join(root, next === "." ? "" : next))) { cwd = null; continue; }
+        cwd = next === "." ? "" : next;
+        continue;
+      }
+      // pnpm: anywhere in the segment, also inside `bash -c '…'`, `$(…)` and backticks
+      const at = words.findIndex((w) => w === "pnpm" || /^pnpm$/.test(base(w)));
+      if (at >= 0) { resolvePnpm(["pnpm", ...words.slice(at + 1)], cwd, label); continue; }
+      const inline = seg.match(/(?:^|[^\w./@-])pnpm\s+(.*)$/);
+      if (inline) { resolvePnpm(["pnpm", ...(inline[1].match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((t) => t.replace(/^["'`]+|["'`)]+$/g, ""))], cwd, label); continue; }
+      if (OTHER_RUNNERS.test(` ${seg} `)) throw new Error(`${label}: a package runner other than pnpm is not followed (${seg.slice(0, 60)})`);
+      resolveWords(words, cwd, cwdRel, label);
     }
   };
 
   for (const step of steps) {
-    if (!Array.isArray(step.cmd) || step.cmd.length === 0) throw new Error("a preflight step has no cmd");
+    if (!Array.isArray(step.cmd) || step.cmd.length === 0 || step.cmd.some((a) => typeof a !== "string")) throw new Error("a preflight step has no cmd");
+    const label = `step ${step.cmd.join(" ").slice(0, 80)}`;
+    const head = base(step.cmd[0]);
+    if (["npm", "yarn", "npx", "pnpx", "bun", "bunx"].includes(head)) throw new Error(`${label}: ${head} is not followed`);
+    if (head === "pnpm") { resolvePnpm(step.cmd, "", label); continue; }
+    if (SHELLS.has(head) && step.cmd.slice(1, 3).some((w) => /^-[a-z]*c$/.test(w)) && typeof step.cmd[step.cmd.findIndex((w) => /^-[a-z]*c$/.test(w)) + 1] === "string") {
+      resolveScriptText(step.cmd[step.cmd.findIndex((w) => /^-[a-z]*c$/.test(w)) + 1], "", label);
+      continue;
+    }
+    resolveWords(step.cmd, "", "", label);
     for (const arg of step.cmd.slice(1)) addTokens(arg);
-    if (step.cmd[0] === "pnpm") resolvePnpm(step.cmd, "", rootPkg.scripts ?? {}, `step ${step.cmd.join(" ")}`);
-    else if (step.cmd[0] === "bash" && step.cmd[1] === "-c" && typeof step.cmd[2] === "string") resolveScriptText(step.cmd[2], "", rootPkg.scripts ?? {}, `step ${step.cmd.join(" ").slice(0, 80)}`);
   }
   // Install-time hooks run before ANY step: whatever the root package's lifecycle scripts name.
   for (const hook of ["preinstall", "install", "postinstall", "prepare", "prepublish", "prepack", "preprepare", "postprepare"]) if (typeof rootPkg.scripts?.[hook] === "string") addTokens(rootPkg.scripts[hook]);
@@ -272,6 +351,11 @@ export function deriveExecuted(root) {
   };
   while (queue.length) {
     const f = queue.pop();
+    if (/\.(sh|bash|zsh|command)$/.test(f)) {
+      // A shell script a step runs: its pnpm calls and the files it executes are followed too.
+      resolveScriptText(readFileSync(join(root, f), "utf8"), "", `shell script ${f}`);
+      continue;
+    }
     if (!/\.(mjs|cjs|js|ts|tsx)$/.test(f)) continue;
     const text = readFileSync(join(root, f), "utf8");
     for (const m of text.matchAll(IMPORT)) {

@@ -106,6 +106,62 @@ export function brainLine(reply) {
   return `brain=reachable counts=${counts || "unreadable"} blocked_reason=${reason}`;
 }
 
+const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
+const WHY_KEY = /reason|error|status|state|stage|phase|why|outcome|result|verdict|step|kind/i;
+const coarse = (v, n) => String(v).slice(0, n).replace(/[^ -~]/g, "?").replace(/[\/\\]/g, "?");
+
+/**
+ * Why a code window is still open, read from the brain's own status replies. Coarse by construction:
+ * key NAMES, integers, booleans, short token-like strings (ids, enum words, timestamps), and for keys that
+ * name a state or a reason the first 100 printable characters with every slash replaced. No path, no
+ * model output and no free text from any other key is printed. `windowId` is the 24-hex id in the hold
+ * subject; an object is reported only if one of its own string values contains that id or it carries the
+ * window's issue number.
+ */
+export function windowJobLines(replies, { windowId = null, issue = null } = {}) {
+  const out = [];
+  const keysOf = (o) => Object.keys(o).filter((k) => SAFE_KEY.test(k)).sort().slice(0, 40).join(",");
+  for (const [name, reply] of replies) {
+    if (reply === null || reply === "") { out.push(`brain-endpoint ${name}=no-reply`); continue; }
+    let b;
+    try { b = JSON.parse(String(reply).replace(/[\u0000-\u001f]/g, " ")); } catch { out.push(`brain-endpoint ${name}=unparseable`); continue; }
+    if (b === null || typeof b !== "object") { out.push(`brain-endpoint ${name}=scalar`); continue; }
+    out.push(`brain-endpoint ${name} ${Array.isArray(b) ? `array(${b.length})` : `keys=${keysOf(b)}`}`);
+    if (!Array.isArray(b)) for (const k of Object.keys(b).filter((k) => SAFE_KEY.test(k)).sort().slice(0, 12)) {
+      const v = b[k];
+      if (v !== null && typeof v === "object") out.push(`brain-endpoint ${name}.${k} ${Array.isArray(v) ? `array(${v.length})` : `keys=${keysOf(v)}`}`);
+    }
+    const hits = [];
+    const walk = (o, depth) => {
+      if (o === null || typeof o !== "object" || depth > 8 || hits.length >= 4) return;
+      if (!Array.isArray(o)) {
+        const vals = Object.values(o);
+        const byId = windowId !== null && vals.some((v) => typeof v === "string" && v.includes(windowId));
+        const byIssue = issue !== null && Object.entries(o).some(([k, v]) => /issue|number/i.test(k) && (v === issue || v === String(issue)));
+        if (byId || byIssue) hits.push(o);
+      }
+      for (const v of Array.isArray(o) ? o.slice(0, 2000) : Object.values(o)) walk(v, depth + 1);
+    };
+    walk(b, 0);
+    for (const h of hits) {
+      const parts = [];
+      for (const k of Object.keys(h).filter((k) => SAFE_KEY.test(k)).sort().slice(0, 40)) {
+        const v = h[k];
+        if (typeof v === "number" && Number.isFinite(v)) parts.push(`${k}=${v}`);
+        else if (typeof v === "boolean" || v === null) parts.push(`${k}=${v}`);
+        else if (typeof v === "string" && /^[A-Za-z0-9_.:+#-]{1,64}$/.test(v)) parts.push(`${k}=${v}`);
+        else if (typeof v === "string" && WHY_KEY.test(k)) parts.push(`${k}="${coarse(v, 100)}"`);
+        else if (typeof v === "string") parts.push(`${k}=<text ${v.length}>`);
+        else if (Array.isArray(v)) parts.push(`${k}=<array ${v.length}>`);
+        else parts.push(`${k}=<object ${keysOf(v)}>`);
+      }
+      out.push(`window-job in ${name}: ${parts.join(" ")}`.slice(0, 1800));
+    }
+    if (!hits.length) out.push(`window-job in ${name}: not found`);
+  }
+  return out;
+}
+
 export function diagnose({ repoRoot, home = homedir(), env = process.env, now = Date.now(), runner = run } = {}) {
   const lines = [];
   // 1. tick install
@@ -169,6 +225,22 @@ export function diagnose({ repoRoot, home = homedir(), env = process.env, now = 
   // 7. the measurements behind line 5, so a "critical" can be told apart from a rule that misreads a healthy host
   const hn = runner(process.execPath, [join(repoRoot, "scripts/mac/host-health.mjs")]);
   lines.push(hostNumbersLine(hn.ok ? hn.stdout : ""));
+  // 8. when a code window holds mainline, what the brain says about that window's job (read-only GETs, loopback only)
+  try {
+    const subj = runner("git", ["-C", repoRoot, "log", "-1", "--format=%ct %s", "origin/lane/merge-hold"]);
+    const m = subj.ok && subj.status === 0 ? /^(\d{9,11}) (HOLD|RELEASE)\b.*?#(\d{1,7}) ([0-9a-f]{24})\b/.exec(subj.stdout.trim()) : null;
+    if (!m) lines.push("window=unreadable (no hold subject with an issue number and a window id)");
+    else {
+      lines.push(`window=${m[2]} issue=${m[3]} age-minutes=${Math.round((now / 1000 - Number(m[1])) / 60)}`);
+      if (m[2] === "HOLD") {
+        const replies = ["/api/brain", "/api/jobs", "/api/coordinator", "/api/queue", "/api/status"].map((path) => {
+          const r = runner("curl", ["-q", "-s", "-f", "--noproxy", "*", "--max-filesize", "8000000", "-m", "3", `http://127.0.0.1:8765${path}`]);
+          return [path.replace(/[^a-z]/g, "-"), r.ok && r.status === 0 ? r.stdout : null];
+        });
+        for (const l of windowJobLines(replies, { windowId: m[4], issue: Number(m[3]) })) lines.push(l);
+      }
+    }
+  } catch { lines.push("window=unknown"); }
   return lines;
 }
 

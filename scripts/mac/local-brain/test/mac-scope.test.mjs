@@ -13,7 +13,11 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { classifyMacScope, decide, deriveExecuted, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE } from "../../mac-scope.mjs";
+import { classifyMacScope as rawClassify, decide as rawDecide, deriveExecuted, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE } from "../../mac-scope.mjs";
+
+// Older cases do not care about the case-collision input: they get an empty tracked list unless they say otherwise.
+const classifyMacScope = (i) => (i !== null && typeof i === "object" && !("tracked" in i) ? rawClassify({ tracked: [], ...i }) : rawClassify(i));
+const decide = (i) => rawDecide("listTracked" in i ? i : { listTracked: () => [], ...i });
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..", "..", "..");
@@ -34,8 +38,10 @@ test("each sensitive pattern alone is sensitive", () => {
     ["validate-sim-macos.sh", "validate-sim-macos.sh"],
     ["scripts/anything/deep/tool.sh", "*.sh"],
     ["tool.sh", "*.sh"],
-    [".github/workflows/mac-runner-auto.yml", ".github/workflows/mac-*.yml"],
-    [".github/workflows/mac-lane.yml", ".github/workflows/mac-*.yml"],
+    [".github/workflows/mac-runner-auto.yml", ".github/workflows/*.yml"],
+    [".github/workflows/mac-lane.yml", ".github/workflows/*.yml"],
+    [".github/workflows/review-hub-ci.yml", ".github/workflows/*.yml"], [".github/workflows/x/nested.yaml", ".github/workflows/*.yml"],
+    ["patches/pkg@1.0.0.patch", "patches/**"], ["tsconfig.json", "tsconfig"], ["lib/x/tsconfig.build.json", "tsconfig"],
     // the widened set (landing-lane review of #2671): what the slices run, not only the issue's five
     ["scripts/preflight.mjs", "scripts/preflight.mjs"],
     ["scripts/lib/preflight-slice.mjs", "scripts/lib/**"],
@@ -62,7 +68,7 @@ test("near misses are not sensitive", () => {
     "docs/README.md", "docs/LICENSE", "docs/agent/LOOP.md", "artifacts/lane-messages/m.json", "artifacts/agent-heartbeats/h.json", "artifacts/raised-hands/r.md",
     "artifacts/sim-results/x.json", "lib/other/src/index.ts", "scripts/some-unrun-tool.mjs", "scripts/preflight.mjs.bak",
     "scripts/macOS-notes.md", "scripts/machine/x.mjs", "nativeish/x.ts", "validate-sim-macos.shx", "docs/sh", "scripts/shell.md",
-    ".github/workflows/review-hub-ci.yml", ".github/workflows/macro.yml.txt", ".github/workflows/mac-x/nested.yml", "mac-lane.yml",
+    ".github/workflows/macro.yml.txt", "mac-lane.yml",
   ]) {
     const v = judge([f(path)]);
     assert.equal(v.sensitive, false, `${path}: ${v.reason}`);
@@ -167,6 +173,51 @@ test("the derived set: every file preflight executes classifies sensitive, a pla
   }
   // Documents and lane records stay exempt: the benefit of the change survives.
   assert.equal(classifyMacScope({ files: [f("docs/x.md"), f("artifacts/lane-messages/a.json")], changedFiles: 2, executed: real }).sensitive, false);
+});
+
+// The landing-lane re-review of #2671 (finding 1): `pnpm run X` -> root script `pnpm --filter <pkg> run Y` -> that
+// package's own script was never followed, so code preflight DOES execute classified "not applicable".
+test("the derived set follows pnpm run -> root script -> workspace package: every path preflight can execute is applicable", () => {
+  const real = deriveExecuted(ROOT);
+  for (const p of [
+    "scripts/src/signalgrid-grid-proof.ts", "lib/signalgrid-simulator/src/decisionEngine.ts",
+    "lib/integrations/src/integrations/webhooks/retry.ts", "artifacts/api-server/src/routes/v1.ts",
+    "scripts/enforce-pnpm.cjs", "tsconfig.json", "tsconfig.base.json", ".github/workflows/review-hub-ci.yml",
+  ]) {
+    const v = classifyMacScope({ files: [f(p)], changedFiles: 1, executed: real });
+    assert.equal(v.sensitive, true, `${p} must be applicable: ${v.reason}`);
+  }
+  // Workspace dependencies of an executed package, transitively, are executed too.
+  assert.ok(real.dirs.includes("lib/signalgrid-simulator/"), "simulator package is in the derived dirs");
+  // Control: a docs-only change stays not applicable.
+  assert.equal(classifyMacScope({ files: [f("docs/agent/LOOP.md"), f("docs/NEW.md")], changedFiles: 2, executed: real, tracked: [] }).sensitive, false);
+});
+
+test("a step the derivation cannot resolve fails closed (throws, so decide() answers applicable)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mac-scope-"));
+  try {
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    mkdirSync(join(dir, "lib", "a"), { recursive: true });
+    writeFileSync(join(dir, "lib", "a", "package.json"), JSON.stringify({ name: "@workspace/a", scripts: { y: "echo" } }));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "r", scripts: { "x": "pnpm --filter @workspace/ghost run y" } }));
+    writeFileSync(join(dir, "scripts", "preflight.mjs"), `if (process.argv.includes("--list-steps")) console.log(JSON.stringify([{ cmd: ["pnpm", "run", "x"] }]));`);
+    assert.throws(() => deriveExecuted(dir), /ghost|unresolv/i);
+    const v = decide({ fetchFiles: () => [f("docs/a.md")], changedFiles: "1", derive: () => deriveExecuted(dir) });
+    assert.equal(v.sensitive, true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a case-colliding path is applicable (docs/index.md beside an existing docs/INDEX.md)", () => {
+  const ex = { files: ["scripts/preflight.mjs"], dirs: [] };
+  const v = classifyMacScope({ files: [f("docs/index.md", { status: "added" })], changedFiles: 1, executed: ex, tracked: ["docs/INDEX.md", "docs/a.md"] });
+  assert.equal(v.sensitive, true);
+  assert.match(v.reason, /case/i);
+  // two paths in the same PR that differ only by case collide as well
+  assert.equal(classifyMacScope({ files: [f("docs/a.md", { status: "added" }), f("docs/A.md", { status: "added" })], changedFiles: 2, executed: ex, tracked: [] }).sensitive, true);
+  // an unrelated add is still exempt; a missing tracked list is unreadable input
+  assert.equal(classifyMacScope({ files: [f("docs/b.md", { status: "added" })], changedFiles: 1, executed: ex, tracked: ["docs/INDEX.md"] }).sensitive, false);
+  assert.equal(rawClassify({ files: [f("docs/b.md")], changedFiles: 1, executed: ex }).sensitive, true);
+  assert.equal(decide({ fetchFiles: () => [f("docs/b.md")], changedFiles: "1", derive: () => ex, listTracked: () => { throw new Error("no git"); } }).sensitive, true, "a failed tracked listing is applicable");
 });
 
 test("decide(): a throwing fetch, a string count and output lines fail closed", () => {

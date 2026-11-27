@@ -309,3 +309,116 @@ test('a polluted Object.prototype cannot supply a missing residentBytes', () => 
     delete Object.prototype.residentBytes;
   }
 });
+
+// ---- a LOADED model's memory is already outside "free": it is not charged again (issue 2695) ----
+
+const TIGHT = { totalBytes: 16 * GiB, availableBytes: 1 * GiB, verdict: 'ok' }; // usable is negative once headroom is taken
+const fitsOf = (r, id) => r.candidates.find((c) => c.id === id);
+
+test('loadedId: the loaded entry fits whatever availableBytes is while the host verdict is ok; any other verdict does not', () => {
+  for (const availableBytes of [0, 1, GiB, 16 * GiB]) {
+    const r = sel({ models: [m('bonsai-large', 8192, 6 * GiB)], loadedId: 'bonsai-large', host: { totalBytes: 16 * GiB, availableBytes, verdict: 'ok' } });
+    assert.equal(r.model, 'bonsai-large', `available ${availableBytes}`);
+    assert.match(fitsOf(r, 'bonsai-large').why, /loaded: resident memory not charged again/);
+  }
+  for (const verdict of ['critical', 'pressure', 'unknown', undefined, 'OK', null]) {
+    const r = sel({ models: [m('bonsai-large', 8192, 6 * GiB)], loadedId: 'bonsai-large', host: { ...TIGHT, verdict } });
+    assert.equal(r.model, null, String(verdict));
+    assert.match(fitsOf(r, 'bonsai-large').why, /host/);
+  }
+  assert.equal(sel({ models: [m('bonsai-large', 8192, 6 * GiB)], loadedId: 'bonsai-large', host: undefined }).model, null, 'no host reading at all never fits');
+});
+
+test('loadedId skips ONLY the memory test: window, tier, shape and duplicate-id still bind the loaded entry', () => {
+  const loaded = (e, over = {}) => sel({ models: [e], loadedId: e.id, host: TIGHT, ...over });
+  assert.equal(loaded(m('bonsai-large', 8192, 6 * GiB), { estimate: HUGE }).model, null, 'over the context window');
+  assert.match(fitsOf(loaded(m('bonsai-large', 8192, 6 * GiB), { estimate: HUGE }), 'bonsai-large').why, /tokens/);
+  assert.equal(loaded(m('bonsai-large', 8192, 6 * GiB, true, { tiers: ['plan'] })).model, null, 'tier it does not list');
+  assert.equal(loaded(m('bonsai-large', 8192, 6 * GiB), { tier: undefined }).model, null);
+  assert.equal(loaded(m('bonsai-large', 8192, 6 * GiB), { estimate: { known: false, why: 'x' } }).model, null);
+  assert.equal(loaded(m('bonsai-large', 0, 6 * GiB)).model, null, 'malformed entry');
+  assert.equal(loaded(m('bonsai-large', 8192, -1)).model, null, 'malformed residentBytes');
+  assert.equal(sel({ models: [m('bonsai-large', 8192, 6 * GiB), m('bonsai-large', 8192, 6 * GiB)], loadedId: 'bonsai-large', host: TIGHT }).model, null, 'ambiguous catalog');
+});
+
+test('loadedId: a loaded entry whose resident size is unknown still fits (it is demonstrably resident); an unloaded one never does', () => {
+  const unknown = m('bonsai-large', 8192, null);
+  const r = sel({ models: [unknown], loadedId: 'bonsai-large', host: TIGHT });
+  assert.equal(r.model, 'bonsai-large');
+  assert.equal(sel({ models: [unknown], host: HOST }).model, null, 'control: not loaded, unknown stays a non-fit');
+  assert.equal(sel({ models: [unknown], loadedId: 'other', host: HOST }).model, null);
+});
+
+test('loadedId: with host memory unreadable but the verdict ok, the skipped memory test lets the loaded entry fit; an unloaded one does not', () => {
+  const models = [m('bonsai-large', 8192, 6 * GiB), m('bonsai-small', 8192, 1 * GiB)];
+  const host = { totalBytes: null, availableBytes: null, verdict: 'ok' };
+  const r = sel({ models, loadedId: 'bonsai-large', host });
+  assert.equal(r.model, 'bonsai-large');
+  assert.equal(fitsOf(r, 'bonsai-small').fits, false);
+  assert.match(fitsOf(r, 'bonsai-small').why, /host memory unknown/);
+});
+
+test('loadedId that is not a string, is empty, or names no entry is ignored: the answer is identical to no loadedId', () => {
+  const models = [m('bonsai-large', 8192, 6 * GiB), m('bonsai-small', 8192, 1 * GiB)];
+  const want = sel({ models, host: TIGHT });
+  assert.equal(want.model, null);
+  for (const loadedId of [undefined, null, 0, 1, true, {}, [], ['bonsai-large'], '', 'nope', 'bonsai', 'BONSAI-LARGE', 'bonsai-large ', 'bonsai-larg', { id: 'bonsai-large' }]) {
+    assert.deepEqual(sel({ models, host: TIGHT, loadedId }), want, JSON.stringify(loadedId) ?? String(loadedId));
+  }
+  const toString = { toString: () => 'bonsai-large' };
+  assert.deepEqual(sel({ models, host: TIGHT, loadedId: toString }), want, 'no coercion');
+});
+
+test('loadedId: a not-loaded sibling is still charged its memory, and only the loaded entry is marked', () => {
+  const models = [m('bonsai-large', 8192, 6 * GiB), m('bonsai-small', 8192, 6 * GiB)];
+  const r = sel({ models, loadedId: 'bonsai-large', host: TIGHT });
+  assert.equal(r.model, 'bonsai-large');
+  assert.equal(fitsOf(r, 'bonsai-small').fits, false);
+  assert.match(fitsOf(r, 'bonsai-small').why, /resident/);
+  assert.doesNotMatch(fitsOf(r, 'bonsai-small').why, /loaded/);
+  // the loaded entry competes by the usual rule: the smaller loaded window wins over a larger unloaded fit
+  const r2 = sel({ models: [m('bonsai-large', 16384, GiB), m('bonsai-small', 8192, 6 * GiB)], loadedId: 'bonsai-small', host: { ...HOST, availableBytes: 8 * GiB } });
+  assert.equal(r2.model, 'bonsai-small');
+});
+
+test('loadedId: the measured 16 GB readings: the 4.17 GB entry fits on 1 of 5 when charged again, and on every ok reading when loaded', () => {
+  const total = 16e9;
+  const readings = [[25, 'pressure'], [32, 'ok'], [42, 'ok'], [43, 'ok'], [66, 'ok']];
+  const models = [m('bonsai-9b-class', 32768, 4.17e9)];
+  const hostAt = (freePct, verdict) => ({ ...hostMemoryFrom({ freePct, memBytes: total }), verdict });
+  const without = readings.map(([p, v]) => sel({ models, host: hostAt(p, v) }).model !== null);
+  assert.deepEqual(without, [false, false, false, false, true], 'charged again: fits on 1 of 5');
+  const withLoaded = readings.map(([p, v]) => sel({ models, loadedId: 'bonsai-9b-class', host: hostAt(p, v) }).model !== null);
+  assert.deepEqual(withLoaded, [false, true, true, true, true], 'loaded: fits wherever the verdict is ok');
+});
+
+test('loadedId is wired through decisionFit and checkoutFit as loadedModelId; absent changes nothing', () => {
+  const models = [m('bonsai-large', 8192, 6 * GiB)];
+  const hostMemory = { totalBytes: 16 * GiB, availableBytes: 1 * GiB };
+  assert.equal(wired({ models, hostMemory }).fits, false);
+  const on = wired({ models, hostMemory, loadedModelId: 'bonsai-large' });
+  assert.equal(on.fits, true); assert.equal(on.selection.model, 'bonsai-large');
+  assert.equal(wired({ models, hostMemory, loadedModelId: 'nope' }).fits, false);
+  assert.equal(wired({ models, hostMemory, loadedModelId: 'bonsai-large', hostVerdict: 'pressure' }).fits, false);
+  const tbl = { ...table, lanes: { ...table.lanes, 'local-llm': { ...table.lanes['local-llm'], models } } };
+  const ask = { task: { body: 'x', files: [], tests: [], privacy: 'private' }, tier: 'build' };
+  assert.equal(checkoutFit({ root: '.', table: tbl, remainingCalls: 5, hostVerdict: 'ok', hostMemory })(ask).fits, false);
+  assert.equal(checkoutFit({ root: '.', table: tbl, remainingCalls: 5, hostVerdict: 'ok', hostMemory, loadedModelId: 'bonsai-large' })(ask).fits, true);
+});
+
+test('with the committed table (one unmeasured placeholder) a loadedId changes no routing outcome', () => {
+  const [only] = table.lanes['local-llm'].models;
+  for (const loadedModelId of [undefined, only.id, 'nope']) {
+    for (const hostMemory of [undefined, { totalBytes: 32 * GiB, availableBytes: 24 * GiB }, { totalBytes: 16 * GiB, availableBytes: GiB }]) {
+      for (const hostVerdict of ['ok', 'pressure']) {
+        for (const e of [SMALL, HUGE]) {
+          const a = wired({ estimate: e, hostMemory, hostVerdict });
+          const b = wired({ estimate: e, hostMemory, hostVerdict, loadedModelId });
+          assert.equal(b.fits, a.fits);
+          assert.equal(b.why, a.why);
+          assert.deepEqual(b.escalation, a.escalation);
+        }
+      }
+    }
+  }
+});

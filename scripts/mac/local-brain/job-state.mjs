@@ -45,6 +45,9 @@ function freshVerification(checkpoint, workerId) {
     successfulVerification(checkpoint.details);
 }
 
+// Types written only by handoff(), resume() and interrupt(), after their own checks.
+const RESERVED_CHECKPOINT_TYPES = new Set(['handoff', 'resume', 'interruption']);
+
 function jsonCopy(value) {
   let serialized;
   try {
@@ -139,6 +142,9 @@ export class JobState {
     }
     if (!Object.hasOwn(data, 'details')) {
       throw new TypeError('Checkpoint details are required');
+    }
+    if (RESERVED_CHECKPOINT_TYPES.has(type)) {
+      throw new Error(`Checkpoint type ${type} is reserved for its own transition`);
     }
     const item = this.#record(type, data.details, workerId);
     this.stateVersion++;

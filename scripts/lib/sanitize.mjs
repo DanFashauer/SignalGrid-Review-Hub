@@ -17,6 +17,8 @@
 // One copy, not two: a broken helper here fails BOTH gates' self-tests loudly,
 // which is a better failure than two copies drifting apart quietly.
 
+const LINE_TERMINATOR = /[\n\r\u2028\u2029]/g;
+
 /**
  * @param {string} text source text
  * @returns {string} same length in lines, comments blanked, literal contents masked
@@ -101,8 +103,10 @@ export function sanitize(text) {
       const c = text[i];
       const next = text[i + 1];
       if (c === "/" && next === "/") {
-        const nl = text.indexOf("\n", i);
-        const stop = nl === -1 ? text.length : nl;
+        // A line comment ends before the first JavaScript line terminator: LF, CR, U+2028 or U+2029.
+        // The terminator is left for the walk to emit, so it stays at its original offset.
+        LINE_TERMINATOR.lastIndex = i;
+        const stop = LINE_TERMINATOR.test(text) ? LINE_TERMINATOR.lastIndex - 1 : text.length;
         out += keepNewlines(text.slice(i, stop));
         i = stop;
         continue;

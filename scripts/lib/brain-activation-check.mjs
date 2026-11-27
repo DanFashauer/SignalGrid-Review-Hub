@@ -17,6 +17,10 @@ import { join } from "node:path";
 export const TICK = "scripts/mac/lane-tick.sh";
 export const PUBLISHER = "scripts/mac/brain-proposal-pr.mjs";
 const SHA = /^[0-9a-f]{64}$/;
+// The tick's own shapes (lane-tick.sh activation(): JOB_RE and the cutover regex), kept in one place.
+export const ACTIVATION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+export const NOT_BEFORE_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/;
+export const ACTIVATION_FORMAT = "signalgrid-brain-publication-activation/v1";
 
 /** The pinned dependency list, read from the tick's own literal so the two cannot drift. */
 export function pinnedDependencies(tickSource) {
@@ -37,7 +41,7 @@ function regularFile(path) {
   } finally { closeSync(fd); }
 }
 
-function liveSha(repoRoot, rel) {
+export function liveSha(repoRoot, rel) {
   try { return createHash("sha256").update(regularFile(join(repoRoot, rel))).digest("hex"); }
   catch { return null; }
 }
@@ -63,12 +67,12 @@ export function assess({ stateDir, repoRoot, now }) {
   let active;
   try { active = JSON.parse(raw.toString("utf8")); } catch { return out; }
   if (active === null || typeof active !== "object" || Array.isArray(active)) return out;
-  if (active.format !== "signalgrid-brain-publication-activation/v1") return { ...out, activation: "unknown-format" };
+  if (active.format !== ACTIVATION_FORMAT) return { ...out, activation: "unknown-format" };
   if (active.enabled === false) return { ...out, verdict: "switched-off", activation: "switched-off" };
   if (active.enabled !== true) return { ...out, activation: "malformed" };
   out.activation = "enabled";
 
-  const cut = typeof active.not_before === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(active.not_before) ? Date.parse(active.not_before) : NaN;
+  const cut = typeof active.not_before === "string" && NOT_BEFORE_RE.test(active.not_before) ? Date.parse(active.not_before) : NaN;
   out.cutover = Number.isNaN(cut) ? "malformed" : cut <= now ? "passed" : "in-the-future";
 
   let deps = null;
@@ -85,6 +89,62 @@ export function assess({ stateDir, repoRoot, now }) {
   if (out.cutover !== "passed" || states.some((s) => s === "unreadable-file" || s === "missing-or-malformed-pin")) out.verdict = "unknown";
   else out.verdict = states.every((s) => s === "current") ? "current" : "stale";
   return out;
+}
+
+/** The pins a current activation must carry for the files under repoRoot, computed by the SAME
+ *  reader and the SAME dependency list that assess() compares against. Throws if any pinned file
+ *  or the dependency list cannot be read: an unreadable file is never pinned as anything. */
+export function computePins(repoRoot) {
+  let deps = null;
+  try { deps = pinnedDependencies(regularFile(join(repoRoot, TICK)).toString("utf8")); } catch { deps = null; }
+  if (deps === null) throw new Error("the tick's pinned dependency list could not be read");
+  const need = (rel) => { const h = liveSha(repoRoot, rel); if (h === null) throw new Error(`pinned file unreadable: ${rel}`); return h; };
+  return {
+    publisher_sha256: need(PUBLISHER),
+    tick_sha256: need(TICK),
+    dependency_sha256: Object.fromEntries(deps.map((rel) => [rel, need(rel)])),
+  };
+}
+
+/** The tick's rules for the two owner-chosen fields. `now` is passed in, never read here. */
+export function validateActivationId(id) {
+  if (typeof id !== "string" || !ACTIVATION_ID_RE.test(id)) throw new Error("activation id must be 1-128 characters of A-Z a-z 0-9 _ -, starting with a letter or digit");
+  return id;
+}
+export function validateNotBefore(value, now) {
+  if (typeof value !== "string" || !NOT_BEFORE_RE.test(value)) throw new Error("not-before must look like 2026-11-27T09:00:00Z (UTC, with Z or +00:00)");
+  const ms = Date.parse(value);
+  const [y, mo, d] = value.slice(0, 10).split("-").map(Number);
+  const real = new Date(Date.UTC(y, mo - 1, d));
+  if (Number.isNaN(ms) || real.getUTCFullYear() !== y || real.getUTCMonth() !== mo - 1 || real.getUTCDate() !== d) throw new Error("not-before is not a real UTC date and time");
+  if (!(ms <= now)) throw new Error("not-before is in the future; the tick refuses an activation until that time has passed");
+  return value;
+}
+
+// What the PRINTER will write: stricter than what the checker tolerates. No fractional seconds, no hour 24,
+// only Z or +00:00, a real calendar date, and not in the future. assess() above keeps its older, wider reading.
+export const PRINTABLE_NOT_BEFORE_RE = /^\d{4}-\d\d-\d\dT([01]\d|2[0-3]):[0-5]\d:[0-5]\d(Z|\+00:00)$/;
+export function validatePrintableNotBefore(value, now) {
+  if (typeof value !== "string" || !PRINTABLE_NOT_BEFORE_RE.test(value)) throw new Error("not-before must look like 2026-11-27T09:00:00Z (UTC, whole seconds, with Z or +00:00)");
+  return validateNotBefore(value, now);
+}
+
+/** True only when `bytes` hash to the lowercase 64-hex `expected`. */
+export function digestMatches(bytes, expected) {
+  return typeof expected === "string" && SHA.test(expected) && createHash("sha256").update(bytes).digest("hex") === expected;
+}
+
+/** The activation object that assess() reads as "current" for the files under repoRoot. */
+export function buildActivation({ repoRoot, id, notBefore, now }) {
+  validateActivationId(id);
+  validateNotBefore(notBefore, now);
+  return { format: ACTIVATION_FORMAT, enabled: true, activation_id: id, not_before: notBefore, ...computePins(repoRoot) };
+}
+
+/** The exact bytes to write: sorted keys, two-space indent, one trailing newline. */
+export function activationBytes(activation) {
+  const sort = (v) => Array.isArray(v) || v === null || typeof v !== "object" ? v : Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])]));
+  return Buffer.from(JSON.stringify(sort(activation), null, 2) + "\n", "utf8");
 }
 
 export function render(result) {

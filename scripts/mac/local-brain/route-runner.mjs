@@ -97,11 +97,11 @@ export function decisionFit(args = {}) {
  * budget is, and the placeholder entry has no resident size so it could never admit anything. A gate can only
  * tighten: a budget no-fit stays a no-fit.
  */
-function withCatalog(base, { estimate, tier, budget, hostVerdict, hostMemory, models, chain, lanes, isPrivate }) {
+function withCatalog(base, { estimate, tier, budget, hostVerdict, hostMemory, models, chain, lanes, isPrivate, loadedModelId }) {
   const out = { ...base };
   if (models !== undefined) {
     const host = hostMemory && typeof hostMemory === "object" ? { ...hostMemory, verdict: hostVerdict } : undefined;
-    out.selection = selectLocalModel({ estimate, tier, models, safety: budget?.safety, host, tiers: budget?.tiers });
+    out.selection = selectLocalModel({ estimate, tier, models, safety: budget?.safety, host, tiers: budget?.tiers, loadedId: loadedModelId });
     const gates = Array.isArray(models) && models.some((m) => m && m.measured === true);
     if (base.fits && gates && out.selection.model === null) { out.fits = false; out.why = out.selection.why; }
   }
@@ -192,14 +192,14 @@ export function fitAuthority(verdict, budget) {
 }
 
 /** The CLI's decision fit: sizes from the checkout, the table's decision budget, the given quota and host verdict. */
-export function checkoutFit({ root, table, remainingCalls, hostVerdict, hostMemory }) {
+export function checkoutFit({ root, table, remainingCalls, hostVerdict, hostMemory, loadedModelId }) {
   return ({ task, tier }) => decisionFit({
     estimate: estimateTokens({ body: task?.body, files: sizesFromCheckout(root, task?.files), tests: sizesFromCheckout(root, task?.tests) }),
     tier,
     budget: table?.lanes?.["local-llm"]?.budget,
     quota: remainingCalls === undefined ? undefined : { remainingCalls },
     hostVerdict,
-    ...(Array.isArray(table?.lanes?.["local-llm"]?.models) ? { models: table.lanes["local-llm"].models, hostMemory } : {}),
+    ...(Array.isArray(table?.lanes?.["local-llm"]?.models) ? { models: table.lanes["local-llm"].models, hostMemory, loadedModelId } : {}),
     ...(Array.isArray(table?.escalation) ? { chain: table.escalation, lanes: table.lanes, isPrivate: task?.privacy !== "public" } : {}),
   });
 }

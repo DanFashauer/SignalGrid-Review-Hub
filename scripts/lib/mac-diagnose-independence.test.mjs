@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
+import { brainStateLine, brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const known = new Set(["preflight.mjs", "ci-host-verification.sh", "lane-tick.sh"]);
@@ -50,6 +50,8 @@ test("on a machine with no tick installed every line degrades to a stated unknow
       "host=unknown (not-macos) -> build-tick.sh skips every build until this reads host=ok",
       "brain=no-reply (nothing answered on the local brain status address)",
       "host-numbers=unreadable",
+      "window=unreadable (no hold subject with an issue number and a window id)",
+      "brain-state=no-reply",
     ]);
     assert.ok(lines.every((l) => !l.includes(home)));
   } finally { rmSync(home, { recursive: true, force: true }); }
@@ -86,22 +88,55 @@ test("an installed versioned runtime is reported by public commit id and never b
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test("the brain line prints counts and a short sanitized reason, and nothing else from the reply", () => {
-  const reply = JSON.stringify({ coordinator: { counts: { queued: 3, running: 0, blocked: 2, "Weird Key": 9, huge: 1e9, text: "x" }, blocked_reason: "Host resources are reserved for a verification chain at /Users/someone/private/path and more text beyond sixty characters" }, jobs: [{ text: "PRIVATE JOB TEXT" }], secret: "s3cr3t" });
+test("the brain line prints fixed count names and a fixed reason token, and copies nothing from the reply", () => {
+  const reply = JSON.stringify({ coordinator: { counts: { queued: 3, running: 0, blocked: 2, "Weird Key": 9, dan_divorce_lawyer: 1, completed: 1e9, failed: "x" }, blocked_reason: "waiting on hunter2 sk-live-abc for dfashauer at /Users/someone/private" }, jobs: [{ text: "PRIVATE JOB TEXT" }], secret: "s3cr3t" });
   const line = brainLine(reply);
-  assert.equal(line, "brain=reachable counts=blocked=2,queued=3,running=0 blocked_reason=Host resources are reserved for a verification chain at ?Use");
-  assert.ok(!line.includes("PRIVATE") && !line.includes("s3cr3t") && !line.includes("/"));
+  assert.equal(line, "brain=reachable counts=blocked=2,queued=3,running=0 blocked_reason=other");
+  assert.equal(brainLine(JSON.stringify({ coordinator: { counts: { queued: 2 }, blocked_reason: "Host resources are reserved; queued work is deferred" } })), "brain=reachable counts=queued=2 blocked_reason=host-reserved");
   assert.equal(brainLine(null), "brain=no-reply (nothing answered on the local brain status address)");
   assert.equal(brainLine(""), "brain=no-reply (nothing answered on the local brain status address)");
   assert.equal(brainLine("{not json"), "brain=unparseable-reply");
   assert.equal(brainLine("[]"), "brain=reachable coordinator=absent");
   assert.equal(brainLine(JSON.stringify({ coordinator: {} })), "brain=reachable counts=unreadable blocked_reason=none");
   assert.equal(brainLine(JSON.stringify({ coordinator: { counts: { queued: 0 }, blocked_reason: "  " } })), "brain=reachable counts=queued=0 blocked_reason=none");
-  assert.equal(brainLine('{"coordinator":{"counts":{"queued":1},"blocked_reason":"tab\there"}}'), "brain=reachable counts=queued=1 blocked_reason=tab here");
 });
 
 test("the host numbers line carries only the three measurements, and an unexpected shape is stated as unreadable", () => {
   assert.equal(hostNumbersLine("host=critical free=41% swap=1.7/2.0G chrome=12p/0.9G (swap 1.7G of 2.0G used)\n"), "host-numbers free=41% swap=1.7G-used-of-2.0G chrome=12-processes-0.9G");
   assert.equal(hostNumbersLine("host=unknown free=?% swap=? chrome=?"), "host-numbers free=unreadable swap=unreadable chrome=unreadable");
   for (const bad of ["host=ok", "", null, "host=ok free=41% swap=/Users/x chrome=1p/0.1G", "free=41% swap=1.0/2.0G chrome=1p/0.1G", "host=ok free=41% swap=1.0/2.0G chrome=1p/0.1G trailing"]) assert.equal(hostNumbersLine(bad), "host-numbers=unreadable");
+});
+
+test("the brain-state line copies nothing out of the reply: closed-list words, small counts and booleans only", () => {
+  const reply = JSON.stringify({
+    coordinator: { active_job: null },
+    operations: { build: { state: "failed", result: "state_budget" }, activity: "audit", host_reserved: true, next_build_retry_seconds: 300 },
+    intake: { idle_refile: { status: "hold_not_released" }, ready_issues: { ready_observed: 22, status: "idle" } },
+    background: { audit_active: true, review_active: false, publication_active: false },
+    engine: { model_ready: true },
+    cloud: { providers: { claude: { eligible: true }, codex: { eligible: false } } },
+  });
+  assert.equal(brainStateLine(reply), "brain-state active-job=none build=failed build-result=state_budget activity=audit host-reserved=true retry-seconds=300 refile=hold_not_released ready-issues=22 ready-status=idle audit-active=true review-active=false publication-active=false model-ready=true claude-eligible=true codex-eligible=false");
+  assert.equal(brainStateLine(null), "brain-state=no-reply");
+  assert.equal(brainStateLine("{bad"), "brain-state=unparseable-reply");
+  assert.equal(brainStateLine("[]"), "brain-state=unparseable-reply");
+});
+
+test("a hostile reply cannot put a secret, a name, a hash, a path or free text on the brain-state line", () => {
+  // The token-shaped fixture is assembled at run time so this file holds no credential-shaped literal.
+  const secrets = ["hunter2", ["gh", "p_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join(""), ["sk", "_live_", "abc123"].join(""), "dfashauer", "private-repo", "dan-divorce-notes",
+    "e3b0c44298fc1c149afb", "sha-e3b0c44298fc1c14", "summarize my therapy notes", "Users?dan", "555 123 4567", "divorce_lawyer_call"];
+  const s = (i) => secrets[i % secrets.length];
+  const reply = JSON.stringify({
+    coordinator: { active_job: { id: s(0), token: s(1), divorce_lawyer_call: true, pid: 4242 } },
+    operations: { build: { state: s(0), result: s(2) }, activity: s(3), host_reserved: s(4), next_build_retry_seconds: 5551234567, pid: 4242 },
+    intake: { idle_refile: { status: s(5) }, ready_issues: { ready_observed: s(6), status: s(8) } },
+    background: { audit_active: s(7), review_active: 1, publication_active: null, message: s(8) },
+    engine: { model_ready: s(9), model: s(4) },
+    cloud: { providers: { claude: { eligible: s(10), account: s(3) }, codex: { eligible: [true] } } },
+    [s(11)]: s(0), notes: [{ body: s(8), value: s(0) }],
+  });
+  const line = brainStateLine(reply);
+  assert.equal(line, "brain-state active-job=present build=other build-result=other activity=other host-reserved=unknown retry-seconds=unknown refile=other ready-issues=unknown ready-status=other audit-active=unknown review-active=unknown publication-active=unknown model-ready=unknown claude-eligible=unknown codex-eligible=unknown");
+  for (const secret of [...secrets, "4242", "5551234567"]) assert.ok(!line.includes(secret), secret);
 });

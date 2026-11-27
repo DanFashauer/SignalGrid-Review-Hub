@@ -390,6 +390,86 @@ for(const [id,status] of [['CW11',1],['CW12',2]])callerCase(id,'heartbeat exit'+
  const base=o.prefix.split('/').at(-1);preserved(o.prefix,Object.fromEntries(Object.entries(o.initial).filter(([n])=>n.startsWith(base+'.'))));
 });
 
+// The sim/objective host admission waits a BOUNDED time, like publication's. Execute the real
+// admission region of the shipped tick with the REAL mainline lock helper and a real flock held by
+// a separate process. Only git (which hands the tick the helper bytes) and say/heartbeat are fixtures.
+// The test copy may rewrite only the one bound literal; nothing in production reads an override.
+const SIM_BUSY_TEXT='deferred: another SignalGrid verification chain holds the host lock; sim requests and objective evaluation not run';
+function simAdmission({holdSec=0,bound=null,dropBounded=false}={}) {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'sg-sim-admission-')));
+ try {
+  const text=readFileSync(join(SOURCE,'scripts/mac/lane-tick.sh'),'utf8');
+  const start=text.indexOf('# Keep the tick alive and honest');
+  const end=text.indexOf('# A busy sim/objective lane skips only work',start);
+  assert.ok(start>=0&&end>start,'real sim/objective admission region required');
+  let region=text.slice(start,end);
+  const literal=/^( *)SIM_ADMISSION_WAIT_SEC=240$/m;
+  assert.equal([...region.matchAll(new RegExp(literal.source,'gm'))].length,1,'the sim admission bound must be one named constant, default 240');
+  if(bound!==null)region=region.replace(literal,(_,indent)=>indent+'SIM_ADMISSION_WAIT_SEC='+bound);
+  let helperText=readFileSync(join(SOURCE,'scripts/mac/host-verification-lock.sh'),'utf8');
+  if(dropBounded){
+   assert.ok(helperText.includes('sg_host_verify_acquire_bounded() {'));
+   helperText=helperText.replace('sg_host_verify_acquire_bounded() {','unused_fixture_bounded() {');
+  }
+  const helper=join(root,'helper');put(helper,helperText);
+  const lock=join(root,'Library/Caches/signalgrid/host-verification.lock');
+  const ready=join(root,'holder-ready');
+  const script=`set -u
+DRY=0
+HOME=${quote(root)}
+EXECUTION_ROOT=${quote(root)}
+RESULT=quiet
+say() { :; }
+heartbeat() { printf 'heartbeat\\n'; }
+git() { [ "$1" = -C ] && [ "$2" = "$EXECUTION_ROOT" ] || return 99; case "$3" in rev-parse) printf 'fixture\\n';; show) cat ${quote(helper)};; *) return 99;; esac; }
+mkdir -p ${quote(dirname(lock))}
+if [ ${holdSec} -gt 0 ]; then
+ perl -MFcntl=:flock -e 'open(my $f,">>",$ARGV[0]) or exit 2; flock($f,LOCK_EX) or exit 3; open(my $r,">",$ARGV[1]) or exit 4; close $r; sleep $ARGV[2];' ${quote(lock)} ${quote(ready)} ${holdSec} &
+ _holder=$!
+ while [ ! -f ${quote(ready)} ]; do sleep 0.05; done
+fi
+${region}
+printf '__DEFERRED__%s\\n__HELD__%s\\n__RESULT__%s\\n' "$SIM_HOST_DEFERRED" "\${SG_VERIFY_LOCK_HELD:-0}" "$RESULT"
+if [ "\${SG_VERIFY_LOCK_HELD:-0}" = "1" ]; then sg_host_verify_release; fi
+if [ ${holdSec} -gt 0 ]; then kill "$_holder" 2>/dev/null; wait "$_holder" 2>/dev/null; fi
+:
+`;
+  const t0=Date.now();
+  const r=spawnSync('/bin/bash',['-c',script],{cwd:root,env:parentEnv,encoding:'utf8',timeout:120000});
+  const elapsedMs=Date.now()-t0;
+  assert.equal(r.signal,null,r.stderr);assert.equal(r.status,0,r.stderr+r.stdout);
+  const field=n=>(r.stdout.match(new RegExp('^__'+n+'__(.*)$','m'))||[])[1];
+  return {deferred:field('DEFERRED'),held:field('HELD'),result:field('RESULT'),heartbeats:(r.stdout.match(/^heartbeat$/gm)||[]).length,elapsedMs};
+ } finally { rmSync(root,{recursive:true,force:false}); }
+}
+control('sim admission: a host busy for less than the bound admits the tick and runs sim/objective',()=>{
+ const r=simAdmission({holdSec:2});
+ assert.equal(r.deferred,'0','a brief overlap with another chain must not cost the whole tick: '+r.result);
+ assert.equal(r.held,'1','admission holds the host lock for the sim/objective work');
+ assert.equal(r.result,'quiet');
+ assert.ok(r.elapsedMs>=1500,'the tick waited for the other holder instead of racing it: '+r.elapsedMs+'ms');
+});
+control('sim admission: a host busy for the whole bound keeps the exact deferral text',()=>{
+ const r=simAdmission({holdSec:8,bound:2});
+ assert.equal(r.deferred,'1');assert.equal(r.held,'0','a deferred tick holds nothing');
+ assert.equal(r.result,SIM_BUSY_TEXT);
+ assert.equal(r.heartbeats,0,'the busy arm keeps today\'s behaviour: no early heartbeat or exit');
+ assert.ok(r.elapsedMs>=2000&&r.elapsedMs<7000,'waited the bound, then gave up: '+r.elapsedMs+'ms');
+});
+control('sim admission: a sourced helper without the bounded function defers, never falls back',()=>{
+ const r=simAdmission({dropBounded:true});   // the lock is FREE: any fallback admission would succeed
+ assert.equal(r.deferred,'1','an older helper must not turn into a single-attempt or unbounded admission');
+ assert.equal(r.held,'0');
+ assert.match(r.result,/^deferred: .*; sim requests and objective evaluation not run$/);
+});
+for(const bad of ['0','-1','abc','""','241','999','1e3','" 5"','0240']) control(`sim admission: an invalid bound ${bad} is refused, not waited on or skipped`,()=>{
+ const r=simAdmission({bound:bad});         // the lock is FREE: any attempt would admit
+ assert.equal(r.deferred,'1','invalid bound must defer: '+r.result);
+ assert.equal(r.held,'0','no admission attempt is made on an invalid bound');
+ assert.equal(r.result,'deferred: invalid sim admission bound; sim requests and objective evaluation not run');
+ assert.ok(r.elapsedMs<5000,'refusal is immediate, not a wait');
+});
+
 // Execute the real scheduling shell after the sim/objective host refuses. Only
 // the publication transport and lock helper are fixtures; no live GitHub, model,
 // private publication state or host reservation is accessed by these cases.
@@ -407,7 +487,8 @@ function publicationAfterBusyHost(kind, admitted) {
   const log=join(root,'calls');
   const helper=join(root,'helper');
   put(helper,`sg_host_verify_acquire() { SG_VERIFY_LOCK_REASON='fixture busy'; return 75; }
-sg_host_verify_acquire_bounded() { printf 'bounded %s\\n' "$2" >> "$CALLS"; ${admitted?'SG_VERIFY_LOCK_HELD=1; return 0':'return 75'}; }
+# The FIRST bounded call is the sim/objective admission: busy, the premise of every case below.
+sg_host_verify_acquire_bounded() { printf 'bounded %s\\n' "$2" >> "$CALLS"; if [ ! -f "$CALLS.sim" ]; then : > "$CALLS.sim"; SG_VERIFY_LOCK_REASON='fixture busy'; return 75; fi; ${admitted?'SG_VERIFY_LOCK_HELD=1; return 0':'return 75'}; }
 sg_host_verify_release() { printf 'release\\n' >> "$CALLS"; SG_VERIFY_LOCK_HELD=0; }
 `);
   put(join(root,'scripts/mac/brain-proposal-pr.mjs'),'// fixture existence only\n');
@@ -447,27 +528,27 @@ heartbeat
 }
 control('busy sim host still gives a cleared publication its own bounded admission',()=>{
  assert.deepEqual(publicationAfterBusyHost('publish',true),
-  ['inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
+  ['bounded 240','inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
 });
 control('busy sim host still gives privacy preparation its own bounded admission',()=>{
  assert.deepEqual(publicationAfterBusyHost('prepare',true),
-  ['inspect','prepare-inspect','prepare-preflight','bounded 90','prepare-claim','prepare-run','release','prepare-finish','heartbeat']);
+  ['bounded 240','inspect','prepare-inspect','prepare-preflight','bounded 90','prepare-claim','prepare-run','release','prepare-finish','heartbeat']);
 });
 control('busy publication admission creates no claim or worker call and still heartbeats',()=>{
  assert.deepEqual(publicationAfterBusyHost('publish',false),
-  ['inspect','preflight','bounded 90','prepare-inspect','heartbeat']);
+  ['bounded 240','inspect','preflight','bounded 90','prepare-inspect','heartbeat']);
 });
 control('busy sim host preserves the shared one-job publication and preparation limit',()=>{
  assert.deepEqual(publicationAfterBusyHost('both',true),
-  ['inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
+  ['bounded 240','inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
 });
 control('busy sim host never replays an already consumed publication',()=>{
  assert.deepEqual(publicationAfterBusyHost('consumed',true),
-  ['inspect','preflight','prepare-inspect','heartbeat']);
+  ['bounded 240','inspect','preflight','prepare-inspect','heartbeat']);
 });
 control('busy sim host cannot turn unavailable activation into publication authority',()=>{
  assert.deepEqual(publicationAfterBusyHost('disabled',true),
-  ['inspect','prepare-inspect','heartbeat']);
+  ['bounded 240','inspect','prepare-inspect','heartbeat']);
 });
 
 // Drive the shipped main() collector with OWN operation results, then feed its

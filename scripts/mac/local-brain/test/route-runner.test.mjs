@@ -12,7 +12,7 @@ const H0 = 'a'.repeat(40), H1 = 'b'.repeat(40), H2 = 'c'.repeat(40), H3 = 'd'.re
 // Passes 1 and 2 may produce a new head; pass 3 validates, and pass 4 hands off, the head it was given.
 const queue = (over = {}) => [
   { id: 'job:low', status: 'queued', priority: 1, scope: 'scripts', dependencies: [], kind: 'docs-restamp', privacy: 'public' },
-  { id: 'job:top', status: 'queued', priority: 9, scope: 'scripts/mac', dependencies: [], kind: 'gate-or-proof', privacy: 'public', ...over },
+  { id: 'job:top', status: 'queued', priority: 9, scope: 'scripts/mac', dependencies: [], kind: 'build-failure', privacy: 'public', ...over },
 ];
 const base = (executors, extra = {}) => ({ tasks: queue(), scope: 'scripts', table, repo: 'org/repo', head: H0, executors, ...extra });
 
@@ -111,7 +111,7 @@ test('a task scoped under a dot-directory (.claude) is blocked by the proof poli
   const ex = honest();
   const f3 = ex['local-codex'];
   ex['local-codex'] = (r) => ({ ...f3(r), proof: { ...PROOF, changedFiles: ['.claude/skills/x/SKILL.md'] } });
-  const r = runNext(base(ex, { tasks: [{ id: 'job:skill', status: 'queued', priority: 5, scope: '.claude', dependencies: [], kind: 'agent-or-skill', privacy: 'public' }], scope: '.claude' }));
+  const r = runNext(base(ex, { tasks: [{ id: 'job:skill', status: 'queued', priority: 5, scope: '.claude', dependencies: [], kind: 'build-failure', privacy: 'public' }], scope: '.claude' }));
   assert.equal(r.status, 'hand');
   assert.match(r.why, /did not pass the brain's proof policy/);
 });
@@ -216,10 +216,30 @@ test('a starting head that is not a full sha is refused before anything runs', (
   assert.equal(r.status, 'hand'); assert.equal(calls.length, 0);
 });
 
-test('an owner-gated kind still hands to cloud, and the hand-off records ownerGated', () => {
-  const r = runNext(base(honest(), { tasks: queue({ kind: 'decision-record' }) }));
+test('an owner-gated kind that stays locally publishable still hands to cloud, and the hand-off records ownerGated', () => {
+  // decision-record was the example here until it became localPublishable: false (the local publish route refuses
+  // every classifyDiff match); architecture is the same tier (judgment) and stays local, marked owner-gated in a copy.
+  const gatedTable = structuredClone(table); gatedTable.kinds.architecture.ownerGated = true;
+  const r = runNext(base(honest(), { table: gatedTable, tasks: queue({ kind: 'architecture' }) }));
   assert.equal(r.status, 'handed-to-cloud');
   assert.equal(r.job.checkpoints.find((c) => c.type === 'cloud-handoff').details.ownerGated, true);
+});
+
+test('the owner-gated kinds are handed to the cloud lane before any pass runs: the local publish route would refuse them', () => {
+  for (const kind of ['decision-record', 'decision-core', 'launch-surface']) {
+    const calls = [];
+    const r = runNext(base(honest(calls), { tasks: queue({ kind }) }));
+    assert.equal(r.status, 'hand', kind); assert.match(r.why, /not locally publishable/); assert.equal(r.who, 'cloud lane'); assert.equal(calls.length, 0, kind);
+  }
+});
+
+test('a gate-or-proof task is handed to the cloud lane with the not-locally-publishable reason and no executor runs', () => {
+  const calls = [];
+  const r = runNext(base(honest(calls), { tasks: queue({ kind: 'gate-or-proof' }) }));
+  assert.equal(r.status, 'hand');
+  assert.equal(r.who, 'cloud lane');
+  assert.match(r.why, /kind "gate-or-proof" is not locally publishable/);
+  assert.equal(calls.length, 0, 'no decision, coding, review or validation pass ran');
 });
 
 test('commandExecutor: JSON in on stdin, JSON out; a non-zero exit or non-JSON output is a failure, never a pass', () => {
@@ -246,7 +266,7 @@ test('a public task implements on cloud-build at its own tier after Bonsai decis
   assert.equal(r.route.offloaded, true);
   assert.deepEqual(calls.map(([lane, req]) => [lane, req.pass.pass]), [['local-llm', 1], ['cloud-build', 1], ['local-claude', 2], ['local-codex', 3], ['cloud-final', 4]]);
   const p1 = calls[1][1].pass;
-  assert.equal(p1.tier, 'build', 'gate-or-proof implementation retains the task tier');
+  assert.equal(p1.tier, 'build', 'build-failure implementation retains the task tier');
   assert.equal(p1.claudeModel, table.tiers.build.model);
   assert.equal(p1.effort, table.tiers.build.effort);
   const rec = r.job.checkpoints.find((c) => c.type === 'pass' && c.details.pass === 1).details;

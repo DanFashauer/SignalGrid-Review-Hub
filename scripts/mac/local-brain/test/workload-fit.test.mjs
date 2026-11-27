@@ -43,7 +43,7 @@ function executors(calls) {
     'cloud-final': (r) => { calls.push(['cloud-final', r]); return { ok: true, head: r.head, provider: 'claude', model: 'opus', effort: 'max', deliveredRef: 'ref@' + r.head }; },
   };
 }
-const task = (over = {}) => ({ id: 'job:t', status: 'queued', priority: 1, scope: 'scripts/mac', dependencies: [], kind: 'gate-or-proof', privacy: 'public', body: 'x'.repeat(400), files: ['scripts/mac/x.mjs'], tests: [], ...over });
+const task = (over = {}) => ({ id: 'job:t', status: 'queued', priority: 1, scope: 'scripts/mac', dependencies: [], kind: 'build-failure', privacy: 'public', body: 'x'.repeat(400), files: ['scripts/mac/x.mjs'], tests: [], ...over });
 const SMALL = estimateTokens({ body: 'x'.repeat(400), files: [{ path: 'a', bytes: 4000 }], tests: [] });
 const BIG = estimateTokens({ body: 'x'.repeat(400), files: [{ path: 'a', bytes: 400000 }], tests: [] });
 const args = (over = {}) => ({ estimate: SMALL, tier: 'build', budget: BUDGET, quota: { remainingCalls: 10 }, hostVerdict: 'ok', ...over });
@@ -137,7 +137,7 @@ test('does not fit (too big, quota 0, unknown size, host pressure, unlisted tier
   for (const [label, over, kind] of [
     ['too big', { estimate: BIG }], ['quota 0', { quota: { remainingCalls: 0 } }],
     ['unknown size', { estimate: { known: false, why: 'a named file has no known size' } }], ['host pressure', { hostVerdict: 'pressure' }],
-    ['unlisted tier', { budget: { ...BUDGET, tiers: ['mechanical'] } }, 'gate-or-proof'],
+    ['unlisted tier', { budget: { ...BUDGET, tiers: ['mechanical'] } }, 'build-failure'],
   ]) {
     for (const privacy of ['public', 'private']) {
       const calls = [];

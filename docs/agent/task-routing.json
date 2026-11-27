@@ -1,5 +1,5 @@
 {
-  "$comment": "Task routing for the brain (owner 2026-11-14: route each task to the model, effort, lane, executing role and validators that fit it; local LLM always at highest effort; when no route fits, find or build the agent). The machine-readable form of DR-047 rules 1-3 plus the current four-pass pipeline (Bonsai decision-only prerequisite -> Cloud implementation at the task tier -> local Claude/Codex review -> validation on the other local session -> cloud final; docs/agent/LOOP.md). Bonsai is the only permitted local LLM; unavailable or unauthorized Cloud coding never falls back to local implementation. The configured adapter retains existing public-source/privacy/sharing enforcement; this table creates no data grant. scripts/lib/task-route.mjs resolves a task kind against this file; scripts/check-task-routing.mjs gates it: every role exists in docs/agent/org-roster.json, every skill and agent exists, every build/judgment kind names a validator, decision-path kinds stay owner-gated, and an unknown kind resolves to the capability-gap route in docs/agent/hand-routing.json, never to a default tier. Tier names are DR-047 families, never model ids. Private vault/runtime content never enters this file: it routes kinds of work, not the work itself.",
+  "$comment": "Task routing for the brain (owner 2026-11-14: route each task to the model, effort, lane, executing role and validators that fit it; local LLM always at highest effort; when no route fits, find or build the agent). The machine-readable form of DR-047 rules 1-3 plus the current four-pass pipeline (Bonsai decision-only prerequisite -> Cloud implementation at the task tier -> local Claude/Codex review -> validation on the other local session -> cloud final; docs/agent/LOOP.md). Bonsai is the only permitted local LLM; unavailable or unauthorized Cloud coding never falls back to local implementation. The configured adapter retains existing public-source/privacy/sharing enforcement; this table creates no data grant. scripts/lib/task-route.mjs resolves a task kind against this file; scripts/check-task-routing.mjs gates it: every role exists in docs/agent/org-roster.json, every skill and agent exists, every build/judgment kind names a validator, decision-path kinds stay owner-gated, and an unknown kind resolves to the capability-gap route in docs/agent/hand-routing.json, never to a default tier. Tier names are DR-047 families, never model ids. A kind may set localPublishable: false when the local brain publication route refuses its changes (any path classifyDiff calls SAFETY_MACHINERY, DECISION_PATH or OWNER_RESERVED, plus the governance deny list; scripts/mac/brain-proposal-pr.mjs); only absent or boolean true is locally publishable, any other value is treated as false, and such a kind is never complete for the local runner, with or without cloud coding: it is handed to the cloud lane before any pass runs. Private vault/runtime content never enters this file: it routes kinds of work, not the work itself.",
   "version": 1,
   "tiers": {
     "mechanical": { "model": "haiku", "effort": "low" },
@@ -8,15 +8,25 @@
   },
   "unavailableTierResolvesTo": "judgment",
   "reviewTier": "judgment",
+  "escalation": ["local-llm", "omniroute", "cloud-build"],
+  "escalationNote": "The order the brain offers a decision to (owner 2026-11-27): the local Bonsai model first, then the local gateway to other models, then the cloud lane. scripts/lib/local-model-select.mjs nextLane walks it: it skips a lane that is not enabled, never hands a private task to a lane whose leavesMac is not false, and stops with a named reason on a malformed chain, an unknown lane or a repeat. Unknown (size, memory, host, catalog) moves a decision UP this chain, never down. The chain routes the DECISION only; implementation stays Cloud pass 1.",
   "lanes": {
     "local-llm": {
-      "mode": "decision-only", "role": "intake, scoped plan and routing decisions (Bonsai); no implementation edits", "effort": "max",
+      "mode": "decision-only", "role": "intake, scoped plan and routing decisions (Bonsai); no implementation edits", "effort": "max", "leavesMac": false,
+      "models": [
+        { "$comment": "Local model catalog (owner 2026-11-27: the brain picks the Bonsai model from the task size, tier and host memory, scripts/lib/local-model-select.mjs selectLocalModel). This single entry only mirrors the placeholder budget below: same contextTokens, measured false, residentBytes null (unknown, so it never shows as a fit). The Mac lane replaces or extends it with MEASURED entries (id, contextTokens, residentBytes, measured true, measurement citing the file that records the measurement). An unmeasured entry is advisory exactly like the unmeasured budget; the selector gates a decision only once the catalog holds a measured entry.", "id": "bonsai-default", "contextTokens": 8192, "residentBytes": null, "measured": false }
+      ],
       "budget": {
         "$comment": "Decision workload fit (owner 2026-11-23, #2581 carried decisions-only under the owner rule of #2605): the Bonsai DECISION is refused unless the task's token estimate (scripts/lib/workload-estimate.mjs) is at or under contextTokens x safety, its tier is listed, the remaining local quota covers callsPerTask, and the host is fit (route-runner.mjs decisionFit). A decision that does not fit stops with a named hand; it never moves implementation to a local model and never skips the decision. A positive fit is a planning estimate, ADVISORY only (authority false, review of #2617): it never admits the decision by itself, and an omitted fit is recorded as unknown. contextTokens is a conservative placeholder until the Mac/brain side replaces it with Bonsai's measured window, sets measured to true and cites the measurement file in measurement; check-task-routing.mjs reports an unmeasured budget and fails a malformed one, a contextTokens above MAX_CONTEXT_TOKENS (262144, a stated sanity ceiling in scripts/lib/workload-estimate.mjs), and a measured: true whose measurement file does not exist. The estimate is UTF-8 bytes / 4 + 2048: a rough average, not an upper bound.",
         "contextTokens": 8192, "measured": false, "safety": 0.6, "tiers": ["mechanical", "build", "judgment"], "callsPerTask": 1
       }
     },
-    "cloud-build": { "pass": 1, "role": "implementation within existing public-source and sharing grants", "required": true },
+    "omniroute": {
+      "$comment": "Adopted by DR-029 as the AI gateway for the coding lanes, never on the decision path. The owner's rule of 2026-11-02 (a paid model that is out of quota switches to the gateway) and direction of 2026-11-27 (local model first, then the gateway, then cloud) apply. It stays disabled in this table until the Mac lane reports the gateway reachable, what it reaches, and the integration receipts docs/AGENT_GATEWAY.md (How a lane adopts it, step 3) requires; those are facts to record, not a permission to seek. Nothing here names a provider or a price. It is read as leaving the Mac, so a private task is never handed to it.",
+      "decisionRecord": "DR-029",
+      "enabled": false, "leavesMac": true, "role": "a local gateway to other models, offered after the local model and before the cloud lane (decision step only)"
+    },
+    "cloud-build": { "pass": 1, "role": "implementation within existing public-source and sharing grants", "required": true, "leavesMac": true },
     "local-claude": { "pass": 2, "role": "review the first artifact and record findings" },
     "local-codex": { "pass": 2, "role": "review the first artifact and record findings" },
     "local-validate": { "pass": 3, "role": "run the real checks and consume pass 2 findings", "lanes": ["local-claude", "local-codex"], "rule": "the validating lane is never the pass-2 lane" },
@@ -33,10 +43,12 @@
     },
     "gate-or-proof": {
       "tier": "build", "role": "devex-tooling-engineer", "skills": ["test-driven-development", "poka-yoke"], "validators": ["qa-engineer", "security-engineer"],
+      "localPublishable": false,
       "when": "A gate, proof or script under scripts/** with a falsifiable check."
     },
     "ci-workflow": {
       "tier": "build", "role": "release-engineer", "skills": ["ci-cd-and-automation"], "validators": ["devex-tooling-engineer", "security-engineer"],
+      "localPublishable": false,
       "when": "A .github/workflows edit or CI job change."
     },
     "web-ui": {
@@ -58,20 +70,24 @@
     "decision-record": {
       "tier": "judgment", "role": "principal-engineer", "skills": ["documentation-and-adrs"], "validators": ["security-engineer", "qa-engineer"],
       "ownerGated": true,
+      "localPublishable": false,
       "when": "Adds or edits a record in docs/DECISION_RECORDS.md, reversible or not; DR-061 rule 2 keeps that file the owner's to merge."
     },
     "agent-or-skill": {
       "tier": "judgment", "role": "agent-platform-engineer", "skills": ["writing-skills"], "validators": ["devex-tooling-engineer"],
+      "localPublishable": false,
       "when": "Creating or changing a .claude agent, skill or command; also where a capability gap lands once specified."
     },
     "decision-core": {
       "tier": "judgment", "role": "principal-engineer", "skills": ["signalgrid-core"], "validators": ["security-engineer", "qa-engineer"],
       "ownerGated": true,
+      "localPublishable": false,
       "when": "lib/* decision core, /v1 contracts or anything that changes what SignalGrid decides; never auto-merged."
     },
     "launch-surface": {
       "tier": "judgment", "role": "release-engineer", "skills": ["shipping-and-launch"], "validators": ["security-engineer", "qa-engineer"],
       "ownerGated": true,
+      "localPublishable": false,
       "when": "The launch profile, the launch-claims gate, the publication boundary or an OWNER_RESERVED surface; the owner merges these whatever their size."
     },
     "prioritization": {

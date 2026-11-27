@@ -152,7 +152,13 @@ const digest = raw => createHash("sha256").update(raw).digest("hex");
 function mergeHold(cwd) {
   return mergeHoldState({
     env: process.env,
+    now: Date.now(), // the wall clock is read here, at the edge; the library stays pure
     lsRemote: git(["ls-remote", "origin", MERGE_HOLD_REF], cwd),
+    // committer time of the exact tip subjectOf just fetched (epoch ms), or null.
+    commitTimeOf: (sha) => {
+      const t = git(["log", "-1", "--format=%ct", sha], cwd);
+      return t.code === 0 && /^\d+$/.test(t.out.trim()) ? Number(t.out.trim()) * 1000 : null;
+    },
     // The subject is read for the EXACT tip ls-remote observed. If the ref moved
     // between the two reads, FETCH_HEAD differs and the answer is unknown (held),
     // never the old tip's subject reported as the current state.
@@ -722,7 +728,8 @@ console.log(`  worktree    ${wt} @ ${base} (origin/${MAINLINE})`);
   // steward_pending, and the one serial Cloud steward lands it outside a window.
   // The hold is still read, for the operator's line only; it decides nothing.
   const hold = mergeHold(wt);
-  console.log(`  auto-merge  not armed — the Cloud steward lands this PR outside a Mac window (merge hold now: ${hold.held ? "HELD" : "open"} — ${hold.why})`);
+  console.log(`  auto-merge  not armed — the Cloud steward lands this PR outside a Mac window (merge hold now: ${hold.stale ? "HELD (STALE HOLD, no `until`, never expires; waiting for RELEASE or the owner)" : hold.held ? "HELD" : hold.expired ? "open (EXPIRED HOLD, no RELEASE)" : "open"} — ${hold.why})`);
+  if (hold.raiseHand) console.log(`  raise-hand  pnpm run hand:raise -- --doing ${JSON.stringify(hold.raiseHand.doing)} --blocked ${JSON.stringify(hold.raiseHand.blocked)} --need ${JSON.stringify(hold.raiseHand.need)} --who "mac lane"`);
 
   // ── 7. wake the other lane: a comment on the standing mailbox PR ────────────
   if (!flags.noWake) {

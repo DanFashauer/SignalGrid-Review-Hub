@@ -22,7 +22,8 @@
       }
     },
     "omniroute": {
-      "$comment": "A named, DISABLED step in the escalation chain: a local gateway to other models, some of them paid. It stays disabled until its decision record lands (set decisionRecord to its DR id with it) and the Mac reports what it reaches. Paid use additionally needs the owner's standing paid-model rule satisfied; nothing here names a provider or a price. It is read as leaving the Mac, so a private task is never handed to it.",
+      "$comment": "Adopted by DR-029 as the AI gateway for the coding lanes, never on the decision path. The owner's rule of 2026-11-02 (a paid model that is out of quota switches to the gateway) and direction of 2026-11-27 (local model first, then the gateway, then cloud) apply. It stays disabled in this table only until the Mac lane reports the gateway reachable and what it reaches, which is a fact to record, not a permission to seek. Nothing here names a provider or a price. It is read as leaving the Mac, so a private task is never handed to it.",
+      "decisionRecord": "DR-029",
       "enabled": false, "leavesMac": true, "role": "a local gateway to other models, offered after the local model and before the cloud lane (decision step only)"
     },
     "cloud-build": { "pass": 1, "role": "implementation within existing public-source and sharing grants", "required": true, "leavesMac": true },

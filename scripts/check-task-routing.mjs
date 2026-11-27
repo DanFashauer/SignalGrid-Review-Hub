@@ -38,8 +38,10 @@
 //  17. the escalation chain is DATA: it starts at local-llm, ends at cloud-build, names only lanes that exist,
 //      repeats none, and every lane in it states leavesMac (local-llm false; every other lane true, so a
 //      private task stops rather than leaves the Mac). omniroute is a lane in the chain with `enabled` a
-//      boolean; it may be true only when `decisionRecord` names a DR id (shape check only: this gate does not
-//      look the record up). It ships disabled, and nextLane skips it.
+//      boolean. EVERY enabled lane in the chain other than local-llm and cloud-build must carry a `decisionRecord`
+//      matching DR-<digits> whose `## DR-<n>` heading exists in docs/DECISION_RECORDS.md (read-only lookup; an
+//      unreadable file fails). omniroute (adopted by DR-029) ships disabled until the Mac lane reports the
+//      gateway reachable, and nextLane skips it.
 //  15. a kind's optional `localPublishable` is the boolean false or true, never another value; a kind
 //      with it false is never complete for the local runner (with or without cloud coding), still
 //      routes pass 1 to the cloud-build lane and names the cloud lane as the hand. gate-or-proof,
@@ -54,6 +56,10 @@ import { catalogProblems, nextLane } from "./lib/local-model-select.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => JSON.parse(readFileSync(join(ROOT, rel), "utf8"));
 // A cited measurement must be a regular file in this tree (no symlink, no directory).
+// The `## DR-<n>` headings of docs/DECISION_RECORDS.md (read-only), or null when the file cannot be read.
+const defaultDecisionRecordIds = () => {
+  try { return new Set([...readFileSync(join(ROOT, "docs/DECISION_RECORDS.md"), "utf8").matchAll(/^## (DR-[0-9]+)\b/gm)].map((m) => m[1])); } catch { return null; }
+};
 const defaultMeasurementExists = (rel) => { try { return lstatSync(join(ROOT, rel)).isFile(); } catch { return false; } };
 const FAMILIES = new Set(["haiku", "sonnet", "opus"]);
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
@@ -77,7 +83,7 @@ const STAGES = [
   [4, "cloud-final", /final review/],
 ];
 
-export function problems(table, { roles, skillExists, handRoutes, measurementExists = defaultMeasurementExists }) {
+export function problems(table, { roles, skillExists, handRoutes, measurementExists = defaultMeasurementExists, decisionRecordIds = defaultDecisionRecordIds() }) {
   const out = [];
   for (const [name, tier] of Object.entries(table.tiers ?? {})) {
     if (!FAMILIES.has(tier?.model)) out.push(`tier ${name}: model must be a DR-047 family (${[...FAMILIES].join("/")}), got ${JSON.stringify(tier?.model)}`);
@@ -131,7 +137,22 @@ export function problems(table, { roles, skillExists, handRoutes, measurementExi
   if (omni) {
     if (typeof omni.enabled !== "boolean") out.push(`lanes.omniroute: enabled must be a boolean, got ${JSON.stringify(omni.enabled)}`);
     if (typeof omni.role !== "string" || !omni.role.trim()) out.push("lanes.omniroute: says nothing about its role");
-    if (omni.enabled === true && !DR_ID.test(omni.decisionRecord ?? "")) out.push(`lanes.omniroute: enabled without a decisionRecord naming a DR id, got ${JSON.stringify(omni.decisionRecord ?? null)}`);
+  }
+  // EVERY enabled lane in the chain other than the two built-in ones carries a decision record, and the record
+  // exists: a `## DR-<n>` heading in docs/DECISION_RECORDS.md (an unreadable file fails; a lane is never
+  // enabled on a record nobody can find). A disabled lane that names a record is held to the same lookup.
+  if (Array.isArray(chain)) {
+    for (const id of chain) {
+      const lane = Object.hasOwn(table.lanes ?? {}, id) ? table.lanes[id] : null;
+      if (!lane || typeof lane !== "object" || id === "local-llm" || id === CLOUD_BUILD_LANE) continue;
+      const enabled = !Object.hasOwn(lane, "enabled") || lane.enabled === true;
+      const rec = lane.decisionRecord;
+      if (enabled || rec !== undefined) {
+        if (typeof rec !== "string" || !DR_ID.test(rec)) { out.push(`lanes.${id}: ${enabled ? "enabled" : "names a record"} without a decisionRecord naming a DR id, got ${JSON.stringify(rec ?? null)}`); continue; }
+        if (decisionRecordIds === null) out.push(`lanes.${id}: decisionRecord ${rec} cannot be looked up: docs/DECISION_RECORDS.md is unreadable`);
+        else if (!decisionRecordIds.has(rec)) out.push(`lanes.${id}: decisionRecord ${rec} has no \`## ${rec}\` heading in docs/DECISION_RECORDS.md`);
+      }
+    }
   }
   const kinds = Object.entries(table.kinds ?? {});
   if (!kinds.length) out.push("no task kinds are routed");
@@ -265,8 +286,12 @@ function selfTest() {
     ["an escalation chain not starting at local-llm", (t) => { t.escalation = ["omniroute", "local-llm", CLOUD_BUILD_LANE]; }],
     ["an escalation chain not ending at cloud-build", (t) => { t.escalation = ["local-llm", "omniroute"]; }],
     ["an escalation chain as a string", (t) => { t.escalation = "local-llm,omniroute,cloud-build"; }],
-    ["omniroute enabled with no decision record", (t) => { t.lanes.omniroute.enabled = true; }],
+    ["omniroute enabled with no decision record", (t) => { t.lanes.omniroute.enabled = true; delete t.lanes.omniroute.decisionRecord; }],
     ["omniroute enabled with a malformed decision record", (t) => { t.lanes.omniroute.enabled = true; t.lanes.omniroute.decisionRecord = "soon"; }],
+    ["an extra enabled lane with no decision record", (t) => { t.lanes.extra = { leavesMac: true, role: "an extra gateway" }; t.escalation = ["local-llm", "omniroute", "extra", CLOUD_BUILD_LANE]; }],
+    ["an extra enabled lane whose record has no heading", (t) => { t.lanes.extra = { leavesMac: true, role: "an extra gateway", decisionRecord: "DR-99999" }; t.escalation = ["local-llm", "omniroute", "extra", CLOUD_BUILD_LANE]; }],
+    ["omniroute naming a record id with no heading", (t) => { t.lanes.omniroute.decisionRecord = "DR-99999"; }],
+    ["omniroute enabled on a record id with no heading", (t) => { t.lanes.omniroute.enabled = true; t.lanes.omniroute.decisionRecord = "DR-99999"; }],
     ["omniroute enabled as a string", (t) => { t.lanes.omniroute.enabled = "false"; }],
     ["omniroute lane removed while still in the chain", (t) => { delete t.lanes.omniroute; }],
     ["omniroute not stating leavesMac", (t) => { delete t.lanes.omniroute.leavesMac; }],
@@ -296,9 +321,11 @@ function selfTest() {
   { const t = clone(); Object.assign(t.lanes["local-llm"].models[0], { residentBytes: 4294967296, measured: true, measurement: "docs/agent/task-routing.json" });
     const found = problems(t, ctx);
     if (found.length) { failed++; console.error(`FAIL a measured catalog entry citing an existing file was refused: ${found[0]}`); } else { passed++; console.log("PASS a measured catalog entry citing an existing file is accepted (control)"); } }
-  { const t = clone(); t.lanes.omniroute.enabled = true; t.lanes.omniroute.decisionRecord = "DR-999";
+  { const t = clone(); t.lanes.omniroute.enabled = true; t.lanes.omniroute.decisionRecord = "DR-029";
     const found = problems(t, ctx);
     if (found.length) { failed++; console.error(`FAIL omniroute enabled with a DR id was refused: ${found[0]}`); } else { passed++; console.log("PASS omniroute enabled with a decisionRecord DR id is accepted (control)"); } }
+  { const found = problems(clone(), { ...ctx, decisionRecordIds: null });
+    if (found.some((f) => /unreadable/.test(f))) { passed++; console.log("PASS refuses an unreadable docs/DECISION_RECORDS.md"); } else { failed++; console.error("FAIL did not refuse an unreadable docs/DECISION_RECORDS.md"); } }
   for (const [label, mutate] of mutants) {
     const t = clone(); mutate(t);
     const found = problems(t, ctx);

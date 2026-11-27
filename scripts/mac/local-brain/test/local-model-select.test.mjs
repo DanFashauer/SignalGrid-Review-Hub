@@ -281,3 +281,17 @@ test('resolveRoute carries the catalog ids and the chain on the decision, and no
   assert.deepEqual(rest, r0.decision);
   assert.deepEqual({ ...r, decision: 0 }, { ...r0, decision: 0 });
 });
+
+test('only OWN properties of a catalog entry are read: a prototype-only entry is never picked and is reported malformed', () => {
+  const inherited = Object.create(m('ghost', 4096, 1 * GiB));   // every field lives on the prototype
+  const r = selectLocalModel({ estimate: SMALL, tier: 'build', models: [inherited], safety: 0.6, host: HOST });
+  assert.equal(r.model, null);
+  assert.match(r.candidates[0].why, /entry malformed/);
+  // a mixed catalog still picks the real entry, and the inherited one never wins by being smaller
+  const mixed = selectLocalModel({ estimate: SMALL, tier: 'build', models: [inherited, ...CATALOG], safety: 0.6, host: HOST });
+  assert.equal(mixed.model, 'small');
+  // an inherited residentBytes or measured flag on an otherwise own entry is not read either
+  const partial = Object.assign(Object.create({ residentBytes: 1 * GiB }), { id: 'p', contextTokens: 8192, measured: false });
+  assert.equal(selectLocalModel({ estimate: SMALL, tier: 'build', models: [partial], safety: 0.6, host: HOST }).model, null);
+  assert.ok(catalogProblems([inherited]).length > 0, 'the catalog shape check also refuses a prototype-only entry');
+});

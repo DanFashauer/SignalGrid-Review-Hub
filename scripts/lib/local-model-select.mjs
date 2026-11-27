@@ -15,6 +15,9 @@ import { MAX_CONTEXT_TOKENS, DEFAULT_SAFETY, DEFAULT_TIERS, isPlainRelativePath 
 import { PRESSURE_FREE_PCT } from "../mac/host-health.mjs";
 
 const isPosInt = (n) => Number.isSafeInteger(n) && n > 0;
+// A catalog entry is read through its OWN enumerable properties only: a field inherited through the prototype
+// (a polluted Object.prototype, or Object.create(entry)) is not something the committed table states.
+const ownEntry = (e) => (e && typeof e === "object" && !Array.isArray(e) ? { ...e } : e);
 
 /** A host reading ({ freePct, memBytes }, scripts/mac/host-health.mjs measure) as bytes, or null when either figure is unreadable. */
 export function hostMemoryFrom(reading) {
@@ -44,7 +47,7 @@ const residentProblem = (e) => (e.residentBytes === null || e.residentBytes === 
 export function catalogProblems(models, { measurementExists = null } = {}) {
   if (!Array.isArray(models) || models.length === 0) return ["the models catalog must be a non-empty list"];
   const out = [], seen = new Set();
-  models.forEach((e, i) => {
+  models.map(ownEntry).forEach((e, i) => {
     const label = e && typeof e === "object" && typeof e.id === "string" ? e.id : `#${i}`;
     const p = shapeProblem(e) ?? (Object.hasOwn(e, "residentBytes") ? residentProblem(e) : "residentBytes must be stated (null when unknown)");
     if (p) { out.push(`model ${label}: ${p}`); return; }
@@ -76,6 +79,7 @@ function hostProblem(host) {
 export function selectLocalModel({ estimate, tier, models, safety, host, tiers } = {}) {
   const none = (why, candidates = []) => ({ model: null, why, candidates, measured: null, authority: false });
   if (!Array.isArray(models) || models.length === 0) return none("no catalog model fits: the models catalog is absent or empty");
+  models = models.map(ownEntry);
   const noneFit = (reason) => ({ ...none(`no catalog model fits: ${reason}`, models.map((e, i) => ({ id: typeof e?.id === "string" ? e.id : `#${i}`, fits: false, why: reason }))) });
   const s = safety === undefined ? DEFAULT_SAFETY : safety;
   if (typeof s !== "number" || !Number.isFinite(s) || s <= 0 || s > 1) return noneFit(`safety must be a number in (0, 1], got ${JSON.stringify(safety)}`);

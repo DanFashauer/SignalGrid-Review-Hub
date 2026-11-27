@@ -319,6 +319,12 @@
       "symbol": "EXCLUDED_FIELDS",
       "reason": "decisionId and evidenceSnapshotId are derived from a per-evaluation sequence number and latencyMs is a measured duration, so none repeats from one call to the next on the same core; every other EvaluateResult field is compared for every timed verdict, and a field that is neither compared nor excluded fails the bench's startup check. evidenceSnapshotId is still compared in the pre-release fingerprint of a fresh core.",
       "date": "2026-11-21"
+    },
+    {
+      "path": "scripts/mac/mac-scope.mjs",
+      "symbol": "EXEMPT",
+      "reason": "The allowlist of prose and lane-record locations (docs/**/*.md, record files under artifacts/lane-messages, raised-hands, agent-heartbeats) for which the PR Mac check reports not applicable (#2635). It narrows only that one optional macOS run; Linux CI still judges every such PR in full, and mac-scope.test.mjs cross-checks that no entry matches a file preflight executes, a native/** path or an Apple build file.",
+      "date": "2026-11-27"
     }
   ]
 }

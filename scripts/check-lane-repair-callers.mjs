@@ -433,6 +433,7 @@ fixture_publication_step() {
  claim|prepare-claim) printf 'CLAIMED\\n';;
  finish) printf 'VERIFIED https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/1\\n';;
  prepare-finish) printf 'PREPARED_PRIVATE_REQUEST\\n';;
+ prepare-superseded-count) printf 'SUPERSEDED 0\\n';;
  run|prepare-run) :;;
  *) return 99;;
  esac
@@ -447,23 +448,23 @@ heartbeat
 }
 control('busy sim host still gives a cleared publication its own bounded admission',()=>{
  assert.deepEqual(publicationAfterBusyHost('publish',true),
-  ['inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
+  ['inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','prepare-superseded-count','heartbeat']);
 });
 control('busy sim host still gives privacy preparation its own bounded admission',()=>{
  assert.deepEqual(publicationAfterBusyHost('prepare',true),
-  ['inspect','prepare-inspect','prepare-preflight','bounded 90','prepare-claim','prepare-run','release','prepare-finish','heartbeat']);
+  ['inspect','prepare-inspect','prepare-preflight','bounded 90','prepare-claim','prepare-run','release','prepare-finish','prepare-superseded-count','heartbeat']);
 });
 control('busy publication admission creates no claim or worker call and still heartbeats',()=>{
  assert.deepEqual(publicationAfterBusyHost('publish',false),
-  ['inspect','preflight','bounded 90','prepare-inspect','heartbeat']);
+  ['inspect','preflight','bounded 90','prepare-inspect','prepare-superseded-count','heartbeat']);
 });
 control('busy sim host preserves the shared one-job publication and preparation limit',()=>{
  assert.deepEqual(publicationAfterBusyHost('both',true),
-  ['inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
+  ['inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','prepare-superseded-count','heartbeat']);
 });
 control('busy sim host never replays an already consumed publication',()=>{
  assert.deepEqual(publicationAfterBusyHost('consumed',true),
-  ['inspect','preflight','prepare-inspect','heartbeat']);
+  ['inspect','preflight','prepare-inspect','prepare-superseded-count','heartbeat']);
 });
 control('busy sim host cannot turn unavailable activation into publication authority',()=>{
  assert.deepEqual(publicationAfterBusyHost('disabled',true),

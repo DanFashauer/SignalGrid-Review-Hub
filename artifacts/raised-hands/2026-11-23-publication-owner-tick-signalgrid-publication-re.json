@@ -1,0 +1,12 @@
+{
+  "id": "2026-11-23-publication-owner-tick-signalgrid-publication-re",
+  "raisedAt": "2026-11-23T02:59:47.004Z",
+  "origin": "cloud",
+  "doing": "Retiring 3 stale privacy preparations (activation cutover-20261112T234641Z) via lane-tick.sh --supersede-preparation, PR branch claude/lane-tick-superseded-preparations",
+  "blockedBy": "publication_owner_tick / signalgrid_publication_review.py live only in Mac-local private state (no repo the cloud lane can reach), so they still count a SUPERSEDED preparation as held",
+  "need": "On the Mac, make publication_owner_tick skip any preparations/<JOB> holding a valid SUPERSEDED marker (format signalgrid-brain-preparation-superseded/v1, preparation_activation_id != current_activation_id) and report it as superseded: N, never held; then run --supersede-preparation for the 3 jobs after the tick install",
+  "whoCanUnblock": "mac lane",
+  "domain": "lane-tick",
+  "status": "open",
+  "routedTo": null
+}

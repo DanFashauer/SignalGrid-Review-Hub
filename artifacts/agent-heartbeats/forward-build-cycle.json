@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-26T20:52:18.610Z",
-  "result": "acted: landed #2662 and #2655 (worker session B1, JUDGMENT tier, reviewed by two independent reads before landing); closed #2617 as superseded. In flight H/S/O = 0/0/0. Open cloud PRs: draft #2650 only (changes a pinned tick file; superseded in purpose by #2662 and left for the Mac side). Owner queue: CodeQL 285-289 on mainline files (recommendation given: dismiss as false positives). Sub-brains: signalgrid-mcp #17 green, waits on the owner's secret."
+  "firedAt": "2026-11-27T03:44:05.451Z",
+  "result": "acted: landed #2674, #2677; reviewed worker PRs #2670 and #2671 a second time with independent Sonnet readers and returned both with reproduced fail-open findings (comments 7208579104, 7208578870); #2676 (lane-tick bounded sim admission) stays a draft on a pinned file awaiting the owner. In flight H/S/O = 0/3/0; sub-brains: none dispatched this cycle; owner queue: tick re-approval, tick re-install, swap rule, cloud:build label policy."
 }

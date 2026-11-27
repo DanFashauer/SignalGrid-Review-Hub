@@ -349,13 +349,28 @@ test('loadedId: a loaded entry whose resident size is unknown still fits (it is 
   assert.equal(sel({ models: [unknown], loadedId: 'other', host: HOST }).model, null);
 });
 
-test('loadedId: with host memory unreadable but the verdict ok, the skipped memory test lets the loaded entry fit; an unloaded one does not', () => {
+test('loadedId: with host memory unreadable the loaded entry does NOT fit (the host must still be readable); neither does an unloaded one', () => {
   const models = [m('bonsai-large', 8192, 6 * GiB), m('bonsai-small', 8192, 1 * GiB)];
   const host = { totalBytes: null, availableBytes: null, verdict: 'ok' };
   const r = sel({ models, loadedId: 'bonsai-large', host });
-  assert.equal(r.model, 'bonsai-large');
-  assert.equal(fitsOf(r, 'bonsai-small').fits, false);
+  assert.equal(r.model, null);
+  assert.equal(fitsOf(r, 'bonsai-large').fits, false);
+  assert.match(fitsOf(r, 'bonsai-large').why, /host memory unknown/);
   assert.match(fitsOf(r, 'bonsai-small').why, /host memory unknown/);
+});
+
+test('loadedId: an absurd resident size (above the host total) is refused even for the loaded entry; null still fits on a readable host', () => {
+  const r = sel({ models: [m('bonsai-large', 8192, 100 * GiB)], loadedId: 'bonsai-large', host: { totalBytes: 16 * GiB, availableBytes: 8 * GiB, verdict: 'ok' } });
+  assert.equal(r.model, null);
+  assert.match(fitsOf(r, 'bonsai-large').why, /over the host's total/);
+  assert.equal(sel({ models: [m('bonsai-large', 8192, 16 * GiB)], loadedId: 'bonsai-large', host: { totalBytes: 16 * GiB, availableBytes: 1 * GiB, verdict: 'ok' } }).model, 'bonsai-large', 'exactly the host total is not above it');
+});
+
+test('host verdict is read as an own property only', () => {
+  const inherited = Object.create({ verdict: 'ok' });
+  Object.assign(inherited, { totalBytes: 32 * GiB, availableBytes: 24 * GiB });
+  assert.equal(sel({ models: [m('bonsai-large', 8192, GiB)], host: inherited }).model, null);
+  assert.equal(sel({ models: [m('bonsai-large', 8192, GiB)], loadedId: 'bonsai-large', host: inherited }).model, null);
 });
 
 test('loadedId that is not a string, is empty, or names no entry is ignored: the answer is identical to no loadedId', () => {

@@ -7,7 +7,9 @@
 //
 // Deterministic: no clock, no randomness, no I/O; every input is injected. Fail-closed: an unknown estimate,
 // a malformed entry, an unknown resident size, an unreadable host or a non-finite number is a NON-fit with
-// the reason named. The selector never returns a model it cannot justify, and unknown moves UP the chain,
+// the reason named. (The one carve-out is a model the caller says is already loaded: its resident memory is not
+// charged a second time, and nothing else is relaxed: the host must still be readable and ok, and a known
+// resident size larger than the whole host is refused.) The selector never returns a model it cannot justify, and unknown moves UP the chain,
 // never down. A pick is a PLANNING figure (authority: false), and an entry that is not measured says so
 // (measured: false): the same advisory standing the unmeasured decision budget has (route-runner.mjs
 // fitAuthority). The catalog sizes the DECISION only; it never re-admits local implementation.
@@ -61,7 +63,8 @@ export function catalogProblems(models, { measurementExists = null } = {}) {
 
 function hostProblem(host) {
   if (!host || typeof host !== "object" || Array.isArray(host)) return "host memory unknown";
-  if (host.verdict !== "ok") return `host is not fit for a local model (verdict ${JSON.stringify(host.verdict ?? null)})`;
+  const verdict = Object.hasOwn(host, "verdict") ? host.verdict : undefined; // own property only: an inherited verdict is not a reading
+  if (verdict !== "ok") return `host is not fit for a local model (verdict ${JSON.stringify(verdict ?? null)})`;
   const { totalBytes: t, availableBytes: a } = host;
   if (!isPosInt(t) || !Number.isSafeInteger(a) || a < 0 || a > t) return "host memory unknown (total or available bytes unreadable)";
   return null;
@@ -78,9 +81,10 @@ function hostProblem(host) {
  * `measured` is the picked entry's flag (null with no pick); a pick is never authoritative.
  * `loadedId` (injected, optional) names the catalog model a resident server already holds. Its memory is already
  * outside "free", so charging it again would refuse a model that is demonstrably serving: for the ONE entry whose
- * id strictly equals a non-empty string `loadedId`, only the resident-memory test is skipped. Every other test
- * (shape, tier, context window, host verdict exactly "ok") still binds it, and every other entry keeps the memory
- * test. A `loadedId` that is not a non-empty string, or names no entry, is ignored: no coercion, no prefix or
+ * id strictly equals a non-empty string `loadedId`, only the comparison `residentBytes <= available - headroom`
+ * is skipped. Every other test still binds it: shape, tier, context window, a host whose memory is readable and
+ * whose verdict is exactly "ok", and a known residentBytes no larger than the host's total memory (a null
+ * residentBytes still fits). Every other entry keeps the full memory test. A `loadedId` that is not a non-empty string, or names no entry, is ignored: no coercion, no prefix or
  * case-insensitive match. The caller supplies it; nothing here guesses what is loaded.
  */
 export function selectLocalModel({ estimate, tier, models, safety, host, tiers, loadedId } = {}) {
@@ -113,9 +117,11 @@ export function selectLocalModel({ estimate, tier, models, safety, host, tiers, 
     if (estimate.tokens > ceiling) return no(`about ${estimate.tokens} tokens is over its budget of ${ceiling} (${e.contextTokens} x ${s})`);
     const loaded = typeof loadedId === "string" && loadedId.length > 0 && e.id === loadedId;
     if (loaded) {
-      // Loaded: the model is demonstrably resident, so an unrecorded residentBytes does not block it and the memory
-      // figures (which may themselves be unreadable) are not consulted. The verdict must still be exactly "ok".
-      if (!host || typeof host !== "object" || Array.isArray(host) || host.verdict !== "ok") return no(hostProblem(host));
+      // Loaded: the model is demonstrably resident, so an unrecorded residentBytes does not block it and the
+      // available-minus-headroom comparison is skipped. The host must still be readable and ok, and a known
+      // resident size above the host's whole memory is refused as a contradiction.
+      if (hostBad) return no(hostBad);
+      if (e.residentBytes !== null && e.residentBytes !== undefined && e.residentBytes > host.totalBytes) return no(`resident ${e.residentBytes} bytes is over the host's total ${host.totalBytes} bytes: the record contradicts the host`);
       candidates.push({ id, fits: true, why: `fits: about ${estimate.tokens} of ${ceiling} tokens, loaded: resident memory not charged again${e.measured ? "" : " (unmeasured: advisory)"}` });
       if (best === null || e.contextTokens < best.contextTokens || (e.contextTokens === best.contextTokens && e.id < best.id)) best = e;
       return;

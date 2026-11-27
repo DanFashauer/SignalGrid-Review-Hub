@@ -1883,9 +1883,11 @@ git() {
     ok("CI actual MCP body still runs joint verification after a failed sibling check", mcp.status === 7
       && /mcp-verify\npnpm:run verify:all --require-mcp\nteardown\n$/.test(readFileSync(events, "utf8")), `${mcp.status} ${mcp.stderr}`);
     const pin = "24eff86a940099e0725d474d1d5520bfbc71d368";
-    // runSteps: the PR workflow has the one owning heavy step (run by each slice) and the
-    // aggregate's two steps (the draft refusal and the verdict), which run no gate; the nightly workflow still has exactly one.
-    for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 3], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
+    // runSteps: the PR workflow has the one owning heavy step (run by each slice), the scope job's
+    // classifier step (#2635), and the aggregate's three steps (the draft refusal, the not-applicable
+    // report and the verdict), which run no gate; the nightly workflow still has exactly one.
+    // The count is still an exact pin: an extra or missing `run:` step fails owns() (control below).
+    for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 5], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
       const workflow = readFileSync(join(HERE, "../../.github/workflows", file), "utf8");
       const owns = (text) => new RegExp(`^    timeout-minutes: ${total}$`, "m").test(text)
         && text.includes(`bash scripts/mac/ci-host-verification.sh ${pin} ${admission} ${work} <<'CI_CHAIN'`)
@@ -1894,7 +1896,8 @@ git() {
         && text.includes("          pnpm install --frozen-lockfile") && text.includes("          bash scripts/mac/free-test-port.sh || exit $?")
         && text.includes("        if: always()") && text.includes("uses: actions/upload-artifact@");
       ok(`CI ${file} puts the complete heavy chain in one owning step with separate admission/work bounds`, owns(workflow)
-        && !owns(workflow.replace("bash scripts/mac/ci-host-verification.sh", "bash unguarded.sh")));
+        && !owns(workflow.replace("bash scripts/mac/ci-host-verification.sh", "bash unguarded.sh"))
+        && !owns(`${workflow}\n      - name: planted\n        run: echo unguarded\n`));
     }
   });
 
@@ -1905,7 +1908,7 @@ git() {
     const draftStep = agg.indexOf("if: github.event.pull_request.draft");
     ok("draft: the pull_request trigger names ready_for_review (marking ready starts the Mac check)",
       /types: \[opened, synchronize, reopened, ready_for_review\]/.test(text) && !/converted_to_draft/.test(text));
-    ok("draft: the slices skip drafts", /^    if: github\.event_name == 'pull_request' && !github\.event\.pull_request\.draft$/m.test(slices));
+    ok("draft: the slices skip drafts", /^    if: \$\{\{ !cancelled\(\) && github\.event_name == 'pull_request' && !github\.event\.pull_request\.draft && needs\.pr-mac-scope\.outputs\.sensitive != 'false' \}\}$/m.test(slices));
     ok("draft: the aggregate still RUNS on a draft (a skipped required check reads as passing)",
       /^    if: always\(\) && github\.event_name == 'pull_request'$/m.test(agg) && !/^    if:.*draft/m.test(agg));
     ok("draft: the aggregate's FIRST step fails a draft, before any verdict step",
@@ -2123,7 +2126,7 @@ git() {
       && agg.includes("pattern: mac-pr-slice-record-${{ github.run_id }}-*") && agg.includes("merge-multiple: false"));
     ok("slices: the aggregate keeps the check's exact name, runs after any slice outcome, and passes the slice jobs' result in",
       agg.includes("\n    name: PR — Mac-only checks (full-clone provenance, preflight on macOS)\n") && agg.includes("\n    if: always() && github.event_name == 'pull_request'\n")
-      && agg.includes("\n    needs: pr-mac-slices\n") && agg.includes("SLICE_JOBS_RESULT: ${{ needs.pr-mac-slices.result }}")
+      && agg.includes("\n    needs: [pr-mac-scope, pr-mac-slices]\n") && agg.includes("SLICE_JOBS_RESULT: ${{ needs.pr-mac-slices.result }}")
       && agg.includes('node scripts/preflight.mjs --aggregate slices --slices 4 --jobs-result "$SLICE_JOBS_RESULT"') && agg.includes("PREFLIGHT_PR_HEAD: ${{ github.event.pull_request.head.sha }}")
       && !agg.includes("ci-host-verification") && !/--slice /.test(agg) && (workflow.match(/name: PR — Mac-only checks/g) ?? []).length === 1);
     ok("slices: every slice executes on macOS; only the gate-free aggregate runs on Linux",

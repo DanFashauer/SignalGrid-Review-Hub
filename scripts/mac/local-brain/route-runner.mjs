@@ -303,6 +303,8 @@ function selectRoute({ table, repo, head, executors, reviewLane = "local-claude"
   // A read-only kind changes no files, so pass 3's proof would be refused after three passes of
   // work (#2176). Refuse it before the decision/Cloud completeness check so the specific reason is reported.
   if (READ_ONLY_KINDS.has(task.kind)) return hand(`read-only ${task.kind} has no proof-policy path yet`, "an explicit read-only proof path in proof-policy.mjs", { task: task.id, route });
+  // A kind the local publication route refuses (SAFETY_MACHINERY) is never built here and then refused at publish: hand it to the cloud lane before any pass runs, with or without cloud coding.
+  if (route.localPublishable !== true) return hand(`kind ${JSON.stringify(task.kind)} is not locally publishable`, "the cloud lane builds it (label cloud:build); the local brain route refuses SAFETY_MACHINERY at publish", { task: task.id, route, who: "cloud lane" });
   if (route.complete !== true) return hand("pass 1 is missing: requires a Bonsai decision and authorized Cloud coding", "an available Bonsai decision executor and configured cloud-build within existing public-source and sharing grants", { task: task.id, route });
   if (!restoring && typeof executors?.[route.decision.lane] !== "function") return hand("Bonsai decision executor is missing", "the configured decision-only local executor", { task: task.id, route });
   const source = { repository: repo, head, taskId: task.id, scope: task.scope, taskSha256: digest(task) };

@@ -15,7 +15,11 @@
 //   - passes 2 and 3 retain distinct local session lanes; pass 4 retains Cloud final review;
 //   - a missing local decision prerequisite or authorized Cloud coder is incomplete;
 //     neither is silently replaced and Bonsai never becomes the implementation fallback;
-//   - an owner-gated kind is marked so, and is never landed by a lane.
+//   - an owner-gated kind is marked so, and is never landed by a lane;
+//   - a kind that is not locally publishable (its change is SAFETY_MACHINERY, which the local
+//     brain's publication route refuses, scripts/mac/brain-proposal-pr.mjs) keeps pass 1 on the
+//     cloud-build lane but is never complete for the local runner, with or without cloud
+//     coding: it is handed to the cloud lane, never built locally and then refused at publish.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +47,8 @@ export function resolveRoute(table, kind, { reviewLane = "local-claude", unavail
   }
   // Fail closed: a gate that is present but not the boolean false is an unknown, so it is owner-gated.
   const ownerGated = Object.hasOwn(entry, "ownerGated") && entry.ownerGated !== false;
+  // Fail closed: only an absent field or the boolean true is locally publishable; any other value is an unknown.
+  const localPublishable = !Object.hasOwn(entry, "localPublishable") || entry.localPublishable === true;
   const up = table.unavailableTierResolvesTo ?? "judgment";
   let tierName = Object.hasOwn(table.tiers ?? {}, entry.tier) ? entry.tier : up;
   if (unavailableTiers.includes(tierName)) tierName = up;
@@ -81,8 +87,10 @@ export function resolveRoute(table, kind, { reviewLane = "local-claude", unavail
     pending: false,
     refused: false,
     // Complete only when every stage has somewhere to run; a missing stage is reported, never folded in.
-    complete: bonsai && cloud,
+    complete: bonsai && cloud && localPublishable,
     offloaded: cloud,
+    localPublishable,
+    ...(localPublishable ? {} : { handTo: "cloud lane", why: "the kind is not locally publishable (its change is SAFETY_MACHINERY, refused by the local brain publication route); build it on the cloud lane" }),
     decision: { pass: 1, phase: "decision", lane: "local-llm", model: "bonsai", effort: "max", missing: !bonsai, does: "intake, scoped plan and routing decisions only; no implementation edits" },
     tier: tierName,
     ownerGated,
@@ -90,7 +98,7 @@ export function resolveRoute(table, kind, { reviewLane = "local-claude", unavail
     skills: [...(entry.skills ?? [])],
     validators: [...(entry.validators ?? [])],
     passes: [
-      { pass: 1, lane: CLOUD_BUILD_LANE, tier: tierName, claudeModel: tier.model, effort: tier.effort, missing: !(bonsai && cloud), offloaded: true, does: "Cloud implementation within existing public-source and sharing grants" },
+      { pass: 1, lane: CLOUD_BUILD_LANE, tier: tierName, claudeModel: tier.model, effort: tier.effort, missing: !(bonsai && cloud && localPublishable), offloaded: true, does: "Cloud implementation within existing public-source and sharing grants" },
       { pass: 2, lane: reviewLane, tier: reviewTierName, model: modelFor(reviewLane, reviewTier), effort: reviewTier.effort, does: "review the first artifact and record findings" },
       { pass: 3, lane: validateLane, tier: tierName, model: modelFor(validateLane, tier), effort: tier.effort, does: "run the real checks and consume pass 2 findings", validators: [...(entry.validators ?? [])] },
       // The final review is a review: it runs on the review tier like pass 2, never on the task tier. The cloud

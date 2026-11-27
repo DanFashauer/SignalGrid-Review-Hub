@@ -47,6 +47,10 @@ const X_GAP = 150;
 const Y_GAP = 100;
 const MARGIN = 60;
 
+/** Plain code-unit comparison (not localeCompare): identical on every runtime and locale. */
+const bySpaceId = (a: GraphNodeInput, b: GraphNodeInput): number =>
+  a.spaceId < b.spaceId ? -1 : a.spaceId > b.spaceId ? 1 : 0;
+
 /**
  * A classic leaf-counting tree layout: each leaf claims the next integer
  * column; each parent centers over its children's columns; depth (by
@@ -61,9 +65,10 @@ export function layoutFacilityGraph(nodes: readonly GraphNodeInput[]): GraphLayo
     list.push(n);
     childrenOf.set(n.parentId, list);
   }
+  for (const list of childrenOf.values()) list.sort(bySpaceId);
   // Roots: parentId null, or parentId pointing outside this node set (so a
   // partial/filtered graph still lays out instead of silently dropping nodes).
-  const roots = nodes.filter((n) => n.parentId === null || !byId.has(n.parentId));
+  const roots = nodes.filter((n) => n.parentId === null || !byId.has(n.parentId)).sort(bySpaceId);
 
   const columnOf = new Map<string, number>();
   const depthOf = new Map<string, number>();
@@ -86,9 +91,9 @@ export function layoutFacilityGraph(nodes: readonly GraphNodeInput[]): GraphLayo
   // A parentId cycle (a self-parent, a↔b, …) has no root to descend from, and
   // neither has anything hanging under it. Rather than silently dropping those
   // nodes, place each one as a flat root after the normal trees, in input
-  // order: the valid trees above keep their exact coordinates, and no
+  // spaceId order: the valid trees above keep their exact coordinates, and no
   // recursion enters the cycle, so it cannot loop.
-  for (const n of nodes) {
+  for (const n of [...nodes].sort(bySpaceId)) {
     if (columnOf.has(n.spaceId)) continue;
     depthOf.set(n.spaceId, 0);
     columnOf.set(n.spaceId, nextColumn++);

@@ -13,12 +13,27 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 
 /**
+ * `preflight.mjs --list-steps` output -> the step array. The list is ONE JSON line, but it is not always
+ * the only line: off linux-x64 (so on every Mac) preflight first prints "ℹ native web build unavailable
+ * on <target> …". Parsing the whole output crashed this suite on the hosted macOS slices and nowhere
+ * else. The list is the LAST line that starts with "["; no such line, or one that is not an array of
+ * steps, throws.
+ */
+export function parseStepListing(text) {
+  const line = String(text ?? "").split("\n").map((l) => l.trim()).filter((l) => l.startsWith("[")).pop();
+  if (line === undefined) throw new Error("preflight --list-steps printed no step list");
+  const steps = JSON.parse(line);
+  if (!Array.isArray(steps)) throw new Error("preflight --list-steps did not print an array");
+  return steps;
+}
+
+/**
  * STEPS `cmd` (from `node scripts/preflight.mjs --list-steps`), the scripts a `pnpm run` step names in
  * package.json, and their static imports, transitively. A workspace package that is imported, or named
  * by `pnpm --filter`, is returned whole as a `dirs` prefix. Throws on any failure: the caller fails closed.
  */
 export function deriveExecuted(root) {
-  const steps = JSON.parse(execFileSync(process.execPath, ["scripts/preflight.mjs", "--list-steps"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 120000 }));
+  const steps = parseStepListing(execFileSync(process.execPath, ["scripts/preflight.mjs", "--list-steps"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 120000 }));
   if (!Array.isArray(steps) || steps.length === 0) throw new Error("no preflight steps");
   const readJson = (rel) => JSON.parse(readFileSync(join(root, rel), "utf8"));
   const rootPkg = readJson("package.json");

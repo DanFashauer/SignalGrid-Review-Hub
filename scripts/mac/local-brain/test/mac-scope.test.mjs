@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyMacScope as rawClassify, decide as rawDecide, exemptPattern, EXEMPT, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE } from "../../mac-scope.mjs";
-import { deriveExecuted } from "./support/derive-executed.mjs";
+import { deriveExecuted, parseStepListing } from "./support/derive-executed.mjs";
 
 // A real checkout always tracks files; an EMPTY list is refused, so fixtures carry a neutral one.
 const TRACKED = ["docs/__fixture__.md"];
@@ -560,4 +560,14 @@ test("an unknown or missing status, a path listed twice, a dot-directory and a n
   // controls: the ordinary forms stay not applicable
   for (const status of ["added", "modified", "removed", "changed"]) assert.equal(judge([{ filename: "docs/a.md", status }]).sensitive, false, status);
   assert.equal(judge([f("docs/a.md"), f("docs/b.md")]).sensitive, false);
+});
+
+test("the step listing is read from its JSON line, past the info line preflight prints on a Mac", () => {
+  const list = JSON.stringify([{ name: "a", cmd: ["node", "x.mjs"] }]);
+  const onMac = `ℹ native web build unavailable on darwin-arm64 — only the linux-x64 binaries are installed\n\n${list}`;
+  assert.throws(() => JSON.parse(onMac), SyntaxError, "control: the whole output is not JSON, which is what crashed the suite on macOS");
+  assert.deepEqual(parseStepListing(onMac), JSON.parse(list));
+  assert.deepEqual(parseStepListing(`${list}\n`), JSON.parse(list));
+  for (const bad of ["", "ℹ native web build unavailable\n", "{}", null]) assert.throws(() => parseStepListing(bad), /no step list/);
+  assert.throws(() => parseStepListing("[not json"), SyntaxError);
 });

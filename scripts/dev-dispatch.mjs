@@ -14,7 +14,7 @@ const LOCAL_SIGNALS = [
   { re: /\b(demo|demos|walkthrough|investor|partner|pitch)\b/, why: "a demo you'll show or watch" },
   { re: /\b(see|watch|look at|visual|ui|screen|browser|render)\b/, why: "you need to see it live" },
   { re: /\b(iterate|tweak|fiddle|fast loop|quick edit|tight loop)\b/, why: "fast local iteration" },
-  { re: /\b(secret|credential|local env|private key)\b|(^|[\s\w])\.env\b/, why: "touches local secrets" },
+  { re: /\b(secret|credential|local env|private key)\b|(^|[\s\w/"'(])\.env\b/, why: "touches local secrets" },
 ];
 
 const CLOUD_SIGNALS = [

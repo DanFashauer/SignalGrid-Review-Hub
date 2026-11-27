@@ -96,6 +96,7 @@ test("an allocation failure closes every socket this call created, once", async 
 test("repeated collision is bounded, rejects, and closes every socket once", async () => {
   const made = fakeNet(Array.from({ length: 1000 }, () => 12345));
   await assert.rejects(freeE2ePorts({ E2E_API_PORT: "12345" }));
-  assert.ok(made.length < 1000, `allocation attempts must be bounded, made ${made.length}`);
+  // The allocator's own bound is missing.length * 8 + 8; with six variables that is 56.
+  assert.ok(made.length <= 56, `allocation attempts must be bounded at 56, made ${made.length}`);
   assert.ok(made.every((s) => s.closes === 1));
 });

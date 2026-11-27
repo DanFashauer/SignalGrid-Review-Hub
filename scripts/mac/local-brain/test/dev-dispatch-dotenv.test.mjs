@@ -41,6 +41,23 @@ test('.env.local-style names match', () => {
   assert.equal(r.lines[1], `  · ${SECRETS}`);
 });
 
+// A `.env` named by path or in quotes is the same file: `apps/api/.env` is how it is usually written.
+for (const task of ['edit apps/api/.env', 'update ./.env', 'change ".env" now', "change '.env' now", 'the file (.env) changed']) {
+  test(`${JSON.stringify(task)} routes LOCAL with the secrets reason`, () => {
+    const r = dispatch(task);
+    assert.equal(r.lines[0], '→ LOCAL');
+    assert.equal(r.lines[1], `  · ${SECRETS}`);
+  });
+}
+
+// Words that merely contain "env" after a dot are not the file.
+for (const task of ['tune the foo.envelope shape', 'configure .envoy sidecar']) {
+  test(`${JSON.stringify(task)} is not a secrets signal`, () => {
+    const r = dispatch(task);
+    assert.ok(!r.lines.some((l) => l.includes(SECRETS)), r.lines.join('\n'));
+  });
+}
+
 test('config.env keeps matching', () => {
   const r = dispatch('change config.env');
   assert.equal(r.lines[0], '→ LOCAL');

@@ -42,7 +42,9 @@ export function resolveRoute(table, kind, { reviewLane = "local-claude", unavail
     return { kind: String(kind), gap: true, route: table.fallback?.route ?? "capability-gap", steps: [...(table.fallback?.steps ?? [])] };
   }
   // Fail closed: a gate that is present but not the boolean false is an unknown, so it is owner-gated.
-  const ownerGated = Object.hasOwn(entry, "ownerGated") && entry.ownerGated !== false;
+  // `in`, not hasOwn: a gate that reaches the entry through its prototype is still a gate. Only an absent
+  // property or the boolean false leaves the kind lane-landable.
+  const ownerGated = entry !== null && typeof entry === "object" && "ownerGated" in entry && entry.ownerGated !== false;
   const up = table.unavailableTierResolvesTo ?? "judgment";
   let tierName = Object.hasOwn(table.tiers ?? {}, entry.tier) ? entry.tier : up;
   if (unavailableTiers.includes(tierName)) tierName = up;

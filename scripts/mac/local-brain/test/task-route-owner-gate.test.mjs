@@ -46,3 +46,20 @@ test('absent ownerGated is not owner-gated', () => {
   assert.equal(r.ownerGated, false);
   assert.equal(pass4(r), 'final review of the final head; DR-037 landing');
 });
+
+// A gate inherited through the prototype is still a gate: reading only own properties would loosen it.
+for (const [label, value] of [['true', true], ['"yes"', 'yes']]) {
+  test(`inherited ownerGated ${label} resolves as owner-gated`, () => {
+    const table = baseTable();
+    table.kinds.sample = Object.assign(Object.create({ ownerGated: value }), { tier: 'build', role: 'tester', skills: [], validators: [] });
+    const r = resolveRoute(table, 'sample');
+    assert.equal(r.ownerGated, true);
+    assert.equal(pass4(r), 'final review of the final head; owner merges');
+  });
+}
+
+test('inherited ownerGated false is not owner-gated', () => {
+  const table = baseTable();
+  table.kinds.sample = Object.assign(Object.create({ ownerGated: false }), { tier: 'build', role: 'tester', skills: [], validators: [] });
+  assert.equal(resolveRoute(table, 'sample').ownerGated, false);
+});

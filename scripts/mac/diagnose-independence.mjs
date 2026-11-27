@@ -249,14 +249,14 @@ export function diagnose({ repoRoot, home = homedir(), env = process.env, now = 
   // 7. the measurements behind line 5, so a "critical" can be told apart from a rule that misreads a healthy host
   const hn = runner(process.execPath, [join(repoRoot, "scripts/mac/host-health.mjs")]);
   lines.push(hostNumbersLine(hn.ok ? hn.stdout : ""));
-  // 8. when a code window holds mainline, what the brain says about that window's job (read-only GETs, loopback only)
+  // 8. the last code window (held or released) and what the brain says about its job and its own state (read-only GETs, loopback only)
   try {
     const subj = runner("git", ["-C", repoRoot, "log", "-1", "--format=%ct %s", "origin/lane/merge-hold"]);
     const m = subj.ok && subj.status === 0 ? /^(\d{9,11}) (HOLD|RELEASE)\b.*?#(\d{1,7}) ([0-9a-f]{24})\b/.exec(subj.stdout.trim()) : null;
     if (!m) lines.push("window=unreadable (no hold subject with an issue number and a window id)");
     else {
       lines.push(`window=${m[2]} issue=${m[3]} age-minutes=${Math.round((now / 1000 - Number(m[1])) / 60)}`);
-      if (m[2] === "HOLD") {
+      {
         const replies = ["/api/brain", "/api/jobs", "/api/coordinator", "/api/queue", "/api/status"].map((path) => {
           const r = runner("curl", ["-q", "-s", "-f", "--noproxy", "*", "--max-filesize", "8000000", "-m", "3", `http://127.0.0.1:8765${path}`]);
           return [path.replace(/[^a-z]/g, "-"), r.ok && r.status === 0 ? r.stdout : null];

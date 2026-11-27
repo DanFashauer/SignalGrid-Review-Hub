@@ -809,7 +809,27 @@ if [ "$DRY" = "0" ]; then
   # shellcheck source=/dev/null
   . "$_verify_helper" || { rm -f "$_verify_helper"; SG_VERIFY_LOCK_REASON="mainline host verification helper could not load"; defer_host_verification; exit 1; }
   rm -f "$_verify_helper"
-  if ! sg_host_verify_acquire "$HOME/Library/Caches/signalgrid/host-verification.lock"; then
+  # Bounded ordinary admission, the same helper call publication uses: build-tick.sh takes this lock
+  # on the same 300 s launchd interval, so a single attempt can lose to a chain that frees it seconds
+  # later. Only "held by another chain" is waited on. The bound is fixed and checked here (1-90 s,
+  # the helper's ceiling): a bad value defers without any attempt rather than waiting forever or
+  # silently becoming a single attempt. A sourced helper without the bounded function also defers;
+  # there is no fallback admission. Once acquired, the lock is held exactly as long as before.
+  SIM_ADMISSION_WAIT_SEC=90
+  case "$SIM_ADMISSION_WAIT_SEC" in
+    [1-9]|[1-8][0-9]|90) _sim_bound_ok=1 ;;
+    *) _sim_bound_ok=0 ;;
+  esac
+  if [ "$_sim_bound_ok" != "1" ]; then
+    SG_VERIFY_LOCK_REASON="invalid sim admission bound"; _sim_admitted=0
+  elif ! declare -F sg_host_verify_acquire_bounded >/dev/null; then
+    SG_VERIFY_LOCK_REASON="mainline host verification helper has no bounded admission"; _sim_admitted=0
+  elif sg_host_verify_acquire_bounded "$HOME/Library/Caches/signalgrid/host-verification.lock" "$SIM_ADMISSION_WAIT_SEC"; then
+    _sim_admitted=1
+  else
+    _sim_admitted=0
+  fi
+  if [ "$_sim_admitted" != "1" ]; then
     RESULT="deferred: $SG_VERIFY_LOCK_REASON; sim requests and objective evaluation not run"
     say "$RESULT"
     SIM_HOST_DEFERRED=1
@@ -1029,7 +1049,7 @@ cd "$EXECUTION_ROOT" || { say "execution root unavailable; publication held"; ex
 # Metadata runs without the heavy host. Each new CLI has its own ordinary admission.
 PUBLISH_MAX="${SIGNALGRID_PUBLISH_MAX:-1}"
 # The two publication acquisitions wait a bounded time for ordinary admission, then defer as before.
-# Fixed, not configurable: every other host acquisition in this tick keeps its single attempt.
+# Fixed, not configurable, like the sim/objective admission bound (SIM_ADMISSION_WAIT_SEC) above.
 PUBLISH_ADMISSION_WAIT_SEC=90
 _pub_state="${SIGNALGRID_BRAIN_PUBLICATION_STATE:-$HOME/.local/state/signalgrid/brain-publications}"
 brain_publication_step() {

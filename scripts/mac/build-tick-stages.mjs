@@ -1885,16 +1885,31 @@ git() {
     const pin = "24eff86a940099e0725d474d1d5520bfbc71d368";
     // runSteps: the PR workflow has the one owning heavy step (run by each slice) and the
     // aggregate's two steps (the draft refusal and the verdict), which run no gate; the nightly workflow still has exactly one.
+    // The one run step allowed outside the owning step: the read-only diagnosis (lane=diagnose of
+    // the harness workflow), matched as an exact line. It takes no host reservation on purpose — a
+    // held reservation is what it reports — and it may appear at most once, in that file only. Any
+    // other run step still counts as a heavy step and must be the owning one.
+    const READ_ONLY_RUN = "        run: node scripts/mac/diagnose-independence.mjs";
+    const runLines = (text) => text.split("\n").filter((l) => /^ {8}run:/.test(l));
+    const heavyRuns = (text) => runLines(text).filter((l) => l !== READ_ONLY_RUN).length;
+    const readOnlyRuns = (text) => runLines(text).filter((l) => l === READ_ONLY_RUN).length;
     for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 3], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
       const workflow = readFileSync(join(HERE, "../../.github/workflows", file), "utf8");
       const owns = (text) => new RegExp(`^    timeout-minutes: ${total}$`, "m").test(text)
         && text.includes(`bash scripts/mac/ci-host-verification.sh ${pin} ${admission} ${work} <<'CI_CHAIN'`)
         && (text.match(/ci-host-verification\.sh /g) ?? []).length === 1
-        && !/^ {8}timeout-minutes:/m.test(text) && (text.match(/^ {8}run:/gm) ?? []).length === runSteps
+        && !/^ {8}timeout-minutes:/m.test(text) && heavyRuns(text) === runSteps && readOnlyRuns(text) <= (file === "mac-runner-harness.yml" ? 1 : 0)
         && text.includes("          pnpm install --frozen-lockfile") && text.includes("          bash scripts/mac/free-test-port.sh || exit $?")
         && text.includes("        if: always()") && text.includes("uses: actions/upload-artifact@");
       ok(`CI ${file} puts the complete heavy chain in one owning step with separate admission/work bounds`, owns(workflow)
         && !owns(workflow.replace("bash scripts/mac/ci-host-verification.sh", "bash unguarded.sh")));
+      // The read-only allowance is exact: the same step with any other command, a second copy of it,
+      // or the allowed line in the other workflow, is an unguarded step and is refused.
+      ok(`CI ${file} refuses any run step outside the owning step except the one exact read-only diagnosis line`,
+        !owns(workflow + "\n        run: bash anything-else.sh\n")
+        && !owns(workflow + "\n" + READ_ONLY_RUN + " --and-more\n")
+        && !owns(workflow + "\n" + READ_ONLY_RUN + "\n" + READ_ONLY_RUN + "\n")
+        && (file === "mac-runner-harness.yml" ? readOnlyRuns(workflow) === 1 : !owns(workflow + "\n" + READ_ONLY_RUN + "\n")));
     }
   });
 

@@ -16,8 +16,9 @@ import { PRESSURE_FREE_PCT } from "../mac/host-health.mjs";
 
 const isPosInt = (n) => Number.isSafeInteger(n) && n > 0;
 // A catalog entry is read through its OWN enumerable properties only: a field inherited through the prototype
-// (a polluted Object.prototype, or Object.create(entry)) is not something the committed table states.
-const ownEntry = (e) => (e && typeof e === "object" && !Array.isArray(e) ? { ...e } : e);
+// (a polluted Object.prototype, or Object.create(entry)) is not something the committed table states. The copy
+// has no prototype, so a field the entry does not state reads as undefined whatever Object.prototype carries.
+const ownEntry = (e) => (e && typeof e === "object" && !Array.isArray(e) ? Object.assign(Object.create(null), e) : e);
 
 /** A host reading ({ freePct, memBytes }, scripts/mac/host-health.mjs measure) as bytes, or null when either figure is unreadable. */
 export function hostMemoryFrom(reading) {

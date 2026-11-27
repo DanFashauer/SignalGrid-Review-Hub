@@ -295,3 +295,17 @@ test('only OWN properties of a catalog entry are read: a prototype-only entry is
   assert.equal(selectLocalModel({ estimate: SMALL, tier: 'build', models: [partial], safety: 0.6, host: HOST }).model, null);
   assert.ok(catalogProblems([inherited]).length > 0, 'the catalog shape check also refuses a prototype-only entry');
 });
+
+// A field the entry does not state must not arrive from a polluted Object.prototype.
+test('a polluted Object.prototype cannot supply a missing residentBytes', () => {
+  const picked = CATALOG.find((e) => sel({ models: [e] }).model === e.id);
+  assert.ok(picked, 'control: the fixture catalog has an entry that fits on its own');
+  const { residentBytes, ...withoutResident } = picked;
+  assert.equal(sel({ models: [withoutResident] }).model, null, 'control: without residentBytes it never fits');
+  Object.prototype.residentBytes = residentBytes;
+  try {
+    assert.equal(sel({ models: [withoutResident] }).model, null);
+  } finally {
+    delete Object.prototype.residentBytes;
+  }
+});

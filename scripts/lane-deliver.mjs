@@ -728,7 +728,7 @@ console.log(`  worktree    ${wt} @ ${base} (origin/${MAINLINE})`);
   // steward_pending, and the one serial Cloud steward lands it outside a window.
   // The hold is still read, for the operator's line only; it decides nothing.
   const hold = mergeHold(wt);
-  console.log(`  auto-merge  not armed — the Cloud steward lands this PR outside a Mac window (merge hold now: ${hold.held ? "HELD" : hold.expired ? "open (EXPIRED HOLD, no RELEASE)" : "open"} — ${hold.why})`);
+  console.log(`  auto-merge  not armed — the Cloud steward lands this PR outside a Mac window (merge hold now: ${hold.stale ? "HELD (STALE HOLD, no `until`, never expires; waiting for RELEASE or the owner)" : hold.held ? "HELD" : hold.expired ? "open (EXPIRED HOLD, no RELEASE)" : "open"} — ${hold.why})`);
   if (hold.raiseHand) console.log(`  raise-hand  pnpm run hand:raise -- --doing ${JSON.stringify(hold.raiseHand.doing)} --blocked ${JSON.stringify(hold.raiseHand.blocked)} --need ${JSON.stringify(hold.raiseHand.need)} --who "mac lane"`);
 
   // ── 7. wake the other lane: a comment on the standing mailbox PR ────────────

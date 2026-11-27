@@ -367,7 +367,7 @@ control("SIGNALGRID_MERGE_HOLD=1 holds without any ref", { lane: "cloud" }, (f) 
   } catch (e) { failed++; console.error(`FAIL ${name}: ${e.message}`); }
 }
 {
-  const name = "mergeHoldState lease (#2637): live holds, expired opens as EXPIRED with a raised hand, every doubt stays held";
+  const name = "mergeHoldState lease (#2637): explicit until expires as EXPIRED with a raised hand, no-until is held forever (stale raises a hand), every doubt stays held";
   try {
     const { mergeHoldState, MERGE_HOLD_LEASE_MS } = await import("./lib/merge-hold.mjs");
     const S = "b".repeat(40), ls = { code: 0, out: `${S}\trefs/heads/lane/merge-hold\n` };
@@ -401,11 +401,25 @@ control("SIGNALGRID_MERGE_HOLD=1 holds without any ref", { lane: "cloud" }, (f) 
     assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(61), NaN).held, true, "unreadable commit time → held");
     assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(61), null).held, true);
     assert.equal(mergeHoldState({ env: {}, lsRemote: ls, subjectOf: () => "HOLD until 2026-11-26T11:00:00Z x", now: far }).held, true, "no commitTimeOf supplied → held");
-    // legacy HOLD with no until: capped at 90 min from commit time, only when the commit time is sane
-    assert.equal(st("HOLD Mac proof #2481 START", at(89)).held, true);
-    r = st("HOLD Mac proof #2481 START", at(91)); assert.equal(r.held, false); assert.equal(r.expired, true); assert.match(r.why, /legacy/);
-    assert.equal(st("HOLD Mac proof #2481 START", far, NaN).held, true, "legacy with unreadable commit time → held");
-    assert.equal(st("HOLD Mac proof #2481 START", at(91), at(120)).held, true, "legacy with future commit time → held");
+    // HOLD with no until (every real hold): NEVER opens by lease. Held forever; past commit+90 min it is also stale + raises a hand.
+    r = st("HOLD Mac proof #2481 START", at(89)); assert.equal(r.held, true); assert.equal(r.stale, undefined); assert.equal(r.raiseHand, undefined);
+    r = st("HOLD Mac proof #2481 START", at(91)); assert.equal(r.held, true); assert.equal(r.stale, true); assert.equal(r.expired, undefined);
+    assert.equal(r.raiseHand.who, "mac lane"); assert.match(r.why, /STALE HOLD, still HELD/);
+    r = st("HOLD automatic Mac window #2690 146d", at(179 + 1)); assert.equal(r.held, true, "a 179-minute real window is still held");
+    r = st("HOLD automatic Mac window #2690 146d", at(100000)); assert.equal(r.held, true, "no until: held however late"); assert.equal(r.stale, true);
+    assert.equal(st("HOLD Mac proof #2481 START", far, NaN).held, true, "no-until with unreadable commit time → held");
+    assert.equal(st("HOLD Mac proof #2481 START", far, NaN).stale, undefined, "unreadable commit time cannot be called stale");
+    assert.equal(st("HOLD Mac proof #2481 START", at(91), at(120)).held, true, "no-until with future commit time → held");
+    // out-of-range numbers are unreadable, never a throw
+    for (const bad of [1e16, -1e16, 8.64e15 + 1]) {
+      assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(61), bad).held, true, `commit ${bad} → held`);
+      assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", bad).held, true, `now ${bad} → held`);
+      assert.equal(st("HOLD Mac proof", at(61), bad).held, true);
+    }
+    // an impossible calendar date fails closed instead of rolling over
+    for (const d of ["2027-02-29T10:30:00Z", "2026-04-31T10:30:00Z", "2026-13-01T10:30:00Z", "2026-11-26T24:30:00Z", "2026-11-26T10:30:00+25:00"])
+      { r = st(`HOLD until ${d} x`, far); assert.equal(r.held, true, `${d} → held`); assert.equal(r.expired, undefined); }
+    assert.equal(st("HOLD until 2028-02-29T10:30:00Z x", Date.parse("2028-02-29T11:00:00Z"), Date.parse("2028-02-29T10:00:00Z")).expired, true, "a real leap day is accepted");
     // the other states are unchanged by a clock
     assert.equal(st("wip", far).held, true); assert.equal(st("HOLDING", far).held, true);
     assert.equal(st("RELEASED-ish", far).held, true);
@@ -416,6 +430,19 @@ control("SIGNALGRID_MERGE_HOLD=1 holds without any ref", { lane: "cloud" }, (f) 
     passed++; console.log(`PASS ${name}`);
   } catch (e) { failed++; console.error(`FAIL ${name}: ${e.message}`); }
 }
+control("a no-until HOLD on the real ref past 90 minutes reads HELD (STALE) with a raise-hand line, never open", { lane: "cloud" }, (f) => {
+  const remote = join(f.root, "remote.git");
+  const tree = f.git(["rev-parse", `${f.base}^{tree}`], remote);
+  const old = "2020-01-01T00:00:00Z";
+  const c = spawnSync("git", ["--git-dir", remote, "-c", "user.name=Hold fixture", "-c", "user.email=hold@example.invalid", "commit-tree", tree, "-p", f.base, "-m", "HOLD automatic Mac window #2690 146d"],
+    { encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: old, GIT_AUTHOR_DATE: old } });
+  assert.equal(c.status, 0, c.stderr);
+  f.git(["update-ref", "refs/heads/lane/merge-hold", c.stdout.trim()], remote);
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  assert.equal(autoArmed(f), false);
+  assert.match(r.stdout, /merge hold now: HELD \(STALE HOLD, no `until`, never expires; waiting for RELEASE or the owner\) — .*STALE HOLD, still HELD/);
+  assert.match(r.stdout, /raise-hand {2}pnpm run hand:raise .*--who "mac lane"/);
+});
 control("an expired HOLD on the real ref reads open-EXPIRED with a raise-hand line, never HELD or released", { lane: "cloud" }, (f) => {
   const remote = join(f.root, "remote.git");
   const tree = f.git(["rev-parse", `${f.base}^{tree}`], remote);

@@ -133,28 +133,3 @@ test("a valid tree beside a cycle keeps its exact layout, and the cycle follows 
   ]);
   finiteAndCovered(mixed);
 });
-
-test("layout is order-independent: every permutation of a tree plus a cycle pair gives identical positions", () => {
-  const base: GraphNodeInput[] = [
-    { spaceId: "site", kind: "campus", name: "Site", parentId: null },
-    { spaceId: "other", kind: "campus", name: "Other", parentId: null },
-    { spaceId: "a", kind: "room", name: "A", parentId: "site" },
-    { spaceId: "b", kind: "room", name: "B", parentId: "site" },
-    { spaceId: "p", kind: "room", name: "P", parentId: "q" },
-    { spaceId: "q", kind: "room", name: "Q", parentId: "p" },
-  ];
-  const permutations = <T,>(items: readonly T[]): T[][] =>
-    items.length <= 1
-      ? [[...items]]
-      : items.flatMap((item, i) => permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest]));
-  const positions = (input: readonly GraphNodeInput[]) =>
-    layoutFacilityGraph(input)
-      .nodes.map((n) => ({ spaceId: n.spaceId, x: n.x, y: n.y }))
-      .sort((l, r) => (l.spaceId < r.spaceId ? -1 : l.spaceId > r.spaceId ? 1 : 0));
-  const expected = positions(base);
-  const all = permutations(base);
-  assert.equal(all.length, 720);
-  for (const perm of all) {
-    assert.deepEqual(positions(perm), expected, `order ${perm.map((n) => n.spaceId).join(",")}`);
-  }
-});

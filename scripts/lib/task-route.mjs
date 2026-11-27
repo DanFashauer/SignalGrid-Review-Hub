@@ -41,6 +41,8 @@ export function resolveRoute(table, kind, { reviewLane = "local-claude", unavail
   if (!entry) {
     return { kind: String(kind), gap: true, route: table.fallback?.route ?? "capability-gap", steps: [...(table.fallback?.steps ?? [])] };
   }
+  // Fail closed: a gate that is present but not the boolean false is an unknown, so it is owner-gated.
+  const ownerGated = Object.hasOwn(entry, "ownerGated") && entry.ownerGated !== false;
   const up = table.unavailableTierResolvesTo ?? "judgment";
   let tierName = Object.hasOwn(table.tiers ?? {}, entry.tier) ? entry.tier : up;
   if (unavailableTiers.includes(tierName)) tierName = up;
@@ -83,7 +85,7 @@ export function resolveRoute(table, kind, { reviewLane = "local-claude", unavail
     offloaded: cloud,
     decision: { pass: 1, phase: "decision", lane: "local-llm", model: "bonsai", effort: "max", missing: !bonsai, does: "intake, scoped plan and routing decisions only; no implementation edits" },
     tier: tierName,
-    ownerGated: entry.ownerGated === true,
+    ownerGated,
     role: entry.role,
     skills: [...(entry.skills ?? [])],
     validators: [...(entry.validators ?? [])],
@@ -94,7 +96,7 @@ export function resolveRoute(table, kind, { reviewLane = "local-claude", unavail
       // The final review is a review: it runs on the review tier like pass 2, never on the task tier. The cloud
       // final lane may be a Claude or a Codex executor, so the Claude family is named as claudeModel; a Codex
       // executor picks its own model and takes only the effort.
-      { pass: 4, lane: "cloud-final", tier: reviewTierName, claudeModel: reviewTier.model, effort: reviewTier.effort, does: entry.ownerGated === true ? "final review of the final head; owner merges" : "final review of the final head; DR-037 landing" },
+      { pass: 4, lane: "cloud-final", tier: reviewTierName, claudeModel: reviewTier.model, effort: reviewTier.effort, does: ownerGated ? "final review of the final head; owner merges" : "final review of the final head; DR-037 landing" },
     ],
   };
 }

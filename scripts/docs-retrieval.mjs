@@ -10,7 +10,7 @@
 // It reads ONLY tracked markdown under `docs/`, enumerated by `git ls-files`, so an untracked
 // draft or a scratch file can never enter the index. It writes NOTHING inside this repository:
 // the venv, the index, the embedding model and the manifest all live under `LIGHTRAG_DIR`
-// (default `~/signalgrid-lightrag/key-free`, a subdirectory of the store convention DR-038
+// (default `~/SignalGrid-Local-AI/signalgrid-lightrag/key-free`, a subdirectory of the store convention DR-038
 // set for the Mac lane's graph-mode install, which this never shares an index with), and an
 // in-tree path is refused before a directory is created —
 // `provenance.workingTreeClean` in `artifacts/sim-results/*.json` counts UNTRACKED files, so one
@@ -37,7 +37,7 @@ import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
-const DIR = resolve(process.env.LIGHTRAG_DIR ?? `${process.env.HOME}/signalgrid-lightrag/key-free`);
+const DIR = resolve(process.env.LIGHTRAG_DIR ?? `${process.env.HOME}/SignalGrid-Local-AI/signalgrid-lightrag/key-free`);
 const VENV_PY = `${DIR}/venv/bin/python`;
 const WORKER = `${ROOT}/scripts/lib/docs-retrieval.py`;
 const INDEX = `${DIR}/index`;

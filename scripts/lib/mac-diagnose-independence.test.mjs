@@ -117,11 +117,54 @@ test("the open window's job is reported coarsely: tokens and state words, never 
   const job = lines.find((l) => l.startsWith("window-job in -api-brain:"));
   assert.match(job, /status=review/);
   assert.match(job, /attempts=2/);
-  assert.match(job, /blocked_reason="no admitted \?Users\?x coding capacity"/);
+  assert.match(job, /blocked_reason="no admitted <x> coding capacity"/);
+  assert.match(job, /updated_at=2026-11-27T17:20:00Z/);
   assert.match(job, /worktree=<text 15>/);
   assert.match(job, /prompt=<text 17>/);
   assert.ok(lines.every((l) => !l.includes("/Users") && !l.includes("private")));
   assert.ok(lines.includes("brain-endpoint -api-jobs=no-reply"));
   assert.ok(lines.includes("brain-endpoint -api-x=unparseable"));
   assert.deepEqual(windowJobLines([["-a", JSON.stringify({ a: 1 })]], { windowId: id, issue: 2690 }).at(-1), "window-job in -a: not found");
+});
+
+const ghp = "ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
+const hex64 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const leakFixture = () => {
+  const id = "146d4883be3e49170dbc1762";
+  return { id, reply: JSON.stringify({
+    coordinator: {
+      active_job: { id, issue: 2690, status: "review", blocked_reason: "waiting for host free 41% attempts 2 at /Users/dfashauer/p", error: `Authorization: Bearer ${ghp} rejected`,
+        token: ghp, api_key: "sk-ant-api03-abc", sha256: hex64, value: hex64, message: "/Users/dfashauer/secret/notes.md", user: "dfashauer", host: "dans-mac.local", repo: "dfashauer/signalgrid", owner_email: "dan@example.com",
+        Meeting_with_Dr_Smith: "yes", link: "https://github.com/dfashauer/private/pull/1", short_token: ghp.slice(0, 40), updated_at: "2026-11-27T17:20:00Z", attempts: 2 },
+    },
+    background: { state: "idle", note: "Dr Smith patient file", reason: `deadbeef ${hex64} ${ghp}` },
+    engine: { status: "ok", detail: { reason: "free text that must not show", stage: "running" } },
+    background_events: [{ at: "2026-11-27T17:00:00Z", kind: "tick", message: `ran /Users/dfashauer/x with ${ghp} ok 3 times`, user: "dfashauer" }],
+  }) };
+};
+const LEAKS = [ghp, ghp.slice(0, 40), "sk-ant", hex64, "Bearer", "/Users", "dfashauer", "dans-mac", "example.com", "Meeting_with_Dr_Smith", "Dr Smith", "github.com", "signalgrid", "secret", "notes.md", "must not show"];
+
+test("a crafted reply leaks no token, hash, path, identity, key name or free text, while the plain facts still print", () => {
+  const { id, reply } = leakFixture();
+  const lines = windowJobLines([["-api-brain", reply]], { windowId: id, issue: 2690 });
+  const all = lines.join("\n");
+  for (const bad of LEAKS) assert.ok(!all.includes(bad), `leaked ${bad}:\n${all}`);
+  assert.ok(!lines.some((l) => /[A-Za-z0-9]{25,}/.test(l.replace(id, ""))), "no long identifier-shaped run survives");
+  const job = lines.find((l) => l.startsWith("window-job in -api-brain:"));
+  assert.match(job, /status=review/);
+  assert.match(job, /attempts=2/);
+  assert.match(job, /updated_at=2026-11-27T17:20:00Z/);
+  assert.match(job, /blocked_reason="waiting for host free 41% attempts 2 at <x>"/);
+  assert.match(job, /error="<x> <x> <x> rejected"/);
+  assert.match(job, /<key>=yes/);
+  assert.ok(lines.some((l) => l.includes("brain-state -api-brain.background_events[]: at=2026-11-27T17:00:00Z kind=tick message=\"ran <x> with <x> ok 3 times\"")));
+  assert.ok(lines.some((l) => /api-brain\.engine: detail\.reason=<text 28> detail\.stage=running status=ok/.test(l)));
+  assert.ok(!lines.some((l) => /detail\.reason="/.test(l)), "a fixed subtree never shows reason text");
+});
+
+test("mutant guard: the credential-prefix refusal is what keeps a short token from printing", () => {
+  // A word-shaped credential must not pass as a state word or a reason token.
+  const lines = windowJobLines([["-a", JSON.stringify({ issue: 2690, a: "sk-abcdefghij", b: "ghp_abcdefghijk", status: "sk-lowercase-word" })]], { issue: 2690 });
+  const all = lines.join("\n");
+  assert.ok(!all.includes("sk-abcdefghij") && !all.includes("ghp_abcdefghijk") && !all.includes("sk-lowercase-word"), all);
 });

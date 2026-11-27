@@ -46,6 +46,32 @@ export const REPO = "DanFashauer/SignalGrid-Review-Hub";
 /** The local brain's read bound for pinned sources, as #2638 states it. */
 export const LOCAL_READ_BOUND_BYTES = 16000;
 export const HOLD_LABELS = Object.freeze(["brain:hold", "owner:hold", "owner:reserved"]);
+/**
+ * FAIL-CLOSED LABEL ALLOWLIST. A signalled issue is offered only if EVERY label it carries is
+ * spelled exactly as one of these; any other label refuses it as "not offered: unrecognized
+ * label". Hold meanings come in spellings nobody can enumerate (on-hold, status:hold,
+ * do-not-build, ...), so the list names what IS understood, not what is feared. Sources — the
+ * labels this repository's own docs and scripts define for the brain → cloud build flow:
+ *   cloud:build      docs/LANE_COORDINATION.md "Cloud issue intake"; scripts/work-queue.mjs cloud-intake
+ *   brain:ready      docs/LANE_COORDINATION.md "Local build"; scripts/work-queue.mjs cloud-intake
+ *   brain:attempt-2  scripts/work-queue.mjs cloud-intake self-test fixture (the non-signal attempt)
+ *   brain:attempt-3  docs/LANE_COORDINATION.md "Cloud issue intake"; scripts/work-queue.mjs cloud-intake
+ *   brain:hold, owner:hold, owner:reserved   docs/LANE_COORDINATION.md (this lister's refusal list);
+ *                    recognised so each raises its own exact hold stop
+ * Not listed, on purpose: brain:attempt-1 (no doc or script defines it), the PR-only `area:*` /
+ * `size:*` labels of .github/workflows/pr-triage.yml, and the status-board labels `raised-hands`
+ * and `scheduled-verification` (their issues are boards, not build tasks). Widen only by naming
+ * the doc or script that defines the label.
+ */
+export const KNOWN_LABELS = Object.freeze(["cloud:build", "brain:ready", "brain:attempt-2", "brain:attempt-3", ...HOLD_LABELS]);
+// C0, DEL, C1 (incl. U+009B CSI), bidi embeddings/overrides/isolates, marks, zero-width and line separators.
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/gu;
+/** Issue-derived text made safe for a terminal and for --json: every control or bidi character becomes a visible `\u{hex}`. */
+export const escapeControls = (s) => String(s).replace(UNSAFE, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+/** Quote raw issue text for a message. NOT an escape: escaping happens once, on the way out (`classifyIssue`). */
+const quote = (s) => `"${String(s).replace(/["\\]/g, "\\$&")}"`;
+// A title that says the issue is held, reserved or already in hand.
+const TITLE_HOLD = /\b(?:on[\s_-]*hold|hold|held|reserved|blocked|do[\s_-]*not[\s_-]*(?:build|merge|start|touch)|wip|in[\s_-]*progress|claimed|paused|parked)\b/i;
 const STOP_LABEL = /^(privacy|permission)[:-]/;
 const STOP_TEXT = /privacy review (?:refused|declined|stopped)|refused publication|permission (?:stop|denied|refused)|publication (?:refused|stopped)/i;
 // Ownership language a lane or Root has used in prose. Conservative on purpose: a false match
@@ -90,10 +116,15 @@ export function holdStops(raw) {
   for (const h of HOLD_LABELS) {
     if (raw === h) out.push(`label ${h}`);
     else if (normLabel(raw) === h || skeleton(raw) === h || distance(skeleton(raw), h) <= 2) {
-      out.push(`not offered: label ${JSON.stringify(raw)} resembles hold label ${h}`);
+      out.push(`not offered: label ${quote(raw)} resembles hold label ${h}`);
     }
   }
   return out;
+}
+
+/** D1: every label not on the allowlist, as a stop. Exact spelling: `Cloud:Build` is not `cloud:build`. Injectable. */
+export function unrecognizedLabels(labels) {
+  return [...new Set(labels)].filter((l) => !KNOWN_LABELS.includes(l)).sort().map((l) => `not offered: unrecognized label ${quote(l)}`);
 }
 
 // ── claim comments ────────────────────────────────────────────────────────────────────────────
@@ -132,7 +163,7 @@ function fields(raw) {
  * Every marker in one comment body. A body that contains the marker prefix but no parsable
  * marker yields { malformed: true }, which holds the issue.
  */
-export function parseMarkers(body) {
+export function parseMarkers(body, { foldCase = true } = {}) {
   if (typeof body !== "string") return { malformed: true, markers: [] };
   const markers = [];
   let malformed = false;
@@ -145,7 +176,10 @@ export function parseMarkers(body) {
       markers.push({ kind: "standdown", issue, session: f.session, winner: Number(f.winner) });
     } else malformed = true;
   }
-  if (!markers.length && body.includes("signalgrid-cloud-build-")) malformed = true;
+  // Anything left that still names the marker family — another letter case, a full-width or
+  // spaced spelling, a broken comment — is a marker this file cannot read, so it holds.
+  const rest = body.replace(MARKER, " ").normalize("NFKC");
+  if (foldCase ? /signalgrid\W*cloud\W*build\W*(?:claim|stand\W*down)/i.test(rest) : !markers.length && body.includes("signalgrid-cloud-build-")) malformed = true;
   return { malformed, markers };
 }
 const stripMarkers = (body) => String(body).replace(MARKER, " ");
@@ -169,7 +203,7 @@ export function resolveClaims(issue, comments, rules = RULES) {
     if (!Number.isSafeInteger(c?.id) || c.id < 1) return { state: "unreadable", why: "a comment has no valid id" };
     if (ids.has(c.id)) return { state: "unreadable", why: `comment id ${c.id} appears twice` };
     ids.add(c.id);
-    const { malformed, markers } = parseMarkers(c.body);
+    const { malformed, markers } = rules.parseMarkers(c.body);
     if (malformed) return { state: "unreadable", why: `comment ${c.id} carries a cloud-build marker that does not parse` };
     for (const m of markers) {
       if (m.issue !== issue) return { state: "unreadable", why: `comment ${c.id} carries a marker for #${m.issue}, not #${issue}` };
@@ -222,9 +256,9 @@ export function readablePull(p) {
     && typeof p.headRef === "string" && p.headRef.length > 0;
 }
 
-/** Open PRs linking an issue: `#N`, `<repo>#N`, the issue URL, or the number in the head branch. Injectable. */
+/** Open PRs linking an issue: `#N`, `<repo>#N`, `GH-N`, the issue URL (web or API), or the number in the head branch. Injectable. */
 export function linkedPulls(issue, pulls, repo = REPO) {
-  const text = new RegExp(`(?:^|[^\\w/])(?:${escape(repo)})?#${issue}(?![0-9])|github\\.com/${escape(repo)}/issues/${issue}(?![0-9])`, "i");
+  const text = new RegExp(`(?:^|[^\\w/])(?:${escape(repo)})?#${issue}(?![0-9])|(?:^|[^\\w-])GH-${issue}(?![0-9])|github\\.com/(?:repos/)?${escape(repo)}/issues/${issue}(?![0-9])`, "i");
   const branch = new RegExp(`(^|[^0-9])${issue}([^0-9]|$)`);
   return pulls.filter((p) => text.test(`${p.title}\n${p.body ?? ""}`) || branch.test(p.headRef)).map((p) => p.number);
 }
@@ -232,7 +266,30 @@ export function linkedPulls(issue, pulls, repo = REPO) {
 // ── classification ────────────────────────────────────────────────────────────────────────────
 
 /** The production decision rules. `classifyIssue` takes them as a parameter so the self-test can plant defects in them. */
-export const RULES = Object.freeze({ holdStops, linkedPulls, orphanStandDowns });
+export const RULES = Object.freeze({ holdStops, linkedPulls, orphanStandDowns, unrecognizedLabels, escapeControls, parseMarkers, titleStops, assigneeStops, bodyMarker, retainedStops });
+
+/** D3: the title is read. A hold, reservation or work-in-progress word refuses. Injectable. */
+export function titleStops(title) {
+  return TITLE_HOLD.test(String(title).normalize("NFKC")) ? [`issue title says hold, reservation or work in progress: ${quote(title)}`] : [];
+}
+/** D3: an assignee is a claim. Injectable. */
+export function assigneeStops(assignees) {
+  return assignees.length ? [`assigned to ${[...assignees].sort().join(", ")} (an assignee is a claim)`] : [];
+}
+/** D3: claim markers live only in comments; one in the body (any case) cannot be resolved. Returns why, or null. Injectable. */
+export function bodyMarker(body, parse = parseMarkers) {
+  const r = parse(body ?? "");
+  return r.malformed || r.markers.length ? "the issue body carries a cloud-build marker; claims are read only from comments" : null;
+}
+/** D3: a retained original attempt, recorded in the title, the body or a comment. Injectable. */
+export function retainedStops(issue) {
+  const out = [];
+  if (RETAINED.test(issue.title)) out.push("original attempt retained readback-only in the issue title (needs a handoff, not a replay)");
+  if (RETAINED.test(issue.body ?? "")) out.push("original attempt retained readback-only in the issue body (needs a handoff, not a replay)");
+  const ids = issue.comments.filter((c) => RETAINED.test(c.body)).map((c) => c.id);
+  if (ids.length) out.push(`original attempt retained readback-only in comment ${ids.join(", ")} (needs a handoff, not a replay)`);
+  return out;
+}
 
 /** Pinned blob sources named in an issue body: [{ sha, path }], this repository only, deduplicated. */
 export function pinnedSources(body, repo = REPO) {
@@ -248,7 +305,9 @@ export function pinnedSources(body, repo = REPO) {
 function readable(issue) {
   return Number.isSafeInteger(issue?.number) && issue.number > 0
     && issue.state === "open"
+    && typeof issue.title === "string"
     && Array.isArray(issue.labels) && issue.labels.every((l) => typeof l === "string" && l.trim())
+    && Array.isArray(issue.assignees) && issue.assignees.every((a) => typeof a === "string" && a.trim())
     && (issue.body === null || typeof issue.body === "string")
     && Array.isArray(issue.comments)
     && issue.comments.every((c) => Number.isSafeInteger(c?.id) && typeof c.body === "string");
@@ -259,7 +318,14 @@ function readable(issue) {
  * { issue, verdict: "candidate", reasons } | { issue, verdict: "refused", reasons, stops } |
  * { issue, verdict: "unreadable", stops } | { issue, verdict: "no-signal" }
  */
-export function classifyIssue(issue, { pulls, sourceSizes = {}, bound = LOCAL_READ_BOUND_BYTES, rules = RULES } = {}) {
+export function classifyIssue(issue, opts = {}) {
+  const esc = (opts.rules ?? RULES).escapeControls;
+  // D2: every string a row carries is issue-derived somewhere, so every one is escaped here, once.
+  const row = classifyRaw(issue, opts);
+  return { ...row, ...(row.reasons ? { reasons: row.reasons.map(esc) } : {}), ...(row.stops ? { stops: row.stops.map(esc) } : {}) };
+}
+
+function classifyRaw(issue, { pulls, sourceSizes = {}, bound = LOCAL_READ_BOUND_BYTES, rules = RULES } = {}) {
   const n = Number.isSafeInteger(issue?.number) ? issue.number : null;
   if (!readable(issue)) return { issue: n, verdict: "unreadable", stops: ["not offered: unreadable"] };
   const labels = new Set(issue.labels.map(normLabel));
@@ -279,10 +345,16 @@ export function classifyIssue(issue, { pulls, sourceSizes = {}, bound = LOCAL_RE
     return { issue: n, verdict: "unreadable", reasons: unique, stops: ["not offered: unreadable (the open PR list is not in the stated shape)"] };
   }
 
+  const marker = rules.bodyMarker(issue.body, rules.parseMarkers);
+  if (marker) return { issue: n, verdict: "unreadable", reasons: unique, stops: [`not offered: unreadable (${marker})`] };
+
   const stops = [];
+  stops.push(...rules.unrecognizedLabels(issue.labels));
   for (const raw of [...issue.labels].sort()) stops.push(...rules.holdStops(raw));
   for (const l of [...labels].sort()) if (STOP_LABEL.test(l)) stops.push(`privacy or permission stop: label ${l}`);
-  const texts = [issue.body ?? "", ...issue.comments.map((c) => c.body)];
+  stops.push(...rules.titleStops(issue.title));
+  stops.push(...rules.assigneeStops(issue.assignees));
+  const texts = [issue.title, issue.body ?? "", ...issue.comments.map((c) => c.body)];
   if (texts.some((t) => STOP_TEXT.test(t))) stops.push("privacy or permission stop recorded in the issue");
   const prs = rules.linkedPulls(n, pulls);
   if (prs.length) stops.push(`open PR already linked: ${prs.map((p) => `#${p}`).join(", ")}`);
@@ -290,11 +362,11 @@ export function classifyIssue(issue, { pulls, sourceSizes = {}, bound = LOCAL_RE
   if (claims.state === "unreadable") return { issue: n, verdict: "unreadable", reasons: unique, stops: [`not offered: unreadable (${claims.why})`] };
   if (claims.state === "held") stops.push(`held: ${claims.why}`);
   if (claims.state === "claimed") stops.push(`claimed by comment ${claims.winner.commentId} (session ${claims.winner.session})`);
+  if (PROSE_CLAIM.test(issue.title)) stops.push("prior claim or handling stated in the issue title (read it)");
   if (PROSE_CLAIM.test(issue.body ?? "")) stops.push("prior claim or handling stated in the issue body (read it)");
   const prose = issue.comments.filter((c) => PROSE_CLAIM.test(stripMarkers(c.body))).map((c) => c.id);
   if (prose.length) stops.push(`prior claim or handling stated in comment ${prose.join(", ")} (read it)`);
-  const retained = issue.comments.filter((c) => RETAINED.test(c.body)).map((c) => c.id);
-  if (retained.length) stops.push(`original attempt retained readback-only in comment ${retained.join(", ")} (needs a handoff, not a replay)`);
+  stops.push(...rules.retainedStops(issue));
   return stops.length ? { issue: n, verdict: "refused", reasons: unique, stops } : { issue: n, verdict: "candidate", reasons: unique };
 }
 
@@ -328,8 +400,11 @@ export function render(q) {
     "  A candidate is NOT authorized to build: whether a label alone authorizes a cloud build is an open owner decision (#2638)."];
   for (const c of q.candidates) lines.push(`  candidate #${c.issue}: ${c.reasons.join("; ")}`);
   for (const r of q.refused) lines.push(`  refused   #${r.issue ?? "?"}: ${r.stops.join("; ")}${r.reasons ? ` [signal: ${r.reasons.join("; ")}]` : ""}`);
-  return lines.join("\n");
+  return lines.map(escapeControls).join("\n");
 }
+
+/** --json output: every string escaped, whatever produced it. */
+export const toJson = (q) => JSON.stringify(q, (_, v) => (typeof v === "string" ? escapeControls(v) : v), 2);
 
 /** 0 clean, 3 when any listed issue is unreadable, 2 when the data itself was refused. */
 export const exitCodeFor = (q) => (!q.ok ? 2 : q.unreadable > 0 ? 3 : 0);
@@ -348,26 +423,38 @@ function sizeOf(sha, path) {
   return r.status === 0 && /^\d+\s*$/.test(r.stdout) ? Number(r.stdout) : null;
 }
 
-export function fetchLive() {
-  const rows = gh(`repos/${REPO}/issues?state=open&per_page=100`).filter((i) => !Object.hasOwn(i, "pull_request"));
-  const pulls = gh(`repos/${REPO}/pulls?state=open&per_page=100`).map((p) => ({ number: p.number, title: p.title, body: p.body ?? null, headRef: p.head?.ref }));
+/**
+ * REST rows → the snapshot shape. Pure but for the two injected readers. D5: a row whose
+ * `labels` or `assignees` is not an array becomes an issue `classifyIssue` reads as unreadable
+ * (exit 3 for that issue); it never throws and never hides the rest of the list.
+ */
+const restLabelNames = (i) => (Array.isArray(i?.labels) ? i.labels.map((l) => l?.name) : null);
+export function fromRest({ issues, pulls }, { commentsFor, sizeOf: size, labelNames = restLabelNames }) {
+  if (!Array.isArray(issues) || !Array.isArray(pulls)) throw new Error("the issue or pull list is not an array");
+  const pullRows = pulls.map((p) => ({ number: p?.number, title: p?.title, body: p?.body ?? null, headRef: p?.head?.ref }));
   const sourceSizes = {};
-  const issues = rows.map((i) => {
-    const labels = (i.labels ?? []).map((l) => l?.name);
-    const norm = labels.map((l) => (typeof l === "string" ? normLabel(l) : ""));
-    const signal = norm.includes("cloud:build") || norm.includes("brain:ready");
+  const rows = issues.filter((i) => !(i && typeof i === "object" && Object.hasOwn(i, "pull_request"))).map((i) => {
+    const labels = labelNames(i);
+    const assignees = Array.isArray(i?.assignees) ? i.assignees.map((a) => a?.login) : null;
+    const norm = Array.isArray(labels) ? labels.map((l) => (typeof l === "string" ? normLabel(l) : "")) : [];
     let comments = [];
-    if (signal) {
+    if (!Array.isArray(labels)) comments = null;
+    else if (norm.includes("cloud:build") || norm.includes("brain:ready")) {
       // Fetch whenever the issue carries a signal: a missing or non-integer count is unreadable, not zero.
       if (!Number.isSafeInteger(i.comments)) comments = null;
       else {
-        try { comments = gh(`repos/${REPO}/issues/${i.number}/comments?per_page=100`).map((c) => ({ id: c.id, body: c.body })); } catch { comments = null; }
+        try { comments = commentsFor(i.number).map((c) => ({ id: c?.id, body: c?.body })); } catch { comments = null; }
       }
     }
-    if (norm.includes("brain:ready")) for (const s of pinnedSources(i.body)) sourceSizes[`${s.sha}:${s.path}`] ??= sizeOf(s.sha, s.path);
-    return { number: i.number, state: i.state, labels, body: i.body ?? null, comments };
+    if (norm.includes("brain:ready")) for (const s of pinnedSources(i?.body)) sourceSizes[`${s.sha}:${s.path}`] ??= size(s.sha, s.path);
+    return { number: i?.number, state: i?.state, title: i?.title, labels, assignees, body: i?.body ?? null, comments };
   });
-  return { repository: REPO, issues, pulls, sourceSizes };
+  return { repository: REPO, issues: rows, pulls: pullRows, sourceSizes };
+}
+
+export function fetchLive() {
+  return fromRest({ issues: gh(`repos/${REPO}/issues?state=open&per_page=100`), pulls: gh(`repos/${REPO}/pulls?state=open&per_page=100`) },
+    { commentsFor: (n) => gh(`repos/${REPO}/issues/${n}/comments?per_page=100`), sizeOf });
 }
 
 // ── self-test with planted defects ────────────────────────────────────────────────────────────
@@ -375,7 +462,7 @@ export function fetchLive() {
 const B = "a".repeat(40);
 const C = "b".repeat(40);
 const pull = (number, title, headRef, body = "") => ({ number, title, body, headRef });
-const open = (number, labels, extra = {}) => ({ number, state: "open", labels, body: "", comments: [], ...extra });
+const open = (number, labels, extra = {}) => ({ number, state: "open", title: "t", labels, assignees: [], body: "", comments: [], ...extra });
 const fixture = () => ({
   repository: REPO,
   pulls: [
@@ -383,6 +470,9 @@ const fixture = () => ({
     pull(901, "t", "claude/build-13-y"),
     pull(902, "t", "claude/z", `Closes https://github.com/${REPO}/issues/29`),
     pull(903, "t", "claude/w", `${REPO}#30`),
+    pull(904, "t", "claude/v", "Closes GH-57"),
+    pull(905, "t", "claude/u", `see https://api.github.com/repos/${REPO}/issues/58`),
+    pull(906, "t", "claude/q", "GH-590 and gh-5900"),
   ],
   sourceSizes: { [`${B}:scripts/preflight.mjs`]: 119000, [`${B}:lib/small.ts`]: 100, [`${B}:docs/big.md`]: 20000, [`${B}:docs/unknown.md`]: null },
   issues: [
@@ -421,6 +511,23 @@ const fixture = () => ({
       { id: 14, body: formatClaimComment({ issue: 41, session: "s-a", base: B }) },
       { id: 15, body: formatClaimComment({ issue: 41, session: "s-a", base: C }) }] }),
     open(42, ["cloud:build"], { state: "closed" }),
+    open(43, ["cloud:build", "owner:hold-pending"]),
+    open(44, ["cloud:build", "on-hold"]),
+    open(45, ["cloud:build", "status:hold"]),
+    open(46, ["cloud:build", "do-not-build"]),
+    open(47, ["cloud:build", "in-progress"]),
+    open(48, ["cloud:build", "privacy"]),
+    open(49, ["cloud:build", "permission_denied"]),
+    open(50, ["cloud:build", "x\u001b[31my", "a\u009bb", "\u202eevil", "privacy:\u001b]0;t\u0007"], { comments: [{ id: 16, body: "fine" }] }),
+    open(51, ["cloud:build"], { body: formatClaimComment({ issue: 51, session: "s-a", base: B }) }),
+    open(52, ["cloud:build"], { body: "The original job is readback-only; no replay." }),
+    open(53, ["cloud:build"], { title: "[ON HOLD] wire the connector" }),
+    open(54, ["cloud:build"], { assignees: ["someone"] }),
+    open(55, ["cloud:build"], { comments: [{ id: 17, body: `<!-- SignalGrid-Cloud-Build-Claim/v1 issue=55 session=s-a base=${B} -->` }] }),
+    open(56, ["cloud:build"], { title: undefined }),
+    open(57, ["cloud:build"]),
+    open(58, ["cloud:build"]),
+    open(59, ["cloud:build"], { assignees: undefined }),
     { number: "x", state: "open", labels: ["cloud:build"], body: "", comments: [] },
   ],
 });
@@ -465,7 +572,44 @@ function suite(opts = {}) {
   check("#41 two claims from one session not offered", rowOf(q, 41).verdict === "unreadable" && stopsOf(q, 41).includes("session s-a has more than one claim"));
   check("#42 closed issue not offered", rowOf(q, 42).verdict === "unreadable");
   check("issue without a number not offered", q.refused.some((r) => r.issue === null && r.verdict === "unreadable"));
-  check("unreadable count is 6", q.unreadable === 6);
+  check("unreadable count is 10", q.unreadable === 10);
+  // D1: a label not on the allowlist refuses, whatever it means
+  for (const [n, l] of [[43, "owner:hold-pending"], [44, "on-hold"], [45, "status:hold"], [46, "do-not-build"], [47, "in-progress"], [48, "privacy"], [49, "permission_denied"]]) {
+    check(`#${n} ${l} not offered: unrecognized label`, rowOf(q, n).verdict === "refused" && stopsOf(q, n).includes(`not offered: unrecognized label "${l}"`));
+  }
+  check("#31 Cloud:Build is not the allowlisted spelling", stopsOf(q, 31).includes('not offered: unrecognized label "Cloud:Build"'));
+  // D2: no control or bidi character reaches the terminal or --json
+  const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
+  check("#50 refused for its unrecognized labels", rowOf(q, 50).verdict === "refused" && stopsOf(q, 50).includes("unrecognized label"));
+  check("render carries no control or bidi character", !render(q).split("\n").some((l) => CONTROL.test(l)));
+  check("--json carries no control or bidi character", !CONTROL.test(JSON.stringify(q, null, 2).replace(/\n/g, "")));
+  check("#50 escapes are visible", stopsOf(q, 50).includes("\\u{1b}") && stopsOf(q, 50).includes("\\u{9b}") && stopsOf(q, 50).includes("\\u{202e}"));
+  // D3: body, title, assignees and marker case are read
+  check("#51 claim marker in the body not offered", rowOf(q, 51).verdict === "unreadable" && stopsOf(q, 51).includes("issue body carries a cloud-build marker"));
+  check("#52 readback-only body refused", stopsOf(q, 52).includes("original attempt retained readback-only in the issue body"));
+  check("#53 hold title refused", stopsOf(q, 53).includes("issue title says hold"));
+  check("#54 assigned issue refused", stopsOf(q, 54).includes("assigned to someone"));
+  check("#55 marker in another letter case not offered", rowOf(q, 55).verdict === "unreadable" && stopsOf(q, 55).includes("does not parse"));
+  check("#56 issue without a title not offered", rowOf(q, 56).verdict === "unreadable");
+  check("#59 issue without assignees not offered", rowOf(q, 59).verdict === "unreadable");
+  // D4: GH-N and the API issue URL link a pull
+  check("#57 refused for its GH-N-linked PR", stopsOf(q, 57).includes("open PR already linked: #904"));
+  check("#58 refused for its API-URL-linked PR", stopsOf(q, 58).includes("open PR already linked: #905"));
+  check("GH-590 / gh-5900 do not link #59", !stopsOf(q, 59).includes("#906") && JSON.stringify(linkedPulls(59, [pull(906, "t", "x", "GH-590 and gh-5900")])) === "[]");
+  // D5: a live row of the wrong shape is unreadable for that issue alone, never a thrown error
+  let live;
+  try {
+    live = (activeFromRest ?? fromRest)({
+      issues: [{ number: 7, state: "open", title: "t", labels: { name: "cloud:build" }, assignees: [], body: "", comments: 0 },
+        { number: 8, state: "open", title: "t", labels: [{ name: "cloud:build" }], assignees: [{ login: "x" }], body: "", comments: 0 },
+        { number: 9, state: "open", title: "t", labels: "cloud:build", assignees: [], body: "", comments: 0 }],
+      pulls: [],
+    }, { commentsFor: () => [], sizeOf: () => null });
+  } catch (e) { live = { threw: String(e?.message ?? e) }; }
+  const lq = live?.threw ? { ok: false } : bq(live, opts);
+  check("non-array labels in a live row do not throw", !live?.threw);
+  check("non-array labels make that issue unreadable (exit 3)", lq.ok && rowOf(lq, 7).verdict === "unreadable" && rowOf(lq, 9).verdict === "unreadable" && exitCodeFor(lq) === 3);
+  check("live assignees are read as logins", lq.ok && stopsOf(lq, 8).includes("assigned to x"));
   check("#23 privacy label stop", stopsOf(q, 23).includes("privacy or permission stop: label privacy:stop"));
   check("#24 recorded privacy stop", stopsOf(q, 24).includes("privacy or permission stop recorded in the issue"));
   check("#25 prose claim", stopsOf(q, 25).includes("prior claim or handling stated in comment 8"));
@@ -545,6 +689,19 @@ const DEFECTS = {
   "rule: linked PR by #N only": () => ({ rules: { ...RULES, linkedPulls: (n, pulls) => pulls.filter((p) => new RegExp(`#${n}(?![0-9])`).test(p.title)).map((p) => p.number) } }),
   "rule: linked PR ignored entirely": () => ({ rules: { ...RULES, linkedPulls: () => [] } }),
   "rule: stand-down without its claim ignored": () => ({ rules: { ...RULES, orphanStandDowns: () => [] } }),
+  "D1 rule: unrecognized labels allowed": () => ({ rules: { ...RULES, unrecognizedLabels: () => [] } }),
+  "D2 rule: issue text printed unescaped": () => ({ rules: { ...RULES, escapeControls: (x) => String(x) } }),
+  "D3 rule: issue title ignored": () => ({ rules: { ...RULES, titleStops: () => [] } }),
+  "D3 rule: assignees ignored": () => ({ rules: { ...RULES, assigneeStops: () => [] } }),
+  "D3 rule: markers in the body ignored": () => ({ rules: { ...RULES, bodyMarker: () => null } }),
+  "D3 rule: readback-only read in comments only": () => ({ rules: { ...RULES, retainedStops: (i) => retainedStops({ ...i, title: "", body: "" }) } }),
+  "D3 rule: marker matched case-sensitively": () => ({ rules: { ...RULES, parseMarkers: (b) => parseMarkers(b, { foldCase: false }) } }),
+  "D4 rule: linked PR without GH-N or the API URL": () => ({ rules: { ...RULES, linkedPulls: (n, pulls) => {
+    const text = new RegExp(`(?:^|[^\\w/])(?:${escape(REPO)})?#${n}(?![0-9])|github\\.com/${escape(REPO)}/issues/${n}(?![0-9])`, "i");
+    const branch = new RegExp(`(^|[^0-9])${n}([^0-9]|$)`);
+    return pulls.filter((p) => text.test(`${p.title}\n${p.body ?? ""}`) || branch.test(p.headRef)).map((p) => p.number);
+  } } }),
+  "D5 live rows: labels mapped without a shape check": () => ({ fromRest: (d, o) => fromRest(d, { ...o, labelNames: (i) => (i.labels ?? []).map((l) => l?.name) }) }),
 };
 
 function runWithDefect(defect) {
@@ -556,11 +713,12 @@ function runWithDefect(defect) {
     const inInput = (a, b) => (pos.get(a.issue) ?? 0) - (pos.get(b.issue) ?? 0);
     return { ...q, candidates: [...q.candidates].sort(inInput), refused: [...q.refused].sort(inInput) };
   };
-  return suiteWith(wrapped);
+  return suiteWith(wrapped, defect.fromRest);
 }
 // The suite runs against an injected queue builder so a defect can wrap it.
 let activeBuild = null;
-function suiteWith(build) { activeBuild = build; try { return suite(); } finally { activeBuild = null; } }
+let activeFromRest = null;
+function suiteWith(build, rest = null) { activeBuild = build; activeFromRest = rest; try { return suite(); } finally { activeBuild = null; activeFromRest = null; } }
 
 export function selfTest() {
   const out = [];
@@ -588,11 +746,11 @@ function main(argv) {
   try {
     snapshot = i >= 0 ? JSON.parse(readFileSync(argv[i + 1], "utf8")) : fetchLive();
   } catch (e) {
-    console.error(`cloud-build-queue: could not read the issue data (${String(e.message ?? e).slice(0, 200)}); nothing listed`);
+    console.error(`cloud-build-queue: could not read the issue data (${escapeControls(String(e?.message ?? e).slice(0, 200))}); nothing listed`);
     return 2;
   }
   const q = buildQueue(snapshot);
-  console.log(argv.includes("--json") ? JSON.stringify(q, null, 2) : render(q));
+  console.log(argv.includes("--json") ? toJson(q) : render(q));
   return exitCodeFor(q);
 }
 

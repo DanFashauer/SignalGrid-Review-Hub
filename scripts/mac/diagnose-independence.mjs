@@ -12,8 +12,8 @@
 //   hostlock       who else holds the host-verification lock, and for how long
 //   host           the same verdict build-tick.sh requires to read exactly "host=ok"
 //   brain          the local brain's own status: reachable or not, its coordinator's counts, and
-//   host-numbers   the free-memory percent, swap and Chrome figures behind the host verdict (numbers only)
 //                  the first 60 characters of the reason it gives for being blocked
+//   host-numbers   the free-memory percent, swap and Chrome figures behind the host verdict (numbers only)
 //
 // It writes nothing, starts nothing, stops nothing and changes no setting. The output goes into
 // a CI log, so it is fixed words, public commit ids and repository script basenames only: never

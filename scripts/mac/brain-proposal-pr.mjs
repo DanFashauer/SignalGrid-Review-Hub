@@ -58,19 +58,23 @@ const PRIVATE_VAULT_COMMENT = /%%/;
 // nested array or a printf-style %%. ts/tsx/js/jsx/mjs/cjs: web, api and scripts. py: scripts and
 // tooling. sh: shell and launchd. swift/kt: the native apps. Deliberately NOT included: json, yaml,
 // html, xml, csv, svg, toml, log (data and markup that carry free text), md/mdx/txt (prose), and
-// anything unlisted. The LAST extension decides: note.md.ts is source, x.ts.md is prose.
+// anything unlisted. The LAST extension must be a source extension AND no inner extension may be
+// md, mdx or txt: x.ts.md and notes.md.ts and x.txt.py are all prose.
 const SOURCE_EXTENSIONS = new Set(["ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "sh", "swift", "kt"]);
-// Residual cost of the narrowing, stated plainly: a [[Private note]] or %%comment%% typed inside a
-// source file (for example in a code comment) is no longer caught by this screen. The path, key and
-// .obsidian screens still apply to every file. One narrow rule stays on for source: a [[...]] whose
-// content has a | alias or # heading separator and no code punctuation reads as a note link.
+// Residual cost of the narrowing, stated plainly: ANY [[...]] or %% typed inside a source file (for
+// example in a code comment) passes this screen. Only an alias or heading link, [[...|...]] or
+// [[...#...]], is still caught, and only when its content contains none of the code punctuation in
+// the class below. The path, key and .obsidian screens still apply to every file.
 const SOURCE_NOTE_LINK = /\[\[[^\]\[\r\n{}()<>;=,"'`$:+*\/\\&!?@%^~]*[|#][^\]\[\r\n{}()<>;=,"'`$:+*\/\\&!?@%^~]*\]\]/;
 /** True only for a plain string path whose last extension is a known source extension, both as written and once normalized. */
+const PROSE_EXTENSIONS = new Set(["md", "mdx", "txt"]);
 function isSourcePath(path) {
   if (typeof path !== "string" || !path.length) return false;
   return [path, privacyText(path)].every((name) => {
     const base = name.split(/[/\\]/).pop(), dot = base.lastIndexOf(".");
-    return dot > 0 && SOURCE_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+    if (dot <= 0 || !SOURCE_EXTENSIONS.has(base.slice(dot + 1).toLowerCase())) return false;
+    // Inner extensions: everything between the first and the last dot.
+    return !base.slice(0, dot).split(".").slice(1).some((ext) => PROSE_EXTENSIONS.has(ext.toLowerCase()));
   });
 }
 const PRIVATE_DIRECTORY = /^(?:\.obsidian|\.trash|vaults?|private-notes)$/i;
@@ -721,7 +725,7 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
     need(admission&&equal(admission,storedAdmission)&&admission.execution_mode===MODE&&admission.phase==='dispatched'&&
          admission.job===job&&admission.job_sha256===request.job_sha256&&admission.request_sha256===requestSHA&&admission.review_kind===kind&&
          admission.worker_uid===process.getuid()&&admission.account_sha256===profile.account_sha256&&hex(admission.prompt_sha256)&&
-         hex(admission.ticket_id)&&!tickets.has(admission.ticket_id)&&admission.usage?.provider===system&&(system==='codex'?admission.usage.stand_in_for===undefined:admission.usage.stand_in_for==='codex')&&
+         hex(admission.ticket_id)&&!tickets.has(admission.ticket_id)&&admission.usage?.provider===system&&!Object.hasOwn(admission.usage,'__proto__')&&(system==='codex'?!('stand_in_for' in admission.usage):admission.usage.stand_in_for==='codex')&&
          admission.usage.transport==='subscription_cli'&&admission.usage.attempted===true&&admission.usage.credit_usage_allowed===false,
          'Original shared-budget Native admission differs');
     tickets.add(admission.ticket_id);
@@ -1467,6 +1471,90 @@ for(const [name,dir,body] of [['a copy outside the tick runtime directory','Else
     assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
     runtimeCopy(f,dir,body);assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
 
+// Strict-value cases for the recorded stand-in claim and the usage record (#2721 hardening).
+const ADMISSION_REFUSAL=/^Original shared-budget Native admission differs$/;
+for(const [label,value] of [['"Codex" (wrong case)','Codex'],['"claude" (not the stand-in target)','claude'],['the number 1',1],['null',null]])
+  refusedCase('a Claude stage whose stand_in_for is '+label+' is refused',f=>{
+    for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.stand_in_for=value;redispatch(f,kind);}f.save();
+  },ADMISSION_REFUSAL,'claude');
+for(const [label,value] of [['"Codex"','Codex'],['"claude"','claude'],['the number 1',1],['null',null]])
+  refusedCase('a Codex stage whose stand_in_for is '+label+' is refused',f=>{
+    for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.stand_in_for=value;redispatch(f,kind);}f.save();
+  },ADMISSION_REFUSAL);
+// JSON.parse keeps a "__proto__" key as an own data property; it must never stand in for the claim.
+const protoSave=(f)=>{
+  const text=JSON.stringify(canonical(f.packet)).split('"transport":"subscription_cli"').join('"__proto__":{"stand_in_for":"codex"},"transport":"subscription_cli"')+'\n';
+  for(const kind of ['source_review','artifact_review']){
+    const one=JSON.stringify(canonical(f.packet.admissions[kind])).replace('"transport":"subscription_cli"','"__proto__":{"stand_in_for":"codex"},"transport":"subscription_cli"')+'\n';
+    f.write(join(f.attempt,kind,'dispatch.json'),one,0o600);
+  }
+  const ref=f.write(f.path,text);
+  f.write(join(f.attempt,'outcome.json'),{state:'contained-review-written',job:f.job,request_sha256:digest(f.request),clearance_ref:ref,
+    execution_mode:'contained_controller_v1',retry_forbidden:true,public_egress_allowed:false},0o600);
+};
+refusedCase('a Codex stage carrying a __proto__ key in its usage record is refused',f=>{protoSave(f);},ADMISSION_REFUSAL);
+refusedCase('a Claude stage whose stand_in_for is present only as a __proto__ key is refused',f=>{
+  for(const kind of ['source_review','artifact_review'])delete f.packet.admissions[kind].usage.stand_in_for;protoSave(f);
+},ADMISSION_REFUSAL,'claude');
+for(const system of ['codex','claude'])
+  refusedCase('a '+system+' stage with credit usage allowed is refused',f=>{
+    for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.credit_usage_allowed=true;redispatch(f,kind);}f.save();
+  },ADMISSION_REFUSAL,system);
+refusedCase('a Codex content stage backed by a Claude usage row is refused',f=>{
+  for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.provider='claude';redispatch(f,kind);}f.save();
+},ADMISSION_REFUSAL);
+refusedCase('a Claude content stage backed by a Codex usage row is refused',f=>{
+  for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.provider='codex';delete f.packet.admissions[kind].usage.stand_in_for;redispatch(f,kind);}f.save();
+},ADMISSION_REFUSAL,'claude');
+
+// Tick runtime copy: every shape other than <pin checkout>.tick-runtimes/<40 lower-case hex>/<publisher> is refused.
+const PUB_REL=join('scripts','mac','brain-proposal-pr.mjs'),HEX40='a'.repeat(40);
+const copyRefusal=/^Current publisher is not selected$/;
+for(const [name,place] of [
+  ['a look-alike runtime root', home=>join(home,'Hub.tick-runtimes-x',HEX40,PUB_REL)],
+  ['a prefix-extended checkout name', home=>join(home,'Hub2.tick-runtimes',HEX40,PUB_REL)],
+  ['a runtime root beside another directory', home=>join(home,'nested','Hub.tick-runtimes',HEX40,PUB_REL)],
+  ['a different relative path', home=>join(home,'Hub.tick-runtimes',HEX40,'scripts','brain-proposal-pr.mjs')],
+  ['a nested checkout under the version directory', home=>join(home,'Hub.tick-runtimes',HEX40,'Hub',PUB_REL)],
+  ['a nested runtime root', home=>join(home,'Hub.tick-runtimes',HEX40,'Hub.tick-runtimes',HEX40,PUB_REL)],
+  ['a 41-character version', home=>join(home,'Hub.tick-runtimes','a'.repeat(41),PUB_REL)],
+  ['an upper-case version', home=>join(home,'Hub.tick-runtimes','A'.repeat(40),PUB_REL)],
+  ['a non-hex version', home=>join(home,'Hub.tick-runtimes','g'.repeat(40),PUB_REL)]])
+  checkCase(name+' is refused',f=>{
+    assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+    const copyPath=place(f.home),pinPath=join(f.home,'Hub',PUB_REL);
+    for(const q of [pinPath,copyPath])fs.mkdirSync(dirname(q),{recursive:true,mode:0o700});
+    const pin=f.write(pinPath,'// synthetic selected publisher'),copy=f.write(copyPath,'// synthetic selected publisher');
+    f.profile.publisher_ref=pin;f.profile.source_refs.push(pin);f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();
+    f.options.publisherRef=copy;
+    assert.throws(()=>f.read(),e=>{assert.match(String(e.message),copyRefusal);return true;});});
+// String shapes that resolve to the real copy on disk but are not the exact approved spelling.
+for(const [name,spell] of [
+  ['a dot-dot version segment',(p,d)=>d+sep+HEX40+sep+'..'+sep+HEX40+sep+PUB_REL],
+  ['a doubled separator',(p,d)=>d+sep+HEX40+sep+sep+PUB_REL],
+  ['a trailing separator',(p)=>p+sep],
+  ['a dot segment',(p,d)=>d+sep+HEX40+sep+'.'+sep+PUB_REL]])
+  checkCase(name+' is refused',f=>{
+    assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+    const dir=join('Hub.tick-runtimes',HEX40);runtimeCopy(f,dir);
+    f.options.publisherRef={...f.options.publisherRef,path:spell(f.options.publisherRef.path,join(f.home,'Hub.tick-runtimes'))};
+    assert.throws(()=>f.read(),e=>{assert.match(String(e.message),copyRefusal);return true;});});
+checkCase('a runtime copy with the same size but different bytes is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  runtimeCopy(f,join('Hub.tick-runtimes',HEX40),'// synthetic selected publisheR');
+  assert.throws(()=>f.read(),e=>{assert.match(String(e.message),copyRefusal);return true;});});
+checkCase('a runtime copy with a different file mode is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  runtimeCopy(f,join('Hub.tick-runtimes',HEX40));
+  const copy=f.write(f.options.publisherRef.path,'// synthetic selected publisher',0o500);f.options.publisherRef=copy;
+  assert.throws(()=>f.read(),e=>{assert.match(String(e.message),copyRefusal);return true;});});
+checkCase('a runtime copy under a symlinked version directory is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  runtimeCopy(f,join('Hub.tick-runtimes','b'.repeat(40)));
+  const real=join(f.home,'Hub.tick-runtimes','b'.repeat(40)),link=join(f.home,'Hub.tick-runtimes',HEX40);
+  fs.symlinkSync(real,link);f.options.publisherRef={...f.options.publisherRef,path:join(link,PUB_REL)};
+  assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^(Current publisher is not selected|Selected contained source custody differs|Indirect contained controller path)$/);return true;});});
+
 }
 
 async function selfTest() {
@@ -1728,7 +1816,7 @@ process.exit(finding ? 2 : 0);
       const passes = (text, path) => refusalOf(text, path) === null;
       const refusesWith = (text, path, rule) => refusalOf(text, path) === `${BASE_MSG} (${rule})`;
       const pem = "-----BEGIN " + "PRIVATE KEY-----", home = "/Users/fixture/note", aws = "AKIA" + "A".repeat(16);
-      for (const f of ["a.ts", "src/b.tsx", "c.mjs", "d.cjs", "e.js", "f.jsx", "g.py", "h.sh", "i.swift", "j.kt", "K.TS", "note.md.ts"]) {
+      for (const f of ["a.ts", "src/b.tsx", "c.mjs", "d.cjs", "e.js", "f.jsx", "g.py", "h.sh", "i.swift", "j.kt", "K.TS", "note.test.ts"]) {
         check(`(prose/source) nested array literal passes in source ${f}`, passes("return [[...items]];\nconst m = [[1, 2]];\nconst s = [[\"a\", \"b\"]];\n", f));
       }
       check("(prose/source) %% passes in .sh", passes("printf '%%s\\n' x\n", "scripts/a.sh"));
@@ -1760,7 +1848,7 @@ process.exit(finding ? 2 : 0);
       check("(prose/source) known conservative false positive: [[x | y]] with spaces and no code punctuation is refused in source", refusesWith("type T = [[x | y]];", "a.ts", "note-link markup in source"));
       check("(prose/source) a refusal never echoes the matched text or path", ![refusalOf("[[Private note]]", "secret-dir/x.md"), refusalOf(home, "secret-dir/x.ts"), refusalOf(pem, "secret-dir/x.ts")].some((m) => /Private note|secret-dir|fixture|BEGIN/.test(m ?? "")));
       check("(prose/source) refusal keeps the old message as its prefix", (refusalOf("[[Private note]]", "a.md") ?? "").startsWith(BASE_MSG));
-      check("(prose/source) isSourcePath: last extension wins", isSourcePath("note.md.ts") && !isSourcePath("x.ts.md") && !isSourcePath("a") && !isSourcePath(".ts") && !isSourcePath(undefined));
+      check("(prose/source) isSourcePath: last extension must be source and no inner extension may be prose", isSourcePath("note.ts") && isSourcePath("a.test.ts") && isSourcePath("a.b.c.py") && !isSourcePath("note.md.ts") && !isSourcePath("docs/notes.md.ts") && !isSourcePath("x.txt.py") && !isSourcePath("x.MDX.sh") && !isSourcePath("x.mdx.y.ts") && !isSourcePath("x.ts.md") && !isSourcePath("a") && !isSourcePath(".ts") && !isSourcePath(undefined));
       // The committed-export path screens each file by its own path; title, body, commit and path list get the full pattern.
       const ce = join(root, "ce-repo");
       scratchGitOk(root, ["init", "-q", "-b", BASE, ce]);
@@ -1797,6 +1885,13 @@ process.exit(finding ? 2 : 0);
         const del = (() => { try { mkdirSync(join(ce, "src"), { recursive: true }); writeFileSync(join(ce, "src/gone.ts"), "[[1]]\n"); scratchGitOk(ce, ["add", "-A"]); scratchGitOk(ce, ["commit", "-q", "-m", "x"]); const b2 = scratchGitOk(ce, ["rev-parse", "HEAD"]).trim(); scratchGitOk(ce, ["rm", "-q", "src/gone.ts"]); scratchGitOk(ce, ["commit", "-q", "-m", "del"]); return committedExport(ce, b2, ["src/gone.ts"], "t", "b").exports; } catch { return []; } finally { scratchGitOk(ce, ["reset", "-q", "--hard", ceBase]); } })();
         check("(scanner-kind) a deleted path record is written as .prose, even for a source path", del.length > 0 && del.filter((e) => e.source.startsWith("deleted/")).every((e) => e.name.endsWith(".prose")));
         check("(scanner-kind) every qualification case names its kind and the required shapes exist", ["prose-entry-wikilink", "prose-entry-comment", "unsuffixed-entry-wikilink", "source-entry-nested-array", "source-entry-comment-signature", "source-entry-obsidian", "source-entry-home-path", "source-entry-cloud-key", "source-entry-private-key"].every((n) => PRIVATE_SCANNER_CASES[n]) && PRIVATE_SCANNER_CASES["source-entry-nested-array"].file.endsWith(".source") && PRIVATE_SCANNER_CASES["unsuffixed-entry-wikilink"].file === "entry-000001");
+        check("(scanner-kind) the fixed toml carries the source note-link rule and the vault-markup regex verbatim", (() => {
+          const t = readFileSync(join(REPO, "scripts/mac/publication-gitleaks.toml"), "utf8");
+          const block = (id) => t.split("[[rules]]").find((b) => b.includes(`id = "${id}"\n`)) ?? "";
+          return block("publication-source-note-link").includes(`regex = '''${SOURCE_NOTE_LINK.source}'''`) &&
+            block("publication-source-note-link").includes(`path = '''(?:^|[/\\\\])entry-[0-9]{6}\\.source$'''`) &&
+            block("publication-vault-markup").includes(`regex = '''(?i)(?:${PRIVATE_WIKILINK.source}|${PRIVATE_VAULT_COMMENT.source})'''`);
+        })());
         check("(scanner-kind) the fixed toml exempts only an exact .source entry name and keeps .obsidian for all", (() => { const t = readFileSync(join(REPO, "scripts/mac/publication-gitleaks.toml"), "utf8"); const allow = [...t.matchAll(/^paths = \[(.*)\]$/gm)].map((m) => m[1]); return allow.length === 1 && allow[0].includes("entry-[0-9]{6}\\.source$") && !allow[0].includes("prose") && /id = "publication-vault-path"\ndescription = "[^"]*"\nregex = '''\(\?i\)\\\.obsidian/.test(t); })());
       }
     }
@@ -2329,6 +2424,10 @@ fs.unlinkSync("synthetic-history-secret.txt"); git("add","-u","--","synthetic-hi
       prepareCLI.status === 0 && prepareCLI.stdout.split("\n").includes("junreviewed") && !prepareCLI.stdout.includes("jcancel"));
     const listed = await listReview(db);
     check("(*) --list-review names every review build with a worktree and no queued job", listed.includes("jdocs") && listed.includes("jagents") && listed.includes("jempty") && !listed.includes("jqueued"));
+    {
+      const lr = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--list-review", "--not-before", "2026-11-06T16:40:00Z", "--db", db], { encoding: "utf8", timeout: 30000 });
+      check("(list-review) stderr names a job and a reason but never a path", lr.status === 0 && lr.stderr.includes("withheld ") && !lr.stderr.includes(root) && !lr.stderr.includes(tmpdir()) && !/(?:^|[\s'"(])(?:\/|~\/|\.\.?\/)[^\s]*\//.test(lr.stderr.replace(/withheld [A-Za-z0-9_-]+: /g, "")));
+    }
     // (6) publish with a stubbed gh
     const bin = join(root, "bin"), ghLog = join(root, "gh.log"), ghBody = join(root, "actual-gh-body.md"), ghContext = join(root, "gh-context.json"), ghReply = join(root, "gh-reply.txt");
     mkdirSync(bin);

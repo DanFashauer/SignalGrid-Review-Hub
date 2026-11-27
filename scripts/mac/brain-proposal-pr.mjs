@@ -48,6 +48,31 @@ const DEFAULT_DB = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "aut
 const DENY = [/^AGENTS\.md$/, /^CLAUDE\.md$/, /^docs\/DECISION_RECORDS\.md$/, /^\.github\//, /^docs\/PURPOSE\.md$/, /^artifacts\/agent-heartbeats\//];
 const PRIVATE = /[/\\](?:users|home)[/\\]|[a-z]:[/\\]users[/\\]|(?:\$\{?home\}?|%userprofile%|~)[/\\]|library[/\\]mobile\s+documents|icloud~md~obsidian|SignalGrid-Local-AI|brain-state|brain-worktrees|[/\\]private[/\\]|[/\\]var[/\\]folders[/\\]/i;
 const PRIVATE_MARKUP = /\.obsidian(?:[/\\]|$)|\[\[[^\]\[\r\n]{1,240}\]\]|%%/i;
+// PRIVATE_MARKUP stays whole for every path name, title, body, commit and any file whose type is not
+// known. Only the two prose branches (wiki-link, %% comment) are skipped for a file with an explicit,
+// known SOURCE extension, where [[1, 2]] (nested array) and %% (printf, shell) are ordinary code.
+const PRIVATE_VAULT_PATH = /\.obsidian(?:[/\\]|$)/i;
+const PRIVATE_WIKILINK = /\[\[[^\]\[\r\n]{1,240}\]\]/;
+const PRIVATE_VAULT_COMMENT = /%%/;
+// Source-file exemption list: exactly the languages this repository tracks as code that can carry a
+// nested array or a printf-style %%. ts/tsx/js/jsx/mjs/cjs: web, api and scripts. py: scripts and
+// tooling. sh: shell and launchd. swift/kt: the native apps. Deliberately NOT included: json, yaml,
+// html, xml, csv, svg, toml, log (data and markup that carry free text), md/mdx/txt (prose), and
+// anything unlisted. The LAST extension decides: note.md.ts is source, x.ts.md is prose.
+const SOURCE_EXTENSIONS = new Set(["ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "sh", "swift", "kt"]);
+// Residual cost of the narrowing, stated plainly: a [[Private note]] or %%comment%% typed inside a
+// source file (for example in a code comment) is no longer caught by this screen. The path, key and
+// .obsidian screens still apply to every file. One narrow rule stays on for source: a [[...]] whose
+// content has a | alias or # heading separator and no code punctuation reads as a note link.
+const SOURCE_NOTE_LINK = /\[\[[^\]\[\r\n{}()<>;=,"'`$:+*\/\\&!?@%^~]*[|#][^\]\[\r\n{}()<>;=,"'`$:+*\/\\&!?@%^~]*\]\]/;
+/** True only for a plain string path whose last extension is a known source extension, both as written and once normalized. */
+function isSourcePath(path) {
+  if (typeof path !== "string" || !path.length) return false;
+  return [path, privacyText(path)].every((name) => {
+    const base = name.split(/[/\\]/).pop(), dot = base.lastIndexOf(".");
+    return dot > 0 && SOURCE_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+  });
+}
 const PRIVATE_DIRECTORY = /^(?:\.obsidian|\.trash|vaults?|private-notes)$/i;
 const EXECUTION_CONTROL = /^(?:\.git(?:attributes|modules|config)?|\.npmrc|\.pnpmfile\.(?:cjs|mjs|js)|package\.(?:json5?|ya?ml)|pnpm-workspace\.ya?ml|pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|\.yarnrc(?:\.yml)?|yarn\.lock|\.pnp\.(?:cjs|loader\.mjs))$/i;
 // Where a worker may ADD a file. The generic top-level folders, plus the source folders of this
@@ -874,13 +899,22 @@ function refuseActiveFilters(wt, files) {
   }
 }
 
-function checkPublicText(data) {
+// `path` is the published file path when the bytes are one file's content. Omitted, non-string or of an
+// unknown type means prose: screened with the full pattern. Refusal text keeps the old message as its
+// prefix and appends the rule class only, never the matched text or path.
+function checkPublicText(data, path) {
   if (data.includes(0)) refuse("publication export contains binary data");
   let text;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(data); }
   catch { refuse("publication export is not complete UTF-8 text"); }
   const normalized = privacyText(text);
-  if (PRIVATE.test(normalized) || PRIVATE_MARKUP.test(normalized) || AWS_KEY.test(normalized) || /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/.test(normalized)) refuse("publication export contains private material or credential-shaped text");
+  const base = "publication export contains private material or credential-shaped text";
+  const source = isSourcePath(path);
+  if (PRIVATE.test(normalized) || PRIVATE_VAULT_PATH.test(normalized)) refuse(`${base} (private path)`);
+  if (AWS_KEY.test(normalized) || /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/.test(normalized)) refuse(`${base} (credential-shaped text)`);
+  if (source) { if (SOURCE_NOTE_LINK.test(normalized)) refuse(`${base} (note-link markup in source)`); }
+  else if (PRIVATE_WIKILINK.test(normalized)) refuse(`${base} (wiki-link markup in prose)`);
+  else if (PRIVATE_VAULT_COMMENT.test(normalized)) refuse(`${base} (private comment markup in prose)`);
   return text;
 }
 
@@ -915,9 +949,9 @@ function committedExport(wt, replayBase, wantedFiles, title, body) {
   if (cls.matched.length || files.some((file) => !safePath(file) || DENY.some((rule) => rule.test(file)))) refuse("committed publication contains a refused path");
   const exports = [];
   let total = 0;
-  const add = (name, bytes) => {
+  const add = (name, bytes, filePath) => {
     if (bytes.length > MAX_SCAN_FILE || (total += bytes.length) > MAX_SCAN_TOTAL) refuse("publication export exceeds complete screening bounds");
-    checkPublicText(bytes);
+    checkPublicText(bytes, filePath);
     exports.push({ name: `entry-${String(exports.length).padStart(6, "0")}`, source: name, bytes, sha256: digest(bytes) });
   };
   for (const file of files) {
@@ -929,7 +963,7 @@ function committedExport(wt, replayBase, wantedFiles, title, body) {
     if (!Number.isSafeInteger(size) || size < 0 || size > MAX_SCAN_FILE) refuse("publication blob cannot be screened completely");
     const bytes = gitBytes(wt, ["cat-file", "blob", match[2]]);
     if (bytes.length !== size) refuse("publication blob read was incomplete");
-    add(`files/${file}`, bytes);
+    add(`files/${file}`, bytes, file);
   }
   add("metadata/title.txt", Buffer.from(title));
   add("metadata/body.md", Buffer.from(body));
@@ -1544,6 +1578,72 @@ process.exit(finding ? 2 : 0);
     }
     check("(security) ordinary public text remains accepted", checkPublicText(Buffer.from("A public API returns a scalar value.\n")) === "A public API returns a scalar value.\n");
     check("(security) shallow public encoding remains accepted", checkPublicText(Buffer.from("Public spacing%2520and &amp; operators.\n")) === "Public spacing%2520and &amp; operators.\n");
+    // Prose vs source (issue #2696). Wiki-link and %% apply to prose and to unknown types; the path,
+    // key and .obsidian screens apply to every file. Refusal text names the rule class only.
+    {
+      const refusalOf = (text, path) => { try { checkPublicText(Buffer.from(text), path); return null; } catch (e) { return e instanceof Refusal ? e.message : "NOT-A-REFUSAL"; } };
+      const BASE_MSG = "publication export contains private material or credential-shaped text";
+      const passes = (text, path) => refusalOf(text, path) === null;
+      const refusesWith = (text, path, rule) => refusalOf(text, path) === `${BASE_MSG} (${rule})`;
+      const pem = "-----BEGIN " + "PRIVATE KEY-----", home = "/Users/fixture/note", aws = "AKIA" + "A".repeat(16);
+      for (const f of ["a.ts", "src/b.tsx", "c.mjs", "d.cjs", "e.js", "f.jsx", "g.py", "h.sh", "i.swift", "j.kt", "K.TS", "note.md.ts"]) {
+        check(`(prose/source) nested array literal passes in source ${f}`, passes("return [[...items]];\nconst m = [[1, 2]];\nconst s = [[\"a\", \"b\"]];\n", f));
+      }
+      check("(prose/source) %% passes in .sh", passes("printf '%%s\\n' x\n", "scripts/a.sh"));
+      check("(prose/source) %% passes in .ts", passes("const f = '100%%';\n", "a.ts"));
+      check("(prose/source) %%comment%% passes in .ts", passes("// %%comment%%\n", "a.ts"));
+      check("(prose/source) [[Private note]] in a .ts comment passes (stated residual of the narrowing)", passes("// [[Private note]]\n", "a.ts"));
+      for (const f of ["a.md", "A.MD", "b.mdx", "c.txt", "x.ts.md", "docs/n.md"]) {
+        check(`(prose/source) [[Private note]] refused in prose ${f}`, refusesWith("[[Private note]]", f, "wiki-link markup in prose"));
+        check(`(prose/source) %%comment%% refused in prose ${f}`, refusesWith("%%comment%%", f, "private comment markup in prose"));
+      }
+      for (const [label, path] of [["no extension", "Makefile"], ["unknown extension", "a.unknownext"], ["binary-ish extension", "a.png"], ["json data", "a.json"], ["dotfile", ".ts"], ["trailing dot", "a."], ["no path", undefined], ["non-string path", 42], ["empty path", ""], ["null path", null], ["object path", { toString: () => "a.ts" }], ["trailing space", "a.ts "], ["encoded extension", "a.t%73"]]) {
+        check(`(prose/source) unknown type is prose, wiki-link refused: ${label}`, refusesWith("[[Private note]]", path, "wiki-link markup in prose"));
+        check(`(prose/source) unknown type is prose, %% refused: ${label}`, refusesWith("%%x%%", path, "private comment markup in prose"));
+      }
+      check("(prose/source) text with no path argument gets the full pattern", refusesWith("[[Private note]]", undefined, "wiki-link markup in prose"));
+      for (const f of ["a.ts", "a.md", "a.sh", undefined]) {
+        check(`(prose/source) home path refused in ${f}`, refusesWith(`const p = "${home}";`, f, "private path"));
+        check(`(prose/source) private key refused in ${f}`, refusesWith(`${pem}\nabc\n`, f, "credential-shaped text"));
+        check(`(prose/source) cloud key id refused in ${f}`, refusesWith(`const k = "${aws}";`, f, "credential-shaped text"));
+        check(`(prose/source) .obsidian path refused in ${f}`, refusesWith("see .obsidian/workspace.json", f, "private path"));
+        check(`(prose/source) encoded home path refused in ${f}`, refusesWith("%2FUsers%2Ffixture%2Fnote", f, "private path"));
+      }
+      for (const text of ["// [[Private note|alias]]", "// see [[Note#Heading]]", "// [[Private note | alias]]", "// [[Note # Heading]]"]) {
+        check(`(prose/source) note-link with alias or heading refused even in source: ${text}`, refusesWith(text, "a.ts", "note-link markup in source"));
+      }
+      for (const text of ["if [[ -n \"$a\" ]]; then", "[[a, b], [c]]", "const t: [[number]] = [[1]];", "const m = [[0, 1], [1, 0]]; // 50%"]) {
+        check(`(prose/source) ordinary code with [[ passes in source: ${text}`, passes(text, "a.ts"));
+      }
+      check("(prose/source) known conservative false positive: [[x | y]] with spaces and no code punctuation is refused in source", refusesWith("type T = [[x | y]];", "a.ts", "note-link markup in source"));
+      check("(prose/source) a refusal never echoes the matched text or path", ![refusalOf("[[Private note]]", "secret-dir/x.md"), refusalOf(home, "secret-dir/x.ts"), refusalOf(pem, "secret-dir/x.ts")].some((m) => /Private note|secret-dir|fixture|BEGIN/.test(m ?? "")));
+      check("(prose/source) refusal keeps the old message as its prefix", (refusalOf("[[Private note]]", "a.md") ?? "").startsWith(BASE_MSG));
+      check("(prose/source) isSourcePath: last extension wins", isSourcePath("note.md.ts") && !isSourcePath("x.ts.md") && !isSourcePath("a") && !isSourcePath(".ts") && !isSourcePath(undefined));
+      // The committed-export path screens each file by its own path; title, body, commit and path list get the full pattern.
+      const ce = join(root, "ce-repo");
+      scratchGitOk(root, ["init", "-q", "-b", BASE, ce]);
+      mkdirSync(join(ce, "src"), { recursive: true });
+      mkdirSync(join(ce, "docs"), { recursive: true });
+      writeFileSync(join(ce, "docs/seed.md"), "seed\n");
+      scratchGitOk(ce, ["add", "-A"]); scratchGitOk(ce, ["commit", "-q", "-m", "seed"]);
+      const ceBase = scratchGitOk(ce, ["rev-parse", "HEAD"]).trim();
+      const exportOf = (name, content, title = "Synthetic public title", body = "Synthetic body") => {
+        mkdirSync(dirname(join(ce, name)), { recursive: true });
+        writeFileSync(join(ce, name), content);
+        scratchGitOk(ce, ["add", "-A"]); scratchGitOk(ce, ["commit", "-q", "-m", "change"]);
+        try { return { ok: committedExport(ce, ceBase, [name], title, body) }; }
+        catch (e) { return { refusal: e instanceof Refusal ? e.message : "NOT-A-REFUSAL" }; }
+        finally { scratchGitOk(ce, ["reset", "-q", "--hard", ceBase]); }
+      };
+      check("(prose/source) committed export: nested array in a .ts file is accepted", !!exportOf("src/nested.ts", "export const f = (items: number[]) => { return [[...items]]; };\nexport const m = [[1, 2]];\n").ok);
+      check("(prose/source) committed export: [[Private note]] in a .md file is refused", exportOf("docs/n.md", "[[Private note]]\n").refusal === `${BASE_MSG} (wiki-link markup in prose)`);
+      check("(prose/source) committed export: home path in a .ts file is refused", exportOf("src/p.ts", `const p = "${home}";\n`).refusal === `${BASE_MSG} (private path)`);
+      check("(prose/source) committed export: private key in a .ts file is refused", exportOf("src/k.ts", `// ${pem}\n`).refusal === `${BASE_MSG} (credential-shaped text)`);
+      check("(prose/source) committed export: [[Private note]] in the PR title is refused", exportOf("src/t.ts", "export {};\n", "[[Private note]]").refusal === `${BASE_MSG} (wiki-link markup in prose)`);
+      check("(prose/source) committed export: [[Private note]] in the PR body is refused", exportOf("src/b.ts", "export {};\n", "Synthetic public title", "see [[Private note]]").refusal === `${BASE_MSG} (wiki-link markup in prose)`);
+      check("(prose/source) committed export: %% in the PR body is refused", exportOf("src/c.ts", "export {};\n", "Synthetic public title", "a %%x%% b").refusal === `${BASE_MSG} (private comment markup in prose)`);
+      check("(prose/source) committed export: file with no extension is screened as prose", exportOf("docs/NOTES", "[[Private note]]\n").refusal === `${BASE_MSG} (wiki-link markup in prose)`);
+    }
     const origin = join(root, "origin.git"), repo = join(root, "repo"), seed = join(root, "seed");
     scratchGitOk(root, ["init", "-q", "--bare", origin]);
     scratchGitOk(root, ["init", "-q", "-b", BASE, seed]);

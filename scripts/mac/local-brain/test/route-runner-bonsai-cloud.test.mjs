@@ -123,7 +123,10 @@ test('unsupported Cloud providers or failed Cloud work stop after the decision w
 });
 
 test('resolver keeps task tiers, independent review and owner-gated decision kinds without a local implementation fallback', () => {
-  const r = resolveRoute(table, 'decision-record', { cloudBuildAvailable: true });
+  // decision-record moved off this example when it became localPublishable: false; architecture is the same
+  // tier (judgment) and stays local, marked owner-gated in a copy of the table.
+  const gatedTable = structuredClone(table); gatedTable.kinds.architecture.ownerGated = true;
+  const r = resolveRoute(gatedTable, 'architecture', { cloudBuildAvailable: true });
   assert.equal(r.complete, true);
   assert.equal(r.ownerGated, true);
   assert.equal(r.decision?.lane, 'local-llm');

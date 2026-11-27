@@ -1,5 +1,5 @@
 {
-  "$comment": "Task routing for the brain (owner 2026-11-14: route each task to the model, effort, lane, executing role and validators that fit it; local LLM always at highest effort; when no route fits, find or build the agent). The machine-readable form of DR-047 rules 1-3 plus the current four-pass pipeline (Bonsai decision-only prerequisite -> Cloud implementation at the task tier -> local Claude/Codex review -> validation on the other local session -> cloud final; docs/agent/LOOP.md). Bonsai is the only permitted local LLM; unavailable or unauthorized Cloud coding never falls back to local implementation. The configured adapter retains existing public-source/privacy/sharing enforcement; this table creates no data grant. scripts/lib/task-route.mjs resolves a task kind against this file; scripts/check-task-routing.mjs gates it: every role exists in docs/agent/org-roster.json, every skill and agent exists, every build/judgment kind names a validator, decision-path kinds stay owner-gated, and an unknown kind resolves to the capability-gap route in docs/agent/hand-routing.json, never to a default tier. Tier names are DR-047 families, never model ids. A kind may set localPublishable: false when the local brain publication route refuses its changes (SAFETY_MACHINERY: scripts, workflows, .claude; scripts/mac/brain-proposal-pr.mjs); only absent or boolean true is locally publishable, any other value is treated as false, and such a kind is never complete for the local runner, with or without cloud coding: it is handed to the cloud lane before any pass runs. Private vault/runtime content never enters this file: it routes kinds of work, not the work itself.",
+  "$comment": "Task routing for the brain (owner 2026-11-14: route each task to the model, effort, lane, executing role and validators that fit it; local LLM always at highest effort; when no route fits, find or build the agent). The machine-readable form of DR-047 rules 1-3 plus the current four-pass pipeline (Bonsai decision-only prerequisite -> Cloud implementation at the task tier -> local Claude/Codex review -> validation on the other local session -> cloud final; docs/agent/LOOP.md). Bonsai is the only permitted local LLM; unavailable or unauthorized Cloud coding never falls back to local implementation. The configured adapter retains existing public-source/privacy/sharing enforcement; this table creates no data grant. scripts/lib/task-route.mjs resolves a task kind against this file; scripts/check-task-routing.mjs gates it: every role exists in docs/agent/org-roster.json, every skill and agent exists, every build/judgment kind names a validator, decision-path kinds stay owner-gated, and an unknown kind resolves to the capability-gap route in docs/agent/hand-routing.json, never to a default tier. Tier names are DR-047 families, never model ids. A kind may set localPublishable: false when the local brain publication route refuses its changes (any path classifyDiff calls SAFETY_MACHINERY, DECISION_PATH or OWNER_RESERVED, plus the governance deny list; scripts/mac/brain-proposal-pr.mjs); only absent or boolean true is locally publishable, any other value is treated as false, and such a kind is never complete for the local runner, with or without cloud coding: it is handed to the cloud lane before any pass runs. Private vault/runtime content never enters this file: it routes kinds of work, not the work itself.",
   "version": 1,
   "tiers": {
     "mechanical": { "model": "haiku", "effort": "low" },
@@ -69,6 +69,7 @@
     "decision-record": {
       "tier": "judgment", "role": "principal-engineer", "skills": ["documentation-and-adrs"], "validators": ["security-engineer", "qa-engineer"],
       "ownerGated": true,
+      "localPublishable": false,
       "when": "Adds or edits a record in docs/DECISION_RECORDS.md, reversible or not; DR-061 rule 2 keeps that file the owner's to merge."
     },
     "agent-or-skill": {
@@ -79,11 +80,13 @@
     "decision-core": {
       "tier": "judgment", "role": "principal-engineer", "skills": ["signalgrid-core"], "validators": ["security-engineer", "qa-engineer"],
       "ownerGated": true,
+      "localPublishable": false,
       "when": "lib/* decision core, /v1 contracts or anything that changes what SignalGrid decides; never auto-merged."
     },
     "launch-surface": {
       "tier": "judgment", "role": "release-engineer", "skills": ["shipping-and-launch"], "validators": ["security-engineer", "qa-engineer"],
       "ownerGated": true,
+      "localPublishable": false,
       "when": "The launch profile, the launch-claims gate, the publication boundary or an OWNER_RESERVED surface; the owner merges these whatever their size."
     },
     "prioritization": {

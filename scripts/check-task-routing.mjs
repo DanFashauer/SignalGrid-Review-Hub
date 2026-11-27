@@ -63,8 +63,10 @@ const DECISION_SKILLS = new Set(["signalgrid-core", "documentation-and-adrs", "s
 // Kinds that are owner-gated by name, whatever their optional skill metadata says.
 const OWNER_GATED_KINDS = ["decision-core", "decision-record", "launch-surface"];
 const DR_ID = /^DR-[0-9]{1,5}$/;
-// Kinds whose changes the local brain publication route refuses (SAFETY_MACHINERY: scripts/**, workflows, .claude).
-const NOT_LOCALLY_PUBLISHABLE_KINDS = ["gate-or-proof", "ci-workflow", "agent-or-skill"];
+// Kinds whose changes the local brain publication route refuses: brain-proposal-pr.mjs refuses ANY
+// classifyDiff match (SAFETY_MACHINERY, DECISION_PATH and OWNER_RESERVED alike), so the three owner-gated kinds
+// are also never publishable locally.
+const NOT_LOCALLY_PUBLISHABLE_KINDS = ["gate-or-proof", "ci-workflow", "agent-or-skill", "decision-core", "decision-record", "launch-surface"];
 const FAMILY_RANK = { haiku: 0, sonnet: 1, opus: 2 };
 const EFFORT_RANK = { low: 0, medium: 1, high: 2, xhigh: 3, max: 4 };
 const TIER_ORDER = ["mechanical", "build", "judgment"];
@@ -239,6 +241,9 @@ function selfTest() {
     ["gate-or-proof made locally publishable", (t) => { delete t.kinds["gate-or-proof"].localPublishable; }],
     ["ci-workflow localPublishable set to true", (t) => { t.kinds["ci-workflow"].localPublishable = true; }],
     ["agent-or-skill localPublishable as a string", (t) => { t.kinds["agent-or-skill"].localPublishable = "false"; }],
+    ["decision-core made locally publishable", (t) => { delete t.kinds["decision-core"].localPublishable; }],
+    ["decision-record localPublishable set to true", (t) => { t.kinds["decision-record"].localPublishable = true; }],
+    ["launch-surface localPublishable as a string", (t) => { t.kinds["launch-surface"].localPublishable = "false"; }],
     ["web-ui localPublishable as a non-boolean", (t) => { t.kinds["web-ui"].localPublishable = "yes"; }],
     ["a budget contextTokens as a string", (t) => { t.lanes["local-llm"].budget.contextTokens = "8192"; }],
     ["a budget contextTokens of zero", (t) => { t.lanes["local-llm"].budget.contextTokens = 0; }],

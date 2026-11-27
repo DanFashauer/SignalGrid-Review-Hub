@@ -216,10 +216,30 @@ test('a starting head that is not a full sha is refused before anything runs', (
   assert.equal(r.status, 'hand'); assert.equal(calls.length, 0);
 });
 
-test('an owner-gated kind still hands to cloud, and the hand-off records ownerGated', () => {
-  const r = runNext(base(honest(), { tasks: queue({ kind: 'decision-record' }) }));
+test('an owner-gated kind that stays locally publishable still hands to cloud, and the hand-off records ownerGated', () => {
+  // decision-record was the example here until it became localPublishable: false (the local publish route refuses
+  // every classifyDiff match); architecture is the same tier (judgment) and stays local, marked owner-gated in a copy.
+  const gatedTable = structuredClone(table); gatedTable.kinds.architecture.ownerGated = true;
+  const r = runNext(base(honest(), { table: gatedTable, tasks: queue({ kind: 'architecture' }) }));
   assert.equal(r.status, 'handed-to-cloud');
   assert.equal(r.job.checkpoints.find((c) => c.type === 'cloud-handoff').details.ownerGated, true);
+});
+
+test('the owner-gated kinds are handed to the cloud lane before any pass runs: the local publish route would refuse them', () => {
+  for (const kind of ['decision-record', 'decision-core', 'launch-surface']) {
+    const calls = [];
+    const r = runNext(base(honest(calls), { tasks: queue({ kind }) }));
+    assert.equal(r.status, 'hand', kind); assert.match(r.why, /not locally publishable/); assert.equal(r.who, 'cloud lane'); assert.equal(calls.length, 0, kind);
+  }
+});
+
+test('a gate-or-proof task is handed to the cloud lane with the not-locally-publishable reason and no executor runs', () => {
+  const calls = [];
+  const r = runNext(base(honest(calls), { tasks: queue({ kind: 'gate-or-proof' }) }));
+  assert.equal(r.status, 'hand');
+  assert.equal(r.who, 'cloud lane');
+  assert.match(r.why, /kind "gate-or-proof" is not locally publishable/);
+  assert.equal(calls.length, 0, 'no decision, coding, review or validation pass ran');
 });
 
 test('commandExecutor: JSON in on stdin, JSON out; a non-zero exit or non-JSON output is a failure, never a pass', () => {

@@ -65,9 +65,9 @@ test('absent localPublishable is unchanged: locally publishable, complete with c
   assert.equal(no.passes[0].missing, true);
 });
 
-test('the committed table: the three SAFETY_MACHINERY kinds are not locally publishable, every other kind is', () => {
+test('the committed table: the kinds the local publish route refuses (SAFETY_MACHINERY, DECISION_PATH, OWNER_RESERVED) are not locally publishable, every other kind is', () => {
   const table = loadRoutingTable();
-  const gated = new Set(['gate-or-proof', 'ci-workflow', 'agent-or-skill']);
+  const gated = new Set(['gate-or-proof', 'ci-workflow', 'agent-or-skill', 'decision-core', 'decision-record', 'launch-surface']);
   for (const kind of Object.keys(table.kinds)) {
     const r = resolveRoute(table, kind, { cloudBuildAvailable: true });
     assert.equal(r.localPublishable, !gated.has(kind), kind);

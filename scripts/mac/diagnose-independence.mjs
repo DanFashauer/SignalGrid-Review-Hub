@@ -110,6 +110,27 @@ const SAFE_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
 const WHY_KEY = /reason|error|status|state|stage|phase|why|outcome|result|verdict|step|kind/i;
 const coarse = (v, n) => String(v).slice(0, n).replace(/[^ -~]/g, "?").replace(/[\/\\]/g, "?");
 
+function coarseScalar(k, v) {
+  if (typeof v === "number" && Number.isFinite(v)) return `${k}=${v}`;
+  if (typeof v === "boolean" || v === null) return `${k}=${v}`;
+  if (typeof v === "string" && /^[A-Za-z0-9_.:+#-]{1,64}$/.test(v)) return `${k}=${v}`;
+  if (typeof v === "string" && WHY_KEY.test(k)) return `${k}="${coarse(v, 100)}"`;
+  if (typeof v === "string") return `${k}=<text ${v.length}>`;
+  if (Array.isArray(v)) return `${k}=<array ${v.length}>`;
+  return null;
+}
+/** One object as coarse `key=value` parts; a nested object is expanded one level, deeper ones only name their keys. */
+function coarseObject(h, keysOf) {
+  const parts = [];
+  for (const k of Object.keys(h).filter((k) => SAFE_KEY.test(k)).sort().slice(0, 40)) {
+    const v = h[k], one = coarseScalar(k, v);
+    if (one !== null) { parts.push(one); continue; }
+    const inner = Object.keys(v).filter((x) => SAFE_KEY.test(x)).sort().slice(0, 16).map((x) => coarseScalar(`${k}.${x}`, v[x]) ?? `${k}.${x}=<object ${keysOf(v[x])}>`);
+    parts.push(inner.length ? inner.join(" ") : `${k}=<object>`);
+  }
+  return parts.join(" ");
+}
+
 /**
  * Why a code window is still open, read from the brain's own status replies. Coarse by construction:
  * key NAMES, integers, booleans, short token-like strings (ids, enum words, timestamps), and for keys that
@@ -133,29 +154,32 @@ export function windowJobLines(replies, { windowId = null, issue = null } = {}) 
     }
     const hits = [];
     const walk = (o, depth) => {
-      if (o === null || typeof o !== "object" || depth > 8 || hits.length >= 4) return;
+      if (o === null || typeof o !== "object" || depth > 8 || hits.length >= 8) return;
       if (!Array.isArray(o)) {
         const vals = Object.values(o);
         const byId = windowId !== null && vals.some((v) => typeof v === "string" && v.includes(windowId));
         const byIssue = issue !== null && Object.entries(o).some(([k, v]) => /issue|number/i.test(k) && (v === issue || v === String(issue)));
-        if (byId || byIssue) hits.push(o);
+        const byText = issue !== null && vals.some((v) => typeof v === "string" && new RegExp(`(#|/issues/|issue[- ])${issue}\\b`).test(v));
+        if (byId || byIssue || byText) hits.push(o);
       }
       for (const v of Array.isArray(o) ? o.slice(0, 2000) : Object.values(o)) walk(v, depth + 1);
     };
     walk(b, 0);
-    for (const h of hits) {
-      const parts = [];
-      for (const k of Object.keys(h).filter((k) => SAFE_KEY.test(k)).sort().slice(0, 40)) {
-        const v = h[k];
-        if (typeof v === "number" && Number.isFinite(v)) parts.push(`${k}=${v}`);
-        else if (typeof v === "boolean" || v === null) parts.push(`${k}=${v}`);
-        else if (typeof v === "string" && /^[A-Za-z0-9_.:+#-]{1,64}$/.test(v)) parts.push(`${k}=${v}`);
-        else if (typeof v === "string" && WHY_KEY.test(k)) parts.push(`${k}="${coarse(v, 100)}"`);
-        else if (typeof v === "string") parts.push(`${k}=<text ${v.length}>`);
-        else if (Array.isArray(v)) parts.push(`${k}=<array ${v.length}>`);
-        else parts.push(`${k}=<object ${keysOf(v)}>`);
+    for (const h of hits) out.push(`window-job in ${name}: ${coarseObject(h, keysOf)}`.slice(0, 1800));
+    // The brain's own account of what it is doing and why: fixed sub-objects, formatted the same coarse way.
+    if (!Array.isArray(b)) {
+      const at = (path) => path.reduce((o, k) => (o !== null && typeof o === "object" && !Array.isArray(o) && Object.hasOwn(o, k) ? o[k] : undefined), b);
+      for (const path of [["background"], ["engine"], ["engine", "publication"], ["engine", "readiness"], ["integration"], ["new_build_publication"], ["pr_continuation"], ["local_slots"], ["coordinator", "active_job"], ["intake", "cloud_handoff"], ["cloud"], ["model"]]) {
+        const v = at(path);
+        if (v === undefined) continue;
+        out.push(`brain-state ${name}.${path.join(".")}: ${v !== null && typeof v === "object" && !Array.isArray(v) ? coarseObject(v, keysOf) : Array.isArray(v) ? `<array ${v.length}>` : coarseScalar("value", v)}`.slice(0, 1500));
       }
-      out.push(`window-job in ${name}: ${parts.join(" ")}`.slice(0, 1800));
+      for (const path of [["coordinator", "events"], ["background_events"], ["coordinator", "jobs"], ["legacy_jobs"]]) {
+        const v = at(path);
+        if (!Array.isArray(v)) continue;
+        const tail = path.at(-1).endsWith("jobs") ? v.filter((j) => j !== null && typeof j === "object" && Object.values(j).some((x) => typeof x === "string" && issue !== null && new RegExp(`(#|/issues/|issue[- ])${issue}\\b`).test(x))).slice(-3) : v.slice(-8);
+        for (const e of tail) out.push(`brain-state ${name}.${path.join(".")}[]: ${e !== null && typeof e === "object" && !Array.isArray(e) ? coarseObject(e, keysOf) : coarseScalar("value", e)}`.slice(0, 1200));
+      }
     }
     if (!hits.length) out.push(`window-job in ${name}: not found`);
   }

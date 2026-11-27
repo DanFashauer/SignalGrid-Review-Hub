@@ -11,8 +11,8 @@
 //                  files, and would it match THIS checkout if the tick were re-installed?
 //   hostlock       who else holds the host-verification lock, and for how long
 //   host           the same verdict build-tick.sh requires to read exactly "host=ok"
-//   brain          the local brain's own status: reachable or not, its coordinator's counts, and
-//                  the first 60 characters of the reason it gives for being blocked
+//   brain          the local brain's own status: reachable or not, its coordinator's counts for a fixed list
+//                  of names, and a fixed token for the reason it gives for being blocked (never the text)
 //   host-numbers   the free-memory percent, swap and Chrome figures behind the host verdict (numbers only)
 //   window=        the last code window on the hold ref (HOLD or RELEASE), its issue number and age in minutes
 //   brain-state    a fixed list of the brain's build and intake fields: words from a closed list this file
@@ -81,13 +81,6 @@ function trackedScriptBasenames(repoRoot) {
   return out;
 }
 
-/**
- * The local brain's own status, as coarse as the line scripts/mac/ci-host-verification.sh already
- * prints into CI logs for the same endpoint: whether it answers, its coordinator's integer counts,
- * and the first 60 printable characters of its blocked reason. Nothing else from the reply (job
- * text, paths, model output) is printed. No reply and an unparseable reply are stated, never
- * read as "idle".
- */
 /** host-health's plain line → its three measurements only (percent, GiB figures, a process count). No slash survives. */
 export function hostNumbersLine(text) {
   const m = /^host=[a-z]+ free=(\d{1,3}|\?)% swap=(?:(\d{1,4}\.\d)\/(\d{1,4}\.\d)G|\?) chrome=(?:(\d{1,5})p\/(\d{1,4}\.\d)G|\?)(?: \(|$)/.exec(String(text ?? "").split("\n")[0]);
@@ -97,16 +90,27 @@ export function hostNumbersLine(text) {
   return `host-numbers free=${m[1] === "?" ? "unreadable" : m[1] + "%"} swap=${swap} chrome=${chrome}`;
 }
 
+const BRAIN_COUNT_NAMES = ["blocked", "cancelled", "completed", "failed", "interrupted", "queued", "review", "review_wait", "running", "waiting"];
+// The brain's blocked reason is free text, so it is never copied. A reason this file knows word for word is
+// named by a fixed token; any other non-empty reason prints as "other".
+const BLOCKED_REASONS = new Map([
+  ["Host resources are reserved; queued work is deferred", "host-reserved"],
+]);
+/**
+ * The local brain's own status: whether it answers, the coordinator's counts for a fixed list of names
+ * (small non-negative integers only), and a fixed token for its blocked reason. No key name and no text is
+ * copied from the reply. No reply and an unparseable reply are stated, never read as "idle".
+ */
 export function brainLine(reply) {
   if (reply === null || reply === "") return "brain=no-reply (nothing answered on the local brain status address)";
   let b;
   try { b = JSON.parse(String(reply).replace(/[\u0000-\u001f]/g, " ")); } catch { return "brain=unparseable-reply"; }
-  const c = b !== null && typeof b === "object" && !Array.isArray(b) ? b.coordinator : null;
+  const c = b !== null && typeof b === "object" && !Array.isArray(b) && Object.hasOwn(b, "coordinator") ? b.coordinator : null;
   if (c === null || typeof c !== "object" || Array.isArray(c)) return "brain=reachable coordinator=absent";
-  const counts = c.counts !== null && typeof c.counts === "object" && !Array.isArray(c.counts)
-    ? Object.keys(c.counts).filter((k) => /^[a-z_]{1,24}$/.test(k) && Number.isInteger(c.counts[k]) && c.counts[k] >= 0 && c.counts[k] < 1e6).sort().map((k) => `${k}=${c.counts[k]}`).join(",")
-    : "";
-  const reason = typeof c.blocked_reason === "string" && c.blocked_reason.trim() ? c.blocked_reason.slice(0, 60).replace(/[^ -~]/g, "?").replace(/[\/\\]/g, "?") : "none";
+  const raw = Object.hasOwn(c, "counts") && c.counts !== null && typeof c.counts === "object" && !Array.isArray(c.counts) ? c.counts : null;
+  const counts = raw === null ? "" : BRAIN_COUNT_NAMES.filter((k) => Object.hasOwn(raw, k) && Number.isInteger(raw[k]) && raw[k] >= 0 && raw[k] < 1e6).map((k) => `${k}=${raw[k]}`).join(",");
+  const text = Object.hasOwn(c, "blocked_reason") && typeof c.blocked_reason === "string" ? c.blocked_reason.trim() : "";
+  const reason = text === "" ? "none" : BLOCKED_REASONS.get(text) ?? "other";
   return `brain=reachable counts=${counts || "unreadable"} blocked_reason=${reason}`;
 }
 
@@ -126,16 +130,16 @@ const STATE_WORDS = new Set([
 ]);
 const at = (o, path) => path.reduce((v, k) => (v !== null && typeof v === "object" && !Array.isArray(v) && Object.hasOwn(v, k) ? v[k] : undefined), o);
 const word = (v) => (typeof v !== "string" ? "unknown" : STATE_WORDS.has(v) ? v : "other");
-const count = (v) => (Number.isInteger(v) && v >= 0 && v < 1e6 ? String(v) : "unknown");
+const count = (v, max = 1e6) => (Number.isInteger(v) && v >= 0 && v < max ? String(v) : "unknown");
 const flag = (v) => (v === true ? "true" : v === false ? "false" : "unknown");
 const BRAIN_STATE_FIELDS = [
   ["build", word, ["operations", "build", "state"]],
   ["build-result", word, ["operations", "build", "result"]],
   ["activity", word, ["operations", "activity"]],
   ["host-reserved", flag, ["operations", "host_reserved"]],
-  ["retry-seconds", count, ["operations", "next_build_retry_seconds"]],
+  ["retry-seconds", (v) => count(v, 86400), ["operations", "next_build_retry_seconds"]],
   ["refile", word, ["intake", "idle_refile", "status"]],
-  ["ready-issues", count, ["intake", "ready_issues", "ready_observed"]],
+  ["ready-issues", (v) => count(v, 10000), ["intake", "ready_issues", "ready_observed"]],
   ["ready-status", word, ["intake", "ready_issues", "status"]],
   ["audit-active", flag, ["background", "audit_active"]],
   ["review-active", flag, ["background", "review_active"]],
@@ -152,7 +156,7 @@ export function brainStateLine(reply) {
   try { b = JSON.parse(String(reply).replace(/[\u0000-\u001f]/g, " ")); } catch { return "brain-state=unparseable-reply"; }
   if (b === null || typeof b !== "object" || Array.isArray(b)) return "brain-state=unparseable-reply";
   const job = at(b, ["coordinator", "active_job"]);
-  const active = job === null ? "none" : job !== undefined && typeof job === "object" ? "present" : "unknown";
+  const active = job === null ? "none" : job !== undefined && typeof job === "object" && !Array.isArray(job) ? "present" : "unknown";
   return `brain-state active-job=${active} ${BRAIN_STATE_FIELDS.map(([label, show, path]) => `${label}=${show(at(b, path))}`).join(" ")}`;
 }
 
@@ -225,7 +229,7 @@ export function diagnose({ repoRoot, home = homedir(), env = process.env, now = 
   try {
     const subj = runner("git", ["-C", repoRoot, "log", "-1", "--format=%ct %s", "origin/lane/merge-hold"]);
     const m = subj.ok && subj.status === 0 ? /^(\d{9,11}) (HOLD|RELEASE)\b.*?#(\d{1,7}) [0-9a-f]{24}\b/.exec(subj.stdout.trim()) : null;
-    lines.push(m ? `window=${m[2]} issue=${m[3]} age-minutes=${Math.round((now / 1000 - Number(m[1])) / 60)}` : "window=unreadable (no hold subject with an issue number and a window id)");
+    lines.push(m ? `window=${m[2]} issue=${m[3]} age-minutes=${Math.max(0, Math.round((now / 1000 - Number(m[1])) / 60))}` : "window=unreadable (no hold subject with an issue number and a window id)");
   } catch { lines.push("window=unknown"); }
   // 9. the brain's own build and intake state, as a fixed list of closed-vocabulary fields (same read-only reply as line 6)
   lines.push(brainStateLine(brainReply));

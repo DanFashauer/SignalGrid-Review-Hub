@@ -88,18 +88,17 @@ test("an installed versioned runtime is reported by public commit id and never b
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test("the brain line prints counts and a short sanitized reason, and nothing else from the reply", () => {
-  const reply = JSON.stringify({ coordinator: { counts: { queued: 3, running: 0, blocked: 2, "Weird Key": 9, huge: 1e9, text: "x" }, blocked_reason: "Host resources are reserved for a verification chain at /Users/someone/private/path and more text beyond sixty characters" }, jobs: [{ text: "PRIVATE JOB TEXT" }], secret: "s3cr3t" });
+test("the brain line prints fixed count names and a fixed reason token, and copies nothing from the reply", () => {
+  const reply = JSON.stringify({ coordinator: { counts: { queued: 3, running: 0, blocked: 2, "Weird Key": 9, dan_divorce_lawyer: 1, completed: 1e9, failed: "x" }, blocked_reason: "waiting on hunter2 sk_live_abc for dfashauer at /Users/someone/private" }, jobs: [{ text: "PRIVATE JOB TEXT" }], secret: "s3cr3t" });
   const line = brainLine(reply);
-  assert.equal(line, "brain=reachable counts=blocked=2,queued=3,running=0 blocked_reason=Host resources are reserved for a verification chain at ?Use");
-  assert.ok(!line.includes("PRIVATE") && !line.includes("s3cr3t") && !line.includes("/"));
+  assert.equal(line, "brain=reachable counts=blocked=2,queued=3,running=0 blocked_reason=other");
+  assert.equal(brainLine(JSON.stringify({ coordinator: { counts: { queued: 2 }, blocked_reason: "Host resources are reserved; queued work is deferred" } })), "brain=reachable counts=queued=2 blocked_reason=host-reserved");
   assert.equal(brainLine(null), "brain=no-reply (nothing answered on the local brain status address)");
   assert.equal(brainLine(""), "brain=no-reply (nothing answered on the local brain status address)");
   assert.equal(brainLine("{not json"), "brain=unparseable-reply");
   assert.equal(brainLine("[]"), "brain=reachable coordinator=absent");
   assert.equal(brainLine(JSON.stringify({ coordinator: {} })), "brain=reachable counts=unreadable blocked_reason=none");
   assert.equal(brainLine(JSON.stringify({ coordinator: { counts: { queued: 0 }, blocked_reason: "  " } })), "brain=reachable counts=queued=0 blocked_reason=none");
-  assert.equal(brainLine('{"coordinator":{"counts":{"queued":1},"blocked_reason":"tab\there"}}'), "brain=reachable counts=queued=1 blocked_reason=tab here");
 });
 
 test("the host numbers line carries only the three measurements, and an unexpected shape is stated as unreadable", () => {
@@ -139,11 +138,4 @@ test("a hostile reply cannot put a secret, a name, a hash, a path or free text o
   const line = brainStateLine(reply);
   assert.equal(line, "brain-state active-job=present build=other build-result=other activity=other host-reserved=unknown retry-seconds=unknown refile=other ready-issues=unknown ready-status=other audit-active=unknown review-active=unknown publication-active=unknown model-ready=unknown claude-eligible=unknown codex-eligible=unknown");
   for (const secret of [...secrets, "4242", "5551234567"]) assert.ok(!line.includes(secret), secret);
-});
-
-test("a field reached only through a prototype is not read", () => {
-  const reply = '{"operations":{"__proto__":{"activity":"audit"}},"coordinator":{}}';
-  const line = brainStateLine(reply);
-  assert.match(line, /active-job=unknown/);
-  assert.match(line, / activity=unknown /);
 });

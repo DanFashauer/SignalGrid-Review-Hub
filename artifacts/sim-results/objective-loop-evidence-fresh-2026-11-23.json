@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "requestId": "objective-loop-evidence-fresh-2026-11-23",
+  "completedAt": "2026-11-23T15:59:27.873Z",
+  "provenance": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "nodeVersion": "v24.18.0",
+    "macosVersion": "27.2.1",
+    "commit": "e6f858affdd28e8188a52e500c82049b7e92ea4b",
+    "branch": "SignalGrid_Alpha",
+    "workingTreeClean": true
+  },
+  "runs": [
+    {
+      "operation": "evidence",
+      "status": "failed",
+      "exitCode": 1,
+      "durationMs": 2753920,
+      "tail": [
+        "[2/6] Unpacking image [0s]",
+        "[3/6] Fetching kernel [0s]",
+        "[4/6] Fetching init image [0s]",
+        "[5/6] Unpacking init image [0s]",
+        "[6/6] Starting container [0s]",
+        "[6/6] Starting container [0s]",
+        "! Corepack is about to download <URL>",
+        "debconf: delaying package configuration, since apt-utils is not installed",
+        "[WebServer] ",
+        "[WebServer]   dist/index.mjs                       2.6mb ⚠️",
+        "[WebServer]   dist/pino-worker.mjs               162.7kb",
+        "[WebServer]   dist/pino-file.mjs                 151.3kb",
+        "[WebServer]   dist/pino-pretty.mjs               127.6kb",
+        "[WebServer]   dist/thread-stream-worker.mjs        7.4kb",
+        "[WebServer]   dist/index.mjs.map                   4.7mb",
+        "[WebServer]   dist/pino-worker.mjs.map           273.0kb",
+        "[WebServer]   dist/pino-file.mjs.map             245.0kb",
+        "[WebServer]   dist/pino-pretty.mjs.map           236.8kb",
+        "[WebServer]   dist/thread-stream-worker.mjs.map   12.0kb",
+        "[WebServer] ",
+        "[WebServer] ⚡ Done in 343ms",
+        "",
+        "Preflight NOT PASSED — 1 step(s) INCONCLUSIVE (nothing failed; this is not a pass — rerun on a quieter host):",
+        "  · Decision-throughput saturation gate (bench)",
+        "      INCONCLUSIVE — host-starved (shared host, not judged): P1, P2, P3 never measured clean after 3 of 3 re-measures; no clean pair. Fatal without --host-starved=report (an isolated host)."
+      ]
+    }
+  ]
+}

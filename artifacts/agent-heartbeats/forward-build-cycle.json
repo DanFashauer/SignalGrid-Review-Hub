@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-19T16:15:47.833Z",
-  "result": "acted: wave held under owner priority (independent Mac operation is the exclusive path); in flight H/S/O = 0/0/0; cloud writer on the critical path: setup receipt c5c6f8ee source-cleared (Root 7014446159), its one full chain running since 16:02:38Z; parser #2368 candidate d73a2ac3 exposed for source review (7014860572); #2374 ordinary build in automatic qualification, no PR yet | sub-brains: none spawned (held) | owner queue: none new"
+  "firedAt": "2026-11-27T20:13:12.650Z",
+  "result": "acted: #2693 landed (ten brain issues closed, local model selector and escalation chain, host-health swap rule on kernel pressure level, 240 s tick admission wait, merge-hold lease). Follow-up #2701 in gates: the brain's own #2690 build applied unchanged, selector loaded-model fix (#2695), LightRAG default folder with fallback (#2633), activation printer, window diagnosis. #2700 (publisher wiki-link false positive, both stages, checked against the real scanner) is parked as a draft because it changes Mac-pinned files and the brain's own publication must go first. Filed #2697 and #2698 as small brain-ready tasks; the Mac filed #2699. Waiting for the brain's own PR to land it."
 }

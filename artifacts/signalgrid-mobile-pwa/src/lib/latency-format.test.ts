@@ -30,3 +30,34 @@ test("absent, NaN and infinite values stay absent", () => {
     assert.equal(formatLatency(ms), ABSENT, `formatLatency(${ms})`);
   }
 });
+
+import { formatNumber } from "./format.ts";
+
+// formatNumber chose "k" before rounding, so 999950..999999 rendered "1000.0k"
+// although the millions unit can say 1.0M. Once the one-decimal thousands
+// figure rounds to 1000.0, the millions representation is used instead.
+test("formatNumber promotes a thousands figure that rounds to 1000.0 to millions", () => {
+  assert.equal(formatNumber(999949), "999.9k");
+  assert.equal(formatNumber(999950), "1.0M");
+  assert.equal(formatNumber(999999), "1.0M");
+  assert.equal(formatNumber(1000000), "1.0M");
+});
+
+test("formatNumber keeps thousands, millions and small counts as before", () => {
+  assert.equal(formatNumber(0), "0");
+  assert.equal(formatNumber(999), "999");
+  assert.equal(formatNumber(1000), "1.0k");
+  assert.equal(formatNumber(1500000), "1.5M");
+});
+
+test("formatNumber renders absent, NaN and infinite values as the dash", () => {
+  for (const n of [undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.equal(formatNumber(n), ABSENT, `formatNumber(${n})`);
+  }
+});
+
+test("formatNumber leaves negative values unchanged", () => {
+  assert.equal(formatNumber(-5), "-5");
+  assert.equal(formatNumber(-1500), "-1500");
+  assert.equal(formatNumber(-999999), "-999999");
+});

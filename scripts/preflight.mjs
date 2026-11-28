@@ -12,13 +12,16 @@
 // Exits non-zero on the first failing gate and prints a compact report, so
 // "green preflight" means "CI will be green".
 import { spawnSync } from "node:child_process";
+import { ensureCloudQualificationLease } from "./lib/cloud-qualification-lease.mjs";
 import { freeE2ePorts } from "./lib/e2e-ports.mjs";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, writeFileSync } from "node:fs";
+import { performance } from "node:perf_hooks";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { uncoveredLines } from "./lib/ci-jobs.mjs";
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
-import { classifyStep } from "./lib/preflight-verdict.mjs";
+import { classifyStep, playwrightFailureSummary } from "./lib/preflight-verdict.mjs";
+import { remeasureInconclusive } from "./lib/preflight-remeasure.mjs";
 import { aggregate, expectedSequence, parseSlice, planHash, planOf, roleOf, sliceRecord } from "./lib/preflight-slice.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -57,7 +60,53 @@ const slice = process.argv.includes("--slice") ? parseSlice(argAfter("--slice"))
 // footer says what that leaves out, recomputed from `.github/workflows/` on
 // every run. `heavy` steps (full monorepo build) are skipped only under --quick.
 const STEPS = [
-  // FIRST OF ALL: reap ORPHANED api-servers under THIS tree (DR-060, lesson L1 in
+  // Owner-ratified #2604: clock stalls report here; register integrity stays fatal.
+  // Strict clock monitoring runs in raised-hands.yml on mainline/schedule; source/tool checks follow.
+  { name: "Raised hands (nothing stuck past its limit without a hand raised)", cmd: ["node", "scripts/raised-hands.mjs", "--check", "--warn"], surface: /WARN \(fatal on the hourly raised-hands schedule\)/ },
+  // Shell was the only language here with no static analysis: CodeQL takes JS/TS,
+  // tsc takes types, gitleaks takes secrets, the proofs take behaviour. See
+  // scripts/check-shell.mjs for why the floor is `warning` and why the Mac lane's
+  // validate-sim-macos.sh is DEFERRED rather than excluded.
+  { name: "Shell lint (the one language with no static analysis)", cmd: ["node", "scripts/check-shell.mjs"] },
+  // Same shape as the stamp above, one document over. docs/CLAIM_INVENTORY.md is
+  // DERIVED from docs/agent/CLAIM_INVENTORY.json and says so in its own preamble —
+  // and until this line existed, nothing re-derived it: the generator was invoked by
+  // no lane and no workflow, so the JSON could change and the published Markdown
+  // would keep vouching for the old text. GATED on byte equality only; it says
+  // nothing about whether a claim is true (that is check-launch-claims.mjs).
+  { name: "Claim-inventory drift (the derived Markdown matches its JSON source)", cmd: ["node", "scripts/gen-claim-inventory-md.mjs", "--check"] },
+  { name: "Claim-inventory self-test (the drift check can actually fail)", cmd: ["node", "scripts/gen-claim-inventory-md.mjs", "--self-test"] },
+  // The inventory's quotations were never checked against their surfaces: 57 of the
+  // 58 README rows quoted a README rebuilt five days earlier and none was resolved.
+  { name: "Claim-inventory anchors (a quoted claim is still a quotation; absent is ratcheted)", cmd: ["node", "scripts/check-claim-inventory-anchors.mjs"] },
+  { name: "Claim-inventory anchors self-test (the check can actually fail)", cmd: ["node", "scripts/check-claim-inventory-anchors.mjs", "--self-test"] },
+  // Doc-orphans asks whether a reader can REACH a document. This asks whether
+  // the document points anywhere real. A
+  // citation that resolves to nothing reads as evidence and is not.
+  { name: "Cited paths (a doc may not cite a file that does not exist)", cmd: ["node", "scripts/check-cited-paths.mjs"] },
+  { name: "Cited-path self-test (the gate can actually fail)", cmd: ["node", "scripts/check-cited-paths.mjs", "--self-test"] },
+  // check-cited-paths only sees BACKTICKED paths; a re-measured stamp (dated 2026-10-08 on) that
+  // cites one in plain text passes it unchecked. Follow-up (d) of the PR #1456 review.
+  { name: "Stamp citations (a re-measured stamp must backtick the repo paths it cites)", cmd: ["node", "scripts/check-stamp-citations.mjs"] },
+  { name: "Stamp-citation self-test (the gate can actually fail)", cmd: ["node", "scripts/check-stamp-citations.mjs", "--self-test"] },
+  { name: "Cited commands (a command a document promises must still exist)", cmd: ["node", "scripts/check-cited-commands.mjs"] },
+  { name: "Cited-command self-test (the gate can actually fail)", cmd: ["node", "scripts/check-cited-commands.mjs", "--self-test"] },
+  // The `path (N)` line counts in the build plan's tier lists: measured once,
+  // quoted forever — 20 of 29 were wrong on 2026-09-05, three by 100+ lines.
+  { name: "Doc line-count self-test (a planted drift must fail; the real tree must be clean)", cmd: ["node", "scripts/check-doc-line-counts.mjs", "--self-test"] },
+  { name: "Doc line counts (every `path (N)` figure is within max(25 lines, 5%) of the file it names)", cmd: ["node", "scripts/check-doc-line-counts.mjs"] },
+  // NOT a regenerate-and-diff gate, unlike build-artifact syncs, and the difference is
+  // load-bearing: docs/STATUS.md embeds the HEAD sha by design (its own staleness
+  // tell), so the commit that adds it changes HEAD and it can never equal its own
+  // regeneration. Its generator is also slow and hits the network. So gate the part
+  // that actually rots — the inventory counts, which are cheap and offline. They had
+  // drifted to 95 proof gates against a real 122, 8 E2E specs against 10, and 12 CI
+  // workflows against 16.
+  { name: "STATUS.md figures still describe the repo", cmd: ["node", "scripts/check-status-figures.mjs"] },
+  { name: "STATUS.md figure gate self-test (the gate can actually fail)", cmd: ["node", "scripts/check-status-figures.mjs", "--self-test"] },
+  { name: "Gate census (every gate runs somewhere; self-test proves it can fail)", cmd: ["node", "scripts/check-gate-census.mjs"] },
+  { name: "Gate census self-test", cmd: ["node", "scripts/check-gate-census.mjs", "--self-test"] },
+  // Before build work: reap ORPHANED api-servers under THIS tree (DR-060, lesson L1 in
   // docs/agent/LESSONS.md). A killed run leaves a server holding a fixed test port, and
   // the next preflight fails at the OIDC middleware test with EADDRINUSE 127.0.0.1:5399.
   // FREE_TEST_PORT_ORPHANS_ONLY limits the kill to servers whose parent is gone (ppid 1),
@@ -69,7 +118,7 @@ const STEPS = [
   // rule (a read-only brief boots no server) and, at the root, by oidc.test.mjs moving off
   // its fixed ports (docs/BUILD_BACKLOG.md, DR-060 section). Never fails.
   { name: "Reap orphaned api-servers under this tree (ppid 1 only; live runs are left)", cmd: ["bash", "scripts/mac/free-test-port.sh"], env: { GITHUB_WORKSPACE: repo, FREE_TEST_PORT_ORPHANS_ONLY: "1" } },
-  // The first GATE, because it is the first thing CI does and the cheapest way to be told
+  // Before build work: this is the first thing CI installs and the cheapest way to be told
   // this push cannot even install. It was missing, and that omission let preflight
   // print "Safe to push" over a lockfile that did not match its manifests — CI then
   // failed on `Install dependencies` before running a single gate.
@@ -89,7 +138,10 @@ const STEPS = [
   // `--lockfile-only` resolves without fetching tarballs: exit 0 when consistent
   // even with an unwarmed store, exit 1 on a real mismatch. Both verified.
   { name: "Lockfile matches manifests (what CI installs with)", cmd: ["pnpm", "install", "--frozen-lockfile", "--lockfile-only"] },
-  // Immediately after the lockfile gate, and for the same reason: the Docker-compose
+  // Discovery needs the normal frozen dependency setup (TypeScript).
+  // Validate it after the lockfile, before slow process fixtures or builds.
+  { name: "Test execution (a test no runner reaches is not coverage; self-tested)", cmd: ["node", "scripts/check-test-execution.mjs"] },
+  // After lockfile/discovery validation, and for the same reason: the Docker-compose
   // smoke is one of the CI jobs this file does NOT mirror (the count is derived and
   // printed with the verdict — it is not three, and this line used to say it was), so
   // anything only a `docker build` can see is invisible here by construction. A root lifecycle hook
@@ -97,19 +149,14 @@ const STEPS = [
   // gate stays green and the image build dies on `pnpm install`. Reads two text files.
   { name: "Docker carries every install-hook entrypoint", cmd: ["node", "scripts/check-docker-lifecycle-copy.mjs"] },
   { name: "Branch-prune exact-tip regression (real CLI and name-only deletion mutants)", cmd: ["node", "scripts/check-pruner-exact-ref.mjs"] },
+  { name: "Capability index self-test (known queries hit known paths, nonsense exits 2, output is byte-identical, a dropped source must fail)", cmd: ["node", "scripts/capability-index.mjs", "--self-test"] },
   { name: "Loop-state seam self-test (squash-of-a-merge-tree, whitespace twin and same-name-ahead fixtures can fail)", cmd: ["node", "scripts/loop-state.mjs", "--self-test"] },
-  { name: "Lane delivery (protected PR topics and one-attempt readback)", cmd: ["node", "scripts/check-lane-delivery.mjs"] },
   { name: "Lane original push (raw terminal and strict refusal unit)", cmd: ["node", "scripts/check-lane-push.mjs"] },
   { name: "Lane heartbeat mismatch (real uncertainty route, no refusal authority)", cmd: ["node", "scripts/check-lane-mismatch.mjs"] },
   { name: "Lane readback (bounded cadence and exact durable observations)", cmd: ["node", "scripts/check-lane-readback.mjs"] },
   { name: "Invariant review self-test (a default-less switch / stray clock read must fail)", cmd: ["node", "scripts/review-invariants.mjs", "--self-test"] },
   { name: "Invariant review (fail-closed / determinism / Assist / truth)", cmd: ["node", "scripts/review-invariants.mjs"] },
   { name: "Clock-spelling matcher mutation guard (every listed mutant of the shared matcher must fail its self-test)", cmd: ["node", "scripts/clock-spellings-mutants.mjs"] },
-  // Shell was the only language here with no static analysis: CodeQL takes JS/TS,
-  // tsc takes types, gitleaks takes secrets, the proofs take behaviour. See
-  // scripts/check-shell.mjs for why the floor is `warning` and why the Mac lane's
-  // validate-sim-macos.sh is DEFERRED rather than excluded.
-  { name: "Shell lint (the one language with no static analysis)", cmd: ["node", "scripts/check-shell.mjs"] },
   { name: "Bash deny-list hook self-test (a wrapped `sh -c` payload and unreadable input must DENY)", cmd: ["node", "scripts/check-hook-denylist.mjs"] },
   { name: "Bash deny-list gate self-test (a hung hook self-test must fail closed within the timeout and reap its descendant)", cmd: ["node", "scripts/check-hook-denylist.mjs", "--self-test"] },
   { name: "Docs-sanity self-test (a planted over-claim fails; empty scan roots fail via the floor)", cmd: ["node", "scripts/docs-sanity.mjs", "--self-test"] },
@@ -129,9 +176,12 @@ const STEPS = [
   { name: "Local worker task-selector proofs", cmd: ["node", "scripts/mac/local-brain/test/task-selector.test.mjs"] },
   { name: "Local worker task-selector C0 regressions", cmd: ["node", "scripts/mac/local-brain/test/task-selector-control-scope.test.mjs"] },
   { name: "Entry identity: a query or fragment import is never the entry (#2185)", cmd: ["node", "scripts/mac/local-brain/test/entry-guard-url.test.mjs"] },
+  { name: "Preflight verdict: indented unread diagnostic stays unverified (#2583)", cmd: ["node", "scripts/mac/local-brain/test/preflight-verdict-indent.test.mjs"] },
+  { name: "Mac PR check is not-applicable when no macOS-sensitive path changed, and fails closed otherwise (#2635)", cmd: ["node", "scripts/mac/local-brain/test/mac-scope.test.mjs"] },
   { name: "Local worker task-selector C0 proof envelope", cmd: ["node", "scripts/check-local-worker-task-selector-proof.mjs"] },
   { name: "Local worker proof-policy proofs", cmd: ["node", "scripts/mac/local-brain/test/proof-policy.test.mjs"] },
   { name: "Local worker route-runner proofs (queue -> local LLM -> local sessions -> cloud, fail-closed)", cmd: ["node", "scripts/mac/local-brain/test/route-runner.test.mjs"] },
+  { name: "Local worker decision workload fit: the Bonsai decision runs only when the task fits (tokens, tier, quota, host); Cloud still codes pass 1", cmd: ["node", "scripts/mac/local-brain/test/workload-fit.test.mjs"] },
   { name: "Local worker log-scan early refusal (no executor call before the hand)", cmd: ["node", "scripts/mac/local-brain/test/log-scan.test.mjs"] },
   { name: "Untracked-ignore input: a non-string is never ignored scratch and no coercion hook runs", cmd: ["node", "scripts/mac/local-brain/test/untracked-ignore-input.test.mjs"] },
   // DR-060 rule 3, first slice: docs/agent/mcp-roster.json names which lane or
@@ -171,8 +221,6 @@ const STEPS = [
   // The #336 self-check tooling, wired in 2026-08-31 after ECC's first pass
   // found (and this lane fixed) four fail-closed inversions in it. Latent
   // standalone scripts are how check:postman rotted; these run here now.
-  { name: "Gate census (every gate runs somewhere; self-test proves it can fail)", cmd: ["node", "scripts/check-gate-census.mjs"] },
-  { name: "Gate census self-test", cmd: ["node", "scripts/check-gate-census.mjs", "--self-test"] },
   { name: "Failure-diagnosis registry audit (evidence paths still exist)", cmd: ["node", "scripts/classify-failure.mjs", "--audit"] },
   { name: "Failure classifier self-test (exit contract + evidence parser)", cmd: ["node", "scripts/classify-failure.mjs", "--self-test"] },
   { name: "Gap scan (blocking findings fail; degraded scan is blocking)", cmd: ["node", "scripts/scan-gaps.mjs"] },
@@ -195,10 +243,6 @@ const STEPS = [
   // request/folder counts, the proof-script count. All three were repaired by hand on
   // 2026-09-02 — a repair fixes the number and leaves the drift mechanism intact.
   { name: "Derived-doc-figure self-test (a planted drift in each live document must fail)", cmd: ["node", "scripts/check-derived-doc-figures.mjs", "--self-test"] },
-  // The `path (N)` line counts in the build plan's tier lists: measured once,
-  // quoted forever — 20 of 29 were wrong on 2026-09-05, three by 100+ lines.
-  { name: "Doc line-count self-test (a planted drift must fail; the real tree must be clean)", cmd: ["node", "scripts/check-doc-line-counts.mjs", "--self-test"] },
-  { name: "Doc line counts (every `path (N)` figure is within max(25 lines, 5%) of the file it names)", cmd: ["node", "scripts/check-doc-line-counts.mjs"] },
   // The four capacity figures RELIABILITY_SLO.md owns, wherever a document restates
   // them. `check-derived-doc-figures` sweeps tree-derived values and never read a bare
   // `240` or `585`; COMPANY_BUILD_PLAN.md carried the superseded 5,128 for twelve days.
@@ -233,15 +277,6 @@ const STEPS = [
   // Offline by design: it compares prose to the tracked prune record, not to origin.
   { name: "Documented-branch self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-documented-branches.mjs", "--self-test"] },
   { name: "Documented branches (a doc may not state a pruned branch as existing)", cmd: ["node", "scripts/check-documented-branches.mjs"] },
-  // Sibling of the gate above, one question further in: orphans ask whether a reader
-  // can REACH a document, this asks whether the document points anywhere real. A
-  // citation that resolves to nothing reads as evidence and is not.
-  { name: "Cited paths (a doc may not cite a file that does not exist)", cmd: ["node", "scripts/check-cited-paths.mjs"] },
-  { name: "Cited-path self-test (the gate can actually fail)", cmd: ["node", "scripts/check-cited-paths.mjs", "--self-test"] },
-  // check-cited-paths only sees BACKTICKED paths; a re-measured stamp (dated 2026-10-08 on) that
-  // cites one in plain text passes it unchecked. Follow-up (d) of the PR #1456 review.
-  { name: "Stamp citations (a re-measured stamp must backtick the repo paths it cites)", cmd: ["node", "scripts/check-stamp-citations.mjs"] },
-  { name: "Stamp-citation self-test (the gate can actually fail)", cmd: ["node", "scripts/check-stamp-citations.mjs", "--self-test"] },
   // A document that instructs `SIGNALGRID_X=…` names a control; if nothing reads X the
   // control does not exist. SIGNALGRID_SANITIZE_OUTPUT was "required" in two documents
   // and read by nothing, anywhere, for as long as the documents existed.
@@ -292,18 +327,6 @@ const STEPS = [
   { name: "Package reachability self-test (a comment naming a package is not an import)", cmd: ["node", "scripts/check-package-reachability.mjs", "--self-test"] },
   { name: "Package reachability (a library nobody ships is a library nobody runs)", cmd: ["node", "scripts/check-package-reachability.mjs"] },
   { name: "Core normalization-version (the provenance stamp must track the code it names)", cmd: ["node", "scripts/generate-core-normalization-version.mjs", "--check"] },
-  // Same shape as the stamp above, one document over. docs/CLAIM_INVENTORY.md is
-  // DERIVED from docs/agent/CLAIM_INVENTORY.json and says so in its own preamble —
-  // and until this line existed, nothing re-derived it: the generator was invoked by
-  // no lane and no workflow, so the JSON could change and the published Markdown
-  // would keep vouching for the old text. GATED on byte equality only; it says
-  // nothing about whether a claim is true (that is check-launch-claims.mjs).
-  { name: "Claim-inventory drift (the derived Markdown matches its JSON source)", cmd: ["node", "scripts/gen-claim-inventory-md.mjs", "--check"] },
-  { name: "Claim-inventory self-test (the drift check can actually fail)", cmd: ["node", "scripts/gen-claim-inventory-md.mjs", "--self-test"] },
-  // The inventory's quotations were never checked against their surfaces: 57 of the
-  // 58 README rows quoted a README rebuilt five days earlier and none was resolved.
-  { name: "Claim-inventory anchors (a quoted claim is still a quotation; absent is ratcheted)", cmd: ["node", "scripts/check-claim-inventory-anchors.mjs"] },
-  { name: "Claim-inventory anchors self-test (the check can actually fail)", cmd: ["node", "scripts/check-claim-inventory-anchors.mjs", "--self-test"] },
   { name: "Cited symbols (a symbol named beside a code citation must still be in that file; missing is ratcheted)", cmd: ["node", "scripts/check-cited-symbols.mjs"] },
   { name: "Cited symbols self-test (the check can actually fail)", cmd: ["node", "scripts/check-cited-symbols.mjs", "--self-test"] },
   { name: "Inspiration catalog structure (a stated total, a row-wise URL claim, a constant column and a duplicate product, re-derived from the rows)", cmd: ["node", "scripts/check-inspiration-catalog-structure.mjs"] },
@@ -377,6 +400,8 @@ const STEPS = [
   { name: "Screen inventory (every page file listed; every stated launch status is launch-profile.mjs's)", cmd: ["node", "scripts/check-screen-inventory.mjs"] },
   { name: "Sim-script self-check self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-sim-scripts-selfcheck.mjs", "--self-test"] },
   { name: "Sim-script self-check (a queued Mac operation must name a script that runs)", cmd: ["node", "scripts/check-sim-scripts-selfcheck.mjs"] },
+  { name: "CI host observer lock self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-ci-host-observer-lock.mjs", "--self-test"] },
+  { name: "CI host observer lock (the brain is observed without the host reservation or fd 9; only a fresh acquisition authorizes work)", cmd: ["node", "scripts/check-ci-host-observer-lock.mjs"] },
   { name: "Sim-request runner self-test (a result awaiting landing on a tick branch is never re-run; refused/unreadable stays pending)", cmd: ["node", "scripts/mac/run-requests.mjs", "--self-test"] },
   { name: "Brain proposal-PR route self-test (review build only; governance, decision-path and non-applying patches refused; publish idempotent)", cmd: ["node", "scripts/mac/brain-proposal-pr.mjs", "--self-test"] },
   { name: "Local-brain guard repairs self-test (stripped synthetic brain: --check fails, --apply restores and re-pins, drift refused; needs python3, FAILS without it)", cmd: ["python3", "scripts/mac/local-brain/repairs/guards.py", "--self-test"] },
@@ -440,7 +465,6 @@ const STEPS = [
   { name: "Site figures (a number on the site is bound to the artifact it counts)", cmd: ["node", "scripts/check-site-figures.mjs"] },
   { name: "Permission enforcement (no declared scope goes unrequired — DR-002; self-tested)", cmd: ["node", "scripts/check-permission-enforcement.mjs"] },
   { name: "Decision-record format (every call states how it gets undone; self-tested)", cmd: ["node", "scripts/check-decision-record-format.mjs"] },
-  { name: "Test execution (a test no runner reaches is not coverage; self-tested)", cmd: ["node", "scripts/check-test-execution.mjs"] },
   { name: "Accuracy doctrine (DR-015 — unsourced citations, bare external statistics; self-tested)", cmd: ["node", "scripts/check-accuracy-doctrine.mjs"] },
   { name: "Agent roster (DR-016 — tier, charter, disjoint write boundary, vendor drift; self-tested)", cmd: ["node", "scripts/check-agent-roster.mjs"] },
   { name: "Skill-plane conformance self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-skill-plane-conformance.mjs", "--self-test"] },
@@ -467,7 +491,9 @@ const STEPS = [
   // is evidence of freshness, and that every copy that stays local says why.
   { name: "Freshness-divergence self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-freshness-divergence.mjs", "--self-test"] },
   { name: "Freshness divergence (one future/age rule, one body; exemptions REPORTED)", cmd: ["node", "scripts/check-freshness-divergence.mjs"] },
-  { name: "CI liveness (a sweep that stops running must fail a build; self-tested)", cmd: ["node", "scripts/check-ci-liveness.mjs"] },
+  // On a pull_request event a dark sweep is REPORTED, not fatal (gate audit 2026-11-23: another workflow's clock);
+  // fatal on the mainline push and the schedule. `surface` keeps a reported or unchecked run out of the "ok" column.
+  { name: "CI liveness (a sweep that stops running must fail a build; self-tested)", cmd: ["node", "scripts/check-ci-liveness.mjs"], surface: /^(?:REPORTED — |\s*· NOT CHECKED — )/ },
   // Every `schedule:` workflow names what would notice it STOPPED, or carries a dated exemption
   // with a reason (sre roster item; row 53's follow-on). Static: reads YAML + the registry only.
   { name: "Scheduled-workflow liveness self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-scheduled-workflow-liveness.mjs", "--self-test"] },
@@ -602,7 +628,8 @@ const STEPS = [
   { name: "Action pinning (a third-party action on a mutable tag is somebody else's write access to CI)", cmd: ["node", "scripts/check-action-pinning.mjs"] },
   { name: "Action pinning self-test (the gate can actually fail)", cmd: ["node", "scripts/check-action-pinning.mjs", "--self-test"] },
   { name: "Scheduled routines self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-scheduled-routines.mjs", "--self-test"] },
-  { name: "Scheduled routines (every always-on lane declared, authorized, scoped, evidenced)", cmd: ["node", "scripts/check-scheduled-routines.mjs"] },
+  { name: "Scheduled routines (every always-on lane declared, authorized, scoped, evidenced)", cmd: ["node", "scripts/check-scheduled-routines.mjs"], surface: /^[ \t]*· REPORTED:/ },
+  { name: "Lane delivery (protected PR topics and one-attempt readback)", cmd: ["node", "scripts/check-lane-delivery.mjs"] },
   { name: "Lane fixture snapshot (exact filesystem descriptor binding)", cmd: ["node", "scripts/check-lane-lease-tree.mjs"] },
   { name: "Lane heartbeat self-refresh (own behind PR only, pinned head, verified)", cmd: ["node", "scripts/check-lane-heartbeat-refresh.mjs"] },
   { name: "Lab registry self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-lab-registry.mjs", "--self-test"] },
@@ -632,8 +659,6 @@ const STEPS = [
   { name: "PR gate-falsification self-test (every fail-closed arm, both directions)", cmd: ["node", "scripts/check-pr-gate-falsification.mjs", "--self-test"] },
   { name: "Brain-cycle merge authorizer (affirmative-green allowlist; an empty context is refused)", cmd: ["node", "scripts/brain-cycle-merge-decide.mjs"] },
   { name: "Merge-authorizer self-test (every conjunct falsified in both directions)", cmd: ["node", "scripts/brain-cycle-merge-decide.mjs", "--self-test"] },
-  { name: "Cited commands (a command a document promises must still exist)", cmd: ["node", "scripts/check-cited-commands.mjs"] },
-  { name: "Cited-command self-test (the gate can actually fail)", cmd: ["node", "scripts/check-cited-commands.mjs", "--self-test"] },
   { name: "Review coverage (a green gate suite is not a reviewed codebase)", cmd: ["node", "scripts/check-review-coverage.mjs"] },
   { name: "Review-coverage self-test (the gate can actually fail)", cmd: ["node", "scripts/check-review-coverage.mjs", "--self-test"] },
   // SURFACE-level sibling of the two gates above, which are FILE-level. Validation
@@ -648,10 +673,16 @@ const STEPS = [
   { name: "codeOnly offsets: an unterminated template never gains a closing backtick or interpolation delimiter", cmd: ["node", "scripts/mac/local-brain/test/code-only-offsets.test.mjs"] },
   { name: "Ratchet genesis: only an exact boolean false from the history probe is proven absence", cmd: ["node", "scripts/mac/local-brain/test/ratchet-history-shape.test.mjs"] },
   { name: "Sanitizer line continuation: a backslash-LF inside a literal keeps its newline at the same offset", cmd: ["node", "scripts/mac/local-brain/test/sanitize-line-continuation.test.mjs"] },
-  // Raised hands (owner, 2026-09-23: "agents never raise their hand when they get stuck").
-  // Fails only when a stall is past 3x its limit with NO hand raised; overdue hands are reported.
-  { name: "Raised hands (nothing stuck past its limit without a hand raised)", cmd: ["node", "scripts/raised-hands.mjs", "--check"] },
+  { name: "Role-heading indent: a 0-3 space role heading is still found (brain build #2528)", cmd: ["node", "scripts/mac/local-brain/test/role-heading-indent.test.mjs"] },
+  { name: "Raise-hand visible clause: hidden or spliced text never satisfies the contract (brain build #2538)", cmd: ["node", "scripts/mac/local-brain/test/raise-hand-visible-clause.test.mjs"] },
+  // Clock reporting runs first; its strict monitor remains scheduled/mainline.
   { name: "Raised hands self-test (the gate can actually fail)", cmd: ["node", "scripts/raised-hands.mjs", "--self-test"] },
+  // Owner, 2026-11-22: the Mac locked up (Chrome relaunch loop) while local builds stopped as
+  // "model call failed". host-health makes a starved host a stated cause in the tick heartbeat.
+  { name: "Mac host-health self-test (pressure, Chrome runaway and unknown all refuse; tick line stays coarse)", cmd: ["node", "scripts/mac/host-health.mjs", "--self-test"] },
+  { name: "Build tick host gate: no local-model build starts on a host host-health does not call fit (self-tested)", cmd: ["node", "scripts/check-build-tick-host-gate.mjs", "--self-test"] },
+  // Owner, 2026-11-22: keep the Mac lane awake. Opt-in launchd caffeinate agent; split from #2550 (review 6014937235).
+  { name: "Keep-awake installer: --status reports absence only on launchctl's exact not-found answer, and a failed plist write never reaches launchctl (self-tested)", cmd: ["node", "scripts/check-keep-awake-installer.mjs", "--self-test"] },
   // Objective loop (DR-056 §5 pre-authorized; appended after #1019 landed, BUILD_BACKLOG row
   // "Register objective-loop --check"). The committed shared task state must be well-formed,
   // derived against the declared objective, and never stall silently (DR-054).
@@ -780,24 +811,28 @@ const STEPS = [
   // weeks before this gate — every core change since the last rebuild was invisible
   // in the console. The build also runs the shell's sigClass vectors.
   { name: "Room Entry console committed in sync (and its signal colours pass their vectors)", cmd: ["bash", "-c", "git ls-files --error-unmatch docs/room-entry-console.html >/dev/null && pnpm run build:room-console && git diff --exit-code -- docs/room-entry-console.html"] },
-  // NOT a regenerate-and-diff gate, unlike the three above, and the difference is
-  // load-bearing: docs/STATUS.md embeds the HEAD sha by design (its own staleness
-  // tell), so the commit that adds it changes HEAD and it can never equal its own
-  // regeneration. Its generator is also slow and hits the network. So gate the part
-  // that actually rots — the inventory counts, which are cheap and offline. They had
-  // drifted to 95 proof gates against a real 122, 8 E2E specs against 10, and 12 CI
-  // workflows against 16.
-  { name: "STATUS.md figures still describe the repo", cmd: ["node", "scripts/check-status-figures.mjs"] },
-  { name: "STATUS.md figure gate self-test (the gate can actually fail)", cmd: ["node", "scripts/check-status-figures.mjs", "--self-test"] },
   { name: "Decision-latency pilot gate (bench)", cmd: ["pnpm", "run", "bench:decision-latency"] },
   // The saturation companion. Its ops/sec figures are hardware-specific and
   // report-only — what it can fail on any machine is a throughput floor derived
   // from the latency gate above, a collapse when cores are added, and a verdict
-  // that changes with thread count. Two-second windows keep it ~5s serial.
+  // that changes with thread count. Seven two-second windows (S0 P1 S1 P2 S2 P3 S3,
+  // bracketed pairs) take about 17 s serial. A pair with a window that lost > 20% of
+  // its time to stalls is starved: re-measured (P S, up to 3 per run), never judged,
+  // and a slot that never measures clean FAILS as host-starved — so the measured worst
+  // case is 13 windows, 29.4–29.5 s (cloud container, 2026-11-22, --inject=host-stall-persistent).
+  // One CLEAN collapsed pair fails the run. Its BENCH-RECORD line is echoed after the verdict (see the step loop).
   {
     name: "Decision-throughput saturation gate (bench)",
-    cmd: ["pnpm", "run", "bench:decision-throughput", "--", "--seconds=2"],
+    // --host-starved=report (gate audit 2026-11-23; owner ruling on PR #2604): every preflight host is shared, and a
+    // slot that never measured clean is the host's state, not the code's. That run exits 3 = INCONCLUSIVE: preflight
+    // keeps going, then ends "NOT PASSED" with exit 3 — never 0, so DR-037 can never read it as a pass. A clean
+    // collapse, the floor and determinism stay exit 1 (FAILED). A rerun on a quieter host clears an inconclusive.
+    cmd: ["pnpm", "run", "bench:decision-throughput", "--", "--seconds=2", "--host-starved=report"],
+    inconclusiveExit: 3,
   },
+  // Holds the three gate-audit demotions (2026-11-23) from both sides: reported on PRs, still fatal on
+  // mainline/schedule, and the bench's report mode never swallowing a clean collapse (driven for real).
+  { name: "Blocking scope (clock- and host-dependent gates report on PRs and still block on mainline/schedule)", cmd: ["node", "scripts/check-blocking-scope.mjs"] },
   // Mirrors the supply-chain job's "SBOM is committed and up to date" gate:
   // regenerate the CycloneDX SBOM and fail if it drifted (e.g. a new dependency
   // was added but the committed SBOM wasn't regenerated). `git ls-files --error-unmatch`
@@ -839,6 +874,8 @@ const STEPS = [
   { name: "Shared build-regression runner self-test (hash, case-count, counter-forgery, symlink and discovery defects must fail)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--self-test"] },
   { name: "Changed regression targets vs canonical (shared runner; an empty diff is not proof a build's regression ran)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--changed", "--base-optional"] },
   { name: "Local-brain regression suite (shared runner; every tracked build regression keeps running after it lands)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--suite", "scripts/mac/local-brain/test"] },
+  { name: "scripts/lib regression suite (shared runner; every tracked scripts/lib test keeps running after it lands)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--suite", "scripts/lib"] },
+  { name: "Work queue self-test (claims and route continuation)", cmd: ["node", "scripts/work-queue.mjs", "--self-test"] },
 ];
 
 // Is the native web build structurally impossible here? Derived from the committed
@@ -851,7 +888,7 @@ if (nativeExclusion.excluded) {
 }
 
 // The slice plan is the COMPLETE step list, every field (the `--list-steps` projection below is
-// a registration view and omits env, selfSkipsWithout and surface, so it is never the hash input).
+// a registration view and omits env and the surface regex, so it is never the hash input).
 const slicePlan = slice || process.argv.includes("--aggregate") || process.argv.includes("--slice-plan") ? planOf(STEPS, repo) : null;
 const sliceRows = [];
 const gitHead = () => spawnSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).stdout.trim();
@@ -875,8 +912,15 @@ if (process.argv.includes("--aggregate")) {
   const jobResult = argAfter("--jobs-result");
   let records = null;
   try {
-    records = readdirSync(dir).filter((n) => /^preflight-slice-\d+\.json$/.test(n)).sort().map((n) => {
-      try { return JSON.parse(readFileSync(join(dir, n), "utf8")); } catch { return null; }
+    // The records sit at the top of <dir> or, when CI keeps one folder per artifact (one per run
+    // attempt), one folder down. Reading both lets a partial re-run find its earlier attempt's records.
+    const files = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isFile() && /^preflight-slice-\d+\.json$/.test(entry.name)) files.push(join(dir, entry.name));
+      else if (entry.isDirectory()) for (const n of readdirSync(join(dir, entry.name))) if (/^preflight-slice-\d+\.json$/.test(n)) files.push(join(dir, entry.name, n));
+    }
+    records = files.sort().map((f) => {
+      try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; }
     });
   } catch { records = null; }
   const verdict = aggregate({ records, plan: slicePlan, count, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, jobResult: jobResult ?? "" });
@@ -888,6 +932,16 @@ if (process.argv.includes("--aggregate")) {
   }
   const named = (status) => slicePlan.filter((_, index) => records.some((r) => r.steps.some((row) => row[0] === index && row[1] === "owned" && row[2] === status))).map((step) => step.name);
   console.log(`  every one of the ${verdict.total} steps is accounted for exactly once across ${count} slices: ${Object.entries(verdict.counts).map(([k, v]) => `${v} ${k}`).join(", ")}`);
+  if (verdict.remeasures.length > 0) {
+    console.log(`\n  ${verdict.remeasures.length} step(s) initially INCONCLUSIVE were re-measured once (two recorded attempts; one owning result):`);
+    for (const r of verdict.remeasures) console.log(`    · ${slicePlan[r.index].name} (slice ${r.slice})\n        attempt 1: exit ${r.attempts[0].exit} — ${r.attempts[0].line}; post-run re-measure: exit ${r.attempts[1].exit} — ${r.attempts[1].line}`);
+  }
+  if (verdict.historyUnrecorded.length > 0) console.log(`\n  Legacy slice record(s) ${verdict.historyUnrecorded.join(", ")} did not retain re-measurement history; first-attempt outcomes are not recorded. No first-attempt-pass claim is made for those records.`);
+  if ((verdict.counts.inconclusive ?? 0) > 0) {
+    for (const name of named("inconclusive")) console.error(`  · INCONCLUSIVE: ${name}`);
+    console.error(`\nPreflight NOT PASSED — ${verdict.counts.inconclusive} step(s) INCONCLUSIVE across ${count} slices (nothing failed; this is not a pass).`);
+    process.exit(3);
+  }
   console.log(`\nPreflight PASSED — everything it runs is green (${count} slices, aggregated).`);
   // The same caveats plain preflight prints WITH its verdict: a step that did not verify, did not
   // run or could not run is named here, never folded into the green count.
@@ -901,19 +955,101 @@ if (process.argv.includes("--aggregate")) {
   process.exit(0);
 }
 
+// Runs ONE step's command. The loop and the post-run re-measure both call this, so attempt 2 is the identical command
+// with the identical environment as attempt 1.
+function diagnosticsDirectory() {
+  const parent = join(repo, "scripts/playwright-report");
+  mkdirSync(parent, { recursive: true });
+  return mkdtempSync(join(parent, "preflight-"));
+}
+async function runStep(step) {
+  const [bin, ...args] = step.cmd;
+  // Off CI, playwright.config.ts reuses any server already on its port, so a concurrent preflight would test the
+  // other tree's build. Each E2E run gets its own free ports unless the caller pinned them (scripts/lib/e2e-ports.mjs).
+  const portEnv = step.freeE2ePorts ? await freeE2ePorts(process.env) : {};
+  const browserStep = bin === "pnpm" && args.join("\0") === "run\0test:e2e";
+  const diagnosticDir = browserStep ? diagnosticsDirectory() : null;
+  const browserReport = diagnosticDir ? join(diagnosticDir, "playwright.json") : null;
+  const stepStart = performance.now();
+  const r = spawnSync(bin, args, {
+    cwd: repo,
+    encoding: "utf8",
+    env: { ...process.env, ...portEnv, ...(step.env ?? {}), ...(browserReport ? { PLAYWRIGHT_JSON_OUTPUT_FILE: browserReport } : {}) },
+  });
+  // Opt-in per-step wall time (PREFLIGHT_TIMINGS=<file>, one JSON line per step) — what the gate audit
+  // (docs/agent/GATE_AUDIT_2026-11-23.md) was measured with. Off by default; it never changes a verdict.
+  if (process.env.PREFLIGHT_TIMINGS) {
+    appendFileSync(process.env.PREFLIGHT_TIMINGS, JSON.stringify({ index: STEPS.indexOf(step), name: step.name, exit: r.status, ms: Math.round(performance.now() - stepStart) }) + "\n");
+  }
+  return {
+    status: r.status, signal: r.signal ?? null, error: r.error ? String(r.error.code ?? "UNKNOWN") : null, combined: `${r.stdout ?? ""}${r.stderr ?? ""}`,
+    spawn: r, diagnosticDir, browserReport,
+  };
+}
+// Retain this invocation's captured streams BEFORE reducing the failure to a
+// bounded excerpt. A unique native-report path cannot borrow an older result.
+function retainFailure(step, run) {
+  const r = run.spawn, browserReport = run.browserReport;
+  let diagnosticDir = run.diagnosticDir;
+  try {
+    diagnosticDir ??= diagnosticsDirectory();
+    writeFileSync(join(diagnosticDir, "stdout.log"), r.stdout ?? "");
+    writeFileSync(join(diagnosticDir, "stderr.log"), r.stderr ?? "");
+    const capture = {
+      step: step.name, command: step.cmd, head: gitHead(), exit: r.status, signal: r.signal ?? null,
+      spawnError: r.error ? { code: r.error.code ?? null, message: r.error.message } : null,
+      capturedStdoutBytes: Buffer.byteLength(r.stdout ?? ""), capturedStderrBytes: Buffer.byteLength(r.stderr ?? ""),
+      captureMayBeIncomplete: Boolean(r.error || r.signal), nativeReport: browserReport,
+    };
+    writeFileSync(join(diagnosticDir, "capture.json"), JSON.stringify(capture, null, 2) + "\n");
+    console.error(`\nFailure artifacts: ${diagnosticDir}\nexit=${r.status} signal=${r.signal ?? "none"} spawn=${r.error?.code ?? "none"}; capture may be incomplete=${capture.captureMayBeIncomplete}`);
+    if (browserReport) {
+      try {
+        // Pin the opened file, refuse links/non-files, and bound actual bytes
+        // even if the child grows or replaces its report after the stat.
+        const fd = openSync(browserReport, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          const limit = 4 * 1024 * 1024, info = fstatSync(fd);
+          if (!info.isFile()) throw new Error("native report is not a regular file");
+          if (info.size > limit) throw new Error("native report exceeds bounded summary input");
+          const bytes = Buffer.alloc(limit + 1);
+          let length = 0, count;
+          while (length < bytes.length && (count = readSync(fd, bytes, length, bytes.length - length, null)) > 0) length += count;
+          if (length > limit) throw new Error("native report exceeds bounded summary input");
+          console.error(playwrightFailureSummary(bytes.toString("utf8", 0, length)));
+        } finally { closeSync(fd); }
+      } catch (error) { console.error(`Playwright summary unavailable: ${error.message}; consult the retained streams/native report.`); }
+    }
+  } catch (error) { console.error(`Failure-artifact retention unavailable: ${error.message}`); }
+  for (const [stream, text] of [["stdout", r.stdout ?? ""], ["stderr", r.stderr ?? ""]]) {
+    const lines = text.trimEnd().split("\n");
+    const selected = lines.length > 45 ? [...lines.slice(0, 20), "[middle omitted from bounded excerpt]", ...lines.slice(-25)] : lines;
+    console.error(`\n─── ${step.name} ${stream} excerpt ───\n${selected.map((line) => line.slice(0, 4096)).join("\n")}\n`);
+  }
+}
+// A step may emit public-safe figures as `BENCH-RECORD {json}` lines (the decision-throughput bench does). They
+// are echoed after the verdict, pass or fail, so the numbers survive in the CI artifacts that keep this log; the
+// rest of a passing step's output is still dropped. Bounded: at most 4 lines of 4 KB each.
+function echoBenchRecords(combined) {
+  for (const line of combined.split("\n").filter((l) => l.startsWith("BENCH-RECORD ")).slice(0, 4)) console.log(`  ↳ ${line.slice(0, 4096)}`);
+}
+
 // `--list-steps` prints the list the loop below iterates, as one JSON line, and stops. The registration gate
 // (scripts/check-gate-self-tests-run.mjs) reads what is registered from HERE rather than parsing this file's source:
 // source can be written to look like a step without being one, the list the loop runs cannot. Keep this block
 // directly above the loop; the gate checks that it is.
 if (process.argv.includes("--list-steps")) {
   // wait for the write to flush: process.exit() straight after a pipe write cuts the output at the 64 KiB pipe buffer
-  await new Promise((done) => process.stdout.write(JSON.stringify(STEPS.map((s) => ({ name: s.name, cmd: s.cmd, heavy: s.heavy === true, needsNativeBuild: s.needsNativeBuild === true }))) + "\n", done));
+  await new Promise((done) => process.stdout.write(JSON.stringify(STEPS.map((s) => ({ name: s.name, cmd: s.cmd, heavy: s.heavy === true, needsNativeBuild: s.needsNativeBuild === true, reportOnly: s.surface !== undefined, selfSkipsWithout: s.selfSkipsWithout ?? null }))) + "\n", done));
   process.exit(0);
 }
 
 const results = [];
 let failed = null;
+const remeasureEvidence = [];
 for (const step of STEPS) {
+  // Admit before even orphan cleanup; metadata-only exits above start no work.
+  if (step === STEPS[0]) ensureCloudQualificationLease();
   const stepIndex = STEPS.indexOf(step);
   const role = slice ? roleOf(stepIndex, slicePlan, slice) : "owned";
   if (role === "other") continue;
@@ -933,16 +1069,10 @@ for (const step of STEPS) {
     continue;
   }
   process.stdout.write(`▶ ${step.name} … `);
-  const [bin, ...args] = step.cmd;
-  // Off CI, playwright.config.ts reuses any server already on its port, so a concurrent preflight would test the
-  // other tree's build. Each E2E run gets its own free ports unless the caller pinned them (scripts/lib/e2e-ports.mjs).
-  const portEnv = step.freeE2ePorts ? await freeE2ePorts(process.env) : {};
-  const r = spawnSync(bin, args, {
-    cwd: repo,
-    encoding: "utf8",
-    env: { ...process.env, ...portEnv, ...(step.env ?? {}) },
-  });
-  const combined = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  const r = await runStep(step);
+  const combined = r.combined;
+  const failureOutput = () => retainFailure(step, r);
+  const echoRecords = () => echoBenchRecords(combined);
   // Exit 0 is not evidence. A proof that SELF-SKIPS prints one line and exits 0; a report-only
   // check that could not read its input, or found something it does not fail on, exits 0
   // too. Classify each rather than tick it (scripts/lib/preflight-verdict.mjs).
@@ -961,10 +1091,19 @@ for (const step of STEPS) {
       continue;
     }
     console.log("FAILED");
-    console.error(`\n─── ${step.name} (prelude) output (tail) ───\n${combined.trimEnd().split("\n").slice(-25).join("\n")}\n`);
+    failureOutput();
     sliceRows.push([stepIndex, "prelude", "failed", r.status ?? 1]);
     failed = step.name;
     break;
+  }
+  if (step.inconclusiveExit !== undefined && r.status === step.inconclusiveExit && r.signal === null && r.error === null) {
+    // INCONCLUSIVE (owner ruling 2026-11-23): not failed, not passed. The run continues so every other step still
+    // gets its verdict, and the final line is NOT PASSED with exit 3 — a code no lander may read as a pass.
+    const line = combined.split("\n").find((l) => l.startsWith("INCONCLUSIVE — "))?.trim() ?? `exit ${r.status}`;
+    console.log(`INCONCLUSIVE — not passed: ${line}`);
+    echoRecords();
+    results.push({ name: step.name, status: "inconclusive", line, exit: r.status, signal: r.signal, error: r.error });
+    continue;
   }
   if (c.verdict === "skipped-env") {
     console.log(`SELF-SKIPPED (${step.selfSkipsWithout} unset — not run, not passed)`);
@@ -978,11 +1117,13 @@ for (const step of STEPS) {
   }
   if (c.verdict === "reported") {
     console.log(`ok — REPORTED: ${c.line}`);
+    echoRecords();
     results.push({ name: step.name, status: "reported", line: c.line });
     continue;
   }
   if (c.verdict === "ok") {
     console.log("ok");
+    echoRecords();
     results.push({ name: step.name, status: "ok" });
   } else if (r.status === 0) {
     // The declaration and the behaviour disagree: it exited 0 with its input unset and no
@@ -995,17 +1136,32 @@ for (const step of STEPS) {
         `declared selfSkipsWithout: "${step.selfSkipsWithout}" (unset here) but exited 0 without printing SKIPPED.\n` +
         `Either the proof no longer self-skips — remove the marker — or it ran without the input it needs.\n`,
     );
+    failureOutput();
     sliceRows.push([stepIndex, "owned", "failed", 0]);
     failed = step.name;
     break;
   } else {
     console.log("FAILED");
-    // Surface the tail of the failing output so the cause is visible inline.
-    const out = combined.trimEnd().split("\n").slice(-25).join("\n");
-    console.error(`\n─── ${step.name} output (tail) ───\n${out}\n`);
+    echoRecords();
+    failureOutput();
     sliceRows.push([stepIndex, "owned", "failed", r.status ?? 1]);
     failed = step.name;
     break;
+  }
+}
+
+// POST-RUN RE-MEASURE (scripts/lib/preflight-remeasure.mjs). A step that returned its declared inconclusiveExit is
+// run ONCE more, now that every other step of this run (or this slice) has finished and the run's own load is gone,
+// with the identical command. Exit 0 → ok, and it says so; the inconclusive code again → still INCONCLUSIVE (NOT
+// PASSED, exit 3, never 0); anything else → FAILED. Skipped when a step already failed: that run exits 1 regardless,
+// and a clean failure on attempt 1 is never re-run. One re-run, never a loop (owner ruling on PR #2604 unchanged).
+if (!failed && results.some((r) => r.status === "inconclusive")) {
+  const again = await remeasureInconclusive({ results, steps: STEPS, run: runStep, echo: (_step, combined) => echoBenchRecords(combined) });
+  remeasureEvidence.push(...again.remeasures.map((r) => ({ index: STEPS.findIndex((s) => s.name === r.name), attempts: r.attempts })));
+  if (again.failed) {
+    console.error(`\n─── ${again.failed} (post-run re-measure) output (tail) ───\n${again.failedOutput.trimEnd().split("\n").slice(-25).join("\n")}\n`);
+    sliceRows.push([STEPS.findIndex((s) => s.name === again.failed), "owned", "failed", again.failedExit]);
+    failed = again.failed;
   }
 }
 
@@ -1018,6 +1174,8 @@ for (const r of results) {
     : r.status === "skipped-db" ? ` (SELF-SKIPPED — ${r.env} unset; not run, not passed)`
     : r.status === "unverified" ? ` (NOT VERIFIED — ${r.line})`
     : r.status === "reported" ? ` (REPORTED — ${r.line})`
+    : r.status === "inconclusive" ? ` (INCONCLUSIVE — not passed: ${r.line})`
+    : r.remeasure ? ` (${r.line})`
     : "";
   console.log(`  ${mark} ${r.name}${note}`);
 }
@@ -1026,9 +1184,9 @@ if (slice) {
   // A SLICE IS A SUBSET. It writes its record and stops here: the verdict line below is never
   // reached in slice mode, pass or fail. Only `--aggregate` may say the list passed.
   const indexOf = new Map(slicePlan.map((entry) => [entry.name, entry.index]));
-  for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, 0]);
+  for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, r.status === "inconclusive" ? r.exit : 0]);
   sliceRows.sort((a, b) => a[0] - b[0]);
-  writeFileSync(argAfter("--slice-record"), JSON.stringify(sliceRecord({ slice, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, plan: slicePlan, steps: sliceRows })) + "\n");
+  writeFileSync(argAfter("--slice-record"), JSON.stringify(sliceRecord({ slice, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, plan: slicePlan, steps: sliceRows, remeasures: remeasureEvidence })) + "\n");
   const owned = sliceRows.filter((row) => row[1] === "owned").length;
   if (failed) {
     console.error(`\nPreflight slice ${slice.index}/${slice.count} FAILED at: ${failed}.`);
@@ -1040,6 +1198,14 @@ if (slice) {
 if (failed) {
   console.error(`\nPreflight FAILED at: ${failed}. Fix before pushing.`);
   process.exit(1);
+}
+const inconclusive = results.filter((r) => r.status === "inconclusive");
+if (inconclusive.length > 0) {
+  // Owner ruling 2026-11-23 (PR #2604): an inconclusive measurement is not evidence either way, so the run is NOT
+  // PASSED and exits 3. Nothing failed; a rerun on a host that is not starved clears it.
+  console.error(`\nPreflight NOT PASSED — ${inconclusive.length} step(s) INCONCLUSIVE (nothing failed; this is not a pass — rerun on a quieter host):`);
+  for (const r of inconclusive) console.error(`  · ${r.name}\n      ${r.line}`);
+  process.exit(3);
 }
 // "Safe to push" was an overstatement, and it was believed. The sentence that used
 // to sit here said "This harness mirrors THREE of the six CI jobs; the other three
@@ -1071,7 +1237,12 @@ const selfSkipped = results.filter((r) => r.status === "skipped-db");
 // having found something it does not fail on (`reported`). Both used to print a bare "ok".
 const unverified = results.filter((r) => r.status === "unverified");
 const reported = results.filter((r) => r.status === "reported");
+const remeasured = results.filter((r) => r.remeasure);
 console.log(`\nPreflight PASSED${quick ? " (quick — heavy builds skipped)" : ""} — everything it runs is green.`);
+if (remeasured.length > 0) {
+  console.log(`\n  ${remeasured.length} step(s) were INCONCLUSIVE in the run and passed on the post-run re-measure (attempt 2 of 2, identical command):`);
+  for (const r of remeasured) console.log(`    · ${r.name}\n        ${r.line}`);
+}
 if (unverified.length > 0) {
   console.log(`\n  ${unverified.length} step(s) exited 0 WITHOUT verifying what they check — they could not read their input:`);
   for (const r of unverified) console.log(`    · ${r.name}\n        ${r.line}`);

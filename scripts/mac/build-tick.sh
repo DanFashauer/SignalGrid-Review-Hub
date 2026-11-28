@@ -482,6 +482,42 @@ if [ "$DRY" = "0" ] && [ -f "$PAUSED" ]; then
   exit 0
 fi
 
+# ── 1a'. is the host fit to run a local-model build? ─────────────────────────
+# Owner, 2026-11-22: the Mac locked up (swap 16.8 of 18.4 GB, Chrome relaunching a dashboard)
+# while 10 of 13 local builds that day stopped, several as "model call failed". A build admitted
+# onto a host that is out of memory burns a claim and a mainline window and delivers nothing.
+# host-health.mjs (scripts/mac/host-health.mjs) answers ok / pressure / critical / unknown; anything
+# but ok skips this run BEFORE any row is claimed, with the coarse reason as the result, so the
+# heartbeat and the log say why. Unknown skips too: a host whose memory cannot be read is never
+# assumed fit. A dry run reports the verdict and carries on, so it can still show its plan.
+# A real run loads host-health.mjs (and its one import) from the PINNED mainline sha, never from the
+# person's checkout: step 0 re-execs mainline's copy of this script without updating the checkout, so
+# a checkout older than this block has no host-health.mjs and every tick would read "unknown" and skip
+# forever on a healthy host (Codex review of #2550). Same pattern as host-verification-lock.sh below.
+_host_dir=""
+if [ "$DRY" = "0" ]; then
+  _host_dir="$(mktemp -d "${TMPDIR:-/tmp}/sg-host-health.XXXXXX")" || _host_dir=""
+  if [ -n "$_host_dir" ] && mkdir -p "$_host_dir/scripts/mac" "$_host_dir/scripts/lib" \
+    && git -C "$REPO_ROOT" show "$MAINLINE_SHA:scripts/mac/host-health.mjs" > "$_host_dir/scripts/mac/host-health.mjs" 2>/dev/null \
+    && git -C "$REPO_ROOT" show "$MAINLINE_SHA:scripts/lib/is-main.mjs" > "$_host_dir/scripts/lib/is-main.mjs" 2>/dev/null; then
+    _host_fit="$(node "$_host_dir/scripts/mac/host-health.mjs" --tick-summary 2>/dev/null)" || true
+  else
+    _host_fit="host=unknown (pinned mainline host-health.mjs could not be extracted)"
+  fi
+  [ -n "$_host_dir" ] && find "$_host_dir" -depth -delete 2>/dev/null
+else
+  _host_fit="$(node "$REPO_ROOT/scripts/mac/host-health.mjs" --tick-summary 2>/dev/null)" || true
+fi
+case "$_host_fit" in host=*) : ;; *) _host_fit="host=unknown (host-health.mjs gave no reading)" ;; esac
+if [ "$_host_fit" != "host=ok" ]; then
+  if [ "$DRY" = "1" ]; then
+    say "dry-run: a real run would skip here: host not fit ($_host_fit)"
+  else
+    say "result: skipped: host not fit ($_host_fit); free memory or restart the Mac, then the next 5-minute retry runs"
+    exit 0
+  fi
+fi
+
 # Run a command under a wall-clock cap that kills its WHOLE PROCESS GROUP. perl forks the command into its own
 # group; at the cap it TERMs the group, waits up to 5 s, KILLs it and exits 142. Otherwise it exits with the
 # command's own status (128 + signal if the command was killed). A plain `alarm` + `exec` only ends the
@@ -577,7 +613,7 @@ fi
 # Import the canonical readVerdict contract from pinned objects, never from a topic checkout.
 _contract_dir="$(mktemp -d "$CACHE/objective-contract.XXXXXX")" || fail "could not prepare the pinned objective reader"
 mkdir -p "$_contract_dir/scripts/lib" || fail "could not prepare the pinned objective reader's imports"
-for _contract_file in scripts/objective-loop.mjs scripts/check-backlog-ownership.mjs scripts/lib/lane-attempt-store.mjs scripts/lib/sim-operations.mjs scripts/lib/raised-hand-kinds.mjs scripts/lib/is-main.mjs scripts/lib/scratch-git.mjs; do
+for _contract_file in scripts/objective-loop.mjs scripts/check-backlog-ownership.mjs scripts/lib/lane-attempt-store.mjs scripts/lib/sim-operations.mjs scripts/lib/raised-hand-kinds.mjs scripts/lib/is-main.mjs scripts/lib/scratch-git.mjs scripts/lib/tick-runtime.mjs; do
   if ! git -C "$REPO_ROOT" show "$MAINLINE_SHA:$_contract_file" > "$_contract_dir/$_contract_file" 2>/dev/null; then
     rm -rf "$_contract_dir"
     fail "pinned mainline $MAINLINE_SHA has no readable objective contract ($_contract_file)"

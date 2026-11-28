@@ -46,6 +46,7 @@
 // per-push tax quietly returning, and a proof in neither is coverage silently
 // lost; both fail that gate.
 import { spawnSync } from "node:child_process";
+import { ensureCloudQualificationLease } from "./lib/cloud-qualification-lease.mjs";
 import { readFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -263,6 +264,7 @@ if (process.argv.includes("--list-steps")) {
 const results = [];
 let failed = null;
 for (const step of STEPS) {
+  if (step === STEPS[0]) ensureCloudQualificationLease();
   process.stdout.write(`▶ ${step.name} … `);
   const [bin, ...args] = step.cmd;
   const r = spawnSync(bin, args, { cwd: repo, encoding: "utf8" });

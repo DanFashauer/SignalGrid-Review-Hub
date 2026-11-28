@@ -69,7 +69,13 @@ function probeLock(f) {
 }
 
 const unreaped = (child) => child.exitCode === null && child.signalCode === null;
-const settles = (promise, ms) => Promise.race([promise.then(() => true), sleepMs(ms).then(() => false)]);
+// The bound's timer is cleared once the race is decided: left pending, each finish() held this file's
+// event loop open for its full 45 s after the join had already succeeded (42.6 s of a 87.7 s run).
+const settles = (promise, ms) => {
+  let timer;
+  const bound = new Promise((done) => { timer = setTimeout(() => done(false), ms); });
+  return Promise.race([promise.then(() => true), bound]).finally(() => clearTimeout(timer));
+};
 
 /** Register a direct child: its live handle, and the exit this process must observe before cleanup ends. */
 function own(f, child) {

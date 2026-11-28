@@ -19,7 +19,7 @@ the truth; what this page owes you is the shape:
   (SBOM + image evidence + keyless signing), CodeQL, scheduled verification,
   raised hands (`raised-hands.yml`, hourly: the owner's one issue of everything stuck — 2026-09-23),
   windows desktop, the self-hosted Mac runner (`mac-runner-harness.yml` on
-  demand, `mac-runner-auto.yml` on every PR and nightly — 2026-09-10), and the rest.
+  demand, `mac-runner-auto.yml` on every non-draft PR and nightly — 2026-09-10; drafts do not use macOS runners, mark the PR ready to run them, and the aggregate fails a draft with "draft: Mac check not run" so it never reads Mac-green), and the rest.
 - **The guarantee that keeps this page honest**:
   `scripts/check-preflight-ci-parity.mjs` fails CI when any gate registered in
   `scripts/preflight.mjs` is not wired into a workflow — so "the gate exists"

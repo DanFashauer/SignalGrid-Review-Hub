@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-19T09:46:01.189Z",
-  "result": "09:41Z sweep freed ~2.1G: 20 clean worktrees of landed work removed (git worktree remove, no force), 173 day-old scratch files, pnpm store prune 1 package/60 files; 368M -> 2.5G free."
+  "firedAt": "2026-11-22T09:43:23.272Z",
+  "result": "freed ~2.3G (21 landed worktrees removed via git worktree remove, 81 scratchpad files >24h, 3 pnpm store packages) | 58G free"
 }

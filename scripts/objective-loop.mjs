@@ -177,6 +177,21 @@ const AWAITING_SLOT = /^\d[\w-]*\.\s+\*\*(?:(?!\*\*).)+\*\*\s+—\s+[^.]*\.\s+(A
  *  order as statusText — which marks() and the stamp reader share, so it is not changed here. */
 const SPAN = "\uE000";
 const stripSpans = (s) => s.replace(/`[^`]*`/g, SPAN).replace(/"[^"]*"/g, SPAN).replace(/\u201c[^\u201d]*\u201d/g, SPAN);
+/**
+ * DR-067: what stays with the owner is only what a session cannot physically do or grant. A parked row's blocker
+ * counts as that ONLY when it names one of a CLOSED list of things, whole-word and case-insensitive; free text is
+ * never read for intent, and a blocker that names none of them is the brain's (the page's default for an
+ * owner-addressed item). `BLOCKED ON LAB` is a lab grant by its own marker kind. The list is the record's own
+ * words: a lab, a host (VM, hosting), a pilot, a credential (secret, token, password), hardware, the owner's own
+ * Terminal, a paid provider or budget (Premium), publishing under his name. Exported so a test pins it.
+ */
+export const PHYSICAL_BLOCKER_WORDS = Object.freeze(["lab", "sandbox", "host", "hosts", "hosting", "vm", "pilot", "pilots", "credential", "credentials", "secret", "secrets", "token", "password", "hardware", "terminal", "budget", "paid", "premium"]);
+const PHYSICAL_BLOCKER_RE = new RegExp(`(?<![A-Za-z0-9_-])(?:${PHYSICAL_BLOCKER_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![A-Za-z0-9_-])`, "i");
+export function blockerIsPhysical(kind, blocker) {
+  if (kind === "lab") return true;
+  return kind === "owner" && typeof blocker === "string" && PHYSICAL_BLOCKER_RE.test(blocker);
+}
+
 /** The marker in a row's status slot, read with quoted and code spans removed like the stamp — {kind:"owner"|"lab",
  *  blocker, markedAt} or null. A marker outside the slot, with no date or with an empty blocker is not a marker:
  *  unknown tightens to "not parked" (the row stays visible and ranked). Pure. */
@@ -300,7 +315,7 @@ export function rank({ rows = [], openIds = [], roster = {}, roleIds = [], evalu
   const tasks = [], needsExecutor = [], unmeasured = [], awaiting = [], escalations = [], queue = [];
   const priorSince = new Map((priorState?.escalations ?? []).map((e) => [e.id, e.since]));
   const priorFirst = new Map((priorState?.tasks ?? []).map((t) => [t.rowId, t.firstRankedAt]));
-  const esc = (id, clears, asks) => escalations.push({ id, clears, asks, since: isIso(priorSince.get(id)) ? priorSince.get(id) : nowIso });
+  const esc = (id, clears, asks, extra = {}) => escalations.push({ id, clears, asks, since: isIso(priorSince.get(id)) ? priorSince.get(id) : nowIso, ...extra });
 
   const open = new Set(openIds);
   for (const row of rows) {
@@ -339,7 +354,14 @@ export function rank({ rows = [], openIds = [], roster = {}, roleIds = [], evalu
   // One escalation PER parked row: the mail-once ledger and the owner hand's `since` both key on the id, so a
   // constant id mailed only the first parked row and a set-keyed id would reset every older row's age.
   for (const a of awaiting) {
-    esc(`awaiting-owner-row-${a.rowId}`, "owner", `row ${a.rowId} ("${a.title}") in ${PLAN_REL} is parked, not ranked, because only the owner or a lab can unblock it: ${a.kind} (${a.blocker}), checked ${a.markedAt}. Clear the blocker, or remove its marker once cleared`);
+    // DR-067: only a blocker in the closed physical vocabulary stays with the owner; any other parked row is the
+    // brain's to decide and record, and its ask must not say that only the owner or a lab can clear it.
+    const physical = blockerIsPhysical(a.kind, a.blocker);
+    esc(`awaiting-owner-row-${a.rowId}`, "owner",
+      physical
+        ? `row ${a.rowId} ("${a.title}") in ${PLAN_REL} is parked, not ranked, because it waits on something a session cannot physically do or grant (DR-067: a lab, a host, a pilot, a credential, a paid provider, hardware or the owner's own Terminal): ${a.kind} (${a.blocker}), checked ${a.markedAt}. Clear the blocker, or remove its marker once cleared`
+        : `row ${a.rowId} ("${a.title}") in ${PLAN_REL} is parked, not ranked, and carries an owner marker the second brain decides and records (DR-067), because nothing in it needs something only the owner can physically do: ${a.kind} (${a.blocker}), checked ${a.markedAt}. Decide it and record the reason, or remove its marker once cleared`,
+      physical ? { physical: true } : {});
   }
   if (tasks[0] && priorState?.tasks?.[0]?.rowId === tasks[0].rowId && hoursBetween(tasks[0].firstRankedAt, nowIso) > STALLED_TOP_DAYS * 24) {
     esc("stalled-top-task", "cloud", `row ${tasks[0].rowId} ("${tasks[0].title}") has been ranked #1 for over ${STALLED_TOP_DAYS} days with no change in ${PLAN_REL} — build it, re-rank it, or record why it waits`);
@@ -732,6 +754,7 @@ export function checkState(state, { objectiveShaNow, rosterShaNow, headIsAncesto
   if (ids !== CRITERIA.map((c) => c.id).join(",")) fatal.push(`criteria ids [${ids}] differ from the declared set — state derived against another objective`);
   for (const c of state.criteria) if (!["met", "unmet", "unknown"].includes(c.state)) fatal.push(`criterion ${c.id}: state ${JSON.stringify(c.state)} is not met|unmet|unknown`);
   for (const e of state.escalations) if (!["mac", "cloud", "owner"].includes(e.clears)) fatal.push(`escalation ${e.id}: clears must be mac|cloud|owner`);
+  for (const e of state.escalations) if (Object.hasOwn(e, "physical") && (e.physical !== true || e.clears !== "owner")) fatal.push(`escalation ${e.id}: physical, when present, must be true and only on an owner escalation (DR-067)`);
   const nowMs = Date.parse(nowIso);
   if (!Number.isFinite(nowMs)) fatal.push(`the gate's own instant ${JSON.stringify(nowIso)} is unparseable — no date can be judged`);
   for (const d of [state.derivedAt, ...state.escalations.map((e) => e.since), ...state.tasks.map((t) => t.firstRankedAt)]) {
@@ -883,6 +906,13 @@ function selfTest() {
   t("awaiting: a future-dated marker is NOT ranked and is named unmeasured as future", !aFuture.tasks.some((x) => x.rowId === "9") && (aFuture.awaiting ?? []).length === 0 && aFuture.unmeasured.some((u) => u.rowId === "9" && /future/.test(u.reason)));
   t("awaiting: a marker inside backticks or quotes is being discussed, not asserted — the row is ranked", ["`AWAITING OWNER (#9, 2026-09-22)`", "\"AWAITING OWNER (#9, 2026-09-22)\""].every((m) => { const r = rk([arow("9", m)]); return r.tasks.some((x) => x.rowId === "9") && (r.awaiting ?? []).length === 0; }));
   t("awaiting: a marker with no date, or an empty blocker, is not a marker — the row is ranked", ["AWAITING OWNER (#9)", "AWAITING OWNER (, 2026-09-22)", "AWAITING OWNER (2026-09-22)"].every((m) => { const r = rk([arow("9", m)]); return r.tasks.some((x) => x.rowId === "9") && (r.awaiting ?? []).length === 0; }));
+  // DR-067: `physical: true` only for the closed vocabulary; the ask text never says "only the owner or a lab" for the rest.
+  t("DR-067: the physical vocabulary is pinned (a change to it fails here, not silently)", PHYSICAL_BLOCKER_WORDS.join(",") === "lab,sandbox,host,hosts,hosting,vm,pilot,pilots,credential,credentials,secret,secrets,token,password,hardware,terminal,budget,paid,premium");
+  t("DR-067: BLOCKED ON LAB and a pilot/host/VM/credential blocker are physical; a ruling or a draft review is not", blockerIsPhysical("lab", "x") && blockerIsPhysical("owner", "a pilot whose stack matches") && blockerIsPhysical("owner", "which VM and backup hosting") && blockerIsPhysical("owner", "the CLAUDE_CODE_OAUTH_TOKEN secret") && !blockerIsPhysical("owner", "#1190 draft-4 review") && !blockerIsPhysical("owner", "a ruling on the 3 known failures") && !blockerIsPhysical("owner", "whether PolicyTest binds to a policy version"));
+  t("DR-067: the vocabulary is whole-word (a word inside another is not a match) and a non-string or empty blocker is not physical", !blockerIsPhysical("owner", "the pilotage ruling") && !blockerIsPhysical("owner", "labelled") && !blockerIsPhysical("owner", "") && !blockerIsPhysical("owner", null) && !blockerIsPhysical("lab-ish", "lab"));
+  const aPhys = escAsks(rk([arow("9", "AWAITING OWNER (a pilot whose stack matches, 2026-09-22)")]))[0], aBrain = escAsks(rk([arow("9", "AWAITING OWNER (a ruling on the matrix, 2026-09-22)")]))[0], aLabPhys = escAsks(rk([arow("9", "BLOCKED ON LAB (Keycloak lab, 2026-09-21)")]))[0];
+  t("DR-067: a physical blocker emits physical:true and a non-physical one emits no physical field", aPhys.physical === true && aLabPhys.physical === true && !("physical" in aBrain));
+  t("DR-067: the ask for a non-physical row no longer says only the owner or a lab can unblock it, and the physical one does not claim the whole row is the owner's", !/only the owner or a lab/.test(aBrain.asks) && !/only the owner or a lab/.test(aPhys.asks) && /second brain decides and records/.test(aBrain.asks) && /cannot physically do or grant/.test(aPhys.asks));
   const aAll = rk([arow("9", "AWAITING OWNER (#9, 2026-09-22)"), arow("10", "BLOCKED ON LAB (Keycloak lab, 2026-09-21)")]);
   t("awaiting: EVERY parked row is escalated, each under its own id with its kind and blocker", escAsks(aAll).length === 2 && escAsks(aAll).some((e) => e.id === "awaiting-owner-row-9" && e.asks.includes("owner (#9)")) && escAsks(aAll).some((e) => e.id === "awaiting-owner-row-10" && e.asks.includes("lab (Keycloak lab)")));
   t("awaiting: with EVERY open row awaiting, tasks is empty and the verdict is escalate, not broken — the parked rows are the named reason", aAll.tasks.length === 0 && (aAll.awaiting ?? []).length === 2 && finalize({ ...e1, probeErrors: [] }, aAll).verdict === "escalate");
@@ -1012,6 +1042,8 @@ function selfTest() {
   t("check: a state with NO awaiting field is still clean (derived before the field existed)", chk(good).fatal.length === 0 && !("awaiting" in good));
   t("check: a state whose only work is parked awaiting rows passes", chk(onlyAwaiting).fatal.length === 0);
   t("check: the same state with the awaiting list emptied is FATAL (no task, no row, no reason)", chk({ ...onlyAwaiting, awaiting: [], decisionAddress: decisionAddress({ ...onlyAwaiting, awaiting: [] }) }).fatal.some((f) => /broken resolver/.test(f)));
+  const withPhys = (physical, clears = "owner") => { const st = { ...good, escalations: [{ id: "awaiting-owner-row-9", clears, asks: "a", since: "2026-09-20T00:00:00.000Z", physical }] }; st.decisionAddress = decisionAddress(st); return st; };
+  t("check: physical on an escalation must be exactly true on an owner escalation (DR-067)", chk(withPhys(true)).fatal.length === 0 && ["yes", false, 1, null].every((v) => chk(withPhys(v)).fatal.some((f) => /physical/.test(f))) && chk(withPhys(true, "cloud")).fatal.some((f) => /physical/.test(f)));
   t("check: a non-positive staleAfterHours is FATAL", chk({ ...good, staleAfterHours: 0, decisionAddress: decisionAddress({ ...good, staleAfterHours: 0 }) }).fatal.some((f) => /positive/.test(f)));
   // The attestation token must not be reachable by documentation: no decision-record section on
   // disk may carry it unless objective.json names that section. A record that QUOTES the token to

@@ -232,6 +232,10 @@ export function showPrepared(repo, request, metadata) {
 // ---------------------------------------------------------------------------------------------
 // Reviewer decisions. Supplied, never defaulted.
 
+// The systems validatePrivacyClearanceContent accepts. A claude review is the recorded stand-in for codex; the v2
+// clearance has no field for that, so the claim is only the system name. The contained-controller route records it itself.
+const REVIEW_SYSTEMS = ["codex", "claude", "owner"];
+
 export function requireReviews(review) {
   if (review === null || typeof review !== "object" || Array.isArray(review)) refuse("review input is required: each review's system, decision and summary come from the reviewer");
   const out = {};
@@ -244,8 +248,12 @@ export function requireReviews(review) {
     if (typeof given.summary !== "string" || !given.summary.trim() || given.summary.length > MAX_SUMMARY) refuse(`${kind}: summary is missing or blank (or over ${MAX_SUMMARY} characters); a review states what was read and found`);
     if (given.decision === undefined) refuse(`${kind}: decision is missing; there is no default decision`);
     if (given.decision !== clears) refuse(`${kind}: decision ${JSON.stringify(given.decision)} does not clear publication (only ${clears} does); no clearance written`);
+    if (!REVIEW_SYSTEMS.includes(given.system)) refuse(`${kind}: system ${JSON.stringify(given.system)} is not one the publisher's validator accepts (${REVIEW_SYSTEMS.join(", ")})`);
     out[kind] = { system: given.system, decision: given.decision, summary: given.summary };
   }
+  // Both stages are reviewed by one system, as the publisher's contained-controller reader requires of its own route.
+  // The v2 validator does not demand it; the helper does, so a mixed pair is never written. Fail-closed, stricter only.
+  if (out.source_review.system !== out.artifact_review.system) refuse("both reviews must name one review system; a mixed pair is not written");
   return out;
 }
 
@@ -510,7 +518,7 @@ function selfTest() {
       return { request, metadata: { format: METADATA_FORMAT, request_sha256: fixtureDigest(request), title, body } };
     };
     const review = (changes = {}) => ({
-      source_review: { system: "claude", decision: "public_only", summary: "Synthetic: read the source list; nothing private.", ...changes.source_review },
+      source_review: { system: "codex", decision: "public_only", summary: "Synthetic: read the source list; nothing private.", ...changes.source_review },
       artifact_review: { system: "codex", decision: "public_safe", summary: "Synthetic: read the exact title, body and patch.", ...changes.artifact_review } });
     let n = 0;
     const clearanceDir = (mode = 0o711) => {
@@ -568,6 +576,14 @@ function selfTest() {
     refusedClean("(refuse) whitespace artifact summary", "summary is missing or blank", { review: review({ artifact_review: { summary: " \n\t " } }) });
     refusedClean("(refuse) missing decision: there is no default", "no default decision", { review: review({ source_review: { decision: undefined } }) });
     refusedClean("(refuse) a non-clearing decision writes nothing", "does not clear publication", { review: review({ artifact_review: { decision: "reject" } }) });
+    refusedClean("(refuse) mixed systems across the two stages", "one review system", { review: review({ source_review: { system: "claude" } }) });
+    refusedClean("(refuse) a system the publisher's validator does not accept", "not one the publisher's validator accepts", { review: review({ source_review: { system: "gpt" }, artifact_review: { system: "gpt" } }) });
+    {
+      const standInDir = clearanceDir(), standIn = write({ dir: standInDir, repo, review: review({ source_review: { system: "claude" }, artifact_review: { system: "claude" } }) });
+      const disk = JSON.parse(readFileSync(join(standInDir, "jfix.json"), "utf8"));
+      check("(write) a claude stand-in pair is written and accepted by the publisher's exported validator",
+        standIn.job === "jfix" && validatePrivacyClearanceContent(disk, Object.fromEntries(CLEARING.map(([kind]) => [kind, readFileSync(disk[kind].evidence_ref.path)])), good.request, NOW + 60000) === true);
+    }
     refusedClean("(refuse) missing system", "system must be stated", { review: review({ artifact_review: { system: "" } }) });
 
     // --- refusals: accounts

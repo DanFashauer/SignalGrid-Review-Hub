@@ -39,6 +39,9 @@ with (root/"client-context.jsonl").open("a") as f:
     f.write(json.dumps({"client":"node","argv":a,"env":{k:os.environ.get(k) for k in keys}})+"\n")
 if "--list-review" in a or "--list-prepare" in a:
     if "--list-prepare" in a:
+        if cfg.get("prepare_list_error"):
+            print("PRIVATE_SYNTHETIC /Users/fixture/private-source", file=sys.stderr)
+            sys.exit(42)
         print("\n".join(cfg.get("prepare_jobs", [])))
         sys.exit(0)
     counter=root/"listing-count"
@@ -50,7 +53,14 @@ if "--list-review" in a or "--list-prepare" in a:
     if cfg.get("list_error"):
         print("PRIVATE_SYNTHETIC /Users/fixture/private-db", file=sys.stderr)
         sys.exit(42)
-    print("\n".join([] if cfg.get("stale_on_preflight") and count>1 else cfg.get("jobs", ["freshA"])))
+    jobs = [] if cfg.get("stale_on_preflight") and count>1 else cfg.get("jobs", ["freshA"])
+    if cfg.get("list_noise"):
+        print("PRIVATE_SYNTHETIC /Users/fixture/private-source", file=sys.stderr)
+    if "--list-status-json" in a:
+        print(json.dumps(cfg.get("listing_reply", {"format":"signalgrid-brain-job-list/v1", "jobs":jobs,
+                                                   "withheldCount":cfg.get("withheld_count", 0)})))
+    else:
+        print("\n".join(jobs))
     sys.exit(0)
 if "--job" in a and "--publish" not in a:
     import hashlib
@@ -299,6 +309,153 @@ class TickAutoPublishRegression(unittest.TestCase):
         events=(self.root/"host-events").read_text().splitlines()
         self.assertEqual(events.count("acquire"),1)
         self.assertEqual(events.count("release"),1)
+
+    def test_preparation_inspection_failure_is_visible_without_private_errors(self):
+        self.enable_preparation()
+        (self.state/"preparations").rmdir()
+        out, err = self.run_step()
+        self.assertIn("privacy request preparation unavailable", out)
+        self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.host_events(), [])
+        self.assertEqual(self.jsonlines("prepare-calls.jsonl"), [])
+
+    def test_preparation_listing_error_does_not_emit_a_partial_job_list(self):
+        self.enable_preparation()
+        self.cfg["prepare_list_error"] = True
+        out, err = self.run_step()
+        self.assertIn("privacy request preparation unavailable", out)
+        listings = [x for x in self.jsonlines("client-context.jsonl")
+                    if "--list-prepare" in x["argv"]]
+        self.assertEqual(len(listings), 1, "UNAVAILABLE must never become a selected job")
+        self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.host_events(), [])
+
+    def test_withheld_publication_count_is_visible_without_exporting_stderr(self):
+        self.cfg = {"jobs":[], "withheld_count":3, "list_noise":True}
+        out, err = self.run_step()
+        self.assertIn("brain publication withheld: 3 job(s)", out)
+        self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+        self.assertNotIn("/Users/fixture", out + err)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.host_events(), [])
+        self.assertEqual(self.state_files(), [])
+
+    def test_actual_publisher_listing_keeps_legacy_output_and_emits_count_only_status(self):
+        # Execute the actual listing and CLI branch with inert OWN row/clearance
+        # dependencies. No database, controller, worktree or network is opened.
+        source = (REPO/"scripts/mac/brain-proposal-pr.mjs").read_text()
+        start = source.index("export async function listReview(")
+        end = source.index("\n/** Private preparation", start)
+        listing = source[start:end].replace("export async function", "async function", 1)
+        start = source.index('    else if (a.includes("--list-review")) {')
+        end = source.index('    else if (a.includes("--not-before"))', start)
+        cli = source[start:end]
+        reasons = "\n".join(line for line in source.splitlines()
+                            if line.startswith(("const WITHHELD_UNNAMED =", "const withheldReason =")))
+        dependencies = r'''
+class Refusal extends Error {}
+class FixedRefusal extends Refusal {}
+const refuse = (message) => { throw new Refusal(message); };
+const DEFAULT_DB = '/OWN/unused';
+const timestamp = Date.parse;
+const reviewRows = async () => [{id:'heldA',cancel_requested:0},{id:'freshA',cancel_requested:0}];
+const freshSince = () => true;
+const readJob = async (db, id) => ({id,worktree:'/OWN/unused'});
+const valueDigest = (job) => job.id;
+const publisherDigest = () => 'OWN-publisher';
+const readPrivacyClearance = (id) => {
+  if (id === 'heldA') refuse('PRIVATE_SYNTHETIC /Users/fixture/private');
+  return {value:{request:{job_sha256:id,publisher_sha256:'OWN-publisher',worker_uid:501,
+    worker_head:'a'.repeat(40),patch_sha256:'OWN-patch'}}};
+};
+const existsSync = () => true;
+const worktreeOwner = () => 501;
+const worktreePatch = () => ({patch:'OWN-patch'});
+const sourceGitBytes = () => Buffer.from('a'.repeat(40));
+const full40 = (value) => /^[0-9a-f]{40}$/.test(value);
+const digest = () => 'OWN-patch';
+const requireHookDependencies = () => {};
+const opt = (flag) => flag === '--not-before' ? '2026-11-06T16:40:00Z' : undefined;
+'''
+        for status in (False, True):
+            with self.subTest(status=status):
+                flags = ['--list-review'] + (['--list-status-json'] if status else [])
+                program = dependencies + reasons + '\n' + listing
+                program += '\nconst a = ' + json.dumps(flags) + ';\nif (false) {}\n' + cli
+                result = subprocess.run(['node', '--input-type=module', '-'], input=program,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn('PRIVATE_SYNTHETIC', result.stdout + result.stderr)
+                if status:
+                    try:
+                        actual = json.loads(result.stdout)
+                    except json.JSONDecodeError:
+                        actual = None
+                    self.assertEqual(actual, {'format':'signalgrid-brain-job-list/v1',
+                                              'jobs':['freshA'], 'withheldCount':1})
+                    self.assertEqual(result.stderr, '')
+                    self.assertNotIn('heldA', result.stdout)
+                else:
+                    self.assertEqual(result.stdout, 'freshA\n')
+                    self.assertIn('withheld heldA: privacy or source check refused', result.stderr)
+
+    def test_withheld_report_does_not_change_eligible_publication(self):
+        self.cfg.update(withheld_count=2, list_noise=True)
+        out, err = self.run_step()
+        self.assertIn("brain publication withheld: 2 job(s)", out)
+        self.assertIn("verified brain publication:", out)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.calls()[0]["job"], "freshA")
+        self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+
+    def test_malformed_listing_status_never_selects_or_claims_jobs(self):
+        good = {"format":"signalgrid-brain-job-list/v1", "jobs":["freshA"], "withheldCount":0}
+        for change in ({"withheldCount":True}, {"withheldCount":-1}, {"format":"unknown"},
+                       {"jobs":["not a job"]}, {"extra":"PRIVATE_SYNTHETIC"}):
+            with self.subTest(change=change):
+                self.cfg = {"listing_reply":{**good, **change}}
+                out, err = self.run_step()
+                self.assertIn("brain publication disabled or unavailable", out)
+                self.assertEqual(self.calls(), [])
+                self.assertEqual(self.host_events(), [])
+                self.assertEqual(self.state_files(), [])
+                self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+
+    def test_listing_status_flag_cannot_dispatch_other_actions(self):
+        source = (REPO/"scripts/mac/brain-proposal-pr.mjs").read_text()
+        start = source.rindex('\n  try {') + len('\n  try {')
+        end = source.index('\n  } catch (e)', start)
+        dispatch = source[start:end]
+        for flags in (
+            ['--list-status-json', '--job', 'OWN', '--publish'],
+            ['--list-status-json', '--list-prepare', '--not-before', NOT_BEFORE],
+            ['--list-status-json', '--list-review', '--self-test', '--not-before', NOT_BEFORE],
+            ['--list-status-json', '--list-review', '--qualify-scanner', '--not-before', NOT_BEFORE],
+            ['--list-status-json', '--list-review'],
+        ):
+            with self.subTest(flags=flags):
+                program = r'''
+class Refusal extends Error {}
+const refuse = (message) => { throw new Refusal(message); };
+const calls = [];
+const DEFAULT_DB = '/OWN/unused';
+const qualifyScanner = () => calls.push('scanner');
+const selfTest = async () => calls.push('self-test');
+const listPreparation = async () => { calls.push('prepare'); return []; };
+const listReview = async () => { calls.push('review'); return []; };
+const run = async () => calls.push('run');
+'''
+                program += '\nconst a = ' + json.dumps(flags) + ';\n'
+                program += 'const opt = (name) => { const at = a.indexOf(name); return at < 0 ? undefined : a[at + 1]; };\n'
+                program += 'let refused = false;\ntry {\n' + dispatch
+                program += '\n} catch (error) { refused = error instanceof Refusal; }\n'
+                program += 'console.log(JSON.stringify({refused,calls}));\n'
+                result = subprocess.run(['node', '--input-type=module', '-'], input=program,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {'refused':True, 'calls':[]})
 
 
     def test_preparation_failed_started_receipt_never_creates_review_handoff(self):

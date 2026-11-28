@@ -5,6 +5,7 @@
 //   node scripts/mac/brain-proposal-pr.mjs --job <id> [--db <sqlite>]           # dry run (default)
 //   node scripts/mac/brain-proposal-pr.mjs --job <id> --publish                  # push brain/job-<id> + open PR
 //   node scripts/mac/brain-proposal-pr.mjs --list-review [--not-before <ISO>] [--db <sqlite>]
+//     --list-status-json adds count-only status and requires --not-before.
 //   node scripts/mac/brain-proposal-pr.mjs --list-prepare --not-before <ISO> [--db <sqlite>] # private requests only
 //   node scripts/mac/brain-proposal-pr.mjs --self-test
 //   node scripts/mac/brain-proposal-pr.mjs --qualify-scanner --binary <private-binary> --output <new-private-dir> --host-fd <inherited-fd> --parent-pid <parent>
@@ -2615,6 +2616,8 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const a = process.argv.slice(2);
   const opt = (n) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
   try {
+    if (a.includes("--list-status-json") && (!a.includes("--list-review") || !opt("--not-before")
+        || ["--job", "--publish", "--list-prepare", "--self-test", "--qualify-scanner"].some((flag) => a.includes(flag)))) refuse("--list-status-json requires a separate fresh review listing");
     if (a.includes("--qualify-scanner")) qualifyScanner(a);
     else if (a.includes("--self-test")) await selfTest();
     else if (a.includes("--list-prepare")) {
@@ -2625,9 +2628,14 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     else if (a.includes("--list-review")) {
       if (a.includes("--not-before") && !opt("--not-before")) refuse("--not-before requires a timezone-bearing timestamp");
       const withheld = [];
-      for (const id of await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld })) console.log(id);
-      // stdout stays the id list the tick parses; the reason a fresh job is withheld goes to stderr.
-      for (const [id, why] of withheld) console.error(`withheld ${id}: ${why}`);
+      const jobs = await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld });
+      if (a.includes("--list-status-json")) {
+        // The tick needs a count, never private diagnostics or withheld identities.
+        console.log(JSON.stringify({ format: "signalgrid-brain-job-list/v1", jobs, withheldCount: withheld.length }));
+      } else {
+        for (const id of jobs) console.log(id);
+        for (const [id, why] of withheld) console.error(`withheld ${id}: ${why}`);
+      }
     }
     else if (a.includes("--not-before")) refuse("--not-before applies only to the read-only listing actions");
     else await run({ job: opt("--job"), db: opt("--db") ?? DEFAULT_DB, publish: a.includes("--publish") });

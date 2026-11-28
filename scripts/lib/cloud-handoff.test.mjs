@@ -304,7 +304,6 @@ test("B1: foreign files in the delivery or the merge, a later rewrite, a second 
   fx = repo();
   const q = macHandoff(fx, 7);
   const file = join(fx.dir, q.path);
-  writeFileSync(file, readFileSync(file, "utf8").replace(`"sentAt": "`, `"sentAt": "`)); // no-op, then a real rewrite:
   const env = JSON.parse(readFileSync(file, "utf8")); env.sentAt = "2026-11-28T00:00:00.000Z";
   writeFileSync(file, `${JSON.stringify(env, null, 2)}\n`);
   git(fx.dir, ["add", "."]); git(fx.dir, ["commit", "-q", "-m", "rewrite"]); fx.publish();

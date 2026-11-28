@@ -90,13 +90,31 @@ benchmark-selection's:
 - `DecisionEvidence.shiftContext: "confirmed" | "misfit" | "unverified"`, derived
   from a `shift_context` signal through `buildEvidence`. An absent or
   unrecognized signal derives **`unverified`, never `confirmed`**.
-- The **active v1 rule** `shift-context-misfit` matches **only** the affirmative
-  mismatch: `misfit` → `step_up` (`SHIFT_CONTEXT_MISFIT`). `unverified` is
-  deliberately excluded — nothing emits the signal until a WFM connector is
-  wired, and a rule matching the default would step up the entire fleet on day
-  one. The core proof pins that the absent default stays `allow` under v1.
-- The **v2 STRICT draft** widens the same rule to `["misfit", "unverified"]`
-  (`SHIFT_CONTEXT_UNESTABLISHED_STRICT`) for tenants that opt in.
+- Two **active v1 rules**, two truths, two reason codes (row 17c, owner call under
+  DR-067, 2026-11-28). `shift-context-misfit` matches the affirmative mismatch only:
+  `misfit` → `step_up` (`SHIFT_CONTEXT_MISFIT`, which accuses). `shift-context-unverified`
+  matches `unverified` → `step_up` (`SHIFT_CONTEXT_UNVERIFIED`, which accuses no one).
+  `unverified` is what the evidence carries for silence (no `shift_context` signal), an
+  emitted value outside the domain, an emitted `unverified`, and a `confirmed` reading
+  whose stamped freshness is not `fresh` OR that is not fresh against the evaluation
+  instant by the sync's windows (6 h fresh; the instant is an input to the rule, as for
+  posture, and nothing reads a clock; exactly at the limit is fresh, a future, offset-less
+  or illegible stamp is not).
+- **Declared none.** A tenant that EXPLICITLY declares it has no labor source
+  (`EstateSpec.shiftContextSource: "none"`, set by `SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE`,
+  emitted as a `not_applicable` signal from the declaration source only; a labor connector
+  that emits it reads `unverified`) keeps the old outcome: shift context does not participate. A tenant with a
+  labor source configured, or with NO declaration either way, steps up on an absent,
+  unverified, unreadable or stale reading. Unknown never reads as none.
+- **The allow rule is total.** `healthy-allow` requires `shiftContextState` in
+  `["confirmed", "not_applicable"]`, and `evaluateWorld` floors any `allow` whose
+  `shiftContext` is not one of those two (absent, `null`, a wrong type, any future state) to
+  `step_up` with `SHIFT_CONTEXT_UNVERIFIED`, whatever rule set is active, so a tenant-authored
+  draft that omits the labor rules cannot allow on junk evidence.
+- The **v2 STRICT draft** keeps its own code (`SHIFT_CONTEXT_UNESTABLISHED_STRICT`) and a
+  higher severity on the unverified rule.
+- The core proof pins all of it (section 23, an outcome table) and fails on the old
+  `misfit`-only rule.
 - The arm **never lowers**: `confirmed` grants nothing a healthy device did not
   already have.
 - The demo carries it end to end: the fixture WFM connector (`wfm-shift`, seed:

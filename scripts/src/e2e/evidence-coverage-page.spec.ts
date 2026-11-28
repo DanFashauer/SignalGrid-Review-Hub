@@ -78,7 +78,7 @@ test("the standalone page renders the real model, not an empty shell", async ({ 
   expect(await stat(page, "stat-answerable")).toBe(13);
   expect(await stat(page, "stat-dark")).toBe(8);
   expect(await stat(page, "stat-not-sourced")).toBe(3);
-  expect(await stat(page, "stat-silent-holes")).toBe(7);
+  expect(await stat(page, "stat-silent-holes")).toBe(6);
 
   // Each value sits with ITS OWN caption. Swapping two captions leaves every number and
   // every test id correct and tells the reader "10 dark, 6 answerable".
@@ -123,7 +123,7 @@ test("silent holes rank first, say what they are, and name what would answer the
   page,
 }) => {
   const holes = page.locator('tr[data-silent-hole="true"]');
-  await expect(holes).toHaveCount(7);
+  await expect(holes).toHaveCount(6); // 7 until row 17c graded shiftContext
   await expect(page.locator("tbody tr").first()).toHaveAttribute("data-silent-hole", "true");
   await expect(page.locator("tbody tr").last()).toHaveAttribute("data-coverage", "not_sourced");
   await expect(holes.first()).toContainText("the active rules grant when this is unknown");
@@ -135,6 +135,7 @@ test("silent holes rank first, say what they are, and name what would answer the
   for (let i = 0; i < n; i += 1) {
     await expect(holes.nth(i).locator("td").last()).not.toBeEmpty();
   }
+  // shiftContext is dark but GRADED since row 17c (not a silent hole); it still names its remedy.
   await expect(page.locator('tr[data-axis="shiftContext"] td:last-child')).toContainText(
     "Workforce Management",
   );
@@ -171,7 +172,7 @@ test("declaring and undeclaring planes moves the report, down to the empty estat
     await planeToggle(page, plane).click();
   }
   expect(await stat(page, "stat-answerable")).toBe(0);
-  expect(await stat(page, "stat-silent-holes")).toBe(15);
+  expect(await stat(page, "stat-silent-holes")).toBe(14);
   expect(await stat(page, "stat-dark")).toBe(21);
   await expect(page.getByTestId("coverage-denominator")).toContainText(
     "0 + 21 + 3 = 24 evidence axes",

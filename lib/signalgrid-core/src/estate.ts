@@ -1,3 +1,4 @@
+import { declareNoLaborSource } from "./shift";
 import { runPostureSync, type FixturePostureRecord } from "./connector";
 import { appendAudit } from "./audit";
 import { seedPolicy, seedTenant, seedWorkflows } from "./seed";
@@ -51,6 +52,13 @@ export interface EstateSpec {
     credentialRef: string;
   };
   subjects: EstateSubject[];
+  /**
+   * Row 17c. Whether this estate has a labor (WFM) source. `"none"` is an EXPLICIT
+   * declaration that it does not: shift context does not participate and decisions are as
+   * before. `"configured"` or leaving it out reads the same — an absent, unverified,
+   * unreadable or stale labor reading steps up. Unknown never reads as "none".
+   */
+  shiftContextSource?: "none" | "configured";
 }
 
 export interface EstateBuild {
@@ -150,5 +158,8 @@ export function buildEstateStore(
     references: [connector.id, run.id],
     recordedAt: createdAt,
   });
+  if (spec.shiftContextSource === "none") {
+    declareNoLaborSource(store, clock, tenantId, postureRecords.map((r) => r.deviceRef));
+  }
   return { store, connectorId: connector.id, postureRecords };
 }

@@ -1,3 +1,4 @@
+import { SHIFT_FRESH_WINDOW_HOURS, SHIFT_STALE_WINDOW_HOURS } from "./shift";
 import { CORE_NORMALIZATION_VERSION } from "./core-normalization-version";
 import {
   DIGEST_ALG,
@@ -150,7 +151,7 @@ function readEvidence(
     dockState: readDock(latestByCategory),
     baselineCompliance: readBaseline(latestByCategory),
     benchmarkSelection: readBenchmarkSelection(latestByCategory),
-    shiftContext: readShiftContext(latestByCategory),
+    shiftContext: readShiftContext(latestByCategory, nowIso),
     badgeBinding: readBadge(latestByCategory),
     managementHealthState: readManagementHealth(latestByCategory),
     localAuthorityState: readLocalAuthority(latestByCategory),
@@ -1178,10 +1179,12 @@ const BASELINE_STATES = ["aligned", "partial", "drifted", "not_assessed"] as con
 // rule as every other read here, and the value the active v1 rule deliberately
 // does not match.
 const BENCHMARK_SELECTION_STATES = ["confirmed", "misfit"] as const;
-// Same rule for the labor plane: only the two AFFIRMATIVE values are readable;
-// absent or unrecognized falls back to "unverified", which the active v1 rule
-// deliberately does not match.
-const SHIFT_CONTEXT_STATES = ["confirmed", "misfit"] as const;
+// Labor plane. Readable values: the two AFFIRMATIVE readings (`confirmed`, `misfit`) and
+// `not_applicable`, which is a tenant DECLARATION that it has no labor source — never an
+// inference from silence. Absent or unrecognized falls back to "unverified", which the
+// active v1 rule steps up (row 17c). A `confirmed` reading whose stamped freshness is not
+// "fresh" is read as "unverified" too (`readShiftContext`).
+const SHIFT_CONTEXT_STATES = ["confirmed", "misfit", "not_applicable"] as const;
 const BADGE_STATES = ["present", "removed", "forced", "absent"] as const;
 // Rollup of the device-management-health family. All three values are readable —
 // the family computes them from enrollment, check-in freshness and policy drift —
@@ -1273,7 +1276,7 @@ export const EVIDENCE_VALUE_DOMAINS = {
   dock: { members: DOCK_STATES, good: ["occupied", "empty", "reserved"], worse: [["offline"], ["faulted"]] },
   baseline: { members: BASELINE_STATES, good: ["aligned"], worse: [["partial", "not_assessed"], ["drifted"]] },
   benchmarkSelection: { members: BENCHMARK_SELECTION_STATES, good: ["confirmed"] },
-  shiftContext: { members: SHIFT_CONTEXT_STATES, good: ["confirmed"] },
+  shiftContext: { members: SHIFT_CONTEXT_STATES, good: ["confirmed", "not_applicable"] },
   // A forced badge removal denies (BADGE_FORCED_REMOVAL) and a plain removal restricts (BADGE_REMOVED).
   badge: { members: BADGE_STATES, good: ["present"], worse: [["absent"], ["removed"], ["forced"]] },
   managementHealth: { members: MANAGEMENT_HEALTH_STATES, good: ["healthy"], worse: [["degraded"], ["broken"]] },
@@ -1462,8 +1465,35 @@ function readBenchmarkSelection(latestByCategory: LatestByCategory): BenchmarkSe
   return readEnum(latestByCategory, "benchmark_selection", EVIDENCE_VALUE_DOMAINS.benchmarkSelection) ?? "unverified";
 }
 
-function readShiftContext(latestByCategory: LatestByCategory): ShiftContextState {
-  return readEnum(latestByCategory, "shift_context", EVIDENCE_VALUE_DOMAINS.shiftContext) ?? "unverified";
+function readShiftContext(latestByCategory: LatestByCategory, nowIso?: string): ShiftContextState {
+  const state = readEnum(latestByCategory, "shift_context", EVIDENCE_VALUE_DOMAINS.shiftContext) ?? "unverified";
+  const reading = latestByCategory.get("shift_context");
+  const signals = reading ? [...(reading.ordered ? [reading.ordered] : []), ...reading.tied, ...reading.illegible] : [];
+  // `not_applicable` is a tenant DECLARATION and is accepted only from the declaration source
+  // (`declareNoLaborSource`). A labor connector that emits it cannot switch the control off:
+  // it reads unverified. (A misfit stands whatever else is there.)
+  if (state === "not_applicable") {
+    const forged = signals.some(
+      (s) => s.value === "not_applicable" && !(typeof s.connectorId === "string" && s.connectorId === `declaration:${s.tenantId}:shift-context-source`),
+    );
+    return forged ? "unverified" : state;
+  }
+  // Stale is not verified (row 17c). A `confirmed` reading counts only when (1) its stamp says fresh
+  // AND (2) it is fresh against the EVALUATION INSTANT by the windows the sync uses — the instant is an
+  // input, exactly as it is for posture, and nothing here reads a clock. A stamp the instant cannot
+  // place (unparseable, offset-less, in the future) is "unknown", which is not fresh. With no instant
+  // the age term is the identity, as for posture. A misfit stands at any age.
+  if (state === "confirmed") {
+    if (signals.length === 0) return "unverified";
+    const instantOf = latestByCategory.preStrict?.instantOf ?? parseObservedInstant;
+    for (const s of signals) {
+      if (s.freshness !== "fresh") return "unverified";
+      if (nowIso !== undefined && classifyFreshness(s.observedAt, nowIso, SHIFT_FRESH_WINDOW_HOURS, SHIFT_STALE_WINDOW_HOURS, instantOf) !== "fresh") {
+        return "unverified";
+      }
+    }
+  }
+  return state;
 }
 
 function readBadge(latestByCategory: LatestByCategory): BadgeBindingState {

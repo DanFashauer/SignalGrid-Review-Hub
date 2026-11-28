@@ -132,6 +132,7 @@ const IN_FIELDS: Record<string, ReadonlySet<string>> = {
     "confirmed",
     "misfit",
     "unverified",
+    "not_applicable",
   ]),
   badgeState: new Set([
     "present",
@@ -393,15 +394,29 @@ function evaluateWorld(
   if (matchedRules.length === 0) {
     // No rule matched: do not trust by default.
     outcome = "step_up";
-    reasonCodes.push("NO_RULE_MATCHED_DEFAULT_STEP_UP");
+    // A labor reading that is not a member of the domain at all (hand-built or replayed
+    // evidence: absent, null, a wrong type) is named for what it is, not as "no rule matched".
+    reasonCodes.push(LABOR_DOMAIN.has(evidence.shiftContext as string) ? "NO_RULE_MATCHED_DEFAULT_STEP_UP" : "SHIFT_CONTEXT_UNVERIFIED");
   } else {
     outcome = mostRestrictive(matchedRules.map((rule) => rule.outcome));
+  }
+  if (!LABOR_DOMAIN.has(evidence.shiftContext as string) && !reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED")) {
+    reasonCodes.push("SHIFT_CONTEXT_UNVERIFIED");
   }
 
   // Fail-closed guardrail: never allow on degraded critical evidence.
   if (outcome === "allow" && !evidence.criticalSignalsPresent) {
     outcome = "step_up";
     reasonCodes.push("ALLOW_SUPPRESSED_DEGRADED_EVIDENCE");
+  }
+
+  // Composition floor (row 17c): an allow never stands on a labor plane that is not
+  // positively `confirmed` or explicitly declared `not_applicable`, whatever the rule set —
+  // a tenant-authored draft that omits the labor rules cannot allow on absent, null,
+  // wrong-typed or unknown shift-context evidence.
+  if (outcome === "allow" && !LABOR_ALLOWS.has(evidence.shiftContext as string)) {
+    outcome = "step_up";
+    reasonCodes.push("SHIFT_CONTEXT_UNVERIFIED");
   }
 
   return {
@@ -411,6 +426,9 @@ function evaluateWorld(
     explanation: explain(outcome, reasonCodes),
   };
 }
+
+const LABOR_ALLOWS: ReadonlySet<string> = new Set(["confirmed", "not_applicable"]);
+const LABOR_DOMAIN: ReadonlySet<string> = new Set(["confirmed", "misfit", "unverified", "not_applicable"]);
 
 function mostRestrictive(outcomes: DecisionOutcome[]): DecisionOutcome {
   return outcomes.reduce((worst, next) =>
@@ -798,10 +816,13 @@ export const SHARED_DEVICE_RULES_V1: PolicyRuleSpec[] = [
     reasonCode: "BENCHMARK_SELECTION_MISFIT",
     severity: "medium",
   },
-  // Same day-one-quiet shape for the labor plane: the ACTIVE rule matches only the
-  // affirmative mismatch (scheduled-but-clocked-out, off-duty operation, wrong
-  // site). `unverified` — the default until a WFM connector emits the signal —
-  // stays quiet in v1 and ships as the v2 STRICT arm below.
+  // Fail-closed for the labor plane (row 17c, owner call under DR-067). Two rules, two
+  // truths, two reason codes: `misfit` is an AFFIRMATIVE labor mismatch (scheduled but
+  // clocked out, off-duty operation, wrong site) and says so; `unverified` is the
+  // absence of an answer — no reading, an unreadable or out-of-domain one, a confirmed
+  // reading past its freshness limit — and accuses no one. Only a positively
+  // `confirmed` fit, or an explicit tenant declaration that there is no labor source
+  // (`not_applicable`), reaches `healthy-allow`.
   {
     id: "shift-context-misfit",
     description:
@@ -809,6 +830,15 @@ export const SHARED_DEVICE_RULES_V1: PolicyRuleSpec[] = [
     match: [{ field: "shiftContextState", in: ["misfit"] }],
     outcome: "step_up",
     reasonCode: "SHIFT_CONTEXT_MISFIT",
+    severity: "medium",
+  },
+  {
+    id: "shift-context-unverified",
+    description:
+      "The labor plane could not be verified for this moment (no reading, an unreadable one, or one past its freshness limit) — step up until it is established. This accuses no one.",
+    match: [{ field: "shiftContextState", in: ["unverified"] }],
+    outcome: "step_up",
+    reasonCode: "SHIFT_CONTEXT_UNVERIFIED",
     severity: "medium",
   },
   // Both launch-family rules follow the benchmark-selection day-one-quiet shape:
@@ -928,6 +958,9 @@ export const SHARED_DEVICE_RULES_V1: PolicyRuleSpec[] = [
       { field: "postureFreshness", in: ["fresh"] },
       { field: "osSupported", equals: true },
       { field: "criticalSignalsPresent", equals: true },
+      // The allow rule is TOTAL over the labor plane: absent, null, a wrong type, `unverified`,
+      // `misfit` and any future state fail this condition and fall to step_up at the rule.
+      { field: "shiftContextState", in: ["confirmed", "not_applicable"] },
     ],
     outcome: "allow",
     reasonCode: "TRUST_ESTABLISHED",
@@ -982,9 +1015,16 @@ export const SHARED_DEVICE_RULES_V2: PolicyRuleSpec[] = SHARED_DEVICE_RULES_V1.m
       };
     }
     if (rule.id === "shift-context-misfit") {
+      // Unchanged from before row 17c: in v2 a misfit emitted the STRICT code at high severity.
       return {
         ...rule,
-        match: [{ field: "shiftContextState", in: ["misfit", "unverified"] }],
+        reasonCode: "SHIFT_CONTEXT_UNESTABLISHED_STRICT",
+        severity: "high",
+      };
+    }
+    if (rule.id === "shift-context-unverified") {
+      return {
+        ...rule,
         reasonCode: "SHIFT_CONTEXT_UNESTABLISHED_STRICT",
         severity: "high",
       };

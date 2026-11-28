@@ -34,6 +34,7 @@
 // SIGNALGRID_CAPTURE_REF_NOW to an ISO instant to evaluate the bound against a
 // fixed reference instead of the wall clock; an unparseable value fails.
 
+import { confirmLaborPlane } from "./lib/labor-confirmed.js";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -233,6 +234,7 @@ async function main(): Promise<void> {
   };
   store.putConnector(connector);
   const run = runFixtureSync(store, clock, connector, subjects.map((s) => s.record));
+  confirmLaborPlane(store, clock, tenantId, subjects.map((s) => s.evidence.deviceId)); // row 17c: a verified labor reading, so the healthy case is single-dimension
   check("the seam syncs all six lab subjects (two states × three sources)",
     run.status === "success" && run.recordsProcessed === 6, `processed=${run.recordsProcessed}`);
 
@@ -276,6 +278,7 @@ async function main(): Promise<void> {
   }
   store2.putConnector(connector);
   runFixtureSync(store2, fixedClock(NOW), connector, subjects.map((s) => s.record));
+  confirmLaborPlane(store2, fixedClock(NOW), tenantId, subjects.map((s) => s.evidence.deviceId));
   const replay = evaluateDecision(store2, fixedClock(NOW), tenantId, "proof:evidence-adapter", {
     identityRef: subjects[3]!.identityRef, deviceRef: subjects[3]!.evidence.deviceId, workflowKey: "clinical-session",
   }).result;

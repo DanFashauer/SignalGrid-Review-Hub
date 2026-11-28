@@ -208,7 +208,7 @@ test("evidence coverage opens on the Entra + Intune wedge and names its silent h
   const c = coverage(page);
   await expect(c.getByText("Evidence Coverage — what can your systems actually tell us?")).toBeVisible();
 
-  // The default estate is the wedge. Its figures — 13 answerable, 7 silent holes (24 axes since the DR-043
+  // The default estate is the wedge. Its figures — 13 answerable, 6 silent holes (7 until row 17c, 2026-11-28: shiftContext is graded now, so it is dark but no longer silent; 24 axes since the DR-043
   // attach/enrollment/read-method axes joined on 2026-09-23; 12/6 of 21 before; 8 silent until owner
   // call 4 made a silent read method beside a strong enrollment step up) — are
   // pinned by equality in TWO other places (`proof:evidence-coverage` and
@@ -218,7 +218,7 @@ test("evidence coverage opens on the Entra + Intune wedge and names its silent h
   // the proof green. The citation is the claim; an uncheckable one is the defect this
   // whole section is about.)
   expect(await stat(page, "stat-answerable")).toBe(13);
-  expect(await stat(page, "stat-silent-holes")).toBe(7);
+  expect(await stat(page, "stat-silent-holes")).toBe(6);
 
   // A silent hole must SAY it is one on screen. The count alone would let a reader
   // conclude the product is 10-for-18 and move on.
@@ -227,12 +227,12 @@ test("evidence coverage opens on the Entra + Intune wedge and names its silent h
   ).toContainText("the active rules grant when this is unknown");
 
   const holes = c.locator('tr[data-silent-hole="true"]');
-  await expect(holes).toHaveCount(7);
+  await expect(holes).toHaveCount(6);
 
   // Every silent-hole row must NAME what would answer it. Asserted, not asserted-in-a-
   // comment: blanking that column left the count assertion above perfectly green, and a
   // gap with no remedy beside it is a complaint rather than an agenda item.
-  for (const axis of ["shiftContext", "badgeBinding", "dockState"]) {
+  for (const axis of ["badgeBinding", "dockState"]) {
     await expect(c.locator(`tr[data-axis="${axis}"] td:last-child`)).not.toBeEmpty();
   }
   await expect(c.locator('tr[data-axis="shiftContext"] td:last-child')).toContainText(
@@ -262,7 +262,8 @@ test("declaring a plane converts its dark axes, and undeclaring every plane expo
   // the toggles would still pass a bare count assertion after a lucky re-render.
   const shift = c.locator('tr[data-axis="shiftContext"]');
   await expect(shift).toHaveAttribute("data-coverage", "needs_instrumentation");
-  await expect(shift).toHaveAttribute("data-silent-hole", "true");
+  // Row 17c: dark, but GRADED — an unverified labor plane steps up — so not a silent hole.
+  await expect(shift).toHaveAttribute("data-silent-hole", "false");
 
   // The CONTROL must agree with the report. Inverting `on` — ticking every plane the
   // estate does NOT have — changed nothing either test could see, leaving a page where
@@ -289,7 +290,7 @@ test("declaring a plane converts its dark axes, and undeclaring every plane expo
     await planeToggle(page, plane).click();
   }
   expect(await stat(page, "stat-answerable")).toBe(0);
-  expect(await stat(page, "stat-silent-holes")).toBe(15);
+  expect(await stat(page, "stat-silent-holes")).toBe(14);
 
   // `workflowRiskTier` is posed by the calling app. It must stay NOT SOURCED in the
   // empty estate rather than being counted as a gap — an inflated finding count is as

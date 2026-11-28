@@ -115,6 +115,7 @@ function spec(subjects: EstateSubject[]): EstateSpec {
       credentialRef: "fixture:no-credential",
     },
     subjects,
+    shiftContextSource: "none",
   };
 }
 
@@ -130,12 +131,25 @@ function main(): void {
   const core = SignalGridCore.fromEstate(clock, spec([healthy]));
   const connectorId = core.listConnectors(OWNER)[0]!.id;
 
+  // Row 17c: this estate DECLARES it has no labor source (`shiftContextSource: "none"`, see
+  // `spec`), so shift context does not participate and the verdicts below grade the POSTURE
+  // axes alone. An estate that declares nothing steps up instead; `undeclared` pins that.
   const verdict = (): string =>
     core.evaluate(OPERATOR, {
       identityRef: healthy.identity.externalRef,
       deviceRef: healthy.device.externalRef,
       workflowKey: "shared-device-session",
     }).outcome;
+  const undeclared = SignalGridCore.fromEstate(clock, { ...spec([healthy]), shiftContextSource: undefined }).evaluate(OPERATOR, {
+    identityRef: healthy.identity.externalRef,
+    deviceRef: healthy.device.externalRef,
+    workflowKey: "shared-device-session",
+  });
+  ok(
+    "row 17c: the SAME estate with no labor-source declaration is floored at step_up with SHIFT_CONTEXT_UNVERIFIED — unknown never reads as none",
+    undeclared.outcome === "step_up" && undeclared.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED"),
+    `${undeclared.outcome} [${undeclared.reasonCodes.join(",")}]`,
+  );
 
   // 1. one sync run per pass, and the verdicts move with the posture
   const bootRuns = core.listSyncRuns(OWNER, connectorId).length;

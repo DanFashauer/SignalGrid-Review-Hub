@@ -66,6 +66,7 @@ export const ROUTE_OWNER_BY_REASON_CODE: Record<string, string> = {
   CREDENTIAL_DOWNGRADE: "security_operations_owner",
   CREDENTIAL_STRENGTH_UNKNOWN: "identity_platform_owner",
   SHIFT_CONTEXT_MISFIT: "application_owner",
+  SHIFT_CONTEXT_UNVERIFIED: "application_owner",
   SHIFT_CONTEXT_UNESTABLISHED_STRICT: "application_owner",
   TRUST_ESTABLISHED: "it_governance_owner",
   NO_RULE_MATCHED_DEFAULT_STEP_UP: "it_governance_owner",

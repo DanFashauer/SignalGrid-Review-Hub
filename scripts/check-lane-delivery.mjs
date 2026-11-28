@@ -105,7 +105,7 @@ require("node:module").syncBuiltinESMExports();\n`);
   if(wakeMailbox==="directory")file(join(repo,"docs/agent/lane-mailbox.json/.keep"),"fixture\n");
   if (hand) {
     file(handOps, JSON.stringify([{op:"raise",id:"fixture-build-hand",doing:"fixture build",blocked:"fixture cause",need:"fixture repair",who:"mac lane"}]));
-    file(join(repo,"scripts/raise-hand.mjs"), `import {mkdirSync,writeFileSync} from 'node:fs';const a=process.argv.slice(2),id=a[a.indexOf('--id')+1];mkdirSync('artifacts/raised-hands',{recursive:true});writeFileSync('artifacts/raised-hands/'+id+'.json',JSON.stringify({id,status:'open',raisedAt:'2026-10-31T00:00:00Z'}));console.log('raised hand recorded: artifacts/raised-hands/'+id+'.json');`);
+    file(join(repo,"scripts/raise-hand.mjs"), `import {mkdirSync,writeFileSync,appendFileSync} from 'node:fs';const a=process.argv.slice(2),id=a[a.indexOf('--id')+1];mkdirSync('artifacts/raised-hands',{recursive:true});writeFileSync('artifacts/raised-hands/'+id+'.json',JSON.stringify({id,status:'open',raisedAt:'2026-10-31T00:00:00Z'}));appendFileSync(${JSON.stringify(join(root,"raise-args.log"))},JSON.stringify(a)+'\\n');console.log('raised hand recorded: artifacts/raised-hands/'+id+'.json');`);
     for(const name of ['raised-hands.mjs','check-raised-hands.mjs'])file(join(repo,'scripts',name),'process.exit(0);\n');
   }
   git(["add", "."]); git(["commit", "-qm", "fixture baseline"]);
@@ -1568,6 +1568,23 @@ control("a heartbeat receipt never authorizes a hand notification episode",{},f=
 control("legacy Mac heartbeat without a receipt cannot enter protected publication",{omitReceipt:true},f=>{
  const before=f.refs(),r=f.run();assert.equal(r.status,1,r.stderr);assert.match(r.stderr,/Mac mutation requires --receipt before repository access/);
  assert.equal(f.pushes().length,0);assert.equal(f.ghCalls().length,0);assert.deepEqual(f.refs(),before);
+});
+// DR-067: a raise op's `physical` reaches raise-hand.mjs as the bare --physical flag only for the boolean true; any other value is refused, not dropped.
+const raiseOp = (extra) => JSON.stringify([{ op: "raise", id: "fixture-build-hand", doing: "fixture build", blocked: "fixture cause", need: "fixture repair", who: "owner", ...extra }]);
+const raiseArgs = (f) => { try { return readFileSync(join(f.root, "raise-args.log"), "utf8").trim().split("\n").filter(Boolean).map(JSON.parse); } catch (e) { if (e.code === "ENOENT") return []; throw e; } };
+control("lane-deliver raise with physical:true passes --physical to raise-hand",{hand:true},f=>{
+ writeFileSync(join(f.root,"hand-ops.json"),raiseOp({physical:true}));
+ const r=f.run(["--receipt",join(f.root,"physical.submission.json")]);assert.equal(r.status,0,r.stderr+r.stdout);
+ const calls=raiseArgs(f);assert.equal(calls.length,1);assert.ok(calls[0].includes("--physical"),"the bare --physical flag reaches raise-hand");
+});
+control("lane-deliver raise without physical passes no --physical",{hand:true},f=>{
+ const r=f.run(["--receipt",join(f.root,"plain.submission.json")]);assert.equal(r.status,0,r.stderr+r.stdout);
+ const calls=raiseArgs(f);assert.equal(calls.length,1);assert.ok(!calls[0].includes("--physical"));
+});
+for(const bad of ["true",1,false,null,"yes"])control(`lane-deliver raise with physical:${JSON.stringify(bad)} is refused, not dropped (nothing raised, nothing pushed)`,{hand:true},f=>{
+ writeFileSync(join(f.root,"hand-ops.json"),raiseOp({physical:bad}));
+ const r=f.run(["--receipt",join(f.root,"bad.submission.json")]);assert.notEqual(r.status,0);assert.match(r.stderr+r.stdout,/physical/);
+ assert.equal(raiseArgs(f).length,0,"raise-hand was never called");assert.equal(f.pushes().length,0);
 });
 control("legacy Mac hand batch without a receipt cannot enter protected publication",{hand:true,omitReceipt:true},f=>{
  const before=f.refs(),r=f.run();assert.equal(r.status,1,r.stderr);assert.match(r.stderr,/Mac mutation requires --receipt before repository access/);

@@ -1,0 +1,14 @@
+{
+  "number": 2564,
+  "title": "Keep cyclic facility graph components visible",
+  "state": "open",
+  "labels": [
+    {
+      "name": "brain:ready"
+    },
+    {
+      "name": "brain:attempt-2"
+    }
+  ],
+  "body": "Supersedes #2120 (attempt 2; the brain re-filed it after a no-fault stop of its own build: classification output defect).\n\nFix cycle visibility; change only these two existing files. One ordinary TypeScript build: `implementation_paths` names the implementation below. No `node_tdd` or new outputs. Read both full sources.\n\nAppend tests preserving the original prefix. Run check query `node-test:artifacts/signalgrid-app/src/lib/facilityGraphLayout.test.ts` for real assertion RED before the implementation edit, then GREEN with unchanged regressions, then `diff-check`.\n\nFor unique IDs, retain all nodes: self-cycle, two-node cycle, cycle with descendants, mixed tree/cycle. Place unreached nodes as flat roots after normal trees. Preserve valid-tree coordinates, fields and edge contents/order; finite coordinates and bounds cover all nodes. No sorting, input mutation or dependencies. Use `web-ui`; report actual results.\n\nSource: https://github.com/DanFashauer/SignalGrid-Review-Hub/blob/4f4e23e474ddfcc2f3a997f8425fea58a79513eb/artifacts/signalgrid-app/src/lib/facilityGraphLayout.ts\n[source block trimmed]\n\nSource: https://github.com/DanFashauer/SignalGrid-Review-Hub/blob/4f4e23e474ddfcc2f3a997f8425fea58a79513eb/artifacts/signalgrid-app/src/lib/facilityGraphLayout.test.ts\n[source block trimmed]\n\n<!-- signalgrid-idle-refile 4cac8da401d1bef95e3fe77cab527302 -->"
+}

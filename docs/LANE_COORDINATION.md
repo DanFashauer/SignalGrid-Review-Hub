@@ -318,7 +318,9 @@ target — the same reasoning behind that bench's own 6,000x floor headroom.
    What still hands back: a change that would alter a RATIFIED decision
    (docs/DECISION_RECORDS.md), widen the launch profile, or edit the byte-faithful
    Swift ports for behaviour. Those are boundary changes, not defect repairs.
-7. **The cloud lane merges its own green product PRs (DR-037, owner-directed
+7. **(DR-067: the brain decides and records owner-marked items it can physically do; see the
+   record for what stays the owner's. The conditions below still apply.)**
+   **The cloud lane merges its own green product PRs (DR-037, owner-directed
    2026-09-12).** "Lanes open, owner merges" (DR-032) held six green PRs on the owner
    overnight; he ended it: *"I didn't want that on me."* A product PR is mergeable by
    the cloud lane only when the gating check has passed on its CURRENT head, preflight

@@ -65,7 +65,7 @@ const REVIEW_INPUT_FORMAT = "signalgrid-publication-review-input/v1";
 const CLEARANCE_CHAIN = ["SignalGrid-Local-AI", "brain-state", "auto-publish-review", "clearances"];
 // The one decision per review kind that clears publication. Anything else writes nothing.
 const CLEARING = [["source_review", "public_only"], ["artifact_review", "public_safe"]];
-const FILE_MODE = 0o444, DIRECTORY_MODE = 0o711, MAX_INPUT = 8 << 20, MAX_SUMMARY = 16000;
+const FILE_MODE = 0o444, DIRECTORY_MODE = 0o711, MAX_INPUT = 8 << 20, MAX_CLEARANCE_BYTES = 1 << 20, MAX_SUMMARY = 16000;
 const JOB = /^[A-Za-z0-9_-]+$/;
 
 class ReviewRefusal extends Error {}
@@ -299,6 +299,12 @@ function clearanceCustody(directory, identity, host) {
   if (parent.isSymbolicLink() || !parent.isDirectory()) refuse("the parent of the clearances directory is a symlink or not a real directory");
   if ((parent.mode & 0o777) !== 0o700) refuse(`the parent auto-publish-review directory must be mode 0700 (the publisher refuses it otherwise); found ${octal(parent.mode)}`);
   if (parent.uid === identity.uid) refuse("the parent auto-publish-review directory is owned by the reviewer account; the publisher requires an independent reviewer account (the directory belongs to the publisher account)");
+  // The publisher requires the parent to be its own: owned by the account that owns the home directory four levels
+  // above clearances/ (home/SignalGrid-Local-AI/brain-state/auto-publish-review/clearances). A third account's 0700
+  // parent would be written to and then refused by the publisher.
+  let home;
+  try { home = host.statParent(dirname(dirname(dirname(dirname(directory))))); } catch { refuse("the publisher account's home directory (four levels above clearances/) cannot be read"); }
+  if (parent.uid !== home.uid) refuse(`the parent auto-publish-review directory is owned by uid ${parent.uid}, not the publisher account (owner of the home directory, uid ${home.uid}); the publisher refuses it`);
   return st;
 }
 
@@ -384,6 +390,7 @@ export function writeClearance({ request, metadata, review, clearances, now, ttl
     catch (e) { refuse(`the publisher's validator refused this clearance; ${outcome}: ${e.message}`); }
     if (ok !== true) refuse(`the publisher's validator did not accept this clearance; ${outcome}`);
   };
+  if (clearanceBytes.length > MAX_CLEARANCE_BYTES) refuse(`the clearance is ${clearanceBytes.length} bytes, over the publisher's 1 MiB read cap; nothing written`);
   validate(clearanceBytes, evidence, "nothing written");
 
   const created = [];
@@ -637,6 +644,16 @@ function selfTest() {
       const realParent = clearanceDir();
       check("(refuse) the real parent, owned by the reviewer uid, is refused with the default lstat", refusedWith(() => writeClearance({ ...fixture(), review: review(), clearances: realParent, now: NOW, identity, repo, ...linux }), "independent reviewer account") && readdirSync(realParent).length === 0);
     }
+    {
+      // A 0700 parent owned by a third account (neither reviewer nor publisher): home is the publisher's.
+      const third = (path) => { const st = parentAs({ uid: uid + 2 })(path); return path.endsWith("auto-publish-review") ? st : { ...st, uid: uid + 1 }; };
+      refusedClean("(refuse) parent owned by a third account, not the publisher account", "not the publisher account", withParent(third));
+      refusedClean("(refuse) parent owned by yet another account when the home belongs to the publisher", "not the publisher account", withParent((path) => path.endsWith("auto-publish-review") ? parentAs({ uid: uid + 3 })(path) : parentAs({ uid: uid + 1 })(path)));
+      refusedClean("(refuse) the publisher's home directory cannot be read", "home directory", withParent((path) => { if (path.endsWith("auto-publish-review")) return parentAs()(path); throw new Error("EACCES"); }));
+    }
+    // --- an oversize clearance is refused before anything is written
+    const huge = fixture({ change: (r) => { for (let i = 0; i < 9000; i++) r.exports.push({ source: `files/docs/extra-${i}.md`, sha256: "d".repeat(64), bytes: 1 }); } });
+    refusedClean("(refuse) a clearance over the publisher's 1 MiB read cap", "1 MiB read cap", { fixture: huge });
     // --- --repo is required to write
     refusedClean("(refuse) --write without --repo skips no object checks", "--repo is required", { repo: null });
 
@@ -671,6 +688,7 @@ function selfTest() {
     };
     afterWrite("(refuse) the readback reads the file: same-size bytes changed on disk after creation", "does not hold the validated bytes",
       (paths) => { const f = paths.find((x) => x.endsWith(".source_review.json")), before = readFileSync(f); chmodSync(f, 0o644); writeFileSync(f, Buffer.alloc(before.length, 0x20)); chmodSync(f, 0o444); });
+    afterWrite("(refuse) the readback stat check: a written file whose mode changed", "not the reviewer-owned 0444 file", (paths) => chmodSync(paths[0], 0o400));
     afterWrite("(refuse) the clearances directory changing while writing", "changed while writing", (_paths, cdir) => chmodSync(cdir, 0o755));
     {
       let calls = 0;

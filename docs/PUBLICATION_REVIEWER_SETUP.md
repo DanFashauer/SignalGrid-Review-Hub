@@ -33,8 +33,10 @@ controller selection exists.
 **Preconditions the helper checks.** `--write` needs `--repo` (the prepared head
 and tree are confirmed in the object store; no `--repo`, no clearance). It also
 refuses unless the parent `auto-publish-review` directory is mode 0700 and owned
-by an account other than the reviewer, because the publisher refuses its
-clearances otherwise.
+by the publisher account (the owner of the home directory above
+`SignalGrid-Local-AI`; a third account, root or the reviewer is refused), because
+the publisher refuses its clearances otherwise. It also refuses a clearance over
+the publisher's 1 MiB read cap before writing anything.
 
 ## 1. The reviewer account (administrator)
 

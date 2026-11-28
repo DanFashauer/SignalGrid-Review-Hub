@@ -77,9 +77,12 @@ import { deriveEmitterFamilies } from "./lib/emitter-families.mjs";
  * the fixture carried 44, then 75 (plan row 29): the count lives in the fixture.
  */
 const ASSIST_VECTORS = "native/shared/assist-wire-conformance.json";
-export function assistConformanceCaseCount(root = ROOT) {
-  const cases = JSON.parse(read(ASSIST_VECTORS, root)).cases;
-  return Array.isArray(cases) ? cases.length : 0;
+export function assistConformanceCaseCount(root = ROOT, readFile = read) {
+  const cases = JSON.parse(readFile(ASSIST_VECTORS, root)).cases;
+  // A malformed fixture THROWS: returning 0 would read as "a broken parser" in one place and
+  // could be mistaken for an empty-but-valid fixture in another; either way it must not pass quietly.
+  if (!Array.isArray(cases)) throw new Error(`${ASSIST_VECTORS}: "cases" is not an array — the fixture is malformed, refusing to derive a vector count`);
+  return cases.length;
 }
 
 /** The connector tree the redirect census walks. */
@@ -1253,6 +1256,11 @@ function selfTest() {
     auditFigure({ ...row, zeroValid: "a count whose finished state is none left" }, "— 0 requests as plain-text `.bru` files", 0).problems.length === 0 &&
       auditFigure({ ...row, zeroValid: "a count whose finished state is none left" }, "— 0 requests as plain-text `.bru` files", -1).problems.some((p) => p.includes("PARSER broke")) &&
       auditFigure({ ...row, zeroValid: "a count whose finished state is none left" }, "— 0 requests as plain-text `.bru` files", NaN).problems.some((p) => p.includes("PARSER broke")),
+  ]);
+  const throwsMalformed = (json) => { try { assistConformanceCaseCount(ROOT, () => json); return false; } catch (e) { return /malformed|JSON/i.test(String(e && e.message)); } };
+  checks.push([
+    "assistConformanceCaseCount: a malformed fixture THROWS (missing/non-array cases, bad JSON), never returns 0; a valid one counts",
+    throwsMalformed("{}") && throwsMalformed('{"cases":"x"}') && throwsMalformed("not json") && assistConformanceCaseCount(ROOT, () => '{"cases":[1,2,3]}') === 3,
   ]);
   checks.push(["a spelled figure reads as a number", readCount("four") === 4 && readCount("12") === 12 && readCount("1,367") === 1367]);
   checks.push(["…and an unreadable one is NaN, never coerced to 0", Number.isNaN(readCount("several")) && Number.isNaN(readCount(undefined))]);

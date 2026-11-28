@@ -7,10 +7,13 @@
   "need": "the owner answers the escalation: yes means a decision record carrying the attestation token with attestedIn pointed at it; no means the loop keeps building the ranked queue",
   "whoCanUnblock": "owner",
   "domain": "",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
   "covers": [
     "objective-owner:owner-real-in-hand"
   ],
-  "physical": true
+  "physical": true,
+  "resolvedAt": "2026-11-28T09:04:25.377Z",
+  "resolvedBy": "mac",
+  "resolution": "DR-067 ruling 1 answers this request. The recorded decision is pending readiness and the ranked queue continues. The future attestation is still pending."
 }

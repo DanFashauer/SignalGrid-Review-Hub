@@ -42,6 +42,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import { runBounded, runBoundedControls } from "./lib/run-bounded.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -172,17 +173,40 @@ export function parseFigures(out) {
   return values;
 }
 
+const LIVE_CEILING_MS = 180_000;
+
 function liveFigures(proof) {
   const run = spawnSync("pnpm", ["run", proof], {
     cwd: repoRoot,
     encoding: "utf8",
-    timeout: 180_000,
+    timeout: LIVE_CEILING_MS,
   });
+  return figuresFromRun(run);
+}
+
+/** One proof's figures from a finished run — the same judgement whether the run was
+ *  serial (`liveFigures`) or one of the concurrent batch (`prefetchLiveFigures`). */
+function figuresFromRun(run) {
   const verdict = classifyRun(run);
   if (!verdict.ok) return { ok: false, why: verdict.why };
   const figures = parseFigures(`${run.stdout ?? ""}${run.stderr ?? ""}`);
   if (figures === null) return { ok: false, why: "emitted no `figures=` line. Add one, or remove it from PROOFS" };
   return { ok: true, figures };
+}
+
+/**
+ * Every registered proof run CONCURRENTLY (bounded by os.availableParallelism(), see
+ * scripts/lib/run-bounded.mjs), each result judged by the same `figuresFromRun` the serial
+ * path uses. Measured 2026-11-23 on 4 vCPU: the serial loop was 69 s with one core busy.
+ * Every proof in PROOFS is still run; nothing is skipped, cached or reordered in the
+ * comparison — `main` walks PROOFS in order and looks each result up here.
+ */
+async function prefetchLiveFigures(proofs) {
+  const runs = await runBounded(
+    proofs.map((proof) => ({ cmd: "pnpm", args: ["run", proof] })),
+    { cwd: repoRoot, timeout: LIVE_CEILING_MS },
+  );
+  return new Map(proofs.map((proof, i) => [proof, figuresFromRun(runs[i])]));
 }
 
 /**
@@ -445,7 +469,10 @@ function scopesMentioning(text, needle) {
  *        so the self-test can assert both directions of the comparison.
  */
 function main(opts = {}) {
-  const figuresFor = opts.figuresFor ?? liveFigures;
+  // `opts.prefetched` is the concurrent live batch; a proof missing from it (never the case
+  // from the entrypoint, which prefetches PROOFS itself) falls back to a serial live run,
+  // so a lookup can never silently skip a proof.
+  const figuresFor = opts.figuresFor ?? ((proof) => opts.prefetched?.get(proof) ?? liveFigures(proof));
   const docsDir = opts.docsDir ?? DOCS_DIR;
   const proofList = opts.proofs ?? PROOFS;
   if (!opts.quiet) console.log("Docs↔proof FIGURE guard — a number stated as a measurement must still be one\n");
@@ -696,7 +723,7 @@ export function baselineAge(text, now) {
  * is "can it be watched failing", not "does it fail the build".
  *   node scripts/check-proof-figures.mjs --self-test
  */
-function selfTest() {
+async function selfTest() {
   const NOW = new Date("2026-08-24T00:00:00Z");
   const doc = (d) => `The figures were re-measured on **${d}** and all still hold:`;
   const checks = [];
@@ -717,6 +744,8 @@ function selfTest() {
   checks.push(["a proof exiting NON-ZERO is refused — the planted defect", classifyRun({ status: 1 }).ok === false]);
   checks.push(["a proof KILLED by a signal is refused (a partial transcript is not a measurement)", classifyRun({ status: null, signal: "SIGTERM" }).ok === false]);
   checks.push(["a spawn that could not start is refused", classifyRun({ error: new Error("ENOENT") }).ok === false]);
+  // …and the concurrent runner must hand classifyRun those same shapes, live.
+  for (const [name, ok] of await runBoundedControls()) checks.push([`runner: ${name}`, ok]);
   checks.push(["the refusal NAMES the exit code, so the reader is not left guessing", /exit 3/.test(classifyRun({ status: 3 }).why)]);
 
   // ── the PARSER reads what a proof actually prints ─────────────────────────
@@ -787,5 +816,5 @@ function selfTest() {
   return failed.length === 0 ? 0 : 1;
 }
 
-if (IS_MAIN && process.argv.includes("--self-test")) process.exit(selfTest());
-if (IS_MAIN) main();
+if (IS_MAIN && process.argv.includes("--self-test")) process.exit(await selfTest());
+if (IS_MAIN) main({ prefetched: await prefetchLiveFigures(PROOFS) });

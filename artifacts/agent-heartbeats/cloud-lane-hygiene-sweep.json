@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-06T10:03:08.208Z",
-  "result": "09:40Z sweep (11-06): keepalive (last heartbeat 24.0h old). Freed nothing notable: scratchpad 27M with 0 files older than 24h (fresh container), /var/lib/docker absent, pnpm store prune removed 0 files / 0 packages (store 625M). Disk: 28G free of 252G (28% used). No owner escalation."
+  "firedAt": "2026-11-22T09:43:23.272Z",
+  "result": "freed ~2.3G (21 landed worktrees removed via git worktree remove, 81 scratchpad files >24h, 3 pnpm store packages) | 58G free"
 }

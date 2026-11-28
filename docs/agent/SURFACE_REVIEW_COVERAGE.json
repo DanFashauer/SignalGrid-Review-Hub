@@ -2,6 +2,10 @@
   "$comment": "SURFACE-level read ledger. Sibling of docs/agent/review-coverage.json, and NOT the same thing: that one is FILE-level (which individual files a role opened, at what depth); this one is SURFACE-level (which package, directory or docs family has ever had a deep independent read run against it). The owner's worry on 2026-09-02, verbatim: 'only a select portion of the repo vs the full repo'. Validation is whole-repo on every push; the deep reads are chosen surface by surface, and nothing showed which surfaces had been chosen and which had never been looked at. A surface with an empty `reads` array has NOT BEEN READ, and that is the state this file exists to make visible rather than silent. GATED by scripts/check-surface-review-coverage.mjs: every tracked file must belong to a surface, every derived surface must have a row, every row's path must exist, and every read must carry a date (not in the future), a reviewer, a record and a scope. REPORTED, never fatal: how many surfaces are unread or partial, the oldest read, and staleness. SCOPE is required on every read and is the field that stops a slice counting as the whole: 'surface' means the whole surface was read; 'partial: <what>' names the slice and counts as PARTIAL; 'executed' means the surface was BUILT or RUN rather than read, and counts towards nothing. `open` and `closed` are the counts of findings the RECORD ITSELF names as left open / closed - transcribed from the record, not judged here. A row may also carry an optional `note`: one sentence for what an empty `reads` array cannot say on its own, usually that work landed NEAR a surface without being a read OF it. Optional, but never blank. A row says a read HAPPENED; the record is the only thing that proves it was any good.",
   "version": 1,
   "surfaces": {
+    "docs/superpowers": {
+      "path": "docs/superpowers",
+      "reads": []
+    },
     "(root)": {
       "path": ".",
       "reads": [
@@ -241,6 +245,10 @@
           "closed": 0
         }
       ]
+    },
+    ".github/agents": {
+      "path": ".github/agents",
+      "reads": []
     },
     ".github/codeql": {
       "path": ".github/codeql",

@@ -94,6 +94,7 @@
 //   or a red run must never mint "evidence".
 
 import { spawnSync } from "node:child_process";
+import { ensureCloudQualificationLease, qualificationStdio } from "./lib/cloud-qualification-lease.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -101,6 +102,7 @@ import { fileURLToPath } from "node:url";
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
 import { attestedNativeSteps, readAttestation } from "./lib/native-build-attestation.mjs";
 import { isIgnoredUntracked } from "./lib/untracked-ignore.mjs";
+import { readStepReports } from "./lib/preflight-verdict.mjs";
 // The proof/step roster a green run COVERS, and the per-proof source-fingerprint
 // derivation, read through the SAME functions the binding gate and the readiness
 // figure use — one reading, so the roster and digests the evidence records cannot
@@ -128,22 +130,33 @@ const emitEvidence = process.argv.includes("--emit-evidence");
 // changes, and this file's whole job is to not do that.
 const preflightNative = nativeBuildExclusion(repoRoot);
 // --vm-native-build (Mac): when this machine cannot build natively, run the two native-build
-// steps inside the amd64 Linux VM first (scripts/mac/linux-web-build.sh --e2e --attest) and
-// let the emit step record them from the attestation — bound to THIS tree's HEAD and a clean
-// working tree, or not at all (scripts/lib/native-build-attestation.mjs). A VM failure never
-// aborts the run: the steps simply stay excluded, and the note says why.
+// steps inside the amd64 Linux VM (scripts/mac/linux-web-build.sh --e2e --attest) and let the
+// emit step record them from the attestation — bound to THIS tree's HEAD and a clean working
+// tree, or not at all (scripts/lib/native-build-attestation.mjs). A VM failure never aborts the
+// run: the steps simply stay excluded, and the note says why.
+//
+// ORDER (2026-11-24): the VM runs AFTER preflight and breadth, never before. It is started with
+// 12 GB (`-m 12g`); run first, it pushed the rest of the Mac — the local model included — into
+// swap, and preflight's timing benches then measured a host paging all of it back in. The
+// `evidence` run of 2026-11-23T23:31Z went VM → preflight and its throughput bench came back
+// INCONCLUSIVE (host-starved) after 2097 s, the third such run that day. The attestation is
+// only read at the emit step, so nothing earlier needs it. And when preflight, breadth or the
+// MCP half is not green, no evidence can be minted, so the VM is not started at all.
 const vmNativeBuild = process.argv.includes("--vm-native-build");
+ensureCloudQualificationLease();
 let attestationPath = process.env.SIGNALGRID_NATIVE_BUILD_ATTESTATION || null;
 let vmNativeBuildNote = null;
-if (vmNativeBuild && preflightNative.excluded) {
-  const tmp = resolve(process.env.TMPDIR || "/tmp", `signalgrid-native-build-attestation-${process.pid}.json`);
-  console.log(`\n=== Native build in the Linux VM (--vm-native-build): ${preflightNative.target} cannot build natively; running build + Browser E2E in Apple container ===`);
-  const r = spawnSync("bash", [resolve(repoRoot, "scripts/mac/linux-web-build.sh"), "--e2e", "--attest", tmp], { cwd: repoRoot, stdio: "inherit" });
-  if (r.status === 0) attestationPath = tmp;
-  else vmNativeBuildNote = `linux-web-build.sh --e2e exited ${r.status ?? r.signal} — the native-build steps stay EXCLUDED (nothing attested)`;
-  console.log(vmNativeBuildNote ?? `VM run passed; attestation at ${tmp}`);
-} else if (vmNativeBuild) {
-  vmNativeBuildNote = "--vm-native-build ignored: this platform builds natively, so the steps ran in preflight itself";
+function runVmNativeBuild() {
+  if (vmNativeBuild && preflightNative.excluded) {
+    const tmp = resolve(process.env.TMPDIR || "/tmp", `signalgrid-native-build-attestation-${process.pid}.json`);
+    console.log(`\n=== Native build in the Linux VM (--vm-native-build): ${preflightNative.target} cannot build natively; running build + Browser E2E in Apple container ===`);
+    const r = spawnSync("bash", [resolve(repoRoot, "scripts/mac/linux-web-build.sh"), "--e2e", "--attest", tmp], { cwd: repoRoot, stdio: "inherit" });
+    if (r.status === 0) attestationPath = tmp;
+    else vmNativeBuildNote = `linux-web-build.sh --e2e exited ${r.status ?? r.signal} — the native-build steps stay EXCLUDED (nothing attested)`;
+    console.log(vmNativeBuildNote ?? `VM run passed; attestation at ${tmp}`);
+  } else if (vmNativeBuild) {
+    vmNativeBuildNote = "--vm-native-build ignored: this platform builds natively, so the steps ran in preflight itself";
+  }
 }
 
 /** Are we on a hosted CI runner? Checked because the darwin test alone does NOT
@@ -162,8 +175,10 @@ function run(label, cmd, args, opts = {}) {
 // 1) Review-Hub gate: the per-push preflight PLUS the breadth lane. Since the
 // 2026-08-11 lane split (plan §11.4 step 4) preflight alone is the launch
 // surface only; "verify:all" keeps meaning ALL, so it runs both.
-const rhOk = run("Review-Hub preflight", "pnpm", ["run", "preflight"], { cwd: repoRoot });
-const breadthOk = run("Review-Hub breadth lane (deferred families + doctrine docs)", "pnpm", ["run", "verify:breadth"], { cwd: repoRoot });
+// Invoke the package aliases' actual Node targets directly: pnpm's intermediate
+// process does not forward FD 9. Only these children receive the verified lease.
+const rhOk = run("Review-Hub preflight", process.execPath, [resolve(repoRoot, "scripts/preflight.mjs")], { cwd: repoRoot, stdio: qualificationStdio() });
+const breadthOk = run("Review-Hub breadth lane (deferred families + doctrine docs)", process.execPath, [resolve(repoRoot, "scripts/verify-breadth.mjs")], { cwd: repoRoot, stdio: qualificationStdio() });
 
 // 2) Locate the signalgrid-mcp checkout (repos stay separate). An EXPLICIT
 // SIGNALGRID_MCP_PATH is AUTHORITATIVE: if it's set we use exactly that and fail if
@@ -317,6 +332,13 @@ console.log(`  Review-Hub breadth:   ${breadthOk ? "PASS" : "FAIL"}`);
 console.log(`  signalgrid-mcp:       ${mcpRan ? (mcpOk ? "PASS" : "FAIL") : "SKIPPED (not found)"}`);
 console.log(`  shared contract:      ${contractPath}`);
 if (!rhOk || !breadthOk || !mcpOk) process.exitCode = 1;
+
+// 3b) The VM half, only now (see ORDER above) and only when the rest is green.
+if (rhOk && breadthOk && mcpOk) runVmNativeBuild();
+else if (vmNativeBuild && preflightNative.excluded) {
+  vmNativeBuildNote = "VM native build not started: preflight, breadth or the MCP half is not green, so no evidence can be minted from this run";
+  console.log(`\n${vmNativeBuildNote}`);
+}
 
 // 4) Optional live-evidence emission (see header). Gated HARD on a fully-green
 // run of BOTH halves: reviewHubPass AND mcpCheckoutFound AND mcpPass — a skipped
@@ -506,10 +528,17 @@ if (emitEvidence) {
         // so every registered proof/step passed — EXCEPT a proof that skips
         // itself when an env var is unset (a green run cannot distinguish that
         // from a pass; listed, never counted) or a step this machine's toolchain
-        // structurally excludes (see nativeBuildExclusion at the top of this
-        // file; listed in `stepsExcluded`, never counted either).
+        // structurally excludes, or a diagnostic declaration that can report
+        // without verifying (listed in `stepsExcluded`, never counted either).
         proofs: (() => {
           const selfSkipping = liveSelfSkipping(repoRoot);
+          const preflightStepsReg = registeredSteps(readFileSync(resolve(repoRoot, "scripts/preflight.mjs"), "utf8"));
+          // Metadata only: executes no gate and starts no qualification. Derive the
+          // diagnostic declarations from the same runtime STEPS objects, not source regex.
+          const stepListing = spawnSync(process.execPath, [resolve(repoRoot, "scripts/preflight.mjs"), "--list-steps"], { cwd: repoRoot, encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 });
+          if (stepListing.status !== 0) throw new Error("preflight evidence: cannot read step metadata");
+          const stepReports = readStepReports(stepListing.stdout, preflightStepsReg);
+          const diagnosticProofs = new Set([...stepReports.values()].filter((row) => row.reportOnly || row.selfSkipsWithout).flatMap((row) => [...registeredProofs(`{ cmd: ${JSON.stringify(row.cmd)} }`)]));
           const registered = new Set([
             ...registeredProofs(readFileSync(resolve(repoRoot, "scripts/preflight.mjs"), "utf8")),
             ...registeredProofs(readFileSync(resolve(repoRoot, "scripts/verify-breadth.mjs"), "utf8")),
@@ -520,7 +549,7 @@ if (emitEvidence) {
           const pkgDirs = workspacePackageDirs(repoRoot);
           const passed = {};
           for (const name of [...registered].sort()) {
-            if (selfSkipping.has(name)) continue;
+            if (selfSkipping.has(name) || diagnosticProofs.has(name)) continue;
             const relPath = files.get(name);
             // A proof this cannot resolve to a file still passed (the run was
             // green), but its currency can never be VERIFIED against source —
@@ -530,22 +559,23 @@ if (emitEvidence) {
             const sourceDigest = relPath ? proofSourceDigest(repoRoot, relPath, pkgDirs) : null;
             passed[name] = { status: "passed", manifestFingerprint: manifest.fingerprint, reviewHubCommit, sourceDigest };
           }
-          const preflightStepsReg = registeredSteps(readFileSync(resolve(repoRoot, "scripts/preflight.mjs"), "utf8"));
           const steps = {};
           const stepsExcluded = [];
           for (const [name, info] of preflightStepsReg) {
+            // Diagnostic and self-skipping declarations cannot be certified by
+            // an aggregate exit0, even when they also have a native attestation.
+            if (info.selfSkipsWithout || stepReports.get(name).selfSkipsWithout || stepReports.get(name).reportOnly) { stepsExcluded.push(name); continue; }
             if (info.needsNativeBuild && preflightNative.excluded) {
               if (!attestedSet.has(name)) { stepsExcluded.push(name); continue; }
               steps[name] = { status: "passed", manifestFingerprint: manifest.fingerprint, sourceDigest: stepSourceDigest(repoRoot, name, pkgDirs), attestedBy: "native-build-attestation/v1 (Linux VM on this tree)" };
               continue;
             }
-            if (info.selfSkipsWithout) { stepsExcluded.push(name); continue; } // green cannot say it ran
             steps[name] = { status: "passed", manifestFingerprint: manifest.fingerprint, sourceDigest: stepSourceDigest(repoRoot, name, pkgDirs) };
           }
           return {
-            recordedFrom: "scripts/preflight.mjs + scripts/verify-breadth.mjs STEPS at mint time; both lanes green",
+            recordedFrom: "scripts/preflight.mjs + scripts/verify-breadth.mjs STEPS at mint time; both lanes green; diagnostic declarations excluded",
             passed,
-            notRecorded: [...registered].filter((n) => selfSkipping.has(n)).sort(),
+            notRecorded: [...registered].filter((n) => selfSkipping.has(n) || diagnosticProofs.has(n)).sort(),
             steps,
             stepsExcluded: stepsExcluded.sort(),
           };

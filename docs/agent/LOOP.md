@@ -31,10 +31,14 @@ individually reported success.
 ## Which role and harness for what
 
 Routine bounded selection and execution are delegated to the local second brain
-and its repository steward. A supervised local coding harness may inspect source,
-select eligible work, and make and test isolated edits within actual grants and
-exclusive ownership. Local Ollama is primary; Claude/Codex supply necessary
-escalation and genuine source review within saved limits.
+and its repository steward. Bonsai is the only permitted local LLM and performs
+intake, planning and routing decisions; it does not author implementation edits.
+Implementation uses the configured Cloud coding executor within the existing
+public-source, privacy and sharing grants. A public label is not a new data grant.
+Missing authorization or Cloud capacity stops coding; it never falls back to local
+model implementation. Existing source review, validation, ownership and saved
+limits still apply. This placement does not claim current model availability,
+resource fit or an unattended delivery cycle.
 
 Tool brands do not create permissions or require the owner to route every task.
 Current owner directions, source scope, independent source review, full applicable
@@ -61,7 +65,38 @@ CURRENT EVIDENCE: 2026-10-21 — immutable artifact f3b55f7173ed5d5365a102ebadad
 EVIDENCE PUBLICATION: #1577 carried artifact f3b55f7173ed5d5365a102ebadadef2e0e1dfcea onto canonical mainline at 24eff86a940099e0725d474d1d5520bfbc71d368; the mint and its Linux attestation remain measurements of clean a70c36b3e0e897d8a80a863e7228417f729e487f, not new measurements of the later redaction head or merge.
 PENDING SOURCE PREPARATION: 2026-10-28 — see the 2026-10-27/28 EVIDENCE source-preparation entries for delegated policy, the C0 proof and open coordination covers; no new mint, completed witness or public qualification is claimed.
 PENDING CI FIX: 2026-10-28 — R6p1d explicitly constructs its missing tracking ref; EVIDENCE records applicable local checks, targeted Git2.56 evidence and limited-resource failures. Full current-head source/CI/preflight qualification remains pending.
-LATEST LANDING UPDATE: 2026-11-06 (about 01:57Z) — #1840 (brain/job-c8ee0dca1f6a4db3, the second local-brain-built change after #1819; docs only: the "Publishing a reviewed local build" section in docs/agent/HANDS_FREE_LOOP.md plus the lane message mac-pr1840-final-head-review-land.json) landed under DR-037 by the cloud lane on exact head c63574d646991adb4b994e95cbab528dc0970d97; merge 8603934326f1e65d694491ab09d11e29537c4c36 on SignalGrid_Alpha. Gating check green, local preflight and breadth passed, 0 unresolved threads, Codex review of c63574d6 with no findings. Codex-system reviews and the third-party Ponytail methods the Mac's mail asked for were not run by the cloud. Record: the 2026-11-06 EVIDENCE entry.
+LATEST LANDING UPDATE: 2026-11-24 UTC — OWN PR #2624 → 0d608ac52a728f0128d815d8d288675ee0d9adbe at 01:26:25Z, exact Q17 head 7c19399f8e9b224bf468c97d4c1d9b85daf14ac0/tree f932e72ccbce6a8661d9225254f131ef7071d5f5. Full preflight 0, breadth 58/58/0, normal owned-child join 00:52:31Z; 3 REPORTED and 3 SELF-SKIPS retained. All ten required checks passed (gating 138138363477); all 15 discussions resolved against current Source disposition. Immediate hold read OPEN at RELEASE 8e38bb7a after the #2637 stopped RESULT. The extra native/automatic-Mac landing checks did not apply to this own non-native branch; hosted Mac jobs remain uncredited. Prior journal entries and source branch retained. Runtime promotion, private fit and a fresh four-pass company job remain separate; see the 2026-11-24 EVIDENCE entry.
+CLOUD STEWARD SESSION 2026-11-23/24 (DR-037): #2620 → 2af0966c (2026-11-23 17:44Z), #2621 → b79a375d (19:26Z), #2616 → 0befbdc1 (21:23Z), #2628 → cfbd3fdc (22:13Z), #2630 → 9b690a3e (23:26Z, run-requests host deferral + Mac tick results); then #2624 (Main's combined qualification target, head 7c19399f) → 0d608ac52a728f0128d815d8d288675ee0d9adbe. Held for the next window: combined branch claude/integrate-batch-20261124 (verify-all VM-after-preflight root fix + host-starved cooldown, stale-hand records, regression-helper and Bruno bounds under Main review 7119198617); its two preflight runs were ABORTED (7119217084), none counted. Brain: 11 consecutive automatic windows #2552–#2637 stopped with no publication; cause private, with its owner. NEXT ACTION: after Main's review and full-run selection, gate and land the combined branch, then #2606/#2603/#2598 one per window.
+
+PREVIOUS LANDING UPDATE: 2026-11-22 — #2524 (integration batch c: automatic brain build e3c4ed95 #2538 for #2534 at exact head a04bef6d plus its F1/F4 correction, #2521, #2525, #2526, #2535, cloud and Mac mail, tick heartbeat and sim results, mailbox repoint to #2536; cloud final pass, DR-037) → 8b8a77fbf26c23a84633c1a8df03f4d0018cdb25 at 14:20:57Z from exact head 9a5341730acc0e1730d75275d6dda97dd5ba584f in RELEASE window dc04f54e. Gating 137223245660 and Mac aggregate 137232144755 green on that head; Cloud local preflight and breadth exit 0 on that head (two DB proofs self-skipped). The first brain build after the C20 terminal-migration bridge. Root's complete local-first repair is not yet installed, so this is not the strict independence cycle. Mainline tick heartbeat is now 08:37:24Z, with no later one delivered by 14:22Z. See the 2026-11-22 EVIDENCE entries.
+
+PREVIOUS LANDING UPDATE: 2026-11-22 — #2528 (automatic brain build 3d555c524f914b33 for #2522, automatic START 07:41:27Z; role-heading check accepts 0-3 space indent; cloud final pass, DR-037) → 9af9e1e6abdf8f9802441c0c1855747b5df93592 from exact head a6664f305d421c92b22be7b9272f718573a84bc0 in RELEASE window 20696462. Gating 137155088958 and Mac aggregate 137167355600 green on that head; Cloud local preflight + breadth exit 0 on that head (two DB proofs self-skipped). Predates the final local-first repair, so not the strict independence cycle; earlier the same day #2518 → bb37690b. See the 2026-11-22 EVIDENCE entries.
+
+PREVIOUS LANDING UPDATE: 2026-11-22 — #2518 (integration batch b: #2489, #2507, #2498, the #2516/#2519 journal and a covering raised hand for the stale mac-lane-tick heartbeat) → bb37690b4c39c5c5d4220075ba78d403c8df9967 from exact head d74360a210ad7a39abfdcd555bd1c2c9acd6ff66 in RELEASE window a29f4406 (after #2520 stopped). Gating 137127802943 and Mac aggregate 137133264989 green on that head; Cloud local preflight + breadth exit 0 on that head (two DB proofs self-skipped). Mainline tick heartbeat now 23:53:58Z; no later one delivered by 08:24Z. Independence not claimed; see the 2026-11-22 EVIDENCE entries.
+
+PREVIOUS LANDING UPDATE: 2026-11-21 — #2465 (local-brain build 7c4c27739d4a4056 for #2461: JobState.restore refuses a checkpoint timestamp that is not a real canonical time; Mac automatic publication, Cloud final pass, DR-037) → e9b3e7975d00d5ab35e25c81463d000a5cb10349 at 09:03:06Z from exact head da54ace16148b94bd35c27deeb6774ea6fa6f190; ordered parents 9e82265b + da54ace1, tree equal to the head. Gating 136793365407, all four Mac slices and Mac aggregate 136795771967 green on that head; local preflight + breadth exit 0 on a2610033 (delta to the head: one heartbeat JSON). #2461 closed completed; the mac/brain-build branch is kept. First local-brain issue-to-merge through the hybrid route; #2466 then stopped at its typed public-source check. The causes on record are #2465's same-file landing and Root's concurrent intake pause, and neither is proven to be the only one. Later landings happen only outside a Mac START..RESULT window. Record: the 2026-11-21 "#2465 (e9b3e797)" EVIDENCE entry. No private merged_journal_complete seal is claimed. Independent operation remains unverified.
+
+PREVIOUS LANDING UPDATE: 2026-11-21 — #2447 (loop-state self-test leak markers that cannot occur in a temp path; cloud, DR-037) → b74f9a4dbaca87ee51fe6c42a555c4b8c1693e62 at about 03:28Z from exact head 15c93c51db6863891cd6bbbe8348f9607e5971ee; ordered parents 59ab1d17 + 15c93c51, tree 43e49b6f equal to the head. Gating 136713253014 green on that head; Mac aggregate 136709744293 green on heartbeat-only predecessor 1a9e037a; local preflight + breadth exit 0 on 007b79a9 (delta to the head: heartbeat JSONs and one lane message). Record: the 2026-11-21 "#2447 (b74f9a4d)" EVIDENCE entry. No private merged_journal_complete seal is claimed. Independent operation remains unverified.
+
+PREVIOUS LANDING UPDATE: 2026-11-21 — #2368 (maskNonProse masks an unclosed line-start HTML comment block to end of input, #2355; cloud, DR-037) → 2cb9d3dfda0f26c4246d38df24b987741f0e07da at about 00:48Z from exact head cae7b8f47590ae17b7a30fb534c0906f8b0e7fe1; ordered parents bc97de34 + cae7b8f4, tree d49dca2e equal to the head. Gating 136649169556 and Mac aggregate 136663894169 (run 44839640449 attempt 2; attempt 1 slice 4 failed the throughput bench, cause unknown) green on that head; local preflight + breadth exit 0 on cff0edfd (delta to the head: one heartbeat JSON). CodeQL alert 276 open and dispositioned, not dismissed. Record: the 2026-11-21 "#2368 (2cb9d3df)" EVIDENCE entry. No private merged_journal_complete seal is claimed. Independent operation remains unverified.
+
+PREVIOUS LANDING UPDATE: 2026-11-20 — #2423 (check-verdict-tone-source admits bounded own-key tone lookups; Root's #2419 fix, cloud DR-037 landing) → bc97de347e0d900c05e31d81b25b26068890b250 at about 23:50Z from exact head ca447d1b2a690dfc6fd0aa13752bf810e7224802; ordered parents dea84e59 + ca447d1b, tree 13248e55 equal to the head. Gating 136643851374 green on that head; Mac aggregate 136637964009 green on heartbeat-only predecessor a23b7cc6; local preflight + breadth exit 0 on 3027f445 (delta to the head: three heartbeat JSONs). Record: the 2026-11-20 "#2423 (bc97de34)" EVIDENCE entry. No private merged_journal_complete seal is claimed. Independent operation remains unverified.
+
+PREVIOUS LANDING UPDATE: 2026-11-19 — #2401 (scripts/check-proof-counts.mjs names the failing proof child without hiding either stream; cloud, DR-037) → 52c6d6bb9e65ceb9dfc24b4dc575d275e7a81308 at 23:42:52Z from exact head e467daaee5de1c5c104dbfb66b85fdd916eb057c; ordered parents 56ed086f + e467daae, tree 08c4e7f5 equal to the qualified head. Gating 135955035845 and the real OPEN pr-mac-checks aggregate 135967804684 green before the merge (run 44634368004: 450 owned, 446 ok, two deliberately unavailable on Darwin and two DB self-skips; all four non-passes not run, not passed). Earlier: #2364 (Mac CI host custody and timed step evidence; Mac author, cloud landing) → d60bc676a33dada4ef4563bc64eb72dd7bcf8f19 at 08:17:59Z from exact head f9b5e792c489170f3b8f36f6458dbc819427d3ac; ordered parents b0d4204c + f9b5e792, tree 9360b473; compare confirms d60bc676 is an ancestor of 52c6d6bb. Records: the 2026-11-19 "#2364 (d60bc676)" and "#2401 (52c6d6bb)" EVIDENCE entries. The #2401 heartbeat hold released at 23:42:58Z with zero deferred. Parser successor #2368 qualification is pending. No private merged_journal_complete seal is claimed. Independent operation remains unverified.
+
+PREVIOUS LANDING UPDATE: 2026-11-19 — #2359 (build-regression --suite keeps landed tests running; test-execution gate credits only executed registrations; loop-state self-test and seven Lane proofs moved between Mac slices; cloud, DR-037) → 6cbf8db328982d834e22f2fa4344a1c6c5791bb1 at 06:22:25Z from exact head 773491644dc6bd4681ab8234d3b1505262673598, tree equal; gating 135374124056 and pr-mac-checks aggregate 135381967940 green before the merge (all 4 slices, run 44467842512). Record: the 2026-11-19 "#2359 (6cbf8db3) landed under DR-037" EVIDENCE entry. Previous: #2326 → 4506e3730144dfe792714bc570a9191786369084 (2026-11-18). No private merged_journal_complete seal is claimed. Independent operation remains unverified.
+
+PREVIOUS LANDING UPDATE: 2026-11-18 — #2300 (freeze shared raised-hand stall policy exports, local lane owner; merged by its owner) → 0a406e66a95f6ced21fa75c00f723e67234aaab3 at 00:55:25Z from exact head b79d68587d3ef8a85506d540ae2c3f730f8b3720; gating 134486002396 and Linux pr-mac-checks aggregate 134490867784 green. Record: the 2026-11-18 "#2300 landing closeout" EVIDENCE entry. No private merged_journal_complete seal is claimed. Independent operation remains unverified.
+
+PREVIOUS LANDING UPDATE: 2026-11-17 — #2293 (raised-hand routing and lane grouping repair, local lane owner; merged by its owner) → b51757d282df4dfae17ef8a53ed0736b694886ac at 23:25:19Z from exact head 399b5e7b3cab10baf11b5e2627b92c154faed5a3, after #2284 (cloud, DR-037: pr-mac-checks aggregate on Linux, owner-approved tick pending-PR readback fix, #2267 closeout) → ab7e8cf29f490b086ed8ad9f24a71f1829acb5be at 21:10:54Z from exact head aebd7008f019aeefe738375a80f1199437ae097e. Pre-push bases, CI ids and the post-merge supplemental #2293 run are in the 2026-11-17 "#2284 and #2293 landing closeout" EVIDENCE entry. No private merged_journal_complete seal is claimed. Independent operation remains unverified.
+
+PREVIOUS LANDING UPDATE: 2026-11-17 — #2267 (scripts/check-skill-instruction-conflicts.mjs: the skill gate closes every hook call before its result is used, #2264) landed under DR-037 by the cloud lane: exact head a0648ffd6ae0ce897fee067cb68508983ec5922b → mainline 1d8b068580aff3800a8d48a15aa83e02e1308fb8 (merged_at 11:08:19Z), gating check 133992104184 and Mac aggregate job 133996348303 green. Landing record #2274 (1b089d8a, journal_pending as written then); public journal closeout: the 2026-11-17 "#2267 public journal closeout" EVIDENCE entry (PR, canonical-ref and compare GETs; behind_by 0). No private merged_journal_complete seal is claimed. Independent operation remains unverified.
+              Superseded for "latest landing": the 2026-11-11 #1903 update is retained verbatim as history:
+PREVIOUS LANDING UPDATE: 2026-11-11 (21:44Z) — #1903 (claude/1698-heartbeat-self-refresh: the Mac lane's #1698 delivery code plus the heartbeat self-refresh and the bash 3.2 tick fix; scripts/** only) landed under DR-037 by the cloud lane on the owner's word "land #1903" and the Mac's mail ask: exact head e9fe7fd82ffd0c8af494e2aa63203fc4bc7ed4d1 → mainline e39becaea0eac9fd0d5268f9f095b690325e9c95, gating run 130787553535 and Mac-only run 130787553891 green, 0 unresolved threads; local preflight and breadth passed on 8f5bb00d, two GitHub mainline merges earlier. Two Codex P2 findings deferred to the Mac's #1698 follow-up and mailed. Whether the Mac tick heartbeat now writes is not yet verified. Record: the 2026-11-11 EVIDENCE entry.
+              Superseded for "latest landing": the 2026-11-06 three-landing update is retained verbatim as history:
+PREVIOUS LANDING UPDATE: 2026-11-06 (newest first) — three landings under DR-037 by the cloud lane, each on its exact head with the gating check green and local preflight and breadth passed: #1885 (brain/job-125c1dd17eaf43b9, the third local-brain build; docs only, +4 lines in docs/SIMULATOR_EVENT_MODEL.md; about 16:05Z) head c4fb739137df665c6c9d294480f29acaac498207 → mainline 7472bc2453238e256c51d6569ef7857ef7038e5b, gating run 127973654198, Codex clean, 0 threads; #1869 (mac/loop-state-lane-deliver-worktree, 7 lines in scripts/loop-state.mjs; 14:45Z) head 8fc1e25042e57386404ab749daa18e5ecc1652b9 → 83577eecfe4233f3e0ed5a7394488eeae3e4acb1, gating run 127940328755, cloud review no blocker, Codex clean; #1813 (claude/stop-generated-figure-conflicts, SAFETY_MACHINERY; 14:13:48Z) head 5e06c45eaee100af4379633826b3c36122308f8d → 897464ceeb231237baaf968293726b9fd80cd4da, gating run 127928378268, Opus review NO BLOCKER with two findings folded into 5e06c45e. Record: the 2026-11-06 three-landings EVIDENCE entry.
+              Superseded for "latest landing": the 2026-11-06 01:57Z #1840 update is retained verbatim as history:
+PREVIOUS LANDING UPDATE: 2026-11-06 (about 01:57Z) — #1840 (brain/job-c8ee0dca1f6a4db3, the second local-brain-built change after #1819; docs only: the "Publishing a reviewed local build" section in docs/agent/HANDS_FREE_LOOP.md plus the lane message mac-pr1840-final-head-review-land.json) landed under DR-037 by the cloud lane on exact head c63574d646991adb4b994e95cbab528dc0970d97; merge 8603934326f1e65d694491ab09d11e29537c4c36 on SignalGrid_Alpha. Gating check green, local preflight and breadth passed, 0 unresolved threads, Codex review of c63574d6 with no findings. Codex-system reviews and the third-party Ponytail methods the Mac's mail asked for were not run by the cloud. Record: the 2026-11-06 EVIDENCE entry.
               Superseded for "latest landing": the 2026-11-01 20:00Z item-6 update is retained verbatim as history:
 PREVIOUS LANDING UPDATE: 2026-11-01 (20:00Z) — twelve item-6 claude/* PRs landed under DR-037/DR-061, one at a time under the strict required-check rule: #1240 2d391859, #1222 42b1e545, #1215 069f8386, #1320 9d6a8ee7, #1230 a9789f25, #1280 dd1459b6, #1309 496dae73, #1330 6b4ae813, #1443 eafc8fbc, #1459 a872899c, #1244 9df420dd, #1242 a1f0c05a8341af0d0a3ff9940ff2c3ac8f3e9031 (last head 2c4e96f4, gating 124953758924). Each head had the gating check green and local preflight+breadth quoted; every lib/*, api-server and DECISION_PATH PR had an Opus landing refute SHIP and a measured mutant. The manifest moved three times (v99, v100, v101); ONE re-mint request mailed (#1742); readiness (b) reads 0% until it lands, by design. Record: the 2026-11-01 item-6 EVIDENCE entry.
               Superseded for "latest landing": the 12:00Z brain:ready update is retained verbatim as history:
@@ -81,7 +116,13 @@ PREVIOUS LANDING: 2026-10-21 — #1577 24eff86a940099e0725d474d1d5520bfbc71d368 
 EARLIER LANDING: 2026-10-21 — #1576 b0a4568855ca2d2378698ba23e5ff867a7c6650b (2026-10-21T21:33:03Z), from exact head 418221363eea5dc66ff3eda7c21484247d03cfb9; required check 119486613085 completed success at 21:30:31Z; Mac check 119486610742 completed success at 21:25:12Z.
               Local preflight passed with two native web steps explicitly unavailable on the Mac; a separate clean-head Linux build and browser E2E passed 53/53; breadth 58/58; staged helper 243/243; local-brain primitives 41/41. Primary independent source reviews completed per the PR body; optional GitHub Codex review was still running at landing and at the 21:47Z read, with no completed verdict claimed. See the 2026-10-21 EVIDENCE entry. This records the worker integration, not a new readiness figure or owner attestation.
 HISTORICAL SNAPSHOT: the following October 16 LAST TOUCHED block, including its readiness and pending-re-mint statements, records that earlier window. The fresh October 21 receipt is CURRENT EVIDENCE above; no current readiness value is inferred from either entry.
-LAST TOUCHED: 2026-11-01 (cloud lane, 20:00Z) - TWELVE ITEM-6 CLAUDE/* PRs LANDED (#1240 #1222 #1215 #1320 #1230 #1280 #1309 #1330 #1443
+LAST TOUCHED: 2026-11-14 (cloud lane, 00:05Z) - #2037 (9aefa8af) AND #2038 (24bbdddd) LANDED BY THE OWNER; closeout entry in EVIDENCE.md.
+              #2038 qualified by one full combined-tree Linux run (436 steps: 433 ok, 2 skipped-db, 1 unverified; breadth 58) plus
+              delta checks on the final head. Owner decisions recorded: Bonsai 2 9B on MLX is the interim Mac default (restart persistence
+              approved; RESOURCE_INTAKE row), and the four-pass build pipeline (operating note in docs/LANE_COORDINATION.md). Owner direction:
+              build as much as possible with proof now; physical testing comes after the brain can build the whole company.
+PRIOR TOUCHED: 2026-11-13 (mac lane, 11:35Z) - TWO PUBLICATION-PATH PRs LANDED UNDER DR-037, AND THE FIRST FRESH-CODE PROOF AFTER THEM FAILED. #2014 (tick bounded host admission + required CI split into three shards) merged 08:02:57Z as 50978729; #2022 "Fix unattended publication and host wait timing" (publisher and tick validate the physical per-worktree Git configuration, tick preflights pass over a coherent consumed claim from an earlier activation, bounded host wait on a monotonic clock, tick-harness kill limit 120 s -> 300 s) merged 10:20:06Z as efec01f3. Neither was merged by the owner or by the Mac lane. After #2022 the refreshed publication sources were installed and their readers qualified on the Mac by the Codex lane (its report, 10:29:33Z). NOT ACHIEVED: no brain job has been built, privacy-reviewed and published unattended. The first fresh local code build after the refresh ended FAILED at its action limit with one supervisor-applied change that remained unaccepted, no test run, no review status and no publication; an earlier candidate stopped at intake on the required-source size bound. The Codex lane reports a runtime repair for that step installed and qualified at 11:28:33Z; unattended code publication remains unproved. No new evidence mint, readiness figure or owner attestation is asserted by this entry. See the 2026-11-13 EVIDENCE record. The 2026-11-01 block below is retained verbatim as the previous recorded state.
+PREVIOUS LAST TOUCHED: 2026-11-01 (cloud lane, 20:00Z) - TWELVE ITEM-6 CLAUDE/* PRs LANDED (#1240 #1222 #1215 #1320 #1230 #1280 #1309 #1330 #1443
               #1459 #1244 #1242; last merge a1f0c05a8341af0d0a3ff9940ff2c3ac8f3e9031) under the 2026-11-01 standing order; the rest of item 6
               is the brain's (FIX-NEEDED verdicts posted on #1463, #1586, #1585; #1442/#1398 redo on fresh branches) or the owner's
               (hold list: #1337, #1338, #1307, #1314, #1321, #1190, #1133, row-91 hand). Mac PRs #1739 (self-recovery for #1698, five
@@ -2298,7 +2339,7 @@ PREVIOUSLY:   owner: merge #1246 #1322 #1357, #1416 #1417 #1422 #1424, signalgri
    frozen" until 2026-09-02 — two days after this file's own STATE section
    recorded DR-021 — which is the contradiction a doc can hold against itself
    when no gate reads English.*
-3. **Nobody has used the product.** 154 proof gates and four native surfaces do
+3. **Nobody has used the product.** 157 proof gates and four native surfaces do
    not change that number. Only a conversation does.
 
 ---
@@ -2344,3 +2385,114 @@ something alongside a life.
 Everything else in this repository is finished enough. If a month passes and
 both are still zero, the problem is not the product, the doctrine, the gates or
 the plan - and no amount of work in any tool will fix it.
+
+
+## Mac transport guard — source correction L46
+
+The shared record store also contains a persistent identity-pinned tick guard. Only the separate explicit store initializer creates it. Normal ticks open that file read-only and retain FD8 while the existing Perl/Fcntl primitive serializes linked checkouts; they never unlink the shared guard or reap a PID file.
+
+An existing legacy tick.lock, missing/corrupt ownership, or an unfinished OPEN slot refuses work even if the kernel guard is available. OPEN is committed and read back before work. Exact original ownership and immutable finalization records precede CLOSED. Signals observed before normal finalization retain OPEN. CLOSED is lease finalization, not an independently observed parent terminal, task acceptance, provider quiet, canonical delivery or authority to retry an old attempt; those remain separately evidenced.
+
+L46 has actual84 portable delivery controls and12 independent Mac subprocess controls, all zero-fail/skip. These are source checks, not native coding or installed operation. Full current-head validation, fresh source reviews, protected landing, preservation audit and separate activation remain required; restoration needs a fresh natural canonical heartbeat.
+
+
+## Mac transport test contract — L47
+
+Linked-checkout heartbeat tests now execute the production RECORD_DIR startup assignment; a planted node_modules regression fails both related controls. The staged checker executes the actual descriptor-finalization Bash function, including host-release order, exact token/root/entry-status arguments, nonzero work status and interrupted OPEN retention. Delivery84/84 and staged267/267 pass. The earlier full264/265 result remains FAILED, not replaced by isolated checks. Runtime guard bytes are unchanged. New exact-head full/breadth, complete source reviews, protected landing, preservation audit and separate activation remain owed; no fresh canonical Mac heartbeat is claimed.
+
+
+## Mac transport producer and receipt boundary — L48
+
+The new transport refuses receipt-less Mac mutations before Git, including old Bash loaded before canonical JS advances. Existing submission evidence always selects original readback, even when its parent status is1/2; no rejected push is retried through another topic. A true prepublication refusal without a receipt remains a different observation, while unknown or damaged evidence holds.
+
+Pending readback binds the original receipt/head, PR age and checks. Behind, failed or one-hour-pending PRs may raise one distinct Cloud hand through the actual producing checkout after rechecking the original FD8/token/store. Unknown or partial notification evidence remains readback-only. Source45/45, independent guard12/12 and delivery96/96 pass, zero failures/errors/skips. These checks do not activate source or prove the complete local coding/delivery loop; new-head full/breadth, protected source reviews/CI/landing and a separate preservation audit/activation remain owed.
+
+
+## Original-evidence non-vacuity — L49
+
+The preservation fixture requires its five original records before snapshotting. Actual2-record and4-record negative cases refuse; complete5 succeeds. Current3 filesystem controls,96 delivery checks and16 unchanged walker self-tests pass. Runtime and previous assertions are unchanged. The01fc full failure remains FAILED and its breadth unstarted; a new exact-head full/breadth must precede protected publication and separate activation.
+
+
+## Fixture snapshot file binding — L50
+
+Regular fixture bytes now come from the exact opened descriptor whose identity was checked before and after reading. Symlink/regular path swaps refuse wrong bytes; original descriptor reads and close-on-error behavior are covered. Frozen5/5 and delivery96/96 pass, zero failures/errors/skips, with runtime and prior assertions unchanged. This is test correctness hardening, not native delivery or a security-boundary certification. The changed head requires new full/breadth, CodeQL/currentCI, protected reviews/landing and separate activation.
+
+
+## Original push evidence and refusal repair — L51
+
+The producer captures raw Git output and a source-bound terminal before parsing. A known failed push alone does not prove no publication: GET-only readback also requires the exact original topic to be absent. Foreign, incomplete, signaled, failed-GET or ambiguous evidence holds without replay. Historical producer bytes are checked against their committed Git blob.
+
+The actual tick owner may create one distinct Cloud repair hand using the original attempt's stable notification identity. Changing diagnostic timing or cause never creates a second hand; failed/unknown notifications stay consumed. Unknown legacy locks remain held. Frozen31/31 and unchanged delivery96/96 pass under real network denial, zero failures/errors/skips. This source correction remains subject to new full/breadth, complete own-system reviews, current CI/findings, protected landing and separate preservation/activation before natural canonical delivery proof.
+
+
+## Source-bound delivery repair and pending readback — L52
+
+Current operator source retains producer repair DATA without granting execution. Only the real FD8 owner may publish one separate generic uncertainty notice, with the original stable identity; failed/unknown hands stay consumed. A bounded round-robin drain handles at most one publication per tick without claiming the remainder is quiet. Pending GET observations are journaled before parsing and paced120 minutes only for the current owner. Ordinary and resolved-hand readback remain fresh.
+
+Focused qualification is160 passes across unchanged production-source cohorts plus35 passes in corrected strict-refusal31/full-heartbeat4 cohorts; all zero failures/skips. The earlier191 cohort remains FAILED27/4 in its refusal portion, preserved without reclassification. Original31 assertions remain exact; the new4 cases exercise the real generic HOLD and count all operations. This is source evidence across separate cohorts, not a new full-head, native, CI, landing or activation result. Startup OPEN/legacy histories and unqualified Git descendant recovery remain held. No natural canonical heartbeat restoration is claimed.
+
+
+## Current repair handoff fixture - L53
+
+The staged worker test now expects the deliberate Cloud repair recipient and public script location. The same267 assertions run; privacy/redaction, private-log preservation and protected submission checks remain. Focused267/267 passes; full feef264/267 is still failed and breadth unstarted. This is an operator test-contract correction with production bytes unchanged, not an accepted native checkpoint, full-head gate, delivery, activation or fresh natural heartbeat.
+
+
+## L54 - Local unpublished operator source checkpoint
+
+Independent operator source checkpoint at 2026-11-01T09:08:10.520264+00:00.
+
+Ordinary integration merged inspected protected ancestor 1691751207779b1a97af0a906c88bc3ff6d0ad57 into 2f64a655fb92a77661aabbe819664ec8076ad93d as intermediate merge 39acc9396483820120eb451cd12407165700e090. Observed live 3d2829778952625cc79d13c369769c989f38cbc0 is newer unreviewed source; only the vetted ancestor was merged. Fresh current-main source inspection still precedes final validation and delivery.
+
+Preflight source stayed byte-identical at SHA256 a41a3859eacdf884e5b9774ed001c5b889ab1464940cf0c7a62414500766ce87 with 977 newline-counted lines; only its COMPANY_BUILD_PLAN inventory number changed from 970 to 977. This documentation step changes no runtime or tests. Prior failed full runs remain failed. Own generators, fresh full/breadth, formal same-head dual-system reviews, current CI/findings, protected landing, installation, activation and natural canonical Mac heartbeat remain pending. Other-lane approved deliveries receive no local native coding or accepted-checkpoint credit.
+
+Next: inspect any newer canonical delta, run owned generators and qualify the exact final head. The local-first program remains incomplete.
+
+
+## L55 — Local source and derived-view follow-through
+
+Independent operator source integration at 2026-11-01T09:27:29.304184+00:00. Protected ancestor 3d2829778952625cc79d13c369769c989f38cbc0 was merged into 5181405c1d4046a3f96199070872a6fcc3413035 as d0427b5bea88cb31d4a33f87d63aeb6e23155770. Later observed main 5886f1e62441bbc272207dc541c9b89407d3e78a remains unreviewed; it was not fetched or merged here and still blocks final current-main delivery. Approved PR1440 was carried by the other lane, not the local native executor. The existing977-line preflight/doc figure and earlierL54 remain intact. Two pinned local sync-manifest/surface-coverage generators are selected in this source phase; no test/full/breadth, formal review, CI, publication, installation or activation is selected. All prior failed/unknown attempts remain unchanged.
+
+Next: qualify the actual final owned source and inspect any later canonical delta before protected delivery. The overall local-first program remains incomplete.
+
+
+## L56 — Exact-source claim evidence follow-through
+
+Independent operator source checkpoint at 2026-11-01T09:58:11.141618+00:00. Inspected protected ancestor 5886f1e62441bbc272207dc541c9b89407d3e78a was merged into d003f7e7911c0178db4a58306566f2c9f4a8895a as 1a83a9bb056bf58cef874cd5e14c119c72e265b9. Only this fixed target was fetched/merged; any newer main still needs source inspection before final delivery. Approved1556 is an other-lane delivery, not local native coding. Preflight remains byte-identical977/doc977 and earlierL54/L55 stay intact. The original D003 full FAILED at a stale README claim-evidence line reference; its breadth never started. The normal claim writer/renderer reanchor only that evidence token after the two pinned derived-view generators; full/breadth/currentCI/reviews/protected landing/activation are still pending.
+
+Next: qualify the newly committed source with a genuinely new full/breadth operation; preserve every earlier failed result. The local-first program remains incomplete.
+
+
+## L57 — Synthetic redaction fixture representation
+
+The retained215cc full stopped at publication-boundary because two source lines in a malformed-payload negative fixture carried a literal synthetic credential-shaped marker. No actual credential or public source push was involved.
+
+Two fixture lines now use the existing safety-check runtime-concatenation convention. A closed literal check preserved every input and forbidden value; all18 repair cases and the unchanged publication-boundary gate passed with actual network denial. Production and publication-policy bytes remained unchanged.
+
+New source qualification and protected delivery remain pending.
+
+
+## L58 — Disposable Git fixture isolation
+
+The retaineded390 full stopped at the unchanged scratch-repository hygiene gate: three new repair fixtures used a bespoke Git launcher instead of the shared helper.
+
+Each fixture now imports and calls scratchGit for its disposable local Git operations. All original assertion lines and cases are preserved; the current18 repair,12 caller and9 bounded-drain cases and unchanged hygiene gate passed with real network denial. Production and gate source bytes remained unchanged.
+
+New exact-head qualification and protected delivery remain pending.
+
+
+## L59 — Actual regression control bindings
+
+The retained88d821 full stopped at the unchanged gate-registration self-test: seven new checks did not name their existing execution controls on a code line.
+
+Only imported local runner names and their bound call identifiers changed. All arguments, targets,177 assertion lines and99 cases remain exact; the current99 controls and unchanged159-case gate self-test passed with real network denial. Registration remains the documented control-only visibility floor, not new self-test coverage. Production, Python targets, gate source and thresholds stayed unchanged.
+
+New exact-head qualification and protected delivery remain pending.
+
+
+## L60 — Shared Git environment policy
+
+The retained4a4158e full stopped at the unchanged walker self-test. Its proximity heuristic classified three duplicated Git-environment-key arrays beside readdirSync as filesystem roots.
+
+The fixtures now use the existing scratchGitEnv function instead of duplicating its16-key policy. Final fixture environment values, executable lookup PATH,177 assertions and all39 cases are preserved. Actual39 controls,16 walker self-tests, the regular walker and scratch-hygiene gates and closed environment-equivalence vectors passed under real network denial. No copy walk, floor, threshold, waiver, PENDING entry or idle-empty rule changed.
+
+New exact-head qualification and protected delivery remain pending.

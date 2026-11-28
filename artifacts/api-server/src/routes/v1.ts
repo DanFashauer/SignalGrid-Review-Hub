@@ -22,6 +22,7 @@ import { v1RateLimiter } from "../middlewares/rateLimit";
 import { idempotencyReplay } from "../middlewares/idempotency";
 import { demoSurfacesEnabled } from "../lib/profile";
 import { resolveAssurancePosture } from "../lib/assurance";
+import { projectDurableAuditEvent } from "../lib/audit-response";
 
 /**
  * /v1 — the product-shaped SignalGrid surface.
@@ -492,7 +493,8 @@ router.get("/v1/audit", async (req: Request, res: Response, next: NextFunction) 
       // parseInt, as clampLimit does: "1.5" must never reach a bigint bind parameter
       const limit = Math.min(Math.max(Number.parseInt(String(req.query["limit"] ?? 200), 10) || 200, 1), 1000);
       const offset = Math.max(Number.parseInt(String(req.query["offset"] ?? 0), 10) || 0, 0);
-      const events = await getAuditRecordsForTenant(tenantId, limit, offset);
+      const records = await getAuditRecordsForTenant(tenantId, limit, offset);
+      const events = records.map((record) => projectDurableAuditEvent(record, tenantId));
       const chain = { ...(await sharedLedgerWalk(res)), scope: "global-ledger" as const };
       res.json(envelope(req, { events, chain, source: "durable" as const, limit, offset }));
       return;

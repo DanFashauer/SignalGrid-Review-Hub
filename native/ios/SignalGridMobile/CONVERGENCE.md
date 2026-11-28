@@ -39,10 +39,11 @@ The iOS app kept "not playing out" for two structural reasons, now addressed:
 ./scripts/verify.sh
 ```
 
-On Linux this runs the **14 core tests** — measured, not remembered:
-`grep -c "func test"
-SignalGridMobileCore/Tests/SignalGridMobileCoreTests/SignalGridMobileCoreTests.swift`
-→ 14, in two groups. `SignalGridMobileCoreTests` (8): deterministic scenario outcomes,
+The core suite now has **19 tests** across the test sources:
+`grep -h "func test" SignalGridMobileCore/Tests/SignalGridMobileCoreTests/*.swift | wc -l`.
+`AuditResponseTests` (5) binds the shared API display fixture, durable/global versus
+memory/tenant verification, partial or missing coverage, and malformed verdicts.
+The original groups remain: `SignalGridMobileCoreTests` (8): deterministic scenario outcomes,
 session lifecycle, evidence↔decision linkage, step-up gating,
 sensitive-actions-never-auto-run, public-safe fixture markers, **/v1 envelope-shape
 decode**, and **enum wire-value contract**. `StepUpGateTests` (6): only step_up

@@ -1,0 +1,14 @@
+{
+  "number": 2562,
+  "title": "Reject unknown peer lanes before selecting a message recipient",
+  "state": "open",
+  "labels": [
+    {
+      "name": "brain:ready"
+    },
+    {
+      "name": "brain:attempt-2"
+    }
+  ],
+  "body": "Supersedes #2087 (attempt 2; the brain re-filed it after a no-fault stop of its own build: pre-publication build).\n\n`otherLane(lane)` currently maps every explicit value other than `mac` to `mac`, including unknown strings, null and objects. Refuse an explicit value that is not one of the existing canonical transport lanes (`mac`, `cloud`) with `TypeError`, before choosing a message recipient. This keeps an invalid peer identity from silently selecting the Mac.\n\nImplement only this source-backed code change:\n\n- Change only `otherLane` in `scripts/lib/lane-identity.mjs`.\n- Create `scripts/lib/lane-identity-other-lane.test.mjs` using Node's real test runner and the real exported function. Do not edit an existing test or proof.\n\nUse genuine Node TDD: read this complete task and the complete existing implementation; create the new regression first; run `node --test scripts/lib/lane-identity-other-lane.test.mjs` against the unchanged implementation and preserve the actual failing assertions; freeze those tests; then make the minimal function correction and run the same tests to normal success. Cover unknown strings, the empty string, null, a number and an object; keep explicit `undefined` using the documented default argument. Preserve `mac` → `cloud`, `cloud` → `mac`, their round trips, and ordinary default behavior. Do not add or rename lanes, change `currentLane`, its platform derivation or override warnings, change environment settings, or alter the four-session workload scheduler. The two transport lane names and the four execution sessions are different existing interfaces.\n\nAfter the real RED and GREEN, run `pnpm run proof:lane-messages` and `git diff --check`. Finish with only the actual check results and remaining delivery gates. No human artifact edits, fabricated checks, manual publication, gate/workflow changes, simulator decisions or production-readiness claims. The ordinary review and automatic publication pipeline should handle the resulting original build; a PR is not protected landing.\n\nThe existing DevEx/tooling / gate-and-proof-engineer role covers `scripts/**`. The earlier task-scope, command-NUL, JobState and metric tasks remain their original retained work; this is a distinct peer-recipient validation defect and must not adopt any old job, plan or artifact.\n\nComplete public source at commit `66557ab7dd5d1ac1c37914214caf72fbba97753a`:\n\nSource: https://github.com/DanFashauer/SignalGrid-Review-Hub/blob/66557ab7dd5d1ac1c37914214caf72fbba97753a/scripts/lib/lane-identity.mjs\n\n[source block trimmed]\n\n<!-- signalgrid-idle-refile 0e2ac2323110a8080be6f101fc6695a8 -->"
+}

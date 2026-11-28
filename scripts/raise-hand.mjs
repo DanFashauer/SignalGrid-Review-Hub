@@ -12,6 +12,13 @@
 //     [--origin mac-lane]
 //
 //     [--where "PR #1005"] [--covers mail:<message-id>]...   # link an auto-detected stall it answers
+//     [--physical]   # bare flag only (--physical=<x> is refused), and only with --who owner. DR-067: the brain
+//                    # decides and records owner-marked items it can physically do; see the record for what stays
+//                    # the owner's. `physical` means exactly DR-067's "what stays with the owner": "typing a command
+//                    # that custody binds to his own Terminal, minting or pasting a credential, anything needing his
+//                    # admin password or hardware, paying or naming a paid provider and budget, granting a real-world
+//                    # resource (a lab, a host, a pilot), publishing under his name outside the repository, and
+//                    # anything a safety check refuses."
 //
 //   node scripts/raise-hand.mjs --take <id> [--by <agent|lane>]        # claim one before working it
 //   node scripts/raise-hand.mjs --resolve <id> "what unblocked it"     # close one — the note is REQUIRED
@@ -33,6 +40,10 @@ const lane = () => process.env.SIGNALGRID_LANE ?? (process.platform === "darwin"
 const LEDGER = join(repo, "artifacts/raised-hands");
 
 const argv = process.argv.slice(2).filter((a) => a !== "--"); // pnpm may pass its "--" through
+if (argv.includes("--help") || argv.includes("-h")) {
+  console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).map((l) => l.replace(/^\/\/ ?/, "")).join("\n"));
+  process.exit(0);
+}
 const val = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "blocker";
 
@@ -101,6 +112,12 @@ async function raise() {
     const why = coverProblem(argv[i + 1]);
     if (why) { console.error(`raise-hand: --covers ${why}`); process.exit(2); }
   }
+  // Only the bare flag: `--physical=false` or `=0` read as "not physical" to a person but would be an unknown
+  // argument here, so a physical hand could silently be written without the field (or the opposite). Refused.
+  if (argv.some((a) => a.startsWith("--physical="))) { console.error("raise-hand: --physical takes no value; pass the bare flag (DR-067)."); process.exit(2); }
+  const physical = argv.includes("--physical");
+  if (physical && !/^(owner|dan)(\b|$)/i.test(String(val("--who") ?? "").trim())) { console.error("raise-hand: --physical only applies to --who owner (DR-067)."); process.exit(2); }
+  if (!physical && /^(owner|dan)(\b|$)/i.test(String(val("--who") ?? "").trim())) console.log("note: this hand is addressed to the owner without --physical, so it will be routed to the brain under DR-067 (DR-067: the brain decides and records owner-marked items it can physically do). Add the bare --physical only for what DR-067 keeps with the owner (see --help).");
   ensureLedger();
   const raisedAt = new Date().toISOString();
   const id = val("--id") ?? `${raisedAt.slice(0, 10)}-${slug(blocked)}`;
@@ -120,6 +137,7 @@ async function raise() {
   if (val("--where")) record.where = val("--where");
   const covers = argv.flatMap((a, i) => (a === "--covers" ? [argv[i + 1]] : []));
   if (covers.length) record.covers = covers;
+  if (physical) record.physical = true;
   writeFileSync(join(LEDGER, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, "utf8");
   console.log(`raised hand recorded: artifacts/raised-hands/${id}.json`);
   console.log("The monitor (check-raised-hands) will surface it in loop:state and the mac tick until it is resolved.");

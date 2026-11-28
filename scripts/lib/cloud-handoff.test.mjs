@@ -201,7 +201,7 @@ test("a startingCommit that is not an ancestor of mainline refuses; an unverifia
 });
 
 test("control characters anywhere refuse, in values and in keys", () => {
-  const r = mk(); r.task.body = "fine‮txt"; refused(seal(r), "control-characters-or-non-data");
+  const r = mk(); r.task.body = "fine\u202Etxt"; refused(seal(r), "control-characters-or-non-data");
   refused({ ...mk(), ["x\u0000"]: 1 }, "control-characters-or-non-data");
   const n = mk(); n.task.priority = Infinity; refused(n, "control-characters-or-non-data");
 });

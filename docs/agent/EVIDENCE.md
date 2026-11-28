@@ -4970,6 +4970,210 @@ Resource preparation failures remain retained: missing dyld literal root-directo
 
 Verdict: holds for the complete applicable installed-toolchain self-test and the specific Git2.56 R6p1d assertion. Six platform-unavailable cases are not passes; two other unavailable platform preconditions still asserted their guarded answers on the installed toolchain. Full local preflight/breadth, fresh same-head source reviews and exact-current-head GitHub CI remain required for protected landing. No gate exemption, real remote branch deletion, source clearance or merge is claimed here.
 
+
+## 2026-10-30 — Mac delivery must use a protected PR; a topic push is not canonical delivery
+Command:
+```
+node scripts/check-lane-delivery.mjs
+node scripts/check-preflight-ci-parity.mjs
+git diff --check
+```
+Output: Original-source regression: `lane-delivery regression: 5 passed, 2 failed, 0 skipped`. The Mac path tried the protected canonical branch five times; a lost successful topic-push response was also resent five times. Corrected-source regression: `lane-delivery regression: 7 passed, 0 failed, 0 skipped`. Preflight/CI parity reported `0 unwired`; diff check exited 0.
+Verdict: The regression runs the actual delivery CLI against disposable local bare Git remotes, with protocol-only gh and schema-gate fixtures and kernel network denial on the Mac. It verifies both lane topic targets, one-attempt refusal, exact readback after a lost push response, compatibility, dry-run and unchanged gate refusal. These are transport checks, not a fresh GitHub heartbeat or product delivery. The first fixture diagnostic (4pass/3fail) included an expanded local transport URL and is retained separately; the corrected fixture presents its explicit test repository identity while all transport remains local. Full current-head local validation, independent own-system source review, current CI and protected landing remain pending. Canonical heartbeat readback is required before reporting restoration.
+
+The added lane-delivery test registration makes `scripts/preflight.mjs` 970 lines on this candidate; the earlier 969-line measurement remains historical. `docs/COMPANY_BUILD_PLAN.md` records the current figure.
+
+
+## 2026-10-30 — Full preflight held the delivery test at the scratch-Git boundary
+Command:
+```
+node scripts/preflight.mjs
+node scripts/check-lane-delivery.mjs
+node scripts/check-scratch-git-hygiene.mjs
+node scripts/check-entry-guards.mjs
+node scripts/check-gate-self-tests-run.mjs
+```
+Output: On a32a263f406135cd4764fb0e984284ca486950e1, full preflight exited 1 with `Preflight FAILED at: Scratch-repo self-tests spawn git through one hermetic helper. Fix before pushing.` The new fixture's Git setup now uses the existing `scratchGit` helper. Independent rerun: `lane-delivery regression: 7 passed, 0 failed, 0 skipped`; hygiene `creators=17 migrated=12 pending=5`; entry guards `0 problem(s)`; self-test reachability `0 with neither`.
+Verdict: The guard held before publication. Production delivery code and the existing guard/debt list are unchanged by this integration correction. The original full failure remains retained, and this updated source still needs its own full preflight/breadth, independent same-head reviews, current CI and protected landing. The Mac web build was explicitly unavailable on the first run because its platform binaries are excluded; that is not a zero-skip product pass.
+
+
+Mac mail expected-head binding before publication (2026-10-30): source assessment found that the inherited cloud auto-merge request did not name the published commit. The two real Mac/cloud CLI controls now compare `--match-head-commit` to the complete 40-character SHA in the disposable remote. Frozen control extension against the prior source: 5 passed / 2 failed / 0 skipped; corrected source: 7 passed / 0 failed / 0 skipped, with kernel network denial. The automatic request now carries that exact published SHA; no force, bypass or extra push. The earlier integrated source preflight passed; full qualification, native source reviews, GitHub CI, protected landing and a fresh canonical heartbeat on this final change remain pending.
+
+
+## 2026-10-30 — Published Mac transport failed source review; frozen caller controls drove the revision
+Command:
+```
+node scripts/check-lane-delivery.mjs
+node scripts/raised-hands.mjs --self-test
+```
+Output: At published head 3a45399bb62b0e0fe097e035b0173ca225c52055 (PR #1698), the genuine Codex Ponytail source lens returned SHIP and Claude Ponytail returned FIX. The other six source lenses did not run. Both known terminal responses are retained as COMMENT reviews 5718795910 and 5718796175; the Cloud lane's separate comment 6533921922 also identified fail-closed and cadence gaps. Old-head applicable CI passed, which does not dispose of these findings.
+
+The expanded frozen controls first reproduced 10 pass / 15 fail / 0 skip on that source; the Mac-mail classification extension was 106/107. Corrected source: 25 pass / 0 fail / 0 skip, raised-hands 107/107, under actual Mac kernel network denial. These execute the real CLI against local bare Git with gh/schema protocol fixtures and the real Bash heartbeat/estate blocks with I/O fixtures and real file ages. They do not execute launchd, GitHub auto-merge or a live heartbeat. The earlier 5/2 result in this journal measures the transport-only test revision; adding exact-head and caller assertions changes the old-source failure count and does not replace earlier receipts.
+
+Verdict: Caller findings are accepted: unchanged submissions wait two hours, the five-minute work poll remains, and the last actual estate result persists between hourly runs. Failed PR creation/auto-merge and uncertain push outcomes are nonzero readback-only results. An independent parent exit record closes each heartbeat attempt; missing, malformed or unconfirmed records stop new submissions. Known failed attempts are paced. Cloud's unavailable-gh branch publication remains an explicit exit-4 PR-tool handoff; Mac refuses before pushing without gh. Full SHA output binds readback. The compatibility control now checks actual committed message bytes. Full current-source validation, eight fresh own-system source lenses, current CI, protected landing and actual canonical heartbeat readback remain required. This is operator source repair, not accepted native coding or full-program operation.
+
+
+## 2026-10-30 — Retention-claims gate refused ambiguous LOOP wording before publication
+Command: `node scripts/preflight.mjs`
+Output: On local integrated head 6d59cef31c3930839dad26cf04c217ce38c25111, full preflight exited 1 after 393.48 seconds: `docs/agent/LOOP.md:64 states a retention duration`. The status sentence placed a heartbeat submission interval near the verb used for keeping the estate outcome; it did not describe a data-store retention guarantee. The current statement now says the heartbeat reports the latest estate outcome.
+Verdict: The original failed full run is preserved. Only the owned status wording and this incident record change; the retention scanner, storage implementation, runtime source and frozen controls remain unchanged. New-head full preflight/breadth, genuine own-system reviews, current CI and protected landing remain pending.
+
+
+## 2026-10-31 — Caller attempts survive uncertain results and canonical readback closes delivery
+Command:
+```
+node scripts/check-lane-delivery.mjs
+node scripts/raised-hands.mjs --self-test
+node scripts/objective-loop.mjs --self-test
+```
+Output: Frozen new caller controls against published be1ef32a0da11ea2a8f3611da827bae18109db24: `23 passed, 12 failed, 0 skipped`. A separate actual Bash control also rejected the old known-refusal cadence (`0 !== 1` fresh observations). First corrected run: `35 passed, 1 failed, 0 skipped`; the existing estate-clearance assertion still expected two submissions, but its old I/O stub did not implement the new receipt/readback protocol. A receipt-aware fixture preserved that assertion and added a pending-then-merged scenario. Final source controls: `37 passed, 0 failed, 0 skipped`; raised-hands `107/107`; objective-loop `136/136`, under actual Mac kernel network denial. The APFS timestamp control observed the keepalive mtime advance. A separate disposable-source driver validated the unchanged source and killed four mutants: unconditional success, exit-3 success, false success wording and removed ID validation. No mutant was applied to production source.
+
+Verdict: Unknown attempts are not retried. Immutable parent intents exist before objective/build children; they survive discarded decision stamps and identify their original receipt. Mac authentication precedes its sole topic push; a nonce avoids same-second topic collisions. GET/fetch readback verifies exact PR head/base, canonical and topic ancestry and each changed blob. Pending auto-merge is distinct from delivery; unresolved evidence records a local hand and names readback. The real CLI tests use disposable bare Git and gh/schema I/O fixtures; Bash controls run actual caller code with fixture external commands. They do not establish a live launchd heartbeat, remote model qualification or GitHub landing. The native Claude review on be1 automatically continued after an output-token limit; its two-turn result was rejected, and the remaining source lenses were not submitted. No complete source review is inferred.
+
+Earlier exact-head qualification is recorded separately: be1ef32a0da11ea2a8f3611da827bae18109db24 full preflight passed in 1057.67036545882 seconds, and breadth passed 58 proofs in 36.711130291223526 seconds using the existing cached pnpm 10.28.1. Two Mac web steps were unavailable and three checks self-skipped explicitly; that was not a zero-skip full-suite claim. These measurements preceded this caller correction. The final qualification after this journal entry is committed must name the resulting full source SHA in PR #1698, followed by genuine own-system reviews, applicable current CI/findings/DR-037 and expected-head protected landing. A fresh canonical heartbeat remains the restoration proof.
+
+
+## 2026-10-31 — Full preflight caught the delivery caller prefix and private-log regressions
+Command:
+```
+node scripts/preflight.mjs
+node scripts/mac/build-tick-stages.mjs --self-test
+node scripts/check-lane-delivery.mjs
+node scripts/objective-loop.mjs --self-test
+```
+Output: Exact local 3c015fc474f2c74518f3571c6532386cd8a8cd96 full preflight failed after 42.329266583081335 seconds at the staged Mac worker self-test (246/248 before its error aborted the remaining cases). New caller arguments had moved `--receipt` ahead of the existing `batch <file>` prefix, and the delivery output no longer appeared in the existing private run log. The correction preserves `batch <file>` / `send <subject> <body>` as the leading arguments, appends the new receipt option, and copies the independently captured output back to that log. Existing staged-worker test source and assertions are unchanged. Actual corrected staged-worker self-test: `265/265`; lane-delivery: `37 passed, 0 failed, 0 skipped`; objective-loop: `136/136`.
+
+Verdict: The full gate held before any source push. No fixture assertion, gate or debt list was relaxed. The failed full run is retained; its two unexecuted native web steps were explicitly unavailable on the Mac. The correction and this journal entry require their resulting exact head's full preflight/breadth and normal source reviews/current CI before landing. No live heartbeat restoration is inferred from local checks.
+
+
+## 2026-10-31 — Canonical readback pins the remote SHA and ignores local graph shadows
+Command: `node scripts/check-lane-delivery.mjs`
+Output: Two frozen disposable-Git controls first returned false canonical verification: a concurrent fetch rewrote FETCH_HEAD, and a local replacement ref changed the ancestry graph. Original new controls: 0 pass / 2 fail. Pinning the exact ls-remote canonical SHA corrected the concurrent-fetch case, leaving 1 pass / 1 fail. Reading real objects with replacement refs disabled and an empty graft file corrected the remaining case. Full integrated caller suite: `39 passed, 0 failed, 0 skipped`, under actual kernel network denial. The production readback does not delete or rewrite the caller's local replacements, grafts or checkout.
+
+Verdict: PR metadata alone is not canonical Git proof. Readback records the raw exact canonical reference before parsing, fetches that immutable SHA and verifies actual merge/topic ancestry and changed blobs against real objects. A malformed or unavailable observation stays held. Earlier 161ac812f946cd96e1151ec33a52b7bd1a411660 full preflight passed in 1108.4009708338417 seconds with two Mac web steps unavailable and three explicit self-skips; that measurement preceded this readback correction and is not reused for the new source. The final commit including this entry needs its own full qualification, normal hooks/current CI and genuine source reviews before landing. Actual canonical heartbeat restoration remains unproven.
+
+
+## 2026-10-31 — CodeQL shell-path finding reproduced and corrected in the caller fixture
+Command: `node scripts/check-lane-delivery.mjs`
+Output: GitHub CodeQL alert239/review thread4429705690 identified environment-derived paths inserted into a Bash program using JSON quoting. Running the actual original build-hand fixture block under an owned path containing spaces, a quote and command-substitution syntax failed (0 pass / 1 fail). The fixture now passes paths and the Node executable through environment values referenced as quoted shell variables. Its original one-attempt/log assertions remain; a second real case uses spaces, both quote forms, dollar-command syntax and backticks, and asserts neither disposable marker is created. Integrated suite: `40 passed, 0 failed, 0 skipped`, under actual kernel network denial.
+
+Verdict: JSON encoding is not shell escaping, including in test harnesses. This correction changes only the fixture and its journal evidence, not delivery behavior or review limits. The previous exact source 03a76c58f74c7e1f955116a9b9d526e908df41da passed full preflight in 1067.9836450000294 seconds (two web steps unavailable and three explicit self-skips), plus 58 breadth proofs in 36.54692254168913 seconds, before this further fixture correction. Those measurements and failures remain retained; the resulting new head needs its own full/breadth/current CI and all eight fresh own-system source reviews. No model request was started on 03a and no canonical heartbeat restoration is inferred.
+
+
+## 2026-10-31 — Genuine Ponytail source findings remove redundant delivery bookkeeping
+Command: `node scripts/check-lane-delivery.mjs`
+Output: The actual Codex own-system Ponytail ULTRA request on 5ed976ad68b9423f2d5c40639a75997b463a8330 returned FIX with two low findings, published once as COMMENT 5720541771: published-ref/SHA aliases no longer needed after the retry path was removed, and an unused Git HEAD read in the disposable landing fixture. The operator verified both source sites, removed those aliases/assignments and the unused fixture read, and kept the final cleanup/submission log inside the existing operation scope. All remote confirmation, receipt binding, full-SHA auto-merge, errors and output text remain. Existing integrated controls: `40 passed, 0 failed, 0 skipped` under actual kernel network denial; no assertion was weakened or added to mirror the cut.
+
+Verdict: One genuine source review, not a complete panel or approving vote. The other seven source reviews and current-findings audit were not started; all four native metadata clients exited 0 after the known FIX stop. No failed coding patch was adopted, model request retried or call refunded. The source before these cuts passed full preflight in 1080.3151635411195 seconds with two unavailable web steps and three explicit self-skips; current-head CodeQL 124409315826 passed, and its old thread was observed resolved. Those prior-head results remain history. The resulting new head requires its own full/breadth, all eight fresh own-system source lenses, current CI/findings/DR-037 and expected-head protected landing. A natural fresh canonical heartbeat remains unproven.
+
+
+## 2026-10-31 — An optional wake cannot reclassify a known accepted PR submission
+Command: `node scripts/check-lane-delivery.mjs`
+Output: The actual EDD Codex Ponytail source lens returned one low finding: a second gh version probe after the PR path had already required gh. The operator verified and removed it and the related availability/URL aliases. Inspection then reproduced a functional outcome defect: malformed and unreadable mailbox metadata threw after the topic push, PR creation and auto-merge request had succeeded, returning exit1 as if publication had been refused. The frozen expanded baseline produced `40 passed, 2 failed, 0 skipped`, with successful push/create/merge assertions preceding each failed outcome check. Optional wake errors now warn while the accepted submission stays pending; no wake or delivery is retried. Final minimal wake flow: `42 passed, 0 failed, 0 skipped` under actual kernel network denial, with the frozen assertions preserved. Existence probing is unnecessary inside the optional read catch; the mailbox id is validated before its single comment call. Cleanup comments distinguish normal exits from abrupt kills, while existing tick comments already describe changed outcomes and keepalives.
+
+Verdict: Genuine source COMMENT 5720678398 is retained once, not an approving vote. The EDD panel stopped after its single FIX; seven remaining source reviews and the audit never started, and all four native metadata clients exited 0. Earlier EDD full preflight passed in 1058.8600885001943 seconds with two web steps unavailable and three explicit self-skips; its breadth and current CI remain prior-head observations. This resulting source needs its own full/breadth, all eight fresh own-system source lenses, current findings/CI/DR-037 and full expected-head serial merge. No restoration, accepted native coding or full-program completion is inferred.
+
+
+## 2026-10-31 — Refreshed mail heads retain the original delivery identity
+Command:
+```
+sandbox-exec -p '(version 1)(allow default)(deny network*)' node scripts/check-lane-delivery.mjs
+```
+Output: Published 19a81800ba37dfcbb36850a28c33b3c48d544a48 received actual Ponytail SHIP from Codex and FIX from Claude, retained once as COMMENTs 5721143494 and 5721143602. Both original requests and all four native clients ended normally. Claude used one caller prompt, two native model turns and one permitted output-limit continuation; those counts are distinct. The other six source lenses and current-findings audit never started. No old report or model patch was adopted for the correction.
+
+The independently expanded frozen baseline reproduced **40 pass / 8 fail / 0 skip** on unchanged production source. The operator correction passed **48 pass / 0 fail / 0 skip** under actual Mac kernel network denial. The obsolete artificial wrong-head test became a real Git history refresh/merge control; a changed original payload still fails canonical blob verification. A separate real operating-system permission denial after one accepted push/create/auto-merge now yields exit3 readback-only, rather than exit1 prepublication refusal. The existing 115-minute boundary subsumes the removed 30-minute duplicate. All 48 semantic cases/expected values were fixed before the source write; the only later fixture ABI addition exposes the actual shared Node record writer, with normalized before/after equality retained.
+
+Canonical readback now verifies the ORIGINAL commit's real ancestry and every recorded blob even when a lawful PR update changes its head. Unchanged ticks defer remote readback until a due observation. Node's shared regular-file/no-follow/nlink-one/fsynced writer replaces the extra Python runtime, explicitly updates stamp times, and retains only a coarse estate failure until actual success; volatile success counts and raw diagnostics stay in the private log. Successful objective runs retain held-delivery warning lines. Both lanes probe gh authentication once; an unauthenticated Cloud session gets its explicit published-topic handoff. Objective raw stdout/stderr and actual exit are consolidated in one immutable terminal record.
+
+Source dispositions: the fetch's raw diagnostic record is intentionally retained, not treated as canonical proof. The fsynced build terminal is also retained: a bare shell printf would drop its durability guarantee. Permanent original-cause dedup across UTC dates remains deliberate; a day change cannot authorize replay of an unknown delivery. Recovery instructions preserve the original attempt and route a separate qualified repair. The redundant owned LOOP preparation tail was removed only after confirming the same facts above/in earlier EVIDENCE and preserving all original Git/private before versions; no canonical journal history was removed.
+
+Verdict: Local operator candidate only. No new models, provider/auth/endpoint/model/cap changes, live runtime installation or activation, topic push, merge or dashboard publication. The prior canonical window was explicitly closed so Cloud keepalives go first; source must be refreshed against their actual canonical landing before full current-source preflight/breadth, eight fresh own-system source methods, current findings/CI/DR-037 and full expected-head protected landing. A natural fresh canonical heartbeat, accepted native coding/#1546 and full-program operation remain unproven.
+
+
+## 2026-10-31 — Remove the redundant uncaught-exception status assignment
+Command: `sandbox-exec -p '(version 1)(allow default)(deny network*)' node scripts/check-lane-delivery.mjs`.
+Output: **48 pass / 0 fail / 0 skip**, with the same frozen assertions and actual Mac network denial. Published bd1703a received a genuine Codex Ponytail FIX, recorded once as COMMENT5721451855. That request and all four unused metadata clients ended normally; the remaining seven source reviews and current-findings audit never started. The operator independently removed one redundant `process.exitCode = code` immediately before unconditional `process.exit(code)`. The diagnostic, explicit exit and separate cleanup-error classification remain. No source finding was waived and no model patch, old report or old CI was adopted.
+
+Verdict: Local operator source qualification only. The first full run stopped at the evidence-entry format gate because this heading lacked its required Verdict field; that failure is retained. This new source still needs its own full/breadth, eight fresh own-system source lenses, current findings/CI/DR-037 and expected-head protected landing, then a natural canonical heartbeat. Local source qualification is not restoration, native coding or whole-program completion.
+
+
+## 2026-10-31 — Keep one owned exit-cleanup path
+Command: `sandbox-exec -p '(version 1)(allow default)(deny network*)' node scripts/check-lane-delivery.mjs`.
+Output: **48 pass / 0 fail / 0 skip**, with unchanged frozen assertions and actual Mac network denial. Published a8a79b3 received genuine Codex Ponytail FIX COMMENT5721580162. That request and all four unused native metadata clients ended normally; the seven remaining source methods and current-findings audit never started. Independent source inspection confirmed cleanup is invoked only by the single exit listener. The operator made the owned path constant, removed the unused second-cleanup state, and inlined its single-use wrapper. All cleanup operations and the catch that preserves post-publication readback-only classification remain, including the real filesystem permission-denial regression. No model patch, old source report or old CI was adopted.
+Verdict: New local operator source only. Full current-head preflight/breadth, eight fresh own-system source methods, current findings/CI/DR-037 and full expected-head protected landing remain required, then a fresh natural canonical Mac heartbeat. This is not restoration, accepted native coding or full-program operation.
+
+
+## 2026-10-31 — Preserve interrupted attempts while simplifying receipt bookkeeping
+Command: Actual Mac network-denied execution of the original frozen48 location companion and current `node scripts/check-lane-delivery.mjs`.
+Output: **48 frozen pass / 0 fail / 0 skip**, then **46 current public pass / 0 fail / 0 skip**. The private original48 controls retain all assertions; only their module/root location was rebound. Current public controls remove two duplicate gh-auth aliases, leaving both stronger Mac and Cloud auth-failure cases. Genuine own-system reviews COMMENT5721772361 (Codex SHIP) and COMMENT5721773018 (Claude FIX) are exact-GET verified. Both original requests and all four native clients ended normally; six other methods and ninth audit never started. Independent operator inspection accepted stdlib exclusive fsynced receipt writes for the repo's Node>=22 contract, one origin parser, dead imports/fixture branches, corrected clock/ancestry wording and consolidated recovery prose. Parent attempt identity, interrupted/missing-evidence holds, regular-file ownership and exact child-exit validation remain: the owner's no-replay/evidence-preservation contract does not permit retries inferred from receipt absence or launchd process-group defaults. The complete raw review and per-finding accepted/declined reasons remain retained. No failed model patch or earlier source-head clearance was adopted.
+Verdict: New operator source candidate only. The prior stable window was explicitly closed; Cloud keeper lands first. Current-base full preflight/breadth, all eight fresh same-head own-system source methods, current findings/CI/DR-037 and expected-head protected landing remain required, then a fresh natural canonical Mac heartbeat. No restoration, accepted native coding or whole-program completion is claimed.
+
+
+## 2026-10-31 — Resolve only the readback fixture OID it uses
+Command: `sandbox-exec -p '(version 1)(allow default)(deny network*)' node scripts/check-lane-delivery.mjs`.
+Output: **46 pass / 0 fail / 0 skip**, with every current assertion byte unchanged. Genuine cfe9 Codex Ponytail FIX COMMENT5721947618 identified one unused topic-OID lookup after production readback stopped requesting headRefOid. Its complete native request and all four unused Claude metadata clients ended normally; seven source methods and ninth audit never started. Independent operator inspection now selects the canonical ref, or the topic ref only for the adversarial canonical-race control, before one Git rev-parse. Both unused headRefOid and url fixture response fields are removed. Every race, refreshed-head and changed-payload assertion remains, and all production runtime/document bytes are unchanged. The original48 private frozen controls and their prior pass on those exact runtime bytes remain preserved, not replayed. No model patch or earlier-head clearance was adopted.
+Verdict: New fixture-only operator source candidate. Current-head full/breadth, all eight fresh own-system source methods, current findings/CI/DR-037 and full expected-head protected landing remain required, then the FIRST fresh natural canonical Mac heartbeat. The window ACK6540702116 still ends at earlier close/first accepted natural heartbeat/12:00UTC, with no silent extension. No restoration, accepted native coding or whole-program completion is claimed.
+
+
+## 2026-10-31 — One durable Mac delivery chain across linked checkouts
+Command: Actual Mac `sandbox-exec -p '(version 1)(allow default)(deny network*)' node scripts/check-lane-delivery.mjs`, with independent frozen cross-checkout acceptance.
+Output: **61 pass / 0 fail / 0 skip**. Four frozen controls first reproduced duplicate pending heartbeat/escalation submissions after a linked-checkout switch or dependency purge (0 pass / 4 fail), then passed on the independently authored shared-store correction (4/0). Missing/malformed independent terminals with a child receipt produced two additional RED controls (57/2) before the exact parent-terminal guard passed (59/0). A real original Bash holder denied a linked caller with a different TMPDIR and completed normally before exact fixture cleanup. Inherited Git variables first redirected the store (60/1); child-only environment scrubbing then passed all61. Marker loss/corruption, directory replacement, marker aliases and repeated initialization refuse without resetting state. All preceding import-precondition, path-alias CLI and fixture-age diagnostics remain retained. Genuine 80a COMMENT5722194961 (Codex SHIP) and COMMENT5722195073 (Claude FIX) are exact-GET verified, both actual requests/all four native clients cleaned up; six other methods and ninth audit never started. No model patch or old-head approval was adopted. The original48 controls remain preserved as historical evidence; the current61 gate retains the46 public behavioral contracts with shared-path scaffold changes and adds15 controls. They are not61 native tasks or live deliveries.
+Verdict: Operator source candidate only. One separately initialized identity-pinned Git common-directory store and shared tick lock now serve both linked checkouts; heartbeat, objective and build attempts survive dependency cleanup. Production store initialization and activation have NOT run. Complete new-head full/breadth, all eight fresh own-system source methods, current findings/CI/DR-037 and full expected-head protected landing remain required, then the first fresh natural canonical Mac heartbeat. Cloud ACK6541546795 changes only the stable-base cutoff to13:00UTC; keepers run first after explicit close. No restoration, accepted native coding/#1546 or whole-program completion is claimed. Per-cause build-hand recurrence after a known resolved blocker remains a separate scoped repair, not automatic reopening or replay of an unknown attempt.
+
+
+## 2026-10-31 — Preserve the pinned objective reader's complete import contract
+Command: Actual Mac network-denied `node scripts/check-lane-delivery.mjs` and supported real-process `node scripts/mac/build-tick-stages.mjs --self-test`, under the same serial host reservation.
+Output: **62 delivery pass / 0 fail / 0 skip** and **265 staged checks pass / 0 fail**. The original82aa full preflight failed at the staged worker: the new objective import was absent from its explicit Git-pinned dependency list. Adding that exact module and fixture source exposed the direct-run guard's non-file `node -e` argv label; a retained import RED control drove the library-only entrypoint correction. Imported readVerdict performs no store lookup or initialization; real CLI path aliases still bind the actual source. All existing staged assertions are unchanged. Two additional network-denied staged attempts were FAILED: that macOS sandbox blocks /bin/ps (exact-owned-process probe exit126), so the existing CI guardian retained scratch reservations. The two own wrappers and their two guardian children were narrowly source/identity-bound, observed through kernel NOTE_EXIT registrations and stopped by positive PIDs only; all four original lifetimes ended, no group signal or other reservation was changed. The staged suite then ran in its supported process-inspection environment and passed265/265. New delivery62 controls retain actual network denial. These are pure fixture checks, not real model builds, provider containment or generic runtime quiet proof. Production initialization/activation remains unrun; all failed logs, source and cleanup receipts stay retained.
+Verdict: New independently authored operator source candidate only. Previous82aa full failure is not green. Current new-head full/breadth, eight fresh own-system source reviews, ninth current-findings audit, current applicable CI/Mac/findings/DR-037 and full expected-head protected landing remain required, then a first fresh natural canonical Mac heartbeat. Neither source preparation nor passing fixtures establishes restoration, native coding/#1546 or whole-program completion. The explicit stable-base window still ends by13:00UTC/first accepted natural heartbeat/earlier close, keepers first afterwards.
+
+
+## 2026-10-31 — A known cleared hand permits one fresh notification episode
+Command: Actual Mac network-denied `node scripts/check-lane-delivery.mjs`, independent frozen notification acceptance, and supported `node scripts/mac/build-tick-stages.mjs --self-test`.
+Output: **74 current delivery pass / 0 fail / 0 skip**, **8 frozen notification pass / 0 fail / 0 skip** after baseline5/3 RED, and **265 staged checks pass / 0 fail** with unchanged existing assertions. A normal independent parent exit0 plus exact original merge proof and the specific current canonical hand resolved with evidence now bind one fresh notification ID to the cleared Git blob. All prior attempts stay immutable. Missing/unknown/nonzero terminals, pending/open hands, absent resolution, a different hand ID, a heartbeat receipt or an unbound/repeated token cannot authorize another notification. Real local Git controls hold the original simulated PR merge OID fixed while a later canonical commit clears the hand; raw upstream readbacks precede parsing. Schema/GH I/O are fixtures, not live GitHub evidence. This is a new notification episode, never a coding-task retry, ownership grant, budget reset or new authority from Generated content.
+Verdict: New operator source candidate, not restoration or native coding. The earlier11f full preflight FAILED at an unchanged hostile-Git self-test (308/309); its isolated source-identical diagnostic then passed309/309 with six explicit kernel-dependent platform skips. The original full failure remains failed and its lost nested detail is not reconstructed as fact. No gate, ceiling or assertion was relaxed, no global Git setting changed. All unavailable and self-skipped checks remain not run, not passes; ordinary preflight success summaries can hide those inner skip notices. A new full run is still required after source completion and current-base integration. The previous stable1a window was explicitly CLOSED early by COMMENT6542387681, exact GET, with mailbox wake6542391433. Keepers go first; a requested new14:30UTC window is NOT active without fresh exact canonical readback and explicit ACK. All current-head eight-method reviews, ninth audit, CI/Mac/findings/DR-037 and expected-head protected landing remain owed, followed by the first fresh natural canonical Mac heartbeat. No old source-head review, failed model patch or whole-program success is adopted.
+
+
+## 2026-10-31 — Descriptor ownership closes the tick's startup and foreign-cleanup races
+Command: Actual Mac network-denied `node scripts/check-lane-delivery.mjs`, with independent frozen subprocess acceptance of the complete tick lock block and helper.
+Output: **84 public delivery checks pass / 0 fail / 0 skip**. Independent acceptance reproduced **1 pass / 11 fail / 0 error / 0 skip** on original source, then passed **12 / 0 / 0 / 0** on the corrected runtime. Actual Bash/Node/Perl operations prove exclusion before ownership publication, linked checkouts with distinct TMPDIR, refusal of unknown legacy PID records, post-OPEN owner-write failure, replacement-store cleanup denial, SIGKILL/SIGTERM before finalization, corrupt slots and normal original release. Original child handles were waited through cleanup; no task, provider or full live tick was executed. The first portable84 run was **77 pass / 7 fail** at strict original-shell identity: fixture command strings were replaced by script files matching production. All249 existing-plus-new assertion expressions remained unchanged; the runtime identity guard was not relaxed. The passing independent12 runtime bytes were unchanged and were not replayed for that fixture-only correction.
+Verdict: Independently authored operator source correction, not restoration, generic native coding or live service qualification. The persistent guard is initialized once and never unlinked; a normal tick opens it read-only and holds the original descriptor. OPEN precedes work, exact owned records precede CLOSED, and unknown evidence is never cleared from PID liveness or kernel availability. The terminal record's exitTrapStatus describes authorized finalization, not an independently observed eventual parent exit or delivery/provider success. Per-attempt receipts keep their separate requirements. Current full/breadth, all eight fresh own-system source methods, ninth findings audit, applicable CI/Mac, findings and source-backed DR-037/DR-064 expected-head landing remain required before audited separate activation and a first fresh natural canonical Mac heartbeat. Earlier failed controls and all old attempts remain retained; no model request, grant or budget was retried or reset by this correction.
+
+
+## 2026-10-31 — Test the production startup and descriptor finalization contract (L47)
+Command: Actual network-denied delivery checker and four frozen startup mutation controls; complete staged worker self-test in the supported process environment.
+Output: **84 delivery checks pass / 0 fail / 0 skip**, **267 staged checks pass / 0 fail**. The old fixture incorrectly passed both startup tests after RECORD_DIR was planted back into node_modules. The corrected fixture runs the exact production assignment: the same mutant fails both tests, while actual source passes both. No delivery assertion was removed. The prior full preflight failed264/265 because one staged check required the obsolete PID-deleting EXIT trap; a distinct complete-output diagnostic reproduced that exact mismatch. Its replacement executes the real Bash finalization function and retains host-path/admission-order checks, with two added controls for nonzero work status and interrupted OPEN retention. Runtime guard bytes and independent12 acceptance bytes are unchanged.
+Verdict: The old full remains FAILED. This test-source correction is independently authored and source-bound, with original child handles waited through fixture cleanup. A new committed-head full/breadth, eight genuine own-system methods, ninth findings audit, current applicable CI/Mac, DR-037/DR-064 and expected-head protected landing remain required before separate preservation audit/activation and natural heartbeat proof. No model, public write, production init or activation occurred in these controls.
+
+
+## 2026-10-31 — Fence mixed producers and preserve the publication boundary (L48)
+Command: Frozen mixed-producer, pending-diagnostic, producing-checkout and real disposable-Git rejection controls; independent descriptor-guard cases; portable delivery suite, all network-denied.
+Output: **45 private cases,12 independent guard cases and96 delivery controls pass / 0 fail / 0 error / 0 skip**. Real local Git rejection reproduced a durable receipt followed by exit1; its12-case RED had6 failures. The corrected tick reads that original receipt regardless exit1/2 and creates no replacement heartbeat. The loaded legacy Bash fixture is byte-exact public source. A prior combined33 result remains32/1: its broad terminal-deletion setup damaged the new guard witness; the corrected fixture deletes only the intended notification terminal, preserving all assertions and the guard. Earlier failed controls remain retained.
+Verdict: Independent operator source correction, not native coding or deployment. D583's prior complete full1022.3195s and breadth58 passed with recorded exclusions; this changed head needs new full/breadth, all eight own-system methods, ninth findings audit, current CI/Mac, DR-037/DR-064 and expected-head protected landing before preservation audit/separate activation. No production initialization or natural canonical heartbeat is claimed.
+
+
+## 2026-10-31 — Refuse an incomplete original-evidence snapshot (L49)
+Command: Source-derived filesystem controls, portable delivery suite and unchanged walker gate/self-test.
+Output: The incomplete2-record and4-record fixtures failed their expected refusal before correction (RED2/3); the complete5-record case passed. With one minimum-five guard,3/3 controls,96/96 delivery checks and16/16 walker self-tests pass; the regular walker gate also passes. Runtime bytes and every prior assertion remain unchanged.
+Verdict: The01fc full489.746s failure at Walker-floor is retained as FAILED; breadth did not start. This fixes the new test's non-vacuity contract without a gate waiver. New exact-head full/breadth and all protected review/CI/activation requirements remain owed.
+
+
+## 2026-10-31 — Bind fixture file checks and reads to one descriptor (L50)
+Command: Frozen filesystem boundary controls and current portable delivery checker, network-denied.
+Output: Pre-open symlink and regular-object swaps exposed2 failures in5 frozen cases. Descriptor-bound reads pass5/5 and delivery96/96 with zero failures/errors/skips; post-open binding, recursive metadata, existing symlinks, hardlinks and owned-descriptor cleanup remain covered. Runtime source and all prior assertion lines are unchanged.
+Verdict: CodeQL flagged the previous test snapshot's separate path check/read. Static scope tracing found no lower-trust product entrypoint, but the correctness gap was hardened rather than suppressed. No alert dismissal or security/containment success is claimed; new-head CodeQL/full/CI/reviews remain owed. The previous Fef6 full1051.8714s/breadth58 passed with its recorded exclusions, not as this changed head's qualification.
+
+
+## 2026-10-31 — Preserve the original push terminal before repair classification (L51)
+Command: Frozen original-push/refusal boundary controls and unchanged portable delivery checker, network-denied.
+Output: The original31 controls reproduced8 failures and23 passes. Exact raw capture, committed-source/ref binding and bounded handoff pass31/31; unchanged delivery96/96 also passes, zero failures/errors/skips. Original assertions and failed histories remain preserved. Signal/spawn errors, missing or foreign records, ambiguous ref results and consumed notification failures remain held.
+Verdict: Independent operator source correction. An exact absent-topic GET plus a known original refusal permits one distinct repair hand under the actual tick owner; it never retries the original push or reaps an uncertain lock. This is focused source qualification, not full changed-head preflight, accepted native coding, formal source-panel clearance, public CI, landing or activation.
+
+
+## 2026-11-01 — Bound repair DATA, notice ownership and pending GET cadence (L52)
+Command: Network-denied current public delivery, repair, caller, bounded-drain, readback, refusal and filesystem entry points.
+Output: The six unchanged-runtime cohorts produced160 passes (96+18+12+9+20+5), zero failures/skips. A separate corrected strict-refusal unit31 and whole-heartbeat wrong-witness4 produced35 passes, zero failures/errors/skips on identical production bytes. The prior combined191 run remains FAILED: its refusal cohort had27 passes and4 failures because a generic uncertainty notice was mistaken for strict refusal acceptance. The explicit unit seam now records only that separate dependency; all31 original test methods/assertions remain byte-exact, while four full heartbeat cases count every operation through the real generic HOLD. This is195 explicit focused checks across separate source-bound cohorts, not one full-head preflight result. Earlier RED/helper/fixture failures remain retained.
+Verdict: Independent operator repair. Producers retain bounded immutable repair DATA; only the actual current descriptor/token owner can submit one distinct, sanitized uncertainty notice. Consumed notification failures never replay. Drain pages are bounded and round-robin; damaged cursors hold. Exact-source normal success suppresses redundant repair DATA. Pending receipt GETs have a120-minute cadence only under the actual tick owner; default and resolved-hand reads stay fresh. Append-only raw frames precede interpretation. The root filesystem snapshot no longer uses a separate exists/read race; current CodeQL clearance is still owed.
+Limits: Startup OPEN/legacy-lock recovery and the generic shell/Git descendant boundary remain unresolved. No interrupted history is abandoned, reaped or adopted; no ordinary startup initialization or transport-timeout cleanup inference was added. No native coding, full preflight/breadth, current CI, complete own-system source panel, protected landing, installation, activation or fresh natural canonical Mac heartbeat is claimed.
 ## 2026-11-01 — Six owner-accepted decision-record PRs landed one at a time
 
 The owner accepted six decision-record PRs in chat on 2026-10-31 (two groups of three). The cloud lane landed each under that acceptance, not as a DR-037 self-merge, one at a time, re-merging `SignalGrid_Alpha` before every push and letting GitHub's strict required-check policy force a branch refresh after every landing. No record's wording was changed by the lane except the owner-sanctioned DR-061 reconciliation note against DR-064.
@@ -4996,7 +5200,7 @@ git log --first-parent --format='%h %s' origin/SignalGrid_Alpha | grep -E 'Merge
 Output, verbatim (first-parent order, newest first; titles cut at 100 columns):
 ```text
 df1ff2df7 Merge pull request #1433: ARC kiosk photo + puck-as-token note absorbed as direction; DR-0
-702d6ca33 Merge pull request #1322: DR-062 — SignalGrid's scope is the whole company incl. legacy 
+702d6ca33 Merge pull request #1322: DR-062 — SignalGrid's scope is the whole company incl. legacy
 972751c4e Merge pull request #1050: DR-058 — a holder-bound device_returned closes custody without
 cfafb095d Merge pull request #1083: DR-059 — estate posture ages at decision time; a refresh retra
 c508cdb39 Merge pull request #1246: DR-061 (owner decision): lanes merge decision-path PRs under con
@@ -5004,6 +5208,68 @@ c508cdb39 Merge pull request #1246: DR-061 (owner decision): lanes merge decisio
 ```
 
 Verdict: six owner-accepted records are on `SignalGrid_Alpha`, each on a head whose gating check and local preflight+breadth were green. Readiness dimension (b) reads low until the Mac re-mints live evidence on the final manifest; that request is already queued by the Mac's own tick (#1716). No new readiness figure is asserted.
+
+
+## 2026-11-01 - Repair handoff fixture contract, L53
+
+Full `node scripts/preflight.mjs` on feef1add exited1 at staged Mac worker self-test264/267; breadth was not started. A separate focused diagnostic retained the same three failing expectations. The production17ac repair deliberately routes a hand to `cloud lane` and uses `scripts/mac/build-tick.sh` as its public location rather than exporting private control-log locations or asking a Mac operator to delete claims and retry.
+
+Only those expected recipient/location values and the fallback case name changed. All267 cases remain, including exact failure-text redaction, four-field home/credential exclusion, unchanged private log text and protected-submission assertions. Executed `node scripts/mac/build-tick-stages.mjs --self-test` prints `self-test passed (267/267)` and exits0 on the corrected working tree; production build-tick and repair module bytes are unchanged. This focused result does not relabel the failed full run or establish full current-head gates, CI, source-review clearance, landing, activation or natural canonical heartbeat restoration.
+
+
+## L54 - Vetted ancestor and exact inventory correction; final qualification pending
+
+Independent operator source checkpoint at 2026-11-01T09:08:10.520264+00:00.
+
+Ordinary integration merged inspected protected ancestor 1691751207779b1a97af0a906c88bc3ff6d0ad57 into 2f64a655fb92a77661aabbe819664ec8076ad93d as intermediate merge 39acc9396483820120eb451cd12407165700e090. Observed live 3d2829778952625cc79d13c369769c989f38cbc0 is newer unreviewed source; only the vetted ancestor was merged. Fresh current-main source inspection still precedes final validation and delivery.
+
+Preflight source stayed byte-identical at SHA256 a41a3859eacdf884e5b9774ed001c5b889ab1464940cf0c7a62414500766ce87 with 977 newline-counted lines; only its COMPANY_BUILD_PLAN inventory number changed from 970 to 977. This documentation step changes no runtime or tests. Prior failed full runs remain failed. Own generators, fresh full/breadth, formal same-head dual-system reviews, current CI/findings, protected landing, installation, activation and natural canonical Mac heartbeat remain pending. Other-lane approved deliveries receive no local native coding or accepted-checkpoint credit.
+
+
+## L55 — Vetted JWT/JWKS source integration; final qualification pending
+
+Independent operator source integration at 2026-11-01T09:27:29.304184+00:00. Protected ancestor 3d2829778952625cc79d13c369769c989f38cbc0 was merged into 5181405c1d4046a3f96199070872a6fcc3413035 as d0427b5bea88cb31d4a33f87d63aeb6e23155770. Later observed main 5886f1e62441bbc272207dc541c9b89407d3e78a remains unreviewed; it was not fetched or merged here and still blocks final current-main delivery. Approved PR1440 was carried by the other lane, not the local native executor. The existing977-line preflight/doc figure and earlierL54 remain intact. Two pinned local sync-manifest/surface-coverage generators are selected in this source phase; no test/full/breadth, formal review, CI, publication, installation or activation is selected. All prior failed/unknown attempts remain unchanged.
+
+
+## L56 — Vetted URL-guard source and exact claim citation; final qualification pending
+
+Independent operator source checkpoint at 2026-11-01T09:58:11.141618+00:00. Inspected protected ancestor 5886f1e62441bbc272207dc541c9b89407d3e78a was merged into d003f7e7911c0178db4a58306566f2c9f4a8895a as 1a83a9bb056bf58cef874cd5e14c119c72e265b9. Only this fixed target was fetched/merged; any newer main still needs source inspection before final delivery. Approved1556 is an other-lane delivery, not local native coding. Preflight remains byte-identical977/doc977 and earlierL54/L55 stay intact. The original D003 full FAILED at a stale README claim-evidence line reference; its breadth never started. The normal claim writer/renderer reanchor only that evidence token after the two pinned derived-view generators; full/breadth/currentCI/reviews/protected landing/activation are still pending.
+
+
+## L57 — Synthetic redaction fixture representation
+
+The retained215cc full stopped at publication-boundary because two source lines in a malformed-payload negative fixture carried a literal synthetic credential-shaped marker. No actual credential or public source push was involved.
+
+Two fixture lines now use the existing safety-check runtime-concatenation convention. A closed literal check preserved every input and forbidden value; all18 repair cases and the unchanged publication-boundary gate passed with actual network denial. Production and publication-policy bytes remained unchanged.
+
+New source qualification and protected delivery remain pending.
+
+
+## L58 — Disposable Git fixture isolation
+
+The retaineded390 full stopped at the unchanged scratch-repository hygiene gate: three new repair fixtures used a bespoke Git launcher instead of the shared helper.
+
+Each fixture now imports and calls scratchGit for its disposable local Git operations. All original assertion lines and cases are preserved; the current18 repair,12 caller and9 bounded-drain cases and unchanged hygiene gate passed with real network denial. Production and gate source bytes remained unchanged.
+
+New exact-head qualification and protected delivery remain pending.
+
+
+## L59 — Actual regression control bindings
+
+The retained88d821 full stopped at the unchanged gate-registration self-test: seven new checks did not name their existing execution controls on a code line.
+
+Only imported local runner names and their bound call identifiers changed. All arguments, targets,177 assertion lines and99 cases remain exact; the current99 controls and unchanged159-case gate self-test passed with real network denial. Registration remains the documented control-only visibility floor, not new self-test coverage. Production, Python targets, gate source and thresholds stayed unchanged.
+
+New exact-head qualification and protected delivery remain pending.
+
+
+## L60 — Shared Git environment policy
+
+The retained4a4158e full stopped at the unchanged walker self-test. Its proximity heuristic classified three duplicated Git-environment-key arrays beside readdirSync as filesystem roots.
+
+The fixtures now use the existing scratchGitEnv function instead of duplicating its16-key policy. Final fixture environment values, executable lookup PATH,177 assertions and all39 cases are preserved. Actual39 controls,16 walker self-tests, the regular walker and scratch-hygiene gates and closed environment-equivalence vectors passed under real network denial. No copy walk, floor, threshold, waiver, PENDING entry or idle-empty rule changed.
+
+New exact-head qualification and protected delivery remain pending.
 
 ## 2026-11-01 — OD01 approved; the verified zero-loss branch list is closed
 
@@ -5150,3 +5416,1007 @@ ancestor
 The second parent of the merge is the exact head `c63574d6` the conditions above were measured on.
 
 Verdict: #1840 is on `SignalGrid_Alpha` at 8603934326f1e65d694491ab09d11e29537c4c36, merged from the exact head c63574d646991adb4b994e95cbab528dc0970d97 whose gating check, local preflight and breadth were green; the cloud did not run Codex-system reviews or the Ponytail methods.
+
+## 2026-11-06 — three landings under DR-037: #1813 (897464ce), #1869 (83577eec), #1885 (7472bc24)
+
+**What.** Three PRs landed by the cloud lane under DR-037 on 2026-11-06, each on its exact head with the gating check green and local preflight and breadth run on that head in the main checkout.
+
+### #1813 "gates: generated and derived figures stop making every open PR conflict"
+
+Branch claude/stop-generated-figure-conflicts. Classification: SAFETY_MACHINERY (scripts/**, .github/workflows/**). Effect: the coverage page prints no per-surface file counts; plan `path (N)` figures hold within max(25 lines, 5%) with zero failing closed.
+
+**Landed.** Merged under DR-037 at 2026-11-06T14:13:48Z: exact head `5e06c45eaee100af4379633826b3c36122308f8d` → mainline `897464ceeb231237baaf968293726b9fd80cd4da`. Gating check run 127928378268: success. Record comment on the PR: 6686362829.
+
+**Review.** Independent adversarial review (Opus): NO BLOCKER. Two findings were folded into commit 5e06c45e before landing: `withinBand` now fails closed when either side is 0 lines (previously withinBand(0,25) and withinBand(25,0) passed), and the preflight/CI step names now say "max(25 lines, 5%)" instead of "±5%". Stale lane-deliver.mjs texts and the page's "files … are listed below" sentence were corrected.
+
+Command: the five gates named in the left column below, run on that exact head in the main checkout.
+Output, verbatim (command -> printed line):
+```
+node scripts/preflight.mjs                        -> Preflight PASSED — everything it runs is green.
+pnpm run verify:breadth                           -> Breadth lane PASSED — 58 breadth proofs green (deferred families, doctrine documents, and the DR-005 decision-palette design gate).
+node scripts/check-doc-line-counts.mjs --self-test          -> self-test passed (12/12)
+node scripts/check-surface-review-coverage.mjs --self-test  -> self-test: 58/58 controls passed
+node scripts/check-preflight-ci-parity.mjs        -> Preflight↔CI parity passed — every preflight gate is wired into a workflow.
+```
+Verdict: #1813 is on `SignalGrid_Alpha` at 897464ceeb231237baaf968293726b9fd80cd4da, merged from exact head 5e06c45eaee100af4379633826b3c36122308f8d whose gating check and the five local lines above were green.
+
+### #1869 "loop-state: a live lane-deliver worktree is reported, never fatal"
+
+Mac lane, branch mac/loop-state-lane-deliver-worktree, 7 lines in scripts/loop-state.mjs. Landed on the Mac's written ask (lane mail mac-1869-loop-state-lane-deliver-worktree-report). The draft was flipped ready by the cloud after the owner added an allow rule for the ready-for-review call on 2026-11-06.
+
+**Landed.** Merged at 2026-11-06T14:45Z: exact head `8fc1e25042e57386404ab749daa18e5ecc1652b9` → mainline `83577eecfe4233f3e0ed5a7394488eeae3e4acb1`. Gating check run 127940328755: success. Cloud review findings (comment 6676049377): no blocker; Codex clean. Record comment: 6687563695.
+
+Command: `node scripts/preflight.mjs` and `pnpm run verify:breadth`, run on that exact head.
+Output, verbatim (command -> printed line):
+```
+node scripts/preflight.mjs   -> Preflight PASSED — everything it runs is green.
+pnpm run verify:breadth      -> Breadth lane PASSED — 58 breadth proofs green (deferred families, doctrine documents, and the DR-005 decision-palette design gate).
+```
+Verdict: #1869 is on `SignalGrid_Alpha` at 83577eecfe4233f3e0ed5a7394488eeae3e4acb1, merged from exact head 8fc1e25042e57386404ab749daa18e5ecc1652b9 whose gating check, local preflight and breadth were green.
+
+### #1885 "brain: Update SIMULATOR_EVENT_MODEL.md with SignalGridSignal field types (job 125c1dd17eaf43b9)"
+
+The third local-brain build, branch brain/job-125c1dd17eaf43b9, docs only (+4 lines in docs/SIMULATOR_EVENT_MODEL.md), on the Mac's landing request of 14:22Z. The P3 finding (missing relative link to the contract) was fixed by the cloud in commit c22da173 on the branch; the paragraph's claims were checked against lib/signalgrid-simulator/src/types.ts (L62 `export interface SignalGridSignal {`, L69 severity union, L71 attributes record).
+
+**Landed.** Merged at about 2026-11-06T16:05Z: exact head `c4fb739137df665c6c9d294480f29acaac498207` → mainline `7472bc2453238e256c51d6569ef7857ef7038e5b`. Gating check run 127973654198: success. Codex clean, 0 threads. Record comment: 6688968639.
+
+Command: `node scripts/preflight.mjs` and `pnpm run verify:breadth`, run on that exact head.
+Output, verbatim (command -> printed line):
+```
+node scripts/preflight.mjs   -> Preflight PASSED — everything it runs is green.
+pnpm run verify:breadth      -> Breadth lane PASSED — 58 breadth proofs green (deferred families, doctrine documents, and the DR-005 decision-palette design gate).
+```
+Verdict: #1885 is on `SignalGrid_Alpha` at 7472bc2453238e256c51d6569ef7857ef7038e5b, merged from exact head c4fb739137df665c6c9d294480f29acaac498207 whose gating check, local preflight and breadth were green.
+
+## 2026-11-11 — #1903 landed under DR-037 on the owner's word: the tick heartbeat self-refresh (e39becae)
+
+**What.** #1903 "#1698 + the tick refreshes its own behind heartbeat PR (owner-approved fix for the HIGH finding)" (branch claude/1698-heartbeat-self-refresh) carries the Mac lane's #1698 delivery code and the cloud's smallest fix for the #1698 HIGH: `scripts/lane-heartbeat-refresh.mjs` refreshes the lane's own heartbeat PR only after reading the complete check list for its pinned head. It also moves three owner-checked tick helpers in `scripts/mac/lane-tick.sh` out of command substitutions, because stock macOS `/bin/bash` 3.2 forks a subshell there and the helper is then not a direct child of the tick. SAFETY_MACHINERY (`scripts/**`).
+
+**Authority.** The owner wrote "land #1903" on 2026-11-11, after being told the two open Codex P2 findings would go to the Mac lane's #1698 follow-up. The Mac lane asked for the landing in lane mail (2026-11-11, 08:41Z).
+
+**Landed.** Merged at 2026-11-11T21:44Z: exact head `e9fe7fd82ffd0c8af494e2aa63203fc4bc7ed4d1` → mainline `e39becaea0eac9fd0d5268f9f095b690325e9c95`. Gating check run 130787553535: success. Mac-only check run 130787553891: success. Unresolved review threads: 0. Record comment on the PR: 6807755396.
+
+Command: `node scripts/preflight.mjs` and `pnpm run verify:breadth`, run in a private worktree detached at `8f5bb00d43e63671179a321559e0ac814acc8d6a`. The landed head adds two commits on top of that one, both GitHub update-branch merges of mainline (`4445f6af`, `e9fe7fd8`); under the owner's 2026-11-07 ruling such a head needs CI only.
+Output, verbatim (command -> printed line):
+```
+node scripts/preflight.mjs   -> Preflight PASSED — everything it runs is green.
+pnpm run verify:breadth      -> Breadth lane PASSED — 58 breadth proofs green (deferred families, doctrine documents, and the DR-005 decision-palette design gate).
+git ls-remote origin SignalGrid_Alpha -> e39becaea0eac9fd0d5268f9f095b690325e9c95	refs/heads/SignalGrid_Alpha
+```
+Verdict: #1903 is on `SignalGrid_Alpha` at e39becaea0eac9fd0d5268f9f095b690325e9c95, merged from exact head e9fe7fd82ffd0c8af494e2aa63203fc4bc7ed4d1 whose gating check and Mac-only check were green; local preflight and breadth were green two GitHub mainline merges earlier.
+
+**Not fixed, and where it went.** Two Codex P2 findings were resolved on the PR as deferred, not fixed: the group-recovery control in `scripts/check-lane-delivery.mjs` can hold on a host whose PID 1 does not reap a killed fixture survivor; and `scripts/mac/build-tick.sh` can queue a second uncertainty hand for a build hand that was already submitted. Both were mailed to the Mac lane (message `cloud-1903-landed-e39becae-pull-before-the-next-`).
+
+**Not verified.** Whether the Mac's launchd tick now writes `artifacts/agent-heartbeats/mac-lane-tick.json`: at the landing, mainline still carried the 2026-10-24T07:30Z file. Only a tick on the Mac after it pulls can show that.
+
+## 2026-11-13 — #2014 and #2022 landed under DR-037; the first fresh-code proof after them failed
+
+**What.** Two reviewed PRs on the unattended publication path. #2014 "tick publication: bounded host admission; CI: required checks in three shards" (branch codex/automation-delivery-bottlenecks-20261113) gave the tick's two publication admissions a bounded 90-second wait where they previously made one attempt, and split the required CI step into three shards. #2022 "Fix unattended publication and host wait timing" (branch mac/publication-config-and-old-claims) made the publisher and the tick validate the checkout's physical per-worktree Git configuration file where they previously refused the extension outright, made the two tick preflights pass over a coherent consumed claim made under an earlier activation where they previously stopped the loop, moved the bounded host wait to a monotonic clock, and raised the tick-harness child kill limit in `scripts/check-sim-scripts-selfcheck.mjs` from 120 s to 300 s.
+
+**Authority.** DR-037. Both were merged by the Codex lane after its own source review; neither was merged by the owner or by the Mac lane, which wrote #2022 and part of #2014.
+
+**Landed.** #2014 merged 2026-11-13T08:02:57Z: exact head `100bf7829edf7745953ecb5a84328fb56d81bdac` → mainline `50978729d1fd32995039ba70b10e6d4e44c23148`. #2022 merged 2026-11-13T10:20:06Z: exact head `9685381a1835781cbed841de4d8b7f08e5ff1fda` → mainline `efec01f31cd21a778e25dcd289298667128216eb`.
+
+Command: `gh pr view <n> --json number,state,mergedAt,mergeCommit,headRefOid`, `git ls-remote origin SignalGrid_Alpha` and `git merge-base --is-ancestor`, run on the Mac at 2026-11-13T11:30Z.
+Output, verbatim:
+```
+#2014 MERGED mergedAt=2026-11-13T08:02:57Z merge=50978729d1fd32995039ba70b10e6d4e44c23148 head=100bf7829edf7745953ecb5a84328fb56d81bdac
+#2022 MERGED mergedAt=2026-11-13T10:20:06Z merge=efec01f31cd21a778e25dcd289298667128216eb head=9685381a1835781cbed841de4d8b7f08e5ff1fda
+ccb6c60514ed406ffc70965b2505c8971502bca7	refs/heads/SignalGrid_Alpha
+50978729 is an ancestor of ccb6c60514ed406ffc70965b2505c8971502bca7
+efec01f3 is an ancestor of ccb6c60514ed406ffc70965b2505c8971502bca7
+```
+Verdict: #2014 and #2022 are on `SignalGrid_Alpha`, at 50978729d1fd32995039ba70b10e6d4e44c23148 and efec01f31cd21a778e25dcd289298667128216eb.
+
+**Validation of #2022's head before it was pushed, as reported on the PR.** Mac lane, tick harness, one run each under the host lock: 81 methods with 8 assertion failures before the fix; 2 methods with 11 subcase failures for two gaps found in review; 83 of 83 after. Codex lane, native final head: publisher self-test 185 of 185, tick harness 84 of 84 in 122.848 s. Cloud lane, Linux final head: preflight in eight slices, all 436 steps accounted for exactly once (433 ok, 2 database proofs self-skipped, 1 red-streaks check unverified); breadth 58 proofs passed. The previous head of that branch FAILED both runs and is kept as failed: natively on a timing test of the bounded host wait (1.04 s elapsed against a required 2.0 s, a real defect in the helper landed by #2014), and on Linux on the 120 s kill limit. Hosted checks on the merged head: 24 successful, none failed, at 2026-11-13T10:18Z.
+
+**Not achieved.** No brain job has been built, privacy-reviewed and published without a person. After #2022 the Codex lane reported the refreshed publication sources installed and their activation, custody and consumed-claim readers qualified on the Mac (10:29:33Z); that qualifies the readers, not unattended publication. The first fresh local code build after the refresh ended FAILED at its action limit with one supervisor-applied change that remained unaccepted; no test run, no review status and no publication occurred. An earlier candidate task stopped at intake on the combined required-source size bound and produced no build. The Codex lane later reported a bounded runtime repair for that build step installed and qualified at 11:28:33Z (332 candidate and 332 installed cases passed, 80 source pins matched); that is its report of the repair, not a successful build, and unattended code publication remains unproved.
+
+**Not verified.** The two self-skipped database proofs and the red-streaks check on the Linux run. Whether the Mac tick's publication step now proceeds past an old consumed claim in a real tick, as opposed to the fixture harness. The build-start wait measured on 2026-11-13 over 53 build jobs (median 1109 s queued to claimed) has a measured size and an unconfirmed cause. No live-evidence re-mint was run for this entry; `artifacts/live-evidence/mac-run.json` is unchanged.
+
+## 2026-11-13 — #2037 (9aefa8af) and #2038 (24bbdddd) landed by the owner; cloud lane closeout
+
+**What.** These are two Mac-lane machinery PRs on the unattended build path.
+- #2037, "CI host wrapper yields during the local brain's cooldown", changes `scripts/mac/ci-host-verification.sh` and adds a regression in `scripts/mac/build-tick-stages.mjs`. A CI admission that lands inside the brain's two-second cooldown after a blocked or failed job now gives the host up for the same bounded budget. Before this, such an admission held the host for a whole CI run.
+- #2038, "publisher: new files in application source", changes `scripts/mac/brain-proposal-pr.mjs`. The new-file allowlist now also admits `artifacts/signalgrid-(app|desktop|mobile-pwa)/src/`. The record folders under `artifacts/` stay refused. The PR adds positive and refusal self-test cases.
+
+**Authority.** Both were merged by the owner, each with one normal merge call at its expected head. This lane did not merge either: its merge call is refused by the session's classifier. The cloud lane reviewed both sources, ran the local qualification and refreshed #2038's branch twice with the normal branch-update control. Both PRs are SAFETY_MACHINERY (`scripts/**`).
+
+**Landed.**
+- #2037 merged 2026-11-13T21:21:56Z: exact head `5e397b4f51f1638fb67c91fe48a8ba39be49d7f2` → mainline `9aefa8af65560a542f4784657f4b698ebb535bc8`.
+- #2038 merged 2026-11-13T22:54:14Z: exact head `c0e817b11c6bb6109a40587488bbc3127f9c67bd` → mainline `24bbdddd5ad03b9b638f4bb4ced9abb1a7205418`. The merge tree `28919b88` equals the head tree.
+
+Command: `gh api repos/DanFashauer/SignalGrid-Review-Hub/pulls/<n>`, `git ls-remote origin refs/heads/SignalGrid_Alpha` and `git merge-base --is-ancestor`, run by the cloud lane at 2026-11-13T23:00Z.
+Output, verbatim:
+```
+#2037 closed merged=true mergedAt=2026-11-13T21:21:56Z merge=9aefa8af65560a542f4784657f4b698ebb535bc8 head=5e397b4f51f1638fb67c91fe48a8ba39be49d7f2 by=DanFashauer
+#2038 closed merged=true mergedAt=2026-11-13T22:54:14Z merge=24bbdddd5ad03b9b638f4bb4ced9abb1a7205418 head=c0e817b11c6bb6109a40587488bbc3127f9c67bd by=DanFashauer
+24bbdddd5ad03b9b638f4bb4ced9abb1a7205418	refs/heads/SignalGrid_Alpha
+9aefa8af is an ancestor of 24bbdddd5ad03b9b638f4bb4ced9abb1a7205418
+24bbdddd is an ancestor of 24bbdddd5ad03b9b638f4bb4ced9abb1a7205418
+```
+Verdict: both are on `SignalGrid_Alpha`.
+
+**Local qualification of #2038 (Linux, cloud lane).**
+- One full run on the combined tree at `e1513c1d2069ca97d5f742da5433cc388a523cbb` (tree `387b6674`), using nine fresh full-history clones with frozen installs. Preflight ran in 8 slices, every slice exit 0. The aggregate exited 0 with "every one of the 436 steps is accounted for exactly once across 8 slices: 433 ok, 2 skipped-db, 1 unverified" and "Preflight PASSED". Breadth exited 0: "Breadth lane PASSED — 58 breadth proofs green". The run started at 22:00:37Z and ended at 22:22:19Z. It is reported on the mailbox PR as comment 6866387521.
+- The final head `c0e817b1` differs from `e1513c1d` by exactly one file, `artifacts/agent-heartbeats/mac-lane-tick.json`. Root accepted that difference under the owner's narrow metadata-only reuse.
+- Fresh delta checks on `c0e817b1`, all exit 0: raised-hands schema and `--check`, lane messages, scheduled routines, publication boundary, launch claims and evidence sources. The publisher self-test reported "self-test passed (196/196)" (comment 6866723529).
+- Hosted: all 10 required checks and the Mac slices 1–4 plus the aggregate were green on `c0e817b1`. "Typecheck, build, and proof scaffold" is check run 132214012529, and "PR — Mac-only checks" is check run 132215924809.
+
+**Local qualification of #2037.** One full Linux run on its earlier head `6bbc24ef` gave the same counts: 436 steps, 433 ok, 2 skipped-db, 1 unverified, and breadth 58. It is comment 6861599458. Its landed head `5e397b4f` was qualified by Root under the owner's metadata-only reuse; this lane does not claim a full run on `5e397b4f`.
+
+**Not verified.** The two database proofs that skip themselves and the one unverified step, in every run. Native Darwin was not run by this lane. Whether an unattended build now publishes a new application-source file end to end: #2038 widens the allowlist, and no unattended publication has yet been observed.
+
+## 2026-11-17 — #2267 (1d8b0685) landed under DR-037: the skill gate closes every hook call before its result is used (#2264)
+
+**Merge.** `merge_pull_request(method=merge, expectedHeadSha=a0648ffd6ae0ce897fee067cb68508983ec5922b)` returned `1d8b068580aff3800a8d48a15aa83e02e1308fb8`. Its parents are `5929a123` (mainline) and `a0648ffd` (reviewed head), and its tree `a933370b` equals the head's tree. The first call was refused (`405 Required status check "phase-pr-evidence" is in progress`), because a PR-body correction had re-triggered that check. The retry used the same expected head after run 133997074127 succeeded. The checker blob on mainline is `7518f09f801e8df44df6aec161fa8dd6ec223a8d`, the blob Root qualified on the Mac.
+
+**Required checks on a0648ffd.**
+- Gating check `Typecheck, build, and proof scaffold`: check-run 133992104184 (run 44067818265), with all three shards `success`.
+- Mac aggregate: job 133996348303 (run 44067818084, attempt 1), `PREFLIGHT_PR_HEAD a0648ffd`, `Preflight PASSED`. Each of 447 steps was accounted for exactly once: 443 ok, 2 unavailable on darwin, 2 self-skipped DB proofs. Log sha256 `edaf65dad42ac4787c7fb7997fd23f09003aad566a85f5f1d98f3b4f8046f49c`.
+
+**Local validation.** Run on the frozen code `63b57caa361422f342e5a8d1a489986b2d6a101e`, in a clean worktree, from 09:39:53Z to 10:28:13Z:
+- `Preflight PASSED`: 444 ok, `PF_EXIT=0`.
+- `Breadth lane PASSED — 58 breadth proofs green`: `BR_EXIT=0`.
+
+Between 63b57caa and a0648ffd, only two heartbeat files changed: `mac-lane-steward-duty-cycle.json` (#2268) and `mac-lane-tick.json` (#2269). Under the owner's metadata-only rule, this run is the evidence for the unchanged content; this lane does not claim a full local run on a0648ffd itself.
+
+**Design that landed.**
+- Launcher: a fixed perl launcher runs `setpgrp(0,0)` then execs bash. Each call gets its own process group and keeps the caller's session.
+- Calls settle on close.
+- Stops signal the call's own group and pid, then re-signal its group until it closes.
+- The CLI exits only after its calls have actually closed. A termination latch is checked at the spawn point, and the CLI never calls `process.exit`.
+
+The detached-custody design from earlier commits was removed. Root qualified the blob on the Mac with the real guardian (6944829327). Self-test: 32/0.
+
+Command: `git ls-remote origin refs/heads/SignalGrid_Alpha`, `git merge-base --is-ancestor 1d8b068580aff3800a8d48a15aa83e02e1308fb8 origin/SignalGrid_Alpha` and `git rev-parse 1d8b0685^{tree} a0648ffd^{tree}`, run by the cloud lane at 2026-11-17T13:02Z.
+Output, verbatim:
+
+```
+364f514381285664cd2e5c36280e826e66ed93f8	refs/heads/SignalGrid_Alpha
+is-ancestor: yes
+a933370be315b3abd23bb9feff4d29a1bdb0319b
+a933370be315b3abd23bb9feff4d29a1bdb0319b
+```
+
+Verdict: #2267 is on `SignalGrid_Alpha` as `1d8b068580aff3800a8d48a15aa83e02e1308fb8`, and its tree equals the reviewed head's tree.
+
+**Journal state.** `journal_pending`. This entry was held on a branch under the delivery window (Root, #439 6946006729). The window released at 12:26Z under its material-failure condition (#439 6947988311), not because #2249 merged. #2249's automatic publication stopped at slice 4 on a false `heartbeat:mac-lane-tick` stall. Root confirmed (6948209436) that the cause was a stale local `origin/SignalGrid_Alpha` in the producer (`5a70cd70`, tick `02:06:07Z`), while the canonical tip carried the `10:16:50Z` heartbeat. #2249 has not merged, and independent operation remains unverified. The ordinary per-product journal for #2267 is still owed and is not completed by this entry.
+
+## 2026-11-17 — #2267 public journal closeout (product #2267, head a0648ffd, merge 1d8b0685)
+
+This is the public journal closeout for the cloud-owned landing of #2267, which Root asked for on #439 (6953906198). It does not replace the #2274 entry above. That entry recorded `journal_pending` truthfully at the time, and it is kept unchanged. This is also **not** a private `merged_journal_complete` seal. Root reports that the private native-assignment writer has an empty queue, and no native assignment or completion seal exists or is claimed for this landing.
+
+Command: three unauthenticated GitHub REST GETs run by the cloud lane at 2026-11-17T16:20:54Z, `pulls/2267`, `git/ref/heads/SignalGrid_Alpha` and `compare/1d8b068580aff3800a8d48a15aa83e02e1308fb8...SignalGrid_Alpha`, each reduced to the fields shown.
+Output, verbatim:
+
+```
+{"number":2267,"state":"closed","merged":true,"merged_at":"2026-11-17T11:08:19Z","merge_commit_sha":"1d8b068580aff3800a8d48a15aa83e02e1308fb8","head":"a0648ffd6ae0ce897fee067cb68508983ec5922b","base":"SignalGrid_Alpha"}
+{"ref":"refs/heads/SignalGrid_Alpha","sha":"de0b9b7bdb1e91eb21940c27a0c9637d8e8bb629"}
+{"status":"ahead","ahead_by":24,"behind_by":0,"merge_base":"1d8b068580aff3800a8d48a15aa83e02e1308fb8"}
+```
+
+Verdict: product #2267 merged from exact head `a0648ffd6ae0ce897fee067cb68508983ec5922b` as `1d8b068580aff3800a8d48a15aa83e02e1308fb8`. That merge is an ancestor of canonical `SignalGrid_Alpha` (`de0b9b7b` at read time). It is the compare merge-base, with `behind_by` 0. The public journal for #2267 is closed by this entry. The private journal stays Root-owned and is not asserted here. Independent operation remains unverified.
+
+## 2026-11-17 — #2284 and #2293 landing closeout (merges ab7e8cf2 and b51757d2)
+
+This is the public journal closeout for two landings on 2026-11-17, which Root asked for on #439 (6964222454). No private `merged_journal_complete` seal is claimed for either one.
+
+**#2284** (cloud-owned, under DR-037) is the `pr-mac-checks` aggregate moved to a Linux runner, the owner-approved tick pending-PR readback fix, and the #2267 journal closeout. Pre-push basis: on `5ef720adfcf58e67ad7761741b6f2b7862e71c4d`, `node scripts/preflight.mjs` printed `Preflight PASSED — everything it runs is green.` (PF_EXIT=0, 444 ✓, 20:02:40Z–20:41:38Z) and `pnpm run verify:breadth` printed `Breadth lane PASSED — 58 breadth proofs green` (BR_EXIT=0, 20:43:07Z). The delta from that commit to the merged head `aebd7008` is only `artifacts/agent-heartbeats/mac-lane-tick.json`. Fresh metadata checks on it all exited 0: `check-lane-heartbeat-refresh` 29/0, `check-lane-messages`, `raised-hands --check`, `check-scheduled-routines`. Current-head CI on `aebd7008`: gating check `134361838541` success; macOS slices `134354748559`, `134354748887`, `134354749131` and `134354748893` success; the `pr-mac-checks` aggregate `134370538977` succeeded on Linux, its first real run there. Codex had no findings.
+
+**#2293** (owned by the local lane and merged by that owner, not by Cloud) is the raised-hand routing and lane grouping repair. Its pre-push basis is as Root recorded it: full qualification `4944` on `1b538448` came first. The owner-approved local evidence reuse then covered a delta of only three heartbeat files, plus fresh generators, metadata, source and harness checks on `399b5e7b` and current CI. The full current-head preflight and breadth run `73979` finished with exit 0 **after** the merge, observed at 23:29Z. It is supplemental same-head verification, not retroactive pre-push proof. Its harness result was 150 passed / 0 failed / 13 skipped, with preflight 0, breadth 58 green and diff 0. The aggregate job `134447442817` read plan `757844e2f0673510…`, 447 steps: 443 ok, 2 unavailable, 2 skipped-db. Those four unrun steps keep their caveats.
+
+Command: GitHub REST GETs run by the cloud lane at 2026-11-17T23:37:17Z, reduced to the fields shown: `pulls/2284`, `pulls/2293`, `git/ref/heads/SignalGrid_Alpha`, `compare/ab7e8cf29f490b086ed8ad9f24a71f1829acb5be...SignalGrid_Alpha` and `compare/b51757d282df4dfae17ef8a53ed0736b694886ac...SignalGrid_Alpha`.
+Output, verbatim:
+
+```
+{"number":2284,"state":"closed","merged":true,"merged_at":"2026-11-17T21:10:54Z","merge_commit_sha":"ab7e8cf29f490b086ed8ad9f24a71f1829acb5be","head":"aebd7008f019aeefe738375a80f1199437ae097e","base":"SignalGrid_Alpha"}
+{"number":2293,"state":"closed","merged":true,"merged_at":"2026-11-17T23:25:19Z","merge_commit_sha":"b51757d282df4dfae17ef8a53ed0736b694886ac","head":"399b5e7b3cab10baf11b5e2627b92c154faed5a3","base":"SignalGrid_Alpha"}
+{"ref":"refs/heads/SignalGrid_Alpha","sha":"b51757d282df4dfae17ef8a53ed0736b694886ac"}
+{"status":"ahead","ahead_by":11,"behind_by":0,"merge_base":"ab7e8cf29f490b086ed8ad9f24a71f1829acb5be"}
+{"status":"identical","ahead_by":0,"behind_by":0,"merge_base":"b51757d282df4dfae17ef8a53ed0736b694886ac"}
+```
+
+Verdict: #2284 merged from exact head `aebd7008f019aeefe738375a80f1199437ae097e` as `ab7e8cf29f490b086ed8ad9f24a71f1829acb5be`, an ancestor of canonical with behind_by 0. #2293 merged from exact head `399b5e7b3cab10baf11b5e2627b92c154faed5a3` as `b51757d282df4dfae17ef8a53ed0736b694886ac`, which was canonical at read time (`identical`). Both public journals are closed by this entry. Private journals stay Root-owned and are not asserted here. Independent operation is still unverified: Mac build 802's automatic PR, its protected delivery and a later ordinary cycle are all still to happen.
+
+## 2026-11-18 — #2300 landing closeout (merge 0a406e66)
+
+This is the public journal closeout for #2300, which Root asked for on #439 (6966096223). #2300 is the local lane's change that freezes the shared raised-hand stall policy exports, in `scripts/lib/raised-hand-kinds.mjs` and `scripts/raised-hands.mjs`. Its owner merged it, not Cloud. The full validation timing, the named skips and the source review are recorded in the merged PR body and are not repeated here. Current-head CI on `b79d6858`: gating check `134486002396` success, four macOS slices success, and the `pr-mac-checks` aggregate `134490867784` success on Linux in run `44208800789`, attempt 1. No private `merged_journal_complete` seal is claimed.
+
+Command: GitHub REST GETs run by the cloud lane at 2026-11-18T01:22:32Z, reduced to the fields shown: `pulls/2300`, `git/ref/heads/SignalGrid_Alpha`, `compare/0a406e66a95f6ced21fa75c00f723e67234aaab3...SignalGrid_Alpha`, `commits/0a406e66…`, and `check-runs/134486002396` and `check-runs/134490867784`.
+Output, verbatim:
+
+```
+{"number":2300,"state":"closed","merged":true,"merged_at":"2026-11-18T00:55:25Z","merge_commit_sha":"0a406e66a95f6ced21fa75c00f723e67234aaab3","head":"b79d68587d3ef8a85506d540ae2c3f730f8b3720","base":"SignalGrid_Alpha"}
+{"ref":"refs/heads/SignalGrid_Alpha","sha":"c45c0e5b7e6bc1f8cc6e83fcbce75c1346fb3ad6"}
+{"status":"ahead","ahead_by":3,"behind_by":0,"merge_base":"0a406e66a95f6ced21fa75c00f723e67234aaab3"}
+{"sha":"0a406e66a95f6ced21fa75c00f723e67234aaab3","parents":["aab5f85f4a9f00ca38b036fe541b1e6f069d3f8c","b79d68587d3ef8a85506d540ae2c3f730f8b3720"],"tree":"a62a1cda7e6f8ae27c9ff1cac17cae31873aea47"}
+{"id":134486002396,"name":"Typecheck, build, and proof scaffold","head_sha":"b79d68587d3ef8a85506d540ae2c3f730f8b3720","conclusion":"success"}
+{"id":134490867784,"name":"PR — Mac-only checks (full-clone provenance, preflight on macOS)","head_sha":"b79d68587d3ef8a85506d540ae2c3f730f8b3720","conclusion":"success"}
+```
+
+Verdict: #2300 merged from exact head `b79d68587d3ef8a85506d540ae2c3f730f8b3720` as `0a406e66a95f6ced21fa75c00f723e67234aaab3`, with parents `aab5f85f` and that head and tree `a62a1cda`. That merge is an ancestor of canonical `c45c0e5b` with behind_by 0. Both named check runs succeeded on the exact head. The public journal for #2300 is closed by this entry. The private journal stays Root-owned and is not asserted here. Independent operation remains unverified.
+
+## 2026-11-18 — #2326 (4506e373) landed under DR-037: shared local-build regression runner and Intel Mac slices
+
+Cloud merged #2326 under DR-037 at 21:50:11Z with `expectedHeadSha` `f2672f41590c4422022c8dcb35b5aec07d8f1c7d`, after re-reading the head. Before the merge: all 25 current check runs had completed and none had failed; all 4 review threads were resolved; mergeable state was clean; and the branch contained canonical `fb5e5a2d`. Local `node scripts/preflight.mjs` and `pnpm run verify:breadth` ran on code head `315c3cf269340fbb860cb99c3fd8af4b109273dd` and both exited 0 (PF_EXIT=0, 446 ok; BR_EXIT=0). The only change from that head to `f2672f41` was a merge of mainline that brought in a heartbeat timestamp (#439 comment 6991625110). The owner's allowance (6984031076) covers that heartbeat-only catch-up. The four Mac slices ran on `macos-26-intel` in run 44397749988, attempt 1. The physical ARM64 receipt for this head came from the Mac lane: 150 passed, 0 failed, 13 skipped; helper 86/86; tick-stages 354/354 (#439 comment 6991829127). With the slices on Intel, that Mac-lane receipt is the only ARM64 run of a PR head.
+
+Command: GitHub REST GETs run by the cloud lane at 2026-11-18T21:56:18Z, reduced to the fields shown: `pulls/2326`, `git/ref/heads/SignalGrid_Alpha`, `commits/4506e373…`, `commits/f2672f41…`, `check-runs/135139565366` and `check-runs/135156586976`.
+Output, verbatim:
+
+```
+{"base":"SignalGrid_Alpha","head":"f2672f41590c4422022c8dcb35b5aec07d8f1c7d","merge_commit_sha":"4506e3730144dfe792714bc570a9191786369084","merged":true,"merged_at":"2026-11-18T21:50:11Z","number":2326,"state":"closed"}
+{"ref":"refs/heads/SignalGrid_Alpha","sha":"4506e3730144dfe792714bc570a9191786369084"}
+{"parents":["fb5e5a2d09f881c23c567e9809498c3fe5baf5cf","f2672f41590c4422022c8dcb35b5aec07d8f1c7d"],"sha":"4506e3730144dfe792714bc570a9191786369084","tree":"37cec42abc3a37443de7b2f64e689bdcc1b47613"}
+{"sha":"f2672f41590c4422022c8dcb35b5aec07d8f1c7d","tree":"37cec42abc3a37443de7b2f64e689bdcc1b47613"}
+{"conclusion":"success","head_sha":"f2672f41590c4422022c8dcb35b5aec07d8f1c7d","id":135139565366,"name":"Typecheck, build, and proof scaffold"}
+{"conclusion":"success","head_sha":"f2672f41590c4422022c8dcb35b5aec07d8f1c7d","id":135156586976,"name":"PR — Mac-only checks (full-clone provenance, preflight on macOS)"}
+```
+
+Verdict: #2326 merged from exact head `f2672f41` as `4506e3730144dfe792714bc570a9191786369084`, with parents `fb5e5a2d` and that head. The merge's tree `37cec42a` equals the head's tree. Both named check runs succeeded on the exact head. Follow-ups, not done here: the aggregate's partial-rerun defect; showing a discovery SKIPPED as distinct from ok; scrubbing the environment for test children; and a check-then-run window in the runner. Root's private adapter, an ordinary automatic publication and a later default cycle are still owed. Independent operation remains unverified.
+
+## 2026-11-19 — #2359 (6cbf8db3) landed under DR-037: the build-regression suite keeps landed tests running; public journal closeout
+
+Cloud merged #2359 under DR-037 at 06:22:25Z with `expectedHeadSha` `773491644dc6bd4681ab8234d3b1505262673598`, after re-reading the head. #2359 adds `--suite` to `scripts/check-local-build-regressions.mjs`, so tests under `scripts/mac/local-brain/test` keep running after they land. `scripts/check-test-execution.mjs` now credits a `--suite` registration only when preflight's real step list runs it. Preflight and the main CI workflow each gain the suite row. In preflight, the loop-state seam self-test and seven Lane proofs move to other Mac slices; no step itself changes. Root selected the repair on #439 (6996602497).
+
+**Preparation journal.** These records were made before the merge:
+- Local `node scripts/preflight.mjs` and `pnpm run verify:breadth` ran on the exact head in a clean worktree with frozen inputs, 05:16:27Z–05:49:33Z, and both exited 0 (PF_EXIT=0, 447 of 450 ok; BR_EXIT=0, 58 breadth proofs). The three steps that did not pass are named: two proofs self-skipped because `DATABASE_URL` is unset (`backup-restore` and `db-role-split`), and the mainline red-streaks check was NOT VERIFIED because the Actions API returned 401 locally. That check is fatal in CI. Receipt: #2359 comment 7000988822; log SHA-256 `559f5dbb…e20c` (preflight) and `7f428c37…bf1d` (breadth).
+- The complete public patch from `219268c7` was posted in #2359 comment 7000491844. Root's actual-head source review found no remaining selected-scope defect (review 5969984554). That review is a COMMENT, not an approval.
+- The physical ARM64 receipt for the exact head came from the Mac lane: harness 150 passed, 0 failed, 13 named skips; runner 95/95; suite 11 targets with 0 failures; test reachability 0 problems; tick stages 354/354 (#2359 comment 7001373393).
+- Codex reported no findings on `7734916`. The PR had 0 review threads.
+- Earlier heads are kept with their own outcomes. `219268c7` passed locally, but its Mac run 44453949390 failed: slice 3 reached the 1-hour job limit. `be7b9493` was interrupted and produced no result. `3de7dc28` failed preflight at "Claim-inventory anchors".
+
+Command: GitHub REST GETs run by the cloud lane at 2026-11-19T06:45:31Z, reduced to the fields shown: `pulls/2359`, `git/ref/heads/SignalGrid_Alpha`, `git/commits/6cbf8db3…`, `compare/6cbf8db3…...SignalGrid_Alpha`, `check-runs/135374124056` and `check-runs/135381967940`.
+Output, verbatim:
+
+```
+{"number":2359,"state":"closed","merged":true,"merged_at":"2026-11-19T06:22:25Z","merge_commit_sha":"6cbf8db328982d834e22f2fa4344a1c6c5791bb1","head":"773491644dc6bd4681ab8234d3b1505262673598","base":"SignalGrid_Alpha"}
+{"ref":"refs/heads/SignalGrid_Alpha","sha":"8e4d2aec2e3e105e6705f165cfce243871d700b8"}
+{"parents":["e3a310e90f6eaf904a7f35eeb2d0ce404a849b99","773491644dc6bd4681ab8234d3b1505262673598"],"sha":"6cbf8db328982d834e22f2fa4344a1c6c5791bb1","tree":"f41319ed8443f76cbb256883380e05e1506dae8b"}
+{"status":"ahead","ahead_by":2,"behind_by":0,"merge_base":"6cbf8db328982d834e22f2fa4344a1c6c5791bb1"}
+{"id":135374124056,"name":"Typecheck, build, and proof scaffold","head_sha":"773491644dc6bd4681ab8234d3b1505262673598","status":"completed","conclusion":"success","completed_at":"2026-11-19T06:01:32Z"}
+{"id":135381967940,"name":"PR — Mac-only checks (full-clone provenance, preflight on macOS)","head_sha":"773491644dc6bd4681ab8234d3b1505262673598","status":"completed","conclusion":"success","completed_at":"2026-11-19T06:21:29Z"}
+```
+
+**Postmerge journal.** The aggregate check `135381967940` completed at 06:21:29Z, before the 06:22:25Z merge, while the PR was open. Its four slice records in run 44467842512, attempt 1, bind the same head and tree `f41319ed`. Together they cover all 450 owned indices: 446 ok, two unavailable on darwin-x64 (Build 278 and Browser E2E 283, which current Linux CI ran and passed), and two DB self-skips. Slice 3, which had timed out on `219268c7`, completed at 06:07:53Z. The merge commit's tree equals the head's tree, and canonical `8e4d2aec` contains the merge (compare: merge base `6cbf8db3`, behind_by 0). The two later commits on canonical are a heartbeat (#2365).
+
+**Journal state.** The public journal for #2359 is closed by this entry once it is on `SignalGrid_Alpha`; until then this record is still in delivery. No private `merged_journal_complete` seal is claimed: the private journal stays Root-owned and is not asserted here.
+
+Verdict: #2359 merged from exact head `773491644dc6bd4681ab8234d3b1505262673598` as `6cbf8db328982d834e22f2fa4344a1c6c5791bb1`, with parents `e3a310e9` and that head, and tree `f41319ed` equal to the head's. Both named check runs succeeded on the exact head before the merge. This is one qualified landing. It is not independent operation: a fresh ordinary Mac task's automatic publication, its protected delivery and a later ordinary cycle are still owed. The Mac timeout repair #2364 landed afterwards, at 08:17:59Z, as `d60bc676a33dada4ef4563bc64eb72dd7bcf8f19`. The first fresh proof build after it, for #2370, stopped at 08:37:40Z before tests or publication: the supervisor refused an edit whose source plus test exceeded its 16,000-byte bound.
+
+## 2026-11-19 — #2364 (d60bc676) landed under DR-037: the Mac CI wrapper's bounded cleanup keeps the host reservation; timed step evidence
+
+Cloud merged #2364 under DR-037 at 08:17:59Z with `expectedHeadSha` `f9b5e792c489170f3b8f36f6458dbc819427d3ac`, after re-reading the head. The PR was written by the Mac lane and changes three files:
+- `scripts/mac/ci-host-verification.sh`: cleanup that ends a step without giving up the host reservation.
+- `.github/workflows/mac-runner-auto.yml`: timed evidence inside the existing PR Mac slice step.
+- `scripts/mac/local-brain/test/ci-host-custody.test.mjs`: the regression test.
+
+These limits are unchanged: the 60-minute job limit, 60 s admission, the 2,400 s work bound, four slices, every proof run once, slice records, the aggregate, and lock helper pin `24eff86a`. This entry is the separate record owed for #2364. A mention inside the #2359 record does not count as one.
+
+**Limits #2364 states and keeps.** The 60 s admission, 2,400 s work bound and 60-minute job limit do not mean every custody path is bounded or tested. Its PR body keeps three ownership holds deliberately **unbounded**, because only that process can prove closure:
+- the reap after a failed readiness handshake;
+- the accounting and reap of its own killed inspectors;
+- keeping the reservation when no custodian acknowledges.
+
+Those three depend on the outer job's termination, not on a new wrapper bound. The no-acknowledged-custodian path and the custodian's own inspector accounting are covered by reading, not by a test. The hosted slice-3 overrun (run 44453949390) is not explained by this change.
+
+**Preparation journal.** These records were made before the merge:
+- **Full local qualification on the exact final head** `f9b5e792` (tree `9360b473`), by the Mac lane on its host under ordinary same-inode admission, 07:36:55Z–08:11:44Z (#2364 comment 7003537641):
+  - `pnpm install --frozen-lockfile`: exit 0.
+  - `node scripts/preflight.mjs`: exit 0. 450 step lines, 0 FAILED.
+  - `pnpm run verify:breadth`: exit 0. 58 green.
+  - `./validate-sim-macos.sh`: `150 passed, 0 failed, 13 skipped`.
+  - Head, tree, porcelain and source hashes were identical before and after.
+  - Named non-passes:
+    - `Build (all packages)` and `Browser E2E`: unavailable on that platform.
+    - `backup-restore`, `db-role-split` and the mainline red-streaks check: self-skipped without their input.
+    - The harness's usual 13 skips.
+- **Focused custody test at the final head:** 13/13. The test was written first in each of four rounds. RED → GREEN per round: 1 pass / 4 fail → 5/5, 4 pass / 7 fail → 11/11, 11 pass / 1 fail → 12/12, 12 pass / 1 fail → 13/13. Round 5 added no new RED case: it replaced an existing assertion after the Codex P2. Receipts are in the PR body.
+- **Root's source reviews.** Root's findings on `4742ec00` (7000936961) were corrected across rounds 2–4: inspector bounds, detached-pid reuse, a two-way readiness acknowledgment, detachment proof, logger I/O and fixture cleanup. Round 5 answered a Codex P2 about a zombie custodian failing a pid probe.
+- **Earlier heads keep their own outcomes:**
+  - The obsolete Mac run 44466794964 on `4742ec00` was cancelled by one normal request at Root's selection.
+  - The obsolete run 44479408535 on `1eaf2429` was likewise selected for one normal cancellation.
+  - `a313a04b` passed its own full local run and hosted CI (7002613648). That is dated `a313` evidence, not `f9b5`.
+- **On the final head:** all four PR Mac slices passed, including slice 4's `Decision-throughput saturation gate (bench)`. Codex left no unresolved findings on the final head.
+
+Command: run by the cloud lane, read-only, exactly as follows (one `gh api` per line, `set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+gh api repos/DanFashauer/SignalGrid-Review-Hub/pulls/2364 --jq '{number,state,merged,merged_at,merge_commit_sha,head:.head.sha,base:.base.ref}'
+gh api repos/DanFashauer/SignalGrid-Review-Hub/git/commits/d60bc676a33dada4ef4563bc64eb72dd7bcf8f19 --jq '{sha,tree:.tree.sha,parents:[.parents[].sha]}'
+gh api repos/DanFashauer/SignalGrid-Review-Hub/git/commits/f9b5e792c489170f3b8f36f6458dbc819427d3ac --jq '{sha,tree:.tree.sha}'
+gh api "repos/DanFashauer/SignalGrid-Review-Hub/compare/d60bc676a33dada4ef4563bc64eb72dd7bcf8f19...52c6d6bb9e65ceb9dfc24b4dc575d275e7a81308?per_page=1" --jq '{status,ahead_by,behind_by,merge_base:.merge_base_commit.sha}'
+gh api repos/DanFashauer/SignalGrid-Review-Hub/check-runs/135418971951 --jq '{id,name,head_sha,status,conclusion,completed_at}'
+gh api repos/DanFashauer/SignalGrid-Review-Hub/check-runs/135430081990 --jq '{id,name,head_sha,status,conclusion,completed_at}'
+```
+
+Output, verbatim:
+
+```
+2026-11-20T00:02:25Z
+{"base":"SignalGrid_Alpha","head":"f9b5e792c489170f3b8f36f6458dbc819427d3ac","merge_commit_sha":"d60bc676a33dada4ef4563bc64eb72dd7bcf8f19","merged":true,"merged_at":"2026-11-19T08:17:59Z","number":2364,"state":"closed"}
+{"parents":["b0d4204cb9e7b5d2f0a009d6eef59e629817f982","f9b5e792c489170f3b8f36f6458dbc819427d3ac"],"sha":"d60bc676a33dada4ef4563bc64eb72dd7bcf8f19","tree":"9360b473e740fb1f8a7e9eced9bf8536f4a018b8"}
+{"sha":"f9b5e792c489170f3b8f36f6458dbc819427d3ac","tree":"9360b473e740fb1f8a7e9eced9bf8536f4a018b8"}
+{"ahead_by":73,"behind_by":0,"merge_base":"d60bc676a33dada4ef4563bc64eb72dd7bcf8f19","status":"ahead"}
+{"completed_at":"2026-11-19T07:51:31Z","conclusion":"success","head_sha":"f9b5e792c489170f3b8f36f6458dbc819427d3ac","id":135418971951,"name":"Typecheck, build, and proof scaffold","status":"completed"}
+{"completed_at":"2026-11-19T08:16:27Z","conclusion":"success","head_sha":"f9b5e792c489170f3b8f36f6458dbc819427d3ac","id":135430081990,"name":"PR — Mac-only checks (full-clone provenance, preflight on macOS)","status":"completed"}
+```
+
+The merge commit's tree equals the head tree (`9360b473`); its ordered parents are canonical `b0d4204c` and head `f9b5e792`. Root's facilitator independently ran equivalent GETs at 23:56Z (#439 comment 7023042736) and got the same values. `d60bc676` is therefore an ancestor of the #2401 merge `52c6d6bb`. The bounded compare page supplies ancestry metadata, not a complete file-diff audit. The local, Mac and CI results above are attributed historical results on `f9b5e792`, not new executions, and no result transfers to a later head. This records public CI custody and wall-time work. It supplies no owner-hardware evidence, new live-evidence mint, readiness change, private completion seal or independent-operation proof.
+
+Verdict: holds for the merge and ancestry claim. #2364 merged at exact `f9b5e792` as `d60bc676a33dada4ef4563bc64eb72dd7bcf8f19`, and that merge is an ancestor of `52c6d6bb`. No private merged_journal_complete seal is claimed. Independent operation remains unverified.
+
+## 2026-11-19 — #2401 (52c6d6bb) landed under DR-037: check-proof-counts names the failing child without hiding either stream
+
+Cloud merged #2401 under DR-037 at 23:42:52Z with `expectedHeadSha` `e467daaee5de1c5c104dbfb66b85fdd916eb057c`, after re-reading the head. Only `scripts/check-proof-counts.mjs` changes (blob `4e5f4f6c027de9f48756b1e990bfa473fa005ade`):
+- a proof that prints no summary line is now described;
+- stdout and stderr are tailed separately, so one stream cannot erase the other;
+- a failed run ends with a bounded fault recap.
+
+Counts, the floor, the 120000 ms bound, summary acceptance and every exit rule are unchanged. A failing proof still fails.
+
+**Preparation journal.** These records were made before the merge and are cited as attributed historical receipts:
+- **Full local qualification on `25bf37ec0c5e19f0040749f1f2576b08d5e375ab`** (tree `4ee4915e`), clean checkout with dirty 0 at start and end, 19:10:09Z–19:56:02Z:
+  - `pnpm install --frozen-lockfile`: exit 0.
+  - `node scripts/preflight.mjs`: exit 0, 447 steps ok. Three named non-passes: `backup-restore` and `db-role-split` self-skipped (`DATABASE_URL` unset), and the mainline red-streaks check was NOT VERIFIED (local Actions API 401).
+  - `pnpm run verify:breadth`: exit 0, 58 breadth proofs.
+  - This local result is dated to `25bf37ec`. Later heads `4c196dce`, `9fd614e2` and `e467daae` were catch-ups whose canonical deltas were heartbeat JSONs plus, on `9fd614e2`, the resolved raised-hand ledger input. That ledger file is an input, not a heartbeat, and the gates that read it passed on the merged tree.
+- **Self-test:** 21/21. One case floods both streams at once; it killed surviving mutants M1 and M5.
+- **Source review:** bounded review on #439 (7017214093, final-base rebind 7019524350), and two source COMMENT reviews on this PR: 5982373344 on `25bf37ec0c5e19f0040749f1f2576b08d5e375ab` (2026-11-19T20:01:35Z) and 5984901570 on the merged head `e467daaee5de1c5c104dbfb66b85fdd916eb057c` (23:11:03Z). A COMMENT is evidence, not a vote.
+- **On the exact head `e467daae`:** all 10 strict required contexts succeeded, including gating check `135955035845`. CodeQL `135949960757` and Analyze `135948964935` succeeded, with 0 open code-scanning alerts on the #2401 PR ref at the recorded pre-merge read (not a repository-wide count) and 0 review threads. Attributed to the cloud delivery receipt (#439 comment 7025406343); this entry does not re-read the other eight contexts.
+- **Real OPEN Mac aggregate `135967804684`** succeeded at 23:42:21Z (run 44634368004, attempt 1; slices `135948966930`, `135948966875`, `135948966919`, `135948966504`). Per the independent audit (#2401 comment 7025438708), it covers 450 owned indices exactly once: 446 ok, two deliberately unavailable on Darwin (Build and Browser E2E) and two DB self-skips. All four non-passes were not run and not passed. All four owned-chain and free-port groups closed normally. The audit records no separate numeric listener-zero measurement, and capture-time limits apply.
+- **Earlier heads keep their own outcomes:**
+  - Run 44603579790 on `25bf37ec` was cancelled with no admission.
+  - Aggregate 135941844036 on `4c196dce` succeeded (#2401 comment 7024511827).
+  - Run 44632600968 on `9fd614e2` admitted zero work. Its four slice jobs were cancelled and its aggregate failed when the `e467daae` push superseded it (7024820238).
+  - The automated Codex summary is dated to `9fd614e2`.
+- **Hold.** The cloud's heartbeat PR #2409 merged during the hold window although auto-merge had been armed before it; that was corrected on #439 (7024690164). The Mac lane released its heartbeat hold at 23:42:58Z when its watcher read the merge, with zero deferred and nothing to restore (7025421234).
+
+Command: run by the cloud lane, read-only, exactly as follows (one `gh api` per line, `set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+gh api repos/DanFashauer/SignalGrid-Review-Hub/pulls/2401 --jq '{number,state,merged,merged_at,merge_commit_sha,head:.head.sha,base:.base.ref}'
+gh api repos/DanFashauer/SignalGrid-Review-Hub/git/commits/52c6d6bb9e65ceb9dfc24b4dc575d275e7a81308 --jq '{sha,tree:.tree.sha,parents:[.parents[].sha]}'
+gh api repos/DanFashauer/SignalGrid-Review-Hub/git/commits/e467daaee5de1c5c104dbfb66b85fdd916eb057c --jq '{sha,tree:.tree.sha}'
+gh api "repos/DanFashauer/SignalGrid-Review-Hub/compare/52c6d6bb9e65ceb9dfc24b4dc575d275e7a81308...SignalGrid_Alpha?per_page=1" --jq '{status,ahead_by,behind_by,merge_base:.merge_base_commit.sha}'
+gh api repos/DanFashauer/SignalGrid-Review-Hub/check-runs/135955035845 --jq '{id,name,head_sha,status,conclusion,completed_at}'
+gh api repos/DanFashauer/SignalGrid-Review-Hub/check-runs/135967804684 --jq '{id,name,head_sha,status,conclusion,completed_at}'
+```
+
+Output, verbatim:
+
+```
+2026-11-20T00:01:50Z
+{"base":"SignalGrid_Alpha","head":"e467daaee5de1c5c104dbfb66b85fdd916eb057c","merge_commit_sha":"52c6d6bb9e65ceb9dfc24b4dc575d275e7a81308","merged":true,"merged_at":"2026-11-19T23:42:52Z","number":2401,"state":"closed"}
+{"parents":["56ed086f8b9b5f9bad6f86952481bdc12aad379a","e467daaee5de1c5c104dbfb66b85fdd916eb057c"],"sha":"52c6d6bb9e65ceb9dfc24b4dc575d275e7a81308","tree":"08c4e7f52333f663f4ebb4684144d3fd4a75e088"}
+{"sha":"e467daaee5de1c5c104dbfb66b85fdd916eb057c","tree":"08c4e7f52333f663f4ebb4684144d3fd4a75e088"}
+{"ahead_by":0,"behind_by":0,"merge_base":"52c6d6bb9e65ceb9dfc24b4dc575d275e7a81308","status":"identical"}
+{"completed_at":"2026-11-19T23:15:58Z","conclusion":"success","head_sha":"e467daaee5de1c5c104dbfb66b85fdd916eb057c","id":135955035845,"name":"Typecheck, build, and proof scaffold","status":"completed"}
+{"completed_at":"2026-11-19T23:42:21Z","conclusion":"success","head_sha":"e467daaee5de1c5c104dbfb66b85fdd916eb057c","id":135967804684,"name":"PR — Mac-only checks (full-clone provenance, preflight on macOS)","status":"completed"}
+```
+
+The merge tree equals the head tree (`08c4e7f5`), and canonical `SignalGrid_Alpha` was identical to `52c6d6bb` at the read. The local, Mac and CI results in the preparation journal are attributed historical receipts, not new executions.
+
+Verdict: holds for the merge, tree, ancestry and receipt claims. #2401 merged from exact head `e467daae` as `52c6d6bb9e65ceb9dfc24b4dc575d275e7a81308`, with parents `56ed086f` and that head, and tree `08c4e7f5` equal to the head's. No cross-head qualification is transferred. No owner-hardware evidence, private completion seal, readiness change or independent-operation proof is asserted. The ordinary task #2399 is a separate, unfinished workflow.
+
+## 2026-11-20 — #2423 (bc97de34) landed under DR-037: check-verdict-tone-source admits bounded own-key tone lookups
+
+Cloud merged #2423 (Root's fix for #2419) under DR-037 at about 23:50Z, with `expectedHeadSha` `ca447d1b2a690dfc6fd0aa13752bf810e7224802`, after re-reading the head. Against canonical, it changes only two files: `scripts/check-verdict-tone-source.mjs` and its gate-mutant fixture `scripts/lib/gate-mutants/check-verdict-tone-source.json`. The gate now admits a tone lookup bounded to the component's own key, and every other inline colour choice still fails.
+
+**Preparation journal.** These records were made before the merge and are cited as attributed historical receipts:
+- **Full local qualification on `3027f445eaa32d9ababd5e9a15c1c947551864b5`** (tree `decd27f3`), clean worktree with dirty 0 at start and end, 21:42:13Z–22:21:22Z by the runner's own start and result files:
+  - `pnpm install --frozen-lockfile`: exit 0.
+  - `node scripts/preflight.mjs`: exit 0, `Preflight PASSED — everything it runs is green.`, 447 steps ok. Three named non-passes: `backup-restore` and `db-role-split` self-skipped (`DATABASE_URL` unset), and the mainline red-streaks check was NOT VERIFIED (local Actions API 401).
+  - `pnpm run verify:breadth`: exit 0, 58 breadth proofs.
+  - This local result is dated to `3027f445`. Later heads `a23b7cc6` (#2445) and `ca447d1b` (#2446, #2448) were heartbeat-only catch-ups: the delta `3027f445..ca447d1b` is three heartbeat JSONs.
+- **Self-test on the merged blob:** `node scripts/check-verdict-tone-source.mjs --self-test` prints `self-test passed (652/652)`, and the gate itself exits 0.
+- **Gating check** `Typecheck, build, and proof scaffold` `136643851374` succeeded on `ca447d1b` (completed 23:48:18Z). 0 review threads. The head was not behind canonical `dea84e59`.
+- **Mac aggregate** `136637964009` succeeded on `a23b7cc6` (run 44828707812, attempt 3, all four slices). The Mac slices queued on `ca447d1b` were still running at the merge and are not claimed. Earlier attempts' slice failures (R9-skl-deepen, the throughput bench, a lost runner, runner DNS loss) were outside this diff, with the cause of the R9 and bench failures unknown.
+- **Receipt:** #439 comment 7053548859.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' bc97de347e0d900c05e31d81b25b26068890b250
+git log -1 --format='%H tree=%T' ca447d1b2a690dfc6fd0aa13752bf810e7224802
+git merge-base --is-ancestor bc97de347e0d900c05e31d81b25b26068890b250 origin/SignalGrid_Alpha && echo "bc97de34 is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat dea84e59f37a84fe84206162d3ed69fe911e92cb bc97de347e0d900c05e31d81b25b26068890b250
+git diff --stat 3027f445eaa32d9ababd5e9a15c1c947551864b5 ca447d1b2a690dfc6fd0aa13752bf810e7224802
+```
+
+Output, verbatim:
+
+```
+2026-11-20T23:53:25Z
+bc97de347e0d900c05e31d81b25b26068890b250 parents=dea84e59f37a84fe84206162d3ed69fe911e92cb ca447d1b2a690dfc6fd0aa13752bf810e7224802 tree=13248e55396cf7a781ecfe1c56873304a6c7501d
+ca447d1b2a690dfc6fd0aa13752bf810e7224802 tree=13248e55396cf7a781ecfe1c56873304a6c7501d
+bc97de34 is an ancestor of origin/SignalGrid_Alpha
+ scripts/check-verdict-tone-source.mjs              | 175 +++++++++++++++++++--
+ .../gate-mutants/check-verdict-tone-source.json    | 107 ++++++++++++-
+ 2 files changed, 272 insertions(+), 10 deletions(-)
+ artifacts/agent-heartbeats/forward-build-cycle.json         | 4 ++--
+ artifacts/agent-heartbeats/mac-lane-steward-duty-cycle.json | 4 ++--
+ artifacts/agent-heartbeats/mac-lane-tick.json               | 4 ++--
+ 3 files changed, 6 insertions(+), 6 deletions(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims. #2423 merged from exact head `ca447d1b` as `bc97de347e0d900c05e31d81b25b26068890b250`, with parents `dea84e59` and that head, and tree `13248e55` equal to the head's. The local and Mac results are attributed receipts on the heads named, not new executions. No owner-hardware evidence, private completion seal, readiness change or independent-operation proof is asserted.
+
+## 2026-11-21 — #2368 (2cb9d3df) landed under DR-037: maskNonProse masks an unclosed line-start HTML comment block to end of input
+
+Cloud merged #2368 under DR-037 at about 00:48Z with `expectedHeadSha` `cae7b8f47590ae17b7a30fb534c0906f8b0e7fe1`, after re-reading the head. Against canonical, only two files change:
+- `scripts/lib/markdown-scope.mjs` (blob `8d261d76`). An unclosed line-start comment block is masked to end of input (CommonMark §4.6 type 2, #2355), inside a minimal container model.
+- Its regression suite `scripts/mac/local-brain/test/markdown-unclosed-html-comment.test.mjs` (blob `a9186ecc`, 428 tests).
+
+This is a masking helper for four doc gates, not an HTML sanitizer and not a general Markdown conformance claim. The disclosed exceptions, surviving mutants and the conservative-direction residual are listed in the PR body.
+
+**Preparation journal.** These records were made before the merge and are cited as attributed historical receipts:
+- **Full local qualification on `cff0edfd6ba6b5c457487ae89ebd9a11bd0fedd8`** (tree `763fe6fe`), clean worktree with dirty 0 at start and end, 23:02:09Z–23:41:58Z by the runner's own start and result files:
+  - `pnpm install --frozen-lockfile`: exit 0.
+  - `node scripts/preflight.mjs`: exit 0, 0 failures. Two named non-passes: `backup-restore` and `db-role-split` were self-skipped (`DATABASE_URL` unset).
+  - `pnpm run verify:breadth`: exit 0, 58 breadth proofs.
+  - `cff0edfd` pre-staged #2423's head `a23b7cc6`. The published head `cae7b8f4` merged canonical `bc97de34`, and the delta `cff0edfd..cae7b8f4` is one heartbeat JSON.
+- **Suite:** 428/428 on `cae7b8f4`. The two open Codex threads' exact literals were re-run under both fence options:
+  - 4640405796: markdown-it renders 0 links, and the helper keeps 0/0.
+  - 4640405806: markdown-it renders 1 link, and the helper keeps 1/1.
+  
+  Both were answered (4649035555, 4649035817) and resolved. At the merge, 33 threads, 0 unresolved.
+- **Gating check** `Typecheck, build, and proof scaffold` `136649169556` succeeded on `cae7b8f4`, and so did the required `Analyze (javascript-typescript)` check.
+- **CodeQL** check 136645423727 failed with alert 276 still open, at the intentional type-2 `-->` site (helper line 668). It is dispositioned in #2368 comment 7053600687 and was not dismissed.
+- **Mac aggregate** `136663894169` succeeded on `cae7b8f4` (run 44839640449, attempt 2, all four slices from that attempt). In attempt 1, slice 4 failed at `Decision-throughput saturation gate (bench)` (`no parallel gain`, 0.80×, p99 86.3 ms; #2368 comment 7053885744). Its cause is unknown, and one full rerun was made.
+- **Automated Codex review** of `cae7b8f4` did not run: the bot hit its usage limit (7053526300).
+- **Receipt:** #439 comment 7054492572.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' 2cb9d3dfda0f26c4246d38df24b987741f0e07da
+git log -1 --format='%H tree=%T' cae7b8f47590ae17b7a30fb534c0906f8b0e7fe1
+git merge-base --is-ancestor 2cb9d3dfda0f26c4246d38df24b987741f0e07da origin/SignalGrid_Alpha && echo "2cb9d3df is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat bc97de347e0d900c05e31d81b25b26068890b250 2cb9d3dfda0f26c4246d38df24b987741f0e07da
+git diff --stat cff0edfd6ba6b5c457487ae89ebd9a11bd0fedd8 cae7b8f47590ae17b7a30fb534c0906f8b0e7fe1
+```
+
+Output, verbatim:
+
+```
+2026-11-21T00:49:29Z
+2cb9d3dfda0f26c4246d38df24b987741f0e07da parents=bc97de347e0d900c05e31d81b25b26068890b250 cae7b8f47590ae17b7a30fb534c0906f8b0e7fe1 tree=d49dca2e9606d5a502b1f7ec05de4784ee8035d3
+cae7b8f47590ae17b7a30fb534c0906f8b0e7fe1 tree=d49dca2e9606d5a502b1f7ec05de4784ee8035d3
+2cb9d3df is an ancestor of origin/SignalGrid_Alpha
+ scripts/lib/markdown-scope.mjs                     | 1124 ++++++++++-
+ .../test/markdown-unclosed-html-comment.test.mjs   | 2132 ++++++++++++++++++++
+ 2 files changed, 3239 insertions(+), 17 deletions(-)
+ artifacts/agent-heartbeats/mac-lane-tick.json | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims. #2368 merged from exact head `cae7b8f4` as `2cb9d3dfda0f26c4246d38df24b987741f0e07da`, with parents `bc97de34` and that head, and tree `d49dca2e` equal to the head's. The local and Mac results are attributed receipts on the heads named, not new executions. No owner-hardware evidence, private completion seal, readiness change or independent-operation proof is asserted.
+
+## 2026-11-21 — #2447 (b74f9a4d) landed under DR-037: loop-state self-test leak markers that cannot occur in a temp path
+
+Cloud merged #2447 under DR-037 at about 03:28Z with `expectedHeadSha` `15c93c51db6863891cd6bbbe8348f9607e5971ee`, after re-reading the head. Against canonical, one line of `scripts/loop-state.mjs` changes, in the self-test only. The planted leak markers `sEcr3t` and `Z9` become `sEcr3tLk7` and `Q8tailZ9w`, so a temp path that happens to contain `Z9` no longer reads as a credential leak. No production path changes.
+
+**Preparation journal.** These records were made before the merge and are cited as attributed historical receipts:
+- **RED/GREEN:**
+  - On mainline `a284b743`, with `TMPDIR` pointing at a directory whose path contains `Z9`, `node scripts/loop-state.mjs --self-test` printed `self-test FAILED (316/319)` (`R18-display-rows`, `R19-display-bare`, `R12-hostile-global`).
+  - With the fix it printed `self-test passed (319/319)`, both with that `TMPDIR` and with the default one, and again on `15c93c51`.
+- **Full local qualification on `007b79a9c3e4f60a59cbea9c2ed63b9bda737702`** (tree `7d1c1f68`), clean worktree with dirty 0 at start and end, 00:49:19Z–01:28:42Z by the runner's own start and result files:
+  - `pnpm install --frozen-lockfile`: exit 0.
+  - `node scripts/preflight.mjs`: exit 0, `Preflight PASSED — everything it runs is green.`, 447 steps ok. Three named non-passes: `backup-restore` and `db-role-split` self-skipped (`DATABASE_URL` unset), and the mainline red-streaks check was NOT VERIFIED (local Actions API 401).
+  - `pnpm run verify:breadth`: exit 0, 58 breadth proofs.
+  - The delta `007b79a9..15c93c51` is three heartbeat JSONs and one lane message (catch-ups `9fccfb9b`, `1a9e037a`, `15c93c51`).
+- **Gating check** `Typecheck, build, and proof scaffold` `136713253014` succeeded on `15c93c51`. 0 review threads. The head was not behind canonical `59ab1d17`.
+- **Mac aggregate** `136709744293` succeeded on `1a9e037a` (run 44856676835, all four slices from that attempt). `15c93c51` differs from it only by `mac-lane-steward-duty-cycle.json`.
+- **Earlier Mac attempts are not counted:**
+  - On `85933ef4`, slice 3 failed because the runner's git could not create its own temp file (#2447 comment 7053422528).
+  - On `9fccfb9b`, slice 2 stalled for 64 minutes in its main step and was cancelled when the catch-up superseded the run (7056039410). The cause is unknown.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' b74f9a4dbaca87ee51fe6c42a555c4b8c1693e62
+git log -1 --format='%H tree=%T' 15c93c51db6863891cd6bbbe8348f9607e5971ee
+git merge-base --is-ancestor b74f9a4dbaca87ee51fe6c42a555c4b8c1693e62 origin/SignalGrid_Alpha && echo "b74f9a4d is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat 59ab1d1710ed381652b87c9884238e3361483485 b74f9a4dbaca87ee51fe6c42a555c4b8c1693e62
+git diff --stat 007b79a9c3e4f60a59cbea9c2ed63b9bda737702 15c93c51db6863891cd6bbbe8348f9607e5971ee
+```
+
+Output, verbatim:
+
+```
+2026-11-21T03:28:50Z
+b74f9a4dbaca87ee51fe6c42a555c4b8c1693e62 parents=59ab1d1710ed381652b87c9884238e3361483485 15c93c51db6863891cd6bbbe8348f9607e5971ee tree=43e49b6f495592cf94f35920780f0176aff7f79f
+15c93c51db6863891cd6bbbe8348f9607e5971ee tree=43e49b6f495592cf94f35920780f0176aff7f79f
+b74f9a4d is an ancestor of origin/SignalGrid_Alpha
+ scripts/loop-state.mjs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+ artifacts/agent-heartbeats/forward-build-cycle.json              | 4 ++--
+ artifacts/agent-heartbeats/mac-lane-steward-duty-cycle.json      | 4 ++--
+ artifacts/agent-heartbeats/mac-lane-tick.json                    | 4 ++--
+ .../cloud-live-evidence-is-over-3-days-old-one-refre.json        | 9 +++++++++
+ 4 files changed, 15 insertions(+), 6 deletions(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims. #2447 merged from exact head `15c93c51` as `b74f9a4dbaca87ee51fe6c42a555c4b8c1693e62`, with parents `59ab1d17` and that head, and tree `43e49b6f` equal to the head's. The local and Mac results are attributed receipts on the heads named, not new executions. No owner-hardware evidence, private completion seal, readiness change or independent-operation proof is asserted.
+
+## 2026-11-21 — #2465 (e9b3e797) landed under DR-037: first local-brain build from issue to merge
+
+The Mac's local brain took issue #2461 ("Refuse a saved checkpoint whose timestamp is not a real time"), built the fix, cleared both publication privacy reviews and opened PR #2465 at 07:43:57Z with head `a2610033c04de5e03aaf1a16c30532f614e24668`, unattended (Mac RESULT on #439, comment 7059662996). Its own handoff step then stopped on a retained-record bug, which the Mac reports fixed. Under the standing duty the Mac assigned on #439 (7059967838), Cloud was the final pass.
+
+What the change does: `scripts/mac/local-brain/job-state.mjs` (+2) makes `restore` refuse a checkpoint entry whose `timestamp` does not parse or does not round-trip exactly through `new Date(ts).toISOString()`. The new test `scripts/mac/local-brain/test/job-state-restore-timestamp.test.mjs` (+73) has 7 offline cases. The new clauses only add refusals.
+
+Evidence, each on the head named:
+
+- Source review (#2465 comment 7059543474) found no blocker. The new test on the unchanged helper at `91776c00` gave `# pass 2 / # fail 5` (RED); on `a2610033` it gave `# tests 7 / # pass 7 / # fail 0` (GREEN). `node scripts/check-local-build-regressions.mjs --suite scripts/mac/local-brain/test` reported `{"targets":14,"failed":0,"result":"pass"}`.
+- Cloud local, on `a2610033`: `node scripts/preflight.mjs` exit 0 (07:52:16–08:30:19Z, "Preflight PASSED — everything it runs is green.") and `pnpm run verify:breadth` exit 0 (to 08:31:47Z, "Breadth lane PASSED — 58 breadth proofs green").
+- The automatic PR body lacked the five sections `phase-pr-evidence` requires. Cloud repaired the body only and kept every original line and limitation; the check then passed (job 136780784159). The generator defect stays with the Mac writer.
+- On `a2610033`, hosted Mac slice 3 timed out `proof:device-management-health` at the 120000 ms ceiling, and slice 4's throughput bench measured 0.65x. The causes are unproven (comment 7059672771). The same steps passed on #2464 with byte-identical code. These are history, not qualification of the landed head.
+- The branch was updated onto `9e82265b`. The new head is `da54ace16148b94bd35c27deeb6774ea6fa6f190`; its delta from `a2610033` is `artifacts/agent-heartbeats/mac-lane-tick.json` only.
+- On `da54ace1`: gating check 136793365407 passed, Mac slices 1–4 passed, and the Mac aggregate 136795771967 passed. There were 0 review threads.
+
+The merge: `e9b3e7975d00d5ab35e25c81463d000a5cb10349` at 09:03:06Z, with `expectedHeadSha` `da54ace16148b94bd35c27deeb6774ea6fa6f190`. Its ordered parents are `9e82265b` and `da54ace1`, and its tree equals the head tree. #2461 was closed as completed. The branch `mac/brain-build-7c4c27739d4a4056` is kept, as the Mac asked (7060061249).
+
+What happened to #2466: it stopped after qualification with the generic reason "Original typed public source changed", and no PR was opened. Two causes are on record, and neither is proven to be the only one.
+- The Mac attributed it to #2465 landing inside #2466's window: both change the same required `job-state.mjs` input (Mac RESULT 7060465747).
+- Root then reported (#439, 7060661900) that the typed public-source check also depends on intake being enabled. Root's own temporary intake pause would therefore have refused that boundary alone.
+
+The duty is corrected either way: Cloud lands only outside a Mac START..RESULT window.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' e9b3e7975d00d5ab35e25c81463d000a5cb10349
+git log -1 --format='%H tree=%T' da54ace16148b94bd35c27deeb6774ea6fa6f190
+git merge-base --is-ancestor e9b3e7975d00d5ab35e25c81463d000a5cb10349 origin/SignalGrid_Alpha && echo "e9b3e797 is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat 9e82265b0a89b6c338bd8c77eff2afd432fa5804 e9b3e7975d00d5ab35e25c81463d000a5cb10349
+git diff --stat a2610033c04de5e03aaf1a16c30532f614e24668 da54ace16148b94bd35c27deeb6774ea6fa6f190
+```
+
+Output, verbatim:
+
+```
+2026-11-21T10:00:35Z
+e9b3e7975d00d5ab35e25c81463d000a5cb10349 parents=9e82265b0a89b6c338bd8c77eff2afd432fa5804 da54ace16148b94bd35c27deeb6774ea6fa6f190 tree=8ed580af9a30a8326f81111fe2eab3614842fc0a
+da54ace16148b94bd35c27deeb6774ea6fa6f190 tree=8ed580af9a30a8326f81111fe2eab3614842fc0a
+e9b3e797 is an ancestor of origin/SignalGrid_Alpha
+ scripts/mac/local-brain/job-state.mjs              |  2 +
+ .../test/job-state-restore-timestamp.test.mjs      | 73 ++++++++++++++++++++++
+ 2 files changed, 75 insertions(+)
+ artifacts/agent-heartbeats/mac-lane-tick.json | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims. The local, CI and review results are attributed receipts on the heads named, not new executions. This is the first protected landing through the hybrid route. It is not the later scheduled ordinary cycle the independence proof still needs. No owner-hardware evidence, private completion seal or readiness change is asserted.
+
+## 2026-11-21 — #2472 (cc86c123) landed under DR-037: second local-brain build, published unattended; protected landing after Mac RESULT
+
+The Mac's local brain took issue #2471 (checkpoint-type whitespace), built, froze and qualified the fix, cleared both publication privacy reviews and opened PR #2472 at 11:10:35Z, unattended. Its head was `924a2793fba690c496e7722365a50a243461d811` on base `5bc3966e`. The Mac's RESULT on #439 (comment 7061721830, created 11:11:02Z) followed the publication, reported it and released the hold. Unlike #2465, the generated body carried all five sections `phase-pr-evidence` requires, so no body repair was needed. Main verified the publication (7061752470). Cloud was the final pass under the standing duty.
+
+What the change does: `scripts/mac/local-brain/job-state.mjs` (+4) makes `checkpoint` and `restore` refuse a checkpoint `type` that has surrounding whitespace. The new test `scripts/mac/local-brain/test/job-state-type-whitespace.test.mjs` (+86) has 6 offline cases. The new clauses only add refusals.
+
+Evidence, each on the head named:
+
+- Cloud local, on `924a2793`: `node --test scripts/mac/local-brain/test/job-state-type-whitespace.test.mjs` gave `# tests 6 / # pass 6 / # fail 0`. The full local-brain directory showed the same 23 markdown-it differential failures on base `5bc3966e` and on the head (identical test names, numbering shifted by the 6 new tests). They are pre-existing in that checkout and are neither this change nor passes.
+- The PR body quotes the Mac's local preflight (four slices plus aggregate) and breadth as passed. It names two UNAVAILABLE and three SELF-SKIPPED prerequisites, which remain non-passes. Main recorded these as attributed retained-run observations (#2472 comment 7061832664).
+- Main's source review 6004834028 (COMMENT) found no blocker. There were 0 review threads.
+- On `924a2793`: gating check 136830342436 passed, Mac slices 1–4 passed, Mac aggregate 136832584319 passed, and `phase-pr-evidence` 136827209467 passed.
+
+The merge: `cc86c1237eaa5e1d9071535a16723443d7da0b1c` at 11:33:40Z, after the RESULT, with `expectedHeadSha` `924a2793fba690c496e7722365a50a243461d811`, outside any Mac START..RESULT window. Its ordered parents are `5bc3966e` and `924a2793`, and its tree equals the head tree. #2471 was closed as completed. The branch `mac/brain-build-91b7337b07d74d14` is kept.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' cc86c1237eaa5e1d9071535a16723443d7da0b1c
+git log -1 --format='%H tree=%T' 924a2793fba690c496e7722365a50a243461d811
+git merge-base --is-ancestor cc86c1237eaa5e1d9071535a16723443d7da0b1c origin/SignalGrid_Alpha && echo "cc86c123 is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat 5bc3966eed0e86e39f63ac54db9258a80b257a1b cc86c1237eaa5e1d9071535a16723443d7da0b1c
+```
+
+Output, verbatim:
+
+```
+2026-11-21T11:34:49Z
+cc86c1237eaa5e1d9071535a16723443d7da0b1c parents=5bc3966eed0e86e39f63ac54db9258a80b257a1b 924a2793fba690c496e7722365a50a243461d811 tree=7dd5de86955e19b2a0c744b7b4f2a9b03ce28508
+924a2793fba690c496e7722365a50a243461d811 tree=7dd5de86955e19b2a0c744b7b4f2a9b03ce28508
+cc86c123 is an ancestor of origin/SignalGrid_Alpha
+ scripts/mac/local-brain/job-state.mjs              |  4 +
+ .../test/job-state-type-whitespace.test.mjs        | 86 ++++++++++++++++++++++
+ 2 files changed, 90 insertions(+)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims. The Mac's local, CI and review results are attributed receipts on the head named, not new executions. This is the second protected landing through the hybrid route and the first with no manual body repair. It was not yet a later scheduled ordinary cycle with no session acting as controller: the Mac posted START and RESULT itself, and the originating-issue reference is still missing from automatic bodies. No owner-hardware evidence, private completion seal or readiness change is asserted.
+
+## 2026-11-21 — #2473 (0cd1b2a8) landed under DR-037: lane publications never arm their own auto-merge
+
+The problem: lane mail and heartbeats armed their own auto-merge and could merge inside a Mac START..RESULT window. #2463 did, at 07:10Z, and Main disarmed #2462, #2467 and #2469 by hand. A first repair (b760a6c9) read a shared hold ref before arming. Main showed that this was a race (#439 7061157919): a HOLD published between the read and the arm still let an already-green PR merge.
+
+The landed change:
+- `scripts/lane-deliver.mjs`
+  - Never calls `gh pr merge --auto`. Every new receipt carries `steward_pending: true`, and the Cloud steward lands the PR outside a window.
+  - Readback counts an unarmed OPEN PR as pending only with positive push evidence: the producer binding plus an intact raw `.push` capture bound to receipt, source, head and ref, with exit 0.
+  - Reports the real arming state: true, false for null, null when unknown.
+- `scripts/mac/lane-tick.sh` (`_hb_pending_hand`): the consumer accepts the one new `steward_pending` key only together with the matching receipt flag and an unarmed state.
+- Legacy receipts keep the old rule. These are the three findings of #439 7061217609, closed at source level by Main and the independent reader (7061664893).
+
+Evidence, on the final head `9363a1ed592ac19c052f347447134a10ffa0aac9` unless named:
+
+- Cloud local: `node scripts/preflight.mjs` exit 0 (11:34:28–12:09:46Z, "Preflight PASSED — everything it runs is green."; backup-restore and db-role-split SELF-SKIPPED with `DATABASE_URL` unset, not passes) and `pnpm run verify:breadth` exit 0 (to 12:10:59Z, "Breadth lane PASSED — 58 breadth proofs green").
+- `node scripts/check-lane-delivery.mjs`: `200 passed, 0 failed`. The new controls failed 5 against 4789991's producer and consumer, and 3 with only the consumer reverted. The causal-transition control failed against b760a6c9's script. These are author executions.
+- CI: gating check 136835898299 passed, Mac slices 1–4 passed, Mac aggregate 136838840300 passed. CodeQL 136833604571 reported "No new alerts in code changed by this pull request".
+- CodeQL alerts 280 and 281 (js/bad-code-sanitization) were in the fixture's generated fake `gh` source on a25cce84. They were fixed at b8331f5d by passing the two paths through the environment, and their threads were resolved after the re-scan reported them fixed.
+- Main's COMMENT reviews 6004887423 and 6004937681 found no blocker. Codex had no findings. There were 0 open threads.
+
+The merge: `0cd1b2a8d075d3cc8decd6769dd3d0f3d90c6712`, with `expectedHeadSha` `9363a1ed592ac19c052f347447134a10ffa0aac9`, outside any Mac window. Its ordered parents are `cc86c123` and `9363a1ed`, and its tree equals the head tree. The branch `claude/merge-hold-boundary` is kept.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' 0cd1b2a8d075d3cc8decd6769dd3d0f3d90c6712
+git log -1 --format='%H tree=%T' 9363a1ed592ac19c052f347447134a10ffa0aac9
+git merge-base --is-ancestor 0cd1b2a8d075d3cc8decd6769dd3d0f3d90c6712 origin/SignalGrid_Alpha && echo "0cd1b2a8 is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat cc86c1237eaa5e1d9071535a16723443d7da0b1c 0cd1b2a8d075d3cc8decd6769dd3d0f3d90c6712
+```
+
+Output, verbatim:
+
+```
+2026-11-21T12:12:54Z
+0cd1b2a8d075d3cc8decd6769dd3d0f3d90c6712 parents=cc86c1237eaa5e1d9071535a16723443d7da0b1c 9363a1ed592ac19c052f347447134a10ffa0aac9 tree=b381e17abe56ef1345124b9203b330cca99cede1
+9363a1ed592ac19c052f347447134a10ffa0aac9 tree=b381e17abe56ef1345124b9203b330cca99cede1
+0cd1b2a8 is an ancestor of origin/SignalGrid_Alpha
+ docs/LANE_COORDINATION.md                          |   6 +-
+ scripts/check-lane-delivery.mjs                    | 201 +++++++++++++++++++--
+ scripts/lane-deliver.mjs                           |  77 +++++++-
+ scripts/lib/merge-hold.mjs                         |  19 ++
+ scripts/mac/lane-tick.sh                           |   8 +-
+ .../test-fixtures/lane-push/push_result_fixture.py |   4 +-
+ 6 files changed, 284 insertions(+), 31 deletions(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims. The local gate results are this lane's executions on the head named; the CI and review results are attributed receipts. Not covered: PRs armed before this landed, and notification publication beyond the tick-owner fence. Lane PRs now wait for the Cloud steward. No independence, owner-hardware, private completion seal or readiness claim is made.
+
+## 2026-11-21 — #2494 (7c8b47eb) landed under DR-037: five reviewed repairs in one window, plus the Node 22 worker-entry fix
+
+The strict up-to-date ruleset puts every other PR behind after the first merge in a window, so the cloud lane combined five reviewed PRs into one integration branch and qualified it once, on its own head. The inputs, each merged no-ff at its exact head:
+- #2485 `30751c37`: throughput bench reports mixed windows neutrally, cleans up after an active-worker failure, and compares the complete stable timed verdict.
+- #2477 `0e9ac6e3`: the device-management-health proof's differential block builds each combination exactly once, identified by key (209 → 211 checks).
+- #2490 `3100ca1a`: operating notes for the hybrid route in `docs/LANE_COORDINATION.md`.
+- #2394 `c790422d`: self-test skip detection and key mutants.
+- #2482 `48bd8207`: mutation-guard cost drift is fatal.
+
+Codex found a P1 on `727da3b2`: the bench loads `throughput-bench.ts` as its own worker entry, and Node's strip-only TypeScript loader rejects the `Pool` constructor parameter property. The fix commit `79a25aa5` declares the field explicitly and adds a worker-entry self-test (`module.stripTypeScriptTypes` must strip the file; a parameter-property control must be rejected; an unverifiable Node counts as a failure). A strip-only worker load gave `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` on `727da3b2` and `msg ready` on `79a25aa5`. The self-test failed with the property put back and passed on `79a25aa5`. These are author executions on Node v22.23.5.
+
+Evidence, on the final head `79a25aa5edc162af168e383f4a99b055313c359c` unless named:
+- Cloud local: `node scripts/preflight.mjs` exit 0 (19:30:47–20:01:03Z, "Preflight PASSED — everything it runs is green."; backup-restore and db-role-split SELF-SKIPPED with `DATABASE_URL` unset, not passes) and `pnpm run verify:breadth` exit 0 (to 20:02:12Z, "Breadth lane PASSED — 58 breadth proofs green").
+- CI: gating check 136970789292 passed, Mac slices 1–4 passed, Mac aggregate 136974718050 passed, CodeQL 136968341324 passed.
+- Main's COMMENT reviews 6007672036 (on `727da3b2`) and 6007860435 (on `79a25aa5`) found no remaining blocker. Codex had no findings on `79a25aa5`, and the P1 thread was resolved.
+- The `727da3b2` Mac run and the Mac runs of #2490, #2492 and #2488 were cancelled to free the Mac host. They are recorded as cancelled, not passed (#439 7068182807).
+
+The merge: `7c8b47ebd00ecfc734127ba96b3a02b801e629fd`, with `expectedHeadSha` `79a25aa5edc162af168e383f4a99b055313c359c`, in RELEASE window `6e441175` (#2491). GitHub marks all five inputs merged via `7c8b47eb`, and every input branch is kept.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' 7c8b47ebd00ecfc734127ba96b3a02b801e629fd
+git log -1 --format='%H tree=%T' 79a25aa5edc162af168e383f4a99b055313c359c
+git merge-base --is-ancestor 7c8b47ebd00ecfc734127ba96b3a02b801e629fd origin/SignalGrid_Alpha && echo "7c8b47eb is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat d74c73ef901de576a01a2f56a5e2132849fd7703 7c8b47ebd00ecfc734127ba96b3a02b801e629fd
+```
+
+Output, verbatim:
+
+```
+2026-11-21T21:39:18Z
+7c8b47ebd00ecfc734127ba96b3a02b801e629fd parents=d74c73ef901de576a01a2f56a5e2132849fd7703 79a25aa5edc162af168e383f4a99b055313c359c tree=86d52350153a721fc5452e38911f497707e8b0da
+79a25aa5edc162af168e383f4a99b055313c359c tree=86d52350153a721fc5452e38911f497707e8b0da
+7c8b47eb is an ancestor of origin/SignalGrid_Alpha
+ .claude/workflows/helpers/review-wave-verdict.py |  44 +-
+ artifacts/sync/live-sync-manifest.json           |   6 +-
+ docs/BUILD_BACKLOG.md                            |   8 +-
+ docs/INTEGRATION_CATALOG.md                      |   2 +-
+ docs/LANE_COORDINATION.md                        |  24 +
+ docs/agent/gate-exclusions.json                  |   6 +
+ scripts/check-mutation-sharding.mjs              |  28 +-
+ scripts/loop-state.mjs                           |   4 +
+ scripts/mutation-guard.mjs                       |  26 +-
+ scripts/preflight.mjs                            |  12 +-
+ scripts/src/device-management-health-proof.ts    | 133 ++--
+ scripts/src/lib/grant-safety.ts                  |  64 ++
+ scripts/src/throughput-bench.ts                  | 820 +++++++++++++++++++----
+ scripts/src/throughput-judge.ts                  | 217 ++++++
+ 14 files changed, 1192 insertions(+), 202 deletions(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims. The local gate results are this lane's executions on the head named; the CI and review results are attributed receipts. Not covered: the historical hosted benchmark slowdowns, which #2485 reports but does not explain. No independence, owner-hardware, private completion seal or readiness claim is made.
+
+## 2026-11-21 — #2496 (56dc17d8) landed under DR-037: the automatic brain build for #2491, with the resource-cap skill
+
+#2493 is the local brain's automatic build for issue #2491. It makes `JobState.restore` reject a saved checkpoint whose `workerId` is empty or whitespace-only, and adds a five-test regression. Its new test fails 3 of 5 against the parent's `job-state.mjs` and passes 5 of 5 with the fix (cloud execution, Node v22.23.5). #2495 adds the section "When a stage stalls on a resource cap, hand it off and log the blocker" to `.claude/skills/orchestrator-over-workers/SKILL.md`. After #2494 landed, #2493 was base-merged to `27cb76f0`. The two were then combined on `7c8b47eb` and qualified once. Every blob equals its original: the worker files match `d38f47f1`, and the skill matches `b0d39d6a`.
+
+Evidence, on the final head `972a34df48974d20838a0abd360a24d49812e0b8`:
+- Cloud local: `node scripts/preflight.mjs` exit 0 (20:38:09–21:09:35Z, "Preflight PASSED — everything it runs is green."; the same two DB proofs SELF-SKIPPED, not passes) and `pnpm run verify:breadth` exit 0 (to 21:10:47Z, "Breadth lane PASSED — 58 breadth proofs green").
+- CI: gating check 136980440017 passed, Mac slices 1–4 passed, Mac aggregate 136984566771 passed, CodeQL 136978147769 passed, phase-pr-evidence 136986232380 passed.
+- Main's COMMENT review 6008048167 found no material finding. Codex had no findings, and there were 0 review threads.
+- The standalone `d38f47f1` run's slice 4 (job 136955720934) is recorded by Actions as CANCELLED at 20:37:18Z, and its Mac aggregate 136977142699 as FAILURE at 20:37:33Z. The explanation that slice 4 reached its work bound is Cloud's attribution, not a retained log. The `27cb76f0` run was cancelled for host priority. Neither result qualifies anything.
+
+The merge: `56dc17d84b9e0e915acd06c80a792617ce45669f`, with `expectedHeadSha` `972a34df48974d20838a0abd360a24d49812e0b8`, in RELEASE window `6e441175`. GitHub marks #2493 merged (merge sha `56dc17d8`, head `27cb76f0`) and #2495 merged (merge sha `56dc17d8`, head `b0d39d6a`). The branches `mac/brain-build-6f9e6560119d4ec0`, `claude/skill-handoff-on-resource-cap` and `claude/integrate-2493-2495` are kept. Afterwards #2491 was closed as completed, and #2459, #2476, #2479 and #2481 were closed as its duplicates. #2282 was re-filed as #2497 (`brain:attempt-2`) under the steward re-file duty, with its stop record in #439 7068959733.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' 7c8b47ebd00ecfc734127ba96b3a02b801e629fd
+git log -1 --format='%H tree=%T' 79a25aa5edc162af168e383f4a99b055313c359c
+git log -1 --format='%H parents=%P tree=%T' 56dc17d84b9e0e915acd06c80a792617ce45669f
+git log -1 --format='%H tree=%T' 972a34df48974d20838a0abd360a24d49812e0b8
+git merge-base --is-ancestor 56dc17d84b9e0e915acd06c80a792617ce45669f origin/SignalGrid_Alpha && echo "56dc17d8 is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat d74c73ef901de576a01a2f56a5e2132849fd7703 7c8b47ebd00ecfc734127ba96b3a02b801e629fd | tail -1
+git diff --stat 7c8b47ebd00ecfc734127ba96b3a02b801e629fd 56dc17d84b9e0e915acd06c80a792617ce45669f
+```
+
+Output, verbatim:
+
+```
+2026-11-21T21:14:54Z
+7c8b47ebd00ecfc734127ba96b3a02b801e629fd parents=d74c73ef901de576a01a2f56a5e2132849fd7703 79a25aa5edc162af168e383f4a99b055313c359c tree=86d52350153a721fc5452e38911f497707e8b0da
+79a25aa5edc162af168e383f4a99b055313c359c tree=86d52350153a721fc5452e38911f497707e8b0da
+56dc17d84b9e0e915acd06c80a792617ce45669f parents=7c8b47ebd00ecfc734127ba96b3a02b801e629fd 972a34df48974d20838a0abd360a24d49812e0b8 tree=a4d91d06b3dc201039ce3c00db791d687cd8edf1
+972a34df48974d20838a0abd360a24d49812e0b8 tree=a4d91d06b3dc201039ce3c00db791d687cd8edf1
+56dc17d8 is an ancestor of origin/SignalGrid_Alpha
+ 14 files changed, 1192 insertions(+), 202 deletions(-)
+ .claude/skills/orchestrator-over-workers/SKILL.md  | 30 +++++++++
+ scripts/mac/local-brain/job-state.mjs              |  2 +-
+ .../job-state-restore-checkpoint-worker.test.mjs   | 74 ++++++++++++++++++++++
+ 3 files changed, 105 insertions(+), 1 deletion(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims for both landings. The local gate results are this lane's executions on the heads named; the CI and review results are attributed receipts. This is the first automatic brain build to reach mainline through the Cloud final pass after installed acceptance. Independent operation is not claimed. The next distinct task, #2497 (attempt 2 of #2282), was admitted by the brain's normal loop but stopped: its original FAILED at 21:37:32Z at the tool-context guard, after accepting only a new regression whose baseline was already 7/7 green, and it produced no PR. The automatic stopped RESULT (#439 7069614177) and RELEASE `1eb80a64` followed. A later, fresh, distinct scheduled cycle is still required after the relevant repair is qualified. This is not permission to replay or capacity-retry that consumed original. No owner-hardware, private completion seal or readiness claim is made.
+
+
+## 2026-11-22 — #2511 (b7f8894f) landed under DR-037: one integration window for #2503, #2505 and four lane PRs
+
+What landed: integration #2511, made of no-ff merges of the exact heads of #2503 (itself #2492 `check-entry-guards` spellings, #2483 `check-console-unknown-render` limits and #2487 `check-mcp-roster` array scan, plus Main's P2 fixture fix `b45da7ab`), #2505 (opt-in pass-1 offload in the route runner, with the review fix that an offloaded pass must name its model) and lane PRs #2506, #2508, #2509 and #2510. 11 files, +653/−91. No launch-profile, launch-claims, publication-boundary, DECISION_RECORDS or owner-reserved file. Merged in #2514's RELEASE window `efe7a085`, re-read at 03:43:21Z immediately before the call; GitHub marks all nine inputs merged. No branch was deleted.
+
+Gates on the exact head `267fd76f4a358d72a63cfe6bfef606db2cab47ed`: local `node scripts/preflight.mjs` exit 0 at 01:48:47Z (backup-restore and db-role-split SELF-SKIPPED, `DATABASE_URL unset`, not passes) and `pnpm run verify:breadth` exit 0 at 01:49:53Z (58 breadth proofs); gating check 137051987231, phase-pr-evidence 137058371756 and Mac aggregate 137083815357 success. The aggregate is attempt 4 of run 44970633215, its own complete four-slice set (137078314224, 137078314212, 137078314187, 137078314011).
+
+Recorded misses on the way, each corrected on #439: (1) attempt 1's slice 1 lost its hosted runner at 02:24:37Z; (2) Cloud re-queued failed jobs only, which can never form an aggregate because slice records are named per `github.run_attempt` (Main 7073446410); (3) Cloud cancelled the run at 02:33:04Z on a wrong diagnosis that the slice held the brain Mac's host reservation — the slices run on GitHub-hosted runners (`Hosted Compute Agent`, `Azure Region: westus`), and the claim and the steward rule built on it were withdrawn (7073061142). The full re-run was requested at 03:18Z.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f
+git log -1 --format='%H tree=%T' 267fd76f4a358d72a63cfe6bfef606db2cab47ed
+git merge-base --is-ancestor b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f origin/SignalGrid_Alpha && echo "b7f8894f is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat ea819f65145d9b28f60b8d521eba56ec8357a6e4 b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f | tail -1
+```
+
+Output, verbatim:
+
+```
+2026-11-22T03:44:07Z
+b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f parents=ea819f65145d9b28f60b8d521eba56ec8357a6e4 267fd76f4a358d72a63cfe6bfef606db2cab47ed tree=cfe9b90c6e241bd57266560d05377b278731c6e8
+267fd76f4a358d72a63cfe6bfef606db2cab47ed tree=cfe9b90c6e241bd57266560d05377b278731c6e8
+b7f8894f is an ancestor of origin/SignalGrid_Alpha
+ 11 files changed, 653 insertions(+), 91 deletions(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims; the merge tree equals the qualified head. The local gate results are this lane's executions on that head; the CI results are attributed receipts. The brain windows around it did not publish: #2512 (re-filed by the brain from #2283): its qualification parent exited 124 on the check-stage `wallclock_cap` at 03:11:49Z per Main's readback (#439 7073446410; four parallel slices given one serial budget; the Mac writer reports the timer fix installed at 03:22Z), automatic RESULT 7073386347 at 03:11:51Z and RELEASE `199c15f5` at 03:11:53Z; and #2514 (re-filed from #2287): automatic stopped RESULT 7073685621 at 03:39:18Z and RELEASE `efe7a085` at 03:39:21Z, with no PR (its exact worker-stop time is not established by public records). Independent operation is not claimed: Root's board at 03:38Z requires the current repair candidate and a fresh local-coding trial to qualify before a later, distinct brain cycle can count.
+
+
+## 2026-11-22 — #2519 (f5842ce6) landed under DR-037: the brain's own build for #2517, after #2516 (efbf5f83)
+
+What landed, in order, in one RELEASE window (`f42c7c9f`, after #2517's automatic RESULT):
+
+- **#2516** (journal of #2511, with Mac lane PR #2513) at 05:37Z as `efbf5f83`, from exact head `f9ab2b7f`. Hold re-read 05:37:17Z. Gating 137091452445, Mac aggregate 137094411906 and phase-pr-evidence 137096911517 were green; Cloud's local preflight exit 0 and breadth 58 passed on that head (04:05:10–04:40:24Z). It went first because #2519's CI had only just started.
+- **#2519**, automatic Mac brain build `9e2e2a57d4654fae` for #2517, at 06:15Z as `f5842ce6`. The public records show the brain-side flow: #2517 was filed at 04:26:17Z as "Supersedes #2297 (attempt 2; the brain re-filed it after a no-fault stop of its own build)". The automatic HOLD `03ef8e3f` was taken at 04:32:11Z and the automatic START posted at 04:32:15Z. The build then published PR #2519 at 05:36Z, and the automatic RESULT and RELEASE `f42c7c9f` followed at 05:36:41Z and 05:36:43Z. Those records show automatic notices, not who or what initiated each step; no claim beyond them is made here. Cloud's final pass:
+  - merged the new base into the branch (head `27c542c2` = `e5f4a318` + `efbf5f83`, a base merge only; Main 6010614255 verified both proposal blobs and the handoff marker preserved);
+  - ran local preflight exit 0 and breadth 58 on that head (05:38:06–06:14:48Z), covering the Build and E2E steps the Mac reported UNAVAILABLE;
+  - read gating 137112584661 and Mac aggregate 137116143713 green on that head;
+  - re-read the hold at 06:15:08Z and merged with the expected head.
+  The change: `attestedNativeSteps` attests nothing unless the Review-Hub HEAD is a full lowercase 40- or 64-character hex id, so two "unknown" placeholders can no longer bind to each other. The new regression passes 6/6 on the head; against the parent implementation it is 2 pass, 4 fail. The module self-test is 15/15. #2517 is closed as completed with the merge sha; the branch is kept.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' f5842ce60a1b2166af2af040d57fcc075b73b80d
+git log -1 --format='%H tree=%T' 27c542c2237f33b795abb05a6758dc15c37b4552
+git log -1 --format='%H parents=%P tree=%T' efbf5f83a1e051e9fa8f5f3cc51a9abdc1762473
+git log -1 --format='%H tree=%T' f9ab2b7f2b7bed6ce6b38f225655f25c3c3777ff
+git merge-base --is-ancestor f5842ce60a1b2166af2af040d57fcc075b73b80d origin/SignalGrid_Alpha && echo "f5842ce6 is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat efbf5f83a1e051e9fa8f5f3cc51a9abdc1762473 f5842ce60a1b2166af2af040d57fcc075b73b80d | tail -1
+git diff --stat b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f efbf5f83a1e051e9fa8f5f3cc51a9abdc1762473 | tail -1
+```
+
+Output, verbatim:
+
+```
+2026-11-22T06:15:48Z
+f5842ce60a1b2166af2af040d57fcc075b73b80d parents=efbf5f83a1e051e9fa8f5f3cc51a9abdc1762473 27c542c2237f33b795abb05a6758dc15c37b4552 tree=ec8d9ea5fcf2a3a4df8bb01b4406a5f2f7063186
+27c542c2237f33b795abb05a6758dc15c37b4552 tree=ec8d9ea5fcf2a3a4df8bb01b4406a5f2f7063186
+efbf5f83a1e051e9fa8f5f3cc51a9abdc1762473 parents=b7f8894fd8ea1da7b688cca33f3af02e0dd3df4f f9ab2b7f2b7bed6ce6b38f225655f25c3c3777ff tree=2e913a6cad49ce3a8cd2cd7f6a5279f8870fd848
+f9ab2b7f2b7bed6ce6b38f225655f25c3c3777ff tree=2e913a6cad49ce3a8cd2cd7f6a5279f8870fd848
+f5842ce6 is an ancestor of origin/SignalGrid_Alpha
+ 2 files changed, 41 insertions(+), 1 deletion(-)
+ 3 files changed, 45 insertions(+), 1 deletion(-)
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims of both landings; each merge tree equals its qualified head. The local gate results are this lane's executions on the heads named; the CI, review and brain-side results are attributed receipts. Tonight this is the first task to run end to end through an automatic HOLD/START, an automatic publication, an automatic RESULT/RELEASE and a protected Cloud landing. It ran on the earlier hybrid route (cloud-assisted coding, per Root's board), before the C12+Root wiring of the qualified local implementation profile into managed admission. So it is not the strict local-model independence cycle, which still needs that combined graph qualified and installed and a later, distinct brain cycle. Independent operation is not claimed.
+
+## 2026-11-22 — #2518 (bb37690b) landed under DR-037: integration batch b, carrying the Mac tick's 23:53:58Z heartbeat
+
+What landed, in the RELEASE window `a29f4406` that followed #2520's automatic RESULT (07:31:28Z):
+
+- **#2518** (integration of #2489, #2507 and #2498, plus the #2516/#2519 journal and a covering raised hand) at 07:32Z as `bb37690b`, from exact head `d74360a2`. Before the merge, Cloud re-read the hold (07:31:38Z, RELEASE `a29f4406`), the head and the base (`f5842ce6`, not behind). Gating 137127802943 and Mac aggregate 137133264989 were green on that head. Cloud's local preflight exit 0 and breadth 58 passed on that head (06:47:24–07:21:57Z), with two DB proofs self-skipped. GitHub marked the inputs #2489, #2507 and #2498 merged.
+- The covering hand was needed because preflight on `3f93b521` exited 1 at the raised-hands step at 06:44:38Z: mainline's `mac-lane-tick` heartbeat (21:41:19Z) was past the 9-hour limit. #2520's stop at 07:31:26Z is recorded on the Mac board as a raised-hands failure in its own child-4 log. That attribution is the brain side's, read from its log; Cloud did not reproduce it.
+- After the landing, mainline's `mac-lane-tick` heartbeat reads 23:53:58Z with result "deferred: another SignalGrid verification chain holds the host lock". No later tick heartbeat had reached origin by 08:24Z. The hand now records that remaining dependency (see `artifacts/raised-hands/2026-11-22-mainline-s-artifacts-agent-heartbeats-mac-lane-t.json`).
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' bb37690b4c39c5c5d4220075ba78d403c8df9967
+git log -1 --format='%H tree=%T' d74360a210ad7a39abfdcd555bd1c2c9acd6ff66
+git merge-base --is-ancestor bb37690b4c39c5c5d4220075ba78d403c8df9967 origin/SignalGrid_Alpha && echo "bb37690b is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat f5842ce60a1b2166af2af040d57fcc075b73b80d bb37690b4c39c5c5d4220075ba78d403c8df9967 | tail -1
+git show bb37690b4c39c5c5d4220075ba78d403c8df9967:artifacts/agent-heartbeats/mac-lane-tick.json | grep firedAt
+```
+
+Output:
+
+```
+2026-11-22T08:25:56Z
+bb37690b4c39c5c5d4220075ba78d403c8df9967 parents=f5842ce60a1b2166af2af040d57fcc075b73b80d d74360a210ad7a39abfdcd555bd1c2c9acd6ff66 tree=f4d52e33972fca3f3e003e150f396b55d90a7c91
+d74360a210ad7a39abfdcd555bd1c2c9acd6ff66 tree=f4d52e33972fca3f3e003e150f396b55d90a7c91
+bb37690b is an ancestor of origin/SignalGrid_Alpha
+ 6 files changed, 86 insertions(+), 3 deletions(-)
+  "firedAt": "2026-11-21T23:53:58.994Z",
+```
+
+Verdict: holds for the merge, tree, ancestry and delta claims. The merge tree equals the qualified head. The local gate results are this lane's own runs on the head named; the CI ids are the check runs read before merging. Independence is not claimed: no strict local-first cycle has run.
+
+## 2026-11-22 — #2528 (9af9e1e6) landed under DR-037: the brain's own build for #2522
+
+What landed, in RELEASE window `20696462` (RELEASE commit 08:44:08Z), which followed #2522's automatic RESULT (posted 08:44Z, "Published PR #2528"):
+
+- **#2528**, automatic Mac brain build `3d555c524f914b33` for #2522, merged at 09:46Z as `9af9e1e6` from exact head `a6664f30`. Its base was `bb37690b`, so no base merge was needed. The public records show the flow:
+  - #2522's automatic START at 07:41:27Z;
+  - HOLD `b915944c` at 07:41:23Z;
+  - the build branch commit at 07:53:53Z;
+  - PR #2528 published at 08:44Z;
+  - RESULT, then RELEASE `20696462`.
+  Those records show automatic notices, not who or what initiated each step; no claim beyond them is made here.
+- Cloud's final pass:
+  - ran local preflight exit 0 and breadth 58 on the exact head (08:44:31–09:21:16Z), covering the Build and E2E steps the publisher reported UNAVAILABLE (two DB proofs self-skipped, not passes);
+  - read gating 137155088958 and Mac aggregate 137167355600 green on that head;
+  - found no review comments open;
+  - re-read the hold (09:46:41Z, OPEN) and merged with the expected head.
+- The change: `check-role-heading-status.mjs` now detects and counts `###` headings indented by 0–3 spaces, which CommonMark allows. 4+ spaces and other heading levels are still ignored. The new test passes 13/13 on the head; against mainline's implementation it is 4 pass, 9 fail (Cloud's own run). Brain-side source review 6011394306 reported no material finding. #2522 is closed as completed with the merge sha, and the branch is kept.
+- This build predates the final local-first repair. It is not the strict later-cycle independence proof.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' 9af9e1e6abdf8f9802441c0c1855747b5df93592
+git log -1 --format='%H tree=%T' a6664f305d421c92b22be7b9272f718573a84bc0
+git merge-base --is-ancestor 9af9e1e6abdf8f9802441c0c1855747b5df93592 origin/SignalGrid_Alpha && echo "9af9e1e6 is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat bb37690b4c39c5c5d4220075ba78d403c8df9967 9af9e1e6abdf8f9802441c0c1855747b5df93592 | tail -1
+```
+
+Output:
+
+```
+2026-11-22T09:47:20Z
+9af9e1e6abdf8f9802441c0c1855747b5df93592 parents=bb37690b4c39c5c5d4220075ba78d403c8df9967 a6664f305d421c92b22be7b9272f718573a84bc0 tree=e8ee419b29124a8c551a2503326822b3d98e5661
+a6664f305d421c92b22be7b9272f718573a84bc0 tree=e8ee419b29124a8c551a2503326822b3d98e5661
+9af9e1e6 is an ancestor of origin/SignalGrid_Alpha
+ 2 files changed, 74 insertions(+), 2 deletions(-)
+```
+
+Verdict: the merge, tree, ancestry and delta claims hold, and the merge tree equals the qualified head. The local gate results are this lane's own executions on the head named. The CI ids are the check runs read before merging.
+
+## 2026-11-22 — #2524 (8b8a77fb) landed under DR-037: integration batch c, carrying brain build #2538 for #2534
+
+What landed, in the RELEASE window `dc04f54e` (#2540's RESULT, "the original build stopped", then RELEASE). The hold was re-read at 14:20:46Z (OPEN), and the merge happened at 14:20:57Z:
+
+- **#2538**, automatic Mac brain build `e3c4ed95e4d04385` for #2534, at its exact head `a04bef6d`, is carried by integration **#2524** as a no-ff merge. GitHub reads #2538 as merged. The public records show the flow:
+  - HOLD `cc96d155` committed at 11:13:32Z, and #2534's automatic START notice (comment 7078302783) created at 11:13:36Z. Neither timestamp establishes the private execution start;
+  - the build branch commit;
+  - PR #2538 published at 12:15:57Z;
+  - an UNKNOWN RESULT attempt on the full #439, preserved;
+  - one terminal RESULT notice on #2536 (comment 7079894333, 13:33:23Z);
+  - RELEASE `5d1b8870` (13:33:25Z).
+  Those records show automatic notices, not who or what initiated each step. No claim beyond them is made here.
+- **The #2538 correction**, on the landing head itself as Main asked (#2536 7079446441):
+  - F1: comment fragments are joined with nothing. On #2538's head, `done<!--x-->right` read as the clause; it does not now.
+  - F4: `--self-test` gains comment, fence and splice cases. They are RED on #2538's separator and RED with `visibleProse` removed.
+  - Both brain tests are registered directly. That is a second execution: they already ran through the shared local-brain suite at `preflight.mjs:848`, and my review's "wired into no runner" was false (corrected on #2538, comment 7079647940).
+- The other inputs, each at its exact head:
+  - #2521 (throughput judge);
+  - #2525 (row-status drift: deleted cited path);
+  - #2526 (shared emitter-family derivation). Main's P2 from review 6012421262 is fixed there: an unreachable top-level entry is now reported.
+  - #2535 (sharding tree-net fixtures; mode fixture pinned, 312/312 at umask 022/002/077);
+  - #2537 and #2539 (cloud mail and heartbeat);
+  - #2527, #2529, #2531, #2532, #2533 and #2523 (Mac tick heartbeat, sim results, mail and journal);
+  - the mailbox repoint to #2536.
+- Cloud's final pass on head `9a534173`:
+  - local preflight exit 0 and breadth 58 (13:12:36–13:48:11Z). Two DB proofs self-skipped; they are not passes.
+  - gating 137223245660 and Mac aggregate 137232144755 green;
+  - all review threads resolved.
+- The head moved three times before qualifying, each move restarting the gates:
+  - 5cffd473: a backlog-ownership failure in my own row;
+  - 0a9d0057: that fix;
+  - 9a534173: Main's P2.
+  The earlier window (13:33:25–13:40:41Z) therefore closed before qualification finished. #2534 is closed as completed with the merge sha, and the branch is kept.
+- **Independence:** this is the first brain build landed after the C20 terminal-migration bridge. The Mac's narrow repair is installed (2,147 cases clean, per the Mac operator). Root's complete local-first repair (2,258 tests) is NOT yet qualified or installed, so this is not the strict later-cycle proof.
+
+Command: run by the cloud lane against a fresh fetch of canonical, read-only, exactly as follows (`set -e`):
+
+```bash
+date -u +%Y-%m-%dT%H:%M:%SZ
+git log -1 --format='%H parents=%P tree=%T' 8b8a77fbf26c23a84633c1a8df03f4d0018cdb25
+git log -1 --format='%H tree=%T' 9a5341730acc0e1730d75275d6dda97dd5ba584f
+git merge-base --is-ancestor a04bef6dc56ff79dd1793361ae3860998aa79936 origin/SignalGrid_Alpha && echo "a04bef6d (#2538 head) is an ancestor of origin/SignalGrid_Alpha"
+git diff --stat 9af9e1e6abdf8f9802441c0c1855747b5df93592 8b8a77fbf26c23a84633c1a8df03f4d0018cdb25 | tail -1
+```
+
+Output:
+
+```
+2026-11-22T14:22:35Z
+8b8a77fbf26c23a84633c1a8df03f4d0018cdb25 parents=9af9e1e6abdf8f9802441c0c1855747b5df93592 9a5341730acc0e1730d75275d6dda97dd5ba584f tree=ad247ab0ffee4fb7ff5751fa5211edda52abc523
+9a5341730acc0e1730d75275d6dda97dd5ba584f tree=ad247ab0ffee4fb7ff5751fa5211edda52abc523
+a04bef6d (#2538 head) is an ancestor of origin/SignalGrid_Alpha
+ 30 files changed, 2092 insertions(+), 1018 deletions(-)
+```
+
+Verdict: the merge, tree, ancestry and delta claims hold, and the merge tree equals the qualified head. The local gate results are this lane's own executions on the head named. The CI ids are the check runs read before merging.
+
+
+## 2026-11-24 UTC — PR #2624 landed the exact Q17-qualified tree
+
+Claim: the lane's own non-native repair landed under DR-037 as `0d608ac52a728f0128d815d8d288675ee0d9adbe` at 01:26:25Z. Its parents are canonical `9b690a3eae170e8fa043ab7b0eac4bee17c25901` and qualified head `7c19399f8e9b224bf468c97d4c1d9b85daf14ac0`; the merged and qualified trees are both `f932e72ccbce6a8661d9225254f131ef7071d5f5`.
+
+Command (the actual qualification commands, before the branch push):
+
+```bash
+node scripts/preflight.mjs
+node scripts/verify-breadth.mjs
+```
+
+Output (original terminal lines):
+
+```text
+PREFLIGHT_EXIT 0 7c19399f8e9b224bf468c97d4c1d9b85daf14ac0
+BREADTH_EXIT 0 7c19399f8e9b224bf468c97d4c1d9b85daf14ac0
+ci-host-verification: 2026-11-24T00:52:31Z +2654s current-combined-full-controller.mjs: cleanup confirmed: owned children joined
+```
+
+Preflight ran 00:08:18.275–00:50:53.255Z; direct-Node breadth ran 00:50:53.360–00:52:30.213Z, 58/58. Both closed exit 0/signal null on the unchanged clean head. Three REPORTED findings (stale forward-build and steward heartbeats, unavailable Actions-liveness fetch) and three SELF-SKIPS (two database proofs and the token-dependent workflow watch) remain outside clean passes.
+
+The immutable original terminal packet is Gitblob `c542767755e42acbba7ebc013aa414133912f68b`, 107700 bytes, SHA256 `eff9d2b693a5f63fecf73f2ab86cf6efe65c8545e5db575709b64b59acba2534`; all eight raw files were fetched back exact. The finite caller/metadata Source packet is `48277582b8ec01069b0119bb39deb8d4c6837aa2`. Main's genuine COMMENT review 7118637859 accepted the terminal evidence. Current static finding disposition 7118881811 covers all 14 supplied annotations; all 15 conversations were resolved, with no approving vote, alert dismissal or check rewrite. The non-required CodeQL summary remains failed, with its static-review limits retained.
+
+All ten configured required checks passed on that head; gating check run `138138363477` and final phase check `138145840164` were read before the merge. The existing push gate passed, and the normal own-branch push exited 0. Immediately before the expected-head merge, the existing merge-hold reader returned OPEN at RELEASE `8e38bb7a6a69979817a559c23a6abbd1ac80b43f`, following #2637 RESULT 7118821152. The source classifier matched SAFETY_MACHINERY only across 55 paths. This own PR had no native-client paths; the additional native checks and automatic `mac/brain-build-*` aggregate rule did not apply. Hosted Mac jobs stayed uncredited, and the source branch was retained.
+
+Post-merge commands:
+
+```bash
+git rev-parse 0d608ac52a728f0128d815d8d288675ee0d9adbe^{tree}
+git merge-base --is-ancestor 7c19399f8e9b224bf468c97d4c1d9b85daf14ac0 0d608ac52a728f0128d815d8d288675ee0d9adbe
+```
+
+Output: `f932e72ccbce6a8661d9225254f131ef7071d5f5`; ancestry exit 0. The connector merge receipt returned `merged: true` and that merge SHA, independently read back with the exact parents/tree. No source changed between the qualified head and merged tree. Earlier failed originals and unknown causes remain unchanged. No installed/private runtime or fresh four-pass company result is claimed.
+
+Verdict: the source delivery, qualification, expected-head merge, tree and owned-work closure claims hold at their named revisions. This is the public-source delivery record, not a new runtime activation or measurement.

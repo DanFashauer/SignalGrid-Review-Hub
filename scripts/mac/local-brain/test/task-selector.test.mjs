@@ -23,3 +23,15 @@ test('duplicate IDs refuse to authorize any task',()=>{
 test('malformed input is rejected',()=>{
  assert.throws(()=>selectEligible([{id:'a',status:'queued',priority:NaN,scope,dependencies:[]}],scope));
 });
+// #2561: C1 controls (U+0080-U+009F) are rejected in both scope positions.
+const c1Task=s=>({id:'a',status:'queued',priority:1,scope:s,dependencies:[]});
+for(let code=0x80;code<=0x9f;code++)test('reject C1 U+00'+code.toString(16)+' in either scope',()=>{
+ const bad=scope+'/'+String.fromCharCode(code)+'name';
+ assert.throws(()=>selectEligible([],bad),TypeError);
+ assert.throws(()=>selectEligible([c1Task(bad)],scope),TypeError);
+});
+test('ordinary spaces and Unicode letters stay valid scopes',()=>{
+ const s='scripts/mac/local brain/éü';
+ const t=c1Task(s+'/näme');
+ assert.deepEqual(selectEligible([t],s),[t]);
+});

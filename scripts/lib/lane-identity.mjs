@@ -31,5 +31,8 @@ export function currentLane() {
 }
 
 export function otherLane(lane = currentLane()) {
+  // An explicit value that is not a canonical transport lane is refused: an invalid peer
+  // identity must not silently select the Mac as the recipient.
+  if (!LANES.includes(lane)) throw new TypeError(`otherLane: ${JSON.stringify(lane)} is not a lane (${LANES.join(", ")})`);
   return lane === "mac" ? "cloud" : "mac";
 }

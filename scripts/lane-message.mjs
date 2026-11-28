@@ -242,6 +242,13 @@ if (cmd === "send") {
     console.error('usage: pnpm run lane:send "subject" "body…"');
     process.exit(2);
   }
+  // Subject and body are POSITIONAL. `send --to mac --subject … --body …` was
+  // accepted twice (2026-09-25 and 2026-11-23): the subject became "--to", the id
+  // "cloud-to", and the body the rest of the flags. Refuse a flag-shaped subject.
+  if (/^--?[A-Za-z]/.test(subject)) {
+    console.error(`refused: subject "${subject}" looks like a flag. Usage: pnpm run lane:send "subject" "body…" (positional; there are no --to/--subject/--body flags)`);
+    process.exit(2);
+  }
   // Slugged unconditionally, including an explicit --id: this value becomes a
   // FILENAME, and the sending lane is not always the lane that authored the
   // string. `../../something` must become `something`, not an escape.
@@ -252,14 +259,27 @@ if (cmd === "send") {
   }
   mkdirSync(MSG_DIR, { recursive: true });
   const path = join(MSG_DIR, `${id}.json`);
+  // Never overwrite a message: an existing id may already be acknowledged, and the
+  // audit matches acks by id alone, so a rewritten message would arrive pre-read
+  // and the original record would be lost (Codex P2 on #2621). Use a new subject
+  // or --id.
+
   // schemaVersion 2 adds sentAt (2026-09-05): without an instant, nobody could
   // say how long a message had waited, and "delay" stayed a feeling. The ID is
   // still clock-free; only the FIELD carries the instant.
-  writeFileSync(
-    path,
-    `${JSON.stringify({ schemaVersion: 2, id, from: me, to: otherLane(me), subject, body, sentAt: new Date().toISOString(), ...(supersedes.length > 0 ? { supersedes } : {}) }, null, 2)}\n`,
-    "utf8",
-  );
+  // Exclusive create ("wx"): the OS refuses an existing file atomically, so there is
+  // no check-then-write window.
+  try {
+    writeFileSync(
+      path,
+      `${JSON.stringify({ schemaVersion: 2, id, from: me, to: otherLane(me), subject, body, sentAt: new Date().toISOString(), ...(supersedes.length > 0 ? { supersedes } : {}) }, null, 2)}\n`,
+      { encoding: "utf8", flag: "wx" },
+    );
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+    console.error(`refused: message id "${id}" already exists (${path}). Messages are never overwritten — give a different subject or --id.`);
+    process.exit(2);
+  }
   console.log(`wrote ${path}`);
   if (process.env.SIGNALGRID_LANE_REPO) return;
   console.log("It is not delivered until it is pushed. One step, off your working branch:");
@@ -336,7 +356,7 @@ if (cmd === "send") {
   const mine2 = me === "mac" ? /^origin\/mac\// : /^origin\/(claude|lane)\//;
   const unmerged = (() => {
     const r = spawnSync("git", ["branch", "-r", "--no-merged", "origin/SignalGrid_Alpha", "--format=%(refname:short)"], { cwd: repo, encoding: "utf8" });
-    return r.status === 0 ? r.stdout.split("\n").map((s) => s.trim()).filter((s) => mine2.test(s) && s !== "origin/lane/mailbox") : null;
+    return r.status === 0 ? r.stdout.split("\n").map((s) => s.trim()).filter((s) => mine2.test(s) && !/^origin\/lane\/mailbox(-[1-9][0-9]*)?$/.test(s)) : null;
   })();
   if (unmerged === null) console.log("  (could not list origin branches — is this a git checkout?)");
   else if (unmerged.length > 0) {

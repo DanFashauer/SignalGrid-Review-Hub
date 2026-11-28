@@ -16,6 +16,11 @@
 // ack written by anyone other than the addressee — which would be a lane marking
 // its own message read.
 import { auditLaneMessages, loadMessages, loadAcks } from "./lane-message.mjs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 function selfTest() {
   const checks = [];
@@ -82,6 +87,25 @@ function selfTest() {
   checks.push(["a schema-2 ack with no note is FATAL — 'I read it' is not 'I did it'", a.problems.some((p) => p.includes("no note"))]);
   a = auditLaneMessages([msg("m1", "cloud", "mac", { sentAt: "2026-09-05T10:00:00Z" })], [{ __fileId: "m1", messageId: "m1", ackedBy: "mac", note: null, schemaVersion: 1, __addedAt: "2026-09-05T11:30:00Z" }], T0);
   checks.push(["a schema-1 ack with no note is REPORTED, not fatal, and its round trip is measured from its commit date", a.problems.length === 0 && a.reported.some((p) => p.includes("carries no note")) && a.latency.get("m1") === 90 * 60_000]);
+
+  // The real `send` CLI, in a throwaway channel: it never overwrites an existing
+  // (possibly acknowledged) message, and a flag-shaped subject is refused
+  // (Codex P2 on #2621; the same mistake rewrote cloud-to.json on 2026-09-25).
+  const scratch = mkdtempSync(join(tmpdir(), "sg-lane-send-"));
+  try {
+    const dir = join(scratch, "artifacts/lane-messages");
+    mkdirSync(join(dir, "acks"), { recursive: true });
+    const original = JSON.stringify({ schemaVersion: 2, id: "cloud-to", from: "cloud", to: "mac", subject: "--to", body: "old", sentAt: "2026-09-25T03:17:23.821Z" }) + "\n";
+    writeFileSync(join(dir, "cloud-to.json"), original);
+    const cli = join(dirname(fileURLToPath(import.meta.url)), "lane-message.mjs");
+    const send = (...args) => spawnSync(process.execPath, [cli, "send", ...args], { encoding: "utf8", env: { ...process.env, SIGNALGRID_LANE_REPO: scratch, SIGNALGRID_LANE: "cloud" } });
+    const flag = send("--to", "mac", "--subject", "x", "--body", "y");
+    checks.push(["send refuses a flag-shaped subject and leaves the existing message untouched", flag.status === 2 && /looks like a flag/.test(flag.stderr) && readFileSync(join(dir, "cloud-to.json"), "utf8") === original]);
+    const dup = send("--id", "cloud-to", "fresh subject", "fresh body");
+    checks.push(["send never overwrites an existing message id", dup.status === 2 && /already exists/.test(dup.stderr) && readFileSync(join(dir, "cloud-to.json"), "utf8") === original]);
+    const ok = send("a fresh subject", "a fresh body");
+    checks.push(["a fresh positional send still writes a new message", ok.status === 0 && JSON.parse(readFileSync(join(dir, "cloud-a-fresh-subject.json"), "utf8")).subject === "a fresh subject"]);
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
 
   const failed = checks.filter(([, ok]) => !ok);
   for (const [name, ok] of checks) console.log(`  ${ok ? "ok" : "FAIL"} — self-test: ${name}`);

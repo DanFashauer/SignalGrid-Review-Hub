@@ -55,15 +55,28 @@ const MARGIN = 60;
  */
 export function layoutFacilityGraph(nodes: readonly GraphNodeInput[]): GraphLayout {
   const byId = new Map(nodes.map((n) => [n.spaceId, n]));
+  // Order independence: the roots, every children list and the leftover cycle
+  // nodes are all walked in spaceId order, never input order, so for unique
+  // spaceIds every permutation of the same nodes gets the same coordinates.
+  // The comparison is plain UTF-16 code-unit order, deliberately not
+  // `localeCompare`, whose result depends on the runtime's locale and ICU data.
+  // The sort is stable, so input already in this order is walked exactly as
+  // before and keeps its coordinates. Only placement uses this order: the
+  // returned `nodes` and `edges` arrays still follow input order.
+  const bySpaceId = (a: GraphNodeInput, b: GraphNodeInput): number =>
+    a.spaceId < b.spaceId ? -1 : a.spaceId > b.spaceId ? 1 : 0;
+  const sorted = [...nodes].sort(bySpaceId);
+  // Filled from the sorted copy, so each children list is in spaceId order.
   const childrenOf = new Map<string | null, GraphNodeInput[]>();
-  for (const n of nodes) {
+  for (const n of sorted) {
     const list = childrenOf.get(n.parentId) ?? [];
     list.push(n);
     childrenOf.set(n.parentId, list);
   }
   // Roots: parentId null, or parentId pointing outside this node set (so a
   // partial/filtered graph still lays out instead of silently dropping nodes).
-  const roots = nodes.filter((n) => n.parentId === null || !byId.has(n.parentId));
+  // Taken from the sorted copy, so the roots are in spaceId order too.
+  const roots = sorted.filter((n) => n.parentId === null || !byId.has(n.parentId));
 
   const columnOf = new Map<string, number>();
   const depthOf = new Map<string, number>();
@@ -83,6 +96,17 @@ export function layoutFacilityGraph(nodes: readonly GraphNodeInput[]): GraphLayo
     return col;
   }
   for (const root of roots) place(root, 0);
+  // A parentId cycle (a self-parent, a↔b, …) has no root to descend from, and
+  // neither has anything hanging under it. Rather than silently dropping those
+  // nodes, place each one as a flat root after the normal trees, in spaceId
+  // order (the sorted copy, never input order): the valid trees above keep
+  // their exact coordinates, and no recursion enters the cycle, so it cannot
+  // loop.
+  for (const n of sorted) {
+    if (columnOf.has(n.spaceId)) continue;
+    depthOf.set(n.spaceId, 0);
+    columnOf.set(n.spaceId, nextColumn++);
+  }
 
   const laidOut: LaidOutNode[] = nodes
     .filter((n) => columnOf.has(n.spaceId))

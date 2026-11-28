@@ -41,7 +41,12 @@
 //   SAFETY_MACHINERY — the gates/CI/proofs themselves. "Green" proves nothing about
 //     a weakened gate (the sweep that would catch it runs post-merge), so a robot
 //     can never merge a change to its own safety net. This is the confirmed-unsafe
-//     class; it stays with the owner until per-PR falsification of every gate exists.
+//     class: an unattended authorizer never auto-merges it. A lane MAY land it under
+//     DR-037's five conditions (DR-037: "the lane may merge a SAFETY_MACHINERY PR only
+//     when the five conditions above hold"), with an independent non-author review
+//     (docs/LANE_COORDINATION.md, 2026-11-27 note), except the paths DR-061 rule 2
+//     keeps with the owner and everything in DR-037's "It still does not" list. "owner-gated" in classifyDiff means
+//     "not by an unattended authorizer"; this file only classifies, it does not merge.
 //   OWNER_RESERVED — legal, pricing, launch scope, decision records, buyer-facing
 //     copy. Correct code is not the question; these are the owner's to commit.
 

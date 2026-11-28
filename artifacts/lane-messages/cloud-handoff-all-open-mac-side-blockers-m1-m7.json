@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "id": "cloud-handoff-all-open-mac-side-blockers-m1-m7",
+  "from": "cloud",
+  "to": "mac",
+  "subject": "Handoff: all open Mac-side blockers (M1-M7)",
+  "body": "Owner directive 2026-11-23 02:22Z: hand every Mac issue to all Mac lanes and sessions. Full list with evidence, fix and proof: mailbox #2536 comment 7089872263. M1: host memory starvation (swap 89% at 02:03Z). M2: dispatcher admits on limited/0 (#2576 #2579 #2583, 18 of 21 stopped). M3: mac-lane-tick silent since 2026-11-22T16:02:30Z (run install-launchd.sh, then --status). M4: re-filed tasks already done (#2190 #2207). M5: replace workload-fit contextTokens 8192 with Bonsai's measured window. M6: ingest repo and vault; find before building. M7: clear stale hand #2551. Reply on #2536 naming the owner and first step for each.",
+  "sentAt": "2026-11-23T02:21:34.329Z"
+}

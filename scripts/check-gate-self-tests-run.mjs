@@ -170,7 +170,7 @@ export function namesControl(src) {
 
 // ── registration: who invokes `<gate> --self-test` ──────────────────────────────────────────
 
-const LIST_BLOCK = String.raw`if\s*\(\s*process\.argv\.includes\(\s*"--list-steps"\s*\)\s*\)\s*\{\s*await new Promise\(\(done\) => process\.stdout\.write\(JSON\.stringify\(STEPS\.map\(\(s\) => \(\{ name: s\.name, cmd: s\.cmd, heavy: s\.heavy === true, needsNativeBuild: s\.needsNativeBuild === true \}\)\)\) \+ "\\n", done\)\);\s*process\.exit\(0\);\s*\}`;
+const LIST_BLOCK = String.raw`if\s*\(\s*process\.argv\.includes\(\s*"--list-steps"\s*\)\s*\)\s*\{\s*await new Promise\(\(done\) => process\.stdout\.write\(JSON\.stringify\(STEPS\.map\(\(s\) => \(\{ name: s\.name, cmd: s\.cmd, heavy: s\.heavy === true, needsNativeBuild: s\.needsNativeBuild === true(?:, reportOnly: s\.surface !== undefined, selfSkipsWithout: s\.selfSkipsWithout \?\? null)? \}\)\)\) \+ "\\n", done\)\);\s*process\.exit\(0\);\s*\}`;
 const LIST_BLOCK_EXACT = new RegExp(`^${LIST_BLOCK}$`);
 
 const isLiteralInit = (e) =>
@@ -457,6 +457,13 @@ function selfTest() {
   const E = '{ name: "r", cmd: ["node", "scripts/check-bad.mjs", "--self-test"] }';
 
   try {
+    // Both exact projections keep every original row/argv. Diagnostic declarations
+    // must come from the same runtime step, never constants chosen by the listing.
+    const reportsList = LIST_SRC.replace("needsNativeBuild: s.needsNativeBuild === true", "needsNativeBuild: s.needsNativeBuild === true, reportOnly: s.surface !== undefined, selfSkipsWithout: s.selfSkipsWithout ?? null");
+    const reportsRunner = stepsDecl(E) + "\n" + reportsList + LOOP_SRC;
+    note("the exact diagnostic metadata projection retains the same runtime registry", runnerShapeOk(reportsRunner));
+    note("a forged constant reportOnly flag is refused", !runnerShapeOk(reportsRunner.replace("reportOnly: s.surface !== undefined", "reportOnly: false")));
+    note("a forged constant self-skip declaration is refused", !runnerShapeOk(reportsRunner.replace("selfSkipsWithout: s.selfSkipsWithout ?? null", "selfSkipsWithout: null")));
     // ── the CLI, as a process ──
     {
       const rc = selfProc(mkTree("cli-red", { "check-bad.mjs": BAD_ST }));

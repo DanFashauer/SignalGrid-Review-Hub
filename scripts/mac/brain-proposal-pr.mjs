@@ -692,6 +692,23 @@ function standInExecutable(path,home) {
   } catch { return false; }
 }
 
+// The recorded Codex command line is fixed, in this order; each -c and --disable value is its own element and the prompt
+// arrives on stdin through the final "-". Only the executable and the two output files vary (each checked by the reader).
+const CODEX_CONFIG=['forced_login_method="chatgpt"','mcp_servers={}','web_search="disabled"','approval_policy="never"',
+  'project_doc_max_bytes=0','include_environment_context=false','skills.bundled.enabled=false','skills.include_instructions=false',
+  'cloud.skills.enabled=false','notify=[]','tools.update_plan.enabled=false','tools.experimental_request_user_input.enabled=false'];
+const CODEX_DISABLED=['stable_environment_tools','shell_tool','unified_exec','shell_snapshot','plugins','apps','hooks','code_mode',
+  'browser_use','computer_use','multi_agent','memories','image_generation','unbounded_connection_retries'];
+function codexExpectedArgv(exe,schemaPath,lastPath){
+  return [exe,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--skip-git-repo-check','--sandbox','read-only',
+    '--output-schema',schemaPath,'--output-last-message',lastPath,'--json',
+    ...CODEX_CONFIG.flatMap(x=>['-c',x]),...CODEX_DISABLED.flatMap(x=>['--disable',x]),'-'];
+}
+// An output file of one stage lives inside that stage's own directory, written as a normalised absolute path.
+function stageOutputPath(p,stage){
+  return typeof p==='string'&&isAbsolute(p)&&resolve(p)===p&&p.startsWith(stage+sep)&&p.length>stage.length+1;
+}
+
 function readContainedClearance(job,{root,publisherRef,validateContent,verifySource,now=Date.now()}) {
   need(typeof job==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(job)&&typeof validateContent==='function'&&typeof verifySource==='function',
        'Contained reader needs exact job, content validator and current source check');
@@ -763,7 +780,14 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
          equal(invocation.inherited_host,{device:host.dev,inode:host.ino}), 'Actual Native execution is incomplete or changed');
     const argv=invocation.argv;let data;
     if(system==='codex'){
-    need(Array.isArray(argv)&&realpathSync(argv[0])===realpathSync(profile.cli)&&argv[1]==='exec','Selected Native executable differs');
+    need(Array.isArray(argv)&&argv.every(x=>typeof x==='string')&&realpathSync(argv[0])===realpathSync(profile.cli)&&argv[1]==='exec','Selected Native executable differs');
+    // Whole-array equality: nothing may be added, removed, reordered or respelled; only the two output files vary.
+    const schemaAt=argv.indexOf('--output-schema'),lastAt=argv.indexOf('--output-last-message');
+    need(schemaAt>0&&lastAt>0&&stageOutputPath(argv[schemaAt+1],stage)&&stageOutputPath(argv[lastAt+1],stage)&&argv[schemaAt+1]!==argv[lastAt+1],
+         'Native output files are outside the stage');
+    const canonicalArgv=codexExpectedArgv(argv[0],argv[schemaAt+1],argv[lastAt+1]);
+    need(argv.length===canonicalArgv.length&&canonicalArgv.every((x,i)=>typeof argv[i]==='string'&&argv[i]===x),
+         'Ambient Native capability was not disabled');
     for(const flag of ['--ignore-user-config','--ignore-rules','--ephemeral','project_doc_max_bytes=0','include_environment_context=false',
       'skills.bundled.enabled=false','skills.include_instructions=false','cloud.skills.enabled=false','notify=[]',
       'tools.update_plan.enabled=false','tools.experimental_request_user_input.enabled=false'])need(argv.includes(flag),'Ambient Native capability was not disabled');
@@ -1335,12 +1359,16 @@ function fixture(system = 'codex') {
     const stdoutRef=write(join(execution,'stdout.raw'),stdout,0o600), stderrRef=write(join(execution,'stderr.raw'),'',0o600);
     const argv=system!=='codex' ? [standIn.path,'-p','--output-format','json','--json-schema',JSON.stringify(standInSchema(job,digest(request),kind,decision)),'--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
       '--safe-mode','--setting-sources','','--no-session-persistence','--no-chrome','--disable-slash-commands','--permission-prompts','none',
-      '--permission-mode','dontAsk','--max-turns','1','--system-prompt',framing] : [cliRef.path,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--sandbox','read-only',
+      '--permission-mode','dontAsk','--max-turns','1','--system-prompt',framing] : [cliRef.path,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--skip-git-repo-check','--sandbox','read-only',
+      '--output-schema',join(execution,'output-schema.json'),'--output-last-message',join(execution,'last-message.txt'),'--json',
+      '-c','forced_login_method="chatgpt"','-c','mcp_servers={}','-c','web_search="disabled"','-c','approval_policy="never"',
       '-c','project_doc_max_bytes=0','-c','include_environment_context=false','-c','skills.bundled.enabled=false',
       '-c','skills.include_instructions=false','-c','cloud.skills.enabled=false','-c','notify=[]',
       '-c','tools.update_plan.enabled=false','-c','tools.experimental_request_user_input.enabled=false',
-      '--disable','stable_environment_tools','--disable','shell_tool','--disable','unified_exec',
-      '--disable','plugins','--disable','hooks','--disable','apps','--disable','memories','--disable','multi_agent'];
+      '--disable','stable_environment_tools','--disable','shell_tool','--disable','unified_exec','--disable','shell_snapshot',
+      '--disable','plugins','--disable','apps','--disable','hooks','--disable','code_mode','--disable','browser_use',
+      '--disable','computer_use','--disable','multi_agent','--disable','memories','--disable','image_generation',
+      '--disable','unbounded_connection_retries','-'];
     invocations[kind]={argv,once_only:true,stdin_sha256:inputRef.sha256,inherited_host:{device:hs.dev,inode:hs.ino}};
     write(join(execution,'invocation.json'),invocations[kind],0o600);
     write(join(execution,'terminal.json'),{pid:12345,returncode:0,normal_original_wait_closed:true,child_wait_closed:true,
@@ -1528,6 +1556,39 @@ refusedCase('a stand-in run with a non-string argument is refused',f=>{
 refusedCase('a stand-in run with a --flag=value spelling of a required flag is refused',f=>{
   const a=f.invocations.source_review.argv,i=a.indexOf('--max-turns');a.splice(i,2,'--max-turns=1');reinvoke(f,'source_review');
 },ARGV_REFUSAL,'claude');
+// --- the recorded Codex command line is one exact array (#2727 item 1) ---
+checkCase('the real-shape Codex command line has exactly 66 elements and is accepted',f=>{
+  assert.equal(f.invocations.source_review.argv.length,66);assert.equal(f.invocations.artifact_review.argv.length,66);
+  assert.deepEqual(f.read().value.request,f.request);});
+const CODEX_ARGV_REFUSAL=/^(Ambient Native capability was not disabled|Selected Native executable differs|Native output files are outside the stage)$/;
+const codexEdit=(label,edit)=>refusedCase('a Codex run with '+label+' is refused',f=>{
+  for(const kind of ['source_review','artifact_review']){edit(f.invocations[kind].argv);reinvoke(f,kind);}},CODEX_ARGV_REFUSAL);
+for(const [label,extra] of [['a second --sandbox danger-full-access',['--sandbox','danger-full-access']],
+    ['--dangerously-bypass-approvals-and-sandbox',['--dangerously-bypass-approvals-and-sandbox']],
+    ['-c approval_policy="on-request"',['-c','approval_policy="on-request"']],['-c mcp_servers={"x":{}}',['-c','mcp_servers={"x":{}}']],
+    ['--enable shell_tool',['--enable','shell_tool']],['--full-auto',['--full-auto']],['-m other',['-m','other']],
+    ['--add-dir /',['--add-dir','/']],['an extra positional',['extra']]]) {
+  codexEdit('an appended '+label,a=>{a.push(...extra);});
+  codexEdit('an inserted '+label+' before the stdin marker',a=>{a.splice(a.length-1,0,...extra);});
+  codexEdit('an inserted '+label+' mid-array',a=>{a.splice(20,0,...extra);});
+}
+codexEdit('a removed --disable shell_tool pair',a=>{a.splice(a.indexOf('shell_tool')-1,2);});
+codexEdit('a reordered --disable pair',a=>{const i=a.indexOf('shell_tool'),j=a.indexOf('unified_exec');[a[i],a[j]]=[a[j],a[i]];});
+codexEdit('two reordered flags',a=>{[a[2],a[3]]=[a[3],a[2]];});
+codexEdit('the --sandbox=read-only spelling',a=>{a.splice(a.indexOf('--sandbox'),2,'--sandbox=read-only');});
+codexEdit('a non-string element',a=>{a[a.indexOf('--disable')+1]=1;});
+codexEdit('a non-string last element',a=>{a[a.length-1]=null;});
+codexEdit('the stdin marker not last',a=>{a.splice(a.length-1,1);a.splice(a.length-2,0,'-');});
+codexEdit('the stdin marker missing',a=>{a.pop();});
+codexEdit('the sandbox value changed',a=>{a[a.indexOf('--sandbox')+1]='danger-full-access';});
+codexEdit('an output schema outside the stage',a=>{a[a.indexOf('--output-schema')+1]='/tmp/elsewhere.json';});
+codexEdit('a relative output file',a=>{a[a.indexOf('--output-last-message')+1]='last-message.txt';});
+codexEdit('an output file that climbs out of the stage',a=>{a[a.indexOf('--output-last-message')+1]=a[a.indexOf('--output-last-message')+1].replace('/native/execution/','/native/execution/../../../');});
+codexEdit('both outputs written to one file',a=>{a[a.indexOf('--output-last-message')+1]=a[a.indexOf('--output-schema')+1];});
+for(const [label,find,suffix] of [['read-only value','read-only','-x'],['--json flag','--json','l'],['--ephemeral flag','--ephemeral','=1'],
+    ['-c value','notify=[]','x'],['--disable value','shell_tool','2'],['stdin marker','-','x'],['exec subcommand','exec','x']])
+  codexEdit('a suffixed '+label,a=>{const i=a.lastIndexOf(find);a[i]+=suffix;});
+codexEdit('a second --output-schema',a=>{a.splice(a.length-1,0,'--output-schema',a[a.indexOf('--output-schema')+1]);});
 for(const [name,edit] of [['an extra property',s=>{s.properties.extra={enum:['x']};}],['a required list',s=>{s.required=['job'];}],
     ['a changed type',s=>{s.type='array';}],['additionalProperties changed',s=>{s.additionalProperties=true;}],
     ['an extra decision value',s=>{s.properties.decision.enum.push('allow');}],['a loosened property',s=>{s.properties.job={type:'string'};}]])

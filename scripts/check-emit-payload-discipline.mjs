@@ -73,7 +73,7 @@
 // for and reads as intentional ever after.
 //
 // SCOPE IS DERIVED, NOT LISTED. The families are the directories whose `resolve.ts`
-// imports `createEmitterResolver`, exactly as `scripts/src/emit-gate-proof.ts:331`
+// imports `createEmitterResolver`, exactly as `scripts/src/emit-gate-proof.ts:379-408`
 // derives them. The outbound modules within a family are those that call `fetch(`
 // or that payload-fields.ts declares a builder in — so syslog (which opens no
 // socket) and caep-events (which has no transport) are covered, while the three
@@ -105,11 +105,12 @@
 // SELF-TEST: a planted violation of each rule must be flagged and its fixed twin
 // must pass. A gate that has never failed proves nothing.
 
-import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, existsSync, lstatSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { sanitize } from "./lib/sanitize.mjs";
+import { deriveEmitterFamilies } from "./lib/emitter-families.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FAMILY_ROOT = "lib/integrations/src/integrations";
@@ -473,14 +474,17 @@ if (process.argv.includes("--self-test")) {
 
 // ── scope, DERIVED ───────────────────────────────────────────────────────────
 const familyRootAbs = resolve(repo, FAMILY_ROOT);
-const families = readdirSync(familyRootAbs, { withFileTypes: true })
-  .filter((d) => d.isDirectory())
-  .map((d) => d.name)
-  .filter((name) => {
-    const p = join(familyRootAbs, name, "resolve.ts");
-    return existsSync(p) && /createEmitterResolver/.test(readFileSync(p, "utf8"));
-  })
-  .sort();
+const familyUnreadable = [];
+const families = deriveEmitterFamilies(
+  () => readdirSync(familyRootAbs, { withFileTypes: true }).filter((d) => d.isDirectory() || d.isSymbolicLink()).map((d) => d.name),
+  (rel) => readFileSync(join(familyRootAbs, rel), "utf8"),
+  familyUnreadable,
+  (rel) => { try { lstatSync(join(familyRootAbs, rel)); return true; } catch { return false; } },
+);
+if (familyUnreadable.length > 0) {
+  console.error(`✗ emitter-family input unreadable or misplaced — a family may not have been derived:\n${familyUnreadable.map((u) => `    ${FAMILY_ROOT}/${u}`).join("\n")}`);
+  process.exit(1);
+}
 
 if (!existsSync(resolve(repo, DECL_PATH))) {
   console.error(`✗ ${DECL_PATH} is missing — there is nothing declaring what may leave.`);

@@ -91,10 +91,12 @@ const PARTIAL = PARTIAL_MARKERS;
 export const CLOSED_MARKERS = ["DONE", "FIXED", "DECIDED", "SUPERSEDED", "WITHDRAWN", "DISPOSITION OF ROW", "NOT DOING"];
 const CLOSED = CLOSED_MARKERS;
 
-// A negation immediately before a marker cancels it. The window is deliberately
-// short: this looks at the text right before the marker, not the whole sentence,
-// because a negation three clauses away is describing something else.
-const NEGATED = /(?:^|[\s(,;])(?:NOT|NEVER|NO)(?:\s+[A-Za-z]+)?\s*$/;
+// A negation shortly before a marker cancels it: up to three words between them
+// ("NOT YET FULLY DONE", "HAS NOT BEEN FULLY FIXED"), negation in any case
+// ("still not DONE"). Still a window, not the whole sentence, because a negation
+// several clauses away is describing something else. When the window is wrong it
+// is wrong toward leaving a row OPEN, which is the safe direction (#2602).
+const NEGATED = /(?:^|[\s(,;])(?:NOT|NEVER|NO)(?:\s+[A-Za-z]+){0,3}\s*$/i;
 const NEGATION_WINDOW = 28;
 
 /**
@@ -134,6 +136,17 @@ export function marks(text, marker) {
   for (const m of text.matchAll(re)) {
     const before = text.slice(Math.max(0, m.index - NEGATION_WINDOW), m.index);
     if (NEGATED.test(before)) continue;
+    // A negation covers the WHOLE partial marker it precedes: "not expected to be
+    // MOSTLY DONE" negates MOSTLY, and the DONE inside it must not escape the
+    // window and close the row on its own.
+    let start = m.index;
+    for (const p of PARTIAL_MARKERS) {
+      if (p === marker || !p.endsWith(` ${marker}`)) continue;
+      const lead = p.slice(0, p.length - marker.length).trim().replace(/ /g, "\\s+");
+      const hit = new RegExp(`(?<![\\w-])${lead}\\s+$`).exec(text.slice(0, m.index));
+      if (hit) start = Math.min(start, hit.index);
+    }
+    if (start !== m.index && NEGATED.test(text.slice(Math.max(0, start - NEGATION_WINDOW), start))) continue;
     return true;
   }
   return false;
@@ -371,6 +384,28 @@ function selfTest() {
 
   a = auditBacklogOwnership(plan("1. **A thing** — approach A was REJECTED; the work continues, nobody."), IDS);
   checks.push(["rejecting one OPTION does not dispose of the row", a.problems.some((p) => p.includes("nobody owns"))]);
+
+  // #2602: the negation window was one word and upper-case only, so a row saying
+  // out loud that it was unfinished still classified CLOSED. Each of these used
+  // to pass with zero problems.
+  a = auditBacklogOwnership(plan("1. **A thing** — NOT YET FULLY DONE, nobody owns it."), IDS);
+  checks.push(["\"NOT YET FULLY DONE\" stays open — the negation may be three words away", a.problems.some((p) => p.includes("nobody owns")) && a.closed.length === 0]);
+
+  a = auditBacklogOwnership(plan("1. **A thing** — HAS NOT BEEN FULLY FIXED, nobody owns it."), IDS);
+  checks.push(["\"HAS NOT BEEN FULLY FIXED\" stays open — FIXED behind a three-word negation", a.problems.some((p) => p.includes("nobody owns")) && a.closed.length === 0]);
+
+  a = auditBacklogOwnership(plan("1. **A thing** — still not DONE, nobody owns it."), IDS);
+  checks.push(["lower-case \"not\" negates too — the negation is matched case-insensitively", a.problems.some((p) => p.includes("nobody owns")) && a.closed.length === 0]);
+
+  checks.push(["a negation four or more words back is another clause and does not reach the marker", marks("no longer a risk, and now it is DONE", "DONE") === true]);
+
+  a = auditBacklogOwnership(plan("1. **A thing** — not expected to be MOSTLY DONE, nobody owns it."), IDS);
+  checks.push(["a negated PARTIAL marker does not let its nested DONE close the row", a.problems.some((p) => p.includes("nobody owns")) && a.closed.length === 0]);
+
+  a = auditBacklogOwnership(plan("1. **A thing** — MOSTLY DONE, nobody owns it."), IDS);
+  checks.push(["an un-negated PARTIAL marker still counts partial, not closed", a.partial.length === 1 && a.closed.length === 0]);
+
+  checks.push(["marks(): NOTE is not a negation — whole-token negation only", marks("NOTE: DONE", "DONE") === true]);
 
   // ...and the positive controls, so the hardening did not simply refuse everything.
   a = auditBacklogOwnership(plan("1. **A thing** — DONE 2026-01-01."), IDS);

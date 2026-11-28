@@ -216,7 +216,9 @@ export function registeredSteps(laneSource) {
       body = lines.slice(i + 1, end === -1 ? lines.length : end).join("\n");
     }
     if (!m) continue;
-    out.set(m[1].replace(/\\"/g, '"'), {
+    // The source literal may spell a character as \uXXXX. Match the runtime
+    // STEPS name rather than retaining its escaped source spelling.
+    out.set(JSON.parse(`"${m[1]}"`), {
       needsNativeBuild: /needsNativeBuild:\s*true/.test(body),
       selfSkipsWithout: /selfSkipsWithout:\s*"([A-Z][A-Z0-9_]*)"/.exec(body)?.[1] ?? null,
     });
@@ -236,6 +238,7 @@ export const STEP_SOURCES = {
   "Browser E2E (review console, website, admin)": [
     "scripts/playwright.config.ts",
     "scripts/src/e2e",
+    "docs/evidence-coverage.html",
     "artifacts/api-server",
     "artifacts/signalgrid-app",
     "artifacts/signalgrid-review",
@@ -624,6 +627,7 @@ function selfTest() {
   checks.push(["registeredSteps: a plain step is registered and not flagged needsNativeBuild", steps.has("Typecheck (all packages)") && steps.get("Typecheck (all packages)").needsNativeBuild === false]);
   checks.push(["registeredSteps: needsNativeBuild is read even when the same line carries a NESTED object (env: {...}) after it", steps.get("Build (all packages)")?.needsNativeBuild === true]);
   checks.push(["registeredSteps: a COMMENTED-OUT step is not registered", !steps.has("Commented step")]);
+  checks.push(["registeredSteps: escaped Unicode names equal the actual runtime metadata name", registeredSteps('  { name: "Index\\u2194banner", cmd: ["node", "scripts/x.mjs"] },').has("Index↔banner")]);
   const multi = registeredSteps([
     "  {",
     '    name: "Proof: pg-thing (self-skips)",',

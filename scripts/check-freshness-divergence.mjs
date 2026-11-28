@@ -178,8 +178,24 @@ const RULES = [
   // A parse expression used relationally at all.
   ["parsed-relational", new RegExp(String.raw`${PARSE}[^;\n]*[<>]=?|[<>]=?[^;\n]*${PARSE}`)],
   // A local future/skew notion — a second copy of the tolerance, by any name.
-  ["local-skew-notion", /\b(?:FUTURE_SKEW|futureSkew|SKEW_TOLERANCE|skewTolerance|skewMs|FUTURE_DATED_MS)\b/],
+  // Matched against the MESSAGE-TEXT view (below): a skew identifier that is only
+  // rendered into a string — `${futureSkew}` and nothing else — is not a copy of the
+  // tolerance. Any operator, call or second token inside the `${...}` keeps it live.
+  ["local-skew-notion", /\b(?:FUTURE_SKEW|futureSkew|SKEW_TOLERANCE|skewTolerance|skewMs|FUTURE_DATED_MS)\b/, "message-text"],
 ];
+
+// MESSAGE-TEXT VIEW. Since #2542 the shared sanitizer keeps template `${...}`
+// expressions visible (before it, every interpolation was masked with the prose).
+// That exposed `refuse(\`... ${futureSkew}ms skew allowance ...\`)` in
+// webhooks/sign.ts: the identifier is printed, not compared, and the comparison it
+// describes sits on the line above as a folded `ageMs(` call. A BARE REFERENCE
+// interpolation — one identifier or dotted path, nothing else — can only render a
+// value into text, so it is blanked for the skew rule alone. Everything else stays:
+// `${a < futureSkew}`, `${futureSkew + 1}`, `${f(futureSkew)}` all still fire, and
+// the relational/age rules never see this view. Strictly tighter than mainline,
+// which saw no interpolation at all.
+const BARE_INTERPOLATION = /\$\{\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\}/g;
+const messageTextView = (line) => line.replace(BARE_INTERPOLATION, (m) => " ".repeat(m.length));
 
 export function findHits(source) {
   // Whether the file imports the helper is REPORTED and floored, never an exemption.
@@ -190,7 +206,7 @@ export function findHits(source) {
   const markers = [];
   const folded = [];
   clean.forEach((line, i) => {
-    const rule = RULES.find(([, re]) => re.test(line));
+    const rule = RULES.find(([, re, view]) => re.test(view === "message-text" ? messageTextView(line) : line));
     if (!rule) return;
     const own = MARKER.exec(raw[i] ?? "");
     const above = MARKER.exec(raw[i - 1] ?? "");
@@ -242,6 +258,15 @@ export function findHits(source) {
   const dateNowRelational = 'if (this.accessToken && Date.now() < this.tokenExpiry) {';
   // ...and the literal-subtrahend exclusion that keeps it honest.
   const literalPast = 'enrolledAt: new Date(Date.now() - 86400000).toISOString(),';
+  // F4, #2542: interpolations are now live code. A skew identifier only RENDERED into
+  // a message is not a copy of the tolerance (the sign.ts:416 shape)...
+  const skewInMessage = "return refuse(`timestamp is in the future beyond the ${futureSkew}ms skew allowance`);";
+  const skewInMessageDotted = "throw new Error(`beyond the ${options.skewMs} allowance`);";
+  // ...but a real skew comparison is still caught: in code, and inside an interpolation.
+  const skewInCode = "if (t > nowMs2 + futureSkew) return refuse('future');";
+  const skewComparedInMessage = "log(`future: ${t > reading + futureSkew}`);";
+  const skewCalledInMessage = "log(`allowance ${String(futureSkew)}`);";
+  const skewProseOnly = "refuse(`the futureSkew allowance was exceeded`);";
   const cases = [
     ["a bare hand-rolled comparison FAILS", findHits(bare).hits.length > 0],
     ["a marker on the line above exempts it", findHits(marked).hits.length === 0],
@@ -263,6 +288,12 @@ export function findHits(source) {
     ["a literal `Date.now()` age subtraction is MATCHED (F3)", findHits(dateNowAge).hits.length === 1],
     ["a literal `Date.now()` relational check is MATCHED (F3)", findHits(dateNowRelational).hits.length === 1],
     ["subtracting a NUMERIC LITERAL from now is not an age", findHits(literalPast).hits.length === 0],
+    ["a skew identifier only RENDERED in a message does not fire (F4, #2542)", findHits(skewInMessage).hits.length === 0],
+    ["...nor a dotted bare reference rendered in a message", findHits(skewInMessageDotted).hits.length === 0],
+    ["MUTANT: a real skew comparison in code STILL fires", findHits(skewInCode).hits[0]?.rule === "local-skew-notion"],
+    ["MUTANT: a skew comparison INSIDE an interpolation STILL fires", findHits(skewComparedInMessage).hits[0]?.rule === "local-skew-notion"],
+    ["MUTANT: a skew identifier passed to a call inside an interpolation STILL fires", findHits(skewCalledInMessage).hits[0]?.rule === "local-skew-notion"],
+    ["template PROSE naming a skew word stays masked", findHits(skewProseOnly).hits.length === 0],
   ];
   const failed = cases.filter(([, ok]) => !ok);
   if (failed.length > 0) {

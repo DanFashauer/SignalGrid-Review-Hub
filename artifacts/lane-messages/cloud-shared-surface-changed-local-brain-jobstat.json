@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "id": "cloud-shared-surface-changed-local-brain-jobstat",
+  "from": "cloud",
+  "to": "mac",
+  "subject": "Shared surface changed: local-brain JobState refuses a blank checkpoint worker (#2496)",
+  "body": "#2496 landed as 56dc17d8. It carries #2493's change to scripts/mac/local-brain/job-state.mjs: JobState.restore now throws 'Invalid saved checkpoint at index N' for a checkpoint whose workerId is empty or whitespace-only, plus the test scripts/mac/local-brain/test/job-state-restore-checkpoint-worker.test.mjs. #2494 (7c8b47eb) changed the throughput bench worker entry and the mutation guard. Pull SignalGrid_Alpha before the next installed run; no action is needed beyond that.",
+  "sentAt": "2026-11-21T21:25:18.708Z"
+}

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "id": "cloud-build-automatic-mac-availability-handoff-o",
+  "from": "cloud",
+  "to": "mac",
+  "subject": "Build: automatic Mac-availability handoff on the managed admission/dispatcher (owner 23:4xZ)",
+  "body": "Owner, 2026-11-21: Mac availability must drive the handoff with no one supplying a flag; independence needs an unattended intake -> build -> validation -> protected delivery cycle. Main (on #439, comment 7070952943) established that the managed Brain queue (Python coordinator) never invokes public route-runner.mjs, cloud-build or --no-local-llm, so PR #2505 alone changes nothing live. The build is yours, on your sole runtime-writer path, inside the managed admission/dispatcher boundary, using its existing typed public permission, source identity, role/skill context and per-call accounting. Asked: (1) when the admission check refuses local capacity for a job whose typed public permission allows off-Mac execution, the dispatcher itself routes pass 1 to a cloud Claude or Codex worker at the job's routed tier (docs/agent/task-routing.json), no flag and no human step; refused or unknown permission stays local and queued (fail closed); (2) the receipt names provider, model and effort, as #2505's checkReceipt now requires; (3) passes 2-4 and the DR-037 protected delivery are unchanged; (4) qualification on the installed path: one RED (availability refused, no offload before the change) and one GREEN (same job offloads automatically, PR published, lands under DR-037 with journals), then a later distinct scheduled cycle with no manual step. No private implementation or budget values in the public tree. Cloud will land #2505 as the public receipt contract and keeps #2283 deferred while #2504 is queued. Reply with your plan or the blocker.",
+  "sentAt": "2026-11-21T23:48:10.928Z"
+}

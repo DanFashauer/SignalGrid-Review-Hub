@@ -286,8 +286,13 @@ export function tasksFromHands(hands) {
   for (const h of hands) {
     if (h?.status !== "open" || typeof h.id !== "string") continue;
     const who = String(h.whoCanUnblock ?? "");
-    if (/^owner$/i.test(who)) continue; // owner-only hands are not lane work
-    out.push({ id: `hand:${h.id}`, kind: "raised-hand", priority: 60, source: `artifacts/raised-hands/${h.id}.json`, title: String(h.doing ?? "").slice(0, 120), suggestedLane: /mac/i.test(who) ? "mac-brain" : /cloud/i.test(who) ? "cloud-claude" : null });
+    // DR-067: an owner-addressed hand is the brain's to decide unless it is marked `physical` (one of the
+    // things a session cannot physically do). Only `physical === true` stays off the queue; anything else
+    // (absent, false, or a malformed value the validator names) is work, never silently skipped.
+    const ownerAddressed = /^(owner|dan)(\b|$)/i.test(who.trim());
+    if (ownerAddressed && h.physical === true) continue;
+    const suggestedLane = ownerAddressed ? "mac-brain" : /mac/i.test(who) ? "mac-brain" : /cloud/i.test(who) ? "cloud-claude" : null;
+    out.push({ id: `hand:${h.id}`, kind: "raised-hand", priority: 60, source: `artifacts/raised-hands/${h.id}.json`, title: String(h.doing ?? "").slice(0, 120), suggestedLane });
   }
   return out;
 }
@@ -961,11 +966,16 @@ function selfTest() {
   }
   check("estate PR task ids do not change when the PR's head or its action changes",
     tasksFromEstate([{ number: 3, action: "fix", headSha: H }])[0].id === tasksFromEstate([{ number: 3, action: "refresh", headSha: H2 }])[0].id);
-  check("tasks from hands skip owner-only and resolved hands", tasksFromHands([
+  check("tasks from hands skip physical owner hands and resolved hands, and queue brain-owned owner hands (DR-067)", tasksFromHands([
     { id: "a", status: "open", whoCanUnblock: "mac lane", doing: "x" },
-    { id: "b", status: "open", whoCanUnblock: "owner" },
+    { id: "b", status: "open", whoCanUnblock: "owner", physical: true },
     { id: "c", status: "resolved", whoCanUnblock: "cloud lane" },
-  ]).map((t) => `${t.id}:${t.suggestedLane}`).join() === "hand:a:mac-brain");
+    { id: "d", status: "open", whoCanUnblock: "owner", doing: "decide" },
+    { id: "e", status: "open", whoCanUnblock: "Owner (a design call)", physical: false },
+    { id: "f", status: "open", whoCanUnblock: "owner", physical: "yes" },
+    { id: "g", status: "open", whoCanUnblock: "dan (founder)", physical: true },
+    { id: "h", status: "open", whoCanUnblock: "ownerless" },
+  ]).map((t) => `${t.id}:${t.suggestedLane}`).join() === "hand:a:mac-brain,hand:d:mac-brain,hand:e:mac-brain,hand:f:mac-brain,hand:h:null");
   {
     const f = mk();
     const task = T[0];

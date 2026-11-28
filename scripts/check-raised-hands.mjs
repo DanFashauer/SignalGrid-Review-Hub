@@ -193,13 +193,24 @@ function ageDays(iso, nowMs) {
 }
 
 /** Pure summary of the ledger, given the roster + a clock. */
+/** The route as printed: an owner-addressed hand reads "owner (human)" only when it is physical (DR-067). */
+export function routeLabel(r) {
+  if (r.kind !== "human") return `${r.owner} (${r.kind})`;
+  if (r.physical === "yes") return "owner (human, physical)";
+  if (r.physical === "malformed") return "owner (human) or brain: MALFORMED `physical`, shown to both";
+  return "brain (owner-addressed, not physical: DR-067)";
+}
+
 export function summarize(hands, roleIds, nowMs) {
   const rows = [];
   for (const h of hands) {
     if (h.__unreadable) { rows.push({ file: h.__file, status: "UNREADABLE", detail: h.__unreadable, owner: null, kind: "gap" }); continue; }
     if (h.status === "resolved") continue;
     const r = routeHand(h, roleIds);
-    rows.push({ file: h.__file, id: h.id, status: h.status ?? "open", domain: h.domain, doing: h.doing, need: h.need, ageDays: ageDays(h.raisedAt, nowMs), ...r });
+    // DR-067: an owner-addressed hand is the owner's ONLY when it is marked `physical: true`. `physical` is
+    // carried on the row so the printed route cannot say "owner" for a hand the brain decides.
+    const physical = r.kind === "human" ? (h.physical === undefined || h.physical === false ? "no" : h.physical === true ? "yes" : "malformed") : undefined;
+    rows.push({ file: h.__file, id: h.id, status: h.status ?? "open", domain: h.domain, doing: h.doing, need: h.need, ageDays: ageDays(h.raisedAt, nowMs), ...r, ...(physical ? { physical } : {}) });
   }
   const open = rows.length;
   const gaps = rows.filter((r) => r.kind === "gap").length;
@@ -211,6 +222,16 @@ function selfTest() {
   const fail = [];
   const t = (n, ok) => { if (!ok) fail.push(n); };
   const roles = new Set(["devex-tooling-engineer", "mobile-native-engineer", "principal-engineer", "product-manager", "program-manager"]);
+  {
+    // DR-067: the printed route never says "owner (human)" for an owner hand the brain decides.
+    const mk = (extra) => ({ __file: "h.json", id: "h", raisedAt: "2026-09-23T00:00:00Z", doing: "d", blockedBy: "b", need: "n", whoCanUnblock: "owner", status: "open", ...extra });
+    const lab = (extra) => routeLabel(summarize([mk(extra)], roles, Date.parse("2026-09-24T00:00:00Z")).rows[0]);
+    t("DR-067: an owner hand without physical prints as the brain's, never 'owner (human)'", /^brain /.test(lab({})) && !/owner \(human\)/.test(lab({})));
+    t("DR-067: physical:false prints as the brain's", /^brain /.test(lab({ physical: false })));
+    t("DR-067: physical:true prints as the owner's", lab({ physical: true }) === "owner (human, physical)");
+    t("DR-067: a malformed physical prints as both", /brain: MALFORMED/.test(lab({ physical: "yes" })) && /^owner \(human\) or brain/.test(lab({ physical: 1 })));
+    t("DR-067: a lane hand still prints its lane", routeLabel({ owner: "mac lane", kind: "lane" }) === "mac lane (lane)");
+  }
   t("a gate blocker routes to devex-tooling-engineer", routeHand({ domain: "gates" }, roles).owner === "devex-tooling-engineer");
   t("a PRIORITY/direction blocker routes to the project manager, NOT the owner", routeHand({ domain: "priority-which-next" }, roles).owner === "product-manager");
   // One case per direction/priority keyword (3654425f), each domain holding only its own
@@ -374,7 +395,7 @@ function main() {
     if (r.kind === "gap") {
       console.log(`  ⚠ GAP  [${age}] ${r.id ?? r.file} — ${r.reason ?? r.detail ?? r.domain}\n         need: ${r.need ?? "(unstated)"}\n         → no agent/skill owns this; the blocker-dispatcher must ROUTE or CREATE one.`);
     } else {
-      console.log(`  → ${r.owner} (${r.kind})  [${age}] ${r.id ?? r.file} — ${r.doing ?? r.domain}\n         need: ${r.need ?? "(unstated)"}`);
+      console.log(`  → ${routeLabel(r)}  [${age}] ${r.id ?? r.file} — ${r.doing ?? r.domain}\n         need: ${r.need ?? "(unstated)"}`);
     }
   }
   console.log(`\nThe blocker-dispatcher agent addresses these; loop:state and the mac tick keep them visible until resolved (mark status:"resolved" via scripts/raise-hand.mjs --resolve <id>).`);

@@ -2,8 +2,9 @@
 // work-queue.mjs — ONE queue every lane claims from, so no two lanes build the same task.
 //
 //   node scripts/work-queue.mjs list [--json]
-//   node scripts/work-queue.mjs cloud-intake --snapshot <open-issues.json>   (read only)
+//   node scripts/work-queue.mjs cloud-intake --snapshot <open-issues.json>   (read only; handoffs from mainline only)
 //   node scripts/work-queue.mjs claim  --lane <lane> [--task <id>] [--model <m>] [--lease-min N]
+//   node scripts/work-queue.mjs claim  --lane cloud-claude --task issue:N   (only with a Mac handoff on mainline, #2735)
 //                                      → prints {task, token}; keep the token, it is the holder's proof
 //   node scripts/work-queue.mjs move   --lane <lane> --token <t> --task <id> --state <s> [--pr N --head <sha>]
 //   node scripts/work-queue.mjs review --lane codex|cloud-claude --task <id> --pr N --head <sha>
@@ -68,6 +69,8 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import { offerFor, issueTaskSha256, validateHandoff } from "./lib/cloud-handoff.mjs";
+import { gitMainline, handoffSource, MAINLINE_REF } from "./lib/cloud-handoff-source.mjs";
 import JobState from "./mac/local-brain/job-state.mjs";
 
 const REPO = process.env.SIGNALGRID_REPO ?? "DanFashauer/SignalGrid-Review-Hub";
@@ -400,14 +403,30 @@ export function readQueue(tasks, forge, now = Date.now()) {
   return out;
 }
 
-/** Discover public Cloud issue leads without adding them to the claimable task list. */
-export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.now()) {
+/**
+ * Discover public Cloud issue leads without adding them to the claimable task list.
+ * `handoffs` is handoffSource(gitMainline()) (scripts/lib/cloud-handoff-source.mjs): { readFor(issue), mainlineHas }
+ * reading ONLY the committed mainline tree, and only a Mac-lane delivery (#2735). A lead is OFFERED only when its
+ * handoff validates exactly; every other lead is listed in `notOffered` with a fixed token. No label and no text is
+ * read as authority; `candidates` keeps its shape. An offer is advisory: `claim` re-reads and re-validates.
+ */
+export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.now(), handoffs = undefined) {
   if (snapshot?.repository !== REPO || !Array.isArray(snapshot.issues)) {
     return { ok: false, why: "expected an issue snapshot for this repository" };
   }
   const repositoryUrl = `https://api.github.com/repos/${REPO}`.toLowerCase();
   const seen = new Set();
   const leads = [];
+  const revisions = new Map();
+  const found = new Map();
+  const readFor = (n) => {
+    if (!found.has(n)) {
+      let h;
+      try { h = typeof handoffs?.readFor === "function" ? handoffs.readFor(n, revisions.get(n) ?? undefined) : { absent: true }; } catch { h = { unreadable: true, token: "handoff-unreadable" }; }
+      found.set(n, h);
+    }
+    return found.get(n);
+  };
   for (const issue of snapshot.issues) {
     if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || seen.has(issue.number)
       || !["open", "closed"].includes(issue.state) || !Array.isArray(issue.labels)) {
@@ -423,8 +442,10 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
     seen.add(issue.number);
     if (issue.state !== "open" || Object.hasOwn(issue, "pull_request")) continue;
     const labels = new Set(issue.labels.map(({ name }) => name));
+    revisions.set(issue.number, issueTaskSha256(issue)); // before any handoff read: the read selects by the CURRENT revision
     const signal = labels.has("cloud:build") ? "cloud:build"
-      : labels.has("brain:ready") && labels.has("brain:attempt-3") ? "brain:ready+brain:attempt-3" : null;
+      : labels.has("brain:ready") && labels.has("brain:attempt-3") ? "brain:ready+brain:attempt-3"
+        : readFor(issue.number)?.absent !== true ? "handoff" : null;
     if (signal) leads.push({ id: `issue:${issue.number}`, issue: issue.number, signal });
   }
   leads.sort((a, b) => a.issue - b.issue);
@@ -439,7 +460,17 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
     else state = signal === "cloud:build" ? "needs-qualified-handoff" : "needs-explicit-handoff";
     return { id, issue, signal, state, pr, stale };
   });
-  return { ok: true, repository: REPO, candidates };
+  const offers = [], notOffered = [];
+  for (const c of candidates) {
+    const entry = readFor(c.issue);
+    // Context is fixed here: this checkout's repository and the snapshot's revision. A revision that could not be
+    // computed is null and refuses; it never falls back to the record's own hash.
+    const ctx = { repository: REPO, issue: { number: c.issue, revisionSha256: revisions.get(c.issue) ?? null }, mainlineHas: handoffs?.mainlineHas };
+    const o = offerFor({ state: c.state, handoff: entry, ctx });
+    if (o.offered) offers.push({ id: c.id, issue: c.issue, handoffId: o.handoffId, reason: o.reason, claim: `node scripts/work-queue.mjs claim --lane cloud-claude --task ${c.id}` });
+    else notOffered.push({ id: c.id, issue: c.issue, token: o.token });
+  }
+  return { ok: true, repository: REPO, mainline: handoffs?.tip ?? null, candidates, offers, notOffered };
 }
 
 /** After an error that is not a clean 422, find out what actually happened to the ref. */
@@ -494,6 +525,42 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
     }
   }
   return { ok: false, why: taskId ? `task ${taskId} is held` : "nothing free in the queue" };
+}
+
+/** The fixed refusals of an `issue:N` claim. A validator refusal is `issue-claim-refused:<token>`. */
+const issueRefusal = (token) => ({ ok: false, why: token, token });
+
+/**
+ * Claim `issue:N` for the cloud lane (#2735). Allowed ONLY when, at claim time:
+ *  - the lane is cloud-claude;
+ *  - the local mainline ref is exactly the forge's current mainline (a stale view could miss a withdrawal);
+ *  - the issue, read fresh by the caller, is an open issue of this repository;
+ *  - a handoff for it is read from that mainline tree as a Mac-lane delivery and validates EXACTLY against the
+ *    issue's current revision, this repository and mainline ancestry.
+ * Nothing from an earlier intake is trusted. Every other case refuses with a fixed token, before any write.
+ */
+export function claimCloudIssue({ taskId, lane, issue, source, forge = ghForge, leaseMin, model = null, now = Date.now(), token }) {
+  const m = typeof taskId === "string" ? /^issue:([1-9][0-9]{0,8})$/.exec(taskId) : null;
+  if (!m) return issueRefusal("issue-claim-bad-task");
+  if (lane !== "cloud-claude") return issueRefusal("issue-claim-wrong-lane");
+  const number = Number(m[1]);
+  if (!source || typeof source.tip !== "string" || !SHA.test(source.tip) || typeof source.readFor !== "function") return issueRefusal("issue-claim-mainline-unreadable");
+  let live;
+  try { live = forge.mainline()?.sha; } catch { return issueRefusal("issue-claim-mainline-unreadable"); }
+  if (live !== source.tip) return issueRefusal("issue-claim-mainline-stale");
+  const repositoryUrl = `https://api.github.com/repos/${REPO}`.toLowerCase();
+  if (!issue || typeof issue !== "object" || issue.number !== number || typeof issue.repository_url !== "string"
+    || issue.repository_url.toLowerCase() !== repositoryUrl) return issueRefusal("issue-claim-issue-unreadable");
+  if (issue.state !== "open" || Object.hasOwn(issue, "pull_request")) return issueRefusal("issue-claim-issue-not-open");
+  let h;
+  try { h = source.readFor(number, issueTaskSha256(issue) ?? undefined); } catch { h = { unreadable: true, token: "handoff-unreadable" }; }
+  if (!h || h.absent === true) return issueRefusal("issue-claim-refused:no-handoff");
+  if (h.unreadable === true || !Object.hasOwn(h, "record")) return issueRefusal(`issue-claim-refused:handoff-unreadable:${/^[a-z-]{1,40}$/.test(h.token ?? "") ? h.token : "unknown"}`);
+  const v = validateHandoff(h.record, { repository: REPO, issue: { number, revisionSha256: issueTaskSha256(issue) }, mainlineHas: source.mainlineHas });
+  if (!v.ok) return issueRefusal(`issue-claim-refused:${v.token}`);
+  const task = { id: taskId, kind: "cloud-handoff", priority: 0, source: h.path, handoffId: v.handoff.handoffId };
+  const r = claim({ tasks: [task], lane, taskId, model, leaseMin, now, forge, ...(token === undefined ? {} : { token }) });
+  return r.ok ? { ...r, handoff: { handoffId: v.handoff.handoffId, reason: v.handoff.reason, scope: v.handoff.scope, binding: v.handoff.binding, path: h.path, commit: h.commit, mainline: source.tip } } : r;
 }
 
 function write(id, r, next, forge) {
@@ -1080,6 +1147,7 @@ async function main(argv) {
   const cmd = argv[0] ?? "list";
   const lane = arg(argv, "--lane");
   if (cmd === "cloud-intake") {
+    if (argv.includes("--handoffs")) { console.error("work-queue: --handoffs was removed; handoffs are read only from the committed mainline tree"); return 2; }
     const path = arg(argv, "--snapshot");
     if (!path || path.startsWith("--")) {
       console.error("work-queue: cloud-intake needs --snapshot <open-issues.json>");
@@ -1088,7 +1156,9 @@ async function main(argv) {
     let snapshot;
     try { snapshot = JSON.parse(readFileSync(path, "utf8")); }
     catch { console.error("work-queue: could not read the issue snapshot as JSON"); return 2; }
-    const result = inspectCloudIssueIntake(snapshot);
+    const reader = gitMainline();
+    if (reader.tip === null) { console.error(`work-queue: cannot read ${MAINLINE_REF}; run: git fetch origin ${BASE}`); return 2; }
+    const result = inspectCloudIssueIntake(snapshot, ghForge, Date.now(), handoffSource(reader));
     console.log(JSON.stringify(result, null, 2));
     return result.ok ? 0 : 1;
   }
@@ -1103,6 +1173,16 @@ async function main(argv) {
   if (cmd === "review") {
     const r = review({ lane, taskId: arg(argv, "--task"), pr: num(arg(argv, "--pr")), headSha: arg(argv, "--head") ?? null });
     console.log(JSON.stringify(r)); return r.ok ? 0 : 3;
+  }
+  const taskArg = arg(argv, "--task");
+  if (cmd === "claim" && typeof taskArg === "string" && taskArg.startsWith("issue:")) {
+    // Read fresh at claim time: the issue from the forge and the handoff from the committed mainline tree.
+    const n = /^issue:([1-9][0-9]{0,8})$/.exec(taskArg)?.[1];
+    let issue = null;
+    if (n) { try { issue = gh([`repos/${REPO}/issues/${n}`]); } catch { issue = null; } }
+    const r = claimCloudIssue({ taskId: taskArg, lane, issue, source: handoffSource(gitMainline()), model: arg(argv, "--model") ?? null, leaseMin: arg(argv, "--lease-min") });
+    console.log(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim, claimSha: r.claimSha, handoff: r.handoff } : r));
+    return r.ok ? 0 : 3;
   }
   const tasks = await loadTasks();
   if (cmd === "list") {

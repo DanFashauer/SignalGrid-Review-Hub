@@ -112,6 +112,7 @@ only inside their worktree and revert each with `git restore`, and end by
 deleting the worktree's `node_modules` with `find … -delete` (never the
 worktree itself — L22). Verdict is `ship` / `fix-needed` / `owner-decision`;
 `owner-decision` whenever the diff classifies DECISION_PATH or OWNER_RESERVED.
+(DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's.)
 
 Invoke with the Workflow tool, `name: "signalgrid-review-wave"`, and this
 `args` object:

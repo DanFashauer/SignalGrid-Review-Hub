@@ -28,6 +28,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CONSUMER_CATEGORIES } from "./host-health.mjs";
 import { assess } from "../lib/brain-activation-check.mjs";
 import { isMainModule } from "../lib/is-main.mjs";
 import { hostLockToken, ownChain, publicationToken, readLockHolders } from "../lib/tick-stall-probes.mjs";
@@ -82,8 +83,16 @@ function trackedScriptBasenames(repoRoot) {
 }
 
 /** host-health's plain line → its three measurements only (percent, GiB figures, a process count). No slash survives. */
+// host-health.mjs's optional `top=` consumers field (allowlisted categories, or `unknown`). Both host-health
+// lines may carry it, in the position each puts it; the patterns below must accept exactly that shape and nothing wider.
+// The category alternation is built from host-health's own CONSUMER_CATEGORIES (the one list it publishes under), so the
+// two cannot drift; numbers are bounded and the entry count is capped at the list's size (one entry per category).
+const HOST_TOP_ENTRY = `(?:${CONSUMER_CATEGORIES.join("|")}):\\d{1,5}p\\/\\d{1,7}MB`;
+export const HOST_TOP = `(?:unknown|${HOST_TOP_ENTRY}(?:,${HOST_TOP_ENTRY}){0,${CONSUMER_CATEGORIES.length - 1}})`;
+/** The `--tick-summary` line: verdict, coarse tags, then optional top=. */
+export const HOST_TICK_LINE = new RegExp(`^host=[a-z]+( \\([a-z0-9<>=%,-]+\\))?( top=${HOST_TOP})?$`);
 export function hostNumbersLine(text) {
-  const m = /^host=[a-z]+ free=(\d{1,3}|\?)% swap=(?:(\d{1,4}\.\d)\/(\d{1,4}\.\d)G|\?) chrome=(?:(\d{1,5})p\/(\d{1,4}\.\d)G|\?)(?: \(|$)/.exec(String(text ?? "").split("\n")[0]);
+  const m = new RegExp(`^host=[a-z]+ free=(\\d{1,3}|\\?)% swap=(?:(\\d{1,4}\\.\\d)\\/(\\d{1,4}\\.\\d)G|\\?) chrome=(?:(\\d{1,5})p\\/(\\d{1,4}\\.\\d)G|\\?)(?: top=${HOST_TOP})?(?: \\(|$)`).exec(String(text ?? "").split("\n")[0]);
   if (!m) return "host-numbers=unreadable";
   const swap = m[2] === undefined ? "unreadable" : `${m[2]}G-used-of-${m[3]}G`;
   const chrome = m[4] === undefined ? "unreadable" : `${m[4]}-processes-${m[5]}G`;
@@ -214,7 +223,7 @@ export function diagnose({ repoRoot, home = homedir(), env = process.env, now = 
   // 5. host health, exactly the line build-tick.sh compares to "host=ok"
   const hh = runner(process.execPath, [join(repoRoot, "scripts/mac/host-health.mjs"), "--tick-summary"]);
   const hhLine = hh.ok ? hh.stdout.trim().split("\n")[0] : "";
-  lines.push(/^host=[a-z]+( \([a-z0-9<>=%,-]+\))?$/.test(hhLine) ? `${hhLine}${hhLine === "host=ok" ? "" : " -> build-tick.sh skips every build until this reads host=ok"}` : "host=unknown (host-health.mjs gave no reading)");
+  lines.push(HOST_TICK_LINE.test(hhLine) ? `${hhLine}${hhLine === "host=ok" ? "" : " -> build-tick.sh skips every build until this reads host=ok"}` : "host=unknown (host-health.mjs gave no reading)");
   // 6. the local brain's own account of why it is or is not working (read-only GET, loopback only)
   let brainReply = null;
   try {

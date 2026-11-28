@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import vm from "node:vm";
 import ts from "typescript";
 import { performance } from "node:perf_hooks";
-import { classifyStep, playwrightFailureSummary, readStepReports } from "../../../lib/preflight-verdict.mjs";
+import { classifyStep, expectFor, playwrightFailureSummary, readStepReports } from "../../../lib/preflight-verdict.mjs";
 import { remeasureInconclusive } from "../../../lib/preflight-remeasure.mjs";
 import { freeE2ePorts } from "../../../lib/e2e-ports.mjs";
 import { checkOutcome } from "../../../raised-hands.mjs";
@@ -77,7 +77,7 @@ async function produce(steps, { execute = spawnSync, admit = () => {}, role = "o
     quick: false, nativeExclusion: { excluded: false }, sliceRows: [], repo: own,
     roleOf: () => role, gitHead: () => "fixture-head",
     ...fixtureFs, join, Buffer, playwrightFailureSummary, ...filesystem,
-    classifyStep, performance, ensureCloudQualificationLease: admit,
+    classifyStep, expectFor, performance, ensureCloudQualificationLease: admit,
     remeasureInconclusive, remeasureEvidence: [], freeE2ePorts,
     // Only this deterministic Node fixture runs. No full entrypoint or benchmark worker.
     spawnSync: execute, process: { env: {}, stdout: { write: () => {} } },
@@ -413,7 +413,7 @@ test("actual registered source gates precede cleanup and successful prefix admit
     execute: (bin, args) => {
       const cmd = [bin, ...args]; calls.push(cmd);
       // Stop at the first later command; no cleanup or heavy worker executes.
-      return { status: commandKey(cmd) === commandKey(cleanup.cmd) ? 1 : 0, stdout: "fixture", stderr: "" };
+      return { status: commandKey(cmd) === commandKey(cleanup.cmd) ? 1 : 0, stdout: "fixture\nself-test passed (1/1)", stderr: "" };
     },
   });
   assert.equal(admissions, 1);
@@ -450,7 +450,7 @@ for (const kind of ["missing ShellCheck", "stale claim citation"]) {
       assert.match(actual.stdout + actual.stderr, kind === "missing ShellCheck" ? /shellcheck is not installed/ : /1 evidence citation\(s\).*more than 10 lines/);
       const p = await produce(steps, { execute: (bin, args) => {
         const cmd = [bin, ...args]; calls.push(cmd);
-        return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: "fixture prerequisite satisfied", stderr: "" };
+        return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: "fixture prerequisite satisfied\nself-test passed (1/1)", stderr: "" };
       } });
       assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
       const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check", "--warn"], ...earlySourceCommands].map(commandKey));
@@ -485,7 +485,7 @@ test("real stale line count refuses the actual registered producer before any la
     const steps = liveSteps(), calls = [];
     const p = await produce(steps, { execute: (bin, args) => {
       const cmd = [bin, ...args]; calls.push(cmd);
-      return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: "fixture prerequisite satisfied", stderr: "" };
+      return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: "fixture prerequisite satisfied\nself-test passed (1/1)", stderr: "" };
     } });
     assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
     const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check", "--warn"], ...earlySourceCommands].map(commandKey));
@@ -513,7 +513,7 @@ test("real stale STATUS inventory refuses the actual producer before later work"
       const cmd = [bin, ...args]; calls.push(cmd);
       if (commandKey(cmd) === commandKey(target)) return actual;
       // A simulated later-work sentinel stops the old ordering; no cleanup runs.
-      return { status: commandKey(cmd) === commandKey(cleanup.cmd) ? 1 : 0, stdout: "OWN later-work sentinel", stderr: "" };
+      return { status: commandKey(cmd) === commandKey(cleanup.cmd) ? 1 : 0, stdout: "OWN later-work sentinel\nself-test passed (1/1)", stderr: "" };
     } });
     assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
     const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check", "--warn"], ...earlySourceCommands].map(commandKey));
@@ -531,7 +531,7 @@ test("actual discovery dispatch follows lockfile validation and precedes slow wo
   const p = await produce(steps, { execute: (bin, args) => {
     const cmd = [bin, ...args]; calls.push(cmd);
     // Explicit dispatcher control: no parser body, cleanup or slow fixture runs.
-    return { status: [discovery, slow].some((s) => commandKey(cmd) === commandKey(s.cmd)) ? 1 : 0, stdout: "OWN dispatch control", stderr: "" };
+    return { status: [discovery, slow].some((s) => commandKey(cmd) === commandKey(s.cmd)) ? 1 : 0, stdout: "OWN dispatch control\nself-test passed (1/1)", stderr: "" };
   } });
   assert.equal(p.failed, discovery.name);
   const lockAt = calls.findIndex((c) => commandKey(c) === commandKey(lockfile.cmd));
@@ -582,6 +582,18 @@ for (const role of ["owned", "prelude"]) {
     assert.equal(p.captures[0].metadata.captureMayBeIncomplete, false);
   });
 }
+
+test("a self-test that exits 0 without its pass line fails AND retains stdout.log and capture.json like every other failure", async () => {
+  const step = { name: "silent self-test", cmd: [process.execPath, "-e", 'console.log("running checks");process.exitCode=0'], expect: /self-test passed \(\d+\/\d+\)/ };
+  const p = await produce([step]);
+  assert.equal(p.failed, step.name);
+  assert.match(p.output, /never matched the expected pass line/);
+  assert.match(p.output, /Failure artifacts: .*preflight-/);
+  assert.equal(p.captures.length, 1);
+  assert.match(p.captures[0].stdout, /running checks/);
+  assert.equal(p.captures[0].metadata.exit, 0);
+  assert(!p.results.some((r) => r.status === "ok"));
+});
 
 test("actual retention failure never claims the omitted stream was retained", async () => {
   const step = child("retention write failure", "ACTIONABLE retention fixture\n" + "warning noise\n".repeat(80), {}, 1);

@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { createServer as netCreateServer } from "node:net";
 import { createServer as netCreateHttpServer } from "node:http";
 import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
@@ -1855,6 +1856,37 @@ async function run() {
       check("unreachable credential store → 5xx, never 409's definitive 'no enrolled credential'", res3.status >= 500);
     } finally {
       server3.kill("SIGTERM");
+    }
+  }
+
+  // ── LOGGING WORKER: a log line must travel through the BUNDLED pino worker ──
+  //
+  // Outside production the logger uses a pino transport (pino-pretty), i.e. a
+  // worker thread run by thread-stream. esbuild-plugin-pino bundles that worker
+  // (dist/thread-stream-worker.mjs, dist/pino-worker.mjs, dist/pino-pretty.mjs) and
+  // it pairs with the thread-stream version resolved at build time. A mismatch with
+  // pino's own thread-stream (it was pinned 3.1.0 while pino resolved 4.x) breaks
+  // silently: every other server in this suite runs NODE_ENV=production with no
+  // transport, so none of them would notice. Start one non-production server and read
+  // its "Server listening" line back from stdout — pino-pretty formats it, so seeing
+  // it proves the line went through the worker, not around it.
+  {
+    const PORT5 = await freePort();
+    const server5 = spawn("node", [serverEntry], {
+      env: { ...process.env, PORT: String(PORT5), NODE_ENV: "development", LOG_LEVEL: "info" },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    try {
+      let out5 = "";
+      server5.stdout.on("data", (c) => { out5 += c.toString("utf8"); });
+      const start5 = Date.now();
+      while (Date.now() - start5 < 15000 && !/Server listening/.test(out5)) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      check("bundled pino worker emits a formatted log line (pino-pretty via thread-stream)", /INFO[\s\S]*Server listening/.test(out5));
+      check("the bundled worker artifacts exist next to the server", ["thread-stream-worker.mjs", "pino-worker.mjs", "pino-pretty.mjs"].every((f) => existsSync(dirname(serverEntry) + "/" + f)));
+    } finally {
+      server5.kill("SIGTERM");
     }
   }
 

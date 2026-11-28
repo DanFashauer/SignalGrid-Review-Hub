@@ -258,3 +258,92 @@ test("the issue-reference pattern is portable POSIX ERE and still means '#N as a
     assert.equal(grep.stdout.trim().split("\n").length, 1);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
+
+// ── #2756 ────────────────────────────────────────────────────────────────────
+test("#2756-1: adding assertions to an existing test plans it but does not create it; creating one still does", () => {
+  const T = "scripts/mac/local-brain/test/admission-check.test.mjs";
+  for (const phrase of [`Add regression assertions to \`${T}\`.`, `Extend \`${T}\` with a case.`, `Add cases in the existing \`${T}\`.`]) {
+    const s = parseScope(`Change only \`scripts/mac/local-brain/admission-check.mjs\` and \`${T}\`.\n${phrase}\n`);
+    assert.ok(s.plannedTests.includes(T) || s.writeSet.includes(T), phrase);
+    assert.deepEqual(s.createdTests, [], phrase);
+  }
+  for (const phrase of [`Create \`${T}\`.`, `Add a new test \`${T}\`.`, `Add \`${T}\`.`, `Add the new regression test file \`${T}\`.`]) {
+    const s = parseScope(`Change only \`scripts/x.mjs\` and \`${T}\`.\n${phrase}\n`);
+    assert.deepEqual(s.createdTests, [T], phrase);
+    assert.ok(s.plannedTests.includes(T), phrase);
+  }
+});
+test("#2756-1: a task that extends a test already at base is not refused as already done", () => {
+  const T = "scripts/mac/local-brain/test/zz-extend.test.mjs";
+  const root2 = mkdtempSync(join(tmpdir(), "admission3-"));
+  try {
+    git(root2, "init", "-q");
+    put(root2, T, "x\n"); put(root2, "scripts/mac/local-brain/zz.mjs", "x\n");
+    git(root2, "add", "-A"); git(root2, "commit", "-q", "-m", "t");
+    const base = git(root2, "rev-parse", "HEAD");
+    const mk = (line) => ({ number: 9002, state: "open", body: `Change only \`scripts/mac/local-brain/zz.mjs\` and \`${T}\`.\n${line}\nnode --test ${T}\n` });
+    const ext = admitIssue({ issue: mk(`Add regression assertions to \`${T}\`.`), base, repo: root2, reach });
+    assert.equal(ext.verdict, "admit", JSON.stringify(ext.rules));
+    const cre = admitIssue({ issue: mk(`Create \`${T}\`.`), base, repo: root2, reach });
+    assert.ok(cre.rules.some((x) => x.id === "R3" && /already exists/.test(x.reason)));
+  } finally { rmSync(root2, { recursive: true, force: true }); }
+});
+
+// A scratch repo whose HEAD can move past the base, to prove reachability is not read from the wrong tree.
+const withRepo = (fn) => {
+  const r2 = mkdtempSync(join(tmpdir(), "admission4-"));
+  try {
+    git(r2, "init", "-q");
+    put(r2, "scripts/lib/zz.mjs", "x\n"); put(r2, ".github/workflows/ci.yml", "name: ci\n"); put(r2, "package.json", "{}\n");
+    git(r2, "add", "-A"); git(r2, "commit", "-q", "-m", "base");
+    fn(r2, git(r2, "rev-parse", "HEAD"));
+  } finally { rmSync(r2, { recursive: true, force: true }); }
+};
+const reachIssue = { number: 9003, state: "open", body: "Change only `scripts/lib/zz.mjs` and `scripts/lib/zz-new.test.mjs`.\nCreate `scripts/lib/zz-new.test.mjs`.\nnode --test scripts/lib/zz-new.test.mjs\n" };
+test("#2756-2: reachability is asked only at the base with a clean tree; a verified checkout still answers", () => {
+  withRepo((r2, base) => {
+    let asked = 0;
+    const counting = (...a) => { asked += 1; return reach(...a); };
+    const r = admitIssue({ issue: reachIssue, base, repo: r2, reach: counting });
+    assert.equal(asked, 1);
+    assert.ok(r.rules.every((x) => x.level !== "defer"), JSON.stringify(r.rules));
+  });
+});
+test("#2756-2: HEAD past the base (a runner added in between) defers and never asks the checker", () => {
+  withRepo((r2, base) => {
+    put(r2, ".github/workflows/ci.yml", "name: ci\nrun: node --test scripts/lib/zz-new.test.mjs\n");
+    git(r2, "add", "-A"); git(r2, "commit", "-q", "-m", "register a runner after the base");
+    let asked = 0;
+    const r = admitIssue({ issue: reachIssue, base, repo: r2, reach: () => { asked += 1; return { "scripts/lib/zz-new.test.mjs": "workflow" }; } });
+    assert.equal(asked, 0);
+    assert.equal(r.verdict, "defer");
+    assert.equal(r.rules.find((x) => x.id === "R2").evidence.state, "checkout-not-at-base");
+  });
+});
+test("#2756-2: an uncommitted, untracked or removed checker input defers", () => {
+  const cases = {
+    "a dirty workflow file": (r2) => put(r2, ".github/workflows/ci.yml", "name: ci\nrun: node --test scripts/lib/zz-new.test.mjs\n"),
+    "an untracked workflow file": (r2) => put(r2, ".github/workflows/extra.yml", "name: x\n"),
+    "a dirty package.json": (r2) => put(r2, "package.json", '{"scripts":{"t":"node --test scripts/lib/zz-new.test.mjs"}}\n'),
+    "a locally removed workflow": (r2) => rmSync(join(r2, ".github/workflows/ci.yml")),
+    "a dirty preflight/script file": (r2) => put(r2, "scripts/lib/zz.mjs", "changed\n"),
+  };
+  for (const [name, mutate] of Object.entries(cases)) {
+    withRepo((r2, base) => {
+      mutate(r2);
+      let asked = 0;
+      const r = admitIssue({ issue: reachIssue, base, repo: r2, reach: () => { asked += 1; return { "scripts/lib/zz-new.test.mjs": "x" }; } });
+      assert.equal(asked, 0, name);
+      assert.equal(r.verdict, "defer", name);
+      assert.equal(r.rules.find((x) => x.id === "R2").evidence.state, "checkout-dirty-for-checker-inputs", name);
+    });
+  }
+});
+test("#2756-2: a state git cannot read defers, never admits", () => {
+  withRepo((r2, base) => {
+    const broken = (repo, args) => (args[0] === "status" ? { ok: false, out: "", status: 128 } : git0(repo, args));
+    const r = admitIssue({ issue: reachIssue, base, repo: r2, reach, runGit: broken });
+    assert.equal(r.verdict, "defer");
+    assert.equal(r.rules.find((x) => x.id === "R2").evidence.state, "checkout-state-unreadable");
+  });
+});

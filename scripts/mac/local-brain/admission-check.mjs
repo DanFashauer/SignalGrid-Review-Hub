@@ -49,6 +49,17 @@ const TRIGGER = /Change only|Write only|Change ONLY|may (?:change|edit) only|add
 const PROHIBITION = /\b(?:do not|don't|never|must not|may not|cannot|can't)\b/i;
 const FORBIDS_REGISTRATION = /\b(?:do not|don't|never|must not|may not|no)\b[^.]*\b(?:gates?|workflows?|registration|register|preflight|CI)\b/i;
 const CREATION_CONTEXT = /\b(?:create|creates|created|add|adds|new)\b/i;
+// A test path is EXTENDED (not created) when a preposition of extension sits right before it
+// ("assertions to `x.test.mjs`", "tests in", "extend") or the sentence says "existing". Anything
+// else, "new", "create", "add `x.test.mjs`", stays created: the ambiguous reading is the refusing one.
+const EXTENDS_BEFORE = /(?:\b(?:to|into|in|within|extend(?:s|ing)?|update[sd]?|updating)\s+(?:the\s+|an?\s+)?(?:existing\s+)?(?:test\s+)?(?:file\s+)?)$/i;
+const extendsExisting = (sentence, path) => {
+  if (/\bexisting\b/i.test(sentence) && !/\bnew\b/i.test(sentence)) return true;
+  const at = sentence.indexOf(path);
+  if (at < 0) return false;
+  const before = sentence.slice(0, at).replace(/[`'"(\s]+$/, " ");
+  return EXTENDS_BEFORE.test(before);
+};
 const PATH_TOKEN = /^(?:[A-Za-z0-9_.@-]+\/)+[A-Za-z0-9_.@-]+\.[A-Za-z0-9]+$/;
 const TEST_PATH = /\.(?:test|spec)\.[A-Za-z0-9]+$/;
 // "#N not followed by a word character", spelled without `\\b`: git's -E is the platform's POSIX ERE, and on macOS
@@ -138,7 +149,15 @@ export function parseScope(body) {
   const plannedTests = new Set();
   for (const s of sentences) {
     if (PROHIBITION.test(s.text) && !TRIGGER.test(s.text)) continue;
-    if (CREATION_CONTEXT.test(s.text)) for (const p of pathsIn(s.text)) if (TEST_PATH.test(p)) { createdTests.add(p); plannedTests.add(p); }
+    if (CREATION_CONTEXT.test(s.text)) {
+      for (const p of pathsIn(s.text)) {
+        if (!TEST_PATH.test(p)) continue;
+        plannedTests.add(p);
+        // Only an instruction that creates the FILE populates createdTests; "add assertions to <path>"
+        // extends a file that must already exist, so R3b must not read it as "already done".
+        if (!extendsExisting(s.text, p)) createdTests.add(p);
+      }
+    }
   }
   const flat = cleaned.replace(/`/g, "");
   for (const m of flat.matchAll(/node-test:([A-Za-z0-9_.@/-]+)/g)) if (TEST_PATH.test(m[1])) plannedTests.add(m[1]);
@@ -162,6 +181,28 @@ export function parseScope(body) {
   if (sup) for (const m of sup[1].matchAll(/#(\d+)/g)) supersedes.push(Number(m[1]));
 
   return { writeSet: [...writeSet], plannedTests: [...plannedTests], createdTests: [...createdTests], prohibited, forbidsRegistration, supersedes, pinned };
+}
+
+// ── reachability must be read from the BASE, not from whatever is checked out ─────────────────────
+// `reachViaChecker` runs the checkout's own checker over its working tree (workflows, package scripts,
+// the preflight listing, the tracked-file list), while existence and "already done" are read at the
+// base commit. A runner added after the base, or an uncommitted registration, would admit a task whose
+// new test is unreachable at the base; a locally removed one would refuse the inverse. So reachability
+// is only asked when HEAD IS the base and the files the checker reads are clean (tracked, untracked
+// and ignored). Anything that cannot be verified defers, never admits.
+export const CHECKER_READS = [
+  ".github/workflows", "scripts", "validate-sim-macos.sh",
+  ":(glob)**/package.json", ":(glob)**/playwright.config.*",
+  ":(glob,exclude)**/node_modules/**", ":(glob,exclude)**/dist/**", ":(glob,exclude)**/build/**", ":(glob,exclude)**/coverage/**",
+];
+/** @returns {{ok: boolean, why?: string}} */
+export function checkoutVerifiedAtBase(repo, base, runGit) {
+  const head = runGit(repo, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+  if (!head.ok || head.out.trim() !== base) return { ok: false, why: "checkout-not-at-base" };
+  const st = runGit(repo, ["status", "--porcelain=v1", "--untracked-files=all", "--ignored", "-z", "--", ...CHECKER_READS]);
+  if (!st.ok) return { ok: false, why: "checkout-state-unreadable" };
+  if (st.out.length > 0) return { ok: false, why: "checkout-dirty-for-checker-inputs" };
+  return { ok: true };
 }
 
 // ── reachability: the checker's own answer ───────────────────────────────────
@@ -249,8 +290,13 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
   let r2Failed = false;
   if (newTests.length > 0) {
     let reached = null;
-    try { reached = reach(repo, newTests); } catch { reached = null; }
-    if (reached === null) {
+    const verified = checkoutVerifiedAtBase(repo, base, runGit);
+    if (verified.ok) {
+      try { reached = reach(repo, newTests); } catch { reached = null; }
+    }
+    if (!verified.ok) {
+      add("R2", "defer", "reachability is read from the working tree, which is not verified to be the base with clean checker inputs", { tests: newTests, state: verified.why });
+    } else if (reached === null) {
       add("R2", "defer", "reachability of the planned new test could not be determined at this base", { tests: newTests });
     } else {
       for (const t of newTests) {

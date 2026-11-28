@@ -62,6 +62,23 @@ export const MIRRORED = new Map([
     "review-hub-ci.yml:validation",
     "preflight runs the same typecheck, proofs and safety gates this job runs",
   ],
+  // The proof scaffold runs as three parallel shards since 2026-11-13; preflight still
+  // runs every one of their steps serially, so each shard is mirrored for the same reason
+  // the single job was. `validation-gate` runs no gate of its own: it fails unless every
+  // shard result is `success` (scripts/check-ci-shard-aggregate.mjs), which preflight
+  // mirrors by stopping red on the first failing step.
+  [
+    "review-hub-ci.yml:validation-heavy-a",
+    "preflight runs the tz, device-management, lane and staged-worker proofs this shard runs",
+  ],
+  [
+    "review-hub-ci.yml:validation-heavy-b",
+    "preflight runs the loop-state, skill-conflict, hygiene, figure, proof-count and browser E2E gates this shard runs",
+  ],
+  [
+    "review-hub-ci.yml:validation-gate",
+    "aggregates the three shards above into the required check; preflight fails on the same step failures",
+  ],
   [
     "review-hub-ci.yml:docs-sanity",
     "preflight runs the doc-orphan, figure, proof-count and unsafe-claim checks directly",
@@ -118,15 +135,25 @@ export function readCiWorkflows(dir) {
     const at = text.search(/^jobs:/m);
     if (at < 0) continue;
     parsed.push(file);
-    const body = text.slice(at);
-    for (const m of body.matchAll(/^ {2}([a-zA-Z0-9_-]+):$/gm)) {
-      const after = body.slice(m.index + m[0].length, m.index + m[0].length + 400);
-      const named = after.match(/^\s+name:\s*(.+)$/m);
+    const rest = text.slice(at);
+    // The `jobs:` section ends at the next top-level key: a line whose first character
+    // is neither whitespace nor `#`. Keys under any later section are not jobs.
+    const firstNl = rest.indexOf("\n");
+    const stop = firstNl < 0 ? -1 : rest.slice(firstNl).search(/\n[^\s#]/);
+    const body = stop < 0 ? rest : rest.slice(0, firstNl + stop + 1);
+    const keys = [...body.matchAll(/^ {2}([a-zA-Z0-9_-]+):$/gm)];
+    keys.forEach((m, i) => {
+      // The job's own block ends where the next job key starts; only a DIRECT
+      // (4-space) `name:` inside it is the job's display name. Nested step names
+      // and sibling jobs' names are not this job's.
+      const end = i + 1 < keys.length ? keys[i + 1].index : body.length;
+      const block = body.slice(m.index + m[0].length, end);
+      const named = block.match(/^ {4}name:[ \t]*(.+)$/m);
       jobs.push({
         id: `${file}:${m[1]}`,
         label: named ? named[1].trim().replace(/^['"]|['"]$/g, "") : m[1],
       });
-    }
+    });
   }
   return { files, parsed, jobs: jobs.sort((a, b) => a.id.localeCompare(b.id)) };
 }

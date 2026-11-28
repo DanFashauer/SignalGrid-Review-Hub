@@ -1,6 +1,6 @@
 {
-  "manifestVersion": 101,
-  "fingerprint": "e892a94fd5c4c7185b58478ed72752063d1df0cce92a261edc3863de629103a4",
+  "manifestVersion": 104,
+  "fingerprint": "3a771f1fd51c8d1f160136b3ed8f3c5fbf2b9d6b03304bc28888150c1ecf8193",
   "body": {
     "schema": "signalgrid-live-sync-manifest/v1",
     "contract": {
@@ -122,7 +122,7 @@
       "data-lifecycle": 31,
       "decision-continuity": 76,
       "device-attestation": 157,
-      "device-management-health": 209,
+      "device-management-health": 211,
       "device-resolver": 17,
       "dual-control": 78,
       "emitter-discipline": 165,
@@ -139,7 +139,7 @@
       "mcp-server": 11,
       "mobile-app-catalog": 19,
       "nac": 59,
-      "network-nac": 68,
+      "network-nac": 69,
       "oauth-consent": 74,
       "ot-posture": 47,
       "pacs-access": 109,
@@ -166,7 +166,7 @@
       "uem": 80,
       "unsafe-claim": 58,
       "verdict-attestation": 98,
-      "webhooks": 246,
+      "webhooks": 258,
       "work-context": 58
     },
     "mcpTools": [

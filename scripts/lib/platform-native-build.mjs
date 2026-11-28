@@ -50,7 +50,10 @@ import { resolve } from "node:path";
 const NATIVE_FAMILIES = [
   { parent: "rollup", pkg: (t) => `@rollup/rollup-${t}` },
   { parent: "rolldown", pkg: (t) => `@rolldown/binding-${t}` },
-  { parent: "esbuild", pkg: (t) => `@esbuild/${t}` },
+  // esbuild's native package ships `bin/esbuild` and no bare module entry, so the
+  // bare name never resolves even when the binary is installed. `bin` is the
+  // consumer-visible path probed from the parent's own resolution context.
+  { parent: "esbuild", pkg: (t) => `@esbuild/${t}`, bin: "bin/esbuild" },
   { parent: "lightningcss", pkg: (t) => `lightningcss-${t}` },
   { parent: "@tailwindcss/oxide", pkg: (t) => `@tailwindcss/oxide-${t}` },
 ];
@@ -85,7 +88,9 @@ export function nativeBuildExclusion(repoRoot) {
     // Match `"parent>pkg": "-"` (or '-') with flexible quoting/spacing, exactly as
     // the committed file writes it.
     const key = `${fam.parent}>${pkg}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const excludedInConfig = new RegExp(`["']?${key}["']?\\s*:\\s*["']-["']`).test(workspace);
+    // The key must open its own line (indentation only before it), so a `#`
+    // comment line, or key text after a `#` on another entry's line, is not config.
+    const excludedInConfig = new RegExp(`^[ \\t]*["']?${key}["']?[ \\t]*:[ \\t]*["']-["']`, "m").test(workspace);
     if (!excludedInConfig) continue;
 
     // Config says it is stripped — but did someone supply it anyway? If it
@@ -96,6 +101,18 @@ export function nativeBuildExclusion(repoRoot) {
       present = true;
     } catch {
       present = false;
+    }
+    if (!present && fam.bin) {
+      // Bare entry failing does not prove the binary path is absent. Resolve the
+      // parent from the repo, then the binary from the parent's own context so a
+      // consumer-local nested install is seen too.
+      try {
+        const parentReq = createRequire(req.resolve(fam.parent));
+        parentReq.resolve(`${pkg}/${fam.bin}`);
+        present = true;
+      } catch {
+        present = false;
+      }
     }
     if (!present) blockers.push(pkg);
   }

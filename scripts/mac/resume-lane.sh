@@ -19,6 +19,8 @@
 # =============================================================================
 set -u
 
+if [ "$(uname -s)" != "Darwin" ]; then echo "resume-lane.sh: macOS only" >&2; exit 1; fi
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT" || { echo "cannot enter $REPO_ROOT" >&2; exit 1; }
 
@@ -35,6 +37,9 @@ PROBLEMS=0
 say()  { printf '\n\033[1m== %s\033[0m\n' "$1"; }
 ok()   { printf '   ok  %s\n' "$1"; }
 warn() { printf '   \033[33mWARN\033[0m %s\n' "$1"; PROBLEMS=$((PROBLEMS+1)); }
+
+# Source versions never become update destinations. This is a refusal, not authority.
+node "$REPO_ROOT/scripts/lib/tick-runtime.mjs" mutable "$REPO_ROOT" || exit 1
 
 # ── 1. git: come current without clobbering anything ─────────────────────────
 say "git — sync with origin"

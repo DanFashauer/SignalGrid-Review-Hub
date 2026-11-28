@@ -77,6 +77,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import { clockVerdictsBlock } from "./lib/clock-gate-scope.mjs";
 
 const REGISTRY = "docs/agent/scheduled-routines.json";
 const HEARTBEATS_DIR = "artifacts/agent-heartbeats";
@@ -152,8 +153,11 @@ export function parseInstaller(text) {
 export function auditScheduledRoutines(registry, heartbeats, rosterText, listHeads = defaultListHeads, readInstaller = defaultReadInstaller) {
   const fatal = [];
   const reported = [];
+  // The fatal findings whose ONLY cause is the wall clock passing a bound on another lane's routine
+  // (30 days awaiting, 168h never fired). scopeClockFindings() reports them on a pull request.
+  const clockFatal = [];
   const routines = registry?.routines;
-  if (!Array.isArray(routines)) return { fatal: [`${REGISTRY} carries no routines array`], reported };
+  if (!Array.isArray(routines)) return { fatal: [`${REGISTRY} carries no routines array`], reported, clockFatal };
   if (!registry.transcribedFrom) {
     fatal.push("the registry does not record when it was transcribed from the live scheduler — an undated transcription is a guess");
   }
@@ -226,7 +230,9 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
       } else {
         awaitingDays = (Date.now() - since) / 86_400_000;
         if (awaitingDays > AWAITING_FATAL_DAYS) {
-          fatal.push(`${name}: awaiting-activation since ${r.awaitingSince} — ${awaitingDays.toFixed(1)} days, past the ${AWAITING_FATAL_DAYS}-day bound. A wait this long is an undeclared retirement wearing a label: install it, or retire the row with evidence.`);
+          const msg = `${name}: awaiting-activation since ${r.awaitingSince} — ${awaitingDays.toFixed(1)} days, past the ${AWAITING_FATAL_DAYS}-day bound. A wait this long is an undeclared retirement wearing a label: install it, or retire the row with evidence.`;
+          fatal.push(msg);
+          clockFatal.push(msg);
         } else {
           reported.push(`${name}: awaiting-activation since ${r.awaitingSince} (${awaitingDays.toFixed(1)}d of ${AWAITING_FATAL_DAYS}) — ${r.awaitingReason}`);
         }
@@ -315,13 +321,14 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
               // Rule 1. Both bounds must be passed: the 168h absolute floor AND the
               // routine's own tolerance, so a first fire still inside its declared
               // window is never called an undeclared retirement.
-              fatal.push(
+              clockFatal.push(
                 `${name}: UNDECLARED RETIREMENT — authorized ${(ageH / 24).toFixed(1)} days ago (${r.authorizedOn}) and has NEVER fired: ` +
                   `no heartbeat has ever existed at ${r.heartbeatPath}. Past ${NEVER_FIRED_FATAL_HOURS}h this is not an asleep lane, it is a ` +
                   `retirement nobody declared, and the registry calls it ALWAYS-ON. Declare the truth: "status": "retired" with ` +
                   `retiredAt/retiredBy/retiredReason, or "status": "awaiting-activation" with awaitingReason and awaitingSince — ` +
                   `or make the trigger fire and let it write its first heartbeat.`,
               );
+              fatal.push(clockFatal[clockFatal.length - 1]);
             } else if (ageH > r.cadenceToleranceHours) {
               reported.push(`${name}: NEVER fired — authorized ${ageH.toFixed(1)}h ago, tolerance ${r.cadenceToleranceHours}h, no heartbeat at ${r.heartbeatPath} (REPORTED, never silent: the lane is not running)`);
             } else {
@@ -387,7 +394,18 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
       if (!ids.has(m[1])) fatal.push(`org-roster attributes output to routine "${m[1]}", which the registry does not declare`);
     }
   }
-  return { fatal, reported };
+  return { fatal, reported, clockFatal };
+}
+
+/** Pure. On a pull_request event (clockVerdictsBlock false) the clock-only fatal findings move to
+ *  `reported`, marked so; every other finding — and all of them on mainline/schedule — stays fatal. */
+export function scopeClockFindings({ fatal, reported, clockFatal = [] }, env) {
+  if (clockVerdictsBlock(env)) return { fatal, reported };
+  const clock = new Set(clockFatal);
+  return {
+    fatal: fatal.filter((f) => !clock.has(f)),
+    reported: [...reported, ...fatal.filter((f) => clock.has(f)).map((f) => `(clock bound — fatal on mainline push and schedule, reported here) ${f}`)],
+  };
 }
 
 /** Installer text from the repo tree; throws when the named script is not there to read. */
@@ -516,6 +534,17 @@ function selfTest() {
   checks.push(["ESCAPE TWO: awaiting-activation with a reason and a date is REPORTED, never fatal", r.fatal.length === 0 && r.reported.some((x) => x.includes("awaiting-activation since"))]);
   r = auditScheduledRoutines({ ...good, routines: [{ ...awaiting, awaitingSince: new Date(Date.now() - 31 * 86_400_000).toISOString().slice(0, 10) }, good.routines[1]] }, {}, "");
   checks.push([`…and FATAL once awaitingSince is past ${AWAITING_FATAL_DAYS} days — a permanent wait is the same undeclared retirement`, r.fatal.some((x) => x.includes(`past the ${AWAITING_FATAL_DAYS}-day bound`))]);
+  {
+    // Gate audit 2026-11-23: that clock-only finding blocks on mainline/schedule and is REPORTED on a PR.
+    const onPr = scopeClockFindings(r, { CI: "true", GITHUB_EVENT_NAME: "pull_request" });
+    const onPush = scopeClockFindings(r, { CI: "true", GITHUB_EVENT_NAME: "push" });
+    const noEvent = scopeClockFindings(r, { CI: "true" });
+    checks.push(["…on a pull_request that clock bound is REPORTED, not fatal (another lane's routine is not this PR's defect)", !onPr.fatal.some((x) => x.includes("-day bound")) && onPr.reported.some((x) => x.includes("-day bound") && x.includes("fatal on mainline push and schedule"))]);
+    checks.push(["…on a push to mainline it stays FATAL", onPush.fatal.some((x) => x.includes("-day bound"))]);
+    checks.push(["…and in CI with no event name it stays FATAL (unknown tightens)", noEvent.fatal.some((x) => x.includes("-day bound"))]);
+    const incoherent = { fatal: ["a coherence finding", ...r.fatal], reported: [], clockFatal: r.clockFatal };
+    checks.push(["…a NON-clock finding stays fatal on a pull_request too", scopeClockFindings(incoherent, { CI: "true", GITHUB_EVENT_NAME: "pull_request" }).fatal.includes("a coherence finding")]);
+  }
   r = auditScheduledRoutines({ ...good, routines: [{ ...awaiting, awaitingReason: "not installed" }, good.routines[1]] }, {}, "");
   checks.push(["…awaiting-activation with a reason too short to weigh is FATAL", r.fatal.some((x) => x.includes("awaitingReason a reviewer can weigh"))]);
   r = auditScheduledRoutines({ ...good, routines: [{ ...awaiting, awaitingSince: undefined }, good.routines[1]] }, {}, "");
@@ -618,7 +647,7 @@ function selfTest() {
 if (isMainModule(process.argv[1], import.meta.url)) {
   if (process.argv.includes("--self-test")) process.exit(selfTest());
   const { registry, heartbeats, rosterText } = load();
-  const { fatal, reported } = auditScheduledRoutines(registry, heartbeats, rosterText);
+  const { fatal, reported } = scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText), process.env);
   console.log(`Scheduled-routine registry — ${registry.routines?.length ?? 0} declared lane(s), ${Object.keys(heartbeats).length} heartbeat(s)`);
   for (const r of reported) console.log(`  · REPORTED: ${r}`);
   if (fatal.length > 0) {

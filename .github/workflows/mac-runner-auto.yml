@@ -7,23 +7,45 @@
 # rejected on purpose: the 5-minute tick commits heartbeats all day (103 lane-mail
 # commits vs 56 real ones in the 24h measured), so pushes are not a signal.
 #
-# WHAT EACH JOB UNIQUELY PROVES (things GitHub-hosted CI structurally cannot):
+# WHAT EACH JOB PROVES:
 #   pr-mac-checks  · proof:sim-requests on a FULL clone — a sim result whose provenance
 #                    commit never reached origin is fatal here and TOLERATED on CI's
-#                    depth-1 clone (check-sim-requests.mjs says so); the runner's first
+#                    depth-1 clone (check-sim-requests.mjs says so); the original runner's first
 #                    job caught exactly one (0a40d1b4).
 #                  · preflight on macOS — the gates must behave the same on the platform
 #                    the Mac lane runs; Apple git's grep -E once turned 19 false failures
-#                    (10deac53). Medium weight, a few minutes, acceptable in daytime.
+#                    (10deac53). Run these public-source checks on a standard hosted
+#                    Mac so PRs do not reserve the local brain's only host. The slices
+#                    run on standard hosted INTEL macOS (macos-26-intel): hosted ARM64
+#                    repeatedly failed to acquire a runner ("not acquired by Runner of
+#                    type hosted", #2326 runs 44366045936 and 44384337802), so this
+#                    check proves preflight on macOS/x64. Physical ARM64 evidence is the
+#                    Mac lane's own harness receipt, not this job.
 #   nightly        · lane=both: the full harness incl. the darwin web build, then preflight.
 #                  · lane=mcp:  the signalgrid-mcp sibling on real macOS, both halves
 #                    against the shared posture-report contract. Read-only; no evidence
 #                    is minted (a runner-minted evidence file is its own decision record).
 #
-# SECURITY. Self-hosted runner + pull_request: GitHub runs this automatically only for
-# PRs from branches of THIS repository (both lanes push to origin); a PR from a fork
-# needs a maintainer's approval first (GitHub's default for outside collaborators).
-# Never loosen that setting: an approved fork PR executes on the owner's Mac.
+# DRAFTS. Draft PRs do not use macOS runners: mark the PR ready (or push after it is ready) to
+# run them. Under DR-037 a draft never lands, so nothing is lost. The aggregate still runs on a
+# draft and FAILS ("draft: Mac check not run"), because a skipped required check counts as
+# passing in branch protection and a draft must never look Mac-green.
+#
+# SECURITY. PR checks use a fresh GitHub-hosted Mac and public repository material.
+# The hardware/MCP nightly jobs retain the existing self-hosted runner. Do not
+# loosen GitHub's approval setting for outside collaborators. Standard hosted
+# runners are free for this public repository; this selects no larger paid runner.
+#
+# NOT APPLICABLE (#2635). The slices need the one hosted macOS pool, and a PR that changes nothing a
+# Mac can answer differently from Linux CI only queued behind it. The `pr-mac-scope` job lists the
+# PR's changed files and runs scripts/mac/mac-scope.mjs (from the BASE commit): only when EVERY
+# changed path (both sides of a rename; a deletion counts) is on that file's small EXEMPT allowlist of
+# prose and lane records (docs/**/*.md and record files under artifacts/lane-messages, raised-hands,
+# agent-heartbeats; NOT sim-requests or sim-results, whose provenance gates are fatal only on this
+# job's full clone) are the slices not started, and the aggregate, which
+# stays the required check and is never skipped, reports SUCCESS with "not applicable: no
+# macOS-sensitive path". Any other path is applicable. Anything the scope job cannot tell (API error,
+# truncated or full-page list, colliding path, job failure) runs the slices.
 #
 # NOT an agent lane: it writes nothing and merges nothing, so it is not declared in
 # docs/agent/scheduled-routines.json (that registry is for always-on agent lanes with
@@ -33,6 +55,8 @@ name: Mac runner (automatic)
 on:
   pull_request:
     branches: [SignalGrid_Alpha]
+    # ready_for_review starts the Mac check the moment a draft is marked ready.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
       - "artifacts/lane-messages/**"
       - "artifacts/agent-heartbeats/**"
@@ -48,20 +72,80 @@ on:
     - cron: "0 8 * * *"
 
 jobs:
-  pr-mac-checks:
+  # IS ANY macOS-SENSITIVE PATH TOUCHED? (#2635) Gate-free and cheap, on Linux. The decision is one
+  # pure function (scripts/mac/mac-scope.mjs, unit-tested). Fail-closed twice over: the script
+  # prints sensitive=true on any error, and every consumer below treats an output that is not
+  # exactly 'false' (including a failed or cancelled job) as sensitive.
+  pr-mac-scope:
     if: github.event_name == 'pull_request'
-    name: PR — Mac-only checks (full-clone provenance, preflight on macOS)
-    runs-on: [self-hosted, macOS, ARM64, signalgrid-mac]
-    # 660m admission (local chain ceiling 645m + 15m), 40m work, 20m setup/upload margin.
-    # Self-hosted job limit is 5 days; the owning step uses internal caps, no step timeout.
-    timeout-minutes: 720
+    name: PR Mac scope (is a macOS-sensitive path touched?)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sensitive: ${{ steps.scope.outputs.sensitive }}
+      reason: ${{ steps.scope.outputs.reason }}
+    steps:
+      # THE CLASSIFIER RUNS FROM THE BASE COMMIT, not the PR's merge ref: a PR that edits it (or what
+      # it imports, or this workflow) must not grade itself. Those paths are not on the exempt list, so
+      # they are applicable by construction. Before this file exists on the base, the step fails
+      # and the failure is read as sensitive: the slices run.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Classify the PR's changed paths
+        id: scope
+        # Explicit so a crash under the pipe below fails the step: bash -eo pipefail.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: node scripts/mac/mac-scope.mjs --repo "$REPO" --pr "$PR_NUMBER" --changed-files "$PR_CHANGED_FILES" | tee -a "$GITHUB_OUTPUT"
+
+  # THE PR MAC CHECK IS FOUR SLICES AND ONE AGGREGATE. One hosted macOS runner needs about 41
+  # minutes for the whole preflight list against a 40-minute work bound (runs 43163039070 and
+  # 43211433896 both stopped at the deadline with no gate failed). The list is not shortened and
+  # the bound is not raised: `scripts/preflight.mjs --slice k/4` runs a contiguous quarter of the
+  # SAME list on its own runner under the SAME bound, and the aggregate job below, which keeps
+  # the check's name, refuses anything short of every step run exactly once on this commit.
+  pr-mac-slices:
+    # !cancelled() (not the implicit success()) so a FAILED scope job still runs the slices: its output
+    # is then empty, and only an output of exactly 'false' skips them.
+    needs: pr-mac-scope
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.pr-mac-scope.outputs.sensitive != 'false' }}
+    name: PR Mac slice ${{ matrix.slice }}/4 (preflight on macOS)
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2, 3, 4]
+    # Standard hosted Intel macOS: hosted ARM64 capacity repeatedly left slices unstarted
+    # (runner none, zero steps, cancelled at 15 min). On macos-15 this chain exceeded the 40m
+    # work bound (run 43163039070); the bound is unchanged here and a slice that overruns fails.
+    runs-on: macos-26-intel
+    # A fresh hosted VM has no local-brain admission queue. Preserve the 40m
+    # complete-work bound and allow 20m for setup, teardown and log upload.
+    timeout-minutes: 60
+    # One group PER SLICE: a newer push cancels the older run of the same slice. A shared
+    # group would make the four slices of one run cancel each other.
     concurrency:
-      group: mac-pr-${{ github.event.pull_request.number }}
+      group: mac-pr-${{ github.event.pull_request.number }}-slice-${{ matrix.slice }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Setup project pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6; same pin as the main CI
+        with:
+          version: 10.28.1
+          run_install: false
 
       # PIN THE RUNTIME. This is the only lane that ran on whatever node happened to
       # be on the machine's PATH; every other lane in this repository pins 22 through
@@ -90,6 +174,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
+          PREFLIGHT_SLICE: ${{ matrix.slice }}
+          PREFLIGHT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           # ONE RUNNER, MANY QUEUED JOBS. A job queued for a PR that has since merged or closed
           # still held the single Mac runner for ~25 minutes (on 2026-11-07 the queue held #1909
@@ -97,19 +183,76 @@ jobs:
           # STARTS and skip the chain if it is closed; an unreadable state runs it (fail-closed).
           pr_state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .state 2>/dev/null) || pr_state=unknown
           if [ "$pr_state" = closed ]; then echo "PR #$PR_NUMBER is closed; the Mac verification is skipped."; exit 0; fi
-          bash scripts/mac/ci-host-verification.sh 24eff86a940099e0725d474d1d5520bfbc71d368 39600 2400 <<'CI_CHAIN'
+          bash scripts/mac/ci-host-verification.sh 24eff86a940099e0725d474d1d5520bfbc71d368 60 2400 <<'CI_CHAIN'
           set -u
+          # EVIDENCE BEFORE THE BOUND. Run 44453949390 lost slice 3 at the job limit with no log and
+          # no artifact, so nothing said which step was slow. Each command boundary now prints a UTC
+          # time, the seconds since the chain started and the real exit status, and every preflight
+          # step is echoed to this live log the moment it STARTS. Names and numbers only.
+          # Budget: 60 s admission + 2400 s work, then cleanup verification and teardown, normally
+          # under ~100 s, which leaves over 15 of the 60 minutes for the two uploads below. The
+          # wrapper's ownership holds (see its header) are deliberately unbounded and end at the
+          # job limit; the live lines above are then the evidence.
+          ci_mark() { printf 'ci-chain: %s +%ss %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SECONDS" "$*"; }
+          ci_mark "start slice $PREFLIGHT_SLICE/4"
+          # This is a fresh hosted image, not the previously provisioned Mac.
+          # Keep shell lint mandatory and fail before verification if unavailable.
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install shellcheck || exit $?
+          fi
+          # An absent shellcheck fails here (exit 127), before any verification.
+          shellcheck --version || exit $?
+          ci_mark "shellcheck ready"
           code=0
           install_code=0
           pnpm install --frozen-lockfile || install_code=$?
+          ci_mark "install exit $install_code"
           [ "$install_code" = 0 ] || exit "$install_code"
           bash scripts/mac/free-test-port.sh || exit $?
+          ci_mark "free-test-port exit 0"
           pnpm run proof:sim-requests || code=$?
-          # A provenance failure must not hide the independent preflight verdict.
-          preflight_code=0
-          node scripts/preflight.mjs > preflight.log 2>&1 || preflight_code=$?
-          grep -E "Preflight (PASSED|FAILED)|FAILED at" preflight.log || true
+          ci_mark "proof:sim-requests exit $code"
+          # A provenance failure must not hide this slice's independent result.
+          # A slice is a subset: it never prints the preflight verdict, only its own line.
+          # Every log line gets "[UTC +seconds]" when its FIRST byte arrives; a step line is also
+          # echoed here at once, and its result when it comes. A step that never returns is then
+          # the last "start" line in this log. The exit status is preflight's own (PIPESTATUS),
+          # and the stamper exits nonzero on any failed read, write or close.
+          node scripts/preflight.mjs --slice "$PREFLIGHT_SLICE/4" --slice-record "preflight-slice-$PREFLIGHT_SLICE.json" 2>&1 | perl -MPOSIX=strftime -e '
+            open(my $log, ">", shift) or die "log open: $!\n"; select((select($log), $| = 1)[0]); $| = 1;
+            my $emit = sub { my $to = shift; print {$to} @_ or die "log write: $!\n" };
+            my ($t0, $bol, $step, $stamp, $head) = (time, 1, undef, "", "");
+            while (1) {
+              my $count = sysread(STDIN, my $buf, 65536);
+              die "log read: $!\n" unless defined $count;
+              last unless $count;
+              for my $part (split /(?<=\n)/, $buf) {
+                my $now = sprintf("[%s +%ds] ", strftime("%H:%M:%SZ", gmtime), time - $t0);
+                if ($bol) { ($stamp, $head, $step, $bol) = ($now, "", undef, 0); $emit->($log, $stamp) }
+                $emit->($log, $part);
+                my $ended = $part =~ /\n\z/;
+                if (defined $step) { $emit->(\*STDOUT, $now, "      ", $part) if $step }
+                else {
+                  # The three-byte step marker may arrive split across reads: decide once it is whole
+                  # and at least one byte of the step name has followed it.
+                  $head .= $part;
+                  if (length($head) > 3 || $ended) {
+                    $step = $head =~ /^\xe2\x96\xb6/ ? 1 : 0;
+                    $emit->(\*STDOUT, $stamp, "start ", $head, ($ended ? "" : "\n")) if $step;
+                  }
+                }
+                $bol = 1 if $ended;
+              }
+            }
+            close($log) or die "log close: $!\n"; close(STDOUT) or die "log close: $!\n";' preflight.log
+          pipe_codes=("${PIPESTATUS[@]}")
+          preflight_code="${pipe_codes[0]}"
+          # A broken log writer must not turn a slice green.
+          [ "$preflight_code" != 0 ] || preflight_code="${pipe_codes[1]}"
+          ci_mark "preflight slice $PREFLIGHT_SLICE/4 exit $preflight_code"
+          grep -E "Preflight slice [1-4]/4 (complete|FAILED)|FAILED at" preflight.log || true
           [ "$preflight_code" = 0 ] || code="$preflight_code"
+          ci_mark "chain exit $code"
           exit "$code"
           CI_CHAIN
 
@@ -117,9 +260,89 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mac-pr-logs-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          name: mac-pr-logs-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}-slice-${{ matrix.slice }}
           path: preflight.log
           if-no-files-found: ignore
+
+      - name: Upload the slice record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          # Named for this run ATTEMPT: the aggregate judges the latest attempt's record per slice.
+          name: mac-pr-slice-record-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.slice }}
+          path: preflight-slice-${{ matrix.slice }}.json
+          if-no-files-found: ignore
+
+  pr-mac-checks:
+    # Runs even when a slice failed, was cancelled or was skipped: that is what it refuses.
+    # A partial re-run is judged on the latest attempt's record per slice: "Re-run failed jobs"
+    # keeps the passed slices' earlier records. Records of another run or a later attempt are refused.
+    if: always() && github.event_name == 'pull_request'
+    needs: [pr-mac-scope, pr-mac-slices]
+    name: PR — Mac-only checks (full-clone provenance, preflight on macOS)
+    # The aggregate runs no gate: it reads the four slice records and judges them. The plan it
+    # hashes is the static STEPS registry with the checkout path normalised, so it is the same
+    # plan on Linux. It runs on a Linux runner so that a hosted macOS capacity shortage (runs
+    # 44136784505 and 44158128722: "not acquired by Runner of type hosted") cannot also hold the
+    # verdict. Every slice still runs on macOS and a missing or cancelled slice is still refused.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: mac-pr-${{ github.event.pull_request.number }}-aggregate
+      cancel-in-progress: true
+    steps:
+      # A draft ran no slices. Fail with the reason instead of skipping: GitHub counts a skipped
+      # required check as passing. A later step is skipped by this failure, so no verdict is minted.
+      - name: Refuse a draft (the Mac check did not run)
+        if: github.event.pull_request.draft
+        run: |
+          echo "::error::draft: Mac check not run. Mark PR #${{ github.event.pull_request.number }} ready for review to run it."
+          exit 1
+
+      # NOT APPLICABLE (#2635): success ONLY when the scope job succeeded and said exactly 'false' AND
+      # the slices were skipped. Any other state falls through to the full judgement below, which
+      # refuses a skipped or missing slice, so "could not tell" can never read as "not applicable".
+      - name: Mac check not applicable (no macOS-sensitive path)
+        id: not-applicable
+        if: needs.pr-mac-scope.result == 'success' && needs.pr-mac-scope.outputs.sensitive == 'false' && needs.pr-mac-slices.result == 'skipped'
+        run: |
+          echo "not applicable: no macOS-sensitive path"
+          echo "::notice title=Mac check::not applicable: no macOS-sensitive path (the slices were not run)"
+          echo "### Mac check: not applicable: no macOS-sensitive path" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@v7
+        if: steps.not-applicable.outcome != 'success'
+
+      - uses: actions/setup-node@v4
+        if: steps.not-applicable.outcome != 'success'
+        with:
+          node-version: 22
+
+      - name: Download the four slice records
+        if: steps.not-applicable.outcome != 'success'
+        uses: actions/download-artifact@v4
+        with:
+          # Every attempt of THIS run, one folder per artifact: a "Re-run failed jobs" leaves the
+          # slices that passed with their earlier attempt's record, and the aggregate judges the
+          # latest attempt's record per slice. A different run's records are never matched.
+          pattern: mac-pr-slice-record-${{ github.run_id }}-*
+          path: slices
+          merge-multiple: false
+
+      - name: Aggregate the slices into the one preflight verdict
+        if: steps.not-applicable.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          PREFLIGHT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          SLICE_JOBS_RESULT: ${{ needs.pr-mac-slices.result }}
+        run: |
+          # Same rule as the slices: a PR already closed is skipped; an unreadable state is judged.
+          pr_state=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .state 2>/dev/null) || pr_state=unknown
+          if [ "$pr_state" = closed ]; then echo "PR #$PR_NUMBER is closed; the Mac verification is skipped."; exit 0; fi
+          mkdir -p slices
+          node scripts/preflight.mjs --aggregate slices --slices 4 --jobs-result "$SLICE_JOBS_RESULT"
 
   nightly-both:
     if: github.event_name == 'schedule'

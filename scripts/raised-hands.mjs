@@ -43,11 +43,16 @@
 // owner's issue, never fatal — a gate cannot make a person act, only make the wait
 // impossible to miss. Incoherent rows are fatal.
 //
-// --warn (CI only, DR-054 §5, 2026-09-24). A stall is somebody else's clock: in CI a
-// Mac quiet for 9h turned mainline and every PR red until the next push. Under --warn
-// the stalls print as `WARN (would fail locally):` and do not fail; the register's
-// OWN integrity (an unreadable hand, a route naming a missing agent or skill, a sim
-// gate that printed nothing) still exits 1. Local preflight runs without --warn.
+// --warn (DR-054 §5, 2026-09-24; widened by the gate audit 2026-11-23). A stall is somebody
+// else's clock: in CI a Mac quiet for 9h turned mainline and every PR red until the next push,
+// and because local preflight ran WITHOUT --warn, every PR's Mac preflight slice 4 kept failing
+// on it (runs 45088787314, 45090389817) long after CI's own step was made lenient. Under --warn
+// the stalls print as `WARN (fatal on the hourly raised-hands schedule):` and do not fail; the
+// register's OWN integrity (an unreadable hand, a route naming a missing agent or skill, a sim
+// gate that printed nothing) still exits 1. Preflight and CI both run --warn now; the FATAL form
+// (no --warn) runs in .github/workflows/raised-hands.yml's `stall-gate` job, hourly and on every
+// mainline push, so the signal still turns a run red — just never an unrelated branch's. The local change from
+// fatal to --warn was RATIFIED by the owner on 2026-11-23 (PR #2604), superseding DR-054 §5's "preflight stays fatal".
 //
 // STALLS ARE MEASURED AT ORIGIN'S TIP (DR-054, B54b). The heartbeat, mailbox, sim-request and
 // objective files are read from a throwaway checkout of origin/SignalGrid_Alpha, never from the
@@ -104,12 +109,11 @@ const H = 3_600_000;
 export const SIM_UNREADABLE = "UNREADABLE-check-sim-requests-printed-nothing";
 
 /** Soft limit per source: past it the hand is on the list; past HARD_MULTIPLE× it the gate fails unless covered. */
-export { SOFT_LIMIT_H } from "./lib/raised-hand-kinds.mjs"; // in a leaf module so check-raised-hands.mjs can validate `covers` without importing this file (a cycle deadlocks its top-level await)
-import { SOFT_LIMIT_H } from "./lib/raised-hand-kinds.mjs";
+export { SOFT_LIMIT_H, AUTO_KINDS } from "./lib/raised-hand-kinds.mjs"; // leaf policy avoids a cycle with the hand schema
+import { SOFT_LIMIT_H, AUTO_KINDS } from "./lib/raised-hand-kinds.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 export const HARD_MULTIPLE = 3;
 /** Every auto-hand kind, plus the two routes every explicit hand falls into. Each needs a responder. */
-export const AUTO_KINDS = Object.keys(SOFT_LIMIT_H);
 export const REQUIRED_ROUTES = [...AUTO_KINDS, "owner", "capability-gap"];
 /** A lane hand nobody has taken (`hand:take`) for this long is reported as unanswered. */
 export const UNTAKEN_LIMIT_H = 2;
@@ -158,9 +162,9 @@ export function auditHands(records) {
 export function groupOf(h, route) {
   if (route.kind === "human") return { group: "owner", label: "owner" };
   if (route.kind === "lane") {
-    const who = String(h.whoCanUnblock ?? "").toLowerCase();
+    const who = String(h.whoCanUnblock ?? "").trim().toLowerCase();
     const origin = String(h.origin ?? "").toLowerCase();
-    const l = who.includes("mac") ? "mac" : who.includes("cloud") ? "cloud" : origin.includes("mac") ? "cloud" : "mac"; // "the other lane"
+    const l = /^(?:the )?(mac|cloud) lane\b/.exec(who)?.[1] ?? (origin.includes("mac") ? "cloud" : "mac"); // "the other lane"
     return { group: l, label: l };
   }
   if (route.kind === "tool") return { group: "tool", label: route.owner };
@@ -254,6 +258,39 @@ export function autoHands({ messages = [], acks = [], simPending = [], routines 
 }
 
 /** The whole picture: open raised hands (with OVERDUE) + auto hands (with covered/uncovered). */
+/**
+ * Pure: the heartbeat stalls THIS BRANCH ends. A branch that both (a) resolves a hand covering
+ * `heartbeat:<id>` and (b) carries that routine's heartbeat within its tolerance is delivering the
+ * evidence the stall is over, so that one stall is not measured from the tip's older copy.
+ *
+ * Without this, the PR that lands a fresh heartbeat and clears its hand can never pass beforehand:
+ * the hand must stay open while the tip is stale (or "NO hand raised" fails), yet must be resolved
+ * once the heartbeat lands (or "the hand is stale" fails). Found 2026-11-22 on #2545, where the tip's
+ * tick heartbeat passed 9 h at 17:37:24Z and the branch carrying the 16:02:30Z heartbeat turned red.
+ *
+ * Narrow by construction: only `heartbeat:` stalls; only with a covering hand the branch RESOLVES and
+ * the tip still carries OPEN;
+ * only when the branch's own heartbeat is readable and inside tolerance. An unreadable, missing or
+ * stale branch heartbeat ends nothing, and a branch that clears no hand changes nothing.
+ */
+export function stallsEndedByBranch(branchRecords, routines, branchHeartbeats, nowMs = Date.now(), tipRecords = []) {
+  // Only a hand THIS branch resolves: one the tip still carries open. A hand resolved long ago on
+  // mainline is history, not this branch's claim, and never credits a heartbeat.
+  const tipOpen = new Set(tipRecords.filter((h) => !h.__unreadable && h.status !== "resolved").map((h) => h.id));
+  const resolvedCovers = new Set(branchRecords.filter((h) => !h.__unreadable && h.status === "resolved" && tipOpen.has(h.id)).flatMap((h) => (Array.isArray(h.covers) ? h.covers : [])));
+  const ended = new Set();
+  for (const r of routines) {
+    const id = `heartbeat:${r.id}`;
+    if (!resolvedCovers.has(id) || !r.heartbeatPath || !(r.cadenceToleranceHours > 0)) continue;
+    const raw = branchHeartbeats[r.heartbeatPath];
+    let firedAt;
+    try { firedAt = raw === undefined ? undefined : JSON.parse(raw).firedAt; } catch { firedAt = undefined; }
+    const h = age(firedAt, nowMs);
+    if (Number.isFinite(h) && h <= r.cadenceToleranceHours) ended.add(id);
+  }
+  return ended;
+}
+
 export function evaluate(records, autos, nowMs = Date.now(), route = () => ({ kind: "gap" }), measured = AUTO_KINDS) {
   const open = records.filter((h) => !h.__unreadable && h.status !== "resolved").map((h) => {
     const ageH = age(h.raisedAt, nowMs);
@@ -441,7 +478,7 @@ async function loadPrs(api) {
     // never as a quiet pending (below, a rename that blanks EVERY PR throws).
     const state = full.mergeable_state === "dirty" ? "conflict" : !run ? "nocheck" : run.conclusion === "failure" ? "red" : run.conclusion === "success" ? "green" : "pending";
     const ref = p.head?.ref ?? "";
-    const lane = ref.startsWith("mac/") ? "mac" : "cloud"; // claude/*, lane/cloud-*, dependabot/* are the cloud lane's to drive
+    const lane = ref.startsWith("mac/") || ref.startsWith("lane/mac-mail-") ? "mac" : "cloud"; // claude/*, lane/cloud-*, dependabot/* are the cloud lane's to drive
     prs.push({ number: p.number, title: p.title, url: p.html_url, updatedAt: p.updated_at, state, lane });
   }
   if (prs.length >= 3 && prs.every((p) => p.state === "nocheck")) {
@@ -456,6 +493,17 @@ async function selfTest() {
   const T = Date.parse("2026-09-23T12:00:00Z");
   const ago = (h) => new Date(T - h * H).toISOString();
   const checks = [];
+  const refs = ["mac/tick-fixture", "lane/mac-mail-fixture", "lane/cloud-mail-fixture", "claude/build-fixture"];
+  const listedPrs = refs.map((ref, i) => ({ number: 8 + i, head: { ref, sha: "a".repeat(40) },
+    draft: false, title: ref, html_url: "https://example.invalid/pr", updated_at: ago(12) }));
+  const loadedPrs = await loadPrs(async (path) => {
+    if (path.startsWith("/pulls?")) return listedPrs;
+    if (/^\/pulls\/\d+$/.test(path)) return { mergeable_state: "clean" };
+    if (path.startsWith("/commits/")) return { check_runs: [{ conclusion: "success" }] };
+    throw new Error(`unexpected PR fixture request: ${path}`);
+  });
+  checks.push(["Mac mail PRs belong to the Mac lane", loadedPrs[1].lane === "mac"]);
+  checks.push(["existing Mac topics stay Mac; cloud mail and code stay cloud", loadedPrs[0].lane === "mac" && loadedPrs[2].lane === "cloud" && loadedPrs[3].lane === "cloud"]);
   const hand = (x = {}) => ({ id: "h1", __file: "h1.json", raisedAt: ago(1), origin: "cloud", doing: "d", blockedBy: "b", need: "n", whoCanUnblock: "owner", status: "open", ...x });
   const route = (h) => (String(h.whoCanUnblock).startsWith("owner") ? { kind: "human" } : String(h.whoCanUnblock).includes("lane") ? { kind: "lane" } : { kind: "gap" });
 
@@ -467,6 +515,70 @@ async function selfTest() {
   checks.push(["a resolved hand with no resolution is fatal", auditHands([hand({ status: "resolved", resolvedAt: ago(0) })]).some((p) => p.includes("no resolution"))]);
   checks.push(["duplicate ids are fatal", auditHands([hand(), hand()]).some((p) => p.includes("duplicate"))]);
   checks.push(["'the other lane' raised by the Mac is the cloud's", groupOf(hand({ whoCanUnblock: "the other lane", origin: "mac-lane" }), { kind: "lane" }).group === "cloud"]);
+  const { routeHand: actualRouteHand, validateHand: actualValidateHand, coverProblem: actualCoverProblem } = await import("./check-raised-hands.mjs");
+  const laneRoles = new Set();
+  const routeActualLane = (h) => actualRouteHand(h, laneRoles);
+  for (const [who, origin, expected] of [
+    ["cloud lane (coordinates with the mac lane)", "mac", "cloud"],
+    [" mac lane (coordinates with the cloud lane) ", "cloud", "mac"],
+    [" mac lane ", "mac", "mac"],
+    [" THE CLOUD LANE (MAC review) ", "mac", "cloud"],
+    [" the other lane (mac input) ", "mac-lane", "cloud"],
+    ["the other lane (cloud input)", "cloud", "mac"],
+    ["other lane (cloud coordination for mac)", "mac", "cloud"],
+    ["the other lane", "mac-lane", "cloud"],
+    ["the other lane", "cloud-lane", "mac"],
+  ]) {
+    const h = hand({ whoCanUnblock: who, origin });
+    const routed = routeActualLane(h);
+    const grouped = groupOf(h, routed);
+    checks.push([`valid lane ${JSON.stringify(who)} from ${origin} stays in ${expected}`,
+      actualValidateHand(h, laneRoles).length === 0 && routed.kind === "lane"
+        && grouped.group === expected && grouped.label === expected]);
+  }
+  const cloudAt30 = evaluate([hand({ whoCanUnblock: "cloud lane (coordinates with the mac lane)", origin: "mac", raisedAt: ago(30) })], [], T, routeActualLane).open[0];
+  checks.push(["a cloud-lane hand mentioning Mac is overdue after 30h under the cloud window", cloudAt30.group === "cloud" && cloudAt30.overdue === true]);
+  const macAt30 = evaluate([hand({ whoCanUnblock: "the other lane (cloud input)", origin: "cloud", raisedAt: ago(30) })], [], T, routeActualLane).open[0];
+  checks.push(["an other-lane hand from cloud keeps the Mac window and is not overdue after 30h", macAt30.group === "mac" && macAt30.overdue === false]);
+
+  // Importers cannot silence a real stall or change which covers the schema accepts.
+  for (const [name, mutate] of [
+    ["assignment", () => Reflect.set(SOFT_LIMIT_H, "sim", Infinity)],
+    ["deletion", () => Reflect.deleteProperty(SOFT_LIMIT_H, "sim")],
+  ]) {
+    const before = Object.getOwnPropertyDescriptors(SOFT_LIMIT_H);
+    try {
+      mutate();
+      const pending = autoHands({ simPending: [{ id: "immutable-policy", ageDays: 4 }] }, T);
+      const overdue = evaluate([], autoHands({ simPending: [{ id: "immutable-policy", ageDays: 7 }] }, T), T);
+      checks.push([`threshold ${name} cannot hide a four-day sim stall or its later hard failure`,
+        pending.some((h) => h.id === "sim:immutable-policy") && overdue.fatal.some((h) => h.startsWith("sim:immutable-policy"))]);
+    } finally {
+      for (const key of Object.keys(SOFT_LIMIT_H)) Reflect.deleteProperty(SOFT_LIMIT_H, key);
+      Object.defineProperties(SOFT_LIMIT_H, before);
+    }
+  }
+  const { AUTO_KINDS: schemaKinds } = await import("./lib/raised-hand-kinds.mjs");
+  for (const [entry, kinds] of [["leaf", schemaKinds], ["reporter", AUTO_KINDS]]) {
+    for (const [name, mutate] of [
+      ["append", () => kinds.push("mial")],
+      ["replace", () => Reflect.set(kinds, 0, "mial")],
+      ["truncate", () => Reflect.set(kinds, "length", 0)],
+    ]) {
+      const before = [...kinds];
+      try {
+        try { mutate(); } catch (error) { if (!(error instanceof TypeError)) throw error; }
+        const unknown = staleHands([{ id: "unsupported", covers: ["mial:x"], ageH: 100 }], []);
+        const known = staleHands([{ id: "supported", covers: ["mail:x"], ageH: 100 }], []);
+        checks.push([`${entry} kinds ${name} cannot make an unsupported covers kind valid`,
+          actualCoverProblem("mial:x") !== null && unknown.unknown.length === 1]);
+        checks.push([`${entry} kinds ${name} cannot remove the supported mail kind`,
+          actualCoverProblem("mail:x") === null && known.unknown.length === 0]);
+      } finally {
+        if (kinds.length !== before.length || kinds.some((kind, i) => kind !== before[i])) kinds.splice(0, kinds.length, ...before);
+      }
+    }
+  }
 
   const msg = (h, extra = {}) => ({ id: "m1", from: "cloud", to: "mac", subject: "s", sentAt: ago(h), ...extra });
   let a = autoHands({ messages: [msg(10)] }, T);
@@ -496,6 +608,19 @@ async function selfTest() {
   checks.push(["…within tolerance is not", autoHands({ routines: [routine], heartbeats: { "hb/r.json": JSON.stringify({ firedAt: ago(1) }) } }, T).length === 0]);
   checks.push(["…a MISSING heartbeat is a hand (absent is never fresh)", autoHands({ routines: [routine], heartbeats: {} }, T).length === 1]);
   checks.push(["…a retired routine is not", autoHands({ routines: [{ ...routine, status: "retired" }], heartbeats: {} }, T).length === 0]);
+  {
+    const resolvedHand = { id: "hb-hand", status: "resolved", covers: ["heartbeat:r"] };
+    const tipOpen = [{ ...resolvedHand, status: "open" }];
+    const fresh = { "hb/r.json": JSON.stringify({ firedAt: ago(1) }) };
+    const stale = { "hb/r.json": JSON.stringify({ firedAt: ago(10) }) };
+    checks.push(["a branch that resolves the hand AND carries a fresh heartbeat ends that stall", stallsEndedByBranch([resolvedHand], [routine], fresh, T, tipOpen).has("heartbeat:r")]);
+    checks.push(["…a hand already RESOLVED on the tip (history) ends nothing", stallsEndedByBranch([resolvedHand], [routine], fresh, T, [resolvedHand]).size === 0 && stallsEndedByBranch([resolvedHand], [routine], fresh, T, []).size === 0]);
+    checks.push(["…with a STALE branch heartbeat it ends nothing", stallsEndedByBranch([resolvedHand], [routine], stale, T, tipOpen).size === 0]);
+    checks.push(["…with an UNREADABLE or missing branch heartbeat it ends nothing", stallsEndedByBranch([resolvedHand], [routine], { "hb/r.json": "{not json" }, T, tipOpen).size === 0 && stallsEndedByBranch([resolvedHand], [routine], {}, T, tipOpen).size === 0]);
+    checks.push(["…an OPEN hand ends nothing (the normal covered path applies)", stallsEndedByBranch([{ ...resolvedHand, status: "open" }], [routine], fresh, T, tipOpen).size === 0]);
+    checks.push(["…a fresh heartbeat with NO resolved hand ends nothing (a branch cannot override a stall it does not clear)", stallsEndedByBranch([], [routine], fresh, T, tipOpen).size === 0]);
+    checks.push(["…only heartbeat stalls: a resolved hand covering mail ends nothing", stallsEndedByBranch([{ ...resolvedHand, covers: ["mail:x"] }], [routine], fresh, T, [{ ...resolvedHand, covers: ["mail:x"], status: "open" }]).size === 0]);
+  }
 
   const pr = (state, h) => ({ number: 7, title: "t", url: "u", updatedAt: ago(h), state, lane: "cloud" });
   checks.push(["a PR red 30h is the lane's hand", autoHands({ prs: [pr("red", 30)] }, T)[0]?.clears === "cloud"]);
@@ -768,7 +893,11 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const allHands = [...records.map((r) => (tipById.get(r.id)?.status === "resolved" ? tipById.get(r.id) : r)), ...tipRecords.filter((r) => !r.__unreadable && !branchIds.has(r.id))];
   const measuredKinds = [...AUTO_KINDS.filter((k) => !["pr-red", "pr-idle", "mac-lane-red", "executor-gap", "objective-owner"].includes(k)),
     ...(github ? ["pr-red", "pr-idle", "mac-lane-red"] : []), ...(inputs.objective?.witnessed ? ["executor-gap", "objective-owner"] : [])];
-  const view = evaluate(allHands, autoHands(inputs), Date.now(), (h) => routeHand(h, roleIds), measuredKinds);
+  // The branch's own heartbeats, read only to credit a stall this branch ends (stallsEndedByBranch).
+  let branchHeartbeats = {};
+  try { const { load: loadRoutines } = await import(pathToFileURL(join(repo, "scripts/check-scheduled-routines.mjs")).href); branchHeartbeats = loadRoutines(repo).heartbeats ?? {}; } catch { branchHeartbeats = {}; }
+  const endedHere = stallsEndedByBranch(records, inputs.routines ?? [], branchHeartbeats, Date.now(), tipRecords);
+  const view = evaluate(allHands, autoHands(inputs).filter((a) => !endedHere.has(a.id)), Date.now(), (h) => routeHand(h, roleIds), measuredKinds);
   // A stale hand FAILS for the hands this branch carries (it can clear them); a stale hand only mainline
   // carries is REPORTED — a branch cannot clear it (hand:clear exits 2 there), and failing every branch
   // for a file none of them contain would make one stale hand on Alpha turn every PR red.
@@ -783,6 +912,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     process.exit(0);
   }
   console.log(render(view, { prsChecked: github }));
+  for (const id of endedHere) console.log(`  · ENDED BY THIS BRANCH: ${id} — this branch resolves its hand and carries the routine's heartbeat inside tolerance`);
   for (const s of view.staleCovers) console.log(`  · REPORTED: ${s}`);
   for (const u of [...stale.unmeasured, ...staleTip.unmeasured]) console.log(`  · NOT CHECKED: ${u}`);
   for (const f of [...staleTip.fatal, ...staleTip.unknown]) console.log(`  · REPORTED (a hand only mainline carries; it is cleared there, merge Alpha): ${f}`);
@@ -790,14 +920,14 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   if (exempt.length) console.log(`  · EXEMPT from the stale-hand rule (cover no auto-stall — owner or lane decisions, not measurable): ${exempt.join(", ")}`);
   if (argv.includes("--check")) {
     const { code, fatal, warned } = checkOutcome([...problems, ...stale.unknown], [...view.fatal, ...stale.fatal], { warn: argv.includes("--warn") });
-    for (const w of warned) console.log(`  WARN (would fail locally): ${w}`);
+    for (const w of warned) console.log(`  WARN (fatal on the hourly raised-hands schedule): ${w}`);
     if (code !== 0) {
       console.error(`\nRaised hands check FAILED: ${fatal.length} problem(s).`);
       for (const f of fatal) console.error(`  ✗ ${f}`);
       process.exit(1);
     }
     console.log(warned.length
-      ? `\nRaised hands check passed in --warn mode — ${warned.length} stall(s) past the limit WARNED above (fatal in local preflight); the register itself is coherent.`
+      ? `\nRaised hands check passed in --warn mode — ${warned.length} stall(s) past the limit WARNED above (fatal on the hourly raised-hands schedule); the register itself is coherent.`
       : "\nRaised hands check passed — nothing is stuck past its limit without a hand raised.");
   }
 }

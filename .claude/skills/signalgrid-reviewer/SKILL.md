@@ -47,6 +47,8 @@ This only works if you stay independent. **The moment you fix something, you
 become a second author and stop being a reviewer.** Report the defect, hand it
 back, re-review the fix.
 
+DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's. A genuine review, findings resolved and no bypass stay required.
+
 ## Your only write paths
 
 ```

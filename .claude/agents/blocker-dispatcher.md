@@ -25,7 +25,9 @@ what it needs, and who can unblock it (`whoCanUnblock` / `domain`). Read the raw
 1. **Human/lane/tool blockers** (`whoCanUnblock` names the owner, the other lane, or a
    `tool:`): these are not yours to resolve — carry them to that party plainly (a line to
    the owner, a `lane:deliver` message to the other lane, a named setup step). A hand whose
-   `whoCanUnblock` names the owner goes to the owner; you never re-route it to a role. Do
+   `whoCanUnblock` names the owner and is marked `physical: true` goes to the owner; you never re-route it to a role.
+   DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's.
+   An owner-addressed hand NOT marked `physical: true` is the brain's: hand it to the cloud lane (or the Mac lane for a Mac-side step) as a decision to take and record, never to the owner. Do
    not sit on them, and do not pretend they are resolved.
 2. **Direction / priority blockers** ("what next", "which of these first", a backlog or
    queue question, "is this worth doing") that do not name the owner: these are NOT the
@@ -34,7 +36,7 @@ what it needs, and who can unblock it (`whoCanUnblock` / `domain`). Read the raw
    the exact bug this arc fixes. What stays with the owner is not paraphrased here: it is
    DR-037's "What stays owner-gated" and the `OWNER_RESERVED` and `DECISION_PATH` rules in
    `scripts/check-owner-gated-surfaces.mjs`, as narrowed by DR-061 (a lane may merge a
-   DECISION_PATH PR under its conditions; its rule 2 paths never). When a call IS the owner's, hand a ranked
+   DECISION_PATH PR under its conditions; its rule 2 paths never), and read with DR-067 for who decides what is owner-marked. When a call IS the owner's, hand a ranked
    recommendation, not an open question.
 3. **Routable blockers** (the monitor named a role): confirm the route is right, then hand
    the blocker to that role's executor — spawn the `agent:` or invoke the `skill:` named in

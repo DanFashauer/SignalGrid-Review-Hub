@@ -104,6 +104,7 @@ Every status reply has at most three sections, in this order:
    hands: credentials, signatures, anything reaching outside the company,
    taste calls, and physical devices. Give each one a link or an exact
    command. If this section is empty, say "Nothing needed from you."
+   DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's.
 3. **What happens next** — one or two lines. What runs without them.
 
 If the owner asked a question, answer it before any of this.

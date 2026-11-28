@@ -5,7 +5,7 @@
 //   pnpm run lane:deliver ack <message-id> "what I did"
 //   pnpm run lane:deliver heartbeat <routine-id> "quiet | acted: what"
 //   pnpm run lane:deliver batch ops.json        # [{op:"ack",id,note},{op:"send",subject,body},{op:"heartbeat",routine,result}]
-//                                               # + {op:"raise",doing,blocked,need,who,domain?,where?,covers?[]} / {op:"take",id} / {op:"clear",id,resolution}
+//                                               # + {op:"raise",doing,blocked,need,who,domain?,where?,covers?[],physical?:true} / {op:"take",id} / {op:"clear",id,resolution}
 //                                               #   (a raised hand — artifacts/raised-hands/, scripts/raise-hand.mjs, DR-054)
 //
 //   The commit carries the mail directories and, when a message file was added,
@@ -587,6 +587,12 @@ console.log(`  worktree    ${wt} @ ${base} (origin/${MAINLINE})`);
       if (o.op === "raise") {
         for (const [flag, v] of [["--doing", o.doing], ["--blocked", o.blocked], ["--need", o.need], ["--who", o.who], ["--domain", o.domain], ["--where", o.where], ["--id", o.id], ["--origin", lane]]) if (v !== undefined) args.push(flag, String(v));
         for (const c of o.covers ?? []) args.push("--covers", String(c));
+        // DR-067: `physical` is the owner's alone (what stays with him, per the record). Only the boolean true is passed through
+        // as the bare `--physical` flag; any other value is REFUSED, never dropped (a dropped one would route a physical hand to the brain).
+        if (o.physical !== undefined) {
+          if (o.physical !== true) die(`raise refused: "physical" must be the boolean true or absent (DR-067), got ${JSON.stringify(o.physical)}`);
+          args.push("--physical");
+        }
       } else if (o.op === "take") {
         args.push("--take", String(o.id), "--by", String(o.by ?? lane));
       } else {

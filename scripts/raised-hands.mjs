@@ -394,7 +394,7 @@ export function checkOutcome(problems, stalls, { warn = false } = {}) {
 
 // ── rendering ────────────────────────────────────────────────────────────────
 const WHO = { owner: "Needs you (Dan)", brain: "Owned by the brain (was: needs the owner) — decide and record", cloud: "Needs the cloud lane", mac: "Needs the Mac lane", role: "Routed to a role", tool: "Needs a tool", gap: "Capability GAP — the blocker-dispatcher must route or create" };
-export function render({ open, auto }, { markdown = false, prsChecked = false } = {}) {
+export function render({ open, auto }, { markdown = false, prsChecked = false, macChecked = prsChecked } = {}) {
   const rows = [
     ...open.map((h) => ({ group: h.group, alsoOwner: h.alsoOwner === true, ageH: h.ageH, text: `${h.overdue ? "OVERDUE " : ""}${h.group === "role" || h.group === "tool" ? `[${h.label}] ` : ""}${h.doing} — blocked by: ${h.blockedBy} — needs: ${h.need}${h.where ? ` — ${h.where}` : ""} (raised by ${h.origin ?? "?"}${h.takenBy ? `; taken by ${h.takenBy}` : ""}; \`${h.id}\`)` })),
     ...auto.filter((a) => !a.covered).map((a) => ({ group: autoGroup(a).group, alsoOwner: autoGroup(a).alsoOwner, ageH: a.ageH, text: `${a.hard ? "PAST LIMIT " : ""}${a.what} — needs: ${a.needs}${a.where ? ` — ${a.where}` : ""} (auto; nobody raised a hand; \`${a.id}\`)` })),
@@ -406,6 +406,7 @@ export function render({ open, auto }, { markdown = false, prsChecked = false } 
   const total = rows.filter((r) => !r.dup).length;
   lines.push(markdown ? `# Raised hands — ${total} open` : `Raised hands — ${total} open${prsChecked ? "" : " (PRs and the weekly Mac-lane run NOT CHECKED here — the hourly issue job checks them)"}`);
   if (markdown) lines.push("", `Oldest first. Anything marked OVERDUE or PAST LIMIT has waited too long.${prsChecked ? "" : " PRs and the weekly Mac-lane run were NOT checked on this run."}`);
+  if (prsChecked && !macChecked) lines.push("", "No decisive full-suite Mac run was available. The full-suite status is unknown.");
   for (const who of GROUP_ORDER) {
     const mine = rows.filter((r) => r.group === who).sort((a, b) => b.ageH - a.ageH);
     if (mine.length === 0) continue;
@@ -760,6 +761,17 @@ async function selfTest() {
   checks.push(["a simulator-only success does not clear a full-suite failure", latestDecisiveRun([dispatched("success", 9, "Mac evidence: simulator only"), scheduledFull])?.id === 7]);
   checks.push(["an unlabelled legacy dispatch or an unknown result does not clear a full-suite failure", latestDecisiveRun([dispatched("success", 9, "Mac lane (full suite)"), dispatched(null, 8, "Mac evidence: full suite"), scheduledFull])?.id === 7]);
   checks.push(["an explicitly full manual success clears the prior full-suite failure", latestDecisiveRun([dispatched("success", 9, "Mac evidence: full suite"), scheduledFull])?.id === 9]);
+  const macApiCalls = [];
+  const resultAfterSimRuns = await loadMacLane(async (path) => {
+    macApiCalls.push(path);
+    return {
+      workflow_runs: path.endsWith("&page=1")
+        ? Array.from({ length: 100 }, (_, index) => dispatched("success", index + 8, "Mac evidence: simulator only"))
+        : [scheduledFull],
+    };
+  });
+  checks.push(["the Mac loader checks the next page after a page of simulator-only runs", macApiCalls.length === 2 && resultAfterSimRuns?.id === 7]);
+  checks.push(["no decisive Mac result is reported as unknown", render({ open: [], auto: [] }, { prsChecked: true, macChecked: false }).includes("status is unknown")]);
   // routing: the new kinds are REQUIRED, so a detector cannot ship without an answerer
   for (const k of ["objective-owner", "mac-lane-red"]) checks.push([`${k} is a REQUIRED route — a routing table without it is fatal`, REQUIRED_ROUTES.includes(k) && auditRouting({ routes: Object.fromEntries(REQUIRED_ROUTES.filter((r) => r !== k).map((r) => [r, { responder: { owner: true }, action: "a" }])) }, allExist).some((p) => p.includes(`"${k}"`))]);
 
@@ -961,7 +973,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   // worker to hand:clear it again would conflict on resolvedAt. Resolved anywhere wins.
   const allHands = [...records.map((r) => (tipById.get(r.id)?.status === "resolved" ? tipById.get(r.id) : r)), ...tipRecords.filter((r) => !r.__unreadable && !branchIds.has(r.id))];
   const measuredKinds = [...AUTO_KINDS.filter((k) => !["pr-red", "pr-idle", "mac-lane-red", "executor-gap", "objective-owner"].includes(k)),
-    ...(github ? ["pr-red", "pr-idle", "mac-lane-red"] : []), ...(inputs.objective?.witnessed ? ["executor-gap", "objective-owner"] : [])];
+    ...(github ? ["pr-red", "pr-idle"] : []), ...(inputs.macLane ? ["mac-lane-red"] : []), ...(inputs.objective?.witnessed ? ["executor-gap", "objective-owner"] : [])];
   // The branch's own heartbeats, read only to credit a stall this branch ends (stallsEndedByBranch).
   let branchHeartbeats = {};
   try { const { load: loadRoutines } = await import(pathToFileURL(join(repo, "scripts/check-scheduled-routines.mjs")).href); branchHeartbeats = loadRoutines(repo).heartbeats ?? {}; } catch { branchHeartbeats = {}; }
@@ -975,12 +987,12 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const staleTip = staleHands(view.open.filter((h) => !branchIds.has(h.id)), view.auto, measuredKinds, tolerance);
   if (!markdown) console.log(`Stalls measured at ${tip.ref} @ ${tip.sha.slice(0, 8)}, committed ${tip.date || "(date unknown)"} (the local ref: only as fresh as its last fetch; this branch's own tree is not read for stalls)\n`);
   if (markdown) {
-    console.log(render(view, { markdown: true, prsChecked: github }));
+    console.log(render(view, { markdown: true, prsChecked: github, macChecked: !!inputs.macLane }));
     const ids = [...view.open.map((h) => h.id), ...view.auto.filter((a) => !a.covered).map((a) => a.id)].sort();
     console.log(`\n<!-- hand-ids: ${ids.join(",")} -->`);
     process.exit(0);
   }
-  console.log(render(view, { prsChecked: github }));
+  console.log(render(view, { prsChecked: github, macChecked: !!inputs.macLane }));
   for (const id of endedHere) console.log(`  · ENDED BY THIS BRANCH: ${id} — this branch resolves its hand and carries the routine's heartbeat inside tolerance`);
   for (const s of view.staleCovers) console.log(`  · REPORTED: ${s}`);
   for (const u of [...stale.unmeasured, ...staleTip.unmeasured]) console.log(`  · NOT CHECKED: ${u}`);

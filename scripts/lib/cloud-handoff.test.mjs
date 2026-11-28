@@ -74,7 +74,7 @@ function laneSend(dir, subject, body, lane = "mac") {
  * ONE commit titled "Lane mail (<lane>): send <id>" whose body lists the staged files, optional steward refreshes
  * ("Merge branch 'SignalGrid_Alpha' into <branch>"), then "Merge pull request #N from <owner>/<branch>" on mainline.
  */
-function deliver(fx, { files, lane = "mac", refresh = 0, mergeTitle, subject, bodyHead, extraInMerge, directToMain = false, publish = true }) {
+function deliver(fx, { files, lane = "mac", refresh = 0, mergeTitle, subject, bodyHead, extraInMerge, extraCommit = false, directToMain = false, publish = true }) {
   const { dir } = fx;
   const branch = `lane/${lane}-mail-20261128-0000${String(stampSerial).padStart(2, "0")}Z-${(++stampSerial).toString(16).padStart(12, "0")}`;
   const base = git(dir, ["rev-parse", "SignalGrid_Alpha"]);
@@ -85,6 +85,7 @@ function deliver(fx, { files, lane = "mac", refresh = 0, mergeTitle, subject, bo
   const title = subject ?? `Lane mail (${lane}): ${ids.map((i) => `send ${i}`).join(", ")}`;
   const body = [bodyHead ?? `Submitted by scripts/lane-deliver.mjs from a worktree at origin/SignalGrid_Alpha ${base}.`, ...paths.map((p) => `  ${p}`)].join("\n");
   git(dir, ["commit", "-q", "-m", title, "-m", body]);
+  if (extraCommit) { writeFileSync(join(dir, "after-delivery.txt"), "x\n"); git(dir, ["add", "after-delivery.txt"]); git(dir, ["commit", "-q", "-m", "a later commit on the topic branch"]); }
   if (!directToMain) {
     for (let i = 0; i < refresh; i++) {
       git(dir, ["checkout", "-q", "SignalGrid_Alpha"]);
@@ -509,7 +510,7 @@ test("B3: the attempt facts are inputs: missing, unreadable, foreign or refusing
 test("B3: emit CLI writes only with --emit-handoff, only to that path, never overwrites, and prints a runnable quoted command", () => {
   const dir = mkdtempSync(join(tmpdir(), "sg-emit-"));
   const task = taskRow(7);
-  const files = { tasks: [task], hand: { status: "hand", task: "issue:7", route: routeOf("gate-or-proof") }, attempt: released(7), issue: issueRow(7) };
+  const files = { tasks: [task], hand: { status: "hand", whoCanUnblock: "cloud lane", task: "issue:7", route: routeOf("gate-or-proof") }, attempt: released(7), issue: issueRow(7) };
   for (const [k, v] of Object.entries(files)) writeFileSync(join(dir, `${k}.json`), JSON.stringify(v));
   const fx = repo();
   const head = git(fx.dir, ["rev-parse", "SignalGrid_Alpha"]);
@@ -567,4 +568,65 @@ test("claim comment mirror, RESULT and RELEASED lines are exact, refuse coercibl
   assert.equal(escapeControls("a\u0007b"), "a\\u{7}b");
   assert.equal(validInstant("2024-02-29T00:00:00Z"), true);
   assert.equal(validInstant("2025-02-29T00:00:00Z"), false);
+});
+
+// ── second review (#2745) ────────────────────────────────────────────────────
+test("review 2 item 2: the producer emits only for route-runner's cloud hand-off", () => {
+  const task = taskRow(7);
+  const base = { tasks: [task], repository: REPO, head: C40, attempt: released(7), issue: issueRow(7), table, mainlineHas: () => true };
+  const route = routeOf("gate-or-proof");
+  const good = { status: "hand", whoCanUnblock: "cloud lane", task: "issue:7", route };
+  assert.equal(planEmit({ ...base, routeHand: good, reason: "not-local-publishable" }).ok, true);
+  // reproductions: a refused route with reason no-capacity, and a locally publishable route with reason source-over-limit
+  const refusedRoute = { status: "hand", whoCanUnblock: "mac lane", why: "route refused: x", need: "a supported lane configuration", task: "issue:7", route: { ...route, refused: true } };
+  assert.deepEqual(planEmit({ ...base, routeHand: refusedRoute, reason: "no-capacity" }), { ok: false, token: "route-refused" });
+  const localHand = { status: "hand", whoCanUnblock: "mac lane", task: "issue:7", route: { ...route, localPublishable: true } };
+  assert.deepEqual(planEmit({ ...base, routeHand: localHand, reason: "source-over-limit" }), { ok: false, token: "hand-not-for-cloud" });
+  assert.deepEqual(planEmit({ ...base, routeHand: { ...good, pending: true }, reason: "third-attempt" }), { ok: false, token: "route-pending" });
+  assert.deepEqual(planEmit({ ...base, routeHand: { ...good, route: { ...route, gap: true } }, reason: "third-attempt" }), { ok: false, token: "route-refused" });
+  for (const who of [undefined, "owner", "Cloud lane", ["cloud lane"]]) assert.deepEqual(planEmit({ ...base, routeHand: { ...good, whoCanUnblock: who }, reason: "third-attempt" }), { ok: false, token: "hand-not-for-cloud" }, String(who));
+});
+
+test("review 2 item 3: an extra commit on the topic branch after the delivery is refused (the refresh-chain walk)", () => {
+  const fx = repo();
+  macHandoff(fx, 7, {}, { extraCommit: true });
+  assert.deepEqual(readHandoffFor(7, reader(fx)), { unreadable: true, token: "provenance-not-mac-delivery" });
+  const ok = repo();
+  macHandoff(ok, 7, {}, { refresh: 1 });
+  assert.equal(readHandoffFor(7, reader(ok)).record?.binding.taskId, "issue:7");
+});
+
+test("review 2 item 4: a missing remote ref never falls back to a look-alike local branch or tag", () => {
+  const fx = repo();
+  macHandoff(fx, 7);
+  const tip = git(fx.dir, ["rev-parse", "SignalGrid_Alpha"]);
+  git(fx.dir, ["update-ref", "-d", "refs/remotes/origin/SignalGrid_Alpha"]);
+  assert.equal(reader(fx).tip, null);
+  git(fx.dir, ["tag", "refs/remotes/origin/SignalGrid_Alpha", tip]);          // refs/tags/refs/remotes/origin/SignalGrid_Alpha
+  git(fx.dir, ["branch", "refs/remotes/origin/SignalGrid_Alpha", tip]);       // refs/heads/refs/remotes/origin/SignalGrid_Alpha
+  assert.equal(reader(fx).tip, null, "look-alikes are not the remote ref");
+  assert.deepEqual(readHandoffFor(7, reader(fx)), { unreadable: true, token: "mainline-unreadable" });
+  fx.publish();
+  assert.equal(reader(fx).tip, tip);
+});
+
+test("review 2 item 5: after an issue edit and a new handoff, the old file is stale, not ambiguous", () => {
+  const fx = repo();
+  const oldIssue = issueRow(7);
+  const newIssue = issueRow(7, [], { body: "edited scope" });
+  const a = macHandoff(fx, 7, { issue: oldIssue });
+  const b = macHandoff(fx, 7, { issue: newIssue });
+  const rev = issueTaskSha256(newIssue);
+  assert.equal(readHandoffFor(7, reader(fx)).token, "handoff-ambiguous", "no revision given: ambiguous, as before");
+  const got = readHandoffFor(7, reader(fx), rev);
+  assert.equal(got.record?.handoffId, b.record.handoffId, JSON.stringify(got));
+  assert.notEqual(a.record.handoffId, b.record.handoffId);
+  assert.deepEqual(readHandoffFor(7, reader(fx), issueTaskSha256(issueRow(7, [], { body: "a third edit" }))), { unreadable: true, token: "handoff-stale" });
+  // end to end through intake and the real claim
+  const out = inspectCloudIssueIntake({ repository: REPO, issues: [newIssue] }, noClaims, 0, handoffSource(reader(fx)));
+  assert.deepEqual(out.offers.map((o) => o.handoffId), [b.record.handoffId], JSON.stringify(out.notOffered));
+  const r = reader(fx);
+  const claimed = claimCloudIssue({ taskId: "issue:7", lane: "cloud-claude", issue: newIssue, source: handoffSource(r), forge: claimForge(r.tip) });
+  assert.equal(claimed.ok, true, claimed.why);
+  assert.equal(claimed.handoff.handoffId, b.record.handoffId);
 });

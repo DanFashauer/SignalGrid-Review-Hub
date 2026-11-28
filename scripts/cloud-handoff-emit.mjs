@@ -44,6 +44,11 @@ export function deliveryCommand(subject, path) {
  */
 export function planEmit({ tasks, routeHand, repository, head, attempt, issue, reason, table, mainlineHas }) {
   if (!routeHand || typeof routeHand !== "object" || routeHand.status !== "hand" || typeof routeHand.task !== "string") return { ok: false, token: "route-hand-unreadable" };
+  // Only route-runner's CLOUD hand-off is a cloud hand-off: a pending or refused route, a capability gap, or a hand
+  // for the Mac lane (fit refusal, missing pass) is not one, whatever reason the caller names.
+  if (routeHand.pending === true) return { ok: false, token: "route-pending" };
+  if (routeHand.route?.refused === true || routeHand.route?.gap === true) return { ok: false, token: "route-refused" };
+  if (routeHand.whoCanUnblock !== "cloud lane") return { ok: false, token: "hand-not-for-cloud" };
   if (!Array.isArray(tasks)) return { ok: false, token: "tasks-unreadable" };
   const rows = tasks.filter((t) => t && typeof t === "object" && t.id === routeHand.task);
   if (rows.length !== 1) return { ok: false, token: "task-not-in-queue" };

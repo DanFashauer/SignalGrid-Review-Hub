@@ -422,7 +422,7 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
   const readFor = (n) => {
     if (!found.has(n)) {
       let h;
-      try { h = typeof handoffs?.readFor === "function" ? handoffs.readFor(n) : { absent: true }; } catch { h = { unreadable: true, token: "handoff-unreadable" }; }
+      try { h = typeof handoffs?.readFor === "function" ? handoffs.readFor(n, revisions.get(n) ?? undefined) : { absent: true }; } catch { h = { unreadable: true, token: "handoff-unreadable" }; }
       found.set(n, h);
     }
     return found.get(n);
@@ -442,10 +442,11 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
     seen.add(issue.number);
     if (issue.state !== "open" || Object.hasOwn(issue, "pull_request")) continue;
     const labels = new Set(issue.labels.map(({ name }) => name));
+    revisions.set(issue.number, issueTaskSha256(issue)); // before any handoff read: the read selects by the CURRENT revision
     const signal = labels.has("cloud:build") ? "cloud:build"
       : labels.has("brain:ready") && labels.has("brain:attempt-3") ? "brain:ready+brain:attempt-3"
         : readFor(issue.number)?.absent !== true ? "handoff" : null;
-    if (signal) { leads.push({ id: `issue:${issue.number}`, issue: issue.number, signal }); revisions.set(issue.number, issueTaskSha256(issue)); }
+    if (signal) leads.push({ id: `issue:${issue.number}`, issue: issue.number, signal });
   }
   leads.sort((a, b) => a.issue - b.issue);
   const queue = readQueue(leads, forge, now);
@@ -552,7 +553,7 @@ export function claimCloudIssue({ taskId, lane, issue, source, forge = ghForge, 
     || issue.repository_url.toLowerCase() !== repositoryUrl) return issueRefusal("issue-claim-issue-unreadable");
   if (issue.state !== "open" || Object.hasOwn(issue, "pull_request")) return issueRefusal("issue-claim-issue-not-open");
   let h;
-  try { h = source.readFor(number); } catch { h = { unreadable: true, token: "handoff-unreadable" }; }
+  try { h = source.readFor(number, issueTaskSha256(issue) ?? undefined); } catch { h = { unreadable: true, token: "handoff-unreadable" }; }
   if (!h || h.absent === true) return issueRefusal("issue-claim-refused:no-handoff");
   if (h.unreadable === true || !Object.hasOwn(h, "record")) return issueRefusal(`issue-claim-refused:handoff-unreadable:${/^[a-z-]{1,40}$/.test(h.token ?? "") ? h.token : "unknown"}`);
   const v = validateHandoff(h.record, { repository: REPO, issue: { number, revisionSha256: issueTaskSha256(issue) }, mainlineHas: source.mainlineHas });

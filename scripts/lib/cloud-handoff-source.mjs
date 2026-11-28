@@ -31,6 +31,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handoffFilePattern, parseHandoffMessage } from "./cloud-handoff.mjs";
 
+const hex64 = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+
 export const MAINLINE_REF = "refs/remotes/origin/SignalGrid_Alpha";
 export const HANDOFF_DIR = "artifacts/lane-messages";
 export const MAX_HANDOFF_BYTES = 16 * 1024;
@@ -67,7 +69,12 @@ export function gitMainline({ cwd = ROOT, ref = MAINLINE_REF, git = defaultGit(c
     const r = git(args, opts);
     return r && r.status === 0 && !r.error && !r.signal ? Buffer.from(r.stdout ?? "") : null;
   };
-  const tipOut = run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  // Resolve the ref EXACTLY: show-ref --verify takes only the full ref name, so a missing remote ref cannot fall
+  // back (as rev-parse's search rules can) to a local branch or tag that merely looks like it.
+  const exact = run(["show-ref", "--verify", ref]);
+  const exactLine = exact ? exact.toString("utf8").trim().split("\n") : [];
+  const exactSha = exactLine.length === 1 && exactLine[0].endsWith(` ${ref}`) ? exactLine[0].slice(0, -(ref.length + 1)) : null;
+  const tipOut = exactSha && SHA.test(exactSha) ? run(["rev-parse", "--verify", "--quiet", `${exactSha}^{commit}`]) : null;
   const tip = tipOut ? tipOut.toString("utf8").trim() : null;
   if (!tip || !SHA.test(tip)) return { tip: null };
   let listing;
@@ -116,7 +123,9 @@ export function gitMainline({ cwd = ROOT, ref = MAINLINE_REF, git = defaultGit(c
       }
       if (firstParents === null || firstParents.length === 0) return { ok: false, token: "provenance-unreadable" };
       const fpSet = new Set(firstParents);
-      if (fpSet.has(c)) return { ok: false, token: "provenance-not-mac-delivery" }; // pushed straight to mainline, not merged by PR
+      // (No separate "c is on the first-parent chain" guard: a commit pushed straight to mainline is its own
+      // "bringing-in" commit below, which is not a two-parent lane/mac-mail-* merge, so it refuses there with the same
+      // token. A second guard for the same input could not be told from this one by any test.)
       // The mainline commit that brought c in: the OLDEST first-parent commit with c as an ancestor (ancestry is
       // monotone along the chain, so a binary search; each probe is one merge-base call).
       const isAnc = (x, y) => { const r = git(["merge-base", "--is-ancestor", x, y]); return r?.status === 0 ? true : r?.status === 1 ? false : null; };
@@ -173,8 +182,11 @@ export function gitMainline({ cwd = ROOT, ref = MAINLINE_REF, git = defaultGit(c
  * readHandoffFor(issue, reader) -> { absent: true } | { unreadable: true, token } | { record, path, messageId, commit }
  * `reader` is gitMainline()'s shape (list, readBlob, provenance). No file for the issue is absent; anything that
  * exists but cannot be read, parsed or traced to a Mac delivery is unreadable with a fixed token.
+ * An edited issue gets a new handoff beside the old one. With `revisionSha256` (the issue's CURRENT revision) the file
+ * whose record names that revision is selected and the others are stale (never ambiguous); none matching is
+ * "handoff-stale"; two matching is ambiguous. Without a revision, more than one file is ambiguous.
  */
-export function readHandoffFor(issue, reader) {
+export function readHandoffFor(issue, reader, revisionSha256 = undefined) {
   try {
     if (!reader || reader.tip === null || typeof reader.list !== "function") return { unreadable: true, token: "mainline-unreadable" };
     const rows = reader.list();
@@ -182,8 +194,19 @@ export function readHandoffFor(issue, reader) {
     const pattern = handoffFilePattern(issue);
     const mine = rows.filter((r) => pattern.test(r.name));
     if (mine.length === 0) return { absent: true };
-    if (mine.length > 1) return { unreadable: true, token: "handoff-ambiguous" };
-    const [row] = mine;
+    let row = mine[0];
+    if (mine.length > 1) {
+      if (!hex64(revisionSha256)) return { unreadable: true, token: "handoff-ambiguous" };
+      const current = mine.filter((r) => {
+        if (r.mode !== "100644" || r.type !== "blob" || !(Number.isSafeInteger(r.size) && r.size <= MAX_HANDOFF_BYTES)) return false;
+        const b = reader.readBlob(r.oid, MAX_HANDOFF_BYTES);
+        if (!b) return false;
+        try { const q = parseHandoffMessage(new TextDecoder("utf-8", { fatal: true }).decode(b), r.name, issue); return q.ok && q.record?.issueRevisionSha256 === revisionSha256; } catch { return false; }
+      });
+      if (current.length === 0) return { unreadable: true, token: "handoff-stale" };
+      if (current.length > 1) return { unreadable: true, token: "handoff-ambiguous" };
+      row = current[0];
+    }
     // 100644 regular blob only: a symlink (120000, dangling or not), an executable or a tree is not a handoff.
     if (row.mode !== "100644" || row.type !== "blob") return { unreadable: true, token: "handoff-not-a-file" };
     if (!(Number.isSafeInteger(row.size) && row.size <= MAX_HANDOFF_BYTES)) return { unreadable: true, token: "handoff-oversize" };
@@ -204,5 +227,5 @@ export function readHandoffFor(issue, reader) {
 
 /** The intake/claim view of a reader: { tip, readFor(issue), mainlineHas(sha) }. */
 export function handoffSource(reader) {
-  return { tip: reader?.tip ?? null, readFor: (n) => readHandoffFor(n, reader), mainlineHas: (sha) => reader.mainlineHas(sha) };
+  return { tip: reader?.tip ?? null, readFor: (n, revisionSha256) => readHandoffFor(n, reader, revisionSha256), mainlineHas: (sha) => reader.mainlineHas(sha) };
 }

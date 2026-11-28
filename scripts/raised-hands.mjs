@@ -219,7 +219,7 @@ export function autoHands({ messages = [], acks = [], simPending = [], routines 
     if (pr.state === "nocheck" && h > SOFT_LIMIT_H["pr-red"]) out.push({ id: `pr-red:${pr.number}`, clears: pr.lane, ageH: h, softH: SOFT_LIMIT_H["pr-red"], what: `PR #${pr.number} has NO gating check result, untouched ${fmtAge(h)}: ${pr.title}`, needs: "find why CI never reported (conflict, workflow skipped, renamed job) and get it to run", where: pr.url });
     else if (pr.state === "red" && h > SOFT_LIMIT_H["pr-red"]) out.push({ id: `pr-red:${pr.number}`, clears: pr.lane, ageH: h, softH: SOFT_LIMIT_H["pr-red"], what: `PR #${pr.number} red, untouched ${fmtAge(h)}: ${pr.title}`, needs: "a fix pushed, or the blocker stated on the PR", where: pr.url });
     else if (pr.state === "conflict" && h > SOFT_LIMIT_H["pr-red"]) out.push({ id: `pr-red:${pr.number}`, clears: pr.lane, ageH: h, softH: SOFT_LIMIT_H["pr-red"], what: `PR #${pr.number} conflicted, untouched ${fmtAge(h)}: ${pr.title}`, needs: "merge the base in and regenerate", where: pr.url });
-    else if (pr.state === "green" && h > SOFT_LIMIT_H["pr-idle"]) out.push({ id: `pr-idle:${pr.number}`, clears: "owner", ageH: h, softH: SOFT_LIMIT_H["pr-idle"], what: `PR #${pr.number} green and idle ${fmtAge(h)}: ${pr.title}`, needs: "merge or close", where: pr.url });
+    else if (pr.state === "green" && h > SOFT_LIMIT_H["pr-idle"]) out.push({ id: `pr-idle:${pr.number}`, clears: "cloud", ageH: h, softH: SOFT_LIMIT_H["pr-idle"], what: `PR #${pr.number} green and idle ${fmtAge(h)}: ${pr.title}`, needs: "steward checks current head, custody and DR-037, then lands, retires, or routes the exact blocker", where: pr.url });
   }
   // THE EXECUTOR GAP (DR-056 → DR-054). The objective loop ranks the backlog by role, and a
   // row whose every role resolves to "lane" (nothing dedicated) or dangles goes to
@@ -460,7 +460,8 @@ async function loadMacLane(api) {
 }
 
 async function loadPrs(api) {
-  const mailbox = JSON.parse(readFileSync(join(repo, "docs/agent/lane-mailbox.json"), "utf8")).pr;
+  const mailbox = JSON.parse(readFileSync(join(repo, "docs/agent/lane-mailbox.json"), "utf8"));
+  const mailboxNumbers = new Set([mailbox.pr, ...(mailbox.previous ?? []).map(({ pr }) => pr)]);
   const list = [];
   for (let page = 1; ; page += 1) {
     const batch = await api(`/pulls?state=open&per_page=100&page=${page}`);
@@ -469,7 +470,7 @@ async function loadPrs(api) {
   }
   const prs = [];
   for (const p of list) {
-    if (p.number === mailbox || p.draft) continue; // the mailbox PR is open by design; a draft is not asking for anything yet
+    if (mailboxNumbers.has(p.number) || p.draft) continue; // coordination mailboxes and drafts are not landing work
     const full = await api(`/pulls/${p.number}`);
     const runs = await api(`/commits/${p.head.sha}/check-runs?check_name=${encodeURIComponent(GATING_CHECK)}`);
     const run = runs.check_runs?.[0];
@@ -504,6 +505,24 @@ async function selfTest() {
   });
   checks.push(["Mac mail PRs belong to the Mac lane", loadedPrs[1].lane === "mac"]);
   checks.push(["existing Mac topics stay Mac; cloud mail and code stay cloud", loadedPrs[0].lane === "mac" && loadedPrs[2].lane === "cloud" && loadedPrs[3].lane === "cloud"]);
+  const configuredMailbox = JSON.parse(readFileSync(join(repo, "docs/agent/lane-mailbox.json"), "utf8"));
+  const mailboxNumbers = [configuredMailbox.pr, ...configuredMailbox.previous.map(({ pr }) => pr)];
+  const observedMailboxReads = [];
+  const mailboxResult = await loadPrs(async (path) => {
+    if (path.startsWith("/pulls?")) return [
+      ...mailboxNumbers.map((number) => ({ ...listedPrs[0], number })),
+      listedPrs[0],
+    ];
+    if (path.startsWith("/pulls/")) {
+      observedMailboxReads.push(Number(path.split("/").at(-1)));
+      return { mergeable_state: "clean" };
+    }
+    if (path.startsWith("/commits/")) return { check_runs: [{ conclusion: "success" }] };
+    throw new Error("unexpected mailbox fixture request");
+  });
+  checks.push(["active and retired mailbox PRs never enter the PR stall scan",
+    mailboxResult.length === 1 && mailboxResult[0].number === listedPrs[0].number
+    && observedMailboxReads.length === 1 && observedMailboxReads[0] === listedPrs[0].number]);
   const hand = (x = {}) => ({ id: "h1", __file: "h1.json", raisedAt: ago(1), origin: "cloud", doing: "d", blockedBy: "b", need: "n", whoCanUnblock: "owner", status: "open", ...x });
   const route = (h) => (String(h.whoCanUnblock).startsWith("owner") ? { kind: "human" } : String(h.whoCanUnblock).includes("lane") ? { kind: "lane" } : { kind: "gap" });
 
@@ -624,7 +643,12 @@ async function selfTest() {
 
   const pr = (state, h) => ({ number: 7, title: "t", url: "u", updatedAt: ago(h), state, lane: "cloud" });
   checks.push(["a PR red 30h is the lane's hand", autoHands({ prs: [pr("red", 30)] }, T)[0]?.clears === "cloud"]);
-  checks.push(["a PR green and idle 50h is the OWNER's hand", autoHands({ prs: [pr("green", 50)] }, T)[0]?.clears === "owner"]);
+  const idle = autoHands({ prs: [pr("green", 50), { ...pr("green", 50), number: 8, lane: "mac" }] }, T);
+  checks.push(["green idle PRs from either lane go to the steward for disposition",
+    idle.length === 2 && idle.every((row) => row.clears === "cloud" && row.needs.includes("DR-037"))]);
+  const idlePage = render(evaluate([hand()], idle, T, route), { markdown: true, prsChecked: true });
+  checks.push(["explicit owner hands remain owner hands while both idle PRs go to the steward",
+    idlePage.includes("## Needs you (Dan) — 1") && idlePage.includes("## Needs the cloud lane — 2")]);
   checks.push(["a PR pending CI is nobody's hand", autoHands({ prs: [pr("pending", 90)] }, T).length === 0]);
   checks.push(["a PR with NO gating check-run at all is a hand, never a quiet pending", autoHands({ prs: [pr("nocheck", 30)] }, T)[0]?.id === "pr-red:7"]);
   // the bridge from check-sim-requests.mjs's real output: every pending shape carries an age

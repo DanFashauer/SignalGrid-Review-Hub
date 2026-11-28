@@ -24,10 +24,9 @@
       "action": "Read the failing check run's log, root-cause it on the PR's branch, push a fix with the full local gates run first (CLAUDE.md, 'Before you push'). A failure that is not the PR's own gets one comment naming the failing check and why."
     },
     "pr-idle": {
-      "responder": { "owner": true },
-      "alternates": [{ "lane": "cloud", "when": "the PR is the cloud lane's own and not owner-gated — land it under DR-037 (.claude/skills/landing-under-dr-037)" }],
+      "responder": { "lane": "cloud" },
       "skills": ["owner-comms", "landing-under-dr-037"],
-      "action": "A green PR idle 48h is waiting on a merge decision. If DR-037 lets the cloud land it, land it. Otherwise it goes into the owner's ONE bundled message (owner-comms): the PR, what it does in one line, merge or close."
+      "action": "The cloud steward rechecks each idle PR at its current head. Route repairs or custody questions to the lane that owns the PR. Land a qualified PR under DR-037 or retire it once current evidence confirms it is superseded. Send Dan a specific decision only when current evidence identifies an owner-reserved action or a physical step that requires him."
     },
     "owner": {
       "responder": { "owner": true },

@@ -98,6 +98,13 @@ let SELF_TEST_SCANNER = null;
 
 class Refusal extends Error {}
 const refuse = (m) => { throw new Refusal(m); };
+// A reason that is safe to name to an operator: only ever built from a literal in this file, never from an
+// underlying system error. Anything that is not one of these is reported without its message.
+class FixedReason extends Error {}
+class FixedRefusal extends Refusal {}
+const reasonSuffix = (e) => (e instanceof FixedReason ? ": " + e.message : "");
+const WITHHELD_UNNAMED = "privacy or source check refused";
+const withheldReason = (e) => (e instanceof FixedRefusal ? e.message : WITHHELD_UNNAMED);
 
 /** Every git call goes through here; the self-test injects -c overrides via GIT_EXTRA. */
 let GIT_EXTRA = [];
@@ -202,17 +209,19 @@ export async function listReview(db = DEFAULT_DB, { notBefore, withheld } = {}) 
   const eligible = [];
   for (const row of rows) {
     if (!/^[A-Za-z0-9_-]+$/.test(row.id ?? "") || row.cancel_requested !== 0 || !freshSince(row, cutoff)) continue;
+    const hold = (why) => withheld?.push([String(row.id), why]);
     try {
       const job = await readJob(db, row.id), clearance = readPrivacyClearance(row.id);
-      if (!job || clearance.value.request?.job_sha256 !== valueDigest(job) || clearance.value.request?.publisher_sha256 !== publisherDigest()) continue;
-      if (!job.worktree || !existsSync(job.worktree)) continue;
-      if (clearance.value.request.worker_uid !== worktreeOwner(job.worktree)) continue;
+      if (!job || clearance.value.request?.job_sha256 !== valueDigest(job) || clearance.value.request?.publisher_sha256 !== publisherDigest()) { hold("clearance does not match the current job or publisher"); continue; }
+      if (!job.worktree || !existsSync(job.worktree)) { hold("job worktree is missing"); continue; }
+      if (clearance.value.request.worker_uid !== worktreeOwner(job.worktree)) { hold("worktree owner differs from the cleared worker"); continue; }
       const { patch } = worktreePatch(job.worktree);
       const head = sourceGitBytes(job.worktree, ["rev-parse", "HEAD"]).toString("utf8").trim();
-      if (!full40(head) || clearance.value.request.worker_head !== head || clearance.value.request.patch_sha256 !== digest(Buffer.from(patch))) continue;
+      if (!full40(head) || clearance.value.request.worker_head !== head) { hold("worktree head differs from the cleared head"); continue; }
+      if (clearance.value.request.patch_sha256 !== digest(Buffer.from(patch))) { hold("worktree patch differs from the cleared patch"); continue; }
       requireHookDependencies();
       eligible.push(String(row.id));
-    } catch (e) { if (!(e instanceof Refusal)) throw e; withheld?.push([String(row.id), e.message]); }
+    } catch (e) { if (!(e instanceof Refusal)) throw e; hold(withheldReason(e)); }
   }
   return eligible;
 }
@@ -597,7 +606,7 @@ const WRAPPER = '\n\nReturn only the requested JSON review. Do not use tools.\n\
 // Raw-byte and ordered-JSON digests are the module's own digest() and valueDigest();
 // valueDigest() also refuses a value that is not complete JSON data.
 const equal = (a,b) => valueDigest(a) === valueDigest(b);
-const need = (ok, message) => { if (!ok) throw new Error(message); };
+const need = (ok, message) => { if (!ok) throw new FixedReason(message); };
 const hex = x => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x);
 const direct = p => {
   need(isAbsolute(p) && resolve(p) === p && realpathSync(p) === p, 'Indirect contained controller path');
@@ -696,7 +705,9 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
   for(const p of [profile.cli,profile.publisher_ref?.path,...['signalgrid_contained_publication.py','signalgrid_providers.py',
                  'signalgrid_publication_review.py','signalgrid_agent_runtime.py','signalgrid_brain.py'].map(n=>join(base,n))])
     need(names.has(p),'Incomplete controller/runtime/publisher source selection');
-  need(equal(profile.publisher_ref,publisherRef)||approvedRuntimeCopy(profile.publisher_ref,publisherRef),'Current publisher is not selected');selected(publisherRef);
+  const pinned=profile.source_refs.find(r=>r.path===profile.publisher_ref?.path);
+  need(equal(profile.publisher_ref,publisherRef)||(approvedRuntimeCopy(profile.publisher_ref,publisherRef)&&pinned!==undefined&&equal(pinned,profile.publisher_ref)),
+       'Current publisher is not selected');selected(publisherRef);
   const path=join(profile.clearances_root,job+'.json'),clearance=json(path,0o400),packet=clearance.value;
   need(packet.format==='signalgrid-contained-publication-clearance/v1'&&packet.execution_mode===MODE&&
        packet.profile_ref?.path===profilePath&&packet.profile_ref.uid===process.getuid()&&packet.profile_ref.mode===0o400&&
@@ -762,19 +773,19 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
     data=JSON.parse(prompt.slice(index+WRAPPER.length));
     }else{
     need(Array.isArray(argv)&&argv.every(x=>typeof x==='string')&&standInExecutable(argv[0],home)&&argv[1]==='-p','Selected stand-in executable differs');
-    const pair=(flag,value)=>argv.some((x,i)=>i>0&&x===flag&&argv[i+1]===value);
-    for(const [flag,value] of [['--output-format','json'],['--tools',''],['--mcp-config','{"mcpServers":{}}'],['--setting-sources',''],
-      ['--permission-prompts','none'],['--permission-mode','dontAsk'],['--max-turns','1']])need(pair(flag,value),'Ambient stand-in capability was not disabled');
-    for(const flag of ['--strict-mcp-config','--safe-mode','--no-session-persistence','--no-chrome','--disable-slash-commands'])
-      need(argv.includes(flag),'Ambient stand-in capability was not disabled');
-    // The output schema the run was held to names this job, this request and this stage, and allows the clearing decision.
+    // The output schema the run was held to is exactly this job, this request and this stage, and allows the clearing decision.
     const schemas=argv.filter((x,i)=>i>0&&argv[i-1]==='--json-schema');
-    let schema;try{schema=JSON.parse(schemas[0]).properties;}catch{schema=undefined;}
-    need(schemas.length===1&&equal(schema?.job?.enum,[job])&&equal(schema?.request_sha256?.enum,[requestSHA])&&equal(schema?.review_kind?.enum,[kind])&&
-         Array.isArray(schema?.decision?.enum)&&schema.decision.enum.includes(decision),'Stand-in output schema names another review');
+    let schema;try{schema=JSON.parse(schemas[0]);}catch{schema=undefined;}
+    need(schemas.length===1&&equal(schema,{type:'object',properties:{job:{enum:[job]},request_sha256:{enum:[requestSHA]},
+         review_kind:{enum:[kind]},decision:{enum:[decision,'reject','uncertain']}}}),'Stand-in output schema names another review');
     const framing=argv.filter((x,i)=>i>0&&argv[i-1]==='--system-prompt'),userText=new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw);
     // The admission binds system prompt + wrapper + data; the stand-in receives the first two as its system prompt.
     need(framing.length===1&&framing[0].endsWith(WRAPPER.trimEnd())&&digest(framing[0]+'\n\n'+userText)===admission.prompt_sha256,'Stand-in input framing differs');
+    // The whole recorded command line is fixed; only the executable, the bound schema and the admitted framing vary.
+    const expected=[argv[0],'-p','--output-format','json','--json-schema',schemas[0],'--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
+      '--safe-mode','--setting-sources','','--no-session-persistence','--no-chrome','--disable-slash-commands','--permission-prompts','none',
+      '--permission-mode','dontAsk','--max-turns','1','--system-prompt',framing[0]];
+    need(argv.length===expected.length&&expected.every((x,i)=>typeof argv[i]==='string'&&argv[i]===x),'Ambient stand-in capability was not disabled');
     const result=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(stdout.raw));
     need(result?.type==='result'&&result.subtype==='success'&&result.is_error===false&&Array.isArray(result.permission_denials)&&
          result.permission_denials.length===0&&result.subagent_stats?.spawned===0&&equal(result.structured_output,value)&&
@@ -824,9 +835,8 @@ function readPrivacyClearance(job) {
       return readContainedClearance(job, { root: controllerRoot, publisherRef,
         validateContent: validatePrivacyClearanceContent, verifySource: verifyCurrentContainedSource });
     } catch (e) {
-      // Reader refusals are fixed literals; anything else (paths, system errors) stays unnamed.
-      const why = e instanceof Error && /^[A-Za-z][A-Za-z ,'\/-]{0,119}$/.test(e.message) ? ': ' + e.message : '';
-      refuse('contained source/privacy clearance is unavailable or unqualified' + why);
+      // Only a literal raised by the reader's own checks is named; paths and system errors stay unnamed.
+      throw new FixedRefusal('contained source/privacy clearance is unavailable or unqualified' + reasonSuffix(e));
     }
   }
 
@@ -1433,7 +1443,7 @@ refusedCase('a Claude usage row under a Codex stage label is refused',f=>{
   for(const kind of ['source_review','artifact_review'])f.packet.content[kind].system='codex';f.save();
 },/^Original shared-budget Native admission differs$/,'claude');
 refusedCase('mixed review systems are refused',f=>{f.packet.content.artifact_review.system='codex';f.save();
-},/^(Both clearing stages must use one review system|Original shared-budget Native admission differs)$/,'claude');
+},/^Both clearing stages must use one review system$/,'claude');
 refusedCase('any other review system is refused',f=>{
   for(const kind of ['source_review','artifact_review'])f.packet.content[kind].system='owner';f.save();
 },/^Genuine clearing Codex stage or recorded Claude stand-in required$/,'claude');
@@ -1470,6 +1480,70 @@ for(const [name,dir,body] of [['a copy outside the tick runtime directory','Else
   checkCase(name+' is refused',f=>{
     assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
     runtimeCopy(f,dir,body);assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
+
+// The recorded stand-in command line is matched as a whole: nothing may be appended, reordered or re-spelled.
+const ARGV_REFUSAL=/^(Ambient stand-in capability was not disabled|Stand-in output schema names another review|Stand-in input framing differs|Selected stand-in executable differs)$/;
+for(const [label,extra] of [['--tools Bash',['--tools','Bash']],['--tools=Bash',['--tools=Bash']],['--allowedTools Bash',['--allowedTools','Bash']],
+    ['--dangerously-skip-permissions',['--dangerously-skip-permissions']],['--permission-mode bypassPermissions',['--permission-mode','bypassPermissions']],
+    ['a second --mcp-config',['--mcp-config','{"mcpServers":{"x":{}}}']],['--settings',['--settings','{"hooks":{}}']],
+    ['--setting-sources user,project',['--setting-sources','user,project']],['--append-system-prompt',['--append-system-prompt','X']],
+    ['--system-prompt=Evil',['--system-prompt=Evil']],['--json-schema={}',['--json-schema={}']],['--max-turns 50',['--max-turns','50']],
+    ['--add-dir /',['--add-dir','/']],['--agents',['--agents','{}']],['--plugin-dir',['--plugin-dir','/tmp']],['--resume',['--resume','abc']],
+    ['--model other',['--model','other']],['an extra positional',['extra']]])
+  refusedCase('a stand-in run with an appended '+label+' is refused',f=>{
+    f.invocations.source_review.argv.push(...extra);reinvoke(f,'source_review');},ARGV_REFUSAL,'claude');
+refusedCase('a stand-in run with its flags reordered is refused',f=>{
+  const a=f.invocations.source_review.argv,i=a.indexOf('--safe-mode'),j=a.indexOf('--no-chrome');[a[i],a[j]]=[a[j],a[i]];reinvoke(f,'source_review');
+},ARGV_REFUSAL,'claude');
+refusedCase('a stand-in run with a non-string argument is refused',f=>{
+  const a=f.invocations.source_review.argv;a[a.indexOf('--max-turns')+1]=1;reinvoke(f,'source_review');
+},ARGV_REFUSAL,'claude');
+refusedCase('a stand-in run with a --flag=value spelling of a required flag is refused',f=>{
+  const a=f.invocations.source_review.argv,i=a.indexOf('--max-turns');a.splice(i,2,'--max-turns=1');reinvoke(f,'source_review');
+},ARGV_REFUSAL,'claude');
+for(const [name,edit] of [['an extra property',s=>{s.properties.extra={enum:['x']};}],['a required list',s=>{s.required=['job'];}],
+    ['a changed type',s=>{s.type='array';}],['additionalProperties changed',s=>{s.additionalProperties=true;}],
+    ['an extra decision value',s=>{s.properties.decision.enum.push('allow');}],['a loosened property',s=>{s.properties.job={type:'string'};}]])
+  refusedCase('a stand-in output schema with '+name+' is refused',f=>{
+    const a=f.invocations.source_review.argv,i=a.indexOf('--json-schema')+1,schema=JSON.parse(a[i]);edit(schema);a[i]=JSON.stringify(schema);reinvoke(f,'source_review');
+  },/^Stand-in output schema names another review$/,'claude');
+checkCase('a runtime copy whose pinned publisher differs from the checked source entry is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  const rel=join('scripts','mac','brain-proposal-pr.mjs'),pinPath=join(f.home,'Hub',rel),copyPath=join(f.home,join('Hub.tick-runtimes','a'.repeat(40)),rel);
+  for(const q of [pinPath,copyPath])fs.mkdirSync(dirname(q),{recursive:true,mode:0o700});
+  const real=f.write(pinPath,'// synthetic selected publisheR'),copy=f.write(copyPath,'// synthetic selected publisher');
+  f.profile.publisher_ref={...copy,path:pinPath,dev:real.dev,ino:real.ino};f.profile.source_refs.push(real);
+  f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();f.options.publisherRef=copy;
+  assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
+checkCase('a reader failure that names a path is never named in the withheld reason',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  fs.unlinkSync(join(f.attempt,'outcome.json'));let err;try{f.read();}catch(e){err=e;}
+  assert.ok(err&&String(err.message).includes(f.home),'the underlying error carries a path');
+  assert.equal(reasonSuffix(err),'');assert.equal(withheldReason(new Refusal('x '+f.home)),WITHHELD_UNNAMED);
+  assert.equal(withheldReason(new FixedRefusal('fixed literal')),'fixed literal');
+  assert.equal(reasonSuffix(new FixedReason('fixed literal')),': fixed literal');});
+
+const rewriteStandInOutput=(f,edit)=>{
+  const p=join(f.attempt,'source_review/native/execution'),out=JSON.parse(fs.readFileSync(join(p,'stdout.raw'),'utf8'));
+  edit(out);const ref=f.write(join(p,'stdout.raw'),JSON.stringify(out)+'\n',0o600);
+  f.write(join(p,'terminal.json'),{pid:12345,returncode:0,normal_original_wait_closed:true,child_wait_closed:true,timed_out:false,error_type:null,
+    stdout_sha256:ref.sha256,stderr_sha256:sha('')},0o600);
+};
+refusedCase('a stand-in transcript with a permission denial is refused',f=>{rewriteStandInOutput(f,o=>{o.permission_denials=[{tool_name:'Bash'}];});
+},/^Stand-in transcript did not produce the reviewed result without tools$/,'claude');
+refusedCase('a stand-in transcript whose token usage differs from the recorded response is refused',f=>{rewriteStandInOutput(f,o=>{o.usage.output_tokens=9;});
+},/^Stand-in transcript did not produce the reviewed result without tools$/,'claude');
+for(const [system,protocol] of [['claude','subscription_exec_no_user_config'],['codex','subscription_print_no_user_config'],['claude','anything'],['codex',undefined]])
+  refusedCase('a '+system+' stage recorded under protocol '+String(protocol)+' is refused',f=>{
+    f.packet.native_responses.source_review.protocol=protocol;f.save();
+  },/^Actual structured Native response differs$/,system);
+checkCase('a runtime copy whose uid differs from the pinned publisher is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  runtimeCopy(f,join('Hub.tick-runtimes','a'.repeat(40)));f.options.publisherRef={...f.options.publisherRef,uid:process.getuid()+1};
+  assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
+checkCase('a sibling <checkout>.tick directory is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  runtimeCopy(f,join('Hub.tick','a'.repeat(40)));assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
 
 // Strict-value cases for the recorded stand-in claim and the usage record (#2721 hardening).
 const ADMISSION_REFUSAL=/^Original shared-budget Native admission differs$/;
@@ -2497,6 +2571,14 @@ console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
     catch (e) { staleBlocked = e instanceof Refusal; }
     check("(privacy) changed artifact invalidates prior privacy clearance before push", staleBlocked && scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jstaleprivacy"]) === "");
     check("(privacy) automatic selection checks current worker patch before remote preflight", !(await listReview(db, { notBefore: "2026-11-06T16:40:00Z" })).includes("jstaleprivacy"));
+    {
+      const held = [];
+      await listReview(db, { notBefore: "2026-11-06T16:40:00Z", withheld: held });
+      check("(list-review) a withheld job carries only a fixed literal reason",
+        held.length > 0 && held.every(([id, why]) => /^[A-Za-z0-9_-]+$/.test(id) && (why === WITHHELD_UNNAMED || why.startsWith("contained source/privacy clearance is unavailable or unqualified") ||
+          ["clearance does not match the current job or publisher", "job worktree is missing", "worktree owner differs from the cleared worker",
+           "worktree head differs from the cleared head", "worktree patch differs from the cleared patch"].includes(why))));
+    }
     const metadata = await run({ job: "jmetadata", db, repo, log: quiet });
     const actualMetadataText = [metadata.publicationMetadata.title, metadata.publicationMetadata.body,
       scratchGitOk(repo, ["show", "-s", "--format=%B", metadata.publishedHead])].join("\n");

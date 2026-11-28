@@ -102,8 +102,8 @@ export function copyTrackedInto(src, dst, dirs) {
 }
 export const LEDGER_DIR = "artifacts/raised-hands";
 export const ROUTING_FILE = "docs/agent/hand-routing.json";
-/** Group order on the owner's page: what only he can do first, then the brain's (DR-067: an item
- *  addressed to the owner that is not physical is the brain's to decide), then the lanes, roles, tools and gaps. */
+/** Group order on the owner's page: what only he can do first, then the brain's (DR-067: the brain decides and records
+ *  owner-marked items it can physically do; see the record for what stays the owner's), then the lanes, roles, tools and gaps. */
 export const GROUP_ORDER = ["owner", "brain", "cloud", "mac", "role", "tool", "gap"];
 const H = 3_600_000;
 /** The sim gate printed nothing: our own loader failed, not a clock — fatal even under --warn. */
@@ -160,8 +160,11 @@ export function auditHands(records) {
 }
 
 /**
- * DR-067: how a hand or auto hand reads its optional `physical` field. "yes" = true (needs the owner's body,
- * hardware or a credential only he holds). "no" = absent or false. "malformed" = present but not a boolean
+ * DR-067: how a hand or auto hand reads its optional `physical` field. "yes" = true, and `physical` means exactly
+ * DR-067's "what stays with the owner": "typing a command that custody binds to his own Terminal, minting or pasting a
+ * credential, anything needing his admin password or hardware, paying or naming a paid provider and budget, granting a
+ * real-world resource (a lab, a host, a pilot), publishing under his name outside the repository, and anything a safety
+ * check refuses." "no" = absent or false. "malformed" = present but not a boolean
  * (a string, a number, null). The fail-safe for "malformed" is to show the item in BOTH the brain's group and the
  * owner's, flagged: reading it as physical would hide a decision from the brain, reading it as not physical
  * would hide a real physical item from the owner, and showing it twice can lose neither.
@@ -242,7 +245,7 @@ export function autoHands({ messages = [], acks = [], simPending = [], routines 
     if (pr.state === "nocheck" && h > SOFT_LIMIT_H["pr-red"]) out.push({ id: `pr-red:${pr.number}`, clears: pr.lane, ageH: h, softH: SOFT_LIMIT_H["pr-red"], what: `PR #${pr.number} has NO gating check result, untouched ${fmtAge(h)}: ${pr.title}`, needs: "find why CI never reported (conflict, workflow skipped, renamed job) and get it to run", where: pr.url });
     else if (pr.state === "red" && h > SOFT_LIMIT_H["pr-red"]) out.push({ id: `pr-red:${pr.number}`, clears: pr.lane, ageH: h, softH: SOFT_LIMIT_H["pr-red"], what: `PR #${pr.number} red, untouched ${fmtAge(h)}: ${pr.title}`, needs: "a fix pushed, or the blocker stated on the PR", where: pr.url });
     else if (pr.state === "conflict" && h > SOFT_LIMIT_H["pr-red"]) out.push({ id: `pr-red:${pr.number}`, clears: pr.lane, ageH: h, softH: SOFT_LIMIT_H["pr-red"], what: `PR #${pr.number} conflicted, untouched ${fmtAge(h)}: ${pr.title}`, needs: "merge the base in and regenerate", where: pr.url });
-    else if (pr.state === "green" && h > SOFT_LIMIT_H["pr-idle"]) out.push({ id: `pr-idle:${pr.number}`, clears: "cloud", ageH: h, softH: SOFT_LIMIT_H["pr-idle"], what: `PR #${pr.number} green and idle ${fmtAge(h)}: ${pr.title}`, needs: "land it under DR-037 or close it, and write down which and why on the PR (DR-067)", where: pr.url });
+    else if (pr.state === "green" && h > SOFT_LIMIT_H["pr-idle"]) out.push({ id: `pr-idle:${pr.number}`, clears: "cloud", ageH: h, softH: SOFT_LIMIT_H["pr-idle"], what: `PR #${pr.number} green and idle ${fmtAge(h)}: ${pr.title}`, needs: pr.lane === "mac" ? "decide land or close and record why (DR-067); DR-037's other conditions still apply, and a Mac-lane PR is landed when the Mac asks in mail or the brain's decision is recorded on it" : "land it under DR-037 or close it, and record which and why (DR-067)", where: pr.url });
   }
   // THE EXECUTOR GAP (DR-056 → DR-054). The objective loop ranks the backlog by role, and a
   // row whose every role resolves to "lane" (nothing dedicated) or dangles goes to
@@ -266,7 +269,7 @@ export function autoHands({ messages = [], acks = [], simPending = [], routines 
     for (const e of objective.escalations ?? []) {
       if (e?.clears !== "owner") continue;
       const h = age(e.since, nowMs);
-      if (h > SOFT_LIMIT_H["objective-owner"]) out.push({ id: `objective-owner:${e.id}`, clears: "owner", ageH: h, softH: SOFT_LIMIT_H["objective-owner"], what: e.asks, needs: "the brain decides as the owner (DR-067) unless it is physical, and records why; the loop re-derives", ...(e.physical === undefined ? {} : { physical: e.physical }) });
+      if (h > SOFT_LIMIT_H["objective-owner"]) out.push({ id: `objective-owner:${e.id}`, clears: "owner", ageH: h, softH: SOFT_LIMIT_H["objective-owner"], what: e.asks, needs: "DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's. The loop re-derives", ...(e.physical === undefined ? {} : { physical: e.physical }) });
     }
   }
   // THE WEEKLY MAC-LANE RUN (.github/workflows/mac-lane.yml, --github only). A red run of the full
@@ -651,6 +654,7 @@ async function selfTest() {
   const pr = (state, h) => ({ number: 7, title: "t", url: "u", updatedAt: ago(h), state, lane: "cloud" });
   checks.push(["a PR red 30h is the lane's hand", autoHands({ prs: [pr("red", 30)] }, T)[0]?.clears === "cloud"]);
   checks.push(["DR-067: a PR green and idle 50h clears to the CLOUD lane (it lands it), no longer the owner", autoHands({ prs: [pr("green", 50)] }, T)[0]?.clears === "cloud"]);
+  checks.push(["DR-067: the pr-idle action text is true for the author — a cloud PR is landed or closed under DR-037 and recorded; a Mac-lane PR is decided and recorded, landed when the Mac asks or the decision is on it", (() => { const c = autoHands({ prs: [pr("green", 50)] }, T)[0].needs, m = autoHands({ prs: [{ ...pr("green", 50), lane: "mac" }] }, T)[0].needs; return /^land it under DR-037 or close it, and record which and why \(DR-067\)$/.test(c) && /decide land or close and record why \(DR-067\)/.test(m) && /Mac asks in mail/.test(m) && !/^land it/.test(m) && autoHands({ prs: [{ ...pr("green", 50), lane: "mac" }] }, T)[0].clears === "cloud"; })()]);
   checks.push(["a PR pending CI is nobody's hand", autoHands({ prs: [pr("pending", 90)] }, T).length === 0]);
   checks.push(["a PR with NO gating check-run at all is a hand, never a quiet pending", autoHands({ prs: [pr("nocheck", 30)] }, T)[0]?.id === "pr-red:7"]);
   // the bridge from check-sim-requests.mjs's real output: every pending shape carries an age

@@ -29,6 +29,8 @@ the short form.
    profile, the launch-claims gate or the publication boundary, and never deletes
    a branch.
 
+DR-067: the brain decides and records owner-marked items it can physically do (an "owner merges" label no longer parks a PR; merge-or-close is decided on the same evidence, with the reason written on the PR); see the record for what stays the owner's. Never-approve and never-bypass stay.
+
 A SAFETY_MACHINERY PR (`scripts/**`, `.github/workflows/**`, fixtures) may be
 merged under the same five conditions, and the PR body must say so under "Owner
 decision needed" as "merged under DR-037" with the check-run id.
@@ -123,7 +125,7 @@ manifest and cannot be superseded afterwards.
 - Never merge on CI green alone — condition 2 is the local half.
 - Never merge on a head you have not re-read.
 - Never approve a PR, delete a branch, or merge a launch-profile, launch-claims or
-  publication-boundary change; those stay the owner's.
+  publication-boundary change; those stay the owner's unless DR-067 says otherwise (read the record; no check is bypassed either way).
 - Never hand-edit `artifacts/sync/live-sync-manifest.json` or
   `docs/agent/SURFACE_REVIEW_COVERAGE.md`.
 - Never land two PRs in parallel that both move the manifest.

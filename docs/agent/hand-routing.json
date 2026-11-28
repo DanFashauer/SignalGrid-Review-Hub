@@ -25,14 +25,15 @@
     },
     "pr-idle": {
       "responder": { "lane": "cloud" },
-      "alternates": [{ "owner": true, "when": "only if landing it needs something physical (DR-067 rule 2)" }],
+      "alternates": [{ "owner": true, "when": "only if landing it needs something DR-067 keeps with the owner (a step only he can physically do)" }],
       "skills": ["owner-comms", "landing-under-dr-037"],
-      "action": "DR-067: the brain decides merge-or-close as the owner and the cloud lane lands it. A green PR idle 48h is waiting on that decision: land it under DR-037's conditions or close it, and write which and why on the PR. It goes to the owner only if landing it needs something physical (DR-067 rule 2)."
+      "action": "DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's. A green PR idle 48h is waiting on a land-or-close decision: land it under DR-037's conditions or close it, and write which and why on the PR. A PR another lane opened is decided the same way; DR-037's other conditions still apply."
     },
     "owner": {
-      "responder": { "owner": true },
+      "responder": { "lane": "cloud" },
+      "alternates": [{ "lane": "mac", "when": "the step is a Mac-side one a session there can do" }, { "owner": true, "when": "the hand is `physical: true` (DR-067: what stays with the owner)" }],
       "skills": ["owner-comms"],
-      "action": "DR-067 supersedes the next sentence for a hand not marked `physical: true`: the brain decides it as the owner and records why. For a `physical: true` hand: never act for the owner. Put every open owner hand into one short bundled message (owner-comms): what is stuck, the one thing he needs to do, where. The hourly raised-hands issue already notifies him of NEW hands; the bundle is for hands he has not acted on in 48h (OVERDUE)."
+      "action": "DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's. A hand not marked `physical: true` is the brain's lanes' to answer: take it, decide it, and write what was decided and why. For a `physical: true` hand: never act for the owner. Put every open owner hand into one short bundled message (owner-comms): what is stuck, the one thing he needs to do, where. The hourly raised-hands issue already notifies him of NEW hands; the bundle is for hands he has not acted on in 48h (OVERDUE)."
     },
     "capability-gap": {
       "responder": { "agent": "blocker-dispatcher" },
@@ -47,9 +48,10 @@
       "action": "The objective loop (DR-056) put these backlog rows in needsExecutor[] because every role they name resolves to \"lane\" (nothing dedicated) or dangles. For each row the dispatcher either specifies the agent or skill that would own it (then the agent-platform-steward creates and registers it, and the org-roster role gains an executor) or hands it to the project-manager to re-own the row under a role that already has one. Cleared when the loop's next state no longer lists the row, never by editing objective-state.json (the Mac tick is its sole writer)."
     },
     "objective-owner": {
-      "responder": { "owner": true },
+      "responder": { "lane": "cloud" },
+      "alternates": [{ "owner": true, "when": "the escalation is `physical: true` (DR-067: what stays with the owner)" }],
       "skills": ["owner-comms"],
-      "action": "DR-067: the brain decides this as the owner unless the escalation is physical, and records why where he will see it; the sentences below apply only to a physical one. The objective loop (DR-056) raised an escalation only the owner can clear (`clears: owner` in docs/agent/objective-state.json) and it has stood past 48h. Never act for the owner and never edit the state file: put the escalation's ask into the ONE bundled owner message (owner-comms), in one line with the one thing he must decide. It is cleared when the loop re-derives without it, after his answer lands in the repo (for example the decision record the ask names)."
+      "action": "DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's. For a non-physical one, decide it, record the decision where the ask names it, and never edit the state file. The sentences below apply only to a physical escalation. The objective loop (DR-056) raised an escalation only the owner can clear (`clears: owner` in docs/agent/objective-state.json) and it has stood past 48h. Never act for the owner and never edit the state file: put the escalation's ask into the ONE bundled owner message (owner-comms), in one line with the one thing he must decide. It is cleared when the loop re-derives without it, after his answer lands in the repo (for example the decision record the ask names)."
     },
     "mac-lane-red": {
       "responder": { "lane": "mac" },

@@ -321,6 +321,18 @@ function selfTest() {
     t("writer: hand:raise with --covers as the LAST argument (no value) is refused, writes nothing", raise("--id", "w6", "--who", "owner", "--covers").status === 2 && !existsSync(join(tmp, "artifacts/raised-hands/w6.json")));
     const okRaise = raise("--id", "w4", "--who", "the other lane");
     t("writer: …and every hand it DOES write passes the bare check (rc 0)", okRaise.status === 0 && runMain().status === 0);
+    // DR-067: `physical` is the bare flag only, only for the owner, and the record must carry it.
+    const rec = (id) => { try { return JSON.parse(readFileSync(join(tmp, `artifacts/raised-hands/${id}.json`), "utf8")); } catch { return null; } };
+    for (const form of ["--physical=true", "--physical=false", "--physical=1"]) {
+      const r = raise("--id", `pf-${form.slice(11)}`, "--who", "owner", form);
+      t(`writer: ${form} is refused (rc 2, one line naming --physical), writes nothing`, r.status === 2 && /--physical takes no value/.test(r.stderr) && r.stderr.trim().split("\n").length === 1 && rec(`pf-${form.slice(11)}`) === null);
+    }
+    const lanePhys = raise("--id", "pl1", "--who", "mac lane", "--physical");
+    t("writer: --physical with a lane --who is refused (rc 2), writes nothing", lanePhys.status === 2 && /only applies to --who owner/.test(lanePhys.stderr) && rec("pl1") === null);
+    const physOk = raise("--id", "pp1", "--who", "owner", "--physical");
+    t("writer: --physical with --who owner writes a record that carries physical: true, and the bare check accepts it", physOk.status === 0 && rec("pp1")?.physical === true && runMain().status === 0);
+    const plainOwner = raise("--id", "pp2", "--who", "owner");
+    t("writer: an owner hand without --physical carries no physical field", plainOwner.status === 0 && rec("pp2") !== null && !("physical" in rec("pp2")));
   } finally { rmSync(tmp, { recursive: true, force: true }); }
   if (fail.length) { for (const f of fail) console.error(`self-test FAIL: ${f}`); process.exit(1); }
   console.log("check-raised-hands self-test: ok");

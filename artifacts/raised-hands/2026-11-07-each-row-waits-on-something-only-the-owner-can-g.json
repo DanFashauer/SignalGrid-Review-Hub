@@ -10,5 +10,10 @@
   "status": "open",
   "routedTo": null,
   "physical": true,
-  "where": "docs/COMPANY_BUILD_PLAN.md rows 17, 22, 24 and 38"
+  "where": "docs/COMPANY_BUILD_PLAN.md rows 17, 22, 24 and 38",
+  "covers": [
+    "objective-owner:awaiting-owner-row-17",
+    "objective-owner:awaiting-owner-row-22",
+    "objective-owner:awaiting-owner-row-38"
+  ]
 }

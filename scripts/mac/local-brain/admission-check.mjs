@@ -27,6 +27,8 @@
 //       (c) a pinned blob URL whose file at base differs from the pinned one -> WARN only.
 //   R5  contradiction: a write-set path sits inside a prohibition clause, or R2 fails and the body
 //       forbids gate/workflow/registration edits                           -> refuse
+//   G0  a git read failed (base not a commit, not a repository, `git log`/`git grep` errored) -> defer
+//       with a fixed token; never "nothing found". `runGit` is the injectable runner (default: real git).
 //   R7  another open issue carrying an in-flight label shares a write-set file -> defer
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -192,9 +194,17 @@ const citesAsDone = (commit, n) => {
 /**
  * @param {{issue: object, base: string, repo?: string, openIssues?: object[], reach?: (repo: string, paths: string[]) => (object|null)}} input
  */
-export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], reach = reachViaChecker }) {
+export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], reach = reachViaChecker, runGit = git }) {
   const rules = [];
   const add = (id, level, reason, evidence) => rules.push({ id, level, reason, evidence });
+  // A git read that FAILED is not "nothing found": it defers once per distinct fixed token. The reason
+  // and evidence carry the token only, never git's stderr or a path (an unknown never loosens an answer).
+  const deferred = new Set();
+  const deferGit = (token) => {
+    if (deferred.has(token)) return;
+    deferred.add(token);
+    add("G0", "defer", token, {});
+  };
   const done = () => {
     const verdict = rules.some((r) => r.level === "refuse") ? "refuse" : rules.some((r) => r.level === "defer") ? "defer" : "admit";
     return { issue: issue.number, base, verdict, rules };
@@ -213,13 +223,29 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
     return done();
   }
 
-  const atBase = (p) => git(repo, ["cat-file", "-e", `${base}:${p}`]).ok;
+  // Pure parsing is done; everything below reads git. A base that is not a commit in a readable
+  // repository answers nothing, so it defers (R0/R1 above are decided without git and still refuse first).
+  const baseOk = typeof base === "string" && SHA_RE.test(base) && runGit(repo, ["cat-file", "-e", `${base}^{commit}`]).ok;
+  if (!baseOk) {
+    deferGit("git-base-unverifiable");
+    return done();
+  }
+
+  // present / absent / unreadable: `rev-parse --verify --quiet` exits 1 for a missing path and 128 for a broken repo.
+  const atBase = (p) => {
+    const r = runGit(repo, ["rev-parse", "--verify", "--quiet", `${base}:${p}`]);
+    if (r.status === 0 && r.ok) return true;
+    if (r.status === 1) return false;
+    deferGit("git-read-failed");
+    return false;
+  };
 
   // R2
   const newTests = scope.plannedTests.filter((t) => !atBase(t));
   let r2Failed = false;
   if (newTests.length > 0) {
-    const reached = reach(repo, newTests);
+    let reached = null;
+    try { reached = reach(repo, newTests); } catch { reached = null; }
     if (reached === null) {
       add("R2", "defer", "reachability of the planned new test could not be determined at this base", { tests: newTests });
     } else {
@@ -241,7 +267,7 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
   // R3
   const numbers = [issue.number, ...scope.supersedes];
   for (const n of numbers) {
-    const log = git(repo, ["log", base, "-E", `--grep=#${n}\\b`, "--format=%H%x1f%s%x1f%b%x1e"]);
+    const log = runGit(repo, ["log", base, "-E", `--grep=#${n}\\b`, "--format=%H%x1f%s%x1f%b%x1e"]);
     if (log.ok) {
       for (const rec of log.out.split("\x1e")) {
         const [sha, subject = "", body = ""] = rec.replace(/^\n/, "").split("\x1f");
@@ -251,7 +277,10 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
         }
       }
     }
-    const hit = git(repo, ["grep", "-n", "-I", "-E", `#${n}\\b`, base, "--", ...SRC_EXT]);
+    if (!log.ok) deferGit("git-read-failed");
+    const hit = runGit(repo, ["grep", "-n", "-I", "-E", `#${n}\\b`, base, "--", ...SRC_EXT]);
+    // exit 0 = match, 1 = no match; anything else (128 fatal, a spawn error) is a failed read, not "no match"
+    if (hit.status !== 0 && hit.status !== 1) deferGit("git-read-failed");
     // Filtered here, not by a pathspec exclusion: a gate's exclusions are registered subjects it cannot see.
     const cited = hit.ok ? hit.out.split("\n").filter((l) => l.trim() && !SELF_PATHS.some((p) => l.slice(base.length + 1).startsWith(p))) : [];
     if (cited.length > 0) add("R3", "refuse", `already done: source at base cites #${n}`, { issue: n, firstMatch: cited[0] });
@@ -260,8 +289,8 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
     if (atBase(t)) add("R3", "refuse", "already done: the test the task says to create already exists at base", { test: t });
   }
   for (const { sha, path } of scope.pinned) {
-    const pinnedBlob = git(repo, ["rev-parse", "--verify", "--quiet", `${sha}:${path}`]);
-    const baseBlob = git(repo, ["rev-parse", "--verify", "--quiet", `${base}:${path}`]);
+    const pinnedBlob = runGit(repo, ["rev-parse", "--verify", "--quiet", `${sha}:${path}`]);
+    const baseBlob = runGit(repo, ["rev-parse", "--verify", "--quiet", `${base}:${path}`]);
     if (pinnedBlob.ok && baseBlob.ok && pinnedBlob.out.trim() !== baseBlob.out.trim()) {
       add("R3", "warn", "the pinned source differs from the file at base", { path, pinned: sha, pinnedBlob: pinnedBlob.out.trim(), baseBlob: baseBlob.out.trim() });
     }

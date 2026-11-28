@@ -1136,6 +1136,7 @@ for (const step of STEPS) {
         `A self-test that prints nothing has not run; exit 0 alone is not evidence.\n` +
         `─── output (tail) ───\n${combined.trimEnd().split("\n").slice(-25).join("\n")}\n`,
     );
+    failureOutput();
     sliceRows.push([stepIndex, "owned", "failed", 0]);
     failed = step.name;
     break;

@@ -583,6 +583,18 @@ for (const role of ["owned", "prelude"]) {
   });
 }
 
+test("a self-test that exits 0 without its pass line fails AND retains stdout.log and capture.json like every other failure", async () => {
+  const step = { name: "silent self-test", cmd: [process.execPath, "-e", 'console.log("running checks");process.exitCode=0'], expect: /self-test passed \(\d+\/\d+\)/ };
+  const p = await produce([step]);
+  assert.equal(p.failed, step.name);
+  assert.match(p.output, /never matched the expected pass line/);
+  assert.match(p.output, /Failure artifacts: .*preflight-/);
+  assert.equal(p.captures.length, 1);
+  assert.match(p.captures[0].stdout, /running checks/);
+  assert.equal(p.captures[0].metadata.exit, 0);
+  assert(!p.results.some((r) => r.status === "ok"));
+});
+
 test("actual retention failure never claims the omitted stream was retained", async () => {
   const step = child("retention write failure", "ACTIONABLE retention fixture\n" + "warning noise\n".repeat(80), {}, 1);
   const p = await produce([step], { prepare: (own) => {

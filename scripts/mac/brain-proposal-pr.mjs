@@ -48,6 +48,35 @@ const DEFAULT_DB = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "aut
 const DENY = [/^AGENTS\.md$/, /^CLAUDE\.md$/, /^docs\/DECISION_RECORDS\.md$/, /^\.github\//, /^docs\/PURPOSE\.md$/, /^artifacts\/agent-heartbeats\//];
 const PRIVATE = /[/\\](?:users|home)[/\\]|[a-z]:[/\\]users[/\\]|(?:\$\{?home\}?|%userprofile%|~)[/\\]|library[/\\]mobile\s+documents|icloud~md~obsidian|SignalGrid-Local-AI|brain-state|brain-worktrees|[/\\]private[/\\]|[/\\]var[/\\]folders[/\\]/i;
 const PRIVATE_MARKUP = /\.obsidian(?:[/\\]|$)|\[\[[^\]\[\r\n]{1,240}\]\]|%%/i;
+// PRIVATE_MARKUP stays whole for every path name, title, body, commit and any file whose type is not
+// known. Only the two prose branches (wiki-link, %% comment) are skipped for a file with an explicit,
+// known SOURCE extension, where [[1, 2]] (nested array) and %% (printf, shell) are ordinary code.
+const PRIVATE_VAULT_PATH = /\.obsidian(?:[/\\]|$)/i;
+const PRIVATE_WIKILINK = /\[\[[^\]\[\r\n]{1,240}\]\]/;
+const PRIVATE_VAULT_COMMENT = /%%/;
+// Source-file exemption list: exactly the languages this repository tracks as code that can carry a
+// nested array or a printf-style %%. ts/tsx/js/jsx/mjs/cjs: web, api and scripts. py: scripts and
+// tooling. sh: shell and launchd. swift/kt: the native apps. Deliberately NOT included: json, yaml,
+// html, xml, csv, svg, toml, log (data and markup that carry free text), md/mdx/txt (prose), and
+// anything unlisted. The LAST extension must be a source extension AND no inner extension may be
+// md, mdx or txt: x.ts.md and notes.md.ts and x.txt.py are all prose.
+const SOURCE_EXTENSIONS = new Set(["ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "sh", "swift", "kt"]);
+// Residual cost of the narrowing, stated plainly: ANY [[...]] or %% typed inside a source file (for
+// example in a code comment) passes this screen. Only an alias or heading link, [[...|...]] or
+// [[...#...]], is still caught, and only when its content contains none of the code punctuation in
+// the class below. The path, key and .obsidian screens still apply to every file.
+const SOURCE_NOTE_LINK = /\[\[[^\]\[\r\n{}()<>;=,"'`$:+*\/\\&!?@%^~]*[|#][^\]\[\r\n{}()<>;=,"'`$:+*\/\\&!?@%^~]*\]\]/;
+/** True only for a plain string path whose last extension is a known source extension, both as written and once normalized. */
+const PROSE_EXTENSIONS = new Set(["md", "mdx", "txt"]);
+function isSourcePath(path) {
+  if (typeof path !== "string" || !path.length) return false;
+  return [path, privacyText(path)].every((name) => {
+    const base = name.split(/[/\\]/).pop(), dot = base.lastIndexOf(".");
+    if (dot <= 0 || !SOURCE_EXTENSIONS.has(base.slice(dot + 1).toLowerCase())) return false;
+    // Inner extensions: everything between the first and the last dot.
+    return !base.slice(0, dot).split(".").slice(1).some((ext) => PROSE_EXTENSIONS.has(ext.toLowerCase()));
+  });
+}
 const PRIVATE_DIRECTORY = /^(?:\.obsidian|\.trash|vaults?|private-notes)$/i;
 const EXECUTION_CONTROL = /^(?:\.git(?:attributes|modules|config)?|\.npmrc|\.pnpmfile\.(?:cjs|mjs|js)|package\.(?:json5?|ya?ml)|pnpm-workspace\.ya?ml|pnpm-lock\.yaml|package-lock\.json|npm-shrinkwrap\.json|\.yarnrc(?:\.yml)?|yarn\.lock|\.pnp\.(?:cjs|loader\.mjs))$/i;
 // Where a worker may ADD a file. The generic top-level folders, plus the source folders of this
@@ -59,7 +88,7 @@ const SCANNER_MANIFEST = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state"
 const PRIVACY_CLEARANCES = join(dirname(SCANNER_MANIFEST), "clearances");
 const MAX_PRIVACY_TTL_MS = 60 * 60 * 1000;
 const SCANNER_SHA = "af9afd0ae3a0ff6d7f08c4ec4e28686b7e4de6962fe1eadecc497d15cdf731e2";
-const CONFIG_SHA = "7d0c4be43036be1e9834c920c415afabaa9998c18e12b8a7bf5c35a6f7532e85";
+const CONFIG_SHA = "f8f048ee2de89e4e7932294673d66bdea4a2dafe3b6d1f6980a3df27789a9dce";
 const SCAN_CONTROL = /^(?:\.git|\.gitleaksignore|\.gitleaks\.(?:toml|ya?ml|json))$/i;
 const AWS_KEY = /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/;
 const MAX_SCAN_FILE = 1 << 20, MAX_SCAN_TOTAL = 16 << 20;
@@ -69,6 +98,20 @@ let SELF_TEST_SCANNER = null;
 
 class Refusal extends Error {}
 const refuse = (m) => { throw new Refusal(m); };
+// A reason that is safe to name to an operator: only ever built from a literal in this file, never from an
+// underlying system error. Anything that is not one of these is reported without its message.
+class FixedReason extends Error {}
+class FixedRefusal extends Refusal {}
+// The one output schema a stand-in review run is held to: this job, this request, this stage, and the full
+// response shape the brain's reviewer uses. Compared whole; a missing or extra key refuses.
+function standInSchema(job,requestSHA,kind,decision){return {type:'object',properties:{
+  format:{type:'string',enum:['signalgrid-native-publication-review/v1']},job:{type:'string',enum:[job]},
+  request_sha256:{type:'string',enum:[requestSHA]},review_kind:{type:'string',enum:[kind]},
+  decision:{type:'string',enum:[decision,'reject','uncertain']},summary:{type:'string',minLength:1,maxLength:16000}},
+  required:['format','job','request_sha256','review_kind','decision','summary'],additionalProperties:false};}
+const reasonSuffix = (e) => (e instanceof FixedReason ? ": " + e.message : "");
+const WITHHELD_UNNAMED = "privacy or source check refused";
+const withheldReason = (e) => (e instanceof FixedRefusal ? e.message : WITHHELD_UNNAMED);
 
 /** Every git call goes through here; the self-test injects -c overrides via GIT_EXTRA. */
 let GIT_EXTRA = [];
@@ -165,7 +208,7 @@ function freshSince(row, cutoff) {
   } catch (e) { if (!(e instanceof Refusal)) throw e; return false; }
 }
 
-export async function listReview(db = DEFAULT_DB, { notBefore } = {}) {
+export async function listReview(db = DEFAULT_DB, { notBefore, withheld } = {}) {
   const cutoff = notBefore === undefined ? null : timestamp(notBefore);
   const rows = await reviewRows(db);
   // Manual listing is read-only and retains its unbounded historical view.
@@ -173,17 +216,19 @@ export async function listReview(db = DEFAULT_DB, { notBefore } = {}) {
   const eligible = [];
   for (const row of rows) {
     if (!/^[A-Za-z0-9_-]+$/.test(row.id ?? "") || row.cancel_requested !== 0 || !freshSince(row, cutoff)) continue;
+    const hold = (why) => withheld?.push([String(row.id), why]);
     try {
       const job = await readJob(db, row.id), clearance = readPrivacyClearance(row.id);
-      if (!job || clearance.value.request?.job_sha256 !== valueDigest(job) || clearance.value.request?.publisher_sha256 !== publisherDigest()) continue;
-      if (!job.worktree || !existsSync(job.worktree)) continue;
-      if (clearance.value.request.worker_uid !== worktreeOwner(job.worktree)) continue;
+      if (!job || clearance.value.request?.job_sha256 !== valueDigest(job) || clearance.value.request?.publisher_sha256 !== publisherDigest()) { hold("clearance does not match the current job or publisher"); continue; }
+      if (!job.worktree || !existsSync(job.worktree)) { hold("job worktree is missing"); continue; }
+      if (clearance.value.request.worker_uid !== worktreeOwner(job.worktree)) { hold("worktree owner differs from the cleared worker"); continue; }
       const { patch } = worktreePatch(job.worktree);
       const head = sourceGitBytes(job.worktree, ["rev-parse", "HEAD"]).toString("utf8").trim();
-      if (!full40(head) || clearance.value.request.worker_head !== head || clearance.value.request.patch_sha256 !== digest(Buffer.from(patch))) continue;
+      if (!full40(head) || clearance.value.request.worker_head !== head) { hold("worktree head differs from the cleared head"); continue; }
+      if (clearance.value.request.patch_sha256 !== digest(Buffer.from(patch))) { hold("worktree patch differs from the cleared patch"); continue; }
       requireHookDependencies();
       eligible.push(String(row.id));
-    } catch (e) { if (!(e instanceof Refusal)) throw e; }
+    } catch (e) { if (!(e instanceof Refusal)) throw e; hold(withheldReason(e)); }
   }
   return eligible;
 }
@@ -347,9 +392,24 @@ const PRIVATE_SCANNER_CASES = {
   "private-html": "&#47;Users&#47;fixture&#47;vault&#47;note.md",
   "private-obsidian": ".obsidian/workspace.json", "private-wikilink": "[[Private meeting note]]",
   "private-comment": "%% private meeting note %%",
+  // Kind-bearing entry names (issue #2696). A string value is a prose entry that must produce a finding.
+  // An object is { file, contents, returncode }: the entry name decides whether wiki-link and %% apply.
+  "prose-entry-wikilink": { file: "entry-000001.prose", contents: "[[Private note]]", returncode: 2 },
+  "prose-entry-comment": { file: "entry-000001.prose", contents: "%%comment%%", returncode: 2 },
+  "unsuffixed-entry-wikilink": { file: "entry-000001", contents: "[[Private note]]", returncode: 2 },
+  "unknown-suffix-entry-wikilink": { file: "entry-000001.txt", contents: "[[Private note]]", returncode: 2 },
+  "source-entry-nested-array": { file: "entry-000001.source", contents: "return [[...items]];\nconst m = [[1, 2]];", returncode: 0 },
+  "source-entry-comment-signature": { file: "entry-000001.source", contents: "printf '%%s\\n' x\n// %%comment%%", returncode: 0 },
+  "source-entry-note-link": { file: "entry-000001.source", contents: "// [[Private note|alias]]", returncode: 2 },
+  "source-entry-obsidian": { file: "entry-000001.source", contents: ".obsidian/workspace.json", returncode: 2 },
+  "source-entry-home-path": { file: "entry-000001.source", contents: "const p = \"/Users/fixture/note\";", returncode: 2 },
+  "source-entry-cloud-key": { file: "entry-000001.source", contents: "const k = \"" + "AKIA" + "QYLPMN5HHHFPZAM2" + "\";", returncode: 2 },
+  // A header alone is not a finding for the scanner's own rule (it wants a body and footer); the JavaScript screen covers the header.
+  "source-entry-private-key": { file: "entry-000001.source", contents: "-----BEGIN " + "PRIVATE KEY-----\n" + "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n".repeat(3) + "-----END " + "PRIVATE KEY-----", returncode: 2 },
 };
+const scannerCaseCode = (value) => typeof value === "string" ? 2 : value.returncode;
 const REQUIRED_SCANNER_CASES = { clean: 0, credential: 2, "credential-with-demo": 2, "credential-with-inline-allow": 2, "raw-svg-default-path-exclusion": 0, "opaque-svg-credential": 2, "model-local-overrides-not-imported": 2, "malformed-fixed-config": 1,
-  ...Object.fromEntries(Object.keys(PRIVATE_SCANNER_CASES).map((name) => [name, 2])) };
+  ...Object.fromEntries(Object.entries(PRIVATE_SCANNER_CASES).map(([name, value]) => [name, scannerCaseCode(value)])) };
 
 /** Offline setup, under an already admitted parent. No job, publication,
  * manifest installation or retry. Failed/unknown output stays consumed. */
@@ -391,7 +451,7 @@ function qualifyScanner(a) {
   const version = original("version", ["--version"]);
   if (version.returncode !== 0 || scannerRef(version.stdout_ref, null, 0o400).toString().trim() !== "gitleaks version 8.24.3" || scannerRef(version.stderr_ref, null, 0o400).length) refuse("qualification actual version differs");
   const versionRef = json(join(output, "results/version.json"), version), cases = [];
-  const scan = (name, contents, filename = "entry-000000", policy = config) => {
+  const scan = (name, contents, filename = "entry-000000.prose", policy = config) => {
     const root = join(output, "exports", name); mkdirSync(root, { mode: 0o700 });
     const input = save(join(root, filename), contents), report = join(output, "reports", name + ".json");
     const result = original(name, ["dir", "--redact=100", "--exit-code=2", "--no-banner", "--no-color", "--ignore-gitleaks-allow", "--config", policy.path, "--gitleaks-ignore-path", ignore.path, "--report-format=json", "--report-path", report, root]);
@@ -422,17 +482,17 @@ function qualifyScanner(a) {
   scan("credential-with-inline-allow", "synthetic credential " + token + " # gitleaks:allow\n");
   const svg = '<svg data-synthetic-credential="' + token + '"></svg>\n';
   const rawSvg = scan("raw-svg-default-path-exclusion", svg, "drawing.svg"), opaqueSvg = scan("opaque-svg-credential", svg);
-  const mapping = json(join(output, "mapping.json"), [{ name: "entry-000000", source: "files/drawing.svg", sha256: opaqueSvg.sha256 }]);
+  const mapping = json(join(output, "mapping.json"), [{ name: "entry-000000.prose", source: "files/drawing.svg", sha256: opaqueSvg.sha256 }]);
   save(join(cwd, ".gitleaks.toml"), '[extend]\nuseDefault = false\n[[rules]]\nid="never-match"\ndescription="Synthetic local override must not load"\nregex="a^"\n[allowlist]\nregexes=[".*"]\n');
   save(join(cwd, ".gitleaksignore"), "*\n");
   scan("model-local-overrides-not-imported", "synthetic credential " + token + "\n");
-  scan("malformed-fixed-config", "Public fixture.\n", "entry-000000", badConfig);
-  for (const [name, contents] of Object.entries(PRIVATE_SCANNER_CASES)) scan(name, contents + "\n");
+  scan("malformed-fixed-config", "Public fixture.\n", "entry-000000.prose", badConfig);
+  for (const [name, value] of Object.entries(PRIVATE_SCANNER_CASES)) scan(name, (typeof value === "string" ? value : value.contents) + "\n", typeof value === "string" ? undefined : value.file);
   for (const ref of refs) scannerRef(ref, null, ref.mode);
   if (!privateBytes(source, 0o500).equals(binaryBytes) || !readFileSync(join(REPO, "scripts/mac/publication-gitleaks.toml")).equals(configBytes)) refuse("qualification inputs changed");
-  json(join(output, "qualification.json"), { format: "signalgrid-gitleaks-qualification-result/v3", qualified: true, version: "8.24.3", at: new Date().toISOString(),
+  json(join(output, "qualification.json"), { format: "signalgrid-gitleaks-qualification-result/v4", qualified: true, version: "8.24.3", at: new Date().toISOString(),
     private_executable_ref: binary, strict_config_ref: config, empty_ignore_ref: ignore, version_result_ref: versionRef,
-    opaque_export_naming: "entry-[0-9]{6}", source_extension_skip_and_opaque_detection_verified: rawSvg.sha256 === opaqueSvg.sha256,
+    opaque_export_naming: "entry-[0-9]{6}.(prose|source)", source_extension_skip_and_opaque_detection_verified: rawSvg.sha256 === opaqueSvg.sha256,
     source_extension_control: { raw_named_case: "raw-svg-default-path-exclusion", opaque_case: "opaque-svg-credential", identical_bytes: true, raw_source_ref: rawSvg, opaque_export_ref: opaqueSvg, private_mapping_ref: mapping },
     cases, original_waits_complete: true, raws_fsynced: true, interruptions: [] });
   json(join(output, "child-closure.json"), { selected_child_completed: true, exit_code: 0, preservation_verified: true, own_inherited_descriptor_positive_closed: closed, interruptions: [] });
@@ -553,7 +613,7 @@ const WRAPPER = '\n\nReturn only the requested JSON review. Do not use tools.\n\
 // Raw-byte and ordered-JSON digests are the module's own digest() and valueDigest();
 // valueDigest() also refuses a value that is not complete JSON data.
 const equal = (a,b) => valueDigest(a) === valueDigest(b);
-const need = (ok, message) => { if (!ok) throw new Error(message); };
+const need = (ok, message) => { if (!ok) throw new FixedReason(message); };
 const hex = x => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x);
 const direct = p => {
   need(isAbsolute(p) && resolve(p) === p && realpathSync(p) === p, 'Indirect contained controller path');
@@ -608,6 +668,28 @@ function referenced(ref,path,mode) {
   return actual.raw;
 }
 
+// Since PR #2624 the tick runs this publisher from an immutable per-commit copy beside the checkout
+// (<checkout>.tick-runtimes/<40-hex commit>/scripts/mac/brain-proposal-pr.mjs). The controller pins the checkout
+// file, so path and inode differ while the approved bytes do not. Accept exactly that shape, nothing looser.
+const PUBLISHER_REL=join('scripts','mac','brain-proposal-pr.mjs');
+function approvedRuntimeCopy(pin,actual) {
+  if(typeof pin?.path!=='string'||typeof actual?.path!=='string'||!pin.path.endsWith(sep+PUBLISHER_REL))return false;
+  const prefix=pin.path.slice(0,-(PUBLISHER_REL.length+1))+'.tick-runtimes'+sep;
+  if(!actual.path.startsWith(prefix))return false;
+  const rest=actual.path.slice(prefix.length);
+  return /^[0-9a-f]{40}$/.test(rest.slice(0,40))&&rest.slice(40)===sep+PUBLISHER_REL&&
+    ['sha256','bytes','mode','uid'].every(k=>pin[k]!==undefined&&pin[k]===actual[k]);
+}
+// The Claude stand-in runs only as a recorded substitute for the Codex reviewer. Its executable is the owner's own
+// installed Claude Code version file; like the Codex CLI it is never run here, only identified.
+function standInExecutable(path,home) {
+  try {
+    const real=realpathSync(path),st=lstatSync(real),root=join(home,'.local','share','claude','versions')+sep;
+    return real.startsWith(root)&&/^\d+\.\d+\.\d+$/.test(real.slice(root.length))&&st.isFile()&&st.uid===process.getuid()&&
+      st.nlink===1&&(st.mode&0o022)===0;
+  } catch { return false; }
+}
+
 function readContainedClearance(job,{root,publisherRef,validateContent,verifySource,now=Date.now()}) {
   need(typeof job==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(job)&&typeof validateContent==='function'&&typeof verifySource==='function',
        'Contained reader needs exact job, content validator and current source check');
@@ -627,10 +709,12 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
   need(Array.isArray(profile.source_refs)&&profile.source_refs.length<=100,'Selected contained runtime sources required');
   const names=new Set();
   for(const ref of profile.source_refs){need(!names.has(ref.path),'Repeated controller source');selected(ref);names.add(ref.path);}
-  for(const p of [profile.cli,publisherRef.path,...['signalgrid_contained_publication.py','signalgrid_providers.py',
+  for(const p of [profile.cli,profile.publisher_ref?.path,...['signalgrid_contained_publication.py','signalgrid_providers.py',
                  'signalgrid_publication_review.py','signalgrid_agent_runtime.py','signalgrid_brain.py'].map(n=>join(base,n))])
     need(names.has(p),'Incomplete controller/runtime/publisher source selection');
-  need(equal(profile.publisher_ref,publisherRef),'Current publisher is not selected');selected(publisherRef);
+  const pinned=profile.source_refs.find(r=>r.path===profile.publisher_ref?.path);
+  need(equal(profile.publisher_ref,publisherRef)||(approvedRuntimeCopy(profile.publisher_ref,publisherRef)&&pinned!==undefined&&equal(pinned,profile.publisher_ref)),
+       'Current publisher is not selected');selected(publisherRef);
   const path=join(profile.clearances_root,job+'.json'),clearance=json(path,0o400),packet=clearance.value;
   need(packet.format==='signalgrid-contained-publication-clearance/v1'&&packet.execution_mode===MODE&&
        packet.profile_ref?.path===profilePath&&packet.profile_ref.uid===process.getuid()&&packet.profile_ref.mode===0o400&&
@@ -645,23 +729,26 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
        outcome.execution_mode===MODE&&outcome.retry_forbidden===true&&outcome.public_egress_allowed===false,
        'Original contained attempt did not finish');
   referenced(outcome.clearance_ref,path,0o400);
-  const evidence={},tickets=new Set(),inputs=[];
+  const evidence={},tickets=new Set(),inputs=[],systems=new Set();
   for(const [kind,decision]of [['source_review','public_only'],['artifact_review','public_safe']]) {
     const stage=join(attempt,kind),native=join(stage,'native'),execution=join(native,'execution');
     for(const dir of[stage,native,execution])directory(dir);
-    const entry=content[kind];need(entry?.system==='codex'&&entry.decision===decision,'Genuine clearing Codex stage required');
+    const entry=content[kind],system=entry?.system;
+    // A Claude stage clears only as the recorded stand-in for Codex, in the content entry AND the admission usage.
+    need((system==='codex'||system==='claude')&&entry.decision===decision,'Genuine clearing Codex stage or recorded Claude stand-in required');
+    systems.add(system);need(systems.size===1,'Both clearing stages must use one review system');
     evidence[kind]=referenced(entry.evidence_ref,join(stage,'qualified-review.json'),0o400);
     const record=JSON.parse(evidence[kind]);
     const admission=packet.admissions?.[kind],storedAdmission=json(join(stage,'dispatch.json')).value;
     need(admission&&equal(admission,storedAdmission)&&admission.execution_mode===MODE&&admission.phase==='dispatched'&&
          admission.job===job&&admission.job_sha256===request.job_sha256&&admission.request_sha256===requestSHA&&admission.review_kind===kind&&
          admission.worker_uid===process.getuid()&&admission.account_sha256===profile.account_sha256&&hex(admission.prompt_sha256)&&
-         hex(admission.ticket_id)&&!tickets.has(admission.ticket_id)&&admission.usage?.provider==='codex'&&
+         hex(admission.ticket_id)&&!tickets.has(admission.ticket_id)&&admission.usage?.provider===system&&!Object.hasOwn(admission.usage,'__proto__')&&(system==='codex'?!('stand_in_for' in admission.usage):admission.usage.stand_in_for==='codex')&&
          admission.usage.transport==='subscription_cli'&&admission.usage.attempted===true&&admission.usage.credit_usage_allowed===false,
          'Original shared-budget Native admission differs');
     tickets.add(admission.ticket_id);
     const response=json(join(native,'response.json')),value=response.value,meta=packet.native_responses?.[kind];
-    need(meta?.response_sha256===response.sha256&&meta.protocol==='subscription_exec_no_user_config'&&meta.normal_original_wait_closed===true&&
+    need(meta?.response_sha256===response.sha256&&meta.protocol===(system==='codex'?'subscription_exec_no_user_config':'subscription_print_no_user_config')&&meta.normal_original_wait_closed===true&&
          ['input_tokens','output_tokens'].every(k=>Number.isSafeInteger(meta.tokens?.[k])&&meta.tokens[k]>0)&&
          value.format==='signalgrid-native-publication-review/v1'&&value.job===job&&value.request_sha256===requestSHA&&value.review_kind===kind&&
          value.decision===decision&&value.summary===record.summary,'Actual structured Native response differs');
@@ -670,9 +757,10 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
     need(terminal.returncode===0&&Number.isSafeInteger(terminal.pid)&&terminal.pid>0&&terminal.normal_original_wait_closed===true&&
          terminal.child_wait_closed===true&&terminal.timed_out===false&&terminal.error_type===null&&
          terminal.stdout_sha256===stdout.sha256&&terminal.stderr_sha256===stderr.sha256&&
-         invocation.once_only===true&&invocation.stdin_sha256===stdin.sha256&&admission.prompt_sha256===stdin.sha256&&
+         invocation.once_only===true&&invocation.stdin_sha256===stdin.sha256&&(system!=='codex'||admission.prompt_sha256===stdin.sha256)&&
          equal(invocation.inherited_host,{device:host.dev,inode:host.ino}), 'Actual Native execution is incomplete or changed');
-    const argv=invocation.argv;
+    const argv=invocation.argv;let data;
+    if(system==='codex'){
     need(Array.isArray(argv)&&realpathSync(argv[0])===realpathSync(profile.cli)&&argv[1]==='exec','Selected Native executable differs');
     for(const flag of ['--ignore-user-config','--ignore-rules','--ephemeral','project_doc_max_bytes=0','include_environment_context=false',
       'skills.bundled.enabled=false','skills.include_instructions=false','cloud.skills.enabled=false','notify=[]',
@@ -689,7 +777,28 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
          'Native transcript did not produce the reviewed result without tools');
     const prompt=new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw),index=prompt.indexOf(WRAPPER);
     need(index>=0&&prompt.indexOf(WRAPPER,index+WRAPPER.length)===-1,'Native input framing differs');
-    const data=JSON.parse(prompt.slice(index+WRAPPER.length));
+    data=JSON.parse(prompt.slice(index+WRAPPER.length));
+    }else{
+    need(Array.isArray(argv)&&argv.every(x=>typeof x==='string')&&standInExecutable(argv[0],home)&&argv[1]==='-p','Selected stand-in executable differs');
+    // The output schema the run was held to is exactly this job, this request and this stage, and allows the clearing decision.
+    const schemas=argv.filter((x,i)=>i>0&&argv[i-1]==='--json-schema');
+    let schema;try{schema=JSON.parse(schemas[0]);}catch{schema=undefined;}
+    need(schemas.length===1&&equal(schema,standInSchema(job,requestSHA,kind,decision)),'Stand-in output schema names another review');
+    const framing=argv.filter((x,i)=>i>0&&argv[i-1]==='--system-prompt'),userText=new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw);
+    // The admission binds system prompt + wrapper + data; the stand-in receives the first two as its system prompt.
+    need(framing.length===1&&framing[0].endsWith(WRAPPER.trimEnd())&&digest(framing[0]+'\n\n'+userText)===admission.prompt_sha256,'Stand-in input framing differs');
+    // The whole recorded command line is fixed; only the executable, the bound schema and the admitted framing vary.
+    const expected=[argv[0],'-p','--output-format','json','--json-schema',schemas[0],'--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
+      '--safe-mode','--setting-sources','','--no-session-persistence','--no-chrome','--disable-slash-commands','--permission-prompts','none',
+      '--permission-mode','dontAsk','--max-turns','1','--system-prompt',framing[0]];
+    need(argv.length===expected.length&&expected.every((x,i)=>typeof argv[i]==='string'&&argv[i]===x),'Ambient stand-in capability was not disabled');
+    const result=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(stdout.raw));
+    need(result?.type==='result'&&result.subtype==='success'&&result.is_error===false&&Array.isArray(result.permission_denials)&&
+         result.permission_denials.length===0&&result.subagent_stats?.spawned===0&&equal(result.structured_output,value)&&
+         ['input_tokens','output_tokens'].every(k=>result.usage?.[k]===meta.tokens[k]),
+         'Stand-in transcript did not produce the reviewed result without tools');
+    data=JSON.parse(userText);
+    }
     need(data.job===job&&data.request_sha256===requestSHA&&data.review_kind===kind&&data.source?.kind==='cloud_shareable_note'&&
          digest(data.source.body)===data.source.body_sha256&&data.artifact?.head===request.head&&data.artifact.tree===request.tree&&
          data.artifact.replay_base===request.replay_base&&Array.isArray(data.artifact.exports)&&data.artifact.exports.length===request.exports.length,
@@ -731,7 +840,10 @@ function readPrivacyClearance(job) {
         bytes: st.size, dev: st.dev, ino: st.ino };
       return readContainedClearance(job, { root: controllerRoot, publisherRef,
         validateContent: validatePrivacyClearanceContent, verifySource: verifyCurrentContainedSource });
-    } catch { refuse('contained source/privacy clearance is unavailable or unqualified'); }
+    } catch (e) {
+      // Only a literal raised by the reader's own checks is named; paths and system errors stay unnamed.
+      throw new FixedRefusal('contained source/privacy clearance is unavailable or unqualified' + reasonSuffix(e));
+    }
   }
 
   if (!/^[A-Za-z0-9_-]+$/.test(job ?? "")) refuse("privacy clearance job identity is invalid");
@@ -810,7 +922,7 @@ function scannerConfiguration() {
     qualified = JSON.parse(scannerRef(qualification, null, 0o400));
     closed = JSON.parse(scannerRef(closure, null, 0o400));
   } catch (e) { if (e instanceof Refusal) throw e; refuse("publication scanner qualification is invalid"); }
-  if (qualified.format !== "signalgrid-gitleaks-qualification-result/v3" || qualified.qualified !== true || qualified.version !== "8.24.3" || qualified.opaque_export_naming !== "entry-[0-9]{6}" || qualified.source_extension_skip_and_opaque_detection_verified !== true || !sameFields(qualified.private_executable_ref, binary) || !sameFields(qualified.strict_config_ref, config) || !Array.isArray(qualified.interruptions) || qualified.interruptions.length) refuse("publication scanner was not qualified for these bytes and opaque exports");
+  if (qualified.format !== "signalgrid-gitleaks-qualification-result/v4" || qualified.qualified !== true || qualified.version !== "8.24.3" || qualified.opaque_export_naming !== "entry-[0-9]{6}.(prose|source)" || qualified.source_extension_skip_and_opaque_detection_verified !== true || !sameFields(qualified.private_executable_ref, binary) || !sameFields(qualified.strict_config_ref, config) || !Array.isArray(qualified.interruptions) || qualified.interruptions.length) refuse("publication scanner was not qualified for these bytes and opaque exports");
   const requiredCases = REQUIRED_SCANNER_CASES;
   if (!Array.isArray(qualified.cases) || qualified.cases.length !== Object.keys(requiredCases).length || qualified.original_waits_complete !== true || qualified.raws_fsynced !== true) refuse("publication scanner qualification controls are incomplete");
   for (const [name, code] of Object.entries(requiredCases)) {
@@ -874,13 +986,25 @@ function refuseActiveFilters(wt, files) {
   }
 }
 
-function checkPublicText(data) {
+/** Kind suffix of an opaque scanner entry name. Only a known source path is "source"; everything else is "prose". */
+const exportKind = (filePath) => isSourcePath(filePath) ? "source" : "prose";
+const EXPORT_NAME = /^entry-[0-9]{6}\.(?:prose|source)$/;
+// `path` is the published file path when the bytes are one file's content. Omitted, non-string or of an
+// unknown type means prose: screened with the full pattern. Refusal text keeps the old message as its
+// prefix and appends the rule class only, never the matched text or path.
+function checkPublicText(data, path) {
   if (data.includes(0)) refuse("publication export contains binary data");
   let text;
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(data); }
   catch { refuse("publication export is not complete UTF-8 text"); }
   const normalized = privacyText(text);
-  if (PRIVATE.test(normalized) || PRIVATE_MARKUP.test(normalized) || AWS_KEY.test(normalized) || /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/.test(normalized)) refuse("publication export contains private material or credential-shaped text");
+  const base = "publication export contains private material or credential-shaped text";
+  const source = isSourcePath(path);
+  if (PRIVATE.test(normalized) || PRIVATE_VAULT_PATH.test(normalized)) refuse(`${base} (private path)`);
+  if (AWS_KEY.test(normalized) || /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/.test(normalized)) refuse(`${base} (credential-shaped text)`);
+  if (source) { if (SOURCE_NOTE_LINK.test(normalized)) refuse(`${base} (note-link markup in source)`); }
+  else if (PRIVATE_WIKILINK.test(normalized)) refuse(`${base} (wiki-link markup in prose)`);
+  else if (PRIVATE_VAULT_COMMENT.test(normalized)) refuse(`${base} (private comment markup in prose)`);
   return text;
 }
 
@@ -915,10 +1039,12 @@ function committedExport(wt, replayBase, wantedFiles, title, body) {
   if (cls.matched.length || files.some((file) => !safePath(file) || DENY.some((rule) => rule.test(file)))) refuse("committed publication contains a refused path");
   const exports = [];
   let total = 0;
-  const add = (name, bytes) => {
+  const add = (name, bytes, filePath) => {
     if (bytes.length > MAX_SCAN_FILE || (total += bytes.length) > MAX_SCAN_TOTAL) refuse("publication export exceeds complete screening bounds");
-    checkPublicText(bytes);
-    exports.push({ name: `entry-${String(exports.length).padStart(6, "0")}`, source: name, bytes, sha256: digest(bytes) });
+    checkPublicText(bytes, filePath);
+    // The scanner policy skips its wiki-link and %% rules only for a name ending .source; every other
+    // entry (title, body, commit, path list, deleted paths, unknown types) is written as .prose.
+    exports.push({ name: `entry-${String(exports.length).padStart(6, "0")}.${exportKind(filePath)}`, source: name, bytes, sha256: digest(bytes) });
   };
   for (const file of files) {
     const record = gitBytes(wt, ["ls-tree", "-z", head, "--", file]).toString("utf8");
@@ -929,7 +1055,7 @@ function committedExport(wt, replayBase, wantedFiles, title, body) {
     if (!Number.isSafeInteger(size) || size < 0 || size > MAX_SCAN_FILE) refuse("publication blob cannot be screened completely");
     const bytes = gitBytes(wt, ["cat-file", "blob", match[2]]);
     if (bytes.length !== size) refuse("publication blob read was incomplete");
-    add(`files/${file}`, bytes);
+    add(`files/${file}`, bytes, file);
   }
   add("metadata/title.txt", Buffer.from(title));
   add("metadata/body.md", Buffer.from(body));
@@ -951,7 +1077,7 @@ function scanPublication(artifact) {
     const mappingPath = join(root, "mapping.json");
     writeFileSync(mappingPath, mapping, { flag: "wx", mode: 0o400 });
     for (const item of artifact.exports) {
-      if (!/^entry-[0-9]{6}$/.test(item.name)) refuse("publication export name is not opaque");
+      if (!EXPORT_NAME.test(item.name)) refuse("publication export name is not opaque");
       const target = join(source, item.name);
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
       writeFileSync(target, item.bytes, { flag: "wx", mode: 0o400 });
@@ -1133,7 +1259,7 @@ const canonical = x => Array.isArray(x) ? x.map(canonical) : x && typeof x === '
 const digest = x => sha(JSON.stringify(canonical(x)));
 const WRAPPER = '\n\nReturn only the requested JSON review. Do not use tools.\n\n';
 
-function fixture() {
+function fixture(system = 'codex') {
   assert.equal(typeof reader, 'function', 'No contained publication reader exists');
   const home = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'contained-reader-')));
   const base = join(home, 'SignalGrid-Local-AI');
@@ -1158,6 +1284,8 @@ function fixture() {
                       'signalgrid_publication_review.py', 'signalgrid_agent_runtime.py', 'signalgrid_brain.py']) refs.push(write(join(base, name), '# selected synthetic source'));
   const cliRef = write(join(home, 'codex'), 'synthetic selected CLI; never executed', 0o500);
   const publisherRef = write(join(home, 'publisher.mjs'), '// synthetic selected publisher');
+  const versions = join(home, '.local', 'share', 'claude', 'versions'); fs.mkdirSync(versions, { recursive: true, mode: 0o700 });
+  const standIn = write(join(versions, '9.9.9'), 'synthetic stand-in CLI; never executed', 0o500), invocations = {};
   refs.push(cliRef, publisherRef);
   const hostPath = join(home, 'Library', 'Caches', 'signalgrid', 'host-verification.lock');
   fs.mkdirSync(join(home, 'Library', 'Caches', 'signalgrid'), { recursive: true, mode: 0o700 });
@@ -1189,32 +1317,36 @@ function fixture() {
       review_kind:kind,decision,summary:'Read the complete synthetic source and every export.' };
     const responseRef = write(join(native,'response.json'),value,0o600);
     const record = { format:'signalgrid-publication-privacy-review/v1',job,request_sha256:digest(request),
-      review_kind:kind,system:'codex',decision,summary:value.summary,reviewed_at:new Date(now-1).toISOString() };
-    content[kind] = {system:'codex',decision,evidence_ref:write(join(stage,'qualified-review.json'),record)};
+      review_kind:kind,system,decision,summary:value.summary,reviewed_at:new Date(now-1).toISOString() };
+    content[kind] = {system,decision,evidence_ref:write(join(stage,'qualified-review.json'),record)};
     const data = {review_kind:kind,job,request_sha256:digest(request),source,
       artifact:{head:request.head,tree:request.tree,replay_base:request.replay_base,exports}};
     const prompt = 'Synthetic fixed privacy instructions'+WRAPPER+JSON.stringify(canonical(data));
-    const inputRef = write(join(execution,'stdin.raw'),prompt,0o600);
-    const stdout = [JSON.stringify({type:'item.completed',item:{id:'message1',type:'agent_message',text:JSON.stringify(value)}}),
+    const framing = 'Synthetic fixed privacy instructions'+WRAPPER.trimEnd();
+    const inputRef = write(join(execution,'stdin.raw'),system==='codex'?prompt:JSON.stringify(canonical(data)),0o600);
+    const stdout = system!=='codex' ? JSON.stringify({type:'result',subtype:'success',is_error:false,permission_denials:[],
+      subagent_stats:{spawned:0},structured_output:value,usage:{input_tokens:30,output_tokens:8}})+'\n' : [JSON.stringify({type:'item.completed',item:{id:'message1',type:'agent_message',text:JSON.stringify(value)}}),
       JSON.stringify({type:'turn.completed',usage:{input_tokens:30,output_tokens:8}})].join('\n')+'\n';
     const stdoutRef=write(join(execution,'stdout.raw'),stdout,0o600), stderrRef=write(join(execution,'stderr.raw'),'',0o600);
-    const argv=[cliRef.path,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--sandbox','read-only',
+    const argv=system!=='codex' ? [standIn.path,'-p','--output-format','json','--json-schema',JSON.stringify(standInSchema(job,digest(request),kind,decision)),'--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
+      '--safe-mode','--setting-sources','','--no-session-persistence','--no-chrome','--disable-slash-commands','--permission-prompts','none',
+      '--permission-mode','dontAsk','--max-turns','1','--system-prompt',framing] : [cliRef.path,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--sandbox','read-only',
       '-c','project_doc_max_bytes=0','-c','include_environment_context=false','-c','skills.bundled.enabled=false',
       '-c','skills.include_instructions=false','-c','cloud.skills.enabled=false','-c','notify=[]',
       '-c','tools.update_plan.enabled=false','-c','tools.experimental_request_user_input.enabled=false',
       '--disable','stable_environment_tools','--disable','shell_tool','--disable','unified_exec',
       '--disable','plugins','--disable','hooks','--disable','apps','--disable','memories','--disable','multi_agent'];
-    write(join(execution,'invocation.json'),{argv,once_only:true,stdin_sha256:inputRef.sha256,
-      inherited_host:{device:hs.dev,inode:hs.ino}},0o600);
+    invocations[kind]={argv,once_only:true,stdin_sha256:inputRef.sha256,inherited_host:{device:hs.dev,inode:hs.ino}};
+    write(join(execution,'invocation.json'),invocations[kind],0o600);
     write(join(execution,'terminal.json'),{pid:12345,returncode:0,normal_original_wait_closed:true,child_wait_closed:true,
       timed_out:false,error_type:null,stdout_sha256:stdoutRef.sha256,stderr_sha256:stderrRef.sha256},0o600);
     packet.admissions[kind]={job,job_sha256:request.job_sha256,request_sha256:digest(request),review_kind:kind,
-      worker_uid:process.getuid(),account_sha256:profile.account_sha256,prompt_sha256:sha(prompt),
+      worker_uid:process.getuid(),account_sha256:profile.account_sha256,prompt_sha256:sha(system==='codex'?prompt:framing+'\n\n'+JSON.stringify(canonical(data))),
       execution_mode:'contained_controller_v1',ticket_id:(kind==='source_review'?'b':'c').repeat(64),phase:'dispatched',
-      usage:{provider:'codex',transport:'subscription_cli',attempted:true,credit_usage_allowed:false}};
+      usage:{provider:system,transport:'subscription_cli',attempted:true,credit_usage_allowed:false,...(system==='codex'?{}:{stand_in_for:'codex'})}};
     write(join(stage,'dispatch.json'),packet.admissions[kind],0o600);
     packet.native_responses[kind]={response_sha256:responseRef.sha256,tokens:{input_tokens:30,output_tokens:8},
-      normal_original_wait_closed:true,protocol:'subscription_exec_no_user_config'};
+      normal_original_wait_closed:true,protocol:system==='codex'?'subscription_exec_no_user_config':'subscription_print_no_user_config'};
   }
   const path=join(clearances,job+'.json');
   function save() {
@@ -1225,20 +1357,20 @@ function fixture() {
   save();
   const options={root,publisherRef,validateContent:validatePrivacyClearanceContent,now,
     verifySource:()=>({format:'signalgrid-contained-source-check/v1',job,request_sha256:digest(request),current:true})};
-  return {home,root,job,packet,profile,request,options,write,save,path,attempt,
+  return {home,root,job,packet,profile,request,options,write,save,path,attempt,invocations,publisherRef,
     read:()=>reader(job,options),cleanup:()=>fs.rmSync(home,{recursive:true,force:true})};
 }
 
-function checkCase(name, run) { const f=fixture(); try { run(f); check('(contained) '+name, true); } catch { check('(contained) '+name, false); } finally { f.cleanup(); } }
+function checkCase(name, run, system) { const f=fixture(system); try { run(f); check('(contained) '+name, true); } catch { check('(contained) '+name, false); } finally { f.cleanup(); } }
 // A negative case first proves its own fresh fixture crosses the real reader, then mutates it:
 // a broken baseline would otherwise make every assert.throws pass for the wrong reason.
 // `expected` is the reader's exact refusal for that mutation, so one guard cannot stand in for another.
-function refusedCase(name, mutate, expected) {
+function refusedCase(name, mutate, expected, system) {
   checkCase(name, f => {
     assert.deepEqual(f.read().value.request, f.request, 'the unmutated fixture must be accepted first');
     mutate(f);
     assert.throws(() => f.read(), e => { assert.match(String(e.message), expected); return true; });
-  });
+  }, system);
 }
 checkCase('complete contained producer evidence crosses the real content validator',f=>assert.deepEqual(f.read().value.request,f.request));
 refusedCase('an unparseable contained receipt issue time is refused',f=>{
@@ -1291,6 +1423,217 @@ refusedCase('current source permission is required immediately before publicatio
 refusedCase('a symlinked clearance is refused',f=>{const target=join(f.root,'saved.json');fs.renameSync(f.path,target);fs.symlinkSync(target,f.path)},/^Indirect contained controller path$/);
 refusedCase('unknown or unclosed Native terminal evidence is refused',f=>{f.write(join(f.attempt,'artifact_review/native/execution/terminal.json'),{returncode:0,normal_original_wait_closed:false},0o600)},/^Actual Native execution is incomplete or changed$/);
 
+// --- recorded Claude stand-in for the Codex reviewer, and the tick's approved runtime copy (#2721) ---
+const redispatch=(f,kind)=>f.write(join(f.attempt,kind,'dispatch.json'),f.packet.admissions[kind],0o600);
+const reinvoke=(f,kind)=>f.write(join(f.attempt,kind,'native/execution/invocation.json'),f.invocations[kind],0o600);
+checkCase('a recorded Claude stand-in for Codex crosses the real reader',f=>assert.deepEqual(f.read().value.request,f.request),'claude');
+refusedCase('a Claude stage that is not recorded as the Codex stand-in is refused',f=>{
+  for(const kind of ['source_review','artifact_review']){delete f.packet.admissions[kind].usage.stand_in_for;redispatch(f,kind);}f.save();
+},/^Original shared-budget Native admission differs$/,'claude');
+refusedCase('a Codex admission that carries a stand-in claim is refused',f=>{
+  for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.stand_in_for='codex';redispatch(f,kind);}f.save();
+},/^Original shared-budget Native admission differs$/);
+for (const [name, edit] of [
+  ['a stand-in output schema that names another job is refused', p=>{p.job.enum=['anotherJob'];}],
+  ['a stand-in output schema that cannot return the clearing decision is refused', p=>{p.decision.enum=['reject','uncertain'];}]]) {
+  refusedCase(name,f=>{
+    const argv=f.invocations.source_review.argv,i=argv.indexOf('--json-schema')+1,schema=JSON.parse(argv[i]);
+    edit(schema.properties);argv[i]=JSON.stringify(schema);reinvoke(f,'source_review');
+  },/^Stand-in output schema names another review$/,'claude');
+}
+refusedCase('a stand-in run with no output schema is refused',f=>{
+  const argv=f.invocations.source_review.argv,i=argv.indexOf('--json-schema');argv.splice(i,2);reinvoke(f,'source_review');
+},/^Stand-in output schema names another review$/,'claude');
+refusedCase('a Claude usage row under a Codex stage label is refused',f=>{
+  for(const kind of ['source_review','artifact_review'])f.packet.content[kind].system='codex';f.save();
+},/^Original shared-budget Native admission differs$/,'claude');
+refusedCase('mixed review systems are refused',f=>{f.packet.content.artifact_review.system='codex';f.save();
+},/^Both clearing stages must use one review system$/,'claude');
+refusedCase('any other review system is refused',f=>{
+  for(const kind of ['source_review','artifact_review'])f.packet.content[kind].system='owner';f.save();
+},/^Genuine clearing Codex stage or recorded Claude stand-in required$/,'claude');
+for(const flag of ['--safe-mode','--strict-mcp-config','--no-session-persistence','--disable-slash-commands'])
+  refusedCase('a stand-in run without '+flag+' is refused',f=>{
+    f.invocations.source_review.argv=f.invocations.source_review.argv.filter(x=>x!==flag);reinvoke(f,'source_review');
+  },/^Ambient stand-in capability was not disabled$/,'claude');
+refusedCase('a stand-in run with tools enabled is refused',f=>{
+  const argv=f.invocations.source_review.argv;argv[argv.indexOf('--tools')+1]='Bash';reinvoke(f,'source_review');
+},/^Ambient stand-in capability was not disabled$/,'claude');
+refusedCase('a stand-in executable outside the installed version directory is refused',f=>{
+  const other=f.write(join(f.home,'claude'),'elsewhere',0o500);f.invocations.source_review.argv[0]=other.path;reinvoke(f,'source_review');
+},/^Selected stand-in executable differs$/,'claude');
+refusedCase('a stand-in system prompt that is not the admitted framing is refused',f=>{
+  const argv=f.invocations.source_review.argv;argv[argv.indexOf('--system-prompt')+1]='Other instructions'+WRAPPER.trimEnd();reinvoke(f,'source_review');
+},/^Stand-in input framing differs$/,'claude');
+refusedCase('a stand-in transcript with a denied permission or a subagent is refused',f=>{
+  const p=join(f.attempt,'source_review/native/execution'),out=JSON.parse(fs.readFileSync(join(p,'stdout.raw'),'utf8'));
+  out.subagent_stats.spawned=1;const ref=f.write(join(p,'stdout.raw'),JSON.stringify(out)+'\n',0o600);
+  f.write(join(p,'terminal.json'),{pid:12345,returncode:0,normal_original_wait_closed:true,child_wait_closed:true,timed_out:false,error_type:null,
+    stdout_sha256:ref.sha256,stderr_sha256:sha('')},0o600);
+},/^Stand-in transcript did not produce the reviewed result without tools$/,'claude');
+function runtimeCopy(f,dir,body='// synthetic selected publisher'){
+  const rel=join('scripts','mac','brain-proposal-pr.mjs'),pinPath=join(f.home,'Hub',rel),copyPath=join(f.home,dir,rel);
+  for(const p of [pinPath,copyPath])fs.mkdirSync(dirname(p),{recursive:true,mode:0o700});
+  const pin=f.write(pinPath,'// synthetic selected publisher'),copy=f.write(copyPath,body);
+  f.profile.publisher_ref=pin;f.profile.source_refs.push(pin);f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();
+  f.options.publisherRef=copy;
+}
+checkCase('the tick runtime copy of the selected publisher is accepted',f=>{
+  runtimeCopy(f,join('Hub.tick-runtimes','a'.repeat(40)));assert.deepEqual(f.read().value.request,f.request);});
+for(const [name,dir,body] of [['a copy outside the tick runtime directory','Elsewhere'],['a runtime directory that is not a full commit id',join('Hub.tick-runtimes','abc')],
+    ['a runtime copy with other bytes',join('Hub.tick-runtimes','a'.repeat(40)),'// changed publisher']])
+  checkCase(name+' is refused',f=>{
+    assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+    runtimeCopy(f,dir,body);assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
+
+// The recorded stand-in command line is matched as a whole: nothing may be appended, reordered or re-spelled.
+const ARGV_REFUSAL=/^(Ambient stand-in capability was not disabled|Stand-in output schema names another review|Stand-in input framing differs|Selected stand-in executable differs)$/;
+for(const [label,extra] of [['--tools Bash',['--tools','Bash']],['--tools=Bash',['--tools=Bash']],['--allowedTools Bash',['--allowedTools','Bash']],
+    ['--dangerously-skip-permissions',['--dangerously-skip-permissions']],['--permission-mode bypassPermissions',['--permission-mode','bypassPermissions']],
+    ['a second --mcp-config',['--mcp-config','{"mcpServers":{"x":{}}}']],['--settings',['--settings','{"hooks":{}}']],
+    ['--setting-sources user,project',['--setting-sources','user,project']],['--append-system-prompt',['--append-system-prompt','X']],
+    ['--system-prompt=Evil',['--system-prompt=Evil']],['--json-schema={}',['--json-schema={}']],['--max-turns 50',['--max-turns','50']],
+    ['--add-dir /',['--add-dir','/']],['--agents',['--agents','{}']],['--plugin-dir',['--plugin-dir','/tmp']],['--resume',['--resume','abc']],
+    ['--model other',['--model','other']],['an extra positional',['extra']]])
+  refusedCase('a stand-in run with an appended '+label+' is refused',f=>{
+    f.invocations.source_review.argv.push(...extra);reinvoke(f,'source_review');},ARGV_REFUSAL,'claude');
+refusedCase('a stand-in run with its flags reordered is refused',f=>{
+  const a=f.invocations.source_review.argv,i=a.indexOf('--safe-mode'),j=a.indexOf('--no-chrome');[a[i],a[j]]=[a[j],a[i]];reinvoke(f,'source_review');
+},ARGV_REFUSAL,'claude');
+refusedCase('a stand-in run with a non-string argument is refused',f=>{
+  const a=f.invocations.source_review.argv;a[a.indexOf('--max-turns')+1]=1;reinvoke(f,'source_review');
+},ARGV_REFUSAL,'claude');
+refusedCase('a stand-in run with a --flag=value spelling of a required flag is refused',f=>{
+  const a=f.invocations.source_review.argv,i=a.indexOf('--max-turns');a.splice(i,2,'--max-turns=1');reinvoke(f,'source_review');
+},ARGV_REFUSAL,'claude');
+for(const [name,edit] of [['an extra property',s=>{s.properties.extra={enum:['x']};}],['a required list',s=>{s.required=['job'];}],
+    ['a changed type',s=>{s.type='array';}],['additionalProperties changed',s=>{s.additionalProperties=true;}],
+    ['an extra decision value',s=>{s.properties.decision.enum.push('allow');}],['a loosened property',s=>{s.properties.job={type:'string'};}]])
+  refusedCase('a stand-in output schema with '+name+' is refused',f=>{
+    const a=f.invocations.source_review.argv,i=a.indexOf('--json-schema')+1,schema=JSON.parse(a[i]);edit(schema);a[i]=JSON.stringify(schema);reinvoke(f,'source_review');
+  },/^Stand-in output schema names another review$/,'claude');
+checkCase('a runtime copy whose pinned publisher differs from the checked source entry is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  const rel=join('scripts','mac','brain-proposal-pr.mjs'),pinPath=join(f.home,'Hub',rel),copyPath=join(f.home,join('Hub.tick-runtimes','a'.repeat(40)),rel);
+  for(const q of [pinPath,copyPath])fs.mkdirSync(dirname(q),{recursive:true,mode:0o700});
+  const real=f.write(pinPath,'// synthetic selected publisheR'),copy=f.write(copyPath,'// synthetic selected publisher');
+  f.profile.publisher_ref={...copy,path:pinPath,dev:real.dev,ino:real.ino};f.profile.source_refs.push(real);
+  f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();f.options.publisherRef=copy;
+  assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
+checkCase('a reader failure that names a path is never named in the withheld reason',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  fs.unlinkSync(join(f.attempt,'outcome.json'));let err;try{f.read();}catch(e){err=e;}
+  assert.ok(err&&String(err.message).includes(f.home),'the underlying error carries a path');
+  assert.equal(reasonSuffix(err),'');assert.equal(withheldReason(new Refusal('x '+f.home)),WITHHELD_UNNAMED);
+  assert.equal(withheldReason(new FixedRefusal('fixed literal')),'fixed literal');
+  assert.equal(reasonSuffix(new FixedReason('fixed literal')),': fixed literal');});
+
+const rewriteStandInOutput=(f,edit)=>{
+  const p=join(f.attempt,'source_review/native/execution'),out=JSON.parse(fs.readFileSync(join(p,'stdout.raw'),'utf8'));
+  edit(out);const ref=f.write(join(p,'stdout.raw'),JSON.stringify(out)+'\n',0o600);
+  f.write(join(p,'terminal.json'),{pid:12345,returncode:0,normal_original_wait_closed:true,child_wait_closed:true,timed_out:false,error_type:null,
+    stdout_sha256:ref.sha256,stderr_sha256:sha('')},0o600);
+};
+refusedCase('a stand-in transcript with a permission denial is refused',f=>{rewriteStandInOutput(f,o=>{o.permission_denials=[{tool_name:'Bash'}];});
+},/^Stand-in transcript did not produce the reviewed result without tools$/,'claude');
+refusedCase('a stand-in transcript whose token usage differs from the recorded response is refused',f=>{rewriteStandInOutput(f,o=>{o.usage.output_tokens=9;});
+},/^Stand-in transcript did not produce the reviewed result without tools$/,'claude');
+for(const [system,protocol] of [['claude','subscription_exec_no_user_config'],['codex','subscription_print_no_user_config'],['claude','anything'],['codex',undefined]])
+  refusedCase('a '+system+' stage recorded under protocol '+String(protocol)+' is refused',f=>{
+    f.packet.native_responses.source_review.protocol=protocol;f.save();
+  },/^Actual structured Native response differs$/,system);
+checkCase('a runtime copy whose uid differs from the pinned publisher is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  runtimeCopy(f,join('Hub.tick-runtimes','a'.repeat(40)));f.options.publisherRef={...f.options.publisherRef,uid:process.getuid()+1};
+  assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
+checkCase('a sibling <checkout>.tick directory is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  runtimeCopy(f,join('Hub.tick','a'.repeat(40)));assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
+
+// Strict-value cases for the recorded stand-in claim and the usage record (#2721 hardening).
+const ADMISSION_REFUSAL=/^Original shared-budget Native admission differs$/;
+for(const [label,value] of [['"Codex" (wrong case)','Codex'],['"claude" (not the stand-in target)','claude'],['the number 1',1],['null',null]])
+  refusedCase('a Claude stage whose stand_in_for is '+label+' is refused',f=>{
+    for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.stand_in_for=value;redispatch(f,kind);}f.save();
+  },ADMISSION_REFUSAL,'claude');
+for(const [label,value] of [['"Codex"','Codex'],['"claude"','claude'],['the number 1',1],['null',null]])
+  refusedCase('a Codex stage whose stand_in_for is '+label+' is refused',f=>{
+    for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.stand_in_for=value;redispatch(f,kind);}f.save();
+  },ADMISSION_REFUSAL);
+// JSON.parse keeps a "__proto__" key as an own data property; it must never stand in for the claim.
+const protoSave=(f)=>{
+  const text=JSON.stringify(canonical(f.packet)).split('"transport":"subscription_cli"').join('"__proto__":{"stand_in_for":"codex"},"transport":"subscription_cli"')+'\n';
+  for(const kind of ['source_review','artifact_review']){
+    const one=JSON.stringify(canonical(f.packet.admissions[kind])).replace('"transport":"subscription_cli"','"__proto__":{"stand_in_for":"codex"},"transport":"subscription_cli"')+'\n';
+    f.write(join(f.attempt,kind,'dispatch.json'),one,0o600);
+  }
+  const ref=f.write(f.path,text);
+  f.write(join(f.attempt,'outcome.json'),{state:'contained-review-written',job:f.job,request_sha256:digest(f.request),clearance_ref:ref,
+    execution_mode:'contained_controller_v1',retry_forbidden:true,public_egress_allowed:false},0o600);
+};
+refusedCase('a Codex stage carrying a __proto__ key in its usage record is refused',f=>{protoSave(f);},ADMISSION_REFUSAL);
+refusedCase('a Claude stage whose stand_in_for is present only as a __proto__ key is refused',f=>{
+  for(const kind of ['source_review','artifact_review'])delete f.packet.admissions[kind].usage.stand_in_for;protoSave(f);
+},ADMISSION_REFUSAL,'claude');
+for(const system of ['codex','claude'])
+  refusedCase('a '+system+' stage with credit usage allowed is refused',f=>{
+    for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.credit_usage_allowed=true;redispatch(f,kind);}f.save();
+  },ADMISSION_REFUSAL,system);
+refusedCase('a Codex content stage backed by a Claude usage row is refused',f=>{
+  for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.provider='claude';redispatch(f,kind);}f.save();
+},ADMISSION_REFUSAL);
+refusedCase('a Claude content stage backed by a Codex usage row is refused',f=>{
+  for(const kind of ['source_review','artifact_review']){f.packet.admissions[kind].usage.provider='codex';delete f.packet.admissions[kind].usage.stand_in_for;redispatch(f,kind);}f.save();
+},ADMISSION_REFUSAL,'claude');
+
+// Tick runtime copy: every shape other than <pin checkout>.tick-runtimes/<40 lower-case hex>/<publisher> is refused.
+const PUB_REL=join('scripts','mac','brain-proposal-pr.mjs'),HEX40='a'.repeat(40);
+const copyRefusal=/^Current publisher is not selected$/;
+for(const [name,place] of [
+  ['a look-alike runtime root', home=>join(home,'Hub.tick-runtimes-x',HEX40,PUB_REL)],
+  ['a prefix-extended checkout name', home=>join(home,'Hub2.tick-runtimes',HEX40,PUB_REL)],
+  ['a runtime root beside another directory', home=>join(home,'nested','Hub.tick-runtimes',HEX40,PUB_REL)],
+  ['a different relative path', home=>join(home,'Hub.tick-runtimes',HEX40,'scripts','brain-proposal-pr.mjs')],
+  ['a nested checkout under the version directory', home=>join(home,'Hub.tick-runtimes',HEX40,'Hub',PUB_REL)],
+  ['a nested runtime root', home=>join(home,'Hub.tick-runtimes',HEX40,'Hub.tick-runtimes',HEX40,PUB_REL)],
+  ['a 41-character version', home=>join(home,'Hub.tick-runtimes','a'.repeat(41),PUB_REL)],
+  ['an upper-case version', home=>join(home,'Hub.tick-runtimes','A'.repeat(40),PUB_REL)],
+  ['a non-hex version', home=>join(home,'Hub.tick-runtimes','g'.repeat(40),PUB_REL)]])
+  checkCase(name+' is refused',f=>{
+    assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+    const copyPath=place(f.home),pinPath=join(f.home,'Hub',PUB_REL);
+    for(const q of [pinPath,copyPath])fs.mkdirSync(dirname(q),{recursive:true,mode:0o700});
+    const pin=f.write(pinPath,'// synthetic selected publisher'),copy=f.write(copyPath,'// synthetic selected publisher');
+    f.profile.publisher_ref=pin;f.profile.source_refs.push(pin);f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();
+    f.options.publisherRef=copy;
+    assert.throws(()=>f.read(),e=>{assert.match(String(e.message),copyRefusal);return true;});});
+// String shapes that resolve to the real copy on disk but are not the exact approved spelling.
+for(const [name,spell] of [
+  ['a dot-dot version segment',(p,d)=>d+sep+HEX40+sep+'..'+sep+HEX40+sep+PUB_REL],
+  ['a doubled separator',(p,d)=>d+sep+HEX40+sep+sep+PUB_REL],
+  ['a trailing separator',(p)=>p+sep],
+  ['a dot segment',(p,d)=>d+sep+HEX40+sep+'.'+sep+PUB_REL]])
+  checkCase(name+' is refused',f=>{
+    assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+    const dir=join('Hub.tick-runtimes',HEX40);runtimeCopy(f,dir);
+    f.options.publisherRef={...f.options.publisherRef,path:spell(f.options.publisherRef.path,join(f.home,'Hub.tick-runtimes'))};
+    assert.throws(()=>f.read(),e=>{assert.match(String(e.message),copyRefusal);return true;});});
+checkCase('a runtime copy with the same size but different bytes is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  runtimeCopy(f,join('Hub.tick-runtimes',HEX40),'// synthetic selected publisheR');
+  assert.throws(()=>f.read(),e=>{assert.match(String(e.message),copyRefusal);return true;});});
+checkCase('a runtime copy with a different file mode is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  runtimeCopy(f,join('Hub.tick-runtimes',HEX40));
+  const copy=f.write(f.options.publisherRef.path,'// synthetic selected publisher',0o500);f.options.publisherRef=copy;
+  assert.throws(()=>f.read(),e=>{assert.match(String(e.message),copyRefusal);return true;});});
+checkCase('a runtime copy under a symlinked version directory is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  runtimeCopy(f,join('Hub.tick-runtimes','b'.repeat(40)));
+  const real=join(f.home,'Hub.tick-runtimes','b'.repeat(40)),link=join(f.home,'Hub.tick-runtimes',HEX40);
+  fs.symlinkSync(real,link);f.options.publisherRef={...f.options.publisherRef,path:join(link,PUB_REL)};
+  assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^(Current publisher is not selected|Selected contained source custody differs|Indirect contained controller path)$/);return true;});});
+
 }
 
 async function selfTest() {
@@ -1323,7 +1666,7 @@ const fs = require("node:fs"), path = require("node:path"), crypto = require("no
 const a = process.argv.slice(2), expected = ["dir", "--redact=100", "--exit-code=2", "--no-banner", "--no-color", "--ignore-gitleaks-allow", "--config", null, "--gitleaks-ignore-path", null, "--report-format=json", "--report-path", null, null];
 const fail = (reason = "fixture contract") => { console.error("SYNTHETIC_SCANNER_REFUSAL: " + reason); process.exit(1); };
 if (a.length !== expected.length || expected.some((v,i) => v !== null && a[i] !== v)) fail();
-if (crypto.createHash("sha256").update(fs.readFileSync(a[7])).digest("hex") !== "7d0c4be43036be1e9834c920c415afabaa9998c18e12b8a7bf5c35a6f7532e85" || fs.readFileSync(a[9]).length || fs.realpathSync(a[13]) !== fs.realpathSync(path.join(process.cwd(), "export"))) fail("config, ignore or physical export path");
+if (crypto.createHash("sha256").update(fs.readFileSync(a[7])).digest("hex") !== "f8f048ee2de89e4e7932294673d66bdea4a2dafe3b6d1f6980a3df27789a9dce" || fs.readFileSync(a[9]).length || fs.realpathSync(a[13]) !== fs.realpathSync(path.join(process.cwd(), "export"))) fail("config, ignore or physical export path");
 if (Object.keys(process.env).some(k => !["LANG", "LC_ALL", "TZ"].includes(k) && !(process.platform === "darwin" && k === "__CF_USER_TEXT_ENCODING"))) fail("environment keys: " + Object.keys(process.env).sort().join(","));
 let finding = false, seen = [];
 function walk(dir, prefix = "") {
@@ -1342,7 +1685,7 @@ function walk(dir, prefix = "") {
 }
 walk(a[13]);
 const mapping = JSON.parse(fs.readFileSync(path.join(process.cwd(), "mapping.json"), "utf8"));
-if (!Array.isArray(mapping) || mapping.length !== seen.length || !mapping.every(m => /^entry-[0-9]{6}$/.test(m.name) && seen.includes(m.name)) || !["metadata/title.txt", "metadata/body.md", "metadata/commit.txt", "metadata/paths.json"].every(p => mapping.some(m => m.source === p)) || !mapping.some(m => m.source.startsWith("files/") || m.source.startsWith("deleted/"))) fail();
+if (!Array.isArray(mapping) || mapping.length !== seen.length || !mapping.every(m => /^entry-[0-9]{6}\.(?:prose|source)$/.test(m.name) && seen.includes(m.name)) || !["metadata/title.txt", "metadata/body.md", "metadata/commit.txt", "metadata/paths.json"].every(p => mapping.some(m => m.source === p)) || !mapping.some(m => m.source.startsWith("files/") || m.source.startsWith("deleted/"))) fail();
 fs.writeFileSync(a[12], JSON.stringify(finding ? [{RuleID:"github-pat", Fingerprint:"synthetic:notes.md:1"}] : []), {flag:"wx",mode:384});
 process.exit(finding ? 2 : 0);
 `);
@@ -1544,6 +1887,93 @@ process.exit(finding ? 2 : 0);
     }
     check("(security) ordinary public text remains accepted", checkPublicText(Buffer.from("A public API returns a scalar value.\n")) === "A public API returns a scalar value.\n");
     check("(security) shallow public encoding remains accepted", checkPublicText(Buffer.from("Public spacing%2520and &amp; operators.\n")) === "Public spacing%2520and &amp; operators.\n");
+    // Prose vs source (issue #2696). Wiki-link and %% apply to prose and to unknown types; the path,
+    // key and .obsidian screens apply to every file. Refusal text names the rule class only.
+    {
+      const refusalOf = (text, path) => { try { checkPublicText(Buffer.from(text), path); return null; } catch (e) { return e instanceof Refusal ? e.message : "NOT-A-REFUSAL"; } };
+      const BASE_MSG = "publication export contains private material or credential-shaped text";
+      const passes = (text, path) => refusalOf(text, path) === null;
+      const refusesWith = (text, path, rule) => refusalOf(text, path) === `${BASE_MSG} (${rule})`;
+      const pem = "-----BEGIN " + "PRIVATE KEY-----", home = "/Users/fixture/note", aws = "AKIA" + "A".repeat(16);
+      for (const f of ["a.ts", "src/b.tsx", "c.mjs", "d.cjs", "e.js", "f.jsx", "g.py", "h.sh", "i.swift", "j.kt", "K.TS", "note.test.ts"]) {
+        check(`(prose/source) nested array literal passes in source ${f}`, passes("return [[...items]];\nconst m = [[1, 2]];\nconst s = [[\"a\", \"b\"]];\n", f));
+      }
+      check("(prose/source) %% passes in .sh", passes("printf '%%s\\n' x\n", "scripts/a.sh"));
+      check("(prose/source) %% passes in .ts", passes("const f = '100%%';\n", "a.ts"));
+      check("(prose/source) %%comment%% passes in .ts", passes("// %%comment%%\n", "a.ts"));
+      check("(prose/source) [[Private note]] in a .ts comment passes (stated residual of the narrowing)", passes("// [[Private note]]\n", "a.ts"));
+      for (const f of ["a.md", "A.MD", "b.mdx", "c.txt", "x.ts.md", "docs/n.md"]) {
+        check(`(prose/source) [[Private note]] refused in prose ${f}`, refusesWith("[[Private note]]", f, "wiki-link markup in prose"));
+        check(`(prose/source) %%comment%% refused in prose ${f}`, refusesWith("%%comment%%", f, "private comment markup in prose"));
+      }
+      for (const [label, path] of [["no extension", "Makefile"], ["unknown extension", "a.unknownext"], ["binary-ish extension", "a.png"], ["json data", "a.json"], ["dotfile", ".ts"], ["trailing dot", "a."], ["no path", undefined], ["non-string path", 42], ["empty path", ""], ["null path", null], ["object path", { toString: () => "a.ts" }], ["trailing space", "a.ts "], ["encoded extension", "a.t%73"]]) {
+        check(`(prose/source) unknown type is prose, wiki-link refused: ${label}`, refusesWith("[[Private note]]", path, "wiki-link markup in prose"));
+        check(`(prose/source) unknown type is prose, %% refused: ${label}`, refusesWith("%%x%%", path, "private comment markup in prose"));
+      }
+      check("(prose/source) text with no path argument gets the full pattern", refusesWith("[[Private note]]", undefined, "wiki-link markup in prose"));
+      for (const f of ["a.ts", "a.md", "a.sh", undefined]) {
+        check(`(prose/source) home path refused in ${f}`, refusesWith(`const p = "${home}";`, f, "private path"));
+        check(`(prose/source) private key refused in ${f}`, refusesWith(`${pem}\nabc\n`, f, "credential-shaped text"));
+        check(`(prose/source) cloud key id refused in ${f}`, refusesWith(`const k = "${aws}";`, f, "credential-shaped text"));
+        check(`(prose/source) .obsidian path refused in ${f}`, refusesWith("see .obsidian/workspace.json", f, "private path"));
+        check(`(prose/source) encoded home path refused in ${f}`, refusesWith("%2FUsers%2Ffixture%2Fnote", f, "private path"));
+      }
+      for (const text of ["// [[Private note|alias]]", "// see [[Note#Heading]]", "// [[Private note | alias]]", "// [[Note # Heading]]"]) {
+        check(`(prose/source) note-link with alias or heading refused even in source: ${text}`, refusesWith(text, "a.ts", "note-link markup in source"));
+      }
+      for (const text of ["if [[ -n \"$a\" ]]; then", "[[a, b], [c]]", "const t: [[number]] = [[1]];", "const m = [[0, 1], [1, 0]]; // 50%"]) {
+        check(`(prose/source) ordinary code with [[ passes in source: ${text}`, passes(text, "a.ts"));
+      }
+      check("(prose/source) known conservative false positive: [[x | y]] with spaces and no code punctuation is refused in source", refusesWith("type T = [[x | y]];", "a.ts", "note-link markup in source"));
+      check("(prose/source) a refusal never echoes the matched text or path", ![refusalOf("[[Private note]]", "secret-dir/x.md"), refusalOf(home, "secret-dir/x.ts"), refusalOf(pem, "secret-dir/x.ts")].some((m) => /Private note|secret-dir|fixture|BEGIN/.test(m ?? "")));
+      check("(prose/source) refusal keeps the old message as its prefix", (refusalOf("[[Private note]]", "a.md") ?? "").startsWith(BASE_MSG));
+      check("(prose/source) isSourcePath: last extension must be source and no inner extension may be prose", isSourcePath("note.ts") && isSourcePath("a.test.ts") && isSourcePath("a.b.c.py") && !isSourcePath("note.md.ts") && !isSourcePath("docs/notes.md.ts") && !isSourcePath("x.txt.py") && !isSourcePath("x.MDX.sh") && !isSourcePath("x.mdx.y.ts") && !isSourcePath("x.ts.md") && !isSourcePath("a") && !isSourcePath(".ts") && !isSourcePath(undefined));
+      // The committed-export path screens each file by its own path; title, body, commit and path list get the full pattern.
+      const ce = join(root, "ce-repo");
+      scratchGitOk(root, ["init", "-q", "-b", BASE, ce]);
+      mkdirSync(join(ce, "src"), { recursive: true });
+      mkdirSync(join(ce, "docs"), { recursive: true });
+      writeFileSync(join(ce, "docs/seed.md"), "seed\n");
+      scratchGitOk(ce, ["add", "-A"]); scratchGitOk(ce, ["commit", "-q", "-m", "seed"]);
+      const ceBase = scratchGitOk(ce, ["rev-parse", "HEAD"]).trim();
+      const exportOf = (name, content, title = "Synthetic public title", body = "Synthetic body") => {
+        mkdirSync(dirname(join(ce, name)), { recursive: true });
+        writeFileSync(join(ce, name), content);
+        scratchGitOk(ce, ["add", "-A"]); scratchGitOk(ce, ["commit", "-q", "-m", "change"]);
+        try { return { ok: committedExport(ce, ceBase, [name], title, body) }; }
+        catch (e) { return { refusal: e instanceof Refusal ? e.message : "NOT-A-REFUSAL" }; }
+        finally { scratchGitOk(ce, ["reset", "-q", "--hard", ceBase]); }
+      };
+      check("(prose/source) committed export: nested array in a .ts file is accepted", !!exportOf("src/nested.ts", "export const f = (items: number[]) => { return [[...items]]; };\nexport const m = [[1, 2]];\n").ok);
+      check("(prose/source) committed export: [[Private note]] in a .md file is refused", exportOf("docs/n.md", "[[Private note]]\n").refusal === `${BASE_MSG} (wiki-link markup in prose)`);
+      check("(prose/source) committed export: home path in a .ts file is refused", exportOf("src/p.ts", `const p = "${home}";\n`).refusal === `${BASE_MSG} (private path)`);
+      check("(prose/source) committed export: private key in a .ts file is refused", exportOf("src/k.ts", `// ${pem}\n`).refusal === `${BASE_MSG} (credential-shaped text)`);
+      check("(prose/source) committed export: [[Private note]] in the PR title is refused", exportOf("src/t.ts", "export {};\n", "[[Private note]]").refusal === `${BASE_MSG} (wiki-link markup in prose)`);
+      check("(prose/source) committed export: [[Private note]] in the PR body is refused", exportOf("src/b.ts", "export {};\n", "Synthetic public title", "see [[Private note]]").refusal === `${BASE_MSG} (wiki-link markup in prose)`);
+      check("(prose/source) committed export: %% in the PR body is refused", exportOf("src/c.ts", "export {};\n", "Synthetic public title", "a %%x%% b").refusal === `${BASE_MSG} (private comment markup in prose)`);
+      check("(prose/source) committed export: file with no extension is screened as prose", exportOf("docs/NOTES", "[[Private note]]\n").refusal === `${BASE_MSG} (wiki-link markup in prose)`);
+      // Scanner entry names carry the kind, never the real path (issue #2696). The toml skips wiki-link and %% only for .source.
+      {
+        const kinds = (name, content) => Object.fromEntries((exportOf(name, content).ok?.exports ?? []).map((e) => [e.source, e.name]));
+        const k = kinds("src/kind.ts", "export const m = [[1, 2]];\n"), q = kinds("docs/kind.md", "plain\n"), u = kinds("docs/NOTES", "plain\n");
+        check("(scanner-kind) a known source file is written as an opaque .source entry", /^entry-[0-9]{6}\.source$/.test(k["files/src/kind.ts"] ?? ""));
+        check("(scanner-kind) a prose file is written as an opaque .prose entry", /^entry-[0-9]{6}\.prose$/.test(q["files/docs/kind.md"] ?? ""));
+        check("(scanner-kind) a file of unknown type is written as .prose", /^entry-[0-9]{6}\.prose$/.test(u["files/docs/NOTES"] ?? ""));
+        check("(scanner-kind) title, body, commit and path list are written as .prose", ["metadata/title.txt", "metadata/body.md", "metadata/commit.txt", "metadata/paths.json"].every((m) => /^entry-[0-9]{6}\.prose$/.test(k[m] ?? "")));
+        check("(scanner-kind) entry names reveal nothing about the real path", Object.values(k).every((n) => { const stem = n.replace(/\.(?:source|prose)$/, ""); return !/kind|src|docs/.test(stem) && !/ts$/.test(stem) && !/\.(?:ts|md)$/.test(n); }));
+        const del = (() => { try { mkdirSync(join(ce, "src"), { recursive: true }); writeFileSync(join(ce, "src/gone.ts"), "[[1]]\n"); scratchGitOk(ce, ["add", "-A"]); scratchGitOk(ce, ["commit", "-q", "-m", "x"]); const b2 = scratchGitOk(ce, ["rev-parse", "HEAD"]).trim(); scratchGitOk(ce, ["rm", "-q", "src/gone.ts"]); scratchGitOk(ce, ["commit", "-q", "-m", "del"]); return committedExport(ce, b2, ["src/gone.ts"], "t", "b").exports; } catch { return []; } finally { scratchGitOk(ce, ["reset", "-q", "--hard", ceBase]); } })();
+        check("(scanner-kind) a deleted path record is written as .prose, even for a source path", del.length > 0 && del.filter((e) => e.source.startsWith("deleted/")).every((e) => e.name.endsWith(".prose")));
+        check("(scanner-kind) every qualification case names its kind and the required shapes exist", ["prose-entry-wikilink", "prose-entry-comment", "unsuffixed-entry-wikilink", "source-entry-nested-array", "source-entry-comment-signature", "source-entry-obsidian", "source-entry-home-path", "source-entry-cloud-key", "source-entry-private-key"].every((n) => PRIVATE_SCANNER_CASES[n]) && PRIVATE_SCANNER_CASES["source-entry-nested-array"].file.endsWith(".source") && PRIVATE_SCANNER_CASES["unsuffixed-entry-wikilink"].file === "entry-000001");
+        check("(scanner-kind) the fixed toml carries the source note-link rule and the vault-markup regex verbatim", (() => {
+          const t = readFileSync(join(REPO, "scripts/mac/publication-gitleaks.toml"), "utf8");
+          const block = (id) => t.split("[[rules]]").find((b) => b.includes(`id = "${id}"\n`)) ?? "";
+          return block("publication-source-note-link").includes(`regex = '''${SOURCE_NOTE_LINK.source}'''`) &&
+            block("publication-source-note-link").includes(`path = '''(?:^|[/\\\\])entry-[0-9]{6}\\.source$'''`) &&
+            block("publication-vault-markup").includes(`regex = '''(?i)(?:${PRIVATE_WIKILINK.source}|${PRIVATE_VAULT_COMMENT.source})'''`);
+        })());
+        check("(scanner-kind) the fixed toml exempts only an exact .source entry name and keeps .obsidian for all", (() => { const t = readFileSync(join(REPO, "scripts/mac/publication-gitleaks.toml"), "utf8"); const allow = [...t.matchAll(/^paths = \[(.*)\]$/gm)].map((m) => m[1]); return allow.length === 1 && allow[0].includes("entry-[0-9]{6}\\.source$") && !allow[0].includes("prose") && /id = "publication-vault-path"\ndescription = "[^"]*"\nregex = '''\(\?i\)\\\.obsidian/.test(t); })());
+      }
+    }
     const origin = join(root, "origin.git"), repo = join(root, "repo"), seed = join(root, "seed");
     scratchGitOk(root, ["init", "-q", "--bare", origin]);
     scratchGitOk(root, ["init", "-q", "-b", BASE, seed]);
@@ -1869,7 +2299,7 @@ process.exit(finding ? 2 : 0);
     const sshEnv = { ...process.env, HOME: sshHome, USERPROFILE: sshHome, XDG_CONFIG_HOME: join(sshHome, ".config") };
     for (const key of ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_SSH_COMMAND", "GIT_SSH", "SSH_ASKPASS"]) delete sshEnv[key];
     const sshProbe = spawnSync(process.execPath, ["--input-type=module", "-e",
-      'import {pathToFileURL} from "node:url"; const {run}=await import(pathToFileURL(process.argv[2])); try { await run({job:"jcallerhome",db:process.argv[3],repo:process.argv[4],publish:true,log:()=>{}}); process.exitCode=98; } catch(e) { if(e.constructor.name!=="Refusal") { console.error(e.message); process.exitCode=97; } else console.log("BOUNDARY_REFUSED"); }',
+      'import {pathToFileURL} from "node:url"; const {run}=await import(pathToFileURL(process.argv[2])); try { await run({job:"jcallerhome",db:process.argv[3],repo:process.argv[4],publish:true,log:()=>{}}); process.exitCode=98; } catch(e) { if(!["Refusal","FixedRefusal"].includes(e.constructor.name)) { console.error(e.message); process.exitCode=97; } else console.log("BOUNDARY_REFUSED"); }',
       "synthetic-import-probe-not-a-module", fileURLToPath(import.meta.url), db, canonical], { env: sshEnv, encoding: "utf8", timeout: 30000 });
     if (sshProbe.status !== 0 || existsSync(sshMarker)) console.error("Synthetic SSH boundary: " + JSON.stringify({ status: sshProbe.status, marker_executed: existsSync(sshMarker), import_refused: sshProbe.stdout.trim() === "BOUNDARY_REFUSED", timed_out: !!sshProbe.error }));
     check("(security) production publish refuses before caller HOME can execute SSH", sshProbe.status === 0 && sshProbe.stdout.trim() === "BOUNDARY_REFUSED" && !existsSync(sshMarker));
@@ -2073,6 +2503,10 @@ fs.unlinkSync("synthetic-history-secret.txt"); git("add","-u","--","synthetic-hi
       prepareCLI.status === 0 && prepareCLI.stdout.split("\n").includes("junreviewed") && !prepareCLI.stdout.includes("jcancel"));
     const listed = await listReview(db);
     check("(*) --list-review names every review build with a worktree and no queued job", listed.includes("jdocs") && listed.includes("jagents") && listed.includes("jempty") && !listed.includes("jqueued"));
+    {
+      const lr = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--list-review", "--not-before", "2026-11-06T16:40:00Z", "--db", db], { encoding: "utf8", timeout: 30000 });
+      check("(list-review) stderr names a job and a reason but never a path", lr.status === 0 && lr.stderr.includes("withheld ") && !lr.stderr.includes(root) && !lr.stderr.includes(tmpdir()) && !/(?:^|[\s'"(])(?:\/|~\/|\.\.?\/)[^\s]*\//.test(lr.stderr.replace(/withheld [A-Za-z0-9_-]+: /g, "")));
+    }
     // (6) publish with a stubbed gh
     const bin = join(root, "bin"), ghLog = join(root, "gh.log"), ghBody = join(root, "actual-gh-body.md"), ghContext = join(root, "gh-context.json"), ghReply = join(root, "gh-reply.txt");
     mkdirSync(bin);
@@ -2142,6 +2576,14 @@ console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
     catch (e) { staleBlocked = e instanceof Refusal; }
     check("(privacy) changed artifact invalidates prior privacy clearance before push", staleBlocked && scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jstaleprivacy"]) === "");
     check("(privacy) automatic selection checks current worker patch before remote preflight", !(await listReview(db, { notBefore: "2026-11-06T16:40:00Z" })).includes("jstaleprivacy"));
+    {
+      const held = [];
+      await listReview(db, { notBefore: "2026-11-06T16:40:00Z", withheld: held });
+      check("(list-review) a withheld job carries only a fixed literal reason",
+        held.length > 0 && held.every(([id, why]) => /^[A-Za-z0-9_-]+$/.test(id) && (why === WITHHELD_UNNAMED || why.startsWith("contained source/privacy clearance is unavailable or unqualified") ||
+          ["clearance does not match the current job or publisher", "job worktree is missing", "worktree owner differs from the cleared worker",
+           "worktree head differs from the cleared head", "worktree patch differs from the cleared patch"].includes(why))));
+    }
     const metadata = await run({ job: "jmetadata", db, repo, log: quiet });
     const actualMetadataText = [metadata.publicationMetadata.title, metadata.publicationMetadata.body,
       scratchGitOk(repo, ["show", "-s", "--format=%B", metadata.publishedHead])].join("\n");
@@ -2182,7 +2624,10 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     }
     else if (a.includes("--list-review")) {
       if (a.includes("--not-before") && !opt("--not-before")) refuse("--not-before requires a timezone-bearing timestamp");
-      for (const id of await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before") })) console.log(id);
+      const withheld = [];
+      for (const id of await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld })) console.log(id);
+      // stdout stays the id list the tick parses; the reason a fresh job is withheld goes to stderr.
+      for (const [id, why] of withheld) console.error(`withheld ${id}: ${why}`);
     }
     else if (a.includes("--not-before")) refuse("--not-before applies only to the read-only listing actions");
     else await run({ job: opt("--job"), db: opt("--db") ?? DEFAULT_DB, publish: a.includes("--publish") });

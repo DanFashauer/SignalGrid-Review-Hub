@@ -201,7 +201,7 @@ test("a startingCommit that is not an ancestor of mainline refuses; an unverifia
 });
 
 test("control characters anywhere refuse, in values and in keys", () => {
-  const r = mk(); r.task.body = "fine\u202Etxt"; refused(seal(r), "control-characters-or-non-data");
+  const r = mk(); r.task.body = "fine\u202etxt"; refused(seal(r), "control-characters-or-non-data");
   refused({ ...mk(), ["x\u0000"]: 1 }, "control-characters-or-non-data");
   const n = mk(); n.task.priority = Infinity; refused(n, "control-characters-or-non-data");
 });
@@ -304,7 +304,6 @@ test("B1: foreign files in the delivery or the merge, a later rewrite, a second 
   fx = repo();
   const q = macHandoff(fx, 7);
   const file = join(fx.dir, q.path);
-  writeFileSync(file, readFileSync(file, "utf8").replace(`"sentAt": "`, `"sentAt": "`)); // no-op, then a real rewrite:
   const env = JSON.parse(readFileSync(file, "utf8")); env.sentAt = "2026-11-28T00:00:00.000Z";
   writeFileSync(file, `${JSON.stringify(env, null, 2)}\n`);
   git(fx.dir, ["add", "."]); git(fx.dir, ["commit", "-q", "-m", "rewrite"]); fx.publish();

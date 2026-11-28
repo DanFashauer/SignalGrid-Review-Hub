@@ -791,7 +791,7 @@ function selfTest() {
   // is that this derivation is read from the tree, not hand-maintained. ──
   // DR-054 sweep #7: EACCES must throw at both read sites; ENOENT must stay a skip.
   const thrower = (code) => () => { throw Object.assign(new Error(`${code}: synthetic`), { code }); };
-  const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+  const throws = (fn) => { try { fn(); return false; } catch (e) { return /present but unreadable/.test(String(e && e.message)); } };
   checks.push(["liveSelfSkipping: an EACCES proof script THROWS, never reads as non-skipping", throws(() => liveSelfSkipping(repo, thrower("EACCES")))]);
   // ONE unreadable proof among readable ones must throw (a `length > 1` threshold fails),
   // and a non-EACCES code must too (a narrowed `=== "EACCES"` fails).

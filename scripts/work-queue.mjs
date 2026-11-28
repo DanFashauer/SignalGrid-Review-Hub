@@ -68,7 +68,7 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
-import { offerFor, issueTaskSha256 } from "./lib/cloud-handoff.mjs";
+import { offerFor, issueTaskSha256, parseHandoffText } from "./lib/cloud-handoff.mjs";
 import JobState from "./mac/local-brain/job-state.mjs";
 
 const REPO = process.env.SIGNALGRID_REPO ?? "DanFashauer/SignalGrid-Review-Hub";
@@ -403,8 +403,8 @@ export function readQueue(tasks, forge, now = Date.now()) {
 
 /**
  * Discover public Cloud issue leads without adding them to the claimable task list.
- * `handoffs` is { byIssue: Map<issueNumber, { record } | { unreadable: true }>, mainlineHas(sha) } (#2735). A lead is
- * OFFERED only when its handoff validates exactly (scripts/lib/cloud-handoff.mjs); every other lead is listed in
+ * `handoffs` is { byIssue: Map<issueNumber, entry[]>, mainlineHas(sha) } (#2735), read ONLY from mainline lane mail
+ * by loadMainlineHandoffs. A lead is OFFERED only when exactly one handoff validates (scripts/lib/cloud-handoff.mjs); every other lead is listed in
  * `notOffered` with a fixed token. No label and no text is read as authority; `candidates` keeps its shape.
  */
 export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.now(), handoffs = undefined) {
@@ -451,7 +451,7 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
   for (const c of candidates) {
     const entry = handoffs?.byIssue?.get(c.issue);
     const ctx = { repository: REPO, issue: { number: c.issue, taskSha256: revisions.get(c.issue) ?? null }, mainlineHas: handoffs?.mainlineHas };
-    const o = offerFor({ state: c.state, handoff: entry, ctx });
+    const o = offerFor({ state: c.state, handoffs: entry, ctx });
     if (o.offered) offers.push({ id: c.id, issue: c.issue, handoffId: o.handoffId, reason: o.reason, claim: `node scripts/work-queue.mjs claim --lane cloud-claude --task ${c.id}` });
     else notOffered.push({ id: c.id, issue: c.issue, token: o.token });
   }
@@ -1087,24 +1087,67 @@ function selfTest() {
   return pass === res.length;
 }
 
-/** The handoff files for the issues in a snapshot: <dir>/issue-<N>.json. A file that is missing is absent; one that cannot be read or parsed is { unreadable }. */
-export function loadHandoffs(dir, snapshot, { git = (args) => spawnSync("git", args, { encoding: "utf8", cwd: ROOT }) } = {}) {
-  if (typeof dir !== "string" || !dir || dir.startsWith("--") || !existsSync(dir)) return null;
+const MAINLINE_REF = `refs/remotes/origin/${BASE}`;
+const HANDOFF_FILE = /^mac-cloud-handoff-issue-([1-9][0-9]{0,8})(?:-rev-[0-9a-f]{8})?\.json$/;
+const MAIL_DIR = "artifacts/lane-messages";
+
+/**
+ * Handoffs, read ONLY from the mainline ref (never the working tree, never a free directory) and only when the
+ * file was ADDED by a Mac-lane delivery commit (scripts/lane-deliver.mjs writes "Lane mail (mac): ..."). Anything
+ * else is { unprovenanced: true }. This is what the repository can establish: mainline is protected, so an
+ * unreviewed cloud-lane commit cannot put a file there, but a hand-written commit subject on a merged PR is not
+ * proof of the Mac; that limit is stated in docs/LANE_COORDINATION.md, not hidden.
+ * Returns { byIssue: Map<number, entry[]>, mainlineHas(sha) }, or null when mainline cannot be read at all.
+ */
+export function loadMainlineHandoffs({ git = (args) => spawnSync("git", args, { encoding: "utf8", cwd: ROOT, maxBuffer: 16 << 20 }) } = {}) {
+  const ls = git(["ls-tree", "--name-only", MAINLINE_REF, `${MAIL_DIR}/`]);
+  if (ls.status !== 0 || typeof ls.stdout !== "string") return null;
   const byIssue = new Map();
-  for (const issue of Array.isArray(snapshot?.issues) ? snapshot.issues : []) {
-    if (!Number.isSafeInteger(issue?.number)) continue;
-    const file = join(dir, `issue-${issue.number}.json`);
-    if (!existsSync(file)) continue;
-    try { byIssue.set(issue.number, { record: JSON.parse(readFileSync(file, "utf8")) }); } catch { byIssue.set(issue.number, { unreadable: true }); }
+  const add = (n, e) => byIssue.set(n, [...(byIssue.get(n) ?? []), e]);
+  for (const path of ls.stdout.split("\n")) {
+    const m = HANDOFF_FILE.exec(path.slice(MAIL_DIR.length + 1));
+    if (!m) continue;
+    const n = Number(m[1]);
+    const show = git(["show", `${MAINLINE_REF}:${path}`]);
+    if (show.status !== 0 || typeof show.stdout !== "string" || show.stdout.length > 64 * 1024) { add(n, { unreadable: true }); continue; }
+    let msg;
+    try { msg = JSON.parse(show.stdout); } catch { add(n, { unreadable: true }); continue; }
+    const record = parseHandoffText(msg?.body);
+    if (record === null || msg?.from !== "mac" || msg?.to !== "cloud" || typeof msg?.subject !== "string"
+      || !msg.subject.startsWith(`cloud-handoff issue:${n}`)) { add(n, { unreadable: true }); continue; }
+    const log = git(["log", "--diff-filter=A", "--format=%s%x1f%b%x1e", MAINLINE_REF, "--", path]);
+    const adds = log.status === 0 && typeof log.stdout === "string" ? log.stdout.split("\x1e").filter((x) => x.trim()) : [];
+    const [subject = "", body = ""] = (adds[0] ?? "").trim().split("\x1f");
+    if (adds.length !== 1 || !subject.startsWith("Lane mail (mac): ") || !body.includes("Submitted by scripts/lane-deliver.mjs")) { add(n, { unprovenanced: true }); continue; }
+    add(n, { record });
   }
   // Ancestry of the CURRENT mainline ref. Exit 0 = ancestor, 1 = not; anything else throws, which the validator reads as unverifiable.
   const mainlineHas = (sha) => {
-    const r = git(["merge-base", "--is-ancestor", sha, `refs/remotes/origin/${BASE}`]);
+    const r = git(["merge-base", "--is-ancestor", sha, MAINLINE_REF]);
     if (r.status === 0) return true;
     if (r.status === 1) return false;
     throw new Error("could not read mainline ancestry");
   };
   return { byIssue, mainlineHas };
+}
+
+/**
+ * The claim-time check for `issue:N` (#2735): the handoff is re-read from mainline and validated against the issue AS
+ * IT IS NOW; earlier intake output is never trusted. `getIssue(n)` returns the live issue row.
+ * Returns { ok: true, task } (a one-task queue) or { ok: false, why }.
+ */
+export function resolveIssueTask({ issue, getIssue, handoffs }) {
+  if (!Number.isSafeInteger(issue) || issue < 1) return { ok: false, why: "not an issue number" };
+  if (!handoffs) return { ok: false, why: "mainline handoffs could not be read; not claiming" };
+  let row;
+  try { row = getIssue(issue); } catch { return { ok: false, why: "could not read the issue; not claiming" }; }
+  if (!row || row.number !== issue || row.state !== "open" || Object.hasOwn(row, "pull_request")) return { ok: false, why: "the issue is not an open issue" };
+  const o = offerFor({
+    state: "needs-explicit-handoff", handoffs: handoffs.byIssue.get(issue),
+    ctx: { repository: REPO, issue: { number: issue, taskSha256: issueTaskSha256(row) }, mainlineHas: handoffs.mainlineHas },
+  });
+  if (!o.offered) return { ok: false, why: `no valid handoff for issue:${issue} (${o.token})` };
+  return { ok: true, task: { id: `issue:${issue}`, kind: "cloud-handoff", priority: 50, title: typeof row.title === "string" ? row.title.slice(0, 200) : "", handoffId: o.handoffId } };
 }
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
@@ -1124,9 +1167,13 @@ async function main(argv) {
     let snapshot;
     try { snapshot = JSON.parse(readFileSync(path, "utf8")); }
     catch { console.error("work-queue: could not read the issue snapshot as JSON"); return 2; }
-    const dir = arg(argv, "--handoffs");
-    const handoffs = dir === undefined ? undefined : loadHandoffs(dir, snapshot);
-    if (handoffs === null) { console.error("work-queue: --handoffs needs a readable directory"); return 2; }
+    // --handoffs takes no directory: handoffs come from mainline lane mail only. Any value is refused.
+    let handoffs;
+    if (argv.includes("--handoffs")) {
+      if (arg(argv, "--handoffs") !== "mainline") { console.error("work-queue: --handoffs mainline is the only form (handoffs are read from mainline lane mail, never a directory)"); return 2; }
+      handoffs = loadMainlineHandoffs();
+      if (handoffs === null) { console.error("work-queue: could not read mainline; offering nothing"); return 2; }
+    }
     const result = inspectCloudIssueIntake(snapshot, ghForge, Date.now(), handoffs);
     console.log(JSON.stringify(result, null, 2));
     return result.ok ? 0 : 1;
@@ -1142,6 +1189,16 @@ async function main(argv) {
   if (cmd === "review") {
     const r = review({ lane, taskId: arg(argv, "--task"), pr: num(arg(argv, "--pr")), headSha: arg(argv, "--head") ?? null });
     console.log(JSON.stringify(r)); return r.ok ? 0 : 3;
+  }
+  const issueTask = cmd === "claim" && /^issue:[1-9][0-9]{0,8}$/.test(arg(argv, "--task") ?? "");
+  if (issueTask) {
+    if (lane !== "cloud-claude") { console.error("work-queue: issue:N tasks are claimed by the cloud-claude lane only"); return 3; }
+    const n = Number(arg(argv, "--task").slice(6));
+    const resolved = resolveIssueTask({ issue: n, handoffs: loadMainlineHandoffs(), getIssue: (i) => gh([`repos/${REPO}/issues/${i}`]) });
+    if (!resolved.ok) { console.log(JSON.stringify(resolved)); return 3; }
+    const r = claim({ tasks: [resolved.task], lane, taskId: resolved.task.id, model: arg(argv, "--model") ?? null, leaseMin: arg(argv, "--lease-min") });
+    console.log(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim, claimSha: r.claimSha } : r));
+    return r.ok ? 0 : 3;
   }
   const tasks = await loadTasks();
   if (cmd === "list") {

@@ -16,6 +16,8 @@
 import { createHash } from "node:crypto";
 
 export const SCHEMA_VERSION = 1;
+/** A handoff text larger than this is refused unread. */
+export const MAX_HANDOFF_BYTES = 16 * 1024;
 /** The closed vocabulary for why the brain handed the task up. Nothing outside it is a reason. */
 export const REASONS = Object.freeze(["not-local-publishable", "source-over-limit", "third-attempt", "no-capacity"]);
 /** The closed vocabulary for why a cloud worker released a claim. */
@@ -57,7 +59,7 @@ function ownData(v) {
 function hasUnsafe(v, depth = 0) {
   if (depth > 4) return true;
   if (typeof v === "string") return UNSAFE_TEST.test(v);
-  if (v === null || typeof v === "number" || typeof v === "boolean") return false;
+  if (v === null || v === undefined || typeof v === "number" || typeof v === "boolean") return false;
   const d = ownData(v);
   if (d === null) return true;
   return Object.keys(d).some((k) => UNSAFE_TEST.test(k) || hasUnsafe(d[k], depth + 1));
@@ -87,16 +89,35 @@ export function issueTaskSha256(issue) {
 }
 
 /**
- * buildHandoff({ repository, taskId, taskSha256, startingCommit, routeSha256, reason })
- * -> the record. The original attempt is always a RELEASED one (a handoff is only built for a released attempt;
- * a privacy-reject, retry-forbidden or readback-only attempt has no builder). The builder does not validate: a
- * bad input produces a record that validateHandoff then refuses, so there is one place that decides.
+ * buildHandoff({ repository, taskId, taskSha256, startingCommit, routeSha256, reason, attempt })
+ * -> the record. `attempt` is the ORIGINAL ATTEMPT RECORD ({ disposition, privacyReject, retryForbidden,
+ * readbackOnly }) and is read from the caller, never assumed: a privacy-reject, retry-forbidden or readback-only
+ * attempt builds a record that validateHandoff refuses. The builder does not validate; there is one place that decides.
  */
-export function buildHandoff({ repository, taskId, taskSha256, startingCommit, routeSha256, reason } = {}) {
+export function buildHandoff({ repository, taskId, taskSha256, startingCommit, routeSha256, reason, attempt } = {}) {
   const binding = { repository, taskId, taskSha256, startingCommit, routeSha256 };
-  const originalAttempt = { disposition: "released", privacyReject: false, retryForbidden: false, readbackOnly: false };
+  const a = attempt && typeof attempt === "object" ? attempt : {};
+  const originalAttempt = { disposition: a.disposition, privacyReject: a.privacyReject, retryForbidden: a.retryForbidden, readbackOnly: a.readbackOnly };
   return { schemaVersion: SCHEMA_VERSION, handoffId: handoffIdOf({ binding, reason, originalAttempt }), binding, reason, originalAttempt };
 }
+
+/** The ONE text form of a record (compact, fixed key order). */
+export const handoffText = (record) => JSON.stringify(record);
+
+/**
+ * Parse a handoff text strictly: bounded size, valid JSON, and EXACTLY the compact text JSON.stringify would write
+ * for what was parsed. A duplicate key (last-wins in JSON.parse), stray whitespace or a re-ordered key does not
+ * round-trip and refuses. Returns the parsed value or null.
+ */
+export function parseHandoffText(text) {
+  if (typeof text !== "string" || text.length === 0 || Buffer.byteLength(text, "utf8") > MAX_HANDOFF_BYTES) return null;
+  let v;
+  try { v = JSON.parse(text); } catch { return null; }
+  return JSON.stringify(v) === text ? v : null;
+}
+
+/** The lane-message subject the producer sends, and the only subject shape the consumer reads. */
+export const handoffSubject = (record) => `cloud-handoff ${record.binding.taskId} rev-${String(record.handoffId).slice(0, 8)}`;
 
 const refuse = (token) => ({ ok: false, token });
 
@@ -108,6 +129,10 @@ const refuse = (token) => ({ ok: false, token });
  * truthy non-boolean) is "unverifiable", also a refusal.
  */
 export function validateHandoff(record, ctx = {}) {
+  try { return validateInner(record, ctx); } catch { return refuse("unreadable-structure"); }
+}
+
+function validateInner(record, ctx) {
   const top = ownData(record);
   if (top === null) return refuse("not-a-record");
   if (hasUnsafe(record)) return refuse("control-characters");
@@ -161,28 +186,45 @@ export function validateHandoff(record, ctx = {}) {
  * The fixed tokens a lead can be "not offered" for. A refusal from validateHandoff is carried as
  * `handoff-refused:<token>`; the token set above is closed, so the whole string is.
  */
-export const NOT_OFFERED = Object.freeze(["no-handoff", "handoff-unreadable", "claim-held", "already-completed", "pr-exists"]);
+export const NOT_OFFERED = Object.freeze(["no-handoff", "handoff-unreadable", "handoff-not-from-mac-lane", "handoff-ambiguous", "claim-held", "already-completed", "pr-exists", "state-not-claimable"]);
+/** The ONLY lead states that can be offered. Anything else, known or not, is "state-not-claimable". */
+export const OFFERABLE_STATES = Object.freeze(["needs-qualified-handoff", "needs-explicit-handoff"]);
 
 /**
- * offerFor({ state, handoff, ctx }) -> { offered: true, handoffId, reason } | { offered: false, token }
- * `state` is the lead's claim state from the intake ("held" / "existing-pr" / "completed" / anything else is
- * unclaimed). `handoff` is { record } or { unreadable: true } or undefined (no file). Only a claim-free lead with a
- * handoff that validates EXACTLY is offered; every other path is a fixed token. Labels are not an input here.
+ * offerFor({ state, handoffs, ctx }) -> { offered: true, handoffId, reason } | { offered: false, token }
+ * `handoffs` is a list of entries for the issue: { record } | { unreadable: true } | { unprovenanced: true }.
+ * Offered only when the state is on the allow-list AND exactly one entry validates (two different valid handoffs
+ * for one issue are ambiguous and refuse). Labels are not an input here.
  */
-export function offerFor({ state, handoff, ctx } = {}) {
+export function offerFor({ state, handoffs, handoff, ctx } = {}) {
   if (state === "held") return { offered: false, token: "claim-held" };
   if (state === "completed") return { offered: false, token: "already-completed" };
   if (state === "existing-pr") return { offered: false, token: "pr-exists" };
-  if (handoff === undefined || handoff === null) return { offered: false, token: "no-handoff" };
-  if (handoff.unreadable === true || !Object.hasOwn(handoff, "record")) return { offered: false, token: "handoff-unreadable" };
-  const v = validateHandoff(handoff.record, ctx);
-  if (!v.ok) return { offered: false, token: `handoff-refused:${v.token}` };
-  return { offered: true, handoffId: v.handoff.handoffId, reason: v.handoff.reason };
+  if (!OFFERABLE_STATES.includes(state)) return { offered: false, token: "state-not-claimable" };
+  const entries = Array.isArray(handoffs) ? handoffs : handoff === undefined || handoff === null ? [] : [handoff];
+  if (entries.length === 0) return { offered: false, token: "no-handoff" };
+  const valid = [];
+  let last = null;
+  for (const e of entries) {
+    if (!e || typeof e !== "object") { last = { offered: false, token: "handoff-unreadable" }; continue; }
+    if (e.unprovenanced === true) { last = { offered: false, token: "handoff-not-from-mac-lane" }; continue; }
+    if (e.unreadable === true || !Object.hasOwn(e, "record")) { last = { offered: false, token: "handoff-unreadable" }; continue; }
+    const v = validateHandoff(e.record, ctx);
+    if (v.ok) valid.push(v.handoff); else last = { offered: false, token: `handoff-refused:${v.token}` };
+  }
+  if (valid.length > 1) return { offered: false, token: "handoff-ambiguous" };
+  if (valid.length === 1) return { offered: true, handoffId: valid[0].handoffId, reason: valid[0].reason };
+  return last;
 }
 
 // ── formatters (pure; nothing is posted) ─────────────────────────────────────
 
 function fail(msg) { throw new TypeError(msg); }
+const str = (v) => (typeof v === "string" ? v : "");
+const instantOk = (v) => {
+  if (typeof v !== "string" || !INSTANT.test(v)) return false;
+  try { return new Date(v).toISOString() === v.replace("Z", ".000Z"); } catch { return false; }
+};
 
 /**
  * The claim-comment MIRROR. A comment is a display of the git-ref claim, never authority. Every field is
@@ -190,12 +232,12 @@ function fail(msg) { throw new TypeError(msg); }
  */
 export function formatClaimComment({ issue, claimSha, handoffId, taskSha256, base, session, leaseEnd } = {}) {
   if (!Number.isSafeInteger(issue) || issue < 1) fail("issue must be a positive integer");
-  if (!HEX40.test(String(claimSha))) fail("claimSha must be 40 lowercase hex");
-  if (!HEX64.test(String(handoffId))) fail("handoffId must be 64 lowercase hex");
-  if (!HEX64.test(String(taskSha256))) fail("taskSha256 must be 64 lowercase hex");
-  if (!HEX40.test(String(base))) fail("base must be 40 lowercase hex");
+  if (!HEX40.test(str(claimSha))) fail("claimSha must be 40 lowercase hex");
+  if (!HEX64.test(str(handoffId))) fail("handoffId must be 64 lowercase hex");
+  if (!HEX64.test(str(taskSha256))) fail("taskSha256 must be 64 lowercase hex");
+  if (!HEX40.test(str(base))) fail("base must be 40 lowercase hex");
   if (typeof session !== "string" || !SESSION.test(session)) fail("session must be a claude.ai/code session link");
-  if (typeof leaseEnd !== "string" || !INSTANT.test(leaseEnd)) fail("leaseEnd must be a UTC instant, YYYY-MM-DDTHH:MM:SSZ");
+  if (!instantOk(leaseEnd)) fail("leaseEnd must be a real UTC instant, YYYY-MM-DDTHH:MM:SSZ");
   return `CLOUD-CLAIM issue:${issue} claim=${claimSha} handoff=${handoffId} task=${taskSha256} base=${base} session=${session} lease-end=${leaseEnd}`;
 }
 
@@ -203,7 +245,7 @@ export function formatClaimComment({ issue, claimSha, handoffId, taskSha256, bas
 export function formatResult({ issue, pr, merged } = {}) {
   if (!Number.isSafeInteger(issue) || issue < 1) fail("issue must be a positive integer");
   if (!Number.isSafeInteger(pr) || pr < 1) fail("pr must be a positive integer");
-  if (!HEX40.test(String(merged))) fail("merged must be 40 lowercase hex");
+  if (!HEX40.test(str(merged))) fail("merged must be 40 lowercase hex");
   return `RESULT issue:${issue} pr=${pr} merged=${merged}`;
 }
 
@@ -222,4 +264,10 @@ export function parseResult(line) {
 export function parseRelease(line) {
   const m = typeof line === "string" ? /^RELEASED issue:([1-9][0-9]{0,8}) reason=([a-z-]+)$/.exec(line) : null;
   return m && RELEASE_REASONS.includes(m[2]) ? { issue: Number(m[1]), reason: m[2] } : null;
+}
+export function parseClaimComment(line) {
+  const m = typeof line === "string"
+    ? /^CLOUD-CLAIM issue:([1-9][0-9]{0,8}) claim=([0-9a-f]{40}) handoff=([0-9a-f]{64}) task=([0-9a-f]{64}) base=([0-9a-f]{40}) session=(https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]{1,64}) lease-end=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$/.exec(line) : null;
+  if (!m || !instantOk(m[7])) return null;
+  return { issue: Number(m[1]), claimSha: m[2], handoffId: m[3], taskSha256: m[4], base: m[5], session: m[6], leaseEnd: m[7] };
 }

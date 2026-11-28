@@ -6,7 +6,7 @@
 //   node scripts/mac/brain-publish-reviewer.mjs --write  (--prepared <file|-> | --request … --metadata …) --clearances <dir>
 //        (--review-input <file> | --source-system S --source-decision D --source-summary T
 //                                 --artifact-system S --artifact-decision D --artifact-summary T)
-//        [--repo <path>] [--ttl-minutes N]
+//        --repo <path> [--ttl-minutes N]
 //   node scripts/mac/brain-publish-reviewer.mjs --self-test
 //
 // Run by a SEPARATE reviewer OS account: neither the publisher account nor the owner of the worker

@@ -40,7 +40,7 @@ The Mac lane (#1011, #1014) and the cloud lane built these from the same owner d
 4. **Clear** with evidence: `pnpm run hand:clear -- <id> "<what was done, with the PR/commit/sha>"`.
    "Done" without what was done does not clear. The writer and the gate both refuse an
    empty resolution.
-5. **Owner hands**: never act for the owner. Every owner hand that is OVERDUE (48h) goes
+5. **Owner hands** (DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's). A hand on the page under "Owned by the brain" is yours: `hand:take` it, decide it, and clear it with what was decided and why. A hand marked `physical: true` (under "Needs you (Dan)") is never acted for the owner: every one that is OVERDUE (48h) goes
    into ONE bundled message per `owner-comms`: what is stuck, the one thing he does,
    where. New owner hands already notify him through the issue. Do not send a second
    ping for the same hand in the same day.
@@ -95,7 +95,7 @@ names that PR.
 
 - Never clear a hand you did not resolve, or with a resolution that does not say what
   changed.
-- Never ack another lane's mail, merge the owner's decisions, or route around a
+- Never ack another lane's mail, decide a `physical: true` hand for the owner (DR-067), or route around a
   refusal to make a hand go away. Raise it, name who clears it, and leave it visible.
 - Never let a hand ride only in a chat transcript. The register and the issue are the
   record. Your transcript is not.

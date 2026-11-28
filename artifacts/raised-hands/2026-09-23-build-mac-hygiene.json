@@ -8,5 +8,6 @@
   "whoCanUnblock": "owner",
   "domain": "endpoint",
   "status": "open",
-  "routedTo": null
+  "routedTo": null,
+  "physical": true
 }

@@ -68,6 +68,7 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import { offerFor, issueTaskSha256 } from "./lib/cloud-handoff.mjs";
 import JobState from "./mac/local-brain/job-state.mjs";
 
 const REPO = process.env.SIGNALGRID_REPO ?? "DanFashauer/SignalGrid-Review-Hub";
@@ -400,14 +401,20 @@ export function readQueue(tasks, forge, now = Date.now()) {
   return out;
 }
 
-/** Discover public Cloud issue leads without adding them to the claimable task list. */
-export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.now()) {
+/**
+ * Discover public Cloud issue leads without adding them to the claimable task list.
+ * `handoffs` is { byIssue: Map<issueNumber, { record } | { unreadable: true }>, mainlineHas(sha) } (#2735). A lead is
+ * OFFERED only when its handoff validates exactly (scripts/lib/cloud-handoff.mjs); every other lead is listed in
+ * `notOffered` with a fixed token. No label and no text is read as authority; `candidates` keeps its shape.
+ */
+export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.now(), handoffs = undefined) {
   if (snapshot?.repository !== REPO || !Array.isArray(snapshot.issues)) {
     return { ok: false, why: "expected an issue snapshot for this repository" };
   }
   const repositoryUrl = `https://api.github.com/repos/${REPO}`.toLowerCase();
   const seen = new Set();
   const leads = [];
+  const revisions = new Map();
   for (const issue of snapshot.issues) {
     if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || seen.has(issue.number)
       || !["open", "closed"].includes(issue.state) || !Array.isArray(issue.labels)) {
@@ -424,8 +431,9 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
     if (issue.state !== "open" || Object.hasOwn(issue, "pull_request")) continue;
     const labels = new Set(issue.labels.map(({ name }) => name));
     const signal = labels.has("cloud:build") ? "cloud:build"
-      : labels.has("brain:ready") && labels.has("brain:attempt-3") ? "brain:ready+brain:attempt-3" : null;
-    if (signal) leads.push({ id: `issue:${issue.number}`, issue: issue.number, signal });
+      : labels.has("brain:ready") && labels.has("brain:attempt-3") ? "brain:ready+brain:attempt-3"
+        : handoffs?.byIssue?.has(issue.number) ? "handoff" : null;
+    if (signal) { leads.push({ id: `issue:${issue.number}`, issue: issue.number, signal }); revisions.set(issue.number, issueTaskSha256(issue)); }
   }
   leads.sort((a, b) => a.issue - b.issue);
   const queue = readQueue(leads, forge, now);
@@ -439,7 +447,15 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
     else state = signal === "cloud:build" ? "needs-qualified-handoff" : "needs-explicit-handoff";
     return { id, issue, signal, state, pr, stale };
   });
-  return { ok: true, repository: REPO, candidates };
+  const offers = [], notOffered = [];
+  for (const c of candidates) {
+    const entry = handoffs?.byIssue?.get(c.issue);
+    const ctx = { repository: REPO, issue: { number: c.issue, taskSha256: revisions.get(c.issue) ?? null }, mainlineHas: handoffs?.mainlineHas };
+    const o = offerFor({ state: c.state, handoff: entry, ctx });
+    if (o.offered) offers.push({ id: c.id, issue: c.issue, handoffId: o.handoffId, reason: o.reason, claim: `node scripts/work-queue.mjs claim --lane cloud-claude --task ${c.id}` });
+    else notOffered.push({ id: c.id, issue: c.issue, token: o.token });
+  }
+  return { ok: true, repository: REPO, candidates, offers, notOffered };
 }
 
 /** After an error that is not a clean 422, find out what actually happened to the ref. */
@@ -1071,6 +1087,26 @@ function selfTest() {
   return pass === res.length;
 }
 
+/** The handoff files for the issues in a snapshot: <dir>/issue-<N>.json. A file that is missing is absent; one that cannot be read or parsed is { unreadable }. */
+export function loadHandoffs(dir, snapshot, { git = (args) => spawnSync("git", args, { encoding: "utf8", cwd: ROOT }) } = {}) {
+  if (typeof dir !== "string" || !dir || dir.startsWith("--") || !existsSync(dir)) return null;
+  const byIssue = new Map();
+  for (const issue of Array.isArray(snapshot?.issues) ? snapshot.issues : []) {
+    if (!Number.isSafeInteger(issue?.number)) continue;
+    const file = join(dir, `issue-${issue.number}.json`);
+    if (!existsSync(file)) continue;
+    try { byIssue.set(issue.number, { record: JSON.parse(readFileSync(file, "utf8")) }); } catch { byIssue.set(issue.number, { unreadable: true }); }
+  }
+  // Ancestry of the CURRENT mainline ref. Exit 0 = ancestor, 1 = not; anything else throws, which the validator reads as unverifiable.
+  const mainlineHas = (sha) => {
+    const r = git(["merge-base", "--is-ancestor", sha, `refs/remotes/origin/${BASE}`]);
+    if (r.status === 0) return true;
+    if (r.status === 1) return false;
+    throw new Error("could not read mainline ancestry");
+  };
+  return { byIssue, mainlineHas };
+}
+
 // ── CLI ───────────────────────────────────────────────────────────────────────
 function arg(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
 const num = (v) => (v === undefined ? null : Number(v));
@@ -1088,7 +1124,10 @@ async function main(argv) {
     let snapshot;
     try { snapshot = JSON.parse(readFileSync(path, "utf8")); }
     catch { console.error("work-queue: could not read the issue snapshot as JSON"); return 2; }
-    const result = inspectCloudIssueIntake(snapshot);
+    const dir = arg(argv, "--handoffs");
+    const handoffs = dir === undefined ? undefined : loadHandoffs(dir, snapshot);
+    if (handoffs === null) { console.error("work-queue: --handoffs needs a readable directory"); return 2; }
+    const result = inspectCloudIssueIntake(snapshot, ghForge, Date.now(), handoffs);
     console.log(JSON.stringify(result, null, 2));
     return result.ok ? 0 : 1;
   }

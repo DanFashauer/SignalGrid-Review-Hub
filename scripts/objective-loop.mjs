@@ -67,6 +67,8 @@
 // a second Mac routine (it is a step inside the pulse that already fires), not a merger (its output
 // rides the tick PR; DR-037 decides), and not the decision core (lib/*, /v1, native ports untouched).
 import { createHash } from "node:crypto";
+import { PHYSICAL_BLOCKER_WORDS, blockerIsPhysical, escalationPhysical, OWNER_STATEMENT_ESCALATIONS } from "./lib/physical-blockers.mjs";
+export { PHYSICAL_BLOCKER_WORDS, blockerIsPhysical };
 import { execFileSync, spawnSync } from "node:child_process";
 import { deliveryRecordDirectory, retryHead, setAsideRefusedAttempt } from "./lib/lane-attempt-store.mjs";
 import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync, mkdirSync, mkdtempSync, copyFileSync, rmSync } from "node:fs";
@@ -177,21 +179,6 @@ const AWAITING_SLOT = /^\d[\w-]*\.\s+\*\*(?:(?!\*\*).)+\*\*\s+—\s+[^.]*\.\s+(A
  *  order as statusText — which marks() and the stamp reader share, so it is not changed here. */
 const SPAN = "\uE000";
 const stripSpans = (s) => s.replace(/`[^`]*`/g, SPAN).replace(/"[^"]*"/g, SPAN).replace(/\u201c[^\u201d]*\u201d/g, SPAN);
-/**
- * DR-067: what stays with the owner is only what a session cannot physically do or grant. A parked row's blocker
- * counts as that ONLY when it names one of a CLOSED list of things, whole-word and case-insensitive; free text is
- * never read for intent, and a blocker that names none of them is the brain's (the page's default for an
- * owner-addressed item). `BLOCKED ON LAB` is a lab grant by its own marker kind. The list is the record's own
- * words: a lab, a host (VM, hosting), a pilot, a credential (secret, token, password), hardware, the owner's own
- * Terminal, a paid provider or budget (Premium), publishing under his name. Exported so a test pins it.
- */
-export const PHYSICAL_BLOCKER_WORDS = Object.freeze(["lab", "sandbox", "host", "hosts", "hosting", "vm", "pilot", "pilots", "credential", "credentials", "secret", "secrets", "token", "password", "hardware", "terminal", "budget", "paid", "premium"]);
-const PHYSICAL_BLOCKER_RE = new RegExp(`(?<![A-Za-z0-9_-])(?:${PHYSICAL_BLOCKER_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![A-Za-z0-9_-])`, "i");
-export function blockerIsPhysical(kind, blocker) {
-  if (kind === "lab") return true;
-  return kind === "owner" && typeof blocker === "string" && PHYSICAL_BLOCKER_RE.test(blocker);
-}
-
 /** The marker in a row's status slot, read with quoted and code spans removed like the stamp — {kind:"owner"|"lab",
  *  blocker, markedAt} or null. A marker outside the slot, with no date or with an empty blocker is not a marker:
  *  unknown tightens to "not parked" (the row stays visible and ranked). Pure. */
@@ -369,7 +356,7 @@ export function rank({ rows = [], openIds = [], roster = {}, roleIds = [], evalu
 
   // Unmet MACHINE criteria → at most ONE runnable request; anything the tick cannot run escalates.
   for (const c of evaluation?.criteria ?? []) {
-    if (c.scope === "owner") { if (c.state !== "met") esc(c.id, "owner", objective?.criteria?.find((x) => x?.id === c.id)?.escalationAsk ?? `owner decision needed on ${c.id}`); continue; }
+    if (c.scope === "owner") { if (c.state !== "met") esc(c.id, "owner", objective?.criteria?.find((x) => x?.id === c.id)?.escalationAsk ?? `owner decision needed on ${c.id}`, escalationPhysical({ id: c.id }) === true ? { physical: true } : {}); continue; }
     if (c.state === "unknown") { esc(`probe-${c.id}-unknown`, "mac", `the probe behind ${c.id} returned nothing usable — fix the probe or its input on the Mac`); continue; }
     if (c.state !== "unmet") continue;
     const entry = table[c.id];
@@ -1123,7 +1110,7 @@ function selfTest() {
   const emitRuns = (() => {
     const fixtureRoot = mkdtempSync(join(tmpdir(), "objective-loop-emit-"));
     try {
-      const closure = ["scripts/objective-loop.mjs", "scripts/lib/is-main.mjs", "scripts/lib/raised-hand-kinds.mjs", "scripts/lib/sim-operations.mjs", "scripts/check-backlog-ownership.mjs", "scripts/lib/lane-attempt-store.mjs", "scripts/lib/scratch-git.mjs", "scripts/lib/tick-runtime.mjs"];
+      const closure = ["scripts/objective-loop.mjs", "scripts/lib/is-main.mjs", "scripts/lib/physical-blockers.mjs", "scripts/lib/raised-hand-kinds.mjs", "scripts/lib/sim-operations.mjs", "scripts/check-backlog-ownership.mjs", "scripts/lib/lane-attempt-store.mjs", "scripts/lib/scratch-git.mjs", "scripts/lib/tick-runtime.mjs"];
       for (const rel of closure) { mkdirSync(dirname(join(fixtureRoot, rel)), { recursive: true }); copyFileSync(join(ROOT, rel), join(fixtureRoot, rel)); }
       const copied = join(fixtureRoot, "scripts/objective-loop.mjs");
       if (!/^export function emit\(/m.test(readFileSync(copied, "utf8"))) writeFileSync(copied, readFileSync(copied, "utf8") + "\nexport { emit };\n");

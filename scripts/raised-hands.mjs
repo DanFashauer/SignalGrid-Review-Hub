@@ -113,6 +113,7 @@ export const SIM_UNREADABLE = "UNREADABLE-check-sim-requests-printed-nothing";
 export { SOFT_LIMIT_H, AUTO_KINDS } from "./lib/raised-hand-kinds.mjs"; // leaf policy avoids a cycle with the hand schema
 import { SOFT_LIMIT_H, AUTO_KINDS } from "./lib/raised-hand-kinds.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
+import { escalationPhysical } from "./lib/physical-blockers.mjs";
 export const HARD_MULTIPLE = 3;
 /** Every auto-hand kind, plus the two routes every explicit hand falls into. Each needs a responder. */
 export const REQUIRED_ROUTES = [...AUTO_KINDS, "owner", "capability-gap"];
@@ -269,7 +270,9 @@ export function autoHands({ messages = [], acks = [], simPending = [], routines 
     for (const e of objective.escalations ?? []) {
       if (e?.clears !== "owner") continue;
       const h = age(e.since, nowMs);
-      if (h > SOFT_LIMIT_H["objective-owner"]) out.push({ id: `objective-owner:${e.id}`, clears: "owner", ageH: h, softH: SOFT_LIMIT_H["objective-owner"], what: e.asks, needs: "DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's. The loop re-derives", ...(e.physical === undefined ? {} : { physical: e.physical }) });
+      // A state derived before `physical` existed carries none; it is derived from what the state itself records.
+      const phys = escalationPhysical(e, objective.awaiting);
+      if (h > SOFT_LIMIT_H["objective-owner"]) out.push({ id: `objective-owner:${e.id}`, clears: "owner", ageH: h, softH: SOFT_LIMIT_H["objective-owner"], what: e.asks, needs: "DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's. The loop re-derives", ...(phys === undefined ? {} : { physical: phys }) });
     }
   }
   // THE WEEKLY MAC-LANE RUN (.github/workflows/mac-lane.yml, --github only). A red run of the full
@@ -326,6 +329,11 @@ export function evaluate(records, autos, nowMs = Date.now(), route = () => ({ ki
   const covered = new Set(open.flatMap((h) => h.covers ?? []));
   const auto = autos.map((a) => ({ ...a, covered: covered.has(a.id), hard: a.ageH > a.softH * HARD_MULTIPLE }));
   const fatal = auto.filter((a) => a.hard && !a.covered).map((a) => `${a.id}: ${a.what} — ${fmtAge(a.ageH)}, past the ${a.softH * HARD_MULTIPLE}h limit and NO hand raised. Act, or: pnpm run hand:raise -- --who ${a.clears === "owner" ? "owner" : `"${a.clears} lane"`} --covers ${a.id} --doing "…" --blocked "…" --need "…"`);
+  // DR-067: a `physical: true` hand stays with the owner, so it may cover ONLY auto hands that are themselves physical
+  // (an owner escalation carrying physical:true). Covering a brain item or a lane's stall would hide it behind the owner.
+  const hidden = open.filter((h) => h.physical === true).flatMap((h) => (Array.isArray(h.covers) ? h.covers : []).map((c) => ({ h, a: autos.find((x) => x.id === c) })))
+    .filter(({ a }) => a && !(a.clears === "owner" && autoGroup(a).group === "owner" && !autoGroup(a).alsoOwner));
+  fatal.push(...hidden.map(({ h, a }) => `hand ${h.id} is physical (the owner's) but covers ${a.id}, which is not itself a physical owner item (${a.clears === "owner" ? "the brain's to decide" : `the ${a.clears} lane's`}) — a physical hand may cover only physical items; drop the cover, or clear the hand`));
   const staleCovers = [...covered].filter((c) => !autos.some((a) => a.id === c)).map((c) => `a hand covers ${c}, which is no longer stuck — clear that hand`);
   const stale = staleHands(open, autos, measured);
   // THE MONITOR ON HAND-RAISING ITSELF (owner, 2026-09-23: "build something that
@@ -460,7 +468,7 @@ async function loadInputs({ github = false, root = repo } = {}) {
     const hbRaw = heartbeats["artifacts/agent-heartbeats/mac-lane-tick.json"];
     let heartbeat = null;
     try { heartbeat = hbRaw === undefined ? null : JSON.parse(hbRaw); } catch { heartbeat = null; }
-    objective = { needsExecutor: state.needsExecutor ?? [], escalations: state.escalations ?? [], derivedAt: state.derivedAt, witnessed: readVerdict(state, { heartbeat, nowIso: new Date().toISOString() }).verdict !== "unknown" };
+    objective = { needsExecutor: state.needsExecutor ?? [], escalations: state.escalations ?? [], awaiting: state.awaiting ?? [], derivedAt: state.derivedAt, witnessed: readVerdict(state, { heartbeat, nowIso: new Date().toISOString() }).verdict !== "unknown" };
   } catch { objective = null; }
   return { messages: loadMessages(), acks: loadAcks(), simPending, routines: registry.routines ?? [], heartbeats, prs, objective, macLane };
 }
@@ -698,6 +706,22 @@ async function selfTest() {
     // The workflow reads the markers this page writes: a rename on one side must fail here, not buzz (or stay silent) in production.
     const wf = readFileSync(join(repo, ".github/workflows/raised-hands.yml"), "utf8");
     checks.push(["DR-067: the issue workflow notifies from the notify-ids marker (falling back to hand-ids only for an old body)", /const now = notifyOf\(body\)/.test(wf) && /markerOf\(text, "notify-ids"\) \?\? markerOf\(text, "hand-ids"\)/.test(wf)]);
+    // The cover gate: a physical hand may cover only auto hands that are themselves physical owner items.
+    const objState = (escs, awaiting = []) => autoHands({ objective: { witnessed: true, awaiting, escalations: escs.map((e) => ({ since: ago(150), ...e })), needsExecutor: [] } }, T);
+    const coverOf = (ids, autos, extra = {}) => evaluate([hand({ physical: true, covers: ids, ...extra })], autos, T, route).fatal.filter((f) => /is physical \(the owner's\) but covers/.test(f));
+    const physAuto = objState([{ id: "awaiting-owner-row-17", clears: "owner", asks: "a", physical: true }]);
+    const brainAuto = objState([{ id: "awaiting-owner-row-24", clears: "owner", asks: "a" }]);
+    checks.push(["DR-067 cover gate: a physical hand covering a physical owner escalation is clean", coverOf(["objective-owner:awaiting-owner-row-17"], physAuto).length === 0]);
+    checks.push(["DR-067 cover gate: a physical hand covering a brain-owned escalation FAILS and names both", (() => { const f = coverOf(["objective-owner:awaiting-owner-row-24"], brainAuto); return f.length === 1 && /objective-owner:awaiting-owner-row-24/.test(f[0]) && /brain's to decide/.test(f[0]); })()]);
+    checks.push(["DR-067 cover gate: a physical hand covering a lane's stall FAILS", coverOf(["mail:m1"], autoHands({ messages: [msg(80)] }, T)).length === 1]);
+    checks.push(["DR-067 cover gate: a malformed-physical escalation is not physical enough to be covered by a physical hand", coverOf(["objective-owner:awaiting-owner-row-9"], objState([{ id: "awaiting-owner-row-9", clears: "owner", asks: "a", physical: "yes" }])).length === 1]);
+    checks.push(["DR-067 cover gate: a NON-physical hand may cover anything (the gate binds only physical hands), and an unmeasured cover is not this gate's", coverOf(["objective-owner:awaiting-owner-row-24"], brainAuto, { physical: false }).length === 0 && coverOf(["objective-owner:gone"], physAuto).length === 0]);
+    checks.push(["DR-067: a state derived before `physical` existed is read from its own awaiting rows (a lab row is physical, a ruling row is not, the attestation is)", (() => {
+      const aw = [{ rowId: "17", kind: "lab", blocker: "ITSM lab" }, { rowId: "24", kind: "owner", blocker: "#1190 draft-4 review" }];
+      const legacy = objState([{ id: "awaiting-owner-row-17", clears: "owner", asks: "a" }, { id: "awaiting-owner-row-24", clears: "owner", asks: "a" }, { id: "owner-real-in-hand", clears: "owner", asks: "a" }], aw);
+      const g = (id) => autoGroup(legacy.find((a) => a.id === `objective-owner:${id}`)).group;
+      return g("awaiting-owner-row-17") === "owner" && g("awaiting-owner-row-24") === "brain" && g("owner-real-in-hand") === "owner";
+    })()]);
     const na = autoHands({ messages: [msg(30)] }, T);
     checks.push(["DR-067: an uncovered auto hand cleared by a lane never notifies the owner", notifyIds(evaluate([], na, T, route)).length === 0]);
   }

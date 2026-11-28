@@ -173,8 +173,28 @@ export function validateHand(h, roleIds) {
   return out;
 }
 
-export function validateLedger(hands, roleIds) {
-  return hands.flatMap((h) => validateHand(h, roleIds));
+/** DR-067: an open hand pinned in docs/agent/physical-hand-pins.json must carry `physical: true`, addressed to the owner.
+ *  A resolved or absent hand needs nothing. `pins` is the parsed pin file, or null (not checked, for pure callers). */
+export function pinnedPhysicalProblems(hands, pins) {
+  if (pins === null) return [];
+  if (!pins || typeof pins !== "object" || pins.schema !== 1 || !Array.isArray(pins.pinned)) return ["docs/agent/physical-hand-pins.json: not the expected shape ({schema: 1, pinned: [...]})"];
+  const out = [];
+  for (const p of pins.pinned) {
+    if (!p || typeof p.id !== "string" || !p.id.trim()) { out.push(`docs/agent/physical-hand-pins.json: a pin has no id (${JSON.stringify(p)})`); continue; }
+    const h = hands.find((x) => !x.__unreadable && x.id === p.id);
+    if (!h || h.status === "resolved") continue;
+    if (h.physical !== true) out.push(`${h.__file ?? p.id}: pinned in docs/agent/physical-hand-pins.json (${p.because ?? "DR-067"}) but "physical" is ${JSON.stringify(h.physical)}; it must stay true while the hand is open, or clear the hand`);
+    else if (!/^(owner|dan)(\b|$)/i.test(String(h.whoCanUnblock ?? "").trim())) out.push(`${h.__file ?? p.id}: pinned as a physical owner hand but whoCanUnblock is "${h.whoCanUnblock}"`);
+  }
+  return out;
+}
+
+export function validateLedger(hands, roleIds, pins = null) {
+  return [...hands.flatMap((h) => validateHand(h, roleIds)), ...pinnedPhysicalProblems(hands, pins)];
+}
+
+function readPins() {
+  try { return JSON.parse(readFileSync(join(repo, "docs/agent/physical-hand-pins.json"), "utf8")); } catch { return false; } // false: unreadable is a problem, never "no pins"
 }
 
 function readLedger() {
@@ -300,6 +320,17 @@ function selfTest() {
   t("validate: physical true and false are valid", validateHand({ ...good, physical: true }, roles).length === 0 && validateHand({ ...good, physical: false }, roles).length === 0);
   t("validate: a well-formed covers list is valid", validateHand({ ...good, covers: ["mail:abc"] }, roles).length === 0);
   t("validate: an unreadable file is named", validateHand({ __file: "x.json", __unreadable: "bad" }, roles)[0].startsWith("x.json:"));
+  {
+    const pin = { schema: 1, pinned: [{ id: "h", because: "a credential" }] };
+    const hd = (x) => ({ ...good, ...x });
+    t("pins: a pinned open hand without physical:true is reported, naming the pin file", validateLedger([hd({})], roles, pin).some((p) => /pinned in docs\/agent\/physical-hand-pins\.json/.test(p)));
+    t("pins: physical:false or a malformed value on a pinned hand is reported too", [false, "yes", null].every((v) => validateLedger([hd({ physical: v })], roles, pin).some((p) => /pinned/.test(p))));
+    t("pins: a pinned hand that stays physical:true and owner-addressed is clean", validateLedger([hd({ physical: true })], roles, pin).length === 0);
+    t("pins: a pinned hand re-addressed to a lane is reported", validateLedger([hd({ physical: true, whoCanUnblock: "mac lane" })], roles, pin).some((p) => /whoCanUnblock/.test(p)));
+    t("pins: a resolved or absent pinned hand needs nothing", validateLedger([hd({ status: "resolved" })], roles, pin).length === 0 && validateLedger([], roles, pin).length === 0);
+    t("pins: an unreadable or malformed pin file is a problem, never 'no pins'", validateLedger([], roles, false).length === 1 && validateLedger([], roles, { schema: 2, pinned: [] }).length === 1 && validateLedger([], roles, { schema: 1, pinned: [{}] }).length === 1);
+    t("pins: no pin file argument means not checked (pure callers)", validateLedger([hd({})], roles).length === 0);
+  }
   t("validate: ledger-wide, one bad hand among good ones is reported", validateLedger([good, { ...good, __file: "z.json", id: "z", status: "maybe" }], roles).length === 1);
   t("an unknown domain with no explicit unblocker is a GAP", routeHand({ domain: "quantum-teleport" }, roles).kind === "gap");
   t("a domain mapping to a role ABSENT from the roster is a GAP, not a misroute", routeHand({ domain: "network" }, roles).kind === "gap");
@@ -322,6 +353,7 @@ function selfTest() {
     copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "lib/is-main.mjs"), join(tmp, "scripts/lib/is-main.mjs"));
     for (const name of ["tick-runtime.mjs", "scratch-git.mjs", "tick-stall-probes.mjs", "brain-activation-check.mjs"]) copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "lib", name), join(tmp, "scripts/lib", name));
     writeFileSync(join(tmp, "docs/agent/org-roster.json"), JSON.stringify({ roles: [{ id: "sre" }] }));
+    writeFileSync(join(tmp, "docs/agent/physical-hand-pins.json"), JSON.stringify({ schema: 1, pinned: [] }));
     const hp = join(tmp, "artifacts/raised-hands/h.json");
     const runMain = () => spawnSync("node", [join(tmp, "scripts/check-raised-hands.mjs")], { encoding: "utf8" });
     writeFileSync(hp, JSON.stringify({ ...good, __file: undefined }));
@@ -369,7 +401,7 @@ function main() {
   const s = summarize(hands, roleIds, Date.now());
   const quiet = argv.includes("--json") || argv.includes("--tick-summary");
   if (!quiet) {
-    const bad = validateLedger(hands, roleIds);
+    const bad = validateLedger(hands, roleIds, readPins());
     if (bad.length) {
       for (const p of bad) console.error(`  ✗ ${p}`);
       console.error(`\nRaised-hands schema check FAILED: ${bad.length} problem(s). Fix the hand file (pnpm run hand:raise writes a valid one).`);

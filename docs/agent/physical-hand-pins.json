@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "why": "DR-067 keeps some things with the owner because a session cannot physically do them. A hand listed here must stay `physical: true` while it is open, so a one-line edit cannot move a credential or hardware item onto the brain's list unseen. Add an id only for a hand whose need DR-067 names; remove it by clearing the hand.",
+  "pinned": [
+    { "id": "2026-10-02-the-repository-secret-claude-code-oauth-token-do", "because": "DR-067 'Not covered, named': the CLAUDE_CODE_OAUTH_TOKEN secret (minting or pasting a credential)" },
+    { "id": "2026-09-23-build-mac-hygiene", "because": "DR-067 'Not covered, named': the Mac's firewall, backup disk and enrollment (hardware and admin password)" }
+  ]
+}

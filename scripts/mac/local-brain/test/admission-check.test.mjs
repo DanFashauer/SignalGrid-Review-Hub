@@ -40,6 +40,7 @@ const BASE = git(root, "rev-parse", "HEAD");
 
 // Stand-in for the checker's answer: the persistent suite directory reaches, nothing else does.
 const reach = (_repo, paths) => Object.fromEntries(paths.map((p) => [p, p.startsWith("scripts/mac/local-brain/test/") ? "shared runner --suite directory" : null]));
+const git0 = (repo, args) => { const r = scratchGit(repo, args); return { ok: r.status === 0, out: r.stdout ?? "", status: r.status }; };
 const run = (issue, extra = {}) => admitIssue({ issue, base: BASE, repo: root, reach, ...extra });
 const ids = (r) => r.rules.map((x) => `${x.id}:${x.level}`);
 
@@ -190,4 +191,43 @@ test("CLI: malformed input exits 1 and never admits", () => {
       assert.doesNotMatch(r.stdout, /"verdict":\s*"admit"/);
     }
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// A failed git read is never "nothing found": it defers with a fixed token (no stderr, no path).
+test("G0: a base that is not a commit defers instead of admitting (exported API)", () => {
+  const r = run(fixture(2544), { base: "f".repeat(40) });
+  assert.equal(r.verdict, "defer");
+  assert.deepEqual(r.rules, [{ id: "G0", level: "defer", reason: "git-base-unverifiable", evidence: {} }]);
+  for (const base of ["HEAD", "", undefined, "-x"]) assert.equal(run(fixture(2544), { base }).verdict, "defer", String(base));
+});
+test("G0: a path that is not a git repository defers instead of admitting", () => {
+  const d = mkdtempSync(join(tmpdir(), "admission-nonrepo-"));
+  try {
+    assert.equal(run(fixture(2544), { repo: d }).verdict, "defer");
+    assert.equal(run(fixture(2544), { repo: join(d, "missing") }).verdict, "defer");
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+test("G0: a failing `git log` defers", () => {
+  const runGit = (repo, args) => (args[0] === "log" ? { ok: false, out: "", status: 128 } : git0(repo, args));
+  const r = run(fixture(2544), { runGit });
+  assert.equal(r.verdict, "defer");
+  assert.deepEqual(ids(r), ["G0:defer"]);
+  assert.equal(r.rules[0].reason, "git-read-failed");
+});
+test("G0: `git grep` exiting 128 defers; exit 1 (no match) still admits", () => {
+  const withGrep = (status) => (repo, args) => (args[0] === "grep" ? { ok: status === 0, out: "", status } : git0(repo, args));
+  const bad = run(fixture(2544), { runGit: withGrep(128) });
+  assert.equal(bad.verdict, "defer");
+  assert.equal(bad.rules[0].reason, "git-read-failed");
+  assert.equal(run(fixture(2544), { runGit: withGrep(null) }).verdict, "defer");
+  assert.equal(run(fixture(2544), { runGit: withGrep(1) }).verdict, "admit");
+});
+test("G0: a real refuse still wins over a git-failure defer", () => {
+  const r = run({ ...fixture(2544), state: "closed" }, { base: "f".repeat(40) });
+  assert.equal(r.verdict, "refuse");
+  assert.deepEqual(ids(r), ["R0:refuse"]);
+  const grepFails = (repo, args) => (args[0] === "grep" ? { ok: false, out: "", status: 128 } : git0(repo, args));
+  const r3 = run(fixture(2564), { runGit: grepFails });
+  assert.equal(r3.verdict, "refuse");
+  assert.ok(r3.rules.some((x) => x.id === "G0"));
 });

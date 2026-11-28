@@ -314,7 +314,7 @@ const DESCRIPTORS: Record<string, ResolutionDescriptor> = {
   SHIFT_CONTEXT_UNVERIFIED: {
     baseClass: "requires_approval",
     workerAction:
-      "Your shift could not be verified right now. Ask your supervisor to confirm your shift record — nothing is wrong with your record that you need to fix.",
+      "Your shift could not be verified right now. Ask your supervisor to confirm your shift record.",
     operatorAction:
       "Establish the labor-plane answer for this worker: connect or refresh the workforce-management source so it reports a current reading, or, if this organisation has no labor source, declare that explicitly in tenant configuration. Then re-evaluate.",
     transform: { shiftContext: "confirmed" },

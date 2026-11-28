@@ -26,8 +26,9 @@ export interface ShiftContextRecord {
   deviceRef: string;
   /** "confirmed" (scheduled now + on the clock + site coherent) or "misfit" (an
    *  affirmative labor mismatch). The `unverified` default is expressed by the
-   *  ABSENCE of a record, never by a record that asserts it. */
-  state: Exclude<ShiftContextState, "unverified">;
+   *  ABSENCE of a record, never by a record that asserts it. `not_applicable` is a
+   *  tenant declaration (`declareNoLaborSource`), never something a labor source reports. */
+  state: Extract<ShiftContextState, "confirmed" | "misfit">;
   observedAt: string;
   sourceReference: string;
 }
@@ -61,7 +62,10 @@ export function runShiftSync(
 
   for (const record of records) {
     const device = store.findDeviceByRef(connector.tenantId, record.deviceRef);
-    if (!device) {
+    // A labor source may report only `confirmed` or `misfit`; anything else (a forged
+    // `not_applicable`, an `unverified`, a garbled value) is skipped and counted, so the
+    // device stays unverified and the run reads partial.
+    if (!device || (record.state !== "confirmed" && record.state !== "misfit")) {
       recordsSkipped += 1;
       continue;
     }

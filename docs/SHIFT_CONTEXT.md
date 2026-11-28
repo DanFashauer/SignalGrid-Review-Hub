@@ -96,11 +96,14 @@ benchmark-selection's:
   matches `unverified` → `step_up` (`SHIFT_CONTEXT_UNVERIFIED`, which accuses no one).
   `unverified` is what the evidence carries for silence (no `shift_context` signal), an
   emitted value outside the domain, an emitted `unverified`, and a `confirmed` reading
-  whose stamped freshness is not `fresh` (stale is not verified; no clock is read in the
-  decision path).
+  whose stamped freshness is not `fresh` OR that is not fresh against the evaluation
+  instant by the sync's windows (6 h fresh; the instant is an input to the rule, as for
+  posture, and nothing reads a clock; exactly at the limit is fresh, a future, offset-less
+  or illegible stamp is not).
 - **Declared none.** A tenant that EXPLICITLY declares it has no labor source
-  (`EstateSpec.shiftContextSource: "none"`, emitted as a `not_applicable` signal sourced
-  `declaration:`) keeps the old outcome: shift context does not participate. A tenant with a
+  (`EstateSpec.shiftContextSource: "none"`, set by `SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE`,
+  emitted as a `not_applicable` signal from the declaration source only; a labor connector
+  that emits it reads `unverified`) keeps the old outcome: shift context does not participate. A tenant with a
   labor source configured, or with NO declaration either way, steps up on an absent,
   unverified, unreadable or stale reading. Unknown never reads as none.
 - **The allow rule is total.** `healthy-allow` requires `shiftContextState` in

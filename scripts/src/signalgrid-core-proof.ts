@@ -3303,7 +3303,8 @@ const monotonicityTable: string[] = [];
       field: "shiftContext",
       category: "shift_context",
       domain: EVIDENCE_VALUE_DOMAINS.shiftContext,
-      reading: (m, at) => sig("shift_context", m as string, { observedAt: at }),
+      // `not_applicable` is a tenant declaration, readable only from the declaration source (row 17c).
+      reading: (m, at) => sig("shift_context", m as string, { observedAt: at, ...(m === "not_applicable" ? { connectorId: "declaration:tenant_northwind:shift-context-source" } : {}) }),
     },
     {
       field: "badgeBinding",
@@ -4513,20 +4514,21 @@ const monotonicityTable: string[] = [];
     createdAt: "2026-07-13T13:00:00.000Z",
     digest: "test",
   };
-  const through = (signals: NormalizedSignal[], rules = SHARED_DEVICE_RULES_V1) => {
-    const evidence = buildEvidence(identity, device, workflow, [...healthy, ...signals]);
+  const through = (signals: NormalizedSignal[], rules = SHARED_DEVICE_RULES_V1, nowIso?: string) => {
+    const evidence = buildEvidence(identity, device, workflow, [...healthy, ...signals], nowIso);
     return { evidence, evaluation: evaluatePolicy({ ...v1, rules }, evidence) };
   };
   // The outcome table: every reading × freshness, through the REAL pipeline
   // (buildEvidence → evaluatePolicy under the live v1 rules). An unverified shift-context
   // reading steps up with SHIFT_CONTEXT_UNVERIFIED — a code that accuses no one — and
   // `misfit` keeps its own accusing code. A `confirmed` reading counts only while fresh.
-  type Row = { label: string; signals: NormalizedSignal[]; state: ShiftContextState; outcome: string; code: string };
+  type Row = { label: string; signals: NormalizedSignal[]; state: ShiftContextState; outcome: string; code: string; now?: string };
+  const DECL = "declaration:tenant_northwind:shift-context-source";
   const fresh = (v: NormalizedSignal["value"], over: Partial<NormalizedSignal> = {}) => [sig("shift_context", v, over)];
   const rows: Row[] = [
     { label: "confirmed + fresh", signals: fresh("confirmed"), state: "confirmed", outcome: "allow", code: "TRUST_ESTABLISHED" },
-    { label: "declared none (not_applicable) + fresh", signals: fresh("not_applicable"), state: "not_applicable", outcome: "allow", code: "TRUST_ESTABLISHED" },
-    { label: "declared none, stamped stale (a declaration has no age)", signals: fresh("not_applicable", { freshness: "stale" }), state: "not_applicable", outcome: "allow", code: "TRUST_ESTABLISHED" },
+    { label: "declared none (not_applicable) + fresh", signals: fresh("not_applicable", { connectorId: DECL }), state: "not_applicable", outcome: "allow", code: "TRUST_ESTABLISHED" },
+    { label: "declared none, stamped stale (a declaration has no age)", signals: fresh("not_applicable", { freshness: "stale", connectorId: DECL }), state: "not_applicable", outcome: "allow", code: "TRUST_ESTABLISHED" },
     { label: "misfit + fresh", signals: fresh("misfit"), state: "misfit", outcome: "step_up", code: "SHIFT_CONTEXT_MISFIT" },
     { label: "misfit + stale (an accusation does not age into silence)", signals: fresh("misfit", { freshness: "stale" }), state: "misfit", outcome: "step_up", code: "SHIFT_CONTEXT_MISFIT" },
     { label: "silence: no shift_context signal", signals: [], state: "unverified", outcome: "step_up", code: "SHIFT_CONTEXT_UNVERIFIED" },
@@ -4538,10 +4540,18 @@ const monotonicityTable: string[] = [];
     { label: "confirmed + stale", signals: fresh("confirmed", { freshness: "stale" }), state: "unverified", outcome: "step_up", code: "SHIFT_CONTEXT_UNVERIFIED" },
     { label: "confirmed + expired", signals: fresh("confirmed", { freshness: "expired" }), state: "unverified", outcome: "step_up", code: "SHIFT_CONTEXT_UNVERIFIED" },
     { label: "confirmed + freshness unknown", signals: fresh("confirmed", { freshness: "unknown" }), state: "unverified", outcome: "step_up", code: "SHIFT_CONTEXT_UNVERIFIED" },
-    { label: "confirmed + 90 days old but stamped fresh at sync is still the stamp (no clock in the decision path)", signals: fresh("confirmed", { observedAt: "2026-04-14T13:00:00.000Z" }), state: "confirmed", outcome: "allow", code: "TRUST_ESTABLISHED" },
+    { label: "a LABOR CONNECTOR emitting not_applicable cannot switch the control off", signals: fresh("not_applicable"), state: "unverified", outcome: "step_up", code: "SHIFT_CONTEXT_UNVERIFIED" },
+    { label: "no evaluation instant given + stamped fresh (the age term is the identity, as for posture)", signals: fresh("confirmed", { observedAt: "2026-04-14T13:00:00.000Z" }), state: "confirmed", outcome: "allow", code: "TRUST_ESTABLISHED" },
+    { label: "confirmed, exactly 6h old at the instant (the limit)", now: "2026-07-13T19:00:00.000Z", signals: fresh("confirmed"), state: "confirmed", outcome: "allow", code: "TRUST_ESTABLISHED" },
+    { label: "confirmed, 6h + 1ms old at the instant", now: "2026-07-13T19:00:00.001Z", signals: fresh("confirmed"), state: "unverified", outcome: "step_up", code: "SHIFT_CONTEXT_UNVERIFIED" },
+    { label: "confirmed, 90 days old at the instant, stamped fresh at sync", now: "2026-10-11T13:00:00.000Z", signals: fresh("confirmed"), state: "unverified", outcome: "step_up", code: "SHIFT_CONTEXT_UNVERIFIED" },
+    { label: "confirmed, observed in the FUTURE of the instant, stamped fresh", now: "2026-07-13T13:30:00.000Z", signals: fresh("confirmed", { observedAt: "2026-07-13T13:31:00.000Z" }), state: "unverified", outcome: "step_up", code: "SHIFT_CONTEXT_UNVERIFIED" },
+    { label: "confirmed with an offset-less timestamp, stamped fresh", now: "2026-07-13T13:30:00.000Z", signals: fresh("confirmed", { observedAt: "2026-07-13T13:00:00" }), state: "unverified", outcome: "step_up", code: "SHIFT_CONTEXT_UNVERIFIED" },
+    { label: "confirmed with an illegible timestamp, stamped fresh", now: "2026-07-13T13:30:00.000Z", signals: fresh("confirmed", { observedAt: "not-a-time" }), state: "unverified", outcome: "step_up", code: "SHIFT_CONTEXT_UNVERIFIED" },
+    { label: "misfit 90 days old still accuses (an accusation does not age into silence)", now: "2026-10-11T13:00:00.000Z", signals: fresh("misfit"), state: "misfit", outcome: "step_up", code: "SHIFT_CONTEXT_MISFIT" },
   ];
   for (const r of rows) {
-    const out = through(r.signals);
+    const out = through(r.signals, SHARED_DEVICE_RULES_V1, r.now);
     check(
       `23 row 17c outcome table: ${r.label} → ${r.state} / ${r.outcome} ${r.code} (got ${out.evidence.shiftContext}, ${out.evaluation.outcome} [${out.evaluation.reasonCodes.join(",")}])`,
       out.evidence.shiftContext === r.state &&
@@ -4551,10 +4561,10 @@ const monotonicityTable: string[] = [];
     );
   }
   for (const r of rows.filter((x) => x.state === "unverified")) {
-    const strict = through(r.signals, SHARED_DEVICE_RULES_V2);
+    const strict = through(r.signals, SHARED_DEVICE_RULES_V2, r.now);
     check(
-      `23 row 17c v2 strict draft: ${r.label} also steps up, with its own strict code (got ${strict.evaluation.outcome} [${strict.evaluation.reasonCodes.join(",")}])`,
-      strict.evaluation.outcome === "step_up" && strict.evaluation.reasonCodes.includes("SHIFT_CONTEXT_UNESTABLISHED_STRICT"),
+      `23 row 17c v2 strict draft: ${r.label} also does not allow, with its own strict code (got ${strict.evaluation.outcome} [${strict.evaluation.reasonCodes.join(",")}])`,
+      strict.evaluation.outcome !== "allow" && strict.evaluation.reasonCodes.includes("SHIFT_CONTEXT_UNESTABLISHED_STRICT"),
     );
   }
   // Worst-wins: a confirmed reading beside an unverified-valued one must not launder it.
@@ -4584,6 +4594,13 @@ const monotonicityTable: string[] = [];
     check(
       `23 row 17c hand-built evidence with shiftContext=${label} does not allow under v1 (got ${evaluatePolicy(v1, hand).outcome})`,
       evaluatePolicy(v1, hand).outcome !== "allow",
+    );
+    const v1res = evaluatePolicy(v1, hand);
+    check(
+      `23 row 17c hand-built shiftContext=${label} is named SHIFT_CONTEXT_UNVERIFIED, not NO_RULE_MATCHED_DEFAULT_STEP_UP, and healthy-allow is NOT among the matched rules (the rule itself is total; the floor is not what holds it)`,
+      v1res.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED") &&
+        !v1res.reasonCodes.includes("NO_RULE_MATCHED_DEFAULT_STEP_UP") &&
+        !v1res.matchedRules.some((m) => m.ruleId === "healthy-allow"),
     );
     const floored = evaluatePolicy({ ...v1, rules: noLaborRules }, hand);
     check(
@@ -4621,6 +4638,20 @@ const monotonicityTable: string[] = [];
     check(
       `23 row 17c estate with NO declaration either way → step_up SHIFT_CONTEXT_UNVERIFIED: unknown never reads as none (got ${undeclared.outcome} [${undeclared.reasonCodes.join(",")}])`,
       undeclared.outcome === "step_up" && undeclared.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED"),
+    );
+  }
+  // The connector record type admits confirmed | misfit only, and the sync skips anything else.
+  {
+    const sd = seedDemoStore(fixedClock("2026-07-13T15:00:00.000Z"));
+    const wfm = sd.store.getConnector("tenant_northwind", "conn_tenant_northwind_wfm_shift");
+    const forged = wfm
+      ? runShiftSync(sd.store, fixedClock("2026-07-13T15:00:00.000Z"), wfm, [
+          { deviceRef: "ipad-ward-02", state: "not_applicable" as unknown as "confirmed", observedAt: "2026-07-13T14:30:00.000Z", sourceReference: "forged" },
+        ])
+      : undefined;
+    check(
+      `23 row 17c a labor connector record reporting not_applicable is SKIPPED and counted, the run is partial, and no signal is written (got ${forged?.status}, ${forged?.signalsNormalized} signals)`,
+      forged !== undefined && forged.status === "partial" && forged.signalsNormalized === 0,
     );
   }
   // Every non-confirmed member of the type is handled: enumerated from the type, so a new member cannot slip in quiet.

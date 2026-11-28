@@ -1,3 +1,4 @@
+import { SHIFT_FRESH_WINDOW_HOURS, SHIFT_STALE_WINDOW_HOURS } from "./shift";
 import { CORE_NORMALIZATION_VERSION } from "./core-normalization-version";
 import {
   DIGEST_ALG,
@@ -150,7 +151,7 @@ function readEvidence(
     dockState: readDock(latestByCategory),
     baselineCompliance: readBaseline(latestByCategory),
     benchmarkSelection: readBenchmarkSelection(latestByCategory),
-    shiftContext: readShiftContext(latestByCategory),
+    shiftContext: readShiftContext(latestByCategory, nowIso),
     badgeBinding: readBadge(latestByCategory),
     managementHealthState: readManagementHealth(latestByCategory),
     localAuthorityState: readLocalAuthority(latestByCategory),
@@ -1464,18 +1465,32 @@ function readBenchmarkSelection(latestByCategory: LatestByCategory): BenchmarkSe
   return readEnum(latestByCategory, "benchmark_selection", EVIDENCE_VALUE_DOMAINS.benchmarkSelection) ?? "unverified";
 }
 
-function readShiftContext(latestByCategory: LatestByCategory): ShiftContextState {
+function readShiftContext(latestByCategory: LatestByCategory, nowIso?: string): ShiftContextState {
   const state = readEnum(latestByCategory, "shift_context", EVIDENCE_VALUE_DOMAINS.shiftContext) ?? "unverified";
-  // Stale is not verified (row 17c): a `confirmed` reading counts only while the signal's
-  // STAMPED freshness says fresh. No clock here — the stamp was set at sync time against the
-  // injected clock, exactly as every other signal's is. A misfit stands whatever its age (an
-  // accusation does not expire into silence), and a declared `not_applicable` is configuration,
-  // not a reading, so it has no age.
+  const reading = latestByCategory.get("shift_context");
+  const signals = reading ? [...(reading.ordered ? [reading.ordered] : []), ...reading.tied, ...reading.illegible] : [];
+  // `not_applicable` is a tenant DECLARATION and is accepted only from the declaration source
+  // (`declareNoLaborSource`). A labor connector that emits it cannot switch the control off:
+  // it reads unverified. (A misfit stands whatever else is there.)
+  if (state === "not_applicable") {
+    const forged = signals.some(
+      (s) => s.value === "not_applicable" && !(typeof s.connectorId === "string" && s.connectorId === `declaration:${s.tenantId}:shift-context-source`),
+    );
+    return forged ? "unverified" : state;
+  }
+  // Stale is not verified (row 17c). A `confirmed` reading counts only when (1) its stamp says fresh
+  // AND (2) it is fresh against the EVALUATION INSTANT by the windows the sync uses — the instant is an
+  // input, exactly as it is for posture, and nothing here reads a clock. A stamp the instant cannot
+  // place (unparseable, offset-less, in the future) is "unknown", which is not fresh. With no instant
+  // the age term is the identity, as for posture. A misfit stands at any age.
   if (state === "confirmed") {
-    const reading = latestByCategory.get("shift_context");
-    const signals = reading ? [...(reading.ordered ? [reading.ordered] : []), ...reading.tied, ...reading.illegible] : [];
-    if (signals.length === 0 || signals.some((s) => s.freshness !== "fresh")) {
-      return "unverified";
+    if (signals.length === 0) return "unverified";
+    const instantOf = latestByCategory.preStrict?.instantOf ?? parseObservedInstant;
+    for (const s of signals) {
+      if (s.freshness !== "fresh") return "unverified";
+      if (nowIso !== undefined && classifyFreshness(s.observedAt, nowIso, SHIFT_FRESH_WINDOW_HOURS, SHIFT_STALE_WINDOW_HOURS, instantOf) !== "fresh") {
+        return "unverified";
+      }
     }
   }
   return state;

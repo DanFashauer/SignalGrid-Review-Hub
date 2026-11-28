@@ -94,10 +94,32 @@ function estateSpecFromEnv(): Omit<EstateSpec, "subjects" | "connector"> {
       principals.push({ role, token, subjectId: `user_${slug}_${role}${suffix}` });
     }
   }
+  const shiftContextSource = estateShiftContextSourceFromEnv();
   return {
     tenant: { id: `tenant_${slug}`, slug, name: slug },
     principals,
+    ...(shiftContextSource === undefined ? {} : { shiftContextSource }),
   };
+}
+
+/**
+ * `SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE` — whether this estate has a labor (WFM) source (row 17c).
+ *
+ *   - `none`: an EXPLICIT declaration that it has none. Shift context does not participate and
+ *     decisions are graded on the other axes alone.
+ *   - `configured`: a labor source exists. An absent, unverified, unreadable or stale labor
+ *     reading steps up, exactly as when this is unset.
+ *   - unset / empty: UNDECLARED. Unknown never reads as "none": every decision steps up until a
+ *     labor reading is established or `none` is declared.
+ *   - anything else REFUSES AT BOOT with the fixed message below.
+ */
+export function estateShiftContextSourceFromEnv(env: NodeJS.ProcessEnv = process.env): "none" | "configured" | undefined {
+  const raw = env["SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE"];
+  if (raw === undefined || raw === "") return undefined;
+  if (raw === "none" || raw === "configured") return raw;
+  throw new Error(
+    'SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE must be "none" or "configured" (or unset), exact lowercase — refusing to start.',
+  );
 }
 
 /** Largest whole-second interval whose millisecond form fits Node's timer (TIMEOUT_MAX = 2^31-1). */

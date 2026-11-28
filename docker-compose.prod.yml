@@ -98,6 +98,9 @@ services:
       # and no loop runs. Set on a non-estate core ⇒ the API refuses to start, so a
       # refresh nobody configured a core for is a failed deploy, not a quiet no-op.
       SIGNALGRID_ESTATE_REFRESH_SECONDS: ${SIGNALGRID_ESTATE_REFRESH_SECONDS:-}
+      # Row 17c: `none` declares this estate has no labor source; `configured` says it has one; unset
+      # is UNDECLARED and steps up. Any other value refuses to boot.
+      SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: ${SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE:-}
       # Key-only: passed through only when the host sets them (a bearer token
       # handed an empty string would be a failed boot, not a silent one).
       SIGNALGRID_ESTATE_OWNER_TOKEN:

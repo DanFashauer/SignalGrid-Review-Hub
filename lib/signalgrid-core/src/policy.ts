@@ -394,9 +394,14 @@ function evaluateWorld(
   if (matchedRules.length === 0) {
     // No rule matched: do not trust by default.
     outcome = "step_up";
-    reasonCodes.push("NO_RULE_MATCHED_DEFAULT_STEP_UP");
+    // A labor reading that is not a member of the domain at all (hand-built or replayed
+    // evidence: absent, null, a wrong type) is named for what it is, not as "no rule matched".
+    reasonCodes.push(LABOR_DOMAIN.has(evidence.shiftContext as string) ? "NO_RULE_MATCHED_DEFAULT_STEP_UP" : "SHIFT_CONTEXT_UNVERIFIED");
   } else {
     outcome = mostRestrictive(matchedRules.map((rule) => rule.outcome));
+  }
+  if (!LABOR_DOMAIN.has(evidence.shiftContext as string) && !reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED")) {
+    reasonCodes.push("SHIFT_CONTEXT_UNVERIFIED");
   }
 
   // Fail-closed guardrail: never allow on degraded critical evidence.
@@ -423,6 +428,7 @@ function evaluateWorld(
 }
 
 const LABOR_ALLOWS: ReadonlySet<string> = new Set(["confirmed", "not_applicable"]);
+const LABOR_DOMAIN: ReadonlySet<string> = new Set(["confirmed", "misfit", "unverified", "not_applicable"]);
 
 function mostRestrictive(outcomes: DecisionOutcome[]): DecisionOutcome {
   return outcomes.reduce((worst, next) =>
@@ -1005,6 +1011,14 @@ export const SHARED_DEVICE_RULES_V2: PolicyRuleSpec[] = SHARED_DEVICE_RULES_V1.m
         ...rule,
         match: [{ field: "benchmarkSelectionState", in: ["misfit", "unverified"] }],
         reasonCode: "BENCHMARK_SELECTION_UNESTABLISHED_STRICT",
+        severity: "high",
+      };
+    }
+    if (rule.id === "shift-context-misfit") {
+      // Unchanged from before row 17c: in v2 a misfit emitted the STRICT code at high severity.
+      return {
+        ...rule,
+        reasonCode: "SHIFT_CONTEXT_UNESTABLISHED_STRICT",
         severity: "high",
       };
     }

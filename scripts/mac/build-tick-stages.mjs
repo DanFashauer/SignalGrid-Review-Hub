@@ -1883,9 +1883,10 @@ git() {
     ok("CI actual MCP body still runs joint verification after a failed sibling check", mcp.status === 7
       && /mcp-verify\npnpm:run verify:all --require-mcp\nteardown\n$/.test(readFileSync(events, "utf8")), `${mcp.status} ${mcp.stderr}`);
     const pin = "24eff86a940099e0725d474d1d5520bfbc71d368";
-    // runSteps: the PR workflow has the one owning heavy step (run by each slice), the scope job's
-    // classifier step (#2635), and the aggregate's three steps (the draft refusal, the not-applicable
-    // report and the verdict), which run no gate; the nightly workflow still has exactly one.
+    // runSteps: the PR workflow has the one owning heavy step (run by each slice), the setup
+    // identity receipt writer, the scope job's classifier step (#2635), and the aggregate's three
+    // steps (the draft refusal, the not-applicable report and the verdict), which run no gate; the
+    // nightly workflow still has exactly one.
     // The count is still an exact pin: an extra or missing `run:` step fails owns() (control below).
     // The one run step allowed outside the owning step: the read-only diagnosis (lane=diagnose of
     // the harness workflow), matched as an exact line. It takes no host reservation on purpose — a
@@ -1896,7 +1897,7 @@ git() {
     const runLines = (text) => text.split("\n").filter((l) => /^ {8}run:|^ {6}- run:/.test(l));
     const heavyRuns = (text) => runLines(text).filter((l) => l !== READ_ONLY_RUN).length;
     const readOnlyRuns = (text) => runLines(text).filter((l) => l === READ_ONLY_RUN).length;
-    for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 5], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
+    for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 6], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
       const workflow = readFileSync(join(HERE, "../../.github/workflows", file), "utf8");
       const owns = (text) => new RegExp(`^    timeout-minutes: ${total}$`, "m").test(text)
         && text.includes(`bash scripts/mac/ci-host-verification.sh ${pin} ${admission} ${work} <<'CI_CHAIN'`)
@@ -1915,6 +1916,12 @@ git() {
         && !owns(workflow + "\n" + READ_ONLY_RUN + " --and-more\n")
         && !owns(workflow + "\n" + READ_ONLY_RUN + "\n" + READ_ONLY_RUN + "\n")
         && (file === "mac-runner-harness.yml" ? readOnlyRuns(workflow) === 1 : !owns(workflow + "\n" + READ_ONLY_RUN + "\n")));
+      if (file === "mac-runner-auto.yml") {
+        const receipt = workflow.split(/^      - name: /m).find((step) => step.startsWith("Write the setup identity receipt")) ?? "";
+        ok("CI the setup identity receipt step exists, runs before the owning step and runs no gate, install or host command",
+          receipt !== "" && workflow.indexOf("Write the setup identity receipt") < workflow.indexOf("ci-host-verification.sh ")
+          && !/pnpm (?:install|run|exec)|"(?:install|run|exec)"|preflight\.mjs|verify:breadth|ci-host-verification|free-test-port|timeout-minutes/.test(receipt), receipt.slice(0, 80));
+      }
     }
   });
 

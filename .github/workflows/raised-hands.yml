@@ -74,8 +74,13 @@ jobs:
             const fs = require("fs");
             const body = fs.readFileSync(`${process.env.RUNNER_TEMP}/hands.md`, "utf8");
             const label = "raised-hands";
-            const idsOf = (text) => new Set(((/<!-- hand-ids: ([^>]*) -->/.exec(text ?? "") ?? [])[1] ?? "").split(",").filter(Boolean));
-            const now = idsOf(body);
+            const markerOf = (text, name) => { const m = new RegExp(`<!-- ${name}: ([^>]*) -->`).exec(text ?? ""); return m ? new Set(m[1].split(",").filter(Boolean)) : null; };
+            // DR-067: the page lists every stuck item, but only a PHYSICAL one (what a session cannot do:
+            // shown under "Needs you (Dan)") may buzz the owner. `notify-ids` carries exactly those. A body
+            // written before that marker existed has only `hand-ids`, which stand in: an item already on
+            // that body was announced once and is not announced again.
+            const notifyOf = (text) => markerOf(text, "notify-ids") ?? markerOf(text, "hand-ids") ?? new Set();
+            const now = notifyOf(body);
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const full = `${body}\n\n_Updated by [this run](${runUrl})._`;
             const { data: open } = await github.rest.issues.listForRepo({ ...context.repo, state: "open", labels: label, per_page: 5 });
@@ -84,12 +89,12 @@ jobs:
               return;
             }
             const issue = open[0];
-            const before = idsOf(issue.body);
+            const before = notifyOf(issue.body);
             const added = [...now].filter((id) => !before.has(id));
             await github.rest.issues.update({ ...context.repo, issue_number: issue.number, body: full });
             if (added.length > 0) {
               const lines = body.split("\n").filter((l) => added.some((id) => l.includes("`" + id + "`")));
-              await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body: [`New since last hour (${added.length}):`, "", ...lines].join("\n") });
+              await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body: [`New for you since last hour (${added.length}):`, "", ...lines].join("\n") });
             }
 
       - name: Say so on the issue when this job itself fails

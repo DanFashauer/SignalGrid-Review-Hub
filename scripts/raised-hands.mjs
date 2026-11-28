@@ -393,6 +393,14 @@ export function checkOutcome(problems, stalls, { warn = false } = {}) {
 }
 
 // ── rendering ────────────────────────────────────────────────────────────────
+/** DR-067: the ids that may buzz the owner's phone — only items shown in his group (a physical hand or auto hand, or a
+ *  malformed `physical`, which is shown to both). Brain-owned, lane, role, tool and gap items never notify him. */
+export function notifyIds({ open, auto }) {
+  return [
+    ...open.filter((h) => h.group === "owner" || h.alsoOwner === true).map((h) => h.id),
+    ...auto.filter((a) => !a.covered).filter((a) => { const g = autoGroup(a); return g.group === "owner" || g.alsoOwner; }).map((a) => a.id),
+  ].sort();
+}
 const WHO = { owner: "Needs you (Dan)", brain: "Owned by the brain (was: needs the owner) — decide and record", cloud: "Needs the cloud lane", mac: "Needs the Mac lane", role: "Routed to a role", tool: "Needs a tool", gap: "Capability GAP — the blocker-dispatcher must route or create" };
 export function render({ open, auto }, { markdown = false, prsChecked = false } = {}) {
   const rows = [
@@ -684,6 +692,15 @@ async function selfTest() {
   // DR-067: an owner-addressed hand is the brain's unless `physical: true`; a malformed `physical` is shown to BOTH.
   const eNo = evaluate([hand({ raisedAt: ago(5) })], [], T, route), eYes = evaluate([hand({ raisedAt: ago(5), physical: true })], [], T, route);
   checks.push(["DR-067: an owner hand WITHOUT `physical` lands in the brain group", eNo.open[0].group === "brain" && eNo.open[0].alsoOwner === false]);
+  {
+    const nv = evaluate([hand({ id: "ph", physical: true }), hand({ id: "br" }), hand({ id: "mal", physical: "x" }), hand({ id: "lane", whoCanUnblock: "mac lane" })], [], T, route);
+    checks.push(["DR-067: only physical (and malformed-physical) hands may notify the owner; brain-owned and lane hands never do", notifyIds(nv).join() === "mal,ph"]);
+    // The workflow reads the markers this page writes: a rename on one side must fail here, not buzz (or stay silent) in production.
+    const wf = readFileSync(join(repo, ".github/workflows/raised-hands.yml"), "utf8");
+    checks.push(["DR-067: the issue workflow notifies from the notify-ids marker (falling back to hand-ids only for an old body)", /const now = notifyOf\(body\)/.test(wf) && /markerOf\(text, "notify-ids"\) \?\? markerOf\(text, "hand-ids"\)/.test(wf)]);
+    const na = autoHands({ messages: [msg(30)] }, T);
+    checks.push(["DR-067: an uncovered auto hand cleared by a lane never notifies the owner", notifyIds(evaluate([], na, T, route)).length === 0]);
+  }
   checks.push(["DR-067: `physical: false` is the same as absent (brain group)", evaluate([hand({ physical: false })], [], T, route).open[0].group === "brain"]);
   checks.push(["DR-067: `physical: true` stays with the owner", eYes.open[0].group === "owner"]);
   checks.push(["DR-067: a brain hand counts as a lane hand — untaken 2h+ is on the health line", eNo.health.untaken.join() === "h1" && evaluate([hand({ raisedAt: ago(5), takenBy: "brain", takenAt: ago(4) })], [], T, route).health.untaken.length === 0]);
@@ -957,6 +974,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     console.log(render(view, { markdown: true, prsChecked: github }));
     const ids = [...view.open.map((h) => h.id), ...view.auto.filter((a) => !a.covered).map((a) => a.id)].sort();
     console.log(`\n<!-- hand-ids: ${ids.join(",")} -->`);
+    console.log(`<!-- notify-ids: ${notifyIds(view).join(",")} -->`);
     process.exit(0);
   }
   console.log(render(view, { prsChecked: github }));

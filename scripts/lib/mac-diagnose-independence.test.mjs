@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { brainStateLine, brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
+import { judge, measure, summary, tickSummary } from "../mac/host-health.mjs";
+import { HOST_TICK_LINE, brainStateLine, brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const known = new Set(["preflight.mjs", "ci-host-verification.sh", "lane-tick.sh"]);
@@ -139,4 +140,27 @@ test("a hostile reply cannot put a secret, a name, a hash, a path or free text o
   const line = brainStateLine(reply);
   assert.equal(line, "brain-state active-job=present build=other build-result=other activity=other host-reserved=unknown retry-seconds=unknown refile=other ready-issues=unknown ready-status=other audit-active=unknown review-active=unknown publication-active=unknown model-ready=unknown claude-eligible=unknown codex-eligible=unknown");
   for (const secret of [...secrets, "4242", "5551234567"]) assert.ok(!line.includes(secret), secret);
+});
+
+// Real host-health.mjs output (its own measure -> judge -> summary/tickSummary, with injected runners), not
+// hand-written lines: the two files cannot drift apart on the `top=` field without this failing.
+test("diagnose parses what host-health actually prints, with and without top=", () => {
+  const GiB = 1024 ** 3;
+  const mk = (ps, free = 45) => (cmd, args) => cmd === "ps" ? ps : cmd === "memory_pressure" ? `System-wide memory free percentage: ${free}%` : args.join(" ") === "-n vm.swapusage" ? "total = 2048.00M  used = 100.00M  free = 1948.00M" : args.join(" ") === "-n hw.memsize" ? String(8 * GiB) : args.join(" ") === "-n kern.memorystatus_vm_pressure_level" ? "1" : null;
+  const ps = "1048576 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n  409600 /usr/local/bin/node\n  2048 /usr/sbin/cfprefsd\n";
+  for (const [label, psText, free] of [["healthy", "  2048 /usr/sbin/cfprefsd\n", 45], ["pressure with consumers", ps, 15], ["pressure with unreadable ps", "garbled process output", 15], ["healthy with unreadable ps", null, 45]]) {
+    const m = measure({ platform: "darwin", runner: mk(psText, free) });
+    const reading = judge(m);
+    const tick = tickSummary(reading, m.consumers);
+    const plain = summary(reading, m);
+    assert.ok(HOST_TICK_LINE.test(tick), `${label}: tick line must be accepted: ${tick}`);
+    assert.notEqual(hostNumbersLine(plain), "host-numbers=unreadable", `${label}: plain line must be readable: ${plain}`);
+    assert.match(hostNumbersLine(plain), /^host-numbers free=\d+% swap=\d+\.\dG-used-of-\d+\.\dG chrome=/);
+  }
+  // the consumers part itself reaches the plain line and the tick line on a non-ok host, categories only
+  const m = measure({ platform: "darwin", runner: mk(ps, 15) });
+  assert.match(tickSummary(judge(m), m.consumers), / top=chrome:1p\/1000MB,node:1p\/400MB,other:1p\/100MB$/);
+  assert.ok(HOST_TICK_LINE.test("host=pressure (free<20%) top=unknown"));
+  // nothing wider than the allowlisted shape is accepted
+  for (const bad of ["host=pressure top=/Users/x/secret:1p/100MB", "host=pressure top=chrome", "host=pressure top=", "host=ok top=chrome:1p/100MB,", "host=ok  top=unknown"]) assert.ok(!HOST_TICK_LINE.test(bad), bad);
 });

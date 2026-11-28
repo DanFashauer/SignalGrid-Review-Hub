@@ -102,6 +102,65 @@ export function parseChrome(text) {
 }
 
 /**
+ * The ONLY words a consumer may be published under. A raw process name (a path, a home
+ * directory, an argument, a customer's tool) never reaches the heartbeat, --json or any
+ * committed or uploaded output: every process is mapped to one of these or to "other".
+ */
+export const CONSUMER_CATEGORIES = ["chrome", "node", "xcode", "ollama", "docker", "simulator", "other"];
+
+/** The category of one `comm=` value. Order matters: the simulator and Xcode live under Xcode/Developer paths. */
+export function consumerCategory(comm) {
+  const full = String(comm ?? "");
+  const base = full.split("/").pop().trim().toLowerCase();
+  const low = full.toLowerCase();
+  if (/coresimulator|simulator/.test(low)) return "simulator";
+  if (/xcode|^(xcodebuild|swift-frontend|swift-driver|swift-build|swift-compile|xcbbuildservice)$|sourcekit/.test(low.includes("/") ? low : base)) return "xcode";
+  if (/google chrome|chromium/.test(low)) return "chrome";
+  if (/^ollama/.test(base)) return "ollama";
+  if (/^(docker|com\.docker|containerd|vpnkit)/.test(base) || /docker desktop|com\.docker/.test(low)) return "docker";
+  if (/^(node|pnpm|npm|npx|tsx|esbuild)$/.test(base)) return "node";
+  return "other";
+}
+
+/**
+ * `ps -axo rss=,comm=` → the top `n` allowlisted categories by summed RSS, each
+ * `{ category, procs, mb }` (mb rounded to the nearest 100, never under 100, so a figure that
+ * wobbles by a few MB does not defeat the tick's identical-result throttle), or null when the
+ * command failed or its output is garbled or empty. Unknown is null, never "no consumers".
+ * Raw names are discarded here: only CONSUMER_CATEGORIES members leave this function.
+ */
+export function parseConsumers(text, n = 3) {
+  if (text === null || text === undefined) return null;
+  const by = new Map();
+  let rows = 0;
+  for (const line of String(text).split("\n")) {
+    if (line.trim() === "") continue;
+    const m = /^\s*(\d+)\s+(\S.*)$/.exec(line);
+    if (!m) return null;
+    const kib = Number(m[1]);
+    if (!Number.isSafeInteger(kib * 1024)) return null;
+    rows++;
+    const c = consumerCategory(m[2]);
+    const cur = by.get(c) ?? { procs: 0, kib: 0 };
+    cur.procs++;
+    cur.kib += kib;
+    by.set(c, cur);
+  }
+  if (rows === 0) return null;
+  return [...by]
+    .sort((a, b) => b[1].kib - a[1].kib || (a[0] < b[0] ? -1 : 1))
+    .slice(0, n)
+    .map(([category, v]) => ({ category, procs: v.procs, mb: Math.max(100, Math.round(v.kib / 1024 / 100) * 100) }));
+}
+
+/** `[{category,procs,mb}]` → `chrome:12p/2100MB,node:3p/800MB`; null (unreadable) → `unknown`. */
+export function formatConsumers(consumers) {
+  if (!Array.isArray(consumers) || consumers.length === 0) return "unknown";
+  if (!consumers.every((c) => CONSUMER_CATEGORIES.includes(c.category))) return "unknown";
+  return consumers.map((c) => `${c.category}:${c.procs}p/${c.mb}MB`).join(",");
+}
+
+/**
  * Pure verdict. Unknown free memory is "unknown" (refuse), never "ok". Swap and Chrome
  * only ever raise the verdict; an unreadable swap line is reported, and the verdict is
  * then decided by free memory alone. Kernel level 4 is critical by itself (the kernel says so; never
@@ -149,11 +208,12 @@ export function judge({ platform, freePct, swap, chrome, memBytes, level = null 
   return { verdict, reasons };
 }
 
-export function summary(reading, { freePct, swap, chrome }) {
+export function summary(reading, { freePct, swap, chrome, consumers }) {
   const sw = swap ? `${(swap.usedBytes / GiB).toFixed(1)}/${(swap.totalBytes / GiB).toFixed(1)}G` : "?";
   const ch = chrome ? `${chrome.procs}p/${(chrome.rssBytes / GiB).toFixed(1)}G` : "?";
   const why = reading.reasons.length ? ` (${reading.reasons.join("; ")})` : "";
-  return `host=${reading.verdict} free=${freePct ?? "?"}% swap=${sw} chrome=${ch}${why}`;
+  const top = consumers === undefined ? "" : ` top=${formatConsumers(consumers)}`;
+  return `host=${reading.verdict} free=${freePct ?? "?"}% swap=${sw} chrome=${ch}${top}${why}`;
 }
 
 /**
@@ -162,7 +222,7 @@ export function summary(reading, { freePct, swap, chrome }) {
  * (free 42% → 41%) would push a heartbeat commit to Alpha every five minutes. Causes are
  * named, never measured, here; --json and the plain line carry the numbers.
  */
-export function tickSummary(reading) {
+export function tickSummary(reading, consumers = undefined) {
   const tags = [];
   for (const r of reading.reasons) {
     if (/^free memory .*< 10%/.test(r)) tags.push("free<10%");
@@ -178,7 +238,11 @@ export function tickSummary(reading) {
     else if (/physical memory unreadable/.test(r)) tags.push("memsize-unreadable");
     else tags.push("other");
   }
-  return `host=${reading.verdict}${tags.length ? ` (${tags.join(",")})` : ""}`;
+  // top= is appended only when the caller passed consumers AND the host is not ok. A healthy tick stays exactly
+  // "host=ok" (build-tick.sh compares to that string, and a healthy host's consumers would change the heartbeat
+  // every tick). The verdict and the tags above are computed before, and without, the consumers: they cannot move it.
+  const top = consumers !== undefined && reading.verdict !== "ok" ? ` top=${formatConsumers(consumers)}` : "";
+  return `host=${reading.verdict}${tags.length ? ` (${tags.join(",")})` : ""}${top}`;
 }
 
 /** `sysctl -n hw.memsize` → bytes, or null when the command failed or printed no positive integer. */
@@ -199,12 +263,14 @@ function run(cmd, args) {
 
 /** The live probe. `platform` and `runner` are injectable so the self-test drives the real measure → judge path. */
 export function measure({ platform = process.platform, runner = run } = {}) {
-  if (platform !== "darwin") return { platform, freePct: null, swap: null, chrome: null, memBytes: null, level: null };
+  if (platform !== "darwin") return { platform, freePct: null, swap: null, chrome: null, memBytes: null, level: null, consumers: null };
+  const psText = runner("ps", ["-axo", "rss=,comm="]); // one ps call feeds both readings
   return {
     platform,
     freePct: parseFreePct(runner("memory_pressure", ["-Q"])),
     swap: parseSwap(runner("sysctl", ["-n", "vm.swapusage"])),
-    chrome: parseChrome(runner("ps", ["-axo", "rss=,comm="])),
+    chrome: parseChrome(psText),
+    consumers: parseConsumers(psText),
     memBytes: parseMemBytes(runner("sysctl", ["-n", "hw.memsize"])),
     level: parseKernelLevel(runner("sysctl", ["-n", "kern.memorystatus_vm_pressure_level"])),
   };
@@ -271,6 +337,38 @@ function selfTest() {
     ["hw.memsize failed on an otherwise healthy host is UNKNOWN, never ok", (() => { const r = judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0.1 * GiB }, chrome: { procs: 30, rssBytes: 4 * GiB }, memBytes: null }); return r.verdict === "unknown" && tickSummary(r) === "host=unknown (memsize-unreadable)"; })()],
     ["a known critical verdict stands when ps also failed, with the gap named", (() => { const r = judge({ platform: "darwin", freePct: 5, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: null, memBytes: G8 }); return r.verdict === "critical" && tickSummary(r) === "host=critical (free<10%,chrome-unreadable)"; })()],
     ["control: ps answered with no Chrome at all is a real zero, and the host stays ok", (() => { const c = parseChrome("  2048 /usr/sbin/cfprefsd\n"); const r = judge({ platform: "darwin", freePct: 45, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: c, memBytes: G8 }); return c.procs === 0 && r.verdict === "ok"; })()],
+    ...(() => {
+      // Consumers: categories only, never a raw name, and never a lever on the verdict.
+      const L = [
+        "1075200 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "1075200 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper",
+        " 1843200 /Users/jane.doe/bin/acme-customer-tool",
+        "  921600 /usr/local/bin/node",
+        "  409600 /opt/homebrew/bin/ollama",
+        "  204800 /Applications/Xcode.app/Contents/SharedFrameworks/SourceKit.framework/XPCServices/SourceKitService",
+        "  204800 /Library/Developer/CoreSimulator/Volumes/iOS/RuntimeRoot/usr/libexec/backboardd",
+        "  102400 /Applications/Docker.app/Contents/MacOS/com.docker.backend",
+        "    2048 /usr/sbin/cfprefsd",
+      ].join("\n");
+      const c = parseConsumers(L, 7);
+      const line = formatConsumers(c);
+      const base = { platform: "darwin", freePct: 15, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 };
+      const stripped = (o) => JSON.stringify(judge(o));
+      return [
+        ["consumers: every process maps to an allowlisted category (chrome, node, xcode, ollama, docker, simulator, other)", c.every((x) => CONSUMER_CATEGORIES.includes(x.category)) && ["chrome", "node", "xcode", "ollama", "docker", "simulator", "other"].every((k) => c.some((x) => x.category === k))],
+        ["consumers: sums per category, counts processes, rounds MB to 100 (chrome 2 procs, 2100MB), orders descending", c[0].category === "chrome" && c.find((x) => x.category === "other").mb === 1800 && c.find((x) => x.category === "chrome").procs === 2 && c.find((x) => x.category === "chrome").mb === 2100 && parseConsumers(L).length === 3],
+        ["consumers: the public line carries no raw name, path, user or binary name", !/acme|jane|Users|\/[A-Za-z]|Applications|Library|homebrew|backboardd|SourceKit|cfprefsd|com\.docker/.test(line) && /^([a-z]+:\d+p\/\d+MB,?)+$/.test(line)],
+        ["consumers: a raw name that tries to forge a category or the heartbeat separator stays 'other'", (() => { const x = parseConsumers("1048576 /tmp/chrome;host=ok,\n"); return x.length === 1 && x[0].category === "other" && formatConsumers(x) === "other:1p/1000MB"; })()],
+        ["consumers: null, empty, whitespace and garbled ps are unknown, never a fabricated field", parseConsumers(null) === null && parseConsumers(undefined) === null && parseConsumers("") === null && parseConsumers("\n  \n") === null && parseConsumers("garbled process output") === null && parseConsumers("  2048 /usr/sbin/cfprefsd\nnot a row") === null && formatConsumers(null) === "unknown" && formatConsumers([]) === "unknown"],
+        ["consumers: a category outside the allowlist is refused at the formatter (unknown), never printed", formatConsumers([{ category: "/Users/jane/secret", procs: 1, mb: 100 }]) === "unknown"],
+        ["consumers: tick line on a non-ok host appends top=…; unreadable consumers read top=unknown", tickSummary(judge(base), c.slice(0, 2)) === `host=pressure (free<20%) top=${formatConsumers(c.slice(0, 2))}` && tickSummary(judge(base), null) === "host=pressure (free<20%) top=unknown"],
+        ["consumers: a healthy host's tick line stays exactly host=ok, with or without consumers (build-tick compares to that string)", [undefined, null, c].every((x) => tickSummary(judge({ ...base, freePct: 60 }), x) === "host=ok")],
+        ["consumers: the verdict and reasons are IDENTICAL with, without, and with unreadable consumer data (judge takes none)", (() => { const v = (m) => stripped(m); return [{}, { consumers: c }, { consumers: null }, { consumers: [{ category: "chrome", procs: 99, mb: 99999 }] }].every((extra) => v({ ...base, ...extra }) === v(base)) && [45, 15, 5].every((f) => stripped({ ...base, freePct: f, consumers: c }) === stripped({ ...base, freePct: f })); })()],
+        ["consumers: through measure→judge, a garbled ps changes the consumers part to unknown and nothing else the verdict did not already decide", (() => { const mk = (ps) => (cmd, args) => cmd === "ps" ? ps : cmd === "memory_pressure" ? "System-wide memory free percentage: 45%" : args.join(" ") === "-n vm.swapusage" ? "total = 2048.00M  used = 100.00M  free = 1948.00M" : args.join(" ") === "-n hw.memsize" ? String(G8) : args.join(" ") === "-n kern.memorystatus_vm_pressure_level" ? "1" : null; const good = measure({ platform: "darwin", runner: mk(L) }); const bad = measure({ platform: "darwin", runner: mk("garbled process output") }); return good.consumers !== null && bad.consumers === null && judge(good).verdict === "pressure" && judge(bad).verdict === "unknown" && tickSummary(judge(bad), bad.consumers) === "host=unknown (chrome-unreadable) top=unknown"; })()],
+        ["consumers: --json and the plain line carry categories only", (() => { const m = { ...base, consumers: c }; const j = JSON.stringify({ ...m, ...judge(m) }); return !/acme|jane|Users|Applications|homebrew/.test(j) && !/acme|jane|Users|Applications|homebrew/.test(summary(judge(m), m)); })()],
+        ["consumers: a non-macOS measure reports consumers null", measure({ platform: "linux" }).consumers === null],
+      ];
+    })(),
   ];
   let failed = 0;
   for (const [name, ok] of cases) { if (!ok) { failed++; console.error(`FAIL ${name}`); } }
@@ -284,7 +382,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const m = measure();
   const reading = judge(m);
   if (argv.includes("--json")) console.log(JSON.stringify({ ...m, ...reading }, null, 2));
-  else if (argv.includes("--tick-summary")) console.log(tickSummary(reading));
+  else if (argv.includes("--tick-summary")) console.log(tickSummary(reading, m.consumers));
   else console.log(summary(reading, m));
   process.exit(EXIT[reading.verdict]);
 }

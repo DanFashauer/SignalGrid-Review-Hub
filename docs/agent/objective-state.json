@@ -12,7 +12,7 @@
       "scope": "machine",
       "state": "met",
       "measured": {
-        "headline": 95,
+        "headline": 100,
         "floor": 80
       },
       "source": "scripts/check-readiness-figure.mjs --json (headline, floor)"
@@ -20,10 +20,10 @@
     {
       "id": "evidence-fresh",
       "scope": "machine",
-      "state": "unmet",
+      "state": "met",
       "measured": {
-        "pct": 95,
-        "reason": "19/20 bound proofs/steps current against manifest 3a771f1fd51c; not current (stale fingerprint, stale/absent source digest, or unrecorded): step:Browser E2E (review console, website, admin); launch items fully current 27/28"
+        "pct": 100,
+        "reason": "20/20 bound proofs/steps current (passed, matching manifest fingerprint and, for proofs, source digest) — green on both halves, 0 day(s) old, manifest 3a771f1fd51c; launch items fully current 28/28"
       },
       "source": "scripts/check-readiness-figure.mjs --json (.details.evidence)"
     },
@@ -50,7 +50,6 @@
     }
   ],
   "unmet": [
-    "evidence-fresh",
     "owner-real-in-hand"
   ],
   "unknown": [],
@@ -217,15 +216,7 @@
       "since": "2026-09-24T14:47:57.548Z"
     }
   ],
-  "queue": [
-    {
-      "criterionId": "evidence-fresh",
-      "op": "evidence",
-      "clears": "artifacts/live-evidence/mac-run.json",
-      "id": "objective-loop-evidence-fresh-2026-11-27",
-      "queuedAs": "this tick"
-    }
-  ],
+  "queue": [],
   "probeErrors": [],
   "report": {
     "pendingSimRequests": [],
@@ -237,8 +228,8 @@
     "partialRows": 5
   },
   "staleAfterHours": 3,
-  "derivedAt": "2026-11-27T22:18:01.242Z",
-  "derivedAtCommit": "162e5b0b9c5d02bd313c9ad0a1200174f5cc47e2",
-  "workingTreeCleanAtEntry": true,
-  "decisionAddress": "be16fb8d6a83891d01238937240c1d2ad833abb38182dd739aaf702914cea925"
+  "derivedAt": "2026-11-28T02:30:49.644Z",
+  "derivedAtCommit": "5d7299aa3517c9656ddc9f21bca9242c5c79c37b",
+  "workingTreeCleanAtEntry": false,
+  "decisionAddress": "51ebe54fff3ccbdf48d360b0b1e9f871ec9fc1c9f5de22a0ad03e87a42821df9"
 }

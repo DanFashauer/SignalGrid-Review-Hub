@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-07T12:15:29.359Z",
-  "result": "09:40Z fire (11-07): keepalive (last 2026-11-06T10:03Z). Freed: 61 scratchpad logs older than 24h removed; pnpm store prune removed 76 files / 2 packages. Free space 25G of the session allowance (df /: 14G used). No docker daemon and no /var/lib/docker cache present. No owner escalation (well above 1GB)."
+  "firedAt": "2026-11-22T09:43:23.272Z",
+  "result": "freed ~2.3G (21 landed worktrees removed via git worktree remove, 81 scratchpad files >24h, 3 pnpm store packages) | 58G free"
 }

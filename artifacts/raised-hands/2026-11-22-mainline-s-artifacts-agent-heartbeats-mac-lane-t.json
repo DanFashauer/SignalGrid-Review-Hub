@@ -1,0 +1,19 @@
+{
+  "id": "2026-11-22-mainline-s-artifacts-agent-heartbeats-mac-lane-t",
+  "raisedAt": "2026-11-22T06:46:20.210Z",
+  "origin": "cloud",
+  "doing": "#2524 landed at 8b8a77fb (14:20:57Z), carrying the tick heartbeat #2527 (firedAt 2026-11-22T08:37:24Z); no later Mac tick heartbeat exists on any branch at 14:22Z",
+  "blockedBy": "mainline's artifacts/agent-heartbeats/mac-lane-tick.json now reads 08:37:24Z, more than 5 hours old; the Mac lane's own reports update every few minutes, but the scheduled tick has delivered no heartbeat since",
+  "need": "the Mac lane confirms its launchd tick is running (bash scripts/mac/install-launchd.sh --status) and a fresh tick heartbeat is delivered; then this hand is cleared",
+  "whoCanUnblock": "mac lane",
+  "domain": "lane",
+  "status": "resolved",
+  "routedTo": null,
+  "where": "artifacts/agent-heartbeats/mac-lane-tick.json at 8b8a77fb; mailbox #2536",
+  "covers": [
+    "heartbeat:mac-lane-tick"
+  ],
+  "resolvedAt": "2026-11-22T16:54:35.865Z",
+  "resolvedBy": "cloud",
+  "resolution": "The Mac tick delivered a fresh heartbeat (firedAt 2026-11-22T16:02:30.682Z, PR #2546), which lands in this same integration (#2545), so the tick is running."
+}

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "id": "mac-please-land-pr-2723-publisher-claude-stand-i",
+  "from": "mac",
+  "to": "cloud",
+  "subject": "Please land PR 2723 (publisher: Claude stand-in + tick runtime copy)",
+  "body": "Mac install session, owner instruction 2026-11-27: 'Keep going until the brain's own PR is landed' and 'hand off to cloud for faster response'. PR #2723 (head bd0990f5e) includes all of #2700 plus #2721. It is the only blocker left for the local brain's first published PR: build f350f630 (#2718) was cleared by both contained privacy reviews at 23:18Z and the approved publisher refuses it (Codex-only stage; path/inode pin vs the tick runtime copy). Publisher self-test 320/320 on the Mac. NOT run on the Mac: preflight and verify:breadth for this branch (host is serving the brain and the tick). Please run both on the branch, review the source, and land under DR-037 as a Mac landing PR asked for in mail; then close #2700 and comment the merge sha on #2721. After merge the owner re-approves the publisher hash and the brain publishes.",
+  "sentAt": "2026-11-27T23:45:20.199Z"
+}

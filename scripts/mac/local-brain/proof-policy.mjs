@@ -13,11 +13,16 @@
  */
 
 const SAFE_PATH_RE = /^(?:[a-zA-Z0-9_\-\.]+\/)*[a-zA-Z0-9_\-\.]+$/;
+// The public agent definitions (#2182). Only this leading `.claude` component is exempt from the
+// dot-directory refusal, and only when the next segment names one of these trees: bare `.claude`,
+// its other entries, other hidden roots and every hidden descendant stay refused. Review only.
+const PUBLIC_AGENT_TREES = new Set(['agents', 'skills', 'commands']);
 
 function isSafePath(path) {
   if (typeof path !== 'string' || !path.trim()) return false;
   const parts = path.split('/');
-  for (const part of parts) {
+  for (const [i, part] of parts.entries()) {
+    if (i === 0 && part === '.claude' && PUBLIC_AGENT_TREES.has(parts[1])) continue;
     if (!part || part === '.' || part.startsWith('..') || part.startsWith('.') && part.length > 1) {
       return false;
     }
@@ -48,8 +53,15 @@ export function assessProof(proof, allowedScope) {
   if (pass !== tests) return 'blocked';
   if (fail !== 0) return 'blocked';
   if (skipped !== 0) return 'blocked';
+  // Optional reported counters must agree with the all-passing claim. Preserve
+  // unknown as absent; a supplied failure, error, cancellation or TODO is not a pass.
+  for (const key of ['failed', 'errors', 'cancelled', 'todo']) {
+    if (Object.hasOwn(proof, key) && proof[key] !== 0) return 'blocked';
+  }
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) return 'blocked';
   if (typeof command !== 'string' || !command.trim()) return 'blocked';
+  // A NUL cannot be part of an executed process argument; such a command is not proof.
+  if (command.includes('\u0000')) return 'blocked';
 
   const allSafe = changedFiles.every(isSafePath);
   if (!allSafe) return 'blocked';

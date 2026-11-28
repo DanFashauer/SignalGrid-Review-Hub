@@ -4,6 +4,7 @@
 //   node scripts/check-raised-hands.mjs             VALIDATES every hand against the schema (exit 1 naming file + field), then the human report
 //   node scripts/check-raised-hands.mjs --json      machine-readable (loop:state + the mac tick read this)
 //   node scripts/check-raised-hands.mjs --self-test prove the routing + gap detection can fail
+//   --data-root <linked-worktree> selects current data for fixed runtime source; no action authority
 //
 // WHY THIS EXISTS
 // --------------
@@ -39,8 +40,22 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { AUTO_KINDS } from "./lib/raised-hand-kinds.mjs"; // the one list of auto-stall kinds a hand may cover
 import { isMainModule } from "./lib/is-main.mjs";
+import { runtimeContext } from "./lib/tick-runtime.mjs";
+import { tickStallTokens } from "./lib/tick-stall-probes.mjs";
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const sourceRepo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+let repo = sourceRepo;
+const dataIndex = process.argv.indexOf("--data-root");
+if (dataIndex !== -1) {
+  try {
+    if (process.argv.lastIndexOf("--data-root") !== dataIndex || !process.argv[dataIndex + 1] || process.argv[dataIndex + 1].startsWith("--")) throw Error("--data-root needs one linked directory");
+    // Read location only. The same physical common-dir/root separation used by
+    // the tick refuses aliases, alien repositories and source/data collisions.
+    repo = runtimeContext(sourceRepo, process.argv[dataIndex + 1]).workRoot;
+    if (!existsSync(join(repo, ".git"))) throw Error("existing linked data checkout required");
+    if (!existsSync(join(repo, ".git"))) throw Error("existing linked data checkout required");
+  } catch (error) { console.error(`check-raised-hands: REFUSED: ${error.message}`); process.exit(2); }
+}
 export const LEDGER = join(repo, "artifacts/raised-hands");
 const ROSTER = join(repo, "docs/agent/org-roster.json");
 const STALE_DAYS = 3; // an open raised hand older than this is overdue — reported louder.
@@ -88,9 +103,9 @@ export function rosterRoleIds() {
 /** Resolve the OWNER of one raised hand: a validated role, an explicit human/lane/tool
  *  target, or a capability GAP. Pure (roles injected) so the self-test needs no roster. */
 export function routeHand(hand, roleIds) {
-  const who = String(hand.whoCanUnblock ?? "").toLowerCase();
+  const who = String(hand.whoCanUnblock ?? "").trim().toLowerCase();
   if (/^(owner|dan)(\b|$)/.test(who)) return { owner: "owner", kind: "human" };
-  if (who.includes("lane")) return { owner: who, kind: "lane" };
+  if (LANE_WHO.test(who)) return { owner: who, kind: "lane" };
   if (who.startsWith("tool:")) return { owner: who, kind: "tool" };
   // A role named as the unblocker ("security-engineer (the fix)") IS the route; without this the
   // writer and schema accept it while the hands page labels it a capability GAP.
@@ -210,6 +225,28 @@ function selfTest() {
   // validateHand: one planted defect per rule; removing the rule makes its line go FAIL.
   const good = { __file: "h.json", id: "h", raisedAt: "2026-09-23T00:00:00Z", doing: "d", blockedBy: "b", need: "n", whoCanUnblock: "owner", status: "open" };
   const bad = (over, needle) => validateHand({ ...good, ...over }, roles).some((p) => p.includes(needle));
+  // Every accepted explicit unblocker keeps its route, including whitespace and prose.
+  const routingRoles = new Set([...roles, "mac-lane-steward"]);
+  for (const [who, kind, owner] of [
+    [" owner ", "human", "owner"],
+    ["\tDaN (founder) ", "human", "owner"],
+    [" product-manager (ranks it) ", "role", "product-manager"],
+    ["tool:plane", "tool", "tool:plane"],
+    [" tool:lane-monitor ", "tool", "tool:lane-monitor"],
+    ["mac-lane-steward", "role", "mac-lane-steward"],
+    ["product-manager (coordinates with the mac lane)", "role", "product-manager"],
+    [" the mac lane (checks) ", "lane", "the mac lane (checks)"],
+    ["CLOUD LANE", "lane", "cloud lane"],
+  ]) {
+    const hand = { ...good, whoCanUnblock: who };
+    const routed = routeHand(hand, routingRoles);
+    t(`route: valid ${JSON.stringify(who)} keeps its explicit ${kind} responder`,
+      validateHand(hand, routingRoles).length === 0 && routed.kind === kind && routed.owner === owner);
+  }
+  for (const who of ["airplane", "not a lane"]) {
+    t(`route: invalid ${JSON.stringify(who)} is not mistaken for a lane`,
+      !whoIsValid(who, routingRoles) && routeHand({ whoCanUnblock: who }, routingRoles).kind === "gap");
+  }
   t("validate: a well-formed hand has no problems", validateHand(good, roles).length === 0);
   t("validate: a role-prefixed whoCanUnblock with prose is valid", validateHand({ ...good, whoCanUnblock: "product-manager (ranks it) with principal-engineer" }, roles).length === 0);
   t("validate: lanes are valid unblockers", validateHand({ ...good, whoCanUnblock: "mac lane" }, roles).length === 0 && validateHand({ ...good, whoCanUnblock: "cloud lane" }, roles).length === 0);
@@ -256,6 +293,7 @@ function selfTest() {
     mkdirSync(join(tmp, "scripts/lib"), { recursive: true });
     copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "lib/raised-hand-kinds.mjs"), join(tmp, "scripts/lib/raised-hand-kinds.mjs"));
     copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "lib/is-main.mjs"), join(tmp, "scripts/lib/is-main.mjs"));
+    for (const name of ["tick-runtime.mjs", "scratch-git.mjs", "tick-stall-probes.mjs", "brain-activation-check.mjs"]) copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "lib", name), join(tmp, "scripts/lib", name));
     writeFileSync(join(tmp, "docs/agent/org-roster.json"), JSON.stringify({ roles: [{ id: "sre" }] }));
     const hp = join(tmp, "artifacts/raised-hands/h.json");
     const runMain = () => spawnSync("node", [join(tmp, "scripts/check-raised-hands.mjs")], { encoding: "utf8" });
@@ -304,7 +342,10 @@ function main() {
   // --tick-summary: one short line for the Mac tick's RESULT (empty when none open, so
   // the tick stays honestly silent). Never mistaken for "monitor did not run".
   if (argv.includes("--tick-summary")) {
-    if (s.open > 0) console.log(`raised-hands=${s.open}${s.gaps ? ` gaps=${s.gaps}` : ""}${s.stale ? ` overdue=${s.stale}` : ""}`);
+    // The same line also carries two read-only observations the tick cannot make itself: whether
+    // the brain-publication activation still matches its pinned files, and who else holds the host
+    // lock and for how long (scripts/lib/tick-stall-probes.mjs). Coarse fixed words only.
+    if (s.open > 0) console.log(`raised-hands=${s.open}${s.gaps ? ` gaps=${s.gaps}` : ""}${s.stale ? ` overdue=${s.stale}` : ""} ${tickStallTokens({ repoRoot: sourceRepo, now: Date.now() })}`);
     return;
   }
 

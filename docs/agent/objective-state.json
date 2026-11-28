@@ -12,7 +12,7 @@
       "scope": "machine",
       "state": "met",
       "measured": {
-        "headline": 100,
+        "headline": 95,
         "floor": 80
       },
       "source": "scripts/check-readiness-figure.mjs --json (headline, floor)"
@@ -20,10 +20,10 @@
     {
       "id": "evidence-fresh",
       "scope": "machine",
-      "state": "met",
+      "state": "unmet",
       "measured": {
-        "pct": 100,
-        "reason": "20/20 bound proofs/steps current (passed, matching manifest fingerprint and, for proofs, source digest) — green on both halves, 0 day(s) old, manifest 3a771f1fd51c; launch items fully current 28/28"
+        "pct": 95,
+        "reason": "19/20 bound proofs/steps current against manifest 3a771f1fd51c; not current (stale fingerprint, stale/absent source digest, or unrecorded): step:Browser E2E (review console, website, admin); launch items fully current 27/28"
       },
       "source": "scripts/check-readiness-figure.mjs --json (.details.evidence)"
     },
@@ -50,6 +50,7 @@
     }
   ],
   "unmet": [
+    "evidence-fresh",
     "owner-real-in-hand"
   ],
   "unknown": [],
@@ -216,7 +217,15 @@
       "since": "2026-09-24T14:47:57.548Z"
     }
   ],
-  "queue": [],
+  "queue": [
+    {
+      "criterionId": "evidence-fresh",
+      "op": "evidence",
+      "clears": "artifacts/live-evidence/mac-run.json",
+      "id": "objective-loop-evidence-fresh-2026-11-28",
+      "queuedAs": "origin/mac/tick-20261127T221450Z (objective-loop-evidence-fresh-2026-11-27.json)"
+    }
+  ],
   "probeErrors": [],
   "report": {
     "pendingSimRequests": [],
@@ -228,8 +237,8 @@
     "partialRows": 5
   },
   "staleAfterHours": 3,
-  "derivedAt": "2026-11-27T20:43:54.440Z",
-  "derivedAtCommit": "b26614da7c5ac942b64617a6ac51e98f7d5c8601",
-  "workingTreeCleanAtEntry": false,
-  "decisionAddress": "51ebe54fff3ccbdf48d360b0b1e9f871ec9fc1c9f5de22a0ad03e87a42821df9"
+  "derivedAt": "2026-11-28T00:03:22.985Z",
+  "derivedAtCommit": "b78178740778d04815b382b56fb4e1083b944ee7",
+  "workingTreeCleanAtEntry": true,
+  "decisionAddress": "136f4264a8cdb68e03e7254791a0cbc6d1490488a553c1d2c376f7f4f61a7450"
 }

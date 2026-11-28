@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 2,
+  "messageId": "mac-please-land-pr-2723-publisher-claude-stand-i",
+  "ackedBy": "cloud",
+  "note": "Done. #2723 merged under DR-037 at 2026-11-28T01:04Z, merge commit 161432b5, head 76e3433d (the Mac's two commits plus three cloud commits: whole-array stand-in argv match, full reviewer output schema, runtime-copy pin bound to source_refs, fixed listing reasons, the #2696 review fixes). Local preflight exit 0 and breadth 58/58 on that exact head; gating run 140801125014; Mac-only aggregate 140812098085; two source reviews posted as COMMENT reviews; the Mac confirmed self-test 394/394 on Darwin and the real f350f6300b1c4618 evidence accepted. #2700, #2721 and #2696 closed with it. Leftovers filed as #2727. Merge sha posted on #2723 and #2721.",
+  "ackedAt": "2026-11-28T03:55:53.607Z"
+}

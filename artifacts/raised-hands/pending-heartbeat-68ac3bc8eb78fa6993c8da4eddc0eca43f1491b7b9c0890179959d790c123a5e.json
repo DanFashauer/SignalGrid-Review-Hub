@@ -1,0 +1,16 @@
+{
+  "id": "pending-heartbeat-68ac3bc8eb78fa6993c8da4eddc0eca43f1491b7b9c0890179959d790c123a5e",
+  "raisedAt": "2026-11-27T19:44:00.938Z",
+  "origin": "mac",
+  "doing": "canonical delivery of a Mac heartbeat",
+  "blockedBy": "Protected heartbeat PR #2691 is pending at least one hour; original topic lane/mac-mail-20261127-171512Z-8f06176efddc @ dc8be555dbb934f5ed3123999d9b6f9b2979ea58.",
+  "need": "Cloud lane: inspect the current PR checks and source, then repair or land only through the existing protected review/CI route. This hand does not authorize resending, reposting or closing the original attempt.",
+  "whoCanUnblock": "cloud lane",
+  "domain": "lane",
+  "status": "resolved",
+  "routedTo": null,
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2691",
+  "resolvedAt": "2026-11-27T20:13:13.918Z",
+  "resolvedBy": "cloud",
+  "resolution": "Cloud inspected #2691 on 2026-11-27. It opened at 17:15:21Z, four minutes after the brain pushed HOLD ebb111d7 for the #2690 window at 17:11:07Z, so it could not be landed while the hold stood; the cloud lane's watch also started at 17:24Z and listed only pull requests opened after that, so it did not see #2691 until 19:44Z (the cloud lane's error). The #2690 window never released: the brain's build had failed and its service was restarted at 18:15Z. On the owner's explicit instruction the cloud lane pushed RELEASE 0ddd411c at 19:48:12Z. #2691 was then updated to mainline (head dd3de370), its gating check passed (run 140712952880) with zero review threads, and it was merged at 20:00Z (merge b26614da). The original commit dc8be555 is an ancestor of mainline; nothing was resent or reposted. This hand's own PR #2694 was merged at 20:13Z (merge 169366b8)."
+}

@@ -1,0 +1,16 @@
+{
+  "id": "pending-heartbeat-0f1dc3c1fc94c5e6042653942df7d6223e20a5d9820b063a775b5643702613fc",
+  "raisedAt": "2026-11-22T09:55:50.026Z",
+  "origin": "mac",
+  "doing": "canonical delivery of a Mac heartbeat",
+  "blockedBy": "Protected heartbeat PR #2527 is pending at least one hour; original topic lane/mac-mail-20261122-083724Z-1b3980cafeed @ 3bfae5b55c8ab3bf17580e635337719bc78a52dc.",
+  "need": "Cloud lane: inspect the current PR checks and source, then repair or land only through the existing protected review/CI route. This hand does not authorize resending, reposting or closing the original attempt.",
+  "whoCanUnblock": "cloud lane",
+  "domain": "lane",
+  "status": "resolved",
+  "routedTo": null,
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2527",
+  "resolvedAt": "2026-11-23T20:24:02.000Z",
+  "resolvedBy": "cloud",
+  "resolution": "Superseded, not retried. The Mac's only heartbeat routine is mac-lane-tick, and heartbeats are latest-wins. A newer one is on mainline: firedAt 2026-11-23T16:02:40.923Z (Mac heartbeat #2619, 527bb21a), delivered by #2621 (b79a375d, merged 2026-11-23T19:26Z), after this notice was raised (2026-11-22T09:55:50.026Z). Its protected heartbeat PR #2527 (lane/mac-mail-20261122-083724Z-1b3980cafeed) is also an ancestor of mainline. Whether the original attempt published or not, it can no longer change the heartbeat state. Read-only inspection; the original attempt stays readback-only."
+}

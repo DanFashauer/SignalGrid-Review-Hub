@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-14T14:18:18.075Z",
-  "result": "quiet 14:11Z fire: nothing new to land from this lane (Mac tick #2082 merged under the steward cycle). Credit-saving rule: no workers, H/S/O 0/0/0. sub-brains: none. owner queue: none from this lane; open blockers are Mac-side (node_modules reinstall per #2081, vphone #2070)."
+  "firedAt": "2026-11-27T20:13:12.650Z",
+  "result": "acted: #2693 landed (ten brain issues closed, local model selector and escalation chain, host-health swap rule on kernel pressure level, 240 s tick admission wait, merge-hold lease). Follow-up #2701 in gates: the brain's own #2690 build applied unchanged, selector loaded-model fix (#2695), LightRAG default folder with fallback (#2633), activation printer, window diagnosis. #2700 (publisher wiki-link false positive, both stages, checked against the real scanner) is parked as a draft because it changes Mac-pinned files and the brain's own publication must go first. Filed #2697 and #2698 as small brain-ready tasks; the Mac filed #2699. Waiting for the brain's own PR to land it."
 }

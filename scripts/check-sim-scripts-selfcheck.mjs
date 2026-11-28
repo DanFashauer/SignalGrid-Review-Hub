@@ -109,6 +109,7 @@
 
 import { chmodSync, closeSync, fstatSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -889,14 +890,41 @@ if (notSelfChecking.length > NOT_SELF_CHECKING_CEILING) {
 // The tick publication regression is part of this existing mandatory gate.
 // Its target is file-derived and every external service remains a fixture.
 const publicationHarness = join(MAC_DIR, "test_tick_auto_publish.py");
+const publicationStarted = performance.now();
 const publicationTests = spawnSync("python3", ["-B", publicationHarness], {
   cwd: repo,
   env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", SIGNALGRID_AUTOPUBLISH_TEST_REPO: repo },
   // A kill limit for this deterministic child, not a pass condition. The 83-method suite measured
-  // about 119 to 120 s natively on the Mac (2026-11-13), which left no headroom under 120 s.
-  encoding: "utf8", timeout: 300000, maxBuffer: 8 << 20,
+  // about 119 to 120 s natively on the Mac (2026-11-13), which left no headroom under 120 s. By
+  // 2026-11-15 the 84-method suite took 201 s natively and passed 300 s on a hosted macOS runner
+  // (PR #2146 slice 2, spawnSync ETIMEDOUT), so the limit is 900 s: still a hang guard, never a speed gate.
+  encoding: "utf8", timeout: 900000, maxBuffer: 8 << 20,
 });
 const publicationRaw = (publicationTests.stdout ?? "") + (publicationTests.stderr ?? "");
+let publicationDiagnostics = null, publicationRetentionError = null;
+try {
+  publicationDiagnostics = mkdtempSync(join(tmpdir(), "sg-tick-publication-"));
+  const retainStream = (name, text) => {
+    const captured = Buffer.from(text ?? "", "utf8"), retained = captured.subarray(0, 8 << 20);
+    writeFileSync(join(publicationDiagnostics, name), retained, { flag: "wx", mode: 0o600, flush: true });
+    return { capturedBytes: captured.length, retainedBytes: retained.length, truncated: retained.length !== captured.length,
+      capturedSha256: createHash("sha256").update(captured).digest("hex"), retainedSha256: createHash("sha256").update(retained).digest("hex") };
+  };
+  const stdout = retainStream("python.stdout.raw", publicationTests.stdout), stderr = retainStream("python.stderr.raw", publicationTests.stderr);
+  writeFileSync(join(publicationDiagnostics, "wrapper-original-terminal.json"), JSON.stringify({
+    command: ["python3", "-B", publicationHarness], pid: publicationTests.pid ?? null,
+    status: publicationTests.status ?? null, signal: publicationTests.signal ?? null,
+    error: publicationTests.error ? { name: publicationTests.error.name, code: publicationTests.error.code ?? null, message: publicationTests.error.message } : null,
+    elapsedMs: performance.now() - publicationStarted, timeoutMs: 900000, maxBufferBytes: 8 << 20,
+    captureMayBeIncomplete: Boolean(publicationTests.error || publicationTests.signal), stdout, stderr,
+  }, null, 2) + "\n", { flag: "wx", mode: 0o600, flush: true });
+} catch (error) {
+  publicationRetentionError = error?.message ?? String(error);
+  problems.push({ label: "tick publication diagnostics", rule: "behavior", detail: `Original Python retention unavailable: ${publicationRetentionError}; partial directory: ${publicationDiagnostics ?? "not created"}` });
+}
+const publicationEvidence = publicationRetentionError !== null
+  ? `Original Python retention unavailable: ${publicationRetentionError}`
+  : `Original Python evidence: ${publicationDiagnostics} (captured streams may be partial; see wrapper-original-terminal.json)`;
 const publicationCount = [...publicationRaw.matchAll(/^Ran (\d+) tests? in [0-9.]+s$/gm)];
 const publicationPassed = !publicationTests.error && publicationTests.status === 0 &&
   publicationTests.signal === null && publicationCount.length === 1 &&
@@ -905,9 +933,11 @@ const publicationPassed = !publicationTests.error && publicationTests.status ===
 if (!publicationPassed) {
   problems.push({ label: "tick publication", rule: "behavior",
     detail: "The Python tick suite must run normally with positive test count and zero errors, skips or expected failures. " +
-      (publicationTests.error?.message ?? publicationRaw).slice(-4000) });
+      (publicationRaw.match(/^(?:ERROR|FAIL):[^\n]+/m)?.[0] ?? "").slice(0, 512) + "\n" +
+      (publicationTests.error?.message ?? publicationRaw).slice(-4000) + "\n" + publicationEvidence });
 } else {
   console.log(`  TICK PUBLICATION: ${publicationCount[0][1]} behavioral tests passed; service boundaries stayed in fixtures.`);
+  console.log(`  ${publicationEvidence}`);
 }
 
 // Rule (f)'s REPORTED half, stated so nobody reads "0 problems" as "every grep in

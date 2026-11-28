@@ -294,21 +294,43 @@ const oneLine = (s) => String(s).replace(/\s+/g, " ").trim();
  * subtype "success", api_error_status null, terminal_reason "api_error" and cost 0 (the 2026-10-01
  * adversarial review's reading), so api_error_status alone let it through. A TURN or BUDGET CAP (exit 1,
  * subtype error_max_*, terminal_reason max_turns) is the work stopping, not the session, and stays a cap.
- * With no envelope it is broken on any exit but 0 and 142 (the wall-clock cap).
+ * A parsed envelope never overrides an abnormal or unknown original process result.
+ * Known caps remain non-success hand/reject outcomes, not usable model decisions.
+ * The optional terminal argument preserves the older pure-parser numeric signature;
+ * production always supplies the parent-produced original terminal record.
  */
-const sessionBroken = (env, exit) => (env
-  ? env.api_error_status != null || env.terminal_reason === "api_error" || (env.is_error === true && !/^error_max/.test(env.subtype ?? ""))
-  : exit !== 0 && exit !== 142);
-const brokenWhy = (env, exit) => `exit ${exit}, api_error_status ${env?.api_error_status ?? "none"}, terminal_reason ${env?.terminal_reason ?? "none"}${env ? "" : ", no usable envelope"}`;
+// These are the terminal fields from spawnSync of the Perl wrapper. An encoded
+// child exit is not a separate observation of that child's signal.
+function processTerminal(result) {
+  const error = result.error;
+  return { status: result.status ?? null, signal: result.signal ?? null,
+    spawnError: error == null ? null : { code: error.code ?? null, message: error.message ?? String(error) } };
+}
+const knownExit = (exit, terminal) => Number.isInteger(exit) && exit >= 0 && exit <= 255
+  && (terminal === undefined || (terminal !== null && terminal.status === exit && terminal.signal === null && terminal.spawnError === null));
+const stageCapped = (env, exit) => exit === 142 || /^error_max/.test(env?.subtype ?? "");
+// These are observed error categories, never retry instructions or account-capacity evidence.
+function providerFailureKind(env) {
+  const status = env?.api_error_status;
+  if (status === 429) return "quota";
+  if (status === 401 || status === 403) return "auth";
+  if (status === 408 || (Number.isInteger(status) && status >= 500 && status <= 599)) return "transient";
+  return null;
+}
+const sessionBroken = (env, exit, terminal) => !knownExit(exit, terminal)
+  || env?.api_error_status != null || env?.terminal_reason === "api_error"
+  || (env?.is_error === true && !/^error_max/.test(env.subtype ?? ""))
+  || (exit !== 0 && exit !== 142 && !(exit === 1 && /^error_max/.test(env?.subtype ?? "")));
+const brokenWhy = (env, exit, terminal) => `exit ${exit}, original status ${terminal === undefined ? exit : terminal?.status ?? "unknown"}, signal ${terminal?.signal ?? "none"}, spawn_error ${terminal?.spawnError?.code ?? "none"}, api_error_status ${env?.api_error_status ?? "none"}, terminal_reason ${env?.terminal_reason ?? "none"}${env ? "" : ", no usable envelope"}`;
 
 const doneProblem = (v, today) => (!new RegExp(`^DONE \\(re-measured ${today.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\)`).test(v.marker)
   ? `the marker ${JSON.stringify(v.marker)} is not shaped DONE (re-measured ${today})`
   : !v.evidence.trim() ? "a done verdict with no evidence" : null);
 
 /** -> {act: "pause"|"hand", reason} | {act: "ok", value}. Rules (a)-(d), in that order. */
-export function parseTriage(env, exit, today) {
-  if (sessionBroken(env, exit)) return { act: "pause", reason: `the triage session is broken (${brokenWhy(env, exit)})` };
-  if (exit === 142 || /^error_max/.test(env?.subtype ?? "")) return { act: "hand", reason: `triage hit its ${exit === 142 ? "wall-clock" : "turn or budget"} cap` };
+export function parseTriage(env, exit, today, terminal) {
+  if (sessionBroken(env, exit, terminal)) return { act: "pause", reason: `the triage session is broken (${brokenWhy(env, exit, terminal)})` };
+  if (stageCapped(env, exit)) return { act: "hand", reason: `triage hit its ${exit === 142 ? "wall-clock" : "turn or budget"} cap` };
   const bad = violation(SCHEMAS.triage, env?.structured_output);
   if (bad) return { act: "ok", value: { status: "build", kind: "judgment", marker: "", evidence: "", reason: `unparseable triage: ${bad}` } };
   const v = env.structured_output;
@@ -317,9 +339,9 @@ export function parseTriage(env, exit, today) {
 }
 
 /** -> {act: "pause", reason} | {act: "review", verdict, summary, findings}. Capped or unparseable is a reject. */
-export function parseReview(env, exit, capped) {
-  if (sessionBroken(env, exit)) return { act: "pause", reason: `the review session is broken (${brokenWhy(env, exit)})` };
-  const bad = capped ? "the review hit its time, turn or budget cap" : violation(SCHEMAS.review, env?.structured_output);
+export function parseReview(env, exit, capped, terminal) {
+  if (sessionBroken(env, exit, terminal)) return { act: "pause", reason: `the review session is broken (${brokenWhy(env, exit, terminal)})` };
+  const bad = capped || stageCapped(env, exit) ? "the review hit its time, turn or budget cap" : violation(SCHEMAS.review, env?.structured_output);
   if (bad) return { act: "review", verdict: "reject", summary: `unparseable or capped review: ${bad}`, findings: [] };
   const r = env.structured_output;
   const blocking = r.findings.some((f) => f.severity !== "minor");
@@ -472,7 +494,7 @@ export function spawnCapped(seconds, cmd, args, opts) {
 
 /** Spawn claude for one stage, ledger it (cache + run dir), return what the parsers need. */
 function runStage(ctx, stage, kind, label, vals = {}) {
-  const spec = stageSpec(stage, kind);
+  const spec = Object.freeze(stageSpec(stage, kind));
   const brief = render(BRIEFS[stage], { ROW_ID: ctx.row, ROW_TITLE: ctx.title, BRANCH: ctx.branch, RUN_DIR: ctx.runDir, TODAY: ctx.today, KIND: ctx.kind ?? "none", PATH: ctx.path ?? "none", BASE: ctx.base, ...vals });
   mkdirSync(ctx.runDir, { recursive: true });
   mkdirSync(ctx.cache, { recursive: true });
@@ -485,25 +507,32 @@ function runStage(ctx, stage, kind, label, vals = {}) {
     : spawnCapped(spec.seconds, "claude", claudeArgv(stage, kind, brief, ctx.runDir), { cwd: ctx.cwd, env: scrubbedEnv(ctx.cache), stdio: ["ignore", fo, fe] });
   closeSync(fo);
   closeSync(fe);
+  const terminal = processTerminal(r);
   const exit = r.error?.code === "ETIMEDOUT" ? 142 : (r.status ?? 1);
   const env = readEnvelope(outFile);
-  const capped = exit === 142 || /^error_max/.test(env?.subtype ?? "");
+  const capped = stageCapped(env, exit);
+  const broken = sessionBroken(env, exit, terminal);
+  const processTerminalReason = terminal.spawnError !== null ? (terminal.spawnError.code === "ETIMEDOUT" ? "timeout" : "spawn_error")
+    : terminal.signal !== null ? "signal" : !knownExit(exit, terminal) ? "unknown"
+      : exit === 142 ? "wrapper_exit_142" : exit === 0 ? "exit_zero" : "nonzero_exit";
+  const failureKind = providerFailureKind(env) ?? (broken ? "unknown" : capped ? "cap" : null);
   const rec = {
     stamp: ctx.stamp, row: ctx.row, branch: ctx.branch, stage, tierAsked: spec.model,
     provider: typeof env?.provider === "string" && /^[a-z][a-z0-9_.-]{0,63}$/i.test(env.provider) ? env.provider : (runner ? null : "claude"),
     budgetPolicy: typeof env?.budgetPolicy === "string" ? env.budgetPolicy : null,
-    requested_budget_usd: num(env?.requested_budget_usd),
+    requested_budget_usd: spec.budget,
     costPolicyNote: typeof env?.costPolicyNote === "string" ? env.costPolicyNote : null,
     models: env?.modelUsage && typeof env.modelUsage === "object" ? Object.keys(env.modelUsage) : [],
     numTurns: num(env?.num_turns), durationMs: num(env?.duration_ms), costUsd: num(env?.total_cost_usd),
-    isError: env ? env.is_error === true : null, subtype: env?.subtype ?? null, apiErrorStatus: env?.api_error_status ?? null, exit, capped,
+    isError: env ? env.is_error === true : null, subtype: env?.subtype ?? null, apiErrorStatus: env?.api_error_status ?? null,
+    ...terminal, terminal_reason: env?.terminal_reason ?? null, processTerminalReason, failureKind, exit, capped,
   };
   ctx.ledger.push(rec); // the cost table is built from THIS array; both files are copies a session may have touched or not
   appendFileSync(join(ctx.cache, "ledger.jsonl"), `${JSON.stringify(rec)}\n`);
   appendFileSync(join(ctx.runDir, "ledger.jsonl"), `${JSON.stringify(rec)}\n`);
-  console.log(`stage ${label}: exit ${exit}${env ? `, ${env.num_turns ?? "?"} turns, $${env.total_cost_usd ?? "?"}` : ", no result envelope"}${capped ? ", CAPPED" : ""}`);
+  console.log(`stage ${label}: exit ${exit}${env ? `, ${env.num_turns ?? "?"} turns, $${env.total_cost_usd ?? "?"}` : ", no result envelope"}${capped ? ", CAPPED" : ""}${broken ? `, PAUSE (${failureKind}; ${processTerminalReason})` : ""}`);
   if (stage === "build" || stage === "fix") resetCloneMeta(ctx); // before anything below reads or commits the clone a writing session just had
-  return { env, exit, capped, broken: sessionBroken(env, exit) };
+  return { env, exit, capped, terminal, failureKind, broken };
 }
 
 // ── triage ───────────────────────────────────────────────────────────────────
@@ -512,7 +541,7 @@ export function triageCmd(ctx) {
   loadBriefs();
   requireBase(ctx, false);
   const r = runStage(ctx, "triage", null, "triage");
-  const p = parseTriage(r.env, r.exit, ctx.today);
+  const p = parseTriage(r.env, r.exit, ctx.today, r.terminal);
   let next;
   let record;
   if (p.act === "ok") {
@@ -553,7 +582,7 @@ function writeDiff(ctx, n) {
 function review(ctx, n) {
   writeDiff(ctx, n);
   const r = runStage(ctx, "review", null, `review-${n}`, { REVIEW_N: n });
-  const p = parseReview(r.env, r.exit, r.capped);
+  const p = parseReview(r.env, r.exit, r.capped, r.terminal);
   if (p.act === "pause") return p;
   writeFileSync(join(ctx.runDir, `review-${n}.json`), `${JSON.stringify({ verdict: p.verdict, summary: p.summary, findings: p.findings }, null, 1)}\n`);
   ctx.reviews.push(p);
@@ -634,7 +663,7 @@ function writeMechanicalPr(ctx, model) {
 
 /** A writing stage that stopped for a reason other than finishing. Broken beats capped; both are checked BEFORE hand.txt and the dirty check. */
 function stoppedEarly(who, r) {
-  if (r.broken) return { outcome: "pause", reason: `the ${who} session (exit ${r.exit}) is itself broken (auth? usage limit? Keychain under launchd?): ${brokenWhy(r.env, r.exit)}; anything it left in the worktree is not committed` };
+  if (r.broken) return { outcome: "pause", reason: `the ${who} session (exit ${r.exit}) is itself broken (${r.failureKind ?? "unknown"}): ${brokenWhy(r.env, r.exit, r.terminal)}; anything it left in the worktree is not committed` };
   if (r.capped) return { outcome: "hand", reason: `the ${who} session hit its ${r.exit === 142 ? "wall-clock" : "turn or budget"} cap (exit ${r.exit}) and may have left a half-finished change; nothing is committed, and the next run resets the worktree` };
   return null;
 }
@@ -1584,7 +1613,7 @@ function shellTests(root, ok) {
   const bash = (script, extra = {}) => spawnSync("/bin/bash", ["-c", `set -u\n${script}`], { env: { ...gitEnv, ...extra }, encoding: "utf8", timeout: 120000 });
   const q = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
   const copyObjectiveContract = (repo) => {
-    for (const file of ["objective-loop.mjs", "check-backlog-ownership.mjs", "lib/lane-attempt-store.mjs", "lib/sim-operations.mjs", "lib/raised-hand-kinds.mjs", "lib/scratch-git.mjs", "lib/is-main.mjs"]) {
+    for (const file of ["objective-loop.mjs", "check-backlog-ownership.mjs", "lib/lane-attempt-store.mjs", "lib/sim-operations.mjs", "lib/raised-hand-kinds.mjs", "lib/scratch-git.mjs", "lib/is-main.mjs", "lib/tick-runtime.mjs"]) {
       mkdirSync(dirname(join(repo, "scripts", file)), { recursive: true });
       copyFileSync(join(HERE, "..", file), join(repo, "scripts", file));
     }
@@ -1854,19 +1883,55 @@ git() {
     ok("CI actual MCP body still runs joint verification after a failed sibling check", mcp.status === 7
       && /mcp-verify\npnpm:run verify:all --require-mcp\nteardown\n$/.test(readFileSync(events, "utf8")), `${mcp.status} ${mcp.stderr}`);
     const pin = "24eff86a940099e0725d474d1d5520bfbc71d368";
-    // runSteps: the PR workflow has the one owning heavy step (run by each slice) and the
-    // aggregate's step, which runs no gate; the nightly workflow still has exactly one.
-    for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 2], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
+    // runSteps: the PR workflow has the one owning heavy step (run by each slice), the scope job's
+    // classifier step (#2635), and the aggregate's three steps (the draft refusal, the not-applicable
+    // report and the verdict), which run no gate; the nightly workflow still has exactly one.
+    // The count is still an exact pin: an extra or missing `run:` step fails owns() (control below).
+    // The one run step allowed outside the owning step: the read-only diagnosis (lane=diagnose of
+    // the harness workflow), matched as an exact line. It takes no host reservation on purpose — a
+    // held reservation is what it reports — and it may appear at most once, in that file only. Any
+    // other run step still counts as a heavy step and must be the owning one.
+    const READ_ONLY_RUN = "        run: node scripts/mac/diagnose-independence.mjs";
+    // Both spellings of a step's run key: `        run:` and the dash form `      - run:`.
+    const runLines = (text) => text.split("\n").filter((l) => /^ {8}run:|^ {6}- run:/.test(l));
+    const heavyRuns = (text) => runLines(text).filter((l) => l !== READ_ONLY_RUN).length;
+    const readOnlyRuns = (text) => runLines(text).filter((l) => l === READ_ONLY_RUN).length;
+    for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 5], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
       const workflow = readFileSync(join(HERE, "../../.github/workflows", file), "utf8");
       const owns = (text) => new RegExp(`^    timeout-minutes: ${total}$`, "m").test(text)
         && text.includes(`bash scripts/mac/ci-host-verification.sh ${pin} ${admission} ${work} <<'CI_CHAIN'`)
         && (text.match(/ci-host-verification\.sh /g) ?? []).length === 1
-        && !/^ {8}timeout-minutes:/m.test(text) && (text.match(/^ {8}run:/gm) ?? []).length === runSteps
+        && !/^ {8}timeout-minutes:/m.test(text) && heavyRuns(text) === runSteps && readOnlyRuns(text) <= (file === "mac-runner-harness.yml" ? 1 : 0)
         && text.includes("          pnpm install --frozen-lockfile") && text.includes("          bash scripts/mac/free-test-port.sh || exit $?")
         && text.includes("        if: always()") && text.includes("uses: actions/upload-artifact@");
       ok(`CI ${file} puts the complete heavy chain in one owning step with separate admission/work bounds`, owns(workflow)
-        && !owns(workflow.replace("bash scripts/mac/ci-host-verification.sh", "bash unguarded.sh")));
+        && !owns(workflow.replace("bash scripts/mac/ci-host-verification.sh", "bash unguarded.sh"))
+        && !owns(`${workflow}\n      - name: planted\n        run: echo unguarded\n`)
+        && !owns(`${workflow}\n      - run: echo unguarded-dash-form\n`));
+      // The read-only allowance is exact: the same step with any other command, a second copy of it,
+      // or the allowed line in the other workflow, is an unguarded step and is refused.
+      ok(`CI ${file} refuses any run step outside the owning step except the one exact read-only diagnosis line`,
+        !owns(workflow + "\n        run: bash anything-else.sh\n")
+        && !owns(workflow + "\n" + READ_ONLY_RUN + " --and-more\n")
+        && !owns(workflow + "\n" + READ_ONLY_RUN + "\n" + READ_ONLY_RUN + "\n")
+        && (file === "mac-runner-harness.yml" ? readOnlyRuns(workflow) === 1 : !owns(workflow + "\n" + READ_ONLY_RUN + "\n")));
     }
+  });
+
+  guard2(ok, "mac-runner-auto: a draft PR runs no macOS slice and can never produce a Mac-green aggregate", () => {
+    const text = readFileSync(join(HERE, "../../.github/workflows/mac-runner-auto.yml"), "utf8");
+    const slices = text.slice(text.indexOf("  pr-mac-slices:"), text.indexOf("  pr-mac-checks:"));
+    const agg = text.slice(text.indexOf("  pr-mac-checks:"), text.indexOf("  nightly-both:"));
+    const draftStep = agg.indexOf("if: github.event.pull_request.draft");
+    ok("draft: the pull_request trigger names ready_for_review (marking ready starts the Mac check)",
+      /types: \[opened, synchronize, reopened, ready_for_review\]/.test(text) && !/converted_to_draft/.test(text));
+    ok("draft: the slices skip drafts", /^    if: \$\{\{ !cancelled\(\) && github\.event_name == 'pull_request' && !github\.event\.pull_request\.draft && needs\.pr-mac-scope\.outputs\.sensitive != 'false' \}\}$/m.test(slices));
+    ok("draft: the aggregate still RUNS on a draft (a skipped required check reads as passing)",
+      /^    if: always\(\) && github\.event_name == 'pull_request'$/m.test(agg) && !/^    if:.*draft/m.test(agg));
+    ok("draft: the aggregate's FIRST step fails a draft, before any verdict step",
+      draftStep > 0 && draftStep < agg.indexOf("actions/checkout") && /exit 1/.test(agg.slice(draftStep, agg.indexOf("actions/checkout")))
+      && /draft: Mac check not run/.test(agg));
+    ok("draft: the aggregate verdict still reads the slice jobs' result (skipped is refused)", /--jobs-result "\$SLICE_JOBS_RESULT"/.test(agg));
   });
 
   guard2(ok, "preflight slices: one list, four machines, one verdict", () => {
@@ -1878,7 +1943,7 @@ git() {
     // ── the pure judgement, on a ten-step plan whose step 2 is a declared prerequisite
     const steps = Array.from({ length: 10 }, (_, i) => ({ name: `step ${i}`, cmd: ["node", `gate-${i}.mjs`] }));
     steps[2].prerequisiteForLater = true;
-    steps[4].env = { ROOT: "/checkout/a/x" }; steps[6].selfSkipsWithout = "DATABASE_URL"; steps[7].surface = /REPORTED, not fatal/; steps[8].needsNativeBuild = true;
+    steps[4].env = { ROOT: "/checkout/a/x" }; steps[6].selfSkipsWithout = "DATABASE_URL"; steps[7].surface = /REPORTED, not fatal/; steps[8].needsNativeBuild = true; steps[9].inconclusiveExit = 3;
     const plan = SLICE.planOf(steps, "/checkout/a"), count = 4;
     const full = (mutate = (r) => r) => [1, 2, 3, 4].map((k) => mutate(SLICE.sliceRecord({ slice: { index: k, count }, checkout: sha("a"), prHead: sha("b"), plan,
       steps: SLICE.expectedSequence(plan, { index: k, count }).map(([index, role]) => [index, role, "ok", 0]) }), k)).filter(Boolean);
@@ -1917,6 +1982,17 @@ git() {
       nonpass.ok && nonpass.counts["skipped-db"] === 1 && nonpass.counts.reported === 1 && nonpass.counts.unavailable === 1 && nonpass.counts.ok === 7, JSON.stringify(nonpass));
     const unverified = judge(full((r) => ({ ...r, steps: r.steps.map((row) => (row[0] === 7 && row[1] === "owned" ? [7, "owned", "unverified", 0] : row)) })));
     ok("slices: a step that declares a surface may be recorded unverified, and is counted as that", unverified.ok && unverified.counts.unverified === 1);
+    // INCONCLUSIVE (owner ruling 2026-11-23, PR #2604): only a step declaring inconclusiveExit, only with exactly
+    // that exit code, and counted as its own status — preflight's aggregate prints NOT PASSED and exits 3 for it.
+    const inconc = judge(full((r) => ({ ...r, steps: r.steps.map((row) => (row[0] === 9 && row[1] === "owned" ? [9, "owned", "inconclusive", 3] : row)) })));
+    ok("slices: a step that declares inconclusiveExit 3 may be recorded inconclusive with exit 3, counted as that (never as ok)", inconc.ok && inconc.counts.inconclusive === 1 && inconc.counts.ok === 9, JSON.stringify(inconc));
+    refused("an inconclusive recorded with exit 0 is refused (it can never look like a pass)", full((r) => ({ ...r, steps: r.steps.map((row) => (row[0] === 9 && row[1] === "owned" ? [9, "owned", "inconclusive", 0] : row)) })), /recorded inconclusive with exit 0/);
+    refused("an ordinary gate recorded inconclusive is refused", full((r, k) => (k === 1 ? { ...r, steps: r.steps.map((row) => (row[0] === 1 ? [1, "owned", "inconclusive", 3] : row)) } : r)), /which this step does not declare it can be/);
+    for (const badCode of [0, 1, "3", 126]) {
+      let threw = false;
+      try { SLICE.planOf(steps.map((st, i) => (i === 9 ? { ...st, inconclusiveExit: badCode } : st)), "/checkout/a"); } catch { threw = true; }
+      ok(`slices: a plan declaring inconclusiveExit ${JSON.stringify(badCode)} is refused (1 is FAILED, 0 is a pass)`, threw);
+    }
     // No record can talk an ordinary gate out of running: every owned row of an unmarked step
     // rewritten to a non-pass must lose the verdict, whichever non-pass it claims.
     for (const status of ["skipped", "unavailable", "skipped-db", "reported", "unverified"]) {
@@ -1941,8 +2017,10 @@ git() {
     // One run attempt, never a mix.
     const attempted = (a) => full((r) => ({ ...r, attempt: a }));
     ok("slices: records of the aggregate's own run attempt are accepted", judge(attempted("77.2"), { attempt: "77.2" }).ok);
-    refused("records of an EARLIER attempt are refused by a later attempt's aggregate", attempted("77.1"), /belongs to run attempt "77\.1", not "77\.2"/, { attempt: "77.2" });
-    refused("a MIXED set (one slice kept from an earlier attempt) is refused", full((r, k) => ({ ...r, attempt: k === 3 ? "77.1" : "77.2" })), /never combined/, { attempt: "77.2" });
+    // A partial re-run keeps the passed slices' earlier records (same run, earlier attempt); another run or a LATER attempt is never combined.
+    ok("slices: a MIXED set (one slice kept from an earlier attempt of the same run) is accepted", judge(full((r, k) => ({ ...r, attempt: k === 3 ? "77.1" : "77.2" })), { attempt: "77.2" }).ok);
+    refused("records of ANOTHER RUN are refused", attempted("99.1"), /never combined/, { attempt: "77.2" });
+    refused("a record of a LATER attempt is refused by an earlier attempt's aggregate", full((r, k) => ({ ...r, attempt: k === 3 ? "77.3" : "77.2" })), /never combined/, { attempt: "77.2" });
     refused("records that name an attempt are refused where the aggregate has none, and the reverse", attempted("77.2"), /never combined/);
     refused("records with no attempt are refused by an aggregate that has one", full(), /never combined/, { attempt: "77.2" });
 
@@ -1999,7 +2077,7 @@ git() {
     ok("slices: the aggregate verdict carries plain preflight's caveats — 'accounted for', and the derived NOT-covered list",
       /steps is accounted for exactly once/.test(good.stdout) && !/was run exactly once/.test(good.stdout) && /NOT covered by this harness/.test(good.stdout)
       && good.stdout.split("NOT covered by this harness")[1].split("\n").filter((l) => l.startsWith("    · ")).length > 0, good.stdout.slice(-400));
-    never("refuses records of another run attempt than its own", aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "2" }));
+    never("refuses records that name no attempt where it has one", aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "2" }));
     writeAll((r) => ({ ...r, steps: r.steps.map((row) => (row[1] === "owned" ? [row[0], "owned", "skipped", 0] : row)) }));
     never("refuses the real plan with every gate recorded skipped", aggregateRun());
     writeAll((r) => ({ ...r, steps: r.steps.map((row) => (row[1] === "owned" ? [row[0], "owned", "unavailable", 0] : row)) }));
@@ -2007,7 +2085,23 @@ git() {
     writeAll((r) => ({ ...r, attempt: "5.2" }));
     const attemptGood = aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "2" });
     ok("slices: the real aggregate accepts records of exactly its own run attempt", attemptGood.status === 0 && VERDICT.test(attemptGood.stdout), `${attemptGood.status} ${attemptGood.stderr}`);
-    never("refuses those same records in the next attempt", aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "3" }));
+    const nextAttempt = aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "3" });
+    ok("slices: the real aggregate accepts those same records in the NEXT attempt of the same run (a partial re-run keeps them)", nextAttempt.status === 0 && VERDICT.test(nextAttempt.stdout), `${nextAttempt.status} ${nextAttempt.stderr}`);
+    {
+      // CI keeps one folder per artifact (one per attempt): slice 2 kept from attempt 1, the rest re-run in attempt 2.
+      rmSync(dir, { recursive: true }); mkdirSync(dir);
+      for (const k of [1, 2, 3, 4]) {
+        const attempt = k === 2 ? "5.1" : "5.2", sub = join(dir, `mac-pr-slice-record-${attempt.replace(".", "-")}-${k}`); mkdirSync(sub);
+        writeFileSync(join(sub, `preflight-slice-${k}.json`), JSON.stringify({ v: 1, slice: k, count: 4, checkout: head, prHead: null, plan: planned.plan, total: planned.total, attempt, steps: planned.sequences[k].map(([i, role]) => [i, role, "ok", 0]) }));
+      }
+      const folders = aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "2" });
+      ok("slices: the real aggregate reads one folder per artifact and accepts a partial re-run's mixed attempts of one run", folders.status === 0 && VERDICT.test(folders.stdout), `${folders.status} ${folders.stderr}`);
+      never("refuses that folder layout when a slice's record is missing", (rmSync(join(dir, "mac-pr-slice-record-5-1-2"), { recursive: true }), aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "2" })));
+      rmSync(dir, { recursive: true }); mkdirSync(dir);
+    }
+    writeAll((r) => ({ ...r, attempt: "5.2" }));
+    never("refuses those same records in an EARLIER attempt than theirs", aggregateRun("success", { GITHUB_RUN_ID: "5", GITHUB_RUN_ATTEMPT: "1" }));
+    never("refuses those same records in ANOTHER run", aggregateRun("success", { GITHUB_RUN_ID: "6", GITHUB_RUN_ATTEMPT: "2" }));
     writeAll();
     never("refuses slice jobs that were cancelled, with complete records on disk", aggregateRun("cancelled"));
     never("refuses a missing --jobs-result value", spawnSync(node, [preflight, "--aggregate", dir, "--slices", "4"], { cwd: repoRoot, encoding: "utf8", env: bare }));
@@ -2046,12 +2140,16 @@ git() {
       && slices.includes("group: mac-pr-${{ github.event.pull_request.number }}-slice-${{ matrix.slice }}") && /\n    timeout-minutes: 60\n/.test(slices)
       && slices.includes("pnpm run proof:sim-requests || code=$?") && !slices.includes("node scripts/preflight.mjs >")
       && slices.includes("name: mac-pr-slice-record-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.slice }}")
-      && agg.includes("pattern: mac-pr-slice-record-${{ github.run_id }}-${{ github.run_attempt }}-*"));
+      && agg.includes("pattern: mac-pr-slice-record-${{ github.run_id }}-*") && agg.includes("merge-multiple: false"));
     ok("slices: the aggregate keeps the check's exact name, runs after any slice outcome, and passes the slice jobs' result in",
       agg.includes("\n    name: PR — Mac-only checks (full-clone provenance, preflight on macOS)\n") && agg.includes("\n    if: always() && github.event_name == 'pull_request'\n")
-      && agg.includes("\n    needs: pr-mac-slices\n") && agg.includes("SLICE_JOBS_RESULT: ${{ needs.pr-mac-slices.result }}")
+      && agg.includes("\n    needs: [pr-mac-scope, pr-mac-slices]\n") && agg.includes("SLICE_JOBS_RESULT: ${{ needs.pr-mac-slices.result }}")
       && agg.includes('node scripts/preflight.mjs --aggregate slices --slices 4 --jobs-result "$SLICE_JOBS_RESULT"') && agg.includes("PREFLIGHT_PR_HEAD: ${{ github.event.pull_request.head.sha }}")
       && !agg.includes("ci-host-verification") && !/--slice /.test(agg) && (workflow.match(/name: PR — Mac-only checks/g) ?? []).length === 1);
+    ok("slices: every slice executes on macOS; only the gate-free aggregate runs on Linux",
+      /\n    runs-on: macos-26-intel\n/.test(slices) && !/runs-on: ubuntu/.test(slices)
+      && /\n    runs-on: ubuntu-latest\n/.test(agg) && !/runs-on: macos/.test(agg)
+      && !/pnpm (install|run)|validate-sim-macos|xcodebuild|xcrun/.test(agg));
   });
 
   guard2(ok, "shared host verification lock", () => {
@@ -2428,6 +2526,9 @@ sg_tick_guard_cleanup`);
     for (const f of readdirSync(bin)) chmodSync(join(bin, f), 0o755);
     for (const f of ["build-tick.sh", "build-tick-stages.mjs", "host-verification-lock.sh", ...Object.values(BRIEFS)]) copyFileSync(join(HERE, f), join(main, "scripts/mac", f));
     copyObjectiveContract(main);
+    // The host-fit gate (build-tick.sh 1a') reads mainline's host-health.mjs; a scratch mainline carries a stub that
+    // says ok, so a CI runner's real memory state cannot decide a fixture's outcome (#2550).
+    writeFileSync(join(main, "scripts/mac/host-health.mjs"), 'console.log("host=ok"); process.exit(0);\n');
     const heartbeatRel = "artifacts/agent-heartbeats/mac-lane-tick.json";
     const heartbeatPath = join(main, heartbeatRel);
     mkdirSync(dirname(heartbeatPath), { recursive: true });
@@ -2501,6 +2602,9 @@ sg_tick_guard_cleanup`);
     mkdirSync(join(seed, "docs/agent"), { recursive: true });
     for (const f of ["build-tick.sh", "build-tick-stages.mjs", "host-verification-lock.sh", ...Object.values(BRIEFS)]) copyFileSync(join(HERE, f), join(seed, "scripts/mac", f));
     copyObjectiveContract(seed);
+    // The host-fit gate (build-tick.sh 1a') reads mainline's host-health.mjs; a scratch mainline carries a stub that
+    // says ok, so a CI runner's real memory state cannot decide a fixture's outcome (#2550).
+    writeFileSync(join(seed, "scripts/mac/host-health.mjs"), 'console.log("host=ok"); process.exit(0);\n');
     for (const f of ["check-backlog-ownership.mjs", "check-owner-gated-surfaces.mjs"]) copyFileSync(join(HERE, "..", f), join(seed, "scripts", f));
     writeFileSync(join(seed, "scripts/preflight.mjs"), `import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";\nimport { execFileSync } from "node:child_process";\nif (process.env.SG_E2E_DIRTY === "tracked") writeFileSync("docs/COMPANY_BUILD_PLAN.md", "a gate rewrote a tracked file\\n");\nif (process.env.SG_E2E_DIRTY === "untracked") writeFileSync("gate-output.txt", "a cache a gate left\\n");\nif (process.env.SG_E2E_PLANT) {\n  const g = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();\n  appendFileSync(".git/config", '[url "' + process.env.SG_E2E_PLANT + '"]\\n\\tpushInsteadOf = ' + g("config", "remote.origin.url") + "\\n");\n  g("add", "-A");\n  mkdirSync(".git/refs/replace", { recursive: true });\n  writeFileSync(".git/refs/replace/" + g("rev-parse", "HEAD"), g("commit-tree", "-m", "substitute", g("write-tree")) + "\\n");\n}\nconsole.log(process.env.SG_E2E_PFQUICK ? "\\nPreflight PASSED (quick — heavy builds skipped) — everything it runs is green." : "\\nPreflight PASSED — everything it runs is green.");\n`);
     writeFileSync(join(seed, "scripts/mac/gh-pr.mjs"), `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(prlog)}, process.argv.slice(2).join(" ") + "\\n");\n`);

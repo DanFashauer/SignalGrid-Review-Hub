@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, constants, fstatSync, openSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -23,7 +23,7 @@ let passed = 0;
 let failed = 0;
 
 function fixture({ lane = "mac", reject = false, loseResponse = false, failBeforePush = false, gateFails = false,
-  readbackCanonicalRace = false, fixedClock = false, readbackState = "MERGED", readbackObservation = null, denyCleanup = false, ghAuthFails = false, ghCreateFails = false, ghAutoFails = false, wakeMailbox = false, hand = false, tick = false, omitReceipt = false, ...tickOptions } = {}) {
+  firstHeartbeat = null, readbackCanonicalRace = false, fixedClock = false, readbackState = "MERGED", readbackObservation = null, denyCleanup = false, ghAuthFails = false, ghCreateFails = false, ghAutoFails = false, autoMergesImmediately = false, createPublishesHold = false, wakeMailbox = false, hand = false, tick = false, omitReceipt = false, ...tickOptions } = {}) {
   if (tick) return heartbeatFixture(tickOptions);
   const root = mkdtempSync(join(tmpdir(), "sg-delivery-test-"));
   const repo = join(root, "repo"), remote = join(root, "remote.git"), bin = join(root, "bin");
@@ -31,7 +31,9 @@ function fixture({ lane = "mac", reject = false, loseResponse = false, failBefor
   mkdirSync(repo); mkdirSync(bin);
   const env = { PATH: `${bin}:${dirname(process.execPath)}:${dirname(GIT)}:/usr/bin:/bin`, HOME: process.env.HOME,
     TMPDIR: root, LANG: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_TERMINAL_PROMPT: "0", SIGNALGRID_LANE: lane };
+    GIT_TERMINAL_PROMPT: "0", SIGNALGRID_LANE: lane,
+    // Read by the fake gh at run time, never pasted into its source.
+    ...(createPublishesHold ? { FIXTURE_HOLD_GIT: GIT, FIXTURE_HOLD_REMOTE: remote } : {}) };
   if (denyCleanup) {
     // The owned-worktree cleanup fails the same way for every uid (root included): the
     // fs.rmSync the CLI calls is made to throw EACCES for its own sg-lane-deliver-* worktree.
@@ -57,7 +59,7 @@ require("node:module").syncBuiltinESMExports();\n`);
   git(["config", "user.name", "Delivery fixture"]); git(["config", "user.email", "fixture@example.invalid"]);
   file(join(repo, "scripts/lane-deliver.mjs"), readFileSync(join(ROOT, "scripts/lane-deliver.mjs")));
   file(join(repo, "scripts/lib/lane-identity.mjs"), readFileSync(join(ROOT, "scripts/lib/lane-identity.mjs")));
-  for (const name of ["lane-attempt-store.mjs", "lane-readback.mjs"])
+  for (const name of ["lane-attempt-store.mjs", "lane-readback.mjs", "merge-hold.mjs"])
     file(join(repo, "scripts/lib", name), readFileSync(join(ROOT, "scripts/lib", name)));
   file(join(repo, "scripts/check-lane-messages.mjs"), `process.exit(${gateFails ? 9 : 0});\n`);
   file(join(repo, "scripts/check-scheduled-routines.mjs"), "process.exit(0);\n");
@@ -65,6 +67,40 @@ require("node:module").syncBuiltinESMExports();\n`);
   file(join(repo, "docs/agent/SURFACE_REVIEW_COVERAGE.md"), "fixture\n");
   file(join(repo, "docs/agent/scheduled-routines.json"), JSON.stringify({ routines: [{ id: "mac-lane-tick", heartbeatPath: "artifacts/agent-heartbeats/mac-lane-tick.json" }] }));
   file(join(repo, "artifacts/agent-heartbeats/mac-lane-tick.json"), JSON.stringify({ firedAt: "2026-10-24T07:30:38Z", result: "old fixture" }));
+  if (firstHeartbeat) {
+    // These cases use the unchanged real scheduled-routines gate, not its
+    // transport-only stub. No account trigger, real fire or GitHub call exists.
+    file(join(repo, "scripts/check-scheduled-routines.mjs"), readFileSync(join(ROOT, "scripts/check-scheduled-routines.mjs")));
+    file(join(repo, "scripts/lib/is-main.mjs"), readFileSync(join(ROOT, "scripts/lib/is-main.mjs")));
+    file(join(repo, "scripts/lib/clock-gate-scope.mjs"), readFileSync(join(ROOT, "scripts/lib/clock-gate-scope.mjs")));
+    const today = new Date().toISOString().slice(0, 10);
+    const row = { id: "mac-lane-tick", trigger: "trig_synthetic_first_heartbeat", cron: "0 1 * * *",
+      authorizedBy: "Synthetic fixture owner", authorizedOn: today, authorizationEvidence: "Explicit synthetic test authorization; no live routine.",
+      writeScope: "Only this disposable fixture heartbeat.", escalationBoundary: "Refuse malformed fixture evidence.",
+      heartbeatPath: "artifacts/agent-heartbeats/mac-lane-tick.json", cadenceToleranceHours: 50,
+      status: "awaiting-activation", awaitingSince: today,
+      awaitingReason: "The synthetic routine has not yet delivered its first fixture heartbeat." };
+    const other = { ...row, id: "other-awaiting", heartbeatPath: "artifacts/agent-heartbeats/other-awaiting.json" };
+    if (["active", "linked-target", "linked-parent"].includes(firstHeartbeat)) { delete row.status; delete row.awaitingSince; delete row.awaitingReason; }
+    if (firstHeartbeat === "unsafe-target") row.heartbeatPath = "../escape.json";
+    if (firstHeartbeat === "expired") row.awaitingSince = "2020-01-01";
+    if (firstHeartbeat === "future") row.awaitingSince = "2999-01-01";
+    if (firstHeartbeat === "invalid-reason") row.awaitingReason = "";
+    if (firstHeartbeat === "missing-authorization") row.authorizedBy = "";
+    if (firstHeartbeat === "retired") Object.assign(row, { status: "retired", retiredAt: "2020-01-01T00:00Z",
+      retiredBy: "Synthetic fixture owner", retiredReason: "This synthetic routine was deliberately stopped and must not reactivate." });
+    file(join(repo, "docs/agent/scheduled-routines.json"), JSON.stringify({ transcribedFrom: "Synthetic scheduler fixture, not a real scheduler observation", routines: [row, other] }, null, 1) + "\n");
+    if (firstHeartbeat !== "existing") rmSync(join(repo, row.heartbeatPath), {force:true});
+    if (firstHeartbeat === "missing-gate") rmSync(join(repo, "scripts/check-scheduled-routines.mjs"));
+    if (["linked-target", "linked-parent"].includes(firstHeartbeat)) {
+      const outside = join(root, "outside-heartbeats"); mkdirSync(outside);
+      file(join(outside, "mac-lane-tick.json"), "outside fixture must remain unchanged\n");
+      if (firstHeartbeat === "linked-parent") {
+        rmSync(join(repo, "artifacts/agent-heartbeats"), {recursive:true});
+        symlinkSync(outside, join(repo, "artifacts/agent-heartbeats"));
+      } else symlinkSync(join(outside, "mac-lane-tick.json"), join(repo, row.heartbeatPath));
+    }
+  }
   if(wakeMailbox==="malformed")file(join(repo,"docs/agent/lane-mailbox.json"),"{");
   if(wakeMailbox==="directory")file(join(repo,"docs/agent/lane-mailbox.json/.keep"),"fixture\n");
   if (hand) {
@@ -90,11 +126,11 @@ require("node:module").syncBuiltinESMExports();\n`);
  const head=spawnSync(${JSON.stringify(GIT)},['--git-dir',${JSON.stringify(remote)},'rev-parse','refs/heads/'+a[2]],{encoding:'utf8'}).stdout.trim();
  console.log(JSON.stringify({number:7,state:${JSON.stringify(readbackState)},baseRefName:${JSON.stringify(BASE)},headRefName:a[2],headRefOid:/^[a-f0-9]{40}$/.test(head)?head:null,mergeCommit:m?{oid:m}:null,autoMergeRequest:${readbackState === "OPEN" ? "{}" : "null"},createdAt:new Date(Date.now()-60000).toISOString(),mergeStateStatus:'CLEAN',statusCheckRollup:[{__typename:'CheckRun',name:'fixture-ci',status:'COMPLETED',conclusion:'SUCCESS'}],...${JSON.stringify(readbackObservation ?? {})}}));
 }
-else if(a[0]==='auth'&&a[1]==='status'){${ghAuthFails ? "process.exit(1)" : "process.exit(0)"}}\nelse if(a[0]==='pr'&&a[1]==='create'){${ghCreateFails ? "console.error('fixture creation response lost or unauthenticated');process.exit(1)" : "console.log('https://github.com/fixture/route/pull/7')"}}\nelse if(a[0]==='pr'&&a[1]==='merge'&&a.includes('--auto')){${ghAutoFails ? "console.error('fixture auto-merge response lost');process.exit(1)" : `console.log('fixture auto-merge request')`}}\nelse process.exit(2);\n`);
+else if(a[0]==='auth'&&a[1]==='status'){${ghAuthFails ? "process.exit(1)" : "process.exit(0)"}}\nelse if(a[0]==='pr'&&a[1]==='create'){${ghCreateFails ? "console.error('fixture creation response lost or unauthenticated');process.exit(1)" : `${createPublishesHold ? `{const g=(...x)=>spawnSync(process.env.FIXTURE_HOLD_GIT,['-c','user.name=Hold fixture','-c','user.email=hold@example.invalid','--git-dir',process.env.FIXTURE_HOLD_REMOTE,...x],{encoding:'utf8'}).stdout.trim();const b=g('rev-parse','refs/heads/${BASE}');g('update-ref','refs/heads/lane/merge-hold',g('commit-tree',g('rev-parse',b+'^{tree}'),'-p',b,'-m','HOLD Mac START published after the delivery read the hold'))}` : ""}console.log('https://github.com/fixture/route/pull/7')`}}\nelse if(a[0]==='pr'&&a[1]==='merge'&&a.includes('--auto')){${ghAutoFails ? "console.error('fixture auto-merge response lost');process.exit(1)" : autoMergesImmediately ? `const t=a[a.length-1];const h=spawnSync(${JSON.stringify(GIT)},['--git-dir',${JSON.stringify(remote)},'rev-parse','refs/heads/'+t],{encoding:'utf8'}).stdout.trim();spawnSync(${JSON.stringify(GIT)},['--git-dir',${JSON.stringify(remote)},'update-ref','refs/heads/${BASE}',h]);console.log('fixture auto-merge merged at once')` : `console.log('fixture auto-merge request')`}}\nelse process.exit(2);\n`);
   chmodSync(gh, 0o755);
   const records = (p) => { try { return readFileSync(p, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse); } catch (error) { if (error.code === "ENOENT") return []; throw error; } };
   let runNumber = 0;
-  return { root, repo, base, git, run(extra = []) {
+  return { root, repo, base, git, env, run(extra = []) {
     if (lane === "mac" && !omitReceipt && !extra.includes("--receipt")) {
       const receipt = join(root, `fixture-${++runNumber}.submission.json`);
       writeFileSync(receipt + ".attempt.json", JSON.stringify({state:"one fixture attempt",receipt}) + "\n", {flag:"wx",mode:0o600,flush:true});
@@ -151,19 +187,274 @@ function control(name, options, verify) {
   finally { if (f) rmSync(f.root, { recursive: true, force: true }); }
 }
 
+control("first-heartbeat delivery clears only its own waiting fields in the same gated topic", { lane: "cloud", firstHeartbeat: "awaiting" }, (f) => {
+  const before = JSON.parse(readFileSync(join(f.repo, "docs/agent/scheduled-routines.json"), "utf8"));
+  const r = f.run(); assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /scheduled routines: passed/);
+  assert.equal(f.pushes().length, 1);
+  const topic = f.pushes()[0].at(-1).slice("HEAD:".length), remote = join(f.root, "remote.git");
+  const after = JSON.parse(f.git(["show", `${topic}:docs/agent/scheduled-routines.json`], remote));
+  const expected = structuredClone(before);
+  for (const key of ["status", "awaitingReason", "awaitingSince"]) delete expected.routines[0][key];
+  assert.deepEqual(after, expected, "authorization, trigger, dates, scope and every other row must remain exact");
+  const changed = f.git(["diff", "--name-only", `${f.base}..${topic}`], remote).split("\n").sort();
+  assert.deepEqual(changed, ["artifacts/agent-heartbeats/mac-lane-tick.json", "docs/agent/scheduled-routines.json"]);
+  assert.equal(JSON.parse(f.git(["show", `${topic}:artifacts/agent-heartbeats/mac-lane-tick.json`], remote)).result, "acted: fixture");
+});
+control("first-heartbeat activation receipt passes exact canonical readback", { lane: "cloud", firstHeartbeat: "awaiting" }, (f) => {
+  const receipt = join(f.root, "activation-submission.json");
+  const sent = f.run(["--receipt", receipt]); assert.equal(sent.status, 0, sent.stderr + sent.stdout);
+  f.land();
+  const r = f.readback(receipt); assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /canonical merge verified/);
+});
+control("an active routine's first heartbeat leaves the registry unchanged", { lane: "cloud", firstHeartbeat: "active" }, (f) => {
+  const r = f.run(); assert.equal(r.status, 0, r.stderr + r.stdout);
+  const topic = f.pushes()[0].at(-1).slice("HEAD:".length);
+  assert.deepEqual(f.git(["diff", "--name-only", `${f.base}..${topic}`], join(f.root, "remote.git")).split("\n"), ["artifacts/agent-heartbeats/mac-lane-tick.json"]);
+});
+for (const shape of ["existing", "expired", "future", "invalid-reason", "missing-authorization", "retired"]) {
+  control(`first-heartbeat activation refuses ${shape} state without a push or PR`, { lane: "cloud", firstHeartbeat: shape }, (f) => {
+    const r = f.run(); assert.notEqual(r.status, 0, r.stderr + r.stdout);
+    assert.equal(f.pushes().length, 0); assert.equal(f.ghCalls().length, 0);
+    assert.equal(f.refs().length, 1);
+  });
+}
+
+
+control("first-heartbeat activation requires its real gate even with --allow-ungated", { lane:"cloud", firstHeartbeat:"missing-gate" }, (f) => {
+  const r=f.run(["--allow-ungated"]); assert.notEqual(r.status,0,r.stderr+r.stdout);
+  assert.equal(f.pushes().length,0); assert.equal(f.ghCalls().length,0);
+});
+control("heartbeat refuses a declared path outside the artifact directory before writing", { lane:"cloud", firstHeartbeat:"unsafe-target" }, (f) => {
+  const r=f.run(); assert.notEqual(r.status,0,r.stderr+r.stdout);
+  assert.equal(existsSync(join(f.root,"escape.json")),false,"a failed gate must not follow an earlier write outside its worktree");
+  assert.equal(f.pushes().length,0); assert.equal(f.ghCalls().length,0);
+});
+for (const shape of ["linked-target","linked-parent"]) {
+  control(`active heartbeat refuses ${shape} before changing an external file`, {lane:"cloud",firstHeartbeat:shape}, (f) => {
+    const r=f.run(); assert.notEqual(r.status,0,r.stderr+r.stdout);
+    assert.equal(readFileSync(join(f.root,"outside-heartbeats/mac-lane-tick.json"),"utf8"),"outside fixture must remain unchanged\n");
+    assert.equal(f.pushes().length,0); assert.equal(f.ghCalls().length,0);
+  });
+}
+
 for (const lane of ["mac", "cloud"]) control(`${lane} delivery uses a PR topic without changing canonical`, { lane }, (f) => {
   const r = f.run(); assert.equal(r.status, 0, r.stderr);
   assert.equal(f.git(["rev-parse", `refs/heads/${BASE}`], join(f.root, "remote.git")), f.base);
   assert.equal(f.pushes().length, 1);
   assert.match(f.pushes()[0].at(-1), new RegExp(`^HEAD:refs/heads/lane/${lane}-mail-`));
   assert.ok(f.ghCalls().some((a) => a[0] === "pr" && a[1] === "create"));
-  const merge = f.ghCalls().find((a) => a[0] === "pr" && a[1] === "merge" && a.includes("--auto"));
-  assert.ok(merge);
+  assert.equal(f.ghCalls().some((a) => a[0] === "pr" && a[1] === "merge"), false, "a publication never arms its own merge");
   const topic = f.pushes()[0].at(-1).slice("HEAD:".length);
-  const published = f.git(["rev-parse", topic], join(f.root, "remote.git"));
-  assert.match(published, /^[0-9a-f]{40}$/);
-  assert.ok(merge.includes("--match-head-commit"), "auto-merge must bind the exact published head");
-  assert.equal(merge[merge.indexOf("--match-head-commit") + 1], published);
+  assert.match(f.git(["rev-parse", topic], join(f.root, "remote.git")), /^[0-9a-f]{40}$/);
+  assert.match(r.stdout, /auto-merge {2}not armed — the Cloud steward lands this PR outside a Mac window \(merge hold now: open — no refs\/heads\/lane\/merge-hold on origin\)/);
+});
+// THE SHARED MERGE HOLD (scripts/lib/merge-hold.mjs). Heartbeat #2463 merged at
+// 07:10Z 2026-11-21 inside a Mac START/RESULT window because this CLI armed
+// auto-merge unconditionally. Reading lane/merge-hold and arming only when open
+// still raced (Main 7061157919): HOLD published between the read and the arm let
+// an already-green PR merge inside the window. So a publication never arms
+// itself; every receipt is steward_pending and the Cloud steward lands the PR.
+// The hold is still read, for the operator's line only.
+function holdTip(f, subject) {
+  const remote = join(f.root, "remote.git");
+  const tree = f.git(["rev-parse", `${f.base}^{tree}`], remote);
+  const commit = f.git(["commit-tree", tree, "-p", f.base, "-m", subject], remote);
+  f.git(["update-ref", "refs/heads/lane/merge-hold", commit], remote);
+  return commit;
+}
+const autoArmed = (f) => f.ghCalls().some((a) => a[0] === "pr" && a[1] === "merge" && a.includes("--auto"));
+for (const lane of ["mac", "cloud"]) control(`${lane} delivery under a HOLD tip opens the PR and does not arm auto-merge`, { lane }, (f) => {
+  holdTip(f, "HOLD Mac proof #2466 START");
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  assert.ok(f.ghCalls().some((a) => a[0] === "pr" && a[1] === "create"), "the PR is still opened");
+  assert.equal(autoArmed(f), false, "auto-merge must not be armed while lane/merge-hold holds");
+  assert.match(r.stdout, /merge hold now: HELD — refs\/heads\/lane\/merge-hold @ [0-9a-f]{8} holds mainline: HOLD Mac proof #2466 START/);
+  assert.equal(f.git(["rev-parse", `refs/heads/${BASE}`], join(f.root, "remote.git")), f.base, "canonical unchanged");
+});
+// Codex 7059996748: readback treated every OPEN PR without autoMergeRequest as
+// unverified, so a held (intentionally unarmed) delivery would have been held as lost.
+control("a held Mac delivery records steward_pending and its unarmed OPEN PR reads back as pending (exit 4)",
+  { readbackState: "OPEN", readbackObservation: { autoMergeRequest: null } }, (f) => {
+  holdTip(f, "HOLD Mac proof window");
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  const receipt = join(f.root, "fixture-1.submission.json");
+  assert.equal(JSON.parse(readFileSync(receipt, "utf8")).steward_pending, true, "the receipt must say the PR waits for the steward");
+  const back = f.readback(receipt);
+  assert.equal(back.status, 4, back.stdout + back.stderr);
+  assert.match(back.stdout, /"steward_pending":true/);
+  assert.equal(f.pushes().length, 1, "readback never republishes");
+});
+control("an unheld delivery is steward_pending too, and its unarmed OPEN PR reads back as pending (exit 4)",
+  { readbackState: "OPEN", readbackObservation: { autoMergeRequest: null } }, (f) => {
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  const receipt = join(f.root, "fixture-1.submission.json");
+  assert.equal(JSON.parse(readFileSync(receipt, "utf8")).steward_pending, true, "no read of the hold may decide whether the steward owns the merge");
+  const back = f.readback(receipt);
+  assert.equal(back.status, 4, back.stdout + back.stderr);
+  assert.match(back.stdout, /"steward_pending":true/);
+});
+// Main (#439, 7060216728): a pre-check alone is not a boundary unless an IMMEDIATELY
+// mergeable PR cannot advance canonical. The fixture's gh merges the instant auto-merge
+// is armed (an already-green PR). Under HOLD canonical must not move; the unheld
+// control proves the simulation really does move it.
+control("immediate-merge falsification: under HOLD an instantly-green PR cannot advance canonical",
+  { lane: "cloud", autoMergesImmediately: true }, (f) => {
+  holdTip(f, "HOLD Mac proof window");
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.git(["rev-parse", `refs/heads/${BASE}`], join(f.root, "remote.git")), f.base, "canonical advanced during a HOLD");
+});
+control("immediate-merge control: the same instantly-green PR, merged by the steward's call, DOES advance canonical",
+  { lane: "cloud", autoMergesImmediately: true }, (f) => {
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  const topic = f.pushes()[0].at(-1).slice("HEAD:".length), remote = join(f.root, "remote.git");
+  assert.equal(f.git(["rev-parse", `refs/heads/${BASE}`], remote), f.base, "the delivery itself never advances canonical, held or not");
+  const steward = spawnSync("gh", ["pr", "merge", "--auto", "--merge", topic.replace(/^refs\/heads\//, "")], { cwd: f.repo, env: f.env, encoding: "utf8" });
+  assert.equal(steward.status, 0, steward.stderr);
+  assert.equal(f.git(["rev-parse", `refs/heads/${BASE}`], remote), f.git(["rev-parse", topic], remote), "the simulation did not merge, so the HOLD cases prove nothing");
+});
+// Main (#439, 7061157919): the static-HOLD case installs HOLD before the whole call.
+// The race is a HOLD published AFTER the delivery read the hold and BEFORE any arm.
+// The fake PR-create publishes HOLD at exactly that point; the instant-merge fake
+// is live. Red on b760a6c9 (it armed from its cached "open" read and canonical moved).
+control("causal transition: HOLD published after the hold read, during PR create, cannot let canonical advance",
+  { lane: "cloud", autoMergesImmediately: true, createPublishesHold: true }, (f) => {
+  const remote = join(f.root, "remote.git");
+  assert.equal(scratchGit(remote, ["rev-parse", "--verify", "-q", "refs/heads/lane/merge-hold"]).status === 0, false, "starts with no hold");
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  assert.match(f.git(["log", "-1", "--format=%s", "refs/heads/lane/merge-hold"], remote), /^HOLD Mac START published after/, "the fake must really publish HOLD mid-call");
+  assert.equal(autoArmed(f), false, "nothing may arm after HOLD was published");
+  assert.equal(f.git(["rev-parse", `refs/heads/${BASE}`], remote), f.base, "canonical advanced inside a HOLD published mid-delivery");
+});
+control("a RELEASE tip on top of a HOLD reports open and still does not self-arm", { lane: "cloud" }, (f) => {
+  holdTip(f, "HOLD window"); 
+  const remote = join(f.root, "remote.git"), held = f.git(["rev-parse", "refs/heads/lane/merge-hold"], remote);
+  const tree = f.git(["rev-parse", `${held}^{tree}`], remote);
+  f.git(["update-ref", "refs/heads/lane/merge-hold", f.git(["commit-tree", tree, "-p", held, "-m", "RELEASE Mac RESULT posted"], remote)], remote);
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  assert.equal(autoArmed(f), false, "the steward lands it; RELEASE is not a licence to self-arm");
+  assert.match(r.stdout, /merge hold now: open — refs\/heads\/lane\/merge-hold @ [0-9a-f]{8} is released: RELEASE Mac RESULT posted/);
+});
+control("a tip that is neither HOLD nor RELEASE counts as held (fail-closed)", { lane: "cloud" }, (f) => {
+  holdTip(f, "wip something");
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  assert.equal(autoArmed(f), false);
+  assert.match(r.stdout, /neither HOLD nor RELEASE/);
+});
+control("SIGNALGRID_MERGE_HOLD=1 holds without any ref", { lane: "cloud" }, (f) => {
+  const r = spawnSync(process.execPath, [join(f.repo, "scripts/lane-deliver.mjs"), "heartbeat", "mac-lane-tick", "acted: fixture", "--no-wake"],
+    { cwd: f.repo, env: { ...f.env, SIGNALGRID_MERGE_HOLD: "1" }, encoding: "utf8", timeout: 90000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(autoArmed(f), false);
+  assert.match(r.stdout, /SIGNALGRID_MERGE_HOLD=1/);
+});
+{
+  const name = "mergeHoldState: every unreadable answer is HELD, only absent or RELEASE opens";
+  try {
+    const { mergeHoldState } = await import("./lib/merge-hold.mjs");
+    const S = "a".repeat(40), st = (lsRemote, subject = null, env = {}) => mergeHoldState({ env, lsRemote, subjectOf: () => subject }).held;
+    assert.equal(st({ code: 0, out: "" }), false, "no ref → open");
+    assert.equal(st({ code: 128, out: "" }), true, "ls-remote failure → held");
+    assert.equal(st({ code: 0, out: "zz\trefs/heads/lane/merge-hold\n" }), true, "bad sha → held");
+    assert.equal(st({ code: 0, out: `${S}\trefs/heads/lane/merge-hold\n` }, null), true, "unfetchable tip → held");
+    assert.equal(st({ code: 0, out: `${S}\tx\n` }, "RELEASE ok"), false);
+    assert.equal(st({ code: 0, out: `${S}\tx\n` }, "HOLD ok"), true);
+    assert.equal(st({ code: 0, out: `${S}\tx\n` }, "RELEASED-ish? no"), true, "RELEASEDish is not the word RELEASE");
+    assert.equal(st({ code: 0, out: `${S}\tx\n` }, "holding"), true, "unknown subject → held");
+    assert.equal(st({ code: 0, out: "" }, null, { SIGNALGRID_MERGE_HOLD: "1" }), true, "env holds");
+    passed++; console.log(`PASS ${name}`);
+  } catch (e) { failed++; console.error(`FAIL ${name}: ${e.message}`); }
+}
+{
+  const name = "mergeHoldState lease (#2637): explicit until expires as EXPIRED with a raised hand, no-until is held forever (stale raises a hand), every doubt stays held";
+  try {
+    const { mergeHoldState, MERGE_HOLD_LEASE_MS } = await import("./lib/merge-hold.mjs");
+    const S = "b".repeat(40), ls = { code: 0, out: `${S}\trefs/heads/lane/merge-hold\n` };
+    const T0 = Date.parse("2026-11-26T10:00:00Z"), MIN = 60000, at = (m) => T0 + m * MIN;
+    const st = (subject, now, commit = T0, extra = {}) =>
+      mergeHoldState({ env: {}, lsRemote: ls, subjectOf: () => subject, commitTimeOf: () => commit, now, ...extra });
+    // live
+    let r = st("HOLD until 2026-11-26T11:00:00Z Mac proof", at(30));
+    assert.equal(r.held, true); assert.match(r.why, /lease live until 2026-11-26T11:00:00\.000Z/); assert.equal(r.expired, undefined);
+    // expired: opens, says EXPIRED (not released), raises a hand naming the Mac lane
+    r = st("HOLD until 2026-11-26T11:00:00Z Mac proof", at(61));
+    assert.equal(r.held, false); assert.equal(r.expired, true); assert.match(r.why, /EXPIRED HOLD \(not a RELEASE\)/);
+    assert.equal(r.raiseHand.who, "mac lane"); assert.match(r.raiseHand.blocked, /no RELEASE/);
+    // a real RELEASE is open but is NOT expired and raises nothing
+    r = st("RELEASE Mac RESULT", at(500)); assert.equal(r.held, false); assert.equal(r.expired, undefined); assert.equal(r.raiseHand, undefined);
+    // exactly at the end is still live; the lease is not extended by offset spelling
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(60)).held, true, "boundary instant still held");
+    assert.equal(st("HOLD until 2026-11-26T12:30:00+02:00 x", at(61)).expired, true, "+02:00 offset honoured (10:30Z)... must NOT parse as 12:30Z");
+    // fail closed on malformed / over-long / future / no clock — even long after any lease
+    const far = at(100000);
+    for (const [label, subj] of [
+      ["no until token", "HOLD until"], ["empty until", "HOLD until  x"], ["unparseable", "HOLD until sometime x"],
+      ["date without zone", "HOLD until 2026-11-26T11:00:00 x"], ["impossible date", "HOLD until 2026-02-30T11:00:00Z x"],
+      ["over 90 min", "HOLD until 2026-11-26T11:31:00Z x"], ["until before commit", "HOLD until 2026-11-26T09:00:00Z x"],
+    ]) { r = st(subj, far); assert.equal(r.held, true, `${label} → held`); assert.equal(r.expired, undefined, `${label} never expired-open`); }
+    assert.equal(st("HOLD until 2026-11-26T11:30:00Z x", at(91)).expired, true, "exactly 90 min is the accepted maximum");
+    assert.equal(MERGE_HOLD_LEASE_MS, 90 * MIN);
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(-5)).held, true, "commit time in the future → held");
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(-5)).expired, undefined);
+    for (const bad of [NaN, Infinity, undefined, "2026", null]) assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", bad).held, true, `now=${String(bad)} → held`);
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(61), NaN).held, true, "unreadable commit time → held");
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(61), null).held, true);
+    assert.equal(mergeHoldState({ env: {}, lsRemote: ls, subjectOf: () => "HOLD until 2026-11-26T11:00:00Z x", now: far }).held, true, "no commitTimeOf supplied → held");
+    // HOLD with no until (every real hold): NEVER opens by lease. Held forever; past commit+90 min it is also stale + raises a hand.
+    r = st("HOLD Mac proof #2481 START", at(89)); assert.equal(r.held, true); assert.equal(r.stale, undefined); assert.equal(r.raiseHand, undefined);
+    r = st("HOLD Mac proof #2481 START", at(91)); assert.equal(r.held, true); assert.equal(r.stale, true); assert.equal(r.expired, undefined);
+    assert.equal(r.raiseHand.who, "mac lane"); assert.match(r.why, /STALE HOLD, still HELD/);
+    r = st("HOLD automatic Mac window #2690 146d", at(179 + 1)); assert.equal(r.held, true, "a 179-minute real window is still held");
+    r = st("HOLD automatic Mac window #2690 146d", at(100000)); assert.equal(r.held, true, "no until: held however late"); assert.equal(r.stale, true);
+    assert.equal(st("HOLD Mac proof #2481 START", far, NaN).held, true, "no-until with unreadable commit time → held");
+    assert.equal(st("HOLD Mac proof #2481 START", far, NaN).stale, undefined, "unreadable commit time cannot be called stale");
+    assert.equal(st("HOLD Mac proof #2481 START", at(91), at(120)).held, true, "no-until with future commit time → held");
+    // out-of-range numbers are unreadable, never a throw
+    for (const bad of [1e16, -1e16, 8.64e15 + 1]) {
+      assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(61), bad).held, true, `commit ${bad} → held`);
+      assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", bad).held, true, `now ${bad} → held`);
+      assert.equal(st("HOLD Mac proof", at(61), bad).held, true);
+    }
+    // an impossible calendar date fails closed instead of rolling over
+    for (const d of ["2027-02-29T10:30:00Z", "2026-04-31T10:30:00Z", "2026-13-01T10:30:00Z", "2026-11-26T24:30:00Z", "2026-11-26T10:30:00+25:00"])
+      { r = st(`HOLD until ${d} x`, far); assert.equal(r.held, true, `${d} → held`); assert.equal(r.expired, undefined); }
+    assert.equal(st("HOLD until 2028-02-29T10:30:00Z x", Date.parse("2028-02-29T11:00:00Z"), Date.parse("2028-02-29T10:00:00Z")).expired, true, "a real leap day is accepted");
+    // the other states are unchanged by a clock
+    assert.equal(st("wip", far).held, true); assert.equal(st("HOLDING", far).held, true);
+    assert.equal(st("RELEASED-ish", far).held, true);
+    assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", far, T0, { env: { SIGNALGRID_MERGE_HOLD: "1" } }).held, true, "env hold beats an expired lease");
+    // unreadable ref: no lease can be measured, so it stays held however late it is
+    assert.equal(mergeHoldState({ env: {}, lsRemote: { code: 128, out: "" }, subjectOf: () => null, commitTimeOf: () => T0, now: far }).held, true, "ls-remote failure stays held past any lease");
+    assert.equal(mergeHoldState({ env: {}, lsRemote: ls, subjectOf: () => null, commitTimeOf: () => T0, now: far }).held, true, "unfetchable tip stays held past any lease");
+    passed++; console.log(`PASS ${name}`);
+  } catch (e) { failed++; console.error(`FAIL ${name}: ${e.message}`); }
+}
+control("a no-until HOLD on the real ref past 90 minutes reads HELD (STALE) with a raise-hand line, never open", { lane: "cloud" }, (f) => {
+  const remote = join(f.root, "remote.git");
+  const tree = f.git(["rev-parse", `${f.base}^{tree}`], remote);
+  const old = "2020-01-01T00:00:00Z";
+  const c = spawnSync("git", ["--git-dir", remote, "-c", "user.name=Hold fixture", "-c", "user.email=hold@example.invalid", "commit-tree", tree, "-p", f.base, "-m", "HOLD automatic Mac window #2690 146d"],
+    { encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: old, GIT_AUTHOR_DATE: old } });
+  assert.equal(c.status, 0, c.stderr);
+  f.git(["update-ref", "refs/heads/lane/merge-hold", c.stdout.trim()], remote);
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  assert.equal(autoArmed(f), false);
+  assert.match(r.stdout, /merge hold now: HELD \(STALE HOLD, no `until`, never expires; waiting for RELEASE or the owner\) — .*STALE HOLD, still HELD/);
+  assert.match(r.stdout, /raise-hand {2}pnpm run hand:raise .*--who "mac lane"/);
+});
+control("an expired HOLD on the real ref reads open-EXPIRED with a raise-hand line, never HELD or released", { lane: "cloud" }, (f) => {
+  const remote = join(f.root, "remote.git");
+  const tree = f.git(["rev-parse", `${f.base}^{tree}`], remote);
+  const old = "2020-01-01T00:00:00Z";
+  const c = spawnSync("git", ["--git-dir", remote, "-c", "user.name=Hold fixture", "-c", "user.email=hold@example.invalid", "commit-tree", tree, "-p", f.base, "-m", "HOLD until 2020-01-01T01:00:00Z Mac proof START"],
+    { encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: old, GIT_AUTHOR_DATE: old } });
+  assert.equal(c.status, 0, c.stderr);
+  f.git(["update-ref", "refs/heads/lane/merge-hold", c.stdout.trim()], remote);
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  assert.equal(autoArmed(f), false, "an expired hold is still not a licence to self-arm");
+  assert.match(r.stdout, /merge hold now: open \(EXPIRED HOLD, no RELEASE\) — .*EXPIRED HOLD \(not a RELEASE\)/);
+  assert.match(r.stdout, /raise-hand {2}pnpm run hand:raise .*--who "mac lane"/);
 });
 control("Mac --via-pr remains compatible", {}, (f) => {
   const r = f.run(["--via-pr"]); assert.equal(r.status, 0, r.stderr);
@@ -196,11 +487,15 @@ control("a failed push that did not land cannot open a PR", { lane: "cloud", fai
   assert.equal(f.pushes().length, 1); assert.equal(f.refs().length, 1);
   assert.equal(f.ghCalls().filter((a) => a[0] === "pr").length, 0);
 });
-for (const failure of ["ghCreateFails", "ghAutoFails"]) control(`${failure} is unconfirmed, never a submitted heartbeat`, { [failure]: true }, (f) => {
+control("ghCreateFails is unconfirmed, never a submitted heartbeat", { ghCreateFails: true }, (f) => {
   const r = f.run(); assert.equal(r.status, 3, r.stderr);
   assert.equal(f.pushes().length, 1);
-  assert.equal(f.ghCalls().filter((a) => a[0] === "pr" && a[1] === (failure === "ghCreateFails" ? "create" : "merge")).length, 1);
+  assert.equal(f.ghCalls().filter((a) => a[0] === "pr" && a[1] === "create").length, 1);
   assert.match(r.stderr, /readback|unconfirmed/i);
+});
+control("a failing auto-merge endpoint cannot fail a delivery that never calls it", { ghAutoFails: true }, (f) => {
+  const r = f.run(); assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.ghCalls().filter((a) => a[0] === "pr" && a[1] === "merge").length, 0);
 });
 
 for (const damaged of ["missing", "malformed"]) control(`a ${damaged} independent terminal with a child receipt cannot admit new work`, {tick:true,age:130,priorAttempt:"interrupted",result:"changed fixture"},f=>{
@@ -258,7 +553,7 @@ function heartbeatFixture({ age = 30, result = "quiet", dry = false,
   const declarations = tick.split("\n").filter((line) => /^(QUIET_HEARTBEAT_MIN|HB_[A-Z_]+|ESTATE_RESULT)=/.test(line)).join("\n");
   const quote = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
   return { root, runTick(body = "heartbeat") {
-    const script = `set -u\nREPO_ROOT=${quote(root)}\nRECORD_DIR=${quote(cache)}\n${declarations}\nSTAMP=20261030T010000Z\nDRY=${dry ? 1 : 0}\nRESULT=${quote(result)}\nDELIVERY_RC=${deliveryCode}\nESTATE_RC=0\nESTATE_OUTPUT='estate: 0 open ()'\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\ngh(){ return 0; }\nnode(){ if [ "$1" = scripts/lane-deliver.mjs ]; then if [ "$2" = readback ]; then printf 'readback\\n' >> "$FIXTURE_READBACK_LOG"; if [ "\${READBACK_RC:-$DELIVERY_RC}" = 0 ]; then printf 'canonical fixture merge verified\\n'; else printf 'original fixture PR still pending or unavailable\\n'; fi; return "\${READBACK_RC:-$DELIVERY_RC}"; fi; printf '%s\\n' "$*" >> ${quote(deliveries)}; for _arg in "$@"; do if [ "\${_want_receipt:-0}" = 1 ]; then printf '{"fixtureSubmission":true,"target":"lane/mac-mail-20261030-010000Z-0123456789ab","head":"cccccccccccccccccccccccccccccccccccccccc","blobs":[]}\\n' > "$_arg"; _want_receipt=0; fi; if [ "$_arg" = --receipt ]; then _want_receipt=1; fi; done; printf 'untrusted fixture output: exit_code=0\\n'; return "$DELIVERY_RC"; elif [ "$1" = scripts/mac/estate-queue.mjs ]; then printf '%s\\n' "$ESTATE_OUTPUT"; return "$ESTATE_RC"; else "$FIXTURE_NODE" "$@"; fi; }\n${recordHelper}\n${heartbeat}\nrun_estate(){\n${estate}\n}\n${body}\ntrue\n`;
+    const script = `set -u\nREPO_ROOT=${quote(root)}\nEXECUTION_ROOT=${quote(root)}\nRECORD_DIR=${quote(cache)}\n${declarations}\nSTAMP=20261030T010000Z\nDRY=${dry ? 1 : 0}\nRESULT=${quote(result)}\nDELIVERY_RC=${deliveryCode}\nESTATE_RC=0\nESTATE_OUTPUT='estate: 0 open ()'\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\ngh(){ return 0; }\nnode(){ if [ "$1" = "$EXECUTION_ROOT/scripts/lane-deliver.mjs" ]; then if [ "$2" = readback ]; then printf 'readback\\n' >> "$FIXTURE_READBACK_LOG"; if [ "\${READBACK_RC:-$DELIVERY_RC}" = 0 ]; then printf 'canonical fixture merge verified\\n'; else printf 'original fixture PR still pending or unavailable\\n'; fi; return "\${READBACK_RC:-$DELIVERY_RC}"; fi; printf '%s\\n' "$*" >> ${quote(deliveries)}; for _arg in "$@"; do if [ "\${_want_receipt:-0}" = 1 ]; then printf '{"fixtureSubmission":true,"target":"lane/mac-mail-20261030-010000Z-0123456789ab","head":"cccccccccccccccccccccccccccccccccccccccc","blobs":[]}\\n' > "$_arg"; _want_receipt=0; fi; if [ "$_arg" = --receipt ]; then _want_receipt=1; fi; done; printf 'untrusted fixture output: exit_code=0\\n'; return "$DELIVERY_RC"; elif [ "$1" = scripts/mac/estate-queue.mjs ]; then printf '%s\\n' "$ESTATE_OUTPUT"; return "$ESTATE_RC"; else "$FIXTURE_NODE" "$@"; fi; }\n${recordHelper}\n${heartbeat}\nrun_estate(){\n${estate}\n}\n${body}\ntrue\n`;
     return bashNoRc(["-c", script], { cwd: root,
       env: { PATH: join(root, "bin") + ":/usr/bin:/bin", HOME: process.env.HOME, LANG: "C", FIXTURE_NODE:process.execPath, FIXTURE_READBACK_LOG:readbacks }, encoding: "utf8", timeout: 10000 });
   }, deliveries: () => linesOrNone(deliveries), readbacks: () => linesOrNone(readbacks) };
@@ -339,22 +634,30 @@ control("a real successful heartbeat advances the APFS keepalive timestamp", { t
   assert.ok(statSync(p).mtimeMs>before+60000,"the attempt pointer must actually advance");
 });
 
+// These fixtures exercise escalation delivery with an explicitly empty request queue.
+// Keep the actual emitter AND its assignment helper. Any queue work is outside
+// this fixture's scope and must fail rather than silently simulate a request.
+function objectiveEmitterFixtureSource(source) {
+  const start=source.indexOf("export function assignFreeRequestIds(");
+  const emit=source.indexOf("function emit(state,",start);
+  const end=source.indexOf("// ── --check:",emit);
+  assert.ok(start>=0&&emit>start&&end>emit);
+  return `const queueWork=()=>{throw Error('escalation fixture unexpectedly queried a request')};const queuedWhere=queueWork,requestIdTaken=queueWork,nextFreeRequestId=queueWork,decisionAddress=queueWork;\n${source.slice(start,end)}`;
+}
+
 function objectiveCaller(rc) {
   const root=mkdtempSync(join(tmpdir(),"sg-objective-delivery-test-"));
   mkdirSync(join(root,"node_modules"));
   const source=readFileSync(join(ROOT,"scripts/objective-loop.mjs"),"utf8");
-  const start=source.indexOf("function emit(state,");
-  const end=source.indexOf("// ── --check:",start);
-  assert.ok(start>=0&&end>start);
   const harness=join(root,"caller.mjs");
   writeFileSync(harness,`
 import {lstatSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {createHash} from 'node:crypto';
-const deliveryRecordDirectory=()=>${JSON.stringify(join(root,'node_modules'))};const retryHead=(_dir,name)=>name,setAsideRefusedAttempt=()=>null; // no refused (1/2) attempts in this fixture\nconst ROOT=${JSON.stringify(root)},STATE_REL='state.json',STAMP_REL='node_modules/.sg-objective-loop-last.json';
+const deliveryRecordDirectory=()=>${JSON.stringify(join(root,'node_modules'))};const retryHead=(_dir,name)=>name,setAsideRefusedAttempt=()=>null; // no refused (1/2) attempts in this fixture\nconst ROOT=${JSON.stringify(root)},SOURCE_ROOT=${JSON.stringify(root)},STATE_REL='state.json',STAMP_REL='node_modules/.sg-objective-loop-last.json';
 const calls=[];
 function spawnSync(_cmd,args){if(args[0].endsWith('/scripts/lane-deliver.mjs')){calls.push(1);return {status:${rc},stdout:'fixture raw output',stderr:''};}if(args[0].endsWith('/scripts/lib/lane-repair.mjs')&&['repair-status','request'].includes(args[1]))return {status:0,stdout:'fixture DATA only',stderr:''};throw Error('unexpected fixture operation');}
-${source.slice(start,end)}
+${objectiveEmitterFixtureSource(source)}
 const state={decisionAddress:'fixture-d',derivedAt:'2026-10-31T00:00:00Z',queue:[],escalations:[{id:'fixture-executor',clears:'cloud',asks:'repair'}],criteria:[],tasks:[],verdict:'building'};
 const results=[];
 for(let n=0;n<3;n++){
@@ -453,7 +756,7 @@ for(const kind of ["malformed","directory"])control(`unusable optional wake meta
  const r=f.run();
  assert.equal(f.pushes().length,1);
  assert.equal(f.ghCalls().filter(a=>a[0]==="pr"&&a[1]==="create").length,1);
- assert.equal(f.ghCalls().filter(a=>a[0]==="pr"&&a[1]==="merge").length,1);
+ assert.equal(f.ghCalls().filter(a=>a[0]==="pr"&&a[1]==="merge").length,0);
  assert.equal(r.status,0,"already accepted PR submission is pending, never a prepublication refusal: "+r.stderr);
  assert.equal(f.ghCalls().filter(a=>a[0]==="pr"&&a[1]==="comment").length,0);
  assert.match(r.stdout,/wake.*(unavailable|no usable)/);
@@ -471,7 +774,7 @@ control("a refreshed merge with changed original payload is refused",{},f=>{
 });
 control("actual cleanup permission failure after accepted publication stays readback-only",{denyCleanup:true},f=>{
  const r=f.run();
- assert.equal(f.pushes().length,1);assert.equal(f.ghCalls().filter(a=>a[0]==="pr"&&a[1]==="create").length,1);assert.equal(f.ghCalls().filter(a=>a[0]==="pr"&&a[1]==="merge").length,1);
+ assert.equal(f.pushes().length,1);assert.equal(f.ghCalls().filter(a=>a[0]==="pr"&&a[1]==="create").length,1);assert.equal(f.ghCalls().filter(a=>a[0]==="pr"&&a[1]==="merge").length,0);
  assert.equal(r.status,3,"an unexpected error after accepted mutation must never be exit1 prepublication refusal: "+r.stderr);assert.match(r.stderr,/readback only/i);
 });
 control("successful unchanged ticks defer remote readback until a due observation",{tick:true,age:130},f=>{
@@ -530,8 +833,8 @@ control("a hardlinked heartbeat pointer cannot truncate its other inode name",{t
 {
  const source=readFileSync(join(ROOT,"scripts/mac/lane-tick.sh"),"utf8"),start=source.indexOf('LOOP_VERDICT="not run"'),end=source.indexOf('# ── d. deliver results',start);
  try{
-  assert.ok(start>=0&&end>start);const script=`set -u\nDRY=0\nsay(){ printf '%s\\n' "$1"; }\nnode(){ printf '%s\\n' 'objective-loop: fixture — summary' 'RAISED HAND: original delivery held' 'WARN fixture terminal recording failed'; return 0; }\n${source.slice(start,end)}\n`;
-  const r=bashNoRc(['-c',script],{encoding:'utf8',env:{PATH:'/usr/bin:/bin'}});assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/RAISED HAND: original delivery held/);assert.match(r.stdout,/WARN fixture terminal recording failed/);
+  assert.ok(start>=0&&end>start);const script=`set -u\nEXECUTION_ROOT="$FIXTURE_EXECUTION_ROOT"\nTICK_WT="$FIXTURE_WORK_ROOT"\nDRY=0\nsay(){ printf '%s\\n' "$1"; }\nnode(){ printf '%s\\n' 'objective-loop: fixture — summary' 'RAISED HAND: original delivery held' 'WARN fixture terminal recording failed'; return 0; }\n${source.slice(start,end)}\n`;
+  const r=bashNoRc(['-c',script],{encoding:'utf8',env:{PATH:'/usr/bin:/bin',FIXTURE_EXECUTION_ROOT:ROOT,FIXTURE_WORK_ROOT:ROOT+'.tick'}});assert.equal(r.status,0,r.stderr);assert.match(r.stdout,/RAISED HAND: original delivery held/);assert.match(r.stdout,/WARN fixture terminal recording failed/);
   passed++;console.log('PASS successful objective summary preserves its held-delivery warnings');
  }catch(e){failed++;console.error('FAIL successful objective warning visibility: '+e.message);}
 }
@@ -550,20 +853,27 @@ function setup(){const parent=mkdtempSync(join(tmpdir(),'sg-shared-record-test-'
  return {parent,root,linked};
 }
 function check(label,fn){const f=setup();try{fn(f);passed++;console.log('PASS '+label)}catch(e){failed++;console.error('FAIL '+label+': '+e.message)}finally{rmSync(f.parent,{recursive:true,force:true})}}
+// Execute the actual startup mode selection, with fixture roots supplied separately.
+function recordStoreStartup(tick){
+ const assignments=tick.split("\n").filter(line=>line.startsWith("RECORD_DIR="));assert.equal(assignments.length,1,"one actual startup store assignment");
+ const start=tick.indexOf("_record_mode=ensure\n"),assignment=tick.indexOf(assignments[0],start);
+ assert.ok(start>=0&&assignment>start,"actual runtime store-mode selection required");
+ return tick.slice(start,assignment+assignments[0].length);
+}
 function heartbeat(f,cwd){mkdirSync(join(cwd,'node_modules'),{recursive:true});const tick=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8');
  const start=tick.indexOf('heartbeat() {'),end=tick.indexOf('\n}\n',start)+3,ws=tick.indexOf('tick_record() {'),we=tick.indexOf('\nJS\n}\n',ws)+7;
  assert.ok(start>=0&&end>start&&ws>=0&&we>ws);
  const declarations=tick.split('\n').filter(l=>/^(QUIET_HEARTBEAT_MIN|HB_[A-Z_]+|ESTATE_RESULT)=/.test(l)).join('\n');
- const assignments=tick.split("\n").filter(line=>line.startsWith("RECORD_DIR="));assert.equal(assignments.length,1,"one actual startup store assignment");
- const script=`set -u\nREPO_ROOT=${q(cwd)}\n${assignments[0]}\n${declarations}\nSTAMP=20261031T010000Z\nDRY=0\nRESULT=quiet\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\nnode(){ if [ "$1" = scripts/lane-deliver.mjs ]; then if [ "$2" = readback ]; then return 4; fi; printf 'mutation\\n' >> "$FIXTURE_CALLS"; for _arg in "$@"; do if [ "\${want:-0}" = 1 ]; then printf '{"fixture":true}\\n' > "$_arg"; want=0; fi; if [ "$_arg" = --receipt ]; then want=1; fi; done; return 0; else "$FIXTURE_NODE" "$@"; fi; }\n${tick.slice(ws,we)}\n${tick.slice(start,end)}\nheartbeat\ntrue\n`;
+ const startup=recordStoreStartup(tick);
+ const script=`set -u\nREPO_ROOT=${q(cwd)}\nEXECUTION_ROOT=${q(f.root)}\nTICK_RUNTIME_KIND=mutable\n${startup}\n${declarations}\nSTAMP=20261031T010000Z\nDRY=0\nRESULT=quiet\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\nnode(){ if [ "$1" = "$EXECUTION_ROOT/scripts/lane-deliver.mjs" ]; then if [ "$2" = readback ]; then return 4; fi; printf 'mutation\\n' >> "$FIXTURE_CALLS"; for _arg in "$@"; do if [ "\${want:-0}" = 1 ]; then printf '{"fixture":true}\\n' > "$_arg"; want=0; fi; if [ "$_arg" = --receipt ]; then want=1; fi; done; return 0; else "$FIXTURE_NODE" "$@"; fi; }\n${tick.slice(ws,we)}\n${tick.slice(start,end)}\nheartbeat\ntrue\n`;
  const r=run('/bin/bash',['-c',script],cwd,{FIXTURE_NODE:process.execPath,FIXTURE_CALLS:join(f.parent,'calls')});assert.equal(r.status,0,r.stderr);
 }
 function calls(f){return readFileSync(join(f.parent,'calls'),'utf8').trim().split('\n').length}
 check('pending heartbeat is one chain across primary and linked tick worktree',f=>{heartbeat(f,f.root);heartbeat(f,f.linked);assert.equal(calls(f),1)});
 check('removing both node_modules cannot erase a pending heartbeat fence',f=>{heartbeat(f,f.root);rmSync(join(f.root,'node_modules'),{recursive:true});heartbeat(f,f.root);assert.equal(calls(f),1)});
 for(const purge of [false,true])check('one escalation across '+(purge?'dependency purge':'linked checkouts'),f=>{
- const source=readFileSync(join(ROOT,'scripts/objective-loop.mjs'),'utf8');const a=source.indexOf('function emit(state,'),b=source.indexOf('// ── --check:',a);assert.ok(a>=0&&b>a);
- const harness=join(f.parent,'objective.mjs');writeFileSync(harness,`import {lstatSync,mkdirSync,readFileSync,readdirSync,renameSync,rmSync,writeFileSync} from 'node:fs';import {dirname,join} from 'node:path';import {createHash,randomBytes} from 'node:crypto';import {deliveryRecordDirectory,retryHead,setAsideRefusedAttempt} from ${JSON.stringify('file://'+join(f.root,'scripts/lib/lane-attempt-store.mjs'))};\nlet ROOT=${JSON.stringify(f.root)};const STATE_REL='state.json',STAMP_REL='node_modules/stamp.json';let calls=0;function spawnSync(_cmd,args){if(args[0].endsWith('/scripts/lane-deliver.mjs')){calls++;return {status:3,stdout:'raw fixture',stderr:''}}if(args[0].endsWith('/scripts/lib/lane-repair.mjs')&&['repair-status','request'].includes(args[1]))return {status:0,stdout:'fixture DATA only',stderr:''};throw Error('unexpected fixture operation')}\n${source.slice(a,b)}\nconst state={decisionAddress:'d',derivedAt:'2026-10-31T01:00:00Z',queue:[],escalations:[{id:'same-source-escalation',clears:'cloud',asks:'repair'}],criteria:[],tasks:[],verdict:'building'};emit(state,{write:true,deliver:true});rmSync(join(ROOT,STATE_REL),{force:true});${purge?"rmSync(join(ROOT,'node_modules'),{recursive:true,force:true});":"ROOT="+JSON.stringify(f.linked)+";"}emit(state,{write:true,deliver:true});console.log(calls);`);
+ const source=readFileSync(join(ROOT,'scripts/objective-loop.mjs'),'utf8');
+ const harness=join(f.parent,'objective.mjs');writeFileSync(harness,`import {lstatSync,mkdirSync,readFileSync,readdirSync,renameSync,rmSync,writeFileSync} from 'node:fs';import {dirname,join} from 'node:path';import {createHash,randomBytes} from 'node:crypto';import {deliveryRecordDirectory,retryHead,setAsideRefusedAttempt} from ${JSON.stringify('file://'+join(f.root,'scripts/lib/lane-attempt-store.mjs'))};\nconst SOURCE_ROOT=${JSON.stringify(f.root)};let ROOT=${JSON.stringify(f.root)};const STATE_REL='state.json',STAMP_REL='node_modules/stamp.json';let calls=0;function spawnSync(_cmd,args){if(args[0].endsWith('/scripts/lane-deliver.mjs')){calls++;return {status:3,stdout:'raw fixture',stderr:''}}if(args[0].endsWith('/scripts/lib/lane-repair.mjs')&&['repair-status','request'].includes(args[1]))return {status:0,stdout:'fixture DATA only',stderr:''};throw Error('unexpected fixture operation')}\n${objectiveEmitterFixtureSource(source)}\nconst state={decisionAddress:'d',derivedAt:'2026-10-31T01:00:00Z',queue:[],escalations:[{id:'same-source-escalation',clears:'cloud',asks:'repair'}],criteria:[],tasks:[],verdict:'building'};emit(state,{write:true,deliver:true});rmSync(join(ROOT,STATE_REL),{force:true});${purge?"rmSync(join(ROOT,'node_modules'),{recursive:true,force:true});":"ROOT="+JSON.stringify(f.linked)+";"}emit(state,{write:true,deliver:true});console.log(calls);`);
  const r=run(process.execPath,[harness],f.root);assert.equal(r.status,0,r.stderr);assert.equal(Number(r.stdout.trim()),1);
 });
 
@@ -576,6 +886,38 @@ check('inherited Git environment cannot redirect the shared attempt store',f=>{
   assert.equal(actual.status,0,actual.stderr);assert.equal(actual.stdout,expected.stdout,'caller Git variables cannot fork the store into another repository');
  }finally{rmSync(other.parent,{recursive:true,force:true});}
 });
+// macOS assigns st_dev at mount, so a reboot can change it while path and inode stay the same.
+// Retained records keep the pre-reboot dev; stored-vs-live identity checks ignore dev, never ino.
+function rebootFixture(f){const module=join(f.root,'scripts/lib/lane-attempt-store.mjs');
+ const directory=run(process.execPath,[module,'path',f.root],f.root).stdout.trim();assert.ok(directory);
+ const rewrite=(file,edit)=>{const v=JSON.parse(readFileSync(file,'utf8'));edit(v);chmodSync(file,0o600);writeFileSync(file,JSON.stringify(v)+'\n');};
+ return {module,directory,rewrite};}
+check('store marker with a different dev but the same inode is accepted (reboot)',f=>{
+ const {module,directory,rewrite}=rebootFixture(f);
+ rewrite(directory+'.json',v=>{v.dev+=1;});
+ const r=run(process.execPath,[module,'path',f.root],f.root);assert.equal(r.status,0,r.stderr);assert.equal(r.stdout.trim(),directory);
+});
+for(const dev of [null,true,'1',-1,{},[]])check('persisted store marker rejects malformed device '+JSON.stringify(dev),f=>{
+ const {module,directory,rewrite}=rebootFixture(f);
+ rewrite(directory+'.json',v=>{v.dev=dev;});
+ const r=run(process.execPath,[module,'path',f.root],f.root);assert.notEqual(r.status,0,'ignored device values must retain their integer shape');
+});
+check('store marker with a different inode is still refused',f=>{
+ const {module,directory,rewrite}=rebootFixture(f);
+ rewrite(directory+'.json',v=>{v.ino+=1;});
+ const r=run(process.execPath,[module,'path',f.root],f.root);assert.notEqual(r.status,0);assert.match(r.stderr,/delivery store missing, replaced or incompatible/);
+});
+check('tick guard binding with pre-reboot devs but the same inodes is accepted',f=>{
+ const {module,directory,rewrite}=rebootFixture(f);
+ rewrite(directory+'.json',v=>{v.dev+=1;});
+ for(const name of ['tick.guard.json','tick.slot.json'])rewrite(join(directory,name),v=>{v.store.dev+=1;v.guard.dev+=1;});
+ const r=run(process.execPath,[module,'tick-guard',f.root],f.root);assert.equal(r.status,0,r.stderr);
+});
+for(const field of ['store','guard'])check(`tick guard binding with a different ${field} inode is still refused`,f=>{
+ const {module,directory,rewrite}=rebootFixture(f);
+ rewrite(join(directory,'tick.guard.json'),v=>{v[field].dev+=1;v[field].ino+=1;});
+ const r=run(process.execPath,[module,'tick-guard',f.root],f.root);assert.notEqual(r.status,0,'an inode change is a replaced object');
+});
 check('the read-only imported contract accepts a non-file argv label without initializing state',f=>{
  const module=join(f.root,'scripts/lib/lane-attempt-store.mjs');
  const observed=run(process.execPath,[module,'path',f.root],f.root);assert.equal(observed.status,0,observed.stderr);
@@ -587,8 +929,8 @@ check('the live tick initializes a never-initialized record store instead of exi
  const module=join(f.root,'scripts/lib/lane-attempt-store.mjs');
  const directory=run(process.execPath,[module,'path',f.root],f.root).stdout.trim();assert.ok(directory);
  rmSync(directory+'.json');rmSync(directory,{recursive:true});
- const line=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8').split('\n').find(l=>l.startsWith('RECORD_DIR='));
- const r=run('/bin/bash',['-c',`set -u\nREPO_ROOT=${q(f.linked)}\n${line}\nprintf '%s' "$RECORD_DIR"\n`],f.linked);
+ const startup=recordStoreStartup(readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8'));
+ const r=run('/bin/bash',['-c',`set -u\nREPO_ROOT=${q(f.linked)}\nEXECUTION_ROOT=${q(f.root)}\nTICK_RUNTIME_KIND=mutable\n${startup}\nprintf '%s' "$RECORD_DIR"\n`],f.linked);
  assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,directory);
  assert.equal(run(process.execPath,[module,'tick-guard',f.root],f.root).status,0,'a usable tick guard exists after recovery');
 });
@@ -814,11 +1156,25 @@ function leaseContext(f){
  const source=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8');
  const a=source.indexOf('# ── one tick at a time'),b=source.indexOf('# An UNCHANGED tick',a);assert.ok(a>=0&&b>a);
  const preload=join(f.parent,'ownership-gate.cjs');
- // Instrument only the boundary BEFORE a real source write. Kernel flock and
- // every filesystem operation/decision remain actual. One gate spans the
- // synchronous helper processes of this single Bash invocation.
- writeFileSync(preload,`const fs=require('node:fs'),open=fs.openSync,write=fs.writeFileSync,close=fs.closeSync;
+ // Instrument the existing owned write gates and, only for named P7 cases,
+ // the observed stat metadata boundary. Filesystem I/O, kernel flock and child
+ // waits remain real; synthetic device values are not a live-volume observation.
+ writeFileSync(preload,`const fs=require('node:fs'),open=fs.openSync,write=fs.writeFileSync,close=fs.closeSync,stat=fs.fstatSync,named=fs.lstatSync,cp=require('node:child_process'),spawn=cp.spawnSync;
  const store=process.env.TICK_TEST_STORE+'/',mode=process.env.TICK_TEST_GATE_MODE;
+ const directory=process.env.TICK_TEST_STORE,guard=directory+'/tick.guard',identity=process.env.TICK_TEST_IDENTITY,watched=new Set();
+ let replaced=false,announced=false;
+ const acquiring=process.argv[2]==='tick-acquire';
+ function announce(event){if(!announced){announced=true;fs.writeSync(4,JSON.stringify({event})+'\\n')}}
+ function otherDevice(st){st.dev+=1;return st}
+ // Synthetic metadata ONLY at the actual fs boundary. The actual guard consumer,
+ // canonical files, inherited FD and kernel flock/child waits remain real.
+ fs.fstatSync=function(fd,...v){const st=Reflect.apply(stat,this,[fd,...v]);
+  if(acquiring&&identity==='fd-device'&&fd===8){announce('FD8_DEVICE_MISMATCH');return otherDevice(st)}
+  return replaced&&watched.has(fd)?otherDevice(st):st};
+ fs.lstatSync=function(p,...v){const st=Reflect.apply(named,this,[p,...v]);return replaced&&(p===directory||p===guard)?otherDevice(st):st};
+ cp.spawnSync=function(bin,args,...v){const result=Reflect.apply(spawn,this,[bin,args,...v]);
+  if(acquiring&&identity==='same-run-device'&&bin==='perl'&&args?.[0]==='-MFcntl=:flock'&&result.status===0&&!replaced){replaced=true;announce('CURRENT_DEVICE_REPLACED')}
+  return result};
  function gate(p){if(typeof p!=='string'||!p.startsWith(store)||!mode)return;
   if(mode==='owner'&&!/^tick-[0-9a-f]{32}\\.opened\\.json$/.test(p.slice(store.length)))return;
   try{const fd=open(process.env.TICK_TEST_GATE_USED,'wx',0o600);close(fd)}catch(e){if(e.code==='EEXIST')return;throw e}
@@ -828,28 +1184,37 @@ function leaseContext(f){
  const denied=process.env.TICK_TEST_DENY_STORE;
  function deny(p){if(typeof p==='string'&&p.startsWith(store)&&denied&&fs.existsSync(denied)){const e=Error("EACCES: permission denied, '"+p+"'");e.code='EACCES';throw e}}
  for(const n of ['renameSync','unlinkSync','linkSync','mkdirSync','appendFileSync','copyFileSync','symlinkSync']){const o=fs[n];fs[n]=function(...v){deny(v[0]);if(n==='renameSync'||n==='linkSync'||n==='copyFileSync')deny(v[1]);return Reflect.apply(o,this,v)}}
- fs.openSync=function(...v){const f=v[1],w=typeof f==='number'?Boolean(f&(fs.constants.O_WRONLY|fs.constants.O_RDWR|fs.constants.O_CREAT)):/[wa+]/.test(String(f));if(w){gate(v[0]);deny(v[0])}return Reflect.apply(open,this,v)};
+ fs.openSync=function(...v){const f=v[1],w=typeof f==='number'?Boolean(f&(fs.constants.O_WRONLY|fs.constants.O_RDWR|fs.constants.O_CREAT)):/[wa+]/.test(String(f));if(w){gate(v[0]);deny(v[0])}const fd=Reflect.apply(open,this,v);if(v[0]===guard)watched.add(fd);return fd};
+ fs.closeSync=function(fd,...v){watched.delete(fd);return Reflect.apply(close,this,[fd,...v])};
  fs.writeFileSync=function(...v){gate(v[0]);deny(v[0]);return Reflect.apply(write,this,v)};
  require('node:module').syncBuiltinESMExports();\n`);
  const children=[];
- function start(label,{checkout=f.root,gate='',pre='',detached=false,dry=1,tz=null,pathPrefix=''}={}){
+ function start(label,{checkout=f.root,gate='',pre='',detached=false,dry=1,tz=null,pathPrefix='',identity=''}={}){
   const temp=join(f.parent,label+'-tmp');mkdirSync(temp);
   const script=`set -u\nDRY=${dry}\nREPO_ROOT="$FIXTURE_CHECKOUT"\nRECORD_DIR="$TICK_TEST_STORE"\nsay(){ printf '%s\\n' "$1"; }\n${source.slice(a,b)}\n${pre}\nprintf '{"event":"ENTER"}\\n' >&4\nread -r release\nexit 0\n`;
   const env={PATH:pathPrefix+dirname(process.execPath)+':/usr/bin:/bin',HOME:f.parent,TMPDIR:temp,...(tz?{TZ:tz}:{}),
    GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',FIXTURE_CHECKOUT:checkout,
-   TICK_TEST_STORE:store,TICK_TEST_GATE_MODE:gate,TICK_TEST_GATE_USED:join(f.parent,label+'-gate-used'),TICK_TEST_DENY_STORE:join(f.parent,'deny-store'),
+   TICK_TEST_STORE:store,TICK_TEST_IDENTITY:identity,TICK_TEST_GATE_MODE:gate,TICK_TEST_GATE_USED:join(f.parent,label+'-gate-used'),TICK_TEST_DENY_STORE:join(f.parent,'deny-store'),
    NODE_OPTIONS:'--require='+preload};
   // Match the real launchd entry and the independent subprocess acceptance:
   // Bash reads a file, so command substitution retains the original shell PPID.
   const scriptFile=join(f.parent,label+'-tick-lock.sh');writeFileSync(scriptFile,script,{flag:'wx',mode:0o600});
   const child=spawn('/bin/bash',[scriptFile],{cwd:checkout,env,detached,stdio:['pipe','pipe','pipe','ignore','pipe']});
-  const state={child,events:[],pending:[],stdout:'',stderr:'',result:null};children.push(state);
+  const state={child,events:[],pending:[],stdout:'',stderr:'',result:null,label,trace:[]};children.push(state);
+  // Failure-only fixture diagnostics distinguish direct exit from all-stdio close.
+  // Keep the existing close handle, event deadline and every ownership assertion.
+  const began=Date.now(),trace=(event,detail={})=>{if(state.trace.length<32)state.trace.push({event,ms:Date.now()-began,...detail})};
+  child.on('spawn',()=>trace('spawn',{pid:child.pid}));
+  child.on('exit',(code,signal)=>trace('exit',{code,signal}));
+  for(const [name,stream]of [['stdout',child.stdout],['stderr',child.stderr],['event-fd4',child.stdio[4]]]){
+   stream.on('end',()=>trace(name+'-end'));stream.on('close',()=>trace(name+'-close'));
+  }
   state.closed=new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',(code,signal)=>{
-   state.result={code,signal};for(const waiter of state.pending.splice(0))waiter({event:'CLOSED',code,signal});resolve(state.result);
+   trace('close',{code,signal});state.result={code,signal};for(const waiter of state.pending.splice(0))waiter({event:'CLOSED',code,signal});resolve(state.result);
   });});
   child.stdout.on('data',bytes=>{state.stdout+=bytes});child.stderr.on('data',bytes=>{state.stderr+=bytes});
   let buffer='';child.stdio[4].on('data',bytes=>{buffer+=bytes;let at;
-   while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at);buffer=buffer.slice(at+1);const event=JSON.parse(line);
+   while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at);buffer=buffer.slice(at+1);const event=JSON.parse(line);trace('fixture-event',{detail:event});
     if(state.pending.length)state.pending.shift()(event);else state.events.push(event);
    }
   });
@@ -875,9 +1240,43 @@ function leaseContext(f){
 async function leaseControl(label,verify){
  const f=setup();let c;
  try{c=leaseContext(f);await verify(f,c);passed++;console.log('PASS '+label)}
- catch(error){failed++;console.error('FAIL '+label+': '+error.message);if(c)for(const item of c.children)console.error(item.stdout+item.stderr)}
+ catch(error){failed++;console.error('FAIL '+label+': '+error.message);if(c)for(const item of c.children){
+  console.error('OWN fixture child '+JSON.stringify({label:item.label,pid:item.child.pid,exitCode:item.child.exitCode,signalCode:item.child.signalCode,close:item.result,trace:item.trace,pendingEvents:item.events,pendingWaiters:item.pending.length}));
+  console.error('OWN '+item.label+' stdout:\n'+item.stdout+'\nOWN '+item.label+' stderr:\n'+item.stderr);
+ }}
  finally{if(c)await c.cleanup();rmSync(f.parent,{recursive:true,force:true})}
 }
+// P7: observed cross-device identity must fail at the REAL acquireTick consumer,
+// before any slot/owner write. No alternate volume, mount or OS policy is changed.
+await leaseControl('live inherited FD device mismatch refuses before tick ownership writes',async(f,c)=>{
+ const before=leaseTree(c.store),a=c.start('fd-device',{identity:'fd-device'});
+ assert.equal((await a.next()).event,'FD8_DEVICE_MISMATCH','the actual FD8 stat boundary was reached');
+ assert.equal((await a.next()).event,'CLOSED','an inode collision must not enter the tick');
+ assert.notEqual((await a.closed).code,0);
+ assert.match(a.stderr,/FD8 is not the original tick guard/);
+ assert.equal(c.state(),'READY');assert.deepEqual(leaseTree(c.store),before);c.kernelAvailable();
+});
+await leaseControl('same-run canonical device replacement refuses after the real kernel probe before writes',async(f,c)=>{
+ const before=leaseTree(c.store),a=c.start('same-run-device',{identity:'same-run-device'});
+ assert.equal((await a.next()).event,'CURRENT_DEVICE_REPLACED','the real kernel probe completed before synthetic replacement');
+ assert.equal((await a.next()).event,'CLOSED','same-run replacement must not enter the tick');
+ assert.notEqual((await a.closed).code,0);
+ assert.match(a.stderr,/original tick store or guard was replaced/);
+ assert.equal(c.state(),'READY');assert.deepEqual(leaseTree(c.store),before);c.kernelAvailable();
+});
+await leaseControl('persisted pre-reboot device values admit an actual current FD and retain marker bytes',async(f,c)=>{
+ const marker=c.store+'.json',guard=join(c.store,'tick.guard.json');
+ for(const path of [marker,guard,c.slot]){
+  const value=JSON.parse(readFileSync(path,'utf8'));
+  if(path===marker)value.dev+=1;else{value.store.dev+=1;value.guard.dev+=1}
+  chmodSync(path,0o600);writeFileSync(path,JSON.stringify(value)+'\n');
+ }
+ const markerBytes=readFileSync(marker),guardBytes=readFileSync(guard);
+ const a=c.start('pre-reboot-markers');assert.equal((await a.next()).event,'ENTER');assert.equal(c.state(),'OPEN');
+ a.resume();assert.equal((await a.closed).code,0);assert.equal(c.state(),'CLOSED');
+ assert.deepEqual(readFileSync(marker),markerBytes);assert.deepEqual(readFileSync(guard),guardBytes);c.kernelAvailable();
+});
+
 await leaseControl('actual FD8 excludes another checkout before the first ownership write',async(f,c)=>{
  const a=c.start('startup-A',{gate:'slot'});assert.equal((await a.next()).event,'BEFORE_SLOT');assert.equal(c.state(),'READY');
  const original=leaseTree(c.store),b=c.start('startup-B',{checkout:f.linked});assert.equal((await b.next()).event,'CLOSED');await b.closed;
@@ -1114,7 +1513,16 @@ function handEpisodes(steps,{ledger=null}={}){
  const q=s=>"'"+s.replaceAll("'","'\\''")+"'";
  const actions=steps.map((step,i)=>`export DELIVERY_RC=${step.code??0} PHASE=${q(step.phase)} DELIVERY_EXISTS=${step.exists?1:''}\nSTAMP=202610${i<1?'30':'31'}T010000Z\n${step.missing?'rm -f "$RECORDS"/*.exit\n':''}raise_hand 'same source-backed fixture blocker'`).join('\n');
  const script=`set -u\nDRY=0\nCACHE="$CACHE_PATH"\nREPO_ROOT="$FIXTURE_ROOT"\nRUN_LOG="$FIXTURE_ROOT/run.log"\nsay(){ printf '%s\\n' "$1"; }\nnode(){ if [ "$1" = "$REPO_ROOT/scripts/lib/lane-attempt-store.mjs" ]; then printf '%s\\n' "$RECORDS"; else "$FIXTURE_NODE" "$@"; fi; }\n${source.slice(start,end)}\n${actions}\ntrue\n`;
- try {const r=bashNoRc(['-c',script],{cwd:root,env:{PATH:'/usr/bin:/bin',HOME: process.env.HOME,FIXTURE_ROOT:root,FIXTURE_NODE:process.execPath,CACHE_PATH:cache,RECORDS:records},encoding:'utf8',timeout:10000});assert.equal(r.status,0,r.stderr);const sent=readFileSync(calls,'utf8').trim().split('\n').map(JSON.parse);return {sent,stdout:r.stdout};}
+ try {const began=Date.now(),r=bashNoRc(['-c',script],{cwd:root,env:{PATH:'/usr/bin:/bin',HOME: process.env.HOME,FIXTURE_ROOT:root,FIXTURE_NODE:process.execPath,CACHE_PATH:cache,RECORDS:records},encoding:'utf8',timeout:10000});
+  if(r.status!==0){
+   const stdout=r.stdout??'',stderr=r.stderr??'';
+   const excerpt=text=>{const marker='\n[... omitted ...]\n';return text.length>4096?text.slice(0,2048)+marker+text.slice(-(2048-marker.length)):text;};
+   console.error('OWN handEpisodes outer failure '+JSON.stringify({pid:r.pid??null,status:r.status??null,signal:r.signal??null,
+    error:r.error?{code:r.error.code??null,message:r.error.message}:null,elapsedMs:Date.now()-began,
+    stdoutBytes:Buffer.byteLength(stdout),stderrBytes:Buffer.byteLength(stderr),
+    stdout:excerpt(stdout),stderr:excerpt(stderr),stdoutTruncated:stdout.length>4096,stderrTruncated:stderr.length>4096}));
+  }
+  assert.equal(r.status,0,r.stderr);const sent=readFileSync(calls,'utf8').trim().split('\n').map(JSON.parse);return {sent,stdout:r.stdout};}
  finally{rmSync(root,{recursive:true,force:true});}
 }
 const cases=[
@@ -1233,16 +1641,22 @@ for(const item of [
 
 {
  // A hung network must not hold the tick: the actual sync block, a git that never answers.
- const root=mkdtempSync(join(tmpdir(),'sg-fetch-timeout-'));
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'sg-fetch-timeout-')));
  try {
-  const tick=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8'),a=tick.indexOf('# ── a. sync'),b=tick.indexOf('if [ -n "$(git status --porcelain)" ]',a);
+  const tick=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8'),a=tick.indexOf("# ── the tick's own worktree"),b=tick.indexOf('# ── b. fast-forward',a);
   assert.ok(a>=0&&b>a,'actual sync block must be present');
+  // Execute the real work-root transition: source stays in this owned checkout,
+  // while the mutable linked worktree shares its original Git common directory.
+  const execution=join(root,'repo'),work=execution+'.tick';mkdirSync(join(execution,'scripts/lib'),{recursive:true});
+  for(const name of ['tick-runtime.mjs','scratch-git.mjs','is-main.mjs'])writeFileSync(join(execution,'scripts/lib',name),readFileSync(join(ROOT,'scripts/lib',name)));
+  const git=args=>{const r=scratchGit(execution,args,{env:{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'}});assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
+  git(['init','-q','-b',BASE]);git(['add','.']);git(['commit','-qm','owned execution source']);git(['update-ref','refs/remotes/origin/'+BASE,'HEAD']);
   const childPid=join(root,'child.pid');
   const fd8=join(root,'fd8'),guard=join(root,'tick.guard');writeFileSync(guard,'guard\n');
-  mkdirSync(join(root,'bin'));writeFileSync(join(root,'bin/git'),'#!/bin/sh\nif { true >&8; } 2>/dev/null; then echo HELD > "$FIXTURE_FD8"; else echo CLOSED > "$FIXTURE_FD8"; fi\nsh -c \'echo $$ > "$FIXTURE_CHILD_PID"; exec sleep 300\' </dev/null >/dev/null 2>&1 &\nwait\n',{mode:0o755});
+  mkdirSync(join(root,'bin'));writeFileSync(join(root,'bin/git'),'#!/bin/sh\nif [ "$1" != fetch ]; then exec "$FIXTURE_GIT" "$@"; fi\nif { true >&8; } 2>/dev/null; then echo HELD > "$FIXTURE_FD8"; else echo CLOSED > "$FIXTURE_FD8"; fi\nsh -c \'echo $$ > "$FIXTURE_CHILD_PID"; exec sleep 300\' </dev/null >/dev/null 2>&1 &\nwait\n',{mode:0o755});
   // The script holds the guard's kernel lock on FD8, as the real tick does.
-  const script=`set -u\nexec 8<'${guard}'\nperl -MFcntl=:flock -e 'open(my $l,"<&=8") or exit 2; flock($l,LOCK_EX|LOCK_NB) or exit 3'\nsay(){ printf '%s\\n' "$1"; }\nheartbeat(){ printf 'HEARTBEAT %s\\n' "$RESULT"; }\n${tick.slice(a,b)}\necho NOT_REACHED\n`;
-  const began=Date.now(),r=bashNoRc(['-c',script],{cwd:root,encoding:'utf8',timeout:15000,env:{PATH:join(root,'bin')+':/usr/bin:/bin',SIGNALGRID_TICK_FETCH_TIMEOUT_SEC:'3',FIXTURE_CHILD_PID:childPid,FIXTURE_FD8:fd8}});
+  const script=`set -u\nEXECUTION_ROOT="$FIXTURE_EXECUTION_ROOT"\nTICK_WT="$FIXTURE_WORK_ROOT"\nexec 8<"$FIXTURE_GUARD"\nperl -MFcntl=:flock -e 'open(my $l,"<&=8") or exit 2; flock($l,LOCK_EX|LOCK_NB) or exit 3'\nsay(){ printf '%s\\n' "$1"; }\nheartbeat(){ printf 'HEARTBEAT %s\\n' "$RESULT"; }\n${tick.slice(a,b)}\necho NOT_REACHED\n`;
+  const began=Date.now(),r=bashNoRc(['-c',script],{cwd:execution,encoding:'utf8',timeout:15000,env:{PATH:join(root,'bin')+':'+dirname(process.execPath)+':/usr/bin:/bin',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',SIGNALGRID_TICK_FETCH_TIMEOUT_SEC:'3',FIXTURE_GIT:GIT,FIXTURE_EXECUTION_ROOT:execution,FIXTURE_WORK_ROOT:work,FIXTURE_GUARD:guard,FIXTURE_CHILD_PID:childPid,FIXTURE_FD8:fd8}});
   assert.equal(r.status,0,'the tick must not hang on fetch: '+(r.error?.code??r.stderr));assert.match(r.stdout,/HEARTBEAT skipped: origin unreachable/);assert.ok(Date.now()-began<10000);
   const pid=pidWhenWritten(childPid);assert.ok(pid>0);let gone=false;
   for(let i=0;i<40&&!gone;i++){try{process.kill(pid,0);spawnSync('/bin/sleep',['0.1']);}catch(e){gone=e.code==='ESRCH';if(!gone)throw e;}}
@@ -1413,6 +1827,106 @@ for(const [mode,want] of [['absent',true],['present',false],['fail',false]]){
   passed++;console.log('PASS '+label);
  } catch(e){failed++;console.error('FAIL '+label+': '+e.message);}
  finally{rmSync(root,{recursive:true,force:true});}
+}
+{
+ // The tick's pending-heartbeat notifier must accept every merge_state and check_state the
+ // readback can emit for a healthy young PR. GitHub reports a just-opened PR as
+ // mergeStateStatus UNKNOWN with an empty check rollup (check_state "unknown"); the
+ // notifier rejected both, threw "pending metadata missing, stale or foreign", and the
+ // tick raised a cloud hand five minutes after every heartbeat (#439 6952954080).
+ const label='the tick pending notifier accepts every merge/check state the readback emits';
+ try {
+  const deliver=readFileSync(join(ROOT,'scripts/lane-deliver.mjs'),'utf8'),tick=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8');
+  const arr=(src,re,what)=>{const m=re.exec(src);assert.ok(m,what+' list not found');return JSON.parse(m[1]);};
+  const emittedMerge=arr(deliver,/const mergeState = (\[[^\]]*\])\.includes\(pr\.mergeStateStatus\)/,'readback merge_state');
+  const emittedCheck=['failed','unknown','pending','success'];
+  assert.ok(/const checkState = states\.includes\("failed"\) \? "failed" : states\.includes\("unknown"\) \|\| !states\.length \? "unknown" : states\.includes\("pending"\) \? "pending" : "success";/.test(deliver),'readback check_state derivation changed: update emittedCheck');
+  const acceptedMerge=arr(tick,/!(\["BEHIND"[^\]]*\])\.includes\(observed\.merge_state\)/,'tick merge_state');
+  const acceptedCheck=arr(tick,/!(\["failed"[^\]]*\])\.includes\(observed\.check_state\)/,'tick check_state');
+  assert.deepEqual(emittedMerge.filter(v=>!acceptedMerge.includes(v)),[],'merge_state values the readback emits but the tick rejects');
+  assert.deepEqual(emittedCheck.filter(v=>!acceptedCheck.includes(v)),[],'check_state values the readback emits but the tick rejects');
+  // A failed check still raises at once and a PR pending an hour still raises: the reason rule is unchanged.
+  assert.ok(tick.includes('reason = observed.check_state === "failed" ? "terminal failed check" : observed.age_seconds >= 3600 ? "pending at least one hour" : null;'),'pending reason rule changed');
+  passed++;console.log('PASS '+label);
+ } catch(e){failed++;console.error('FAIL '+label+': '+e.message);}
+}
+// Main/reader (#439, 7061217609) P1: the actual Mac tick consumer must accept what the
+// actual producer now emits. Each case runs the real CLI readback, then feeds its exact
+// stdout through the real `_hb_pending_hand` JS from scripts/mac/lane-tick.sh. A young
+// PR ends "metadata is current"; failed-check and aged PRs pass the schema and binding
+// checks and reach the notification stage (the owner check, which this fixture does not
+// hold). A schema or metadata refusal there is the regression.
+function tickPendingConsumer(){
+ const tick=readFileSync(join(ROOT,"scripts/mac/lane-tick.sh"),"utf8"),a=tick.indexOf("_hb_pending_hand() {");
+ const start=tick.indexOf("<<'JS'\n",a)+"<<'JS'\n".length,end=tick.indexOf("\nJS\n",start);
+ assert.ok(a>=0&&start>a&&end>start,"actual pending consumer block must be present");
+ const body=tick.slice(start,end),swallow="})().catch(() => {";
+ assert.equal(body.split(swallow).length,2,"consumer error handler shape changed");
+ // Test copy only: surface the swallowed error so a refusal cannot pass as a hand.
+ return body.replace(swallow,"})().catch((error) => { console.error(\"CONSUMER_ERROR \" + (error && error.message));");
+}
+const nowIso=(ms)=>new Date(ms).toISOString().replace(/\.\d{3}Z$/,".000Z");
+for(const item of [
+ {name:"young steward-pending",armed:false,ageMs:60000,rollup:[{__typename:"CheckRun",name:"ci",status:"COMPLETED",conclusion:"SUCCESS"}],want:"current"},
+ {name:"failed-check steward-pending",armed:false,ageMs:60000,rollup:[{__typename:"CheckRun",name:"ci",status:"COMPLETED",conclusion:"FAILURE"}],want:"notify"},
+ {name:"aged steward-pending",armed:false,ageMs:7200000,rollup:[{__typename:"CheckRun",name:"ci",status:"IN_PROGRESS",conclusion:null}],want:"notify"},
+ {name:"armed (legacy shape) young",armed:true,ageMs:60000,rollup:[{__typename:"CheckRun",name:"ci",status:"COMPLETED",conclusion:"SUCCESS"}],want:"current"},
+])control(`real producer → real tick consumer: ${item.name}`,{readbackState:"OPEN",readbackObservation:{autoMergeRequest:item.armed?{}:null,createdAt:nowIso(Date.now()-item.ageMs),statusCheckRollup:item.rollup}},f=>{
+ const receipt=join(f.root,"e2e.submission.json"),sent=f.run(["--receipt",receipt]);assert.equal(sent.status,0,sent.stderr);
+ const back=f.readback(receipt);assert.equal(back.status,4,back.stdout+back.stderr);
+ const line=back.stdout.split("\n").find(l=>l.startsWith("pending delivery observation "));const observed=JSON.parse(line.slice("pending delivery observation ".length));
+ assert.equal(observed.auto_merge_requested,item.armed,"auto_merge_requested reports the real arming state, never null-as-armed");
+ assert.equal(observed.steward_pending,item.armed?undefined:true);
+ const records=join(f.root,"records");mkdirSync(records,{recursive:true});
+ const c=spawnSync(process.execPath,["-",receipt,back.stdout,records,"20261121T100000Z-4242","","",String(process.pid),f.repo],{cwd:f.repo,input:tickPendingConsumer(),encoding:"utf8",timeout:60000});
+ const out=c.stdout+c.stderr;
+ assert.doesNotMatch(out,/pending scalar schema differs|pending metadata missing, stale or foreign|one original delivery observation required|original binding differs|pending input differs/,"the real consumer refused the real producer: "+out);
+ if(item.want==="current"){assert.equal(c.status,0,out);assert.match(c.stdout,/pending heartbeat metadata is current; no new notification needed/);}
+ else {assert.doesNotMatch(c.stdout,/metadata is current/,"a failed or aged PR must reach the notification stage");
+  const err=(c.stderr.match(/CONSUMER_ERROR (.*)/)||[])[1]??"";console.error("  consumer stopped at: "+err);
+  assert.match(err,/tick token|owner/,"must pass schema, binding and reason checks and stop only at the tick-owner check: "+err);}
+});
+// P3: steward mode needs positive evidence. Absent, partial and mismatched push capture,
+// and a missing producer binding, must not earn pending status for an unarmed OPEN PR.
+for(const [name,damage] of [
+ ["absent push capture",(r)=>{renameSync(r+".push.json",r+".push.json.gone");renameSync(r+".push.raw.json",r+".push.raw.json.gone");}],
+ ["partial push capture (terminal only)",(r)=>renameSync(r+".push.raw.json",r+".push.raw.json.gone")],
+ ["mismatched push capture (other target)",(r)=>{for(const n of [".push.json",".push.raw.json"]){const v=JSON.parse(readFileSync(r+n,"utf8"));v.target="lane/mac-mail-20261121-000000Z-000000000000";writeFileSync(r+n,JSON.stringify(v)+"\n");}}],
+])control(`steward_pending without positive push evidence is not pending: ${name}`,{readbackState:"OPEN",readbackObservation:{autoMergeRequest:null}},f=>{
+ const receipt=join(f.root,"ev.submission.json"),sent=f.run(["--receipt",receipt]);assert.equal(sent.status,0,sent.stderr);
+ assert.equal(JSON.parse(readFileSync(receipt,"utf8")).steward_pending,true);
+ assert.equal(f.readback(receipt).status,4,"control: the intact evidence reads as pending");
+ damage(receipt);
+ const back=f.readback(receipt);
+ assert.notEqual(back.status,4,"unevidenced steward_pending must not read as pending: "+back.stdout);
+ assert.notEqual(back.status,0,"and never as delivered");
+ assert.doesNotMatch(back.stdout,/"steward_pending":true/);
+});
+{
+ // Codex P2 on #2620: drive the ACTUAL selected notification receiver guard. An
+ // old-source control includes its actual conditional, never a copied JSON rule.
+ const label='a persisted notification intent survives a reboot-changed store device; every other field stays exact';
+ try {
+  const tick=readFileSync(join(ROOT,'scripts/mac/lane-tick.sh'),'utf8'),start=tick.indexOf('    function sameNotificationBinding(');
+  const guard=tick.split('\n').filter(line=>line.includes('throw Error("notification intent binding differs")'));
+  assert.equal(guard.length,1,'one actual notification receiver guard');
+  let helper='';
+  if(start!==-1){const end=tick.indexOf('\n    }\n',start);assert.ok(end!==-1,'helper end not found');helper=tick.slice(start,end+6);}
+  const receive=new Function('prior','binding',helper+'\n'+guard[0]+'\nreturn true;');
+  const same=(prior,current)=>{try{return receive({binding:prior},current)}catch(e){assert.equal(e.message,'notification intent binding differs');return false}};
+  const base={version:1,kind:'pending-heartbeat-notification',attempt:'a'.repeat(64),receipt_sha256:'b'.repeat(64),repository:'o/r',target:'lane/x',original_head:'c'.repeat(40),pr_number:7,store:{dev:16777220,ino:4242}};
+  const copy=(o)=>JSON.parse(JSON.stringify(o));
+  assert.equal(same(copy(base),copy(base)),true,'identical binding');
+  assert.equal(same(copy(base),{...copy(base),store:{dev:16777231,ino:4242}}),true,'reboot: device changed, inode same');
+  assert.equal(JSON.stringify(base)===JSON.stringify({...base,store:{dev:16777231,ino:4242}}),false,'control: the old exact rule rejects the reboot case');
+  assert.equal(same(copy(base),{...copy(base),store:{dev:16777220,ino:4243}}),false,'inode changed');
+  assert.equal(same(copy(base),{...copy(base),pr_number:8}),false,'another field changed');
+  assert.equal(same({...copy(base),store:{dev:-1,ino:4242}},copy(base)),false,'malformed persisted device');
+  assert.equal(same({...copy(base),store:{dev:1,ino:4242,extra:1}},copy(base)),false,'extra persisted store key');
+  assert.equal(same({...copy(base),store:null},copy(base)),false,'missing persisted store');
+  assert.equal(same(null,copy(base)),false,'missing persisted binding');
+  passed++;console.log('PASS '+label);
+ } catch(e){failed++;console.error('FAIL '+label+': '+e.message);}
 }
 console.log(`lane-delivery regression: ${passed} passed, ${failed} failed, 0 skipped`);
 process.exitCode = failed ? 1 : 0;

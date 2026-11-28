@@ -550,3 +550,38 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** The fixtures now use the existing scratchGitEnv function instead of duplicating its16-key policy. Final fixture environment values, executable lookup PATH,177 assertions and all39 cases are preserved. Actual39 controls,16 walker self-tests, the regular walker and scratch-hygiene gates and closed environment-equivalence vectors passed under real network denial. No copy walk, floor, threshold, waiver, PENDING entry or idle-empty rule changed.
 - **landing:** pending — local fixture/journal checkpoint only; earlier full failures remain failed. New exact-head full/breadth, CI, formal reviews, protected landing and separate activation remain owed.
 - **status:** pending
+
+
+### L61 — A new self-test that builds a scratch Git repo must use the shared helper
+- **date:** 2026-11-18
+- **lane:** cloud
+- **incident:** Preflight run 3 on the uncommitted shared regression runner exited 1 at "Scratch-repo self-tests spawn git through one hermetic helper", because the new self-test spawned git directly.
+- **evidence:** preflight3.log ends with "Preflight FAILED at: Scratch-repo self-tests spawn git through one hermetic helper. Fix before pushing." and "exit 1". The self-test now builds its disposable repositories through the shared scratchGit helper, and the runner's own git calls scrub the repository-location variables. Preflight run 4 on that source ended with "Preflight PASSED — everything it runs is green." and "exit 0". Neither the gate nor its pending list changed.
+- **landing:** pending — the shared-runner PR is not merged; its final-head gates, CI with the four Mac slices and aggregate, the Mac qualification and the protected landing are all still owed.
+- **status:** pending
+
+
+### L62 — Bind publisher preparation to the original task scope
+- **date:** 2026-11-18
+- **lane:** mac
+- **incident:** #2317 reached review, but initial publisher preparation added executable code, CI wiring and global journals beyond the original code/test scope. Genuine source privacy rejected the preparation before any push.
+- **evidence:** #439 comment 6971551694 records the refusal; #2326 and canonical merge 4506e3730144dfe792714bc570a9191786369084 record the shared regression runner that replaces those per-job additions.
+- **landing:** pending — the shared helper is canonical; separately qualify the future adapter repair and verify ordinary automatic publication, complete current-head CI, protected delivery and a later default cycle.
+- **status:** pending
+
+
+### L63 — Apply landing checks to their actual branch and path scope
+- **date:** 2026-11-24
+- **lane:** cloud
+- **incident:** the own non-native PR #2624 was held for hosted Mac jobs by applying the automatic Mac landing aggregate rule outside its documented scope.
+- **evidence:** `.claude/skills/landing-under-dr-037/SKILL.md` gives the five conditions and limits extra native-client checks to native paths; `docs/LANE_COORDINATION.md` limits that aggregate step to `mac/brain-build-*`. The actual 55 changed paths had zero native paths. Current gating 138138363477 passed and all 15 discussions were resolved.
+- **landing:** recorded only — apply those existing scopes before adding a delivery wait; #2624 merged as 0d608ac52a728f0128d815d8d288675ee0d9adbe after the actual five conditions and fresh OPEN hold were verified. No required status or test result was bypassed.
+- **status:** landed
+
+### L64 — A branch-only fetch can leave the local tracking ref stale
+- **date:** 2026-11-24
+- **lane:** cloud
+- **incident:** a post-merge branch-only fetch populated FETCH_HEAD while origin/SignalGrid_Alpha still resolved to the older 4d50e6f6 tracking value. The authoritative remote reads used for Q17 and landing were separate and current.
+- **evidence:** after #2624 merged, primary remote read returned 0d608ac52a728f0128d815d8d288675ee0d9adbe; the tracking ref still returned 4d50e6f6615743fdf7c68c78e9d0af693c409e3b. A normal explicit refs/heads/SignalGrid_Alpha:refs/remotes/origin/SignalGrid_Alpha fetch exited 0 and synchronized it to the actual remote.
+- **landing:** recorded only — verify the tracking ref separately after a branch-only fetch, or use the explicit normal tracking refspec before relying on that name. Source and qualified branch 7c19399f remained unchanged; no original outcome was reclassified.
+- **status:** landed

@@ -1,0 +1,15 @@
+{
+  "id": "pending-heartbeat-b0ae9cecd8c7bd6c9e8dd481b415bb11aecdbe481c2003fa5d9c486da71bf2eb",
+  "raisedAt": "2026-11-17T15:43:16.202Z",
+  "origin": "mac",
+  "doing": "protected lane delivery source inspection",
+  "blockedBy": "Original heartbeat delivery remains unverified. Private evidence reference 34a7c353ac8d8c33923bc3600549efafb045e4d79014b3f0d9c6a814dcdd0ebe.",
+  "need": "Cloud lane: inspect the current source, protected PR checks and findings. Preserve the original attempt as readback-only; this separate uncertainty notice grants no execution, landing or retry authority.",
+  "whoCanUnblock": "cloud lane",
+  "domain": "lane",
+  "status": "resolved",
+  "routedTo": null,
+  "resolvedAt": "2026-11-17T16:22:37.771Z",
+  "resolvedBy": "cloud",
+  "resolution": "Delivered, verified by the cloud lane (Root #439 6953906198 authorised this disposition). The heartbeat this notice followed is PR #2276 (head 29d8690f7a1a31fb301ad1f64d18149b6f2a3c4c), merged 2026-11-17T15:49:56Z as dbd05a4105cafc3fc99d19d4ca5e84d808d6b5a7, an ancestor of canonical SignalGrid_Alpha (git merge-base --is-ancestor). Root confirmed the readback-before-merge pattern in the same comment. The original attempt was preserved as readback-only; nothing was replayed or re-sent."
+}

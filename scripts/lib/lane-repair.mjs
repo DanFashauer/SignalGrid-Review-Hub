@@ -237,7 +237,9 @@ function requestRecord(root, path, store) {
 }
 function activeOwner(root, token, shellPid, store, prior = null) {
   const owner = checkTickOwner(root, token, shellPid), st = lstatSync(store.directory);
-  if (owner.directory !== store.directory || owner.store.dev !== store.dev || owner.store.ino !== store.ino ||
+  // owner.store is a STORED record (tick guard/slot); macOS can renumber st_dev across a reboot while the
+  // inode stays exact, so only ino is compared stored-vs-live. st below is a fresh lstat of the same run.
+  if (owner.directory !== store.directory || owner.store.ino !== store.ino ||
       !st.isDirectory() || st.dev !== store.dev || st.ino !== store.ino || (st.mode & 0o022) ||
       (typeof process.getuid === 'function' && st.uid !== process.getuid())) throw Error('notification store or actual owner differs');
   if (prior && (owner.openedSha256 !== prior.openedSha256 || owner.guard.dev !== prior.guard.dev ||
@@ -374,10 +376,12 @@ function readCursor(store) {
     }
     if (!unchanged(before, fstatSync(fd)) || !unchanged(before, lstatSync(path))) throw Error('repair progress cursor changed during read');
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(frame).trimEnd();
+    // value.d is the st_dev at append time; a reboot can renumber it (2026-11-22: 16777230 -> 16777234, same
+    // inode), and the frame hash covers it, so it is shape-checked only. ino stays exact.
     const value = JSON.parse(text), payload = cursorPayload(value);
     if (Object.keys(value).sort().join(',') !== ['c', 'd', 'h', 'i', 'k', 's', 't', 'v', 'x'].join(',') ||
         value.v !== 1 || !Number.isSafeInteger(value.s) || value.s !== before.size / CURSOR_FRAME ||
-        typeof value.k !== 'string' || !REQUEST_NAME.test(value.k) || value.d !== store.dev || value.i !== store.ino ||
+        typeof value.k !== 'string' || !REQUEST_NAME.test(value.k) || !Number.isSafeInteger(value.d) || value.i !== store.ino ||
         !OID.test(value.h ?? '') || !HASH.test(value.c ?? '') || !Number.isFinite(Date.parse(value.t)) ||
         !HASH.test(value.x ?? '') || sha(encoded(payload)) !== value.x || !cursorFrame({ ...payload, x: value.x }).equals(frame)) {
       throw Error('repair progress tail integrity differs; preserve it readback-only');

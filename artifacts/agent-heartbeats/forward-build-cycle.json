@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-27T20:13:12.650Z",
-  "result": "acted: #2693 landed (ten brain issues closed, local model selector and escalation chain, host-health swap rule on kernel pressure level, 240 s tick admission wait, merge-hold lease). Follow-up #2701 in gates: the brain's own #2690 build applied unchanged, selector loaded-model fix (#2695), LightRAG default folder with fallback (#2633), activation printer, window diagnosis. #2700 (publisher wiki-link false positive, both stages, checked against the real scanner) is parked as a draft because it changes Mac-pinned files and the brain's own publication must go first. Filed #2697 and #2698 as small brain-ready tasks; the Mac filed #2699. Waiting for the brain's own PR to land it."
+  "firedAt": "2026-11-28T03:55:51.672Z",
+  "result": "acted: publisher change #2723 landed; follow-ups filed as #2727. The brain builds and clears its privacy reviews; its first own publication now waits only on the owner's re-approval of the publisher on the Mac. Next: triage of the open pull-request backlog, the #2727 fixes bundled for one re-approval, and the draft routing and admission work (#2553, #2573, #2581, #2670)."
 }

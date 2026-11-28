@@ -41,6 +41,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, mkdtempSync,
   openSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { deflateSync } from "node:zlib";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -232,9 +233,10 @@ export function showPrepared(repo, request, metadata) {
 // ---------------------------------------------------------------------------------------------
 // Reviewer decisions. Supplied, never defaulted.
 
-// The systems validatePrivacyClearanceContent accepts. A claude review is the recorded stand-in for codex; the v2
-// clearance has no field for that, so the claim is only the system name. The contained-controller route records it itself.
-const REVIEW_SYSTEMS = ["codex", "claude", "owner"];
+// Only codex is accepted on this route. The publisher's reader would also take claude and owner, but a Claude review
+// standing in for Codex is recorded (usage.provider / stand_in_for) only on the contained-controller route; the v2
+// clearance has no field for it, so a claude pair here would carry no stand-in record. Narrower than the reader, on purpose.
+const REVIEW_SYSTEMS = ["codex"];
 
 export function requireReviews(review) {
   if (review === null || typeof review !== "object" || Array.isArray(review)) refuse("review input is required: each review's system, decision and summary come from the reviewer");
@@ -248,12 +250,9 @@ export function requireReviews(review) {
     if (typeof given.summary !== "string" || !given.summary.trim() || given.summary.length > MAX_SUMMARY) refuse(`${kind}: summary is missing or blank (or over ${MAX_SUMMARY} characters); a review states what was read and found`);
     if (given.decision === undefined) refuse(`${kind}: decision is missing; there is no default decision`);
     if (given.decision !== clears) refuse(`${kind}: decision ${JSON.stringify(given.decision)} does not clear publication (only ${clears} does); no clearance written`);
-    if (!REVIEW_SYSTEMS.includes(given.system)) refuse(`${kind}: system ${JSON.stringify(given.system)} is not one the publisher's validator accepts (${REVIEW_SYSTEMS.join(", ")})`);
+    if (!REVIEW_SYSTEMS.includes(given.system)) refuse(`${kind}: system ${JSON.stringify(given.system)} is not accepted on this route (only codex; a Claude stand-in for Codex goes through the contained-controller route, which records it)`);
     out[kind] = { system: given.system, decision: given.decision, summary: given.summary };
   }
-  // Both stages are reviewed by one system, as the publisher's contained-controller reader requires of its own route.
-  // The v2 validator does not demand it; the helper does, so a mixed pair is never written. Fail-closed, stricter only.
-  if (out.source_review.system !== out.artifact_review.system) refuse("both reviews must name one review system; a mixed pair is not written");
   return out;
 }
 
@@ -293,6 +292,13 @@ function clearanceCustody(directory, identity, host) {
   if (st.uid !== identity.uid) refuse(`the clearances directory is not owned by the reviewer (owner uid ${st.uid}, reviewer uid ${identity.uid})`);
   if ((st.mode & 0o777) !== DIRECTORY_MODE) refuse(`the clearances directory must be mode 0711 (only the reviewer writes; no group/other write); found ${octal(st.mode)}`);
   aclFree(directory, "the clearances directory", host);
+  // The parent (auto-publish-review) is the publisher's: the publisher refuses clearances unless it is 0700 and not the
+  // reviewer's. A record written under a parent it would refuse is reported written and then never read, so refuse here.
+  let parent;
+  try { parent = host.statParent(dirname(directory)); } catch { refuse("the parent of the clearances directory (auto-publish-review) cannot be read"); }
+  if (parent.isSymbolicLink() || !parent.isDirectory()) refuse("the parent of the clearances directory is a symlink or not a real directory");
+  if ((parent.mode & 0o777) !== 0o700) refuse(`the parent auto-publish-review directory must be mode 0700 (the publisher refuses it otherwise); found ${octal(parent.mode)}`);
+  if (parent.uid === identity.uid) refuse("the parent auto-publish-review directory is owned by the reviewer account; the publisher requires an independent reviewer account (the directory belongs to the publisher account)");
   return st;
 }
 
@@ -343,18 +349,19 @@ function readBack(file, identity) {
  * publisher's validator on the exact bytes, runs before the first file is created. A refusal
  * after that (an existing name, or the post-write readback) removes only the files this call
  * created, matched by device and inode.
- * `afterCreate` exists for the self-test only (the CLI never passes it): it is called with the
+ * `afterCreate` and `validator` exist for the self-test only (the CLI never passes it): it is called with the
  * created paths after the files exist and BEFORE every post-write check, so a test can plant an
  * ACL there and prove those checks refuse. It cannot skip or relax any check. */
 export function writeClearance({ request, metadata, review, clearances, now, ttlMinutes = 30, identity, repo = null,
-  platform = process.platform, runLs = darwinLs, afterCreate = null }) {
+  platform = process.platform, runLs = darwinLs, statParent = lstatSync, validator = validatePrivacyClearanceContent, afterCreate = null }) {
   if (identity === null || typeof identity !== "object" || !Number.isSafeInteger(identity.uid) || identity.uid < 0 || typeof identity.isRoot !== "boolean") refuse("reviewer identity is unknown");
   if (identity.isRoot) refuse("refusing to run as root: a clearance is written by the separate, unprivileged reviewer account");
   checkPrepared(request, metadata, { now });
   const reviews = requireReviews(review);
   if (identity.uid === request.worker_uid) refuse(`reviewer uid ${identity.uid} is the worker checkout owner; the reviewer must be a separate account`);
-  if (repo !== null) checkObjects(repo, request);
-  const host = { platform, runLs };
+  if (repo === null) refuse("--repo is required to write a clearance: the prepared head and tree must be confirmed in the publisher's object store");
+  checkObjects(repo, request);
+  const host = { platform, runLs, statParent };
   const custody = clearanceCustody(clearances, identity, host);
   if (!Number.isSafeInteger(ttlMinutes)) refuse("--ttl-minutes must be an integer");
 
@@ -373,7 +380,7 @@ export function writeClearance({ request, metadata, review, clearances, now, ttl
     issued_at: at, expires_at: expires }));
   const validate = (clearance, records, outcome) => {
     let ok;
-    try { ok = validatePrivacyClearanceContent(JSON.parse(clearance.toString("utf8")), records, request, now); }
+    try { ok = validator(JSON.parse(clearance.toString("utf8")), records, request, now); }
     catch (e) { refuse(`the publisher's validator refused this clearance; ${outcome}: ${e.message}`); }
     if (ok !== true) refuse(`the publisher's validator did not accept this clearance; ${outcome}`);
   };
@@ -453,6 +460,7 @@ export function main(argv, { now, readStdin = () => readFileSync(0), log = conso
     return;
   }
   if (mode === "--show") { checkPrepared(request, metadata, { now }); log(showPrepared(repo, request, metadata)); return; }
+  if (repo === null) refuse("--repo is required to write a clearance: the prepared head and tree must be confirmed in the publisher's object store");
   let review;
   if (Object.hasOwn(options, "--review-input")) {
     let parsed;
@@ -527,11 +535,18 @@ function selfTest() {
       chmodSync(dirname(dir), 0o700); chmodSync(dir, mode);
       return dir;
     };
+    // The publisher's auto-publish-review directory belongs to another account; one test uid cannot own it, so the
+    // parent's lstat is stubbed as publisher-owned (a real directory with its owner reported as uid + 1).
+    const parentAs = ({ mode, uid: owner = uid + 1, link = false, dirKind = true } = {}) => (path) => {
+      const st = lstatSync(path);
+      return { isSymbolicLink: () => link, isDirectory: () => dirKind, mode: mode ?? st.mode, uid: owner };
+    };
+    const wc = (o) => writeClearance({ repo, statParent: parentAs(), ...o });
     const linux = { platform: "linux", runLs: () => { throw new Error("ls must not run off Darwin"); } };
     const write = (opts = {}) => {
       const { request, metadata } = opts.fixture ?? fixture();
-      return writeClearance({ request, metadata, review: Object.hasOwn(opts, "review") ? opts.review : review(), clearances: opts.dir ?? clearanceDir(), now: opts.now ?? NOW,
-        ttlMinutes: opts.ttl ?? 30, identity: opts.identity ?? identity, repo: opts.repo ?? null, ...(opts.host ?? linux) });
+      return wc({ request, metadata, review: Object.hasOwn(opts, "review") ? opts.review : review(), clearances: opts.dir ?? clearanceDir(), now: opts.now ?? NOW,
+        ttlMinutes: opts.ttl ?? 30, identity: opts.identity ?? identity, repo: Object.hasOwn(opts, "repo") ? opts.repo : repo, ...(opts.host ?? linux) });
     };
     // A refusal case passes only when (a) the named guard refused and (b) nothing was left behind.
     const refusedClean = (name, needle, opts = {}) => {
@@ -576,14 +591,10 @@ function selfTest() {
     refusedClean("(refuse) whitespace artifact summary", "summary is missing or blank", { review: review({ artifact_review: { summary: " \n\t " } }) });
     refusedClean("(refuse) missing decision: there is no default", "no default decision", { review: review({ source_review: { decision: undefined } }) });
     refusedClean("(refuse) a non-clearing decision writes nothing", "does not clear publication", { review: review({ artifact_review: { decision: "reject" } }) });
-    refusedClean("(refuse) mixed systems across the two stages", "one review system", { review: review({ source_review: { system: "claude" } }) });
-    refusedClean("(refuse) a system the publisher's validator does not accept", "not one the publisher's validator accepts", { review: review({ source_review: { system: "gpt" }, artifact_review: { system: "gpt" } }) });
-    {
-      const standInDir = clearanceDir(), standIn = write({ dir: standInDir, repo, review: review({ source_review: { system: "claude" }, artifact_review: { system: "claude" } }) });
-      const disk = JSON.parse(readFileSync(join(standInDir, "jfix.json"), "utf8"));
-      check("(write) a claude stand-in pair is written and accepted by the publisher's exported validator",
-        standIn.job === "jfix" && validatePrivacyClearanceContent(disk, Object.fromEntries(CLEARING.map(([kind]) => [kind, readFileSync(disk[kind].evidence_ref.path)])), good.request, NOW + 60000) === true);
-    }
+    for (const [label, system] of [["claude (a stand-in records nothing on this route)", "claude"], ["owner", "owner"], ["an unknown system", "gpt"]])
+      refusedClean(`(refuse) ${label} is not accepted on this route`, "only codex", { review: review({ source_review: { system }, artifact_review: { system } }) });
+    refusedClean("(refuse) a mixed claude/codex pair", "only codex", { review: review({ source_review: { system: "claude" } }) });
+    refusedClean("(refuse) an unknown review field", "unknown review field", { review: review({ source_review: { stand_in_for: "codex" } }) });
     refusedClean("(refuse) missing system", "system must be stated", { review: review({ artifact_review: { system: "" } }) });
 
     // --- refusals: accounts
@@ -613,6 +624,22 @@ function selfTest() {
     symlinkSync(join(root, `home-${n}`), join(root, "linked-ancestor"));
     check("(refuse) a clearances/ path through a symlinked ancestor", refusedWith(() => write({ dir: viaAncestor }), "passes through a symlink") && readdirSync(ancestorTarget).length === 0);
 
+    // --- refusals: the publisher's own parent directory (auto-publish-review)
+    const withParent = (stat) => ({ host: { ...linux, statParent: stat } });
+    refusedClean("(refuse) parent auto-publish-review at 0755", "must be mode 0700", withParent(parentAs({ mode: 0o40755 })));
+    refusedClean("(refuse) parent auto-publish-review at 0770", "must be mode 0700", withParent(parentAs({ mode: 0o40770 })));
+    refusedClean("(refuse) parent auto-publish-review owned by the reviewer account", "independent reviewer account", withParent(parentAs({ uid })));
+    refusedClean("(refuse) parent auto-publish-review is a symlink", "symlink or not a real directory", withParent(parentAs({ link: true })));
+    refusedClean("(refuse) parent auto-publish-review is not a directory", "symlink or not a real directory", withParent(parentAs({ dirKind: false })));
+    refusedClean("(refuse) parent auto-publish-review cannot be read", "cannot be read", withParent(() => { throw new Error("EACCES"); }));
+    {
+      // No stub: the real lstat of a real 0700 parent that this test uid owns is the reviewer-owned parent.
+      const realParent = clearanceDir();
+      check("(refuse) the real parent, owned by the reviewer uid, is refused with the default lstat", refusedWith(() => writeClearance({ ...fixture(), review: review(), clearances: realParent, now: NOW, identity, repo, ...linux }), "independent reviewer account") && readdirSync(realParent).length === 0);
+    }
+    // --- --repo is required to write
+    refusedClean("(refuse) --write without --repo skips no object checks", "--repo is required", { repo: null });
+
     // --- refusals: binding
     const badDigest = fixture(); badDigest.metadata.request_sha256 = "0".repeat(64);
     check("(refuse/check) metadata.request_sha256 is not the request's digest", refusedWith(() => checkPrepared(badDigest.request, badDigest.metadata, { now: NOW }), "not the publisher's digest"));
@@ -632,11 +659,30 @@ function selfTest() {
     refusedClean("(refuse) an overlong TTL (61 minutes), before anything is written", "nothing written: artifact-specific privacy clearance is invalid or expired", { ttl: 61 });
     refusedClean("(refuse) a negative TTL, before anything is written", "nothing written: artifact-specific privacy clearance is invalid or expired", { ttl: -5 });
 
+    refusedClean("(refuse) a fractional TTL", "must be an integer", { ttl: 1.5 });
+    refusedClean("(refuse) a NaN TTL", "must be an integer", { ttl: Number.NaN });
+
+    // --- refusals after the files exist: each removes only what this run created
+    const afterWrite = (label, needle, hook, extra = {}) => {
+      const cdir = clearanceDir(), unrelated = Buffer.from("unrelated\n");
+      writeFileSync(join(cdir, "other.json"), unrelated, { flag: "wx", mode: 0o444 });
+      check(label, refusedWith(() => wc({ ...fixture(), review: review(), clearances: cdir, now: NOW, ttlMinutes: 30, identity, ...linux, afterCreate: (paths) => hook(paths, cdir), ...extra }), needle) &&
+        JSON.stringify(readdirSync(cdir)) === JSON.stringify(["other.json"]) && readFileSync(join(cdir, "other.json")).equals(unrelated));
+    };
+    afterWrite("(refuse) the readback reads the file: same-size bytes changed on disk after creation", "does not hold the validated bytes",
+      (paths) => { const f = paths.find((x) => x.endsWith(".source_review.json")), before = readFileSync(f); chmodSync(f, 0o644); writeFileSync(f, Buffer.alloc(before.length, 0x20)); chmodSync(f, 0o444); });
+    afterWrite("(refuse) the clearances directory changing while writing", "changed while writing", (_paths, cdir) => chmodSync(cdir, 0o755));
+    {
+      let calls = 0;
+      afterWrite("(refuse) the publisher's validator is run again on the bytes read back", "files this run created were removed", () => {},
+        { validator: (...args) => { if (++calls === 2) throw new Error("second look refused"); return validatePrivacyClearanceContent(...args); } });
+    }
+
     // --- refusals: overwrite
     const before = Object.fromEntries(readdirSync(dir).map((name) => [name, sha256(readFileSync(join(dir, name)))]));
     const again = fixture();
     check("(refuse) an attempted overwrite of an existing clearance",
-      refusedWith(() => writeClearance({ ...again, review: review({ artifact_review: { summary: "A second, different review." } }), clearances: dir, now: NOW + 1000, ttlMinutes: 30, identity, ...linux }), "refusing to overwrite") &&
+      refusedWith(() => wc({ ...again, review: review({ artifact_review: { summary: "A second, different review." } }), clearances: dir, now: NOW + 1000, ttlMinutes: 30, identity, ...linux }), "refusing to overwrite") &&
       JSON.stringify(Object.fromEntries(readdirSync(dir).map((name) => [name, sha256(readFileSync(join(dir, name)))]))) === JSON.stringify(before));
 
     // --- refusals: prepared objects
@@ -646,6 +692,19 @@ function selfTest() {
     check("(refuse/--repo) head^{tree} is not the request's tree", refusedWith(() => checkObjects(repo, wrongTree.request), "head^{tree}"));
     const wrongBase = fixture({ change: (r) => { r.replay_base = head; } });
     check("(refuse/--repo) the prepared commit's parent is not replay_base", refusedWith(() => checkObjects(repo, wrongBase.request), "replay_base"));
+    {
+      // A loose object stored under a name it does not hash to: git reads it, so only the helper's re-hash can refuse it.
+      const real = Buffer.from(rawCommit.stdout, "utf8");
+      const fake = "b".repeat(40), body = Buffer.concat([Buffer.from(`commit ${real.length}\0`), real]);
+      const objectDir = join(repo, ".git", "objects", fake.slice(0, 2));
+      mkdirSync(objectDir, { recursive: true }); writeFileSync(join(objectDir, fake.slice(2)), deflateSync(body), { mode: 0o444 });
+      const misnamed = fixture({ change: (r) => { r.head = fake; } });
+      check("(refuse/--repo) prepared commit bytes that do not hash to the request's head", refusedWith(() => checkObjects(repo, misnamed.request), "do not hash to the request's head"));
+    }
+    const wrongExport = fixture({ change: (r) => { r.exports.find((e) => e.source === "metadata/commit.txt").sha256 = "c".repeat(64); } });
+    check("(refuse/--repo) metadata/commit.txt does not match the prepared commit bytes", refusedWith(() => checkObjects(repo, wrongExport.request), "metadata/commit.txt does not match"));
+    const noExport = fixture({ change: (r) => { r.exports = r.exports.filter((e) => e.source !== "metadata/commit.txt"); } });
+    check("(refuse/--repo) a request with no metadata/commit.txt export", refusedWith(() => checkObjects(repo, noExport.request), "metadata/commit.txt does not match"));
     refusedClean("(refuse/write --repo) a missing prepared head writes nothing", "not readable", { fixture: missingHead, repo });
 
     // --- --show reads objects, never the publisher repository's own config or attributes
@@ -660,6 +719,15 @@ function selfTest() {
     const shown = showPrepared(repo, good.request, good.metadata);
     check("(show) prints the exact title, body and patch", shown.includes("brain: synthetic (job jfix)") && shown.includes("+Synthetic public fixture.") && shown.includes(head));
     check("(show) the publisher repository's config, hooks and attributes never run", !readdirSync(root).includes(basename(marker)));
+    {
+      // core.abbrev is read from a repository's own config and is NOT among the helper's overrides, so a --show that
+      // used the publisher's own git directory would print 40-character abbreviations. Isolation prints the default.
+      scratchGitOk(repo, ["config", "core.abbrev", "40"]);
+      const isolated = showPrepared(repo, good.request, good.metadata);
+      scratchGitOk(repo, ["config", "--unset", "core.abbrev"]);
+      check("(show) is read through an isolated Git directory: the publisher repository's own config is not consulted",
+        /^index [0-9a-f]{7}\.\.[0-9a-f]{7}\b/m.test(isolated) && !/^index [0-9a-f]{40}\.\./m.test(isolated));
+    }
     check("(show) terminal controls and bidi marks are escaped", terminalSafe("a\u001b[2Jb\rc\u202ed") === "a\\u{1b}[2Jb\\u{d}c\\u{202e}d");
 
     // --- CLI
@@ -674,6 +742,9 @@ function selfTest() {
     check("(cli) two inputs from stdin are refused", twoStdin.status === 1 && twoStdin.stderr.includes("only one input may come from stdin"));
     const noReview = cli(["--write", "--prepared", prepared, "--clearances", clearanceDir()]);
     check("(cli) --write without review input is refused before anything is read or written", noReview.status === 1 && noReview.stderr.includes("there is no default decision"));
+    const noRepo = cli(["--write", "--prepared", prepared, "--clearances", clearanceDir(), "--source-system", "codex", "--source-decision", "public_only", "--source-summary", "x",
+      "--artifact-system", "codex", "--artifact-decision", "public_safe", "--artifact-summary", "y"]);
+    check("(cli) --write without --repo is refused", noRepo.status === 1 && noRepo.stderr.includes("--repo is required"));
     const mixed = cli(["--write", "--prepared", prepared, "--clearances", clearanceDir(), "--review-input", prepared, "--source-summary", "x"]);
     check("(cli) review flags mixed with --review-input are refused", mixed.status === 1 && mixed.stderr.includes("not both"));
     writeFileSync(join(root, "doubled.log"), readFileSync(prepared, "utf8") + REQUEST_MARKER + JSON.stringify(good.request) + "\n");
@@ -687,7 +758,7 @@ function selfTest() {
       const cdir = clearanceDir(), existing = Buffer.from("pre-existing clearance bytes\n"), unrelated = Buffer.from("unrelated\n");
       writeFileSync(join(cdir, "jfix.json"), existing, { flag: "wx", mode: 0o444 });
       writeFileSync(join(cdir, "other.json"), unrelated, { flag: "wx", mode: 0o444 });
-      check(label, refusedWith(() => writeClearance({ ...fixture(), review: review(), clearances: cdir, now: NOW, ttlMinutes: 30, identity, ...host }), "refusing to overwrite") &&
+      check(label, refusedWith(() => wc({ ...fixture(), review: review(), clearances: cdir, now: NOW, ttlMinutes: 30, identity, ...host }), "refusing to overwrite") &&
         JSON.stringify(readdirSync(cdir).sort()) === JSON.stringify(["jfix.json", "other.json"]) &&
         readFileSync(join(cdir, "jfix.json")).equals(existing) && readFileSync(join(cdir, "other.json")).equals(unrelated));
     };
@@ -710,7 +781,7 @@ function selfTest() {
         const removed = spawnSync("/bin/chmod", ["-N", target], { encoding: "utf8", env: aclEnv });
         if (removed.status !== 0) throw new Error("own Darwin ACL fixture was not removed: " + removed.stderr);
       };
-      const writeDefault = (cdir, afterCreate = null) => writeClearance({ ...fixture(), review: review(), clearances: cdir, now: NOW, ttlMinutes: 30, identity, afterCreate });
+      const writeDefault = (cdir, afterCreate = null) => wc({ ...fixture(), review: review(), clearances: cdir, now: NOW, ttlMinutes: 30, identity, afterCreate });
       const withUnrelated = (cdir) => { writeFileSync(join(cdir, "other.json"), "unrelated\n", { flag: "wx", mode: 0o444 }); return cdir; };
       const onlyUnrelated = (cdir) => JSON.stringify(readdirSync(cdir)) === JSON.stringify(["other.json"]);
 

@@ -169,7 +169,7 @@ artifact review decision.
 The reviewer helper, `scripts/mac/brain-publish-reviewer.mjs` (setup in
 `docs/PUBLICATION_REVIEWER_SETUP.md`), serves only the independent-user route:
 it never decides, binds to the publisher bytes at run time rather than a
-pinned hash, and requires both stages to name one review system. It is not a
+pinned hash, and accepts only codex reviews (a Claude stand-in goes through the contained route). It is not a
 clearance for the contained-controller route, whose receipts the controller
 writes. A qualified reviewer can consume the referenced original stdout through
 its prepared-request interface. The reviewer must independently

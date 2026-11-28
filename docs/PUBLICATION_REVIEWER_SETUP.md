@@ -24,6 +24,18 @@ The helper refuses to write when the reviewer uid equals the request's
 `worker_uid`, and refuses to run as root. The publisher's reader separately
 refuses a `clearances/` directory owned by the publisher itself.
 
+**When this route is unused.** If `contained-publication/controller.json`
+exists in the publisher's state, the publisher never reads `clearances/` at all:
+it uses the contained-controller route, and nothing this helper writes is
+consulted. The helper serves only the independent-account route, used when no
+controller selection exists.
+
+**Preconditions the helper checks.** `--write` needs `--repo` (the prepared head
+and tree are confirmed in the object store; no `--repo`, no clearance). It also
+refuses unless the parent `auto-publish-review` directory is mode 0700 and owned
+by an account other than the reviewer, because the publisher refuses its
+clearances otherwise.
+
 ## 1. The reviewer account (administrator)
 
 Create a standard account, for example `sgreview`, with System Settings → Users &
@@ -159,13 +171,16 @@ review-input file in your own words:
 ```json
 {
   "format": "signalgrid-publication-review-input/v1",
-  "source_review":   { "system": "claude", "decision": "public_only", "summary": "What sources you checked and what you found." },
-  "artifact_review": { "system": "claude", "decision": "public_safe", "summary": "What you read in the title, body and patch, and what you found." }
+  "source_review":   { "system": "codex", "decision": "public_only", "summary": "What sources you checked and what you found." },
+  "artifact_review": { "system": "codex", "decision": "public_safe", "summary": "What you read in the title, body and patch, and what you found." }
 }
 ```
 
-`system` names who reviewed (`codex`, `claude` or `owner`, the values the
-publisher's validator accepts). Both summaries must be non-empty. No decision is
+`system` must be `codex` on this route, for both stages. The publisher's reader
+would also accept `claude` and `owner`, but a Claude review standing in for
+Codex is recorded (`usage.provider`, `stand_in_for`) only on the
+contained-controller route; a clearance here has no field for it, so the helper
+refuses it. That is narrower than the reader, on purpose. Both summaries must be non-empty. No decision is
 assumed by default. A source review clears only with `public_only`, and an
 artifact review clears only with `public_safe`. Any other decision writes
 nothing. The six flags `--source-system`, `--source-decision`,

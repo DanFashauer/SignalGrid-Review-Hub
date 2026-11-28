@@ -102,6 +102,13 @@ const refuse = (m) => { throw new Refusal(m); };
 // underlying system error. Anything that is not one of these is reported without its message.
 class FixedReason extends Error {}
 class FixedRefusal extends Refusal {}
+// The one output schema a stand-in review run is held to: this job, this request, this stage, and the full
+// response shape the brain's reviewer uses. Compared whole; a missing or extra key refuses.
+function standInSchema(job,requestSHA,kind,decision){return {type:'object',properties:{
+  format:{type:'string',enum:['signalgrid-native-publication-review/v1']},job:{type:'string',enum:[job]},
+  request_sha256:{type:'string',enum:[requestSHA]},review_kind:{type:'string',enum:[kind]},
+  decision:{type:'string',enum:[decision,'reject','uncertain']},summary:{type:'string',minLength:1,maxLength:16000}},
+  required:['format','job','request_sha256','review_kind','decision','summary'],additionalProperties:false};}
 const reasonSuffix = (e) => (e instanceof FixedReason ? ": " + e.message : "");
 const WITHHELD_UNNAMED = "privacy or source check refused";
 const withheldReason = (e) => (e instanceof FixedRefusal ? e.message : WITHHELD_UNNAMED);
@@ -776,8 +783,7 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
     // The output schema the run was held to is exactly this job, this request and this stage, and allows the clearing decision.
     const schemas=argv.filter((x,i)=>i>0&&argv[i-1]==='--json-schema');
     let schema;try{schema=JSON.parse(schemas[0]);}catch{schema=undefined;}
-    need(schemas.length===1&&equal(schema,{type:'object',properties:{job:{enum:[job]},request_sha256:{enum:[requestSHA]},
-         review_kind:{enum:[kind]},decision:{enum:[decision,'reject','uncertain']}}}),'Stand-in output schema names another review');
+    need(schemas.length===1&&equal(schema,standInSchema(job,requestSHA,kind,decision)),'Stand-in output schema names another review');
     const framing=argv.filter((x,i)=>i>0&&argv[i-1]==='--system-prompt'),userText=new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw);
     // The admission binds system prompt + wrapper + data; the stand-in receives the first two as its system prompt.
     need(framing.length===1&&framing[0].endsWith(WRAPPER.trimEnd())&&digest(framing[0]+'\n\n'+userText)===admission.prompt_sha256,'Stand-in input framing differs');
@@ -1322,8 +1328,7 @@ function fixture(system = 'codex') {
       subagent_stats:{spawned:0},structured_output:value,usage:{input_tokens:30,output_tokens:8}})+'\n' : [JSON.stringify({type:'item.completed',item:{id:'message1',type:'agent_message',text:JSON.stringify(value)}}),
       JSON.stringify({type:'turn.completed',usage:{input_tokens:30,output_tokens:8}})].join('\n')+'\n';
     const stdoutRef=write(join(execution,'stdout.raw'),stdout,0o600), stderrRef=write(join(execution,'stderr.raw'),'',0o600);
-    const argv=system!=='codex' ? [standIn.path,'-p','--output-format','json','--json-schema',JSON.stringify({type:'object',properties:{
-      job:{enum:[job]},request_sha256:{enum:[digest(request)]},review_kind:{enum:[kind]},decision:{enum:[decision,'reject','uncertain']}}}),'--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
+    const argv=system!=='codex' ? [standIn.path,'-p','--output-format','json','--json-schema',JSON.stringify(standInSchema(job,digest(request),kind,decision)),'--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
       '--safe-mode','--setting-sources','','--no-session-persistence','--no-chrome','--disable-slash-commands','--permission-prompts','none',
       '--permission-mode','dontAsk','--max-turns','1','--system-prompt',framing] : [cliRef.path,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--sandbox','read-only',
       '-c','project_doc_max_bytes=0','-c','include_environment_context=false','-c','skills.bundled.enabled=false',
@@ -2294,7 +2299,7 @@ process.exit(finding ? 2 : 0);
     const sshEnv = { ...process.env, HOME: sshHome, USERPROFILE: sshHome, XDG_CONFIG_HOME: join(sshHome, ".config") };
     for (const key of ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_SSH_COMMAND", "GIT_SSH", "SSH_ASKPASS"]) delete sshEnv[key];
     const sshProbe = spawnSync(process.execPath, ["--input-type=module", "-e",
-      'import {pathToFileURL} from "node:url"; const {run}=await import(pathToFileURL(process.argv[2])); try { await run({job:"jcallerhome",db:process.argv[3],repo:process.argv[4],publish:true,log:()=>{}}); process.exitCode=98; } catch(e) { if(e.constructor.name!=="Refusal") { console.error(e.message); process.exitCode=97; } else console.log("BOUNDARY_REFUSED"); }',
+      'import {pathToFileURL} from "node:url"; const {run}=await import(pathToFileURL(process.argv[2])); try { await run({job:"jcallerhome",db:process.argv[3],repo:process.argv[4],publish:true,log:()=>{}}); process.exitCode=98; } catch(e) { if(!["Refusal","FixedRefusal"].includes(e.constructor.name)) { console.error(e.message); process.exitCode=97; } else console.log("BOUNDARY_REFUSED"); }',
       "synthetic-import-probe-not-a-module", fileURLToPath(import.meta.url), db, canonical], { env: sshEnv, encoding: "utf8", timeout: 30000 });
     if (sshProbe.status !== 0 || existsSync(sshMarker)) console.error("Synthetic SSH boundary: " + JSON.stringify({ status: sshProbe.status, marker_executed: existsSync(sshMarker), import_refused: sshProbe.stdout.trim() === "BOUNDARY_REFUSED", timed_out: !!sshProbe.error }));
     check("(security) production publish refuses before caller HOME can execute SSH", sshProbe.status === 0 && sshProbe.stdout.trim() === "BOUNDARY_REFUSED" && !existsSync(sshMarker));

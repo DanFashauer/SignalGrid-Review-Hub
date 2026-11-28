@@ -1,64 +1,92 @@
 #!/usr/bin/env node
-// cloud-handoff-emit.mjs — the PRODUCER half of the cloud handoff (#2735).
+// cloud-handoff-emit.mjs — the PRODUCER half of the cloud handoff (#2735), run by the Mac brain.
 //
-//   node scripts/cloud-handoff-emit.mjs --binding <binding.json> --reason <reason> --emit-handoff <dir>
+//   node scripts/cloud-handoff-emit.mjs --tasks <queue.json> --route-hand <route-runner-result.json>
+//        --repo <owner/name> --head <sha> --attempt <attempt-record.json> --issue <issue.json>
+//        --reason <not-local-publishable|source-over-limit|third-attempt|no-capacity> --emit-handoff <path>
 //
-// <binding.json> is the five-field binding route-runner computes (repository, taskId, taskSha256,
-// startingCommit, routeSha256). The handoff is built, then checked by the SAME validator the consumer runs
-// (with the issue revision taken from the binding itself, since this side has no issue text; the consumer re-checks
-// it against the live issue). A record that does not validate is NOT written. Nothing is pushed or posted: the
-// file is written under <dir> and the delivery commands are PRINTED for a person or the lane to run.
+// The inputs are route-runner's own: the same --tasks file, --repo and --head route-runner was given, and the JSON
+// route-runner printed when it handed the task to the cloud lane (its `task` id and `route`). The routing table is
+// loaded exactly as route-runner's CLI loads it (loadRoutingTable()). The binding is then computed by bindingFor,
+// which is route-runner's own expression (scripts/lib/cloud-handoff.mjs), and the attempt facts are READ from the
+// attempt record (missing or unreadable refuses; nothing is assumed "released"). The record is written only if
+// the consumer's own validator accepts it.
 //
-// Why this is its own script and not a flag inside scripts/mac/local-brain/route-runner.mjs: that tree is pinned
-// by the Mac brain and is off limits to the cloud lane (the brief for #2735). The Mac side calls buildHandoff (or
-// this CLI) at the point where its route resolves to the cloud-build lane; route-runner's default output is
-// untouched by this change.
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+// Without --emit-handoff nothing is written (exit 2). With it, exactly one file is created at that path (never
+// overwritten, parent directory never created) holding the message BODY; nothing is committed, pushed or posted.
+// The printed command delivers it as a mac -> cloud lane message, which is the only carrier the consumer reads.
+import { closeSync, openSync, readFileSync, writeSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { buildHandoff, validateHandoff, REASONS, escapeControls } from "./lib/cloud-handoff.mjs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { handoffFromRoute, REASONS } from "./lib/cloud-handoff.mjs";
+import { loadRoutingTable } from "./lib/task-route.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const MAINLINE = "refs/remotes/origin/SignalGrid_Alpha";
 
-/** Pure plan: { ok, record, file, commands } or { ok:false, token }. `mainlineHas` and `repository` are injected. */
-export function planEmit({ binding, reason, dir, repository, mainlineHas }) {
-  const record = buildHandoff({ ...(binding && typeof binding === "object" ? binding : {}), reason });
-  const m = typeof record.binding.taskId === "string" ? /^issue:([1-9][0-9]*)$/.exec(record.binding.taskId) : null;
-  if (!m) return { ok: false, token: "bad-task-id" };
-  const v = validateHandoff(record, { repository, issue: { number: Number(m[1]), taskSha256: record.binding.taskSha256 }, mainlineHas });
-  if (!v.ok) return { ok: false, token: v.token };
-  const file = join(dir, `issue-${m[1]}.json`);
-  return {
-    ok: true, record, file,
-    commands: [
-      `git add ${file} && git commit -m "cloud handoff issue:${m[1]}" && git push   # a normal PR; the consumer reads committed files only`,
-      `pnpm run lane:deliver send "cloud handoff issue:${m[1]}" "handoff ${record.handoffId} for issue:${m[1]} is committed under artifacts/cloud-handoffs/"   # pointer only; the file is the handoff`,
-    ],
-  };
+/** POSIX single-quote: the printed command is exactly what a shell will run, whatever the path holds. */
+export const shellQuote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+
+/**
+ * The delivery command for an emitted handoff. $(cat …) strips the file's one trailing newline, so the message body
+ * is exactly the record. The Mac's lane:deliver requires --receipt: $RECEIPT must name an unused file in a private
+ * directory (docs/LANE_COORDINATION.md).
+ */
+export function deliveryCommand(subject, path) {
+  return `pnpm run lane:deliver send ${shellQuote(subject)} "$(cat ${shellQuote(path)})" --receipt "$RECEIPT"`;
 }
 
-function main(argv) {
+/**
+ * Pure plan from already-read inputs. `routeHand` is route-runner's printed result for the hand-off.
+ * -> { ok: true, record, subject, messageId, body } | { ok: false, token }
+ */
+export function planEmit({ tasks, routeHand, repository, head, attempt, issue, reason, table, mainlineHas }) {
+  if (!routeHand || typeof routeHand !== "object" || routeHand.status !== "hand" || typeof routeHand.task !== "string") return { ok: false, token: "route-hand-unreadable" };
+  if (!Array.isArray(tasks)) return { ok: false, token: "tasks-unreadable" };
+  const rows = tasks.filter((t) => t && typeof t === "object" && t.id === routeHand.task);
+  if (rows.length !== 1) return { ok: false, token: "task-not-in-queue" };
+  return handoffFromRoute({ task: rows[0], table, route: routeHand.route, repository, head, reason, attempt, issue, mainlineHas });
+}
+
+function readJson(path) {
+  try { return { ok: true, value: JSON.parse(readFileSync(path, "utf8")) }; } catch { return { ok: false }; }
+}
+
+export function main(argv, { table = undefined, cwd = ROOT, out = console.log, err = console.error } = {}) {
   const arg = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
-  const bad = (msg) => { console.error(`cloud-handoff-emit: ${escapeControls(msg)}`); return 2; };
-  const bindingPath = arg("--binding"), reason = arg("--reason"), dir = arg("--emit-handoff");
-  if (!bindingPath || !reason || !dir || [bindingPath, reason, dir].some((v) => v.startsWith("--"))) return bad(`needs --binding <file> --reason <${REASONS.join("|")}> --emit-handoff <dir>`);
-  let binding;
-  try { binding = JSON.parse(readFileSync(bindingPath, "utf8")); } catch { return bad("could not read the binding as JSON"); }
-  const repository = binding?.repository;
+  const flags = ["--tasks", "--route-hand", "--repo", "--head", "--attempt", "--issue", "--reason", "--emit-handoff"];
+  const missing = flags.filter((f) => { const v = arg(f); return typeof v !== "string" || !v || v.startsWith("--"); });
+  if (missing.length) { err(`cloud-handoff-emit: missing ${missing.join(", ")} (reason is one of ${REASONS.join(", ")}); nothing written`); return 2; }
+  const inputs = {};
+  for (const [key, flag] of [["tasks", "--tasks"], ["routeHand", "--route-hand"], ["issue", "--issue"]]) {
+    const r = readJson(arg(flag));
+    if (!r.ok) { err(`cloud-handoff-emit: refused (${key}-unreadable); nothing written`); return 3; }
+    inputs[key] = r.value;
+  }
+  const att = readJson(arg("--attempt"));
+  if (!att.ok) { err("cloud-handoff-emit: refused (attempt-record-unreadable); nothing written"); return 3; }
+  let routing = table;
+  if (routing === undefined) { try { routing = loadRoutingTable(); } catch { err("cloud-handoff-emit: refused (routing-table-unreadable); nothing written"); return 3; } }
   const mainlineHas = (sha) => {
-    const r = spawnSync("git", ["merge-base", "--is-ancestor", sha, "refs/remotes/origin/SignalGrid_Alpha"], { cwd: ROOT, encoding: "utf8" });
+    const r = spawnSync("git", ["merge-base", "--is-ancestor", sha, MAINLINE], { cwd, encoding: "utf8" });
     if (r.status === 0) return true;
     if (r.status === 1) return false;
     throw new Error("unreadable");
   };
-  const plan = planEmit({ binding, reason, dir, repository, mainlineHas });
-  if (!plan.ok) { console.error(`cloud-handoff-emit: refused (${plan.token}); nothing written`); return 3; }
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(plan.file, `${JSON.stringify(plan.record, null, 2)}\n`, { flag: "wx" });
-  console.log(`wrote ${plan.file} (handoff ${plan.record.handoffId}); nothing was pushed or posted. To deliver:`);
-  for (const c of plan.commands) console.log(`  ${c}`);
+  const plan = planEmit({ ...inputs, attempt: att.value, repository: arg("--repo"), head: arg("--head"), reason: arg("--reason"), table: routing, mainlineHas });
+  if (!plan.ok) { err(`cloud-handoff-emit: refused (${plan.token}); nothing written`); return 3; }
+  const path = arg("--emit-handoff");
+  let fd;
+  try { fd = openSync(path, "wx", 0o644); } catch (e) {
+    err(`cloud-handoff-emit: refused (${e?.code === "EEXIST" ? "output-exists" : "output-unwritable"}); nothing written`);
+    return 3;
+  }
+  try { writeSync(fd, `${plan.body}\n`); } finally { closeSync(fd); }
+  out(`wrote the handoff body for ${plan.messageId} (handoff ${plan.record.handoffId}) to ${shellQuote(path)}; nothing was committed, pushed or posted.`);
+  out("Deliver it from the Mac as a lane message (the only carrier the cloud consumer reads); set RECEIPT to an unused file in a private directory first:");
+  out(`  ${deliveryCommand(plan.subject, path)}`);
   return 0;
 }
 

@@ -30,10 +30,19 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assess } from "../lib/brain-activation-check.mjs";
 import { isMainModule } from "../lib/is-main.mjs";
+import { TICK_TAGS, TICK_VERDICTS } from "./host-health.mjs";
 import { hostLockToken, ownChain, publicationToken, readLockHolders } from "../lib/tick-stall-probes.mjs";
 
 const LABEL = "com.signalgrid.lane-tick";
 const SHA = /^[0-9a-f]{40}$/;
+
+const reEscape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * The `host-health.mjs --tick-summary` line, closed over the exact words it can print: a verdict from TICK_VERDICTS and
+ * coarse tags from TICK_TAGS, both read from host-health itself so they cannot drift. This goes into a PUBLIC log, so a
+ * free word (host=anything, an unlisted tag) is not echoed; it falls back to "unknown".
+ */
+export const HOST_TICK_LINE = new RegExp(`^host=(?:${TICK_VERDICTS.map(reEscape).join("|")})(?: \\((?:${TICK_TAGS.map(reEscape).join("|")})(?:,(?:${TICK_TAGS.map(reEscape).join("|")}))*\\))?$`);
 
 function run(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 10000, maxBuffer: 4 * 1024 * 1024 /* curl --max-filesize is kept below this */, ...opts });
@@ -214,7 +223,7 @@ export function diagnose({ repoRoot, home = homedir(), env = process.env, now = 
   // 5. host health, exactly the line build-tick.sh compares to "host=ok"
   const hh = runner(process.execPath, [join(repoRoot, "scripts/mac/host-health.mjs"), "--tick-summary"]);
   const hhLine = hh.ok ? hh.stdout.trim().split("\n")[0] : "";
-  lines.push(/^host=[a-z]+( \([a-z0-9<>=%,-]+\))?$/.test(hhLine) ? `${hhLine}${hhLine === "host=ok" ? "" : " -> build-tick.sh skips every build until this reads host=ok"}` : "host=unknown (host-health.mjs gave no reading)");
+  lines.push(HOST_TICK_LINE.test(hhLine) ? `${hhLine}${hhLine === "host=ok" ? "" : " -> build-tick.sh skips every build until this reads host=ok"}` : "host=unknown (host-health.mjs gave no reading)");
   // 6. the local brain's own account of why it is or is not working (read-only GET, loopback only)
   let brainReply = null;
   try {

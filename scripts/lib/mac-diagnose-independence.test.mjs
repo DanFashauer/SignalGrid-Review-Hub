@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { brainStateLine, brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
+import { brainStateLine, brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist, HOST_TICK_LINE } from "../mac/diagnose-independence.mjs";
+import { TICK_TAGS, TICK_VERDICTS, judge, tickSummary } from "../mac/host-health.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const known = new Set(["preflight.mjs", "ci-host-verification.sh", "lane-tick.sh"]);
@@ -139,4 +140,40 @@ test("a hostile reply cannot put a secret, a name, a hash, a path or free text o
   const line = brainStateLine(reply);
   assert.equal(line, "brain-state active-job=present build=other build-result=other activity=other host-reserved=unknown retry-seconds=unknown refile=other ready-issues=unknown ready-status=other audit-active=unknown review-active=unknown publication-active=unknown model-ready=unknown claude-eligible=unknown codex-eligible=unknown");
   for (const secret of [...secrets, "4242", "5551234567"]) assert.ok(!line.includes(secret), secret);
+});
+
+const GiB = 1024 ** 3;
+const real = (o) => tickSummary(judge({ platform: "darwin", memBytes: 8 * GiB, chrome: { procs: 1, rssBytes: 0 }, swap: { totalBytes: 4 * GiB, usedBytes: 0 }, level: 1, freePct: 60, ...o }));
+
+test("the tick line the log echoes is closed over host-health's own verdicts and tags", () => {
+  assert.deepEqual([...TICK_VERDICTS], ["ok", "pressure", "critical", "unknown"]);
+  assert.equal(TICK_TAGS.length, new Set(TICK_TAGS).size, "no duplicate tag");
+  assert.ok(TICK_TAGS.includes("other"), "the fallback tag is part of the vocabulary");
+});
+
+test("real host-health output for every verdict passes the echo pattern", () => {
+  const lines = {
+    ok: real({}),
+    pressure: real({ freePct: 15 }),
+    critical: real({ freePct: 5 }),
+    unknown: real({ freePct: null }),
+    kernel: real({ level: 4 }),
+    swapCritical: real({ swap: { totalBytes: 4 * GiB, usedBytes: 4 * GiB }, level: null }),
+    chromeRunaway: real({ chrome: { procs: 40, rssBytes: 4 * GiB } }),
+    chromeUnreadable: real({ chrome: null }),
+    memsize: real({ memBytes: null }),
+    notMac: tickSummary(judge({ platform: "linux" })),
+    swapUnreadable: real({ swap: null }),
+  };
+  assert.deepEqual(new Set(Object.values(lines).map((l) => /^host=([a-z]+)/.exec(l)[1])), new Set(TICK_VERDICTS), "the fixtures cover all four verdicts");
+  for (const [name, line] of Object.entries(lines)) assert.match(line, HOST_TICK_LINE, `${name}: ${line}`);
+});
+
+test("every listed tag, alone and combined, passes; a free word, verdict or tag does not", () => {
+  for (const t of TICK_TAGS) assert.match(`host=critical (${t})`, HOST_TICK_LINE, t);
+  assert.match(`host=unknown (${TICK_TAGS.join(",")})`, HOST_TICK_LINE);
+  for (const bad of [
+    "host=pwned", "host=Ok", "host=ok ()", "host=ok (free<10%,)", "host=ok (secret-path)", "host=ok (free<10%,/Users/x)", "host=ok (free<10%) extra",
+    "host=ok top=unknown", "host=okay", "host=ok\nhost=ok", "host= (free<10%)", "host=critical (free<10% )", "host=critical (Free<10%)", "host=critical (free.10%)", "",
+  ]) assert.doesNotMatch(bad, HOST_TICK_LINE, JSON.stringify(bad));
 });

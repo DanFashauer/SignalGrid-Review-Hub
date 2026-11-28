@@ -162,21 +162,34 @@ export function summary(reading, { freePct, swap, chrome }) {
  * (free 42% → 41%) would push a heartbeat commit to Alpha every five minutes. Causes are
  * named, never measured, here; --json and the plain line carry the numbers.
  */
+/**
+ * The ONLY words `tickSummary` can print after `host=`: the four verdicts `judge` returns, and the coarse cause tags.
+ * Anything that echoes the tick line into a public log (scripts/mac/diagnose-independence.mjs) closes its pattern
+ * over these, so a new tag or verdict is added here once and cannot drift from the reader.
+ */
+export const TICK_VERDICTS = Object.freeze(["ok", "pressure", "critical", "unknown"]);
+const TAG = Object.freeze({
+  free10: "free<10%", free20: "free<20%", swap: "swap>=80%", chrome: "chrome-runaway", levelUnreadable: "pressure-level-unreadable",
+  kernel: "kernel-critical", swapUnreadable: "swap-unreadable", memUnreadable: "memory-unreadable", notMac: "not-macos",
+  chromeUnreadable: "chrome-unreadable", memsize: "memsize-unreadable", other: "other",
+});
+export const TICK_TAGS = Object.freeze(Object.values(TAG));
+
 export function tickSummary(reading) {
   const tags = [];
   for (const r of reading.reasons) {
-    if (/^free memory .*< 10%/.test(r)) tags.push("free<10%");
-    else if (/^free memory /.test(r)) tags.push("free<20%");
-    else if (/^swap .* used$/.test(r)) tags.push("swap>=80%");
-    else if (/^Chrome holds /.test(r)) tags.push("chrome-runaway");
-    else if (/^kernel pressure level unreadable/.test(r)) tags.push("pressure-level-unreadable");
-    else if (/^kernel memory pressure level 4/.test(r)) tags.push("kernel-critical");
-    else if (/^swap unreadable$/.test(r)) tags.push("swap-unreadable");
-    else if (/memory_pressure unreadable/.test(r)) tags.push("memory-unreadable");
-    else if (/^not macOS/.test(r)) tags.push("not-macos");
-    else if (/unreadable \(ps failed\)|Chrome and physical memory unreadable/.test(r)) tags.push("chrome-unreadable");
-    else if (/physical memory unreadable/.test(r)) tags.push("memsize-unreadable");
-    else tags.push("other");
+    if (/^free memory .*< 10%/.test(r)) tags.push(TAG.free10);
+    else if (/^free memory /.test(r)) tags.push(TAG.free20);
+    else if (/^swap .* used$/.test(r)) tags.push(TAG.swap);
+    else if (/^Chrome holds /.test(r)) tags.push(TAG.chrome);
+    else if (/^kernel pressure level unreadable/.test(r)) tags.push(TAG.levelUnreadable);
+    else if (/^kernel memory pressure level 4/.test(r)) tags.push(TAG.kernel);
+    else if (/^swap unreadable$/.test(r)) tags.push(TAG.swapUnreadable);
+    else if (/memory_pressure unreadable/.test(r)) tags.push(TAG.memUnreadable);
+    else if (/^not macOS/.test(r)) tags.push(TAG.notMac);
+    else if (/unreadable \(ps failed\)|Chrome and physical memory unreadable/.test(r)) tags.push(TAG.chromeUnreadable);
+    else if (/physical memory unreadable/.test(r)) tags.push(TAG.memsize);
+    else tags.push(TAG.other);
   }
   return `host=${reading.verdict}${tags.length ? ` (${tags.join(",")})` : ""}`;
 }

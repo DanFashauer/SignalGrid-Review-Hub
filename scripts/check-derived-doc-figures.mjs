@@ -71,6 +71,20 @@ import { wireTruthFigures } from "./check-wire-truth-ledger.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import { deriveEmitterFamilies } from "./lib/emitter-families.mjs";
 
+/**
+ * Cases in the shared Assist-wire conformance fixture. The OpenAPI description of
+ * /v1/assist/evaluate and the comment above its route in v1.ts both said "42" while
+ * the fixture carried 44, then 75 (plan row 29): the count lives in the fixture.
+ */
+const ASSIST_VECTORS = "native/shared/assist-wire-conformance.json";
+export function assistConformanceCaseCount(root = ROOT, readFile = read) {
+  const cases = JSON.parse(readFile(ASSIST_VECTORS, root)).cases;
+  // A malformed fixture THROWS: returning 0 would read as "a broken parser" in one place and
+  // could be mistaken for an empty-but-valid fixture in another; either way it must not pass quietly.
+  if (!Array.isArray(cases)) throw new Error(`${ASSIST_VECTORS}: "cases" is not an array — the fixture is malformed, refusing to derive a vector count`);
+  return cases.length;
+}
+
 /** The connector tree the redirect census walks. */
 const INTEGRATIONS = "lib/integrations/src/integrations";
 
@@ -576,6 +590,11 @@ export const FIGURES = [
   { id: "wire-truth-checked-dimensions", doc: "docs/COMPANY_BUILD_PLAN.md", re: /and (\d+) of the tree's \d+ signal dimensions have a live check/, derive: (root) => wireTruthFigures(root).checked, from: "distinct ledger dimensions that are directories under lib/integrations/src/integrations/" },
   { id: "wire-truth-dimensions", doc: "docs/COMPANY_BUILD_PLAN.md", re: /of the tree's (\d+) signal dimensions have a live check/, derive: (root) => wireTruthFigures(root).dimensions, from: "directories under lib/integrations/src/integrations/ except adapters/" },
   { id: "wire-truth-unchecked-dimensions", doc: "docs/COMPANY_BUILD_PLAN.md", re: /have a live check and (\d+) have none/, derive: (root) => wireTruthFigures(root).uncheckedCount, from: "dimension directories no entry in docs/agent/wire-truth-ledger.json names", zeroValid: "every dimension gaining a live check is the goal this count tracks, so 0 is a finished state, not a broken parser" },
+  // docs/COMPANY_BUILD_PLAN.md row 29: the Assist-wire vector count, re-typed in the
+  // contract and in the route that serves it.
+  { id: "assist-conformance-vectors-openapi", doc: "lib/api-spec/v1-openapi.yaml", re: /Bound by the (\d+) shared conformance vectors/, derive: assistConformanceCaseCount, from: `cases.length in ${ASSIST_VECTORS}` },
+  { id: "assist-conformance-vectors-plan", doc: "docs/COMPANY_BUILD_PLAN.md", re: /the fixture now holds `(\d+)`, non-ASCII/, derive: assistConformanceCaseCount, from: `cases.length in ${ASSIST_VECTORS}` },
+  { id: "assist-conformance-vectors-route", doc: "artifacts/api-server/src/routes/v1.ts", re: /The (\d+) shared conformance vectors \(native\/shared\/assist-wire-conformance\.json\)/, derive: assistConformanceCaseCount, from: `cases.length in ${ASSIST_VECTORS}` },
 ];
 
 // ── Two rows considered on 2026-09-02 and deliberately NOT added ─────────────────────
@@ -1237,6 +1256,11 @@ function selfTest() {
     auditFigure({ ...row, zeroValid: "a count whose finished state is none left" }, "— 0 requests as plain-text `.bru` files", 0).problems.length === 0 &&
       auditFigure({ ...row, zeroValid: "a count whose finished state is none left" }, "— 0 requests as plain-text `.bru` files", -1).problems.some((p) => p.includes("PARSER broke")) &&
       auditFigure({ ...row, zeroValid: "a count whose finished state is none left" }, "— 0 requests as plain-text `.bru` files", NaN).problems.some((p) => p.includes("PARSER broke")),
+  ]);
+  const throwsMalformed = (json) => { try { assistConformanceCaseCount(ROOT, () => json); return false; } catch (e) { return /malformed|JSON/i.test(String(e && e.message)); } };
+  checks.push([
+    "assistConformanceCaseCount: a malformed fixture THROWS (missing/non-array cases, bad JSON), never returns 0; a valid one counts",
+    throwsMalformed("{}") && throwsMalformed('{"cases":"x"}') && throwsMalformed("not json") && assistConformanceCaseCount(ROOT, () => '{"cases":[1,2,3]}') === 3,
   ]);
   checks.push(["a spelled figure reads as a number", readCount("four") === 4 && readCount("12") === 12 && readCount("1,367") === 1367]);
   checks.push(["…and an unreadable one is NaN, never coerced to 0", Number.isNaN(readCount("several")) && Number.isNaN(readCount(undefined))]);

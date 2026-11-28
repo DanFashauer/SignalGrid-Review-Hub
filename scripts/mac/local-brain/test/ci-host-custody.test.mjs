@@ -422,7 +422,9 @@ test("setup receipt: written and uploaded before the long step, outside the chec
   assert.ok(name, "the receipt artifact has its own name");
   assert.ok(!name.startsWith("mac-pr-slice-record-"), "the receipt artifact is outside the slice-record namespace");
   const pattern = (/pattern: (.+)$/m.exec(workflow) || [])[1];
-  assert.equal(pattern, "mac-pr-slice-record-${{ github.run_id }}-${{ github.run_attempt }}-*", "the aggregate's download pattern is unchanged");
+  // Mainline widened the pattern to every attempt of this run (cf996fd76: the aggregate judges the
+  // latest attempt's record per slice). It is still the slice-record namespace only.
+  assert.equal(pattern, "mac-pr-slice-record-${{ github.run_id }}-*", "the aggregate's download pattern is unchanged");
   const asRegex = new RegExp("^" + pattern.replace(/\$\{\{[^}]*\}\}/g, "X").replace(/[.+?^$()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
   assert.ok(!asRegex.test(name.replace(/\$\{\{[^}]*\}\}/g, "X")), "the aggregate's pattern never matches the receipt");
   assert.match(block, /path: \$\{\{ runner\.temp \}\}\/mac-pr-setup-receipt\//, "the receipt is uploaded from outside the checkout");

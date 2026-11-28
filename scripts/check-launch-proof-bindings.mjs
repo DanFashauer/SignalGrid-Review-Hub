@@ -791,6 +791,8 @@ function selfTest() {
   // is that this derivation is read from the tree, not hand-maintained. ──
   // DR-054 sweep #7: EACCES must throw at both read sites; ENOENT must stay a skip.
   const thrower = (code) => () => { throw Object.assign(new Error(`${code}: synthetic`), { code }); };
+  // throwsAny: ANY exception (for the negative "must NOT throw" checks — a different crash must not pass them).
+  const throwsAny = (fn) => { try { fn(); return false; } catch { return true; } };
   const throws = (fn) => { try { fn(); return false; } catch (e) { return /present but unreadable/.test(String(e && e.message)); } };
   checks.push(["liveSelfSkipping: an EACCES proof script THROWS, never reads as non-skipping", throws(() => liveSelfSkipping(repo, thrower("EACCES")))]);
   // ONE unreadable proof among readable ones must throw (a `length > 1` threshold fails),
@@ -821,7 +823,7 @@ function selfTest() {
     checks.push(["liveSelfSkipping: a proof whose PARENT is untraversable (stat + read EACCES) THROWS, never filtered as absent",
       throws(() => liveSelfSkipping(repo, onVictim("EACCES", readFileSync), onVictim("EACCES", statSync)))]);
     checks.push(["liveSelfSkipping: a proof stat calls ENOENT is still omitted, not fatal",
-      !throws(() => liveSelfSkipping(repo, readFileSync, onVictim("ENOENT", statSync)))]);
+      !throwsAny(() => liveSelfSkipping(repo, readFileSync, onVictim("ENOENT", statSync)))]);
   }
   checks.push(["workspacePackageDirs: an EACCES package root THROWS, never an empty map", throws(() => workspacePackageDirs(repo, thrower("EACCES")))]);
   checks.push(["workspacePackageDirs: an EIO (non-EACCES) error on a package root THROWS too", throws(() => workspacePackageDirs(repo, thrower("EIO")))]);

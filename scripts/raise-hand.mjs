@@ -12,6 +12,9 @@
 //     [--origin mac-lane]
 //
 //     [--where "PR #1005"] [--covers mail:<message-id>]...   # link an auto-detected stall it answers
+//     [--physical]   # DR-067: ONLY with --who owner, when the step needs the owner's body, hardware in his hands
+//                    # or a credential/account only he holds. Without it a hand addressed to the owner is routed
+//                    # to the brain, which decides as him and records why.
 //
 //   node scripts/raise-hand.mjs --take <id> [--by <agent|lane>]        # claim one before working it
 //   node scripts/raise-hand.mjs --resolve <id> "what unblocked it"     # close one — the note is REQUIRED
@@ -101,6 +104,9 @@ async function raise() {
     const why = coverProblem(argv[i + 1]);
     if (why) { console.error(`raise-hand: --covers ${why}`); process.exit(2); }
   }
+  const physical = argv.includes("--physical");
+  if (physical && !/^(owner|dan)(\b|$)/i.test(String(val("--who") ?? "").trim())) { console.error("raise-hand: --physical only applies to --who owner (DR-067)."); process.exit(2); }
+  if (!physical && /^(owner|dan)(\b|$)/i.test(String(val("--who") ?? "").trim())) console.log("note: this hand is addressed to the owner without --physical, so it will be routed to the brain under DR-067 (decide as the owner and record why). Add --physical only if it needs his body, hardware or a credential only he holds.");
   ensureLedger();
   const raisedAt = new Date().toISOString();
   const id = val("--id") ?? `${raisedAt.slice(0, 10)}-${slug(blocked)}`;
@@ -120,6 +126,7 @@ async function raise() {
   if (val("--where")) record.where = val("--where");
   const covers = argv.flatMap((a, i) => (a === "--covers" ? [argv[i + 1]] : []));
   if (covers.length) record.covers = covers;
+  if (physical) record.physical = true;
   writeFileSync(join(LEDGER, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, "utf8");
   console.log(`raised hand recorded: artifacts/raised-hands/${id}.json`);
   console.log("The monitor (check-raised-hands) will surface it in loop:state and the mac tick until it is resolved.");

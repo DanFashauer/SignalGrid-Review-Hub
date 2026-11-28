@@ -102,8 +102,9 @@ export function copyTrackedInto(src, dst, dirs) {
 }
 export const LEDGER_DIR = "artifacts/raised-hands";
 export const ROUTING_FILE = "docs/agent/hand-routing.json";
-/** Group order on the owner's page: him first, then the lanes, then roles, tools and gaps. */
-export const GROUP_ORDER = ["owner", "cloud", "mac", "role", "tool", "gap"];
+/** Group order on the owner's page: what only he can do first, then the brain's (DR-067: an item
+ *  addressed to the owner that is not physical is the brain's to decide), then the lanes, roles, tools and gaps. */
+export const GROUP_ORDER = ["owner", "brain", "cloud", "mac", "role", "tool", "gap"];
 const H = 3_600_000;
 /** The sim gate printed nothing: our own loader failed, not a clock — fatal even under --warn. */
 export const SIM_UNREADABLE = "UNREADABLE-check-sim-requests-printed-nothing";
@@ -118,7 +119,7 @@ export const REQUIRED_ROUTES = [...AUTO_KINDS, "owner", "capability-gap"];
 /** A lane hand nobody has taken (`hand:take`) for this long is reported as unanswered. */
 export const UNTAKEN_LIMIT_H = 2;
 /** How long a RAISED hand may stay open before it is OVERDUE on the owner's issue. */
-export const RAISED_LIMIT_H = { owner: 48, cloud: 24, mac: 48, role: 48, tool: 48, gap: 24 };
+export const RAISED_LIMIT_H = { owner: 48, brain: 24, cloud: 24, mac: 48, role: 48, tool: 48, gap: 24 };
 
 const age = (iso, nowMs) => {
   const t = Date.parse(String(iso ?? ""));
@@ -158,9 +159,31 @@ export function auditHands(records) {
   return problems;
 }
 
+/**
+ * DR-067: how a hand or auto hand reads its optional `physical` field. "yes" = true (needs the owner's body,
+ * hardware or a credential only he holds). "no" = absent or false. "malformed" = present but not a boolean
+ * (a string, a number, null). The fail-safe for "malformed" is to show the item in BOTH the brain's group and the
+ * owner's, flagged: reading it as physical would hide a decision from the brain, reading it as not physical
+ * would hide a real physical item from the owner, and showing it twice can lose neither.
+ */
+export function physicalState(h) {
+  if (h?.physical === undefined || h?.physical === false) return "no";
+  return h.physical === true ? "yes" : "malformed";
+}
+
+/** Which group an auto hand sits in: a `clears: owner` one is the brain's unless it is physical. */
+export function autoGroup(a) {
+  if (a.clears !== "owner") return { group: a.clears, alsoOwner: false };
+  const p = physicalState(a);
+  return { group: p === "yes" ? "owner" : "brain", alsoOwner: p === "malformed" };
+}
+
 /** Which group a hand sits in, from check-raised-hands.mjs's route. */
 export function groupOf(h, route) {
-  if (route.kind === "human") return { group: "owner", label: "owner" };
+  if (route.kind === "human") {
+    const p = physicalState(h);
+    return p === "yes" ? { group: "owner", label: "owner", alsoOwner: false } : { group: "brain", label: "brain", alsoOwner: p === "malformed" };
+  }
   if (route.kind === "lane") {
     const who = String(h.whoCanUnblock ?? "").trim().toLowerCase();
     const origin = String(h.origin ?? "").toLowerCase();
@@ -219,7 +242,7 @@ export function autoHands({ messages = [], acks = [], simPending = [], routines 
     if (pr.state === "nocheck" && h > SOFT_LIMIT_H["pr-red"]) out.push({ id: `pr-red:${pr.number}`, clears: pr.lane, ageH: h, softH: SOFT_LIMIT_H["pr-red"], what: `PR #${pr.number} has NO gating check result, untouched ${fmtAge(h)}: ${pr.title}`, needs: "find why CI never reported (conflict, workflow skipped, renamed job) and get it to run", where: pr.url });
     else if (pr.state === "red" && h > SOFT_LIMIT_H["pr-red"]) out.push({ id: `pr-red:${pr.number}`, clears: pr.lane, ageH: h, softH: SOFT_LIMIT_H["pr-red"], what: `PR #${pr.number} red, untouched ${fmtAge(h)}: ${pr.title}`, needs: "a fix pushed, or the blocker stated on the PR", where: pr.url });
     else if (pr.state === "conflict" && h > SOFT_LIMIT_H["pr-red"]) out.push({ id: `pr-red:${pr.number}`, clears: pr.lane, ageH: h, softH: SOFT_LIMIT_H["pr-red"], what: `PR #${pr.number} conflicted, untouched ${fmtAge(h)}: ${pr.title}`, needs: "merge the base in and regenerate", where: pr.url });
-    else if (pr.state === "green" && h > SOFT_LIMIT_H["pr-idle"]) out.push({ id: `pr-idle:${pr.number}`, clears: "owner", ageH: h, softH: SOFT_LIMIT_H["pr-idle"], what: `PR #${pr.number} green and idle ${fmtAge(h)}: ${pr.title}`, needs: "merge or close", where: pr.url });
+    else if (pr.state === "green" && h > SOFT_LIMIT_H["pr-idle"]) out.push({ id: `pr-idle:${pr.number}`, clears: "cloud", ageH: h, softH: SOFT_LIMIT_H["pr-idle"], what: `PR #${pr.number} green and idle ${fmtAge(h)}: ${pr.title}`, needs: "land it under DR-037 or close it, and write down which and why on the PR (DR-067)", where: pr.url });
   }
   // THE EXECUTOR GAP (DR-056 → DR-054). The objective loop ranks the backlog by role, and a
   // row whose every role resolves to "lane" (nothing dedicated) or dangles goes to
@@ -243,7 +266,7 @@ export function autoHands({ messages = [], acks = [], simPending = [], routines 
     for (const e of objective.escalations ?? []) {
       if (e?.clears !== "owner") continue;
       const h = age(e.since, nowMs);
-      if (h > SOFT_LIMIT_H["objective-owner"]) out.push({ id: `objective-owner:${e.id}`, clears: "owner", ageH: h, softH: SOFT_LIMIT_H["objective-owner"], what: e.asks, needs: "the owner decides; the loop re-derives" });
+      if (h > SOFT_LIMIT_H["objective-owner"]) out.push({ id: `objective-owner:${e.id}`, clears: "owner", ageH: h, softH: SOFT_LIMIT_H["objective-owner"], what: e.asks, needs: "the brain decides as the owner (DR-067) unless it is physical, and records why; the loop re-derives", ...(e.physical === undefined ? {} : { physical: e.physical }) });
     }
   }
   // THE WEEKLY MAC-LANE RUN (.github/workflows/mac-lane.yml, --github only). A red run of the full
@@ -294,8 +317,8 @@ export function stallsEndedByBranch(branchRecords, routines, branchHeartbeats, n
 export function evaluate(records, autos, nowMs = Date.now(), route = () => ({ kind: "gap" }), measured = AUTO_KINDS) {
   const open = records.filter((h) => !h.__unreadable && h.status !== "resolved").map((h) => {
     const ageH = age(h.raisedAt, nowMs);
-    const { group, label } = groupOf(h, route(h));
-    return { ...h, ageH, group, label, overdue: ageH > (RAISED_LIMIT_H[group] ?? 24) };
+    const { group, label, alsoOwner } = groupOf(h, route(h));
+    return { ...h, ageH, group, label, alsoOwner: alsoOwner === true, overdue: ageH > (RAISED_LIMIT_H[group] ?? 24) };
   });
   const covered = new Set(open.flatMap((h) => h.covers ?? []));
   const auto = autos.map((a) => ({ ...a, covered: covered.has(a.id), hard: a.ageH > a.softH * HARD_MULTIPLE }));
@@ -367,14 +390,17 @@ export function checkOutcome(problems, stalls, { warn = false } = {}) {
 }
 
 // ── rendering ────────────────────────────────────────────────────────────────
-const WHO = { owner: "Needs you (Dan)", cloud: "Needs the cloud lane", mac: "Needs the Mac lane", role: "Routed to a role", tool: "Needs a tool", gap: "Capability GAP — the blocker-dispatcher must route or create" };
+const WHO = { owner: "Needs you (Dan)", brain: "Owned by the brain (was: needs the owner) — decide and record", cloud: "Needs the cloud lane", mac: "Needs the Mac lane", role: "Routed to a role", tool: "Needs a tool", gap: "Capability GAP — the blocker-dispatcher must route or create" };
 export function render({ open, auto }, { markdown = false, prsChecked = false } = {}) {
   const rows = [
-    ...open.map((h) => ({ group: h.group, ageH: h.ageH, text: `${h.overdue ? "OVERDUE " : ""}${h.group === "role" || h.group === "tool" ? `[${h.label}] ` : ""}${h.doing} — blocked by: ${h.blockedBy} — needs: ${h.need}${h.where ? ` — ${h.where}` : ""} (raised by ${h.origin ?? "?"}${h.takenBy ? `; taken by ${h.takenBy}` : ""}; \`${h.id}\`)` })),
-    ...auto.filter((a) => !a.covered).map((a) => ({ group: a.clears, ageH: a.ageH, text: `${a.hard ? "PAST LIMIT " : ""}${a.what} — needs: ${a.needs}${a.where ? ` — ${a.where}` : ""} (auto; nobody raised a hand; \`${a.id}\`)` })),
+    ...open.map((h) => ({ group: h.group, alsoOwner: h.alsoOwner === true, ageH: h.ageH, text: `${h.overdue ? "OVERDUE " : ""}${h.group === "role" || h.group === "tool" ? `[${h.label}] ` : ""}${h.doing} — blocked by: ${h.blockedBy} — needs: ${h.need}${h.where ? ` — ${h.where}` : ""} (raised by ${h.origin ?? "?"}${h.takenBy ? `; taken by ${h.takenBy}` : ""}; \`${h.id}\`)` })),
+    ...auto.filter((a) => !a.covered).map((a) => ({ group: autoGroup(a).group, alsoOwner: autoGroup(a).alsoOwner, ageH: a.ageH, text: `${a.hard ? "PAST LIMIT " : ""}${a.what} — needs: ${a.needs}${a.where ? ` — ${a.where}` : ""} (auto; nobody raised a hand; \`${a.id}\`)` })),
   ];
+  // A malformed `physical` shows the row in the owner's group as well (flagged), so neither reader loses it.
+  const MAL = "MALFORMED `physical` (must be true or false) — shown to both the brain and the owner: ";
+  for (const r of [...rows]) if (r.alsoOwner) { r.text = `${MAL}${r.text}`; rows.push({ ...r, group: "owner", alsoOwner: false, dup: true }); }
   const lines = [];
-  const total = rows.length;
+  const total = rows.filter((r) => !r.dup).length;
   lines.push(markdown ? `# Raised hands — ${total} open` : `Raised hands — ${total} open${prsChecked ? "" : " (PRs and the weekly Mac-lane run NOT CHECKED here — the hourly issue job checks them)"}`);
   if (markdown) lines.push("", `Oldest first. Anything marked OVERDUE or PAST LIMIT has waited too long.${prsChecked ? "" : " PRs and the weekly Mac-lane run were NOT checked on this run."}`);
   for (const who of GROUP_ORDER) {
@@ -624,14 +650,14 @@ async function selfTest() {
 
   const pr = (state, h) => ({ number: 7, title: "t", url: "u", updatedAt: ago(h), state, lane: "cloud" });
   checks.push(["a PR red 30h is the lane's hand", autoHands({ prs: [pr("red", 30)] }, T)[0]?.clears === "cloud"]);
-  checks.push(["a PR green and idle 50h is the OWNER's hand", autoHands({ prs: [pr("green", 50)] }, T)[0]?.clears === "owner"]);
+  checks.push(["DR-067: a PR green and idle 50h clears to the CLOUD lane (it lands it), no longer the owner", autoHands({ prs: [pr("green", 50)] }, T)[0]?.clears === "cloud"]);
   checks.push(["a PR pending CI is nobody's hand", autoHands({ prs: [pr("pending", 90)] }, T).length === 0]);
   checks.push(["a PR with NO gating check-run at all is a hand, never a quiet pending", autoHands({ prs: [pr("nocheck", 30)] }, T)[0]?.id === "pr-red:7"]);
   // the bridge from check-sim-requests.mjs's real output: every pending shape carries an age
   const simLine = (tail) => /(\d+) day\(s\) old/.test(tail);
   checks.push(["every sim pending shape the sim gate prints carries an age (a missing age reads as infinitely old)", ["api (result exists but this operation has no row: NOT run; 0 day(s) old)", "api (refused_platform on linux: attempted, NOT run — still needs a machine that can; 2 day(s) old)", "every run still queued (no result yet; 1 day(s) old)"].every(simLine)]);
 
-  const text = render(evaluate([hand()], autoHands({ messages: [msg(30)] }, T), T, route), { markdown: true, prsChecked: true });
+  const text = render(evaluate([hand({ physical: true })], autoHands({ messages: [msg(30)] }, T), T, route), { markdown: true, prsChecked: true });
   checks.push(["the owner's page groups by who clears it and names both kinds", text.includes("## Needs you (Dan) — 1") && text.includes("## Needs the Mac lane — 1") && text.includes("(auto; nobody raised a hand")]);
   checks.push(["a run that did not check PRs or the Mac-lane run SAYS so", render(evaluate([], [], T, route), { markdown: true }).includes("PRs and the weekly Mac-lane run were NOT checked")]);
 
@@ -650,7 +676,25 @@ async function selfTest() {
   checks.push(["health names a lane hand nobody has taken for 2h+", e.health.untaken.join() === "h1"]);
   e = evaluate([hand({ whoCanUnblock: "cloud lane", raisedAt: ago(3), takenBy: "blocker-dispatcher", takenAt: ago(1) })], [], T, route);
   checks.push(["…and a taken hand is not untaken", e.health.untaken.length === 0]);
-  checks.push(["an owner hand is never 'untaken' — only the owner can take it", evaluate([hand({ raisedAt: ago(5) })], [], T, route).health.untaken.length === 0]);
+  checks.push(["an owner hand is never 'untaken' — only the owner can take it", evaluate([hand({ raisedAt: ago(5), physical: true })], [], T, route).health.untaken.length === 0]);
+  // DR-067: an owner-addressed hand is the brain's unless `physical: true`; a malformed `physical` is shown to BOTH.
+  const eNo = evaluate([hand({ raisedAt: ago(5) })], [], T, route), eYes = evaluate([hand({ raisedAt: ago(5), physical: true })], [], T, route);
+  checks.push(["DR-067: an owner hand WITHOUT `physical` lands in the brain group", eNo.open[0].group === "brain" && eNo.open[0].alsoOwner === false]);
+  checks.push(["DR-067: `physical: false` is the same as absent (brain group)", evaluate([hand({ physical: false })], [], T, route).open[0].group === "brain"]);
+  checks.push(["DR-067: `physical: true` stays with the owner", eYes.open[0].group === "owner"]);
+  checks.push(["DR-067: a brain hand counts as a lane hand — untaken 2h+ is on the health line", eNo.health.untaken.join() === "h1" && evaluate([hand({ raisedAt: ago(5), takenBy: "brain", takenAt: ago(4) })], [], T, route).health.untaken.length === 0]);
+  const both = render(evaluate([hand({ id: "p1", physical: true }), hand({ id: "b1" })], [], T, route), { markdown: true });
+  checks.push(["DR-067: the page carries both headings, the brain's after the owner's", both.includes("## Needs you (Dan) — 1") && both.includes("## Owned by the brain (was: needs the owner) — decide and record — 1") && both.indexOf("Needs you (Dan)") < both.indexOf("Owned by the brain")]);
+  checks.push(["DR-067: the page still renders when no hand has the field and shows the brain group first among the lanes", (() => { const t = render(evaluate([hand()], autoHands({ messages: [msg(30)] }, T), T, route), { markdown: true }); return t.includes("Owned by the brain") && t.indexOf("Owned by the brain") < t.indexOf("Needs the Mac lane") && !t.includes("Needs you (Dan)"); })()]);
+  for (const bad of ["true", "yes", 1, 0, null, []]) {
+    const eb = evaluate([hand({ physical: bad })], [], T, route), pg = render(eb, { markdown: true });
+    checks.push([`DR-067: a malformed physical ${JSON.stringify(bad)} is shown in BOTH groups, flagged, and counted once`, eb.open[0].group === "brain" && eb.open[0].alsoOwner === true && pg.includes("## Needs you (Dan) — 1") && pg.includes("— 1\n- **") && pg.match(/MALFORMED `physical`/g)?.length === 2 && pg.startsWith("# Raised hands — 1 open")]);
+  }
+  const esc2 = (x) => autoHands({ objective: { witnessed: true, escalations: [{ id: "e", clears: "owner", asks: "decide", since: ago(60), ...x }] } }, T);
+  const grp = (x) => { const a = esc2(x)[0]; return autoGroup(a); };
+  checks.push(["DR-067: an objective-owner escalation without `physical` is the brain's", grp({}).group === "brain" && esc2({})[0].clears === "owner"]);
+  checks.push(["DR-067: an objective-owner escalation with physical:true stays the owner's; malformed is shown to both", grp({ physical: true }).group === "owner" && grp({ physical: "x" }).alsoOwner === true]);
+  checks.push(["DR-067: an uncovered objective-owner hand renders under the brain heading", render(evaluate([], esc2({}), T, route), { markdown: true }).includes("## Owned by the brain")]);
   checks.push(["takenBy with no takenAt is incoherent", auditHands([hand({ takenBy: "x" })]).some((p) => p.includes("takenAt"))]);
   checks.push(["the owner's page carries the health line", render(evaluate([], [], T, route), { markdown: true }).includes("Hand-raising health:")]);
   // --warn: lenient on other people's clocks, never on the register's own integrity

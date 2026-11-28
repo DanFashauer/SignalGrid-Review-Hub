@@ -160,6 +160,9 @@ export function validateHand(h, roleIds) {
     if (!Array.isArray(h.covers)) out.push(`${file}: field "covers" must be a list of auto-hand ids like "mail:<message-id>"`);
     else for (const c of h.covers) { const why = coverProblem(c); if (why) out.push(`${file}: field "covers" — ${why}`); }
   }
+  // DR-067: `physical` is optional and only ever a boolean; anything else is named here (the page also shows such a
+  // hand to both the brain and the owner, so a bad value can never hide it).
+  if (h.physical !== undefined && typeof h.physical !== "boolean") out.push(`${file}: field "physical" must be true or false (DR-067), got ${JSON.stringify(h.physical)}`);
   // A future raisedAt ages as 0h forever, so it would sit inside every grace window and the stale-hand rule
   // would never judge it. (10 min of skew between hosts is not a future date.)
   if (typeof h.raisedAt === "string" && h.raisedAt.trim()) {
@@ -271,6 +274,9 @@ function selfTest() {
   t("lane-deliver runs the schema gate on a raise (pinned: deleting the line must turn this red)", readFileSync(join(dirname(fileURLToPath(import.meta.url)), "lane-deliver.mjs"), "utf8").includes('["scripts/check-raised-hands.mjs", "raised-hands schema"]'));
   t("validate: covers that is a string, not a list, is named", bad({ covers: "mail:abc" }, 'field "covers"'));
   t("validate: a covers entry with no kind prefix is named", bad({ covers: ["abc"] }, 'field "covers"'));
+  t("validate: physical as a string is named", bad({ physical: "yes" }, 'field "physical"'));
+  t("validate: physical as a number is named", bad({ physical: 1 }, 'field "physical"'));
+  t("validate: physical true and false are valid", validateHand({ ...good, physical: true }, roles).length === 0 && validateHand({ ...good, physical: false }, roles).length === 0);
   t("validate: a well-formed covers list is valid", validateHand({ ...good, covers: ["mail:abc"] }, roles).length === 0);
   t("validate: an unreadable file is named", validateHand({ __file: "x.json", __unreadable: "bad" }, roles)[0].startsWith("x.json:"));
   t("validate: ledger-wide, one bad hand among good ones is reported", validateLedger([good, { ...good, __file: "z.json", id: "z", status: "maybe" }], roles).length === 1);

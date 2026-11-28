@@ -24,15 +24,15 @@
       "action": "Read the failing check run's log, root-cause it on the PR's branch, push a fix with the full local gates run first (CLAUDE.md, 'Before you push'). A failure that is not the PR's own gets one comment naming the failing check and why."
     },
     "pr-idle": {
-      "responder": { "owner": true },
-      "alternates": [{ "lane": "cloud", "when": "the PR is the cloud lane's own and not owner-gated — land it under DR-037 (.claude/skills/landing-under-dr-037)" }],
+      "responder": { "lane": "cloud" },
+      "alternates": [{ "owner": true, "when": "only if landing it needs something physical (DR-067 rule 2)" }],
       "skills": ["owner-comms", "landing-under-dr-037"],
-      "action": "A green PR idle 48h is waiting on a merge decision. If DR-037 lets the cloud land it, land it. Otherwise it goes into the owner's ONE bundled message (owner-comms): the PR, what it does in one line, merge or close."
+      "action": "DR-067: the brain decides merge-or-close as the owner and the cloud lane lands it. A green PR idle 48h is waiting on that decision: land it under DR-037's conditions or close it, and write which and why on the PR. It goes to the owner only if landing it needs something physical (DR-067 rule 2)."
     },
     "owner": {
       "responder": { "owner": true },
       "skills": ["owner-comms"],
-      "action": "Never act for the owner. Put every open owner hand into one short bundled message (owner-comms): what is stuck, the one thing he needs to do, where. The hourly raised-hands issue already notifies him of NEW hands; the bundle is for hands he has not acted on in 48h (OVERDUE)."
+      "action": "DR-067 supersedes the next sentence for a hand not marked `physical: true`: the brain decides it as the owner and records why. For a `physical: true` hand: never act for the owner. Put every open owner hand into one short bundled message (owner-comms): what is stuck, the one thing he needs to do, where. The hourly raised-hands issue already notifies him of NEW hands; the bundle is for hands he has not acted on in 48h (OVERDUE)."
     },
     "capability-gap": {
       "responder": { "agent": "blocker-dispatcher" },
@@ -49,7 +49,7 @@
     "objective-owner": {
       "responder": { "owner": true },
       "skills": ["owner-comms"],
-      "action": "The objective loop (DR-056) raised an escalation only the owner can clear (`clears: owner` in docs/agent/objective-state.json) and it has stood past 48h. Never act for the owner and never edit the state file: put the escalation's ask into the ONE bundled owner message (owner-comms), in one line with the one thing he must decide. It is cleared when the loop re-derives without it, after his answer lands in the repo (for example the decision record the ask names)."
+      "action": "DR-067: the brain decides this as the owner unless the escalation is physical, and records why where he will see it; the sentences below apply only to a physical one. The objective loop (DR-056) raised an escalation only the owner can clear (`clears: owner` in docs/agent/objective-state.json) and it has stood past 48h. Never act for the owner and never edit the state file: put the escalation's ask into the ONE bundled owner message (owner-comms), in one line with the one thing he must decide. It is cleared when the loop re-derives without it, after his answer lands in the repo (for example the decision record the ask names)."
     },
     "mac-lane-red": {
       "responder": { "lane": "mac" },

@@ -92,12 +92,12 @@ test("a startingCommit that is not an ancestor of mainline refuses; an unverifia
 });
 
 test("control characters anywhere refuse, in values and in keys", () => {
-  for (const ch of ["\u0000", "\u001b", "‮", "​", " ", "️", "\u{e0041}", "­"]) {
+  for (const ch of ["\u0000", "\u001b", "\u{202e}", "\u{200b}", "\u{2028}", "\u{fe0f}", "\u{e0041}", "\u{ad}"]) {
     const v = mk(); v.binding.repository = `${REPO}${ch}`; refused(v, "control-characters");
     const k = mk(); k.binding[`x${ch}`] = 1; refused(k, "control-characters");
     const r = mk(); r.reason = `third-attempt${ch}`; refused(r, "control-characters");
   }
-  assert.equal(escapeControls("a‮b\u0000"), "a\\u{202e}b\\u{0}");
+  assert.equal(escapeControls("a\u{202e}b\u0000"), "a\\u{202e}b\\u{0}");
 });
 
 test("the validator is pure: same input, same answer, no mutation of the record", () => {

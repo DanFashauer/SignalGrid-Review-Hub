@@ -152,10 +152,10 @@ const a=process.argv.slice(2);fs.appendFileSync({json.dumps(str(self.git_log))},
 if(a[0]==='remote'&&a[1]==='get-url'&&a[2]==='origin'){{console.log('https://github.com/fixture/route.git');process.exit(0)}}
 if(a[0]==='push'){{const p=process.env.FIXTURE_EXPECT_RECEIPT;fs.appendFileSync({json.dumps(str(self.before_push))},JSON.stringify({{path:p??null,receipt:p&&fs.existsSync(p)?fs.readFileSync(p,'utf8'):null}})+'\\n')}}
 let r;const override={json.dumps(str(self.root / 'ref-response-override.json'))};
-if(a[0]==='ls-remote'&&fs.existsSync(override)){{const v=JSON.parse(fs.readFileSync(override,'utf8'));r={{status:v.status,signal:null,error:null,stdout:Buffer.from(v.stdout??''),stderr:Buffer.from(v.stderr??'')}}}}
+if(a[0]==='ls-remote'&&!a.includes('refs/heads/lane/merge-hold')&&fs.existsSync(override)){{const v=JSON.parse(fs.readFileSync(override,'utf8'));r={{status:v.status,signal:null,error:null,stdout:Buffer.from(v.stdout??''),stderr:Buffer.from(v.stderr??'')}}}}
 else r=spawnSync({json.dumps(GIT)},a,{{encoding:null,maxBuffer:16*1024*1024}});
 if(a[0]==='push')fs.appendFileSync({json.dumps(str(self.push_observed))},JSON.stringify({{args:a,status:r.status,signal:r.signal??null,error:r.error?.code??null,stdout:(r.stdout??Buffer.alloc(0)).toString('base64'),stderr:(r.stderr??Buffer.alloc(0)).toString('base64')}})+'\\n');
-if(a[0]==='ls-remote')fs.appendFileSync({json.dumps(str(self.ref_observed))},JSON.stringify({{args:a,status:r.status,signal:r.signal??null,error:r.error?.code??null,stdout:(r.stdout??Buffer.alloc(0)).toString('base64'),stderr:(r.stderr??Buffer.alloc(0)).toString('base64')}})+'\\n');
+if(a[0]==='ls-remote'&&!a.includes('refs/heads/lane/merge-hold'))fs.appendFileSync({json.dumps(str(self.ref_observed))},JSON.stringify({{args:a,status:r.status,signal:r.signal??null,error:r.error?.code??null,stdout:(r.stdout??Buffer.alloc(0)).toString('base64'),stderr:(r.stderr??Buffer.alloc(0)).toString('base64')}})+'\\n');
 if(r.stdout)process.stdout.write(r.stdout);if(r.stderr)process.stderr.write(r.stderr);process.exit(r.status??1);
 '''
         gh = f'''#!{NODE}
@@ -262,7 +262,7 @@ console.error('forbidden fixture gh mutation');process.exit(9);
             'no_replay': True, 'repair_only': True}
         diagnostic.update(changes or {})
         payload = self.root / 'typed-refusal-diagnostic.json'; payload.write_text(json.dumps(diagnostic))
-        wrapper = '#!/bin/sh\nif [ "$1" = scripts/lane-deliver.mjs ] && [ "$2" = readback ]; then\n'
+        wrapper = '#!/bin/sh\nif [ "$1" = ' + shlex.quote(str(self.repo / 'scripts/lane-deliver.mjs')) + ' ] && [ "$2" = readback ]; then\n'
         wrapper += ' exec ' + json.dumps(NODE) + ' ' + json.dumps(str(self.root / 'readback-protocol-seam.mjs')) + ' "$3"\nfi\nexec ' + json.dumps(NODE) + ' "$@"\n'
         path = self.bin / 'node'; path.write_text(wrapper); path.chmod(0o755)
         js = f'''import fs from 'node:fs';const a=process.argv.slice(2);fs.appendFileSync({json.dumps(str(self.protocol_calls))},JSON.stringify(a)+'\\n');
@@ -308,7 +308,7 @@ console.log({json.dumps(PREFIX)}+fs.readFileSync({json.dumps(str(payload))},'utf
         # tested queued-repair drain between those regions. DRY is reset below
         # before the actual heartbeat and its original refusal-hand assertions.
         script = self.root / 'actual-current-heartbeat.sh'
-        script.write_text('set -u\nREPO_ROOT=' + json.dumps(str(self.repo)) + '\nRECORD_DIR=' + json.dumps(str(self.records)) + '\n' +
+        script.write_text('set -u\nREPO_ROOT=' + json.dumps(str(self.repo)) + '\nEXECUTION_ROOT=' + json.dumps(str(self.repo)) + '\nRECORD_DIR=' + json.dumps(str(self.records)) + '\n' +
             'say(){ printf \'%s\\n\' "$1"; }\nDRY=1\n' + source[start:end] + '\n' +
             'DRY=0\nSTAMP=20261031T120000Z\nRESULT="new independent observation"\nQUIET_HEARTBEAT_MIN=120\n' +
             'HB_LAST_RESULT="$RECORD_DIR/.sg-last-heartbeat-result"\nHB_LAST_ATTEMPT="$RECORD_DIR/.sg-last-heartbeat-attempt"\nESTATE_RESULT="$RECORD_DIR/.sg-estate-result"\n' +

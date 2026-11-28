@@ -20,7 +20,7 @@ const VERSION = "1.5.8", PIN = "2db12a3caf9e702718fffd0593b99413a50edba5";
 const SPEC = `lightrag-hku @ git+https://github.com/HKUDS/LightRAG@${PIN}`;
 const FASTEMBED = "fastembed==0.8.0", MODEL = "BAAI/bge-small-en-v1.5", DIM = 384;
 const ROOT = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
-const DIR = resolve(process.env.LIGHTRAG_DIR ?? `${process.env.HOME}/signalgrid-lightrag/key-free`);
+const DIR = resolve(process.env.LIGHTRAG_DIR ?? `${process.env.HOME}/SignalGrid-Local-AI/signalgrid-lightrag/key-free`);
 // `CI` is set by every major provider; `GITHUB_ACTIONS` is belt-and-braces for this repo's workflows.
 const IN_CI = process.env.CI === "true" || process.env.CI === "1" || !!process.env.GITHUB_ACTIONS;
 const refuse = (why) => { console.error(`lightrag:install refused — ${why}`); process.exit(1); };

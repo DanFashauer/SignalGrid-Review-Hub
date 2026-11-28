@@ -4,6 +4,7 @@
 //   node scripts/check-raised-hands.mjs             VALIDATES every hand against the schema (exit 1 naming file + field), then the human report
 //   node scripts/check-raised-hands.mjs --json      machine-readable (loop:state + the mac tick read this)
 //   node scripts/check-raised-hands.mjs --self-test prove the routing + gap detection can fail
+//   --data-root <linked-worktree> selects current data for fixed runtime source; no action authority
 //
 // WHY THIS EXISTS
 // --------------
@@ -39,8 +40,22 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { AUTO_KINDS } from "./lib/raised-hand-kinds.mjs"; // the one list of auto-stall kinds a hand may cover
 import { isMainModule } from "./lib/is-main.mjs";
+import { runtimeContext } from "./lib/tick-runtime.mjs";
+import { tickStallTokens } from "./lib/tick-stall-probes.mjs";
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const sourceRepo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+let repo = sourceRepo;
+const dataIndex = process.argv.indexOf("--data-root");
+if (dataIndex !== -1) {
+  try {
+    if (process.argv.lastIndexOf("--data-root") !== dataIndex || !process.argv[dataIndex + 1] || process.argv[dataIndex + 1].startsWith("--")) throw Error("--data-root needs one linked directory");
+    // Read location only. The same physical common-dir/root separation used by
+    // the tick refuses aliases, alien repositories and source/data collisions.
+    repo = runtimeContext(sourceRepo, process.argv[dataIndex + 1]).workRoot;
+    if (!existsSync(join(repo, ".git"))) throw Error("existing linked data checkout required");
+    if (!existsSync(join(repo, ".git"))) throw Error("existing linked data checkout required");
+  } catch (error) { console.error(`check-raised-hands: REFUSED: ${error.message}`); process.exit(2); }
+}
 export const LEDGER = join(repo, "artifacts/raised-hands");
 const ROSTER = join(repo, "docs/agent/org-roster.json");
 const STALE_DAYS = 3; // an open raised hand older than this is overdue — reported louder.
@@ -278,6 +293,7 @@ function selfTest() {
     mkdirSync(join(tmp, "scripts/lib"), { recursive: true });
     copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "lib/raised-hand-kinds.mjs"), join(tmp, "scripts/lib/raised-hand-kinds.mjs"));
     copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "lib/is-main.mjs"), join(tmp, "scripts/lib/is-main.mjs"));
+    for (const name of ["tick-runtime.mjs", "scratch-git.mjs", "tick-stall-probes.mjs", "brain-activation-check.mjs"]) copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "lib", name), join(tmp, "scripts/lib", name));
     writeFileSync(join(tmp, "docs/agent/org-roster.json"), JSON.stringify({ roles: [{ id: "sre" }] }));
     const hp = join(tmp, "artifacts/raised-hands/h.json");
     const runMain = () => spawnSync("node", [join(tmp, "scripts/check-raised-hands.mjs")], { encoding: "utf8" });
@@ -326,7 +342,10 @@ function main() {
   // --tick-summary: one short line for the Mac tick's RESULT (empty when none open, so
   // the tick stays honestly silent). Never mistaken for "monitor did not run".
   if (argv.includes("--tick-summary")) {
-    if (s.open > 0) console.log(`raised-hands=${s.open}${s.gaps ? ` gaps=${s.gaps}` : ""}${s.stale ? ` overdue=${s.stale}` : ""}`);
+    // The same line also carries two read-only observations the tick cannot make itself: whether
+    // the brain-publication activation still matches its pinned files, and who else holds the host
+    // lock and for how long (scripts/lib/tick-stall-probes.mjs). Coarse fixed words only.
+    if (s.open > 0) console.log(`raised-hands=${s.open}${s.gaps ? ` gaps=${s.gaps}` : ""}${s.stale ? ` overdue=${s.stale}` : ""} ${tickStallTokens({ repoRoot: sourceRepo, now: Date.now() })}`);
     return;
   }
 

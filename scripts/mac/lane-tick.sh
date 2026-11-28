@@ -23,20 +23,20 @@
 #      has SEEN the mail — runs from this tick, unattended.
 #
 # WHAT ONE TICK DOES, in order, each step reporting itself:
-#   a. fetch --prune; never touch a DIRTY checkout or one parked on another branch
+#   a. fetch --prune in the separate mutable worktree; never update executable source
 #      (a person's work is never pulled over) — since 2026-09-12 the tick then runs
 #      from its OWN detached worktree (SIGNALGRID_TICK_WORKTREE, default a sibling
 #      directory `<repo>.tick`) at origin/SignalGrid_Alpha, so a person's checkout
 #      never stops the unattended work; before that it heartbeat "skipped" every 5
 #      minutes for as long as the checkout stayed parked (an hour and a half on
 #      2026-09-11/12, with a landing branch checked out);
-#   b. on SignalGrid_Alpha (the only branch it drives): fast-forward, install
+#   b. move the mutable detached worktree to origin/SignalGrid_Alpha; install
 #      deps only if the lockfile moved (resume-lane.sh's stamp);
 #   c. run every PENDING sim request (`pnpm run sim:run-requests`) — results land
 #      in artifacts/sim-results/ with provenance;
 #   d. commit + push any new results on a `mac/tick-<stamp>` branch (the cloud
 #      steward opens the PR within the hour; if `gh` is on PATH the PR is opened
-#      here) and return the checkout to SignalGrid_Alpha;
+#      here) and return the mutable worktree to origin/SignalGrid_Alpha;
 #   e. HEARTBEAT on a changed outcome or the keepalive through `lane:deliver` — so "the Mac
 #      ran and had nothing to do" is distinguishable from "the Mac never ran",
 #      and the cloud steward escalates to the owner when this stops arriving.
@@ -69,11 +69,24 @@ PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.nvm/current/bin:$HOME/Librar
 # `needsEnv`). launchd's plist carries PATH and HOME only (install-launchd.sh), so derive it
 # from the sibling checkout when that exists — never invent one: absent stays absent, and
 # the objective loop then ESCALATES instead of queuing a request nobody can run (DR-056).
-if [ -z "${SIGNALGRID_MCP_PATH:-}" ] && [ -f "$REPO_ROOT/../signalgrid-mcp/pyproject.toml" ]; then
-  SIGNALGRID_MCP_PATH="$(cd "$REPO_ROOT/../signalgrid-mcp" && pwd)"
+
+export PATH
+
+# BEGIN TICK RUNTIME ROOTS
+# This selects locations, never publication authority. Every linked runtime keeps
+# the same common-dir state; source execution never follows the mutable worktree.
+EXECUTION_ROOT="$REPO_ROOT"
+_runtime_roots="$(node "$EXECUTION_ROOT/scripts/lib/tick-runtime.mjs" context "$EXECUTION_ROOT" "${SIGNALGRID_TICK_WORKTREE:-}")" || exit 1
+CANONICAL_ROOT="$(printf '%s\n' "$_runtime_roots" | sed -n '2p')"
+TICK_WT="$(printf '%s\n' "$_runtime_roots" | sed -n '3p')"
+TICK_RUNTIME_KIND="$(printf '%s\n' "$_runtime_roots" | sed -n '4p')"
+# END TICK RUNTIME ROOTS
+
+# Preserve the original external sibling lookup across versioned source roots.
+if [ -z "${SIGNALGRID_MCP_PATH:-}" ] && [ -f "$CANONICAL_ROOT/../signalgrid-mcp/pyproject.toml" ]; then
+  SIGNALGRID_MCP_PATH="$(cd "$CANONICAL_ROOT/../signalgrid-mcp" && pwd)"
   export SIGNALGRID_MCP_PATH
 fi
-export PATH
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 LOG_PREFIX="lane-tick $STAMP"
@@ -82,7 +95,10 @@ say() { printf '%s  %s\n' "$LOG_PREFIX" "$1"; }
 # Resolve once before use_tick_worktree can change cwd. `ensure` initializes a store only
 # when both its directory and marker are absent; a damaged or marker-less store holds
 # and the error names its path. Nothing is renamed or reset automatically.
-RECORD_DIR="$(node "$REPO_ROOT/scripts/lib/lane-attempt-store.mjs" ensure "$REPO_ROOT")" || exit 1
+_record_mode=ensure
+# A runtime upgrade must find the original journal, not initialize a new history.
+[ "$TICK_RUNTIME_KIND" != versioned ] || _record_mode=path
+RECORD_DIR="$(node "$EXECUTION_ROOT/scripts/lib/lane-attempt-store.mjs" "$_record_mode" "$EXECUTION_ROOT")" || exit 1
 
 # ── one tick at a time ───────────────────────────────────────────────────────
 # BEGIN OWNED TICK GUARD
@@ -271,7 +287,13 @@ RESULT="quiet"
 # does not become a second, divergent notion of which lane you are.
 LANE_SELF="${SIGNALGRID_LANE:-mac}"
 append_unread_state() {
-  _u="$(node scripts/check-lane-messages.mjs --unread-summary "$LANE_SELF" 2>/dev/null || true)"
+  # context permits absent WORK only for creation. A failed creation heartbeat
+  # must not let the mailbox reader interpret that absent directory as no mail.
+  if ! _mailbox_root="$(node "$EXECUTION_ROOT/scripts/lib/tick-runtime.mjs" existing-work "$EXECUTION_ROOT" "$TICK_WT" 2>/dev/null)"; then
+    RESULT="$RESULT; mailbox UNREADABLE"
+    return
+  fi
+  _u="$(SIGNALGRID_LANE_REPO="$_mailbox_root" node "$EXECUTION_ROOT/scripts/check-lane-messages.mjs" --unread-summary "$LANE_SELF" 2>/dev/null || true)"
   case "$_u" in
     unread=0) : ;;                                    # genuinely empty; silence is honest here
     unread=*) RESULT="$RESULT; $_u to $LANE_SELF" ;;  # e.g. "quiet; unread=5 oldest=3d to mac"
@@ -282,10 +304,27 @@ append_unread_state() {
 # Fold any OPEN raised hands (DR-054) into the heartbeat, so the unattended lane surfaces
 # a blocker the same way it surfaces unread mail — never lost between sessions.
 append_raised_hands_state() {
-  _rh="$(node scripts/check-raised-hands.mjs --tick-summary 2>/dev/null || true)"
+  if ! _rh="$(node "$EXECUTION_ROOT/scripts/check-raised-hands.mjs" --data-root "$TICK_WT" --tick-summary 2>/dev/null)"; then
+    RESULT="$RESULT; raised hands UNREADABLE"
+    return
+  fi
   case "$_rh" in
-    "") : ;;                                   # none open, or monitor silent; loop:state catches a run failure
+    "") : ;;                                   # monitor succeeded: none open
     raised-hands=*) RESULT="$RESULT; $_rh" ;;  # e.g. "quiet; raised-hands=2 gaps=1"
+  esac
+}
+
+# Fold the host's memory state into the heartbeat (owner, 2026-11-22: the Mac locked up and
+# Chrome kept relaunching a dashboard while local builds stopped as "model call failed").
+# A starved host is now a stated reason the steward can read from the heartbeat FILE. The
+# verdict is always printed: "host=unknown" when memory cannot be read, never silence.
+# --tick-summary is coarse (verdict + named causes, no figures) so the throttle on an
+# identical result still holds: an exact free-memory % would change every tick.
+append_host_health_state() {
+  _hh="$(node "$EXECUTION_ROOT/scripts/mac/host-health.mjs" --tick-summary 2>/dev/null)"
+  case "$_hh" in
+    host=*) RESULT="$RESULT; $_hh" ;;
+    *) RESULT="$RESULT; host=unknown (host-health.mjs gave no reading)" ;;
   esac
 }
 
@@ -293,13 +332,14 @@ heartbeat() {
   if [ -n "${TICK_RECOVERED:-}" ]; then RESULT="$RESULT; recovered: $TICK_RECOVERED"; fi
   # A cause refused past its retry cap is held; say so on every heartbeat (DR-054).
   # A cap whose cause later succeeded is cleared (kept as .capped-cleared-<k>).
-  if _hb_caps="$(node scripts/lib/lane-attempt-store.mjs capped "$(pwd -P)" "$RECORD_DIR" 2>/dev/null)"; then
+  if _hb_caps="$(node "$EXECUTION_ROOT/scripts/lib/lane-attempt-store.mjs" capped "$EXECUTION_ROOT" "$RECORD_DIR" 2>/dev/null)"; then
     [ -z "$_hb_caps" ] || RESULT="$RESULT; $_hb_caps"
   else
     RESULT="$RESULT; refused causes UNREADABLE"
   fi
   append_unread_state
   append_raised_hands_state
+  append_host_health_state
   # Retain an estate failure until a later actual success. Successful PR counts
   # stay in the private log; their hourly churn is not a changed heartbeat outcome.
   if [ -e "$ESTATE_RESULT" ] || [ -L "$ESTATE_RESULT" ]; then
@@ -315,9 +355,9 @@ heartbeat() {
     say "RAISED HAND: $1; READBACK ONLY, no submission (see docs/LANE_COORDINATION.md, held deliveries)"
     local _hb_repair_attempt="${2:-${_hb_previous:-}}" _hb_repair_request _hb_repair_root
     if [[ "$_hb_repair_attempt" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]]; then
-      _hb_repair_root="$(pwd -P)" || return 1
-      if _hb_repair_request="$(node scripts/lib/lane-repair.mjs request "$_hb_repair_root" heartbeat "$RECORD_DIR/.sg-heartbeat-${_hb_repair_attempt}")"; then
-        node scripts/lib/lane-repair.mjs notify "$_hb_repair_root" "$_hb_repair_request" "${TICK_OWNER_TOKEN:-}" "$$" ||
+      _hb_repair_root="$EXECUTION_ROOT"
+      if _hb_repair_request="$(node "$EXECUTION_ROOT/scripts/lib/lane-repair.mjs" request "$_hb_repair_root" heartbeat "$RECORD_DIR/.sg-heartbeat-${_hb_repair_attempt}")"; then
+        node "$EXECUTION_ROOT/scripts/lib/lane-repair.mjs" notify "$_hb_repair_root" "$_hb_repair_request" "${TICK_OWNER_TOKEN:-}" "$$" ||
           say "RAISED HAND: distinct repair notice unconfirmed; its original intent remains consumed"
       else
         say "RAISED HAND: original repair DATA unavailable; evidence retained without a new delivery"
@@ -328,11 +368,11 @@ heartbeat() {
   # A pending PR or a source-bound refused original push may need Cloud repair.
   # One DIFFERENT hand only; never resend/requeue/close the original heartbeat.
   _hb_pending_hand() {
-    node - "$_hb_submission" "$1" "$RECORD_DIR" "$_hb_previous" "${TICK_LOCK_ROOT:-}" "${TICK_OWNER_TOKEN:-}" "$$" <<'JS'
+    node - "$_hb_submission" "$1" "$RECORD_DIR" "$_hb_previous" "${TICK_LOCK_ROOT:-}" "${TICK_OWNER_TOKEN:-}" "$$" "$EXECUTION_ROOT" <<'JS'
   const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
   const { spawnSync } = require("node:child_process");
-  const [originalPath, output, records, attempt, guardRoot, guardToken, shellPid] = process.argv.slice(2);
-  const repo = process.cwd(); // same producing checkout as the original readback
+  const [originalPath, output, records, attempt, guardRoot, guardToken, shellPid, repo] = process.argv.slice(2);
+  // The state stays in the original common directory; consumers use fixed source.
   const sha = raw => crypto.createHash("sha256").update(raw).digest("hex");
   const own = st => st.isFile() && st.nlink === 1 && (typeof process.getuid !== "function" || st.uid === process.getuid());
   function read(file) {
@@ -363,6 +403,9 @@ heartbeat() {
     const text = lines[0].slice(prefix.length), observed = JSON.parse(text);
     const keys = refused ? ["version", "kind", "repository", "target", "original_head", "base", "receipt_sha256", "push_result_sha256", "ref_readback_sha256", "remote_ref_state", "remote_oid", "producer_head", "producer_source_sha256", "original_push_exit", "publication_state", "no_replay", "repair_only"] :
       ["version", "repository", "target", "original_head", "receipt_sha256", "pr_number", "base", "pr_head", "created_at", "observed_at", "age_seconds", "merge_state", "check_state", "auto_merge_requested"];
+    // A steward-pending delivery (never self-armed; lane-deliver only emits the key
+    // with positive push evidence) adds exactly one key, and only on a pending line.
+    if (!refused && observed && typeof observed === "object" && Object.prototype.hasOwnProperty.call(observed, "steward_pending")) keys.push("steward_pending");
     const literalKeys = [...text.matchAll(/(?:^|[,{])\s*"([A-Za-z_][A-Za-z_0-9]*)"\s*:/g)].map(match => match[1]);
     if (!observed || typeof observed !== "object" || Array.isArray(observed) ||
         Object.keys(observed).sort().join("\n") !== [...keys].sort().join("\n") ||
@@ -414,7 +457,10 @@ heartbeat() {
         !Number.isFinite(created) || !Number.isFinite(at) || created > at || at > Date.now() || Date.now() - at > 300000 ||
         !Number.isInteger(observed.age_seconds) || observed.age_seconds < 0 || observed.age_seconds !== Math.floor((at - created) / 1000) ||
         !["BEHIND", "BLOCKED", "CLEAN", "DIRTY", "DRAFT", "HAS_HOOKS", "UNKNOWN", "UNSTABLE"].includes(observed.merge_state) ||
-        !["failed", "pending", "success", "unknown"].includes(observed.check_state) || observed.auto_merge_requested !== true) throw Error("pending metadata missing, stale or foreign");
+        !["failed", "pending", "success", "unknown"].includes(observed.check_state) ||
+        ("steward_pending" in observed
+          ? observed.steward_pending !== true || original.steward_pending !== true || observed.auto_merge_requested !== false
+          : observed.auto_merge_requested !== true)) throw Error("pending metadata missing, stale or foreign");
     reason = observed.check_state === "failed" ? "terminal failed check" : observed.age_seconds >= 3600 ? "pending at least one hour" : null;
     }
     if (!reason) { console.log("pending heartbeat metadata is current; no new notification needed"); process.exit(0); }
@@ -443,11 +489,21 @@ heartbeat() {
       push_result_sha256: observed.push_result_sha256, store: { dev: store.dev, ino: store.ino } } :
       { version: 1, kind: "pending-heartbeat-notification", attempt, receipt_sha256: sha(raw), repository: original.repository,
       target: original.target, original_head: original.head, pr_number: observed.pr_number, store: { dev: store.dev, ino: store.ino } };
+    // A PERSISTED intent's store identity is compared reboot-tolerantly (same inode, valid
+    // device numbers that may differ after a reboot), like every other persisted record.
+    // Every other binding field stays exact; the live owner checks above stay strict.
+    function sameNotificationBinding(prior, current) {
+      if (!prior || typeof prior !== "object" || Array.isArray(prior)) return false;
+      const { store: ps, ...pr } = prior, { store: cs, ...cr } = current;
+      const ok = (n) => Number.isSafeInteger(n) && n >= 0;
+      return JSON.stringify(pr) === JSON.stringify(cr) && !!ps && typeof ps === "object" && !Array.isArray(ps) &&
+        Object.keys(ps).sort().join() === "dev,ino" && [ps.dev, ps.ino, cs.dev, cs.ino].every(ok) && ps.ino === cs.ino;
+    }
     let retryOf = null;
     if (typeof resumeArchivals === "function") resumeArchivals(records); // finish an interrupted notice archival first
     if (Object.values(files).some(exists)) {
       const prior = JSON.parse(read(files.intent).toString("utf8"));
-      if (JSON.stringify(prior.binding) !== JSON.stringify(binding)) throw Error("notification intent binding differs");
+      if (!sameNotificationBinding(prior.binding, binding)) throw Error("notification intent binding differs");
       read(files.ops); read(files.output);
       const terminal = JSON.parse(read(files.terminal).toString("utf8"));
       if (!Number.isInteger(terminal.status) || terminal.status < 0 || terminal.status > 255 || terminal.signal !== null || terminal.error !== null) throw Error("notification parent terminal unknown");
@@ -510,7 +566,7 @@ JS
     # Follow refused/<name>.retried to the newest successor first: a tick that died
     # after preparing a resend (its .log written) but before moving the pointer left
     # the pointer on the predecessor; the readback rule applies to that successor.
-    _hb_head="$(node scripts/lib/lane-attempt-store.mjs retry-head "$(pwd -P)" "$RECORD_DIR" ".sg-heartbeat-${_hb_previous}" 2>/dev/null)" || _hb_head=""
+    _hb_head="$(node "$EXECUTION_ROOT/scripts/lib/lane-attempt-store.mjs" retry-head "$EXECUTION_ROOT" "$RECORD_DIR" ".sg-heartbeat-${_hb_previous}" 2>/dev/null)" || _hb_head=""
     case "${_hb_head#.sg-heartbeat-}" in
       "$_hb_previous"|"") ;;
       *) if [[ "${_hb_head#.sg-heartbeat-}" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]]; then _hb_previous="${_hb_head#.sg-heartbeat-}"; else _hb_hold "heartbeat retry chain names an unknown attempt"; return 1; fi
@@ -532,13 +588,13 @@ JS
     if [ -f "$_hb_previous_log" ] && [ ! -L "$_hb_previous_log" ] && [ ! -L "$_hb_previous_exit" ] && [ ! -L "$_hb_previous_receipt" ]; then
       case "$_hb_previous_status" in
         ""|1|2)
-          _hb_retry="$(node scripts/lib/lane-attempt-store.mjs retry-refused "$(pwd -P)" "$RECORD_DIR" ".sg-heartbeat-${_hb_previous}" "${_hb_previous_status:-none}" ".sg-heartbeat-${_hb_attempt}" 2>/dev/null)" || _hb_retry=""
+          _hb_retry="$(node "$EXECUTION_ROOT/scripts/lib/lane-attempt-store.mjs" retry-refused "$EXECUTION_ROOT" "$RECORD_DIR" ".sg-heartbeat-${_hb_previous}" "${_hb_previous_status:-none}" ".sg-heartbeat-${_hb_attempt}" 2>/dev/null)" || _hb_retry=""
           case "$_hb_retry" in *'"successor"'*) ;; *) _hb_retry="" ;; esac ;;
       esac
     fi
     # Killed after its push (receipt names a ref now on origin): read it back like exit 3.
     if [ -z "$_hb_retry" ] && [ -z "$_hb_previous_status" ] && [ -f "$_hb_previous_receipt" ] &&
-       case "$(node scripts/lib/lane-attempt-store.mjs refused-disposition "$(pwd -P)" "$_hb_previous_receipt" 2>/dev/null)" in published|landed) true ;; *) false ;; esac; then
+       case "$(node "$EXECUTION_ROOT/scripts/lib/lane-attempt-store.mjs" refused-disposition "$EXECUTION_ROOT" "$_hb_previous_receipt" 2>/dev/null)" in published|landed) true ;; *) false ;; esac; then
       _hb_previous_status=3
     fi
   fi
@@ -577,7 +633,7 @@ JS
   # refresh only after a second GET shows the head moved; any doubt touches
   # nothing. Its outcome is logged and never fails or delays the tick.
   if [ -n "$_hb_submission" ] && [ "$_hb_previous_status" = "0" ]; then
-    _hb_refresh="$(node scripts/lane-heartbeat-refresh.mjs "$_hb_submission" 2>&1)"
+    _hb_refresh="$(node "$EXECUTION_ROOT/scripts/lane-heartbeat-refresh.mjs" "$_hb_submission" 2>&1)"
     say "${_hb_refresh:-heartbeat-refresh: no output}"
   fi
   # Throttle a result IDENTICAL to the last attempted one ("quiet" again, the same
@@ -600,7 +656,7 @@ JS
     # heartbeat was sent. Output goes to a file and is read back.
     _hb_readback_file="$(mktemp "${TMPDIR:-/tmp}/sg-hb-readback.XXXXXX" 2>/dev/null)" || _hb_readback_file=""
     if [ -n "$_hb_readback_file" ]; then
-      node scripts/lane-deliver.mjs readback "$_hb_submission" --pending-cadence "${TICK_OWNER_TOKEN:-}" "$$" >"$_hb_readback_file" 2>&1
+      node "$EXECUTION_ROOT/scripts/lane-deliver.mjs" readback "$_hb_submission" --pending-cadence "${TICK_OWNER_TOKEN:-}" "$$" >"$_hb_readback_file" 2>&1
       _hb_readback_exit=$?
       _hb_readback="$(cat "$_hb_readback_file" 2>/dev/null)"; rm -f "$_hb_readback_file"
     else
@@ -634,7 +690,7 @@ JS
   if ! tick_record prepare "$_hb_log" "$_hb_attempt" "$RESULT" "$HB_LAST_ATTEMPT" "$HB_LAST_RESULT" ${_hb_retry:+"$_hb_retry"}; then
     say "WARN could not preserve heartbeat intent; no submission"; return 1
   fi
-  if node scripts/lane-deliver.mjs heartbeat mac-lane-tick "$RESULT" --no-wake --receipt "$RECORD_DIR/.sg-heartbeat-${_hb_attempt}.submission.json" >>"$_hb_log" 2>&1; then
+  if node "$EXECUTION_ROOT/scripts/lane-deliver.mjs" heartbeat mac-lane-tick "$RESULT" --no-wake --receipt "$RECORD_DIR/.sg-heartbeat-${_hb_attempt}.submission.json" >>"$_hb_log" 2>&1; then
     _hb_exit=0
   else
     _hb_exit=$?
@@ -650,12 +706,12 @@ JS
   fi
 }
 
-# ── the tick's own worktree, for when a person holds the main checkout ────────
+# ── the tick's own worktree, separate from every executable source version ────────
 # DETACHED at origin/SignalGrid_Alpha on purpose: a worktree that held the branch
 # would make `git checkout SignalGrid_Alpha` in the main checkout refuse ("already
 # checked out at …"), which is the person's next move after parking. Nothing here
 # is pushed from a branch except the mac/tick-<stamp> result branches (step d).
-TICK_WT="${SIGNALGRID_TICK_WORKTREE:-$REPO_ROOT/../$(basename "$REPO_ROOT").tick}"
+# TICK_WT was derived from the canonical main worktree, not a version path.
 IN_TICK_WT=0
 use_tick_worktree() {
   why="$1"
@@ -674,6 +730,7 @@ use_tick_worktree() {
     heartbeat
     exit 0
   fi
+  node "$EXECUTION_ROOT/scripts/lib/tick-runtime.mjs" context "$EXECUTION_ROOT" "$TICK_WT" >/dev/null || exit 1
   if [ -n "$(git status --porcelain)" ]; then
     RESULT="skipped: $why; and the tick worktree at $TICK_WT is dirty too (a person's work; not touching it)"
     say "$RESULT"
@@ -696,6 +753,8 @@ sg_run_bounded() {
     alarm $limit; waitpid($pid, 0); my $status = $?; alarm 0;
     exit(($status & 127) ? 128 + ($status & 127) : $status >> 8);' "$@"
 }
+use_tick_worktree "separate mutable tick worktree; executable source remains fixed"
+
 # 8<&-: the tick guard (FD8) never leaks into git, ssh or credential helpers.
 if ! sg_run_bounded "${SIGNALGRID_TICK_FETCH_TIMEOUT_SEC:-120}" git fetch origin --prune >/dev/null 2>&1 8<&-; then
   RESULT="skipped: origin unreachable (offline?)"
@@ -703,36 +762,19 @@ if ! sg_run_bounded "${SIGNALGRID_TICK_FETCH_TIMEOUT_SEC:-120}" git fetch origin
   heartbeat
   exit 0
 fi
-if [ -n "$(git status --porcelain)" ]; then
-  use_tick_worktree "checkout dirty (a person's uncommitted work; not touching it)"
-else
-  BRANCH="$(git rev-parse --abbrev-ref HEAD)"
-  if [ "$BRANCH" != "SignalGrid_Alpha" ]; then
-    use_tick_worktree "checkout on $BRANCH, not SignalGrid_Alpha (a person is mid-work; leaving it)"
-  fi
-fi
 
 # ── b. fast-forward + deps only when the lockfile moved ──────────────────────
 if ! git merge-base --is-ancestor origin/SignalGrid_Alpha HEAD 2>/dev/null; then
-  if [ "$IN_TICK_WT" = "1" ]; then
-    # Detached: move to origin's tip directly (no branch to fast-forward).
-    if git checkout -q --detach origin/SignalGrid_Alpha; then
-      say "tick worktree moved to origin/SignalGrid_Alpha $(git rev-parse --short HEAD)"
-    else
-      RESULT="failed: the tick worktree could not move to origin/SignalGrid_Alpha"
-      say "$RESULT"
-      heartbeat
-      exit 1
-    fi
-  elif git pull -q --ff-only origin SignalGrid_Alpha; then
-    say "fast-forwarded SignalGrid_Alpha to $(git rev-parse --short HEAD)"
+  if git checkout -q --detach origin/SignalGrid_Alpha; then
+    say "tick worktree moved to origin/SignalGrid_Alpha $(git rev-parse --short HEAD)"
   else
-    RESULT="skipped: SignalGrid_Alpha diverged from origin; resolve by hand (docs/LANE_COORDINATION.md)"
+    RESULT="failed: the tick worktree could not move to origin/SignalGrid_Alpha"
     say "$RESULT"
     heartbeat
-    exit 0
+    exit 1
   fi
 fi
+
 if ! command -v pnpm >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
   RESULT="skipped: pnpm/node not on PATH for launchd (edit PATH at the top of scripts/mac/lane-tick.sh)"
   say "$RESULT"
@@ -756,8 +798,8 @@ if [ "$DRY" = "0" ]; then
   _verify_cache="$HOME/Library/Caches/signalgrid"
   mkdir -p "$_verify_cache" || { SG_VERIFY_LOCK_REASON="host verification cache unavailable"; defer_host_verification; exit 1; }
   _verify_helper="$(mktemp "$_verify_cache/host-verification.XXXXXX")" || { SG_VERIFY_LOCK_REASON="host verification reader unavailable"; defer_host_verification; exit 1; }
-  _verify_sha="$(git rev-parse origin/SignalGrid_Alpha)"
-  if ! git show "$_verify_sha:scripts/mac/host-verification-lock.sh" > "$_verify_helper"; then
+  _verify_sha="$(git -C "$EXECUTION_ROOT" rev-parse HEAD)"
+  if ! git -C "$EXECUTION_ROOT" show "$_verify_sha:scripts/mac/host-verification-lock.sh" > "$_verify_helper"; then
     rm -f "$_verify_helper"; SG_VERIFY_LOCK_REASON="mainline host verification helper unavailable"; defer_host_verification; exit 1
   fi
   # The digest of the helper this tick actually sources. The publication step requires it to equal the
@@ -767,7 +809,34 @@ if [ "$DRY" = "0" ]; then
   # shellcheck source=/dev/null
   . "$_verify_helper" || { rm -f "$_verify_helper"; SG_VERIFY_LOCK_REASON="mainline host verification helper could not load"; defer_host_verification; exit 1; }
   rm -f "$_verify_helper"
-  if ! sg_host_verify_acquire "$HOME/Library/Caches/signalgrid/host-verification.lock"; then
+  # Bounded ordinary admission, the same helper call publication uses: build-tick.sh takes this lock
+  # on the same 300 s launchd interval, so a single attempt can lose to a chain that frees it later.
+  # The holder is the local brain's read-only audits, held for a whole model call. Measured on the Mac,
+  # 2026-11-27, over the last 32 audits: completion spacing min 92 s / median 134 s / max 313 s with a
+  # 28 s gap between audits, and the single attempt was deferred on 71-89% of ticks per day.
+  # 240 s covers the median with wide margin and most of the spread. Not 330: longer than the 300 s
+  # period. Not 180: covers the median but little of the tail. Overlap is not a concern at 240 s:
+  # launchd does not start a job that is still running and the tick guard (FD 8) makes a second
+  # tick exit without work. Only "held by another chain" is waited on. The bound is fixed and checked
+  # here (1-240 s, the helper's ceiling): a bad value defers without any attempt rather than waiting
+  # forever or silently becoming a single attempt. A sourced helper without the bounded function (or
+  # with an older, lower ceiling) also defers; there is no fallback admission. Once acquired, the lock
+  # is held exactly as long as before.
+  SIM_ADMISSION_WAIT_SEC=240
+  case "$SIM_ADMISSION_WAIT_SEC" in
+    [1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-3][0-9]|240) _sim_bound_ok=1 ;;
+    *) _sim_bound_ok=0 ;;
+  esac
+  if [ "$_sim_bound_ok" != "1" ]; then
+    SG_VERIFY_LOCK_REASON="invalid sim admission bound"; _sim_admitted=0
+  elif ! declare -F sg_host_verify_acquire_bounded >/dev/null; then
+    SG_VERIFY_LOCK_REASON="mainline host verification helper has no bounded admission"; _sim_admitted=0
+  elif sg_host_verify_acquire_bounded "$HOME/Library/Caches/signalgrid/host-verification.lock" "$SIM_ADMISSION_WAIT_SEC"; then
+    _sim_admitted=1
+  else
+    _sim_admitted=0
+  fi
+  if [ "$_sim_admitted" != "1" ]; then
     RESULT="deferred: $SG_VERIFY_LOCK_REASON; sim requests and objective evaluation not run"
     say "$RESULT"
     SIM_HOST_DEFERRED=1
@@ -813,6 +882,7 @@ if [ "$PLAN_STATUS" != "0" ] || ! printf '%s\n' "$PLAN_OUT" | grep -q '^--plan: 
 fi
 PENDING="$(printf '%s\n' "$PLAN_OUT" | grep -c '^  PENDING')"
 PENDING="${PENDING:-0}"
+SIM_RESULT="sim: no pending requests"
 if [ "$PENDING" = "0" ]; then
   say "no pending sim requests"
 else
@@ -820,17 +890,31 @@ else
   if [ "$DRY" = "1" ]; then
     say "dry-run: would pnpm run sim:run-requests"
   else
-    # A per-operation FAILURE writes a result with its status recorded — but a runner
-    # CRASH (a malformed request, a write error) writes NOTHING. Those two exit-1 cases
-    # were indistinguishable while stderr was thrown away, and the else-branch claimed
-    # "recorded in the results" even on the crash. Keep stderr (drop the inner 2>&1) so
-    # the trace reaches the launchd log, and let step d's `git status` on the results dir
-    # be the honest test of whether any result actually landed. (DR-054.)
-    if pnpm run sim:run-requests >/dev/null; then
-      say "sim requests ran"
-    else
-      say "sim requests exited non-zero — see stderr in the log; whether any result landed is decided in step d"
+    # Preserve the actual runner roster and exit. A safe host deferral exits 0
+    # without running/writing anything; the earlier plan is not an execution receipt.
+    RUN_OUT="$(pnpm run sim:run-requests)"
+    RUN_STATUS=$?
+    printf '%s\n' "$RUN_OUT" | while IFS= read -r _l; do say "  $_l"; done
+    SIM_RESULT="$(printf '%s\n' "$RUN_OUT" | node -e '
+const lines = require("node:fs").readFileSync(0, "utf8").split("\n").filter(l => l.startsWith("--outcomes: "));
+try {
+  if (lines.length !== 1) throw Error("missing or duplicate summary");
+  const s = JSON.parse(lines[0].slice("--outcomes: ".length));
+  const counts = ["considered", "executed", "deferred", "notRun", "failed"];
+  const keys = ["schema", ...counts].sort();
+  if (Object.keys(s).sort().join() !== keys.join() || s.schema !== "signalgrid-sim-request-outcomes/v1" ||
+      !counts.every(k => Number.isSafeInteger(s[k]) && s[k] >= 0) ||
+      s.executed + s.deferred + s.notRun !== s.considered || s.failed > s.executed + s.notRun ||
+      process.argv[1] !== String(s.failed > 0 ? 1 : 0)) throw Error("invalid counts or exit");
+  console.log(`sim: executed operations in ${s.executed} request(s); deferred ${s.deferred}; not run ${s.notRun}; failed ${s.failed}`);
+} catch {
+  process.exitCode = 1;
+}
+' "$RUN_STATUS")"
+    if [ "$?" != "0" ]; then
+      SIM_RESULT="sim-request outcome UNKNOWN (runner exit $RUN_STATUS; missing or invalid summary); planned $PENDING — see run log, no execution count inferred"
     fi
+    say "$SIM_RESULT"
   fi
 fi
 
@@ -846,7 +930,7 @@ if [ "$DRY" = "1" ]; then
   say "dry-run: would node scripts/objective-loop.mjs --write --deliver"
   LOOP_VERDICT="dry-run"
 else
-  LOOP_OUT="$(node scripts/objective-loop.mjs --write --deliver 2>&1)"
+  LOOP_OUT="$(node "$EXECUTION_ROOT/scripts/objective-loop.mjs" --write --deliver --work-root "$TICK_WT" 2>&1)"
   LOOP_STATUS=$?
   # Select the summary by its PREFIX, never by position: a node warning on stderr would
   # otherwise become the verdict in the commit message and the heartbeat.
@@ -892,15 +976,15 @@ if [ -n "$(git status --porcelain -- artifacts/sim-results artifacts/live-eviden
       && { node scripts/check-surface-review-coverage.mjs --write >/dev/null 2>&1 \
            || say "WARN could not re-derive docs/agent/SURFACE_REVIEW_COVERAGE.md — the PR will fail the coverage gate until it is"; } \
       && git add docs/agent/SURFACE_REVIEW_COVERAGE.md 2>/dev/null \
-      && git commit -q -m "Mac tick $STAMP: sim results ($PENDING request(s)); objective loop: $LOOP_VERDICT" \
+      && git commit -q -m "Mac tick $STAMP: sim outcomes; objective loop: $LOOP_VERDICT" \
       && git push -q -u origin "$TICK_BRANCH"; then
       say "pushed $TICK_BRANCH (the cloud steward opens its PR within the hour)"
-      RESULT="acted: ran $PENDING sim request(s); results on $TICK_BRANCH"
+      RESULT="$SIM_RESULT; changes on $TICK_BRANCH"
       if command -v gh >/dev/null 2>&1; then
         gh pr create --base SignalGrid_Alpha --head "$TICK_BRANCH" --fill >/dev/null 2>&1 && say "opened the PR for $TICK_BRANCH"
       fi
     else
-      RESULT="failed: ran $PENDING sim request(s) and produced results, but the $TICK_BRANCH commit/push chain broke — the cloud lane CANNOT see them; they are still in this checkout"
+      RESULT="failed: $SIM_RESULT; the $TICK_BRANCH commit/push chain broke — the cloud lane CANNOT see the changes; they are still in this checkout"
       say "$RESULT"
       # The loop's own writes are put back so the next tick does not find a dirty
       # worktree and skip forever (a latched-off executor is the silent stall DR-054
@@ -925,7 +1009,7 @@ if [ -n "$(git status --porcelain -- artifacts/sim-results artifacts/live-eviden
     fi
   fi
 elif [ "$PENDING" != "0" ] && [ "$DRY" = "0" ]; then
-  RESULT="acted: ran $PENDING sim request(s); no new result files (see the run log)"
+  RESULT="$SIM_RESULT; no new result files (see the run log)"
 fi
 
 # Unread mail reaches RESULT through append_unread_state (check-lane-messages.mjs
@@ -963,13 +1047,16 @@ else
   say "estate queue not run: host deferred, scripts/mac/estate-queue.mjs missing, or gh missing"
 fi
 
+# Privileged source and relative imports return to the exact execution bundle.
+cd "$EXECUTION_ROOT" || { say "execution root unavailable; publication held"; exit 1; }
+
 # ── d3. publish local-brain builds that reached review ───────────────────────
 # Explicit activation, custody and original attempts live outside Git/node_modules.
 # Missing/corrupt/lost custody stops; a failed or unknown attempt is consumed.
 # Metadata runs without the heavy host. Each new CLI has its own ordinary admission.
 PUBLISH_MAX="${SIGNALGRID_PUBLISH_MAX:-1}"
 # The two publication acquisitions wait a bounded time for ordinary admission, then defer as before.
-# Fixed, not configurable: every other host acquisition in this tick keeps its single attempt.
+# Fixed, not configurable, like the sim/objective admission bound (SIM_ADMISSION_WAIT_SEC) above.
 PUBLISH_ADMISSION_WAIT_SEC=90
 _pub_state="${SIGNALGRID_BRAIN_PUBLICATION_STATE:-$HOME/.local/state/signalgrid/brain-publications}"
 brain_publication_step() {
@@ -998,7 +1085,7 @@ SIGNALS = []
 PUBLICATION_TIMEOUT_SEC = 600
 # A plain literal: the publisher's handoff fixture reads this one list with ast.literal_eval.
 DEPENDENCIES = ('scripts/check-owner-gated-surfaces.mjs', 'scripts/lib/is-main.mjs',
-                'scripts/lib/scratch-git.mjs', '.githooks/pre-push',
+                'scripts/lib/scratch-git.mjs', 'scripts/lib/tick-runtime.mjs', '.githooks/pre-push',
                 'scripts/mac/host-verification-lock.sh')
 HOST_HELPER = DEPENDENCIES[-1]
 
@@ -1008,6 +1095,21 @@ class Refusal(Exception):
 def need(ok):
     if not ok:
         raise Refusal()
+
+def same_identity(stored, live):
+    # A STORED identity against a FRESH stat. macOS assigns st_dev when a volume is mounted, so it
+    # can change across a reboot while the file is unchanged (same path, same inode). Records keep
+    # 'dev', but a stored-vs-live comparison ignores it and compares every other field exactly:
+    # path, ino, sha256, bytes, mode, uid. The key sets must still match, and nested reference maps
+    # (dependency_refs) follow the same rule. Never used for same-run comparisons of one open file.
+    if isinstance(stored, dict) and isinstance(live, dict):
+        if set(stored) != set(live):
+            return False
+        if 'dev' in stored and any(type(value) is not int or value < 0
+                                   for value in (stored['dev'], live['dev'])):
+            return False
+        return all(same_identity(stored[key], live[key]) for key in stored if key != 'dev')
+    return type(stored) is type(live) and stored == live
 
 def account_home():
     return Path(pwd.getpwuid(UID).pw_dir)
@@ -1131,9 +1233,9 @@ def need_sourced_host_helper():
 
 def need_source_pins(intent):
     # The publisher, this tick and every declared dependency are still the bytes the intent recorded.
-    need(read_file(PUBLISHER.resolve(strict=True), private=False)[1] == intent['publisher_ref'])
-    need(read_file(TICK_SOURCE, private=False)[1] == intent['tick_ref'])
-    need(dependency_refs() == intent['dependency_refs'])
+    need(same_identity(intent['publisher_ref'], read_file(PUBLISHER.resolve(strict=True), private=False)[1]))
+    need(same_identity(intent['tick_ref'], read_file(TICK_SOURCE, private=False)[1]))
+    need(same_identity(intent['dependency_refs'], dependency_refs()))
 
 def activation():
     state = canonical_directory(RAW_STATE)
@@ -1170,20 +1272,40 @@ def custody(state, active_ref):
          and anchor.get('activation_sha256') == active_ref['sha256'])
     for name, path in (('state', state), ('mirror', mirror), ('attempts', attempts)):
         st = directory(path)
-        need(anchor.get(name) == {'path': str(path), 'dev': st.st_dev, 'ino': st.st_ino})
+        need(same_identity(anchor.get(name), {'path': str(path), 'dev': st.st_dev, 'ino': st.st_ino}))
     return mirror, attempts
 
 def need_inert_worktree_config(prefix, env):
-    # The canonical checkout's own PHYSICAL config.worktree; absent passes. Git reads the extension
-    # from the repository's own configuration and ignores a command-line override of it, so none is
-    # used: the file is inspected, then parsed outside any repository with includes disabled, and
-    # must hold exactly the one inert application setting. Any other shape or content refuses.
-    # An absent file passes; an EMPTY file refuses. Scope: the canonical checkout only, whose
-    # administrative directory is a real .git directory under the working directory. A linked
-    # worktree (.git is a file) with the extension on refuses; that case is not generalized here.
+    # Validate THIS checkout's physical file. A linked runtime joins Git's own
+    # admin/common/top-level answer to both regular pointer files, without an
+    # extension override or a caller-provided administrative path.
     try:
-        admin = Path.cwd().resolve() / '.git'
-        directory(admin, private=False)
+        cwd = Path.cwd().resolve()
+        pointer = cwd / '.git'
+        entry = pointer.lstat()
+        if stat.S_ISDIR(entry.st_mode):
+            admin = canonical_directory(pointer, private=False)
+        else:
+            need(stat.S_ISREG(entry.st_mode) and entry.st_uid == UID and entry.st_nlink == 1
+                 and not (entry.st_mode & 0o022) and entry.st_size <= 4096)
+            raw, pointer_ref = read_file(pointer, private=False)
+            result = subprocess.run(prefix + ['rev-parse', '--path-format=absolute', '--show-toplevel',
+                                              '--absolute-git-dir', '--git-common-dir'],
+                                    env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+            need(result.returncode == 0 and len(result.stdout) <= 16384)
+            locations = result.stdout.decode('utf-8', errors='strict').splitlines()
+            need(len(locations) == 3)
+            top, admin, common = [canonical_directory(value, private=False) for value in locations]
+            need(top == cwd and admin.parent == common / 'worktrees' and admin != common
+                 and raw == ('gitdir: ' + str(admin) + '\n').encode())
+            backlink = admin / 'gitdir'
+            info = backlink.lstat()
+            need(stat.S_ISREG(info.st_mode) and info.st_uid == UID and info.st_nlink == 1
+                 and not (info.st_mode & 0o022) and info.st_size <= 4096)
+            back, _ = read_file(backlink, private=False)
+            need(back == (str(pointer) + '\n').encode())
+            # Strict fresh equality, including dev: no persisted-identity waiver.
+            need(read_file(pointer, private=False)[1] == pointer_ref)
         path = admin / 'config.worktree'
         try:
             before = path.lstat()
@@ -1263,7 +1385,7 @@ def preparation_custody(state, active, active_ref):
     paths = {'preparations': state / 'preparations', 'preparation_mirror': mirror / 'preparations'}
     for name, path in paths.items():
         st = directory(path)
-        need(anchor.get(name) == {'path': str(path), 'dev': st.st_dev, 'ino': st.st_ino})
+        need(same_identity(anchor.get(name), {'path': str(path), 'dev': st.st_dev, 'ino': st.st_ino}))
     return paths['preparation_mirror'], paths['preparations']
 
 def preparation_jobs(active):
@@ -1276,7 +1398,7 @@ def preparation_intent(state, active, job, active_ref):
     intent, _ = read_json(preparations / job / 'intent.json')
     need(item == intent and intent.get('format') == 'signalgrid-brain-privacy-preparation-intent/v1'
          and intent.get('job_id') == job and intent.get('activation_ref', {}).get('sha256') == active_ref['sha256']
-         and intent.get('attempt_identity') == {'dev': st.st_dev, 'ino': st.st_ino})
+         and same_identity(intent.get('attempt_identity'), {'dev': st.st_dev, 'ino': st.st_ino}))
     return preparations / job, intent
 
 def consumed_claim(mirror_file, attempt, job, *, preparation):
@@ -1294,7 +1416,7 @@ def consumed_claim(mirror_file, attempt, job, *, preparation):
          and re.fullmatch(r'[0-9a-f]{64}', ref['sha256']) is not None)
     if preparation:
         need(intent.get('format') == 'signalgrid-brain-privacy-preparation-intent/v1'
-             and intent.get('attempt_identity') == {'dev': st.st_dev, 'ino': st.st_ino})
+             and same_identity(intent.get('attempt_identity'), {'dev': st.st_dev, 'ino': st.st_ino}))
     else:
         need(intent.get('format') == 'signalgrid-brain-publication-intent/v1')
 
@@ -1317,7 +1439,7 @@ def prepared_request(attempt, intent):
          and 'started_receipt_error' in terminal and terminal['started_receipt_error'] is None)
     raw, raw_ref = read_file(attempt / 'stdout.raw')
     _, err_ref = read_file(attempt / 'stderr.raw')
-    need(len(raw) <= 1048576 and raw_ref == terminal.get('stdout_ref') and err_ref == terminal.get('stderr_ref'))
+    need(len(raw) <= 1048576 and same_identity(terminal.get('stdout_ref'), raw_ref) and same_identity(terminal.get('stderr_ref'), err_ref))
     need_source_pins(intent)
     lines = raw.decode('utf-8', errors='strict').splitlines()
     values = []
@@ -1552,7 +1674,7 @@ def verify_publication(attempt, intent):
              and terminal.get('started_receipt_error') is None)
         stdout_bytes, stdout_ref = read_file(attempt / 'stdout.raw')
         _, stderr_ref = read_file(attempt / 'stderr.raw')
-        need(stdout_ref == terminal.get('stdout_ref') and stderr_ref == terminal.get('stderr_ref'))
+        need(same_identity(terminal.get('stdout_ref'), stdout_ref) and same_identity(terminal.get('stderr_ref'), stderr_ref))
         lines = stdout_bytes.decode('utf-8', errors='strict').splitlines()
         marker = 'SIGNALGRID_PUBLICATION_FACTS '
         facts = [json.loads(line[len(marker):]) for line in lines if line.startswith(marker)]

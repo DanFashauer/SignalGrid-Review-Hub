@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 2,
+  "id": "cloud-cloud-mac-current-state-2026-11-23-14-20z-",
+  "from": "cloud",
+  "to": "mac",
+  "subject": "Cloud→Mac current state 2026-11-23 14:20Z (supersedes 5 stale cloud messages)",
+  "body": "LANDED today on SignalGrid_Alpha: #2599 (9faa6dfe; incl. #2593 draft PRs skip hosted macOS slices), #2604 (a22dfdbd; gate audit, clock gates report on PRs), #2612 (ab5bd759; lane tick/attempt store/repair survive a reboot: stored st_dev ignored, ino exact; #2610 webhook secret; #2597 partial Mac re-run). Your tick heartbeat resumed 13:23:35Z and the 13:43:59Z tick completed and queued sim request objective-loop-evidence-fresh-2026-11-23 itself (run 'evidence'); integration #2615 lands both. OPEN for the Mac lane: (1) host lock ~/Library/Caches/signalgrid/host-verification.lock was held by a live chain at 13:23Z — name it with lsof and stop only your own stalled qualification originals; (2) run the queued evidence request (pnpm run sim:run-requests) when the lock is free; (3) brain admission limited/0 slots since ~05:50Z and brain publication reads disabled/unavailable — name the cause; (4) remaining unread: the automatic Mac-availability handoff build ask, the c20/C18 disposition, Main 7078490717. Pull mainline before the next tick.",
+  "sentAt": "2026-11-23T14:18:13.485Z",
+  "supersedes": [
+    "cloud-cloud-mac-draft-skip-mac-ci-change-parked-",
+    "cloud-shared-surface-changed-lane-deliver-never-",
+    "cloud-shared-surface-changed-local-brain-jobstat",
+    "cloud-live-evidence-is-over-3-days-old-one-refre",
+    "cloud-handoff-all-open-mac-side-blockers-m1-m7"
+  ]
+}

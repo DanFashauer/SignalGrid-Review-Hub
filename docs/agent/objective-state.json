@@ -23,7 +23,7 @@
       "state": "met",
       "measured": {
         "pct": 100,
-        "reason": "20/20 bound proofs/steps current (passed, matching manifest fingerprint and, for proofs, source digest) — green on both halves, 0 day(s) old, manifest 66e2c11f2042; launch items fully current 28/28"
+        "reason": "20/20 bound proofs/steps current (passed, matching manifest fingerprint and, for proofs, source digest) — green on both halves, 0 day(s) old, manifest 3a771f1fd51c; launch items fully current 28/28"
       },
       "source": "scripts/check-readiness-figure.mjs --json (.details.evidence)"
     },
@@ -204,6 +204,12 @@
       "since": "2026-11-15T21:07:52.770Z"
     },
     {
+      "id": "stalled-top-task",
+      "clears": "cloud",
+      "asks": "row 17b (\"Drive access-governance against the Keycloak lab that already exists\") has been ranked #1 for over 7 days with no change in docs/COMPANY_BUILD_PLAN.md — build it, re-rank it, or record why it waits",
+      "since": "2026-11-23T13:44:01.819Z"
+    },
+    {
       "id": "owner-real-in-hand",
       "clears": "owner",
       "asks": "Owner decision: is something real in hand for partners/collaborators (DR-033)? If yes, add a decision record carrying the attestation token and point attestedIn at it; if no, the loop keeps building the ranked queue.",
@@ -222,8 +228,8 @@
     "partialRows": 5
   },
   "staleAfterHours": 3,
-  "derivedAt": "2026-11-17T00:21:41.137Z",
-  "derivedAtCommit": "b6f2b9a892aeb2a3f1242e0ddb68743ec3ae37ff",
-  "workingTreeCleanAtEntry": true,
-  "decisionAddress": "9dfbca0e2468839724699edf642aa764ff9041906f06dd04cf405ee86869df85"
+  "derivedAt": "2026-11-28T02:30:49.644Z",
+  "derivedAtCommit": "5d7299aa3517c9656ddc9f21bca9242c5c79c37b",
+  "workingTreeCleanAtEntry": false,
+  "decisionAddress": "51ebe54fff3ccbdf48d360b0b1e9f871ec9fc1c9f5de22a0ad03e87a42821df9"
 }

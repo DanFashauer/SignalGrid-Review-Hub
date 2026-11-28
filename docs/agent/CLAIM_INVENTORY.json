@@ -10113,7 +10113,7 @@
    "claim": "\"`scripts/check-review-coverage.mjs` prints review\" — \"coverage beside every green preflight\"; \"nothing skips silently.\"",
    "kind": "availability",
    "classification": "launch",
-   "evidence": "Grounded: scripts/check-review-coverage.mjs exists and preflight runs it beside its self-test at scripts/preflight.mjs:630 (\"a green gate suite is not a reviewed codebase\"). \"A proof that refuses … exits 1 by name; nothing skips silently\": scripts/src/lib/db-guard.ts:19-25 (named REFUSING, exit 1); validate-sim-macos.sh:302 prints the skipped count and names the skipped gates above it.",
+   "evidence": "Grounded: scripts/check-review-coverage.mjs exists and preflight runs it beside its self-test at scripts/preflight.mjs:654 (\"a green gate suite is not a reviewed codebase\"). \"A proof that refuses … exits 1 by name; nothing skips silently\": scripts/src/lib/db-guard.ts:19-25 (named REFUSING, exit 1); validate-sim-macos.sh:302 prints the skipped count and names the skipped gates above it.",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },
@@ -10133,7 +10133,7 @@
    "claim": "\"`workingTreeClean` (untracked files included) sampled *before* the run by\" — provenance of sim-results; live evidence refreshable only by the Mac lane, \"never from CI\"",
    "kind": "capability",
    "classification": "launch",
-   "evidence": "Grounded: scripts/mac/run-requests.mjs:79 (`workingTreeClean: git([\"status\", \"--porcelain\"]) === \"\"` — porcelain lists untracked files) and :216 (comment on sampling before the loop); scripts/verify-all.mjs:353 (flags), :71 (IN_CI detection), :271 (\"--emit-evidence: REFUSED — running on a CI runner (macOS or not)\"), :283 (refused off darwin), :294 (not emitted unless both halves green); `artifacts/live-evidence` tracked (2 files); artifacts/sim-results tracked (47 files). package.json verify:all → scripts/verify-all.mjs.",
+   "evidence": "Grounded: scripts/mac/run-requests.mjs:79 (`workingTreeClean: git([\"status\", \"--porcelain\"]) === \"\"` — porcelain lists untracked files) and :216 (comment on sampling before the loop); scripts/verify-all.mjs:371 (flags), :71 (IN_CI detection), :271 (\"--emit-evidence: REFUSED — running on a CI runner (macOS or not)\"), :283 (refused off darwin), :294 (not emitted unless both halves green); `artifacts/live-evidence` tracked (2 files); artifacts/sim-results tracked (47 files). package.json verify:all → scripts/verify-all.mjs.",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },

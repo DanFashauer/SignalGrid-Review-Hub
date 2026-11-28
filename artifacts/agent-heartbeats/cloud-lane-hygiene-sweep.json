@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-16T09:54:13.465Z",
-  "result": "Sweep fire 09:41Z: 765 loose scratch files >24h deleted, pnpm store prune removed 1 package/60 files, no docker cache; keepalive (prior heartbeat 24h old) | quiet, 4.7G free on / (88%), above the 1G escalation line"
+  "firedAt": "2026-11-22T09:43:23.272Z",
+  "result": "freed ~2.3G (21 landed worktrees removed via git worktree remove, 81 scratchpad files >24h, 3 pnpm store packages) | 58G free"
 }

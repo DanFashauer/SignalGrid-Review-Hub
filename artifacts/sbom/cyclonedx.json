@@ -10463,6 +10463,12 @@
             "id": "MIT"
           }
         }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "installed manifest read on linux-x64 (package.json license -> MIT; installed on linux-x64 but not on darwin), recorded 2026-11-28 so Linux and macOS SBOM regeneration agree - the linux twin of the win32 handling above (PR #2715)"
+        }
       ]
     },
     {
@@ -11148,6 +11154,12 @@
           "license": {
             "id": "MIT"
           }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "installed manifest read on linux-x64 (package.json license -> MIT; installed on linux-x64 but not on darwin), recorded 2026-11-28 so Linux and macOS SBOM regeneration agree - the linux twin of the win32 handling above (PR #2715)"
         }
       ]
     },
@@ -11923,6 +11935,12 @@
             "id": "MIT"
           }
         }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "installed manifest read on linux-x64 (package.json license -> MIT; installed on linux-x64 but not on darwin), recorded 2026-11-28 so Linux and macOS SBOM regeneration agree - the linux twin of the win32 handling above (PR #2715)"
+        }
       ]
     },
     {
@@ -11936,6 +11954,12 @@
           "license": {
             "id": "MIT"
           }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "installed manifest read on linux-x64 (package.json license -> MIT; installed on linux-x64 but not on darwin), recorded 2026-11-28 so Linux and macOS SBOM regeneration agree - the linux twin of the win32 handling above (PR #2715)"
         }
       ]
     },

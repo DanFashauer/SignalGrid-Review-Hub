@@ -146,6 +146,22 @@ export function readSecret(name: string, env: NodeJS.ProcessEnv = process.env): 
   };
 }
 
+/** Whether an optional inbound control must enforce authorization.
+ * A staged successor is still an accepted credential during promotion. A
+ * configured blank is a configuration error, never a request for demo mode.
+ */
+export function inboundSecretRequired(name: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const spec = requireRegistered(name);
+  if (spec.direction !== "inbound") {
+    throw new Error(`secrets: "${name}" is an outbound secret; it has no inbound authorization policy.`);
+  }
+  const reading = readSecret(name, env);
+  if (reading.presentButBlank) {
+    throw new Error(`${name} (or ${successorName(name)}) is set but blank — refusing to disable authorization.`);
+  }
+  return reading.value !== undefined || reading.next !== undefined;
+}
+
 /**
  * The value to PRESENT to somebody else. Outbound only, and it is the CURRENT value
  * even mid-rotation: one call carries one credential, and silently preferring the

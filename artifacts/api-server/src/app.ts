@@ -6,7 +6,7 @@ import { CONSOLE_HTML } from "./console-html";
 import { logger } from "./lib/logger";
 import { requestContext } from "./middlewares/context";
 import { demoSurfacesEnabled } from "./lib/profile";
-import { readSecret, secretMatches } from "@workspace/secrets";
+import { inboundSecretRequired, secretMatches } from "@workspace/secrets";
 import { errorHandler } from "./middlewares/errors";
 import { globalRateLimiter } from "./middlewares/rateLimit";
 import { deprecationHeaders } from "./middlewares/deprecation";
@@ -133,15 +133,7 @@ if (demoSurfacesEnabled()) {
  * every scraper still holding the old value was 401.
  */
 function metricsSecretAtBoot(): { enabled: boolean } {
-  const reading = readSecret("METRICS_TOKEN");
-  if (reading.presentButBlank) {
-    throw new Error(
-      'METRICS_TOKEN (or METRICS_TOKEN_NEXT) is set but blank (""/whitespace) — refusing to start rather than ' +
-        "serving /metrics unauthenticated to an operator who believes it is protected. " +
-        "Unset the variable to serve metrics openly, or give it a value.",
-    );
-  }
-  return { enabled: reading.value !== undefined };
+  return { enabled: inboundSecretRequired("METRICS_TOKEN") };
 }
 const METRICS_BEARER_REQUIRED = metricsSecretAtBoot().enabled;
 

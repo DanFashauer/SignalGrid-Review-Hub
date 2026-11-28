@@ -51,6 +51,10 @@ const FORBIDS_REGISTRATION = /\b(?:do not|don't|never|must not|may not|no)\b[^.]
 const CREATION_CONTEXT = /\b(?:create|creates|created|add|adds|new)\b/i;
 const PATH_TOKEN = /^(?:[A-Za-z0-9_.@-]+\/)+[A-Za-z0-9_.@-]+\.[A-Za-z0-9]+$/;
 const TEST_PATH = /\.(?:test|spec)\.[A-Za-z0-9]+$/;
+// "#N not followed by a word character", spelled without `\\b`: git's -E is the platform's POSIX ERE, and on macOS
+// (where the brain runs) `\\b` is not a word boundary there, so `#2120\\b` matched nothing and an already-done task
+// looked new. A bracket expression and an end anchor mean the same on every platform.
+export const issueRefPattern = (n) => `#${n}([^0-9A-Za-z_]|$)`;
 const SRC_EXT = ["*.ts", "*.tsx", "*.mjs", "*.js", "*.swift", "*.py", "*.sh"];
 // This check cites real issue numbers in its own fixtures and tests; those are not "done" evidence.
 const SELF_PATHS = [
@@ -267,7 +271,7 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
   // R3
   const numbers = [issue.number, ...scope.supersedes];
   for (const n of numbers) {
-    const log = runGit(repo, ["log", base, "-E", `--grep=#${n}\\b`, "--format=%H%x1f%s%x1f%b%x1e"]);
+    const log = runGit(repo, ["log", base, "-E", `--grep=${issueRefPattern(n)}`, "--format=%H%x1f%s%x1f%b%x1e"]);
     if (log.ok) {
       for (const rec of log.out.split("\x1e")) {
         const [sha, subject = "", body = ""] = rec.replace(/^\n/, "").split("\x1f");
@@ -278,7 +282,7 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
       }
     }
     if (!log.ok) deferGit("git-read-failed");
-    const hit = runGit(repo, ["grep", "-n", "-I", "-E", `#${n}\\b`, base, "--", ...SRC_EXT]);
+    const hit = runGit(repo, ["grep", "-n", "-I", "-E", issueRefPattern(n), base, "--", ...SRC_EXT]);
     // exit 0 = match, 1 = no match; anything else (128 fatal, a spawn error) is a failed read, not "no match"
     if (hit.status !== 0 && hit.status !== 1) deferGit("git-read-failed");
     // Filtered here, not by a pathspec exclusion: a gate's exclusions are registered subjects it cannot see.

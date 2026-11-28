@@ -231,3 +231,30 @@ test("G0: a real refuse still wins over a git-failure defer", () => {
   assert.equal(r3.verdict, "refuse");
   assert.ok(r3.rules.some((x) => x.id === "G0"));
 });
+
+// The pattern handed to git must mean the same on Linux and on macOS, where the brain runs: git's -E is the
+// platform's POSIX ERE and `\\b` is not a word boundary there, so `#2120\\b` found nothing on a Mac and an
+// already-done task was admitted (the hosted macOS slice failed on exactly the #2564 case above).
+test("the issue-reference pattern is portable POSIX ERE and still means '#N as a whole number'", async () => {
+  const { issueRefPattern } = await import("../admission-check.mjs");
+  const p = issueRefPattern(2120);
+  assert.doesNotMatch(p, /\\/, "no backslash escapes: they are not portable across regex libraries");
+  const re = new RegExp(p);
+  for (const yes of ["fix(#2120): x", "see #2120", "#2120.", "(#2120)", "#2120\n"]) assert.ok(re.test(yes), yes);
+  for (const no of ["#21200", "#2120a", "#2120_x", "#212", "2120"]) assert.ok(!re.test(no), no);
+  // and git itself agrees, on this platform's regex library
+  const d = mkdtempSync(join(tmpdir(), "admission-ere-"));
+  try {
+    git(d, "init", "-q");
+    writeFileSync(join(d, "a.mjs"), "// done in #2120\n// other #21200\n");
+    git(d, "add", "-A"); git(d, "commit", "-q", "-m", "fix(#2120): one");
+    git(d, "commit", "-q", "--allow-empty", "-m", "fix(#21200): another");
+    const head = git(d, "rev-parse", "HEAD");
+    const log = scratchGit(d, ["log", head, "-E", `--grep=${p}`, "--format=%s"]);
+    assert.equal(log.status, 0);
+    assert.deepEqual(log.stdout.trim().split("\n"), ["fix(#2120): one"]);
+    const grep = scratchGit(d, ["grep", "-n", "-I", "-E", p, head, "--", "*.mjs"]);
+    assert.equal(grep.status, 0);
+    assert.equal(grep.stdout.trim().split("\n").length, 1);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});

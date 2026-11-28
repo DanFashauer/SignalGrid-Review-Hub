@@ -11,5 +11,6 @@
   "routedTo": null,
   "covers": [
     "objective-owner:owner-real-in-hand"
-  ]
+  ],
+  "physical": true
 }

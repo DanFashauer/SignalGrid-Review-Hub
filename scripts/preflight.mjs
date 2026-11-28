@@ -942,6 +942,11 @@ if (process.argv.includes("--aggregate")) {
     console.error(`\nPreflight NOT PASSED — ${verdict.counts.inconclusive} step(s) INCONCLUSIVE across ${count} slices (nothing failed; this is not a pass).`);
     process.exit(3);
   }
+  // Durations: REPORTED for time-balancing the slices, never gated.
+  if (verdict.timings) {
+    console.log(`  slice wall seconds (sum of recorded steps): ${verdict.timings.perSlice.map((t, i) => `${i + 1}/${count}=${t.toFixed(1)}s`).join(", ")}`);
+    console.log(`  slowest ${verdict.timings.slowest.length} step(s):${verdict.timings.slowest.map((t) => `\n    ${t.seconds.toFixed(1)}s  ${t.name} (slice ${t.slice}, ${t.role})`).join("")}`);
+  }
   console.log(`\nPreflight PASSED — everything it runs is green (${count} slices, aggregated).`);
   // The same caveats plain preflight prints WITH its verdict: a step that did not verify, did not
   // run or could not run is named here, never folded into the green count.
@@ -1053,18 +1058,21 @@ for (const step of STEPS) {
   const stepIndex = STEPS.indexOf(step);
   const role = slice ? roleOf(stepIndex, slicePlan, slice) : "owned";
   if (role === "other") continue;
+  // Wall seconds of THIS step, recorded in the slice record (timing only: reported, never gated, not a decision path).
+  const t0 = performance.now();
+  const took = () => Math.round((performance.now() - t0) / 100) / 10;
   if (role === "prelude" && step.needsNativeBuild && nativeExclusion.excluded) {
     // A prerequisite this platform cannot run leaves later steps without what it sets up.
     console.log(`▶ ${step.name} … FAILED (a prerequisite for this slice that this platform cannot run)`);
-    sliceRows.push([stepIndex, "prelude", "failed", 1]);
+    sliceRows.push([stepIndex, "prelude", "failed", 1, took()]);
     failed = step.name;
     break;
   }
-  if (quick && step.heavy) { results.push({ name: step.name, status: "skipped" }); continue; }
+  if (quick && step.heavy) { results.push({ name: step.name, status: "skipped", seconds: took() }); continue; }
   if (step.needsNativeBuild && nativeExclusion.excluded) {
     // NOT a pass. Recorded as absent, with the reason, and surfaced in the summary
     // and the final verdict so a reader is never told more than actually ran.
-    results.push({ name: step.name, status: "unavailable" });
+    results.push({ name: step.name, status: "unavailable", seconds: took() });
     console.log(`▶ ${step.name} … unavailable on this platform`);
     continue;
   }
@@ -1087,12 +1095,12 @@ for (const step of STEPS) {
     // Run for what it sets up, judged strictly (only a clean ok), and never counted here.
     if (c.verdict === "ok") {
       console.log(`ok — PRELUDE for slice ${slice.index}/${slice.count} (owned and counted by an earlier slice)`);
-      sliceRows.push([stepIndex, "prelude", "ok", 0]);
+      sliceRows.push([stepIndex, "prelude", "ok", 0, took()]);
       continue;
     }
     console.log("FAILED");
     failureOutput();
-    sliceRows.push([stepIndex, "prelude", "failed", r.status ?? 1]);
+    sliceRows.push([stepIndex, "prelude", "failed", r.status ?? 1, took()]);
     failed = step.name;
     break;
   }
@@ -1102,29 +1110,29 @@ for (const step of STEPS) {
     const line = combined.split("\n").find((l) => l.startsWith("INCONCLUSIVE — "))?.trim() ?? `exit ${r.status}`;
     console.log(`INCONCLUSIVE — not passed: ${line}`);
     echoRecords();
-    results.push({ name: step.name, status: "inconclusive", line, exit: r.status, signal: r.signal, error: r.error });
+    results.push({ name: step.name, status: "inconclusive", line, exit: r.status, signal: r.signal, error: r.error, seconds: took() });
     continue;
   }
   if (c.verdict === "skipped-env") {
     console.log(`SELF-SKIPPED (${step.selfSkipsWithout} unset — not run, not passed)`);
-    results.push({ name: step.name, status: "skipped-db", env: step.selfSkipsWithout });
+    results.push({ name: step.name, status: "skipped-db", env: step.selfSkipsWithout, seconds: took() });
     continue;
   }
   if (c.verdict === "unverified") {
     console.log(`NOT VERIFIED — ${c.line}`);
-    results.push({ name: step.name, status: "unverified", line: c.line });
+    results.push({ name: step.name, status: "unverified", line: c.line, seconds: took() });
     continue;
   }
   if (c.verdict === "reported") {
     console.log(`ok — REPORTED: ${c.line}`);
     echoRecords();
-    results.push({ name: step.name, status: "reported", line: c.line });
+    results.push({ name: step.name, status: "reported", line: c.line, seconds: took() });
     continue;
   }
   if (c.verdict === "ok") {
     console.log("ok");
     echoRecords();
-    results.push({ name: step.name, status: "ok" });
+    results.push({ name: step.name, status: "ok", seconds: took() });
   } else if (r.status === 0) {
     // The declaration and the behaviour disagree: it exited 0 with its input unset and no
     // SKIPPED. Either the proof stopped self-skipping (drop the marker) or it ran a real
@@ -1137,14 +1145,14 @@ for (const step of STEPS) {
         `Either the proof no longer self-skips — remove the marker — or it ran without the input it needs.\n`,
     );
     failureOutput();
-    sliceRows.push([stepIndex, "owned", "failed", 0]);
+    sliceRows.push([stepIndex, "owned", "failed", 0, took()]);
     failed = step.name;
     break;
   } else {
     console.log("FAILED");
     echoRecords();
     failureOutput();
-    sliceRows.push([stepIndex, "owned", "failed", r.status ?? 1]);
+    sliceRows.push([stepIndex, "owned", "failed", r.status ?? 1, took()]);
     failed = step.name;
     break;
   }
@@ -1184,7 +1192,7 @@ if (slice) {
   // A SLICE IS A SUBSET. It writes its record and stops here: the verdict line below is never
   // reached in slice mode, pass or fail. Only `--aggregate` may say the list passed.
   const indexOf = new Map(slicePlan.map((entry) => [entry.name, entry.index]));
-  for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, r.status === "inconclusive" ? r.exit : 0]);
+  for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, r.status === "inconclusive" ? r.exit : 0, r.seconds ?? 0]);
   sliceRows.sort((a, b) => a[0] - b[0]);
   writeFileSync(argAfter("--slice-record"), JSON.stringify(sliceRecord({ slice, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, plan: slicePlan, steps: sliceRows, remeasures: remeasureEvidence })) + "\n");
   const owned = sliceRows.filter((row) => row[1] === "owned").length;

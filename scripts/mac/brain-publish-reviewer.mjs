@@ -39,7 +39,7 @@
 
 import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, mkdtempSync,
-  openSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+  openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { tmpdir, userInfo } from "node:os";
@@ -65,6 +65,7 @@ const REVIEW_INPUT_FORMAT = "signalgrid-publication-review-input/v1";
 const CLEARANCE_CHAIN = ["SignalGrid-Local-AI", "brain-state", "auto-publish-review", "clearances"];
 // The one decision per review kind that clears publication. Anything else writes nothing.
 const CLEARING = [["source_review", "public_only"], ["artifact_review", "public_safe"]];
+const PUBLISHER_READ_CAP = 1 << 20; // the publisher reader's privateBytes cap (brain-proposal-pr.mjs readPrivacyClearance)
 const FILE_MODE = 0o444, DIRECTORY_MODE = 0o711, MAX_INPUT = 8 << 20, MAX_SUMMARY = 16000;
 const JOB = /^[A-Za-z0-9_-]+$/;
 
@@ -299,6 +300,15 @@ function clearanceCustody(directory, identity, host) {
   if (parent.isSymbolicLink() || !parent.isDirectory()) refuse("the parent of the clearances directory is a symlink or not a real directory");
   if ((parent.mode & 0o777) !== 0o700) refuse(`the parent auto-publish-review directory must be mode 0700 (the publisher refuses it otherwise); found ${octal(parent.mode)}`);
   if (parent.uid === identity.uid) refuse("the parent auto-publish-review directory is owned by the reviewer account; the publisher requires an independent reviewer account (the directory belongs to the publisher account)");
+  // The publisher's reader requires the parent to belong to the publisher itself. The publisher account's home is the
+  // directory CLEARANCE_CHAIN.length levels above clearances/ (clearances, auto-publish-review, brain-state,
+  // SignalGrid-Local-AI, then home), and it is that account's own: a parent owned by anyone else (a third account, root)
+  // is refused by the publisher, so refuse it here before anything is written.
+  let home = directory;
+  for (let level = 0; level < CLEARANCE_CHAIN.length; level++) home = dirname(home);
+  let homeStat;
+  try { homeStat = host.statParent(home); } catch { refuse("the publisher account's home directory cannot be read"); }
+  if (parent.uid !== homeStat.uid) refuse("the parent auto-publish-review directory is not owned by the publisher account (the owner of the home directory it hangs from); the publisher refuses it otherwise");
   return st;
 }
 
@@ -312,7 +322,12 @@ function writeAll(fd, bytes) {
  * when the target exists. A reader therefore never sees a partial file. */
 function exclusiveCreate(directory, target, bytes) {
   const temporary = join(directory, `.${basename(target)}.${process.pid}.tmp`);
-  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  let fd;
+  try { fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600); }
+  catch (e) {
+    if (e.code === "EEXIST" || e.code === "ELOOP") refuse("a temporary name for this clearance already exists; nothing was replaced");
+    throw e;
+  }
   let st;
   try { writeAll(fd, bytes); fsyncSync(fd); fchmodSync(fd, FILE_MODE); st = fstatSync(fd); }
   catch (e) { closeSync(fd); unlinkSync(temporary); throw e; }
@@ -334,10 +349,10 @@ function removeOwn(created) {
   }
 }
 
-function readBack(file, identity) {
+function readBack(file, identity, statFile) {
   const fd = openSync(file.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const st = fstatSync(fd);
+    const st = statFile(fd);
     if (!st.isFile() || st.nlink !== 1 || st.uid !== identity.uid || (st.mode & 0o777) !== FILE_MODE || st.dev !== file.dev || st.ino !== file.ino) refuse(`written file ${file.path} is not the reviewer-owned 0444 file just created`);
     const bytes = readFileSync(fd);
     if (!bytes.equals(file.bytes)) refuse(`written file ${file.path} does not hold the validated bytes`);
@@ -353,7 +368,7 @@ function readBack(file, identity) {
  * created paths after the files exist and BEFORE every post-write check, so a test can plant an
  * ACL there and prove those checks refuse. It cannot skip or relax any check. */
 export function writeClearance({ request, metadata, review, clearances, now, ttlMinutes = 30, identity, repo = null,
-  platform = process.platform, runLs = darwinLs, statParent = lstatSync, validator = validatePrivacyClearanceContent, afterCreate = null }) {
+  platform = process.platform, runLs = darwinLs, statParent = lstatSync, statFile = fstatSync, validator = validatePrivacyClearanceContent, afterCreate = null }) {
   if (identity === null || typeof identity !== "object" || !Number.isSafeInteger(identity.uid) || identity.uid < 0 || typeof identity.isRoot !== "boolean") refuse("reviewer identity is unknown");
   if (identity.isRoot) refuse("refusing to run as root: a clearance is written by the separate, unprivileged reviewer account");
   checkPrepared(request, metadata, { now });
@@ -385,6 +400,9 @@ export function writeClearance({ request, metadata, review, clearances, now, ttl
     if (ok !== true) refuse(`the publisher's validator did not accept this clearance; ${outcome}`);
   };
   validate(clearanceBytes, evidence, "nothing written");
+  // The publisher reads every one of these files with a MAX_READ cap and refuses anything larger: refuse before writing.
+  for (const bytes of [clearanceBytes, evidence.source_review, evidence.artifact_review])
+    if (bytes.length > PUBLISHER_READ_CAP) refuse(`a clearance file would be ${bytes.length} bytes, over the publisher's ${PUBLISHER_READ_CAP}-byte read cap; nothing written`);
 
   const created = [];
   try {
@@ -394,7 +412,7 @@ export function writeClearance({ request, metadata, review, clearances, now, ttl
     const directory = openSync(clearances, constants.O_RDONLY);
     try { fsyncSync(directory); } finally { closeSync(directory); }
     if (afterCreate !== null) afterCreate(created.map((file) => file.path));
-    const [sourceBytes, artifactBytes, finalClearance] = created.map((file) => readBack(file, identity));
+    const [sourceBytes, artifactBytes, finalClearance] = created.map((file) => readBack(file, identity, statFile));
     for (const file of created) aclFree(file.path, `written file ${file.path}`, host);
     const end = lstatSync(clearances);
     if (["dev", "ino", "uid", "mode"].some((key) => end[key] !== custody[key])) refuse("the clearances directory changed while writing");
@@ -537,9 +555,10 @@ function selfTest() {
     };
     // The publisher's auto-publish-review directory belongs to another account; one test uid cannot own it, so the
     // parent's lstat is stubbed as publisher-owned (a real directory with its owner reported as uid + 1).
-    const parentAs = ({ mode, uid: owner = uid + 1, link = false, dirKind = true } = {}) => (path) => {
+    const parentAs = ({ mode, uid: owner = uid + 1, home = uid + 1, link = false, dirKind = true } = {}) => (path) => {
       const st = lstatSync(path);
-      return { isSymbolicLink: () => link, isDirectory: () => dirKind, mode: mode ?? st.mode, uid: owner };
+      // auto-publish-review reports `owner`; the publisher account's home (four levels up) reports `home`.
+      return { isSymbolicLink: () => link, isDirectory: () => dirKind, mode: mode ?? st.mode, uid: basename(path) === "auto-publish-review" ? owner : home };
     };
     const wc = (o) => writeClearance({ repo, statParent: parentAs(), ...o });
     const linux = { platform: "linux", runLs: () => { throw new Error("ls must not run off Darwin"); } };
@@ -632,6 +651,13 @@ function selfTest() {
     refusedClean("(refuse) parent auto-publish-review is a symlink", "symlink or not a real directory", withParent(parentAs({ link: true })));
     refusedClean("(refuse) parent auto-publish-review is not a directory", "symlink or not a real directory", withParent(parentAs({ dirKind: false })));
     refusedClean("(refuse) parent auto-publish-review cannot be read", "cannot be read", withParent(() => { throw new Error("EACCES"); }));
+    refusedClean("(refuse) parent auto-publish-review owned by a third account (neither reviewer nor publisher)", "not owned by the publisher account", withParent(parentAs({ uid: uid + 2 })));
+    refusedClean("(refuse) parent auto-publish-review owned by root while the publisher is another account", "not owned by the publisher account", withParent(parentAs({ uid: uid === 0 ? uid + 3 : 0, home: uid + 1 })));
+    refusedClean("(refuse) the publisher account's home cannot be read", "home directory cannot be read", withParent((p) => { if (basename(p) === "auto-publish-review") return parentAs()(p); throw new Error("EACCES"); }));
+    {
+      const okDir = clearanceDir();
+      check("(control) a parent owned by the owner of the publisher's home is accepted (publisher uid + 5 here)", (() => { write({ dir: okDir, host: { ...linux, statParent: parentAs({ uid: uid + 5, home: uid + 5 }) } }); return readdirSync(okDir).length === 3; })());
+    }
     {
       // No stub: the real lstat of a real 0700 parent that this test uid owns is the reviewer-owned parent.
       const realParent = clearanceDir();
@@ -676,6 +702,76 @@ function selfTest() {
       let calls = 0;
       afterWrite("(refuse) the publisher's validator is run again on the bytes read back", "files this run created were removed", () => {},
         { validator: (...args) => { if (++calls === 2) throw new Error("second look refused"); return validatePrivacyClearanceContent(...args); } });
+    }
+
+    // --- refusals: size beyond the publisher's read cap (nothing written)
+    {
+      const withEntries = (count) => fixture({ change: (r) => { for (let i = 0; i < count; i++) r.exports.push({ source: `files/docs/pad-${String(i).padStart(6, "0")}.md`, sha256: "a".repeat(64), bytes: 1 }); } });
+      const size = (count) => Buffer.byteLength(JSON.stringify({ request: withEntries(count).request }));
+      let low = 0, high = 20000;
+      while (high - low > 1) { const mid = (low + high) >> 1; if (size(mid) > (1 << 20) - 4096) high = mid; else low = mid; }
+      const under = withEntries(low);
+      const dirUnder = clearanceDir(), dirOver = clearanceDir();
+      let sizeUnder = 0;
+      const sizeOf = (d) => Math.max(...readdirSync(d).map((name) => lstatSync(join(d, name)).size));
+      check("(size) a clearance just under the publisher's 1 MiB cap is still written", (() => { try { write({ dir: dirUnder, fixture: under }); sizeUnder = sizeOf(dirUnder); return sizeUnder <= (1 << 20) && sizeUnder > (1 << 20) - 8192; } catch (e) { console.error(e.message); return false; } })());
+      let over = low + 1;
+      while (size(over) <= (1 << 20) + 64) over += 50;
+      check("(size) a clearance over the publisher's 1 MiB cap is refused before anything is written", refusedWith(() => write({ dir: dirOver, fixture: withEntries(over) }), "read cap") && readdirSync(dirOver).length === 0);
+    }
+
+    // --- the temporary name: O_EXCL|O_NOFOLLOW
+    {
+      const tempName = (cdir, kind) => join(cdir, `.jfix.${kind}.json.${process.pid}.tmp`);
+      const planted = Buffer.from("planted\n");
+      const dFile = clearanceDir();
+      writeFileSync(tempName(dFile, "source_review"), planted, { mode: 0o600 });
+      check("(refuse) a regular file already at the temporary name is refused, untouched, and nothing else is written",
+        refusedWith(() => write({ dir: dFile }), "temporary name") && JSON.stringify(readdirSync(dFile)) === JSON.stringify([`.jfix.source_review.json.${process.pid}.tmp`]) && readFileSync(tempName(dFile, "source_review")).equals(planted));
+      const dLink = clearanceDir(), outside = join(root, "outside-target.txt");
+      writeFileSync(outside, planted, { mode: 0o600 });
+      symlinkSync(outside, tempName(dLink, "source_review"));
+      check("(refuse) a symlink at the temporary name is refused and its target is not written",
+        refusedWith(() => write({ dir: dLink }), "temporary name") && readFileSync(outside).equals(planted) && readdirSync(dLink).length === 1);
+      const dLate = clearanceDir();
+      writeFileSync(tempName(dLate, "artifact_review"), planted, { mode: 0o600 });
+      check("(refuse) a planted temporary name for the second file removes the first file this run created",
+        refusedWith(() => write({ dir: dLate }), "temporary name") && JSON.stringify(readdirSync(dLate)) === JSON.stringify([`.jfix.artifact_review.json.${process.pid}.tmp`]));
+    }
+
+    // --- the post-write checks, each in isolation
+    {
+      const fileOf = (paths) => paths.find((x) => x.endsWith(".source_review.json"));
+      const realStat = (fd) => fstatSync(fd);
+      const stat = (patch) => (fd) => { const st = realStat(fd); return { isFile: () => st.isFile(), nlink: st.nlink, uid: st.uid, mode: st.mode, dev: st.dev, ino: st.ino, ...patch }; };
+      const msg = "is not the reviewer-owned 0444 file just created";
+      afterWrite("(refuse/readback) nlink other than 1 (real extra hard link)", msg, (paths) => linkSync(fileOf(paths), join(root, `extra-link-${++n}`)));
+      afterWrite("(refuse/readback) mode other than 0444 (real chmod)", msg, (paths) => chmodSync(fileOf(paths), 0o440));
+      {
+        // A swapped-in file is not this run's (different inode), so cleanup deliberately leaves it; only the other two are removed.
+        const cdir = clearanceDir();
+        check("(refuse/readback) a different file at the name (real replacement, new inode) is refused and not deleted as ours",
+          refusedWith(() => wc({ ...fixture(), review: review(), clearances: cdir, now: NOW, ttlMinutes: 30, identity, ...linux, afterCreate: (paths) => {
+            const f = fileOf(paths), alt = `${f}.alt`; writeFileSync(alt, readFileSync(f), { mode: 0o444 }); renameSync(alt, f); } }), msg) &&
+          JSON.stringify(readdirSync(cdir)) === JSON.stringify(["jfix.source_review.json"]));
+      }
+      afterWrite("(refuse/readback) nlink 2 as reported by fstat", msg, () => {}, { statFile: stat({ nlink: 2 }) });
+      afterWrite("(refuse/readback) owner other than the reviewer as reported by fstat", msg, () => {}, { statFile: stat({ uid: uid + 1 }) });
+      afterWrite("(refuse/readback) mode 0644 as reported by fstat", msg, () => {}, { statFile: stat({ mode: 0o100644 }) });
+      afterWrite("(refuse/readback) device differing from the created file", msg, () => {}, { statFile: stat({ dev: -1 }) });
+      afterWrite("(refuse/readback) inode differing from the created file", msg, () => {}, { statFile: stat({ ino: -1 }) });
+      afterWrite("(refuse/readback) not a regular file as reported by fstat", msg, () => {}, { statFile: stat({ isFile: () => false }) });
+
+      // The ACL decisions after the write, driven through the injected listing (platform-independent). Only a real ACL from
+      // macOS's own chmod +a / ls -lde is Darwin-only (the SKIPPED line below).
+      const aclHost = (aclOn) => { const state = { armed: false }; return { state, extra: { platform: "darwin", runLs: (p) => {
+        const dirPath = !p.endsWith(".json");
+        const acl = state.armed && aclOn(p);
+        return { status: 0, stderr: "", stdout: `${dirPath ? "drwx--x--x" : "-r--r--r--"}${acl ? "+" : ""} 1 reviewer staff 64 Nov  8 12:00 ${p}\n${acl ? " 0: user:publisher allow writesecurity\n" : ""}` }; } } }; };
+      { const h = aclHost((p) => p.endsWith(".source_review.json")); afterWrite("(refuse/ACL decision) an ACL appearing on a written file after the write", "has an ACL", () => { h.state.armed = true; }, h.extra); }
+      { const h = aclHost((p) => !p.endsWith(".json")); afterWrite("(refuse/ACL decision) an ACL appearing on the clearances directory after the write", "has an ACL", () => { h.state.armed = true; }, h.extra); }
+      { const h = aclHost(() => false), cdir = clearanceDir(); h.state.armed = true;
+        check("(control) the same Darwin listings without an ACL are accepted, so the ACL cases are not refusing everything", (() => { write({ dir: cdir, host: { ...h.extra, statParent: parentAs() } }); return readdirSync(cdir).length === 3; })()); }
     }
 
     // --- refusals: overwrite

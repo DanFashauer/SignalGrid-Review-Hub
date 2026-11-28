@@ -28,7 +28,7 @@
 // --publish uses ordinary Git hooks/network and the existing authenticated gh.
 
 import { spawnSync } from "node:child_process";
-import { accessSync, existsSync, symlinkSync, linkSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync, chmodSync, fchmodSync, mkdirSync, lstatSync, readdirSync, openSync, closeSync, fstatSync, fsyncSync, constants, realpathSync } from "node:fs";
+import { accessSync, copyFileSync, existsSync, symlinkSync, linkSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync, chmodSync, fchmodSync, mkdirSync, lstatSync, readdirSync, openSync, closeSync, fstatSync, fsyncSync, constants, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve, isAbsolute, sep } from "node:path";
@@ -112,6 +112,8 @@ function standInSchema(job,requestSHA,kind,decision){return {type:'object',prope
 const reasonSuffix = (e) => (e instanceof FixedReason ? ": " + e.message : "");
 const WITHHELD_UNNAMED = "privacy or source check refused";
 const withheldReason = (e) => (e instanceof FixedRefusal ? e.message : WITHHELD_UNNAMED);
+const LIST_REVIEW_UNEXPECTED = "ERROR: --list-review failed unexpectedly";
+const withheldLine = ([id, why]) => `withheld ${id}: ${why}`;
 
 /** Every git call goes through here; the self-test injects -c overrides via GIT_EXTRA. */
 let GIT_EXTRA = [];
@@ -212,7 +214,7 @@ export async function listReview(db = DEFAULT_DB, { notBefore, withheld } = {}) 
   const cutoff = notBefore === undefined ? null : timestamp(notBefore);
   const rows = await reviewRows(db);
   // Manual listing is read-only and retains its unbounded historical view.
-  if (cutoff === null) return rows.map((row) => String(row.id));
+  if (cutoff === null) return rows.map((row) => row.id).filter((id) => typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id));
   const eligible = [];
   for (const row of rows) {
     if (!/^[A-Za-z0-9_-]+$/.test(row.id ?? "") || row.cancel_requested !== 0 || !freshSince(row, cutoff)) continue;
@@ -786,7 +788,10 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
     need(schemas.length===1&&equal(schema,standInSchema(job,requestSHA,kind,decision)),'Stand-in output schema names another review');
     const framing=argv.filter((x,i)=>i>0&&argv[i-1]==='--system-prompt'),userText=new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw);
     // The admission binds system prompt + wrapper + data; the stand-in receives the first two as its system prompt.
-    need(framing.length===1&&framing[0].endsWith(WRAPPER.trimEnd())&&digest(framing[0]+'\n\n'+userText)===admission.prompt_sha256,'Stand-in input framing differs');
+    // Same rule as the native path above: the wrapper occurs exactly once, and that one occurrence is the end of the framing.
+    const wrapped=WRAPPER.trimEnd(),wrappedAt=framing.length===1?framing[0].indexOf(wrapped):-1;
+    need(framing.length===1&&wrappedAt>=0&&wrappedAt===framing[0].length-wrapped.length&&framing[0].indexOf(wrapped,wrappedAt+wrapped.length)===-1&&
+         digest(framing[0]+'\n\n'+userText)===admission.prompt_sha256,'Stand-in input framing differs');
     // The whole recorded command line is fixed; only the executable, the bound schema and the admitted framing vary.
     const expected=[argv[0],'-p','--output-format','json','--json-schema',schemas[0],'--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
       '--safe-mode','--setting-sources','','--no-session-persistence','--no-chrome','--disable-slash-commands','--permission-prompts','none',
@@ -1465,6 +1470,23 @@ refusedCase('a stand-in executable outside the installed version directory is re
 refusedCase('a stand-in system prompt that is not the admitted framing is refused',f=>{
   const argv=f.invocations.source_review.argv;argv[argv.indexOf('--system-prompt')+1]='Other instructions'+WRAPPER.trimEnd();reinvoke(f,'source_review');
 },/^Stand-in input framing differs$/,'claude');
+// A second wrapper must refuse even when the admitted prompt hash is rebound to the doctored framing,
+// so the refusal can only come from the framing rule and never from the hash.
+const reframe=(f,framing)=>{
+  const argv=f.invocations.source_review.argv;argv[argv.indexOf('--system-prompt')+1]=framing;reinvoke(f,'source_review');
+  const userText=fs.readFileSync(join(f.attempt,'source_review/native/execution/stdin.raw'),'utf8');
+  f.packet.admissions.source_review.prompt_sha256=sha(framing+'\n\n'+userText);redispatch(f,'source_review');f.save();
+};
+refusedCase('a stand-in framing with a second trimmed wrapper is refused even with the admitted hash rebound',f=>{
+  reframe(f,'Synthetic fixed privacy instructions'+WRAPPER.trimEnd()+' Hostile text.'+WRAPPER.trimEnd());
+},/^Stand-in input framing differs$/,'claude');
+refusedCase('a stand-in framing with a second full wrapper is refused even with the admitted hash rebound',f=>{
+  reframe(f,'Synthetic fixed privacy instructions'+WRAPPER+'Hostile text.'+WRAPPER.trimEnd());
+},/^Stand-in input framing differs$/,'claude');
+checkCase('a rebound admitted hash alone does not move the stand-in framing rule',f=>{
+  assert.deepEqual(f.read().value.request,f.request);
+  reframe(f,'Synthetic fixed privacy instructions'+WRAPPER.trimEnd());assert.deepEqual(f.read().value.request,f.request);
+},'claude');
 refusedCase('a stand-in transcript with a denied permission or a subagent is refused',f=>{
   const p=join(f.attempt,'source_review/native/execution'),out=JSON.parse(fs.readFileSync(join(p,'stdout.raw'),'utf8'));
   out.subagent_stats.spawned=1;const ref=f.write(join(p,'stdout.raw'),JSON.stringify(out)+'\n',0o600);
@@ -2584,6 +2606,52 @@ console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
           ["clearance does not match the current job or publisher", "job worktree is missing", "worktree owner differs from the cleared worker",
            "worktree head differs from the cleared head", "worktree patch differs from the cleared patch"].includes(why))));
     }
+    {
+      // One job per withhold branch, each holding an otherwise valid clearance for a job that is fresh, so the single
+      // mismatch it carries is the only reason it can be withheld. jwok has none and must be listed.
+      const db2 = join(root, "list-review-withhold.sqlite3"), cut = "2026-11-06T16:40:00Z", gone = join(root, "w-list-review-gone");
+      copyFileSync(db, db2);
+      const ids = { digest: "jwdigest", missing: "jwmissing", uid: "jwuid", head: "jwhead", patch: "jwpatch", ok: "jwok" };
+      const insert = Object.values(ids).map((id) => `INSERT INTO autonomy_jobs (id,kind,status,repo,worktree,title,result,updated_at,created_at,cancel_requested) VALUES ('${id}','build','review','SignalGrid-Review-Hub','${id === ids.missing ? gone : wDocs}','title ${id}','"result"','2026-11-06T17:00:00Z','2026-11-06T16:41:00Z',0);`);
+      const sql = ["DELETE FROM autonomy_jobs;", ...insert].join("\n");
+      if (isBuiltin("node:sqlite")) { const { DatabaseSync } = await import("node:sqlite"); const d = new DatabaseSync(db2); try { d.exec(sql); } finally { d.close(); } }
+      else { const w = spawnSync("/usr/bin/sqlite3", [db2], { input: sql, encoding: "utf8" }); if (w.status !== 0) throw new Error("synthetic withhold fixture failed"); }
+      const goodHead = sourceGitBytes(wDocs, ["rev-parse", "HEAD"]).toString("utf8").trim();
+      const goodPatch = digest(Buffer.from(worktreePatch(wDocs).patch));
+      for (const id of Object.values(ids)) {
+        const request = { ...r1.privacyRequest, job: id, job_sha256: valueDigest(await readJob(db2, id)), publisher_sha256: publisherDigest(),
+          worker_uid: worktreeOwner(id === ids.missing ? root : wDocs), worker_head: goodHead, patch_sha256: goodPatch };
+        if (id === ids.digest) request.job_sha256 = "0".repeat(64);
+        if (id === ids.uid) request.worker_uid = request.worker_uid + 1;
+        if (id === ids.head) request.worker_head = "0".repeat(40);
+        if (id === ids.patch) request.patch_sha256 = "0".repeat(64);
+        grantFixturePrivacy(id, request);
+      }
+      const held2 = [];
+      const listed2 = await listReview(db2, { notBefore: cut, withheld: held2 });
+      check("(list-review) the one job with a fully matching clearance is listed, so each withhold below is its own mismatch", JSON.stringify(listed2) === JSON.stringify([ids.ok]));
+      const lines = held2.map(withheldLine);
+      for (const [name, id, literal] of [
+        ["job digest", ids.digest, "clearance does not match the current job or publisher"],
+        ["worktree missing", ids.missing, "job worktree is missing"],
+        ["worktree uid", ids.uid, "worktree owner differs from the cleared worker"],
+        ["worktree head", ids.head, "worktree head differs from the cleared head"],
+        ["worktree patch", ids.patch, "worktree patch differs from the cleared patch"],
+      ]) {
+        const mine = held2.filter(([held]) => held === id), line = lines.filter((l) => l.startsWith(`withheld ${id}: `));
+        check(`(list-review) ${name} mismatch is withheld with exactly its fixed literal and no path`,
+          mine.length === 1 && mine[0][1] === literal && line.length === 1 && line[0] === `withheld ${id}: ${literal}` &&
+          !line[0].includes(root) && !line[0].includes(tmpdir()));
+      }
+      check("(list-review) nothing else is withheld from the fixture", held2.length === 5);
+      // A listing that fails for a reason that is not a refusal prints one fixed line, never the underlying text or path.
+      const notDb = join(root, "list-review-not-a-database-CANARY.sqlite3");
+      writeFileSync(notDb, "this is not a sqlite database\n");
+      const bad = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--list-review", "--not-before", cut, "--db", notDb], { encoding: "utf8", timeout: 30000 });
+      check("(list-review) an unexpected error prints one fixed line, keeps status 1 and leaves stdout empty",
+        bad.status === 1 && bad.stdout === "" && bad.stderr === LIST_REVIEW_UNEXPECTED + "\n");
+      check("(list-review) an unlimited listing names only validated job ids", !(await listReview(db)).includes("bad/id") && (await listReview(db)).every((id) => /^[A-Za-z0-9_-]+$/.test(id)));
+    }
     const metadata = await run({ job: "jmetadata", db, repo, log: quiet });
     const actualMetadataText = [metadata.publicationMetadata.title, metadata.publicationMetadata.body,
       scratchGitOk(repo, ["show", "-s", "--format=%B", metadata.publishedHead])].join("\n");
@@ -2625,9 +2693,17 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     else if (a.includes("--list-review")) {
       if (a.includes("--not-before") && !opt("--not-before")) refuse("--not-before requires a timezone-bearing timestamp");
       const withheld = [];
-      for (const id of await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld })) console.log(id);
+      try {
+        for (const id of await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld })) console.log(id);
+      } catch (e) {
+        // A refusal keeps its own report below. Anything else is unexpected and its text can carry a path:
+        // print one fixed line and keep the same failing status the tick already treats as a failed listing.
+        if (e instanceof Refusal) throw e;
+        console.error(LIST_REVIEW_UNEXPECTED);
+        process.exit(1);
+      }
       // stdout stays the id list the tick parses; the reason a fresh job is withheld goes to stderr.
-      for (const [id, why] of withheld) console.error(`withheld ${id}: ${why}`);
+      for (const entry of withheld) console.error(withheldLine(entry));
     }
     else if (a.includes("--not-before")) refuse("--not-before applies only to the read-only listing actions");
     else await run({ job: opt("--job"), db: opt("--db") ?? DEFAULT_DB, publish: a.includes("--publish") });

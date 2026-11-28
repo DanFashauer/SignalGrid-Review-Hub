@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T22:11:41.795Z",
-  "result": "acted 22:11Z: landed #2616 (row 17b, 0befbdc1, DR-037); #2628 integration (3 heartbeats + 6 cloud hands resolved) gated, CI running; worker building run-requests host-health deferral for the evidence op (2 x ~40min host-starved failures today); #2617 waits owner CodeQL 285-289; no refill — serial landing is the bottleneck. in flight H/S/O = 0/1/0. sub-brains: signalgrid-mcp #17 waits on owner secret (not re-read). owner queue: dismiss CodeQL 285-289; restart Mac (swap peaked 8.4/9.2 GB)."
+  "firedAt": "2026-11-27T20:13:12.650Z",
+  "result": "acted: #2693 landed (ten brain issues closed, local model selector and escalation chain, host-health swap rule on kernel pressure level, 240 s tick admission wait, merge-hold lease). Follow-up #2701 in gates: the brain's own #2690 build applied unchanged, selector loaded-model fix (#2695), LightRAG default folder with fallback (#2633), activation printer, window diagnosis. #2700 (publisher wiki-link false positive, both stages, checked against the real scanner) is parked as a draft because it changes Mac-pinned files and the brain's own publication must go first. Filed #2697 and #2698 as small brain-ready tasks; the Mac filed #2699. Waiting for the brain's own PR to land it."
 }

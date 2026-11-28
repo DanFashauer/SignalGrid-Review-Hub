@@ -294,21 +294,43 @@ const oneLine = (s) => String(s).replace(/\s+/g, " ").trim();
  * subtype "success", api_error_status null, terminal_reason "api_error" and cost 0 (the 2026-10-01
  * adversarial review's reading), so api_error_status alone let it through. A TURN or BUDGET CAP (exit 1,
  * subtype error_max_*, terminal_reason max_turns) is the work stopping, not the session, and stays a cap.
- * With no envelope it is broken on any exit but 0 and 142 (the wall-clock cap).
+ * A parsed envelope never overrides an abnormal or unknown original process result.
+ * Known caps remain non-success hand/reject outcomes, not usable model decisions.
+ * The optional terminal argument preserves the older pure-parser numeric signature;
+ * production always supplies the parent-produced original terminal record.
  */
-const sessionBroken = (env, exit) => (env
-  ? env.api_error_status != null || env.terminal_reason === "api_error" || (env.is_error === true && !/^error_max/.test(env.subtype ?? ""))
-  : exit !== 0 && exit !== 142);
-const brokenWhy = (env, exit) => `exit ${exit}, api_error_status ${env?.api_error_status ?? "none"}, terminal_reason ${env?.terminal_reason ?? "none"}${env ? "" : ", no usable envelope"}`;
+// These are the terminal fields from spawnSync of the Perl wrapper. An encoded
+// child exit is not a separate observation of that child's signal.
+function processTerminal(result) {
+  const error = result.error;
+  return { status: result.status ?? null, signal: result.signal ?? null,
+    spawnError: error == null ? null : { code: error.code ?? null, message: error.message ?? String(error) } };
+}
+const knownExit = (exit, terminal) => Number.isInteger(exit) && exit >= 0 && exit <= 255
+  && (terminal === undefined || (terminal !== null && terminal.status === exit && terminal.signal === null && terminal.spawnError === null));
+const stageCapped = (env, exit) => exit === 142 || /^error_max/.test(env?.subtype ?? "");
+// These are observed error categories, never retry instructions or account-capacity evidence.
+function providerFailureKind(env) {
+  const status = env?.api_error_status;
+  if (status === 429) return "quota";
+  if (status === 401 || status === 403) return "auth";
+  if (status === 408 || (Number.isInteger(status) && status >= 500 && status <= 599)) return "transient";
+  return null;
+}
+const sessionBroken = (env, exit, terminal) => !knownExit(exit, terminal)
+  || env?.api_error_status != null || env?.terminal_reason === "api_error"
+  || (env?.is_error === true && !/^error_max/.test(env.subtype ?? ""))
+  || (exit !== 0 && exit !== 142 && !(exit === 1 && /^error_max/.test(env?.subtype ?? "")));
+const brokenWhy = (env, exit, terminal) => `exit ${exit}, original status ${terminal === undefined ? exit : terminal?.status ?? "unknown"}, signal ${terminal?.signal ?? "none"}, spawn_error ${terminal?.spawnError?.code ?? "none"}, api_error_status ${env?.api_error_status ?? "none"}, terminal_reason ${env?.terminal_reason ?? "none"}${env ? "" : ", no usable envelope"}`;
 
 const doneProblem = (v, today) => (!new RegExp(`^DONE \\(re-measured ${today.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\)`).test(v.marker)
   ? `the marker ${JSON.stringify(v.marker)} is not shaped DONE (re-measured ${today})`
   : !v.evidence.trim() ? "a done verdict with no evidence" : null);
 
 /** -> {act: "pause"|"hand", reason} | {act: "ok", value}. Rules (a)-(d), in that order. */
-export function parseTriage(env, exit, today) {
-  if (sessionBroken(env, exit)) return { act: "pause", reason: `the triage session is broken (${brokenWhy(env, exit)})` };
-  if (exit === 142 || /^error_max/.test(env?.subtype ?? "")) return { act: "hand", reason: `triage hit its ${exit === 142 ? "wall-clock" : "turn or budget"} cap` };
+export function parseTriage(env, exit, today, terminal) {
+  if (sessionBroken(env, exit, terminal)) return { act: "pause", reason: `the triage session is broken (${brokenWhy(env, exit, terminal)})` };
+  if (stageCapped(env, exit)) return { act: "hand", reason: `triage hit its ${exit === 142 ? "wall-clock" : "turn or budget"} cap` };
   const bad = violation(SCHEMAS.triage, env?.structured_output);
   if (bad) return { act: "ok", value: { status: "build", kind: "judgment", marker: "", evidence: "", reason: `unparseable triage: ${bad}` } };
   const v = env.structured_output;
@@ -317,9 +339,9 @@ export function parseTriage(env, exit, today) {
 }
 
 /** -> {act: "pause", reason} | {act: "review", verdict, summary, findings}. Capped or unparseable is a reject. */
-export function parseReview(env, exit, capped) {
-  if (sessionBroken(env, exit)) return { act: "pause", reason: `the review session is broken (${brokenWhy(env, exit)})` };
-  const bad = capped ? "the review hit its time, turn or budget cap" : violation(SCHEMAS.review, env?.structured_output);
+export function parseReview(env, exit, capped, terminal) {
+  if (sessionBroken(env, exit, terminal)) return { act: "pause", reason: `the review session is broken (${brokenWhy(env, exit, terminal)})` };
+  const bad = capped || stageCapped(env, exit) ? "the review hit its time, turn or budget cap" : violation(SCHEMAS.review, env?.structured_output);
   if (bad) return { act: "review", verdict: "reject", summary: `unparseable or capped review: ${bad}`, findings: [] };
   const r = env.structured_output;
   const blocking = r.findings.some((f) => f.severity !== "minor");
@@ -472,7 +494,7 @@ export function spawnCapped(seconds, cmd, args, opts) {
 
 /** Spawn claude for one stage, ledger it (cache + run dir), return what the parsers need. */
 function runStage(ctx, stage, kind, label, vals = {}) {
-  const spec = stageSpec(stage, kind);
+  const spec = Object.freeze(stageSpec(stage, kind));
   const brief = render(BRIEFS[stage], { ROW_ID: ctx.row, ROW_TITLE: ctx.title, BRANCH: ctx.branch, RUN_DIR: ctx.runDir, TODAY: ctx.today, KIND: ctx.kind ?? "none", PATH: ctx.path ?? "none", BASE: ctx.base, ...vals });
   mkdirSync(ctx.runDir, { recursive: true });
   mkdirSync(ctx.cache, { recursive: true });
@@ -485,25 +507,32 @@ function runStage(ctx, stage, kind, label, vals = {}) {
     : spawnCapped(spec.seconds, "claude", claudeArgv(stage, kind, brief, ctx.runDir), { cwd: ctx.cwd, env: scrubbedEnv(ctx.cache), stdio: ["ignore", fo, fe] });
   closeSync(fo);
   closeSync(fe);
+  const terminal = processTerminal(r);
   const exit = r.error?.code === "ETIMEDOUT" ? 142 : (r.status ?? 1);
   const env = readEnvelope(outFile);
-  const capped = exit === 142 || /^error_max/.test(env?.subtype ?? "");
+  const capped = stageCapped(env, exit);
+  const broken = sessionBroken(env, exit, terminal);
+  const processTerminalReason = terminal.spawnError !== null ? (terminal.spawnError.code === "ETIMEDOUT" ? "timeout" : "spawn_error")
+    : terminal.signal !== null ? "signal" : !knownExit(exit, terminal) ? "unknown"
+      : exit === 142 ? "wrapper_exit_142" : exit === 0 ? "exit_zero" : "nonzero_exit";
+  const failureKind = providerFailureKind(env) ?? (broken ? "unknown" : capped ? "cap" : null);
   const rec = {
     stamp: ctx.stamp, row: ctx.row, branch: ctx.branch, stage, tierAsked: spec.model,
     provider: typeof env?.provider === "string" && /^[a-z][a-z0-9_.-]{0,63}$/i.test(env.provider) ? env.provider : (runner ? null : "claude"),
     budgetPolicy: typeof env?.budgetPolicy === "string" ? env.budgetPolicy : null,
-    requested_budget_usd: num(env?.requested_budget_usd),
+    requested_budget_usd: spec.budget,
     costPolicyNote: typeof env?.costPolicyNote === "string" ? env.costPolicyNote : null,
     models: env?.modelUsage && typeof env.modelUsage === "object" ? Object.keys(env.modelUsage) : [],
     numTurns: num(env?.num_turns), durationMs: num(env?.duration_ms), costUsd: num(env?.total_cost_usd),
-    isError: env ? env.is_error === true : null, subtype: env?.subtype ?? null, apiErrorStatus: env?.api_error_status ?? null, exit, capped,
+    isError: env ? env.is_error === true : null, subtype: env?.subtype ?? null, apiErrorStatus: env?.api_error_status ?? null,
+    ...terminal, terminal_reason: env?.terminal_reason ?? null, processTerminalReason, failureKind, exit, capped,
   };
   ctx.ledger.push(rec); // the cost table is built from THIS array; both files are copies a session may have touched or not
   appendFileSync(join(ctx.cache, "ledger.jsonl"), `${JSON.stringify(rec)}\n`);
   appendFileSync(join(ctx.runDir, "ledger.jsonl"), `${JSON.stringify(rec)}\n`);
-  console.log(`stage ${label}: exit ${exit}${env ? `, ${env.num_turns ?? "?"} turns, $${env.total_cost_usd ?? "?"}` : ", no result envelope"}${capped ? ", CAPPED" : ""}`);
+  console.log(`stage ${label}: exit ${exit}${env ? `, ${env.num_turns ?? "?"} turns, $${env.total_cost_usd ?? "?"}` : ", no result envelope"}${capped ? ", CAPPED" : ""}${broken ? `, PAUSE (${failureKind}; ${processTerminalReason})` : ""}`);
   if (stage === "build" || stage === "fix") resetCloneMeta(ctx); // before anything below reads or commits the clone a writing session just had
-  return { env, exit, capped, broken: sessionBroken(env, exit) };
+  return { env, exit, capped, terminal, failureKind, broken };
 }
 
 // ── triage ───────────────────────────────────────────────────────────────────
@@ -512,7 +541,7 @@ export function triageCmd(ctx) {
   loadBriefs();
   requireBase(ctx, false);
   const r = runStage(ctx, "triage", null, "triage");
-  const p = parseTriage(r.env, r.exit, ctx.today);
+  const p = parseTriage(r.env, r.exit, ctx.today, r.terminal);
   let next;
   let record;
   if (p.act === "ok") {
@@ -553,7 +582,7 @@ function writeDiff(ctx, n) {
 function review(ctx, n) {
   writeDiff(ctx, n);
   const r = runStage(ctx, "review", null, `review-${n}`, { REVIEW_N: n });
-  const p = parseReview(r.env, r.exit, r.capped);
+  const p = parseReview(r.env, r.exit, r.capped, r.terminal);
   if (p.act === "pause") return p;
   writeFileSync(join(ctx.runDir, `review-${n}.json`), `${JSON.stringify({ verdict: p.verdict, summary: p.summary, findings: p.findings }, null, 1)}\n`);
   ctx.reviews.push(p);
@@ -634,7 +663,7 @@ function writeMechanicalPr(ctx, model) {
 
 /** A writing stage that stopped for a reason other than finishing. Broken beats capped; both are checked BEFORE hand.txt and the dirty check. */
 function stoppedEarly(who, r) {
-  if (r.broken) return { outcome: "pause", reason: `the ${who} session (exit ${r.exit}) is itself broken (auth? usage limit? Keychain under launchd?): ${brokenWhy(r.env, r.exit)}; anything it left in the worktree is not committed` };
+  if (r.broken) return { outcome: "pause", reason: `the ${who} session (exit ${r.exit}) is itself broken (${r.failureKind ?? "unknown"}): ${brokenWhy(r.env, r.exit, r.terminal)}; anything it left in the worktree is not committed` };
   if (r.capped) return { outcome: "hand", reason: `the ${who} session hit its ${r.exit === 142 ? "wall-clock" : "turn or budget"} cap (exit ${r.exit}) and may have left a half-finished change; nothing is committed, and the next run resets the worktree` };
   return null;
 }
@@ -1854,18 +1883,38 @@ git() {
     ok("CI actual MCP body still runs joint verification after a failed sibling check", mcp.status === 7
       && /mcp-verify\npnpm:run verify:all --require-mcp\nteardown\n$/.test(readFileSync(events, "utf8")), `${mcp.status} ${mcp.stderr}`);
     const pin = "24eff86a940099e0725d474d1d5520bfbc71d368";
-    // runSteps: the PR workflow has the one owning heavy step (run by each slice) and the
-    // aggregate's two steps (the draft refusal and the verdict), which run no gate; the nightly workflow still has exactly one.
-    for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 3], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
+    // runSteps: the PR workflow has the one owning heavy step (run by each slice), the scope job's
+    // classifier step (#2635), and the aggregate's three steps (the draft refusal, the not-applicable
+    // report and the verdict), which run no gate; the nightly workflow still has exactly one.
+    // The count is still an exact pin: an extra or missing `run:` step fails owns() (control below).
+    // The one run step allowed outside the owning step: the read-only diagnosis (lane=diagnose of
+    // the harness workflow), matched as an exact line. It takes no host reservation on purpose — a
+    // held reservation is what it reports — and it may appear at most once, in that file only. Any
+    // other run step still counts as a heavy step and must be the owning one.
+    const READ_ONLY_RUN = "        run: node scripts/mac/diagnose-independence.mjs";
+    // Both spellings of a step's run key: `        run:` and the dash form `      - run:`.
+    const runLines = (text) => text.split("\n").filter((l) => /^ {8}run:|^ {6}- run:/.test(l));
+    const heavyRuns = (text) => runLines(text).filter((l) => l !== READ_ONLY_RUN).length;
+    const readOnlyRuns = (text) => runLines(text).filter((l) => l === READ_ONLY_RUN).length;
+    for (const [file, total, admission, work, runSteps] of [["mac-runner-auto.yml", 60, 60, 2400, 5], ["mac-runner-harness.yml", 780, 39600, 5400, 1]]) {
       const workflow = readFileSync(join(HERE, "../../.github/workflows", file), "utf8");
       const owns = (text) => new RegExp(`^    timeout-minutes: ${total}$`, "m").test(text)
         && text.includes(`bash scripts/mac/ci-host-verification.sh ${pin} ${admission} ${work} <<'CI_CHAIN'`)
         && (text.match(/ci-host-verification\.sh /g) ?? []).length === 1
-        && !/^ {8}timeout-minutes:/m.test(text) && (text.match(/^ {8}run:/gm) ?? []).length === runSteps
+        && !/^ {8}timeout-minutes:/m.test(text) && heavyRuns(text) === runSteps && readOnlyRuns(text) <= (file === "mac-runner-harness.yml" ? 1 : 0)
         && text.includes("          pnpm install --frozen-lockfile") && text.includes("          bash scripts/mac/free-test-port.sh || exit $?")
         && text.includes("        if: always()") && text.includes("uses: actions/upload-artifact@");
       ok(`CI ${file} puts the complete heavy chain in one owning step with separate admission/work bounds`, owns(workflow)
-        && !owns(workflow.replace("bash scripts/mac/ci-host-verification.sh", "bash unguarded.sh")));
+        && !owns(workflow.replace("bash scripts/mac/ci-host-verification.sh", "bash unguarded.sh"))
+        && !owns(`${workflow}\n      - name: planted\n        run: echo unguarded\n`)
+        && !owns(`${workflow}\n      - run: echo unguarded-dash-form\n`));
+      // The read-only allowance is exact: the same step with any other command, a second copy of it,
+      // or the allowed line in the other workflow, is an unguarded step and is refused.
+      ok(`CI ${file} refuses any run step outside the owning step except the one exact read-only diagnosis line`,
+        !owns(workflow + "\n        run: bash anything-else.sh\n")
+        && !owns(workflow + "\n" + READ_ONLY_RUN + " --and-more\n")
+        && !owns(workflow + "\n" + READ_ONLY_RUN + "\n" + READ_ONLY_RUN + "\n")
+        && (file === "mac-runner-harness.yml" ? readOnlyRuns(workflow) === 1 : !owns(workflow + "\n" + READ_ONLY_RUN + "\n")));
     }
   });
 
@@ -1876,7 +1925,7 @@ git() {
     const draftStep = agg.indexOf("if: github.event.pull_request.draft");
     ok("draft: the pull_request trigger names ready_for_review (marking ready starts the Mac check)",
       /types: \[opened, synchronize, reopened, ready_for_review\]/.test(text) && !/converted_to_draft/.test(text));
-    ok("draft: the slices skip drafts", /^    if: github\.event_name == 'pull_request' && !github\.event\.pull_request\.draft$/m.test(slices));
+    ok("draft: the slices skip drafts", /^    if: \$\{\{ !cancelled\(\) && github\.event_name == 'pull_request' && !github\.event\.pull_request\.draft && needs\.pr-mac-scope\.outputs\.sensitive != 'false' \}\}$/m.test(slices));
     ok("draft: the aggregate still RUNS on a draft (a skipped required check reads as passing)",
       /^    if: always\(\) && github\.event_name == 'pull_request'$/m.test(agg) && !/^    if:.*draft/m.test(agg));
     ok("draft: the aggregate's FIRST step fails a draft, before any verdict step",
@@ -2094,7 +2143,7 @@ git() {
       && agg.includes("pattern: mac-pr-slice-record-${{ github.run_id }}-*") && agg.includes("merge-multiple: false"));
     ok("slices: the aggregate keeps the check's exact name, runs after any slice outcome, and passes the slice jobs' result in",
       agg.includes("\n    name: PR — Mac-only checks (full-clone provenance, preflight on macOS)\n") && agg.includes("\n    if: always() && github.event_name == 'pull_request'\n")
-      && agg.includes("\n    needs: pr-mac-slices\n") && agg.includes("SLICE_JOBS_RESULT: ${{ needs.pr-mac-slices.result }}")
+      && agg.includes("\n    needs: [pr-mac-scope, pr-mac-slices]\n") && agg.includes("SLICE_JOBS_RESULT: ${{ needs.pr-mac-slices.result }}")
       && agg.includes('node scripts/preflight.mjs --aggregate slices --slices 4 --jobs-result "$SLICE_JOBS_RESULT"') && agg.includes("PREFLIGHT_PR_HEAD: ${{ github.event.pull_request.head.sha }}")
       && !agg.includes("ci-host-verification") && !/--slice /.test(agg) && (workflow.match(/name: PR — Mac-only checks/g) ?? []).length === 1);
     ok("slices: every slice executes on macOS; only the gate-free aggregate runs on Linux",

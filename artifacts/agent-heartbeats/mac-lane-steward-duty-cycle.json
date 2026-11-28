@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-23T18:26:04.976Z",
-  "result": "18:25Z: hold OPEN (RELEASE 0347e16e 07:38:43Z, 10h47m); brain IDLE 647 min, oldest ready #2065; Mac tick firedAt on mainline 13:23:35Z (newer tick heartbeat #2619 rides #2621); live evidence 2026-11-22T09:54Z (<3d); landed #2620; #2621 re-gating ac92d05f after base move; owner not escalated (brain-side cause named by Main)."
+  "firedAt": "2026-11-27T20:13:12.650Z",
+  "result": "acted: landed Mac heartbeat #2691 (fired 17:15:12Z) and the Mac hand #2694 about it; hand cleared with the facts. The #2690 code window held mainline from 17:11Z with no RESULT; on-Mac diagnosis showed the brain's build failed (state_budget), nothing running, intake waiting on the unreleased hold. On the owner's explicit instructions the cloud lane merged #2693 through that hold (71a91334) and then pushed RELEASE 0ddd411c at 19:48Z. Mac at 20:07Z: tick runtime versioned at 71a91334, publication current, brain queued 2 with reason host resources reserved, host critical under the new rule (kernel memory pressure). Six over-detailed diagnosis logs from a cloud branch were deleted and the rule rewritten (#2701)."
 }

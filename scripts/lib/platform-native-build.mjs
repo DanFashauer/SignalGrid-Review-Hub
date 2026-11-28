@@ -88,7 +88,9 @@ export function nativeBuildExclusion(repoRoot) {
     // Match `"parent>pkg": "-"` (or '-') with flexible quoting/spacing, exactly as
     // the committed file writes it.
     const key = `${fam.parent}>${pkg}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const excludedInConfig = new RegExp(`["']?${key}["']?\\s*:\\s*["']-["']`).test(workspace);
+    // The key must open its own line (indentation only before it), so a `#`
+    // comment line, or key text after a `#` on another entry's line, is not config.
+    const excludedInConfig = new RegExp(`^[ \\t]*["']?${key}["']?[ \\t]*:[ \\t]*["']-["']`, "m").test(workspace);
     if (!excludedInConfig) continue;
 
     // Config says it is stripped — but did someone supply it anyway? If it

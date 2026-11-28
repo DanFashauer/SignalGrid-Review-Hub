@@ -45,6 +45,9 @@ function freshVerification(checkpoint, workerId) {
     successfulVerification(checkpoint.details);
 }
 
+// Types written only by handoff(), resume() and interrupt(), after their own checks.
+const RESERVED_CHECKPOINT_TYPES = new Set(['handoff', 'resume', 'interruption']);
+
 function jsonCopy(value) {
   let serialized;
   try {
@@ -97,11 +100,20 @@ export class JobState {
   }
 
   #record(type, details, workerId) {
+    if (type === 'verification' && !successfulVerification(details)) {
+      throw new Error('Verification requires a command, exitCode 0, a positive passed count, and consistent all-passing test counts');
+    }
+    const savedDetails = jsonCopy(details);
+    // Check the evidence that restore and completion will read. JSON
+    // serialization can change the supplied details before they are saved.
+    if (type === 'verification' && !successfulVerification(savedDetails)) {
+      throw new Error('Serialized verification details must record a successful test run');
+    }
     const checkpoint = {
       id: this.checkpoints.length + 1,
       type,
       workerId,
-      details: jsonCopy(details),
+      details: savedDetails,
       timestamp: new Date().toISOString(),
     };
     this.checkpoints.push(checkpoint);
@@ -131,10 +143,8 @@ export class JobState {
     if (!Object.hasOwn(data, 'details')) {
       throw new TypeError('Checkpoint details are required');
     }
-    if (type === 'verification') {
-      if (!successfulVerification(data.details)) {
-        throw new Error('Verification requires a command, exitCode 0, a positive passed count, and consistent all-passing test counts');
-      }
+    if (RESERVED_CHECKPOINT_TYPES.has(type)) {
+      throw new Error(`Checkpoint type ${type} is reserved for its own transition`);
     }
     const item = this.#record(type, data.details, workerId);
     this.stateVersion++;

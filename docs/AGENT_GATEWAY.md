@@ -12,8 +12,9 @@ three-layer resilience (circuit breakers, cooldowns, model lockout). It exists t
 agent working across a single provider's rate limits and outages — "never stop coding."
 
 For SignalGrid it is the sanctioned **model-access layer for the coding lanes** (cloud +
-Mac) and the org's agents: a lane points its model traffic at the gateway and gets
-provider fallback and free-tier aggregation so build work does not stall.
+Mac) and the org's agents, adopted by reference. Actual per-lane integration, available
+capacity and successful fallback need their own current runtime receipts. This public
+record does not establish the state of a private gateway.
 
 ## The boundary (do not cross it)
 
@@ -35,7 +36,18 @@ and decides nothing about the product.
 
 The owner, verbatim: "In any point of credit and or usage is up on any paid models then must switch to OmniRoute so it can determine best model to use and or allow LLM / Obsidian to gain and learn new skills to get the job done too."
 
-When any paid model a lane uses reports a usage or credit limit, the lane moves that work to this gateway instead of stopping. The gateway runs on the Mac, so the Mac lane executes the switch. A cloud session that hits a limit hands the work over by lane mail. A routed result names the model it came from. The boundary above still holds: a routed model never enters the decision path. How the loop uses this rule is set out in [`agent/HANDS_FREE_LOOP.md`](agent/HANDS_FREE_LOOP.md).
+This is the routing policy, not evidence that an automatic switch is configured or has
+run. A limit pauses the current attempt with its original terminal recorded. The Mac
+lane performs any subsequent handoff through its existing authorized runtime path,
+after verifying the destination's actual account/transport capacity and the attempt's
+disposition. A cloud lane reports the limit through existing coordination; a message
+alone is not a completed handoff. An unknown prior outcome is not replayed.
+
+A model tier or local/cloud label does not establish a separate quota pool. Requested
+USD limits and an included-credit offer are not observed available capacity. A routed
+result names the actual model, route and source head. The boundary above still holds:
+a routed model never enters the decision path. How the loop uses this rule is set out
+in [`agent/HANDS_FREE_LOOP.md`](agent/HANDS_FREE_LOOP.md).
 
 ## How a lane adopts it
 
@@ -48,9 +60,13 @@ repository.
 2. **Owner: provision provider keys** in the gateway's own configuration (its README
    documents provider setup and which of its ~52 providers are free-tier/keyless). These
    are secrets; they live in the gateway's environment, never in this repo.
-3. **Per lane: point model traffic at the gateway.** Set the lane's OpenAI-compatible
-   base URL to the gateway endpoint via the lane's own environment (not committed). The
-   gateway then handles routing, fallback and aggregation transparently.
+3. **Per lane: verify the actual integration.** Configure the supported host-side
+   transport and verify its request, terminal and limit-enforcement receipts. Raw API
+   callers can use their configured endpoint. The staged build helper deliberately
+   scrubs provider keys and base URLs from direct Claude children; changing those
+   environment values does not wire that path to a gateway. Its explicit integration
+   seam is the pinned `SG_STAGE_RUNNER` protocol 1 adapter, outside the writable clone.
+   That adapter must enforce the existing limits, privacy and credential boundaries.
 4. **Optional — its MCP server.** OmniRoute ships an MCP server (110 tools). If a lane
    wants it, register it the same keys-env-only way the other dev MCP servers are set up
    (see [`MCP_AND_SKILLS_LANE_PARITY.md`](MCP_AND_SKILLS_LANE_PARITY.md) and

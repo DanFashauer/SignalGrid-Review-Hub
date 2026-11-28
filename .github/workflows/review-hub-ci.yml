@@ -117,6 +117,9 @@ jobs:
       - name: Local-brain regression suite (shared runner; every tracked build regression keeps running after it lands)
         run: node scripts/check-local-build-regressions.mjs --suite scripts/mac/local-brain/test
 
+      - name: Capability index self-test (known queries hit known paths, nonsense exits 2, output is byte-identical, a dropped source must fail)
+        run: node scripts/capability-index.mjs --self-test
+
       - name: scripts/lib regression suite (shared runner; every tracked scripts/lib test keeps running after it lands)
         run: node scripts/check-local-build-regressions.mjs --suite scripts/lib
 
@@ -755,12 +758,18 @@ jobs:
         run: node scripts/mac/local-brain/test/entry-guard-url.test.mjs
       - name: "Preflight verdict: indented unread diagnostic stays unverified (#2583)"
         run: node scripts/mac/local-brain/test/preflight-verdict-indent.test.mjs
+      - name: "Mac PR check is not-applicable when no macOS-sensitive path changed, and fails closed otherwise (#2635)"
+        run: node scripts/mac/local-brain/test/mac-scope.test.mjs
       - name: "Local worker task-selector C0 proof envelope"
         run: node scripts/check-local-worker-task-selector-proof.mjs
       - name: "Local worker proof-policy proofs"
         run: node scripts/mac/local-brain/test/proof-policy.test.mjs
       - name: "Local worker route-runner proofs (queue -> local LLM -> local sessions -> cloud, fail-closed)"
         run: node scripts/mac/local-brain/test/route-runner.test.mjs
+      - name: "Shared work queue self-test (claims, route continuation and read-only Cloud intake)"
+        run: node scripts/work-queue.mjs --self-test
+      - name: "Local worker decision workload fit: the Bonsai decision runs only when the task fits (tokens, tier, quota, host); Cloud still codes pass 1"
+        run: node scripts/mac/local-brain/test/workload-fit.test.mjs
       - name: "Local worker log-scan early refusal (no executor call before the hand)"
         run: node scripts/mac/local-brain/test/log-scan.test.mjs
       - name: "Untracked-ignore input: a non-string is never ignored scratch and no coercion hook runs"

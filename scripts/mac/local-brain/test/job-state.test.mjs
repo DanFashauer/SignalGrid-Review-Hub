@@ -366,3 +366,18 @@ test('coherent full test counters preserve verified completion and restore', () 
   assert.equal(restored.complete(true, restored.getVersion(), 'worker-a').status, 'COMPLETED');
   assert.deepEqual(JobState.restore(restored.snapshot()).snapshot(), restored.snapshot());
 });
+
+test('checkpoint refuses verification whose saved form contradicts the pass count', () => {
+  const job = make();
+  claim(job);
+  const before = job.snapshot();
+  const details = withCounts({
+    toJSON() {
+      return withCounts({ tests: 2, fail: 1 });
+    },
+  });
+
+  assert.throws(() => job.checkpoint({ type: 'verification', details }, job.getVersion(), 'worker-a'),
+    /Serialized verification/);
+  assert.deepEqual(job.snapshot(), before);
+});

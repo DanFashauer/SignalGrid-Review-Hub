@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as runner from '../route-runner.mjs';
 import { loadRoutingTable, resolveRoute } from '../../../lib/task-route.mjs';
+import { runFixture as runNext } from './route-runner-fixture.mjs';
 
-const { runNext, localLlmAvailableFor } = runner;
+const { localLlmAvailableFor } = runner;
 
 const table = loadRoutingTable();
 const H0 = 'a'.repeat(40), H1 = 'b'.repeat(40);
-const task = { id: 'public-one', status: 'queued', priority: 1, scope: 'scripts/mac', dependencies: [], kind: 'gate-or-proof', privacy: 'public' };
+const task = { id: 'job:public-one', status: 'queued', priority: 1, scope: 'scripts/mac', dependencies: [], kind: 'build-failure', privacy: 'public' };
 function fixture({ decision = {}, cloud = {}, omit = [], extra = {} } = {}) {
   const calls = [];
   const executors = {
@@ -38,7 +39,7 @@ test('Bonsai decisions precede Cloud implementation even while Bonsai is availab
   assert.equal(f.calls[1][1].decision.source.repository, 'example/public-fixture');
   assert.equal(f.calls[1][1].decision.source.scope, task.scope);
   assert.equal(f.calls[1][1].decision.source.head, H0);
-  assert.equal(f.calls[1][1].decision.source.taskSha256, 'f604bfcb67f8c89ab1221145aa368e45af72f71fbaab19dcbf025aad1eee49f5');
+  assert.equal(f.calls[1][1].decision.source.taskSha256, 'cd27907b23a1c77f68a59dfe05debd5bc6a64d79ff6e9a330d5a15fb510de358');
   const rec = r.job.checkpoints.find((c) => c.type === 'decision');
   assert.deepEqual(rec.details.changedFiles, []);
   assert.equal(rec.details.head, H0);
@@ -122,7 +123,10 @@ test('unsupported Cloud providers or failed Cloud work stop after the decision w
 });
 
 test('resolver keeps task tiers, independent review and owner-gated decision kinds without a local implementation fallback', () => {
-  const r = resolveRoute(table, 'decision-record', { cloudBuildAvailable: true });
+  // decision-record moved off this example when it became localPublishable: false; architecture is the same
+  // tier (judgment) and stays local, marked owner-gated in a copy of the table.
+  const gatedTable = structuredClone(table); gatedTable.kinds.architecture.ownerGated = true;
+  const r = resolveRoute(gatedTable, 'architecture', { cloudBuildAvailable: true });
   assert.equal(r.complete, true);
   assert.equal(r.ownerGated, true);
   assert.equal(r.decision?.lane, 'local-llm');
@@ -132,7 +136,7 @@ test('resolver keeps task tiers, independent review and owner-gated decision kin
   assert.equal(r.passes[0].tier, 'judgment');
   assert.equal(r.passes[3].lane, 'cloud-final');
   for (const cloudBuildAvailable of [false, 'true', 1]) {
-    assert.equal(resolveRoute(table, 'gate-or-proof', { cloudBuildAvailable }).complete, false);
+    assert.equal(resolveRoute(table, 'build-failure', { cloudBuildAvailable }).complete, false);
   }
 });
 

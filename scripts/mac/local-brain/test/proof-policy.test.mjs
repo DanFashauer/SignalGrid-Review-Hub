@@ -60,3 +60,11 @@ test('#2182: public trees keep every count and command check',()=>{
   assert.equal(assessProof({...pass,changedFiles,...bad},tree),'blocked',JSON.stringify(bad));
  }
 });
+
+test('#2559: a command containing U+0000 is not affirmative proof',()=>{
+ for (const command of ['\u0000node --test','node \u0000--test','node --test\u0000','\u0000']) {
+  assert.equal(assessProof({...pass,command},scope),'blocked',JSON.stringify(command));
+ }
+ assert.equal(assessProof({...pass,command:'node  --test  x'},scope),'review');
+ assert.equal(assessProof(pass,scope),'review');
+});

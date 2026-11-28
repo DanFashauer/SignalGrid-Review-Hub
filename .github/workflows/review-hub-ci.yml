@@ -40,7 +40,7 @@ permissions:
 
 jobs:
   validation:
-    name: Typecheck, build, and proof scaffold
+    name: Proof scaffold 1/3 (typecheck, build, core gates)
     runs-on: ubuntu-latest
     # Bounded so a regression that makes a proof HANG (an unbounded prototype walk
     # against a Proxy returning a fresh prototype each call) fails red instead of
@@ -68,6 +68,14 @@ jobs:
     # = 40m10s, which rounds up to 45. A true hang is still caught here, now at
     # 45 minutes rather than 20. Re-derive this number from the longest run
     # whenever one passes half of it (22m30s).
+    #
+    # SPLIT 2026-11-13: this job was the whole serial gate (444 steps, 26m48s on
+    # job 131609026409, past the 22m30s re-derive mark above). Fifteen of its steps,
+    # the fourteen slowest gates and the Playwright install the browser E2E needs,
+    # now run in `validation-heavy-a` and `validation-heavy-b` beside it, and
+    # the required context name lives on `validation-gate` below. The 45 is kept
+    # because this job only got shorter; re-derive it, and the two shard bounds,
+    # by the margin rule above from the first week of measured runs.
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -87,6 +95,33 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Branch-prune exact-tip regression (real CLI and name-only deletion mutants)
+        run: node scripts/check-pruner-exact-ref.mjs
+
+      - name: Shared build-regression runner self-test (hash, case-count, counter-forgery, symlink and discovery defects must fail)
+        run: node scripts/check-local-build-regressions.mjs --self-test
+
+      - name: Changed regression targets vs canonical (shared runner; empty diff is not a build's proof)
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          # Base is the PR base or the push's "before"; the checkout is shallow, so fetch just that
+          # commit. A base that cannot be fetched (new branch, force-push) is reported SKIPPED
+          # loudly by the runner via --base-optional and is never a silent pass.
+          BASE="${PR_BASE_SHA:-$PUSH_BEFORE_SHA}"
+          if [ -n "$BASE" ]; then git fetch --no-tags --depth=1 origin "$BASE" || echo "base fetch failed; runner will report SKIPPED"; fi
+          node scripts/check-local-build-regressions.mjs --changed --base-optional --base "${BASE:-none}" --head HEAD
+
+      - name: Local-brain regression suite (shared runner; every tracked build regression keeps running after it lands)
+        run: node scripts/check-local-build-regressions.mjs --suite scripts/mac/local-brain/test
+
+      - name: Capability index self-test (known queries hit known paths, nonsense exits 2, output is byte-identical, a dropped source must fail)
+        run: node scripts/capability-index.mjs --self-test
+
+      - name: scripts/lib regression suite (shared runner; every tracked scripts/lib test keeps running after it lands)
+        run: node scripts/check-local-build-regressions.mjs --suite scripts/lib
 
       - name: Invariant review self-test (a default-less switch / stray clock read must fail)
         run: node scripts/review-invariants.mjs --self-test
@@ -200,8 +235,6 @@ jobs:
         run: pnpm run proof:mdm-profile
       - name: Proof — facility-trust-graph (canonical space model + location certainty)
         run: pnpm run proof:facility-trust-graph
-      - name: Device-management-health / config-drift proof
-        run: pnpm run proof:device-management-health
 
       # The task plane joins the grid: WMS/task-system exceptions (short pick,
       # wrong-aisle bin, assignment mismatch) as decision signals. The WMS stays
@@ -279,6 +312,16 @@ jobs:
         run: node scripts/check-scheduled-routines.mjs --self-test
       - name: Scheduled routines (every always-on lane declared, authorized, scoped, evidenced)
         run: node scripts/check-scheduled-routines.mjs
+      - name: Lane heartbeat mismatch (real uncertainty route, no refusal authority)
+        run: node scripts/check-lane-mismatch.mjs
+      - name: Lane fixture snapshot (exact filesystem descriptor binding)
+        run: node scripts/check-lane-lease-tree.mjs
+      - name: Lane repair callers (durable handoff and current tick ownership)
+        run: node scripts/check-lane-repair-callers.mjs
+      - name: Lane repair bounds (fair cursor and healthy hand suppression)
+        run: node scripts/check-lane-repair-bounds.mjs
+      - name: Lane heartbeat self-refresh (own behind PR only, pinned head, verified)
+        run: node scripts/check-lane-heartbeat-refresh.mjs
       - name: iOS dynamic type self-test (the gate must be able to fail)
         run: node scripts/check-ios-dynamic-type.mjs --self-test
       - name: iOS dynamic type (no raw system font outside DesignSystem.swift)
@@ -313,12 +356,16 @@ jobs:
         run: node scripts/check-screen-inventory.mjs
       - name: Sim-script self-check self-test (the gate must be able to fail)
         run: node scripts/check-sim-scripts-selfcheck.mjs --self-test
-      - name: Sim-script self-check (a queued Mac operation must name a script that runs)
-        run: node scripts/check-sim-scripts-selfcheck.mjs
+      - name: CI host observer lock self-test (the gate must be able to fail)
+        run: node scripts/check-ci-host-observer-lock.mjs --self-test
+      - name: CI host observer lock (the brain is observed without the host reservation or fd 9; only a fresh acquisition authorizes work)
+        run: node scripts/check-ci-host-observer-lock.mjs
       - name: Sim-request runner self-test (awaiting-landing classifier, both directions)
         run: node scripts/mac/run-requests.mjs --self-test
       - name: Brain proposal-PR route self-test (review build only; governance, decision-path and non-applying patches refused; publish idempotent)
         run: node scripts/mac/brain-proposal-pr.mjs --self-test
+      - name: "Local-brain guard repairs self-test (stripped synthetic brain: --check fails, --apply restores and re-pins, drift refused; needs python3, FAILS without it)"
+        run: python3 scripts/mac/local-brain/repairs/guards.py --self-test
       - name: Lane status line self-test (open hands and unread mail counted from a fixture tree; an unreadable part is left out, never zeroed)
         run: bash scripts/mac/statusline.sh --self-test
       # Runs in this Node-only job on purpose. The rules it mirrors are enforced
@@ -360,6 +407,10 @@ jobs:
         run: node scripts/check-pwa-fixture-labels.mjs --self-test
       - name: Decision palette (one palette, every tree, AA everywhere)
         run: node scripts/check-decision-palette.mjs
+      - name: Web a11y basics self-test (the gate must be able to fail)
+        run: node scripts/check-web-a11y-basics.mjs --self-test
+      - name: Web a11y basics (live regions on polling views, labelled icon buttons, reduced motion)
+        run: node scripts/check-web-a11y-basics.mjs
       - name: Reason codes self-test (the gate must be able to fail)
         run: node scripts/check-reason-codes.mjs --self-test
       - name: Reason codes (the engine's vocabulary is the catalog's and the contract's)
@@ -517,6 +568,11 @@ jobs:
         run: node scripts/check-scheduled-workflow-liveness.mjs
       - name: CI job timeouts (an unbounded job is an unbounded outage)
         run: node scripts/check-ci-job-timeouts.mjs
+      # The required context sits on `validation-gate`, an aggregate over the three
+      # proof-scaffold shards. A skipped required job reads as passing, so this gate
+      # executes the aggregate's own verdict script against every result combination.
+      - name: CI shard aggregate (the required check cannot pass on a shard that did not)
+        run: node scripts/check-ci-shard-aggregate.mjs
       # Plan row 49's residual: the assessor-facing matrix's status column had no drift gate.
       - name: "Security controls matrix (every status in the legend; every Implemented row's paths + proof exist)"
         run: node scripts/check-security-controls-matrix.mjs
@@ -574,12 +630,14 @@ jobs:
         run: node scripts/check-org-roster.mjs
       - name: Org roster self-test (the gate can fail)
         run: node scripts/check-org-roster.mjs --self-test
+      - name: Task routing (each task kind routes to a model, effort, lane, role and validators)
+        run: node scripts/check-task-routing.mjs
+      - name: Task routing self-test (the gate can fail)
+        run: node scripts/check-task-routing.mjs --self-test
       - name: Backlog ownership (work left in a row names the role that owns it)
         run: node scripts/check-backlog-ownership.mjs
       - name: Backlog ownership self-test (the gate can fail)
         run: node scripts/check-backlog-ownership.mjs --self-test
-      - name: Loop-state seam self-test
-        run: node scripts/loop-state.mjs --self-test
       - name: Raised-hands monitor self-test (DR-054 routing + gap detection must work)
         run: node scripts/check-raised-hands.mjs --self-test
       - name: Raised hands schema (every hand file has its fields, a valid status/unblocker, id == filename)
@@ -644,6 +702,12 @@ jobs:
         run: node scripts/check-lane-messages.mjs --self-test
       - name: Raised hands self-test (the gate can fail)
         run: node scripts/raised-hands.mjs --self-test
+      - name: Mac host-health self-test (pressure, Chrome runaway and unknown all refuse; tick line stays coarse)
+        run: node scripts/mac/host-health.mjs --self-test
+      - name: "Build tick host gate: no local-model build starts on a host host-health does not call fit (self-tested)"
+        run: node scripts/check-build-tick-host-gate.mjs --self-test
+      - name: "Keep-awake installer: --status reports absence only on launchctl's exact not-found answer, and a failed plist write never reaches launchctl (self-tested)"
+        run: node scripts/check-keep-awake-installer.mjs --self-test
       # DR-056 §5: the shared objective state is gated where the raised-hands register is.
       - name: Objective loop state (well-formed, derived against the declared objective, nothing stalls silently)
         run: node scripts/objective-loop.mjs --check
@@ -684,18 +748,44 @@ jobs:
       # script-side gate; a missing, non-zero or stale sentinel must refuse the push.
       - name: "Land-branch push gate self-test (a missing, non-zero or stale sentinel must refuse the push)"
         run: node scripts/lib/land-branch-gate.mjs --self-test
-      - name: "Staged Mac worker self-test (triage, review, limits and transport)"
-        run: node scripts/mac/build-tick-stages.mjs --self-test
       - name: "Local worker job-state proofs"
         run: node scripts/mac/local-brain/test/job-state.test.mjs
       - name: "Local worker task-selector proofs"
         run: node scripts/mac/local-brain/test/task-selector.test.mjs
       - name: "Local worker task-selector C0 regressions"
         run: node scripts/mac/local-brain/test/task-selector-control-scope.test.mjs
+      - name: "Entry identity: a query or fragment import is never the entry (#2185)"
+        run: node scripts/mac/local-brain/test/entry-guard-url.test.mjs
+      - name: "Preflight verdict: indented unread diagnostic stays unverified (#2583)"
+        run: node scripts/mac/local-brain/test/preflight-verdict-indent.test.mjs
+      - name: "Mac PR check is not-applicable when no macOS-sensitive path changed, and fails closed otherwise (#2635)"
+        run: node scripts/mac/local-brain/test/mac-scope.test.mjs
       - name: "Local worker task-selector C0 proof envelope"
         run: node scripts/check-local-worker-task-selector-proof.mjs
       - name: "Local worker proof-policy proofs"
         run: node scripts/mac/local-brain/test/proof-policy.test.mjs
+      - name: "Local worker route-runner proofs (queue -> local LLM -> local sessions -> cloud, fail-closed)"
+        run: node scripts/mac/local-brain/test/route-runner.test.mjs
+      - name: "Shared work queue self-test (claims, route continuation and read-only Cloud intake)"
+        run: node scripts/work-queue.mjs --self-test
+      - name: "Local worker decision workload fit: the Bonsai decision runs only when the task fits (tokens, tier, quota, host); Cloud still codes pass 1"
+        run: node scripts/mac/local-brain/test/workload-fit.test.mjs
+      - name: "Local worker log-scan early refusal (no executor call before the hand)"
+        run: node scripts/mac/local-brain/test/log-scan.test.mjs
+      - name: "Untracked-ignore input: a non-string is never ignored scratch and no coercion hook runs"
+        run: node scripts/mac/local-brain/test/untracked-ignore-input.test.mjs
+      - name: "codeOnly offsets: an unterminated template never gains a closing backtick or interpolation delimiter"
+        run: node scripts/mac/local-brain/test/code-only-offsets.test.mjs
+      - name: "Ratchet genesis: only an exact boolean false from the history probe is proven absence"
+        run: node scripts/mac/local-brain/test/ratchet-history-shape.test.mjs
+      - name: "Sanitizer line continuation: a backslash-LF inside a literal keeps its newline at the same offset"
+        run: node scripts/mac/local-brain/test/sanitize-line-continuation.test.mjs
+      - name: "Role-heading indent: a 0-3 space role heading is still found (brain build #2528)"
+        run: node scripts/mac/local-brain/test/role-heading-indent.test.mjs
+      - name: "Raise-hand visible clause: hidden or spliced text never satisfies the contract (brain build #2538)"
+        run: node scripts/mac/local-brain/test/raise-hand-visible-clause.test.mjs
+      - name: "E2E port allocator self-test (distinct free ports; an explicit or busy port is never reused)"
+        run: node scripts/lib/e2e-ports.mjs --self-test
       # DR-060 rule 3, first slice: docs/agent/mcp-roster.json names which lane or
       # first-party skill may call which MCP server, with signalgrid-mcp's tool count
       # DERIVED from artifacts/mcp-server/src/index.ts, never hand-typed.
@@ -703,6 +793,11 @@ jobs:
         run: node scripts/check-mcp-roster.mjs --self-test
       - name: "MCP roster (per-lane and per-skill grants; signalgrid-mcp tool count derived from the server source)"
         run: node scripts/check-mcp-roster.mjs
+      # `pnpm run scan:estate` itself stays out of preflight and CI (CI has one checkout); only
+      # its locator and tally are proved here, with disk and git injected, so the proof is the
+      # same on a Mac with siblings and on a runner with none.
+      - name: "Estate scan self-test (an unreachable or misidentified sibling must read NOT SCANNED; only an archived repo's breaks are report-only)"
+        run: node scripts/scan-estate-citations.mjs --self-test
       # Row 17's live-check ledger: every live check, its dimensions and the code it verified;
       # the coverage counts are derived here, and check-derived-doc-figures holds the plan to them.
       - name: "Wire-truth ledger self-test (an unknown dimension, an undeclared bound symbol and an uncited live record must fail)"
@@ -795,7 +890,7 @@ jobs:
       # once and quoted forever — 20 of 29 were wrong on 2026-09-05.
       - name: "Doc line-count self-test (a planted drift must fail; the real tree must be clean)"
         run: node scripts/check-doc-line-counts.mjs --self-test
-      - name: "Doc line counts (every path (N) figure matches the file it names)"
+      - name: "Doc line counts (every path (N) figure is within max(25 lines, 5%) of the file it names)"
         run: node scripts/check-doc-line-counts.mjs
       # BUILD_BACKLOG.md: "Vendor-doc drift is unwatched". Decided: a
       # report-only watcher, cheaper than fetching every vendor page —
@@ -1010,11 +1105,6 @@ jobs:
         run: node scripts/check-rendered-assets.mjs
       - name: "Rendered assets self-test (the check can actually fail)"
         run: node scripts/check-rendered-assets.mjs --self-test
-      # The vendored skills prescribed two commands the repo's own Bash hook denies, and
-      # three of them write paths into the tree that were not gitignored — one untracked
-      # directory stamps every later sim result as minted from a dirty tree (2026-09-06).
-      - name: "Skill instruction conflicts (no skill may prescribe a command the Bash deny-list hook refuses, unless VENDORED.md Overrides names the site)"
-        run: node scripts/check-skill-instruction-conflicts.mjs
       - name: "Skill instruction conflicts self-test (the check can actually fail)"
         run: node scripts/check-skill-instruction-conflicts.mjs --self-test
       - name: "Gitignore producers (every path a vendored skill writes into the tree is ignored by the TRACKED ignore files)"
@@ -1055,8 +1145,6 @@ jobs:
         run: pnpm run proof:absent-collection
       - name: "Mutation sharding partitions the registry (the daily sweep loses no target)"
         run: node scripts/check-mutation-sharding.mjs
-      - name: "Scratch-git hygiene self-test (it can actually fail)"
-        run: node scripts/check-scratch-git-hygiene.mjs --self-test
       - name: "Scratch-repo self-tests spawn git through one hermetic helper"
         run: node scripts/check-scratch-git-hygiene.mjs
       - name: "Backlog row citations name rows that exist"
@@ -1114,8 +1202,6 @@ jobs:
         run: node scripts/check-dmh-domains-exhaustive.mjs
       - name: Figure-guard self-test (the baseline-age report must be able to fail)
         run: node scripts/check-proof-figures.mjs --self-test
-      - name: Docs↔proof figure guard
-        run: node scripts/check-proof-figures.mjs
 
       - name: PIM activation decision proof
         run: pnpm run proof:pim-activation
@@ -1127,8 +1213,6 @@ jobs:
       # worse than none. Fails if any "(N checks)" in docs/ disagrees with the proof.
       - name: Proof-count self-test (a zeroed claim scan fails via the floor)
         run: node scripts/check-proof-counts.mjs --self-test
-      - name: Proof-count sync (docs match their proofs)
-        run: pnpm run check:proof-counts
 
       - name: Posture-composition (unified signal fusion) proof
         run: pnpm run proof:posture-composition
@@ -1194,67 +1278,11 @@ jobs:
       - name: Live IdP proof (real OIDC provider, real DPoP, in-process)
         run: pnpm run proof:live-idp
 
-      # The first browser-level gate: what a human actually sees. The suite's
-      # maiden run caught a real gap (a decision-evidence row the core carried
-      # and no console scenario ever rendered), so this layer has already paid
-      # for itself once.
-      # The GitHub runner ships no Playwright browser — the preinstalled Chromium
-      # this suite uses locally is a property of the dev sandbox, not of CI. The
-      # maiden CI run proved it: all 15 tests failed browser LAUNCH in <11ms
-      # while the same suite passed 15/15 locally. Install before running.
-      # BOUNDED AND RETRIED, because this step hung for 16 minutes on 2026-08-19
-      # and consumed the whole job. `--with-deps` shells out to apt to install
-      # Chromium's system libraries; that run found `azure.archive.ubuntu.com`
-      # unreachable (repeated `Ign:`), fell back to `archive.ubuntu.com`, and then
-      # stalled with no timeout of its own. Everything before it had already
-      # passed — every gate and all 31 assertions of proof:live-idp — so the job
-      # reported `cancelled` for a reason that had nothing to do with the branch.
-      #
-      # A mirror flake is transient, so retry; but an unbounded step that eats the
-      # job's whole budget and reports an ambiguous status is the same defect this
-      # workflow's concurrency comment already complains about — a result nobody
-      # can tell apart from a real regression. The step timeout makes it fail
-      # FAST and legibly instead.
-      - name: Install Playwright Chromium for the E2E suite
-        timeout-minutes: 10
-        run: |
-          # SPLIT ON PURPOSE. `--with-deps` does two things: download the browser
-          # (from Playwright's CDN) and apt-install system libraries. Only the
-          # second touches a distro mirror, and that is the half that failed twice
-          # on 2026-08-19 — first hanging 16 minutes until the job timeout, then
-          # again at the step timeout added in response.
-          #
-          # Each ATTEMPT is bounded with `timeout`, not just the step: a retry loop
-          # around an unbounded command is dead code, because one hung attempt eats
-          # the whole budget before the second ever starts. That was the flaw in
-          # the first fix, and it is exactly the shape this repo keeps finding — a
-          # guard that looks like protection and never runs.
-          ok=
-          for attempt in 1 2 3; do
-            if timeout 180 pnpm --filter @workspace/scripts exec playwright install chromium; then
-              ok=1; break
-            fi
-            echo "::warning::Chromium download failed (attempt ${attempt}/3) — retrying"
-            sleep $((attempt * 10))
-          done
-          if [ -z "$ok" ]; then
-            echo "::error::Playwright Chromium download failed three times; the E2E suite cannot run."
-            exit 1
-          fi
-
-          # System libraries are BEST EFFORT. ubuntu-latest already ships nearly
-          # all of Chromium's, so a mirror outage must not fail a build whose
-          # browser is already in place. If a library really is missing, the E2E
-          # suite fails on launch with a message that names it — a better signal
-          # than an apt stall, and it fails in the step that actually needs it.
-          timeout 240 pnpm --filter @workspace/scripts exec playwright install-deps chromium \
-            || echo "::warning::playwright install-deps did not complete (distro mirror?); relying on the runner's preinstalled libraries."
-
-      - name: Browser E2E (review console, website, admin console)
-        run: pnpm run test:e2e
-
       - name: WebAuthn signature-verification proof
         run: pnpm run proof:webauthn-verify
+
+      - name: WebAuthn revocation proof (a revoked credential stays revoked; re-read before release)
+        run: pnpm run proof:webauthn-revocation
 
       - name: Audit-ledger (redaction + tamper-evident chain) proof
         run: pnpm run proof:audit-ledger
@@ -1393,7 +1421,206 @@ jobs:
       # a throughput floor derived from the 750 ms p95 gate, no gain from adding
       # cores, or a verdict that changes under concurrency.
       - name: Decision-throughput saturation gate
-        run: pnpm run bench:decision-throughput -- --seconds=2
+        # --host-starved=report: a slot that never measured clean exits 3 (INCONCLUSIVE — not passed, owner ruling
+        # 2026-11-23 on PR #2604), distinct from a clean collapse, floor or determinism failure (exit 1). Either way
+        # the step is not green; a rerun on an unstarved runner clears an inconclusive.
+        run: pnpm run bench:decision-throughput -- --seconds=2 --host-starved=report
+      - name: Blocking scope (clock- and host-dependent gates report on PRs and still block on mainline/schedule)
+        run: node scripts/check-blocking-scope.mjs
+
+  # Shard 2/3 of the proof scaffold: the tz-ordering proof, the device-management
+  # proof, the lane delivery/push/repair/readback family, the sim-script self-check
+  # and the staged Mac worker self-test. Same commands, same order relative to one
+  # another, after the same checkout/install/typecheck/build as shard 1. Before the
+  # split each was run alone after exactly that setup, on b36cb549 (2026-11-13),
+  # passed, and wrote no file into the tree. The bound is an ESTIMATE (about 9
+  # minutes of steps by one hosted run's arithmetic, x3, rounded up to 5) until
+  # measured; re-derive it by the margin rule on `validation`.
+  validation-heavy-a:
+    name: Proof scaffold 2/3 (tz, device, lane and worker proofs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+        with:
+          version: 10.28.1
+          run_install: false
+      - name: Setup Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm run typecheck
+      - name: Build
+        run: PORT=3000 BASE_PATH=/ pnpm run build
+
+      - name: "Proof: evidence-observedat-tz (observedAt ordering is host-timezone independent)"
+        run: pnpm run proof:evidence-observedat-tz
+      - name: Device-management-health / config-drift proof
+        run: pnpm run proof:device-management-health
+      - name: Lane delivery (protected PR topics and one-attempt readback)
+        run: node scripts/check-lane-delivery.mjs
+      - name: Lane original push (raw terminal and strict refusal unit)
+        run: node scripts/check-lane-push.mjs
+      - name: Lane repair (original uncertainty DATA and owned notification)
+        run: node scripts/check-lane-repair.mjs
+      - name: Lane readback (bounded cadence and exact durable observations)
+        run: node scripts/check-lane-readback.mjs
+      - name: Sim-script self-check (a queued Mac operation must name a script that runs)
+        run: node scripts/check-sim-scripts-selfcheck.mjs
+      - name: "Staged Mac worker self-test (triage, review, limits and transport)"
+        run: node scripts/mac/build-tick-stages.mjs --self-test
+
+  # Shard 3/3 of the proof scaffold: the loop-state seam self-test, the skill
+  # instruction-conflict gate, the scratch-git hygiene self-test, the docs/proof
+  # figure guard, proof-count sync, and the Playwright install with the Browser
+  # E2E that needs it (kept together). `Deepen the checkout` is repeated here in
+  # its original position because every step after it in this shard ran on the
+  # deepened clone before the split. Each passed alone after the setup on b36cb549;
+  # the only tree write among them is the E2E web server rebuilding `dist`, and that
+  # rebuild was byte-identical to the Build step's output (544 files compared).
+  # Bound: ESTIMATE, same rule as shard 2.
+  validation-heavy-b:
+    name: Proof scaffold 3/3 (docs figures, hygiene, browser E2E)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
+        with:
+          version: 10.28.1
+          run_install: false
+      - name: Setup Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm run typecheck
+      - name: Build
+        run: PORT=3000 BASE_PATH=/ pnpm run build
+      - name: Loop-state seam self-test
+        run: node scripts/loop-state.mjs --self-test
+      - name: Deepen the checkout (sim-result provenance needs full history)
+        run: |
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            git fetch --no-tags --unshallow origin
+          fi
+      # The vendored skills prescribed two commands the repo's own Bash hook denies, and
+      # three of them write paths into the tree that were not gitignored — one untracked
+      # directory stamps every later sim result as minted from a dirty tree (2026-09-06).
+      - name: "Skill instruction conflicts (no skill may prescribe a command the Bash deny-list hook refuses, unless VENDORED.md Overrides names the site)"
+        run: node scripts/check-skill-instruction-conflicts.mjs
+      - name: "Scratch-git hygiene self-test (it can actually fail)"
+        run: node scripts/check-scratch-git-hygiene.mjs --self-test
+      - name: Docs↔proof figure guard
+        run: node scripts/check-proof-figures.mjs
+      - name: Proof-count sync (docs match their proofs)
+        run: pnpm run check:proof-counts
+
+      # The first browser-level gate: what a human actually sees. The suite's
+      # maiden run caught a real gap (a decision-evidence row the core carried
+      # and no console scenario ever rendered), so this layer has already paid
+      # for itself once.
+      # The GitHub runner ships no Playwright browser — the preinstalled Chromium
+      # this suite uses locally is a property of the dev sandbox, not of CI. The
+      # maiden CI run proved it: all 15 tests failed browser LAUNCH in <11ms
+      # while the same suite passed 15/15 locally. Install before running.
+      # BOUNDED AND RETRIED, because this step hung for 16 minutes on 2026-08-19
+      # and consumed the whole job. `--with-deps` shells out to apt to install
+      # Chromium's system libraries; that run found `azure.archive.ubuntu.com`
+      # unreachable (repeated `Ign:`), fell back to `archive.ubuntu.com`, and then
+      # stalled with no timeout of its own. Everything before it had already
+      # passed — every gate and all 31 assertions of proof:live-idp — so the job
+      # reported `cancelled` for a reason that had nothing to do with the branch.
+      #
+      # A mirror flake is transient, so retry; but an unbounded step that eats the
+      # job's whole budget and reports an ambiguous status is the same defect this
+      # workflow's concurrency comment already complains about — a result nobody
+      # can tell apart from a real regression. The step timeout makes it fail
+      # FAST and legibly instead.
+      - name: Install Playwright Chromium for the E2E suite
+        timeout-minutes: 10
+        run: |
+          # SPLIT ON PURPOSE. `--with-deps` does two things: download the browser
+          # (from Playwright's CDN) and apt-install system libraries. Only the
+          # second touches a distro mirror, and that is the half that failed twice
+          # on 2026-08-19 — first hanging 16 minutes until the job timeout, then
+          # again at the step timeout added in response.
+          #
+          # Each ATTEMPT is bounded with `timeout`, not just the step: a retry loop
+          # around an unbounded command is dead code, because one hung attempt eats
+          # the whole budget before the second ever starts. That was the flaw in
+          # the first fix, and it is exactly the shape this repo keeps finding — a
+          # guard that looks like protection and never runs.
+          ok=
+          for attempt in 1 2 3; do
+            if timeout 180 pnpm --filter @workspace/scripts exec playwright install chromium; then
+              ok=1; break
+            fi
+            echo "::warning::Chromium download failed (attempt ${attempt}/3) — retrying"
+            sleep $((attempt * 10))
+          done
+          if [ -z "$ok" ]; then
+            echo "::error::Playwright Chromium download failed three times; the E2E suite cannot run."
+            exit 1
+          fi
+
+          # System libraries are BEST EFFORT. ubuntu-latest already ships nearly
+          # all of Chromium's, so a mirror outage must not fail a build whose
+          # browser is already in place. If a library really is missing, the E2E
+          # suite fails on launch with a message that names it — a better signal
+          # than an apt stall, and it fails in the step that actually needs it.
+          timeout 240 pnpm --filter @workspace/scripts exec playwright install-deps chromium \
+            || echo "::warning::playwright install-deps did not complete (distro mirror?); relying on the runner's preinstalled libraries."
+
+      - name: Browser E2E (review console, website, admin console)
+        run: pnpm run test:e2e
+
+  # THE REQUIRED CONTEXT. Branch protection requires a check named exactly
+  # `Typecheck, build, and proof scaffold`. A required job that is SKIPPED reads as
+  # passing, so the name cannot sit on a job that `needs:` the shards and is
+  # skipped when one fails or is cancelled. This job therefore ALWAYS runs and
+  # fails unless every shard result is literally `success` — `failure`,
+  # `cancelled`, `skipped` and an empty value all fail it. Cost of that choice,
+  # stated: a run superseded mid-flight shows this check red on the OLD head
+  # (its shards were cancelled) instead of `cancelled`; the new head gets its
+  # own run. scripts/check-ci-shard-aggregate.mjs executes the script below
+  # against every result combination and fails if one non-success passes.
+  validation-gate:
+    name: Typecheck, build, and proof scaffold
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [validation, validation-heavy-a, validation-heavy-b]
+    if: ${{ always() }}
+    steps:
+      - name: Every proof-scaffold shard result is literally success
+        env:
+          SHARD_CORE: ${{ needs.validation.result }}
+          SHARD_HEAVY_A: ${{ needs.validation-heavy-a.result }}
+          SHARD_HEAVY_B: ${{ needs.validation-heavy-b.result }}
+        run: |
+          verdict=0
+          for pair in "validation=${SHARD_CORE:-}" "validation-heavy-a=${SHARD_HEAVY_A:-}" "validation-heavy-b=${SHARD_HEAVY_B:-}"; do
+            name="${pair%%=*}"; result="${pair#*=}"
+            if [ "$result" = "success" ]; then
+              echo "ok    $name: success"
+            else
+              echo "FAIL  $name: '${result}' (anything but success fails the required check)"
+              verdict=1
+            fi
+          done
+          exit "$verdict"
 
   # The deferred-family and doctrine-document proofs (plan §11.4 step 4). A
   # required lane on every PR, run IN PARALLEL with `validation` so the wall

@@ -1,0 +1,18 @@
+{
+  "id": "2026-11-23-mainline-artifacts-agent-heartbeats-mac-lane-tic",
+  "raisedAt": "2026-11-23T01:04:45.892Z",
+  "origin": "cloud",
+  "doing": "Cloud build of #2542 (claude/cloud-build-2542b); full preflight before push",
+  "blockedBy": "Mainline artifacts/agent-heartbeats/mac-lane-tick.json last fired 2026-11-22T16:02:30Z (deferred: host lock held); 9h+ silent past the 3h tolerance; Mac heartbeat PRs #2486, #2507, #2527 still pending. The cloud cannot make the Mac tick.",
+  "need": "Mac lane: confirm the launchd tick is running and its heartbeat delivery lands (or say why it cannot); clear this hand when a fresh mac-lane-tick heartbeat is on mainline.",
+  "whoCanUnblock": "mac lane",
+  "domain": "",
+  "status": "resolved",
+  "routedTo": null,
+  "covers": [
+    "heartbeat:mac-lane-tick"
+  ],
+  "resolvedAt": "2026-11-23T23:55:07.963Z",
+  "resolvedBy": "codex",
+  "resolution": "Protected heartbeat PR #2630 merged at 2026-11-23T23:26:45Z (merge 9b690a3eae170e8fa043ab7b0eac4bee17c25901). It delivered mac-lane-tick firedAt 2026-11-23T22:26:35.194Z with blob 78a63cf14ce27e823542ab6efd470dc8d48ca1e6. At 2026-11-23T23:55:07.884731Z the heartbeat is 5312.691 seconds old, within the declared 3-hour tolerance. This satisfies the recorded fresh-mainline-heartbeat closure condition. The reported host deferral remains; this resolves only the stale heartbeat-delivery hand and makes no #2542 build, host-resource or original-attempt success claim."
+}

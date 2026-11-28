@@ -29,7 +29,7 @@ export const STATUS_WORDS = /\b(engaged|active|covered|hired|staffed|certified|r
 export function statusHeadingsIn(text) {
   const out = [];
   text.split("\n").forEach((line, i) => {
-    if (!/^###\s/.test(line)) return;
+    if (!/^ {0,3}###\s/.test(line)) return;
     const m = STATUS_WORDS.exec(line);
     if (m) out.push({ line: i + 1, heading: line.trim(), word: m[1] });
   });
@@ -41,7 +41,7 @@ export function auditRoleHeadings(docs) {
   const fatal = [];
   let headings = 0;
   for (const [rel, text] of Object.entries(docs)) {
-    headings += text.split("\n").filter((l) => /^###\s/.test(l)).length;
+    headings += text.split("\n").filter((l) => /^ {0,3}###\s/.test(l)).length;
     for (const h of statusHeadingsIn(text)) fatal.push(`${rel}:${h.line} heading carries the status word "${h.word}" — status belongs in the entry's table, not the title: ${h.heading}`);
   }
   return { fatal, headings, docs: Object.keys(docs).length };

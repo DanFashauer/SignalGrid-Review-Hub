@@ -49,6 +49,12 @@ const chromiumPath =
   process.env.E2E_CHROMIUM_PATH ??
   (fs.existsSync(PREINSTALLED_CHROMIUM) ? PREINSTALLED_CHROMIUM : undefined);
 
+// Reuse a server already on the port only in ordinary local development. CI never reuses, and
+// neither does a QUALIFICATION run (preflight sets E2E_FRESH_SERVERS=1): a server another tree
+// started must make the run fail on the busy port, never stand in for this tree's build, whether
+// the port was picked freshly or pinned by the caller.
+export const REUSE_SERVERS = !process.env.CI && !process.env.E2E_FRESH_SERVERS;
+
 export default defineConfig({
   testDir: "./src/e2e",
   fullyParallel: true,
@@ -57,7 +63,10 @@ export default defineConfig({
   // only launder a real regression into a "flake".
   retries: 0,
   workers: 3,
-  reporter: [["list"]],
+  reporter: [
+    ["list"],
+    ["json", { outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_FILE ?? "test-results/e2e-report.json" }],
+  ],
   timeout: 60_000,
   expect: { timeout: 10_000 },
   use: {
@@ -69,11 +78,11 @@ export default defineConfig({
       // Operator/review console: static SPA, no backend — the decision core
       // runs in the browser, which is exactly what these tests must witness.
       command:
-        "pnpm --filter @workspace/signalgrid-review run build && pnpm --filter @workspace/signalgrid-review run serve",
+        "pnpm --filter @workspace/signalgrid-review run build && node -e \"require('node:fs').copyFileSync('docs/evidence-coverage.html', 'artifacts/signalgrid-review/dist/public/evidence-coverage.html')\" && pnpm --filter @workspace/signalgrid-review run serve",
       cwd: repoRoot,
       env: { PORT: String(PORTS.review) },
       url: `http://localhost:${PORTS.review}/`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: REUSE_SERVERS,
       timeout: 180_000,
       stdout: "ignore",
       stderr: "pipe",
@@ -85,7 +94,7 @@ export default defineConfig({
       cwd: repoRoot,
       env: { PORT: String(PORTS.web) },
       url: `http://localhost:${PORTS.web}/`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: REUSE_SERVERS,
       timeout: 180_000,
       stdout: "ignore",
       stderr: "pipe",
@@ -106,7 +115,7 @@ export default defineConfig({
         WEBAUTHN_ORIGIN: `http://localhost:${PORTS.admin}`,
       },
       url: `http://localhost:${PORTS.api}/api/healthz`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: REUSE_SERVERS,
       timeout: 180_000,
       stdout: "ignore",
       stderr: "pipe",
@@ -123,7 +132,7 @@ export default defineConfig({
         API_PROXY_TARGET: `http://localhost:${PORTS.api}`,
       },
       url: `http://localhost:${PORTS.admin}/`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: REUSE_SERVERS,
       timeout: 180_000,
       stdout: "ignore",
       stderr: "pipe",
@@ -140,7 +149,7 @@ export default defineConfig({
         API_PROXY_TARGET: `http://localhost:${PORTS.api}`,
       },
       url: `http://localhost:${PORTS.desktop}/`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: REUSE_SERVERS,
       timeout: 180_000,
       stdout: "ignore",
       stderr: "pipe",
@@ -156,7 +165,7 @@ export default defineConfig({
         API_PROXY_TARGET: `http://localhost:${PORTS.api}`,
       },
       url: `http://localhost:${PORTS.pwa}/`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: REUSE_SERVERS,
       timeout: 180_000,
       stdout: "ignore",
       stderr: "pipe",

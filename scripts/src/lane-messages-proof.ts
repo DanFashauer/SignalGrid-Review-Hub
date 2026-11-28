@@ -189,7 +189,7 @@ check("superseding a message that does not exist is refused", auditLaneMessages(
 check("LIVE: the CLI refuses an ack with no note — 'I read it' must not look like 'I did it'", (() => { const r = cli(["ack", someone.id], { SIGNALGRID_LANE: someone.to }); return r.code === 2 && r.out.includes("an ack needs a note"); })());
 check("LIVE: send writes schema 2 with a sentAt — refused inputs aside, the CLI is on the new schema", /schemaVersion: 2/.test(cliSrc) && /sentAt: new Date\(\)\.toISOString\(\)/.test(cliSrc));
 check("the delivery script exists and refuses files outside the lane directories", existsSync(join(repo, "scripts/lane-deliver.mjs")) && /refusing to deliver files outside the lane directories/.test(readFileSync(join(repo, "scripts/lane-deliver.mjs"), "utf8")));
-check("the mailbox PR is declared with a positive PR number (the wake channel is named, not remembered)", (() => { try { const m = JSON.parse(readFileSync(join(repo, "docs/agent/lane-mailbox.json"), "utf8")); return Number.isInteger(m.pr) && m.pr > 0 && m.branch === "lane/mailbox"; } catch { return false; } })());
+check("the mailbox PR is declared with a positive PR number (the wake channel is named, not remembered)", (() => { try { const m = JSON.parse(readFileSync(join(repo, "docs/agent/lane-mailbox.json"), "utf8")); return Number.isInteger(m.pr) && m.pr > 0 && /^lane\/mailbox(-[1-9][0-9]*)?$/.test(m.branch); } catch { return false; } })());
 
 const total = passed + failures.length;
 console.log(`\nsummary=${failures.length === 0 ? "pass" : "FAIL"} (${passed}/${total})`);

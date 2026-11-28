@@ -276,7 +276,7 @@ export function autoHands({ messages = [], acks = [], simPending = [], routines 
   // suite on macOS raised nothing: it was one red row in the Actions tab. Only a run that FAILED
   // counts — success is green, and cancelled is concurrency replacing a same-SHA duplicate. The
   // hand is per run id, so it clears itself when the next run completes.
-  if (macLane && ["failure", "timed_out", "startup_failure"].includes(macLane.conclusion)) {
+  if (macLane && MAC_RED_CONCLUSIONS.includes(macLane.conclusion)) {
     const h = age(macLane.updatedAt, nowMs);
     if (h > SOFT_LIMIT_H["mac-lane-red"]) out.push({ id: `mac-lane-red:${macLane.id}`, clears: "mac", ageH: h, softH: SOFT_LIMIT_H["mac-lane-red"], what: `the weekly Mac-lane run ${macLane.id} ended ${macLane.conclusion}, ${fmtAge(h)} ago`, needs: "the Mac lane reads the run, reproduces it with ./validate-sim-macos.sh, and fixes it or states the blocker", where: macLane.url });
   }
@@ -469,23 +469,27 @@ function githubApi() {
   };
 }
 
-/** The newest run whose outcome is KNOWN, from a newest-first list of completed runs: a cancelled
- *  run (a manual cancel, or concurrency killing a same-SHA duplicate) and a skipped one say nothing
- *  about the suite, so they must not hide the red run behind them — an unknown outcome loosens the
- *  answer. Null when the list holds no decisive run. */
+const MAC_FULL_RUN_TITLE = "Mac evidence: full suite";
+const MAC_RED_CONCLUSIONS = ["failure", "timed_out", "startup_failure"];
+
+/** An older scheduled run is full by construction. A legacy manual dispatch has no scope
+ *  marker and cannot clear an earlier full-suite failure. */
 export const latestDecisiveRun = (runs) => {
-  const r = (runs ?? []).find((x) => !["cancelled", "skipped"].includes(x?.conclusion));
+  const r = (runs ?? []).find((run) => run &&
+    (run.event === "schedule" || (run.event === "workflow_dispatch" && run.display_title === MAC_FULL_RUN_TITLE)) &&
+    (run.conclusion === "success" || MAC_RED_CONCLUSIONS.includes(run.conclusion)));
   return r ? { id: r.id, conclusion: r.conclusion, url: r.html_url, updatedAt: r.updated_at } : null;
 };
 
-/** The latest decisive COMPLETED weekly Mac-lane run on mainline, or null when there is none.
- *  A failed fetch throws (like loadPrs): a run we could not read is not a green one.
- *  ponytail: a green `sim_only` workflow_dispatch run is the newest run and hides a red full-suite
- *  one — the runs API cannot tell them apart because mac-lane.yml sets no `run-name`. Upgrade:
- *  a `run-name` carrying `sim_only`, which this loader then skips. */
+/** Skip simulator-only and inconclusive runs even if they fill a complete API page. */
 async function loadMacLane(api) {
-  const { workflow_runs: runs } = await api("/actions/workflows/mac-lane.yml/runs?branch=SignalGrid_Alpha&status=completed&per_page=10");
-  return latestDecisiveRun(runs);
+  const perPage = 100;
+  for (let page = 1; ; page += 1) {
+    const { workflow_runs: runs } = await api(`/actions/workflows/mac-lane.yml/runs?branch=SignalGrid_Alpha&status=completed&per_page=${perPage}&page=${page}`);
+    if (!Array.isArray(runs)) throw new Error("GitHub did not return the Mac-lane run list");
+    const result = latestDecisiveRun(runs);
+    if (result || runs.length < perPage) return result;
+  }
 }
 
 async function loadPrs(api) {
@@ -746,11 +750,16 @@ async function selfTest() {
   checks.push(["…failed 30 minutes ago is not a hand yet", autoHands(ml("failure", 0.5), T).length === 0]);
   checks.push(["…an unparseable updatedAt ages as unknown (never fresh) — a hand", autoHands({ macLane: { conclusion: "failure", id: 7, updatedAt: "soon" } }, T).length === 1]);
   // which run the loader reads: past the cancelled/skipped ones, to the newest with a known outcome
-  const run = (conclusion, id) => ({ id, conclusion, html_url: `u${id}`, updated_at: `t${id}` });
+  const run = (conclusion, id) => ({ id, conclusion, event: "schedule", html_url: `u${id}`, updated_at: `t${id}` });
   checks.push(["a raw API-shaped run maps to id, conclusion, url and updatedAt", JSON.stringify(latestDecisiveRun([run("failure", 5)])) === JSON.stringify({ id: 5, conclusion: "failure", url: "u5", updatedAt: "t5" })]);
   checks.push(["…a cancelled or skipped run newer than a failed one does not hide it", latestDecisiveRun([run("cancelled", 9), run("skipped", 8), run("failure", 7)])?.id === 7]);
   checks.push(["…a success newer than a failure IS the answer (the red one is superseded)", latestDecisiveRun([run("success", 9), run("failure", 7)])?.conclusion === "success"]);
   checks.push(["…no runs, or only cancelled ones, is null", latestDecisiveRun([]) === null && latestDecisiveRun(undefined) === null && latestDecisiveRun([run("cancelled", 1)]) === null]);
+  const scheduledFull = run("failure", 7);
+  const dispatched = (conclusion, id, display_title) => ({ ...run(conclusion, id), event: "workflow_dispatch", display_title });
+  checks.push(["a simulator-only success does not clear a full-suite failure", latestDecisiveRun([dispatched("success", 9, "Mac evidence: simulator only"), scheduledFull])?.id === 7]);
+  checks.push(["an unlabelled legacy dispatch or an unknown result does not clear a full-suite failure", latestDecisiveRun([dispatched("success", 9, "Mac lane (full suite)"), dispatched(null, 8, "Mac evidence: full suite"), scheduledFull])?.id === 7]);
+  checks.push(["an explicitly full manual success clears the prior full-suite failure", latestDecisiveRun([dispatched("success", 9, "Mac evidence: full suite"), scheduledFull])?.id === 9]);
   // routing: the new kinds are REQUIRED, so a detector cannot ship without an answerer
   for (const k of ["objective-owner", "mac-lane-red"]) checks.push([`${k} is a REQUIRED route — a routing table without it is fatal`, REQUIRED_ROUTES.includes(k) && auditRouting({ routes: Object.fromEntries(REQUIRED_ROUTES.filter((r) => r !== k).map((r) => [r, { responder: { owner: true }, action: "a" }])) }, allExist).some((p) => p.includes(`"${k}"`))]);
 
@@ -884,6 +893,10 @@ async function selfTest() {
     r = main2();
     checks.push(["e2e: a pr-red cover on a run without --github is NOT CHECKED, never failed (rc 0)", r.status === 0 && r.stdout.includes("NOT CHECKED")]);
     rmSync(join(e2e, LEDGER_DIR, "zz-pr.json"));
+    writeFileSync(join(e2e, LEDGER_DIR, "zz-unreadable.json"), "{");
+    r = main2("--markdown");
+    checks.push(["e2e: an unreadable hand stops issue rendering without a replacement body", r.status === 1 && r.stderr.includes("zz-unreadable.json") && !r.stdout.includes("hand-ids:")]);
+    rmSync(join(e2e, LEDGER_DIR, "zz-unreadable.json"));
     // a stale hand that only the tip carries: reported, never fatal on a branch that cannot clear it
     writeFileSync(join(e2e, LEDGER_DIR, "zz-tipstale.json"), handBody("zz-tipstale", { covers: ["heartbeat:x-tick"] }));
     commit("tip3: a stale hand lands on mainline"); g2("update-ref", "refs/remotes/origin/SignalGrid_Alpha", g2("rev-parse", "HEAD"));
@@ -920,6 +933,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     process.exit(problems.length === 0 ? 0 : 1);
   }
   const github = argv.includes("--github");
+  const markdown = argv.includes("--markdown");
   const { routeHand } = await import(pathToFileURL(join(repo, "scripts/check-raised-hands.mjs")).href);
   let roleIds = new Set();
   try { const r = JSON.parse(readFileSync(join(repo, "docs/agent/org-roster.json"), "utf8")); roleIds = new Set((Array.isArray(r) ? r : r.roles ?? []).map((x) => x.id)); } catch { /* an unreadable roster routes every domain hand to GAP — loud, never quiet */ }
@@ -930,7 +944,14 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     process.exit(1);
   }
   let inputs, tipRecords = [];
-  try { inputs = await loadInputs({ github, root: tip.root }); tipRecords = loadLedger(tip.root); } finally { tip.close(); }
+  try {
+    tipRecords = loadLedger(tip.root);
+    const publicationProblems = markdown ? [...new Set([...problems, ...auditHands(tipRecords)])] : [];
+    if (publicationProblems.length) throw new Error(`Cannot render the Raised Hands issue:\n${publicationProblems.join("\n")}`);
+    inputs = await loadInputs({ github, root: tip.root });
+  } finally {
+    tip.close();
+  }
   // Hands are read from the branch tree AND the tip: a branch older than a mainline hand would
   // otherwise report its stall as "NO hand raised" and be told to raise a duplicate. The branch's
   // copy of a hand wins (it may have cleared it); the schema audit still reads the branch only.
@@ -952,8 +973,8 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const tolerance = (c) => (inputs.routines ?? []).find((r) => `heartbeat:${r.id}` === c)?.cadenceToleranceHours ?? null;
   const stale = staleHands(view.open.filter((h) => branchIds.has(h.id)), view.auto, measuredKinds, tolerance);
   const staleTip = staleHands(view.open.filter((h) => !branchIds.has(h.id)), view.auto, measuredKinds, tolerance);
-  if (!argv.includes("--markdown")) console.log(`Stalls measured at ${tip.ref} @ ${tip.sha.slice(0, 8)}, committed ${tip.date || "(date unknown)"} (the local ref: only as fresh as its last fetch; this branch's own tree is not read for stalls)\n`);
-  if (argv.includes("--markdown")) {
+  if (!markdown) console.log(`Stalls measured at ${tip.ref} @ ${tip.sha.slice(0, 8)}, committed ${tip.date || "(date unknown)"} (the local ref: only as fresh as its last fetch; this branch's own tree is not read for stalls)\n`);
+  if (markdown) {
     console.log(render(view, { markdown: true, prsChecked: github }));
     const ids = [...view.open.map((h) => h.id), ...view.auto.filter((a) => !a.covered).map((a) => a.id)].sort();
     console.log(`\n<!-- hand-ids: ${ids.join(",")} -->`);

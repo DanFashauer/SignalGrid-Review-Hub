@@ -129,4 +129,4 @@ jobs:
       - name: Raised hands (stalls FATAL here; reported on PRs)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/raised-hands.mjs --check
+        run: node scripts/raised-hands.mjs --check --github

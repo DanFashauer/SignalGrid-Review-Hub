@@ -1856,6 +1856,62 @@
     "pkg:npm/%40tailwindcss/oxide-wasm32-wasi@4.3.4": {
       "licence": "MIT",
       "basis": "registry.npmjs.org manifest for @tailwindcss/oxide-wasm32-wasi@4.3.4 (installed on linux-x64 but not on darwin; npm view license -> MIT), recorded 2026-11-07 so Linux and macOS SBOM regeneration agree (PR #1908)"
+    },
+    "pkg:npm/%40emnapi/core@2.0.0-beta.2": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @emnapi/core@2.0.0-beta.2 (not installed on linux-x64 under the workspace overrides; npm view license -> MIT), recorded 2026-11-28 for the minor/patch group lift (PR #2715)"
+    },
+    "pkg:npm/%40emnapi/runtime@2.0.0-beta.2": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @emnapi/runtime@2.0.0-beta.2 (not installed on linux-x64 under the workspace overrides; npm view license -> MIT), recorded 2026-11-28 for the minor/patch group lift (PR #2715)"
+    },
+    "pkg:npm/%40emnapi/wasi-threads@2.2.0": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @emnapi/wasi-threads@2.2.0 (not installed on linux-x64 under the workspace overrides; npm view license -> MIT), recorded 2026-11-28 for the minor/patch group lift (PR #2715)"
+    },
+    "pkg:npm/%40napi-rs/wasm-runtime@1.2.6": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @napi-rs/wasm-runtime@1.2.6 (not installed on linux-x64 under the workspace overrides; npm view license -> MIT), recorded 2026-11-28 for the minor/patch group lift (PR #2715)"
+    },
+    "pkg:npm/%40tybys/wasm-util@0.10.5": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @tybys/wasm-util@0.10.5 (not installed on linux-x64 under the workspace overrides; npm view license -> MIT), recorded 2026-11-28 for the minor/patch group lift (PR #2715)"
+    },
+    "pkg:npm/%40rolldown/binding-wasm32-wasi@1.2.19": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @rolldown/binding-wasm32-wasi@1.2.19 (not installed on linux-x64 under the workspace overrides; npm view license -> MIT), recorded 2026-11-28 for the minor/patch group lift (PR #2715)"
+    },
+    "pkg:npm/%40rolldown/binding-win32-arm64-msvc@1.2.19": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @rolldown/binding-win32-arm64-msvc@1.2.19 (not installed on linux-x64 under the workspace overrides; npm view license -> MIT), recorded 2026-11-28 for the minor/patch group lift (PR #2715)"
+    },
+    "pkg:npm/%40rolldown/binding-win32-x64-msvc@1.2.19": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @rolldown/binding-win32-x64-msvc@1.2.19 (not installed on linux-x64 under the workspace overrides; npm view license -> MIT), recorded 2026-11-28 for the minor/patch group lift (PR #2715)"
+    },
+    "pkg:npm/%40tailwindcss/oxide-win32-arm64-msvc@4.3.5": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @tailwindcss/oxide-win32-arm64-msvc@4.3.5 (not installed on linux-x64 under the workspace overrides; npm view license -> MIT), recorded 2026-11-28 for the minor/patch group lift (PR #2715)"
+    },
+    "pkg:npm/%40tailwindcss/oxide-win32-x64-msvc@4.3.5": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @tailwindcss/oxide-win32-x64-msvc@4.3.5 (not installed on linux-x64 under the workspace overrides; npm view license -> MIT), recorded 2026-11-28 for the minor/patch group lift (PR #2715)"
+    },
+    "pkg:npm/%40oxc-parser/binding-linux-x64-gnu@0.159.0": {
+      "licence": "MIT",
+      "basis": "installed manifest read on linux-x64 (package.json license -> MIT; installed on linux-x64 but not on darwin), recorded 2026-11-28 so Linux and macOS SBOM regeneration agree - the linux twin of the win32 handling above (PR #2715)"
+    },
+    "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.19": {
+      "licence": "MIT",
+      "basis": "installed manifest read on linux-x64 (package.json license -> MIT; installed on linux-x64 but not on darwin), recorded 2026-11-28 so Linux and macOS SBOM regeneration agree - the linux twin of the win32 handling above (PR #2715)"
+    },
+    "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.5": {
+      "licence": "MIT",
+      "basis": "installed manifest read on linux-x64 (package.json license -> MIT; installed on linux-x64 but not on darwin), recorded 2026-11-28 so Linux and macOS SBOM regeneration agree - the linux twin of the win32 handling above (PR #2715)"
+    },
+    "pkg:npm/%40tailwindcss/oxide-wasm32-wasi@4.3.5": {
+      "licence": "MIT",
+      "basis": "installed manifest read on linux-x64 (package.json license -> MIT; installed on linux-x64 but not on darwin), recorded 2026-11-28 so Linux and macOS SBOM regeneration agree - the linux twin of the win32 handling above (PR #2715)"
     }
   }
 }

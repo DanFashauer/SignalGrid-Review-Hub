@@ -205,7 +205,7 @@ const EXPECTED_CLASSES = {
   DockState: { occupied: "ok", empty: "ok", reserved: "ok", faulted: "bad", offline: "bad", unknown: "warn", unreadable: "warn" },
   BaselineState: { aligned: "ok", partial: "warn", drifted: "bad", not_assessed: "warn", unknown: "warn" },
   BenchmarkSelectionState: { confirmed: "ok", misfit: "bad", unverified: "warn" },
-  ShiftContextState: { confirmed: "ok", misfit: "bad", unverified: "warn" },
+  ShiftContextState: { confirmed: "ok", misfit: "bad", unverified: "warn", not_applicable: "warn" },
   BadgeBindingState: { present: "ok", removed: "bad", forced: "bad", absent: "warn", unknown: "warn", unreadable: "warn" },
   ManagementHealthState: { healthy: "ok", degraded: "warn", broken: "bad", unknown: "warn" },
   LocalAuthorityGrantState: { verified: "ok", withheld: "bad", unverified: "warn" },

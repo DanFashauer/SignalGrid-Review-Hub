@@ -15,6 +15,7 @@
 // every step deterministic, every byte synthetic, and `fetch` hard-disabled for
 // the whole run so "zero network" is enforced rather than claimed.
 
+import { confirmLaborPlane } from "./lib/labor-confirmed.js";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -259,6 +260,7 @@ async function main(): Promise<void> {
   };
   store.putConnector(connector);
   const run = runFixtureSync(store, clock, connector, subjects.map((s) => s.record));
+  confirmLaborPlane(store, clock, tenantId, subjects.map((s) => s.deviceRef)); // row 17c: a verified labor reading, so the healthy case is single-dimension
   check("seam: the fixture sync normalized signals for all three scenarios", run.status === "success" && run.recordsProcessed === 3 && run.signalsNormalized > 0, `signals=${run.signalsNormalized}`);
 
   const healthyOut = evaluateDecision(store, clock, tenantId, "proof:launch-seam", { identityRef: "launch.nurse.healthy", deviceRef: "launch-ipad-01", workflowKey: "clinical-session" });
@@ -284,6 +286,7 @@ async function main(): Promise<void> {
   }
   store2.putConnector(connector);
   runFixtureSync(store2, fixedClock(NOW), connector, subjects.map((s) => s.record));
+  confirmLaborPlane(store2, fixedClock(NOW), tenantId, subjects.map((s) => s.deviceRef));
   const replay = evaluateDecision(store2, fixedClock(NOW), tenantId, "proof:launch-seam", { identityRef: "launch.nurse.broken", deviceRef: "launch-ipad-02", workflowKey: "clinical-session" });
   check("seam: DETERMINISM — replaying the pipeline reproduces the same outcome and reasons", replay.result.outcome === brokenOut.result.outcome && replay.result.reasonCodes.join(",") === brokenOut.result.reasonCodes.join(","));
 

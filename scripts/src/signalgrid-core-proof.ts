@@ -66,6 +66,7 @@ import {
   type Device,
   type Identity,
   type NormalizedSignal,
+  type ShiftContextState,
   type SignalCategory,
   type Workflow,
   SIGNAL_CATEGORIES,
@@ -942,13 +943,16 @@ if (pending) {
     freshness: "fresh",
     sourceReference: "fixture:test",
   });
-  const healthy = [
+  // `healthyNoShift` carries no shift_context signal (the labor plane is silent);
+  // `healthy` adds a verified one, so the benchmark arms below grade ONE dimension.
+  const healthyNoShift = [
     sig("device_compliance", "compliant"),
     sig("device_management", true),
     sig("device_encryption", true),
     sig("os_support", true),
     sig("posture_freshness", "fresh"),
   ];
+  const healthy = [...healthyNoShift, sig("shift_context", "confirmed")];
   const version = (n: number, rules: typeof SHARED_DEVICE_RULES_V2) => ({
     id: `pv_bs_${n}`,
     tenantId: "tenant_northwind",
@@ -997,17 +1001,17 @@ if (pending) {
   // The /v1 arm of the shift-context dimension — same three properties, same
   // buildEvidence-not-literals discipline (the derivation is what the negative
   // control on the benchmark arm proved literals cannot falsify).
-  const shiftAbsent = buildEvidence(identity, device, workflow, healthy);
+  const shiftAbsent = buildEvidence(identity, device, workflow, healthyNoShift);
   check(
     "shift-context: an ABSENT signal derives 'unverified' — silence is not a confirmation of labor context",
     shiftAbsent.shiftContext === "unverified",
   );
-  const shiftJunk = buildEvidence(identity, device, workflow, [...healthy, sig("shift_context", "probably-working")]);
+  const shiftJunk = buildEvidence(identity, device, workflow, [...healthyNoShift, sig("shift_context", "probably-working")]);
   check(
     "shift-context: an unrecognized signal value also derives 'unverified', never a guess",
     shiftJunk.shiftContext === "unverified",
   );
-  const shiftMisfit = buildEvidence(identity, device, workflow, [...healthy, sig("shift_context", "misfit")]);
+  const shiftMisfit = buildEvidence(identity, device, workflow, [...healthyNoShift, sig("shift_context", "misfit")]);
   check("shift-context: a 'misfit' signal is read through", shiftMisfit.shiftContext === "misfit");
   check(
     "shift-context: v1 steps up on MISFIT with its own reason code — off the clock, off duty, or the wrong site is not the right decision context",
@@ -1015,11 +1019,12 @@ if (pending) {
       evaluatePolicy(v1, shiftMisfit).matchedRules.some((r) => r.reasonCode === "SHIFT_CONTEXT_MISFIT"),
   );
   check(
-    "shift-context: v1 does NOT step up on the absent default — day one is quiet until a WFM connector emits the signal",
-    evaluatePolicy(v1, shiftAbsent).outcome === "allow",
+    "shift-context: v1 STEPS UP on the absent default (row 17c) — silence is not a confirmation, so only a connector-verified fit allows",
+    evaluatePolicy(v1, shiftAbsent).outcome === "step_up" &&
+      evaluatePolicy(v1, shiftAbsent).matchedRules.some((r) => r.reasonCode === "SHIFT_CONTEXT_MISFIT"),
   );
   check(
-    "shift-context: the v2 STRICT draft widens to 'unverified' — the same absent evidence diverges to step_up only for a tenant that opted in",
+    "shift-context: the v2 STRICT draft keeps its own reason code on the same absent evidence — the v1 floor and the strict arm now agree on the outcome (step_up) and differ in reason code and severity",
     evaluatePolicy(v2, shiftAbsent).outcome === "step_up" &&
       evaluatePolicy(v2, shiftAbsent).matchedRules.some((r) => r.reasonCode === "SHIFT_CONTEXT_UNESTABLISHED_STRICT"),
   );
@@ -2268,6 +2273,7 @@ for (const [fromRow, fromSignal, want, why] of [
     sig("device_encryption", true),
     sig("os_support", true),
     sig("posture_freshness", "fresh"),
+    sig("shift_context", "confirmed"), // row 17c: an unverified labor plane steps up, so a healthy baseline must carry a verified one
   ];
   const v1 = {
     id: "pv_v6_1",
@@ -2620,6 +2626,7 @@ for (const [fromRow, fromSignal, want, why] of [
     sig("device_encryption", true),
     sig("os_support", true),
     sig("posture_freshness", "fresh"),
+    sig("shift_context", "confirmed"), // row 17c: an unverified labor plane steps up, so a healthy baseline must carry a verified one
   ];
   const v1 = {
     id: "pv_f1",
@@ -3114,6 +3121,7 @@ const monotonicityTable: string[] = [];
     sig("device_encryption", true),
     sig("os_support", true),
     sig("posture_freshness", "fresh"),
+    sig("shift_context", "confirmed"), // row 17c: an unverified labor plane steps up, so a healthy baseline must carry a verified one
     // DR-043: a strong-enrolled worker read by their strong credential — the real
     // happy path, and REQUIRED for scope: credential-downgrade is a TWO-condition
     // rule, so a single-field probe can reach it only from a base that already
@@ -4054,15 +4062,6 @@ const monotonicityTable: string[] = [];
         "step_up→allow, and DELIBERATE at the rule layer: the active v1 rule matches only the affirmative 'misfit', because the no-reading default 'unverified' would otherwise step up the entire fleet before a connector exists. The strict arm that does match 'unverified' ships in SHARED_DEVICE_RULES_V2 and is asserted in section 11b.",
     },
     {
-      name: "shift-context-absence-is-day-one-quiet",
-      field: "shiftContext",
-      mutation: "absent signal",
-      dimension: "verdict",
-      members: ["misfit"],
-      reason:
-        "step_up→allow, same day-one-quiet shape as benchmark selection: v1 matches only the affirmative mismatch, and the labor-plane default 'unverified' stays quiet until a WFM connector emits.",
-    },
-    {
       name: "badge-absence-is-not-a-badge-answer",
       field: "badgeBinding",
       mutation: "absent signal",
@@ -4437,6 +4436,151 @@ const monotonicityTable: string[] = [];
   const rolePrincipal = authenticate(roleStore, "sgk_bogus_role");
   expectError("rbac: a role outside the table (\"constructor\") is forbidden, not resolved through the prototype", "forbidden", () =>
     authorize(rolePrincipal, "decision:read"),
+  );
+}
+
+// ── 23. Shift-context: an unverified labor-plane reading never composes to allow (row 17c) ──
+//
+// Golden rule 2: an unknown/unreachable signal raises assurance, never lowers it.
+// `ShiftContextState` has exactly three members (confirmed | misfit | unverified);
+// "unknown", "stale" and "unreadable" are not states — they all reach the evidence as
+// `unverified`, either because no shift_context signal exists (silence), because the
+// emitted value is `unverified`, or because the emitted value is not a member of the
+// domain (readEnum folds it to the default). Before row 17c the ACTIVE rule
+// `shift-context-misfit` matched `misfit` alone, so every one of those composed to
+// `allow` / TRUST_ESTABLISHED — the cases below returned allow on that rule and
+// fail the assertions on a tree that still has it. A verified fit (`confirmed`) is
+// unchanged: it still allows.
+{
+  const identity: Identity = {
+    id: "id_sc17c",
+    tenantId: "tenant_northwind",
+    externalRef: "nurse.sc17c",
+    displayName: "Nurse",
+    state: "enabled",
+    assignedRole: "nurse",
+  };
+  const device: Device = {
+    id: "dev_sc17c",
+    tenantId: "tenant_northwind",
+    externalRef: "ipad-sc17c",
+    name: "Ward iPad",
+    osPlatform: "iPadOS",
+    osVersion: "18.5",
+    ownerType: "shared",
+    managementAgent: "intune",
+  };
+  const workflow: Workflow = {
+    id: "wf_sc17c",
+    tenantId: "tenant_northwind",
+    key: "clinical-session",
+    name: "Clinical session",
+    riskTier: "standard",
+  };
+  const sig = (
+    category: SignalCategory,
+    value: NormalizedSignal["value"],
+    over: Partial<NormalizedSignal> = {},
+  ): NormalizedSignal => ({
+    id: `sig_sc17c_${category}`,
+    tenantId: "tenant_northwind",
+    connectorId: "conn",
+    subjectType: "device",
+    subjectId: device.id,
+    category,
+    value,
+    observedAt: "2026-07-13T13:00:00.000Z",
+    freshness: "fresh",
+    sourceReference: "fixture:sc17c",
+    ...over,
+  });
+  const healthy: NormalizedSignal[] = [
+    sig("device_compliance", "compliant"),
+    sig("device_management", true),
+    sig("device_encryption", true),
+    sig("os_support", true),
+    sig("posture_freshness", "fresh"),
+  ];
+  const v1 = {
+    id: "pv_sc17c_1",
+    tenantId: "tenant_northwind",
+    policyId: "pol_sc17c",
+    version: 1,
+    status: "active" as const,
+    rules: SHARED_DEVICE_RULES_V1,
+    createdAt: "2026-07-13T13:00:00.000Z",
+    digest: "test",
+  };
+  const through = (signals: NormalizedSignal[], rules = SHARED_DEVICE_RULES_V1) => {
+    const evidence = buildEvidence(identity, device, workflow, [...healthy, ...signals]);
+    return { evidence, evaluation: evaluatePolicy({ ...v1, rules }, evidence) };
+  };
+  const cases: Array<[string, NormalizedSignal[]]> = [
+    ["silence: no shift_context signal at all", []],
+    ["an emitted `unverified` reading", [sig("shift_context", "unverified")]],
+    ["an emitted value outside the domain (string)", [sig("shift_context", "garbled-out-of-domain")]],
+    ["an emitted literal \"unknown\" (not a member of the domain)", [sig("shift_context", "unknown")]],
+    ["an emitted non-string value", [sig("shift_context", 7)]],
+    ["a stale-freshness unverified reading", [sig("shift_context", "unverified", { freshness: "stale" })]],
+  ];
+  for (const [label, signals] of cases) {
+    const r = through(signals);
+    check(
+      `23 row 17c ${label} → shiftContext='unverified' and the live v1 gate steps up with SHIFT_CONTEXT_MISFIT, never allow (got ${r.evidence.shiftContext}, ${r.evaluation.outcome} [${r.evaluation.reasonCodes.join(",")}])`,
+      r.evidence.shiftContext === "unverified" &&
+        r.evaluation.outcome === "step_up" &&
+        r.evaluation.reasonCodes.includes("SHIFT_CONTEXT_MISFIT") &&
+        r.evaluation.matchedRules.some((m) => m.ruleId === "shift-context-misfit"),
+    );
+    const strict = through(signals, SHARED_DEVICE_RULES_V2);
+    check(
+      `23 row 17c ${label} → the v2 strict draft also steps up or stricter (got ${strict.evaluation.outcome})`,
+      strict.evaluation.outcome !== "allow",
+    );
+  }
+  const misfit = through([sig("shift_context", "misfit")]);
+  check(
+    `23 row 17c an affirmative misfit still steps up with SHIFT_CONTEXT_MISFIT (got ${misfit.evaluation.outcome})`,
+    misfit.evaluation.outcome === "step_up" && misfit.evaluation.reasonCodes.includes("SHIFT_CONTEXT_MISFIT"),
+  );
+  const confirmed = through([sig("shift_context", "confirmed")]);
+  check(
+    `23 row 17c a verified fit is untouched: confirmed → allow TRUST_ESTABLISHED (got ${confirmed.evaluation.outcome} [${confirmed.evaluation.reasonCodes.join(",")}])`,
+    confirmed.evidence.shiftContext === "confirmed" &&
+      confirmed.evaluation.outcome === "allow" &&
+      confirmed.evaluation.reasonCodes.includes("TRUST_ESTABLISHED"),
+  );
+  // Worst-wins: a confirmed reading beside an unverified one must not launder the unverified.
+  const mixed = through([
+    sig("shift_context", "confirmed", { id: "sig_sc17c_a" }),
+    sig("shift_context", "unverified", { id: "sig_sc17c_b" }),
+  ]);
+  check(
+    `23 row 17c a same-instant confirmed+unverified pair does not allow (got ${mixed.evidence.shiftContext}, ${mixed.evaluation.outcome})`,
+    mixed.evaluation.outcome !== "allow",
+  );
+  // Every non-confirmed member of the type steps up: enumerated from the type, so a new member cannot slip in quiet.
+  // `Record<ShiftContextState, true>` makes tsc fail when the type gains a member this list lacks.
+  const ALL_SHIFT_STATES: Record<ShiftContextState, true> = { confirmed: true, misfit: true, unverified: true };
+  const nonConfirmed = (Object.keys(ALL_SHIFT_STATES) as ShiftContextState[]).filter((s) => s !== "confirmed");
+  check(
+    `23 row 17c every non-confirmed ShiftContextState (${nonConfirmed.join(", ")}) is matched by the active rule`,
+    nonConfirmed.length >= 2 &&
+      nonConfirmed.every((s) => {
+        const rule = SHARED_DEVICE_RULES_V1.find((r) => r.id === "shift-context-misfit");
+        return rule?.match.some((c) => c.field === "shiftContextState" && (c.in as readonly string[]).includes(s)) === true;
+      }),
+  );
+  check(
+    "23 row 17c the seeded 'shift-context unverified' case now expects step_up SHIFT_CONTEXT_MISFIT, not allow",
+    testResults.some(
+      (t) =>
+        t.name.startsWith("shift-context unverified") &&
+        t.passed &&
+        t.expectedOutcome === "step_up" &&
+        t.expectedReasonCode === "SHIFT_CONTEXT_MISFIT" &&
+        t.actualOutcome === "step_up",
+    ),
   );
 }
 

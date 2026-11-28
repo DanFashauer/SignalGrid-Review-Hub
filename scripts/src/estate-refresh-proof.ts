@@ -28,7 +28,9 @@
 // unknown compliance state as compliant.
 import {
   CoreError,
+  SHARED_DEVICE_RULES_V1,
   SignalGridCore,
+  evaluatePolicy,
   type Clock,
   type EstateSpec,
   type EstateSubject,
@@ -130,14 +132,34 @@ function main(): void {
   const core = SignalGridCore.fromEstate(clock, spec([healthy]));
   const connectorId = core.listConnectors(OWNER)[0]!.id;
 
-  const verdict = (): string =>
+  // Row 17c: a customer-estate core carries NO labor plane (EstateSpec has no WFM
+  // reading), so the active `shift-context-misfit` rule floors every estate decision at
+  // step_up. This proof grades the POSTURE axes' refresh, so its verdict is the one the
+  // SAME evidence earns with the labor axis held at `confirmed`, evaluated by the pure
+  // evaluator under the shipped v1 rules. The labor floor itself is pinned in
+  // signalgrid-core-proof section 23, and `floored` below asserts it really is there.
+  const evalOnce = () =>
     core.evaluate(OPERATOR, {
       identityRef: healthy.identity.externalRef,
       deviceRef: healthy.device.externalRef,
       workflowKey: "shared-device-session",
-    }).outcome;
+    });
+  const verdict = (): string => {
+    const decision = evalOnce();
+    const evidence = core.getSnapshot(OWNER, decision.evidenceSnapshotId).evidence;
+    return evaluatePolicy(
+      { id: "pv_refresh", tenantId: "tenant_refresh-estate", policyId: "pol_refresh", version: 1, status: "active", rules: SHARED_DEVICE_RULES_V1, createdAt: "2026-06-16T12:00:00.000Z", digest: "test" },
+      { ...evidence, shiftContext: "confirmed" },
+    ).outcome;
+  };
+  const floored = evalOnce();
 
   // 1. one sync run per pass, and the verdicts move with the posture
+  ok(
+    "row 17c: an estate with no labor reading is floored at step_up by the shift-context rule, not allowed",
+    floored.outcome !== "allow" && floored.reasonCodes.includes("SHIFT_CONTEXT_MISFIT"),
+    `${floored.outcome} [${floored.reasonCodes.join(",")}]`,
+  );
   const bootRuns = core.listSyncRuns(OWNER, connectorId).length;
   ok("the boot read recorded exactly one sync run", bootRuns === 1, `runs=${bootRuns}`);
   const bootVerdict = verdict();

@@ -29,10 +29,9 @@ would have decided. An adversarial review killed it before it was built, and the
 reason is worth keeping written down.
 
 The active v1 rule set is deliberately **day-one quiet** on several evidence axes. An
-unknown baseline, an unverified benchmark selection, an unverified shift context, an
-unknown badge binding and an unknown dock state all still grade `allow`, and
+unknown baseline, an unverified benchmark selection, an unknown badge binding and an unknown dock state all still grade `allow`, and
 `lib/signalgrid-core/src/seed.ts` pins each of those as expected with the comment
-"no fabricated block". That is *right* for a live tenant whose connectors are still
+"no fabricated block" (an unverified shift context was in this list until row 17c, 2026-11-28; it now steps up). That is *right* for a live tenant whose connectors are still
 being deployed — you do not block a fleet because an integration is pending.
 
 It is catastrophic as the engine behind a backtest. In a replay of a customer's

@@ -90,13 +90,18 @@ benchmark-selection's:
 - `DecisionEvidence.shiftContext: "confirmed" | "misfit" | "unverified"`, derived
   from a `shift_context` signal through `buildEvidence`. An absent or
   unrecognized signal derives **`unverified`, never `confirmed`**.
-- The **active v1 rule** `shift-context-misfit` matches **only** the affirmative
-  mismatch: `misfit` → `step_up` (`SHIFT_CONTEXT_MISFIT`). `unverified` is
-  deliberately excluded — nothing emits the signal until a WFM connector is
-  wired, and a rule matching the default would step up the entire fleet on day
-  one. The core proof pins that the absent default stays `allow` under v1.
-- The **v2 STRICT draft** widens the same rule to `["misfit", "unverified"]`
-  (`SHIFT_CONTEXT_UNESTABLISHED_STRICT`) for tenants that opt in.
+- The **active v1 rule** `shift-context-misfit` matches the affirmative mismatch
+  **and** the unverified default: `misfit` or `unverified` → `step_up`
+  (`SHIFT_CONTEXT_MISFIT`). Row 17c (owner call under DR-067, 2026-11-28) widened
+  it from `misfit` alone: an unknown or unreadable labor plane raises assurance
+  and never lowers it (golden rule 2), so only a positively `confirmed` fit
+  composes to `allow`. `unverified` is what the evidence carries for silence (no
+  `shift_context` signal), an emitted value outside the domain, and an emitted
+  `unverified`; all three step up. Consequence: a tenant with no WFM connector
+  steps up on every decision until one reports `confirmed`. The core proof pins it
+  (section 23) and fails on the old `misfit`-only rule.
+- The **v2 STRICT draft** carries the same match with its own reason code
+  (`SHIFT_CONTEXT_UNESTABLISHED_STRICT`) and a higher severity.
 - The arm **never lowers**: `confirmed` grants nothing a healthy device did not
   already have.
 - The demo carries it end to end: the fixture WFM connector (`wfm-shift`, seed:

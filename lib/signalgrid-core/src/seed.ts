@@ -235,36 +235,53 @@ export function seedDemoStore(clock: Clock, storeOptions?: { maxDecisionsPerTena
     "smartdock",
   );
 
-  // WFM shift-context connector (labor plane), Northwind only for now: two
-  // summaries — the compliant ward iPad's holder is confirmed on shift and on
-  // the clock; ipad-ward-07's holder is scheduled but NOT clocked in (the
-  // off-the-clock scenario). Every other device has no record, so its evidence
-  // reads "unverified" — which the active v1 rule deliberately does not match.
-  const northwindShiftRecords: ShiftContextRecord[] = [
-    { deviceRef: "ipad-ward-01", state: "confirmed", observedAt: CUSTODY_OBSERVED_AT, sourceReference: "fixture:wfm:laborSummary#ipad-ward-01" },
-    { deviceRef: "ipad-ward-07", state: "misfit", observedAt: CUSTODY_OBSERVED_AT, sourceReference: "fixture:wfm:laborSummary#ipad-ward-07" },
+  // WFM shift-context connector (labor plane), one per demo tenant. Every seeded
+  // device has a labor summary — `confirmed` (the holder is on shift and on the
+  // clock) — so each posture scenario above stays a SINGLE-dimension scenario: since
+  // row 17c an unverified labor reading steps up, so a device with no summary would
+  // step up on top of whatever its scenario is about. ipad-ward-07's holder is
+  // scheduled but NOT clocked in (the off-the-clock scenario): `misfit`. The
+  // no-reading case is not seeded as a subject; the core proof pins it directly
+  // (silence, an emitted `unverified`, an unreadable value → step_up).
+  const shiftSeeds: Array<[string, FixturePostureRecord[]]> = [
+    [NORTHWIND, northwindRecords],
+    [ATLAS, atlasRecords],
+    [MERIDIAN, meridianRecords],
+    [VERO, veroRecords],
+    [FORGE, forgeRecords],
+    [ORION, orionRecords],
   ];
-  const northwindWfm: Connector = {
-    id: `conn_${NORTHWIND}_wfm_shift`,
-    tenantId: NORTHWIND,
-    kind: "wfm-shift",
-    mode: "fixture",
-    permissionScope: "Read-only WFM labor summaries (fixture; no punch, schedule, or pay touched)",
-    credentialRef: `keyvault-placeholder://${NORTHWIND}/wfm-shift-readonly (non-secret placeholder)`,
-    status: "never_synced",
-    lastSyncAt: null,
-  };
-  store.putConnector(northwindWfm);
-  const northwindShiftRun = runShiftSync(store, clock, northwindWfm, northwindShiftRecords);
-  appendAudit(store, {
-    tenantId: NORTHWIND,
-    type: "connector.synced",
-    actor: "seed",
-    subject: northwindWfm.id,
-    summary: `WFM fixture sync normalized ${northwindShiftRun.signalsNormalized} labor-context signals from ${northwindShiftRun.recordsProcessed} summaries.`,
-    references: [northwindWfm.id, northwindShiftRun.id],
-    recordedAt: northwindShiftRun.completedAt,
-  });
+  const shiftRecords: Record<string, ShiftContextRecord[]> = {};
+  for (const [tenantId, posture] of shiftSeeds) {
+    const records: ShiftContextRecord[] = posture.map((p) => ({
+      deviceRef: p.deviceRef,
+      state: tenantId === NORTHWIND && p.deviceRef === "ipad-ward-07" ? "misfit" : "confirmed",
+      observedAt: CUSTODY_OBSERVED_AT,
+      sourceReference: `fixture:wfm:laborSummary#${p.deviceRef}`,
+    }));
+    const wfm: Connector = {
+      id: `conn_${tenantId}_wfm_shift`,
+      tenantId,
+      kind: "wfm-shift",
+      mode: "fixture",
+      permissionScope: "Read-only WFM labor summaries (fixture; no punch, schedule, or pay touched)",
+      credentialRef: `keyvault-placeholder://${tenantId}/wfm-shift-readonly (non-secret placeholder)`,
+      status: "never_synced",
+      lastSyncAt: null,
+    };
+    store.putConnector(wfm);
+    const run = runShiftSync(store, clock, wfm, records);
+    appendAudit(store, {
+      tenantId,
+      type: "connector.synced",
+      actor: "seed",
+      subject: wfm.id,
+      summary: `WFM fixture sync normalized ${run.signalsNormalized} labor-context signals from ${run.recordsProcessed} summaries.`,
+      references: [wfm.id, run.id],
+      recordedAt: run.completedAt,
+    });
+    shiftRecords[wfm.id] = records;
+  }
 
   seedWebhookEndpoints(store, NORTHWIND);
   seedWebhookEndpoints(store, ATLAS);
@@ -340,9 +357,7 @@ export function seedDemoStore(clock: Clock, storeOptions?: { maxDecisionsPerTena
       [orionDockId]: orionDockRecords,
       [northwindSmartDockId]: northwindSmartDockRecords,
     },
-    shiftRecords: {
-      [northwindWfm.id]: northwindShiftRecords,
-    },
+    shiftRecords,
   };
 }
 
@@ -478,7 +493,7 @@ function seedPolicyTests(
     { name: "benchmark misfit → step-up (an 'aligned' answer from the wrong test is not assurance)", evidence: { ...base, benchmarkSelection: "misfit" }, expectedOutcome: "step_up", expectedReasonCode: "BENCHMARK_SELECTION_MISFIT" },
     { name: "benchmark selection unverified → still allow (the v1 rule matches ONLY the affirmative bad state, so a fleet not yet emitting the signal is not stepped up)", evidence: { ...base, benchmarkSelection: "unverified" }, expectedOutcome: "allow", expectedReasonCode: "TRUST_ESTABLISHED" },
     { name: "shift-context misfit → step-up (the labor plane disagrees with this moment: off the clock, off duty, or the wrong site)", evidence: { ...base, shiftContext: "misfit" }, expectedOutcome: "step_up", expectedReasonCode: "SHIFT_CONTEXT_MISFIT" },
-    { name: "shift-context unverified → still allow (same day-one-quiet rule: the v1 rule matches ONLY the affirmative mismatch)", evidence: { ...base, shiftContext: "unverified" }, expectedOutcome: "allow", expectedReasonCode: "TRUST_ESTABLISHED" },
+    { name: "shift-context unverified → step-up (row 17c, fail-closed: an unknown or unreadable labor plane raises assurance, never lowers it; only a confirmed fit allows)", evidence: { ...base, shiftContext: "unverified" }, expectedOutcome: "step_up", expectedReasonCode: "SHIFT_CONTEXT_MISFIT" },
     { name: "badge removed → restrict", evidence: { ...base, badgeBinding: "removed" }, expectedOutcome: "restrict", expectedReasonCode: "BADGE_REMOVED" },
     { name: "management plane broken → restrict (a failed management plane cannot vouch for posture)", evidence: { ...base, managementHealthState: "broken" }, expectedOutcome: "restrict", expectedReasonCode: "MANAGEMENT_HEALTH_BROKEN" },
     { name: "management health unknown → still allow (day-one-quiet: the v1 rule matches ONLY the affirmative broken state)", evidence: { ...base, managementHealthState: "unknown" }, expectedOutcome: "allow", expectedReasonCode: "TRUST_ESTABLISHED" },

@@ -798,15 +798,20 @@ export const SHARED_DEVICE_RULES_V1: PolicyRuleSpec[] = [
     reasonCode: "BENCHMARK_SELECTION_MISFIT",
     severity: "medium",
   },
-  // Same day-one-quiet shape for the labor plane: the ACTIVE rule matches only the
-  // affirmative mismatch (scheduled-but-clocked-out, off-duty operation, wrong
-  // site). `unverified` — the default until a WFM connector emits the signal —
-  // stays quiet in v1 and ships as the v2 STRICT arm below.
+  // Fail-closed for the labor plane (row 17c, owner call under DR-067): the ACTIVE
+  // rule matches the affirmative mismatch (scheduled-but-clocked-out, off-duty
+  // operation, wrong site) AND `unverified`. `unverified` is what the evidence
+  // carries when no WFM connector emitted the signal, when the emitted value is not
+  // a member of the domain, or when the reading says so itself — an unknown or
+  // unreachable labor plane raises assurance, never lowers it (CLAUDE.md golden
+  // rule 2), so only a positively `confirmed` fit composes to allow. This used to be
+  // day-one-quiet (misfit alone, `unverified` shipping only as the v2 STRICT arm);
+  // that composed an unverified reading to allow / TRUST_ESTABLISHED.
   {
     id: "shift-context-misfit",
     description:
-      "The labor plane disagrees with this moment — the worker is scheduled but clocked out, operating while off duty, or at a site their shift does not place them — so step up before the action proceeds.",
-    match: [{ field: "shiftContextState", in: ["misfit"] }],
+      "The labor plane disagrees with this moment (clocked out, off duty, wrong site) or is unverified (no reading, unreadable, or reported unverified) — step up before the action proceeds.",
+    match: [{ field: "shiftContextState", in: ["misfit", "unverified"] }],
     outcome: "step_up",
     reasonCode: "SHIFT_CONTEXT_MISFIT",
     severity: "medium",

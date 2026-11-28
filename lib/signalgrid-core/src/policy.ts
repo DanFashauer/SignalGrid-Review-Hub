@@ -132,6 +132,7 @@ const IN_FIELDS: Record<string, ReadonlySet<string>> = {
     "confirmed",
     "misfit",
     "unverified",
+    "not_applicable",
   ]),
   badgeState: new Set([
     "present",
@@ -404,6 +405,15 @@ function evaluateWorld(
     reasonCodes.push("ALLOW_SUPPRESSED_DEGRADED_EVIDENCE");
   }
 
+  // Composition floor (row 17c): an allow never stands on a labor plane that is not
+  // positively `confirmed` or explicitly declared `not_applicable`, whatever the rule set —
+  // a tenant-authored draft that omits the labor rules cannot allow on absent, null,
+  // wrong-typed or unknown shift-context evidence.
+  if (outcome === "allow" && !LABOR_ALLOWS.has(evidence.shiftContext as string)) {
+    outcome = "step_up";
+    reasonCodes.push("SHIFT_CONTEXT_UNVERIFIED");
+  }
+
   return {
     outcome,
     reasonCodes,
@@ -411,6 +421,8 @@ function evaluateWorld(
     explanation: explain(outcome, reasonCodes),
   };
 }
+
+const LABOR_ALLOWS: ReadonlySet<string> = new Set(["confirmed", "not_applicable"]);
 
 function mostRestrictive(outcomes: DecisionOutcome[]): DecisionOutcome {
   return outcomes.reduce((worst, next) =>
@@ -798,22 +810,29 @@ export const SHARED_DEVICE_RULES_V1: PolicyRuleSpec[] = [
     reasonCode: "BENCHMARK_SELECTION_MISFIT",
     severity: "medium",
   },
-  // Fail-closed for the labor plane (row 17c, owner call under DR-067): the ACTIVE
-  // rule matches the affirmative mismatch (scheduled-but-clocked-out, off-duty
-  // operation, wrong site) AND `unverified`. `unverified` is what the evidence
-  // carries when no WFM connector emitted the signal, when the emitted value is not
-  // a member of the domain, or when the reading says so itself — an unknown or
-  // unreachable labor plane raises assurance, never lowers it (CLAUDE.md golden
-  // rule 2), so only a positively `confirmed` fit composes to allow. This used to be
-  // day-one-quiet (misfit alone, `unverified` shipping only as the v2 STRICT arm);
-  // that composed an unverified reading to allow / TRUST_ESTABLISHED.
+  // Fail-closed for the labor plane (row 17c, owner call under DR-067). Two rules, two
+  // truths, two reason codes: `misfit` is an AFFIRMATIVE labor mismatch (scheduled but
+  // clocked out, off-duty operation, wrong site) and says so; `unverified` is the
+  // absence of an answer — no reading, an unreadable or out-of-domain one, a confirmed
+  // reading past its freshness limit — and accuses no one. Only a positively
+  // `confirmed` fit, or an explicit tenant declaration that there is no labor source
+  // (`not_applicable`), reaches `healthy-allow`.
   {
     id: "shift-context-misfit",
     description:
-      "The labor plane disagrees with this moment (clocked out, off duty, wrong site) or is unverified (no reading, unreadable, or reported unverified) — step up before the action proceeds.",
-    match: [{ field: "shiftContextState", in: ["misfit", "unverified"] }],
+      "The labor plane disagrees with this moment — the worker is scheduled but clocked out, operating while off duty, or at a site their shift does not place them — so step up before the action proceeds.",
+    match: [{ field: "shiftContextState", in: ["misfit"] }],
     outcome: "step_up",
     reasonCode: "SHIFT_CONTEXT_MISFIT",
+    severity: "medium",
+  },
+  {
+    id: "shift-context-unverified",
+    description:
+      "The labor plane could not be verified for this moment (no reading, an unreadable one, or one past its freshness limit) — step up until it is established. This accuses no one.",
+    match: [{ field: "shiftContextState", in: ["unverified"] }],
+    outcome: "step_up",
+    reasonCode: "SHIFT_CONTEXT_UNVERIFIED",
     severity: "medium",
   },
   // Both launch-family rules follow the benchmark-selection day-one-quiet shape:
@@ -933,6 +952,9 @@ export const SHARED_DEVICE_RULES_V1: PolicyRuleSpec[] = [
       { field: "postureFreshness", in: ["fresh"] },
       { field: "osSupported", equals: true },
       { field: "criticalSignalsPresent", equals: true },
+      // The allow rule is TOTAL over the labor plane: absent, null, a wrong type, `unverified`,
+      // `misfit` and any future state fail this condition and fall to step_up at the rule.
+      { field: "shiftContextState", in: ["confirmed", "not_applicable"] },
     ],
     outcome: "allow",
     reasonCode: "TRUST_ESTABLISHED",
@@ -986,10 +1008,9 @@ export const SHARED_DEVICE_RULES_V2: PolicyRuleSpec[] = SHARED_DEVICE_RULES_V1.m
         severity: "high",
       };
     }
-    if (rule.id === "shift-context-misfit") {
+    if (rule.id === "shift-context-unverified") {
       return {
         ...rule,
-        match: [{ field: "shiftContextState", in: ["misfit", "unverified"] }],
         reasonCode: "SHIFT_CONTEXT_UNESTABLISHED_STRICT",
         severity: "high",
       };

@@ -28,9 +28,7 @@
 // unknown compliance state as compliant.
 import {
   CoreError,
-  SHARED_DEVICE_RULES_V1,
   SignalGridCore,
-  evaluatePolicy,
   type Clock,
   type EstateSpec,
   type EstateSubject,
@@ -117,6 +115,7 @@ function spec(subjects: EstateSubject[]): EstateSpec {
       credentialRef: "fixture:no-credential",
     },
     subjects,
+    shiftContextSource: "none",
   };
 }
 
@@ -132,34 +131,27 @@ function main(): void {
   const core = SignalGridCore.fromEstate(clock, spec([healthy]));
   const connectorId = core.listConnectors(OWNER)[0]!.id;
 
-  // Row 17c: a customer-estate core carries NO labor plane (EstateSpec has no WFM
-  // reading), so the active `shift-context-misfit` rule floors every estate decision at
-  // step_up. This proof grades the POSTURE axes' refresh, so its verdict is the one the
-  // SAME evidence earns with the labor axis held at `confirmed`, evaluated by the pure
-  // evaluator under the shipped v1 rules. The labor floor itself is pinned in
-  // signalgrid-core-proof section 23, and `floored` below asserts it really is there.
-  const evalOnce = () =>
+  // Row 17c: this estate DECLARES it has no labor source (`shiftContextSource: "none"`, see
+  // `spec`), so shift context does not participate and the verdicts below grade the POSTURE
+  // axes alone. An estate that declares nothing steps up instead; `undeclared` pins that.
+  const verdict = (): string =>
     core.evaluate(OPERATOR, {
       identityRef: healthy.identity.externalRef,
       deviceRef: healthy.device.externalRef,
       workflowKey: "shared-device-session",
-    });
-  const verdict = (): string => {
-    const decision = evalOnce();
-    const evidence = core.getSnapshot(OWNER, decision.evidenceSnapshotId).evidence;
-    return evaluatePolicy(
-      { id: "pv_refresh", tenantId: "tenant_refresh-estate", policyId: "pol_refresh", version: 1, status: "active", rules: SHARED_DEVICE_RULES_V1, createdAt: "2026-06-16T12:00:00.000Z", digest: "test" },
-      { ...evidence, shiftContext: "confirmed" },
-    ).outcome;
-  };
-  const floored = evalOnce();
+    }).outcome;
+  const undeclared = SignalGridCore.fromEstate(clock, { ...spec([healthy]), shiftContextSource: undefined }).evaluate(OPERATOR, {
+    identityRef: healthy.identity.externalRef,
+    deviceRef: healthy.device.externalRef,
+    workflowKey: "shared-device-session",
+  });
+  ok(
+    "row 17c: the SAME estate with no labor-source declaration is floored at step_up with SHIFT_CONTEXT_UNVERIFIED — unknown never reads as none",
+    undeclared.outcome === "step_up" && undeclared.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED"),
+    `${undeclared.outcome} [${undeclared.reasonCodes.join(",")}]`,
+  );
 
   // 1. one sync run per pass, and the verdicts move with the posture
-  ok(
-    "row 17c: an estate with no labor reading is floored at step_up by the shift-context rule, not allowed",
-    floored.outcome !== "allow" && floored.reasonCodes.includes("SHIFT_CONTEXT_MISFIT"),
-    `${floored.outcome} [${floored.reasonCodes.join(",")}]`,
-  );
   const bootRuns = core.listSyncRuns(OWNER, connectorId).length;
   ok("the boot read recorded exactly one sync run", bootRuns === 1, `runs=${bootRuns}`);
   const bootVerdict = verdict();

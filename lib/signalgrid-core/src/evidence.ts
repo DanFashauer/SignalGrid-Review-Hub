@@ -1178,10 +1178,12 @@ const BASELINE_STATES = ["aligned", "partial", "drifted", "not_assessed"] as con
 // rule as every other read here, and the value the active v1 rule deliberately
 // does not match.
 const BENCHMARK_SELECTION_STATES = ["confirmed", "misfit"] as const;
-// Same rule for the labor plane: only the two AFFIRMATIVE values are readable;
-// absent or unrecognized falls back to "unverified", which the active v1 rule
-// deliberately does not match.
-const SHIFT_CONTEXT_STATES = ["confirmed", "misfit"] as const;
+// Labor plane. Readable values: the two AFFIRMATIVE readings (`confirmed`, `misfit`) and
+// `not_applicable`, which is a tenant DECLARATION that it has no labor source — never an
+// inference from silence. Absent or unrecognized falls back to "unverified", which the
+// active v1 rule steps up (row 17c). A `confirmed` reading whose stamped freshness is not
+// "fresh" is read as "unverified" too (`readShiftContext`).
+const SHIFT_CONTEXT_STATES = ["confirmed", "misfit", "not_applicable"] as const;
 const BADGE_STATES = ["present", "removed", "forced", "absent"] as const;
 // Rollup of the device-management-health family. All three values are readable —
 // the family computes them from enrollment, check-in freshness and policy drift —
@@ -1273,7 +1275,7 @@ export const EVIDENCE_VALUE_DOMAINS = {
   dock: { members: DOCK_STATES, good: ["occupied", "empty", "reserved"], worse: [["offline"], ["faulted"]] },
   baseline: { members: BASELINE_STATES, good: ["aligned"], worse: [["partial", "not_assessed"], ["drifted"]] },
   benchmarkSelection: { members: BENCHMARK_SELECTION_STATES, good: ["confirmed"] },
-  shiftContext: { members: SHIFT_CONTEXT_STATES, good: ["confirmed"] },
+  shiftContext: { members: SHIFT_CONTEXT_STATES, good: ["confirmed", "not_applicable"] },
   // A forced badge removal denies (BADGE_FORCED_REMOVAL) and a plain removal restricts (BADGE_REMOVED).
   badge: { members: BADGE_STATES, good: ["present"], worse: [["absent"], ["removed"], ["forced"]] },
   managementHealth: { members: MANAGEMENT_HEALTH_STATES, good: ["healthy"], worse: [["degraded"], ["broken"]] },
@@ -1463,7 +1465,20 @@ function readBenchmarkSelection(latestByCategory: LatestByCategory): BenchmarkSe
 }
 
 function readShiftContext(latestByCategory: LatestByCategory): ShiftContextState {
-  return readEnum(latestByCategory, "shift_context", EVIDENCE_VALUE_DOMAINS.shiftContext) ?? "unverified";
+  const state = readEnum(latestByCategory, "shift_context", EVIDENCE_VALUE_DOMAINS.shiftContext) ?? "unverified";
+  // Stale is not verified (row 17c): a `confirmed` reading counts only while the signal's
+  // STAMPED freshness says fresh. No clock here — the stamp was set at sync time against the
+  // injected clock, exactly as every other signal's is. A misfit stands whatever its age (an
+  // accusation does not expire into silence), and a declared `not_applicable` is configuration,
+  // not a reading, so it has no age.
+  if (state === "confirmed") {
+    const reading = latestByCategory.get("shift_context");
+    const signals = reading ? [...(reading.ordered ? [reading.ordered] : []), ...reading.tied, ...reading.illegible] : [];
+    if (signals.length === 0 || signals.some((s) => s.freshness !== "fresh")) {
+      return "unverified";
+    }
+  }
+  return state;
 }
 
 function readBadge(latestByCategory: LatestByCategory): BadgeBindingState {

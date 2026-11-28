@@ -294,6 +294,7 @@ export const REASON_CODE_LAYERS = [
 
   // ── Business / labour plane ───────────────────────────────────────────────
   { code: "SHIFT_CONTEXT_MISFIT", layer: "software_development_applications", domain: "Enterprise Applications", systemOfRecord: "workforce management", evidenceType: "shift / punch state", owner: "application_owner" },
+  { code: "SHIFT_CONTEXT_UNVERIFIED", layer: "software_development_applications", domain: "Enterprise Applications", systemOfRecord: "workforce management", evidenceType: "shift / punch state", owner: "application_owner" },
   { code: "SHIFT_CONTEXT_UNESTABLISHED_STRICT", layer: "software_development_applications", domain: "Enterprise Applications", systemOfRecord: "workforce management", evidenceType: "shift / punch state", owner: "application_owner" },
 
   // ── Policy outcomes, not source faults ────────────────────────────────────

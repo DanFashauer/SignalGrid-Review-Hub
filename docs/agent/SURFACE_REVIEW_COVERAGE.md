@@ -57,7 +57,7 @@ any good. Source of truth: `docs/agent/SURFACE_REVIEW_COVERAGE.json`. Regenerate
 | `artifacts/sync` | tree | read | 1 | 2026-09-06 | cloud lane (independent fail-closed auditor, then firsthand read of every edit site) | docs/agent/EVIDENCE.md | 0 | 0 |
 | `config` | tree | read | 1 | 2026-09-05 | cloud lane (independent audit + firsthand read of every edit site) | docs/agent/EVIDENCE.md | 0 | 0 |
 | `docker` | tree | read | 1 | 2026-09-05 | cloud lane (independent audit + firsthand read of every edit site) | docs/agent/EVIDENCE.md | 1 | 0 |
-| `docs/*` | loose files | read | 15 | 2026-09-27 | cloud lane (every finding checked against the tree before it was applied or answered) | #1168 | 147 | 3 |
+| `docs/*` | loose files | read | 16 | 2026-09-28 | cloud lane (every finding checked against the tree before it was applied) | 5ba97c7f | 152 | 3 |
 | `docs/agent` | docs family | read | 8 | 2026-09-20 | mac lane (author + four-perspective confirm) | docs/agent/resource-scans/2026-09-19-two-videos.json | 28 | 11 |
 | `docs/archive` | docs family | read | 1 | 2026-09-30 | cloud lane (build worker, firsthand read of the file and every edit site) | docs/BUILD_BACKLOG.md | 1 | 0 |
 | `docs/assets` | docs family | read | 2 | 2026-09-06 | cloud lane (one independent fail-closed audit agent, every finding reproduced by running something; firsthand read of every edit site) | docs/agent/EVIDENCE.md | 4 | 0 |

@@ -14,6 +14,13 @@ done
 printf '\n== Swift core tests ==\n'
 swift test --package-path SignalGridMobileCore
 
+if [ "$(uname -s)" = "Darwin" ]; then
+  printf '\n== Operator connection lifecycle tests (no network or Keychain) ==\n'
+  swift test --package-path .
+else
+  printf '\nOperator connection lifecycle tests SKIPPED: the actual Keychain adapter compiles only on Apple platforms.\n'
+fi
+
 printf '\n== Swift syntax parse ==\n'
 while IFS= read -r file; do
   swiftc -frontend -parse "$file"

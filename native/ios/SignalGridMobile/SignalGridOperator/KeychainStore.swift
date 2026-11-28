@@ -1,7 +1,13 @@
 import Foundation
 import Security
 
-struct KeychainStore {
+protocol LiveCredentialStoring {
+    func save(token: String) throws
+    func load() -> String?
+    func delete()
+}
+
+struct KeychainStore: LiveCredentialStoring {
     private let service = "com.signalgrid.operator"
     private let account = "signalgrid-bearer-token"
 

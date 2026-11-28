@@ -28,6 +28,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CONSUMER_CATEGORIES } from "./host-health.mjs";
 import { assess } from "../lib/brain-activation-check.mjs";
 import { isMainModule } from "../lib/is-main.mjs";
 import { hostLockToken, ownChain, publicationToken, readLockHolders } from "../lib/tick-stall-probes.mjs";
@@ -84,7 +85,10 @@ function trackedScriptBasenames(repoRoot) {
 /** host-health's plain line → its three measurements only (percent, GiB figures, a process count). No slash survives. */
 // host-health.mjs's optional `top=` consumers field (allowlisted categories, or `unknown`). Both host-health
 // lines may carry it, in the position each puts it; the patterns below must accept exactly that shape and nothing wider.
-export const HOST_TOP = "(?:unknown|[a-z]+:\\d+p\\/\\d+MB(?:,[a-z]+:\\d+p\\/\\d+MB)*)";
+// The category alternation is built from host-health's own CONSUMER_CATEGORIES (the one list it publishes under), so the
+// two cannot drift; numbers are bounded and the entry count is capped at the list's size (one entry per category).
+const HOST_TOP_ENTRY = `(?:${CONSUMER_CATEGORIES.join("|")}):\\d{1,5}p\\/\\d{1,7}MB`;
+export const HOST_TOP = `(?:unknown|${HOST_TOP_ENTRY}(?:,${HOST_TOP_ENTRY}){0,${CONSUMER_CATEGORIES.length - 1}})`;
 /** The `--tick-summary` line: verdict, coarse tags, then optional top=. */
 export const HOST_TICK_LINE = new RegExp(`^host=[a-z]+( \\([a-z0-9<>=%,-]+\\))?( top=${HOST_TOP})?$`);
 export function hostNumbersLine(text) {

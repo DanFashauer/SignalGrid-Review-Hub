@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { judge, measure, summary, tickSummary } from "../mac/host-health.mjs";
+import { CONSUMER_CATEGORIES, formatConsumers, judge, measure, summary, tickSummary } from "../mac/host-health.mjs";
 import { HOST_TICK_LINE, brainStateLine, brainLine, hostNumbersLine, describeHolders, diagnose, publicScriptOf, runtimeRootFromPlist } from "../mac/diagnose-independence.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -163,4 +163,18 @@ test("diagnose parses what host-health actually prints, with and without top=", 
   assert.ok(HOST_TICK_LINE.test("host=pressure (free<20%) top=unknown"));
   // nothing wider than the allowlisted shape is accepted
   for (const bad of ["host=pressure top=/Users/x/secret:1p/100MB", "host=pressure top=chrome", "host=pressure top=", "host=ok top=chrome:1p/100MB,", "host=ok  top=unknown"]) assert.ok(!HOST_TICK_LINE.test(bad), bad);
+});
+
+test("the host top= field is a closed vocabulary: lowercase words, long numbers and extra entries are refused", () => {
+  const line = (top) => `host=pressure top=${top}`;
+  for (const bad of ["danfashauer:1p/100MB", "chrome:1p/100MB,danfashauer:1p/100MB", "chrom:1p/100MB", "chrome:123456p/100MB", "chrome:1p/12345678MB", "chrome:1p/100MBx"]) assert.ok(!HOST_TICK_LINE.test(line(bad)), bad);
+  const all = CONSUMER_CATEGORIES.map((c) => `${c}:1p/100MB`);
+  assert.ok(HOST_TICK_LINE.test(line(all.join(","))), "one entry per allowlisted category is accepted");
+  assert.ok(!HOST_TICK_LINE.test(line([...all, "chrome:1p/100MB"].join(","))), "more entries than categories is refused");
+  assert.ok(HOST_TICK_LINE.test(line("unknown")));
+  // real host-health formatting for every allowlisted category, and for the widest numbers it can print
+  for (const category of CONSUMER_CATEGORIES) assert.ok(HOST_TICK_LINE.test(line(formatConsumers([{ category, procs: 99999, mb: 1000000 }]))), category);
+  assert.ok(HOST_TICK_LINE.test(line(formatConsumers(CONSUMER_CATEGORIES.map((category) => ({ category, procs: 12, mb: 2100 }))))));
+  // the plain line shares the same pattern
+  assert.equal(hostNumbersLine("host=ok free=41% swap=1.0/2.0G chrome=1p/0.1G top=danfashauer:1p/100MB"), "host-numbers=unreadable");
 });

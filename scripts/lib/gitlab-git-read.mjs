@@ -31,7 +31,7 @@ export function readGitLabGitHeads({ projectUrl, branches, identityFile, knownHo
     "-o", `UserKnownHostsFile=${knownHosts}`, "-i", identityFile];
   let result;
   try {
-    result = run("/usr/bin/git", ["ls-remote", "--refs", "--exit-code", `git@gitlab.com:${match[1].slice(1)}.git`, ...names.keys()],
+    result = run("/usr/bin/git", ["--git-dir=/dev/null", "ls-remote", "--refs", "--exit-code", `git@gitlab.com:${match[1].slice(1)}.git`, ...names.keys()],
       { cwd: tmpdir(), encoding: "utf8", timeout: 12000, maxBuffer: 64 * 1024, env: {
         PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0",
         GIT_SSH_VARIANT: "ssh", GIT_SSH_COMMAND: ssh.map(shellArg).join(" "),

@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 let implementation;
@@ -21,7 +25,7 @@ const setup = (run, options = {}) => verify({
 test("the deploy key reads exactly the named heads through strict SSH", () => {
   const result = setup((binary, args, options) => {
     assert.equal(binary, "/usr/bin/git");
-    assert.deepEqual(args, ["ls-remote", "--refs", "--exit-code", "git@gitlab.com:group/fixtures/review-hub.git",
+    assert.deepEqual(args, ["--git-dir=/dev/null", "ls-remote", "--refs", "--exit-code", "git@gitlab.com:group/fixtures/review-hub.git",
       "refs/heads/SignalGrid_Alpha", "refs/heads/codex/review"]);
     assert.equal(options.env.GIT_TERMINAL_PROMPT, "0");
     assert.equal(options.env.GIT_CONFIG_GLOBAL, "/dev/null");
@@ -35,6 +39,22 @@ test("the deploy key reads exactly the named heads through strict SSH", () => {
     return { status: 0, signal: null, stdout: found };
   });
   assert.deepEqual(result, { ok: true, heads: { [base]: a, [repair]: b } });
+});
+
+test("the effective Git directory prevents a repository URL rewrite", () => {
+  const root = mkdtempSync(join(tmpdir(), "sg-git-config-test-"));
+  try {
+    const cwd = join(root, "checkout"), remote = join(root, "remote.git");
+    execFileSync("/usr/bin/git", ["init", "-q", cwd]);
+    execFileSync("/usr/bin/git", ["init", "--bare", "-q", remote]);
+    execFileSync("/usr/bin/git", ["-C", cwd, "config", "--local", `url.${join(root, "absent.git")}.insteadOf`, remote]);
+    const result = setup((git, args, spawnOptions) => {
+      const prefix = args.slice(0, args.indexOf("ls-remote"));
+      const local = spawnSync(git, [...prefix, "ls-remote", "--refs", remote], { ...spawnOptions, cwd });
+      return { ...local, stdout: found };
+    });
+    assert.equal(result.ok, true);
+  } finally { rmSync(root, { recursive: true }); }
 });
 
 test("foreign URLs, relative credentials, and unsafe branch arguments refuse before invoking Git", () => {

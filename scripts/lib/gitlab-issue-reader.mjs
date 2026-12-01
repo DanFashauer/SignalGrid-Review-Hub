@@ -21,6 +21,7 @@
  */
 import { types } from "node:util";
 import { gitLabIssueSource } from "./gitlab-issue-url.mjs";
+import { isGitLabTimestamp } from "./gitlab-timestamp.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const MAX_BODY_BYTES = 1 << 20;
@@ -43,10 +44,6 @@ export class GitLabIssueReadError extends Error {
 const stop = (outcome, code) => { throw new GitLabIssueReadError(outcome, code); };
 const need = (condition, code) => { if (!condition) stop("refused", code); };
 const text = (v) => typeof v === "string" && v.trim().length > 0 && !v.includes("\0");
-function timestamp(value) {
-  return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)
-    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
 function validBranch(value) {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$/.test(value)
     && !value.startsWith("refs/") && !value.includes("..") && !value.includes("//")
@@ -96,7 +93,7 @@ export function createGitLabIssueReader(options) {
       && gitLabIssueSource(selected.url, request.iid, issue.web_url) !== null, "issue_identity_mismatch");
     need(["opened", "closed"].includes(issue.state) && text(issue.issue_type) && typeof issue.confidential === "boolean"
       && Array.isArray(issue.labels) && issue.labels.every(text) && text(issue.title)
-      && (issue.description === null || typeof issue.description === "string") && timestamp(issue.updated_at)
+      && (issue.description === null || typeof issue.description === "string") && isGitLabTimestamp(issue.updated_at)
       && (!Object.hasOwn(issue, "moved_to_id") || issue.moved_to_id === null || id(issue.moved_to_id)), "invalid_issue_record");
     return issue;
   }

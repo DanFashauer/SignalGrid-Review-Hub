@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { gitLabIssueOrigin } from "../route-runner.mjs";
 
 let implementation;
 try { implementation = await import("../../../lib/gitlab-issue-reader.mjs"); }
@@ -166,4 +167,50 @@ for (const [label, webUrl] of [
 ]) test(`native work-item URL with ${label} remains refused`, () => {
   const f = fixture(); f.issue.web_url = webUrl;
   outcome(() => readIssue(reader(f)), "refused");
+});
+
+test("documented ISO timestamp variants retain their raw issue revision", () => {
+  for (const timestamp of [
+    "2026-12-01T12:00:00+00:00", "2026-12-01T12:00:00Z", "2026-12-01T12:00:00.1+00:00",
+    "2026-12-01T17:30:00.000+05:30", "2026-12-01T07:00:00.000-05:00",
+    "2024-02-29T23:59:59.123456Z", "2026-12-01T12:00:00.123456789+00:00",
+  ]) {
+    const f = fixture(); f.issue.updated_at = timestamp;
+    const issue = readIssue(reader(f));
+    assert.equal(issue.updated_at, timestamp);
+    assert.equal(gitLabIssueOrigin(PROJECT, issue)?.updatedAt, timestamp);
+  }
+});
+
+test("invalid calendar in issue origin is refused rather than Date.parse-normalized", () => {
+  const f = fixture(); f.issue.updated_at = "2026-02-30T12:00:00.000Z";
+  assert.equal(gitLabIssueOrigin(PROJECT, f.issue), null);
+});
+
+test("reader and origin reject the same malformed, ambiguous or timezone-free timestamp shapes", () => {
+  for (const timestamp of [
+    "2026-12-01T12:00:00", "December 1, 2026 12:00 UTC", "2026-12-01T12:00:00.000Z\n",
+    "2026-12-01T12:00:00.000+24:00", "2026-12-01T12:00:00.000+01:60", "2026-12-01T24:00:00Z",
+    "2026-12-01T12:00:60Z", "2026-12-01T12:00:00-00:00", "2026-13-01T12:00:00Z",
+    "2026-00-01T12:00:00Z", "2026-12-00T12:00:00Z", "2026-12-01T12:00:00.1234567890Z",
+    "2026-12-01t12:00:00z", "2026-12-01T12:00:00.000+0530", "", null, 0,
+  ]) {
+    const f = fixture(); f.issue.updated_at = timestamp;
+    outcome(() => readIssue(reader(f)), "refused");
+    assert.equal(gitLabIssueOrigin(PROJECT, f.issue), null);
+  }
+});
+
+test("equivalent instants and submillisecond revisions never collapse the stable issue-origin representation", () => {
+  for (const [left, right] of [
+    ["2026-12-01T12:00:00.000Z", "2026-12-01T17:30:00.000+05:30"],
+    ["2026-12-01T12:00:00.123456Z", "2026-12-01T12:00:00.123457Z"],
+  ]) {
+    const a = fixture(), b = fixture(); a.issue.updated_at = left; b.issue.updated_at = right;
+    assert.equal(Date.parse(left), Date.parse(right));
+    const before = gitLabIssueOrigin(PROJECT, readIssue(reader(a)));
+    const after = gitLabIssueOrigin(PROJECT, readIssue(reader(b)));
+    assert.equal(before.updatedAt, left); assert.equal(after.updatedAt, right);
+    assert.notDeepEqual(before, after);
+  }
 });

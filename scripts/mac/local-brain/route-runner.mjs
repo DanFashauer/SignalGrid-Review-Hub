@@ -57,6 +57,7 @@ import { assessProof } from "./proof-policy.mjs";
 import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE } from "../../lib/task-route.mjs";
 import { claim, inspectGitLabIssueIntake, readRouteClaim, saveRouteClaim } from "../../work-queue.mjs";
 import { isGitLabQueueForge } from "../../lib/gitlab-queue-forge.mjs";
+import { isGitLabTimestamp } from "../../lib/gitlab-timestamp.mjs";
 import { isMainModule } from "../../lib/is-main.mjs";
 import { estimateTokens, budgetProblems, DEFAULT_SAFETY, DEFAULT_TIERS } from "../../lib/workload-estimate.mjs";
 import { selectLocalModel, nextLane, hostMemoryFrom } from "../../lib/local-model-select.mjs";
@@ -700,7 +701,7 @@ export function gitLabIssueOrigin(project, issue) {
     || issue.labels.includes("cloud:build") || issue.labels.includes("brain:attempt-3")
     || !Number.isSafeInteger(issue.id) || issue.id < 1 || typeof issue.title !== "string"
     || !(issue.description === null || typeof issue.description === "string")
-    || typeof issue.updated_at !== "string" || !Number.isFinite(Date.parse(issue.updated_at))) return null;
+    || !isGitLabTimestamp(issue.updated_at)) return null;
   return {
     projectId: project.id, projectUrl: project.url, iid: issue.iid, issueId: issue.id, updatedAt: issue.updated_at,
     issueSha256: digest([issue.title, issue.description, [...new Set(issue.labels)].sort()]),

@@ -237,7 +237,8 @@ test('claim dates require server-assigned time; ordinary client commit timestamp
 });
 
 test('unknown clock or malformed commit time refuses without claiming the ref', () => {
-  for (const fields of [{ clock: 'unknown' }, { date: 'not a date' }, { date: null }]) {
+  for (const fields of [{ clock: 'unknown' }, { date: 'not a date' }, { date: null },
+    { date: '2026-02-30T06:30:00.000-05:30' }, { date: '2026-12-01T12:00:00.000' }]) {
     const f = fixture(), forge = f.forge();
     f.transform = (m, _q, r) => m === 'createCommit' ? { ...r, ...fields } : r;
     assert.equal(claim({ tasks: [TASK], lane: 'mac-brain', forge }).ok, false);
@@ -245,19 +246,53 @@ test('unknown clock or malformed commit time refuses without claiming the ref', 
   }
 });
 
+test('GitLab claim dates accept an explicit offset without losing the lease instant', () => {
+  const f = fixture(), forge = f.forge();
+  const offsetTime = '2026-12-01T06:30:00.000-05:30';
+  f.transform = (_method, _request, row) => row.clock === 'server'
+    ? { ...row, date: offsetTime } : row;
+  const result = claim({ tasks: [TASK], lane: 'mac-brain', forge, now: f.now() });
+  assert.equal(result.ok, true, result.why);
+  assert.equal(forge.commitDate(result.claimSha), offsetTime);
+  assert.equal(Date.parse(forge.commitDate(result.claimSha)), f.now());
+});
+
 test('create races never overwrite the winner and only a genuine conflict maps to queue status 422', () => {
   const f = fixture(), a = f.forge(), b = f.forge();
   assert.equal(a.read(refName(TASK.id)), null); assert.equal(b.read(refName(TASK.id)), null);
-  const one = a.commit('{"holder":"first"}', TREE, H), two = b.commit('{"holder":"second"}', TREE, H);
+  const one = a.commit(JSON.stringify({ task: TASK.id, holder: 'first' }), TREE, H);
+  const two = b.commit(JSON.stringify({ task: TASK.id, holder: 'second' }), TREE, H);
   a.createRef(refName(TASK.id), one);
   assert.throws(() => b.createRef(refName(TASK.id), two), e => e.status === 422);
   assert.equal(a.read(refName(TASK.id)).sha, one);
 });
 
+test('claim creation refuses an issued commit for a different task before writing a ref', () => {
+  const f = fixture(), forge = f.forge();
+  const issued = forge.commit(JSON.stringify({ task: TASK.id }), TREE, H);
+  const otherRef = refName('gitlab-issue:101:8');
+  assert.throws(() => forge.createRef(otherRef, issued), /claim task differs/i);
+  assert.equal(f.calls.some(([method]) => method === 'createRef'), false);
+  assert.equal(f.refs.has('refs/' + otherRef), false);
+});
+
+test('claim updates refuse a mismatched task even when the destination parent matches', () => {
+  const f = fixture(), forge = f.forge();
+  const ref = refName(TASK.id);
+  const initial = forge.commit(JSON.stringify({ task: TASK.id }), TREE, H);
+  forge.createRef(ref, initial);
+  const issued = forge.commit(JSON.stringify({ task: 'gitlab-issue:101:8' }), TREE, initial);
+  assert.throws(() => forge.fastForward(ref, issued), /claim task differs/i);
+  assert.equal(f.calls.some(([method]) => method === 'compareAndSwapRef'), false);
+  assert.equal(f.refs.get('refs/' + ref), initial);
+});
+
 test('a stale-parent update loses even if the adapter can read a newer current ref', () => {
   const f = fixture(), a = f.forge(), b = f.forge();
-  const first = a.commit('{}', TREE, H); a.createRef(refName(TASK.id), first);
-  const winner = a.commit('{"next":1}', TREE, first), loser = b.commit('{"next":2}', TREE, first);
+  const first = a.commit(JSON.stringify({ task: TASK.id }), TREE, H);
+  a.createRef(refName(TASK.id), first);
+  const winner = a.commit(JSON.stringify({ task: TASK.id, next: 1 }), TREE, first);
+  const loser = b.commit(JSON.stringify({ task: TASK.id, next: 2 }), TREE, first);
   a.fastForward(refName(TASK.id), winner);
   assert.throws(() => b.fastForward(refName(TASK.id), loser), e => e.status === 422);
   const request = f.calls.filter(([m]) => m === 'compareAndSwapRef').at(-1)[1];

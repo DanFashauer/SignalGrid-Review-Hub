@@ -18,7 +18,7 @@ const date = "2026-12-01T12:00:00.000Z";
 const taskId = "gitlab-issue:101:7";
 const claimRef = "refs/" + refName(taskId);
 
-function fixture({ stopAfterDecision = true, advanceBaseOnClaimRead = false } = {}) {
+function fixture({ stopAfterDecision = true, advanceBaseOnClaimRead = false, advanceBaseOnCommit = false } = {}) {
   assert.equal(typeof runner.runGitLabNext, "function", "managed GitLab entry must exist");
   assert.equal(typeof gitLab?.createGitLabQueueForge, "function", "GitLab claim adapter must exist");
   let serial = 0;
@@ -42,6 +42,7 @@ function fixture({ stopAfterDecision = true, advanceBaseOnClaimRead = false } = 
     },
     readCommit: ({ sha }) => wrap(commits.get(sha)),
     createCommit: ({ tree: commitTree, parents, message }) => {
+      if (advanceBaseOnCommit) refs.set(mainRef, "e".repeat(40));
       const sha = (++serial).toString(16).padStart(40, "0");
       const row = { sha, tree: commitTree, parents, message, date, clock: "server" };
       commits.set(sha, row);
@@ -184,4 +185,16 @@ test("a base change at claim creation leaves no claim or claim commit for the ol
   assert.equal(f.refs.has(claimRef), false);
   assert.deepEqual([...f.commits.keys()], priorCommits);
   assert.equal(f.called.length, 0);
+});
+
+test("a base change during commit issuance leaves the old plan without a claim ref", () => {
+  const f = fixture({ advanceBaseOnCommit: true });
+  const initialSize = f.commits.size;
+  const result = runner.runGitLabNext(f.options);
+  assert.equal(result.status, "hand");
+  assert.equal(f.refs.get("refs/heads/" + base), "e".repeat(40));
+  assert.equal(f.called.length, 0);
+  assert.equal(f.refs.has(claimRef), false, "the stale plan must not leave a claim ref");
+  assert.equal(f.commits.size, initialSize + 1, "fixture changed base during the actual commit call");
+  assert.equal(result.reasonCode, "route_base_changed");
 });

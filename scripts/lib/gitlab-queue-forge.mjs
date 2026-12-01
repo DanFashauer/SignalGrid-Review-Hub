@@ -25,13 +25,16 @@
  * and GitLab's client-supplied dates cannot establish this invariant. No live
  * driver is supplied or qualified here. Tests exercise only inert primitives.
  * GitLab claim appends preserve the existing claim parent's tree. The product
- * source revision and expected ref tip are bound separately by the queue.
+ * source revision and expected ref tip are bound separately by the queue. A ref
+ * write requires the issued commit's task to match the task encoded by the ref.
  * The canonical pre-push hook can check one raw SHA claim refspec when an
  * admitted Git writer supplies SG_QUEUE_CLAIM_PUSH_EXPECTED (ref, old object,
  * new object, separated by spaces; zero old object for creation) and
  * SG_QUEUE_CLAIM_PUSH_REMOTE (exact destination). The writer must establish
  * that this hook ran and verify the actual GitLab ref update and readback.
  */
+import { isGitLabTimestamp } from './gitlab-timestamp.mjs';
+
 const instances = new WeakMap();
 const SHA = /^[0-9a-f]{40}$/;
 const MAX_MESSAGE_BYTES = 1 << 20;
@@ -68,14 +71,6 @@ function claimRef(name) {
   need(task.length <= 120 && /^[a-z][a-z0-9-]*:[!-~]+$/.test(task), 'invalid claim task');
   return `refs/${name}`;
 }
-function timeValue(date) {
-  need(typeof date === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(date)
-    && Number.isFinite(Date.parse(date)), 'invalid server date');
-  const normalized = new Date(date).toISOString();
-  need(date === normalized || date.replace(/Z$/, '.000Z') === normalized, 'invalid server date');
-  return date;
-}
-
 /** Opaque instance/projection check only; this does not qualify a live driver. */
 export function isGitLabQueueForge(forge, expected) {
   const bound = instances.get(forge);
@@ -116,7 +111,7 @@ export function createGitLabQueueForge({ project, base = 'main', primitives } = 
       && Array.isArray(r.parents) && r.parents.length <= 2 && r.parents.every(oid)
       && typeof r.message === 'string' && Buffer.byteLength(r.message) <= MAX_MESSAGE_BYTES,
     'invalid commit response');
-    timeValue(r.date);
+    need(isGitLabTimestamp(r.date), 'invalid server date');
     need(r.clock === 'server' || (!requireClock && r.clock === 'client'), 'server-assigned claim clock required');
     return { sha: r.sha, tree: r.tree, parents: [...r.parents], message: r.message, date: r.date, clock: r.clock };
   }
@@ -126,8 +121,14 @@ export function createGitLabQueueForge({ project, base = 'main', primitives } = 
   }
   function write(method, name, sha) {
     const ref = claimRef(name);
-    need(oid(sha) && issued.has(sha), 'write requires an issued claim commit');
-    const expectedSha = method === 'createRef' ? null : issued.get(sha).parents[0];
+    const commit = issued.get(sha);
+    need(oid(sha) && commit, 'write requires an issued claim commit');
+    let claim;
+    try { claim = JSON.parse(commit.message.split('\n', 1)[0]); }
+    catch { throw new GitLabQueueForgeError('invalid issued claim message'); }
+    need(claim && Object.hasOwn(claim, 'task') && typeof claim.task === 'string'
+      && name === `queue/claims/${Buffer.from(claim.task, 'utf8').toString('hex')}`, 'issued claim task differs from ref');
+    const expectedSha = method === 'createRef' ? null : commit.parents[0];
     const r = invoke(method, { ref, sha, ...(method === 'createRef' ? {} : { expectedSha }) });
     need(r.ref === ref && r.expectedSha === expectedSha, 'write response binding differs');
     if (r.outcome === 'conflict') {

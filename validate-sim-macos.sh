@@ -103,12 +103,50 @@ want "@tailwindcss/oxide-$PLAT" "$(pkg_ver '@tailwindcss\+oxide')"
 
 if [ -n "$WANT" ]; then
   echo "-- add platform binaries for this run:$WANT"
-  cp package.json /tmp/sgval_pkg.bak 2>/dev/null
-  cp pnpm-lock.yaml /tmp/sgval_lock.bak 2>/dev/null
+  native_manifest_backup="$(mktemp -d "${TMPDIR:-/tmp}/sgval-manifests.XXXXXXXX")" || {
+    echo "FATAL: could not create private manifest backups; no optional install started" >&2
+    exit 1
+  }
+  if ! cp package.json "$native_manifest_backup/package.json" ||
+     ! cp pnpm-lock.yaml "$native_manifest_backup/pnpm-lock.yaml" ||
+     ! cmp -s package.json "$native_manifest_backup/package.json" ||
+     ! cmp -s pnpm-lock.yaml "$native_manifest_backup/pnpm-lock.yaml"; then
+    echo "FATAL: manifest snapshot failed; no optional install started; snapshot directory retained at $native_manifest_backup" >&2
+    exit 1
+  fi
+
+  restore_native_manifests() {
+    local restore_failed=0
+    # Attempt BOTH restores even when one fails. A successful cp alone is not
+    # proof that the original bytes are back.
+    cp "$native_manifest_backup/package.json" package.json || restore_failed=1
+    cp "$native_manifest_backup/pnpm-lock.yaml" pnpm-lock.yaml || restore_failed=1
+    cmp -s "$native_manifest_backup/package.json" package.json || restore_failed=1
+    cmp -s "$native_manifest_backup/pnpm-lock.yaml" pnpm-lock.yaml || restore_failed=1
+    if [ "$restore_failed" -ne 0 ]; then
+      echo "FATAL: manifest restore failed; recovery copies retained at $native_manifest_backup" >&2
+      return 1
+    fi
+  }
+  # A trapped signal is handled after the foreground package command finishes;
+  # restore its final writes before leaving. Hard termination cannot be trapped.
+  trap 'trap - EXIT HUP INT TERM; restore_native_manifests || exit 1; rm -rf "$native_manifest_backup"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  native_add_status=0
   # shellcheck disable=SC2086
-  run add -w --save-optional $WANT >/tmp/sgval_esbuild.log 2>&1 || echo "   (add reported an issue; continuing)"
-  cp /tmp/sgval_pkg.bak package.json 2>/dev/null
-  cp /tmp/sgval_lock.bak pnpm-lock.yaml 2>/dev/null
+  run add -w --save-optional $WANT >/tmp/sgval_esbuild.log 2>&1 || native_add_status=$?
+  if ! restore_native_manifests; then
+    trap - EXIT HUP INT TERM
+    exit 1
+  fi
+  trap - EXIT HUP INT TERM
+  rm -rf "$native_manifest_backup"
+  if [ "$native_add_status" -ne 0 ]; then
+    echo "FATAL: optional platform install failed (exit $native_add_status); manifests restored; see /tmp/sgval_esbuild.log" >&2
+    exit "$native_add_status"
+  fi
   echo "   (manifests restored; binaries kept in node_modules)"
 fi
 

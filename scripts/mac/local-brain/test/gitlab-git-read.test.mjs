@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { scratchGitOk } from "../../../lib/scratch-git.mjs";
 
 let implementation;
 try { implementation = await import("../../../lib/gitlab-git-read.mjs"); }
@@ -45,9 +46,9 @@ test("the effective Git directory prevents a repository URL rewrite", () => {
   const root = mkdtempSync(join(tmpdir(), "sg-git-config-test-"));
   try {
     const cwd = join(root, "checkout"), remote = join(root, "remote.git");
-    execFileSync("/usr/bin/git", ["init", "-q", cwd]);
-    execFileSync("/usr/bin/git", ["init", "--bare", "-q", remote]);
-    execFileSync("/usr/bin/git", ["-C", cwd, "config", "--local", `url.${join(root, "absent.git")}.insteadOf`, remote]);
+    scratchGitOk(root, ["init", "-q", cwd]);
+    scratchGitOk(root, ["init", "--bare", "-q", remote]);
+    scratchGitOk(cwd, ["config", "--local", `url.${join(root, "absent.git")}.insteadOf`, remote]);
     const result = setup((git, args, spawnOptions) => {
       const prefix = args.slice(0, args.indexOf("ls-remote"));
       const local = spawnSync(git, [...prefix, "ls-remote", "--refs", remote], { ...spawnOptions, cwd });

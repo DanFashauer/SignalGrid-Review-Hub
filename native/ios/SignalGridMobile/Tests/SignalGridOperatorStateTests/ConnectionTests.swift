@@ -143,7 +143,9 @@ final class ConnectionTests: XCTestCase {
 
     func testRetiredEvidenceCannotPopulateTheNewConnectionsCache() async throws {
         let gate = Gate()
-        let model = try model(api: DeferredAPI(evidenceGate: gate),
+        var api = DeferredAPI()
+        api.evidenceGate = gate
+        let model = try model(api: api,
                           liveAPI: { _ in DeferredAPI(evidenceVerified: false) })
         await model.bootstrap()
         let decision = try XCTUnwrap(model.decisions.first)
@@ -159,7 +161,9 @@ final class ConnectionTests: XCTestCase {
 
     func testRetiredEvaluationCannotRestoreAnOldDecision() async throws {
         let gate = Gate()
-        let model = try model(api: DeferredAPI(evaluationGate: gate))
+        var api = DeferredAPI()
+        api.evaluationGate = gate
+        let model = try model(api: api)
         await model.bootstrap()
         let old = Task { await model.evaluate(scenario: DemoFixtures.trustScenarios[0]) }
         await gate.waitForArrival()

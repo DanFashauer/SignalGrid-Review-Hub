@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { scratchGit, scratchGitOk } from '../../../lib/scratch-git.mjs';
 import { claim, move, review, readQueue, refName } from '../../../work-queue.mjs';
 
 // External GitLab primitives are deliberately in memory. In particular this fixture
@@ -77,6 +82,64 @@ function fixture() {
   return f;
 }
 const own = (f, forge, result, taskId = TASK.id) => ({ forge, taskId, lane: 'mac-brain', token: result.token, now: f.now() });
+
+test('ordinary Git claim pushes require the advertised old tip and a direct child', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sg-claim-push-'));
+  try {
+    const repo = join(root, 'source'), remote = join(root, 'origin.git');
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'pnpm'), `#!/bin/sh
+[ "$*" = "install --frozen-lockfile --lockfile-only" ] || exit 1
+[ "$SG_FIXTURE_LOCKFILE_FAILURE" = 0 ] || exit 1
+if [ -n "$SG_FIXTURE_REWIND" ]; then
+  git --git-dir="$SG_FIXTURE_REMOTE" update-ref "$SG_FIXTURE_REF" "$SG_FIXTURE_REWIND" "$SG_FIXTURE_PREVIOUS"
+fi
+`, { mode: 0o700 });
+    scratchGitOk(root, ['init', '-q', repo]);
+    scratchGitOk(root, ['init', '--bare', '-q', remote]);
+    const commit = (title) => {
+      scratchGitOk(repo, ['commit', '-q', '--allow-empty', '-m', title]);
+      return scratchGitOk(repo, ['rev-parse', 'HEAD']);
+    };
+    const first = commit('initial claim'), second = commit('claim update'), third = commit('later claim update');
+    const ref = `refs/${refName(TASK.id)}`;
+    const hooks = fileURLToPath(new URL('../../../../.githooks/', import.meta.url));
+    const zero = '0'.repeat(40);
+    const send = (old, sha, {
+      expectedRemote = remote, expectedRef = ref, refs = [`${sha}:${ref}`], rewind = '', lockfileFailure = false,
+    } = {}) => scratchGit(repo, [
+      '-c', `core.hooksPath=${hooks}`, 'push', '--porcelain', '--', remote, ...refs,
+    ], { env: {
+      PATH: [bin, process.env.PATH].join(delimiter),
+      TMPDIR: root,
+      SG_QUEUE_CLAIM_PUSH_EXPECTED: `${expectedRef} ${old} ${sha}`,
+      SG_QUEUE_CLAIM_PUSH_REMOTE: expectedRemote,
+      SG_FIXTURE_REMOTE: remote, SG_FIXTURE_REF: ref, SG_FIXTURE_PREVIOUS: old, SG_FIXTURE_REWIND: rewind,
+      SG_FIXTURE_LOCKFILE_FAILURE: lockfileFailure ? '1' : '0',
+    } });
+    const tip = () => scratchGit(remote, ['rev-parse', '--verify', ref]).stdout.trim();
+    assert.notEqual(send(first, second).status, 0, 'missing remote ref cannot be recreated by an update');
+    assert.equal(tip(), '');
+    assert.notEqual(send(zero, first, { expectedRemote: join(root, 'different.git') }).status, 0);
+    assert.notEqual(send(zero, first, { expectedRef: 'refs/heads/main' }).status, 0);
+    assert.notEqual(send(zero, first, { refs: [`${first}:${ref}`, `${first}:refs/heads/injected`] }).status, 0);
+    assert.notEqual(send(zero, first, { lockfileFailure: true }).status, 0, 'the existing lockfile check still gates the write');
+    assert.equal(tip(), '');
+    assert.equal(send(zero, first).status, 0);
+    assert.equal(tip(), first);
+    assert.notEqual(send(zero, second).status, 0, 'a second creator cannot overwrite the first');
+    assert.notEqual(send(first, third).status, 0, 'no skipped journal parent');
+    assert.equal(tip(), first);
+    assert.equal(send(first, second).status, 0);
+    assert.equal(tip(), second);
+    assert.notEqual(send(first, third).status, 0, 'a stale writer cannot append to a newer tip');
+    assert.notEqual(send(first, second).status, 0, 'up-to-date output cannot authorize another write');
+    assert.equal(tip(), second);
+    assert.notEqual(send(second, third, { rewind: first }).status, 0, 'receive-pack checks the old tip after the hook');
+    assert.equal(tip(), first, 'the concurrent fixture update remains intact');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 
 test('no default live driver is selected, and project or branch ambiguity fails before any primitive', () => {
   const f = fixture(); f.forge();

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 const projectPath = /^https:\/\/gitlab\.com((?:\/[\w][\w.-]*){2,})$/;
 const oid = /^(?!0{40}$)[0-9a-f]{40}$/;
 const safePath = (value) => typeof value === "string" && value.length <= 4096
-  && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
+  && isAbsolute(value) && !/[\x00-\x1f\x7f%]/.test(value) && !value.includes("${");
 const branchName = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$/.test(value)
   && !value.startsWith("refs/") && !value.includes("..")
   && value.split("/").every(part => part && !part.startsWith(".") && !part.endsWith(".") && !part.endsWith(".lock"));

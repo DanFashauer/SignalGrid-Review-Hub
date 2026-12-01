@@ -42,6 +42,7 @@ test("foreign URLs, relative credentials, and unsafe branch arguments refuse bef
   for (const options of [
     { projectUrl: "https://gitlab.com.example/group/hub" }, { projectUrl: project + "?access_token=do-not-echo" },
     { identityFile: "relative-key" }, { knownHostsFile: "/fixture/hosts\nother" },
+    { knownHostsFile: "/fixture/hosts-%h" }, { identityFile: "/fixture/${SOME_PATH}/key" },
     { branches: ["--upload-pack=x"] }, { branches: ["refs/heads/main"] }, { branches: ["main", "main"] },
     { branches: ["queue/*"] }, { branches: ["codex/../main"] },
   ]) assert.equal(setup(run, options).reason, "invalid_selection");

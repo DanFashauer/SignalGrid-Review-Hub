@@ -3,6 +3,7 @@
 //
 //   node scripts/work-queue.mjs list [--json]
 //   node scripts/work-queue.mjs cloud-intake --snapshot <open-issues.json>   (read only)
+//   node scripts/work-queue.mjs gitlab-intake --project-id N --project-url <url> --snapshot <issues.json>
 //   node scripts/work-queue.mjs claim  --lane <lane> [--task <id>] [--model <m>] [--lease-min N]
 //                                      → prints {task, token}; keep the token, it is the holder's proof
 //   node scripts/work-queue.mjs move   --lane <lane> --token <t> --task <id> --state <s> [--pr N --head <sha>]
@@ -400,6 +401,11 @@ export function readQueue(tasks, forge, now = Date.now()) {
   return out;
 }
 
+function issueSignal(labels) {
+  return labels.has("cloud:build") ? "cloud:build"
+    : labels.has("brain:ready") && labels.has("brain:attempt-3") ? "brain:ready+brain:attempt-3" : null;
+}
+
 /** Discover public Cloud issue leads without adding them to the claimable task list. */
 export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.now()) {
   if (snapshot?.repository !== REPO || !Array.isArray(snapshot.issues)) {
@@ -422,9 +428,7 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
     }
     seen.add(issue.number);
     if (issue.state !== "open" || Object.hasOwn(issue, "pull_request")) continue;
-    const labels = new Set(issue.labels.map(({ name }) => name));
-    const signal = labels.has("cloud:build") ? "cloud:build"
-      : labels.has("brain:ready") && labels.has("brain:attempt-3") ? "brain:ready+brain:attempt-3" : null;
+    const signal = issueSignal(new Set(issue.labels.map(({ name }) => name)));
     if (signal) leads.push({ id: `issue:${issue.number}`, issue: issue.number, signal });
   }
   leads.sort((a, b) => a.issue - b.issue);
@@ -440,6 +444,37 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
     return { id, issue, signal, state, pr, stale };
   });
   return { ok: true, repository: REPO, candidates };
+}
+
+/** Inspect a saved GitLab.com project issue response. No forge or claim store is used. */
+export function inspectGitLabIssueIntake(issues, project) {
+  const { id, url } = project ?? {};
+  if (!Number.isSafeInteger(id) || id < 1 || typeof url !== "string"
+    || !/^https:\/\/gitlab\.com(?:\/[\w][\w.-]*){2,}$/.test(url) || url.includes("..")) {
+    return { ok: false, why: "expected a numeric project ID and a canonical GitLab.com project URL" };
+  }
+  if (!Array.isArray(issues)) return { ok: false, why: "expected an array of GitLab issue rows" };
+  const seen = new Set();
+  const candidates = [];
+  for (const issue of issues) {
+    const iid = issue?.iid;
+    if (!Number.isSafeInteger(iid) || iid < 1 || seen.has(iid)
+      || !["opened", "closed"].includes(issue.state) || !textField(issue.issue_type, 64)
+      || typeof issue.confidential !== "boolean" || !Array.isArray(issue.labels)
+      || issue.labels.some((label) => typeof label !== "string" || !label.trim())) {
+      return { ok: false, why: "invalid or duplicate GitLab issue in the snapshot" };
+    }
+    const source = `${url}/-/issues/${iid}`;
+    if (issue.project_id !== id || (issue.web_url !== source && issue.web_url !== `${url}/issues/${iid}`)) {
+      return { ok: false, why: "GitLab issue row does not match the selected project and issue IID" };
+    }
+    seen.add(iid);
+    if (issue.state !== "opened" || issue.issue_type !== "issue" || issue.confidential || issue.moved_to_id != null) continue;
+    const signal = issueSignal(new Set(issue.labels));
+    if (signal) candidates.push({ iid, signal, source });
+  }
+  candidates.sort((a, b) => a.iid - b.iid);
+  return { ok: true, project: { id, url }, scope: "supplied-snapshot", claimStatus: "unverified", candidates };
 }
 
 /** After an error that is not a clean 422, find out what actually happened to the ref. */
@@ -715,6 +750,52 @@ function selfTest() {
     f.unreadable = true;
     check("cloud intake refuses to infer an issue is free when claim data cannot be read",
       report(snapshot, f)?.ok === false && writes() === before);
+  }
+  {
+    const project = { id: 101, url: "https://gitlab.com/review-fixtures/ops/hub" };
+    const issue = (iid, labels, fields = {}) => ({
+      id: 500 + iid, iid, project_id: project.id, web_url: `${project.url}/-/issues/${iid}`,
+      issue_type: "issue", confidential: false, state: "opened", labels, ...fields,
+    });
+    const inspect = (issues, expected = project) => typeof inspectGitLabIssueIntake === "function"
+      ? inspectGitLabIssueIntake(issues, expected) : null;
+    const rows = [
+      issue(9, ["brain:ready", "brain:attempt-3"], { description: "fixture text", title: "fixture title" }),
+      issue(2, ["cloud:build", "brain:ready", "brain:attempt-3"]),
+      issue(3, ["brain:ready"]),
+      issue(4, ["cloud:build"], { confidential: true }),
+      issue(5, ["cloud:build"], { state: "closed" }),
+      issue(6, ["cloud:build"], { issue_type: "incident" }),
+      issue(7, ["cloud:build"], { moved_to_id: 140 }),
+    ];
+    const report = inspect(rows);
+    check("GitLab intake lists only relevant non-confidential project issues in IID order with the existing label precedence",
+      report?.ok === true && JSON.stringify(report.candidates.map(({ iid, signal }) => [iid, signal]))
+        === JSON.stringify([[2, "cloud:build"], [9, "brain:ready+brain:attempt-3"]]));
+    check("GitLab intake reports unknown ownership and excludes issue text and claimable task IDs",
+      report?.claimStatus === "unverified" && report?.scope === "supplied-snapshot"
+      && report.candidates.every((lead) => Object.keys(lead).sort().join(",") === "iid,signal,source"));
+    check("GitLab intake accepts the legacy issue URL and emits the canonical current URL",
+      inspect([issue(2, ["cloud:build"], { web_url: `${project.url}/issues/2` })])
+        ?.candidates[0]?.source === `${project.url}/-/issues/2`);
+    check("GitLab intake rejects foreign project and wrong issue URL before returning any leads",
+      [issue(2, ["cloud:build"], { project_id: 102 }), issue(2, ["cloud:build"], { web_url: `${project.url}/-/issues/22` }),
+        issue(2, ["cloud:build"], { web_url: "https://gitlab.com/other/hub/-/issues/2" }),
+        issue(2, ["cloud:build"], { web_url: `${project.url}/-/issues/2?redirect=elsewhere` })]
+        .every((row) => inspect([rows[0], row])?.ok === false));
+    check("GitLab intake refuses duplicates and malformed labels, state, visibility, or IID",
+      [[rows[0], rows[0]], [issue(2, ["cloud:build", null])],
+        [issue(2, ["cloud:build"], { state: "open" })], [issue(2, ["cloud:build"], { confidential: null })],
+        [issue(0, ["cloud:build"])], [{ ...rows[0], issue_type: null }]]
+        .every((value) => inspect(value)?.ok === false));
+    check("GitLab intake requires explicit canonical GitLab.com project coordinates",
+      [{ id: 0, url: project.url }, { ...project, url: "https://gitlab.com.attacker.invalid/review-fixtures/hub" },
+        { ...project, url: "https://user@gitlab.com/review-fixtures/hub" },
+        { ...project, url: `${project.url}/-/issues/9` },
+        ...["\n", "\r", "\u2028", "\u2029"].map((suffix) => ({ ...project, url: project.url + suffix }))]
+        .every((value) => inspect([], value)?.ok === false));
+    check("GitLab intake treats an empty snapshot as empty within its supplied scope",
+      inspect([])?.ok === true && inspect([])?.candidates.length === 0 && inspect({ issues: [] })?.ok === false);
   }
   {
     const f = mk();
@@ -1079,16 +1160,22 @@ async function main(argv) {
   if (argv.includes("--self-test")) return selfTest() ? 0 : 1;
   const cmd = argv[0] ?? "list";
   const lane = arg(argv, "--lane");
-  if (cmd === "cloud-intake") {
+  if (cmd === "cloud-intake" || cmd === "gitlab-intake") {
     const path = arg(argv, "--snapshot");
     if (!path || path.startsWith("--")) {
-      console.error("work-queue: cloud-intake needs --snapshot <open-issues.json>");
+      console.error(`work-queue: ${cmd} needs --snapshot <open-issues.json>`);
       return 2;
     }
     let snapshot;
     try { snapshot = JSON.parse(readFileSync(path, "utf8")); }
     catch { console.error("work-queue: could not read the issue snapshot as JSON"); return 2; }
-    const result = inspectCloudIssueIntake(snapshot);
+    const projectId = arg(argv, "--project-id");
+    const result = cmd === "gitlab-intake"
+      ? inspectGitLabIssueIntake(snapshot, {
+        id: /^[1-9][0-9]*$/.test(projectId ?? "") ? Number(projectId) : null,
+        url: arg(argv, "--project-url"),
+      })
+      : inspectCloudIssueIntake(snapshot);
     console.log(JSON.stringify(result, null, 2));
     return result.ok ? 0 : 1;
   }
@@ -1118,7 +1205,7 @@ async function main(argv) {
     console.log(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim, claimSha: r.claimSha } : r));
     return r.ok ? 0 : 3;
   }
-  console.error("use: list | cloud-intake | claim | move | review | --self-test");
+  console.error("use: list | cloud-intake | gitlab-intake | claim | move | review | --self-test");
   return 2;
 }
 

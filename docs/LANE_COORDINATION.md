@@ -473,6 +473,17 @@ What does not change: DR-037's five landing conditions, the owner-only surfaces,
 
 Treat `needs-explicit-handoff` and `needs-qualified-handoff` as outstanding work. For a new Cloud assignment, the local lane still needs to provide a public-safe handoff bound to the issue, task revision, source head, and the original attempt's disposition. If a routed claim already exists, its holder continues it through the existing route. The report creates no claim and starts no build.
 
+**GitLab issue discovery.** Use the numeric ID and web URL from the same verified GitLab.com Review Hub project record. Save the issue array from that project's issues API or the connected GitLab tool's `data` field in a local file. Keep the API's `project_id`, `iid`, `web_url`, `issue_type`, `confidential`, `state`, and string `labels` fields. Retain `moved_to_id` when present.
+
+```sh
+node scripts/work-queue.mjs gitlab-intake \
+  --project-id <numeric-project-id> \
+  --project-url <gitlab-project-web-url> \
+  --snapshot <issues.json>
+```
+
+The command reads only the supplied file. It applies the same lead labels as GitHub intake, excludes moved, closed, confidential, and non-issue rows, and reports only the issue IID, URL, and signal. A foreign project, duplicate IID, or malformed issue row fails the input. The result covers the supplied rows only. Check the source's pagination for a complete inventory. `claimStatus: "unverified"` means claim and delivery history still need a verified GitLab readback. Keep the existing work ID for any migrated issue after linking it to its settled original.
+
 Not yet shown when this note was written:
 - Three ordinary tasks did not end in a PR. #2476 failed before coding. #2479 stopped before coding at the hold readback. #2481 built and qualified, but its artifact privacy review refused publication, and no RESULT or RELEASE had followed for it yet.
 - Two earlier automatic builds were genuinely published and landed with public journals (#2465 and #2472). What is still unproved is a fresh, FULLY AUTOMATIC completion of the whole route described here, from issue to landing with journals, with no manual step anywhere.

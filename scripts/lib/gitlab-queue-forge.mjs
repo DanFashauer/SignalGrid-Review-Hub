@@ -26,6 +26,11 @@
  * driver is supplied or qualified here. Tests exercise only inert primitives.
  * GitLab claim appends preserve the existing claim parent's tree. The product
  * source revision and expected ref tip are bound separately by the queue.
+ * The canonical pre-push hook can check one raw SHA claim refspec when an
+ * admitted Git writer supplies SG_QUEUE_CLAIM_PUSH_EXPECTED (ref, old object,
+ * new object, separated by spaces; zero old object for creation) and
+ * SG_QUEUE_CLAIM_PUSH_REMOTE (exact destination). The writer must establish
+ * that this hook ran and verify the actual GitLab ref update and readback.
  */
 const instances = new WeakMap();
 const SHA = /^[0-9a-f]{40}$/;

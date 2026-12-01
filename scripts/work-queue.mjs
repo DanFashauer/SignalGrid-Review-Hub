@@ -442,11 +442,13 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
   const candidates = queue.map(({ id, issue, signal, claim: prior, held, stale }) => {
     const pr = Number.isSafeInteger(prior?.pr) && prior.pr > 0 ? prior.pr : null;
     let state;
-    if (FINAL.has(prior?.state)) state = "completed";
+    // A terminal queue record still requires independent canonical readback.
+    const mergeReadbackRequired = FINAL.has(prior?.state);
+    if (mergeReadbackRequired) state = "held";
     else if (pr !== null) state = "existing-pr";
     else if (held || (prior && prior.state !== "released")) state = "held";
     else state = signal === "cloud:build" ? "needs-qualified-handoff" : "needs-explicit-handoff";
-    return { id, issue, signal, state, pr, stale };
+    return { id, issue, signal, state, pr, stale, ...(mergeReadbackRequired ? { reasonCode: "merge-readback-required" } : {}) };
   });
   return { ok: true, repository: REPO, candidates };
 }
@@ -652,27 +654,19 @@ export function review({ lane, taskId, pr, headSha, forge = ghForge }) {
   return write(taskId, r, { ...r.claim, leaseFrom: r.claim.leaseFrom ?? r.sha, reviews: { ...(r.claim.reviews ?? {}), [lane]: { pr, headSha } } }, forge);
 }
 
-/** The owner annotates a STALE claim with what a person checked. It frees nothing: the
- *  claim stays held, with the same holder and state, until the holder releases it. A note
- *  is not a trusted witness that the old attempt ended, so it never authorises a new one. */
+/** The owner can annotate a stale claim or a recorded merge. A note preserves
+ *  the holder and state and provides no independent delivery or release evidence. */
 export function recover({ lane, taskId, witness, now = Date.now(), forge = ghForge }) {
   if (lane !== "owner") return { ok: false, why: "only the owner annotates a stale claim" };
   if (!validTaskId(taskId) || typeof witness !== "string" || !witness.trim() || witness.length > 200) return { ok: false, why: "recover needs --task and --witness \"<what was checked>\" (1–200 chars)" };
   let r; try { r = readOne(taskId, forge); } catch { return { ok: false, why: "could not read the claim" }; }
   if (!r.claim) return { ok: false, why: r.held ? "claim unreadable or for another task; held (fix the record by hand)" : `task ${taskId} is not claimed` };
-  if (r.claim.state === "merged") {
-    // The merge already happened (both reviews on the head were required to record it);
-    // `done` is bookkeeping and replays nothing, so the owner may finalise an abandoned one.
-    const fin = { ...r.claim, state: "done", leaseFrom: r.claim.leaseFrom ?? r.sha, recoveryNote: { witness: witness.trim(), state: "merged" } };
-    const w = write(taskId, r, fin, forge);
-    return w.ok ? { ...w, note: "finalised a merged claim as done; nothing was re-run" } : w;
-  }
-  if (FINAL.has(r.claim.state) || r.claim.state === "released") return { ok: false, why: `nothing to recover (state ${r.claim.state})` };
-  if (!isStale(r, now)) return { ok: false, why: "the claim's lease has not expired; only its holder can act on it" };
-  // leaseFrom is kept: the note is not the holder's write and must not renew the lease.
+  if (r.claim.state === "done" || r.claim.state === "released") return { ok: false, why: `nothing to recover (state ${r.claim.state})` };
+  if (r.claim.state !== "merged" && !isStale(r, now)) return { ok: false, why: "the claim's lease has not expired; only its holder can act on it" };
+  // A note neither renews the holder's lease nor substantiates a recorded merge.
   const next = { ...r.claim, leaseFrom: r.claim.leaseFrom ?? r.sha, recoveryNote: { witness: witness.trim(), state: r.claim.state } };
   const w = write(taskId, r, next, forge);
-  return w.ok ? { ...w, note: "annotated; the claim is still held until its holder releases it" } : w;
+  return w.ok ? { ...w, note: "annotated; claim state and ownership are unchanged" } : w;
 }
 
 // ── self-test: an in-memory forge with create-once, fast-forward-only and server time ──
@@ -726,16 +720,22 @@ function selfTest() {
     move({ ...completedOwner, state: "pr", pr: 89, headSha: H });
     review({ lane: "codex", taskId: "issue:27", pr: 89, headSha: H, forge: f });
     review({ lane: "cloud-claude", taskId: "issue:27", pr: 89, headSha: H, forge: f });
-    move({ ...completedOwner, state: "merged" });
-    move({ ...completedOwner, state: "done" });
     const writes = () => f.calls.create + f.calls.ff;
-    const before = writes();
     const report = (...args) => typeof inspectCloudIssueIntake === "function" ? inspectCloudIssueIntake(...args) : null;
+    for (const state of ["merged", "done"]) {
+      const recorded = move({ ...completedOwner, state });
+      const beforeReport = writes();
+      const row = report(snapshot, f, f.clock)?.candidates.find((candidate) => candidate.id === "issue:27");
+      check("cloud intake requires merge readback for a recorded " + state + " claim and preserves its PR",
+        recorded.ok && row?.state === "held" && row.reasonCode === "merge-readback-required"
+        && row.pr === 89 && writes() === beforeReport);
+    }
+    const before = writes();
     const result = report(snapshot, f, f.clock + 6 * 60000);
     check("cloud intake shows explicit and aged issues without treating labels as authorization",
       result?.ok === true && JSON.stringify(result.candidates.map((row) => [row.id, row.state])) === JSON.stringify([
         ["issue:20", "needs-qualified-handoff"], ["issue:21", "needs-explicit-handoff"],
-        ["issue:25", "held"], ["issue:26", "existing-pr"], ["issue:27", "completed"],
+        ["issue:25", "held"], ["issue:26", "existing-pr"], ["issue:27", "held"],
       ]) && writes() === before);
     check("cloud intake preserves original ownership and sends an existing PR back to its normal queue",
       held.ok && result?.candidates.find((row) => row.id === "issue:25")?.stale === true
@@ -1044,7 +1044,7 @@ function selfTest() {
     check("a pr:N task records only PR #N", !wrong.ok && right.ok);
   }
   {
-    // Codex P2: holder lost after merged; the owner may finalise to done (nothing re-run).
+    // A witness can annotate the record without making an unverified merge final.
     const f = mk(); const now = f.clock;
     const c = claim({ tasks: T, lane: "mac-brain", taskId: "hand:x", now, forge: f });
     move({ lane: "mac-brain", token: c.token, taskId: "hand:x", state: "pr", pr: 5, headSha: H, now, forge: f });
@@ -1052,9 +1052,13 @@ function selfTest() {
     review({ lane: "cloud-claude", taskId: "hand:x", pr: 5, headSha: H, forge: f });
     move({ lane: "mac-brain", token: c.token, taskId: "hand:x", state: "merged", now, forge: f });
     const notOwner = recover({ lane: "codex", taskId: "hand:x", witness: "PR #5 merged", now, forge: f });
+    const before = tip(f, "hand:x");
     const fin = recover({ lane: "owner", taskId: "hand:x", witness: "PR #5 merged at H", now, forge: f });
-    check("an abandoned merged claim is finalised to done by the owner only; holder and PR kept",
-      !notOwner.ok && fin.ok && fin.claim.state === "done" && fin.claim.lane === "mac-brain" && fin.claim.pr === 5);
+    check("owner recovery annotates an alleged merge without finalizing delivery or releasing ownership",
+      !notOwner.ok && fin.ok && fin.claim.state === "merged" && fin.claim.lane === "mac-brain"
+      && fin.claim.holder === before.holder
+      && fin.claim.pr === 5 && fin.claim.headSha === H && fin.claim.recoveryNote.state === "merged"
+      && readQueue(T, f, now).find((row) => row.id === "hand:x")?.free === false);
   }
   check("a hand-written state like toString is rejected, not thrown on",
     parseClaim(JSON.stringify({ v: 2, task: "hand:x", lane: "codex", holder: "0".repeat(64), state: "toString", leaseMin: 5 }), "hand:x") === null);

@@ -18,7 +18,7 @@ const date = "2026-12-01T12:00:00.000Z";
 const taskId = "gitlab-issue:101:7";
 const claimRef = "refs/" + refName(taskId);
 
-function fixture({ stopAfterDecision = true } = {}) {
+function fixture({ stopAfterDecision = true, advanceBaseOnClaimRead = false } = {}) {
   assert.equal(typeof runner.runGitLabNext, "function", "managed GitLab entry must exist");
   assert.equal(typeof gitLab?.createGitLabQueueForge, "function", "GitLab claim adapter must exist");
   let serial = 0;
@@ -36,7 +36,10 @@ function fixture({ stopAfterDecision = true } = {}) {
     return wrap({ outcome: "applied", ref, expectedSha, sha });
   };
   const forge = gitLab.createGitLabQueueForge({ project, base, primitives: {
-    readRef: ({ ref }) => wrap(refs.has(ref) ? { ref, state: "present", sha: refs.get(ref) } : { ref, state: "absent" }),
+    readRef: ({ ref }) => {
+      if (advanceBaseOnClaimRead && ref === claimRef) refs.set(mainRef, "e".repeat(40));
+      return wrap(refs.has(ref) ? { ref, state: "present", sha: refs.get(ref) } : { ref, state: "absent" });
+    },
     readCommit: ({ sha }) => wrap(commits.get(sha)),
     createCommit: ({ tree: commitTree, parents, message }) => {
       const sha = (++serial).toString(16).padStart(40, "0");
@@ -89,7 +92,7 @@ function fixture({ stopAfterDecision = true } = {}) {
       protected: true, web_url: `${project.url}/-/tree/${base}` }) };
   } });
   delete options.tasks;
-  return { issue, task, refs, called, options: { ...options, project, base, task, ...reader,
+  return { issue, task, refs, called, commits, options: { ...options, project, base, task, ...reader,
     fit: () => ({ fits: true, why: "fixture fit" }), localLlmAvailable: true } };
 }
 
@@ -169,4 +172,16 @@ test("a base that moves during the actual admission callback cannot dispatch a d
   const entry = JSON.parse(f.options.continuation.forge.read(refName(taskId)).message).route;
   assert.equal(entry.attempt, null);
   assert.deepEqual(entry.job.checkpoints, []);
+});
+
+test("a base change at claim creation leaves no claim or claim commit for the old plan", () => {
+  const f = fixture({ advanceBaseOnClaimRead: true });
+  const priorCommits = [...f.commits.keys()];
+  const result = runner.runGitLabNext(f.options);
+  assert.equal(result.status, "hand");
+  assert.equal(result.reasonCode, "route_base_changed");
+  assert.equal(f.refs.get("refs/heads/" + base), "e".repeat(40));
+  assert.equal(f.refs.has(claimRef), false);
+  assert.deepEqual([...f.commits.keys()], priorCommits);
+  assert.equal(f.called.length, 0);
 });

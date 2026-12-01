@@ -486,7 +486,7 @@ function settle(id, forge, ourSha) {
  * Claim one task. Reads claims lazily in priority order and stops at the first free one.
  * Returns { ok, task, token, claimSha } — the token is shown once; only its hash is stored.
  */
-export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now = Date.now(), forge = ghForge, token = randomBytes(16).toString("hex"), route }) {
+export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now = Date.now(), forge = ghForge, token = randomBytes(16).toString("hex"), route, expectedBase }) {
   if (!LANES.has(lane)) return { ok: false, why: `unknown lane ${lane}` };
   if (route !== undefined && (!validTaskId(taskId) || !validRoute(route, taskId) || !untouchedRoute(route) || !textField(token, 256))) {
     return { ok: false, why: "a route claim requires an explicit task and an untouched bound route snapshot" };
@@ -503,6 +503,9 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
       return { ok: false, why: "route continuation must be initialized in a new claim for the exact bound task" };
     }
     base ??= forge.mainline();
+    if (expectedBase !== undefined && expectedBase !== base.sha) {
+      return { ok: false, reasonCode: "route_base_changed", why: "the queue base advanced after route planning" };
+    }
     // Claiming a RELEASED task that already had a PR carries the PR, head and reviews: an
     // open PR must not be orphaned. A done claim starts a fresh cycle.
     const carry = r.claim?.state === "released" && Number.isSafeInteger(r.claim.pr);

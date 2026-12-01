@@ -741,7 +741,7 @@ export function runGitLabNext({ project, base, task, readIssue, readBase, before
   };
   if (!current()) return refused();
   return runNext({ tasks: [selected], scope, repo: expectedProject.url, head, table, executors, reviewLane,
-    unavailableTiers, fit, localLlmAvailable, continuation,
+    unavailableTiers, fit, localLlmAvailable, continuation, expectedClaimBase: head,
     beforeUnit: (request) => {
       if (!current()) return null;
       const observation = beforeUnit(request);
@@ -751,7 +751,7 @@ export function runGitLabNext({ project, base, task, readIssue, readBase, before
 }
 
 function runOwned(options, task, resuming, fitRefusal, fitResult) {
-  const { executors, beforeUnit, continuation, localLlmAvailable = true } = options;
+  const { executors, beforeUnit, continuation, expectedClaimBase, localLlmAvailable = true } = options;
   const { lane, token, taskId, expectedClaimSha, forge } = continuation ?? {};
   const owned = { lane, token, taskId: task.id, forge };
   let selected = selectRoute(options, task, { restoring: resuming });
@@ -780,7 +780,11 @@ function runOwned(options, task, resuming, fitRefusal, fitResult) {
     if (selected.status) return selected;
     saved = initialRoute(selected);
     let created;
-    try { created = claim({ ...owned, tasks: [task], route: saved }); } catch { return pendingHand(selected); }
+    try { created = claim({ ...owned, tasks: [task], route: saved, expectedBase: expectedClaimBase }); } catch { return pendingHand(selected); }
+    if (created.reasonCode === "route_base_changed") {
+      return hand("the protected base changed before claim creation", "reselect the issue and plan from the current protected base",
+        { pending: true, reasonCode: created.reasonCode, task: task.id, route: selected.route });
+    }
     if (!created.ok || !isSha(created.claimSha) || !isDeepStrictEqual(created.claim?.route, saved)) return pendingHand(selected);
     tip = created.claimSha;
   }

@@ -27,6 +27,8 @@
  * GitLab claim appends preserve the existing claim parent's tree. The product
  * source revision and expected ref tip are bound separately by the queue.
  */
+import { types } from "node:util";
+
 const instances = new WeakMap();
 const SHA = /^[0-9a-f]{40}$/;
 const MAX_MESSAGE_BYTES = 1 << 20;
@@ -91,6 +93,11 @@ export function createGitLabQueueForge({ project, base = 'main', primitives } = 
     const request = Object.freeze({ project: selected, ...args });
     try { reply = methods[method](request); }
     catch { throw new GitLabQueueForgeError(`unknown ${method} outcome`); }
+    if (types.isPromise(reply)) {
+      // Refuse an async primitive without leaving its original rejection unhandled.
+      Promise.prototype.then.call(reply, undefined, () => {});
+      throw new GitLabQueueForgeError(`unknown ${method} outcome`);
+    }
     need(reply !== null && typeof reply === 'object' && !Array.isArray(reply)
       && typeof reply.then !== 'function' && matchesProject(reply.project), `invalid ${method} project or response`);
     return reply;

@@ -150,6 +150,19 @@ test('only explicit ref absence is free; unknown reads stop the real queue befor
   assert.equal(f.calls.filter(([m]) => m === 'createCommit').length, 0);
 });
 
+test('a rejected asynchronous claim read stops without escaping the queue or writing', async () => {
+  const f = fixture(), forge = f.forge();
+  f.transform = (method, _request, reply) => method === 'readRef'
+    ? Promise.reject(new Error('PRIVATE_TOKEN_CANARY')) : reply;
+
+  const result = claim({ tasks: [TASK], lane: 'mac-brain', forge });
+  assert.equal(result.ok, false);
+  assert.equal(result.why, "could not read the claims; not claiming (an unread claim may be someone else's)");
+  assert.deepEqual(f.calls.map(([method]) => method), ['readRef']);
+  // Let Node report any unhandled rejection before this case ends.
+  await new Promise(resolve => setImmediate(resolve));
+});
+
 test('foreign project, wrong ref, unknown state and incomplete commit reads cannot become absence', () => {
   for (const change of [r => ({ ...r, project: { ...PROJECT, id: 102 } }),
     r => ({ ...r, ref: 'refs/heads/main' }), r => ({ ...r, state: 'unknown' }),

@@ -24,6 +24,8 @@
  * contract, not attestation or an admission grant. Ordinary Git committer dates
  * and GitLab's client-supplied dates cannot establish this invariant. No live
  * driver is supplied or qualified here. Tests exercise only inert primitives.
+ * GitLab claim appends preserve the existing claim parent's tree. The product
+ * source revision and expected ref tip are bound separately by the queue.
  */
 const instances = new WeakMap();
 const SHA = /^[0-9a-f]{40}$/;
@@ -144,7 +146,7 @@ export function createGitLabQueueForge({ project, base = 'main', primitives } = 
       const sha = readRef(claimRef(name));
       if (sha === null) return null;
       const r = readCommit(sha);
-      return { sha, message: r.message, date: r.date };
+      return { sha, message: r.message, date: r.date, appendTree: r.tree };
     },
     commitDate(sha) { return readCommit(sha).date; },
     commit(message, tree, parent) {

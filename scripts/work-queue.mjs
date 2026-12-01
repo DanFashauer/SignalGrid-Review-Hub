@@ -359,10 +359,14 @@ export const ghForge = {
 };
 
 // ── the queue ────────────────────────────────────────────────────────────────
-/** {claim, sha, date, held} for one task. held = unreadable or names another task. */
+/** A claim tip and optional verified tree to preserve when appending to it. */
 function readOne(id, forge) {
   const raw = forge.read(refName(id)); // may throw: the caller decides
   if (!raw) return { claim: null, sha: null, date: null, leaseDate: null, held: false };
+  const { appendTree } = raw;
+  if (appendTree !== undefined && (typeof appendTree !== "string" || !SHA.test(appendTree))) {
+    throw new Error("claim parent tree is unreadable");
+  }
   const claim = parseClaim(raw.message, id);
   // A review writes a new tip but must not renew the holder's lease: the lease runs from
   // the commit named in `leaseFrom` (the holder's last claim/move), not from the tip.
@@ -371,7 +375,7 @@ function readOne(id, forge) {
     if (!/^[0-9a-f]{40}$/.test(claim.leaseFrom)) return { claim: null, sha: raw.sha, date: raw.date, leaseDate: null, held: true };
     leaseDate = forge.commitDate(claim.leaseFrom); // may throw
   }
-  return { claim, sha: raw.sha, date: raw.date, leaseDate, held: claim === null };
+  return { claim, sha: raw.sha, date: raw.date, leaseDate, appendTree, held: claim === null };
 }
 
 function expired(r, now) {
@@ -502,7 +506,7 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
     if (route !== undefined && (r.sha !== null || route.binding.taskSha256 !== hash(JSON.stringify(t)))) {
       return { ok: false, why: "route continuation must be initialized in a new claim for the exact bound task" };
     }
-    base ??= forge.mainline();
+    if (expectedBase !== undefined || r.appendTree === undefined) base ??= forge.mainline();
     if (expectedBase !== undefined && expectedBase !== base.sha) {
       return { ok: false, reasonCode: "route_base_changed", why: "the queue base advanced after route planning" };
     }
@@ -522,7 +526,7 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
     if (parseClaim(JSON.stringify(body), t.id) === null) return { ok: false, why: "the claim would be invalid as stored (check --model ≤80 chars and the task's fields); nothing written" };
     let ours = null;
     try {
-      ours = forge.commit(JSON.stringify(body), base.tree, r.sha ?? base.sha);
+      ours = forge.commit(JSON.stringify(body), r.appendTree ?? base.tree, r.sha ?? base.sha);
       if (r.sha) forge.fastForward(refName(t.id), ours); else forge.createRef(refName(t.id), ours);
       return { ok: true, task: t, token, claim: body, claimSha: ours };
     } catch (e) {
@@ -536,10 +540,10 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
 
 function write(id, r, next, forge) {
   if (parseClaim(JSON.stringify(next), id) === null) return { ok: false, why: "the update would be invalid as stored; nothing written" };
-  const base = forge.mainline();
+  const tree = r.appendTree ?? forge.mainline().tree;
   let ours = null;
   try {
-    ours = forge.commit(JSON.stringify(next), base.tree, r.sha);
+    ours = forge.commit(JSON.stringify(next), tree, r.sha);
     forge.fastForward(refName(id), ours);
     return { ok: true, claim: next, claimSha: ours };
   } catch (e) {

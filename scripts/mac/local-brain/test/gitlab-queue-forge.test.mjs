@@ -42,6 +42,9 @@ function fixture() {
     },
     createCommit(request) {
       enter('createCommit', request);
+      if (f.parentTreeOnly && request.tree !== commits.get(request.parents[0])?.tree) {
+        throw Error('fixture empty commit must preserve its parent tree');
+      }
       const sha = (++serial).toString(16).padStart(40, '0');
       const row = { sha, tree: request.tree, parents: [...request.parents], message: request.message,
         date: new Date(time).toISOString(), clock: 'server' };
@@ -112,6 +115,30 @@ test('the existing queue claims, records reviews and completes with exact projec
   assert.equal(JSON.stringify([...f.commits.values()]).includes('OWN_TOKEN_CANARY'), false);
   assert.ok(f.calls.filter(([method]) => /Ref$/.test(method)).every(([, r]) =>
     r.ref === 'refs/heads/main' || r.ref === 'refs/' + refName(TASK.id)));
+});
+
+test('GitLab records and reclaims an existing claim without copying the new mainline tree', () => {
+  const f = fixture();
+  f.parentTreeOnly = true;
+  const forge = f.forge();
+  const first = claim({ tasks: [TASK], lane: 'mac-brain', forge, now: f.now() });
+  assert.equal(first.ok, true);
+  const newBase = 'd'.repeat(40);
+  const newTree = 'e'.repeat(40);
+  f.commits.set(newBase, { ...f.commits.get(H), sha: newBase, tree: newTree, parents: [H] });
+  f.refs.set('refs/heads/main', newBase);
+  const built = move({ ...own(f, forge, first), state: 'built' });
+  assert.equal(built.ok, true, built.why);
+  assert.equal(f.commits.get(built.claimSha).tree, TREE);
+  assert.deepEqual(f.commits.get(built.claimSha).parents, [first.claimSha]);
+  f.transform = (method, request, reply) => method === 'readRef' && request.ref === 'refs/heads/main'
+    ? { ...reply, state: 'unknown' } : reply;
+  const released = move({ ...own(f, forge, first), state: 'released' });
+  assert.equal(released.ok, true, released.why);
+  const reclaimed = claim({ tasks: [TASK], lane: 'codex', forge, now: f.now() });
+  assert.equal(reclaimed.ok, true, reclaimed.why);
+  assert.equal(f.commits.get(reclaimed.claimSha).tree, TREE);
+  assert.deepEqual(f.commits.get(reclaimed.claimSha).parents, [released.claimSha]);
 });
 
 test('only explicit ref absence is free; unknown reads stop the real queue before a write', () => {

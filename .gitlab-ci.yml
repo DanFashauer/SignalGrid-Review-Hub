@@ -1,0 +1,16 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - when: never
+
+review-hub-smoke:
+  image: node:24-bookworm
+  stage: test
+  timeout: 10 minutes
+  script:
+    - node scripts/check-blocking-scope.mjs --self-test
+    - node --test artifacts/api-server/test/audit-response.test.mjs
+    - node --test scripts/mac/local-brain/test/stage-terminal-truth.test.mjs
+    - node scripts/work-queue.mjs --self-test
+    - node --test scripts/mac/local-brain/test/gitlab-queue-forge.test.mjs scripts/mac/local-brain/test/gitlab-managed-route.test.mjs scripts/mac/local-brain/test/gitlab-merge-evidence.test.mjs scripts/mac/local-brain/test/route-runner.test.mjs

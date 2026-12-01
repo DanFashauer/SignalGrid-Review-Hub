@@ -55,7 +55,8 @@ import { selectEligible } from "./task-selector.mjs";
 import JobState from "./job-state.mjs";
 import { assessProof } from "./proof-policy.mjs";
 import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE } from "../../lib/task-route.mjs";
-import { claim, readRouteClaim, saveRouteClaim } from "../../work-queue.mjs";
+import { claim, inspectGitLabIssueIntake, readRouteClaim, saveRouteClaim } from "../../work-queue.mjs";
+import { isGitLabQueueForge } from "../../lib/gitlab-queue-forge.mjs";
 import { isMainModule } from "../../lib/is-main.mjs";
 import { estimateTokens, budgetProblems, DEFAULT_SAFETY, DEFAULT_TIERS } from "../../lib/workload-estimate.mjs";
 import { selectLocalModel, nextLane, hostMemoryFrom } from "../../lib/local-model-select.mjs";
@@ -690,6 +691,63 @@ export function runNext(options) {
   const fitResult = fitAuthority(fit === undefined ? undefined : fitVerdict(fit, jsonCopy(task), kindEntry?.tier, localLlmAvailable), table?.lanes?.["local-llm"]?.budget);
   const fitRefusal = fit !== undefined && fitResult.fits !== true ? fitResult.why : null;
   return { ...runOwned(options, task, resuming, fitRefusal, fitResult), fit: fitResult };
+}
+
+/** Identify a fresh GitLab issue eligible for the normal Mac assignment flow. */
+export function gitLabIssueOrigin(project, issue) {
+  if (!inspectGitLabIssueIntake([issue], project).ok || issue.state !== "opened" || issue.issue_type !== "issue"
+    || issue.confidential || issue.moved_to_id != null || !issue.labels.includes("brain:ready")
+    || issue.labels.includes("cloud:build") || issue.labels.includes("brain:attempt-3")
+    || !Number.isSafeInteger(issue.id) || issue.id < 1 || typeof issue.title !== "string"
+    || !(issue.description === null || typeof issue.description === "string")
+    || typeof issue.updated_at !== "string" || !Number.isFinite(Date.parse(issue.updated_at))) return null;
+  return {
+    projectId: project.id, projectUrl: project.url, iid: issue.iid, issueId: issue.id, updatedAt: issue.updated_at,
+    issueSha256: digest([issue.title, issue.description, [...new Set(issue.labels)].sort()]),
+  };
+}
+
+/**
+ * The managed caller supplies the registered task, project-bound issue reader,
+ * claim transport and ordinary per-unit observations. An issue label or snapshot
+ * never assigns a task, grants sharing, or replaces the existing runner admission.
+ */
+export function runGitLabNext({ project, base, task, readIssue, readBase, beforeUnit, head, scope, continuation, fit,
+  localLlmAvailable, table, executors, reviewLane, unavailableTiers } = {}) {
+  const refused = () => hand("GitLab route pending: assignment or admission evidence unavailable",
+    "the original assigned issue, exact protected base and registered Mac coordinator", { pending: true });
+  const forge = continuation?.forge;
+  if (!isGitLabQueueForge(forge, { id: project?.id, url: project?.url, base }) || continuation.lane !== "mac-brain"
+    || typeof continuation.token !== "string" || !continuation.token.trim() || typeof readIssue !== "function" || typeof readBase !== "function"
+    || typeof beforeUnit !== "function" || typeof fit !== "function" || typeof localLlmAvailable !== "boolean"
+    || !table || typeof table !== "object" || Array.isArray(table) || !isSha(head)) return refused();
+  const expectedProject = Object.freeze({ id: project.id, url: project.url });
+  let selected;
+  try {
+    selected = jsonCopy(task);
+    if (selectEligible([selected], scope).length !== 1) return refused();
+  } catch { return refused(); }
+  const iid = selected.gitLabOrigin?.iid;
+  if (!Number.isSafeInteger(iid) || iid < 1 || selected.id !== `gitlab-issue:${expectedProject.id}:${iid}`
+    || (continuation.taskId !== undefined && continuation.taskId !== selected.id)) return refused();
+  const current = () => {
+    try {
+      const issue = readIssue({ projectId: expectedProject.id, iid });
+      const origin = gitLabIssueOrigin(expectedProject, issue);
+      if (origin?.iid !== iid || !isDeepStrictEqual(origin, selected.gitLabOrigin)) return false;
+      const branch = readBase({ projectId: expectedProject.id, branch: base });
+      return branch?.name === base && branch.protected === true && branch.commit?.id === head && forge.mainline().sha === head;
+    } catch { return false; }
+  };
+  if (!current()) return refused();
+  return runNext({ tasks: [selected], scope, repo: expectedProject.url, head, table, executors, reviewLane,
+    unavailableTiers, fit, localLlmAvailable, continuation,
+    beforeUnit: (request) => {
+      if (!current()) return null;
+      const observation = beforeUnit(request);
+      return observation && current() ? observation : null;
+    },
+  });
 }
 
 function runOwned(options, task, resuming, fitRefusal, fitResult) {

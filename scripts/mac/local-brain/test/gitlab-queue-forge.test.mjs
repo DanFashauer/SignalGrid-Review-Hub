@@ -1,0 +1,265 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { claim, move, review, readQueue, refName } from '../../../work-queue.mjs';
+
+// External GitLab primitives are deliberately in memory. In particular this fixture
+// clock is NOT evidence that GitLab supplies the required server-assigned clock.
+let implementation;
+try { implementation = await import('../../../lib/gitlab-queue-forge.mjs'); }
+catch (error) { if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error; }
+const PROJECT = Object.freeze({ id: 101, url: 'https://gitlab.com/queue-fixtures/group/hub' });
+const H = 'a'.repeat(40), TREE = 'b'.repeat(40);
+const TASK = { id: 'gitlab-issue:101:7', kind: 'fixture', priority: 1 };
+
+function fixture() {
+  const commits = new Map([[H, { sha: H, tree: TREE, parents: [], message: 'fixture base',
+    date: '2026-11-30T12:00:00.000Z', clock: 'client' }]]);
+  const refs = new Map([['refs/heads/main', H]]), calls = [];
+  let serial = 0, time = Date.parse('2026-12-01T12:00:00Z');
+  const f = { commits, refs, calls, fault: null, transform: null, beforeWrite: null,
+    now: () => time, advance: (ms) => { time += ms; } };
+  const reply = (method, request, value) => {
+    const row = { project: { ...PROJECT }, ...value };
+    return f.transform ? f.transform(method, request, row) : row;
+  };
+  const enter = (method, request) => {
+    calls.push([method, structuredClone(request)]);
+    assert.deepEqual(request.project, PROJECT);
+    if (f.fault === method) throw Object.assign(new Error('PRIVATE_TOKEN_CANARY'), { status: 422 });
+  };
+  const primitives = {
+    readRef(request) {
+      enter('readRef', request);
+      const sha = refs.get(request.ref);
+      return reply('readRef', request, sha ? { ref: request.ref, state: 'present', sha }
+        : { ref: request.ref, state: 'absent' });
+    },
+    readCommit(request) {
+      enter('readCommit', request);
+      const row = commits.get(request.sha);
+      if (!row) throw Error('missing fixture commit');
+      return reply('readCommit', request, structuredClone(row));
+    },
+    createCommit(request) {
+      enter('createCommit', request);
+      const sha = (++serial).toString(16).padStart(40, '0');
+      const row = { sha, tree: request.tree, parents: [...request.parents], message: request.message,
+        date: new Date(time).toISOString(), clock: 'server' };
+      commits.set(sha, row);
+      return reply('createCommit', request, structuredClone(row));
+    },
+    createRef(request) { return write('createRef', request); },
+    compareAndSwapRef(request) { return write('compareAndSwapRef', request); },
+  };
+  function write(method, request) {
+    enter(method, request);
+    f.beforeWrite?.(method, request);
+    const expectedSha = method === 'createRef' ? null : request.expectedSha;
+    const actualSha = refs.get(request.ref) ?? null;
+    if (actualSha !== expectedSha) return reply(method, request,
+      { outcome: 'conflict', ref: request.ref, expectedSha, actualSha });
+    refs.set(request.ref, request.sha);
+    if (f.loseWrite) {
+      f.loseWrite = false;
+      if (f.loseRead) f.fault = 'readRef';
+      throw Error('PRIVATE_TOKEN_CANARY');
+    }
+    return reply(method, request, { outcome: 'applied', ref: request.ref, expectedSha, sha: request.sha });
+  }
+  f.primitives = primitives;
+  f.forge = () => {
+    assert.equal(typeof implementation?.createGitLabQueueForge, 'function', 'new adapter must exist');
+    return implementation.createGitLabQueueForge({ project: PROJECT, base: 'main', primitives });
+  };
+  return f;
+}
+const own = (f, forge, result, taskId = TASK.id) => ({ forge, taskId, lane: 'mac-brain', token: result.token, now: f.now() });
+
+test('no default live driver is selected, and project or branch ambiguity fails before any primitive', () => {
+  const f = fixture(); f.forge();
+  assert.throws(() => implementation.createGitLabQueueForge({ project: PROJECT }), /unsupported|primitive/i);
+  for (const project of [{ ...PROJECT, id: 0 }, { ...PROJECT, url: 'https://user@gitlab.com/group/hub' },
+    { ...PROJECT, url: PROJECT.url + '?token=PRIVATE_TOKEN_CANARY' }]) {
+    assert.throws(() => implementation.createGitLabQueueForge({ project, primitives: f.primitives }), /project/i);
+  }
+  for (const base of ['../main', 'refs/heads/main', 'main.lock', 'a//b']) {
+    assert.throws(() => implementation.createGitLabQueueForge({ project: PROJECT, base, primitives: f.primitives }), /base|branch/i);
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+test('opaque adapter identity binds project and base; copies and unrelated forges never qualify', () => {
+  const f = fixture(), forge = f.forge();
+  const expected = { ...PROJECT, base: 'main' };
+  assert.equal(implementation.isGitLabQueueForge(forge, expected), true);
+  for (const other of [{ ...forge }, Object.create(forge), {}, null]) {
+    assert.equal(implementation.isGitLabQueueForge(other, expected), false);
+  }
+  assert.equal(implementation.isGitLabQueueForge(forge, { ...expected, id: 102 }), false);
+  assert.equal(implementation.isGitLabQueueForge(forge, { ...expected, base: 'other' }), false);
+  assert.equal(implementation.isGitLabQueueForge(forge, { ...expected, url: 'https://gitlab.com/other/hub' }), false);
+});
+
+test('the existing queue claims, records reviews and completes with exact project and claim refs', () => {
+  const f = fixture(), forge = f.forge();
+  const result = claim({ tasks: [TASK], lane: 'mac-brain', token: 'OWN_TOKEN_CANARY', forge, now: f.now() });
+  assert.equal(result.ok, true);
+  assert.equal(move({ ...own(f, forge, result), state: 'pr', pr: 7, headSha: H }).ok, true);
+  for (const lane of ['codex', 'cloud-claude']) assert.equal(review({ forge, taskId: TASK.id, lane, pr: 7, headSha: H }).ok, true);
+  assert.equal(move({ ...own(f, forge, result), state: 'merged' }).ok, true);
+  assert.equal(move({ ...own(f, forge, result), state: 'done' }).ok, true);
+  assert.equal(readQueue([TASK], forge, f.now())[0].free, false);
+  assert.equal(JSON.stringify([...f.commits.values()]).includes('OWN_TOKEN_CANARY'), false);
+  assert.ok(f.calls.filter(([method]) => /Ref$/.test(method)).every(([, r]) =>
+    r.ref === 'refs/heads/main' || r.ref === 'refs/' + refName(TASK.id)));
+});
+
+test('only explicit ref absence is free; unknown reads stop the real queue before a write', () => {
+  const f = fixture(), forge = f.forge();
+  assert.equal(forge.read(refName(TASK.id)), null);
+  f.fault = 'readRef';
+  const result = claim({ tasks: [TASK], lane: 'mac-brain', forge });
+  assert.equal(result.ok, false);
+  assert.equal(f.calls.filter(([m]) => m === 'createCommit').length, 0);
+});
+
+test('foreign project, wrong ref, unknown state and incomplete commit reads cannot become absence', () => {
+  for (const change of [r => ({ ...r, project: { ...PROJECT, id: 102 } }),
+    r => ({ ...r, ref: 'refs/heads/main' }), r => ({ ...r, state: 'unknown' }),
+    r => ({ ...r, state: 'absent', sha: H })]) {
+    const f = fixture(), forge = f.forge(); f.transform = (_m, _q, r) => change(r);
+    assert.throws(() => forge.read(refName(TASK.id)));
+  }
+  const f = fixture(), forge = f.forge();
+  f.refs.set('refs/' + refName(TASK.id), H);
+  f.transform = (m, _q, r) => m === 'readCommit' ? { ...r, message: undefined } : r;
+  assert.throws(() => forge.read(refName(TASK.id)));
+});
+
+test('claim dates require server-assigned time; ordinary client commit timestamps do not qualify', () => {
+  const f = fixture(), forge = f.forge();
+  assert.deepEqual(forge.mainline(), { sha: H, tree: TREE });
+  assert.throws(() => forge.commitDate(H), /clock|server/i);
+  f.refs.set('refs/' + refName(TASK.id), H);
+  assert.throws(() => forge.read(refName(TASK.id)), /clock|server/i);
+  f.transform = (m, _q, r) => m === 'createCommit' ? { ...r, clock: 'client' } : r;
+  assert.throws(() => forge.commit('{}', TREE, H), /clock|server/i);
+});
+
+test('unknown clock or malformed commit time refuses without claiming the ref', () => {
+  for (const fields of [{ clock: 'unknown' }, { date: 'not a date' }, { date: null }]) {
+    const f = fixture(), forge = f.forge();
+    f.transform = (m, _q, r) => m === 'createCommit' ? { ...r, ...fields } : r;
+    assert.equal(claim({ tasks: [TASK], lane: 'mac-brain', forge }).ok, false);
+    assert.equal(f.refs.has('refs/' + refName(TASK.id)), false);
+  }
+});
+
+test('create races never overwrite the winner and only a genuine conflict maps to queue status 422', () => {
+  const f = fixture(), a = f.forge(), b = f.forge();
+  assert.equal(a.read(refName(TASK.id)), null); assert.equal(b.read(refName(TASK.id)), null);
+  const one = a.commit('{"holder":"first"}', TREE, H), two = b.commit('{"holder":"second"}', TREE, H);
+  a.createRef(refName(TASK.id), one);
+  assert.throws(() => b.createRef(refName(TASK.id), two), e => e.status === 422);
+  assert.equal(a.read(refName(TASK.id)).sha, one);
+});
+
+test('a stale-parent update loses even if the adapter can read a newer current ref', () => {
+  const f = fixture(), a = f.forge(), b = f.forge();
+  const first = a.commit('{}', TREE, H); a.createRef(refName(TASK.id), first);
+  const winner = a.commit('{"next":1}', TREE, first), loser = b.commit('{"next":2}', TREE, first);
+  a.fastForward(refName(TASK.id), winner);
+  assert.throws(() => b.fastForward(refName(TASK.id), loser), e => e.status === 422);
+  const request = f.calls.filter(([m]) => m === 'compareAndSwapRef').at(-1)[1];
+  assert.equal(request.expectedSha, first);
+  assert.equal(f.refs.get('refs/' + refName(TASK.id)), winner);
+});
+
+test('two real queue callers racing one create cannot both own the same task', () => {
+  const f = fixture(), first = f.forge(), contender = f.forge();
+  let winner;
+  f.beforeWrite = method => {
+    if (method !== 'createRef') return;
+    f.beforeWrite = null;
+    winner = claim({ tasks: [TASK], lane: 'codex', forge: contender, now: f.now() });
+  };
+  const loser = claim({ tasks: [TASK], lane: 'mac-brain', forge: first, now: f.now() });
+  assert.equal(winner.ok, true); assert.equal(loser.ok, false);
+  assert.equal(readQueue([TASK], first, f.now())[0].claim.lane, 'codex');
+});
+
+test('an optimistic applied response without its exact remote ref never becomes a successful claim', () => {
+  const f = fixture(), forge = f.forge();
+  f.transform = (method, request, row) => {
+    if (method === 'createRef') f.refs.delete(request.ref);
+    return row;
+  };
+  const result = claim({ tasks: [TASK], lane: 'mac-brain', forge });
+  assert.equal(result.ok, false);
+  assert.equal(f.calls.filter(([m]) => m === 'createRef').length, 1);
+});
+
+test('a lost successful create response is settled once by the existing queue readback', () => {
+  const f = fixture(), forge = f.forge(); f.loseWrite = true;
+  const result = claim({ tasks: [TASK], lane: 'mac-brain', forge, now: f.now() });
+  assert.equal(result.ok, true);
+  assert.equal(f.calls.filter(([m]) => m === 'createRef').length, 1);
+  assert.equal(readQueue([TASK], forge, f.now())[0].claimSha, result.claimSha);
+});
+
+test('a lost successful update response settles the same commit without replaying the move', () => {
+  const f = fixture(), forge = f.forge();
+  const result = claim({ tasks: [TASK], lane: 'mac-brain', forge, now: f.now() }); f.loseWrite = true;
+  assert.equal(move({ ...own(f, forge, result), state: 'built' }).ok, true);
+  assert.equal(f.calls.filter(([m]) => m === 'compareAndSwapRef').length, 1);
+});
+
+test('a lost write plus unreadable readback stays unknown and does not move on to another task', () => {
+  const f = fixture(), forge = f.forge(); f.loseWrite = true; f.loseRead = true;
+  const result = claim({ tasks: [TASK, { ...TASK, id: 'gitlab-issue:101:8' }], lane: 'mac-brain', forge });
+  assert.equal(result.ok, false);
+  assert.equal(f.calls.filter(([m]) => m === 'createRef').length, 1);
+  assert.equal(result.why.includes('PRIVATE_TOKEN_CANARY'), false);
+  f.fault = null;
+  assert.equal(readQueue([TASK], forge, f.now())[0].free, false);
+});
+
+test('an exception carrying status 422 is unknown, not a trusted ref conflict or permission to retry', () => {
+  const f = fixture(), forge = f.forge(); f.fault = 'createRef';
+  const result = claim({ tasks: [TASK, { ...TASK, id: 'gitlab-issue:101:8' }], lane: 'mac-brain', forge });
+  assert.equal(result.ok, false); assert.match(result.why, /forge error/);
+  assert.equal(f.calls.filter(([m]) => m === 'createRef').length, 1);
+  assert.equal(result.why.includes('PRIVATE_TOKEN_CANARY'), false);
+});
+
+test('a stale claim stays held and a reviewer cannot renew its holder lease', () => {
+  const f = fixture(), forge = f.forge();
+  const result = claim({ tasks: [TASK], lane: 'mac-brain', forge, leaseMin: 5, now: f.now() });
+  move({ ...own(f, forge, result), state: 'pr', pr: 7, headSha: H });
+  f.advance(6 * 60_000);
+  review({ forge, taskId: TASK.id, lane: 'codex', pr: 7, headSha: H });
+  const row = readQueue([TASK], forge, f.now())[0];
+  assert.equal(row.stale, true); assert.equal(row.free, false);
+  assert.equal(claim({ tasks: [TASK], lane: 'codex', forge, now: f.now() }).ok, false);
+});
+
+test('arbitrary refs, unissued commits and malformed object IDs never reach a primitive write', () => {
+  const f = fixture(), forge = f.forge();
+  for (const ref of ['heads/main', 'refs/queue/claims/aa', 'queue/claims/zz', 'queue/claims/aa/other']) {
+    assert.throws(() => forge.createRef(ref, H));
+    assert.throws(() => forge.read(ref));
+  }
+  assert.throws(() => forge.fastForward(refName(TASK.id), H));
+  assert.throws(() => forge.commit('{}', 'branch', H));
+  assert.equal(f.calls.length, 0);
+});
+
+test('commit reply cannot substitute project, message, tree or parent', () => {
+  for (const change of [r => ({ ...r, project: { ...PROJECT, id: 102 } }), r => ({ ...r, message: 'different' }),
+    r => ({ ...r, tree: 'c'.repeat(40) }), r => ({ ...r, parents: ['d'.repeat(40)] })]) {
+    const f = fixture(), forge = f.forge();
+    f.transform = (m, _q, r) => m === 'createCommit' ? change(r) : r;
+    assert.equal(claim({ tasks: [TASK], lane: 'mac-brain', forge }).ok, false);
+    assert.equal(f.calls.filter(([m]) => m === 'createRef').length, 0);
+  }
+});

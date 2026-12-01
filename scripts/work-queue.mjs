@@ -69,6 +69,7 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import { gitLabIssueSource } from "./lib/gitlab-issue-url.mjs";
 import JobState from "./mac/local-brain/job-state.mjs";
 
 const REPO = process.env.SIGNALGRID_REPO ?? "DanFashauer/SignalGrid-Review-Hub";
@@ -468,8 +469,8 @@ export function inspectGitLabIssueIntake(issues, project) {
       || issue.labels.some((label) => typeof label !== "string" || !label.trim())) {
       return { ok: false, why: "invalid or duplicate GitLab issue in the snapshot" };
     }
-    const source = `${url}/-/issues/${iid}`;
-    if (issue.project_id !== id || (issue.web_url !== source && issue.web_url !== `${url}/issues/${iid}`)) {
+    const source = gitLabIssueSource(url, iid, issue.web_url);
+    if (issue.project_id !== id || source === null) {
       return { ok: false, why: "GitLab issue row does not match the selected project and issue IID" };
     }
     seen.add(iid);
@@ -785,10 +786,28 @@ function selfTest() {
     check("GitLab intake accepts the legacy issue URL and emits the canonical current URL",
       inspect([issue(2, ["cloud:build"], { web_url: `${project.url}/issues/2` })])
         ?.candidates[0]?.source === `${project.url}/-/issues/2`);
+    check("GitLab intake accepts the native work-item issue URL and preserves its source",
+      inspect([issue(2, ["cloud:build"], { web_url: `${project.url}/-/work_items/2` })])
+        ?.candidates?.[0]?.source === `${project.url}/-/work_items/2`);
+    const nativeExcluded = inspect([
+      issue(4, ["cloud:build"], { web_url: `${project.url}/-/work_items/4`, confidential: true }),
+      issue(5, ["cloud:build"], { web_url: `${project.url}/-/work_items/5`, state: "closed" }),
+      issue(6, ["cloud:build"], { web_url: `${project.url}/-/work_items/6`, issue_type: "task" }),
+      issue(2, ["cloud:build"]),
+    ]);
+    check("confidential, closed and non-issue native work items do not suppress an eligible issue or become leads",
+      nativeExcluded?.ok === true && JSON.stringify(nativeExcluded.candidates) === JSON.stringify([
+        { iid: 2, signal: "cloud:build", source: `${project.url}/-/issues/2` },
+      ]));
     check("GitLab intake rejects foreign project and wrong issue URL before returning any leads",
       [issue(2, ["cloud:build"], { project_id: 102 }), issue(2, ["cloud:build"], { web_url: `${project.url}/-/issues/22` }),
         issue(2, ["cloud:build"], { web_url: "https://gitlab.com/other/hub/-/issues/2" }),
-        issue(2, ["cloud:build"], { web_url: `${project.url}/-/issues/2?redirect=elsewhere` })]
+        issue(2, ["cloud:build"], { web_url: `${project.url}/-/issues/2?redirect=elsewhere` }),
+        issue(2, ["cloud:build"], { web_url: `${project.url}/-/work_items/2`, project_id: 102 }),
+        issue(2, ["cloud:build"], { web_url: `${project.url}/-/work_items/22` }),
+        issue(2, ["cloud:build"], { web_url: "https://gitlab.com/other/hub/-/work_items/2" }),
+        issue(2, ["cloud:build"], { web_url: `${project.url}/-/work_items/2?view=other` }),
+        issue(2, ["cloud:build"], { web_url: `${project.url}/-/work_items/2#other` })]
         .every((row) => inspect([rows[0], row])?.ok === false));
     check("GitLab intake refuses duplicates and malformed labels, state, visibility, or IID",
       [[rows[0], rows[0]], [issue(2, ["cloud:build", null])],

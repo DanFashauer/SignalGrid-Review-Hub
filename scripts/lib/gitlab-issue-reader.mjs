@@ -20,6 +20,7 @@
  * runGitLabNext already catches these errors and returns its normal hand/refusal.
  */
 import { types } from "node:util";
+import { gitLabIssueSource } from "./gitlab-issue-url.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const MAX_BODY_BYTES = 1 << 20;
@@ -92,7 +93,7 @@ export function createGitLabIssueReader(options) {
     need(fields(request, ["projectId", "iid"]) && request.projectId === selected.id && id(request.iid), "invalid_issue_request");
     const issue = read(`${prefix}/issues/${request.iid}`);
     need(id(issue.id) && issue.iid === request.iid && issue.project_id === selected.id
-      && [ `${selected.url}/-/issues/${request.iid}`, `${selected.url}/issues/${request.iid}` ].includes(issue.web_url), "issue_identity_mismatch");
+      && gitLabIssueSource(selected.url, request.iid, issue.web_url) !== null, "issue_identity_mismatch");
     need(["opened", "closed"].includes(issue.state) && text(issue.issue_type) && typeof issue.confidential === "boolean"
       && Array.isArray(issue.labels) && issue.labels.every(text) && text(issue.title)
       && (issue.description === null || typeof issue.description === "string") && timestamp(issue.updated_at)

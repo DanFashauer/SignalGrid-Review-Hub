@@ -58,7 +58,7 @@ test("factory configuration cannot create a default transport or trust an authen
   const f = fixture();
   for (const changes of [{ get: undefined }, { authenticated: true }, { head: "a".repeat(39) }, { head: HEAD.toUpperCase() },
     { project: { ...PROJECT, id: "101" } }, { project: { ...PROJECT, url: "https://gitlab.com.attacker.invalid/g/h" } },
-    { project: { ...PROJECT, url: "https://user:secret@gitlab.com/reader-fixtures/hub" } },
+    { project: { ...PROJECT, url: "https://fixture-user@gitlab.com/reader-fixtures/hub" } },
     { project: { ...PROJECT, url: PROJECT.url + "/" } }, { base: "../other" }, { base: "refs/heads/main" }]) {
     outcome(() => reader(f, changes), "refused");
   }
@@ -144,4 +144,26 @@ test("the legacy native issue URL and encoded branch display URL stay compatible
   const f = fixture(); f.issue.web_url = `${PROJECT.url}/issues/7`;
   f.branch.web_url = `${PROJECT.url}/-/tree/${encodeURIComponent(BASE)}`;
   const r = reader(f); assert.deepEqual(readIssue(r), f.issue); assert.deepEqual(readBase(r), f.branch);
+});
+
+test("native work-item issue URLs retain privacy fields and use the unchanged issues REST endpoint", () => {
+  for (const confidential of [false, true]) {
+    const f = fixture();
+    f.issue.web_url = `${PROJECT.url}/-/work_items/7`;
+    f.issue.confidential = confidential;
+    assert.deepEqual(readIssue(reader(f)), f.issue);
+    assert.deepEqual(f.calls, [{ method: "GET", url: ISSUE_URL, redirect: "error" }]);
+  }
+});
+
+for (const [label, webUrl] of [
+  ["wrong IID", `${PROJECT.url}/-/work_items/8`],
+  ["foreign project", "https://gitlab.com/other/hub/-/work_items/7"],
+  ["foreign host", "https://example.invalid/reader-fixtures/hub/-/work_items/7"],
+  ["query", `${PROJECT.url}/-/work_items/7?view=other`],
+  ["fragment", `${PROJECT.url}/-/work_items/7#other`],
+  ["noncanonical IID", `${PROJECT.url}/-/work_items/07`],
+]) test(`native work-item URL with ${label} remains refused`, () => {
+  const f = fixture(); f.issue.web_url = webUrl;
+  outcome(() => readIssue(reader(f)), "refused");
 });

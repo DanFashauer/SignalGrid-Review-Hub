@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+let implementation;
+try { implementation = await import("../../../lib/gitlab-issue-reader.mjs"); }
+catch (error) { if (error.code !== "ERR_MODULE_NOT_FOUND") throw error; }
+const PROJECT = { id: 101, url: "https://gitlab.com/reader-fixtures/hub" };
+const BASE = "release/fixture", HEAD = "a".repeat(40);
+const ISSUE_URL = "https://gitlab.com/api/v4/projects/101/issues/7";
+const BASE_URL = "https://gitlab.com/api/v4/projects/101/repository/branches/release%2Ffixture";
+const copy = (v) => JSON.parse(JSON.stringify(v));
+function fixture() {
+  const issue = { id: 701, iid: 7, project_id: 101, web_url: `${PROJECT.url}/-/issues/7`, issue_type: "issue",
+    state: "opened", confidential: false, labels: ["brain:ready"], title: "Public fixture",
+    description: "Fixture instructions.\nPreserve this text.", updated_at: "2026-12-01T12:00:00.000Z" };
+  const branch = { name: BASE, protected: true, commit: { id: HEAD }, web_url: `${PROJECT.url}/-/tree/${BASE}` };
+  const calls = [];
+  const get = (request) => {
+    calls.push(request);
+    return { status: 200, url: request.url, body: JSON.stringify(request.url === ISSUE_URL ? issue : branch) };
+  };
+  return { issue, branch, calls, get };
+}
+function reader(f, changes = {}) {
+  assert.equal(typeof implementation?.createGitLabIssueReader, "function", "the read-only issue transport core must exist");
+  return implementation.createGitLabIssueReader({ project: PROJECT, base: BASE, head: HEAD, get: f.get, ...changes });
+}
+const readIssue = (r) => r.readIssue({ projectId: 101, iid: 7 });
+const readBase = (r) => r.readBase({ projectId: 101, branch: BASE });
+function outcome(action, expected, code) {
+  assert.throws(action, (error) => error.name === "GitLabIssueReadError" && error.outcome === expected
+    && (!code || error.code === code));
+}
+
+test("the reader returns the native issue and protected pinned branch through fixed GET endpoints", () => {
+  const f = fixture(), r = reader(f);
+  assert.deepEqual(readIssue(r), f.issue); assert.deepEqual(readBase(r), f.branch);
+  assert.deepEqual(f.calls, [
+    { method: "GET", url: ISSUE_URL, redirect: "error" },
+    { method: "GET", url: BASE_URL, redirect: "error" },
+  ]);
+  assert.ok(f.calls.every(Object.isFrozen));
+  assert.deepEqual(Object.keys(r).sort(), ["readBase", "readIssue"]);
+  assert.ok(Object.isFrozen(r));
+});
+
+test("each read is fresh, keeps native privacy/closed/moved fields and changes no supplied records", () => {
+  const f = fixture(), before = copy(f.issue), r = reader(f);
+  const first = readIssue(r); first.labels.push("caller-change");
+  assert.deepEqual(f.issue, before);
+  f.issue.confidential = true; f.issue.state = "closed"; f.issue.moved_to_id = 800;
+  const second = readIssue(r);
+  assert.equal(second.confidential, true); assert.equal(second.state, "closed"); assert.equal(second.moved_to_id, 800);
+  assert.deepEqual(second.labels, ["brain:ready"]); assert.equal(f.calls.length, 2);
+});
+
+test("factory configuration cannot create a default transport or trust an authentication flag", () => {
+  const f = fixture();
+  for (const changes of [{ get: undefined }, { authenticated: true }, { head: "a".repeat(39) }, { head: HEAD.toUpperCase() },
+    { project: { ...PROJECT, id: "101" } }, { project: { ...PROJECT, url: "https://gitlab.com.attacker.invalid/g/h" } },
+    { project: { ...PROJECT, url: "https://user:secret@gitlab.com/reader-fixtures/hub" } },
+    { project: { ...PROJECT, url: PROJECT.url + "/" } }, { base: "../other" }, { base: "refs/heads/main" }]) {
+    outcome(() => reader(f, changes), "refused");
+  }
+  assert.equal(f.calls.length, 0);
+});
+
+test("wrong project, branch, IID or extra request options are refused before transport", () => {
+  const f = fixture(), r = reader(f);
+  for (const request of [{ projectId: 102, iid: 7 }, { projectId: 101, iid: "7" }, { projectId: 101, iid: 0 },
+    { projectId: 101, iid: 7, url: "https://example.invalid" }, { projectId: 101, iid: 7, method: "POST" }]) {
+    outcome(() => r.readIssue(request), "refused");
+  }
+  for (const request of [{ projectId: 102, branch: BASE }, { projectId: 101, branch: "main" },
+    { projectId: 101, branch: BASE, token: "fixture-token" }]) outcome(() => r.readBase(request), "refused");
+  assert.equal(f.calls.length, 0);
+});
+
+for (const [label, response, expected] of [
+  ["not visible", { status: 404 }, "not_found"],
+  ["unauthorized", { status: 401 }, "unknown"],
+  ["forbidden", { status: 403 }, "unknown"],
+  ["rate limit", { status: 429 }, "unknown"],
+  ["server unavailable", { status: 503 }, "unknown"],
+  ["redirect", { status: 302 }, "refused"],
+  ["unexpected created", { status: 201 }, "refused"],
+]) test(`HTTP ${label} stays a distinct non-success without disclosing response content`, () => {
+  const f = fixture(), secret = "fixture-sensitive-response";
+  const r = reader(f, { get: ({ url }) => ({ url, body: secret, ...response }) });
+  outcome(() => readIssue(r), expected);
+  try { readIssue(r); } catch (error) { assert.ok(!JSON.stringify(error).includes(secret)); assert.ok(!error.message.includes(secret)); }
+});
+
+test("transport errors, promises and malformed envelopes remain unknown without exposing transport errors", () => {
+  const f = fixture(), secret = "fixture-sensitive-error";
+  for (const get of [() => { throw new Error(secret); }, () => Promise.resolve({}), () => null,
+    () => ({ status: "200", url: ISSUE_URL, body: "{}" })]) {
+    const r = reader(f, { get }); outcome(() => readIssue(r), "unknown");
+    try { readIssue(r); } catch (error) { assert.ok(!error.message.includes(secret)); }
+  }
+});
+
+test("an accidentally rejected asynchronous reply cannot leak its transport error as an unhandled rejection", async () => {
+  const f = fixture();
+  const r = reader(f, { get: () => Promise.reject(new Error("fixture-sensitive-async-error")) });
+  outcome(() => readIssue(r), "unknown");
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
+test("redirected, foreign or query-altered final endpoints are refused", () => {
+  const f = fixture();
+  for (const url of [ISSUE_URL + "?other=1", ISSUE_URL.replace("/101/", "/102/"),
+    ISSUE_URL.replace("gitlab.com", "example.invalid")]) {
+    outcome(() => readIssue(reader(f, { get: () => ({ status: 200, url, body: JSON.stringify(f.issue) }) })), "refused");
+  }
+});
+
+for (const [label, change] of [
+  ["project", x => { x.project_id++; }], ["IID", x => { x.iid++; }], ["missing ID", x => { delete x.id; }],
+  ["URL", x => { x.web_url += "?redirect=1"; }], ["visibility", x => { delete x.confidential; }],
+  ["state", x => { x.state = "open"; }], ["labels", x => { x.labels = [null]; }],
+  ["title", x => { x.title = null; }], ["description", x => { x.description = {}; }],
+  ["revision", x => { x.updated_at = "2026-02-30T12:00:00.000Z"; }], ["moved ID", x => { x.moved_to_id = "800"; }],
+]) test(`native issue ${label} inconsistency is refused`, () => {
+  const f = fixture(); change(f.issue); outcome(() => readIssue(reader(f)), "refused");
+});
+
+for (const [label, change] of [
+  ["name", x => { x.name = "other"; }], ["unprotected", x => { x.protected = false; }],
+  ["unknown protection", x => { delete x.protected; }], ["changed head", x => { x.commit.id = "b".repeat(40); }],
+  ["short head", x => { x.commit.id = HEAD.slice(0, 8); }], ["foreign URL", x => { x.web_url = "https://gitlab.com/other/hub/-/tree/main"; }],
+]) test(`native branch ${label} cannot stand in for the protected pinned base`, () => {
+  const f = fixture(); change(f.branch); outcome(() => readBase(reader(f)), "refused");
+});
+
+test("raw JSON text is required; invalid, partial, scalar and oversized bodies are refused", () => {
+  const f = fixture();
+  for (const body of ["{", "null", "[]", "true", JSON.stringify(f.issue).slice(0, -1), f.issue, " ".repeat((1 << 20) + 1)]) {
+    outcome(() => readIssue(reader(f, { get: ({ url }) => ({ status: 200, url, body }) })), "refused");
+  }
+});
+
+test("the legacy native issue URL and encoded branch display URL stay compatible", () => {
+  const f = fixture(); f.issue.web_url = `${PROJECT.url}/issues/7`;
+  f.branch.web_url = `${PROJECT.url}/-/tree/${encodeURIComponent(BASE)}`;
+  const r = reader(f); assert.deepEqual(readIssue(r), f.issue); assert.deepEqual(readBase(r), f.branch);
+});

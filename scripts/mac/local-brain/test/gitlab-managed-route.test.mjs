@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as runner from "../route-runner.mjs";
 import { loadRoutingTable } from "../../../lib/task-route.mjs";
+import { createGitLabIssueReader } from "../../../lib/gitlab-issue-reader.mjs";
 import { refName } from "../../../work-queue.mjs";
 import { controlledRoute } from "./route-runner-fixture.mjs";
 
@@ -80,9 +81,15 @@ function fixture({ stopAfterDecision = true } = {}) {
   const options = controlledRoute({ tasks: [task], scope: "docs", table: loadRoutingTable(), head: startingHead,
     executors,
   }, { forge, beforeUnit: (request, evidence) => !stopAfterDecision || request.planning || request.unit === "decision" ? evidence : null });
+  const api = `https://gitlab.com/api/v4/projects/${project.id}`;
+  const reader = createGitLabIssueReader({ project, base, head: startingHead, get: ({ url }) => {
+    if (url === `${api}/issues/${issue.iid}`) return { status: 200, url, body: JSON.stringify(issue) };
+    assert.equal(url, `${api}/repository/branches/${base}`);
+    return { status: 200, url, body: JSON.stringify({ name: base, commit: { id: refs.get(mainRef) },
+      protected: true, web_url: `${project.url}/-/tree/${base}` }) };
+  } });
   delete options.tasks;
-  return { issue, task, refs, called, options: { ...options, project, base, task, readIssue: () => issue,
-    readBase: () => ({ name: base, commit: { id: refs.get(mainRef) }, protected: true }),
+  return { issue, task, refs, called, options: { ...options, project, base, task, ...reader,
     fit: () => ({ fits: true, why: "fixture fit" }), localLlmAvailable: true } };
 }
 

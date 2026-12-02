@@ -162,8 +162,6 @@ run --filter @workspace/api-server run build >/tmp/sgval_apibuild.log 2>&1 \
 # CLAUDE.md tells that reader to compare M against 0. So: provide the store when
 # Docker can, and when it cannot, SKIP the proof loudly with the reason — never
 # silently, and never counted as passed.
-REDIS_CONTAINER=sgval-redis
-REDIS_PORT=6381   # not 6379/6380: leaves a local Redis and docker-verify's alone
 SKIPPED=0; skipped_gates=""
 skip() { printf "  \033[33mSKIP\033[0m  %s  (%s)\n" "$1" "$2"; SKIPPED=$((SKIPPED+1)); skipped_gates="$skipped_gates $1"; }
 
@@ -208,7 +206,7 @@ echo "-- self-skipping proofs (derived, skipped unless DATABASE_URL is set):$DB_
 # but falls through after 20 tries and exported REDIS_URL regardless, so a slow
 # container yielded a URL pointing at nothing. Worse, `"$SG_ENGINE" exec redis-cli ping`
 # tests the server from INSIDE the container, while every proof connects from the
-# HOST through `-p 6381:6379` — and that port forwarding comes up strictly later
+# HOST through the published port — and that port forwarding comes up strictly later
 # than the server does. The probe could not observe what the proofs depend on.
 # That is the whole reason device-resolver saw ECONNREFUSED on 6381 while
 # enrollment-race, running later in the same suite, connected fine.
@@ -224,24 +222,37 @@ if [ -n "${REDIS_URL:-}" ]; then
   SGVAL_REDIS_URL="$REDIS_URL"
   unset REDIS_URL
   echo "-- using your REDIS_URL for proof:enrollment-race only (unset for the rest)"
-elif { . "$(dirname "$0")/scripts/lib/container-engine.sh"; sg_resolve_engine; }; then
-  "$SG_ENGINE" rm -f "$REDIS_CONTAINER" >/dev/null 2>&1
-  if "$SG_ENGINE" run -d --name "$REDIS_CONTAINER" -p "$REDIS_PORT:6379" "$SG_IMAGE_REDIS" >/dev/null 2>&1; then
-    trap '"$SG_ENGINE" rm -f "$REDIS_CONTAINER" >/dev/null 2>&1' EXIT
-    for _ in $(seq 1 20); do
-      if "$SG_ENGINE" exec "$REDIS_CONTAINER" redis-cli ping 2>/dev/null | grep -q PONG &&
-         (exec 3<>"/dev/tcp/127.0.0.1/$REDIS_PORT") 2>/dev/null; then
-        exec 3>&- 2>/dev/null
-        SGVAL_REDIS_URL="redis://127.0.0.1:$REDIS_PORT"
-        break
-      fi
-      sleep 1
-    done
-    if [ -n "$SGVAL_REDIS_URL" ]; then
-      echo "-- started $REDIS_CONTAINER on $REDIS_PORT for proof:enrollment-race"
-    else
-      echo "-- $REDIS_CONTAINER never answered on 127.0.0.1:$REDIS_PORT; enrollment-race will SKIP"
+elif [ "$SIM_ONLY" != "--sim-only" ] && { . "$(dirname "$0")/scripts/lib/container-engine.sh"; sg_resolve_engine; }; then
+  # Retain the new ID before starting. A failed start still needs cleanup, and
+  # an engine-assigned loopback port avoids racing another run for a fixed one.
+  if redis_container=$("$SG_ENGINE" create --publish 127.0.0.1::6379 "$SG_IMAGE_REDIS" 2>/dev/null) &&
+     [[ "$redis_container" =~ ^[0-9a-f]{64}$ ]]; then
+    trap '"$SG_ENGINE" rm -f -v "$redis_container" >/dev/null 2>&1 || {
+      echo "ERROR: could not remove disposable Redis container $redis_container" >&2
+      exit 1
+    }' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    if "$SG_ENGINE" start "$redis_container" >/dev/null 2>&1 &&
+       redis_binding=$("$SG_ENGINE" port "$redis_container" 6379/tcp 2>/dev/null) &&
+       [[ "$redis_binding" =~ ^127[.]0[.]0[.]1:([1-9][0-9]{0,4})$ ]] &&
+       [ "${BASH_REMATCH[1]}" -le 65535 ]; then
+      redis_port=${BASH_REMATCH[1]}
+      for _ in $(seq 1 20); do
+        if "$SG_ENGINE" exec "$redis_container" redis-cli ping 2>/dev/null | grep -qx PONG &&
+           (exec 3<>"/dev/tcp/127.0.0.1/$redis_port") 2>/dev/null; then
+          SGVAL_REDIS_URL="redis://$redis_binding"
+          echo "-- disposable Redis ready on $redis_binding for proof:enrollment-race"
+          break
+        fi
+        sleep 1
+      done
     fi
+  fi
+  if [ -z "$SGVAL_REDIS_URL" ]; then
+    echo "-- disposable Redis unavailable; enrollment-race will SKIP"
   fi
 fi
 

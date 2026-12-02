@@ -12,6 +12,46 @@ assert.ok(start >= 0 && end > start, 'the real native setup block must be select
 const excerpt = harness.slice(start, end);
 const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
 
+test('Mac validation retains separate logs for each run and each gate', t => {
+  const root = mkdtempSync(join(tmpdir(), 'sg-validation-logs-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const setupStart = harness.indexOf('# perl-based timeout');
+  const setupEnd = harness.indexOf('# tsx needs', setupStart);
+  assert.ok(setupStart >= 0 && setupEnd > setupStart, 'select the actual logging and install block');
+  // Keep the old script's fixed logs inside this fixture when running the regression on the base.
+  const setup = harness.slice(setupStart, setupEnd).replaceAll('/tmp/sgval_', '$TMPDIR/sgval_');
+  const script = `set -uo pipefail
+node() { echo v24; }
+run() { echo "$FIXTURE_MARKER dependencies"; }
+${setup}
+gate 'proof:sample-one' sh -c 'echo "$FIXTURE_MARKER first"; exit 1'
+gate 'proof:sample_one' sh -c 'echo "$FIXTURE_MARKER second"; exit 1'
+`;
+  const run = marker => {
+    const result = spawnSync('/bin/bash', ['-c', script], {
+      encoding: 'utf8', timeout: 4000,
+      env: { PATH: '/usr/bin:/bin', TMPDIR: root, FIXTURE_MARKER: marker },
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr);
+    const paths = [...result.stdout.matchAll(/\(log: ([^\n]+)\)/g)].map(match => match[1]);
+    assert.equal(paths.length, 2, result.stdout);
+    return { paths, stdout: result.stdout };
+  };
+
+  const first = run('run-1');
+  const second = run('run-2');
+  assert.notEqual(first.paths[0], second.paths[0], 'a later invocation must not reuse an earlier log path');
+  for (const [prefix, result] of [['run-1', first], ['run-2', second]]) {
+    assert.notEqual(result.paths[0], result.paths[1], 'sanitized gate labels must not collide');
+    const directory = result.stdout.match(/^Logs: (.+)$/m)?.[1];
+    assert.ok(directory, result.stdout);
+    assert.equal(readFileSync(join(directory, 'install.log'), 'utf8'), `${prefix} dependencies\n`);
+    assert.equal(readFileSync(result.paths[0], 'utf8'), `${prefix} first\n`);
+    assert.equal(readFileSync(result.paths[1], 'utf8'), `${prefix} second\n`);
+  }
+});
+
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'sg-native-setup-'));
   const working = join(root, 'work'), shared = join(root, 'temporary'), bin = join(root, 'bin');
@@ -47,7 +87,7 @@ fi
   const isolated = excerpt.replace(/\/tmp\/sgval_([A-Za-z0-9_.-]+)/g,
     (_, name) => quote(join(shared, `sgval_${name}`)));
   const program = join(root, 'setup.sh');
-  writeFileSync(program, `set -uo pipefail\nexport FIXTURE_PARENT_PID=$$\nrun() { pnpm "$@"; }\n${isolated}\nprintf 'fixture setup completed\\n'\n`);
+  writeFileSync(program, `set -uo pipefail\nexport FIXTURE_PARENT_PID=$$\nSGVAL_LOG_DIR="$TMPDIR"\nrun() { pnpm "$@"; }\n${isolated}\nprintf 'fixture setup completed\\n'\n`);
   const calls = join(root, 'calls'), trace = join(root, 'copies');
   return {
     root, shared, working, original, calls,

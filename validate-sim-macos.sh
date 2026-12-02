@@ -45,13 +45,20 @@ run() { $PNPM "$@"; }
 # perl-based timeout (macOS has no coreutils `timeout`)
 to() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 
+SGVAL_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sgval-run.XXXXXXXX") || {
+  echo "FATAL: could not create the validation log directory" >&2
+  exit 1
+}
+printf 'Logs: %s\n' "$SGVAL_LOG_DIR"
+
 pass=0; fail=0; failed_gates=""
 gate() { # label  cmd...
   local label="$1"; shift
-  if to 200 "$@" >"/tmp/sgval_${label//[^a-zA-Z0-9]/_}.log" 2>&1; then
+  local log="$SGVAL_LOG_DIR/gate-$((pass + fail + 1))-${label//[^a-zA-Z0-9]/_}.log"
+  if to 200 "$@" >"$log" 2>&1; then
     printf "  \033[32mPASS\033[0m  %s\n" "$label"; pass=$((pass+1))
   else
-    printf "  \033[31mFAIL\033[0m  %s  (log: /tmp/sgval_%s.log)\n" "$label" "${label//[^a-zA-Z0-9]/_}"
+    printf "  \033[31mFAIL\033[0m  %s  (log: %s)\n" "$label" "$log"
     fail=$((fail+1)); failed_gates="$failed_gates $label"
   fi
 }
@@ -60,7 +67,7 @@ echo "== SignalGrid sim validation (host: $(uname -s) $(uname -m), node $(node -
 
 echo; echo "== setup =="
 echo "-- install deps"
-run install --frozen-lockfile >/tmp/sgval_install.log 2>&1 || { echo "install failed"; tail /tmp/sgval_install.log; exit 1; }
+run install --frozen-lockfile >"$SGVAL_LOG_DIR/install.log" 2>&1 || { echo "install failed"; tail "$SGVAL_LOG_DIR/install.log"; exit 1; }
 
 # tsx needs esbuild's platform binary; the workspace overrides strip it. Add the
 # matching version back for THIS RUN only.
@@ -136,7 +143,7 @@ if [ -n "$WANT" ]; then
   trap 'exit 143' TERM
   native_add_status=0
   # shellcheck disable=SC2086
-  run add -w --save-optional $WANT >/tmp/sgval_esbuild.log 2>&1 || native_add_status=$?
+  run add -w --save-optional $WANT >"$SGVAL_LOG_DIR/native-dependencies.log" 2>&1 || native_add_status=$?
   if ! restore_native_manifests; then
     trap - EXIT HUP INT TERM
     exit 1
@@ -144,15 +151,15 @@ if [ -n "$WANT" ]; then
   trap - EXIT HUP INT TERM
   rm -rf "$native_manifest_backup"
   if [ "$native_add_status" -ne 0 ]; then
-    echo "FATAL: optional platform install failed (exit $native_add_status); manifests restored; see /tmp/sgval_esbuild.log" >&2
+    echo "FATAL: optional platform install failed (exit $native_add_status); manifests restored; see $SGVAL_LOG_DIR/native-dependencies.log" >&2
     exit "$native_add_status"
   fi
   echo "   (manifests restored; binaries kept in node_modules)"
 fi
 
 echo "-- build api-server (esbuild; needed for observability + api integration test)"
-run --filter @workspace/api-server run build >/tmp/sgval_apibuild.log 2>&1 \
-  && echo "   dist built" || { echo "   api-server build FAILED"; tail /tmp/sgval_apibuild.log; exit 1; }
+run --filter @workspace/api-server run build >"$SGVAL_LOG_DIR/api-build.log" 2>&1 \
+  && echo "   dist built" || { echo "   api-server build FAILED"; tail "$SGVAL_LOG_DIR/api-build.log"; exit 1; }
 
 # -- Redis for the one proof that races a real shared store --------------------
 # proof:enrollment-race REFUSES (exit 1) without REDIS_URL rather than passing

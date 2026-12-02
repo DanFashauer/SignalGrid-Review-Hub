@@ -35,7 +35,7 @@
 import { types } from "node:util";
 
 const instances = new WeakMap();
-const SHA = /^[0-9a-f]{40}$/;
+const SHA = /^(?!0{40}$)[0-9a-f]{40}$/;
 const MAX_MESSAGE_BYTES = 1 << 20;
 const METHODS = ['readRef', 'readCommit', 'createCommit', 'createRef', 'compareAndSwapRef'];
 const exact = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value)

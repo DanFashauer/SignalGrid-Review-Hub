@@ -357,6 +357,60 @@ test('arbitrary refs, unissued commits and malformed object IDs never reach a pr
   assert.equal(f.calls.length, 0);
 });
 
+test('a zero present-ref identity is refused before any commit read', () => {
+  const f = fixture(), forge = f.forge(), zero = '0'.repeat(40);
+  f.refs.set('refs/' + refName(TASK.id), zero);
+  f.commits.set(zero, { sha: zero, tree: TREE, parents: [H], message: '{}',
+    date: new Date(f.now()).toISOString(), clock: 'server' });
+  assert.throws(() => forge.read(refName(TASK.id)), /unknown ref state/);
+  assert.deepEqual(f.calls.map(([method]) => method), ['readRef']);
+});
+
+for (const field of ['tree', 'parent']) {
+  test(`a zero ${field} input cannot reach commit creation`, () => {
+    const f = fixture(), forge = f.forge(), zero = '0'.repeat(40);
+    assert.throws(() => forge.commit('{}', field === 'tree' ? zero : TREE,
+      field === 'parent' ? zero : H), /invalid claim commit input/);
+    assert.equal(f.calls.length, 0);
+  });
+}
+
+test('a zero created-commit identity cannot be issued or read back', () => {
+  const f = fixture(), forge = f.forge(), zero = '0'.repeat(40);
+  f.transform = (method, _request, row) => {
+    if (method !== 'createCommit') return row;
+    const malformed = { ...row, sha: zero };
+    f.commits.set(zero, malformed);
+    return malformed;
+  };
+  assert.throws(() => forge.commit('{}', TREE, H), /invalid commit response/);
+  assert.deepEqual(f.calls.map(([method]) => method), ['createCommit']);
+});
+
+for (const field of ['tree', 'parents']) {
+  test(`a zero ${field} in a read commit cannot become a usable mainline`, () => {
+    const f = fixture(), forge = f.forge(), zero = '0'.repeat(40);
+    f.commits.set(H, { ...f.commits.get(H), [field]: field === 'tree' ? zero : [zero] });
+    assert.throws(() => forge.mainline(), /invalid commit response/);
+    assert.deepEqual(f.calls.map(([method]) => method), ['readRef', 'readCommit']);
+  });
+}
+
+test('a zero conflict identity is unknown while explicit absence remains a conflict', () => {
+  for (const actual of ['0'.repeat(40), null]) {
+    const f = fixture(), forge = f.forge();
+    const first = forge.commit('{}', TREE, H);
+    forge.createRef(refName(TASK.id), first);
+    const next = forge.commit('{"next":1}', TREE, first);
+    if (actual === null) f.refs.delete('refs/' + refName(TASK.id));
+    else f.refs.set('refs/' + refName(TASK.id), actual);
+    assert.throws(() => forge.fastForward(refName(TASK.id), next), error => actual === null
+      ? error.code === 'atomic ref conflict' && error.status === 422
+      : error.code === 'ambiguous ref conflict' && error.status === undefined);
+    assert.equal(f.refs.get('refs/' + refName(TASK.id)) ?? null, actual);
+  }
+});
+
 test('commit reply cannot substitute project, message, tree or parent', () => {
   for (const change of [r => ({ ...r, project: { ...PROJECT, id: 102 } }), r => ({ ...r, message: 'different' }),
     r => ({ ...r, tree: 'c'.repeat(40) }), r => ({ ...r, parents: ['d'.repeat(40)] })]) {

@@ -2,13 +2,14 @@
  * Read-only GitLab.com issue/base transport core for runGitLabNext. No default
  * network client, credentials, token handling, writes, cache or CLI is provided.
  *
- * createGitLabIssueReader({project:{id,url},base,head,get}) -> {readIssue,readBase}
+ * createGitLabIssueReader({project:{id,url},base,head,get}) -> {readProject,readIssue,readBase}
  * get is an injected, synchronous ordinary authenticated GET transport:
  *   get({method:'GET',url,redirect:'error'}) -> {status,url,body:<raw JSON text>}
  * The transport must enforce GET, disable redirects, and report the actual final
  * response URL/status/body. Authentication and transport provenance belong to the
  * existing managed caller; an object or `authenticated` flag is not authority.
  *
+ * readProject({projectId}) returns the exact project identity and visibility.
  * readIssue({projectId,iid}) returns the native issue, retaining confidential,
  * closed and moved fields for the runner's existing eligibility checks.
  * readBase({projectId,branch}) returns only the exact protected, pinned base.
@@ -86,6 +87,16 @@ export function createGitLabIssueReader(options) {
     return body;
   }
 
+  function readProject(request) {
+    need(fields(request, ["projectId"]) && request.projectId === selected.id, "invalid_project_request");
+    const project = read(prefix);
+    need(project.id === selected.id && project.web_url === selected.url
+      && project.path_with_namespace === selected.url.slice("https://gitlab.com/".length), "project_identity_mismatch");
+    need(["public", "internal", "private"].includes(project.visibility), "project_visibility_unavailable");
+    const { id, web_url, path_with_namespace, visibility } = project;
+    return { id, web_url, path_with_namespace, visibility };
+  }
+
   function readIssue(request) {
     need(fields(request, ["projectId", "iid"]) && request.projectId === selected.id && id(request.iid), "invalid_issue_request");
     const issue = read(`${prefix}/issues/${request.iid}`);
@@ -107,5 +118,5 @@ export function createGitLabIssueReader(options) {
     return branch;
   }
 
-  return Object.freeze({ readIssue, readBase });
+  return Object.freeze({ readProject, readIssue, readBase });
 }

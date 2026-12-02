@@ -7,6 +7,7 @@ try { implementation = await import("../../../lib/gitlab-issue-reader.mjs"); }
 catch (error) { if (error.code !== "ERR_MODULE_NOT_FOUND") throw error; }
 const PROJECT = { id: 101, url: "https://gitlab.com/reader-fixtures/hub" };
 const BASE = "release/fixture", HEAD = "a".repeat(40);
+const PROJECT_URL = "https://gitlab.com/api/v4/projects/101";
 const ISSUE_URL = "https://gitlab.com/api/v4/projects/101/issues/7";
 const BASE_URL = "https://gitlab.com/api/v4/projects/101/repository/branches/release%2Ffixture";
 const copy = (v) => JSON.parse(JSON.stringify(v));
@@ -15,12 +16,14 @@ function fixture() {
     state: "opened", confidential: false, labels: ["brain:ready"], title: "Public fixture",
     description: "Fixture instructions.\nPreserve this text.", updated_at: "2026-12-01T12:00:00.000Z" };
   const branch = { name: BASE, protected: true, commit: { id: HEAD }, web_url: `${PROJECT.url}/-/tree/${BASE}` };
+  const projectRow = { id: 101, web_url: PROJECT.url, path_with_namespace: "reader-fixtures/hub", visibility: "public" };
   const calls = [];
   const get = (request) => {
     calls.push(request);
-    return { status: 200, url: request.url, body: JSON.stringify(request.url === ISSUE_URL ? issue : branch) };
+    return { status: 200, url: request.url, body: JSON.stringify(request.url === PROJECT_URL ? projectRow
+      : request.url === ISSUE_URL ? issue : branch) };
   };
-  return { issue, branch, calls, get };
+  return { issue, branch, projectRow, calls, get };
 }
 function reader(f, changes = {}) {
   assert.equal(typeof implementation?.createGitLabIssueReader, "function", "the read-only issue transport core must exist");
@@ -28,6 +31,7 @@ function reader(f, changes = {}) {
 }
 const readIssue = (r) => r.readIssue({ projectId: 101, iid: 7 });
 const readBase = (r) => r.readBase({ projectId: 101, branch: BASE });
+const readProject = (r) => r.readProject({ projectId: 101 });
 function outcome(action, expected, code) {
   assert.throws(action, (error) => error.name === "GitLabIssueReadError" && error.outcome === expected
     && (!code || error.code === code));
@@ -41,7 +45,7 @@ test("the reader returns the native issue and protected pinned branch through fi
     { method: "GET", url: BASE_URL, redirect: "error" },
   ]);
   assert.ok(f.calls.every(Object.isFrozen));
-  assert.deepEqual(Object.keys(r).sort(), ["readBase", "readIssue"]);
+  assert.deepEqual(Object.keys(r).sort(), ["readBase", "readIssue", "readProject"]);
   assert.ok(Object.isFrozen(r));
 });
 
@@ -53,6 +57,20 @@ test("each read is fresh, keeps native privacy/closed/moved fields and changes n
   const second = readIssue(r);
   assert.equal(second.confidential, true); assert.equal(second.state, "closed"); assert.equal(second.moved_to_id, 800);
   assert.deepEqual(second.labels, ["brain:ready"]); assert.equal(f.calls.length, 2);
+});
+
+test("the project read carries native visibility and refuses changed identity or missing visibility", () => {
+  const f = fixture(), r = reader(f);
+  assert.deepEqual(readProject(r), f.projectRow);
+  f.projectRow.visibility = "private";
+  assert.equal(readProject(r).visibility, "private");
+  delete f.projectRow.visibility;
+  outcome(() => readProject(r), "refused", "project_visibility_unavailable");
+  f.projectRow.visibility = "public";
+  f.projectRow.path_with_namespace = "other/project";
+  outcome(() => readProject(r), "refused", "project_identity_mismatch");
+  outcome(() => r.readProject({ projectId: 102 }), "refused", "invalid_project_request");
+  assert.ok(f.calls.every(({ url }) => url === PROJECT_URL));
 });
 
 test("factory configuration cannot create a default transport or trust an authentication flag", () => {

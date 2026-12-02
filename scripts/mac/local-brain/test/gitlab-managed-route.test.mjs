@@ -19,7 +19,7 @@ const taskId = "gitlab-issue:101:7";
 const claimRef = "refs/" + refName(taskId);
 
 function fixture({ stopAfterDecision = true, advanceBaseOnClaimRead = false, advanceBaseOnCommit = false,
-  labels = ["brain:ready"] } = {}) {
+  labels = ["brain:ready"], visibility = "public" } = {}) {
   assert.equal(typeof runner.runGitLabNext, "function", "managed GitLab entry must exist");
   assert.equal(typeof gitLab?.createGitLabQueueForge, "function", "GitLab claim adapter must exist");
   let serial = 0;
@@ -53,9 +53,9 @@ function fixture({ stopAfterDecision = true, advanceBaseOnClaimRead = false, adv
     compareAndSwapRef: write,
   } });
   const issue = { id: 702, iid: 7, project_id: project.id, web_url: project.url + "/-/issues/7", issue_type: "issue",
-    state: "opened", confidential: false, labels: [...labels], updated_at: date, title: "Fixture", description: null };
+    state: "opened", confidential: false, labels: [...labels], updated_at: date, title: "Fixture", description: "Fixture instructions.\nKeep the whole body." };
   const task = { id: taskId, kind: "docs-restamp", status: "queued", priority: 1, scope: "docs", dependencies: [],
-    privacy: "public", gitLabOrigin: runner.gitLabIssueOrigin(project, issue) };
+    privacy: "public", title: issue.title, body: issue.description, gitLabOrigin: runner.gitLabIssueOrigin(project, issue) };
   const called = [];
   const executors = {
     "local-llm": (request) => {
@@ -87,14 +87,17 @@ function fixture({ stopAfterDecision = true, advanceBaseOnClaimRead = false, adv
     executors,
   }, { forge, beforeUnit: (request, evidence) => !stopAfterDecision || request.planning || request.unit === "decision" ? evidence : null });
   const api = `https://gitlab.com/api/v4/projects/${project.id}`;
-  const reader = createGitLabIssueReader({ project, base, head: startingHead, get: ({ url }) => {
+  const projectRow = { id: project.id, web_url: project.url, path_with_namespace: "route-fixtures/hub", visibility };
+  const getter = ({ url }) => {
     if (url === `${api}/issues/${issue.iid}`) return { status: 200, url, body: JSON.stringify(issue) };
+    if (url === api) return { status: 200, url, body: JSON.stringify(projectRow) };
     assert.equal(url, `${api}/repository/branches/${base}`);
     return { status: 200, url, body: JSON.stringify({ name: base, commit: { id: refs.get(mainRef) },
       protected: true, web_url: `${project.url}/-/tree/${base}` }) };
-  } });
+  };
+  const reader = createGitLabIssueReader({ project, base, head: startingHead, get: getter });
   delete options.tasks;
-  return { issue, task, refs, called, commits, options: { ...options, project, base, task, ...reader,
+  return { issue, task, refs, called, commits, projectRow, options: { ...options, project, base, task, ...reader,
     fit: () => ({ fits: true, why: "fixture fit" }), localLlmAvailable: true } };
 }
 
@@ -103,10 +106,90 @@ test("a bound GitLab issue enters the existing durable route and retains its one
   const result = runner.runGitLabNext(f.options);
   assert.equal(f.called.length, 1, JSON.stringify(result));
   assert.equal(f.called[0].source.repository, project.url);
+  assert.equal(f.called[0].task.body, f.issue.description);
   const tip = f.options.continuation.forge.read(refName(taskId));
   assert.equal(tip.sha, f.refs.get(claimRef));
   assert.equal(JSON.parse(tip.message).route.job.checkpoints[0].type, "decision");
   assert.equal(result.status, "hand");
+});
+
+test("the managed route refuses substituted issue text before fit, claim or dispatch", () => {
+  for (const field of ["body", "title"]) {
+    const f = fixture();
+    const fitted = [];
+    const result = runner.runGitLabNext({
+      ...f.options, task: { ...f.task, [field]: "substituted assignment fixture" },
+      fit: (request) => { fitted.push(request); return { fits: true, why: "fixture fit" }; },
+    });
+    assert.equal(result.status, "hand");
+    assert.equal(f.refs.has(claimRef), false);
+    assert.equal(fitted.length, 0);
+    assert.equal(f.called.length, 0);
+  }
+});
+
+const assigned = { iid: 7, kind: "docs-restamp", scope: "docs", privacy: "public", priority: 1,
+  dependencies: [], files: ["docs/example.md"], tests: [] };
+
+test("an explicitly assigned issue is prepared without starting a claim and enters the ordinary route", () => {
+  const f = fixture({ stopAfterDecision: false });
+  const { readIssue, readBase, readProject } = f.options;
+  const task = runner.prepareGitLabIssueAssignment({
+    project, base, head: startingHead, scope: "docs", assignment: assigned, readIssue, readBase, readProject,
+  });
+  assert.equal(task.id, taskId);
+  assert.equal(task.body, f.issue.description);
+  assert.equal(task.title, f.issue.title);
+  assert.deepEqual(task.files, assigned.files);
+  assert.equal(f.refs.has(claimRef), false);
+  assert.deepEqual(f.called, []);
+  const result = runner.runGitLabNext({ ...f.options, task });
+  assert.equal(result.status, "handed-to-cloud");
+  assert.equal(f.called.length, 5);
+  assert.ok(f.called.every(request => request.task.body === f.issue.description));
+});
+
+test("assignment preparation requires explicit public scope and a stable protected base", () => {
+  const f = fixture();
+  const { readIssue, readBase, readProject } = f.options;
+  const options = { project, base, head: startingHead, scope: "docs", assignment: assigned, readIssue, readBase, readProject };
+  for (const assignment of [undefined, { ...assigned, privacy: "private" }, { ...assigned, scope: "scripts" },
+    { ...assigned, files: ["../private.txt"] }, { ...assigned, dependencies: ["unsettled-fixture"] },
+    { ...assigned, sourceText: "unapproved" }]) {
+    assert.equal(runner.prepareGitLabIssueAssignment({ ...options, assignment }), null);
+  }
+  for (const issue of [{ ...f.issue, confidential: true }, { ...f.issue, description: "  " }, { ...f.issue, description: null },
+    { ...f.issue, iid: 8, web_url: project.url + "/-/issues/8" }]) {
+    assert.equal(runner.prepareGitLabIssueAssignment({ ...options, readIssue: () => issue }), null);
+  }
+  let reads = 0;
+  assert.equal(runner.prepareGitLabIssueAssignment({ ...options, readBase: (request) => ++reads === 1
+    ? readBase(request) : { name: base, protected: true, commit: { id: "e".repeat(40) } } }), null);
+  assert.equal(reads, 2);
+  assert.deepEqual(f.called, []);
+  assert.equal(f.refs.has(claimRef), false);
+});
+
+test("nonconfidential issues in private or unverified projects cannot prepare or enter the public route", () => {
+  for (const visibility of ["private", "internal", null]) {
+    const f = fixture({ visibility });
+    const options = { ...f.options, assignment: assigned };
+    assert.equal(runner.prepareGitLabIssueAssignment(options), null);
+    assert.equal(runner.runGitLabNext(options).status, "hand");
+    assert.equal(f.refs.has(claimRef), false);
+    assert.deepEqual(f.called, []);
+  }
+});
+
+test("a project visibility change inside admission refuses before dispatch", () => {
+  const f = fixture();
+  const result = runner.runGitLabNext({ ...f.options, beforeUnit: (request) => {
+    const evidence = f.options.beforeUnit(request);
+    if (!request.planning) f.projectRow.visibility = "private";
+    return evidence;
+  } });
+  assert.equal(result.status, "hand");
+  assert.deepEqual(f.called, []);
 });
 
 for (const label of ["brain:hold", "owner:hold", "owner:reserved"]) {

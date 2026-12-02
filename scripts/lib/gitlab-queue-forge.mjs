@@ -34,6 +34,7 @@
  * that this hook ran and verify the actual GitLab ref update and readback.
  */
 import { isGitLabTimestamp } from './gitlab-timestamp.mjs';
+import { types } from 'node:util';
 
 const instances = new WeakMap();
 const SHA = /^[0-9a-f]{40}$/;
@@ -91,6 +92,11 @@ export function createGitLabQueueForge({ project, base = 'main', primitives } = 
     const request = Object.freeze({ project: selected, ...args });
     try { reply = methods[method](request); }
     catch { throw new GitLabQueueForgeError(`unknown ${method} outcome`); }
+    if (types.isPromise(reply)) {
+      // Refuse the asynchronous result without leaving its transport error unhandled.
+      Promise.prototype.then.call(reply, undefined, () => {});
+      throw new GitLabQueueForgeError('asynchronous primitive response unsupported');
+    }
     need(reply !== null && typeof reply === 'object' && !Array.isArray(reply)
       && typeof reply.then !== 'function' && matchesProject(reply.project), `invalid ${method} project or response`);
     return reply;

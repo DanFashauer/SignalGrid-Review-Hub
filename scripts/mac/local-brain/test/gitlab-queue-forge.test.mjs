@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -211,6 +212,54 @@ test('only explicit ref absence is free; unknown reads stop the real queue befor
   const result = claim({ tasks: [TASK], lane: 'mac-brain', forge });
   assert.equal(result.ok, false);
   assert.equal(f.calls.filter(([m]) => m === 'createCommit').length, 0);
+});
+
+for (const method of ['readRef', 'createCommit']) {
+  for (const rejected of [false, true]) {
+    test(`${rejected ? 'rejected' : 'resolved'} asynchronous ${method} refuses without a crash, retry or ref write`, () => {
+      const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+        import { createGitLabQueueForge } from ${JSON.stringify(new URL('../../../lib/gitlab-queue-forge.mjs', import.meta.url).href)};
+        import { claim } from ${JSON.stringify(new URL('../../../work-queue.mjs', import.meta.url).href)};
+        const project = ${JSON.stringify(PROJECT)}, head = ${JSON.stringify(H)}, tree = ${JSON.stringify(TREE)};
+        const calls = [], refWrites = [];
+        const reply = (method, value) => {
+          calls.push(method);
+          if (method === ${JSON.stringify(method)}) return ${rejected
+            ? "Promise.reject(new Error('PRIVATE_ASYNC_REJECTION_CANARY'))" : 'Promise.resolve({ project, ...value })'};
+          return { project, ...value };
+        };
+        const forge = createGitLabQueueForge({ project, primitives: {
+          readRef: ({ ref }) => reply('readRef', ref === 'refs/heads/main'
+            ? { ref, state: 'present', sha: head } : { ref, state: 'absent' }),
+          readCommit: ({ sha }) => reply('readCommit', { sha, tree, parents: [], message: 'fixture base',
+            date: '2026-12-01T12:00:00.000Z', clock: 'client' }),
+          createCommit: ({ tree, parents, message }) => reply('createCommit', { sha: '1'.repeat(40), tree, parents, message,
+            date: '2026-12-01T12:00:00.000Z', clock: 'server' }),
+          createRef: (request) => { refWrites.push(request); throw new Error('unexpected fixture write'); },
+          compareAndSwapRef: (request) => { refWrites.push(request); throw new Error('unexpected fixture write'); },
+        } });
+        const result = claim({ tasks: [${JSON.stringify(TASK)}], lane: 'mac-brain', forge });
+        console.log(JSON.stringify({ result, calls, refWrites }));
+        await new Promise(setImmediate);
+      `], { encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024 });
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(child.signal, null);
+      assert.equal(child.error, undefined);
+      assert.equal(child.stderr.includes('PRIVATE_ASYNC_REJECTION_CANARY'), false);
+      const report = JSON.parse(child.stdout);
+      assert.equal(report.result.ok, false);
+      assert.equal(report.calls.filter(call => call === method).length, 1);
+      assert.deepEqual(report.refWrites, []);
+    });
+  }
+}
+
+test('an asynchronous primitive result raises a fixed typed error without race authority', () => {
+  const f = fixture();
+  f.primitives.readRef = () => Promise.resolve({});
+  const forge = f.forge();
+  assert.throws(() => forge.read(refName(TASK.id)), error => error instanceof implementation.GitLabQueueForgeError
+    && error.code === 'asynchronous primitive response unsupported' && error.status === undefined && error.cause === undefined);
 });
 
 test('foreign project, wrong ref, unknown state and incomplete commit reads cannot become absence', () => {

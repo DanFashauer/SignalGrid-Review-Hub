@@ -120,7 +120,7 @@ export function createGitLabQueueForge({ project, base = 'main', primitives } = 
   function commitValue(r, expectedSha, requireClock) {
     need(exact(r, ['project', 'sha', 'tree', 'parents', 'message', 'date', 'clock'])
       && oid(r.sha) && (expectedSha === undefined || r.sha === expectedSha) && oid(r.tree)
-      && Array.isArray(r.parents) && r.parents.length <= 2 && r.parents.every(oid)
+      && Array.isArray(r.parents) && r.parents.every(oid)
       && typeof r.message === 'string' && Buffer.byteLength(r.message) <= MAX_MESSAGE_BYTES,
     'invalid commit response');
     timeValue(r.date);

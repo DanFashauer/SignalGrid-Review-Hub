@@ -180,6 +180,28 @@ test('the existing queue claims, records reviews and completes with exact projec
     r.ref === 'refs/heads/main' || r.ref === 'refs/' + refName(TASK.id)));
 });
 
+test('a normal claim accepts an octopus-merge base but creates a single-parent claim commit', () => {
+  const f = fixture(), forge = f.forge();
+  f.commits.get(H).parents = ['c', 'd', 'e'].map(value => value.repeat(40));
+  const result = claim({ tasks: [TASK], lane: 'mac-brain', forge, now: f.now() });
+  assert.equal(result.ok, true, result.why);
+  const stored = f.commits.get(result.claimSha);
+  assert.deepEqual(stored.parents, [H]);
+  assert.equal(stored.tree, TREE);
+  assert.equal(f.refs.get('refs/' + refName(TASK.id)), result.claimSha);
+  assert.equal(f.calls.filter(([method]) => method === 'createRef').length, 1);
+  assert.equal(forge.read(refName(TASK.id)).sha, result.claimSha);
+});
+
+test('mainline reads still reject malformed parent collections or parent IDs', () => {
+  for (const parents of [null, H, { 0: H, length: 1 }, [H, 'c'.repeat(40), 'not-an-object-id']]) {
+    const f = fixture(), forge = f.forge();
+    f.commits.get(H).parents = parents;
+    assert.throws(() => forge.mainline(), /invalid commit response/);
+    assert.deepEqual(f.calls.map(([method]) => method), ['readRef', 'readCommit']);
+  }
+});
+
 test('GitLab records and reclaims an existing claim without copying the new mainline tree', () => {
   const f = fixture();
   f.parentTreeOnly = true;
@@ -413,7 +435,9 @@ test('a zero conflict identity is unknown while explicit absence remains a confl
 
 test('commit reply cannot substitute project, message, tree or parent', () => {
   for (const change of [r => ({ ...r, project: { ...PROJECT, id: 102 } }), r => ({ ...r, message: 'different' }),
-    r => ({ ...r, tree: 'c'.repeat(40) }), r => ({ ...r, parents: ['d'.repeat(40)] })]) {
+    r => ({ ...r, tree: 'c'.repeat(40) }), r => ({ ...r, parents: ['d'.repeat(40)] }),
+    r => ({ ...r, parents: [] }), r => ({ ...r, parents: [H, 'c'.repeat(40)] }),
+    r => ({ ...r, parents: [H, 'c'.repeat(40), 'd'.repeat(40)] })]) {
     const f = fixture(), forge = f.forge();
     f.transform = (m, _q, r) => m === 'createCommit' ? change(r) : r;
     assert.equal(claim({ tasks: [TASK], lane: 'mac-brain', forge }).ok, false);

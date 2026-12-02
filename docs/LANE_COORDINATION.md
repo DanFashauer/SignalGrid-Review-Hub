@@ -490,6 +490,8 @@ The queue adapter requires a qualified driver for server-assigned claim time, at
 
 The Mac can independently check the advertised Git commits for named branches with `readGitLabGitHeads` and the selected deploy key. Supply the trusted GitLab known-hosts file. The Git reader only accepts complete results for the selected branch refs. Use `createGitLabIssueReader` for exact project-bound issue and protected-base metadata through the managed caller's authenticated GET transport. It verifies the pinned base and treats an inaccessible or missing issue as unresolved. Claim and publication authority stay in the existing managed caller.
 
+Use `readGitLabGitClaim` with the same deploy key and known-hosts file to check the advertised claim ref for a single bound task. A successful read returns that exact ref and its commit SHA. A missing, hidden or unreadable advertisement leaves the claim unresolved. The caller needs separate evidence of claim absence before creating a claim, as well as the existing server-clock and update evidence.
+
 Not yet shown when this note was written:
 - Three ordinary tasks did not end in a PR. #2476 failed before coding. #2479 stopped before coding at the hold readback. #2481 built and qualified, but its artifact privacy review refused publication, and no RESULT or RELEASE had followed for it yet.
 - Two earlier automatic builds were genuinely published and landed with public journals (#2465 and #2472). What is still unproved is a fresh, FULLY AUTOMATIC completion of the whole route described here, from issue to landing with journals, with no manual step anywhere.

@@ -18,7 +18,8 @@ const date = "2026-12-01T12:00:00.000Z";
 const taskId = "gitlab-issue:101:7";
 const claimRef = "refs/" + refName(taskId);
 
-function fixture({ stopAfterDecision = true, advanceBaseOnClaimRead = false, advanceBaseOnCommit = false } = {}) {
+function fixture({ stopAfterDecision = true, advanceBaseOnClaimRead = false, advanceBaseOnCommit = false,
+  labels = ["brain:ready"] } = {}) {
   assert.equal(typeof runner.runGitLabNext, "function", "managed GitLab entry must exist");
   assert.equal(typeof gitLab?.createGitLabQueueForge, "function", "GitLab claim adapter must exist");
   let serial = 0;
@@ -52,7 +53,7 @@ function fixture({ stopAfterDecision = true, advanceBaseOnClaimRead = false, adv
     compareAndSwapRef: write,
   } });
   const issue = { id: 702, iid: 7, project_id: project.id, web_url: project.url + "/-/issues/7", issue_type: "issue",
-    state: "opened", confidential: false, labels: ["brain:ready"], updated_at: date, title: "Fixture", description: null };
+    state: "opened", confidential: false, labels: [...labels], updated_at: date, title: "Fixture", description: null };
   const task = { id: taskId, kind: "docs-restamp", status: "queued", priority: 1, scope: "docs", dependencies: [],
     privacy: "public", gitLabOrigin: runner.gitLabIssueOrigin(project, issue) };
   const called = [];
@@ -107,6 +108,34 @@ test("a bound GitLab issue enters the existing durable route and retains its one
   assert.equal(JSON.parse(tip.message).route.job.checkpoints[0].type, "decision");
   assert.equal(result.status, "hand");
 });
+
+for (const label of ["brain:hold", "owner:hold", "owner:reserved"]) {
+  test(`a ready GitLab issue marked ${label} creates no claim and dispatches nothing`, () => {
+    const f = fixture({ labels: ["brain:ready", label] });
+    const initialSize = f.commits.size;
+    const result = runner.runGitLabNext(f.options);
+    assert.equal(f.called.length, 0, "a hold or reservation must prevent executor dispatch");
+    assert.equal(f.refs.has(claimRef), false, "a held issue must not acquire a claim ref");
+    assert.equal(f.commits.size, initialSize, "refusal must precede claim commit issuance");
+    assert.equal(result.status, "hand");
+  });
+
+  test(`a GitLab issue marked ${label} during admission creates no claim and dispatches nothing`, () => {
+    const f = fixture();
+    const initialSize = f.commits.size;
+    let observations = 0;
+    const result = runner.runGitLabNext({ ...f.options, beforeUnit: (request) => {
+      const evidence = f.options.beforeUnit(request);
+      if (++observations === 1) f.issue.labels.push(label);
+      return evidence;
+    } });
+    assert.equal(observations, 1, "the label changes in the actual admission callback");
+    assert.equal(f.called.length, 0);
+    assert.equal(f.refs.has(claimRef), false);
+    assert.equal(f.commits.size, initialSize);
+    assert.equal(result.status, "hand");
+  });
+}
 
 test("stale or confidential issues, an unauthorized scope, and a missing GitLab forge create no claim", () => {
   const variants = [

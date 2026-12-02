@@ -699,6 +699,7 @@ export function gitLabIssueOrigin(project, issue) {
   if (!inspectGitLabIssueIntake([issue], project).ok || issue.state !== "opened" || issue.issue_type !== "issue"
     || issue.confidential || issue.moved_to_id != null || !issue.labels.includes("brain:ready")
     || issue.labels.includes("cloud:build") || issue.labels.includes("brain:attempt-3")
+    || issue.labels.some(label => ["brain:hold", "owner:hold", "owner:reserved"].includes(label))
     || !Number.isSafeInteger(issue.id) || issue.id < 1 || typeof issue.title !== "string"
     || !(issue.description === null || typeof issue.description === "string")
     || !isGitLabTimestamp(issue.updated_at)) return null;

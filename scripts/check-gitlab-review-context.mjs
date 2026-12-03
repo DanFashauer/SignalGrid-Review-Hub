@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
 import { scrubProcessGitEnv } from "./lib/scratch-git.mjs";
+import { auditGitLabScheduledRegistry } from "./check-scheduled-routines.mjs";
 
 const targetBranch = "SignalGrid_Alpha";
 const oid = /^(?!0{40}$)[0-9a-f]{40}$/;
@@ -15,7 +16,25 @@ function refusal(reason) {
   return 1;
 }
 
-function main(env) {
+function checkScheduledRegistry(headSha, git, env) {
+  function read(relativePath) {
+    const blob = git("show", `${headSha}:${relativePath}`);
+    if (blob.status !== 0) throw new Error(`cannot read ${relativePath} at the selected commit`);
+    return blob.stdout;
+  }
+  const listed = git("ls-tree", "-r", "--name-only", "-z", headSha, "--", "artifacts/agent-heartbeats/");
+  if (listed.status !== 0) throw new Error("cannot enumerate the committed heartbeat directory");
+  const paths = listed.stdout.split("\0").filter(path => /^artifacts\/agent-heartbeats\/[^/]+\.json$/.test(path));
+  const heartbeats = Object.fromEntries(paths.map(path => [path, read(path)]));
+  const registry = JSON.parse(read("docs/agent/scheduled-routines.json"));
+  const rosterText = read("docs/agent/org-roster.json");
+  const result = auditGitLabScheduledRegistry(registry, heartbeats, rosterText, read, env);
+  if (result.fatal.length) throw new Error(result.fatal.join("\n"));
+  return { status: "checked", declaredRoutines: registry.routines.length, heartbeats: paths.length,
+    outstandingAudits: result.outstandingAudits, reported: result.reported };
+}
+
+function main(env, { scheduledRegistry = false } = {}) {
   const {
     CI_PROJECT_ID: projectId,
     CI_PIPELINE_ID: pipelineId,
@@ -52,17 +71,29 @@ function main(env) {
   const ancestry = git("merge-base", "--is-ancestor", diffBaseSha, headSha);
   if (ancestry.status !== 0) return refusal("the selected diff base is unavailable or is not an ancestor of HEAD");
 
-  console.log(JSON.stringify({ scope: "gitlab_review_context", projectId, pipelineId, mergeRequestIid,
-    headSha, diffBaseSha, targetBranch, legacyGitHubRetirement: "not_evaluated", authority: false }));
+  const evidence = { scope: "gitlab_review_context", projectId, pipelineId, mergeRequestIid,
+    headSha, diffBaseSha, targetBranch, legacyGitHubRetirement: "not_evaluated", authority: false };
+  if (scheduledRegistry) {
+    try {
+      evidence.scheduledRegistry = checkScheduledRegistry(headSha, git, env);
+    } catch (error) {
+      console.error(`GitLab scheduled-registry validation failed: ${error.message}`);
+      return 1;
+    }
+  }
+  console.log(JSON.stringify(evidence));
   return 0;
 }
 
 if (isMainModule(process.argv[1], import.meta.url)) {
-  if (process.argv.includes("--self-test")) {
+  const args = process.argv.slice(2);
+  if (args.length === 1 && args[0] === "--self-test") {
     const testFile = fileURLToPath(new URL("./mac/local-brain/test/gitlab-review-context.test.mjs", import.meta.url));
     const result = spawnSync(process.execPath, ["--test", testFile], { stdio: "inherit", timeout: 30_000 });
     process.exitCode = result.status ?? 1;
+  } else if (args.length === 0 || (args.length === 1 && args[0] === "--scheduled-registry")) {
+    process.exitCode = main(process.env, { scheduledRegistry: args.length === 1 });
   } else {
-    process.exitCode = main(process.env);
+    process.exitCode = refusal("unsupported review arguments");
   }
 }

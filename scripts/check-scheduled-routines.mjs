@@ -82,6 +82,7 @@ import { clockVerdictsBlock } from "./lib/clock-gate-scope.mjs";
 const REGISTRY = "docs/agent/scheduled-routines.json";
 const HEARTBEATS_DIR = "artifacts/agent-heartbeats";
 const ROSTER = "docs/agent/org-roster.json";
+const OUTSIDE_GITLAB_REVIEW = Symbol("original GitHub retirement audit");
 
 /** A heartbeat may run a few minutes ahead of this clock (two hosts); further is a broken clock. */
 const FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -150,7 +151,7 @@ export function parseInstaller(text) {
   };
 }
 
-export function auditScheduledRoutines(registry, heartbeats, rosterText, listHeads = defaultListHeads, readInstaller = defaultReadInstaller) {
+export function auditScheduledRoutines(registry, heartbeats, rosterText, listHeads = listRetiredHeads, readInstaller = defaultReadInstaller) {
   const fatal = [];
   const reported = [];
   // The fatal findings whose ONLY cause is the wall clock passing a bound on another lane's routine
@@ -203,7 +204,8 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
         } else {
           let heads;
           try {
-            heads = listHeads(glob, r.retiredEvidence.repositoryUrl);
+            heads = listHeads(glob, r.retiredEvidence.repositoryUrl, name);
+            if (heads !== OUTSIDE_GITLAB_REVIEW && !Array.isArray(heads)) throw new Error("invalid branch listing");
           } catch (e) {
             fatal.push(`${name}: could not list origin heads for ${glob} (${e.message}) — this gate refuses to call a retired lane silent when it could not look`);
           }
@@ -397,6 +399,21 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
   return { fatal, reported, clockFatal };
 }
 
+/** Registry review for the current GitLab candidate. The original GitHub audit runs separately. */
+export function auditGitLabScheduledRegistry(registry, heartbeats, rosterText, readInstaller, env) {
+  const outstandingAudits = [];
+  const listHeads = (glob, repositoryUrl, name) => {
+    if (name !== "nightly-build-agent" || repositoryUrl !== "https://github.com/DanFashauer/SignalGrid-Review-Hub.git"
+        || glob !== "claude/build-agent-*") throw new Error("unrecognized historical evidence binding for GitLab review");
+    outstandingAudits.push(name);
+    return OUTSIDE_GITLAB_REVIEW;
+  };
+  const verdict = scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText, listHeads, readInstaller), env);
+  if (outstandingAudits.length !== 1) verdict.fatal.push("expected one separately tracked GitHub retirement audit");
+  const reported = [...verdict.reported, ...outstandingAudits.map(name => `${name}: original GitHub retirement remains outside GitLab review`)];
+  return { ...verdict, outstandingAudits, reported };
+}
+
 /** Pure. On a pull_request event (clockVerdictsBlock false) the clock-only fatal findings move to
  *  `reported`, marked so; every other finding — and all of them on mainline/schedule — stays fatal. */
 export function scopeClockFindings({ fatal, reported, clockFatal = [] }, env) {
@@ -414,6 +431,10 @@ function defaultReadInstaller(rel) {
 }
 
 /** Historical evidence comes from the recorded GitHub repository, even after origin changes. */
+function listRetiredHeads(glob, repositoryUrl) {
+  return defaultListHeads(glob, repositoryUrl);
+}
+
 function defaultListHeads(glob, repositoryUrl, runGit = spawnSync) {
   let url = repositoryUrl;
   if (url === undefined) {

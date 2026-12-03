@@ -881,6 +881,13 @@ const gitLabRegistrySteps = gitLabNative
 if (gitLabNative && gitLabRegistrySteps.length !== 1) {
   throw new Error("The shared preflight must contain exactly one scheduled-routine audit");
 }
+// The native launcher authenticates the selected MR, not the independently
+// scoped mainline pipeline and job history used by these two diagnostics.
+const gitLabMainlineObservers = new Map([
+  ["node\0scripts/check-ci-liveness.mjs", "liveness"],
+  ["node\0scripts/check-mainline-workflow-streaks.mjs", "streaks"],
+]);
+const gitLabMainlineObservation = step => gitLabNative ? gitLabMainlineObservers.get(step.cmd.join("\0")) : undefined;
 
 // Is the native web build structurally impossible here? Derived from the committed
 // pnpm-workspace.yaml plus whether the binaries actually resolve — never from a
@@ -990,11 +997,15 @@ async function runStep(step) {
   const browserStep = bin === "pnpm" && args.join("\0") === "run\0test:e2e";
   const diagnosticDir = browserStep ? diagnosticsDirectory() : null;
   const browserReport = diagnosticDir ? join(diagnosticDir, "playwright.json") : null;
+  const env = { ...process.env, ...portEnv, ...(step.env ?? {}), ...(browserReport ? { PLAYWRIGHT_JSON_OUTPUT_FILE: browserReport } : {}) };
+  if (gitLabNative) {
+    for (const key of ["GITLAB_READ_TOKEN", "GITLAB_TOKEN", "GL_TOKEN", "CI_JOB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"]) delete env[key];
+  }
   const stepStart = performance.now();
   const r = spawnSync(bin, args, {
     cwd: repo,
     encoding: "utf8",
-    env: { ...process.env, ...portEnv, ...(step.env ?? {}), ...(browserReport ? { PLAYWRIGHT_JSON_OUTPUT_FILE: browserReport } : {}) },
+    env,
   });
   // Opt-in per-step wall time (PREFLIGHT_TIMINGS=<file>, one JSON line per step) — what the gate audit
   // (docs/agent/GATE_AUDIT_2026-11-23.md) was measured with. Off by default; it never changes a verdict.
@@ -1099,11 +1110,12 @@ for (const step of STEPS) {
   // Exit 0 is not evidence. A proof that SELF-SKIPS prints one line and exits 0; a report-only
   // check that could not read its input, or found something it does not fail on, exits 0
   // too. Classify each rather than tick it (scripts/lib/preflight-verdict.mjs).
+  const observation = gitLabMainlineObservation(step);
   const c = classifyStep({
     status: r.status,
     combined,
     selfSkipsWithout: step.selfSkipsWithout,
-    envSet: Boolean(step.selfSkipsWithout && process.env[step.selfSkipsWithout]),
+    envSet: !observation && Boolean(step.selfSkipsWithout && process.env[step.selfSkipsWithout]),
     surface: step.surface,
   });
   if (role === "prelude") {
@@ -1126,6 +1138,12 @@ for (const step of STEPS) {
     console.log(`INCONCLUSIVE — not passed: ${line}`);
     echoRecords();
     results.push({ name: step.name, status: "inconclusive", line, exit: r.status, signal: r.signal, error: r.error, seconds: took() });
+    continue;
+  }
+  if (observation && c.verdict !== "failed") {
+    const line = "Missing a selected authenticated GitLab mainline pipeline and job observation";
+    console.log(`NOT VERIFIED — ${line}`);
+    results.push({ name: step.name, status: "unverified", line, observation, seconds: took() });
     continue;
   }
   if (c.verdict === "skipped-env") {
@@ -1217,7 +1235,9 @@ if (gitLabNative) {
     if (breadth.status === "failed") retainFailure(step, run);
   }
   gitLabNative.finish({ planSha256: planHash(planOf(STEPS, repo)), expectedSteps: STEPS.length,
-    checks: results.map(({ name, status, line }) => ({ name, status, ...(line ? { line } : {}) })), breadth, failed });
+    checks: results.map(({ name, status, line, observation }) => ({
+      name, status, ...(line ? { line } : {}), ...(observation ? { observation } : {}),
+    })), breadth, failed });
 } else {
   finishLegacyPreflight();
 }

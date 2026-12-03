@@ -18,7 +18,7 @@ const historical = {
 };
 
 function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSync("ran-local", "1")',
-  breadthProof = true } = {}) {
+  breadthProof = true, mainlineObservers = false, unclassifiedWorkflow = false } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "gitlab-native-preflight-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const relative of ["scripts/mac", "docs/agent", "bin"]) mkdirSync(join(dir, relative), { recursive: true });
@@ -37,9 +37,30 @@ function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSy
     { name: "Scheduled routines (every always-on lane declared, authorized, scoped, evidenced)",
       cmd: ["node", "scripts/check-scheduled-routines.mjs"] },
   ];
+  const stepSources = steps.map(step => JSON.stringify(step));
+  if (mainlineObservers) {
+    cpSync(join(root, ".github/workflows"), join(dir, ".github/workflows"), { recursive: true });
+    for (const file of ["scripts/check-ci-liveness.mjs", "scripts/check-mainline-workflow-streaks.mjs"]) {
+      cpSync(join(root, file), join(dir, file));
+    }
+    if (unclassifiedWorkflow) writeFileSync(join(dir, ".github/workflows/unknown-fixture.yml"), "name: Fixture\n");
+    const sourceRows = source.split("\n");
+    const live = sourceRows.find(row => row.includes('cmd: ["node", "scripts/check-ci-liveness.mjs"]'));
+    const streakAt = sourceRows.findIndex(row => row.includes('cmd: ["node", "scripts/check-mainline-workflow-streaks.mjs"]'));
+    assert(live && streakAt >= 2);
+    stepSources.push(live.trim().replace(/,$/, ""));
+    const streakStart = streakAt - 2;
+    const streakEnd = sourceRows.findIndex((row, index) => index > streakAt && row === "  },");
+    assert(sourceRows[streakStart] === "  {" && streakEnd > streakAt);
+    stepSources.push(sourceRows.slice(streakStart, streakEnd + 1).join("\n").replace(/,$/, ""));
+    const childFile = join(dir, "bin/node");
+    writeFileSync(childFile, '#!/bin/sh\n' +
+      'if [ -n "${GITLAB_READ_TOKEN:-}${GITHUB_TOKEN:-}${GH_TOKEN:-}${CI_JOB_TOKEN:-}" ]; then exit 43; fi\n' +
+      `exec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, { mode: 0o700 });
+  }
   // Use production parsing, admission, the step loop and result logic. Limit
   // the fixture commands and use an owned reservation and fake pnpm only here.
-  const plan = source.slice(0, start) + "const STEPS = " + JSON.stringify(steps) + ";" + source.slice(end + 3);
+  const plan = source.slice(0, start) + "const STEPS = [" + stepSources.join(",\n") + "\n];" + source.slice(end + 3);
   writeFileSync(join(dir, "scripts/preflight.mjs"),
     plan.replace("ensureCloudQualificationLease()", "ensureCloudQualificationLease({lockPath: "
       + JSON.stringify(join(ownLockDir, "lease")) + "})"));
@@ -241,4 +262,40 @@ test("native mode rejects a real scheduled registry defect and leaves later brea
   assert.equal(outcome.evidence.scheduledRegistry, null);
   assert.equal(f.breadthRan(), false);
   assert.doesNotMatch(stdout, /Preflight PASSED/);
+});
+
+test("native preflight records missing selected mainline evidence without dropping the live checks", t => {
+  const f = fixture(t, { mainlineObservers: true });
+  const { outcome, stdout } = f.run();
+  assert.equal(outcome.status, "incomplete", JSON.stringify(outcome));
+  assert.equal(outcome.reasonCode, "gitlab_mainline_ci_observation_required");
+  assert.equal(outcome.authority, false);
+  assert.equal(outcome.evidence.expectedSteps, 4);
+  assert.equal(outcome.evidence.checks.length, 4);
+  assert.deepEqual(outcome.evidence.missingInputs, [
+    { observation: "liveness", check: outcome.evidence.checks[2].name },
+    { observation: "streaks", check: outcome.evidence.checks[3].name },
+  ]);
+  assert.deepEqual(outcome.evidence.checks.slice(2).map(check => check.status), ["unverified", "unverified"]);
+  assert.equal(outcome.evidence.breadth.status, "ok");
+  assert(f.localRan() && f.breadthRan());
+  assert.doesNotMatch(stdout, /Preflight PASSED/);
+});
+
+test("native observer processes cannot use credentials inherited from the launcher", t => {
+  const f = fixture(t, { mainlineObservers: true });
+  const { outcome, stdout } = f.run({}, { GITLAB_READ_TOKEN: "inert-fixture-marker", GITHUB_TOKEN: "inert-fixture-marker",
+    GH_TOKEN: "inert-fixture-marker", CI_JOB_TOKEN: "inert-fixture-marker" });
+  assert.equal(outcome.reasonCode, "gitlab_mainline_ci_observation_required", JSON.stringify(outcome));
+  assert(!stdout.includes("inert-fixture-marker"));
+  assert(f.localRan() && f.breadthRan());
+});
+
+test("native readiness still fails the source-classification check on an unknown workflow", t => {
+  const f = fixture(t, { mainlineObservers: true, unclassifiedWorkflow: true });
+  const { outcome } = f.run();
+  assert.equal(outcome.status, "failed", JSON.stringify(outcome));
+  assert.equal(outcome.reasonCode, "local_check_failed");
+  assert.match(outcome.evidence.failedStep, /^Mainline workflow red streaks /);
+  assert.equal(f.breadthRan(), false);
 });

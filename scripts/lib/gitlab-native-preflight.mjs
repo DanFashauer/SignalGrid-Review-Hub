@@ -103,7 +103,10 @@ export async function runGitLabNativePreflight(options = {}) {
         return scheduledRegistry.reported.filter(line => line !== historicalLine);
       },
       finish({ planSha256, expectedSteps, checks, breadth, failed }) {
-        const evidence = { hosted, checkout, planSha256, expectedSteps, checks, breadth, failedStep: failed, scheduledRegistry };
+        const missingInputs = checks.filter(check => check.observation !== undefined)
+          .map(({ observation, name }) => ({ observation, check: name }));
+        const evidence = { hosted, checkout, planSha256, expectedSteps, checks, breadth, failedStep: failed, scheduledRegistry,
+          ...(missingInputs.length ? { missingInputs } : {}) };
         const finalHosted = observed(collect());
         if (!isDeepStrictEqual(checkout, inspectCheckout(hosted, git))) {
           result = report("held", "checkout_changed", evidence);
@@ -111,6 +114,8 @@ export async function runGitLabNativePreflight(options = {}) {
           result = report("held", "hosted_evidence_changed", evidence);
         } else if (failed || breadth?.status === "failed") {
           result = report("failed", "local_check_failed", evidence);
+        } else if (missingInputs.length) {
+          result = report("incomplete", "gitlab_mainline_ci_observation_required", evidence);
         } else if (!scheduledRegistry || checks.length !== expectedSteps || checks.some(check => check.status !== "ok")
           || breadth?.status !== "ok") {
           result = report("incomplete", "local_checks_incomplete", evidence);

@@ -62,7 +62,8 @@ function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSy
     'import { writeFileSync, existsSync } from "node:fs";',
     'const script = JSON.parse(process.argv[2]);',
     'let calls = 0;',
-    'const outcome = await runGitLabNativePreflight({ expected: script.expected, original: script.original, get(request) {',
+    'const original = Object.hasOwn(script, "capture") ? { capture: script.capture } : { original: script.original };',
+    'const outcome = await runGitLabNativePreflight({ expected: script.expected, ...original, get(request) {',
     '  calls++;',
     '  if (request.method !== "GET" || request.redirect !== "error") throw Error("not an exact read");',
     '  const response = script.replies[request.url];',
@@ -118,7 +119,27 @@ function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSy
     assert.equal(result.status, 0, result.stderr);
     return { ...JSON.parse(result.stdout.trimEnd().split("\n").at(-1)), stdout: result.stdout };
   };
-  return { run, git, dir, base, head, localRan: () => existsSync(join(dir, "ran-local")),
+  const runCaptured = (changes = {}) => {
+    const { original: originalBinding, requiredJobs, ...selection } = expected;
+    const captureId = originalBinding.attemptId, registrationSha256 = "4".repeat(64);
+    const digest = value => createHash("sha256").update(value).digest("hex");
+    const intent = JSON.stringify({ schema: "signalgrid-private-gitlab-qualification-capture-intent/v1",
+      captureId, registrationSha256, selection, requiredJobs });
+    const rawRecords = JSON.stringify(records);
+    const intentSha256 = digest(intent), recordsSha256 = digest(rawRecords);
+    const receipt = JSON.stringify({ schema: "signalgrid-private-gitlab-qualification-capture-receipt/v1",
+      status: "captured", authority: false, evidenceOnly: true, captureId, registrationSha256, intentSha256,
+      records: { name: `qualification-${captureId}.records.json`, sha256: recordsSha256, bytes: Buffer.byteLength(rawRecords) },
+      parentTerminal: { status: 0, signal: null, spawnError: null, ownedChildrenJoined: true, resultRef: recordsSha256 } });
+    return run({
+      expected: { ...selection, requiredJobs, capture: { captureId, registrationSha256, intentSha256,
+        receiptSha256: digest(receipt), recordsSha256 } },
+      original: undefined,
+      capture: { intent, receipt, records: rawRecords },
+      ...changes,
+    });
+  };
+  return { run, runCaptured, git, dir, base, head, localRan: () => existsSync(join(dir, "ran-local")),
     breadthRan: () => existsSync(join(dir, "ran-breadth")) };
 }
 
@@ -145,6 +166,30 @@ test("exact hosted and local evidence executes the actual plan and breadth while
   assert.ok(f.localRan());
   assert.ok(f.breadthRan());
   assert.doesNotMatch(stdout, /Preflight PASSED/);
+});
+
+test("a retained hosted capture qualifies the same owned plan and breadth without implying a route result", t => {
+  const f = fixture(t);
+  const { outcome, calls } = f.runCaptured();
+  assert.equal(outcome.status, "review_checks_completed", JSON.stringify(outcome));
+  assert.equal(outcome.authority, false);
+  assert.equal(outcome.legacyGitHubRetirement, "unresolved");
+  assert.deepEqual(outcome.evidence.scheduledRegistry.outstandingAudits, ["nightly-build-agent"]);
+  assert.equal(outcome.evidence.hosted.origin.schema, "signalgrid-private-gitlab-qualification-capture-receipt/v1");
+  assert.equal(Object.hasOwn(outcome.evidence.hosted, "originalResultRef"), false);
+  assert.equal(outcome.evidence.checkout.headSha, f.head);
+  assert.equal(outcome.evidence.checks.length, 2);
+  assert.equal(outcome.evidence.breadth.status, "ok");
+  assert(calls >= 18 && f.localRan() && f.breadthRan());
+});
+
+test("the captured origin still needs a fresh exact hosted read after local checks", t => {
+  const f = fixture(t);
+  const { outcome } = f.runCaptured({ moveAfterLocal: true });
+  assert.equal(outcome.status, "held");
+  assert.equal(outcome.reasonCode, "hosted_evidence_changed");
+  assert.equal(outcome.authority, false);
+  assert(f.localRan() && f.breadthRan());
 });
 
 test("no local command starts without the exact hosted original or on a dirty checkout", t => {

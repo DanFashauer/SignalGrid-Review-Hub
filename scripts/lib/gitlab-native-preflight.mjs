@@ -4,10 +4,10 @@
  */
 import { spawnSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, types } from "node:util";
 import { fileURLToPath } from "node:url";
 import { collectGitLabReviewHubQualificationEvidence } from "./gitlab-merge-collector.mjs";
-import { inspectGitLabRetainedOriginal } from "./gitlab-merge-evidence.mjs";
+import { inspectGitLabRetainedOriginal, inspectGitLabRetainedQualificationCapture } from "./gitlab-merge-evidence.mjs";
 import { scrubProcessGitEnv } from "./scratch-git.mjs";
 import { readCommittedGitLabScheduledRegistry } from "../check-gitlab-review-context.mjs";
 
@@ -63,19 +63,29 @@ function inspectCheckout(selection, git) {
 }
 
 /** The shared plan is evaluated once in its own launcher process. */
-export async function runGitLabNativePreflight({ expected, original, get } = {}) {
+export async function runGitLabNativePreflight(options = {}) {
   if (active) return report("held", "native_preflight_in_use");
   if (process.argv.slice(2).some(arg => legacyArguments.has(arg))
     || process.env.CI || process.env.GITHUB_ACTIONS || process.env.GITLAB_CI) {
     return report("held", "native_local_context_required");
   }
   try {
+    if (!options || typeof options !== "object" || types.isProxy(options)) return report("held", "selection_invalid");
+    const captured = Object.hasOwn(options, "capture");
+    if (captured && (![Object.prototype, null].includes(Object.getPrototypeOf(options))
+      || Reflect.ownKeys(options).length !== 3 || !["expected", "capture", "get"].every(key => {
+        const field = Object.getOwnPropertyDescriptor(options, key);
+        return field?.enumerable && Object.hasOwn(field, "value");
+      }))) return report("held", "selection_invalid");
+    const { expected, original, capture, get } = options;
     // Copy caller-selected inputs before any transport callback is allowed to run.
-    const invalid = inspectGitLabRetainedOriginal(original, expected);
+    const invalid = captured ? inspectGitLabRetainedQualificationCapture(capture, expected)
+      : inspectGitLabRetainedOriginal(original, expected);
     if (invalid) return report("held", invalid.reasonCode);
     const selection = structuredClone(expected);
-    const retained = structuredClone(original);
-    const collect = () => collectGitLabReviewHubQualificationEvidence({ expected: selection, original: retained, get });
+    const retained = structuredClone(captured ? capture : original);
+    const collect = () => collectGitLabReviewHubQualificationEvidence(captured
+      ? { expected: selection, capture: retained, get } : { expected: selection, original: retained, get });
     const first = collect();
     const hosted = observed(first);
     if (!hosted) return report("held", first.reasonCode ?? "hosted_evidence_unverified");

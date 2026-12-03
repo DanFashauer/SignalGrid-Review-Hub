@@ -29,7 +29,7 @@
  * https://docs.gitlab.com/api/jobs/
  */
 import { createHash } from "node:crypto";
-import { types } from "node:util";
+import { isDeepStrictEqual, types } from "node:util";
 
 const SHA = /^[0-9a-f]{40}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -45,6 +45,15 @@ const recordKeys = ["project", "mergeRequest", "sourceBranch", "targetBranch", "
 const bindingKeys = ["projectId", "repositoryUrl", "mergeRequestIid", "sourceBranch", "targetBranch", "headSha", "targetSha",
   "pipelineId", "pipelineSource", "pipelineRef"];
 const readKeys = [...bindingKeys, "requiredJobs"];
+export const gitLabQualificationCaptureReceiptSchema = "signalgrid-private-gitlab-qualification-capture-receipt/v1";
+const captureIntentSchema = "signalgrid-private-gitlab-qualification-capture-intent/v1";
+const captureBindingKeys = ["captureId", "registrationSha256", "intentSha256", "receiptSha256", "recordsSha256"];
+const captureRawKeys = ["intent", "receipt", "records"];
+const captureReceiptKeys = ["schema", "status", "evidenceOnly", "authority", "captureId", "registrationSha256",
+  "intentSha256", "records", "parentTerminal"];
+const captureMetadataBytes = 64 * 1024;
+const captureRecordsBytes = 4 * 1024 * 1024;
+const sha256 = value => createHash("sha256").update(value).digest("hex");
 const active = new Set(["created", "waiting_for_resource", "preparing", "waiting_for_callback", "pending", "running", "canceling", "scheduled"]);
 const unverified = ["record authenticity and freshness", "required-check policy and complete job inventory",
   "independent review, local full preflight and breadth", "merge permission and immediate expected-tip currentness"];
@@ -135,25 +144,84 @@ function isGitLabMergeEvidenceSelection(expected) {
   return jsonData(expected) && validExpected(expected);
 }
 
+function parseCaptureJson(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    // The registered parent writes exact compact JSON. Reject extra bytes,
+    // duplicate keys and noncanonical values even when supplied with a pin.
+    return jsonData(parsed) && JSON.stringify(parsed) === raw ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The private launcher opens and pins custody before passing the three original strings here. */
+export function inspectGitLabRetainedQualificationCapture(capture, expected) {
+  if (!jsonData(expected) || !exact(expected, [...readKeys, "capture"])) return refused("capture_binding_invalid");
+  const { capture: pin, requiredJobs, ...selection } = expected;
+  if (!validReadSelection({ ...selection, requiredJobs }) || !exact(pin, captureBindingKeys)
+    || typeof pin.captureId !== "string" || pin.captureId.length !== 32 || !/^[0-9a-f]{32}$/.test(pin.captureId)
+    || !captureBindingKeys.slice(1).every(key => digest(pin[key]) && pin[key].length === 64)) {
+    return refused("capture_binding_invalid");
+  }
+  if (capture === null || capture === undefined) return unknown("capture_missing");
+  const bounded = (value, limit) => typeof value === "string" && value.length > 0 && value.length <= limit
+    && Buffer.byteLength(value, "utf8") <= limit;
+  if (!jsonData(capture) || !exact(capture, captureRawKeys)
+    || !bounded(capture.intent, captureMetadataBytes) || !bounded(capture.receipt, captureMetadataBytes)
+    || !bounded(capture.records, captureRecordsBytes)) return refused("capture_packet_invalid");
+  if (!captureRawKeys.every(key => sha256(capture[key]) === pin[key + "Sha256"])) return refused("capture_digest_mismatch");
+
+  const intent = parseCaptureJson(capture.intent);
+  if (!exact(intent, ["schema", "captureId", "registrationSha256", "selection", "requiredJobs"])
+    || intent.schema !== captureIntentSchema || intent.captureId !== pin.captureId
+    || intent.registrationSha256 !== pin.registrationSha256 || !isDeepStrictEqual(intent.selection, selection)
+    || !isDeepStrictEqual(intent.requiredJobs, requiredJobs)) return refused("capture_intent_mismatch");
+
+  const receipt = parseCaptureJson(capture.receipt);
+  if (!exact(receipt, captureReceiptKeys) || receipt.schema !== gitLabQualificationCaptureReceiptSchema
+    || receipt.status !== "captured" || receipt.evidenceOnly !== true || receipt.authority !== false
+    || receipt.captureId !== pin.captureId || receipt.registrationSha256 !== pin.registrationSha256
+    || receipt.intentSha256 !== pin.intentSha256 || !exact(receipt.records, ["name", "sha256", "bytes"])
+    || receipt.records.name !== `qualification-${pin.captureId}.records.json` || receipt.records.sha256 !== pin.recordsSha256
+    || receipt.records.bytes !== Buffer.byteLength(capture.records, "utf8") || !isDeepStrictEqual(receipt.parentTerminal, {
+      status: 0, signal: null, spawnError: null, ownedChildrenJoined: true, resultRef: pin.recordsSha256,
+    })) return refused("capture_receipt_unverified");
+  if (!exact(parseCaptureJson(capture.records), recordKeys)) return refused("capture_records_unverified");
+  return null;
+}
+
 /** Returns supplied-record consistency ONLY; authority is false in every result. */
 export function inspectGitLabMergeEvidence(records, expected, original = null) {
-  return inspectGitLabRecords(records, expected, original, false);
+  return inspectGitLabRoutedRecords(records, expected, original, false);
 }
 
 /** Reuse original and job bindings before local qualification, including for an open draft. */
 export function inspectGitLabQualificationRecords(records, expected, original = null) {
-  return inspectGitLabRecords(records, expected, original, true);
+  return inspectGitLabRoutedRecords(records, expected, original, true);
 }
 
-function inspectGitLabRecords(records, expected, original, qualification) {
+function inspectGitLabRoutedRecords(records, expected, original, qualification) {
   if (!isGitLabMergeEvidenceSelection(expected)) return refused("expected_binding_invalid");
+  return inspectGitLabRecords(records, expected, qualification, () => inspectOriginalTerminal(original, expected)
+    ?? (original.resultSha256 === sha256(JSON.stringify(records)) ? null : refused("original_result_digest_mismatch")));
+}
+
+/** A captured observation is a distinct original for qualification only. */
+export function inspectGitLabCapturedQualificationRecords(records, expected, capture) {
+  const problem = inspectGitLabRetainedQualificationCapture(capture, expected);
+  if (problem) return problem;
+  return inspectGitLabRecords(records, expected, true, () => expected.capture.recordsSha256 === sha256(JSON.stringify(records))
+    ? null : refused("capture_records_changed"));
+}
+
+function inspectGitLabRecords(records, expected, qualification, inspectOrigin) {
   if (records === null || records === undefined) return unknown("records_missing");
   if (!jsonData(records) || !object(records)) return refused("records_not_json_data");
   if (!recordKeys.every((key) => Object.hasOwn(records, key) && records[key] !== null)) return unknown("record_missing");
   if (!exact(records, recordKeys) || !recordKeys.slice(0, 5).every((key) => object(records[key])) || !Array.isArray(records.jobs)) return refused("records_malformed");
-  const originalProblem = inspectOriginalTerminal(original, expected);
+  const originalProblem = inspectOrigin();
   if (originalProblem) return originalProblem;
-  if (original.resultSha256 !== createHash("sha256").update(JSON.stringify(records)).digest("hex")) return refused("original_result_digest_mismatch");
   const { project, mergeRequest: mr, sourceBranch: source, targetBranch: target, pipeline, jobs } = records;
   const e = expected, url = e.repositoryUrl;
   if (project.id !== e.projectId || project.web_url !== url || project.path_with_namespace !== url.slice("https://gitlab.com/".length)) return refused("project_mismatch");

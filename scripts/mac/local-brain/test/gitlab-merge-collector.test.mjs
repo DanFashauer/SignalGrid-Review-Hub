@@ -458,3 +458,124 @@ test("qualification withholds an exact source when final private project visibil
     return f.get(request);
   } }), "project_visibility_unverified");
 });
+
+const captureSchema = "signalgrid-private-gitlab-qualification-capture-receipt/v1";
+const captureIntentSchema = "signalgrid-private-gitlab-qualification-capture-intent/v1";
+
+function capturedQualificationFixture() {
+  const f = retainedQualificationFixture();
+  const prior = collectReviewHub(f);
+  assert.equal(prior.status, "collected");
+  f.calls.length = 0;
+  const { original, requiredJobs, ...selection } = f.expected;
+  const captureId = "9".repeat(32), registrationSha256 = "8".repeat(64);
+  const intent = JSON.stringify({ schema: captureIntentSchema, captureId, registrationSha256, selection, requiredJobs });
+  const records = JSON.stringify(prior.records);
+  const sealed = { schema: captureSchema, status: "captured", evidenceOnly: true, authority: false,
+    captureId, registrationSha256, intentSha256: sha256(intent),
+    records: { name: `qualification-${captureId}.records.json`, sha256: sha256(records), bytes: Buffer.byteLength(records) },
+    parentTerminal: { status: 0, signal: null, spawnError: null, ownedChildrenJoined: true, resultRef: sha256(records) } };
+  const receipt = JSON.stringify(sealed);
+  const captureBinding = { captureId, registrationSha256, intentSha256: sha256(intent),
+    receiptSha256: sha256(receipt), recordsSha256: sha256(records) };
+  return { ...f, expected: { ...selection, requiredJobs, capture: captureBinding }, oldExpected: f.expected,
+    prior, sealed, captured: { intent, receipt, records } };
+}
+
+const collectCapture = (f, changes = {}) => mergeCollector.collectGitLabReviewHubQualificationEvidence({
+  expected: f.expected, capture: f.captured, get: f.get, ...changes,
+});
+
+test("native qualification accepts a distinct closed hosted capture as evidence only", () => {
+  const f = capturedQualificationFixture();
+  const { capture, ...selected } = f.expected;
+  const result = collectCapture(f);
+  assert.deepEqual(result, { schema: "signalgrid-gitlab-native-qualification/v1", status: "observed", reasonCode: null,
+    evidenceOnly: true, authority: false,
+    evidence: { ...selected, diffBaseSha: f.mr.diff_refs.base_sha, origin: { schema: captureSchema, ...capture } } });
+  assert(Object.isFrozen(result.evidence.origin));
+  assert(f.calls.includes(f.jobsPage(2)));
+});
+
+test("the native entry receives a retained capture before reaching its actual checkout gate", async () => {
+  const f = capturedQualificationFixture();
+  const { runGitLabNativePreflight } = await import("../../../lib/gitlab-native-preflight.mjs");
+  const result = await runGitLabNativePreflight({ expected: f.expected, capture: f.captured, get: f.get });
+  assert.equal(result.reasonCode, "checkout_unverified");
+  assert.equal(result.evidenceOnly, true);
+  assert.equal(result.authority, false);
+  assert(f.calls.includes(f.jobsPage(2)));
+});
+
+test("the capture origin cannot be passed as a route terminal, mixed with a route, or establish merge evidence", () => {
+  const f = capturedQualificationFixture();
+  assertQualificationHeld(collectCapture(f, { original: f.original }), "selection_invalid");
+  assertQualificationHeld(collectCapture(f, { expected: { ...f.expected, original: f.oldExpected.original } }),
+    "capture_binding_invalid");
+  assertQualificationHeld(collectCapture(f, { expected: f.oldExpected }), "capture_binding_invalid");
+  assert.equal(inspectGitLabMergeEvidence(f.prior.records, f.expected, f.sealed).reasonCode, "expected_binding_invalid");
+  assert.equal(inspectGitLabMergeEvidence(f.prior.records, f.oldExpected, f.sealed).reasonCode, "original_result_mismatch");
+  assert.deepEqual(f.calls, []);
+});
+
+for (const field of ["intent", "receipt", "records"]) test(`an altered capture ${field} cannot use the trusted origin pin`, () => {
+  const f = capturedQualificationFixture();
+  f.captured[field] += " ";
+  assertQualificationHeld(collectCapture(f), "capture_digest_mismatch");
+  assert.deepEqual(f.calls, []);
+});
+
+test("an independently pinned receipt still requires exact parent closure and positive raw byte count", () => {
+  const f = capturedQualificationFixture();
+  for (const patch of [
+    { parentTerminal: { ...f.sealed.parentTerminal, ownedChildrenJoined: false } },
+    { parentTerminal: { ...f.sealed.parentTerminal, resultRef: "f".repeat(64) } },
+    { records: { ...f.sealed.records, bytes: f.sealed.records.bytes + 1 } },
+    { records: { ...f.sealed.records, name: "../other.records.json" } },
+    { authority: true },
+  ]) {
+    const receipt = JSON.stringify({ ...f.sealed, ...patch });
+    const expected = { ...f.expected, capture: { ...f.expected.capture, receiptSha256: sha256(receipt) } };
+    assertQualificationHeld(collectCapture(f, { expected, capture: { ...f.captured, receipt } }), "capture_receipt_unverified");
+  }
+  assert.deepEqual(f.calls, []);
+});
+
+test("the retained intent must select the same hosted tuple and required jobs", () => {
+  const f = capturedQualificationFixture();
+  const expected = { ...f.expected, requiredJobs: f.expected.requiredJobs.map((job, i) => i ? job : { ...job, id: 303 }) };
+  assertQualificationHeld(collectCapture(f, { expected }), "capture_intent_mismatch");
+  assertQualificationHeld(collectCapture(f, { expected: { ...f.expected, pipelineId: 202 } }), "capture_intent_mismatch");
+  assert.deepEqual(f.calls, []);
+});
+
+test("a successful capture cannot make a different fresh hosted tuple or bytes qualify", () => {
+  const f = capturedQualificationFixture();
+  f.mr.title = "hosted title moved after capture";
+  assertQualificationHeld(collectCapture(f), "capture_records_changed");
+  delete f.mr.title;
+  f.validation.allow_failure = true;
+  assertQualificationHeld(collectCapture(f), "required_job_policy_mismatch");
+});
+
+test("the hosted reader cannot swap the retained capture and its pins during the re-read", () => {
+  const f = capturedQualificationFixture();
+  const later = capturedQualificationFixture();
+  later.mr.title = "different settled read";
+  const { capture, requiredJobs, ...selection } = later.expected;
+  const laterRecords = JSON.stringify(collectReviewHub(later).records);
+  const laterReceipt = JSON.stringify({ ...later.sealed,
+    records: { ...later.sealed.records, bytes: Buffer.byteLength(laterRecords), sha256: sha256(laterRecords) },
+    parentTerminal: { ...later.sealed.parentTerminal, resultRef: sha256(laterRecords) } });
+  const result = collectCapture(f, { get(request) {
+    f.mr.title = "different settled read";
+    f.captured.records = laterRecords;
+    f.captured.receipt = laterReceipt;
+    Object.assign(f.expected.capture, { recordsSha256: sha256(laterRecords), receiptSha256: sha256(laterReceipt) });
+    return f.get(request);
+  } });
+  assert.deepEqual(selection, JSON.parse(f.captured.intent).selection);
+  assert.deepEqual(requiredJobs, JSON.parse(f.captured.intent).requiredJobs);
+  assert.equal(capture.intentSha256, sha256(f.captured.intent));
+  assertQualificationHeld(result, "capture_records_changed");
+});

@@ -15,7 +15,8 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual, types } from "node:util";
 import {
-  inspectGitLabQualificationRecords, inspectGitLabRetainedOriginal, isGitLabMergeReadSelection,
+  gitLabQualificationCaptureReceiptSchema, inspectGitLabCapturedQualificationRecords, inspectGitLabQualificationRecords,
+  inspectGitLabRetainedOriginal, inspectGitLabRetainedQualificationCapture, isGitLabMergeReadSelection,
 } from "./gitlab-merge-evidence.mjs";
 import { observeGitLabPipelineReadback } from "./gitlab-pipeline-readback.mjs";
 
@@ -233,31 +234,36 @@ export function collectGitLabReviewHubQualificationEvidence(options) {
     status: evidence === null ? "held" : "observed",
     reasonCode, evidenceOnly: true, authority: false, evidence,
   });
-  if (!dataFields(options, ["expected", "original", "get"]) || typeof options.get !== "function"
+  const captured = dataFields(options, ["expected", "capture", "get"]);
+  if ((!captured && !dataFields(options, ["expected", "original", "get"])) || typeof options.get !== "function"
     || types.isProxy(options.get)) return report("selection_invalid");
-  const { expected, original, get } = options;
-  const originalProblem = inspectGitLabRetainedOriginal(original, expected);
+  const { expected, original, capture, get } = options;
+  const originalProblem = captured ? inspectGitLabRetainedQualificationCapture(capture, expected)
+    : inspectGitLabRetainedOriginal(original, expected);
   if (originalProblem) return report(originalProblem.reasonCode);
 
-  // The live reader must never be able to supply or overwrite the retained
-  // terminal or its selected bindings while gathering current records.
-  const retained = structuredClone(original);
-  const { original: originalBinding, requiredJobs, ...selected } = structuredClone(expected);
+  // The live reader cannot replace retained evidence or its selected pins.
+  const retained = structuredClone(captured ? capture : original);
+  const pinned = structuredClone(expected);
+  const { original: originalBinding, capture: captureBinding, requiredJobs, ...selected } = pinned;
   const current = collectReadback(selected, get, true, true);
   if (current.status !== "collected") return report(current.status);
   if (!isDeepStrictEqual(current.requiredJobs, requiredJobs)) return report("required_jobs_binding_mismatch");
 
-  const inspected = inspectGitLabQualificationRecords(current.records,
-    { ...selected, requiredJobs, original: originalBinding }, retained);
+  const inspected = captured ? inspectGitLabCapturedQualificationRecords(current.records, pinned, retained)
+    : inspectGitLabQualificationRecords(current.records, { ...selected, requiredJobs, original: originalBinding }, retained);
   if (inspected.status !== "consistent") return report(inspected.reasonCode);
 
+  const origin = captured ? { origin: Object.freeze({ schema: gitLabQualificationCaptureReceiptSchema, ...captureBinding }) } : {
+    originalAttemptId: retained.attemptId,
+    originalResultSha256: retained.resultSha256,
+    originalResultRef: retained.parentTerminal.resultRef,
+  };
   return report(null, Object.freeze({
     ...selected,
     diffBaseSha: current.records.mergeRequest.diff_refs.base_sha,
     requiredJobs: Object.freeze(requiredJobs.map(job => Object.freeze(job))),
-    originalAttemptId: retained.attemptId,
-    originalResultSha256: retained.resultSha256,
-    originalResultRef: retained.parentTerminal.resultRef,
+    ...origin,
   }));
 }
 

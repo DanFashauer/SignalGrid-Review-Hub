@@ -308,7 +308,7 @@ test("actual live registry preserves ratified clock reporting and nonpassing thr
     assert.equal(checkOutcome([], ["heartbeat:fixture stalled"], { warn: first.cmd.includes("--warn") }).code, 0);
     const monitor = readFileSync(join(root, ".github/workflows/raised-hands.yml"), "utf8");
     assert.match(monitor, /^  stall-gate:/m);
-    assert.match(monitor, /run: node scripts\/raised-hands\.mjs --check\s*$/m);
+    assert.match(monitor, /run: node scripts\/raised-hands\.mjs --check --github\s*$/m);
     assert.equal(checkOutcome([], ["heartbeat:fixture stalled"]).code, 1);
   }
 });

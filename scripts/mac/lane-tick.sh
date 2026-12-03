@@ -556,6 +556,8 @@ JS
   _hb_submission=""
   _hb_attempt="${STAMP}-$$"
   _hb_retry=""
+  local _hb_transport_exit _hb_registration_hold
+  _hb_registration_hold="RAISED HAND: GitLab lane delivery or receipt readback is not registered; original heartbeat attempt retained; READBACK ONLY, no submission"
   # An independent parent-written terminal, not child output or a PID check,
   # closes an attempt. Unknown/interrupted mutations remain readback-only.
   if [ -e "$HB_LAST_ATTEMPT" ] || [ -L "$HB_LAST_ATTEMPT" ]; then
@@ -579,6 +581,18 @@ JS
     _hb_previous_log="$RECORD_DIR/.sg-heartbeat-${_hb_previous}.log"
     _hb_previous_exit="$RECORD_DIR/.sg-heartbeat-${_hb_previous}.exit"
     _hb_previous_receipt="$RECORD_DIR/.sg-heartbeat-${_hb_previous}.submission.json"
+    # Current origin alone cannot establish where a retained attempt published.
+    # Check the selected legacy origin and any original receipt before recovery.
+    if node "$EXECUTION_ROOT/scripts/lane-deliver.mjs" check-transport "$_hb_previous_receipt" >/dev/null 2>&1; then
+      _hb_transport_exit=0
+    else
+      _hb_transport_exit=$?
+    fi
+    case "$_hb_transport_exit" in
+      0) ;;
+      7) say "$_hb_registration_hold"; return 1 ;;
+      *) say "RAISED HAND: lane delivery origin or receipt binding is unavailable; original heartbeat attempt retained; READBACK ONLY, no submission"; return 1 ;;
+    esac
     # Heartbeats follow the hands' rule: killed (no .exit) or refused (exit 1/2) is
     # sent again only when the shared readback proves nothing was published (no
     # receipt: killed before its push; receipt: its target ref absent on origin).
@@ -606,6 +620,7 @@ JS
     fi
     case "$_hb_previous_status" in
       0|1|2|3|4) ;;
+      7) say "$_hb_registration_hold"; return 1 ;;
       *) _hb_hold "invalid independent heartbeat terminal"; return 1 ;;
     esac
     # The immutable receipt is written BEFORE push. A refused push or later
@@ -665,6 +680,9 @@ JS
     if [ "$_hb_readback_exit" = "0" ]; then
       say "$_hb_readback"
     else
+      if [ "$_hb_readback_exit" = "7" ]; then
+        say "$_hb_registration_hold"; return 1
+      fi
       if [ "$_hb_readback_exit" = "6" ]; then
         say "$_hb_readback"; return 0
       fi
@@ -700,6 +718,8 @@ JS
   fi
   if [ "$_hb_exit" = "0" ]; then
     say "heartbeat submitted for protected PR merge: $RESULT"
+  elif [ "$_hb_exit" = "7" ]; then
+    say "$_hb_registration_hold"; return 1
   else
     say "WARN heartbeat submission not confirmed (exit $_hb_exit); receipt $_hb_log: $RESULT"
     _hb_hold "heartbeat submission remains unconfirmed" "$_hb_attempt"

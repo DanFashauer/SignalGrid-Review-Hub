@@ -247,3 +247,35 @@ test("the GitLab writer refuses a missing private journal directory", (t) => {
   assert.throws(() => createGitLabClaimWriter({ project, base, transport: f.transport }), /journal/i);
   assert.deepEqual(f.calls, { issue: [], push: [] });
 });
+
+for (const phase of ["claim", "release"]) {
+  test(`the queue's second positive readback closes the durable hold after a transient ${phase} read failure`, (t) => {
+    const f = fixture(t);
+    let affectNextWrite = phase === "claim";
+    let missOneRead = false;
+    const forge = f.writer({
+      readRef(request) {
+        if (request.ref === fullClaimRef && missOneRead) {
+          missOneRead = false;
+          throw new Error("first post-write ref read failed");
+        }
+        return f.transport.readRef(request);
+      },
+      pushExactTip(request) {
+        f.transport.pushExactTip(request);
+        if (affectNextWrite) {
+          affectNextWrite = false;
+          missOneRead = true;
+        }
+      },
+    });
+    const first = f.take(forge);
+    assert.equal(first.ok, true, JSON.stringify(first));
+    assert.equal(readdirSync(f.journalDir).some((name) => name.endsWith(".pending.json")), false);
+    affectNextWrite = phase === "release";
+    const release = move({ forge, lane: "mac-brain", token, taskId, state: "released", now: Date.parse(date) });
+    assert.equal(release.ok, true, JSON.stringify(release));
+    assert.equal(readdirSync(f.journalDir).some((name) => name.endsWith(".pending.json")), false);
+    assert.equal(f.calls.push.length, 2);
+  });
+}

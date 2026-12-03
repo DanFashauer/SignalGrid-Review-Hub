@@ -67,19 +67,29 @@ export function createGitLabClaimWriter({ project, base, stateDir, transport } =
   }
 
   function applied(request, expectedSha) {
-    journal.complete(held.get(request.sha), { ref: request.ref, expectedSha, sha: request.sha });
+    journal.complete(held.get(request.sha)?.attempt, { ref: request.ref, expectedSha, sha: request.sha });
     held.delete(request.sha);
     return { project: request.project, ref: request.ref, expectedSha, outcome: "applied", sha: request.sha };
   }
 
   function pushExactTip(request) {
     const { ref, expectedSha, sha } = request;
-    journal.recordUpdate(held.get(sha), { ref, expectedSha, sha });
+    const pending = held.get(sha);
+    const refUpdate = { ref, expectedSha, sha };
+    journal.recordUpdate(pending?.attempt, refUpdate);
+    pending.refUpdate = refUpdate;
     return io.pushExactTip(request);
   }
 
   return createGitLabQueueForge({ project, base, primitives: {
-    readRef,
+    readRef(request) {
+      const reply = readRef(request);
+      const pending = reply.state === "present" && held.get(reply.sha)?.refUpdate;
+      // The queue also reads the ref after a write error. Settle that same
+      // journal entry if this later observation verifies the selected update.
+      if (pending?.ref === request.ref) applied({ ...request, sha: reply.sha }, pending.expectedSha);
+      return reply;
+    },
     readCommit(request) {
       const issued = verifiedIssuance(request);
       if (issued) return issued;
@@ -92,7 +102,7 @@ export function createGitLabClaimWriter({ project, base, stateDir, transport } =
       const sha = synchronous(io.issueCommit(intent));
       if (typeof sha !== "string" || !shaPattern.test(sha)) throw new Error("GitLab issuance is unverified");
       const issued = verifiedIssuance({ project, sha }, intent);
-      held.set(sha, attempt);
+      held.set(sha, { attempt, refUpdate: null });
       return issued;
     },
     createRef(request) {

@@ -369,6 +369,7 @@ final class AppModel {
         let selectedAPI = api
         do {
             _ = try await selectedAPI.syncConnector(id: connector.id)
+            guard currentID == connectionID else { return }
             let currentConnectors = try await selectedAPI.fetchConnectors()
             guard currentID == connectionID else { return }
             connectors = currentConnectors

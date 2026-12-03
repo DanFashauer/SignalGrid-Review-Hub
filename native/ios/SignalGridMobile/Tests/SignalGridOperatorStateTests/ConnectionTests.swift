@@ -34,6 +34,14 @@ private actor Gate {
     }
 }
 
+private actor ConnectorFetches {
+    private(set) var count = 0
+
+    func record() {
+        count += 1
+    }
+}
+
 // Every operation uses the real deterministic API fixture. Only the response
 // timing or selected error is controlled; no URLSession, Keychain or live token.
 private struct DeferredAPI: SignalGridAPI {
@@ -43,6 +51,8 @@ private struct DeferredAPI: SignalGridAPI {
     var evidenceVerified = true
     var evidenceGate: Gate?
     var evaluationGate: Gate?
+    var syncGate: Gate?
+    var connectorFetches: ConnectorFetches?
     var failMetrics = false
 
     func fetchContext() async throws -> TenantContext {
@@ -77,9 +87,15 @@ private struct DeferredAPI: SignalGridAPI {
     func fetchSession(id: String) async throws -> Session { try await base.fetchSession(id: id) }
     func refreshSession(id: String, ttlSeconds: Int) async throws -> Session { try await base.refreshSession(id: id, ttlSeconds: ttlSeconds) }
     func endSession(id: String) async throws -> Session { try await base.endSession(id: id) }
-    func fetchConnectors() async throws -> [Connector] { try await base.fetchConnectors() }
+    func fetchConnectors() async throws -> [Connector] {
+        await connectorFetches?.record()
+        return try await base.fetchConnectors()
+    }
     func fetchSyncRuns(connectorId: String) async throws -> [ConnectorSyncRun] { try await base.fetchSyncRuns(connectorId: connectorId) }
-    func syncConnector(id: String) async throws -> ConnectorSyncRun { try await base.syncConnector(id: id) }
+    func syncConnector(id: String) async throws -> ConnectorSyncRun {
+        if let syncGate { await syncGate.wait() }
+        return try await base.syncConnector(id: id)
+    }
     func fetchFleetPosture() async throws -> FleetPosture { try await base.fetchFleetPosture() }
     func fetchPolicies() async throws -> [Policy] { try await base.fetchPolicies() }
     func fetchPolicyVersions(policyId: String) async throws -> [PolicyVersion] { try await base.fetchPolicyVersions(policyId: policyId) }
@@ -172,6 +188,29 @@ final class ConnectionTests: XCTestCase {
         await old.value
         XCTAssertNil(model.lastEvaluation)
         XCTAssertFalse(model.isEvaluating)
+    }
+
+    func testRetiredConnectorSyncDoesNotFetchWithForgottenCredentials() async throws {
+        let gate = Gate()
+        let fetches = ConnectorFetches()
+        let live = DeferredAPI(syncGate: gate, connectorFetches: fetches)
+        let model = try model(api: MockSignalGridAPI(), liveAPI: { _ in live })
+        let connected = await model.connectLive(baseURL: "https://fixture.invalid/api", token: "fixture-only")
+        XCTAssertTrue(connected)
+        let connector = try XCTUnwrap(model.connectors.first)
+        let initialFetches = await fetches.count
+        XCTAssertEqual(initialFetches, 1, "bootstrap must reach the selected live fixture")
+
+        let oldSync = Task { await model.sync(connector: connector) }
+        await gate.waitForArrival()
+        await model.forgetLiveCredentials()
+        await gate.release()
+        await oldSync.value
+
+        let finalFetches = await fetches.count
+        XCTAssertEqual(finalFetches, initialFetches, "a retired sync must not start a follow-up read")
+        XCTAssertEqual(model.mode, .demo)
+        XCTAssertFalse(model.tokenPresent)
     }
 
     func testSupersededConnectionDoesNotReportSuccessfulConnect() async throws {

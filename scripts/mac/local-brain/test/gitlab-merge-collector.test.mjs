@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { collectGitLabMergeReadback } from "../../../lib/gitlab-merge-collector.mjs";
+import * as mergeCollector from "../../../lib/gitlab-merge-collector.mjs";
 import { inspectGitLabMergeEvidence } from "../../../lib/gitlab-merge-evidence.mjs";
 
 const URL = "https://gitlab.com/fixture/review-hub";
@@ -193,4 +194,60 @@ test("an asynchronous read rejection is contained and cannot yield evidence", ()
   assert.equal(result.status, "api_read_unverified");
   assert.equal(result.records, null);
   assert.deepEqual(result.reads, []);
+});
+
+function collectReviewHub(f, overrides = {}) {
+  const { original, requiredJobs, ...selection } = f.expected;
+  assert.equal(typeof mergeCollector.collectGitLabReviewHubDeliveryReadback, "function",
+    "GitLab Review Hub must bind the required checks itself");
+  return mergeCollector.collectGitLabReviewHubDeliveryReadback({ ...selection, ...overrides }, f.get);
+}
+
+test("GitLab delivery binds both required jobs from the complete current merge request inventory", () => {
+  const f = fixture();
+  const result = collectReviewHub(f);
+  assert.equal(result.status, "collected");
+  assert.equal(result.authority, false);
+  assert.deepEqual(result.requiredJobs, f.expected.requiredJobs);
+  assert.deepEqual(result.records.jobs, [f.smoke, f.validation]);
+  assert.equal(result.diagnostic.classification, "jobs_not_successful", "an optional failure stays visible");
+  const expected = { ...f.expected, requiredJobs: result.requiredJobs };
+  assert.equal(inspectGitLabMergeEvidence(result.records, expected).status, "unknown");
+  const original = { ...expected.original, submitted: true, resultSha256: sha256(JSON.stringify(result.records)),
+    parentTerminal: { status: 0, signal: null, spawnError: null, ownedChildrenJoined: true, resultRef: "1".repeat(64) } };
+  assert.equal(inspectGitLabMergeEvidence(result.records, expected, original).status, "consistent");
+});
+
+test("a completed smoke-only pipeline cannot supply the required GitLab delivery records", () => {
+  const f = fixture();
+  f.replies.set(f.jobsPage(1), { data: [f.smoke], pagination: { page: 1, nextPage: null, total: 1 } });
+  const result = collectReviewHub(f);
+  assert.equal(result.diagnostic.classification, "records_collected");
+  assert.equal(result.status, "required_jobs_missing");
+  assert.equal(result.records, null);
+});
+
+test("web pipelines and caller-supplied check substitutions refuse before reading GitLab", () => {
+  const f = fixture();
+  for (const overrides of [
+    { pipelineSource: "web", pipelineRef: f.expected.sourceBranch },
+    { requiredJobs: [f.expected.requiredJobs[0]] },
+    { targetBranch: "main" },
+  ]) {
+    assert.equal(collectReviewHub(f, overrides).status, "selection_invalid");
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+for (const [name, change, status] of [
+  ["optional validation", f => { f.validation.allow_failure = true; }, "required_job_policy_mismatch"],
+  ["renamed validation stage", f => { f.validation.stage = "deploy"; }, "required_job_policy_mismatch"],
+  ["duplicate validation names across stages", f => { f.optional.name = f.validation.name; f.optional.stage = "deploy"; }, "required_jobs_ambiguous"],
+  ["partial job listing", f => { delete f.replies.get(f.jobsPage(2)).pagination; }, "job_inventory_incomplete"],
+]) test(name + " cannot supply the required delivery records", () => {
+  const f = fixture();
+  change(f);
+  const result = collectReviewHub(f);
+  assert.equal(result.status, status);
+  assert.equal(result.records, null);
 });

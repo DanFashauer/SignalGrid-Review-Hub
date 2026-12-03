@@ -84,10 +84,17 @@ export function createGitLabClaimWriter({ project, base, stateDir, transport } =
   return createGitLabQueueForge({ project, base, primitives: {
     readRef(request) {
       const reply = readRef(request);
-      const pending = reply.state === "present" && held.get(reply.sha)?.refUpdate;
-      // The queue also reads the ref after a write error. Settle that same
-      // journal entry if this later observation verifies the selected update.
-      if (pending?.ref === request.ref) applied({ ...request, sha: reply.sha }, pending.expectedSha);
+      if (reply.state !== "present" || !request.ref.startsWith("refs/queue/claims/")) return reply;
+
+      const taskId = Buffer.from(request.ref.slice("refs/queue/claims/".length), "hex").toString("utf8");
+      const pending = held.get(reply.sha) ?? journal.pendingUpdate(request.project, taskId);
+      if (pending?.refUpdate?.ref === request.ref && pending.refUpdate.sha === reply.sha) {
+        // Recovery is readback-only. Authenticate the original issuance again
+        // before closing the durable operation in a new writer instance.
+        verifiedIssuance({ project: request.project, sha: reply.sha }, pending.attempt.original.intent);
+        journal.complete(pending.attempt, pending.refUpdate);
+        held.delete(reply.sha);
+      }
       return reply;
     },
     readCommit(request) {

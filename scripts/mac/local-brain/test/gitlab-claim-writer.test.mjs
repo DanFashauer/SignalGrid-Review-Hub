@@ -14,6 +14,12 @@ const fullClaimRef = `refs/${refName(taskId)}`;
 const date = "2026-12-02T12:00:00.000Z";
 const token = "fixture-owner-token";
 const zero = "0".repeat(40);
+function hasPending(journalDir) {
+  const names = readdirSync(journalDir);
+  return names.some((name) => name.endsWith(".intent.json")
+    && !names.includes(name.replace(/\.intent\.json$/, ".closed.json")));
+}
+
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), "sg-gitlab-writer-"));
@@ -238,7 +244,7 @@ test("a competing writer cannot start issuance while the selected original is li
   assert.equal(f.calls.issue.length, 1);
   assert.equal(f.calls.push.length, 1);
   const names = readdirSync(f.journalDir);
-  assert.equal(names.some((name) => name.endsWith(".pending.json")), false);
+  assert.equal(hasPending(f.journalDir), false);
   assert.equal(names.filter((name) => name.endsWith(".closed.json")).length, 1);
 });
 
@@ -271,11 +277,75 @@ for (const phase of ["claim", "release"]) {
     });
     const first = f.take(forge);
     assert.equal(first.ok, true, JSON.stringify(first));
-    assert.equal(readdirSync(f.journalDir).some((name) => name.endsWith(".pending.json")), false);
+    assert.equal(hasPending(f.journalDir), false);
     affectNextWrite = phase === "release";
     const release = move({ forge, lane: "mac-brain", token, taskId, state: "released", now: Date.parse(date) });
     assert.equal(release.ok, true, JSON.stringify(release));
-    assert.equal(readdirSync(f.journalDir).some((name) => name.endsWith(".pending.json")), false);
+    assert.equal(hasPending(f.journalDir), false);
     assert.equal(f.calls.push.length, 2);
   });
 }
+
+test("a restarted writer recovers a verified original claim without issuing or pushing it again", (t) => {
+  const f = fixture(t);
+  let pushed = false;
+  const original = f.writer({
+    readRef(request) {
+      if (pushed && request.ref === fullClaimRef) throw new Error("original readback unavailable");
+      return f.transport.readRef(request);
+    },
+    pushExactTip(request) {
+      f.transport.pushExactTip(request);
+      pushed = true;
+      throw new Error("original push reply lost");
+    },
+  });
+  assert.equal(f.take(original).ok, false);
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 1);
+  const restarted = f.writer();
+  const recovered = restarted.read(refName(taskId));
+  assert.equal(recovered.sha, f.calls.push[0].sha);
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 1);
+  const release = move({ forge: restarted, lane: "mac-brain", token, taskId, state: "released", now: Date.parse(date) });
+  assert.equal(release.ok, true, JSON.stringify(release));
+  assert.equal(f.calls.issue.length, 2);
+  assert.equal(f.calls.push.length, 2);
+});
+
+test("a second reader can close the exact update while the original writer is still finishing", (t) => {
+  const f = fixture(t);
+  const observer = f.writer();
+  let observed;
+  const original = f.writer({ pushExactTip(request) {
+    f.transport.pushExactTip(request);
+    observed = observer.read(refName(taskId));
+  } });
+  const result = f.take(original);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(observed.sha, result.claimSha);
+  assert.equal(f.calls.push.length, 1);
+  assert.equal(readdirSync(f.journalDir).filter((name) => name.endsWith(".closed.json")).length, 1);
+});
+
+test("a positive ref read without its authenticated issuance leaves the original operation held", (t) => {
+  const f = fixture(t);
+  let pushed = false;
+  const original = f.writer({
+    readRef(request) {
+      if (pushed && request.ref === fullClaimRef) throw new Error("original readback unavailable");
+      return f.transport.readRef(request);
+    },
+    pushExactTip(request) {
+      f.transport.pushExactTip(request);
+      pushed = true;
+      throw new Error("original push reply lost");
+    },
+  });
+  assert.equal(f.take(original).ok, false);
+  assert.throws(() => f.writer({ readIssuance: () => null }).read(refName(taskId)));
+  assert.equal(readdirSync(f.journalDir).filter((name) => name.endsWith(".closed.json")).length, 0);
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 1);
+});

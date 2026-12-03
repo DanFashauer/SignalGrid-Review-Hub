@@ -21,6 +21,8 @@
  * at its separately pinned tip, source-head web/detached MR pipeline and pinned
  * non-optional job IDs. Forks, merged-results and child pipelines are unsupported.
  * diff_refs.base_sha is a merge base, NEVER a current target-tip attestation.
+ * Project policy must require successful pipelines and resolved discussions and
+ * must forbid merging skipped pipelines. Missing policy metadata stays unknown.
  *
  * API field references:
  * https://docs.gitlab.com/api/merge_requests/
@@ -225,6 +227,10 @@ function inspectGitLabRecords(records, expected, qualification, inspectOrigin) {
   const { project, mergeRequest: mr, sourceBranch: source, targetBranch: target, pipeline, jobs } = records;
   const e = expected, url = e.repositoryUrl;
   if (project.id !== e.projectId || project.web_url !== url || project.path_with_namespace !== url.slice("https://gitlab.com/".length)) return refused("project_mismatch");
+  if (![project.only_allow_merge_if_pipeline_succeeds, project.only_allow_merge_if_all_discussions_are_resolved,
+    project.allow_merge_on_skipped_pipeline].every((value) => typeof value === "boolean")) return unknown("project_merge_gate_metadata_missing");
+  if (project.only_allow_merge_if_pipeline_succeeds !== true || project.only_allow_merge_if_all_discussions_are_resolved !== true
+    || project.allow_merge_on_skipped_pipeline !== false) return refused("project_merge_gates_not_enforced");
   if (mr.iid !== e.mergeRequestIid || mr.project_id !== e.projectId || mr.target_project_id !== e.projectId || mr.source_project_id !== e.projectId
     || mr.web_url !== `${url}/-/merge_requests/${e.mergeRequestIid}` || mr.source_branch !== e.sourceBranch || mr.target_branch !== e.targetBranch
     || mr.sha !== e.headSha || !object(mr.diff_refs) || mr.diff_refs.head_sha !== e.headSha) return refused("merge_request_binding_mismatch");

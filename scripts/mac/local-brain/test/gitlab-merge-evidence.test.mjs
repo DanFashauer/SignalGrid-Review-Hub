@@ -22,7 +22,10 @@ function fixture() {
       claimSha: "d".repeat(40), policySha256: "e".repeat(64), executorRefSha256: "f".repeat(64) },
   };
   const records = {
-    project: { id: 101, web_url: URL, path_with_namespace: "review-fixtures/hub" },
+    project: { id: 101, web_url: URL, path_with_namespace: "review-fixtures/hub",
+      only_allow_merge_if_pipeline_succeeds: true,
+      only_allow_merge_if_all_discussions_are_resolved: true,
+      allow_merge_on_skipped_pipeline: false },
     mergeRequest: { iid: 7, project_id: 101, source_project_id: 101, target_project_id: 101,
       web_url: `${URL}/-/merge_requests/7`, source_branch: expected.sourceBranch, target_branch: expected.targetBranch,
       sha: HEAD, diff_refs: { head_sha: HEAD }, state: "opened", draft: false, has_conflicts: false,
@@ -59,6 +62,32 @@ test("a detached merge-request source-head pipeline can be selected explicitly",
   f.expected.pipelineRef = f.records.pipeline.ref = f.records.jobs[0].pipeline.ref = "refs/merge-requests/7/head";
   assert.equal(run(reseal(f)).status, "consistent");
 });
+
+for (const [field, unsafe] of [
+  ["only_allow_merge_if_pipeline_succeeds", false],
+  ["only_allow_merge_if_all_discussions_are_resolved", false],
+  ["allow_merge_on_skipped_pipeline", true],
+]) test(`project policy ${field}=${unsafe} refuses despite successful exact-head jobs`, () => {
+  const f = fixture(); f.records.project[field] = unsafe;
+  const result = run(reseal(f));
+  assert.equal(result.status, "refused");
+  assert.equal(result.reasonCode, "project_merge_gates_not_enforced");
+  assert.equal(result.authority, false);
+});
+
+for (const field of ["only_allow_merge_if_pipeline_succeeds", "only_allow_merge_if_all_discussions_are_resolved", "allow_merge_on_skipped_pipeline"]) {
+  for (const [name, value] of [["missing", undefined], ["null", null], ["string false", "false"], ["string true", "true"], ["zero", 0], ["one", 1]]) {
+    test(`project policy ${field} ${name} stays unknown`, () => {
+      const f = fixture();
+      if (value === undefined) delete f.records.project[field];
+      else f.records.project[field] = value;
+      const result = run(reseal(f));
+      assert.equal(result.status, "unknown");
+      assert.equal(result.reasonCode, "project_merge_gate_metadata_missing");
+      assert.equal(result.authority, false);
+    });
+  }
+}
 
 for (const [name, source, ref] of [
   ["web pipeline on another branch", "web", "unrelated-branch"],

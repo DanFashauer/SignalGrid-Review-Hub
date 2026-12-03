@@ -9,6 +9,7 @@ import { isGitLabTimestamp } from "./gitlab-timestamp.mjs";
 import { parseClaim, recordGitLabDraftProposal, refName } from "../work-queue.mjs";
 
 const BASE = "SignalGrid_Alpha";
+const EFFECT_SCHEMA = "signalgrid-gitlab-draft-effect/v1";
 const MAX_RECORD_BYTES = 8192;
 const oid = value => typeof value === "string" && /^(?!0{40}$)[0-9a-f]{40}$/.test(value);
 const digest = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
@@ -66,7 +67,7 @@ function draftMetadata(selected, verifyArtifact) {
   return fields(value, ["title", "description"]);
 }
 
-function ownedJournal(directory, workId, selection) {
+function ownedJournal(directory, workId, selection, guarded) {
   if (typeof directory !== "string" || !isAbsolute(directory) || realpathSync(directory) !== directory) throw Error("draft journal path unverified");
   const initial = lstatSync(directory);
   const uid = process.getuid();
@@ -94,6 +95,7 @@ function ownedJournal(directory, workId, selection) {
     check();
     const path = stem + "." + stage + "." + kind + ".json";
     const witness = { schema: "signalgrid-gitlab-draft-journal/v1", stage, kind, workId, selectionSha256 };
+    if (guarded) witness.dispatchEvidence = EFFECT_SCHEMA;
     if (kind === "intent") witness.selection = selection;
     if (evidence !== undefined) witness.evidence = evidence;
     let fd;
@@ -132,7 +134,28 @@ function ownedJournal(directory, workId, selection) {
       return !write;
     } finally { closeSync(fd); }
   }
+  // Existence can withhold progress, but never authenticates a journal entry.
+  record.exists = (stage, kind) => {
+    check();
+    try {
+      lstatSync(stem + "." + stage + "." + kind + ".json");
+      return true;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      return false;
+    }
+  };
   return record;
+}
+
+function proveAppliedEffect(result, request, draft) {
+  if (!exact(result, ["schema", "status", "requestSha256", "mergeRequestIid", "authority"])
+    || result.schema !== EFFECT_SCHEMA || result.status !== "applied" || result.authority !== false
+    || (draft
+      ? !Number.isSafeInteger(result.mergeRequestIid) || result.mergeRequestIid < 1
+      : result.mergeRequestIid !== null)) return false;
+  const ordered = fields(request, Object.keys(request).sort());
+  return result.requestSha256 === hash(JSON.stringify(ordered));
 }
 
 function epochNs(date) {
@@ -191,7 +214,12 @@ export function coordinateGitLabDraftPublication({ expected, token, forge, verif
   return coordinate({ expected, token, forge, verifyArtifact, transport, stateDir, now }, true);
 }
 
-function coordinate({ expected, token, forge, verifyArtifact, transport, stateDir, now }, recordClaim) {
+/** Publication for registered writers with exact, positive own-dispatch terminals. */
+export function coordinateGitLabGuardedDraftPublication({ expected, token, forge, verifyArtifact, transport, stateDir, now = Date.now } = {}) {
+  return coordinate({ expected, token, forge, verifyArtifact, transport, stateDir, now }, true, true);
+}
+
+function coordinate({ expected, token, forge, verifyArtifact, transport, stateDir, now }, recordClaim, guarded = false) {
   const hold = reasonCode => ({ status: "held", reasonCode, proposal: null, authority: false });
   const recorded = (claimSha, proposal) => ({ status: "recorded", claimSha, proposal, authority: false });
   let phase = "draft_creation_selection_invalid";
@@ -220,23 +248,33 @@ function coordinate({ expected, token, forge, verifyArtifact, transport, stateDi
     const observe = () => observeGitLabDraftProposal(proposalSelection, get);
 
     phase = "draft_original_intent_unverified";
-    const journal = ownedJournal(stateDir, workId, selected);
+    const journal = ownedJournal(stateDir, workId, selected, guarded);
     const sourceIntent = journal("source", "intent");
     const draftIntent = journal("draft", "intent");
-    const draftAdmitted = journal("draft", "admitted");
-    if ((!sourceIntent && journal("source", "admitted"))
-      || (!draftIntent && draftAdmitted)
+    const proposalEvidence = proposal => fields(proposal, ["mergeRequestIid", "recordSha256"]);
+    let retainedDraft;
+    if (guarded && draftIntent && journal.exists("draft", "admitted")) {
+      const observed = observe();
+      if (observed.status !== "confirmed_draft"
+        || !journal("draft", "admitted", false, proposalEvidence(observed.proposal))) {
+        return hold("draft_create_unconfirmed");
+      }
+      retainedDraft = observed;
+    }
+    const draftAdmitted = guarded ? Boolean(retainedDraft) : journal("draft", "admitted");
+    if ((!sourceIntent && (guarded ? journal.exists("source", "admitted") : journal("source", "admitted")))
+      || (!draftIntent && (guarded ? journal.exists("draft", "admitted") : draftAdmitted))
       || (draftIntent && (!sourceIntent || !journal("source", "admitted")))) return hold(phase);
 
     let priorObservation;
     if (recordClaim && draftIntent) {
       phase = "draft_create_unconfirmed";
       if (!draftAdmitted) return hold(phase);
-      priorObservation = observe();
+      priorObservation = retainedDraft ?? observe();
       if (priorObservation.status !== "confirmed_draft") return hold(priorObservation.reasonCode);
       phase = "draft_claim_recording_unconfirmed";
       const proposal = priorObservation.proposal;
-      const evidence = fields(proposal, ["mergeRequestIid", "recordSha256"]);
+      const evidence = proposalEvidence(proposal);
       if (journal("claim", "intent", false, evidence)) {
         // An existing dispatch is readback-only. A matching draft by itself
         // cannot close a claim update whose outcome was never recorded.
@@ -267,8 +305,16 @@ function coordinate({ expected, token, forge, verifyArtifact, transport, stateDi
         && row.treeSha === (state === "vacant" ? null : treeSha);
     }
 
-    function dispatch(stage, existing, operation, confirm) {
-      if (existing || !journal(stage, "intent", true)) return journal(stage, "admitted");
+    let newDraftObservation;
+    function dispatch(stage, existing, request, operation, confirm) {
+      const draft = stage === "draft";
+      if (existing) {
+        if (draft && guarded) {
+          return Boolean(retainedDraft && journal(stage, "admitted", false, proposalEvidence(retainedDraft.proposal)));
+        }
+        return journal(stage, "admitted");
+      }
+      if (!journal(stage, "intent", true)) return !guarded && journal(stage, "admitted");
       let open = true, called = false, admitted = false, asynchronous = false;
       const beforeWrite = () => {
         if (!open || called) { admitted = false; return false; }
@@ -276,38 +322,51 @@ function coordinate({ expected, token, forge, verifyArtifact, transport, stateDi
         admitted = metadataCurrent() && confirm() && admission();
         return admitted;
       };
+      let result;
       try {
-        const result = operation(beforeWrite);
+        result = operation(request, beforeWrite);
         if (types.isPromise(result)) Promise.prototype.then.call(result, undefined, () => {});
         asynchronous = types.isPromise(result) || typeof result?.then === "function";
       } catch { /* The original response may be lost; only the selected readback can settle it. */ }
       finally { open = false; }
-      return !asynchronous && admitted && journal(stage, "admitted", true);
+      if (asynchronous || !admitted) return false;
+      if (!guarded) return journal(stage, "admitted", true);
+      if (!proveAppliedEffect(result, request, draft)) return false;
+      if (!draft) return journal(stage, "admitted", true);
+      newDraftObservation = observe();
+      if (newDraftObservation.status !== "confirmed_draft"
+        || newDraftObservation.proposal.mergeRequestIid !== result.mergeRequestIid) return false;
+      return journal(stage, "admitted", true, proposalEvidence(newDraftObservation.proposal));
     }
 
     phase = "draft_source_unconfirmed";
+    const sourceRequest = Object.freeze({
+      ...pinned, headSha, treeSha, previousHeadSha: null, artifactSha256: selected.artifactSha256,
+    });
     if ((!sourceIntent && !sourceState("vacant"))
-      || !dispatch("source", sourceIntent, beforeWrite => pushSource(Object.freeze({
-        ...pinned, headSha, treeSha, previousHeadSha: null, artifactSha256: selected.artifactSha256,
-      }), beforeWrite), () => sourceState("vacant"))
+      || !dispatch("source", sourceIntent, sourceRequest, pushSource, () => sourceState("vacant"))
       || !sourceState("present")) return hold(phase);
 
     phase = "draft_create_unconfirmed";
     const vacant = () => observe().reasonCode === "draft_not_observed";
+    const draftRequest = Object.freeze({
+      ...pinned, headSha, treeSha, draft: true, attemptId, authorId: selected.authorId, ...metadata,
+    });
     if ((!draftIntent && !vacant())
-      || !dispatch("draft", draftIntent, beforeWrite => createDraft(Object.freeze({
-        ...pinned, headSha, treeSha, draft: true, attemptId, authorId: selected.authorId, ...metadata,
-      }), beforeWrite), () => sourceState("present") && vacant())) return hold(phase);
+      || !dispatch("draft", draftIntent, draftRequest, createDraft, () => sourceState("present") && vacant()
+        && (!guarded || journal("source", "admitted")))) return hold(phase);
     const observed = observe();
     if (observed.status !== "confirmed_draft") return hold(observed.reasonCode);
-    if (priorObservation && !isDeepStrictEqual(priorObservation.proposal, observed.proposal)) {
+    const witnessedDraft = priorObservation ?? newDraftObservation;
+    if (witnessedDraft && !isDeepStrictEqual(witnessedDraft.proposal, observed.proposal)) {
       return hold("draft_proof_changed");
     }
     if (!recordClaim) return observed;
 
     phase = "draft_claim_recording_unconfirmed";
     const proposal = observed.proposal;
-    const evidence = fields(proposal, ["mergeRequestIid", "recordSha256"]);
+    const evidence = proposalEvidence(proposal);
+    if (guarded && (!journal("source", "admitted") || !journal("draft", "admitted", false, evidence))) return hold(phase);
     if (!journal("claim", "intent", true, evidence)) return hold(phase);
     const result = recordGitLabDraftProposal({
       expected: { ...proposalSelection, mergeRequestIid: proposal.mergeRequestIid },

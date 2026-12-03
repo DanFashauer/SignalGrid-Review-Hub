@@ -341,12 +341,125 @@ function draftCreationFixture(t, { publication = false } = {}) {
     return draftCreation.coordinateGitLabDraftPublication({ expected, token, forge, verifyArtifact, transport,
       stateDir: temp, now: () => now, ...overrides });
   };
-  return { deliver, publish, makeForge, publishedSha, readClaim: () => JSON.parse(commits.get(tip).message),
+  const publishGuarded = overrides => {
+    const coordinate = draftCreation.coordinateGitLabGuardedDraftPublication ?? draftCreation.coordinateGitLabDraftPublication;
+    return coordinate({ expected, token, forge, verifyArtifact, transport,
+      stateDir: temp, now: () => now, ...overrides });
+  };
+  return { deliver, publish, publishGuarded, makeForge, publishedSha, readClaim: () => JSON.parse(commits.get(tip).message),
     projection: f.projection, expected, transport, mutations, temp, resetNow: () => { now = Date.parse(date) + 30_000; },
     beforeClaimWrite: fn => { beforeClaimWrite = fn; },
     afterClaimWrite: fn => { afterClaimWrite = fn; },
     expire: () => { now = Date.parse(date) + 5 * 60_000; }, moveSource: value => { source = value; } };
 }
+
+const exactEffect = (request, iid, status = "applied") => ({
+  schema: "signalgrid-gitlab-draft-effect/v1", status,
+  requestSha256: sha256(JSON.stringify(Object.fromEntries(Object.keys(request).sort().map(key => [key, request[key]])))),
+  mergeRequestIid: iid, authority: false,
+});
+
+function useExactWrites(f) {
+  const { pushSource, createDraft } = f.transport;
+  f.transport.pushSource = (request, beforeWrite) => {
+    pushSource(request, beforeWrite);
+    return exactEffect(request, null);
+  };
+  f.transport.createDraft = (request, beforeWrite) => {
+    createDraft(request, beforeWrite);
+    return exactEffect(request, mergeRequestIid);
+  };
+}
+
+test("guarded delivery holds a matching source installed by a different dispatch", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  useExactWrites(f);
+  f.transport.pushSource = (request, beforeWrite) => {
+    assert.equal(beforeWrite(), true);
+    // Another dispatch won the expected-absence race using the same SHA.
+    f.moveSource(request.headSha);
+    f.mutations.push("separately published fixture source");
+    return exactEffect(request, null, "held");
+  };
+  assertHeld(f.publishGuarded());
+  assertHeld(f.publishGuarded({ forge: f.makeForge() }));
+  assert.deepEqual(f.mutations, ["separately published fixture source"]);
+  assert.equal(f.readClaim().state, "built");
+  assert.equal(readdirSync(f.temp).some(name => name.endsWith(".source.admitted.json")), false);
+});
+
+test("guarded delivery keeps a matching MR held when the original POST outcome is unknown", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  useExactWrites(f);
+  const create = f.transport.createDraft;
+  f.transport.createDraft = (request, beforeWrite) => {
+    create(request, beforeWrite);
+    return exactEffect(request, null, "unknown");
+  };
+  assertHeld(f.publishGuarded());
+  assertHeld(f.publishGuarded({ forge: f.makeForge() }));
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+  assert.equal(f.readClaim().state, "built");
+});
+
+test("guarded delivery requires the original request hash and the same observed MR IID", t => {
+  for (const field of ["requestSha256", "mergeRequestIid"]) {
+    const f = draftCreationFixture(t, { publication: true });
+    useExactWrites(f);
+    const create = f.transport.createDraft;
+    f.transport.createDraft = (request, beforeWrite) => ({
+      ...create(request, beforeWrite), [field]: field === "mergeRequestIid" ? mergeRequestIid + 1 : "9".repeat(64),
+    });
+    assertHeld(f.publishGuarded());
+    assertHeld(f.publishGuarded({ forge: f.makeForge() }));
+    assert.deepEqual(f.mutations, ["source", "draft"]);
+  }
+});
+
+test("guarded delivery durably ties the observed MR to the applied terminal and reopens after expiry", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  useExactWrites(f);
+  const recorded = f.publishGuarded();
+  assert.equal(recorded.status, "recorded", JSON.stringify(recorded));
+  const name = readdirSync(f.temp).find(row => row.endsWith(".draft.admitted.json"));
+  assert.deepEqual(JSON.parse(readFileSync(join(f.temp, name), "utf8")).evidence, {
+    mergeRequestIid, recordSha256: recorded.proposal.recordSha256,
+  });
+  f.expire();
+  assert.deepEqual(f.publishGuarded({ forge: f.makeForge() }), recorded);
+  assert.deepEqual(f.mutations, ["source", "draft", "claim issuance", "claim append"]);
+});
+
+test("guarded delivery cannot adopt a legacy creation journal or resume it as a second attempt", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  assert.equal(f.deliver().status, "confirmed_draft");
+  useExactWrites(f);
+  assertHeld(f.publishGuarded());
+  assert.equal(f.readClaim().state, "built");
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+});
+
+test("guarded delivery rereads a resumed draft receipt during the source-to-claim handoff", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  useExactWrites(f);
+  const get = f.transport.get;
+  const admission = () => readdirSync(f.temp).find(name => name.endsWith(".draft.admitted.json"));
+  f.transport.get = request => admission() ? { status: 503, url: request.url, body: "" } : get(request);
+  assertHeld(f.publishGuarded());
+  assert.ok(admission());
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+  f.transport.get = get;
+  const readSource = f.transport.readSource;
+  f.transport.readSource = request => {
+    const name = admission();
+    if (name) rmSync(join(f.temp, name));
+    return readSource(request);
+  };
+  assertHeld(f.publishGuarded({ forge: f.makeForge() }));
+  assert.equal(f.readClaim().state, "built");
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+  assert.equal(readdirSync(f.temp).some(name => name.endsWith(".claim.intent.json")), false);
+});
 
 test("publication records the exact observed draft and reopens the verified receipt without another write", t => {
   const f = draftCreationFixture(t, { publication: true });

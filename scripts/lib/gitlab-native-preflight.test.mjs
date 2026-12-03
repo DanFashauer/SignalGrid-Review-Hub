@@ -18,7 +18,7 @@ const historical = {
 };
 
 function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSync("ran-local", "1")',
-  breadthProof = true, mainlineObservers = false, unclassifiedWorkflow = false } = {}) {
+  breadthProof = true, mainlineObservers = false, unclassifiedWorkflow = false, protectedMainline = false } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "gitlab-native-preflight-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const relative of ["scripts/mac", "docs/agent", "bin"]) mkdirSync(join(dir, relative), { recursive: true });
@@ -83,8 +83,16 @@ function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSy
     'import { writeFileSync, existsSync } from "node:fs";',
     'const script = JSON.parse(process.argv[2]);',
     'let calls = 0;',
+    'const historyReads = [];',
+    'const history = script.history ? { getMainlineCi(request) {',
+    '  if (request.method !== "GET" || request.redirect !== "error") throw Error("not an exact history read");',
+    '  historyReads.push(request.url);',
+    '  const response = script.history[request.url];',
+    '  if (!response) throw Error("unregistered history path");',
+    '  return { status: 200, url: request.url, body: JSON.stringify(response.data), ...response.pagination };',
+    '} } : {};',
     'const original = Object.hasOwn(script, "capture") ? { capture: script.capture } : { original: script.original };',
-    'const outcome = await runGitLabNativePreflight({ expected: script.expected, ...original, get(request) {',
+    'const outcome = await runGitLabNativePreflight({ expected: script.expected, ...original, ...history, get(request) {',
     '  calls++;',
     '  if (request.method !== "GET" || request.redirect !== "error") throw Error("not an exact read");',
     '  const response = script.replies[request.url];',
@@ -94,14 +102,15 @@ function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSy
     '  if (script.dirtyAfterBreadth && existsSync("ran-breadth")) writeFileSync("package.json", "changed");',
     '  return { status: 200, url: request.url, body: JSON.stringify(data), ...response.pagination };',
     '} });',
-    'console.log(JSON.stringify({outcome,calls}));',
+    'console.log(JSON.stringify({outcome,calls,historyReads}));',
   ].join("\n"));
   git("add", "invoke.mjs");
   git("commit", "-qm", "OWN selected head");
   const head = git("rev-parse", "HEAD");
-  const url = "https://gitlab.com/fixture/review-hub", api = "https://gitlab.com/api/v4/projects/101";
+  const url = protectedMainline ? "https://gitlab.com/DanFashauer/signalgrid-review-hub" : "https://gitlab.com/fixture/review-hub";
+  const api = "https://gitlab.com/api/v4/projects/101";
   const ref = "refs/merge-requests/7/head", sourceBranch = "codex/fixture", targetBranch = "SignalGrid_Alpha";
-  const project = { id: 101, web_url: url, path_with_namespace: "fixture/review-hub", visibility: "private",
+  const project = { id: 101, web_url: url, path_with_namespace: url.slice("https://gitlab.com/".length), visibility: "private",
     only_allow_merge_if_pipeline_succeeds: true, only_allow_merge_if_all_discussions_are_resolved: true, allow_merge_on_skipped_pipeline: false };
   const sourceTip = { name: sourceBranch, commit: { id: head } };
   const targetTip = { name: targetBranch, commit: { id: base }, protected: true };
@@ -160,7 +169,27 @@ function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSy
       ...changes,
     });
   };
-  return { run, runCaptured, git, dir, base, head, localRan: () => existsSync(join(dir, "ran-local")),
+  const runWithHistory = ({ red = false } = {}) => {
+    const list = data => ({ data, pagination: { pagination: { page: 1, nextPage: null, total: data.length } } });
+    const all = [89, 88, 87].map(id => ({ id, project_id: 101, sha: base, ref: targetBranch, source: "schedule",
+      status: red ? "failed" : "success" }));
+    const listing = api + "/pipelines?ref=SignalGrid_Alpha&order_by=id&sort=desc&per_page=100&page=1";
+    const history = { [api]: { data: project }, [api + "/repository/branches/SignalGrid_Alpha"]: { data: targetTip },
+      [listing]: list(all), [listing + "&source=schedule"]: list(all) };
+    for (const pipeline of all) {
+      const { id, project_id, sha, ref } = pipeline;
+      const path = api + "/pipelines/" + id;
+      history[path] = { data: pipeline };
+      history[path + "/jobs?include_retried=true&per_page=100&page=1"] = list([1, 2, 3, 4].map(shard => ({
+        id: id * 10 + shard, name: `Daily mutation sweep ${shard}/4`,
+        status: red && shard === 1 ? "failed" : "success", allow_failure: false, commit: { id: base },
+        pipeline: { id, project_id, sha, ref },
+        started_at: new Date(Date.now() - 60_000).toISOString(), finished_at: new Date(Date.now() - 30_000).toISOString(),
+      })));
+    }
+    return run({ history });
+  };
+  return { run, runCaptured, runWithHistory, git, dir, base, head, localRan: () => existsSync(join(dir, "ran-local")),
     breadthRan: () => existsSync(join(dir, "ran-breadth")) };
 }
 
@@ -298,4 +327,31 @@ test("native readiness still fails the source-classification check on an unknown
   assert.equal(outcome.reasonCode, "local_check_failed");
   assert.match(outcome.evidence.failedStep, /^Mainline workflow red streaks /);
   assert.equal(f.breadthRan(), false);
+});
+
+test("separately selected protected mainline readback satisfies both real native history rows", t => {
+  const f = fixture(t, { mainlineObservers: true, protectedMainline: true });
+  const { outcome, historyReads } = f.runWithHistory();
+  assert.equal(outcome.status, "review_checks_completed", JSON.stringify(outcome));
+  assert.equal(outcome.evidenceOnly, true);
+  assert.equal(outcome.authority, false);
+  assert.equal(outcome.legacyGitHubRetirement, "unresolved");
+  assert.equal(outcome.evidence.checks.length, 4);
+  assert.deepEqual(outcome.evidence.checks.slice(2).map(row => row.status), ["ok", "ok"]);
+  assert.equal(outcome.evidence.mainline.subject.targetSha, f.base);
+  assert.equal(outcome.evidence.mainline.liveness.state, "alive");
+  assert.deepEqual(outcome.evidence.mainline.streaks, { jobs: 4, red: 0, unknown: 0 });
+  assert(Object.values(Object.groupBy(historyReads, url => url)).every(list => list.length === 2));
+  assert(f.localRan() && f.breadthRan());
+});
+
+test("a verified dark sweep and red streak keep both native rows from passing", t => {
+  const f = fixture(t, { mainlineObservers: true, protectedMainline: true });
+  const { outcome } = f.runWithHistory({ red: true });
+  assert.equal(outcome.status, "incomplete", JSON.stringify(outcome));
+  assert.equal(outcome.reasonCode, "local_checks_incomplete");
+  assert.equal(outcome.evidence.mainline.liveness.state, "dark");
+  assert.equal(outcome.evidence.mainline.streaks.red, 1);
+  assert.deepEqual(outcome.evidence.checks.slice(2).map(row => row.status), ["reported", "reported"]);
+  assert.equal(outcome.authority, false);
 });

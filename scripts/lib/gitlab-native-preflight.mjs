@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
 import { isDeepStrictEqual, types } from "node:util";
 import { fileURLToPath } from "node:url";
+import { observeGitLabProtectedMainline } from "./gitlab-ci-observers.mjs";
 import { collectGitLabReviewHubQualificationEvidence } from "./gitlab-merge-collector.mjs";
 import { inspectGitLabRetainedOriginal, inspectGitLabRetainedQualificationCapture } from "./gitlab-merge-evidence.mjs";
 import { scrubProcessGitEnv } from "./scratch-git.mjs";
@@ -72,12 +73,17 @@ export async function runGitLabNativePreflight(options = {}) {
   try {
     if (!options || typeof options !== "object" || types.isProxy(options)) return report("held", "selection_invalid");
     const captured = Object.hasOwn(options, "capture");
-    if (captured && (![Object.prototype, null].includes(Object.getPrototypeOf(options))
-      || Reflect.ownKeys(options).length !== 3 || !["expected", "capture", "get"].every(key => {
+    const mainlineSelected = Object.hasOwn(options, "getMainlineCi");
+    const expectedOptions = ["expected", captured ? "capture" : "original", "get", ...(mainlineSelected ? ["getMainlineCi"] : [])];
+    if ((captured || mainlineSelected) && (![Object.prototype, null].includes(Object.getPrototypeOf(options))
+      || Reflect.ownKeys(options).length !== expectedOptions.length || !expectedOptions.every(key => {
         const field = Object.getOwnPropertyDescriptor(options, key);
         return field?.enumerable && Object.hasOwn(field, "value");
       }))) return report("held", "selection_invalid");
-    const { expected, original, capture, get } = options;
+    const { expected, original, capture, get, getMainlineCi } = options;
+    if (mainlineSelected && (typeof getMainlineCi !== "function" || types.isProxy(getMainlineCi) || getMainlineCi === get)) {
+      return report("held", "gitlab_mainline_selection_invalid");
+    }
     // Copy caller-selected inputs before any transport callback is allowed to run.
     const invalid = captured ? inspectGitLabRetainedQualificationCapture(capture, expected)
       : inspectGitLabRetainedOriginal(original, expected);
@@ -94,6 +100,7 @@ export async function runGitLabNativePreflight(options = {}) {
     if (!checkout) return report("held", "checkout_unverified");
 
     let scheduledRegistry = null;
+    let mainline = null;
     let result = null;
     active = { taken: false, session: Object.freeze({
       auditScheduledRegistry() {
@@ -102,11 +109,28 @@ export async function runGitLabNativePreflight(options = {}) {
         });
         return scheduledRegistry.reported.filter(line => line !== historicalLine);
       },
+      async auditMainline(observation) {
+        if (!mainlineSelected || !["liveness", "streaks"].includes(observation)) return null;
+        const { projectId, repositoryUrl, targetBranch, targetSha } = hosted;
+        mainline ??= await observeGitLabProtectedMainline({
+          expected: { projectId, repositoryUrl, targetBranch, targetSha }, get: getMainlineCi,
+        });
+        if (mainline.status !== "observed") return null;
+        if (observation === "liveness") {
+          const state = mainline.liveness.state;
+          if (state === "alive") return { status: "ok" };
+          return { status: state === "dark" ? "reported" : "unverified", line: "GitLab mutation-sweep liveness " + state };
+        }
+        const { jobs, unknown, red } = mainline.streaks;
+        if (!jobs || unknown) return { status: "unverified", line: "GitLab mainline historical verdicts are incomplete" };
+        if (red) return { status: "reported", line: "GitLab recorded " + red + " mainline red streak(s)" };
+        return { status: "ok" };
+      },
       finish({ planSha256, expectedSteps, checks, breadth, failed }) {
         const missingInputs = checks.filter(check => check.observation !== undefined)
           .map(({ observation, name }) => ({ observation, check: name }));
         const evidence = { hosted, checkout, planSha256, expectedSteps, checks, breadth, failedStep: failed, scheduledRegistry,
-          ...(missingInputs.length ? { missingInputs } : {}) };
+          ...(missingInputs.length ? { missingInputs } : {}), ...(mainline === null ? {} : { mainline }) };
         const finalHosted = observed(collect());
         if (!isDeepStrictEqual(checkout, inspectCheckout(hosted, git))) {
           result = report("held", "checkout_changed", evidence);

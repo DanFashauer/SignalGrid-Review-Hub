@@ -344,3 +344,102 @@ for (const kind of ['liveness','streaks']) test('actual '+kind+' CLI consumes au
   assert.equal(result.status,0,result.stdout+result.stderr);
   assert.match(result.stdout,kind==='liveness'?/GitLab mutation sweep alive/:/red streak\(s\) of 3\+/);
 });
+
+function protectedMainlineFixture() {
+  const f = fixture(3);
+  const expected = { projectId: PID, repositoryUrl: f.project.web_url, targetBranch: MAINLINE, targetSha: HEAD };
+  const branch = { name: MAINLINE, protected: true, commit: { id: HEAD } };
+  const branchPath = BASE + '/repository/branches/' + MAINLINE;
+  f.routes.set(BASE, f.entry(f.project));
+  f.routes.set(branchPath, f.entry(branch));
+  const calls = [];
+  const get = request => {
+    assert(Object.isFrozen(request));
+    assert.deepEqual(request, { method: 'GET', url: request.url, redirect: 'error' });
+    const path = request.url.replace('https://gitlab.com/api/v4', '');
+    const record = f.routes.get(path);
+    assert(record, 'unexpected selected mainline endpoint ' + path);
+    calls.push(path);
+    const page = path.match(/[?&]page=(\d+)/);
+    return { status: record.status, url: record.url ?? request.url, body: JSON.stringify(record.data),
+      ...(page ? { pagination: { page: Number(page[1]), nextPage: record.next ? Number(record.next) : null,
+        total: record.total ?? record.data.length } } : {}) };
+  };
+  return { ...f, expected, branch, branchPath, get, mainlineCalls: calls };
+}
+
+async function observeProtected(f, options = {}) {
+  const module = await import('../../../lib/gitlab-ci-observers.mjs');
+  assert.equal(typeof module.observeGitLabProtectedMainline, 'function', 'the separately selected history reader is missing');
+  return module.observeGitLabProtectedMainline({ expected: f.expected, get: f.get, now: () => NOW, ...options });
+}
+
+test('protected mainline uses both real algorithms on independently reread bounded windows', async () => {
+  const f = protectedMainlineFixture();
+  const result = await observeProtected(f);
+  assert.equal(result.status, 'observed', JSON.stringify(result));
+  assert.equal(result.liveness.state, 'alive');
+  assert.equal(result.streaks.red, 0);
+  assert.equal(result.streaks.unknown, 0);
+  assert.equal(result.streaks.jobs, 4);
+  assert.equal(result.authority, false);
+  assert.equal(result.evidenceOnly, true);
+  assert.deepEqual(result.subject, f.expected);
+  assert(Object.isFrozen(result) && Object.isFrozen(result.subject) && Object.isFrozen(result.liveness)
+    && Object.isFrozen(result.streaks));
+  assert.match(result.readbackSha256, /^[a-f0-9]{64}$/);
+  for (const path of [f.branchPath, listing(1), listing(1) + '&source=schedule', jobsPath(501)]) {
+    assert.equal(f.mainlineCalls.filter(p => p === path).length, 2, 'exact source read and readback ' + path);
+  }
+  assert(!JSON.stringify(result).includes('started_at'));
+});
+
+test('red streaks and a dark sweep stay distinct actual verdicts', async () => {
+  const f = protectedMainlineFixture();
+  for (const p of f.pipelines) f.routes.get(jobsPath(p.id)).data[0].status = 'failed';
+  const result = await observeProtected(f);
+  assert.equal(result.status, 'observed');
+  assert.equal(result.streaks.red, 1);
+  assert.equal(result.liveness.state, 'dark');
+  assert.equal(result.authority, false);
+});
+
+test('a moved protected tip, wrong project, or unqualified source never gives history credit', async () => {
+  for (const change of [
+    f => { f.branch.commit.id = 'b'.repeat(40); },
+    f => { f.branch.protected = false; },
+    f => { f.project.id++; },
+    f => { f.project.visibility = 'public'; },
+  ]) {
+    const f = protectedMainlineFixture();
+    change(f);
+    const result = await observeProtected(f);
+    assert.equal(result.status, 'held');
+    assert.equal(result.reasonCode, 'gitlab_mainline_target_unverified');
+    assert(!f.mainlineCalls.some(p => p.includes('/pipelines')));
+  }
+});
+
+test('changed jobs at a retained target hold on independent selected readback', async () => {
+  const f = protectedMainlineFixture();
+  const path = jobsPath(501);
+  const result = await observeProtected(f, { get(request) {
+    if (request.url.endsWith(path) && f.mainlineCalls.includes(path)) {
+      f.routes.get(path).data[0].status = 'failed';
+    }
+    return f.get(request);
+  } });
+  assert.equal(result.status, 'held');
+  assert.equal(result.reasonCode, 'gitlab_mainline_readback_changed');
+});
+
+test('inconsistent totals and read-only callback refusal cannot manufacture an empty history', async () => {
+  const f = protectedMainlineFixture();
+  f.routes.get(listing(1)).total = 20;
+  const mismatch = await observeProtected(f);
+  assert.equal(mismatch.status, 'held');
+  assert.equal(mismatch.reasonCode, 'gitlab_mainline_history_unverified');
+  const denied = await observeProtected(protectedMainlineFixture(), { get() { throw Error('RAW-INERT-TOKEN'); } });
+  assert.equal(denied.status, 'held');
+  assert(!JSON.stringify(denied).includes('RAW-INERT-TOKEN'));
+});

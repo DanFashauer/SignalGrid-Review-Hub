@@ -1,5 +1,7 @@
 // Read-only CI observations for the owner-selected canonical GitLab project.
 // These are liveness/streak gates, never merge, claim or publication authority.
+import { createHash } from "node:crypto";
+import { types } from "node:util";
 import { clockVerdictsBlock } from "./clock-gate-scope.mjs";
 import { isGitLabTimestamp } from "./gitlab-timestamp.mjs";
 export const PROJECT_PATH = 'DanFashauer/signalgrid-review-hub';
@@ -19,6 +21,7 @@ const nanosecondsBelowMillisecond = value => Number((/\.(\d+)/.exec(value)?.[1] 
 const refuse = message => { throw new Error(message); };
 const isCi = env => Boolean(env.CI || env.GITLAB_CI || env.GITHUB_ACTIONS);
 const detailUrl = (type, value) => ORIGIN + '/' + PROJECT_PATH + '/-/' + type + '/' + value;
+const maxResponseBytes = 2 * 1024 * 1024;
 
 /** Bounded, authenticated GETs only. No redirect, retry, token fallback or body logging. */
 export async function collectGitLabCi({ token, fetchImpl = globalThis.fetch, limit = 10, scheduledOnly = false } = {}) {
@@ -26,9 +29,7 @@ export async function collectGitLabCi({ token, fetchImpl = globalThis.fetch, lim
     refuse('GITLAB_READ_TOKEN is missing or malformed');
   if (typeof fetchImpl !== 'function' || !Number.isInteger(limit) || limit < 1 || limit > 10 || typeof scheduledOnly !== 'boolean')
     refuse('invalid GitLab observation bounds');
-  let requests = 0;
   async function get(path, list = false) {
-    if (++requests > 64) refuse('GitLab read budget exhausted');
     const url = ORIGIN + '/api/v4' + path;
     let response;
     try {
@@ -45,7 +46,7 @@ export async function collectGitLabCi({ token, fetchImpl = globalThis.fetch, lim
         const part = await reader.read();
         if (part.done) break;
         bytes += part.value.byteLength;
-        if (bytes > 2 * 1024 * 1024) { await reader.cancel(); throw new Error('size'); }
+        if (bytes > maxResponseBytes) { await reader.cancel(); throw new Error('size'); }
         chunks.push(part.value);
       }
       const all = new Uint8Array(bytes);
@@ -58,7 +59,16 @@ export async function collectGitLabCi({ token, fetchImpl = globalThis.fetch, lim
       refuse('GitLab list or pagination receipt is unverified');
     return { data, next };
   }
-  const project = (await get('/projects/' + encodeURIComponent(PROJECT_PATH))).data;
+  return collectGitLabCiWindow(get, { limit, scheduledOnly });
+}
+
+async function collectGitLabCiWindow(read, { limit, scheduledOnly, selectedProject }) {
+  let requests = 0;
+  function get(path, list = false) {
+    if (++requests > 64) refuse('GitLab read budget exhausted');
+    return read(path, list);
+  }
+  const project = selectedProject ?? (await get('/projects/' + encodeURIComponent(PROJECT_PATH))).data;
   if (!id(project?.id) || project.path_with_namespace !== PROJECT_PATH ||
     project.web_url !== ORIGIN + '/' + PROJECT_PATH || project.visibility !== 'private')
     refuse('GitLab project identity/privacy binding failed');
@@ -120,6 +130,117 @@ export async function collectGitLabCi({ token, fetchImpl = globalThis.fetch, lim
     inventoryScope: scheduledOnly ? 'bounded newest completed scheduled mainline pipeline window'
       : 'bounded newest completed mainline pipeline window; not whole-project indexing',
     evidenceOnly: true, authority: false };
+}
+
+const exact = (value, keys) => value && typeof value === 'object' && !types.isProxy(value)
+  && [null, Object.prototype].includes(Object.getPrototypeOf(value)) && Reflect.ownKeys(value).length === keys.length
+  && keys.every(key => {
+    const property = Object.getOwnPropertyDescriptor(value, key);
+    return property?.enumerable && Object.hasOwn(property, 'value');
+  });
+const digest = value => createHash('sha256').update(value).digest('hex');
+
+/**
+ * Separate, explicitly selected history input for native qualification. The
+ * caller's registered transport owns authentication and timeouts. The MR
+ * detail reader alone does not provide either mainline window.
+ */
+export async function observeGitLabProtectedMainline(options = {}) {
+  const schema = 'signalgrid-gitlab-mainline-ci-observation/v1';
+  const held = reasonCode => Object.freeze({ schema, status: 'held', reasonCode, evidenceOnly: true, authority: false });
+  let phase = 'gitlab_mainline_selection_invalid';
+  try {
+    const withClock = exact(options, ['expected', 'get', 'now']);
+    if (!withClock && !exact(options, ['expected', 'get'])) return held(phase);
+    const { expected, get, now = Date.now } = options;
+    if (!exact(expected, ['projectId', 'repositoryUrl', 'targetBranch', 'targetSha']) || !id(expected.projectId)
+      || expected.repositoryUrl !== ORIGIN + '/' + PROJECT_PATH || expected.targetBranch !== MAINLINE
+      || !sha(expected.targetSha) || typeof get !== 'function' || types.isProxy(get)
+      || typeof now !== 'function' || types.isProxy(now)) return held(phase);
+    const subject = Object.freeze({ ...expected });
+    const base = '/projects/' + subject.projectId;
+    const branchPath = base + '/repository/branches/' + MAINLINE;
+    const records = new Map(), pages = new Map();
+
+    async function packet(path, list) {
+      const url = ORIGIN + '/api/v4' + path;
+      const reply = await get(Object.freeze({ method: 'GET', url, redirect: 'error' }));
+      const fields = ['status', 'url', 'body'];
+      if (list) fields.push('pagination');
+      if (!exact(reply, fields) || reply.status !== 200 || reply.url !== url || typeof reply.body !== 'string'
+        || reply.body.length > maxResponseBytes || Buffer.byteLength(reply.body, 'utf8') > maxResponseBytes) refuse(phase);
+      const { body } = reply;
+      const data = JSON.parse(body);
+      let pagination = null;
+      if (list) {
+        const requested = /[?&]page=([1-9][0-9]*)/.exec(path);
+        const page = Number(requested?.[1]);
+        if (!exact(reply.pagination, ['page', 'nextPage', 'total'])) refuse(phase);
+        pagination = { ...reply.pagination };
+        if (!requested || !Array.isArray(data) || data.length > 100 || pagination.page !== page
+          || !Number.isSafeInteger(pagination.total) || pagination.total < data.length
+          || (pagination.nextPage !== null && pagination.nextPage !== page + 1)) refuse(phase);
+      }
+      return { data, next: pagination?.nextPage == null ? '' : String(pagination.nextPage), pagination, list,
+        sha256: digest(JSON.stringify([body, pagination?.page, pagination?.nextPage, pagination?.total])) };
+    }
+
+    async function read(path, list = false) {
+      const known = records.get(path);
+      if (known) return known;
+      const result = await packet(path, list);
+      if (list) {
+        const key = path.replace(/([?&]page=)[1-9][0-9]*/, '$1');
+        const { page, total, nextPage } = result.pagination;
+        const previous = pages.get(key);
+        // A second window may consume the same already validated endpoint.
+        // Count each distinct page once and compare its server total to the
+        // exact observed length before treating the page as terminal.
+        const seen = (page - 1) * 100 + result.data.length;
+        if ((page !== 1 && (!previous || previous.next !== page || previous.total !== total))
+          || (result.next ? result.data.length !== 100 || seen >= total : seen !== total)) refuse(phase);
+        pages.set(key, { total, next: nextPage });
+      }
+      records.set(path, result);
+      return result;
+    }
+
+    function verifyTarget(project, branch) {
+      if (project?.id !== subject.projectId || project.web_url !== subject.repositoryUrl || project.visibility !== 'private'
+        || project.path_with_namespace !== PROJECT_PATH || branch?.name !== MAINLINE || branch.protected !== true
+        || branch.commit?.id !== subject.targetSha) refuse(phase);
+    }
+    phase = 'gitlab_mainline_target_unverified';
+    const project = (await read(base)).data;
+    verifyTarget(project, (await read(branchPath)).data);
+    phase = 'gitlab_mainline_history_unverified';
+    const scheduled = await collectGitLabCiWindow(read, { limit: 10, scheduledOnly: true, selectedProject: project });
+    const general = await collectGitLabCiWindow(read, { limit: 10, scheduledOnly: false, selectedProject: project });
+    phase = 'gitlab_mainline_readback_changed';
+    // Read back only the endpoints selected by the two bounded traversals,
+    // without restarting or expanding either traversal.
+    for (const [path, prior] of records) {
+      if (path === branchPath || path === base) continue;
+      if ((await packet(path, prior.list)).sha256 !== prior.sha256) refuse(phase);
+    }
+    const finalProject = await packet(base, false);
+    const finalBranch = await packet(branchPath, false);
+    verifyTarget(finalProject.data, finalBranch.data);
+    if (finalProject.sha256 !== records.get(base).sha256 || finalBranch.sha256 !== records.get(branchPath).sha256) refuse(phase);
+
+    phase = 'gitlab_mainline_history_unverified';
+    const nowMs = now();
+    if (!Number.isSafeInteger(nowMs) || nowMs < 0) refuse(phase);
+    const liveness = Object.freeze(observeGitLabLiveness(scheduled, nowMs));
+    const rows = observeGitLabStreaks(general);
+    const streaks = Object.freeze({ jobs: rows.length, red: rows.filter(row => row.streak).length,
+      unknown: rows.filter(row => row.unknown !== null).length });
+    return Object.freeze({ schema, status: 'observed', reasonCode: null, subject, observedAt: new Date(nowMs).toISOString(),
+      readbackSha256: digest(JSON.stringify([...records].map(([path, value]) => [path, value.sha256]))),
+      liveness, streaks, evidenceOnly: true, authority: false });
+  } catch {
+    return held(phase);
+  }
 }
 
 export function observeGitLabLiveness(snapshot, nowMs) {

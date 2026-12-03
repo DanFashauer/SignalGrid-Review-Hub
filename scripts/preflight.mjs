@@ -1141,9 +1141,11 @@ for (const step of STEPS) {
     continue;
   }
   if (observation && c.verdict !== "failed") {
-    const line = "Missing a selected authenticated GitLab mainline pipeline and job observation";
-    console.log(`NOT VERIFIED — ${line}`);
-    results.push({ name: step.name, status: "unverified", line, observation, seconds: took() });
+    const checked = await gitLabNative.auditMainline(observation);
+    const finding = checked ?? { status: "unverified", observation,
+      line: "Missing a selected authenticated GitLab mainline pipeline and job observation" };
+    console.log(finding.status === "ok" ? "ok" : `${finding.status === "reported" ? "REPORTED" : "NOT VERIFIED"} — ${finding.line}`);
+    results.push({ name: step.name, ...finding, seconds: took() });
     continue;
   }
   if (c.verdict === "skipped-env") {

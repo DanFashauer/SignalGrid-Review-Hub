@@ -48,6 +48,7 @@ import { isGitLabTimestamp } from './gitlab-timestamp.mjs';
 
 const instances = new WeakMap();
 const vacantSlots = new WeakMap();
+const originalClaims = new WeakMap();
 const SHA = /^(?!0{40}$)[0-9a-f]{40}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const MAX_MESSAGE_BYTES = 1 << 20;
@@ -170,6 +171,16 @@ export function gitLabSelectedSeededClaimSlot(forge) {
   return instances.get(forge)?.slot ?? null;
 }
 
+export function gitLabOriginalSeededClaim(record, forge, name) {
+  const observed = originalClaims.get(record);
+  return observed?.forge === forge && observed.name === name;
+}
+
+/** A strict caller must never fall back to the ordinary unguarded transport. */
+export function gitLabSupportsGuardedClaimUpdate(forge) {
+  return instances.get(forge)?.guardedClaimUpdate === true;
+}
+
 export function createGitLabQueueForge({ project, base = 'main', primitives, seededSlot } = {}) {
   const selected = projectValue(project), branch = baseValue(base);
   const slot = gitLabSeededClaimBinding({ project: selected, base: branch, seededSlot });
@@ -178,6 +189,8 @@ export function createGitLabQueueForge({ project, base = 'main', primitives, see
     'unsupported live transport: explicit synchronous primitives required');
   // Retain methods rather than consulting a changing method table per operation.
   const methods = Object.fromEntries(required.map(key => [key, primitives[key].bind(primitives)]));
+  const guardedClaimUpdate = typeof primitives.compareAndSwapRefGuarded === 'function';
+  if (guardedClaimUpdate) methods.compareAndSwapRefGuarded = primitives.compareAndSwapRefGuarded.bind(primitives);
   const issued = new Map();
   const anchoredCommits = new Set();
   let vacancyConsumed = false, pending = null, firstIssuanceStarted = false;
@@ -269,7 +282,9 @@ export function createGitLabQueueForge({ project, base = 'main', primitives, see
     }
     return record;
   }
-  function write(method, name, sha) {
+  function write(method, name, sha, guard) {
+    need(guard === undefined || (method === 'compareAndSwapRef' && guardedClaimUpdate
+      && exact(guard, ['beforeWrite']) && typeof guard.beforeWrite === 'function'), 'guarded claim update is unavailable');
     const ref = physicalRef(name);
     need(!slot || method === 'compareAndSwapRef', 'selected claim slot is update-only');
     const commit = issued.get(sha);
@@ -287,7 +302,24 @@ export function createGitLabQueueForge({ project, base = 'main', primitives, see
       }
       pending = sha;
     }
-    const r = invoke(method, { ref, sha, ...(method === 'createRef' ? {} : { expectedSha }) });
+    let r;
+    if (guard === undefined) {
+      r = invoke(method, { ref, sha, ...(method === 'createRef' ? {} : { expectedSha }) });
+    } else {
+      let open = true, checked = false, admitted = false;
+      const beforeWrite = () => {
+        if (!open || checked) {
+          admitted = false;
+          return false;
+        }
+        checked = true;
+        admitted = guard.beforeWrite() === true;
+        return admitted;
+      };
+      try { r = invoke('compareAndSwapRefGuarded', { ref, sha, expectedSha, beforeWrite }); }
+      finally { open = false; }  // Retained callbacks cannot admit a later request.
+      need(admitted, 'provider did not admit the guarded claim update');
+    }
     need(r.ref === ref && r.expectedSha === expectedSha, 'write response binding differs');
     if (r.outcome === 'conflict') {
       need(exact(r, ['project', 'ref', 'expectedSha', 'outcome', 'actualSha'])
@@ -314,7 +346,11 @@ export function createGitLabQueueForge({ project, base = 'main', primitives, see
       const ref = physicalRef(name);
       if (slot) {
         const r = readSlot();
-        if (r.sha !== slot.seedSha) return { sha: r.sha, message: r.message, date: r.date, appendTree: r.tree };
+        if (r.sha !== slot.seedSha) {
+          const record = { sha: r.sha, message: r.message, date: r.date, appendTree: r.tree };
+          if (r.parents.length === 1 && r.parents[0] === slot.seedSha) originalClaims.set(record, { forge, name });
+          return record;
+        }
         need(!firstIssuanceStarted, 'first claim issuance already attempted');
         const vacant = Object.freeze({ sha: r.sha, appendTree: r.tree });
         vacantSlots.set(vacant, { forge, name, selection: slot });
@@ -348,8 +384,8 @@ export function createGitLabQueueForge({ project, base = 'main', primitives, see
       return r.sha;
     },
     createRef(name, sha) { return write('createRef', name, sha); },
-    fastForward(name, sha) { return write('compareAndSwapRef', name, sha); },
+    fastForward(name, sha, guard) { return write('compareAndSwapRef', name, sha, guard); },
   });
-  instances.set(forge, Object.freeze({ ...selected, base: branch, slot }));
+  instances.set(forge, Object.freeze({ ...selected, base: branch, slot, guardedClaimUpdate }));
   return forge;
 }

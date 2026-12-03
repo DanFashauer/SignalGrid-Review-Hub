@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createGitLabQueueForge } from "../../../lib/gitlab-queue-forge.mjs";
+import * as draftCreation from "../../../lib/gitlab-draft-create.mjs";
 import { observeGitLabDraftProposal } from "../../../lib/gitlab-merge-collector.mjs";
 
 const projectId = 101;
@@ -188,4 +195,355 @@ test("an HTTP 200 from a different list URL cannot confirm the selected draft", 
     return request.url === f.endpoints.list ? { ...response, url: response.url + "0" } : response;
   }));
   assert.ok(f.reads.has("list"));
+});
+
+function draftCreationFixture(t, { publication = false } = {}) {
+  const temp = mkdtempSync(join(realpathSync(tmpdir()), "sg-draft-creation-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const f = fixture();
+  const workId = `gitlab-issue:${projectId}:${issueIid}`;
+  const token = "fixture-custodian";
+  const originalClaimSha = "e".repeat(40);
+  const seedSha = "f".repeat(40);
+  const tree = "1".repeat(40);
+  const generation = "g1", buildAttemptId = "fixture-build";
+  const marker = "2".repeat(64), date = "2026-12-03T15:00:00.000Z";
+  const project = { id: projectId, url: repositoryUrl };
+  const namespace = "signalgrid-claim-slots";
+  const ref = `refs/heads/${namespace}/${generation}/${Buffer.from(workId).toString("hex")}`;
+  const legacyRef = `refs/queue/claims/${Buffer.from(workId).toString("hex")}`;
+  const raw = Buffer.from(JSON.stringify({ schema: "signalgrid-claim-slot-reference/v1", project,
+    namespace, generation, workId, attemptId: buildAttemptId, sourceSha: targetSha, state: "vacant" }));
+  const slot = { namespace, generation, workId, attemptId: buildAttemptId, sourceSha: targetSha, seedSha,
+    seedTree: tree, manifestSha256: sha256(raw), taskSha256: sha256(workId),
+    historySha256: "3".repeat(64), writerId: "fixture" };
+  const claim = { v: 2, task: workId, action: null, model: null, lane: "mac-brain", holder: sha256(token),
+    leaseMin: 5, pr: null, headSha: null, reviews: {} };
+  const commits = new Map([
+    [targetSha, { parents: [], message: "fixture baseline", clock: "client" }],
+    [seedSha, { parents: [targetSha], message: "fixture seed", clock: "client" }],
+    [originalClaimSha, { parents: [seedSha], message: JSON.stringify({ ...claim, state: "claimed" }), clock: "server" }],
+    [claimSha, { parents: [originalClaimSha], message: JSON.stringify({ ...claim, state: "built",
+      leaseFrom: originalClaimSha, buildBindingSha256: marker }), clock: "server" }],
+  ]);
+  const mutations = [];
+  let tip = claimSha;
+  let beforeClaimWrite = () => {};
+  let afterClaimWrite = () => {};
+  const publishedSha = "6".repeat(40);
+  const makeForge = () => createGitLabQueueForge({ project, base: targetBranch, seededSlot: slot, primitives: {
+    readRef: request => ({ ...request, state: "present", sha: request.ref === ref ? tip : targetSha }),
+    readCommit: request => ({ ...request, ...commits.get(request.sha), date, tree }),
+    observeClaimSlot({ tip }) {
+      const branch = { status: 200, ref, sha: tip, protected: true };
+      return { project, status: 200, visibility: "private", branchBefore: branch, branchAfter: { ...branch },
+        policy: { complete: true, ref, allEffectiveMatchingRules: [{ allowForcePush: false, writerIds: ["fixture"] }] },
+        history: { state: "fresh", digest: slot.historySha256, workId, attemptId: buildAttemptId, ref, legacyRef },
+        manifest: { status: 200, commitSha: seedSha, path: "claim-slot.json", raw } };
+    },
+    createCommit({ project, message, tree: issuedTree, parents }) {
+      mutations.push("claim issuance");
+      if (!publication) throw Error("draft creation may not move the claim");
+      assert.deepEqual(parents, [claimSha]);
+      assert.equal(issuedTree, tree);
+      assert.ok(readdirSync(temp).some(name => name.endsWith(".claim.intent.json")));
+      const commit = { parents, message, clock: "server" };
+      commits.set(publishedSha, commit);
+      return { project, sha: publishedSha, ...commit, date, tree };
+    },
+    compareAndSwapRef() { mutations.push("claim append"); throw Error("draft creation may not move the claim"); },
+    compareAndSwapRefGuarded({ project, ref: updatedRef, expectedSha, sha, beforeWrite }) {
+      if (!publication) throw Error("draft creation may not move the claim");
+      assert.equal(updatedRef, ref);
+      assert.equal(expectedSha, claimSha);
+      assert.equal(sha, publishedSha);
+      beforeClaimWrite();
+      if (!beforeWrite()) throw Error("claim write held");
+      mutations.push("claim append");
+      tip = sha;
+      afterClaimWrite();
+      return { project, ref, expectedSha, sha, outcome: "applied" };
+    },
+  } });
+  const forge = makeForge();
+  const title = "Draft: Public-safe fixture title";
+  const expected = { ...f.expected, mergeRequestIid: null, generation, buildAttemptId, originalClaimSha,
+    buildBindingSha256: marker, treeSha: tree, artifactSha256: "4".repeat(64),
+    clearanceSha256: "5".repeat(64), titleSha256: sha256(title) };
+  const verifyArtifact = selection => ({ selection: { ...selection }, title, description });
+  f.projection.list = [];
+  f.pagination.total = 0;
+  const draft = f.projection.detail;
+  let source = null;
+  let now = Date.parse(date) + 30_000;
+  const transport = {
+    get(request) { return f.get(request); },
+    readSource: () => ({ projectId, repositoryUrl, state: source === null ? "vacant" : "present", sourceBranch,
+      targetBranch, targetSha, targetProtected: true, visibility: "private", headSha: source, treeSha: source === null ? null : tree }),
+    pushSource(request, beforeWrite) {
+      assert.equal(request.headSha, headSha);
+      assert.equal(request.treeSha, tree);
+      assert.ok(readdirSync(temp).some(name => name.endsWith(".source.intent.json")));
+      if (beforeWrite() !== true) return;
+      mutations.push("source");
+      source = request.headSha;
+    },
+    createDraft(request, beforeWrite) {
+      assert.equal(request.title, title);
+      assert.equal(request.description, description);
+      assert.ok(readdirSync(temp).some(name => name.endsWith(".draft.intent.json")));
+      if (beforeWrite() !== true) return;
+      mutations.push("draft");
+      f.projection.list = [draft];
+      f.pagination.total = 1;
+    },
+  };
+  const deliver = overrides => {
+    assert.equal(typeof draftCreation.coordinateGitLabDraftCreation, "function", "draft creation coordinator is missing");
+    return draftCreation.coordinateGitLabDraftCreation({ expected, token, forge, verifyArtifact, transport,
+      stateDir: temp, now: () => now, ...overrides });
+  };
+  const publish = overrides => {
+    assert.equal(typeof draftCreation.coordinateGitLabDraftPublication, "function", "the recorded draft handoff is missing");
+    return draftCreation.coordinateGitLabDraftPublication({ expected, token, forge, verifyArtifact, transport,
+      stateDir: temp, now: () => now, ...overrides });
+  };
+  return { deliver, publish, makeForge, publishedSha, readClaim: () => JSON.parse(commits.get(tip).message),
+    projection: f.projection, expected, transport, mutations, temp, resetNow: () => { now = Date.parse(date) + 30_000; },
+    beforeClaimWrite: fn => { beforeClaimWrite = fn; },
+    afterClaimWrite: fn => { afterClaimWrite = fn; },
+    expire: () => { now = Date.parse(date) + 5 * 60_000; }, moveSource: value => { source = value; } };
+}
+
+test("publication records the exact observed draft and reopens the verified receipt without another write", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  const recorded = f.publish();
+  assert.equal(recorded.status, "recorded", JSON.stringify(recorded));
+  assert.equal(recorded.authority, false);
+  assert.equal(recorded.claimSha, f.publishedSha);
+  assert.equal(recorded.proposal.mergeRequestIid, mergeRequestIid);
+  assert.deepEqual(f.mutations, ["source", "draft", "claim issuance", "claim append"]);
+  const claim = f.readClaim();
+  assert.equal(claim.state, "pr");
+  assert.equal(claim.pr, mergeRequestIid);
+  assert.equal(claim.headSha, headSha);
+  assert.equal(claim.leaseFrom, f.expected.originalClaimSha);
+  assert.equal(claim.buildBindingSha256, f.expected.buildBindingSha256);
+  f.expire();
+  assert.deepEqual(f.publish({ forge: f.makeForge() }), recorded);
+  const receipt = readdirSync(f.temp).find(name => name.endsWith(".claim.recorded.json"));
+  assert.ok(receipt, "the recorded claim must have a durable readback receipt");
+  assert.doesNotMatch(readFileSync(join(f.temp, receipt), "utf8"), /fixture-custodian|Validate the scoped fixture/);
+  assert.deepEqual(f.mutations, ["source", "draft", "claim issuance", "claim append"]);
+});
+
+test("an uncertain claim append is held after restart and cannot issue or open a second draft", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  f.beforeClaimWrite(() => { throw Error("fixture lost claim response"); });
+  assert.equal(f.publish().status, "held");
+  f.beforeClaimWrite(() => {});
+  assert.equal(f.publish({ forge: f.makeForge() }).status, "held");
+  assert.equal(f.readClaim().state, "built");
+  assert.equal(readdirSync(f.temp).some(name => name.endsWith(".claim.recorded.json")), false);
+  assert.deepEqual(f.mutations, ["source", "draft", "claim issuance"]);
+});
+
+test("a lost claim response after the ref changed stays held without a recorded terminal", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  f.afterClaimWrite(() => { throw Error("fixture lost response after applying claim"); });
+  assert.equal(f.publish().status, "held");
+  assert.equal(f.readClaim().state, "pr");
+  assert.equal(f.publish({ forge: f.makeForge() }).status, "held");
+  assert.equal(readdirSync(f.temp).some(name => name.endsWith(".claim.recorded.json")), false);
+  assert.deepEqual(f.mutations, ["source", "draft", "claim issuance", "claim append"]);
+});
+
+test("a visible terminal stays held until its file and directory sync succeed", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  const originalSync = fs.fsyncSync;
+  let fail = "write directory";
+  let syncedTerminal = false;
+  fs.fsyncSync = fd => {
+    const name = readdirSync(f.temp).find(value => value.endsWith(".claim.recorded.json"));
+    if (name) {
+      const info = fs.fstatSync(fd);
+      const terminal = fs.lstatSync(join(f.temp, name));
+      if (info.dev === terminal.dev && info.ino === terminal.ino) {
+        if (fail === "read file") throw Error("fixture terminal file sync unavailable");
+        syncedTerminal = true;
+      }
+      if (info.isDirectory() && (fail === "write directory" || fail === "read directory" && syncedTerminal)) {
+        throw Error("fixture terminal directory sync unavailable");
+      }
+    }
+    return originalSync(fd);
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.equal(f.publish().status, "held");
+    assert.ok(readdirSync(f.temp).some(name => name.endsWith(".claim.recorded.json")));
+    fail = "read file";
+    assert.equal(f.publish({ forge: f.makeForge() }).status, "held");
+    fail = "read directory";
+    syncedTerminal = false;
+    assert.equal(f.publish({ forge: f.makeForge() }).status, "held");
+    assert.equal(syncedTerminal, true);
+    fail = null;
+    assert.equal(f.publish({ forge: f.makeForge() }).status, "recorded");
+    assert.deepEqual(f.mutations, ["source", "draft", "claim issuance", "claim append"]);
+  } finally {
+    fs.fsyncSync = originalSync;
+    syncBuiltinESMExports();
+  }
+});
+
+test("a draft retained by the creation-only caller can be recorded without another push or draft request", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  assert.equal(f.deliver().status, "confirmed_draft");
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+  const recorded = f.publish({ forge: f.makeForge() });
+  assert.equal(recorded.status, "recorded", JSON.stringify(recorded));
+  assert.deepEqual(f.mutations, ["source", "draft", "claim issuance", "claim append"]);
+  f.projection.source.commit.id = "9".repeat(40);
+  assert.equal(f.publish({ forge: f.makeForge() }).status, "held");
+  assert.deepEqual(f.mutations, ["source", "draft", "claim issuance", "claim append"]);
+});
+
+test("a different draft record at the same IID after creation cannot be written onto the claim", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  const get = f.transport.get;
+  f.transport.get = request => {
+    if (readdirSync(f.temp).some(name => name.endsWith(".claim.intent.json"))) {
+      f.projection.detail.id = 717;
+      f.projection.list[0].id = 717;
+    }
+    return get(request);
+  };
+  assert.equal(f.publish().status, "held");
+  assert.equal(f.publish({ forge: f.makeForge() }).status, "held");
+  assert.equal(f.readClaim().state, "built");
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+});
+
+test("creates one exact guarded source and draft from a qualified built claim and reads it back", t => {
+  const f = draftCreationFixture(t);
+  const result = f.deliver();
+  assert.equal(result.status, "confirmed_draft", JSON.stringify(result));
+  assert.equal(result.authority, false);
+  assert.equal(result.proposal.mergeRequestIid, mergeRequestIid);
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+  assert.deepEqual(f.deliver(), result);
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+  for (const name of readdirSync(f.temp)) {
+    const raw = readFileSync(join(f.temp, name), "utf8");
+    assert.doesNotMatch(raw, /Public-safe fixture title|Validate the scoped fixture|fixture-custodian/);
+  }
+});
+
+test("an unknown source mutation and a new draft attempt never push again", t => {
+  const f = draftCreationFixture(t);
+  f.transport.pushSource = (_request, beforeWrite) => {
+    assert.equal(beforeWrite(), true);
+    f.mutations.push("source uncertain");
+    throw Error("fixture reply lost with no positive source readback");
+  };
+  assert.equal(f.deliver().status, "held");
+  assert.equal(f.deliver().status, "held");
+  assert.equal(f.deliver({ expected: { ...f.expected, attemptId: "b".repeat(32) } }).status, "held");
+  assert.deepEqual(f.mutations, ["source uncertain"]);
+});
+
+test("known source and a lost draft POST are reconciled only after a positive original observation", t => {
+  const f = draftCreationFixture(t);
+  const create = f.transport.createDraft;
+  f.transport.createDraft = (request, beforeWrite) => {
+    create(request, beforeWrite);
+    throw Error("fixture response lost after exact guarded creation");
+  };
+  const result = f.deliver();
+  assert.equal(result.status, "confirmed_draft", JSON.stringify(result));
+  assert.deepEqual(f.deliver(), result);
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+});
+
+test("unknown draft creation never POSTs again when later reads are empty", t => {
+  const f = draftCreationFixture(t);
+  f.transport.createDraft = (_request, beforeWrite) => {
+    assert.equal(beforeWrite(), true);
+    f.mutations.push("draft uncertain");
+    throw Error("fixture unknown creation");
+  };
+  assert.equal(f.deliver().status, "held");
+  assert.equal(f.deliver().status, "held");
+  assert.deepEqual(f.mutations, ["source", "draft uncertain"]);
+});
+
+test("late expiry at the injected transport boundary leaves the original held without mutation", t => {
+  const f = draftCreationFixture(t);
+  const push = f.transport.pushSource;
+  f.transport.pushSource = (request, beforeWrite) => {
+    f.expire();
+    return push(request, beforeWrite);
+  };
+  assert.equal(f.deliver().status, "held");
+  f.resetNow();
+  assert.equal(f.deliver().status, "held");
+  assert.deepEqual(f.mutations, []);
+});
+
+test("a current artifact and exact original claim are required before either intent", t => {
+  const f = draftCreationFixture(t);
+  const bad = [
+    { expected: { ...f.expected, originalClaimSha: "9".repeat(40) } },
+    { expected: { ...f.expected, buildBindingSha256: "9".repeat(64) } },
+    { verifyArtifact: selection => ({ selection, title: "Draft: Different body", description }) },
+    { verifyArtifact: () => Promise.reject(Error("fixture asynchronous verifier")) },
+  ];
+  for (const overrides of bad) assert.equal(f.deliver(overrides).status, "held");
+  assert.deepEqual(readdirSync(f.temp), []);
+  assert.deepEqual(f.mutations, []);
+});
+
+test("a same-looking draft from an unacknowledged dispatch stays held on restart", t => {
+  const f = draftCreationFixture(t);
+  const create = f.transport.createDraft;
+  f.transport.createDraft = request => create(request, () => true); // It ignores the supplied gate.
+  assert.equal(f.deliver().status, "held");
+  assert.equal(f.deliver().status, "held");
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+  assert.equal(readdirSync(f.temp).some(name => name.endsWith(".draft.admitted.json")), false);
+});
+
+test("source movement during draft preparation prevents POST and leaves a single held attempt", t => {
+  const f = draftCreationFixture(t);
+  const create = f.transport.createDraft;
+  f.transport.createDraft = (request, beforeWrite) => {
+    f.moveSource("9".repeat(40));
+    return create(request, beforeWrite);
+  };
+  assert.equal(f.deliver().status, "held");
+  f.moveSource(headSha);
+  assert.equal(f.deliver().status, "held");
+  assert.deepEqual(f.mutations, ["source"]);
+});
+
+test("a candidate source without an owned source intent is not adopted", t => {
+  const f = draftCreationFixture(t);
+  f.moveSource(headSha);
+  assert.equal(f.deliver().status, "held");
+  assert.deepEqual(f.mutations, []);
+  assert.deepEqual(readdirSync(f.temp), []);
+});
+
+test("a lost source reply advances only after the exact committed source and tree read back", t => {
+  const f = draftCreationFixture(t);
+  const push = f.transport.pushSource;
+  f.transport.pushSource = (request, beforeWrite) => {
+    push(request, beforeWrite);
+    throw Error("fixture response lost after source mutation");
+  };
+  const result = f.deliver();
+  assert.equal(result.status, "confirmed_draft", JSON.stringify(result));
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+  assert.deepEqual(f.deliver(), result);
 });

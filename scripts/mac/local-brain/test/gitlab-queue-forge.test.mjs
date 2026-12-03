@@ -86,7 +86,7 @@ function fixture(base = 'main') {
 }
 const own = (f, forge, result, taskId = TASK.id) => ({ forge, taskId, lane: 'mac-brain', token: result.token, now: f.now() });
 
-function seededFixture() {
+function seededFixture(prepare = () => {}) {
   const f = fixture('SignalGrid_Alpha'), sha = 'c'.repeat(40), tree = 'd'.repeat(40);
   const digest = value => createHash('sha256').update(value).digest('hex');
   const manifest = {
@@ -114,12 +114,13 @@ function seededFixture() {
     };
     return f.changeEvidence?.(evidence, request) ?? evidence;
   };
+  prepare(f);
   const forge = implementation.createGitLabQueueForge({ project: PROJECT, base: 'SignalGrid_Alpha', primitives: f.primitives, seededSlot: slot });
   const take = (task = TASK) => claim({ tasks: [task], lane: 'mac-brain', token: 'fixture-token', forge, now: f.now() });
   return { f, sha, tree, ref, legacyRef, slot, forge, take };
 }
 
-test('a verified seed advances by one expected-tip update and the ordinary holder takes over', () => {
+test('a verified seed advances by one expected-tip update and requires the guarded build path', () => {
   const { f, sha, tree, ref, legacyRef, forge, take } = seededFixture();
   const before = readQueue([TASK], forge, f.now())[0];
   assert.equal(before.slotState, 'vacant');
@@ -134,8 +135,11 @@ test('a verified seed advances by one expected-tip update and the ordinary holde
   assert.deepEqual(f.calls.filter(([name]) => name === 'compareAndSwapRef').map(([, request]) => request.expectedSha), [sha]);
   assert.equal(f.calls.some(([name]) => name === 'createRef'), false);
   assert.equal(take().ok, false);
-  assert.equal(move({ ...own(f, forge, first), state: 'built' }).ok, true);
-  assert.equal(readQueue([TASK], forge, f.now())[0].slotState, undefined);
+  assert.equal(move({ ...own(f, forge, first), state: 'built' }).reasonCode, 'guarded_gitlab_transition_required');
+  const retained = readQueue([TASK], forge, f.now())[0];
+  assert.equal(retained.slotState, undefined);
+  assert.equal(retained.claimSha, first.claimSha);
+  assert.equal(retained.claim.state, 'claimed');
 });
 
 test('an active seeded claim retains its registered slot binding and an ordinary forge has none', () => {
@@ -773,12 +777,51 @@ test('commit reply cannot substitute project, message, tree or parent', () => {
 });
 
 
-function builtDraftFixture() {
-  const target = 'SignalGrid_Alpha', f = fixture(target), forge = f.forge();
-  const queued = claim({ tasks: [TASK], lane: 'mac-brain', forge, expectedBase: H });
+function registerDraftFixtureWriter(f) {
+  f.primitives.compareAndSwapRefGuarded = ({ beforeWrite, ...request }) => {
+    f.beforeDraftWrite?.();
+    if (beforeWrite() !== true) throw Error('fixture holds before ref mutation');
+    try {
+      return f.primitives.compareAndSwapRef(request);
+    } catch (error) {
+      const observed = f.primitives.readRef({ project: request.project, ref: request.ref });
+      if (observed.state !== 'present' || observed.sha !== request.sha) throw error;
+      const commit = f.primitives.readCommit({ project: request.project, sha: request.sha });
+      assert.deepEqual(commit.parents, [request.expectedSha]);
+      return { outcome: 'applied', ...request };
+    }
+  };
+}
+
+function builtDraftFixture({ guarded = true, seed = false, exactBuild = false } = {}) {
+  const target = 'SignalGrid_Alpha';
+  const seeded = seed ? seededFixture(guarded ? registerDraftFixtureWriter : undefined) : null;
+  const f = seeded?.f ?? fixture(target);
+  if (!seeded && guarded) registerDraftFixtureWriter(f);
+  const forge = seeded?.forge ?? f.forge();
+  const queued = seeded ? seeded.take() : claim({ tasks: [TASK], lane: 'mac-brain', forge, expectedBase: H });
   assert.equal(queued.ok, true);
   const owner = own(f, forge, queued);
-  const built = move({ ...owner, state: 'built' });
+  f.advance(60_000);
+  const expectedBuild = exactBuild ? {
+    schema: 'signalgrid-gitlab-built-selection/v1', projectId: PROJECT.id, repositoryUrl: PROJECT.url,
+    workId: TASK.id, baseSha: H, generation: seeded.slot.generation, attemptId: seeded.slot.attemptId,
+    claimSha: queued.claimSha, holderSha256: createHash('sha256').update(owner.token).digest('hex'),
+    checkpointSha256: '1'.repeat(64), intakeBindingSha256: '2'.repeat(64),
+  } : null;
+  let built;
+  if (exactBuild) {
+    built = queue.recordGitLabBuildCompletion({ expected: expectedBuild, token: owner.token, forge,
+      verify: selection => ({ ...selection }), now: f.now });
+  } else if (seeded) {
+    // Recreate the historical on-disk shape, independent of today's move rules.
+    const retained = queue.parseClaim(forge.read(refName(TASK.id)).message, TASK.id);
+    const claimSha = forge.commit(JSON.stringify({ ...retained, state: 'built' }), seeded.tree, queued.claimSha);
+    forge.fastForward(refName(TASK.id), claimSha);
+    built = { ok: true, claimSha };
+  } else {
+    built = move({ ...owner, state: 'built' });
+  }
   assert.equal(built.ok, true);
   const attemptId = 'd'.repeat(32), source = 'brain/gitlab-issue-7-' + attemptId, headSha = 'c'.repeat(40);
   const description = 'Verified artifact fixture\n<!-- signalgrid-gitlab-draft:' + attemptId + ' -->';
@@ -804,7 +847,7 @@ function builtDraftFixture() {
       + '&target_branch=SignalGrid_Alpha&per_page=100&page=1';
     const records = new Map([
       [api, { id: PROJECT.id, web_url: PROJECT.url, path_with_namespace: PROJECT.url.slice('https://gitlab.com/'.length), visibility: 'private' }],
-      [api + '/repository/branches/' + encodeURIComponent(source), branch(source, headSha, false)],
+      [api + '/repository/branches/' + encodeURIComponent(source), branch(source, f.draftHead ?? headSha, false)],
       [api + '/repository/branches/' + target, branch(target, H, true)],
       [list, [mr]], [api + '/merge_requests/9', mr],
     ]);
@@ -812,8 +855,8 @@ function builtDraftFixture() {
     return { status: 200, url, body: JSON.stringify(records.get(url)),
       ...(url === list ? { pagination: { page: 1, nextPage: null, total: 1 } } : {}) };
   };
-  const deliver = (read = get) => queue.recordGitLabDraftProposal({ expected: selection, get: read, forge, token: owner.token });
-  return { f, forge, owner, mr, selection, built, get, deliver };
+  const deliver = (read = get, now = f.now) => queue.recordGitLabDraftProposal({ expected: selection, get: read, forge, token: owner.token, now });
+  return { f, forge, owner, queued, mr, selection, built, get, deliver };
 }
 
 test('private proposal records only the confirmed GitLab draft at the built claim tip', () => {
@@ -872,4 +915,145 @@ test('private proposal holds an unknown claim update without resubmitting its or
   assert.equal(result.reasonCode, 'draft_claim_update_unconfirmed');
   assert.equal(fixture.deliver().ok, false);
   assert.equal(fixture.f.calls.filter(([name]) => name === 'createCommit').length, 3);
+});
+
+function claimMutations(f) {
+  return f.calls.map(([method]) => method).filter(method => method === 'createCommit' || method === 'compareAndSwapRef');
+}
+
+test('private proposal recording retains the original holder lease', () => {
+  const fixture = builtDraftFixture();
+  const admittedAt = fixture.f.now();
+  const original = queue.parseClaim(fixture.forge.read(refName(TASK.id)).message, TASK.id);
+  fixture.f.advance(60_000);
+  const published = fixture.deliver();
+  assert.equal(published.ok, true);
+  const [readback] = readQueue([TASK], fixture.forge, admittedAt + original.leaseMin * 60_000);
+  assert.equal(readback.claim.leaseFrom, fixture.built.claimSha);
+  assert.equal(readback.stale, true);
+});
+
+test('an expired private proposal reaches no hosted draft read or claim mutation', () => {
+  const fixture = builtDraftFixture();
+  const before = claimMutations(fixture.f);
+  fixture.f.advance(720 * 60_000);
+  let observed = 0;
+  const result = fixture.deliver(request => { observed++; return fixture.get(request); });
+  assert.equal(result.status, 'held');
+  assert.equal(observed, 0);
+  assert.deepEqual(claimMutations(fixture.f), before);
+  assert.equal(fixture.forge.read(refName(TASK.id)).sha, fixture.built.claimSha);
+});
+
+test('private proposal cannot use a lease that expired during draft readback', () => {
+  const fixture = builtDraftFixture();
+  const before = claimMutations(fixture.f);
+  const result = fixture.deliver(request => {
+    fixture.f.advance(720 * 60_000);
+    return fixture.get(request);
+  });
+  assert.equal(result.status, 'held');
+  assert.deepEqual(claimMutations(fixture.f), before);
+  assert.equal(fixture.forge.read(refName(TASK.id)).sha, fixture.built.claimSha);
+});
+
+test('expiry during private proposal commit issuance leaves the existing claim tip untouched', () => {
+  const fixture = builtDraftFixture();
+  const before = claimMutations(fixture.f);
+  fixture.f.transform = (method, _request, response) => {
+    if (method === 'createCommit') fixture.f.advance(720 * 60_000);
+    return response;
+  };
+  assert.equal(fixture.deliver().status, 'held');
+  assert.deepEqual(claimMutations(fixture.f), [...before, 'createCommit']);
+  assert.equal(fixture.forge.read(refName(TASK.id)).sha, fixture.built.claimSha);
+});
+
+test('a moved target during private proposal issuance leaves its claim untouched', () => {
+  const fixture = builtDraftFixture();
+  const before = claimMutations(fixture.f);
+  fixture.f.transform = (method, _request, response) => {
+    if (method === 'createCommit') {
+      const advanced = 'e'.repeat(40);
+      fixture.f.commits.set(advanced, { ...fixture.f.commits.get(H), sha: advanced });
+      fixture.f.refs.set('refs/heads/SignalGrid_Alpha', advanced);
+    }
+    return response;
+  };
+  assert.equal(fixture.deliver().status, 'held');
+  assert.deepEqual(claimMutations(fixture.f), [...before, 'createCommit']);
+  assert.equal(fixture.forge.read(refName(TASK.id)).sha, fixture.built.claimSha);
+});
+
+test('the private proposal write fence rejects expiry at the CAS transport boundary', () => {
+  const fixture = builtDraftFixture();
+  const before = claimMutations(fixture.f);
+  let fencedCalls = 0;
+  fixture.f.beforeDraftWrite = () => { fencedCalls++; fixture.f.advance(720 * 60_000); };
+  assert.equal(fixture.deliver().status, 'held');
+  assert.equal(fencedCalls, 1);
+  assert.deepEqual(claimMutations(fixture.f), [...before, 'createCommit']);
+  assert.equal(fixture.forge.read(refName(TASK.id)).sha, fixture.built.claimSha);
+});
+
+for (const [description, change] of [
+  ['the confirmed draft closes', fixture => { fixture.mr.state = 'closed'; }],
+  ['its source moves', fixture => { fixture.f.draftHead = 'e'.repeat(40); }],
+]) {
+  test('the final proposal fence holds when ' + description, () => {
+    const fixture = builtDraftFixture({ seed: true, exactBuild: true });
+    const before = claimMutations(fixture.f);
+    fixture.f.beforeDraftWrite = () => change(fixture);
+    assert.equal(fixture.deliver().status, 'held');
+    assert.deepEqual(claimMutations(fixture.f), [...before, 'createCommit']);
+    const { ref } = implementation.gitLabSelectedSeededClaimSlot(fixture.forge);
+    assert.equal(fixture.f.refs.get(ref), fixture.built.claimSha);
+    assert.throws(() => fixture.forge.read(refName(TASK.id)), /previous claim slot outcome remains held/);
+  });
+}
+
+test('a private GitLab proposal cannot fall back to an unguarded claim writer', () => {
+  const fixture = builtDraftFixture({ guarded: false });
+  const before = claimMutations(fixture.f);
+  assert.equal(fixture.deliver().status, 'held');
+  assert.deepEqual(claimMutations(fixture.f), before);
+});
+
+test('a seeded proposal refuses a legacy built marker without an independently bound build', () => {
+  const fixture = builtDraftFixture({ seed: true });
+  const before = claimMutations(fixture.f);
+  let observed = 0;
+  assert.equal(fixture.deliver(request => { observed++; return fixture.get(request); }).reasonCode, 'draft_build_binding_missing');
+  assert.equal(observed, 0);
+  assert.deepEqual(claimMutations(fixture.f), before);
+});
+
+test('a seeded claim preserves its first lease and verified build from claim through draft readback', () => {
+  const fixture = builtDraftFixture({ seed: true, exactBuild: true });
+  const before = fixture.forge.read(refName(TASK.id));
+  const build = queue.parseClaim(before.message, TASK.id);
+  const originalLease = Date.parse(fixture.forge.commitDate(fixture.queued.claimSha));
+  fixture.f.advance(60_000);
+  const result = fixture.deliver();
+  assert.equal(result.status, 'recorded');
+  const [item] = readQueue([TASK], fixture.forge, originalLease + build.leaseMin * 60_000);
+  assert.equal(item.claimSha, result.claimSha);
+  assert.equal(item.claim.state, 'pr');
+  assert.equal(item.claim.leaseFrom, fixture.queued.claimSha);
+  assert.match(build.buildBindingSha256, /^[a-f0-9]{64}$/);
+  assert.equal(item.claim.buildBindingSha256, build.buildBindingSha256);
+  assert.equal(item.stale, true);
+});
+
+test('a new target tip cannot replace the source selected by the existing seeded build', () => {
+  const fixture = builtDraftFixture({ seed: true, exactBuild: true });
+  const advanced = 'e'.repeat(40);
+  fixture.f.commits.set(advanced, { ...fixture.f.commits.get(H), sha: advanced });
+  fixture.f.refs.set('refs/heads/SignalGrid_Alpha', advanced);
+  fixture.selection.targetSha = advanced;
+  let observed = 0;
+  const before = claimMutations(fixture.f);
+  assert.equal(fixture.deliver(request => { observed++; return fixture.get(request); }).reasonCode, 'draft_seed_binding_mismatch');
+  assert.equal(observed, 0);
+  assert.deepEqual(claimMutations(fixture.f), before);
 });

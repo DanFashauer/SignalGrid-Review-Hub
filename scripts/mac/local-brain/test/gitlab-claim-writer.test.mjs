@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { claim, move, parseClaim, refName } from "../../../work-queue.mjs";
+import * as queue from "../../../work-queue.mjs";
 import { createGitLabClaimWriter } from "../../../lib/gitlab-claim-writer.mjs";
 import { makeGitLabClaimIssuance } from "../../../lib/gitlab-claim-issuance.mjs";
 import { scratchGit, scratchGitOk } from "../../../lib/scratch-git.mjs";
@@ -23,19 +24,18 @@ function hasPending(journalDir) {
 }
 
 
-function fixture(t) {
+function fixture(t, baseRef = base, serverDate = () => date) {
   const directory = mkdtempSync(join(tmpdir(), "sg-gitlab-writer-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   scratchGitOk(directory, ["init", "--bare", "-q"]);
   const tree = scratchGitOk(directory, ["mktree"], { input: "" });
-  const stamp = { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
-  const commit = (message, parent) => scratchGitOk(directory, [
+  const commit = (message, parent, stamp = date) => scratchGitOk(directory, [
     "commit-tree", tree, ...(parent ? ["-p", parent] : []), "-F", "-",
-  ], { env: stamp, input: message });
+  ], { env: { GIT_AUTHOR_DATE: stamp, GIT_COMMITTER_DATE: stamp }, input: message });
   // Keep the raw message bytes, including the absence of a trailing newline.
   const raw = (sha) => Buffer.from(scratchGit(directory, ["cat-file", "commit", sha]).stdout);
   const initial = commit("fixture base");
-  scratchGitOk(directory, ["update-ref", "refs/heads/main", initial, zero]);
+  scratchGitOk(directory, ["update-ref", "refs/heads/" + baseRef, initial, zero]);
   const stateDir = realpathSync(join(directory));
   const journalDir = join(stateDir, "claim-journal");
   mkdirSync(journalDir, { mode: 0o700 });
@@ -55,14 +55,15 @@ function fixture(t) {
     },
     issueCommit(intent) {
       calls.issue.push(intent);
-      const sha = commit(intent.message, intent.parent);
+      const issuedDate = serverDate(calls.issue.length);
+      const sha = commit(intent.message, intent.parent, issuedDate);
       const name = intent.request.body.branch;
       scratchGitOk(directory, ["update-ref", `refs/heads/${name}`, sha, zero]);
       const evidence = {
         request: intent.request,
         response: { status: 201, url: intent.request.url, body: {
           id: sha, parent_ids: [intent.parent], message: intent.message,
-          committed_date: date, created_at: date, web_url: `${project.url}/-/commit/${sha}`,
+          committed_date: issuedDate, created_at: issuedDate, web_url: `${project.url}/-/commit/${sha}`,
         } },
         branch: { name, commit: { id: sha }, web_url: `${project.url}/-/tree/${name}` },
         commitObject: raw(sha),
@@ -352,7 +353,7 @@ test("a positive ref read without its authenticated issuance leaves the original
   assert.equal(f.calls.push.length, 1);
 });
 
-function seededFixture(f, generation = "g1") {
+function seededFixture(f, generation = "g1", baseRef = base) {
   const namespace = "signalgrid-claim-slots";
   const manifest = { schema: "signalgrid-claim-slot-reference/v1", project, namespace, generation,
     workId: taskId, attemptId: "fixture-original", sourceSha: f.initial, state: "vacant" };
@@ -381,7 +382,7 @@ function seededFixture(f, generation = "g1") {
     },
   };
   const writer = (overrides = {}) => createGitLabClaimWriter({
-    project, base, seededSlot, stateDir: f.journalDir, transport: { ...transport, ...overrides },
+    project, base: baseRef, seededSlot, stateDir: f.journalDir, transport: { ...transport, ...overrides },
   });
   return { writer, ref, seedSha };
 }
@@ -539,4 +540,218 @@ test("a fresh journal refuses a valid but unrecorded advance from the selected s
   assert.throws(() => slot.writer().read(refName(taskId)), /unknown readRef outcome/);
   assert.equal(f.calls.issue.length, 1);
   assert.equal(f.calls.push.length, 0);
+});
+
+function buildFixture(t, configure = {}) {
+  const baseRef = "SignalGrid_Alpha";
+  const issueTime = count => count === 1 ? date
+    : new Date(Date.parse(date) + (configure.issuedTimeOffset ?? 30_000)).toISOString();
+  const f = fixture(t, baseRef, issueTime);
+  const slot = seededFixture(f, "g1", baseRef);
+  let elapsed = 60_000;
+  let transportCalls = 0;
+  let beforeWriteResult;
+  let afterWrite = false;
+  let incompleteReadback = configure.incompleteReadback;
+  const transportOverrides = {
+    issueCommit(intent) {
+      const sha = f.transport.issueCommit(intent);
+      if (f.calls.issue.length === 2) configure.afterIssuance?.(f, () => { elapsed = 120 * 60_000; });
+      return sha;
+    },
+    readIssuance(request) {
+      if (afterWrite && incompleteReadback && request.sha === f.calls.push.at(-1).sha) return null;
+      return f.transport.readIssuance(request);
+    },
+    pushExactTipGuarded(request, beforeWrite) {
+      transportCalls++;
+      configure.beforeDispatch?.(f, () => { elapsed = 120 * 60_000; });
+      if (!configure.skipFence) beforeWriteResult = beforeWrite();
+      if (configure.repeatFence) beforeWrite();
+      if (beforeWriteResult !== true && !configure.ignoreDenial) throw new Error("fixture provider held before mutation");
+      f.transport.pushExactTip(request);
+      afterWrite = true;
+      if (configure.lostReply) throw new Error("fixture provider reply lost");
+    },
+  };
+  const forge = slot.writer(transportOverrides);
+  const claimed = f.take(forge);
+  assert.equal(claimed.ok, true, JSON.stringify(claimed));
+  const current = {
+    schema: "signalgrid-gitlab-built-selection/v1",
+    projectId: project.id, repositoryUrl: project.url, workId: taskId, baseSha: f.initial,
+    generation: "g1", attemptId: "fixture-original", claimSha: claimed.claimSha,
+    holderSha256: createHash("sha256").update(token).digest("hex"),
+    checkpointSha256: "a".repeat(64), intakeBindingSha256: "b".repeat(64),
+  };
+  const now = () => Date.parse(date) + elapsed;
+  const publish = overrides => {
+    assert.equal(typeof queue.recordGitLabBuildCompletion, "function", "exact GitLab built carrier is missing");
+    return queue.recordGitLabBuildCompletion({ expected: current, token, forge, now,
+      verify: evidence => ({ ...evidence }), ...overrides });
+  };
+  const changeBase = () => {
+    const sha = f.commit("moved Alpha fixture", f.initial);
+    scratchGitOk(f.directory, ["update-ref", "refs/heads/" + baseRef, sha, f.initial]);
+  };
+  return { ...f, ...slot, forge, claimed, current, now, publish, baseRef, transportOverrides, changeBase,
+    transportCalls: () => transportCalls, beforeWriteResult: () => beforeWriteResult,
+    restoreIssuance: () => { incompleteReadback = false; } };
+}
+
+test("records one exact leased built tip in real disposable Git and rejects replay", (t) => {
+  const f = buildFixture(t);
+  const result = f.publish();
+  assert.equal(result.status, "recorded", JSON.stringify(result));
+  assert.equal(result.authority, false);
+  assert.deepEqual(Object.keys(result).sort(), ["authority", "buildBindingSha256", "claimSha", "ok", "status"]);
+  assert.equal(f.calls.issue.length, 2);
+  assert.equal(f.calls.push.length, 2);
+  assert.equal(f.calls.push.at(-1).expectedSha, f.claimed.claimSha);
+  assert.equal(f.calls.push.at(-1).sha, result.claimSha);
+  assert.equal(scratchGitOk(f.directory, ["rev-parse", f.ref]), result.claimSha);
+  assert.equal(scratchGitOk(f.directory, ["rev-parse", result.claimSha + "^"]), f.claimed.claimSha);
+  assert.equal(f.transportCalls(), 1);
+
+  const saved = JSON.parse(scratchGitOk(f.directory, ["show", "-s", "--format=%B", result.claimSha]));
+  assert.deepEqual(saved, { ...f.claimed.claim, state: "built", leaseFrom: f.claimed.claimSha,
+    buildBindingSha256: result.buildBindingSha256 });
+  assert.match(result.buildBindingSha256, /^[0-9a-f]{64}$/);
+  assert.equal(JSON.stringify(saved).includes(f.current.checkpointSha256), false);
+  assert.equal(JSON.stringify(saved).includes(token), false);
+  const atOriginalExpiry = queue.readQueue([{ id: taskId }], f.forge, Date.parse(date) + 120 * 60_000)[0];
+  assert.equal(atOriginalExpiry.stale, true, "the later issuance timestamp must not renew the original lease");
+  assert.equal(atOriginalExpiry.claimedAt, new Date(Date.parse(date) + 30_000).toISOString());
+
+  assert.equal(f.publish().status, "held");
+  assert.equal(f.publish({ forge: f.writer(f.transportOverrides) }).status, "held");
+  assert.equal(f.calls.issue.length, 2);
+  assert.equal(f.calls.push.length, 2);
+});
+
+test("refuses unregistered, copied, changed and asynchronous build selections without issuance", (t) => {
+  const f = buildFixture(t);
+  const changes = [
+    { expected: { ...f.current, claimSha: "c".repeat(40) } },
+    { expected: { ...f.current, holderSha256: "c".repeat(64) } },
+    { expected: { ...f.current, attemptId: "another-attempt" } },
+    { expected: { ...f.current, generation: "g2" } },
+    { expected: { ...f.current, baseSha: "c".repeat(40) } },
+    { expected: { ...f.current, rawArtifact: "unselected fixture" } },
+    { token: "different fixture holder" },
+    { forge: { ...f.forge } },
+    { forge: f.writer() },
+    { verify: evidence => ({ ...evidence, checkpointSha256: "c".repeat(64) }) },
+    { verify: () => Promise.reject(new Error("async fixture verifier")) },
+    { verify: () => { throw new Error("unknown checkpoint fixture"); } },
+  ];
+  for (const change of changes) assert.equal(f.publish(change).status, "held");
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 1);
+});
+
+test("refuses future or expired leases, and base movement during typed verification", (t) => {
+  const f = buildFixture(t);
+  assert.equal(f.publish({ now: () => Date.parse(date) - 1 }).status, "held");
+  assert.equal(f.publish({ now: () => Date.parse(date) + 120 * 60_000 }).status, "held");
+  assert.equal(f.publish({ verify: evidence => { f.changeBase(); return evidence; } }).status, "held");
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 1);
+});
+
+test("checks the original expiry again after commit issuance and before driver work", (t) => {
+  const f = buildFixture(t, { afterIssuance: (_f, expire) => expire() });
+  assert.equal(f.publish().status, "held");
+  assert.equal(f.calls.issue.length, 2);
+  assert.equal(f.transportCalls(), 0);
+  assert.equal(f.calls.push.length, 1);
+  assert.equal(f.publish({ forge: f.writer(f.transportOverrides) }).status, "held");
+  assert.equal(f.calls.issue.length, 2);
+});
+
+test("holds an expiry after driver preparation without dispatching or replaying the push", (t) => {
+  const f = buildFixture(t, { beforeDispatch: (_f, expire) => expire() });
+  assert.equal(f.publish().status, "held");
+  assert.equal(f.beforeWriteResult(), false);
+  assert.equal(f.transportCalls(), 1);
+  assert.equal(f.calls.push.length, 1);
+  assert.equal(f.publish({ forge: f.writer(f.transportOverrides) }).status, "held");
+  assert.equal(f.calls.issue.length, 2);
+});
+
+test("settles a lost push reply only on independent exact resulting commit readback", (t) => {
+  const f = buildFixture(t, { lostReply: true });
+  const result = f.publish();
+  assert.equal(result.status, "recorded", JSON.stringify(result));
+  assert.equal(f.calls.issue.length, 2);
+  assert.equal(f.calls.push.length, 2);
+  assert.equal(scratchGitOk(f.directory, ["rev-parse", f.ref]), result.claimSha);
+});
+
+test("holds an observed applied tip with missing issuance evidence and will not write twice", (t) => {
+  const f = buildFixture(t, { incompleteReadback: true });
+  assert.equal(f.publish().status, "held");
+  assert.equal(scratchGitOk(f.directory, ["rev-parse", f.ref]), f.calls.push.at(-1).sha);
+  assert.ok(hasPending(f.journalDir), "missing guarded readback keeps the original pending");
+  f.restoreIssuance();
+  const reopened = f.writer(f.transportOverrides);
+  assert.throws(() => reopened.read(refName(taskId)), /readRef outcome/);
+  assert.equal(f.publish({ forge: reopened }).status, "held");
+  assert.equal(f.calls.issue.length, 2);
+  assert.equal(f.calls.push.length, 2);
+});
+
+test("rejects a future or backward authenticated candidate issuance time and fallback clock rollback", (t) => {
+  for (const issuedTimeOffset of [-1000, 61_000]) {
+    const f = buildFixture(t, { issuedTimeOffset });
+    assert.equal(f.publish().status, "held");
+    assert.equal(f.calls.issue.length, 2);
+    assert.equal(f.calls.push.length, 1);
+  }
+  const f = buildFixture(t);
+  let observed = Date.parse(date) + 60_000;
+  assert.equal(f.publish({ now: () => observed-- }).status, "held");
+  assert.equal(f.publish({ now: () => { throw new Error("fixture clock unavailable"); } }).status, "held");
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 1);
+});
+
+test("skipped, denied, or repeated provider fence callbacks cannot qualify an applied tip", (t) => {
+  const cases = [
+    { skipFence: true, ignoreDenial: true },
+    { beforeDispatch: (_f, expire) => expire(), ignoreDenial: true },
+    { repeatFence: true },
+  ];
+  for (const options of cases) {
+    const f = buildFixture(t, options);
+    assert.equal(f.publish().status, "held");
+    assert.equal(scratchGitOk(f.directory, ["rev-parse", f.ref]), f.calls.push.at(-1).sha);
+    assert.ok(hasPending(f.journalDir), "an unacknowledged mutation must not close its journal");
+    const reopened = f.writer(f.transportOverrides);
+    assert.throws(() => reopened.read(refName(taskId)), /readRef outcome/);
+    assert.equal(f.publish({ forge: reopened }).status, "held");
+    assert.equal(f.calls.issue.length, 2);
+    assert.equal(f.calls.push.length, 2);
+  }
+});
+
+test("generic seeded holder moves cannot bypass built or draft evidence, and release preserves the bound lease", (t) => {
+  const f = buildFixture(t);
+  const owner = { lane: "mac-brain", token, taskId, forge: f.forge };
+  assert.equal(move({ ...owner, state: "built" }).reasonCode, "guarded_gitlab_transition_required");
+  assert.equal(move({ ...owner, state: "pr", pr: 9, headSha: "c".repeat(40) }).reasonCode,
+    "guarded_gitlab_transition_required");
+  assert.equal(f.calls.issue.length, 1);
+  const built = f.publish();
+  assert.equal(built.status, "recorded");
+  assert.equal(move({ ...owner, state: "built", leaseMin: 720 }).reasonCode, "guarded_gitlab_transition_required");
+  assert.equal(move({ ...owner, state: "pr", pr: 9, headSha: "c".repeat(40) }).reasonCode,
+    "guarded_gitlab_transition_required");
+  assert.equal(move({ ...owner, state: "released", leaseMin: 720 }).ok, false);
+  assert.equal(f.calls.issue.length, 2);
+  const released = move({ ...owner, state: "released" });
+  assert.equal(released.ok, true);
+  assert.equal(released.claim.leaseFrom, f.claimed.claimSha);
+  assert.equal(released.claim.leaseMin, f.claimed.claim.leaseMin);
+  assert.equal(released.claim.buildBindingSha256, built.buildBindingSha256);
 });

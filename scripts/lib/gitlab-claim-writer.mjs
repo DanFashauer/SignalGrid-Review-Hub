@@ -42,6 +42,7 @@ export function createGitLabClaimWriter({ project, base = "main", stateDir, tran
       : "GitLab claim writer requires the five registered transport operations");
   }
   const io = Object.fromEntries(required.map((name) => [name, transport[name].bind(transport)]));
+  if (typeof transport.pushExactTipGuarded === "function") io.pushExactTipGuarded = transport.pushExactTipGuarded.bind(transport);
   const journal = openGitLabClaimJournal(stateDir, { seededSlot: slot });
   const held = new Map();
   let activeSeededAttempt;
@@ -81,13 +82,33 @@ export function createGitLabClaimWriter({ project, base = "main", stateDir, tran
     return { project: request.project, ref: request.ref, expectedSha, outcome: "applied", sha: request.sha };
   }
 
-  function pushExactTip(request) {
+  function pushExactTip(request, beforeWrite) {
     const { ref, expectedSha, sha } = request;
     const pending = held.get(sha);
     const refUpdate = { ref, expectedSha, sha };
     journal.recordUpdate(pending?.attempt, refUpdate);
     pending.refUpdate = refUpdate;
-    return io.pushExactTip(request);
+    return beforeWrite === undefined ? io.pushExactTip(request) : io.pushExactTipGuarded(request, beforeWrite);
+  }
+
+  function requiresGuardedAdmission(intent) {
+    const body = JSON.parse(intent.message);
+    if (body.state === "built") return typeof body.buildBindingSha256 === "string";
+    if (body.state !== "pr" || typeof body.leaseFrom !== "string") return false;
+    // A guarded draft retains the lease while moving from built. An ordinary
+    // review may also retain that lease, but its parent is already a PR.
+    const parent = verifiedIssuance({ project: intent.project, sha: intent.parent });
+    if (parent === null) throw new Error("GitLab guarded draft parent is unverified");
+    return JSON.parse(parent.message).state === "built";
+  }
+
+  function confirmUpdate(request, intent) {
+    if (requiresGuardedAdmission(intent) && held.get(request.sha)?.guardedAdmitted !== true) {
+      // The existing journal has no durable provider-edge admission record.
+      // A restarted writer must leave this original held, even at the exact tip.
+      throw new Error("GitLab guarded update admission is unverified");
+    }
+    verifiedIssuance(request, intent);
   }
 
   function readSeededRef(request, reply) {
@@ -95,7 +116,7 @@ export function createGitLabClaimWriter({ project, base = "main", stateDir, tran
     let expectedTip = latestClosedSha ?? slot.seedSha;
     if (attempt !== null) {
       if (refUpdate?.ref === slot.ref && refUpdate.sha === reply.sha) {
-        verifiedIssuance({ project: request.project, sha: reply.sha }, attempt.original.intent);
+        confirmUpdate({ project: request.project, sha: reply.sha }, attempt.original.intent);
         journal.complete(attempt, refUpdate);
         held.delete(reply.sha);
         activeSeededAttempt = undefined;
@@ -112,6 +133,38 @@ export function createGitLabClaimWriter({ project, base = "main", stateDir, tran
     return reply;
   }
 
+  function compareAndSwap(request, beforeWrite) {
+    const { project, ref, expectedSha, sha } = request;
+    if (slot && (ref !== slot.ref || !shaPattern.test(expectedSha))) {
+      throw new Error("GitLab seeded claim expected tip is unverified");
+    }
+    const taskId = slot?.workId ?? Buffer.from(ref.slice("refs/queue/claims/".length), "hex").toString("utf8");
+    const operation = held.get(sha);
+    const original = operation?.attempt?.original?.intent;
+    if (!original || (requiresGuardedAdmission(original) && beforeWrite === undefined)) {
+      throw new Error("GitLab claim update has no verified original admission path");
+    }
+    const admitDispatch = beforeWrite === undefined ? undefined : () => {
+      operation.guardedAdmitted = false;
+      operation.guardedAdmitted = beforeWrite() === true;
+      return operation.guardedAdmitted;
+    };
+    const result = appendGitLabGitClaim({
+      projectUrl: project.url, taskId, expectedSha, sha, seededRef: slot?.ref,
+      readClaim: () => {
+        const reply = readRef({ project, ref });
+        return reply.state === "present" ? { ok: true, ref, sha: reply.sha } : { ok: false };
+      },
+      pushExactTip: selected => pushExactTip(selected, admitDispatch),
+    });
+    if (!result.ok) throw new Error("GitLab claim append is unverified");
+    if (beforeWrite !== undefined) {
+      if (operation.guardedAdmitted !== true) throw new Error("GitLab claim dispatch admission is unverified");
+      confirmUpdate({ project, sha }, original);
+    }
+    return applied(request, expectedSha);
+  }
+
   return createGitLabQueueForge({ project, base, seededSlot, primitives: {
     ...(slot ? { observeClaimSlot: request => synchronous(io.observeClaimSlot(request)) } : {}),
     readRef(request) {
@@ -124,7 +177,7 @@ export function createGitLabClaimWriter({ project, base = "main", stateDir, tran
       if (pending?.refUpdate?.ref === request.ref && pending.refUpdate.sha === reply.sha) {
         // Recovery is readback-only. Authenticate the original issuance again
         // before closing the durable operation in a new writer instance.
-        verifiedIssuance({ project: request.project, sha: reply.sha }, pending.attempt.original.intent);
+        confirmUpdate({ project: request.project, sha: reply.sha }, pending.attempt.original.intent);
         journal.complete(pending.attempt, pending.refUpdate);
         held.delete(reply.sha);
       }
@@ -163,22 +216,10 @@ export function createGitLabClaimWriter({ project, base = "main", stateDir, tran
       if (current.state !== "present" || current.sha !== sha) throw new Error("GitLab claim creation is unverified");
       return applied(request, null);
     },
-    compareAndSwapRef(request) {
-      const { project, ref, expectedSha, sha } = request;
-      if (slot && (ref !== slot.ref || !shaPattern.test(expectedSha))) {
-        throw new Error("GitLab seeded claim expected tip is unverified");
-      }
-      const taskId = slot?.workId ?? Buffer.from(ref.slice("refs/queue/claims/".length), "hex").toString("utf8");
-      const result = appendGitLabGitClaim({
-        projectUrl: project.url, taskId, expectedSha, sha, seededRef: slot?.ref,
-        readClaim: () => {
-          const reply = readRef({ project, ref });
-          return reply.state === "present" ? { ok: true, ref, sha: reply.sha } : { ok: false };
-        },
-        pushExactTip,
-      });
-      if (!result.ok) throw new Error("GitLab claim append is unverified");
-      return applied(request, expectedSha);
-    },
+    compareAndSwapRef: request => compareAndSwap(request),
+    ...(io.pushExactTipGuarded ? { compareAndSwapRefGuarded({ beforeWrite, ...request }) {
+      if (typeof beforeWrite !== "function") throw new Error("GitLab guarded update requires a final read-only fence");
+      return compareAndSwap(request, beforeWrite);
+    } } : {}),
   } });
 }

@@ -22,3 +22,10 @@ export function isGitLabTimestamp(value) {
   if (zone !== "Z" && (zone === "-00:00" || Number(zone.slice(1, 3)) > 23 || Number(zone.slice(4, 6)) > 59)) return false;
   return Number.isFinite(Date.parse(value));
 }
+
+/** Preserve fractional precision when comparing authenticated GitLab dates. */
+export function gitLabTimestampNs(value) {
+  if (!isGitLabTimestamp(value)) return null;
+  const fraction = /\.(\d+)/.exec(value)?.[1] ?? "";
+  return BigInt(Date.parse(value)) * 1_000_000n + BigInt(fraction.padEnd(9, "0").slice(3));
+}

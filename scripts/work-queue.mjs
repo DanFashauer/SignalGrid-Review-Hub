@@ -71,10 +71,11 @@ import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
 import { gitLabIssueSource } from "./lib/gitlab-issue-url.mjs";
-import { isGitLabTimestamp } from "./lib/gitlab-timestamp.mjs";
+import { gitLabTimestampNs } from "./lib/gitlab-timestamp.mjs";
 import { gitLabOriginalSeededClaim, gitLabSelectedSeededClaimSlot, gitLabSupportsGuardedClaimUpdate,
-  gitLabVacantClaimSlot, isGitLabQueueForge } from "./lib/gitlab-queue-forge.mjs";
+  gitLabVacantClaimSlot, inspectGitLabSeededReviewedClaim, isGitLabQueueForge } from "./lib/gitlab-queue-forge.mjs";
 import { isGitLabDraftProposalSelection, observeGitLabDraftProposal } from "./lib/gitlab-merge-collector.mjs";
+import { prepareGitLabSeededMergeSettlement } from "./lib/gitlab-draft-create.mjs";
 import JobState from "./mac/local-brain/job-state.mjs";
 
 const REPO = process.env.SIGNALGRID_REPO ?? "DanFashauer/SignalGrid-Review-Hub";
@@ -271,6 +272,8 @@ export function parseClaim(message, taskId) {
     if (!nullOr(c.reviews, (rv) => typeof rv === "object" && !Array.isArray(rv) && Object.entries(rv).every(([k, v]) => REVIEW_LANES.has(k) && validReview(v)))) return null;
     if (Object.hasOwn(c, "buildBindingSha256")
       && (typeof c.buildBindingSha256 !== "string" || !DIGEST.test(c.buildBindingSha256))) return null;
+    if (Object.hasOwn(c, "mergeBindingSha256")
+      && (c.state !== "merged" || typeof c.mergeBindingSha256 !== "string" || !DIGEST.test(c.mergeBindingSha256))) return null;
     if (!nullOr(c.recoveryNote, (x) => typeof x === "object" && typeof x.witness === "string" && x.witness.length > 0 && x.witness.length <= 200)) return null;
     if (Object.hasOwn(c, "route")) {
       if (c.state === "released" || !validRoute(c.route, taskId)) return null;
@@ -646,13 +649,6 @@ export function saveRouteClaim({ route, forge = ghForge, ...owned }) {
   return written.ok ? { ok: true, claimSha: written.claimSha, route } : written;
 }
 
-function gitLabTimestampNs(value) {
-  if (!isGitLabTimestamp(value)) return null;
-  // Date.parse truncates fractional precision to milliseconds.
-  const fraction = /\.(\d+)/.exec(value)?.[1] ?? "";
-  return BigInt(Date.parse(value)) * 1_000_000n + BigInt(fraction.padEnd(9, "0").slice(3));
-}
-
 // A guarded handoff keeps its original authenticated lease through every phase.
 // The clock is sampled again immediately before the registered provider dispatch.
 function gitLabLeaseAdmission(current, now) {
@@ -680,7 +676,7 @@ function gitLabLeaseAdmission(current, now) {
 
 const guardedClaimAttempts = new WeakMap();
 
-function appendGitLabLeaseBoundClaim({ taskId, current, next, forge, isCurrent, expectedBase, confirmSubject }) {
+function appendGitLabLeaseBoundClaim({ taskId, current, next, forge, isCurrent, expectedBase, confirmSubject, beforeIssue }) {
   const held = reasonCode => ({ ok: false, reasonCode });
   if (!gitLabSupportsGuardedClaimUpdate(forge)) return held("guarded_claim_update_unavailable");
   const message = JSON.stringify({ ...next, leaseFrom: current.claim.leaseFrom ?? current.sha });
@@ -700,6 +696,7 @@ function appendGitLabLeaseBoundClaim({ taskId, current, next, forge, isCurrent, 
     if (!isCurrent() || (confirmSubject !== undefined && (!confirmSubject() || !isCurrent()))) {
       return held("original_claim_changed");
     }
+    if (beforeIssue !== undefined && (!beforeIssue() || !isCurrent())) return held("original_claim_attempted");
     // The registered writer also fences unresolved issuance across its restarts.
     attempts.add(current.sha);
     const candidate = forge.commit(message, tree, current.sha);
@@ -709,9 +706,8 @@ function appendGitLabLeaseBoundClaim({ taskId, current, next, forge, isCurrent, 
     }
     const name = refName(taskId);
     forge.fastForward(name, candidate, {
-      beforeWrite: () => isCurrent(issuedDate)
-        && (confirmSubject === undefined || confirmSubject())
-        && forge.mainline().sha === expectedBase && isCurrent(issuedDate),
+      beforeWrite: () => isCurrent(issuedDate) && forge.mainline().sha === expectedBase
+        && (confirmSubject === undefined || confirmSubject()) && isCurrent(issuedDate),
     });
     const result = forge.read(name);
     if (result?.sha !== candidate || result.message !== message || result.date !== issuedDate
@@ -797,7 +793,7 @@ export function move({ lane, token, taskId, state, pr = null, headSha = null, le
   if (!r.claim) return { ok: false, why: r.held ? "claim unreadable or for another task; held" : `task ${taskId} is not claimed` };
   if (r.claim.lane !== lane || r.claim.holder !== hash(token)) return { ok: false, why: "not the holder (lane or token does not match)" };
   const seeded = gitLabSelectedSeededClaimSlot(forge) !== null;
-  if (seeded && (state === "built" || state === "pr")) {
+  if (seeded && (state === "built" || state === "pr" || state === "merged" || state === "done")) {
     return { ok: false, reasonCode: "guarded_gitlab_transition_required", why: "selected GitLab claim requires its verified artifact transition" };
   }
   const preserveLease = seeded && Object.hasOwn(r.claim, "buildBindingSha256");
@@ -897,6 +893,51 @@ export function recordGitLabDraftProposal({ expected, proposalSha256, get, token
   });
   if (!result.ok) return hold("draft_claim_update_unconfirmed");
   return { ok: true, status: "recorded", claimSha: result.claimSha, proposal: observation.proposal };
+}
+
+/** Record the exact merge of an already published, reviewed seeded GitLab claim. */
+export function recordGitLabSeededMerge({ expected, stateDir, stateDirIdentity, recorded, checkoutRoot, get,
+  expectedClaimSha, token, forge, now = Date.now } = {}) {
+  const held = reasonCode => ({ ok: false, status: "held", reasonCode, authority: false });
+  if (!gitLabSelectedSeededClaimSlot(forge) || !gitLabSupportsGuardedClaimUpdate(forge)
+    || !textField(token, 256) || typeof now !== "function" || typeof expectedClaimSha !== "string"
+    || !SHA.test(expectedClaimSha) || expectedClaimSha === "0".repeat(40)) return held("merge_settlement_selection_invalid");
+  try {
+    const source = prepareGitLabSeededMergeSettlement({ expected, stateDir, stateDirIdentity, recorded, checkoutRoot, get });
+    if (source.status !== "observed") return held(source.reasonCode);
+    const merge = source.evidence;
+    const { workId, projectId, repositoryUrl, generation, buildAttemptId, originalTargetSha, originalClaimSha,
+      buildClaimSha, draftClaimSha, buildBindingSha256, mergeRequestIid, headSha, currentTargetSha } = merge;
+    const reviewed = inspectGitLabSeededReviewedClaim(forge, {
+      schema: "signalgrid-gitlab-reviewed-claim-selection/v1", projectId, repositoryUrl, workId, generation, buildAttemptId,
+      originalTargetSha, originalClaimSha, buildClaimSha, draftClaimSha, expectedClaimSha,
+      holderSha256: hash(token), buildBindingSha256, mergeRequestIid, headSha,
+    });
+    if (reviewed.status !== "observed") return held(reviewed.reasonCode);
+    const current = readOne(workId, forge);
+    if (current.sha !== expectedClaimSha || current.held || current.claim?.state !== "pr"
+      || current.claim.leaseFrom !== originalClaimSha || current.leaseDate !== reviewed.evidence.leaseDate
+      || current.claim.leaseMin !== reviewed.evidence.leaseMin) return held("reviewed_claim_tip_changed");
+
+    const admit = gitLabLeaseAdmission(current, now);
+    const mergedAt = gitLabTimestampNs(merge.mergedAt);
+    if (mergedAt === null || !admit(merge.mergedAt)) return held("merge_lease_unverified");
+    const reviewedAt = gitLabTimestampNs(current.date);
+    if (reviewedAt === null || reviewedAt > mergedAt) return held("merge_review_chronology_unverified");
+    const isCurrent = issuedDate => admit(issuedDate ?? merge.mergedAt)
+      && (issuedDate === undefined || gitLabTimestampNs(issuedDate) >= mergedAt);
+    const binding = Object.freeze({ schema: "signalgrid-gitlab-merge-settlement/v1", ...merge,
+      expectedClaimSha, leaseDate: current.leaseDate, leaseMin: current.claim.leaseMin });
+    const mergeBindingSha256 = hash(JSON.stringify(binding));
+    const result = appendGitLabLeaseBoundClaim({ taskId: workId, current,
+      next: { ...current.claim, state: "merged", mergeBindingSha256 }, forge, isCurrent,
+      expectedBase: currentTargetSha, confirmSubject: source.recheck, beforeIssue: () => source.begin(binding) });
+    if (!result.ok) return held(result.reasonCode);
+    if (!source.finish({ mergeBindingSha256, claimSha: result.claimSha })) return held("merge_settlement_journal_unconfirmed");
+    return { ok: true, status: "recorded", claimSha: result.claimSha, mergeBindingSha256, authority: false };
+  } catch {
+    return held("merge_settlement_unconfirmed");
+  }
 }
 
 /** A reviewer records its review of {pr, head}. Changes nothing else; renews no lease. */

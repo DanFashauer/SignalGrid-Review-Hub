@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import fs from "node:fs";
@@ -9,6 +10,7 @@ import { tmpdir } from "node:os";
 import { createGitLabQueueForge } from "../../../lib/gitlab-queue-forge.mjs";
 import * as draftCreation from "../../../lib/gitlab-draft-create.mjs";
 import { observeGitLabDraftProposal } from "../../../lib/gitlab-merge-collector.mjs";
+import * as queue from "../../../work-queue.mjs";
 
 const projectId = 101;
 const repositoryUrl = "https://gitlab.com/draft-fixtures/hub";
@@ -26,7 +28,8 @@ const url = `${repositoryUrl}/-/merge_requests/${mergeRequestIid}`;
 const description = `Validate the scoped fixture documentation.\n\n<!-- signalgrid-gitlab-draft:${attemptId} -->\n`;
 const sha256 = value => createHash("sha256").update(value).digest("hex");
 
-function fixture() {
+const fixtureHeads = { headSha, targetSha };
+function fixture({ headSha, targetSha } = fixtureHeads) {
   const expected = {
     projectId, repositoryUrl, issueIid, targetSha, headSha, attemptId, authorId, claimSha,
     descriptionSha256: sha256(description), mergeRequestIid: null,
@@ -229,15 +232,16 @@ test("an HTTP 200 from a different list URL cannot confirm the selected draft", 
   assert.ok(f.reads.has("list"));
 });
 
-function draftCreationFixture(t, { publication = false } = {}) {
+function draftCreationFixture(t, { publication = false, objects } = {}) {
   const temp = mkdtempSync(join(realpathSync(tmpdir()), "sg-draft-creation-"));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
-  const f = fixture();
+  const f = fixture(objects);
+  const { headSha, targetSha } = f.expected;
   const workId = `gitlab-issue:${projectId}:${issueIid}`;
   const token = "fixture-custodian";
   const originalClaimSha = "e".repeat(40);
   const seedSha = "f".repeat(40);
-  const tree = "1".repeat(40);
+  const tree = objects?.tree ?? "1".repeat(40);
   const generation = "g1", buildAttemptId = "fixture-build";
   const marker = "2".repeat(64), date = "2026-12-03T15:00:00.000Z";
   const project = { id: projectId, url: repositoryUrl };
@@ -260,12 +264,18 @@ function draftCreationFixture(t, { publication = false } = {}) {
   ]);
   const mutations = [];
   let tip = claimSha;
+  let activeTarget = targetSha;
+  const mergedClaimSha = "7".repeat(40);
   let beforeClaimWrite = () => {};
+  let beforeMainlineRead = () => {};
   let afterClaimWrite = () => {};
   const publishedSha = "6".repeat(40);
   const makeForge = () => createGitLabQueueForge({ project, base: targetBranch, seededSlot: slot, primitives: {
-    readRef: request => ({ ...request, state: "present", sha: request.ref === ref ? tip : targetSha }),
-    readCommit: request => ({ ...request, ...commits.get(request.sha), date, tree }),
+    readRef(request) {
+      if (request.ref !== ref) beforeMainlineRead();
+      return { ...request, state: "present", sha: request.ref === ref ? tip : activeTarget };
+    },
+    readCommit: request => ({ ...request, date, tree, ...commits.get(request.sha) }),
     observeClaimSlot({ tip }) {
       const branch = { status: 200, ref, sha: tip, protected: true };
       return { project, status: 200, visibility: "private", branchBefore: branch, branchAfter: { ...branch },
@@ -276,6 +286,14 @@ function draftCreationFixture(t, { publication = false } = {}) {
     createCommit({ project, message, tree: issuedTree, parents }) {
       mutations.push("claim issuance");
       if (!publication) throw Error("draft creation may not move the claim");
+      if (JSON.parse(message).state === "merged") {
+        assert.deepEqual(parents, [tip]);
+        assert.equal(issuedTree, tree);
+        assert.ok(readdirSync(temp).some(name => name.endsWith(".merge.intent.json")));
+        const commit = { parents, message, clock: "server", date: "2026-12-03T15:00:29.000Z" };
+        commits.set(mergedClaimSha, commit);
+        return { project, sha: mergedClaimSha, tree, ...commit };
+      }
       assert.deepEqual(parents, [claimSha]);
       assert.equal(issuedTree, tree);
       assert.ok(readdirSync(temp).some(name => name.endsWith(".claim.intent.json")));
@@ -287,8 +305,8 @@ function draftCreationFixture(t, { publication = false } = {}) {
     compareAndSwapRefGuarded({ project, ref: updatedRef, expectedSha, sha, beforeWrite }) {
       if (!publication) throw Error("draft creation may not move the claim");
       assert.equal(updatedRef, ref);
-      assert.equal(expectedSha, claimSha);
-      assert.equal(sha, publishedSha);
+      assert.equal(expectedSha, tip);
+      assert.equal(sha, expectedSha === claimSha ? publishedSha : mergedClaimSha);
       beforeClaimWrite();
       if (!beforeWrite()) throw Error("claim write held");
       mutations.push("claim append");
@@ -346,9 +364,25 @@ function draftCreationFixture(t, { publication = false } = {}) {
     return coordinate({ expected, token, forge, verifyArtifact, transport,
       stateDir: temp, now: () => now, ...overrides });
   };
+  function addReviews([codexDate, cloudDate] = [date, date]) {
+    assert.equal(tip, publishedSha);
+    for (const [lane, sha, reviewDate] of [["codex", "8".repeat(40), codexDate], ["cloud-claude", "9".repeat(40), cloudDate]]) {
+      const body = JSON.parse(commits.get(tip).message);
+      body.reviews[lane] = { pr: mergeRequestIid, headSha };
+      commits.set(sha, { parents: [tip], message: JSON.stringify(body), clock: "server", date: reviewDate });
+      tip = sha;
+    }
+    return tip;
+  }
+  function setActiveTarget(value) {
+    activeTarget = value;
+    if (!commits.has(value)) commits.set(value, { parents: [targetSha], message: "fixture Alpha tip", clock: "client" });
+  }
   return { deliver, publish, publishGuarded, makeForge, publishedSha, readClaim: () => JSON.parse(commits.get(tip).message),
+    addReviews, setActiveTarget, token, forge, now: () => now, mergedClaimSha,
     projection: f.projection, expected, transport, mutations, temp, resetNow: () => { now = Date.parse(date) + 30_000; },
     beforeClaimWrite: fn => { beforeClaimWrite = fn; },
+    beforeMainlineRead: fn => { beforeMainlineRead = fn; },
     afterClaimWrite: fn => { afterClaimWrite = fn; },
     expire: () => { now = Date.parse(date) + 5 * 60_000; }, moveSource: value => { source = value; } };
 }
@@ -370,6 +404,319 @@ function useExactWrites(f) {
     return exactEffect(request, mergeRequestIid);
   };
 }
+
+function mergedGitFixture(t, { changeDuringMerge = false, sideParent = false, longHistory = false } = {}) {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "sg-private-merge-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid", GIT_COMMITTER_NAME: "Fixture",
+    GIT_COMMITTER_EMAIL: "fixture@example.invalid" };
+  const git = (...args) => execFileSync("/usr/bin/git", ["-c", "core.hooksPath=/dev/null", ...args],
+    { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000 }).trim();
+  const write = (name, content) => fs.writeFileSync(join(root, name), content);
+  git("init", "-q", "-b", targetBranch);
+  write("existing.txt", "original target\n");
+  git("add", "existing.txt");
+  git("commit", "-qm", "fixture base");
+  if (longHistory) {
+    const start = git("rev-parse", "HEAD"), message = "fixture history";
+    const history = ["feature done\n"];
+    for (let index = 0; index < 4096; index++) {
+      history.push(`commit refs/heads/${targetBranch}\ncommitter Fixture <fixture@example.invalid> 1764705600 +0000\ndata ${message.length}\n${message}\n`);
+      if (index === 0) history.push(`from ${start}\n`);
+      history.push("\n");
+    }
+    history.push("done\n");
+    execFileSync("/usr/bin/git", ["-c", "core.hooksPath=/dev/null", "fast-import", "--quiet"],
+      { cwd: root, env, input: history.join(""), timeout: 10000 });
+    assert.equal(git("rev-list", "--first-parent", "--count", "HEAD"), "4097");
+  }
+  const targetSha = git("rev-parse", "HEAD");
+  git("checkout", "-qb", sourceBranch);
+  write("result.txt", "candidate bytes\n");
+  git("add", "result.txt");
+  git("commit", "-qm", "candidate");
+  const headSha = git("rev-parse", "HEAD"), tree = git("rev-parse", "HEAD^{tree}");
+  git("checkout", "-q", targetBranch);
+  write("existing.txt", "target changed independently\n");
+  git("commit", "-qam", "advance target before merge");
+  if (sideParent) git("checkout", "-qb", "other-integration");
+  if (changeDuringMerge) {
+    git("merge", "-q", "--no-ff", "--no-commit", sourceBranch);
+    write("result.txt", "different landed bytes\n");
+    git("add", "result.txt");
+    git("commit", "-qm", "changed merge");
+  } else git("merge", "-q", "--no-ff", "-m", "merge candidate", sourceBranch);
+  const mergeSha = git("rev-parse", "HEAD");
+  if (sideParent) {
+    git("checkout", "-q", targetBranch);
+    git("commit", "--allow-empty", "-qm", "advance protected branch independently");
+    git("merge", "-q", "--no-ff", "-m", "integrate the other branch", "other-integration");
+  }
+  git("branch", "-D", sourceBranch);
+  git("commit", "--allow-empty", "-qm", "advance after merge");
+  return { root, targetSha, headSha, tree, mergeSha, currentTargetSha: git("rev-parse", "HEAD") };
+}
+
+function retainedMergeFixture(t, options) {
+  const objects = mergedGitFixture(t, options);
+  const f = draftCreationFixture(t, { publication: true, objects });
+  useExactWrites(f);
+  const original = f.publishGuarded();
+  assert.equal(original.status, "recorded", original.reasonCode);
+  const { dev, ino, uid, mode } = fs.lstatSync(f.temp, { bigint: true });
+  const stateDirIdentity = { device: String(dev), inode: String(ino), uid: Number(uid), mode: Number(mode) };
+  const recorded = { mergeRequestIid, recordSha256: original.proposal.recordSha256, claimSha: original.claimSha };
+  const reads = [];
+  function observe(overrides = {}) {
+    const get = request => {
+      reads.push(request);
+      return f.transport.get(request);
+    };
+    return draftCreation.observeGitLabSeededMerge({ expected: f.expected, stateDir: f.temp,
+      stateDirIdentity, recorded, checkoutRoot: objects.root, get, ...overrides });
+  }
+  function markMerged() {
+    f.projection.target.commit.id = objects.currentTargetSha;
+    f.setActiveTarget(objects.currentTargetSha);
+    Object.assign(f.projection.detail, { state: "merged", draft: false, work_in_progress: false,
+      title: "Public-safe fixture title", merge_commit_sha: objects.mergeSha, squash_commit_sha: null,
+      merged_at: "2026-12-03T15:00:16Z" });
+    f.projection.source = null;
+  }
+  return { f, objects, observe, markMerged, reads, stateDirIdentity, recorded };
+}
+
+test("an authentic recorded draft only settles after the exact Git merge and stable protected tip", t => {
+  const { f, observe, markMerged, objects, reads } = retainedMergeFixture(t);
+  assert.equal(observe().status, "held", "both prior draft effects and a recorded claim cannot settle an open MR");
+  reads.length = 0;
+  markMerged();
+  const journalBefore = readdirSync(f.temp).map(name => [name, readFileSync(join(f.temp, name), "utf8")]);
+  const result = observe();
+  assert.equal(result.status, "observed", result.reasonCode);
+  assert.equal(result.authority, false);
+  assert.equal(result.evidence.mergeSha, objects.mergeSha);
+  assert.equal(result.evidence.currentTargetSha, objects.currentTargetSha);
+  assert.deepEqual(f.mutations, ["source", "draft", "claim issuance", "claim append"]);
+  assert.deepEqual(readdirSync(f.temp).map(name => [name, readFileSync(join(f.temp, name), "utf8")]), journalBefore);
+  const endpoints = [api, `${api}/merge_requests/${mergeRequestIid}`, `${api}/repository/branches/${targetBranch}`];
+  assert.deepEqual(reads.map(row => row.url).sort(), [...endpoints, ...endpoints].sort());
+  assert.ok(reads.every(row => row.method === "GET" && row.redirect === "error"));
+});
+
+test("a complete protected Alpha history window tolerates bounded Git advisories", t => {
+  const { observe, markMerged, objects } = retainedMergeFixture(t, { longHistory: true });
+  markMerged();
+  const result = observe();
+  assert.equal(result.status, "observed", result.reasonCode);
+  assert.equal(result.evidence.mergeSha, objects.mergeSha);
+});
+
+test("a real merge that changes the artifact cannot settle the retained draft", t => {
+  const { observe, markMerged } = retainedMergeFixture(t, { changeDuringMerge: true });
+  markMerged();
+  assert.equal(observe().reasonCode, "merge_artifact_unverified");
+});
+
+test("unmatched draft record, journal identity or missing terminal stays held before hosted reads", t => {
+  const { f, observe, markMerged, reads, recorded, stateDirIdentity } = retainedMergeFixture(t);
+  markMerged();
+  assert.equal(observe({ recorded: { ...recorded, recordSha256: "a".repeat(64) } }).status, "held");
+  assert.equal(observe({ stateDirIdentity: { ...stateDirIdentity, inode: "1" } }).status, "held");
+  fs.unlinkSync(join(f.temp, readdirSync(f.temp).find(name => name.endsWith(".claim.recorded.json"))));
+  assert.equal(observe().status, "held");
+  assert.deepEqual(reads, []);
+});
+
+test("a substitute GitLab MR record and source project cannot supply the retained merge proof", t => {
+  const { f, observe, markMerged } = retainedMergeFixture(t);
+  markMerged();
+  const { detail } = f.projection;
+  const id = detail.id;
+  detail.id += 1;
+  assert.equal(observe().reasonCode, "merge_event_unverified");
+  detail.id = id;
+  detail.source_project_id += 1;
+  assert.equal(observe().reasonCode, "merge_event_unverified");
+});
+
+test("a positive merged row cannot replace offline ancestry or a matching protected tip", t => {
+  const { f, objects, observe, markMerged } = retainedMergeFixture(t);
+  markMerged();
+  f.projection.detail.merge_commit_sha = objects.targetSha;
+  assert.equal(observe().reasonCode, "merge_lineage_unverified");
+  f.projection.detail.merge_commit_sha = objects.mergeSha;
+  f.projection.target.commit.id = objects.mergeSha;
+  assert.equal(observe().reasonCode, "merge_lineage_unverified");
+});
+
+test("a merge reachable only through another merge's second parent does not settle direct Alpha delivery", t => {
+  const { observe, markMerged } = retainedMergeFixture(t, { sideParent: true });
+  markMerged();
+  assert.equal(observe().reasonCode, "merge_lineage_unverified");
+});
+
+test("changed hosted target or replaced terminal during the final reads stays held", t => {
+  const { f, objects, observe, markMerged } = retainedMergeFixture(t);
+  markMerged();
+  const targetUrl = api + "/repository/branches/" + targetBranch;
+  const terminal = join(f.temp, readdirSync(f.temp).find(name => name.endsWith(".claim.recorded.json")));
+  let targets = 0;
+  assert.equal(observe({ get(request) {
+    if (request.url === targetUrl && ++targets === 2) f.projection.target.commit.id = objects.mergeSha;
+    return f.transport.get(request);
+  } }).reasonCode, "merge_readback_changed");
+  markMerged();
+  targets = 0;
+  assert.equal(observe({ get(request) {
+    if (request.url === targetUrl && ++targets === 2) {
+      fs.renameSync(terminal, terminal + ".retained");
+      fs.copyFileSync(terminal + ".retained", terminal);
+    }
+    return f.transport.get(request);
+  } }).status, "held");
+});
+
+function settleRetained(fixture, expectedClaimSha, overrides = {}) {
+  assert.equal(typeof queue.recordGitLabSeededMerge, "function", "the seeded settlement entry is missing");
+  const { f, objects, recorded, stateDirIdentity } = fixture;
+  return queue.recordGitLabSeededMerge({ expected: f.expected, stateDir: f.temp, stateDirIdentity, recorded,
+    checkoutRoot: objects.root, get: f.transport.get, expectedClaimSha, token: f.token, forge: f.forge, now: f.now, ...overrides });
+}
+
+function settlementRows(f) {
+  return readdirSync(f.temp).filter(name => /\.merge\.(?:intent|recorded)\.json$/.test(name)).sort();
+}
+
+test("seeded settlement reopens the original and records the verified merge with its unchanged lease", t => {
+  const selected = retainedMergeFixture(t);
+  const { f, objects } = selected;
+  const tip = f.addReviews();
+  selected.markMerged();
+  const prior = f.readClaim();
+  const result = settleRetained(selected, tip);
+  assert.equal(result.status, "recorded", result.reasonCode);
+  assert.equal(result.claimSha, f.mergedClaimSha);
+  assert.equal(result.authority, false);
+  const [intent, recorded] = settlementRows(f).map(name => JSON.parse(readFileSync(join(f.temp, name), "utf8")));
+  const mergeBindingSha256 = sha256(JSON.stringify(intent.evidence));
+  assert.deepEqual(f.readClaim(), { ...prior, state: "merged", mergeBindingSha256 });
+  assert.equal(intent.evidence.mergeSha, objects.mergeSha);
+  assert.equal(intent.evidence.currentTargetSha, objects.currentTargetSha);
+  assert.equal(intent.evidence.expectedClaimSha, tip);
+  assert.equal(intent.evidence.headSha, objects.headSha);
+  assert.deepEqual(recorded.evidence, { mergeBindingSha256, claimSha: f.mergedClaimSha });
+  assert.equal(f.mutations.length, 6);
+  assert.equal(settleRetained(selected, tip, { forge: f.makeForge() }).status, "held");
+  assert.equal(f.mutations.length, 6);
+});
+
+test("an open MR, missing reviews or expired original lease refuses before a settlement intent", t => {
+  const selected = retainedMergeFixture(t);
+  const { f } = selected;
+  const tip = f.addReviews();
+  assert.equal(settleRetained(selected, tip).status, "held");
+  selected.markMerged();
+  assert.equal(settleRetained(selected, f.publishedSha).status, "held");
+  f.expire();
+  assert.equal(settleRetained(selected, tip).status, "held");
+  assert.deepEqual(settlementRows(f), []);
+  assert.equal(f.mutations.length, 4);
+});
+
+for (const [name, dates] of [
+  ["both reviews appended after landing", ["2026-12-03T15:00:17Z", "2026-12-03T15:00:18Z"]],
+  ["a reviewed parent dated later than its child", ["2026-12-03T15:00:17Z", "2026-12-03T15:00:14Z"]],
+]) test(`${name} cannot establish pre-merge review`, t => {
+  const selected = retainedMergeFixture(t);
+  const { f } = selected;
+  const tip = f.addReviews(dates);
+  selected.markMerged();
+  assert.equal(settleRetained(selected, tip).status, "held");
+  assert.deepEqual(settlementRows(f), []);
+  assert.equal(f.mutations.length, 4);
+});
+
+test("Alpha movement at the provider edge keeps the original settlement intent held across restart", t => {
+  const selected = retainedMergeFixture(t);
+  const { f, objects } = selected;
+  const tip = f.addReviews();
+  selected.markMerged();
+  f.beforeClaimWrite(() => { f.setActiveTarget(objects.mergeSha); });
+  const result = settleRetained(selected, tip);
+  assert.equal(result.status, "held");
+  assert.equal(f.readClaim().state, "pr");
+  assert.equal(f.mutations.length, 5, "issuance occurred without an authorized ref update");
+  assert.equal(settlementRows(f).length, 1);
+  f.setActiveTarget(objects.currentTargetSha);
+  f.beforeClaimWrite(() => {});
+  assert.equal(settleRetained(selected, tip, { forge: f.makeForge() }).status, "held");
+  assert.equal(f.mutations.length, 5);
+});
+
+test("a replaced settlement intent cannot authorize the guarded ref update", t => {
+  const selected = retainedMergeFixture(t);
+  const { f } = selected;
+  const tip = f.addReviews();
+  selected.markMerged();
+  f.beforeClaimWrite(() => {
+    const [name] = settlementRows(f);
+    const path = join(f.temp, name);
+    fs.renameSync(path, path + ".original");
+    fs.copyFileSync(path + ".original", path);
+  });
+  assert.equal(settleRetained(selected, tip).status, "held");
+  assert.equal(f.readClaim().state, "pr");
+  assert.equal(f.mutations.length, 5);
+  assert.equal(settlementRows(f).length, 1);
+});
+
+test("intent replacement during the final Alpha provider read holds before the ref update", t => {
+  const selected = retainedMergeFixture(t);
+  const { f } = selected;
+  const tip = f.addReviews();
+  selected.markMerged();
+  f.beforeClaimWrite(() => f.beforeMainlineRead(() => {
+    f.beforeMainlineRead(() => {});
+    const [name] = settlementRows(f);
+    const path = join(f.temp, name);
+    fs.renameSync(path, path + ".original");
+    fs.copyFileSync(path + ".original", path);
+  }));
+  assert.equal(settleRetained(selected, tip).status, "held");
+  assert.equal(f.readClaim().state, "pr");
+  assert.equal(f.mutations.length, 5);
+  assert.equal(settlementRows(f).length, 1);
+});
+
+test("a replacement object store with the same Git objects cannot authorize a ref update", t => {
+  const selected = retainedMergeFixture(t);
+  const { f, objects } = selected;
+  const tip = f.addReviews();
+  selected.markMerged();
+  const gitDir = join(objects.root, ".git");
+  f.beforeClaimWrite(() => {
+    fs.renameSync(gitDir, gitDir + ".retained");
+    fs.cpSync(gitDir + ".retained", gitDir, { recursive: true });
+  });
+  assert.equal(settleRetained(selected, tip).status, "held");
+  assert.equal(f.readClaim().state, "pr");
+  assert.equal(f.mutations.length, 5);
+  assert.equal(settlementRows(f).length, 1);
+});
+
+test("Alpha movement after the claim update leaves the exact original without a local completion", t => {
+  const selected = retainedMergeFixture(t);
+  const { f, objects } = selected;
+  const tip = f.addReviews();
+  selected.markMerged();
+  f.afterClaimWrite(() => { f.setActiveTarget(objects.mergeSha); });
+  assert.equal(settleRetained(selected, tip).status, "held");
+  assert.equal(f.readClaim().state, "merged");
+  assert.equal(f.mutations.length, 6);
+  assert.equal(settlementRows(f).length, 1);
+});
 
 test("guarded delivery holds a matching source installed by a different dispatch", t => {
   const f = draftCreationFixture(t, { publication: true });

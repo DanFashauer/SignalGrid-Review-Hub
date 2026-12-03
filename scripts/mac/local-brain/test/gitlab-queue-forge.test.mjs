@@ -875,6 +875,103 @@ test('private proposal records only the confirmed GitLab draft at the built clai
   assert.equal(move({ ...fixture.owner, state: 'merged' }).ok, false);
 });
 
+test('a selected seeded claim cannot record merge or completion from an open MR and two queue reviews', () => {
+  const fixture = builtDraftFixture({ seed: true, exactBuild: true });
+  assert.equal(fixture.deliver().ok, true);
+  for (const lane of ['codex', 'cloud-claude']) {
+    assert.equal(review({ forge: fixture.forge, taskId: TASK.id, lane, pr: fixture.mr.iid,
+      headSha: fixture.selection.headSha }).ok, true);
+  }
+  assert.equal(fixture.mr.state, 'opened');
+  const before = fixture.forge.read(refName(TASK.id));
+  for (const state of ['merged', 'done']) {
+    const result = move({ ...fixture.owner, state });
+    assert.equal(result.ok, false, 'an opened MR cannot be recorded as settled');
+    assert.equal(result.reasonCode, 'guarded_gitlab_transition_required');
+    assert.deepEqual(fixture.forge.read(refName(TASK.id)), before);
+  }
+});
+
+function reviewedLineageFixture() {
+  const fixture = builtDraftFixture({ seed: true, exactBuild: true });
+  const { f, forge, mr, queued, built, selection: draft } = fixture;
+  const recorded = fixture.deliver();
+  assert.equal(recorded.ok, true);
+  const reviewLane = lane => {
+    const result = review({ forge, taskId: TASK.id, lane, pr: mr.iid, headSha: draft.headSha });
+    assert.equal(result.ok, true);
+    return result.claimSha;
+  };
+  reviewLane('codex');
+  const expectedClaimSha = reviewLane('cloud-claude');
+  const binding = implementation.gitLabSelectedSeededClaimSlot(forge);
+  const selection = {
+    schema: 'signalgrid-gitlab-reviewed-claim-selection/v1', projectId: PROJECT.id, repositoryUrl: PROJECT.url,
+    workId: TASK.id, generation: binding.generation, buildAttemptId: binding.attemptId, originalTargetSha: H,
+    originalClaimSha: queued.claimSha, buildClaimSha: built.claimSha, draftClaimSha: recorded.claimSha, expectedClaimSha,
+    holderSha256: createHash('sha256').update(fixture.owner.token).digest('hex'),
+    buildBindingSha256: built.buildBindingSha256, mergeRequestIid: mr.iid, headSha: draft.headSha,
+  };
+  const inspect = (overrides = {}, reader = forge) =>
+    implementation.inspectGitLabSeededReviewedClaim(reader, { ...selection, ...overrides });
+  return { f, forge, selection, inspect, reviewLane };
+}
+
+test('the branded seeded reader joins both exact reviews to the retained draft and original lease', () => {
+  const { f, inspect, selection } = reviewedLineageFixture();
+  const original = f.commits.get(selection.originalClaimSha);
+  const from = f.calls.length;
+  const result = inspect();
+  assert.equal(result.status, 'observed', result.reasonCode);
+  assert.equal(result.authority, false);
+  assert.equal(result.evidence.draftClaimSha, selection.draftClaimSha);
+  assert.equal(result.evidence.expectedClaimSha, selection.expectedClaimSha);
+  assert.equal(result.evidence.leaseDate, original.date);
+  assert.equal(result.evidence.leaseMin, JSON.parse(original.message).leaseMin);
+  assert.equal(result.evidence.reviewCommitCount, 2);
+  assert.ok(f.calls.slice(from).every(([method]) => ['readRef', 'readCommit', 'observeClaimSlot'].includes(method)));
+});
+
+test('a valid-looking tip does not cover a removed review or rewritten original lease', () => {
+  const { f, forge, inspect, reviewLane, selection } = reviewedLineageFixture();
+  const prior = forge.read(refName(TASK.id));
+  const parsed = JSON.parse(prior.message);
+  const reduced = { ...parsed, reviews: { codex: parsed.reviews.codex } };
+  const removed = forge.commit(JSON.stringify(reduced), prior.appendTree, prior.sha);
+  forge.fastForward(refName(TASK.id), removed);
+  const expectedClaimSha = reviewLane('cloud-claude');
+  assert.equal(inspect({ expectedClaimSha }).status, 'held');
+  assert.equal(inspect({ expectedClaimSha: selection.expectedClaimSha }).status, 'held');
+
+  const next = reviewedLineageFixture();
+  const build = next.f.commits.get(next.selection.buildClaimSha);
+  build.message = JSON.stringify({ ...JSON.parse(build.message), leaseFrom: 'f'.repeat(40) });
+  assert.equal(next.inspect().status, 'held');
+});
+
+test('the selected reviewed read withholds on wrong forge, wrong receipt or changed protected custody', () => {
+  const { f, forge, inspect, selection } = reviewedLineageFixture();
+  const from = f.calls.length;
+  assert.equal(inspect({}, { ...forge }).status, 'held');
+  assert.equal(inspect({ originalTargetSha: 'f'.repeat(40) }).status, 'held');
+  assert.equal(f.calls.length, from);
+  assert.equal(inspect({ draftClaimSha: selection.buildClaimSha }).status, 'held');
+  let reads = 0;
+  f.changeEvidence = evidence => {
+    if (++reads === 2) evidence.branchAfter.protected = false;
+    return evidence;
+  };
+  assert.equal(inspect().status, 'held');
+});
+
+test('the reviewed claim reader reopens the original issuer date after its lineage walk', () => {
+  const { f, inspect, selection } = reviewedLineageFixture();
+  let originalReads = 0;
+  f.transform = (method, request, value) => method === 'readCommit' && request.sha === selection.originalClaimSha
+    && ++originalReads === 2 ? { ...value, date: '2026-12-01T12:00:01.000Z' } : value;
+  assert.equal(inspect().reasonCode, 'reviewed_claim_tip_changed');
+});
+
 test('a direct guarded proposal requires its selected title before any read or claim mutation', () => {
   const fixture = builtDraftFixture({ seed: true, exactBuild: true });
   delete fixture.selection.titleSha256;

@@ -43,21 +43,29 @@
  * and does not provision a slot, establish credentials or qualify a driver.
  */
 import { createHash } from 'node:crypto';
-import { types } from "node:util";
-import { isGitLabTimestamp } from './gitlab-timestamp.mjs';
+import { isDeepStrictEqual, types } from "node:util";
+import { gitLabTimestampNs, isGitLabTimestamp } from './gitlab-timestamp.mjs';
 
 const instances = new WeakMap();
 const vacantSlots = new WeakMap();
 const originalClaims = new WeakMap();
+const reviewedClaimReaders = new WeakMap();
 const SHA = /^(?!0{40}$)[0-9a-f]{40}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const MAX_MESSAGE_BYTES = 1 << 20;
 const MAX_UNVERIFIED_SLOT_COMMITS = 256;
+const MAX_REVIEW_CLAIM_COMMITS = 32;
 const CLAIM_SLOT_NAMESPACE = 'signalgrid-claim-slots';
 const SELECTION_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const METHODS = ['readRef', 'readCommit', 'createCommit', 'createRef', 'compareAndSwapRef'];
 const exact = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value)
   && Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
+const reviewedSelectionFields = ['schema', 'projectId', 'repositoryUrl', 'workId', 'generation', 'buildAttemptId',
+  'originalTargetSha', 'originalClaimSha', 'buildClaimSha', 'draftClaimSha', 'expectedClaimSha', 'holderSha256',
+  'buildBindingSha256', 'mergeRequestIid', 'headSha'];
+const originalKeys = ['v', 'task', 'action', 'lane', 'holder', 'model', 'leaseMin', 'state', 'pr', 'headSha', 'reviews'];
+const leaseBoundKeys = [...originalKeys, 'leaseFrom', 'buildBindingSha256'];
+const reviewedHold = reasonCode => Object.freeze({ status: 'held', reasonCode, evidence: null, authority: false });
 
 export class GitLabQueueForgeError extends Error {
   constructor(code, conflict = false) {
@@ -181,6 +189,14 @@ export function gitLabSupportsGuardedClaimUpdate(forge) {
   return instances.get(forge)?.guardedClaimUpdate === true;
 }
 
+/** Inspect authenticated slot history only. The eventual mutation uses its own registered admission. */
+export function inspectGitLabSeededReviewedClaim(forge, expected) {
+  const inspect = reviewedClaimReaders.get(forge);
+  if (!inspect) return reviewedHold('reviewed_claim_reader_unregistered');
+  try { return inspect(expected); }
+  catch { return reviewedHold('reviewed_claim_lineage_unverified'); }
+}
+
 export function createGitLabQueueForge({ project, base = 'main', primitives, seededSlot } = {}) {
   const selected = projectValue(project), branch = baseValue(base);
   const slot = gitLabSeededClaimBinding({ project: selected, base: branch, seededSlot });
@@ -281,6 +297,88 @@ export function createGitLabQueueForge({ project, base = 'main', primitives, see
       pending = null;
     }
     return record;
+  }
+
+  function inspectReviewedClaim(expected) {
+    if (!expected || typeof expected !== 'object' || types.isProxy(expected)
+      || ![Object.prototype, null].includes(Object.getPrototypeOf(expected))
+      || Reflect.ownKeys(expected).length !== reviewedSelectionFields.length) {
+      return reviewedHold('reviewed_claim_selection_invalid');
+    }
+    const fields = Object.getOwnPropertyDescriptors(expected);
+    if (!reviewedSelectionFields.every(key => fields[key]?.enumerable && Object.hasOwn(fields[key], 'value'))) {
+      return reviewedHold('reviewed_claim_selection_invalid');
+    }
+    const request = Object.freeze(Object.fromEntries(reviewedSelectionFields.map(key => [key, fields[key].value])));
+    const { workId, originalClaimSha, buildClaimSha, draftClaimSha, expectedClaimSha } = request;
+    const claims = [originalClaimSha, buildClaimSha, draftClaimSha, expectedClaimSha];
+    if (request.schema !== 'signalgrid-gitlab-reviewed-claim-selection/v1' || branch !== 'SignalGrid_Alpha'
+      || request.projectId !== selected.id || request.repositoryUrl !== selected.url
+      || workId !== slot.workId || request.generation !== slot.generation || request.buildAttemptId !== slot.attemptId
+      || request.originalTargetSha !== slot.sourceSha || ![...claims, request.headSha].every(oid)
+      || new Set([slot.seedSha, ...claims]).size !== claims.length + 1 || request.headSha === slot.sourceSha
+      || ![request.holderSha256, request.buildBindingSha256].every(value => typeof value === 'string' && DIGEST.test(value))
+      || !Number.isSafeInteger(request.mergeRequestIid) || request.mergeRequestIid < 1) {
+      return reviewedHold('reviewed_claim_selection_invalid');
+    }
+
+    function exactParent(record, parent) {
+      return record.tree === slot.seedTree && record.parents.length === 1 && record.parents[0] === parent;
+    }
+    function validChronology(parent, child) {
+      const before = gitLabTimestampNs(parent.date), after = gitLabTimestampNs(child.date);
+      return before !== null && after !== null && before <= after;
+    }
+    const tip = readSlot();
+    if (tip.sha !== expectedClaimSha) return reviewedHold('reviewed_claim_tip_changed');
+    const original = readCommit(originalClaimSha), built = readCommit(buildClaimSha), draft = readCommit(draftClaimSha);
+    if (!exactParent(original, slot.seedSha) || !exactParent(built, originalClaimSha) || !exactParent(draft, buildClaimSha)
+      || !validChronology(original, built) || !validChronology(built, draft)) {
+      return reviewedHold('reviewed_claim_lineage_unverified');
+    }
+
+    const originalBody = messageValue(original.message);
+    const { leaseMin } = originalBody ?? {};
+    const initial = { v: 2, task: workId, action: null, lane: 'mac-brain', holder: request.holderSha256, model: null,
+      leaseMin, state: 'claimed', pr: null, headSha: null, reviews: {} };
+    const builtBody = { ...initial, state: 'built', leaseFrom: originalClaimSha, buildBindingSha256: request.buildBindingSha256 };
+    const draftBody = { ...builtBody, state: 'pr', pr: request.mergeRequestIid, headSha: request.headSha };
+    if (!Number.isSafeInteger(leaseMin) || leaseMin < 5 || leaseMin > 720 || !isDeepStrictEqual(originalBody, initial)
+      || !isDeepStrictEqual(messageValue(built.message), builtBody) || !isDeepStrictEqual(messageValue(draft.message), draftBody)) {
+      return reviewedHold('reviewed_claim_lineage_unverified');
+    }
+
+    const lanes = ['codex', 'cloud-claude'];
+    function reviews(record) {
+      const body = messageValue(record.message);
+      if (!exact(body, leaseBoundKeys) || !isDeepStrictEqual({ ...body, reviews: {} }, draftBody)
+        || !body.reviews || typeof body.reviews !== 'object' || Array.isArray(body.reviews)) return null;
+      const names = Object.keys(body.reviews);
+      const review = { pr: request.mergeRequestIid, headSha: request.headSha };
+      return names.every(lane => lanes.includes(lane) && isDeepStrictEqual(body.reviews[lane], review))
+        ? names : null;
+    }
+    let child = tip, currentReviews = reviews(tip), reviewCommitCount = 0;
+    if (currentReviews?.length !== lanes.length) return reviewedHold('reviewed_claim_reviews_unverified');
+    while (child.sha !== draftClaimSha) {
+      if (++reviewCommitCount > MAX_REVIEW_CLAIM_COMMITS || child.tree !== slot.seedTree || child.parents.length !== 1) {
+        return reviewedHold('reviewed_claim_lineage_unverified');
+      }
+      const parent = readCommit(child.parents[0]);
+      const priorReviews = reviews(parent);
+      if (!priorReviews || !validChronology(parent, child) || currentReviews.length - priorReviews.length > 1
+        || !priorReviews.every(lane => currentReviews.includes(lane))) return reviewedHold('reviewed_claim_reviews_unverified');
+      currentReviews = priorReviews;
+      child = parent;
+    }
+    if (!isDeepStrictEqual(child, draft)
+      || ![original, built, draft].every(record => isDeepStrictEqual(readCommit(record.sha), record))
+      || !isDeepStrictEqual(readSlot(), tip)) {
+      return reviewedHold('reviewed_claim_tip_changed');
+    }
+    return Object.freeze({ status: 'observed', reasonCode: null, authority: false, evidence: Object.freeze({
+      ...request, slotRef: slot.ref, leaseDate: original.date, leaseMin, reviewCommitCount,
+    }) });
   }
   function write(method, name, sha, guard) {
     need(guard === undefined || (method === 'compareAndSwapRef' && guardedClaimUpdate
@@ -387,5 +485,6 @@ export function createGitLabQueueForge({ project, base = 'main', primitives, see
     fastForward(name, sha, guard) { return write('compareAndSwapRef', name, sha, guard); },
   });
   instances.set(forge, Object.freeze({ ...selected, base: branch, slot, guardedClaimUpdate }));
+  if (slot) reviewedClaimReaders.set(forge, inspectReviewedClaim);
   return forge;
 }

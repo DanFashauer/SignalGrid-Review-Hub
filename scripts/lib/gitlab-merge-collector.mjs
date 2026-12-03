@@ -19,6 +19,7 @@ import {
   inspectGitLabRetainedOriginal, inspectGitLabRetainedQualificationCapture, isGitLabMergeReadSelection,
 } from "./gitlab-merge-evidence.mjs";
 import { observeGitLabPipelineReadback } from "./gitlab-pipeline-readback.mjs";
+import { isGitLabTimestamp } from "./gitlab-timestamp.mjs";
 
 const JOBS_PER_PAGE = 100;
 const MAX_JOB_PAGES = 20;
@@ -385,9 +386,49 @@ export function observeGitLabDraftProposal(expected, get) {
 
   const binding = { projectId, issueIid, mergeRequestIid: initial.iid, url: initial.url,
     sourceBranch, targetBranch: DRAFT_TARGET, headSha, targetSha, attemptId, claimSha };
-  const record = { ...binding, recordId: initial.id, authorId: selection.authorId,
+  return { status: "confirmed_draft", proposal: { ...binding,
+    recordSha256: draftRecordDigest(binding, initial.id, selection) }, authority: false };
+}
+
+function draftRecordDigest(binding, recordId, selection) {
+  const record = { ...binding, recordId, authorId: selection.authorId,
     descriptionSha256: selection.descriptionSha256 };
   if (Object.hasOwn(selection, "titleSha256")) record.titleSha256 = selection.titleSha256;
-  const recordSha256 = sha256(JSON.stringify(record));
-  return { status: "confirmed_draft", proposal: { ...binding, recordSha256 }, authority: false };
+  return sha256(JSON.stringify(record));
+}
+
+/** Read one positive merged-state observation for an independently reopened draft receipt. */
+export function readGitLabMergedDraft(selection, recordSha256, get) {
+  if (!isGitLabDraftProposalSelection(selection) || !positiveId(selection.mergeRequestIid)
+    || typeof get !== "function" || types.isProxy(get)) return null;
+  const { projectId, repositoryUrl, issueIid, targetSha, headSha, attemptId, claimSha, mergeRequestIid } = selection;
+  const sourceBranch = "brain/gitlab-issue-" + issueIid + "-" + attemptId;
+  const url = repositoryUrl + "/-/merge_requests/" + mergeRequestIid;
+  const api = "https://gitlab.com/api/v4/projects/" + projectId;
+  const read = evidenceReader(get);
+  const received = row => row.status === 200 && row.outcome === "received";
+  const project = read(api);
+  if (!received(project) || project.value?.id !== projectId || project.value.web_url !== repositoryUrl
+    || project.value.path_with_namespace !== repositoryUrl.slice("https://gitlab.com/".length)
+    || project.value.visibility !== "private") return null;
+  const detail = read(api + "/merge_requests/" + mergeRequestIid);
+  if (!received(detail)) return null;
+  const mr = detail.value;
+  if (!positiveId(mr?.id) || mr.iid !== mergeRequestIid || mr.web_url !== url
+    || [mr.project_id, mr.source_project_id, mr.target_project_id].some(id => id !== projectId)
+    || mr.source_branch !== sourceBranch || mr.target_branch !== DRAFT_TARGET
+    || mr.sha !== headSha || mr.diff_refs?.head_sha !== headSha || mr.state !== "merged" || mr.draft !== false
+    || (Object.hasOwn(mr, "work_in_progress") && mr.work_in_progress !== false)
+    || !matches(mr.merge_commit_sha, COMMIT_ID) || mr.merge_commit_sha === headSha
+    || mr.squash_commit_sha != null || !isGitLabTimestamp(mr.merged_at) || mr.author?.id !== selection.authorId) return null;
+  const binding = { projectId, issueIid, mergeRequestIid, url, sourceBranch, targetBranch: DRAFT_TARGET,
+    headSha, targetSha, attemptId, claimSha };
+  // The selected title and description identify the original draft. A later
+  // merge proves the same immutable MR identity, not its mutable text history.
+  if (draftRecordDigest(binding, mr.id, selection) !== recordSha256) return null;
+  const target = read(api + "/repository/branches/" + DRAFT_TARGET);
+  if (!received(target) || target.value?.name !== DRAFT_TARGET || target.value.protected !== true
+    || !matches(target.value.commit?.id, COMMIT_ID)) return null;
+  return Object.freeze({ mergeSha: mr.merge_commit_sha, currentTargetSha: target.value.commit.id,
+    mergedAt: mr.merged_at, recordId: mr.id });
 }

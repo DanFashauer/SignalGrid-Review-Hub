@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { claim, move, parseClaim, refName } from "../../../work-queue.mjs";
+import { claim, move, parseClaim, refName, review } from "../../../work-queue.mjs";
 import * as queue from "../../../work-queue.mjs";
 import { createGitLabClaimWriter } from "../../../lib/gitlab-claim-writer.mjs";
 import { makeGitLabClaimIssuance } from "../../../lib/gitlab-claim-issuance.mjs";
@@ -564,6 +564,9 @@ function buildFixture(t, configure = {}) {
       return f.transport.readIssuance(request);
     },
     pushExactTipGuarded(request, beforeWrite) {
+      if (JSON.parse(f.calls.issue.at(-1).message).state === "merged" && configure.mergeDispatch) {
+        return configure.mergeDispatch(f, request, beforeWrite);
+      }
       transportCalls++;
       configure.beforeDispatch?.(f, () => { elapsed = 120 * 60_000; });
       if (!configure.skipFence) beforeWriteResult = beforeWrite();
@@ -755,3 +758,105 @@ test("generic seeded holder moves cannot bypass built or draft evidence, and rel
   assert.equal(released.claim.leaseMin, f.claimed.claim.leaseMin);
   assert.equal(released.claim.buildBindingSha256, built.buildBindingSha256);
 });
+
+function mergedWriterFixture(t, mergeDispatch = (f, request, beforeWrite) => {
+  assert.equal(beforeWrite(), true);
+  f.transport.pushExactTip(request);
+  return { status: "submitted", authority: false };
+}) {
+  const f = buildFixture(t, { mergeDispatch });
+  const built = f.publish();
+  assert.equal(built.status, "recorded", built.reasonCode);
+  const name = refName(taskId), builtRef = f.forge.read(name);
+  const pr = 7, headSha = "c".repeat(40);
+  const draft = f.forge.commit(JSON.stringify({ ...parseClaim(builtRef.message, taskId),
+    state: "pr", pr, headSha }), builtRef.appendTree, builtRef.sha);
+  f.forge.fastForward(name, draft, { beforeWrite: () => true });
+  for (const lane of ["codex", "cloud-claude"]) {
+    assert.equal(review({ forge: f.forge, taskId, lane, pr, headSha }).ok, true);
+  }
+  const prior = f.forge.read(name);
+  const candidate = { ...parseClaim(prior.message, taskId), state: "merged", mergeBindingSha256: "d".repeat(64) };
+  const prepare = (selected = candidate) => f.forge.commit(JSON.stringify(selected), prior.appendTree, prior.sha);
+  return { ...f, name, prior, candidate, prepare };
+}
+
+test("seeded merged and done refuse before issuance without the exact merge-bound reviewed parent", t => {
+  const f = mergedWriterFixture(t);
+  const { mergeBindingSha256, ...missing } = f.candidate;
+  const before = f.calls.issue.length;
+  for (const row of [missing, { ...f.candidate, mergeBindingSha256: "0".repeat(64) },
+    { ...f.candidate, leaseFrom: f.prior.sha }, { ...f.candidate, state: "done" }]) {
+    assert.throws(() => f.prepare(row), /createCommit outcome/);
+    assert.equal(f.calls.issue.length, before);
+  }
+  const unguarded = f.writer({ ...f.transportOverrides, pushExactTipGuarded: undefined });
+  assert.throws(() => unguarded.commit(JSON.stringify(f.candidate), f.prior.appendTree, f.prior.sha), /createCommit outcome/);
+  assert.equal(f.calls.issue.length, before);
+  assert.equal(hasPending(f.journalDir), false);
+});
+
+test("a seeded merged candidate cannot dispatch through ordinary compare-and-swap", t => {
+  const f = mergedWriterFixture(t);
+  const candidate = f.prepare();
+  const before = f.calls.push.length;
+  assert.throws(() => f.forge.fastForward(f.name, candidate), /compareAndSwapRef outcome/);
+  assert.equal(f.calls.push.length, before);
+  assert.equal(scratchGitOk(f.directory, ["rev-parse", f.ref]), f.prior.sha);
+  assert.equal(hasPending(f.journalDir), true);
+});
+
+test("an admitted seeded merge closes from the exact native submitted outcome and independent Git readback", t => {
+  const f = mergedWriterFixture(t);
+  const candidate = f.prepare();
+  const before = f.calls.push.length;
+  let calls = 0;
+  f.forge.fastForward(f.name, candidate, { beforeWrite: () => ++calls === 1 });
+  assert.equal(calls, 1);
+  assert.equal(f.calls.push.length, before + 1);
+  assert.equal(f.forge.read(f.name).sha, candidate);
+  assert.equal(hasPending(f.journalDir), false);
+  assert.equal(f.writer(f.transportOverrides).read(f.name).sha, candidate);
+});
+
+test("a restarted writer cannot ratify a visible guarded merge before the original settles", t => {
+  const f = mergedWriterFixture(t, (fixture, request, beforeWrite) => {
+    assert.equal(beforeWrite(), true);
+    fixture.transport.pushExactTip(request);
+    assert.equal(hasPending(f.journalDir), true);
+    assert.throws(() => f.writer(f.transportOverrides).read(f.name), /readRef outcome/);
+    assert.equal(hasPending(f.journalDir), true);
+    return { status: "submitted", authority: false };
+  });
+  const issued = f.prepare();
+  f.forge.fastForward(f.name, issued, { beforeWrite: () => true });
+  assert.equal(f.forge.read(f.name).sha, issued);
+  assert.equal(hasPending(f.journalDir), false);
+});
+
+for (const outcome of ["not_sent", "denied", "unknown", "throw", "promise", "extra", "skipped"]) {
+  test("matching competitor tip cannot close seeded merge after " + outcome, t => {
+    const f = mergedWriterFixture(t, (fixture, request, beforeWrite) => {
+      if (outcome !== "skipped") assert.equal(beforeWrite(), outcome !== "denied");
+      // An independently visible tip does not prove the admitted writer dispatched.
+      scratchGitOk(fixture.directory, ["update-ref", request.ref, request.sha, request.expectedSha]);
+      if (outcome === "throw") throw Error("fixture transport stopped");
+      if (outcome === "promise") return Promise.resolve({ status: "submitted", authority: false });
+      if (outcome === "extra") return { status: "submitted", authority: false, other: true };
+      if (outcome === "skipped") return { status: "submitted", authority: false };
+      if (outcome === "unknown") return { status: "unknown", reason: "push_outcome_unverified", authority: false };
+      return { status: "not_sent", reason: "checkout_custody_unverified", authority: false };
+    });
+    const candidate = f.prepare();
+    const issued = f.calls.issue.length, pushed = f.calls.push.length;
+    assert.throws(() => f.forge.fastForward(f.name, candidate, { beforeWrite: () => outcome !== "denied" }),
+      /compareAndSwapRefGuarded outcome/, outcome);
+    assert.equal(scratchGitOk(f.directory, ["rev-parse", f.ref]), candidate);
+    assert.equal(hasPending(f.journalDir), true, outcome);
+    assert.throws(() => f.forge.read(f.name), /readRef outcome/, outcome);
+    const restarted = f.writer(f.transportOverrides);
+    assert.throws(() => restarted.read(f.name), /readRef outcome/, outcome);
+    assert.equal(f.calls.issue.length, issued);
+    assert.equal(f.calls.push.length, pushed);
+  });
+}

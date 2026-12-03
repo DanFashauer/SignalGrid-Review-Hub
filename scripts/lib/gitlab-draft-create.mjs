@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual, types } from "node:util";
-import { isGitLabDraftProposalSelection, observeGitLabDraftProposal } from "./gitlab-merge-collector.mjs";
+import { isGitLabDraftProposalSelection, observeGitLabDraftProposal, readGitLabMergedDraft } from "./gitlab-merge-collector.mjs";
+import { verifyGitLabMergedArtifact } from "./gitlab-merged-artifact.mjs";
 import { gitLabSelectedSeededClaimSlot, gitLabSupportsGuardedClaimUpdate, isGitLabQueueForge } from "./gitlab-queue-forge.mjs";
 import { isGitLabTimestamp } from "./gitlab-timestamp.mjs";
 import { parseClaim, recordGitLabDraftProposal, refName } from "../work-queue.mjs";
@@ -67,7 +68,7 @@ function draftMetadata(selected, verifyArtifact) {
   return fields(value, ["title", "description"]);
 }
 
-function ownedJournal(directory, workId, selection, guarded) {
+function ownedJournal(directory, workId, selection, guarded, readIdentity = null, settle = false) {
   if (typeof directory !== "string" || !isAbsolute(directory) || realpathSync(directory) !== directory) throw Error("draft journal path unverified");
   const initial = lstatSync(directory);
   const uid = process.getuid();
@@ -75,12 +76,19 @@ function ownedJournal(directory, workId, selection, guarded) {
   const owned = row => row.uid === uid && (row.mode & 0o077) === 0;
   function check(row = lstatSync(directory)) {
     if (!row.isDirectory() || !owned(row) || !same(initial, row)) throw Error("draft journal custody changed");
+    if (readIdentity) {
+      const dir = lstatSync(directory, { bigint: true });
+      if (realpathSync(directory) !== directory || !dir.isDirectory() || String(dir.dev) !== readIdentity.device
+        || String(dir.ino) !== readIdentity.inode || dir.uid !== BigInt(readIdentity.uid)
+        || dir.mode !== BigInt(readIdentity.mode)) throw Error("selected draft journal custody differs");
+    }
   }
   check();
   // Key by work, not attempt or claim tip. Unresolved attempts cannot get a new
   // mutation by changing those fields. All callers share the registered store.
   const stem = join(directory, "gitlab-draft-" + hash(workId));
   const selectionSha256 = hash(JSON.stringify(selection));
+  const readRecords = readIdentity ? new Map() : null;
 
   function syncDirectory() {
     const parent = openSync(directory, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY);
@@ -93,6 +101,7 @@ function ownedJournal(directory, workId, selection, guarded) {
 
   function record(stage, kind, write = false, evidence) {
     check();
+    if (readRecords && write && !(settle && stage === "merge")) throw Error("selected draft journal is read-only");
     const path = stem + "." + stage + "." + kind + ".json";
     const witness = { schema: "signalgrid-gitlab-draft-journal/v1", stage, kind, workId, selectionSha256 };
     if (guarded) witness.dispatchEvidence = EFFECT_SCHEMA;
@@ -113,6 +122,25 @@ function ownedJournal(directory, workId, selection, guarded) {
       return true;
     }
     try {
+      if (readRecords) {
+        const tuple = row => [row.dev, row.ino, row.uid, row.mode, row.nlink, row.size, row.mtimeNs, row.ctimeNs];
+        const opened = fstatSync(fd, { bigint: true });
+        const identity = tuple(opened);
+        if (!opened.isFile() || opened.nlink !== 1n || opened.uid !== BigInt(uid) || (opened.mode & 0o077n) !== 0n
+          || opened.size < 1n || opened.size > BigInt(MAX_RECORD_BYTES)
+          || (readRecords.has(path) && !isDeepStrictEqual(readRecords.get(path), identity))) {
+          throw Error("retained draft journal custody differs");
+        }
+        const raw = Buffer.alloc(Number(opened.size) + 1);
+        const count = readSync(fd, raw, 0, raw.length, 0);
+        if (count !== Number(opened.size) || !raw.subarray(0, count).equals(Buffer.from(JSON.stringify(witness) + "\n"))
+          || !isDeepStrictEqual(tuple(lstatSync(path, { bigint: true })), identity)) {
+          throw Error("retained draft journal record differs");
+        }
+        check();
+        readRecords.set(path, identity);
+        return !write;
+      }
       const info = fstatSync(fd);
       if (!info.isFile() || !owned(info) || info.nlink !== 1 || info.size > MAX_RECORD_BYTES
         || !same(info, lstatSync(path))) throw Error("retained draft attempt custody differs");
@@ -146,6 +174,92 @@ function ownedJournal(directory, workId, selection, guarded) {
     }
   };
   return record;
+}
+
+/** Observe one recorded issue draft after an authenticated merge. No dispatch is selected here. */
+export function observeGitLabSeededMerge(options) {
+  return inspectSeededMerge(options, ownedJournal);
+}
+
+function inspectSeededMerge(options, openJournal, retainArtifact) {
+  const held = reasonCode => Object.freeze({ status: "held", reasonCode, evidence: null, authority: false });
+  const deadline = performance.now() + 15000;
+  try {
+    if (!exact(options, ["expected", "stateDir", "stateDirIdentity", "recorded", "checkoutRoot", "get"])) {
+      return held("merge_original_unverified");
+    }
+    const selection = draftSelection(options.expected);
+    const identity = options.stateDirIdentity;
+    const terminal = options.recorded;
+    if (!selection || !exact(identity, ["device", "inode", "uid", "mode"])
+      || ![identity.device, identity.inode].every(value => typeof value === "string" && /^(0|[1-9][0-9]{0,19})$/.test(value))
+      || identity.uid !== process.getuid() || !Number.isSafeInteger(identity.mode)
+      || identity.mode < 0o40000 || identity.mode > 0o40700 || (identity.mode & 0o077) !== 0
+      || !exact(terminal, ["mergeRequestIid", "recordSha256", "claimSha"])
+      || !Number.isSafeInteger(terminal.mergeRequestIid) || terminal.mergeRequestIid < 1
+      || !digest(terminal.recordSha256) || !oid(terminal.claimSha) || terminal.claimSha === selection.claimSha
+      || typeof options.get !== "function" || types.isProxy(options.get)) return held("merge_original_unverified");
+    const { stateDir, checkoutRoot, get } = options;
+    const workId = "gitlab-issue:" + selection.projectId + ":" + selection.issueIid;
+    const journal = openJournal(stateDir, workId, selection, true, fields(identity, ["device", "inode", "uid", "mode"]));
+    const observedDraft = fields(terminal, ["mergeRequestIid", "recordSha256"]);
+    const recorded = { ...observedDraft, claimSha: terminal.claimSha };
+    const checkOriginal = () => journal("source", "intent") && journal("source", "admitted")
+      && journal("draft", "intent") && journal("draft", "admitted", false, observedDraft)
+      && journal("claim", "intent", false, observedDraft) && journal("claim", "recorded", false, recorded);
+    if (!checkOriginal()) return held("merge_original_unverified");
+    const beforeRead = Object.freeze({ ...fields(selection, draftProofKeys), mergeRequestIid: recorded.mergeRequestIid });
+    const observe = () => readGitLabMergedDraft(beforeRead, recorded.recordSha256, request => {
+      if (performance.now() >= deadline) throw Error("merge observation expired");
+      return get(request);
+    });
+    const before = observe();
+    if (!before) return held("merge_event_unverified");
+    const proof = verifyGitLabMergedArtifact({ root: checkoutRoot, base: selection.targetSha,
+      head: selection.headSha, tree: selection.treeSha, merge: before.mergeSha, tip: before.currentTargetSha, deadline });
+    if (proof.reasonCode) return held(proof.reasonCode);
+    const after = observe();
+    if (!isDeepStrictEqual(before, after) || !proof.current() || !checkOriginal()
+      || (retainArtifact !== undefined && !retainArtifact(proof.custodyCurrent)) || performance.now() >= deadline) {
+      return held("merge_readback_changed");
+    }
+    return Object.freeze({ status: "observed", reasonCode: null, evidence: Object.freeze({
+      workId, projectId: selection.projectId, repositoryUrl: selection.repositoryUrl, targetBranch: BASE,
+      generation: selection.generation, buildAttemptId: selection.buildAttemptId, draftAttemptId: selection.attemptId,
+      originalClaimSha: selection.originalClaimSha, buildClaimSha: selection.claimSha, draftClaimSha: recorded.claimSha,
+      mergeRequestIid: recorded.mergeRequestIid, draftRecordSha256: recorded.recordSha256, originalTargetSha: selection.targetSha,
+      headSha: selection.headSha, treeSha: selection.treeSha, artifactSha256: selection.artifactSha256,
+      buildBindingSha256: selection.buildBindingSha256, ...before,
+    }), authority: false });
+  } catch {
+    return held("merge_original_unverified");
+  }
+}
+
+/** Keep the same opened-record identities across a single guarded settlement. */
+export function prepareGitLabSeededMergeSettlement(options) {
+  let journal, intent, artifactCurrent;
+  const openJournal = (...selection) => journal ??= ownedJournal(...selection, true);
+  const retainArtifact = current => (artifactCurrent ??= current)();
+  const first = inspectSeededMerge(options, openJournal, retainArtifact);
+  if (first.status !== "observed") return first;
+  return Object.freeze({
+    ...first,
+    recheck() {
+      return artifactCurrent() && isDeepStrictEqual(inspectSeededMerge(options, openJournal, retainArtifact), first)
+        && (intent === undefined || journal("merge", "intent", false, intent));
+    },
+    begin(binding) {
+      if (journal.exists("merge", "intent") || journal.exists("merge", "recorded")
+        || !journal("merge", "intent", true, binding) || !journal("merge", "intent", false, binding)) return false;
+      intent = binding;
+      return true;
+    },
+    finish(terminal) {
+      return intent !== undefined && journal("merge", "intent", false, intent)
+        && journal("merge", "recorded", true, terminal) && journal("merge", "recorded", false, terminal);
+    },
+  });
 }
 
 function proveAppliedEffect(result, request, draft) {

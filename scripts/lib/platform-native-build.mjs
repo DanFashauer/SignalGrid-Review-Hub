@@ -29,11 +29,12 @@
 //
 //   1. DERIVED, NOT DECLARED. The exclusion is read out of pnpm-workspace.yaml at
 //      run time. Nobody can mark a step skippable by editing a list here; the
-//      workspace config is the only authority, and CI reads the same file.
+//      override must come from workspace config, and CI reads the same file.
 //   2. ONLY WHEN GENUINELY ABSENT. A config exclusion is not enough — the binary
 //      must also fail to resolve. Supply the darwin binaries and the build RUNS,
 //      for real, and this returns "not excluded". The escape closes itself the
-//      moment it stops being needed.
+//      moment it stops being needed. A stale Rollup override is irrelevant when
+//      a readable lockfile confirms the build has no Rollup dependency.
 //   3. CANNOT FIRE ON THE PLATFORM THAT MATTERS. On linux-x64 the binaries are
 //      present by design, so this always returns "not excluded" and the build is
 //      mandatory in CI exactly as before.
@@ -60,6 +61,47 @@ const NATIVE_FAMILIES = [
 
 // node's process.arch → the triple fragment these packages use.
 const ARCH = { arm64: "arm64", x64: "x64", ia32: "ia32", arm: "arm" };
+
+const toolRequire = createRequire(import.meta.url);
+const isMap = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const packageId = /^(?:@[^@/\s]+\/)?[^@/\s]+@\S+$/;
+const rollupRef = /(?:^|\(|npm:)rollup@/;
+
+function lockfileOmitsRollup(repoRoot, req) {
+  // Positive installed-parent evidence overrides a lockfile that disagrees.
+  for (const candidate of ["rollup", "rollup/package.json"]) {
+    try { req.resolve(candidate); return false; } catch { /* Continue with the lock evidence. */ }
+  }
+
+  try {
+    // Some callers run before install. A missing parser cannot establish absence.
+    const { parseDocument } = toolRequire("yaml");
+    const document = parseDocument(readFileSync(resolve(repoRoot, "pnpm-lock.yaml"), "utf8"));
+    if (document.errors.length || document.warnings.length) return false;
+    const lock = document.toJS({ maxAliasCount: 0 });
+    if (lock?.lockfileVersion !== "9.0" || !isMap(lock.importers) || !isMap(lock.importers["."])
+      || !isMap(lock.packages) || !isMap(lock.snapshots)) return false;
+
+    // pnpm 9 separates the package index from snapshots with peer contexts.
+    const packages = Object.keys(lock.packages);
+    const snapshots = Object.keys(lock.snapshots);
+    const snapshotBases = new Set(snapshots.map((id) => id.split("(", 1)[0]));
+    if (!packages.length || packages.length !== snapshotBases.size || packages.some((id) => !snapshotBases.has(id))
+      || [...packages, ...snapshots].some((id) => !packageId.test(id) || rollupRef.test(id))
+      || !Object.values(lock.packages).every(isMap)) return false;
+
+    return [...Object.values(lock.importers), ...Object.values(lock.snapshots)].every((entry) => {
+      if (!isMap(entry)) return false;
+      return ["dependencies", "devDependencies", "optionalDependencies"].every((key) =>
+        !Object.hasOwn(entry, key) || isMap(entry[key]) && Object.entries(entry[key]).every(([name, dependency]) => {
+          const version = typeof dependency === "string" ? dependency : dependency?.version;
+          return name !== "rollup" && typeof version === "string" && version.length > 0 && !rollupRef.test(version);
+        }));
+    });
+  } catch {
+    return false;
+  }
+}
 
 /**
  * @returns {{excluded: boolean, target: string, packages: string[], reason: string|null}}
@@ -114,7 +156,7 @@ export function nativeBuildExclusion(repoRoot) {
         present = false;
       }
     }
-    if (!present) blockers.push(pkg);
+    if (!present && !(fam.parent === "rollup" && lockfileOmitsRollup(repoRoot, req))) blockers.push(pkg);
   }
 
   if (blockers.length === 0) return { excluded: false, target, packages: [], reason: null };

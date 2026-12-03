@@ -203,7 +203,7 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
         } else {
           let heads;
           try {
-            heads = listHeads(glob);
+            heads = listHeads(glob, r.retiredEvidence.repositoryUrl);
           } catch (e) {
             fatal.push(`${name}: could not list origin heads for ${glob} (${e.message}) — this gate refuses to call a retired lane silent when it could not look`);
           }
@@ -413,15 +413,21 @@ function defaultReadInstaller(rel) {
   return readFileSync(rel, "utf8");
 }
 
-/** The retired GitHub lane's heads; a migrated origin cannot establish its silence. */
-function defaultListHeads(glob, runGit = spawnSync) {
-  const origin = runGit("git", ["remote", "get-url", "--all", "origin"], { encoding: "utf8", timeout: 60_000 });
-  if (origin.error || origin.status !== 0) throw new Error("could not read origin fetch URL");
-  const urls = origin.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
-  const url = urls[0];
-  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)DanFashauer\/SignalGrid-Review-Hub(?:\.git)?$/i.exec(url);
-  if (urls.length !== 1 || match?.[0] !== url) throw new Error("origin must name exactly one GitHub DanFashauer/SignalGrid-Review-Hub fetch URL for retired-lane evidence");
-  // get-url expands insteadOf once; ls-remote would apply it again to this URL.
+/** Historical evidence comes from the recorded GitHub repository, even after origin changes. */
+function defaultListHeads(glob, repositoryUrl, runGit = spawnSync) {
+  let url = repositoryUrl;
+  if (url === undefined) {
+    // Registries that predate the explicit binding still require the original GitHub origin.
+    const origin = runGit("git", ["remote", "get-url", "--all", "origin"], { encoding: "utf8", timeout: 60_000 });
+    if (origin.error || origin.status !== 0) throw new Error("could not read origin fetch URL");
+    const urls = origin.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+    if (urls.length !== 1) throw new Error("origin must name exactly one GitHub DanFashauer/SignalGrid-Review-Hub fetch URL for retired-lane evidence");
+    url = urls[0];
+  }
+  const match = typeof url === "string"
+    && /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)DanFashauer\/SignalGrid-Review-Hub(?:\.git)?$/i.exec(url);
+  if (match?.[0] !== url) throw new Error("retired-lane evidence must name the original GitHub DanFashauer/SignalGrid-Review-Hub repository");
+  // Reject URL rewrites before attempting to inspect historical branches.
   const resolved = runGit("git", ["ls-remote", "--get-url", url], { encoding: "utf8", timeout: 60_000 });
   if (resolved.error || resolved.status !== 0) throw new Error("could not resolve retired-lane evidence URL");
   if (resolved.stdout.replace(/\r?\n$/, "") !== url) throw new Error("retired-lane evidence URL is redirected by Git configuration");
@@ -518,16 +524,40 @@ function selfTest() {
   checks.push(["an unknown status is FATAL, not read as active", r.fatal.some((x) => x.includes("not a shape"))]);
   const retiredNull = { ...retiredGood, heartbeatPath: null, heartbeatPathReason: "branch-scoped writer", retiredEvidence: { branchGlob: "claude/build-agent-*" } };
   // Exercise the real default lister with offline command replies, not a replacement lister.
-  const originAudit = (origin, { originStatus = 0, resolved = origin, resolvedStatus = 0, headsStatus = 0, heads = "" } = {}) => {
+  const originAudit = (origin, {
+    originStatus = 0, resolved = origin, resolvedStatus = 0, headsStatus = 0, heads = "", recordedRepository,
+  } = {}) => {
+    const row = recordedRepository === undefined ? retiredNull : {
+      ...retiredNull, retiredEvidence: { ...retiredNull.retiredEvidence, repositoryUrl: recordedRepository },
+    };
     const calls = [];
-    const list = (glob) => defaultListHeads(glob, (command, args) => {
+    const list = (glob, repositoryUrl) => defaultListHeads(glob, repositoryUrl, (command, args) => {
       calls.push([command, ...args]);
       if (args[0] === "remote") return { status: originStatus, stdout: `${origin}\n`, stderr: "FIXTURE_PRIVATE_REMOTE" };
       if (args[1] === "--get-url") return { status: resolvedStatus, stdout: `${resolved}\n`, stderr: "FIXTURE_PRIVATE_REMOTE" };
       return { status: headsStatus, stdout: heads, stderr: "FIXTURE_PRIVATE_TRANSPORT" };
     });
-    return { result: auditScheduledRoutines({ ...good, routines: [...good.routines, retiredNull] }, freshHb, "", list), calls };
+    return { result: auditScheduledRoutines({ ...good, routines: [...good.routines, row] }, freshHb, "", list), calls };
   };
+  {
+    const historical = "https://github.com/DanFashauer/SignalGrid-Review-Hub.git";
+    const gitlab = "https://gitlab.com/fixture/review-hub.git";
+    const bound = originAudit(gitlab, { recordedRepository: historical, resolved: historical });
+    checks.push(["the explicitly bound historical GitHub audit is independent of the active GitLab remote",
+      bound.result.fatal.length === 0 && JSON.stringify(bound.calls) === JSON.stringify([
+        ["git", "ls-remote", "--get-url", historical],
+        ["git", "ls-remote", "--heads", historical, "refs/heads/claude/build-agent-*"],
+      ])]);
+    const redirected = originAudit(gitlab, { recordedRepository: historical, resolved: gitlab });
+    checks.push(["an explicitly bound historical check still refuses a redirect to the active GitLab remote",
+      redirected.result.fatal.some(x => x.includes("redirected")) && redirected.calls.length === 1]);
+    const unavailable = originAudit(gitlab, { recordedRepository: historical, resolved: historical, headsStatus: 128 });
+    checks.push(["unavailable canonical GitHub history is distinct from a clean historical check",
+      unavailable.result.fatal.some(x => x.includes("git ls-remote exited 128")) && unavailable.calls.length === 2]);
+    const foreign = originAudit(historical, { recordedRepository: gitlab });
+    checks.push(["an explicitly recorded GitLab URL cannot become historical GitHub evidence",
+      foreign.result.fatal.length === 1 && foreign.calls.length === 0]);
+  }
   for (const origin of [
     "https://github.com/DanFashauer/SignalGrid-Review-Hub.git",
     "https://github.com/DanFashauer/SignalGrid-Review-Hub",

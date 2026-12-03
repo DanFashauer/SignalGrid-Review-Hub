@@ -525,6 +525,8 @@ jobs:
         run: node scripts/check-agent-raise-hand.mjs --self-test
       - name: Agent raise-your-hand (every subagent definition carries the surface-when-stuck contract)
         run: node scripts/check-agent-raise-hand.mjs
+      - name: GitLab review context self-test (offline fixtures)
+        run: node scripts/check-gitlab-review-context.mjs --self-test
       - name: Gate self-tests run self-test (a gate's --self-test that no step runs is run by a gate)
         run: node scripts/check-gate-self-tests-run.mjs --self-test
       - name: Gate self-tests run (a flag-less gate names a control; an unregistered --self-test is spawned)

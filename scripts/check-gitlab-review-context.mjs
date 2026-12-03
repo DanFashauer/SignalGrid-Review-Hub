@@ -2,6 +2,8 @@
 // The diff base is the MR's comparison point, not an observation of the current target tip.
 // This job context has no merge authority and carries no GitHub retirement evidence.
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 import { scrubProcessGitEnv } from "./lib/scratch-git.mjs";
 
 const targetBranch = "SignalGrid_Alpha";
@@ -55,4 +57,12 @@ function main(env) {
   return 0;
 }
 
-process.exitCode = main(process.env);
+if (isMainModule(process.argv[1], import.meta.url)) {
+  if (process.argv.includes("--self-test")) {
+    const testFile = fileURLToPath(new URL("./mac/local-brain/test/gitlab-review-context.test.mjs", import.meta.url));
+    const result = spawnSync(process.execPath, ["--test", testFile], { stdio: "inherit", timeout: 30_000 });
+    process.exitCode = result.status ?? 1;
+  } else {
+    process.exitCode = main(process.env);
+  }
+}

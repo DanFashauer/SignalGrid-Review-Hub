@@ -492,6 +492,8 @@ The Mac can independently check the advertised Git commits for named branches wi
 
 Use `readGitLabGitClaim` with the same deploy key and known-hosts file to check the advertised claim ref for a single bound task. A successful read returns that exact ref and its commit SHA. A missing, hidden or unreadable advertisement leaves the claim unresolved. The caller needs separate evidence of claim absence before creating a claim, as well as the existing server-clock and update evidence.
 
+`makeGitLabClaimIssuance` constructs a single empty-commit request for a fresh, selected branch and exact parent. `verifyGitLabClaimIssuance` checks the retained creation request and response against the advertised issuance branch and raw Git commit and parent objects. It checks the exact message, unchanged tree and matching commit time. The adapter that authenticates the POST must preserve its original receipt before offering these records. A verified projection is evidence only. It cannot authorize a claim write or turn a later commit lookup into proof of server issuance.
+
 Not yet shown when this note was written:
 - Three ordinary tasks did not end in a PR. #2476 failed before coding. #2479 stopped before coding at the hold readback. #2481 built and qualified, but its artifact privacy review refused publication, and no RESULT or RELEASE had followed for it yet.
 - Two earlier automatic builds were genuinely published and landed with public journals (#2465 and #2472). What is still unproved is a fresh, FULLY AUTOMATIC completion of the whole route described here, from issue to landing with journals, with no manual step anywhere.

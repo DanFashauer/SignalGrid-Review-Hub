@@ -496,6 +496,8 @@ Use `readGitLabGitClaim` with the same deploy key and known-hosts file to check 
 
 `appendGitLabGitClaim` composes the existing advertised-tip reader with a selected exact-tip writer. It requires a positive matching prior tip, submits at most one update and recognizes only an independent readback of the candidate. Unavailable or hidden refs and ambiguous outcomes stay unresolved. This path handles existing claims. Initial claim creation needs its own verified absence and atomic-create contract.
 
+Use `createGitLabClaimWriter` to connect the queue forge to a registered GitLab transport. The transport retains the authenticated original issuance receipt and raw Git evidence before returning the commit ID. The writer revalidates the receipt before treating its date as server-assigned, including when a new queue process opens an existing claim. Initial creation needs positive absence and an atomic create. Appends need the exact prior tip. Both need independent readback. Reconcile an unknown outcome before trying again. Provision and qualify the live transport separately.
+
 Not yet shown when this note was written:
 - Three ordinary tasks did not end in a PR. #2476 failed before coding. #2479 stopped before coding at the hold readback. #2481 built and qualified, but its artifact privacy review refused publication, and no RESULT or RELEASE had followed for it yet.
 - Two earlier automatic builds were genuinely published and landed with public journals (#2465 and #2472). What is still unproved is a fresh, FULLY AUTOMATIC completion of the whole route described here, from issue to landing with journals, with no manual step anywhere.

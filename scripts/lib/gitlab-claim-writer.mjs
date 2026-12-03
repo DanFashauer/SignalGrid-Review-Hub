@@ -1,0 +1,115 @@
+/**
+ * Connect a selected, synchronous GitLab transport to the normal queue.
+ *
+ * The registered transport owns authentication and durable issuance custody.
+ * issueCommit(intent) issues once, retains the authenticated POST and object
+ * evidence, and returns the issued SHA. An unsettled issuance must be held by
+ * that transport until reconciled. readIssuance({project,sha}) reads the
+ * original retained {intent,evidence}, or null if this is an ordinary commit.
+ * A lookup of an ordinary commit cannot supply server-clock provenance.
+ *
+ * readRef and readCommit serve the forge's source/read shapes. An absent ref
+ * must be independently established. pushExactTip must perform one atomic
+ * update using expectedSha (null means the ref must not exist) and the
+ * existing protected push hook. This composition does not provide or qualify
+ * that live transport, start work or grant approval.
+ */
+import { randomBytes } from "node:crypto";
+import { isDeepStrictEqual, types } from "node:util";
+import { appendGitLabGitClaim } from "./gitlab-claim-append.mjs";
+import { makeGitLabClaimIssuance, verifyGitLabClaimIssuance } from "./gitlab-claim-issuance.mjs";
+import { createGitLabQueueForge } from "./gitlab-queue-forge.mjs";
+
+const methods = ["readRef", "readCommit", "readIssuance", "issueCommit", "pushExactTip"];
+const shaPattern = /^(?!0{40}$)[0-9a-f]{40}$/;
+
+function synchronous(value) {
+  if (types.isPromise(value)) {
+    Promise.prototype.then.call(value, undefined, () => {});
+    throw new Error("asynchronous GitLab claim writer result");
+  }
+  if (typeof value?.then === "function") throw new Error("asynchronous GitLab claim writer result");
+  return value;
+}
+
+export function createGitLabClaimWriter({ project, base, transport } = {}) {
+  if (!methods.every((name) => typeof transport?.[name] === "function")) {
+    throw new Error("GitLab claim writer requires the five registered transport operations");
+  }
+  const io = Object.fromEntries(methods.map((name) => [name, transport[name].bind(transport)]));
+
+  function verifiedIssuance(request, expectedIntent) {
+    const receipt = synchronous(io.readIssuance(Object.freeze(request)));
+    if (receipt === null && expectedIntent === undefined) return null;
+    if (!isDeepStrictEqual(receipt?.intent?.project, request.project)
+      || (expectedIntent !== undefined && !isDeepStrictEqual(receipt.intent, expectedIntent))) {
+      throw new Error("retained GitLab issuance does not match the selected request");
+    }
+    const { sha, tree, parents, message, date } = verifyGitLabClaimIssuance(receipt.intent, receipt.evidence);
+    if (sha !== request.sha) throw new Error("retained GitLab issuance has a different commit");
+    return { project: request.project, sha, tree, parents, message, date, clock: "server" };
+  }
+
+  function readRef(request) {
+    const reply = synchronous(io.readRef(Object.freeze(request)));
+    const { project, ref } = request;
+    if (!isDeepStrictEqual(reply?.project, project) || reply.ref !== ref
+      || !["project", "ref", "state"].every((key) => Object.hasOwn(reply, key))) {
+      throw new Error("GitLab claim ref readback differs from the selected request");
+    }
+    if (reply.state === "absent" && Object.keys(reply).length === 3) return reply;
+    if (reply.state === "present" && Object.hasOwn(reply, "sha") && Object.keys(reply).length === 4
+      && typeof reply.sha === "string" && shaPattern.test(reply.sha)) return reply;
+    throw new Error("GitLab claim ref state is unverified");
+  }
+
+  function applied(request, expectedSha) {
+    return { project: request.project, ref: request.ref, expectedSha, outcome: "applied", sha: request.sha };
+  }
+
+  return createGitLabQueueForge({ project, base, primitives: {
+    readRef,
+    readCommit(request) {
+      const issued = verifiedIssuance(request);
+      if (issued) return issued;
+      const commit = synchronous(io.readCommit(request));
+      return { ...commit, clock: "client" };
+    },
+    createCommit({ project, tree, parents: [parent], message }) {
+      const intent = makeGitLabClaimIssuance({ project, tree, parent, message, nonce: randomBytes(16).toString("hex") });
+      const sha = synchronous(io.issueCommit(intent));
+      if (typeof sha !== "string" || !shaPattern.test(sha)) throw new Error("GitLab issuance is unverified");
+      return verifiedIssuance({ project, sha }, intent);
+    },
+    createRef(request) {
+      const { project, ref, sha } = request;
+      const refRequest = { project, ref };
+      if (readRef(refRequest).state !== "absent") {
+        throw new Error("GitLab claim absence is unverified");
+      }
+      const taskId = Buffer.from(ref.slice("refs/queue/claims/".length), "hex").toString("utf8");
+      let result;
+      try {
+        result = io.pushExactTip(Object.freeze({ projectUrl: project.url, taskId, ref, expectedSha: null, sha }));
+      } catch { /* Read the original ref once if the write response was lost. */ }
+      synchronous(result);
+      const current = readRef(refRequest);
+      if (current.state !== "present" || current.sha !== sha) throw new Error("GitLab claim creation is unverified");
+      return applied(request, null);
+    },
+    compareAndSwapRef(request) {
+      const { project, ref, expectedSha, sha } = request;
+      const taskId = Buffer.from(ref.slice("refs/queue/claims/".length), "hex").toString("utf8");
+      const result = appendGitLabGitClaim({
+        projectUrl: project.url, taskId, expectedSha, sha,
+        readClaim: () => {
+          const reply = readRef({ project, ref });
+          return reply.state === "present" ? { ok: true, ref, sha: reply.sha } : { ok: false };
+        },
+        pushExactTip: io.pushExactTip,
+      });
+      if (!result.ok) throw new Error("GitLab claim append is unverified");
+      return applied(request, expectedSha);
+    },
+  } });
+}

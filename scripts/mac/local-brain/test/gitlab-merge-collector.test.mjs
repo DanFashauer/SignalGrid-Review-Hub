@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { collectGitLabMergeReadback } from "../../../lib/gitlab-merge-collector.mjs";
@@ -497,14 +498,39 @@ test("native qualification accepts a distinct closed hosted capture as evidence 
   assert(f.calls.includes(f.jobsPage(2)));
 });
 
-test("the native entry receives a retained capture before reaching its actual checkout gate", async () => {
-  const f = capturedQualificationFixture();
-  const { runGitLabNativePreflight } = await import("../../../lib/gitlab-native-preflight.mjs");
-  const result = await runGitLabNativePreflight({ expected: f.expected, capture: f.captured, get: f.get });
+test("the native entry receives a retained capture before reaching its actual checkout gate", () => {
+  const { expected, captured, replies, jobsPage } = capturedQualificationFixture();
+  const native = import.meta.resolve("../../../lib/gitlab-native-preflight.mjs");
+  const child = spawnSync(process.execPath, ["--input-type=module", "--eval", `
+    import assert from "node:assert/strict";
+    import { readFileSync } from "node:fs";
+    import { runGitLabNativePreflight } from ${JSON.stringify(native)};
+    const { expected, capture, replies } = JSON.parse(readFileSync(0, "utf8"));
+    const responses = new Map(replies);
+    const calls = [];
+    const result = await runGitLabNativePreflight({ expected, capture, get(request) {
+      assert.deepEqual(request, { method: "GET", url: request.url, redirect: "error" });
+      calls.push(request.url);
+      const reply = responses.get(request.url);
+      assert.ok(reply, "only the selected endpoint may be read");
+      return { status: 200, url: request.url, body: JSON.stringify(reply.data),
+        ...(reply.pagination ? { pagination: reply.pagination } : {}) };
+    } });
+    console.log(JSON.stringify({ result, calls }));
+  `], {
+    input: JSON.stringify({ expected, capture: captured, replies: [...replies] }),
+    // This is a local native context fixture, even when the collector suite runs on CI.
+    env: { PATH: "/usr/bin:/bin" },
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr);
+  const { result, calls } = JSON.parse(child.stdout);
   assert.equal(result.reasonCode, "checkout_unverified");
   assert.equal(result.evidenceOnly, true);
   assert.equal(result.authority, false);
-  assert(f.calls.includes(f.jobsPage(2)));
+  assert(calls.includes(jobsPage(2)));
 });
 
 test("the capture origin cannot be passed as a route terminal, mixed with a route, or establish merge evidence", () => {

@@ -76,6 +76,8 @@ async function produce(steps, { execute = spawnSync, admit = () => {}, role = "o
     STEPS: steps, results: [], failed: null, slice: role === "prelude" ? { index: 2, count: 4 } : null, slicePlan: null,
     quick: false, nativeExclusion: { excluded: false }, sliceRows: [], repo: own,
     roleOf: () => role, gitHead: () => "fixture-head",
+    // These fixtures exercise the ordinary producer without a native qualification selection.
+    gitLabNative: null, gitLabRegistrySteps: [], gitLabMainlineObservation: () => undefined,
     ...fixtureFs, join, Buffer, playwrightFailureSummary, ...filesystem,
     classifyStep, performance, ensureCloudQualificationLease: admit,
     remeasureInconclusive, remeasureEvidence: [], freeE2ePorts,
@@ -323,7 +325,9 @@ test("scheduled-routine clock reports survive the actual registered producer and
     const base = { id: "owned-fixture", cron: "0 1 * * *", authorizedBy: "fixture human", authorizationEvidence: "fixture authorization", writeScope: "OWN fixture only", escalationBoundary: "fixture held", heartbeatPath: "artifacts/agent-heartbeats/owned-fixture.json", cadenceToleranceHours: 50, authorizedOn: "2000-01-01" };
     const run = (routine, event) => {
       writeFileSync(join(own, "docs/agent/scheduled-routines.json"), JSON.stringify({ transcribedFrom: "OWN fixture", routines: [routine] }));
-      return spawnSync(process.execPath, [join(root, step.cmd[1])], { cwd: own, encoding: "utf8", env: { ...process.env, SIGNALGRID_LANE_REPO: own, CI: event ? "true" : "", GITHUB_ACTIONS: event ? "true" : "", GITHUB_EVENT_NAME: event || "" } });
+      const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", SIGNALGRID_LANE_REPO: own };
+      if (event) Object.assign(env, { CI: "true", GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: event });
+      return spawnSync(process.execPath, [join(root, step.cmd[1])], { cwd: own, encoding: "utf8", env });
     };
     for (const routine of [base, { ...base, status: "awaiting-activation", awaitingSince: "2000-01-01", awaitingReason: "OWN fixture deliberately waiting for a missing fixture host prerequisite" }]) {
       for (const event of [null, "pull_request"]) {
@@ -358,11 +362,15 @@ test("actual inconclusive producer and final verdict cannot admit evidence publi
   const p = await produce([s, later]);
   assert.equal(p.failed, null);
   assert.deepEqual(Array.from(p.results, (r) => r.status), ["inconclusive", "ok"]);
-  const start = source.indexOf('const inconclusive = results.filter');
-  const end = source.indexOf('\n// "Safe to push"', start);
-  assert(start > 0 && end > start);
+  const preflight = ts.createSourceFile("preflight.mjs", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const finish = preflight.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "finishLegacyPreflight");
+  assert(finish, "the actual legacy finish function must exist");
   const exited = { code: null }, lines = [];
-  assert.throws(() => vm.runInNewContext(source.slice(start, end), { results: p.results, console: { error: (...args) => lines.push(args.join(" ")) }, process: { exit: (code) => { exited.code = code; throw exited; } } }), (error) => error === exited && error.code === 3);
+  assert.throws(() => vm.runInNewContext(finish.getText(preflight) + "\nfinishLegacyPreflight();", {
+    slice: null, failed: p.failed, results: p.results,
+    console: { error: (...args) => lines.push(args.join(" ")) },
+    process: { exit: code => { exited.code = code; throw exited; } },
+  }), error => error === exited && error.code === 3);
   assert.match(lines.join("\n"), /Preflight NOT PASSED.*INCONCLUSIVE/);
   assert.equal(vm.runInNewContext(greenExpression, { rhOk: exited.code === 0, breadthOk: true, mcpCheckoutFound: true, mcpRan: true, mcpOk: true }), false);
 });

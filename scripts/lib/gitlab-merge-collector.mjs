@@ -56,6 +56,12 @@ function mrState(mr) {
   return [mr.state, mr.draft, mr.work_in_progress, mr.has_conflicts, mr.detailed_merge_status, mr.head_pipeline];
 }
 
+function reviewHubMergeChecks(project) {
+  return project?.only_allow_merge_if_pipeline_succeeds === true
+    && project.only_allow_merge_if_all_discussions_are_resolved === true
+    && project.allow_merge_on_skipped_pipeline === false;
+}
+
 function readFailure(receipt) {
   if (receipt.status === 401 || receipt.status === 403) return "api_access_denied";
   if (receipt.status >= 400) return "api_read_failed";
@@ -110,6 +116,7 @@ function collectReadback(expected, get, reviewHubDelivery) {
   for (const url of [api, mrUrl, sourceUrl, targetUrl]) {
     const response = read(url);
     if (response.outcome !== "received") return report(readFailure(response));
+    if (reviewHubDelivery && url === api && !reviewHubMergeChecks(response.value)) return report("project_merge_policy_unverified");
     metadata.push(response.value);
   }
   const [project, firstMR, firstSource, firstTarget] = metadata;
@@ -168,21 +175,22 @@ function collectReadback(expected, get, reviewHubDelivery) {
     required.push(matches[0]);
   }
 
-  // Reject a moving source, target or MR pipeline while gathering the jobs.
+  // Reject a moving source, target, merge policy or MR pipeline while gathering the jobs.
   const current = [];
-  for (const url of [sourceUrl, targetUrl, mrUrl]) {
+  for (const url of [sourceUrl, targetUrl, mrUrl, ...(reviewHubDelivery ? [api] : [])]) {
     const response = read(url);
     if (response.outcome !== "received") return report(readFailure(response));
     current.push(response.value);
   }
-  const [sourceBranch, targetBranch, mergeRequest] = current;
-  if (!validSource(selection, project, mergeRequest, sourceBranch, targetBranch) || !isDeepStrictEqual(mrState(firstMR), mrState(mergeRequest))) {
+  const [sourceBranch, targetBranch, mergeRequest, currentProject = project] = current;
+  if (reviewHubDelivery && !reviewHubMergeChecks(currentProject)) return report("project_merge_policy_unverified");
+  if (!validSource(selection, currentProject, mergeRequest, sourceBranch, targetBranch) || !isDeepStrictEqual(mrState(firstMR), mrState(mergeRequest))) {
     return report("source_moved");
   }
   if (!reviewHubDelivery && selection.requiredJobs === undefined) {
     return report(inventory.length === 0 ? diagnostic.classification : "inventory_collected");
   }
-  const records = { project, mergeRequest, sourceBranch, targetBranch, pipeline: pipeline.value, jobs: required };
+  const records = { project: currentProject, mergeRequest, sourceBranch, targetBranch, pipeline: pipeline.value, jobs: required };
   return report("collected", records, reviewHubDelivery ? required.map(({ id, name, stage }) => ({ id, name, stage })) : undefined);
 }
 

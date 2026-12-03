@@ -36,7 +36,11 @@ function fixture() {
   const validation = makeJob(302, "review-hub-validation");
   const optional = makeJob(303, "optional-diagnostics", { allow_failure: true, status: "failed" });
   const firstPage = [optional, ...Array.from({ length: 98 }, (_, i) => makeJob(400 + i, "optional-" + i)), smoke];
-  const project = { id: 101, web_url: URL, path_with_namespace: "fixture/review-hub", visibility: "private" };
+  const project = {
+    id: 101, web_url: URL, path_with_namespace: "fixture/review-hub", visibility: "private",
+    only_allow_merge_if_pipeline_succeeds: true, only_allow_merge_if_all_discussions_are_resolved: true,
+    allow_merge_on_skipped_pipeline: false,
+  };
   const sourceBranch = { name: expected.sourceBranch, commit: { id: HEAD } };
   const targetBranch = { name: expected.targetBranch, commit: { id: BASE }, protected: true };
   const jobsPage = page => API + "/pipelines/201/jobs?per_page=100&page=" + page + "&include_retried=false";
@@ -250,4 +254,29 @@ for (const [name, change, status] of [
   const result = collectReviewHub(f);
   assert.equal(result.status, status);
   assert.equal(result.records, null);
+});
+
+test("the Review Hub collector requires GitLab to enforce pipeline success and resolved discussions", () => {
+  for (const setting of ["only_allow_merge_if_pipeline_succeeds", "only_allow_merge_if_all_discussions_are_resolved",
+    "allow_merge_on_skipped_pipeline"]) {
+    const f = fixture();
+    f.project[setting] = !f.project[setting];
+    const result = collectReviewHub(f);
+    assert.equal(result.status, "project_merge_policy_unverified");
+    assert.equal(result.records, null);
+    assert.deepEqual(f.calls, [API]);
+  }
+});
+
+test("a change to project merge protections during collection refuses the current evidence", () => {
+  const f = fixture();
+  const get = f.get;
+  f.get = request => {
+    if (request.url === f.jobsPage(2)) f.project.only_allow_merge_if_pipeline_succeeds = false;
+    return get(request);
+  };
+  const result = collectReviewHub(f);
+  assert.equal(result.status, "project_merge_policy_unverified");
+  assert.equal(result.records, null);
+  assert.equal(f.calls.at(-1), API);
 });

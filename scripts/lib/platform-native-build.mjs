@@ -67,6 +67,10 @@ const isMap = (value) => value !== null && typeof value === "object" && !Array.i
 const packageId = /^(?:@[^@/\s]+\/)?[^@/\s]+@\S+$/;
 const rollupRef = /(?:^|\(|npm:)rollup@/;
 
+function resolves(req, name) {
+  try { req.resolve(name); return true; } catch { return false; }
+}
+
 function lockfileOmitsRollup(repoRoot, req) {
   // Positive installed-parent evidence overrides a lockfile that disagrees.
   for (const candidate of ["rollup", "rollup/package.json"]) {
@@ -137,23 +141,19 @@ export function nativeBuildExclusion(repoRoot) {
 
     // Config says it is stripped — but did someone supply it anyway? If it
     // resolves, the build can run and there is nothing to excuse.
-    let present = false;
-    try {
-      req.resolve(pkg);
-      present = true;
-    } catch {
-      present = false;
-    }
+    let present = resolves(req, pkg);
     if (!present && fam.bin) {
-      // Bare entry failing does not prove the binary path is absent. Resolve the
-      // parent from the repo, then the binary from the parent's own context so a
-      // consumer-local nested install is seen too.
-      try {
-        const parentReq = createRequire(req.resolve(fam.parent));
-        parentReq.resolve(`${pkg}/${fam.bin}`);
-        present = true;
-      } catch {
-        present = false;
+      // The Mac setup can install the binary at the root while esbuild itself
+      // remains under a workspace consumer. The parent context also covers
+      // binaries installed below a root-resolvable esbuild.
+      const binary = pkg + "/" + fam.bin;
+      present = resolves(req, binary);
+      if (!present) {
+        try {
+          present = resolves(createRequire(req.resolve(fam.parent)), binary);
+        } catch {
+          present = false;
+        }
       }
     }
     if (!present && !(fam.parent === "rollup" && lockfileOmitsRollup(repoRoot, req))) blockers.push(pkg);

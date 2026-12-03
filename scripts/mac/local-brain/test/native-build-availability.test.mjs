@@ -62,3 +62,8 @@ test('missing esbuild parent and missing binary keeps the original exclusion', (
   assert.equal(r.excluded, true);
   assert.deepEqual(r.packages, [pkg]);
 });
+
+test('a root-visible esbuild binary can resolve without a hoisted esbuild parent', () => {
+  const r = check({parent: false, nativeAt: 'root'});
+  assert.deepEqual(r, {excluded: false, target, packages: [], reason: null});
+});

@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scratchGit, scratchGitOk } from '../../../lib/scratch-git.mjs';
 import { claim, move, review, readQueue, refName } from '../../../work-queue.mjs';
+import * as queue from '../../../work-queue.mjs';
 
 // External GitLab primitives are deliberately in memory. In particular this fixture
 // clock is NOT evidence that GitLab supplies the required server-assigned clock.
@@ -17,10 +19,10 @@ const PROJECT = Object.freeze({ id: 101, url: 'https://gitlab.com/queue-fixtures
 const H = 'a'.repeat(40), TREE = 'b'.repeat(40);
 const TASK = { id: 'gitlab-issue:101:7', kind: 'fixture', priority: 1 };
 
-function fixture() {
+function fixture(base = 'main') {
   const commits = new Map([[H, { sha: H, tree: TREE, parents: [], message: 'fixture base',
     date: '2026-11-30T12:00:00.000Z', clock: 'client' }]]);
-  const refs = new Map([['refs/heads/main', H]]), calls = [];
+  const refs = new Map([['refs/heads/' + base, H]]), calls = [];
   let serial = 0, time = Date.parse('2026-12-01T12:00:00Z');
   const f = { commits, refs, calls, fault: null, transform: null, beforeWrite: null,
     now: () => time, advance: (ms) => { time += ms; } };
@@ -78,7 +80,7 @@ function fixture() {
   f.primitives = primitives;
   f.forge = () => {
     assert.equal(typeof implementation?.createGitLabQueueForge, 'function', 'new adapter must exist');
-    return implementation.createGitLabQueueForge({ project: PROJECT, base: 'main', primitives });
+    return implementation.createGitLabQueueForge({ project: PROJECT, base, primitives });
   };
   return f;
 }
@@ -537,4 +539,106 @@ test('commit reply cannot substitute project, message, tree or parent', () => {
     assert.equal(claim({ tasks: [TASK], lane: 'mac-brain', forge }).ok, false);
     assert.equal(f.calls.filter(([m]) => m === 'createRef').length, 0);
   }
+});
+
+
+function builtDraftFixture() {
+  const target = 'SignalGrid_Alpha', f = fixture(target), forge = f.forge();
+  const queued = claim({ tasks: [TASK], lane: 'mac-brain', forge, expectedBase: H });
+  assert.equal(queued.ok, true);
+  const owner = own(f, forge, queued);
+  const built = move({ ...owner, state: 'built' });
+  assert.equal(built.ok, true);
+  const attemptId = 'd'.repeat(32), source = 'brain/gitlab-issue-7-' + attemptId, headSha = 'c'.repeat(40);
+  const description = 'Verified artifact fixture\n<!-- signalgrid-gitlab-draft:' + attemptId + ' -->';
+  const mr = {
+    id: 214, iid: 9, project_id: PROJECT.id, source_project_id: PROJECT.id, target_project_id: PROJECT.id,
+    source_branch: source, target_branch: target, sha: headSha, diff_refs: { head_sha: headSha },
+    author: { id: 15 }, description, draft: true, state: 'opened',
+    web_url: PROJECT.url + '/-/merge_requests/9',
+  };
+  const selection = {
+    projectId: PROJECT.id, repositoryUrl: PROJECT.url, issueIid: 7, targetSha: H, headSha, attemptId,
+    authorId: 15, claimSha: built.claimSha, mergeRequestIid: null,
+    descriptionSha256: createHash('sha256').update(description).digest('hex'),
+  };
+  const api = 'https://gitlab.com/api/v4/projects/' + PROJECT.id;
+  const branch = (name, sha, protectedBranch) => ({
+    name, protected: protectedBranch, commit: { id: sha }, web_url: PROJECT.url + '/-/tree/' + name,
+  });
+  const get = ({ method, url, redirect }) => {
+    assert.equal(method, 'GET');
+    assert.equal(redirect, 'error');
+    const list = api + '/merge_requests?scope=all&state=all&source_branch=' + encodeURIComponent(source)
+      + '&target_branch=SignalGrid_Alpha&per_page=100&page=1';
+    const records = new Map([
+      [api, { id: PROJECT.id, web_url: PROJECT.url, path_with_namespace: PROJECT.url.slice('https://gitlab.com/'.length), visibility: 'private' }],
+      [api + '/repository/branches/' + encodeURIComponent(source), branch(source, headSha, false)],
+      [api + '/repository/branches/' + target, branch(target, H, true)],
+      [list, [mr]], [api + '/merge_requests/9', mr],
+    ]);
+    assert.equal(records.has(url), true, url);
+    return { status: 200, url, body: JSON.stringify(records.get(url)),
+      ...(url === list ? { pagination: { page: 1, nextPage: null, total: 1 } } : {}) };
+  };
+  const deliver = (read = get) => queue.recordGitLabDraftProposal({ expected: selection, get: read, forge, token: owner.token });
+  return { f, forge, owner, mr, selection, built, get, deliver };
+}
+
+test('private proposal records only the confirmed GitLab draft at the built claim tip', () => {
+  const fixture = builtDraftFixture();
+  const result = fixture.deliver();
+  assert.equal(result.ok, true);
+  assert.equal(result.proposal.mergeRequestIid, 9);
+  const record = fixture.forge.read(refName(TASK.id));
+  assert.equal(record.sha, result.claimSha);
+  assert.equal(JSON.parse(record.message).headSha, fixture.selection.headSha);
+  assert.equal(JSON.parse(record.message).state, 'pr');
+  assert.deepEqual(fixture.f.commits.get(record.sha).parents, [fixture.built.claimSha]);
+  assert.doesNotMatch(record.message, /Verified artifact fixture|signalgrid-gitlab-draft/);
+  assert.equal(move({ ...fixture.owner, state: 'merged' }).ok, false);
+});
+
+test('private proposal refusal leaves the exact built claim untouched', () => {
+  const fixture = builtDraftFixture();
+  fixture.mr.author.id = 16;
+  assert.equal(fixture.deliver().ok, false);
+  assert.equal(fixture.forge.read(refName(TASK.id)).sha, fixture.built.claimSha);
+  assert.equal(fixture.f.calls.filter(([name]) => name === 'createCommit').length, 2);
+});
+
+test('private proposal never applies against a claim tip that changed during GitLab readback', () => {
+  const fixture = builtDraftFixture();
+  let renewed = null;
+  const observed = fixture.deliver((request) => {
+    if (renewed === null) renewed = move({ ...fixture.owner, state: 'built' });
+    return fixture.get(request);
+  });
+  assert.ok(renewed?.ok);
+  assert.equal(observed.ok, false);
+  assert.equal(fixture.forge.read(refName(TASK.id)).sha, renewed.claimSha);
+  assert.equal(fixture.f.calls.filter(([name]) => name === 'createCommit').length, 3);
+});
+
+
+test('private proposal settles a lost claim-update response by exact readback', () => {
+  const fixture = builtDraftFixture();
+  fixture.f.loseWrite = true;
+  const result = fixture.deliver();
+  assert.equal(result.ok, true);
+  assert.equal(fixture.forge.read(refName(TASK.id)).sha, result.claimSha);
+  assert.equal(fixture.f.calls.filter(([name]) => name === 'createCommit').length, 3);
+  assert.equal(fixture.deliver().ok, false);
+  assert.equal(fixture.f.calls.filter(([name]) => name === 'createCommit').length, 3);
+});
+
+test('private proposal holds an unknown claim update without resubmitting its original', () => {
+  const fixture = builtDraftFixture();
+  fixture.f.loseWrite = true;
+  fixture.f.loseRead = true;
+  const result = fixture.deliver();
+  assert.equal(result.ok, false);
+  assert.equal(result.reasonCode, 'draft_claim_update_unconfirmed');
+  assert.equal(fixture.deliver().ok, false);
+  assert.equal(fixture.f.calls.filter(([name]) => name === 'createCommit').length, 3);
 });

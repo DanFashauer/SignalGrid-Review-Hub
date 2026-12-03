@@ -70,6 +70,8 @@ import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
 import { gitLabIssueSource } from "./lib/gitlab-issue-url.mjs";
+import { isGitLabQueueForge } from "./lib/gitlab-queue-forge.mjs";
+import { isGitLabDraftProposalSelection, observeGitLabDraftProposal } from "./lib/gitlab-merge-collector.mjs";
 import JobState from "./mac/local-brain/job-state.mjs";
 
 const REPO = process.env.SIGNALGRID_REPO ?? "DanFashauer/SignalGrid-Review-Hub";
@@ -621,6 +623,10 @@ export function move({ lane, token, taskId, state, pr = null, headSha = null, le
   let r; try { r = readOne(taskId, forge); } catch { return { ok: false, why: "could not read the claim" }; }
   if (!r.claim) return { ok: false, why: r.held ? "claim unreadable or for another task; held" : `task ${taskId} is not claimed` };
   if (r.claim.lane !== lane || r.claim.holder !== hash(token)) return { ok: false, why: "not the holder (lane or token does not match)" };
+  return moveClaim(taskId, r, forge, { state, pr, headSha, leaseMin });
+}
+
+function moveClaim(taskId, r, forge, { state, pr = null, headSha = null, leaseMin }) {
   const routedHead = r.claim.route && handedOffHead(r.claim.route);
   if (r.claim.route && (state === "released" || (state !== "claimed" && !routedHead))) {
     return { ok: false, why: "bound route history still owns the claim" };
@@ -645,6 +651,51 @@ export function move({ lane, token, taskId, state, pr = null, headSha = null, le
   }
   if (leaseMin !== undefined) { try { next.leaseMin = clampLease(leaseMin); } catch (e) { return { ok: false, why: e.message }; } }
   return write(taskId, r, next, forge);
+}
+
+/**
+ * Record an existing draft on a built private GitLab claim. The managed caller
+ * must bind the retained original build and one-shot proposal intent before
+ * supplying this selection and its registered transports. Never create or
+ * replay the proposal here. Existing review and merge gates still apply.
+ */
+export function recordGitLabDraftProposal({ expected, get, token, forge } = {}) {
+  const hold = reasonCode => ({ ok: false, status: "held", reasonCode });
+  if (!isGitLabDraftProposalSelection(expected) || !textField(token, 256)
+    || typeof get !== "function"
+    || !isGitLabQueueForge(forge, { id: expected.projectId, url: expected.repositoryUrl, base: BASE })) {
+    return hold("draft_selection_invalid");
+  }
+  const selection = Object.freeze({ ...expected });
+  const taskId = "gitlab-issue:" + selection.projectId + ":" + selection.issueIid;
+
+  function readBuiltClaim() {
+    try {
+      if (forge.mainline().sha !== selection.targetSha) return null;
+      const current = readOne(taskId, forge);
+      if (current.sha !== selection.claimSha || current.claim?.state !== "built"
+        || current.claim.lane !== "mac-brain" || current.claim.holder !== hash(token)
+        || Object.hasOwn(current.claim, "route") || current.claim.pr !== null
+        || current.claim.headSha !== null) return null;
+      return current;
+    } catch {
+      return null;
+    }
+  }
+
+  if (!readBuiltClaim()) return hold("draft_claim_mismatch");
+  const observation = observeGitLabDraftProposal(selection, get);
+  if (observation.status !== "confirmed_draft") return hold(observation.reasonCode);
+  const current = readBuiltClaim();
+  if (!current) return hold("draft_claim_changed");
+
+  // The issued claim commit names the exact current tip as its sole parent.
+  // The GitLab forge requires the same old tip for CAS and verifies readback.
+  const result = moveClaim(taskId, current, forge, {
+    state: "pr", pr: observation.proposal.mergeRequestIid, headSha: observation.proposal.headSha,
+  });
+  if (!result.ok) return hold("draft_claim_update_unconfirmed");
+  return { ok: true, status: "recorded", claimSha: result.claimSha, proposal: observation.proposal };
 }
 
 /** A reviewer records its review of {pr, head}. Changes nothing else; renews no lease. */

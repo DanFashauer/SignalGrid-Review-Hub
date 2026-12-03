@@ -12,6 +12,7 @@
  * authenticates original custody, confirms its readback is current, and applies
  * its separately pinned required checks, review and delivery policy.
  */
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual, types } from "node:util";
 import { isGitLabMergeReadSelection } from "./gitlab-merge-evidence.mjs";
 import { observeGitLabPipelineReadback } from "./gitlab-pipeline-readback.mjs";
@@ -68,19 +69,8 @@ function readFailure(receipt) {
   return "api_read_unverified";
 }
 
-function collectReadback(expected, get, reviewHubDelivery) {
-  const reads = [];
-  const inventory = [];
-  let diagnostic = null;
-  const report = (status, records = null, requiredJobs) => ({
-    status, records, diagnostic, inventory, reads, authority: false, ...(requiredJobs ? { requiredJobs } : {}),
-  });
-  if (!isGitLabMergeReadSelection(expected) || typeof get !== "function") return report("selection_invalid");
-  if (reviewHubDelivery && (expected.pipelineSource !== "merge_request_event" || expected.targetBranch !== "SignalGrid_Alpha"
-    || Object.hasOwn(expected, "requiredJobs"))) return report("selection_invalid");
-  const selection = structuredClone(expected);
-
-  function read(url) {
+function evidenceReader(get, reads) {
+  return function read(url) {
     let reply;
     try { reply = get(Object.freeze({ method: "GET", url, redirect: "error" })); }
     catch { return { outcome: "unknown", status: null, value: null }; }
@@ -98,13 +88,28 @@ function collectReadback(expected, get, reviewHubDelivery) {
       page: reply.pagination.page, nextPage: reply.pagination.nextPage, total: reply.pagination.total,
     } : undefined;
     const receipt = { url, status: reply.status, body: reply.body, ...(hasPagination ? { pagination } : {}) };
-    reads.push(receipt);
+    reads?.push(receipt);
     if (reply.status !== null && reply.status !== 200) {
       return { outcome: reply.status >= 400 ? "error" : "unknown", status: reply.status, value: null };
     }
     try { return { outcome: "received", status: reply.status, value: JSON.parse(reply.body), pagination }; }
     catch { return { outcome: "unknown", status: reply.status, value: null }; }
-  }
+  };
+}
+
+function collectReadback(expected, get, reviewHubDelivery) {
+  const reads = [];
+  const inventory = [];
+  let diagnostic = null;
+  const report = (status, records = null, requiredJobs) => ({
+    status, records, diagnostic, inventory, reads, authority: false, ...(requiredJobs ? { requiredJobs } : {}),
+  });
+  if (!isGitLabMergeReadSelection(expected) || typeof get !== "function") return report("selection_invalid");
+  if (reviewHubDelivery && (expected.pipelineSource !== "merge_request_event" || expected.targetBranch !== "SignalGrid_Alpha"
+    || Object.hasOwn(expected, "requiredJobs"))) return report("selection_invalid");
+  const selection = structuredClone(expected);
+
+  const read = evidenceReader(get, reads);
 
   const api = `https://gitlab.com/api/v4/projects/${selection.projectId}`;
   const mrUrl = `${api}/merge_requests/${selection.mergeRequestIid}`;
@@ -205,4 +210,125 @@ export function collectGitLabMergeReadback(expected, get) {
  */
 export function collectGitLabReviewHubDeliveryReadback(expected, get) {
   return collectReadback(expected, get, true);
+}
+
+
+const DRAFT_TARGET = "SignalGrid_Alpha";
+const DRAFT_SELECTION_FIELDS = ["projectId", "repositoryUrl", "issueIid", "targetSha", "headSha",
+  "attemptId", "authorId", "claimSha", "descriptionSha256", "mergeRequestIid"];
+const positiveId = value => Number.isSafeInteger(value) && value > 0;
+const matches = (value, re) => typeof value === "string" && re.test(value);
+const COMMIT_ID = /^(?!0{40}$)[0-9a-f]{40}$/;
+
+/** Exact original draft intent chosen and retained by the managed caller. */
+export function isGitLabDraftProposalSelection(expected) {
+  return dataFields(expected, DRAFT_SELECTION_FIELDS)
+    && [expected.projectId, expected.issueIid, expected.authorId].every(positiveId)
+    && (expected.mergeRequestIid === null || positiveId(expected.mergeRequestIid))
+    && [expected.targetSha, expected.headSha, expected.claimSha].every(value => matches(value, COMMIT_ID))
+    && expected.headSha !== expected.targetSha
+    && matches(expected.attemptId, /^[0-9a-f]{32}$/)
+    && matches(expected.descriptionSha256, /^[0-9a-f]{64}$/)
+    && matches(expected.repositoryUrl, /^https:\/\/gitlab\.com(?:\/[\w][\w.-]*){2,}$/)
+    && !expected.repositoryUrl.includes("..") && !/\s/.test(expected.repositoryUrl);
+}
+
+const sha256 = text => createHash("sha256").update(text).digest("hex");
+
+function matchesDraft(mr, expected, sourceBranch) {
+  return positiveId(mr?.id) && positiveId(mr.iid)
+    && (expected.mergeRequestIid === null || mr.iid === expected.mergeRequestIid)
+    && mr.project_id === expected.projectId && mr.source_project_id === expected.projectId
+    && mr.target_project_id === expected.projectId
+    && mr.web_url === expected.repositoryUrl + "/-/merge_requests/" + mr.iid
+    && mr.source_branch === sourceBranch && mr.target_branch === DRAFT_TARGET
+    && mr.sha === expected.headSha && mr.author?.id === expected.authorId
+    && mr.draft === true && mr.state === "opened"
+    && (!Object.hasOwn(mr, "work_in_progress") || mr.work_in_progress === true)
+    && typeof mr.description === "string" && sha256(mr.description) === expected.descriptionSha256
+    && mr.description.split(/\r?\n/).filter(
+      line => line === "<!-- signalgrid-gitlab-draft:" + expected.attemptId + " -->").length === 1;
+}
+
+/**
+ * Read back an existing draft for one original intent without retrying creation.
+ * get must be the caller's registered authenticated transport. A lookup with
+ * no receipt, no terminal inventory, or no matching draft leaves the intent
+ * held. Only an opaque binding is returned. No read confers release authority.
+ */
+export function observeGitLabDraftProposal(expected, get) {
+  const held = reasonCode => ({ status: "held", reasonCode, proposal: null, authority: false });
+  if (!isGitLabDraftProposalSelection(expected) || typeof get !== "function") return held("draft_selection_invalid");
+  const selection = Object.freeze({ ...expected });
+  const { projectId, repositoryUrl, issueIid, targetSha, headSha, attemptId, claimSha } = selection;
+  const read = evidenceReader(get);
+  const sourceBranch = "brain/gitlab-issue-" + issueIid + "-" + attemptId;
+  const api = "https://gitlab.com/api/v4/projects/" + projectId;
+  const sourceUrl = api + "/repository/branches/" + encodeURIComponent(sourceBranch);
+  const targetUrl = api + "/repository/branches/" + DRAFT_TARGET;
+  const listUrl = api + "/merge_requests?scope=all&state=all&source_branch=" + encodeURIComponent(sourceBranch)
+    + "&target_branch=" + DRAFT_TARGET + "&per_page=100&page=1";
+  const observed = receipt => receipt.status === 200 && receipt.outcome === "received";
+
+  function sourceCurrent() {
+    const project = read(api);
+    if (!observed(project)) return readFailure(project);
+    if (project.value?.id !== projectId || project.value.web_url !== repositoryUrl
+      || project.value.path_with_namespace !== repositoryUrl.slice("https://gitlab.com/".length)
+      || project.value.visibility !== "private") return "draft_project_mismatch";
+    const source = read(sourceUrl);
+    if (!observed(source)) return readFailure(source);
+    if (source.value?.name !== sourceBranch || source.value.commit?.id !== headSha) return "draft_source_mismatch";
+    const target = read(targetUrl);
+    if (!observed(target)) return readFailure(target);
+    if (target.value?.name !== DRAFT_TARGET || target.value.commit?.id !== targetSha
+      || target.value.protected !== true) return "draft_target_mismatch";
+    return null;
+  }
+
+  function inventory() {
+    const listing = read(listUrl);
+    if (!observed(listing)) return held(readFailure(listing));
+    const { value, pagination } = listing;
+    // The exact branch pair should identify one draft. Any continuation means
+    // this lookup cannot establish a unique candidate within its read bound.
+    if (!Array.isArray(value) || value.length > 100 || !validPagination(pagination, 1)
+      || pagination.nextPage !== null || (pagination.total !== null && pagination.total !== value.length)) {
+      return held("draft_inventory_incomplete");
+    }
+    if (value.length === 0) return held("draft_not_observed");
+    if (value.length !== 1) return held("draft_ambiguous");
+    const [mr] = value;
+    if (!matchesDraft(mr, selection, sourceBranch)) return held("draft_record_mismatch");
+    return { id: mr.id, iid: mr.iid, url: mr.web_url };
+  }
+
+  const initialProblem = sourceCurrent();
+  if (initialProblem) return held(initialProblem);
+  const initial = inventory();
+  if (initial.status === "held") return initial;
+
+  const mrUrl = api + "/merge_requests/" + initial.iid;
+  function detailProblem() {
+    const detail = read(mrUrl);
+    if (!observed(detail)) return readFailure(detail);
+    const mr = detail.value;
+    return matchesDraft(mr, selection, sourceBranch) && mr.id === initial.id && mr.iid === initial.iid
+      && mr.diff_refs?.head_sha === headSha ? null : "draft_detail_mismatch";
+  }
+  const firstDetailProblem = detailProblem();
+  if (firstDetailProblem) return held(firstDetailProblem);
+  const current = inventory();
+  if (current.status === "held") return current;
+  if (!isDeepStrictEqual(current, initial)) return held("draft_inventory_changed");
+  const currentDetailProblem = detailProblem();
+  if (currentDetailProblem) return held(currentDetailProblem);
+  const currentSourceProblem = sourceCurrent();
+  if (currentSourceProblem) return held(currentSourceProblem);
+
+  const binding = { projectId, issueIid, mergeRequestIid: initial.iid, url: initial.url,
+    sourceBranch, targetBranch: DRAFT_TARGET, headSha, targetSha, attemptId, claimSha };
+  const recordSha256 = sha256(JSON.stringify({ ...binding, recordId: initial.id,
+    authorId: selection.authorId, descriptionSha256: selection.descriptionSha256 }));
+  return { status: "confirmed_draft", proposal: { ...binding, recordSha256 }, authority: false };
 }

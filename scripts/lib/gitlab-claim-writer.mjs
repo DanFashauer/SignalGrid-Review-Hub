@@ -3,8 +3,8 @@
  *
  * The registered transport owns authentication and durable issuance custody.
  * issueCommit(intent) issues once, retains the authenticated POST and object
- * evidence, and returns the issued SHA. An unsettled issuance must be held by
- * that transport until reconciled. readIssuance({project,sha}) reads the
+ * evidence, and returns the issued SHA. The shared stateDir holds an unsettled issuance
+ * or ref result across writers until reconciliation. readIssuance({project,sha}) reads the
  * original retained {intent,evidence}, or null if this is an ordinary commit.
  * A lookup of an ordinary commit cannot supply server-clock provenance.
  *
@@ -19,6 +19,7 @@ import { isDeepStrictEqual, types } from "node:util";
 import { appendGitLabGitClaim } from "./gitlab-claim-append.mjs";
 import { makeGitLabClaimIssuance, verifyGitLabClaimIssuance } from "./gitlab-claim-issuance.mjs";
 import { createGitLabQueueForge } from "./gitlab-queue-forge.mjs";
+import { openGitLabClaimJournal } from "./gitlab-claim-journal.mjs";
 
 const methods = ["readRef", "readCommit", "readIssuance", "issueCommit", "pushExactTip"];
 const shaPattern = /^(?!0{40}$)[0-9a-f]{40}$/;
@@ -32,11 +33,13 @@ function synchronous(value) {
   return value;
 }
 
-export function createGitLabClaimWriter({ project, base, transport } = {}) {
+export function createGitLabClaimWriter({ project, base, stateDir, transport } = {}) {
   if (!methods.every((name) => typeof transport?.[name] === "function")) {
     throw new Error("GitLab claim writer requires the five registered transport operations");
   }
   const io = Object.fromEntries(methods.map((name) => [name, transport[name].bind(transport)]));
+  const journal = openGitLabClaimJournal(stateDir);
+  const held = new Map();
 
   function verifiedIssuance(request, expectedIntent) {
     const receipt = synchronous(io.readIssuance(Object.freeze(request)));
@@ -64,7 +67,15 @@ export function createGitLabClaimWriter({ project, base, transport } = {}) {
   }
 
   function applied(request, expectedSha) {
+    journal.complete(held.get(request.sha), { ref: request.ref, expectedSha, sha: request.sha });
+    held.delete(request.sha);
     return { project: request.project, ref: request.ref, expectedSha, outcome: "applied", sha: request.sha };
+  }
+
+  function pushExactTip(request) {
+    const { ref, expectedSha, sha } = request;
+    journal.recordUpdate(held.get(sha), { ref, expectedSha, sha });
+    return io.pushExactTip(request);
   }
 
   return createGitLabQueueForge({ project, base, primitives: {
@@ -77,9 +88,12 @@ export function createGitLabClaimWriter({ project, base, transport } = {}) {
     },
     createCommit({ project, tree, parents: [parent], message }) {
       const intent = makeGitLabClaimIssuance({ project, tree, parent, message, nonce: randomBytes(16).toString("hex") });
+      const attempt = journal.begin(intent);
       const sha = synchronous(io.issueCommit(intent));
       if (typeof sha !== "string" || !shaPattern.test(sha)) throw new Error("GitLab issuance is unverified");
-      return verifiedIssuance({ project, sha }, intent);
+      const issued = verifiedIssuance({ project, sha }, intent);
+      held.set(sha, attempt);
+      return issued;
     },
     createRef(request) {
       const { project, ref, sha } = request;
@@ -90,7 +104,7 @@ export function createGitLabClaimWriter({ project, base, transport } = {}) {
       const taskId = Buffer.from(ref.slice("refs/queue/claims/".length), "hex").toString("utf8");
       let result;
       try {
-        result = io.pushExactTip(Object.freeze({ projectUrl: project.url, taskId, ref, expectedSha: null, sha }));
+        result = pushExactTip(Object.freeze({ projectUrl: project.url, taskId, ref, expectedSha: null, sha }));
       } catch { /* Read the original ref once if the write response was lost. */ }
       synchronous(result);
       const current = readRef(refRequest);
@@ -106,7 +120,7 @@ export function createGitLabClaimWriter({ project, base, transport } = {}) {
           const reply = readRef({ project, ref });
           return reply.state === "present" ? { ok: true, ref, sha: reply.sha } : { ok: false };
         },
-        pushExactTip: io.pushExactTip,
+        pushExactTip,
       });
       if (!result.ok) throw new Error("GitLab claim append is unverified");
       return applied(request, expectedSha);

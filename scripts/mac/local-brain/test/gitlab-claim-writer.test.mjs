@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -28,6 +28,9 @@ function fixture(t) {
   const raw = (sha) => Buffer.from(scratchGit(directory, ["cat-file", "commit", sha]).stdout);
   const initial = commit("fixture base");
   scratchGitOk(directory, ["update-ref", "refs/heads/main", initial, zero]);
+  const stateDir = realpathSync(join(directory));
+  const journalDir = join(stateDir, "claim-journal");
+  mkdirSync(journalDir, { mode: 0o700 });
   const receiptPath = (sha) => join(directory, `receipt-${sha}.json`);
   const calls = { issue: [], push: [] };
   const transport = {
@@ -76,10 +79,10 @@ function fixture(t) {
       scratchGitOk(directory, ["update-ref", request.ref, request.sha, request.expectedSha ?? zero]);
     },
   };
-  const writer = (overrides = {}) => createGitLabClaimWriter({ project, base, transport: { ...transport, ...overrides } });
+  const writer = (overrides = {}) => createGitLabClaimWriter({ project, base, stateDir: journalDir, transport: { ...transport, ...overrides } });
   const take = (forge) => claim({ forge, tasks: [{ id: taskId }], taskId, lane: "mac-brain", token, expectedBase: initial,
     now: Date.parse(date) });
-  return { writer, take, transport, calls, initial, commit, directory };
+  return { writer, take, transport, calls, initial, commit, directory, journalDir };
 }
 
 test("the ordinary queue creates, reopens, and releases a claim through the writer", (t) => {
@@ -184,4 +187,63 @@ test("ambiguous creation outcome cannot claim another task or repeat the write",
   assert.equal(f.calls.issue.length, 1);
   assert.equal(f.calls.push.length, 1);
   assert.equal(f.transport.readRef({ project, ref: `refs/${refName(nextTask)}` }).state, "absent");
+});
+
+test("an unknown issuance holds the task across writer instances and new nonces", (t) => {
+  const f = fixture(t);
+  const writer = f.writer({ issueCommit(intent) {
+    f.transport.issueCommit(intent);
+    throw new Error("original issuance response lost");
+  } });
+  assert.equal(f.take(writer).ok, false);
+  const next = f.take(f.writer());
+  assert.equal(next.ok, false, JSON.stringify(next));
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 0);
+  assert.equal(readdirSync(f.journalDir).filter((name) => name.endsWith(".pending.json")).length, 1);
+});
+
+test("an unresolved ref update holds the task even when a later writer sees absence", (t) => {
+  const f = fixture(t);
+  let attempts = 0;
+  let recorded;
+  let submitted;
+  const writer = f.writer({ pushExactTip(request) {
+    attempts++;
+    submitted = { ref: request.ref, expectedSha: request.expectedSha, sha: request.sha };
+    const file = readdirSync(f.journalDir).find((name) => name.endsWith(".ref-intent.json"));
+    if (file) recorded = JSON.parse(readFileSync(join(f.journalDir, file), "utf8"));
+    throw new Error("original ref update outcome unknown");
+  } });
+  assert.equal(f.take(writer).ok, false);
+  assert.equal(f.transport.readRef({ project, ref: fullClaimRef }).state, "absent");
+  const next = f.take(f.writer());
+  assert.equal(next.ok, false, JSON.stringify(next));
+  assert.equal(attempts, 1);
+  assert.deepEqual(recorded, submitted);
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 0);
+});
+
+test("a competing writer cannot start issuance while the selected original is live", (t) => {
+  const f = fixture(t);
+  let competitor;
+  const writer = f.writer({ issueCommit(intent) {
+    competitor = f.take(f.writer());
+    return f.transport.issueCommit(intent);
+  } });
+  const first = f.take(writer);
+  assert.equal(competitor.ok, false, JSON.stringify(competitor));
+  assert.equal(first.ok, true, JSON.stringify(first));
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 1);
+  const names = readdirSync(f.journalDir);
+  assert.equal(names.some((name) => name.endsWith(".pending.json")), false);
+  assert.equal(names.filter((name) => name.endsWith(".closed.json")).length, 1);
+});
+
+test("the GitLab writer refuses a missing private journal directory", (t) => {
+  const f = fixture(t);
+  assert.throws(() => createGitLabClaimWriter({ project, base, transport: f.transport }), /journal/i);
+  assert.deepEqual(f.calls, { issue: [], push: [] });
 });

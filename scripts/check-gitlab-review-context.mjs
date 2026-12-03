@@ -16,7 +16,7 @@ function refusal(reason) {
   return 1;
 }
 
-function checkScheduledRegistry(headSha, git, env) {
+export function readCommittedGitLabScheduledRegistry(headSha, git, env) {
   function read(relativePath) {
     const blob = git("show", `${headSha}:${relativePath}`);
     if (blob.status !== 0) throw new Error(`cannot read ${relativePath} at the selected commit`);
@@ -75,7 +75,7 @@ function main(env, { scheduledRegistry = false } = {}) {
     headSha, diffBaseSha, targetBranch, legacyGitHubRetirement: "not_evaluated", authority: false };
   if (scheduledRegistry) {
     try {
-      evidence.scheduledRegistry = checkScheduledRegistry(headSha, git, env);
+      evidence.scheduledRegistry = readCommittedGitLabScheduledRegistry(headSha, git, env);
     } catch (error) {
       console.error(`GitLab scheduled-registry validation failed: ${error.message}`);
       return 1;

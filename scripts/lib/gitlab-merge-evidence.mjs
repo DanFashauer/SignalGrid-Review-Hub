@@ -106,7 +106,7 @@ function validExpected(expected) {
     && o.head === e.headSha && sha(o.claimSha) && digest(o.policySha256) && digest(o.executorRefSha256);
 }
 
-function inspectOriginal(original, records, expected) {
+function inspectOriginalTerminal(original, expected) {
   if (original === null || original === undefined) return unknown("original_result_missing");
   if (!jsonData(original) || !exact(original, [...originalKeys, "submitted", "resultSha256", "parentTerminal"])
     || !originalKeys.every((key) => original[key] === expected.original[key])
@@ -122,8 +122,13 @@ function inspectOriginal(original, records, expected) {
   if (original.submitted === false || t.signal !== null || t.spawnError !== null || (t.status !== null && t.status !== 0)) return refused("original_not_successful");
   if (original.submitted === null || t.status === null || t.ownedChildrenJoined !== true || t.resultRef === null
     || original.resultSha256 === null) return unknown("original_terminal_or_closure_unknown");
-  if (original.resultSha256 !== createHash("sha256").update(JSON.stringify(records)).digest("hex")) return refused("original_result_digest_mismatch");
   return null;
+}
+
+/** Validate safely before a caller snapshots its independently retained original. */
+export function inspectGitLabRetainedOriginal(original, expected) {
+  if (!isGitLabMergeEvidenceSelection(expected)) return refused("expected_binding_invalid");
+  return inspectOriginalTerminal(original, expected);
 }
 
 function isGitLabMergeEvidenceSelection(expected) {
@@ -132,13 +137,23 @@ function isGitLabMergeEvidenceSelection(expected) {
 
 /** Returns supplied-record consistency ONLY; authority is false in every result. */
 export function inspectGitLabMergeEvidence(records, expected, original = null) {
+  return inspectGitLabRecords(records, expected, original, false);
+}
+
+/** Reuse original and job bindings before local qualification, including for an open draft. */
+export function inspectGitLabQualificationRecords(records, expected, original = null) {
+  return inspectGitLabRecords(records, expected, original, true);
+}
+
+function inspectGitLabRecords(records, expected, original, qualification) {
   if (!isGitLabMergeEvidenceSelection(expected)) return refused("expected_binding_invalid");
   if (records === null || records === undefined) return unknown("records_missing");
   if (!jsonData(records) || !object(records)) return refused("records_not_json_data");
   if (!recordKeys.every((key) => Object.hasOwn(records, key) && records[key] !== null)) return unknown("record_missing");
   if (!exact(records, recordKeys) || !recordKeys.slice(0, 5).every((key) => object(records[key])) || !Array.isArray(records.jobs)) return refused("records_malformed");
-  const originalProblem = inspectOriginal(original, records, expected);
+  const originalProblem = inspectOriginalTerminal(original, expected);
   if (originalProblem) return originalProblem;
+  if (original.resultSha256 !== createHash("sha256").update(JSON.stringify(records)).digest("hex")) return refused("original_result_digest_mismatch");
   const { project, mergeRequest: mr, sourceBranch: source, targetBranch: target, pipeline, jobs } = records;
   const e = expected, url = e.repositoryUrl;
   if (project.id !== e.projectId || project.web_url !== url || project.path_with_namespace !== url.slice("https://gitlab.com/".length)) return refused("project_mismatch");
@@ -147,8 +162,16 @@ export function inspectGitLabMergeEvidence(records, expected, original = null) {
     || mr.sha !== e.headSha || !object(mr.diff_refs) || mr.diff_refs.head_sha !== e.headSha) return refused("merge_request_binding_mismatch");
   if (source.name !== e.sourceBranch || source.commit?.id !== e.headSha || target.name !== e.targetBranch || target.commit?.id !== e.targetSha) return refused("branch_tip_mismatch");
   if (![target.protected, mr.draft, mr.has_conflicts].every((v) => typeof v === "boolean")) return unknown("merge_request_metadata_missing");
-  if (target.protected !== true || mr.state !== "opened" || mr.draft || mr.has_conflicts || (Object.hasOwn(mr, "work_in_progress") && mr.work_in_progress !== false)) return refused("merge_request_not_ready");
-  if (mr.detailed_merge_status !== "mergeable") return unknown("mergeability_not_confirmed");
+  if (target.protected !== true || mr.state !== "opened") return refused("merge_request_not_ready");
+  if (qualification) {
+    if (project.visibility !== "private" || e.targetBranch !== "SignalGrid_Alpha" || e.pipelineSource !== "merge_request_event"
+      || e.targetSha === e.headSha || /^(?:0{40})$/.test(e.targetSha) || /^(?:0{40})$/.test(e.headSha)
+      || (Object.hasOwn(mr, "work_in_progress") && mr.work_in_progress !== mr.draft)) return refused("qualification_scope_mismatch");
+    if (!sha(mr.diff_refs.base_sha) || mr.diff_refs.base_sha === "0".repeat(40)) return unknown("diff_base_unverified");
+  } else {
+    if (mr.draft || mr.has_conflicts || (Object.hasOwn(mr, "work_in_progress") && mr.work_in_progress !== false)) return refused("merge_request_not_ready");
+    if (mr.detailed_merge_status !== "mergeable") return unknown("mergeability_not_confirmed");
+  }
   if (pipeline.id !== e.pipelineId || pipeline.project_id !== e.projectId || pipeline.sha !== e.headSha
     || pipeline.source !== e.pipelineSource || pipeline.ref !== e.pipelineRef || pipeline.web_url !== `${url}/-/pipelines/${e.pipelineId}`
     || !object(mr.head_pipeline) || mr.head_pipeline.id !== e.pipelineId || mr.head_pipeline.sha !== e.headSha) return refused("pipeline_binding_mismatch");

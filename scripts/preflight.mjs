@@ -20,12 +20,15 @@ import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { uncoveredLines } from "./lib/ci-jobs.mjs";
 import { usesGitHubCi } from "./lib/clock-gate-scope.mjs";
+import { isMainModule } from "./lib/is-main.mjs";
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
 import { classifyStep, playwrightFailureSummary } from "./lib/preflight-verdict.mjs";
 import { remeasureInconclusive } from "./lib/preflight-remeasure.mjs";
 import { aggregate, expectedSequence, parseSlice, planHash, planOf, roleOf, sliceRecord } from "./lib/preflight-slice.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const gitLabNative = isMainModule(process.argv[1], import.meta.url)
+  ? null : (await import("./lib/gitlab-native-preflight.mjs")).takeGitLabNativePreflight();
 const quick = process.argv.includes("--quick");
 // SLICES (scripts/lib/preflight-slice.mjs). One hosted macOS runner cannot finish this list
 // inside the PR Mac check's work bound, so that check runs the SAME list as n slices on n
@@ -873,6 +876,12 @@ const STEPS = [
   { name: "Work queue self-test (claims and route continuation)", cmd: ["node", "scripts/work-queue.mjs", "--self-test"] },
 ];
 
+const gitLabRegistrySteps = gitLabNative
+  ? STEPS.filter(step => step.cmd.join("\0") === "node\0scripts/check-scheduled-routines.mjs") : [];
+if (gitLabNative && gitLabRegistrySteps.length !== 1) {
+  throw new Error("The shared preflight must contain exactly one scheduled-routine audit");
+}
+
 // Is the native web build structurally impossible here? Derived from the committed
 // pnpm-workspace.yaml plus whether the binaries actually resolve — never from a
 // flag, so nobody can buy a skip by asking for one. On linux-x64 (CI) the binaries
@@ -963,6 +972,17 @@ function diagnosticsDirectory() {
   return mkdtempSync(join(parent, "preflight-"));
 }
 async function runStep(step) {
+  if (step === gitLabRegistrySteps[0]) {
+    let status = 0, stdout = "", stderr = "";
+    try {
+      stdout = gitLabNative.auditScheduledRegistry().map(line => "  · REPORTED: " + line).join("\n");
+    } catch (error) {
+      status = 1;
+      stderr = "GitLab scheduled-registry validation failed: " + error.message;
+    }
+    return { status, signal: null, error: null, combined: stdout + stderr,
+      spawn: { status, stdout, stderr }, diagnosticDir: null, browserReport: null };
+  }
   const [bin, ...args] = step.cmd;
   // Off CI, playwright.config.ts reuses any server already on its port, so a concurrent preflight would test the
   // other tree's build. Each E2E run gets its own free ports unless the caller pinned them (scripts/lib/e2e-ports.mjs).
@@ -1183,105 +1203,126 @@ for (const r of results) {
   console.log(`  ${mark} ${r.name}${note}`);
 }
 
-if (slice) {
-  // A SLICE IS A SUBSET. It writes its record and stops here: the verdict line below is never
-  // reached in slice mode, pass or fail. Only `--aggregate` may say the list passed.
-  const indexOf = new Map(slicePlan.map((entry) => [entry.name, entry.index]));
-  for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, r.status === "inconclusive" ? r.exit : 0, r.seconds ?? 0]);
-  sliceRows.sort((a, b) => a[0] - b[0]);
-  writeFileSync(argAfter("--slice-record"), JSON.stringify(sliceRecord({ slice, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, plan: slicePlan, steps: sliceRows, remeasures: remeasureEvidence })) + "\n");
-  const owned = sliceRows.filter((row) => row[1] === "owned").length;
+if (gitLabNative) {
+  let breadth = null;
+  if (!failed) {
+    const step = { name: "Full breadth", cmd: ["pnpm", "run", "verify:breadth"] };
+    const run = await runStep(step);
+    const proofs = run.combined.split("\n")
+      .map(line => /^Breadth lane PASSED — ([1-9][0-9]{0,5}) breadth proofs green\b/.exec(line))
+      .filter(Boolean);
+    breadth = run.status !== 0 ? { status: "failed" }
+      : proofs.length !== 1 ? { status: "unverified", line: "Missing exact breadth verdict" }
+      : { status: "ok", proofs: Number(proofs[0][1]) };
+    if (breadth.status === "failed") retainFailure(step, run);
+  }
+  gitLabNative.finish({ planSha256: planHash(planOf(STEPS, repo)), expectedSteps: STEPS.length,
+    checks: results.map(({ name, status, line }) => ({ name, status, ...(line ? { line } : {}) })), breadth, failed });
+} else {
+  finishLegacyPreflight();
+}
+
+function finishLegacyPreflight() {
+  if (slice) {
+    // A SLICE IS A SUBSET. It writes its record and stops here: the verdict line below is never
+    // reached in slice mode, pass or fail. Only `--aggregate` may say the list passed.
+    const indexOf = new Map(slicePlan.map((entry) => [entry.name, entry.index]));
+    for (const r of results) sliceRows.push([indexOf.get(r.name), "owned", r.status, r.status === "inconclusive" ? r.exit : 0, r.seconds ?? 0]);
+    sliceRows.sort((a, b) => a[0] - b[0]);
+    writeFileSync(argAfter("--slice-record"), JSON.stringify(sliceRecord({ slice, checkout: gitHead(), prHead: process.env.PREFLIGHT_PR_HEAD || null, attempt: runAttempt, plan: slicePlan, steps: sliceRows, remeasures: remeasureEvidence })) + "\n");
+    const owned = sliceRows.filter((row) => row[1] === "owned").length;
+    if (failed) {
+      console.error(`\nPreflight slice ${slice.index}/${slice.count} FAILED at: ${failed}.`);
+      process.exit(1);
+    }
+    console.log(`\nPreflight slice ${slice.index}/${slice.count} complete: ${owned} owned step(s) run, none failed. This is a SUBSET of the list — not a preflight verdict. The aggregate judges all ${slice.count} slices.`);
+    process.exit(0);
+  }
   if (failed) {
-    console.error(`\nPreflight slice ${slice.index}/${slice.count} FAILED at: ${failed}.`);
+    console.error(`\nPreflight FAILED at: ${failed}. Fix before pushing.`);
     process.exit(1);
   }
-  console.log(`\nPreflight slice ${slice.index}/${slice.count} complete: ${owned} owned step(s) run, none failed. This is a SUBSET of the list — not a preflight verdict. The aggregate judges all ${slice.count} slices.`);
-  process.exit(0);
-}
-if (failed) {
-  console.error(`\nPreflight FAILED at: ${failed}. Fix before pushing.`);
-  process.exit(1);
-}
-const inconclusive = results.filter((r) => r.status === "inconclusive");
-if (inconclusive.length > 0) {
-  // Owner ruling 2026-11-23 (PR #2604): an inconclusive measurement is not evidence either way, so the run is NOT
-  // PASSED and exits 3. Nothing failed; a rerun on a host that is not starved clears it.
-  console.error(`\nPreflight NOT PASSED — ${inconclusive.length} step(s) INCONCLUSIVE (nothing failed; this is not a pass — rerun on a quieter host):`);
-  for (const r of inconclusive) console.error(`  · ${r.name}\n      ${r.line}`);
-  process.exit(3);
-}
-// "Safe to push" was an overstatement, and it was believed. The sentence that used
-// to sit here said "This harness mirrors THREE of the six CI jobs; the other three
-// need external services it cannot start" — a hand-typed count in the one comment
-// block whose whole subject is a count going stale. The repo runs far more than six
-// CI jobs now; the true figures are DERIVED and printed by
-// `scripts/check-preflight-ci-parity.mjs` ("CI job coverage: …") and by the
-// `NOT covered by this harness` list below. No number is retyped here.
-// Twice now a green preflight was read as proof and the push went red anyway — once
-// on a lockfile CI could not install, once on a Docker image build. Both times the
-// header already said this. A caveat nobody reads at the moment of decision is not a
-// caveat, so it now prints WITH the verdict rather than being documented above it.
-//
-// Same rule the status file follows: never claim more than the run verified.
-// DERIVED from .github/workflows/, not hand-listed. It used to be three strings while
-// the repo ran nineteen CI jobs, so CodeQL, the level-10 audit, the emulator smoke,
-// phase-pr-evidence and the whole iOS suite were missing from the one list whose job is
-// to say what is missing. See scripts/lib/ci-jobs.mjs.
-const UNCOVERED = uncoveredLines();
-// Kept from the base lane and complementary to the line above: a step the platform
-// could not run is UNAVAILABLE, never passed. Two different honesty problems — what CI
-// covers that preflight does not, and what preflight could not execute here.
-const unavailable = results.filter((r) => r.status === "unavailable");
-// Third honesty problem, and the one this harness got wrong for longest: a proof
-// that decides for itself that it cannot run, says SKIPPED, and exits 0. It was
-// indistinguishable from a pass in every line preflight printed.
-const selfSkipped = results.filter((r) => r.status === "skipped-db");
-// Fourth and fifth: a report-only check that exits 0 having read nothing (`unverified`), or
-// having found something it does not fail on (`reported`). Both used to print a bare "ok".
-const unverified = results.filter((r) => r.status === "unverified");
-const reported = results.filter((r) => r.status === "reported");
-const remeasured = results.filter((r) => r.remeasure);
-console.log(`\nPreflight PASSED${quick ? " (quick — heavy builds skipped)" : ""} — everything it runs is green.`);
-if (remeasured.length > 0) {
-  console.log(`\n  ${remeasured.length} step(s) were INCONCLUSIVE in the run and passed on the post-run re-measure (attempt 2 of 2, identical command):`);
-  for (const r of remeasured) console.log(`    · ${r.name}\n        ${r.line}`);
-}
-if (unverified.length > 0) {
-  console.log(`\n  ${unverified.length} step(s) exited 0 WITHOUT verifying what they check — they could not read their input:`);
-  for (const r of unverified) console.log(`    · ${r.name}\n        ${r.line}`);
-  console.log("    Nothing they check was verified by this run. CI fails these on their own error.");
-}
-if (reported.length > 0) {
-  console.log(`\n  ${reported.length} step(s) REPORTED a finding and exited 0 — report-only, not a clean result:`);
-  for (const r of reported) console.log(`    · ${r.name}\n        ${r.line}`);
-}
-if (selfSkipped.length > 0) {
-  // WITH the verdict, for the same reason as the block below: the caveat has to be
-  // where the decision to push is made, not in a comment nobody opens.
-  console.log(`\n  ${selfSkipped.length} proof(s) SELF-SKIPPED — they exited 0 without running:`);
-  for (const r of selfSkipped) console.log(`    · ${r.name} (${r.env} unset)`);
-  console.log("    Nothing they prove was verified by this run.");
-  if (selfSkipped.some((r) => r.env === "DATABASE_URL")) {
-    console.log("    CI's durable-persistence job runs the DATABASE_URL ones against a real Postgres;");
-    console.log("    set DATABASE_URL to run them here.");
+  const inconclusive = results.filter((r) => r.status === "inconclusive");
+  if (inconclusive.length > 0) {
+    // Owner ruling 2026-11-23 (PR #2604): an inconclusive measurement is not evidence either way, so the run is NOT
+    // PASSED and exits 3. Nothing failed; a rerun on a host that is not starved clears it.
+    console.error(`\nPreflight NOT PASSED — ${inconclusive.length} step(s) INCONCLUSIVE (nothing failed; this is not a pass — rerun on a quieter host):`);
+    for (const r of inconclusive) console.error(`  · ${r.name}\n      ${r.line}`);
+    process.exit(3);
   }
-  if (selfSkipped.some((r) => r.env === "GITHUB_TOKEN")) {
-    console.log("    CI's validation job runs the GITHUB_TOKEN one with the workflow token; set GITHUB_TOKEN to run it here.");
+  // "Safe to push" was an overstatement, and it was believed. The sentence that used
+  // to sit here said "This harness mirrors THREE of the six CI jobs; the other three
+  // need external services it cannot start" — a hand-typed count in the one comment
+  // block whose whole subject is a count going stale. The repo runs far more than six
+  // CI jobs now; the true figures are DERIVED and printed by
+  // `scripts/check-preflight-ci-parity.mjs` ("CI job coverage: …") and by the
+  // `NOT covered by this harness` list below. No number is retyped here.
+  // Twice now a green preflight was read as proof and the push went red anyway — once
+  // on a lockfile CI could not install, once on a Docker image build. Both times the
+  // header already said this. A caveat nobody reads at the moment of decision is not a
+  // caveat, so it now prints WITH the verdict rather than being documented above it.
+  //
+  // Same rule the status file follows: never claim more than the run verified.
+  // DERIVED from .github/workflows/, not hand-listed. It used to be three strings while
+  // the repo ran nineteen CI jobs, so CodeQL, the level-10 audit, the emulator smoke,
+  // phase-pr-evidence and the whole iOS suite were missing from the one list whose job is
+  // to say what is missing. See scripts/lib/ci-jobs.mjs.
+  const UNCOVERED = uncoveredLines();
+  // Kept from the base lane and complementary to the line above: a step the platform
+  // could not run is UNAVAILABLE, never passed. Two different honesty problems — what CI
+  // covers that preflight does not, and what preflight could not execute here.
+  const unavailable = results.filter((r) => r.status === "unavailable");
+  // Third honesty problem, and the one this harness got wrong for longest: a proof
+  // that decides for itself that it cannot run, says SKIPPED, and exits 0. It was
+  // indistinguishable from a pass in every line preflight printed.
+  const selfSkipped = results.filter((r) => r.status === "skipped-db");
+  // Fourth and fifth: a report-only check that exits 0 having read nothing (`unverified`), or
+  // having found something it does not fail on (`reported`). Both used to print a bare "ok".
+  const unverified = results.filter((r) => r.status === "unverified");
+  const reported = results.filter((r) => r.status === "reported");
+  const remeasured = results.filter((r) => r.remeasure);
+  console.log(`\nPreflight PASSED${quick ? " (quick — heavy builds skipped)" : ""} — everything it runs is green.`);
+  if (remeasured.length > 0) {
+    console.log(`\n  ${remeasured.length} step(s) were INCONCLUSIVE in the run and passed on the post-run re-measure (attempt 2 of 2, identical command):`);
+    for (const r of remeasured) console.log(`    · ${r.name}\n        ${r.line}`);
   }
+  if (unverified.length > 0) {
+    console.log(`\n  ${unverified.length} step(s) exited 0 WITHOUT verifying what they check — they could not read their input:`);
+    for (const r of unverified) console.log(`    · ${r.name}\n        ${r.line}`);
+    console.log("    Nothing they check was verified by this run. CI fails these on their own error.");
+  }
+  if (reported.length > 0) {
+    console.log(`\n  ${reported.length} step(s) REPORTED a finding and exited 0 — report-only, not a clean result:`);
+    for (const r of reported) console.log(`    · ${r.name}\n        ${r.line}`);
+  }
+  if (selfSkipped.length > 0) {
+    // WITH the verdict, for the same reason as the block below: the caveat has to be
+    // where the decision to push is made, not in a comment nobody opens.
+    console.log(`\n  ${selfSkipped.length} proof(s) SELF-SKIPPED — they exited 0 without running:`);
+    for (const r of selfSkipped) console.log(`    · ${r.name} (${r.env} unset)`);
+    console.log("    Nothing they prove was verified by this run.");
+    if (selfSkipped.some((r) => r.env === "DATABASE_URL")) {
+      console.log("    CI's durable-persistence job runs the DATABASE_URL ones against a real Postgres;");
+      console.log("    set DATABASE_URL to run them here.");
+    }
+    if (selfSkipped.some((r) => r.env === "GITHUB_TOKEN")) {
+      console.log("    CI's validation job runs the GITHUB_TOKEN one with the workflow token; set GITHUB_TOKEN to run it here.");
+    }
+  }
+  if (unavailable.length > 0) {
+    // Stated WITH the verdict, not below it. "Everything it runs is green" is true
+    // and also incomplete; a reader deciding whether to trust this run needs to know
+    // which steps never ran, and that this platform CANNOT run them.
+    console.log(`\n  ${unavailable.length} step(s) did NOT run — unavailable on ${nativeExclusion.target}, not passed:`);
+    for (const r of unavailable) console.log(`    · ${r.name}`);
+    console.log(`    reason: ${nativeExclusion.reason}`);
+    console.log("    These still run in CI on linux-x64, where the binaries exist. A green here");
+    console.log("    is NOT evidence the web bundle builds.");
+  }
+  console.log("\n  NOT covered by this harness (CI runs these; a green preflight says nothing about them):");
+  for (const j of UNCOVERED) console.log(`    · ${j}`);
+  if (quick) console.log("    · the full monorepo build + browser E2E (--quick skipped them; drop --quick to include)");
+  console.log("\n  Changed a Dockerfile, a lifecycle script, or dependencies? Build the image before");
+  console.log("  pushing — `docker compose -f docker-compose.prod.yml up -d --build` — because");
+  console.log("  nothing above does.");
 }
-if (unavailable.length > 0) {
-  // Stated WITH the verdict, not below it. "Everything it runs is green" is true
-  // and also incomplete; a reader deciding whether to trust this run needs to know
-  // which steps never ran, and that this platform CANNOT run them.
-  console.log(`\n  ${unavailable.length} step(s) did NOT run — unavailable on ${nativeExclusion.target}, not passed:`);
-  for (const r of unavailable) console.log(`    · ${r.name}`);
-  console.log(`    reason: ${nativeExclusion.reason}`);
-  console.log("    These still run in CI on linux-x64, where the binaries exist. A green here");
-  console.log("    is NOT evidence the web bundle builds.");
-}
-console.log("\n  NOT covered by this harness (CI runs these; a green preflight says nothing about them):");
-for (const j of UNCOVERED) console.log(`    · ${j}`);
-if (quick) console.log("    · the full monorepo build + browser E2E (--quick skipped them; drop --quick to include)");
-console.log("\n  Changed a Dockerfile, a lifecycle script, or dependencies? Build the image before");
-console.log("  pushing — `docker compose -f docker-compose.prod.yml up -d --build` — because");
-console.log("  nothing above does.");

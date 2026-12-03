@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { scratchGitEnv, scratchGitOk } from "./scratch-git.mjs";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const historical = {
+  id: "nightly-build-agent", cron: "0 14 * * *", authorizedBy: "Owner",
+  authorizationEvidence: "Retained decision", writeScope: "Retired branch scope", escalationBoundary: "Owner",
+  heartbeatPath: null, heartbeatPathReason: "Branch evidence only", status: "retired",
+  retiredAt: "2026-09-02T21:47Z", retiredBy: "Owner", retiredReason: "The replacement lane handles the ordinary review process.",
+  retiredEvidence: { repositoryUrl: "https://github.com/DanFashauer/SignalGrid-Review-Hub.git", branchGlob: "claude/build-agent-*" },
+};
+
+function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSync("ran-local", "1")',
+  breadthProof = true } = {}) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "gitlab-native-preflight-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const relative of ["scripts/mac", "docs/agent", "bin"]) mkdirSync(join(dir, relative), { recursive: true });
+  cpSync(join(root, "scripts/lib"), join(dir, "scripts/lib"), { recursive: true });
+  for (const relative of ["scripts/check-gitlab-review-context.mjs", "scripts/check-scheduled-routines.mjs",
+    "scripts/mac/host-verification-lock.sh", "scripts/mac/ci-host-verification.sh"]) {
+    cpSync(join(root, relative), join(dir, relative));
+  }
+  const ownLockDir = realpathSync(mkdtempSync(join(tmpdir(), "gitlab-native-preflight-lock-")));
+  t.after(() => rmSync(ownLockDir, { recursive: true, force: true }));
+  const source = readFileSync(join(root, "scripts/preflight.mjs"), "utf8");
+  const start = source.indexOf("const STEPS = ["), end = source.indexOf("\n];", start);
+  assert(start >= 0 && end > start);
+  const steps = [
+    { name: "ordinary checkout proof", cmd: ["node", "-e", stepBody] },
+    { name: "Scheduled routines (every always-on lane declared, authorized, scoped, evidenced)",
+      cmd: ["node", "scripts/check-scheduled-routines.mjs"] },
+  ];
+  // Use production parsing, admission, the step loop and result logic. Limit
+  // the fixture commands and use an owned reservation and fake pnpm only here.
+  const plan = source.slice(0, start) + "const STEPS = " + JSON.stringify(steps) + ";" + source.slice(end + 3);
+  writeFileSync(join(dir, "scripts/preflight.mjs"),
+    plan.replace("ensureCloudQualificationLease()", "ensureCloudQualificationLease({lockPath: "
+      + JSON.stringify(join(ownLockDir, "lease")) + "})"));
+  writeFileSync(join(dir, "bin/pnpm"), '#!/bin/sh\n[ "$*" = "run verify:breadth" ] || exit 41\nprintf 1 > ran-breadth\n'
+    + (breadthProof ? 'printf "%s\\n" "Breadth lane PASSED — 1 breadth proofs green (fixture)."\n' : ""), { mode: 0o700 });
+  writeFileSync(join(dir, ".gitignore"), "ran-local\nran-breadth\n/scripts/playwright-report/\n");
+  writeFileSync(join(dir, "package.json"), '{"type":"module"}\n');
+  writeFileSync(join(dir, "docs/agent/org-roster.json"), "{}\n");
+  writeFileSync(join(dir, "docs/agent/scheduled-routines.json"), JSON.stringify({
+    transcribedFrom: "Fixture", routines: [sourceOverride ?? historical],
+  }));
+  const git = (...args) => scratchGitOk(dir, args);
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-qm", "OWN review base and runner");
+  const base = git("rev-parse", "HEAD");
+  const wrapper = join(dir, "invoke.mjs");
+  writeFileSync(wrapper, [
+    'import { runGitLabNativePreflight } from "./scripts/lib/gitlab-native-preflight.mjs";',
+    'import { writeFileSync, existsSync } from "node:fs";',
+    'const script = JSON.parse(process.argv[2]);',
+    'let calls = 0;',
+    'const outcome = await runGitLabNativePreflight({ expected: script.expected, original: script.original, get(request) {',
+    '  calls++;',
+    '  if (request.method !== "GET" || request.redirect !== "error") throw Error("not an exact read");',
+    '  const response = script.replies[request.url];',
+    '  if (!response) throw Error("unregistered route");',
+    '  const data = structuredClone(response.data);',
+    '  if (script.moveAfterLocal && existsSync("ran-local") && data.protected) data.commit.id = "f".repeat(40);',
+    '  if (script.dirtyAfterBreadth && existsSync("ran-breadth")) writeFileSync("package.json", "changed");',
+    '  return { status: 200, url: request.url, body: JSON.stringify(data), ...response.pagination };',
+    '} });',
+    'console.log(JSON.stringify({outcome,calls}));',
+  ].join("\n"));
+  git("add", "invoke.mjs");
+  git("commit", "-qm", "OWN selected head");
+  const head = git("rev-parse", "HEAD");
+  const url = "https://gitlab.com/fixture/review-hub", api = "https://gitlab.com/api/v4/projects/101";
+  const ref = "refs/merge-requests/7/head", sourceBranch = "codex/fixture", targetBranch = "SignalGrid_Alpha";
+  const project = { id: 101, web_url: url, path_with_namespace: "fixture/review-hub", visibility: "private",
+    only_allow_merge_if_pipeline_succeeds: true, only_allow_merge_if_all_discussions_are_resolved: true, allow_merge_on_skipped_pipeline: false };
+  const sourceTip = { name: sourceBranch, commit: { id: head } };
+  const targetTip = { name: targetBranch, commit: { id: base }, protected: true };
+  const mr = { iid: 7, project_id: 101, source_project_id: 101, target_project_id: 101, web_url: url + "/-/merge_requests/7",
+    source_branch: sourceBranch, target_branch: targetBranch, sha: head, diff_refs: { head_sha: head, base_sha: base },
+    state: "opened", draft: true, work_in_progress: true, has_conflicts: false, head_pipeline: { id: 201, sha: head, status: "success" } };
+  const pipeline = { id: 201, project_id: 101, sha: head, ref, source: "merge_request_event",
+    status: "success", web_url: url + "/-/pipelines/201" };
+  const jobs = ["review-hub-smoke", "review-hub-validation"].map((name, index) => ({
+    id: 301 + index, name, stage: "test", status: "success", allow_failure: false, commit: { id: head },
+    pipeline: { id: 201, project_id: 101, sha: head, ref }, web_url: url + "/-/jobs/" + (301 + index),
+  }));
+  const retained = { attemptId: "c".repeat(32), unit: "pass:4", lane: "cloud-final", head, claimSha: "d".repeat(40),
+    policySha256: "e".repeat(64), executorRefSha256: "f".repeat(64) };
+  const expected = { projectId: 101, repositoryUrl: url, mergeRequestIid: 7, sourceBranch, targetBranch, headSha: head, targetSha: base,
+    pipelineId: 201, pipelineRef: ref, pipelineSource: "merge_request_event",
+    requiredJobs: jobs.map(({ id, name, stage }) => ({ id, name, stage })), original: retained };
+  const records = { project, mergeRequest: mr, sourceBranch: sourceTip, targetBranch: targetTip, pipeline, jobs };
+  const original = { ...retained, submitted: true,
+    resultSha256: createHash("sha256").update(JSON.stringify(records)).digest("hex"),
+    parentTerminal: { status: 0, signal: null, spawnError: null, ownedChildrenJoined: true, resultRef: "1".repeat(64) } };
+  const replies = {
+    [api]: { data: project }, [api + "/merge_requests/7"]: { data: mr },
+    [api + "/repository/branches/codex%2Ffixture"]: { data: sourceTip },
+    [api + "/repository/branches/SignalGrid_Alpha"]: { data: targetTip }, [api + "/pipelines/201"]: { data: pipeline },
+    [api + "/pipelines/201/jobs?per_page=100&page=1&include_retried=false"]: { data: jobs, pagination: {
+      pagination: { page: 1, nextPage: null, total: jobs.length },
+    } },
+  };
+  const run = (changes = {}, extraEnv = {}) => {
+    const result = spawnSync(process.execPath, [wrapper, JSON.stringify({ expected, original, replies, ...changes })], {
+      cwd: dir, env: scratchGitEnv({ PATH: join(dir, "bin") + ":" + process.env.PATH, ...extraEnv }),
+      encoding: "utf8", timeout: 35_000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    return { ...JSON.parse(result.stdout.trimEnd().split("\n").at(-1)), stdout: result.stdout };
+  };
+  return { run, git, dir, base, head, localRan: () => existsSync(join(dir, "ran-local")),
+    breadthRan: () => existsSync(join(dir, "ran-breadth")) };
+}
+
+test("the GitLab full local runner has an evidence-only entry independent of CLI env flags", async () => {
+  let module;
+  try { module = await import("./gitlab-native-preflight.mjs"); } catch (error) {
+    if (error.code !== "ERR_MODULE_NOT_FOUND" || !error.url?.endsWith("/gitlab-native-preflight.mjs")) throw error;
+  }
+  assert.equal(typeof module?.runGitLabNativePreflight, "function", "missing the GitLab full local preflight entry");
+});
+
+test("exact hosted and local evidence executes the actual plan and breadth while preserving the historical gap", t => {
+  const f = fixture(t);
+  const { outcome, calls, stdout } = f.run();
+  assert.equal(outcome.status, "review_checks_completed", JSON.stringify(outcome));
+  assert.equal(outcome.authority, false);
+  assert.equal(outcome.legacyGitHubRetirement, "unresolved");
+  assert.deepEqual(outcome.evidence.scheduledRegistry.outstandingAudits, ["nightly-build-agent"]);
+  assert.equal(outcome.evidence.checkout.headSha, f.head);
+  assert.equal(outcome.evidence.checkout.targetSha, f.base);
+  assert.equal(outcome.evidence.checks.length, 2);
+  assert.equal(outcome.evidence.breadth.status, "ok");
+  assert.ok(calls >= 18);
+  assert.ok(f.localRan());
+  assert.ok(f.breadthRan());
+  assert.doesNotMatch(stdout, /Preflight PASSED/);
+});
+
+test("no local command starts without the exact hosted original or on a dirty checkout", t => {
+  const f = fixture(t);
+  const originalMissing = f.run({ original: null }, { GITLAB_CI: "true", CI_MERGE_REQUEST_EVENT_TYPE: "detached" });
+  assert.equal(originalMissing.outcome.status, "held");
+  assert.equal(originalMissing.calls, 0);
+  const unverified = f.run({ original: null });
+  assert.equal(unverified.outcome.status, "held");
+  writeFileSync(join(f.dir, "package.json"), "changed");
+  const dirty = f.run();
+  assert.equal(dirty.outcome.status, "held");
+  assert.equal(dirty.outcome.reasonCode, "checkout_unverified");
+  assert.equal(f.localRan(), false);
+  assert.equal(f.breadthRan(), false);
+});
+
+test("a target that moves during local verification withholds exact qualification", t => {
+  const f = fixture(t);
+  const { outcome } = f.run({ moveAfterLocal: true });
+  assert.equal(outcome.status, "held");
+  assert.equal(outcome.reasonCode, "hosted_evidence_changed");
+  assert.equal(outcome.authority, false);
+  assert.ok(f.localRan());
+  assert.ok(f.breadthRan());
+});
+
+test("the final hosted reader cannot change the checkout after its local observation", t => {
+  const f = fixture(t);
+  const { outcome } = f.run({ dirtyAfterBreadth: true });
+  assert.ok(f.breadthRan());
+  assert.equal(outcome.status, "held");
+  assert.equal(outcome.reasonCode, "checkout_changed");
+});
+
+test("a breadth command that exits successfully without proof remains unverified", t => {
+  const f = fixture(t, { breadthProof: false });
+  const { outcome } = f.run();
+  assert.ok(f.breadthRan());
+  assert.equal(outcome.status, "incomplete");
+  assert.equal(outcome.evidence.breadth.status, "unverified");
+});
+
+test("native mode rejects a real scheduled registry defect and leaves later breadth unrun", t => {
+  const f = fixture(t, { sourceOverride: { ...historical, authorizedBy: "" } });
+  const { outcome, stdout } = f.run();
+  assert.equal(outcome.status, "failed");
+  assert.match(outcome.evidence.failedStep, /^Scheduled routines/);
+  assert.equal(outcome.evidence.scheduledRegistry, null);
+  assert.equal(f.breadthRan(), false);
+  assert.doesNotMatch(stdout, /Preflight PASSED/);
+});

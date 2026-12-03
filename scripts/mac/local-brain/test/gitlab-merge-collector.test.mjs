@@ -280,3 +280,181 @@ test("a change to project merge protections during collection refuses the curren
   assert.equal(result.records, null);
   assert.equal(f.calls.at(-1), API);
 });
+
+function retainedQualificationFixture() {
+  const f = fixture();
+  f.mr.draft = true;
+  f.mr.work_in_progress = true;
+  f.mr.detailed_merge_status = "draft_status";
+  f.mr.diff_refs.base_sha = "8".repeat(40);
+  f.mr.diff_refs.start_sha = BASE;
+  const prior = collectReviewHub(f);
+  assert.equal(prior.status, "collected");
+  assert.deepEqual(prior.requiredJobs, f.expected.requiredJobs);
+  const original = {
+    ...f.expected.original, submitted: true, resultSha256: sha256(JSON.stringify(prior.records)),
+    parentTerminal: { status: 0, signal: null, spawnError: null, ownedChildrenJoined: true, resultRef: "1".repeat(64) },
+  };
+  assert.equal(inspectGitLabMergeEvidence(prior.records, f.expected, original).reasonCode, "merge_request_not_ready",
+    "the landing inspector must continue to hold the draft");
+  f.calls.length = 0;
+  return { ...f, original };
+}
+
+test("native qualification can observe the exact closed draft jobs without requiring landing readiness", () => {
+  const f = retainedQualificationFixture();
+  assert.equal(typeof mergeCollector.collectGitLabReviewHubQualificationEvidence, "function");
+  const result = mergeCollector.collectGitLabReviewHubQualificationEvidence({ expected: f.expected, original: f.original, get: f.get });
+  const { original, ...expected } = f.expected;
+  assert.deepEqual(result, {
+    schema: "signalgrid-gitlab-native-qualification/v1",
+    status: "observed", reasonCode: null, evidenceOnly: true, authority: false,
+    evidence: { ...expected, diffBaseSha: f.mr.diff_refs.base_sha,
+      originalAttemptId: original.attemptId, originalResultSha256: f.original.resultSha256,
+      originalResultRef: f.original.parentTerminal.resultRef },
+  });
+  assert.ok(Object.isFrozen(result.evidence));
+  assert.ok(Object.isFrozen(result.evidence.requiredJobs));
+  assert.ok(f.calls.includes(f.jobsPage(2)), "the positive must cross the complete paged native job inventory");
+});
+
+function qualify(f, overrides = {}) {
+  return mergeCollector.collectGitLabReviewHubQualificationEvidence({
+    expected: f.expected, original: f.original, get: f.get, ...overrides,
+  });
+}
+
+function assertQualificationHeld(result, reasonCode) {
+  assert.deepEqual(result, {
+    schema: "signalgrid-gitlab-native-qualification/v1", status: "held", reasonCode,
+    evidenceOnly: true, authority: false, evidence: null,
+  });
+}
+
+test("qualification refuses an absent or unjoined original before contacting the selected reader", () => {
+  const f = retainedQualificationFixture();
+  assertQualificationHeld(qualify(f, { original: null }), "original_result_missing");
+  assertQualificationHeld(qualify(f, {
+    original: { ...f.original, parentTerminal: { ...f.original.parentTerminal, ownedChildrenJoined: false } },
+  }), "original_terminal_or_closure_unknown");
+  assertQualificationHeld(qualify(f, {
+    original: { ...f.original, parentTerminal: { ...f.original.parentTerminal, status: 1 } },
+  }), "original_not_successful");
+  assert.deepEqual(f.calls, []);
+});
+
+test("qualification rejects mismatched, empty or invented retained job selection", () => {
+  const f = retainedQualificationFixture();
+  assertQualificationHeld(qualify(f, { expected: { ...f.expected, requiredJobs: [] } }), "expected_binding_invalid");
+  const oneInventedJob = { ...f.expected.requiredJobs[1], id: 303 };
+  assertQualificationHeld(qualify(f, {
+    expected: { ...f.expected, requiredJobs: [f.expected.requiredJobs[0], oneInventedJob] },
+  }), "required_jobs_binding_mismatch");
+});
+
+test("a registered GET cannot replace the independently retained result digest while collecting records", () => {
+  const f = retainedQualificationFixture();
+  f.mr.title = "updated fixture title";
+  const changed = collectReviewHub(f);
+  const newDigest = sha256(JSON.stringify(changed.records));
+  assert.notEqual(newDigest, f.original.resultSha256);
+  delete f.mr.title;
+  const get = f.get;
+  const result = qualify(f, { get(request) {
+    f.mr.title = "updated fixture title";
+    f.original.resultSha256 = newDigest;
+    return get(request);
+  } });
+  assertQualificationHeld(result, "original_result_digest_mismatch");
+});
+
+for (const [name,change,code] of [
+  ["fork MR source project", f => { f.mr.source_project_id = 102; }, "source_binding_mismatch"],
+  ["missing branch protection", f => { f.targetBranch.protected = false; }, "source_binding_mismatch"],
+  ["optional validation job", f => { f.validation.allow_failure = true; }, "required_job_policy_mismatch"],
+  ["empty job inventory", f => {
+    f.replies.set(f.jobsPage(1), { data: [], pagination: { page: 1, nextPage: null, total: 0 } });
+  }, "required_jobs_missing"],
+  ["an unavailable terminal job page", f => { delete f.replies.get(f.jobsPage(2)).pagination; }, "job_inventory_incomplete"],
+]) test(`native qualification holds for ${name}`, () => {
+  const f = retainedQualificationFixture();
+  change(f);
+  assertQualificationHeld(qualify(f), code);
+});
+
+for (const [name,change] of [
+  ["current protected target", f => { f.targetBranch.commit.id = "9".repeat(40); }],
+  ["current source head", f => {
+    f.replies.get(API + "/repository/branches/codex%2Ffixture").data.commit.id = "9".repeat(40);
+  }],
+  ["current git diff base", f => { f.mr.diff_refs.base_sha = "9".repeat(40); }],
+]) test(`native qualification refuses ${name} moving during the read`, () => {
+  const f = retainedQualificationFixture();
+  assertQualificationHeld(qualify(f, { get(request) {
+    if (request.url === f.jobsPage(2)) change(f);
+    return f.get(request);
+  } }), "source_moved");
+});
+
+function retainCurrentRecords(f) {
+  const collected = collectReviewHub(f);
+  assert.equal(collected.status, "collected");
+  return { ...f.original, resultSha256: sha256(JSON.stringify(collected.records)) };
+}
+
+test("a successfully retained read of a failed pipeline job does not qualify the job", () => {
+  const f = retainedQualificationFixture();
+  f.validation.status = "failed";
+  assertQualificationHeld(qualify(f, { original: retainCurrentRecords(f) }), "required_job_not_successful");
+});
+
+test("a completed original still needs an actual private project and observed diff base", () => {
+  const f = retainedQualificationFixture();
+  f.project.visibility = "public";
+  assertQualificationHeld(qualify(f, { original: retainCurrentRecords(f) }), "project_visibility_unverified");
+  f.project.visibility = "private";
+  delete f.mr.diff_refs.base_sha;
+  assertQualificationHeld(qualify(f, { original: retainCurrentRecords(f) }), "diff_base_unverified");
+});
+
+test("a web pipeline and author-provided authority flags cannot create native qualification", () => {
+  const f = retainedQualificationFixture();
+  assertQualificationHeld(qualify(f, { expected: {
+    ...f.expected, pipelineSource: "web", pipelineRef: f.expected.sourceBranch,
+  } }), "selection_invalid");
+  assertQualificationHeld(qualify(f, { authority: true }), "selection_invalid");
+  assert.deepEqual(f.calls, []);
+});
+
+for (const [label,collect] of [
+  ["generic merge", (f, get) => f.collect(get)],
+  ["Review Hub delivery", (f, get) => collectReviewHub({ ...f, get })],
+]) test(`legacy ${label} collection retains its diff-base behavior`, () => {
+  const f = fixture();
+  f.mr.diff_refs.base_sha = BASE;
+  const get = f.get;
+  const moving = request => {
+    if (request.url === f.jobsPage(2)) f.mr.diff_refs.base_sha = "8".repeat(40);
+    return get(request);
+  };
+  const result = collect(f, moving);
+  assert.equal(result.status, "collected");
+});
+
+test("qualification cannot use a privately visible final project after an initial public observation", () => {
+  const f = retainedQualificationFixture();
+  f.project.visibility = "public";
+  assertQualificationHeld(qualify(f, { get(request) {
+    if (request.url === f.jobsPage(2)) f.project.visibility = "private";
+    return f.get(request);
+  } }), "project_visibility_unverified");
+  assert.deepEqual(f.calls, [API]);
+});
+
+test("qualification withholds an exact source when final private project visibility is lost", () => {
+  const f = retainedQualificationFixture();
+  assertQualificationHeld(qualify(f, { get(request) {
+    if (request.url === f.jobsPage(2)) f.project.visibility = "public";
+    return f.get(request);
+  } }), "project_visibility_unverified");
+});

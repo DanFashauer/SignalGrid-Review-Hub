@@ -14,7 +14,9 @@
  */
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual, types } from "node:util";
-import { isGitLabMergeReadSelection } from "./gitlab-merge-evidence.mjs";
+import {
+  inspectGitLabQualificationRecords, inspectGitLabRetainedOriginal, isGitLabMergeReadSelection,
+} from "./gitlab-merge-evidence.mjs";
 import { observeGitLabPipelineReadback } from "./gitlab-pipeline-readback.mjs";
 
 const JOBS_PER_PAGE = 100;
@@ -53,8 +55,10 @@ function validSource(expected, project, mr, source, target) {
     && target?.name === targetBranch && target.protected === true && target.commit?.id === targetSha;
 }
 
-function mrState(mr) {
-  return [mr.state, mr.draft, mr.work_in_progress, mr.has_conflicts, mr.detailed_merge_status, mr.head_pipeline];
+function mrState(mr, qualificationOnly) {
+  const state = [mr.state, mr.draft, mr.work_in_progress, mr.has_conflicts, mr.detailed_merge_status, mr.head_pipeline];
+  if (qualificationOnly) state.push(mr.diff_refs?.base_sha, mr.diff_refs?.start_sha);
+  return state;
 }
 
 function reviewHubMergeChecks(project) {
@@ -97,7 +101,7 @@ function evidenceReader(get, reads) {
   };
 }
 
-function collectReadback(expected, get, reviewHubDelivery) {
+function collectReadback(expected, get, reviewHubDelivery, qualificationOnly = false) {
   const reads = [];
   const inventory = [];
   let diagnostic = null;
@@ -121,7 +125,10 @@ function collectReadback(expected, get, reviewHubDelivery) {
   for (const url of [api, mrUrl, sourceUrl, targetUrl]) {
     const response = read(url);
     if (response.outcome !== "received") return report(readFailure(response));
-    if (reviewHubDelivery && url === api && !reviewHubMergeChecks(response.value)) return report("project_merge_policy_unverified");
+    if (url === api) {
+      if (reviewHubDelivery && !reviewHubMergeChecks(response.value)) return report("project_merge_policy_unverified");
+      if (qualificationOnly && response.value?.visibility !== "private") return report("project_visibility_unverified");
+    }
     metadata.push(response.value);
   }
   const [project, firstMR, firstSource, firstTarget] = metadata;
@@ -189,7 +196,9 @@ function collectReadback(expected, get, reviewHubDelivery) {
   }
   const [sourceBranch, targetBranch, mergeRequest, currentProject = project] = current;
   if (reviewHubDelivery && !reviewHubMergeChecks(currentProject)) return report("project_merge_policy_unverified");
-  if (!validSource(selection, currentProject, mergeRequest, sourceBranch, targetBranch) || !isDeepStrictEqual(mrState(firstMR), mrState(mergeRequest))) {
+  if (qualificationOnly && currentProject?.visibility !== "private") return report("project_visibility_unverified");
+  if (!validSource(selection, currentProject, mergeRequest, sourceBranch, targetBranch)
+    || !isDeepStrictEqual(mrState(firstMR, qualificationOnly), mrState(mergeRequest, qualificationOnly))) {
     return report("source_moved");
   }
   if (!reviewHubDelivery && selection.requiredJobs === undefined) {
@@ -212,6 +221,45 @@ export function collectGitLabReviewHubDeliveryReadback(expected, get) {
   return collectReadback(expected, get, true);
 }
 
+
+/**
+ * A registered read-only caller supplies the authenticated transport and an
+ * independently retained completed original. This packet only binds current
+ * GitLab facts for local qualification. Review and release remain separate.
+ */
+export function collectGitLabReviewHubQualificationEvidence(options) {
+  const report = (reasonCode, evidence = null) => Object.freeze({
+    schema: "signalgrid-gitlab-native-qualification/v1",
+    status: evidence === null ? "held" : "observed",
+    reasonCode, evidenceOnly: true, authority: false, evidence,
+  });
+  if (!dataFields(options, ["expected", "original", "get"]) || typeof options.get !== "function"
+    || types.isProxy(options.get)) return report("selection_invalid");
+  const { expected, original, get } = options;
+  const originalProblem = inspectGitLabRetainedOriginal(original, expected);
+  if (originalProblem) return report(originalProblem.reasonCode);
+
+  // The live reader must never be able to supply or overwrite the retained
+  // terminal or its selected bindings while gathering current records.
+  const retained = structuredClone(original);
+  const { original: originalBinding, requiredJobs, ...selected } = structuredClone(expected);
+  const current = collectReadback(selected, get, true, true);
+  if (current.status !== "collected") return report(current.status);
+  if (!isDeepStrictEqual(current.requiredJobs, requiredJobs)) return report("required_jobs_binding_mismatch");
+
+  const inspected = inspectGitLabQualificationRecords(current.records,
+    { ...selected, requiredJobs, original: originalBinding }, retained);
+  if (inspected.status !== "consistent") return report(inspected.reasonCode);
+
+  return report(null, Object.freeze({
+    ...selected,
+    diffBaseSha: current.records.mergeRequest.diff_refs.base_sha,
+    requiredJobs: Object.freeze(requiredJobs.map(job => Object.freeze(job))),
+    originalAttemptId: retained.attemptId,
+    originalResultSha256: retained.resultSha256,
+    originalResultRef: retained.parentTerminal.resultRef,
+  }));
+}
 
 const DRAFT_TARGET = "SignalGrid_Alpha";
 const DRAFT_SELECTION_FIELDS = ["projectId", "repositoryUrl", "issueIid", "targetSha", "headSha",

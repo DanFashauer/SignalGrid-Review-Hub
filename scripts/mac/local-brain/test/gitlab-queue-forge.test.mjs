@@ -178,6 +178,15 @@ test('a slot binds the exact task, pinned source and brand even with an unchange
   assert.equal(f.calls.some(([name]) => name === 'createCommit'), false);
 });
 
+test('an unread selected base reports a held claim before first issuance', () => {
+  const { f, forge } = seededFixture();
+  f.transform = (name, request, row) => name === 'readCommit' && request.sha === H ? null : row;
+  const result = claim({ tasks: [TASK], lane: 'mac-brain', expectedBase: H, forge, now: f.now() });
+  assert.equal(result.ok, false);
+  assert.equal(result.reasonCode, 'route_base_unverified');
+  assert.equal(f.calls.some(([name]) => name === 'createCommit'), false);
+});
+
 test('a competing first writer does not overwrite a moved seed or create another branch', () => {
   const { f, ref, forge, take } = seededFixture();
   f.beforeWrite = () => f.refs.set(ref, H);

@@ -120,6 +120,27 @@ for (const change of [j=>delete j.finished_at,j=>j.finished_at='not-time',j=>j.f
   test('success requires an actual non-reversed execution interval',async()=>{
     const f=fixture();change(f.routes.get(jobsPath(501)).data[0]);await assert.rejects(f.collect(),/execution interval/);
   });
+test('successful jobs refuse calendar rollover and the unknown timezone offset', async () => {
+  for (const [field, value] of [
+    ['finished_at', '2026-12-32T01:00:00Z'],
+    ['finished_at', '2027-02-29T01:00:00Z'],
+    ['started_at', '2026-12-03T00:00:00-00:00'],
+  ]) {
+    const f = fixture();
+    f.routes.get(jobsPath(501)).data[0][field] = value;
+    await assert.rejects(f.collect(), /execution interval/);
+  }
+});
+test('valid explicit offsets are compared as instants and the original values are kept', async () => {
+  const f = fixture();
+  const job = f.routes.get(jobsPath(501)).data[0];
+  job.started_at = '2026-12-03T01:00:00+01:00';
+  job.finished_at = '2026-12-02T20:00:00-05:00';
+  const collected = await f.collect();
+  assert.equal(collected.pipelines[0].jobs[0].started_at, job.started_at);
+  assert.equal(collected.pipelines[0].jobs[0].finished_at, job.finished_at);
+  assert.equal(observeGitLabLiveness(collected, NOW).state, 'alive');
+});
 test('full job pagination is consumed before finding a successful sweep',async()=>{
   const f=fixture(),e=f.routes.get(jobsPath(501));
   const remaining=e.data.splice(2);

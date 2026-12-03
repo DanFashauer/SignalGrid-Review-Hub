@@ -1,6 +1,7 @@
 // Read-only CI observations for the owner-selected canonical GitLab project.
 // These are liveness/streak gates, never merge, claim or publication authority.
 import { clockVerdictsBlock } from "./clock-gate-scope.mjs";
+import { isGitLabTimestamp } from "./gitlab-timestamp.mjs";
 export const PROJECT_PATH = 'DanFashauer/signalgrid-review-hub';
 export const MAINLINE = 'SignalGrid_Alpha';
 export const SWEEP_PREFIX = 'Daily mutation sweep';
@@ -13,7 +14,7 @@ const id = x => Number.isSafeInteger(x) && x > 0;
 const credential = x => typeof x === 'string' && x.length > 0 && x.length <= 4096 && !/[\x00-\x20\x7f]/.test(x);
 const sha = x => typeof x === 'string' && /^(?!0{40}$)[0-9a-f]{40}$/.test(x);
 const label = x => typeof x === 'string' && x.length > 0 && x.length <= 512 && x === x.trim() && !/[\x00-\x1f\x7f]/.test(x);
-const instant = x => typeof x === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(x) && Number.isFinite(Date.parse(x));
+const timestampMs = value => isGitLabTimestamp(value) ? Date.parse(value) : null;
 const refuse = message => { throw new Error(message); };
 const isCi = env => Boolean(env.CI || env.GITLAB_CI || env.GITHUB_ACTIONS);
 const detailUrl = (type, value) => ORIGIN + '/' + PROJECT_PATH + '/-/' + type + '/' + value;
@@ -97,9 +98,12 @@ export async function collectGitLabCi({ token, fetchImpl = globalThis.fetch, lim
           job.commit?.id !== p.sha || job.pipeline?.id !== p.id || job.pipeline?.project_id !== project.id ||
           job.pipeline?.sha !== p.sha || job.pipeline?.ref !== MAINLINE)
           refuse('GitLab job identity/state binding failed');
-        if (job.status === 'success' && (!instant(job.started_at) || !instant(job.finished_at) ||
-          Date.parse(job.finished_at) < Date.parse(job.started_at)))
-          refuse('GitLab successful job lacks a valid execution interval');
+        if (job.status === 'success') {
+          const started = timestampMs(job.started_at);
+          const finished = timestampMs(job.finished_at);
+          if (!Number.isFinite(started) || !Number.isFinite(finished) || finished < started)
+            refuse('GitLab successful job lacks a valid execution interval');
+        }
         jobIds.add(job.id); jobs.push(job);
       }
       if (next === '') { complete = true; break; }
@@ -126,7 +130,7 @@ export function observeGitLabLiveness(snapshot, nowMs) {
     completeObserved = true;
     if (sweep.some(job => job.status !== 'success' || job.allow_failure !== false)) continue;
     for (const j of sweep) {
-      const completed = Date.parse(j.finished_at);
+      const completed = timestampMs(j.finished_at);
       if (!Number.isFinite(completed) || completed > nowMs) refuse('GitLab sweep completion time is unverified or in the future');
       if (!newest || completed > newest.completed) newest = { completed, jobId: j.id, pipelineId: p.id, sha: p.sha };
     }

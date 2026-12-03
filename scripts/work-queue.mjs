@@ -521,7 +521,12 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
     if (route !== undefined && (r.sha !== null || route.binding.taskSha256 !== hash(JSON.stringify(t)))) {
       return { ok: false, why: "route continuation must be initialized in a new claim for the exact bound task" };
     }
-    if (expectedBase !== undefined || r.appendTree === undefined) base ??= forge.mainline();
+    if (expectedBase !== undefined || r.appendTree === undefined) {
+      try { base ??= forge.mainline(); }
+      catch {
+        return { ok: false, reasonCode: "route_base_unverified", why: "could not verify the selected queue base before claiming" };
+      }
+    }
     if (expectedBase !== undefined && expectedBase !== base.sha) {
       return { ok: false, reasonCode: "route_base_changed", why: "the queue base advanced after route planning" };
     }

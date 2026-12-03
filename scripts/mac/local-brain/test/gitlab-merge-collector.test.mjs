@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import { collectGitLabMergeReadback } from "../../../lib/gitlab-merge-collector.mjs";
+import { inspectGitLabMergeEvidence } from "../../../lib/gitlab-merge-evidence.mjs";
+
+const URL = "https://gitlab.com/fixture/review-hub";
+const HEAD = "a".repeat(40);
+const BASE = "b".repeat(40);
+const API = "https://gitlab.com/api/v4/projects/101";
+const ref = "refs/merge-requests/7/head";
+const sha256 = value => createHash("sha256").update(value).digest("hex");
+
+function fixture() {
+  const expected = {
+    projectId: 101, repositoryUrl: URL, mergeRequestIid: 7, sourceBranch: "codex/fixture", targetBranch: "SignalGrid_Alpha",
+    headSha: HEAD, targetSha: BASE, pipelineId: 201, pipelineRef: ref, pipelineSource: "merge_request_event",
+    requiredJobs: [{ id: 301, name: "review-hub-smoke", stage: "test" }, { id: 302, name: "review-hub-validation", stage: "test" }],
+    original: { attemptId: "c".repeat(32), unit: "pass:4", lane: "cloud-final", head: HEAD,
+      claimSha: "d".repeat(40), policySha256: "e".repeat(64), executorRefSha256: "f".repeat(64) },
+  };
+  const pipeline = { id: 201, project_id: 101, sha: HEAD, ref, source: "merge_request_event",
+    status: "success", web_url: URL + "/-/pipelines/201" };
+  const mr = {
+    iid: 7, project_id: 101, source_project_id: 101, target_project_id: 101, web_url: URL + "/-/merge_requests/7",
+    source_branch: expected.sourceBranch, target_branch: expected.targetBranch, sha: HEAD, diff_refs: { head_sha: HEAD },
+    state: "opened", draft: false, has_conflicts: false, detailed_merge_status: "mergeable",
+    head_pipeline: { id: 201, sha: HEAD, status: "success" },
+  };
+  const makeJob = (id, name, extra = {}) => ({
+    id, name, stage: "test", status: "success", allow_failure: false, commit: { id: HEAD },
+    pipeline: { id: 201, project_id: 101, sha: HEAD, ref }, web_url: URL + "/-/jobs/" + id, ...extra,
+  });
+  const smoke = makeJob(301, "review-hub-smoke");
+  const validation = makeJob(302, "review-hub-validation");
+  const optional = makeJob(303, "optional-diagnostics", { allow_failure: true, status: "failed" });
+  const firstPage = [optional, ...Array.from({ length: 98 }, (_, i) => makeJob(400 + i, "optional-" + i)), smoke];
+  const project = { id: 101, web_url: URL, path_with_namespace: "fixture/review-hub", visibility: "private" };
+  const sourceBranch = { name: expected.sourceBranch, commit: { id: HEAD } };
+  const targetBranch = { name: expected.targetBranch, commit: { id: BASE }, protected: true };
+  const jobsPage = page => API + "/pipelines/201/jobs?per_page=100&page=" + page + "&include_retried=false";
+  const replies = new Map([
+    [API, { data: project }],
+    [API + "/merge_requests/7", { data: mr }],
+    [API + "/repository/branches/codex%2Ffixture", { data: sourceBranch }],
+    [API + "/repository/branches/SignalGrid_Alpha", { data: targetBranch }],
+    [API + "/pipelines/201", { data: pipeline }],
+    [jobsPage(1), { data: firstPage, pagination: { page: 1, nextPage: 2, total: 101 } }],
+    [jobsPage(2), { data: [validation], pagination: { page: 2, nextPage: null, total: 101 } }],
+  ]);
+  const calls = [];
+  const get = request => {
+    assert.deepEqual(request, { method: "GET", url: request.url, redirect: "error" });
+    calls.push(request.url);
+    const reply = replies.get(request.url);
+    assert.ok(reply, "only the selected endpoint may be read");
+    return { status: reply.status === undefined ? 200 : reply.status, url: reply.url ?? request.url,
+      body: JSON.stringify(reply.data), ...(Object.hasOwn(reply, "pagination") ? { pagination: reply.pagination } : {}) };
+  };
+  const collect = (read = get) => {
+    const { original, ...selection } = expected;
+    return collectGitLabMergeReadback(selection, read);
+  };
+  return { expected, mr, pipeline, project, targetBranch, optional, validation, smoke, calls, get, collect, replies, jobsPage };
+}
+
+test("a complete inventory retains raw reads and supplies only the pinned jobs to the untouched verifier", () => {
+  const f = fixture();
+  const r = f.collect();
+  assert.equal(r.status, "collected");
+  assert.equal(r.authority, false);
+  assert.equal(r.diagnostic.classification, "jobs_not_successful", "the optional job's failure remains visible");
+  assert.deepEqual(r.records.jobs.map(j => j.id), [301, 302]);
+  assert.equal(r.inventory.length, 101);
+  assert.deepEqual(r.reads.filter(x => x.pagination).map(x => x.pagination.page), [1, 2]);
+  assert.equal(r.reads.find(x => x.url === f.jobsPage(1)).body, JSON.stringify(f.replies.get(f.jobsPage(1)).data));
+  assert.equal(f.calls.at(-1), API + "/merge_requests/7");
+  assert.equal(inspectGitLabMergeEvidence(r.records, f.expected).status, "unknown", "collection cannot issue its own custody receipt");
+  const original = { ...f.expected.original, submitted: true, resultSha256: sha256(JSON.stringify(r.records)),
+    parentTerminal: { status: 0, signal: null, spawnError: null, ownedChildrenJoined: true, resultRef: "1".repeat(64) } };
+  assert.equal(inspectGitLabMergeEvidence(r.records, f.expected, original).status, "consistent");
+});
+
+test("the zero-job result remains diagnostic and cannot produce merge records", () => {
+  const f = fixture();
+  Object.assign(f.pipeline, { status: "failed", started_at: null });
+  f.replies.set(f.jobsPage(1), { data: [], pagination: { page: 1, nextPage: null, total: 0 } });
+  const r = f.collect();
+  assert.equal(r.diagnostic.classification, "pre_job_failure_observed");
+  assert.equal(r.status, "required_jobs_missing");
+  assert.equal(r.records, null);
+});
+
+for (const [name, change, code] of [
+  ["missing next-page evidence", f => { delete f.replies.get(f.jobsPage(2)).pagination; }, "job_inventory_incomplete"],
+  ["skipped page", f => { f.replies.get(f.jobsPage(1)).pagination.nextPage = 3; }, "job_inventory_incomplete"],
+  ["false terminal", f => { f.replies.get(f.jobsPage(1)).pagination.nextPage = null; }, "job_inventory_incomplete"],
+  ["short nonterminal page", f => { f.replies.get(f.jobsPage(1)).data.shift(); for (const n of [1, 2]) f.replies.get(f.jobsPage(n)).pagination.total = 100; }, "job_inventory_incomplete"],
+  ["changed total", f => { f.replies.get(f.jobsPage(2)).pagination.total = 102; }, "job_inventory_incomplete"],
+  ["malformed page items", f => { f.replies.get(f.jobsPage(2)).data = { message: "rate limited" }; }, "jobs_payload_invalid"],
+  ["job duplicated across pages", f => { f.replies.get(f.jobsPage(1)).data[0] = f.validation; }, "jobs_payload_ambiguous"],
+  ["foreign job pipeline", f => { f.validation.pipeline.id = 999; }, "job_binding_mismatch"],
+  ["same-named runner result with different ID", f => { f.optional.name = f.smoke.name; }, "required_jobs_ambiguous"],
+  ["protected target moved", f => { f.targetBranch.commit.id = "9".repeat(40); }, "source_binding_mismatch"],
+  ["project identity differs", f => { f.project.id = 999; }, "source_binding_mismatch"],
+  ["different pipeline revision", f => { f.pipeline.sha = "9".repeat(40); }, "pipeline_binding_mismatch"],
+  ["same revision but different MR head pipeline", f => { f.mr.head_pipeline.id = 299; }, "source_binding_mismatch"],
+  ["credential refused on a later page", f => { Object.assign(f.replies.get(f.jobsPage(2)), { status: 403, data: { message: "Forbidden" } }); }, "api_access_denied"],
+  ["HTTP 200 from a different URL", f => { f.replies.get(f.jobsPage(2)).url = f.jobsPage(1); }, "api_read_unverified"],
+]) test(name + " never yields merge records", () => {
+  const f = fixture();
+  change(f);
+  const result = f.collect();
+  assert.equal(result.status, code);
+  assert.equal(result.records, null);
+  assert.equal(result.authority, false);
+});
+
+test("a moved merge request during jobs collection refuses a mixed snapshot", () => {
+  const f = fixture();
+  const result = f.collect(request => {
+    if (request.url === f.jobsPage(2)) f.mr.head_pipeline.id = 299;
+    return f.get(request);
+  });
+  assert.equal(result.status, "source_moved");
+  assert.equal(result.records, null);
+});
+
+test("a native connector can retain an unexposed HTTP status", () => {
+  const f = fixture();
+  f.replies.get(API + "/pipelines/201").status = null;
+  const r = f.collect();
+  assert.equal(r.status, "collected");
+  assert.equal(r.diagnostic.httpStatus.pipeline, null);
+  assert.equal(r.authority, false);
+});
+
+test("invalid selection causes no transport effect", () => {
+  const f = fixture();
+  f.expected.pipelineRef = "refs/merge-requests/8/head";
+  assert.equal(f.collect().status, "selection_invalid");
+  assert.deepEqual(f.calls, []);
+});
+
+test("first discovery needs neither job IDs nor an original claim and never produces merge records", () => {
+  const f = fixture();
+  const { original, requiredJobs, ...selection } = f.expected;
+  const result = collectGitLabMergeReadback(selection, f.get);
+  assert.equal(result.status, "inventory_collected");
+  assert.equal(result.inventory.length, 101);
+  assert.equal(result.records, null);
+  assert.equal(result.authority, false);
+});
+
+test("a pre-job failure can be diagnosed without inventing required job IDs", () => {
+  const f = fixture();
+  const { original, requiredJobs, ...selection } = f.expected;
+  Object.assign(f.pipeline, { status: "failed", started_at: null });
+  f.replies.set(f.jobsPage(1), { data: [], pagination: { page: 1, nextPage: null, total: 0 } });
+  const result = collectGitLabMergeReadback(selection, f.get);
+  assert.equal(result.status, "pre_job_failure_observed");
+  assert.equal(result.records, null);
+  assert.deepEqual(result.inventory, []);
+});
+
+test("losing target protection during the jobs scan invalidates the result", () => {
+  const f = fixture();
+  const result = f.collect(request => {
+    if (request.url === f.jobsPage(2)) f.targetBranch.protected = false;
+    return f.get(request);
+  });
+  assert.equal(result.status, "source_moved");
+  assert.equal(result.records, null);
+});
+
+test("a page cap with more jobs to read does not count as completion", () => {
+  const f = fixture();
+  const result = f.collect(request => {
+    if (!request.url.includes("/jobs?")) return f.get(request);
+    const page = Number(new globalThis.URL(request.url).searchParams.get("page"));
+    const data = Array.from({ length: 100 }, (_, n) => ({ ...f.smoke, id: 1000 + (page - 1) * 100 + n }));
+    f.replies.set(request.url, { data, pagination: { page, nextPage: page + 1, total: null } });
+    return f.get(request);
+  });
+  assert.equal(result.status, "job_inventory_incomplete");
+  assert.equal(result.records, null);
+  assert.equal(f.calls.filter(url => url.includes("/jobs?")).length, 20);
+});
+
+test("an asynchronous read rejection is contained and cannot yield evidence", () => {
+  const f = fixture();
+  const result = f.collect(() => Promise.reject(new Error("original transport secret")));
+  assert.equal(result.status, "api_read_unverified");
+  assert.equal(result.records, null);
+  assert.deepEqual(result.reads, []);
+});

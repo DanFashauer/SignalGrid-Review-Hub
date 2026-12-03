@@ -42,8 +42,9 @@ const exact = (v, keys) => object(v) && Object.keys(v).length === keys.length &&
 const originalKeys = ["attemptId", "unit", "lane", "head", "claimSha", "policySha256", "executorRefSha256"];
 const terminalKeys = ["status", "signal", "spawnError", "ownedChildrenJoined", "resultRef"];
 const recordKeys = ["project", "mergeRequest", "sourceBranch", "targetBranch", "pipeline", "jobs"];
-const expectedKeys = ["projectId", "repositoryUrl", "mergeRequestIid", "sourceBranch", "targetBranch", "headSha", "targetSha",
-  "pipelineId", "pipelineSource", "pipelineRef", "requiredJobs", "original"];
+const bindingKeys = ["projectId", "repositoryUrl", "mergeRequestIid", "sourceBranch", "targetBranch", "headSha", "targetSha",
+  "pipelineId", "pipelineSource", "pipelineRef"];
+const readKeys = [...bindingKeys, "requiredJobs"];
 const active = new Set(["created", "waiting_for_resource", "preparing", "waiting_for_callback", "pending", "running", "canceling", "scheduled"]);
 const unverified = ["record authenticity and freshness", "required-check policy and complete job inventory",
   "independent review, local full preflight and breadth", "merge permission and immediate expected-tip currentness"];
@@ -73,20 +74,33 @@ function jsonData(value, ancestors = new Set(), depth = 0) {
   } finally { ancestors.delete(value); }
 }
 
-function validExpected(e) {
-  if (!exact(e, expectedKeys) || !positiveId(e.projectId) || !positiveId(e.mergeRequestIid) || !positiveId(e.pipelineId)
+function validReadSelection(e) {
+  if ((!exact(e, bindingKeys) && !exact(e, readKeys))
+    || !positiveId(e.projectId) || !positiveId(e.mergeRequestIid) || !positiveId(e.pipelineId)
     || !sha(e.headSha) || !sha(e.targetSha)
     || ![e.sourceBranch, e.targetBranch, e.pipelineRef].every(text) || e.sourceBranch === e.targetBranch
     || !["web", "merge_request_event"].includes(e.pipelineSource)
     || (e.pipelineSource === "web" ? e.pipelineRef !== e.sourceBranch
       : e.pipelineRef !== `refs/merge-requests/${e.mergeRequestIid}/head`)
     || typeof e.repositoryUrl !== "string" || !/^https:\/\/gitlab\.com(?:\/[\w][\w.-]*){2,}$/.test(e.repositoryUrl)
-    || e.repositoryUrl.includes("..") || /[\r\n\u2028\u2029]/.test(e.repositoryUrl)
-    || !Array.isArray(e.requiredJobs) || e.requiredJobs.length === 0
+    || e.repositoryUrl.includes("..") || /[\r\n\u2028\u2029]/.test(e.repositoryUrl)) return false;
+  if (!Object.hasOwn(e, "requiredJobs")) return true;
+  if (!Array.isArray(e.requiredJobs) || e.requiredJobs.length === 0
     || !e.requiredJobs.every((j) => exact(j, ["id", "name", "stage"]) && positiveId(j.id) && text(j.name) && text(j.stage))
     || new Set(e.requiredJobs.map((j) => j.id)).size !== e.requiredJobs.length
     || new Set(e.requiredJobs.map((j) => `${j.stage}\0${j.name}`)).size !== e.requiredJobs.length) return false;
-  const o = e.original;
+  return true;
+}
+
+/** Read-only selection before a qualified producer has supplied a terminal receipt. */
+export function isGitLabMergeReadSelection(expected) {
+  return jsonData(expected) && validReadSelection(expected);
+}
+
+function validExpected(expected) {
+  if (!exact(expected, [...readKeys, "original"])) return false;
+  const { original: o, ...e } = expected;
+  if (!validReadSelection(e)) return false;
   return exact(o, originalKeys) && typeof o.attemptId === "string" && /^[0-9a-f]{32}$/.test(o.attemptId)
     && ["decision", "pass:1", "pass:2", "pass:3", "pass:4"].includes(o.unit) && text(o.lane)
     && o.head === e.headSha && sha(o.claimSha) && digest(o.policySha256) && digest(o.executorRefSha256);
@@ -112,9 +126,13 @@ function inspectOriginal(original, records, expected) {
   return null;
 }
 
+function isGitLabMergeEvidenceSelection(expected) {
+  return jsonData(expected) && validExpected(expected);
+}
+
 /** Returns supplied-record consistency ONLY; authority is false in every result. */
 export function inspectGitLabMergeEvidence(records, expected, original = null) {
-  if (!jsonData(expected) || !validExpected(expected)) return refused("expected_binding_invalid");
+  if (!isGitLabMergeEvidenceSelection(expected)) return refused("expected_binding_invalid");
   if (records === null || records === undefined) return unknown("records_missing");
   if (!jsonData(records) || !object(records)) return refused("records_not_json_data");
   if (!recordKeys.every((key) => Object.hasOwn(records, key) && records[key] !== null)) return unknown("record_missing");

@@ -15,6 +15,7 @@ const credential = x => typeof x === 'string' && x.length > 0 && x.length <= 409
 const sha = x => typeof x === 'string' && /^(?!0{40}$)[0-9a-f]{40}$/.test(x);
 const label = x => typeof x === 'string' && x.length > 0 && x.length <= 512 && x === x.trim() && !/[\x00-\x1f\x7f]/.test(x);
 const timestampMs = value => isGitLabTimestamp(value) ? Date.parse(value) : null;
+const nanosecondsBelowMillisecond = value => Number((/\.(\d+)/.exec(value)?.[1] ?? '').padEnd(9, '0').slice(3));
 const refuse = message => { throw new Error(message); };
 const isCi = env => Boolean(env.CI || env.GITLAB_CI || env.GITHUB_ACTIONS);
 const detailUrl = (type, value) => ORIGIN + '/' + PROJECT_PATH + '/-/' + type + '/' + value;
@@ -101,7 +102,8 @@ export async function collectGitLabCi({ token, fetchImpl = globalThis.fetch, lim
         if (job.status === 'success') {
           const started = timestampMs(job.started_at);
           const finished = timestampMs(job.finished_at);
-          if (!Number.isFinite(started) || !Number.isFinite(finished) || finished < started)
+          if (!Number.isFinite(started) || !Number.isFinite(finished) || finished < started
+            || (finished === started && nanosecondsBelowMillisecond(job.finished_at) < nanosecondsBelowMillisecond(job.started_at)))
             refuse('GitLab successful job lacks a valid execution interval');
         }
         jobIds.add(job.id); jobs.push(job);

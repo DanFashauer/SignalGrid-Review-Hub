@@ -141,6 +141,15 @@ test('valid explicit offsets are compared as instants and the original values ar
   assert.equal(collected.pipelines[0].jobs[0].finished_at, job.finished_at);
   assert.equal(observeGitLabLiveness(collected, NOW).state, 'alive');
 });
+test('execution cannot finish early within its starting millisecond', async () => {
+  const f = fixture();
+  const job = f.routes.get(jobsPath(501)).data[0];
+  job.started_at = '2026-12-03T01:00:00.123900001+01:00';
+  job.finished_at = '2026-12-03T00:00:00.123900000Z';
+  await assert.rejects(f.collect(), /execution interval/);
+  job.finished_at = '2026-12-03T00:00:00.123900001Z';
+  assert.equal((await f.collect()).pipelines[0].jobs[0].finished_at, job.finished_at);
+});
 test('full job pagination is consumed before finding a successful sweep',async()=>{
   const f=fixture(),e=f.routes.get(jobsPath(501));
   const remaining=e.data.splice(2);

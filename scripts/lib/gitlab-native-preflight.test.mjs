@@ -169,22 +169,24 @@ function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSy
       ...changes,
     });
   };
-  const runWithHistory = ({ red = false } = {}) => {
+  const runWithHistory = ({ red = false, tips = [base, base, base] } = {}) => {
     const list = data => ({ data, pagination: { pagination: { page: 1, nextPage: null, total: data.length } } });
-    const all = [89, 88, 87].map(id => ({ id, project_id: 101, sha: base, ref: targetBranch, source: "schedule",
-      status: red ? "failed" : "success" }));
+    const all = tips.map((sha, index) => ({ id: 89 - index, project_id: 101, sha, ref: targetBranch,
+      source: "schedule", status: red ? "failed" : "success" }));
     const listing = api + "/pipelines?ref=SignalGrid_Alpha&order_by=id&sort=desc&per_page=100&page=1";
     const history = { [api]: { data: project }, [api + "/repository/branches/SignalGrid_Alpha"]: { data: targetTip },
       [listing]: list(all), [listing + "&source=schedule"]: list(all) };
+    const now = Date.now();
     for (const pipeline of all) {
       const { id, project_id, sha, ref } = pipeline;
       const path = api + "/pipelines/" + id;
+      const finished = now - (90 - id) * 30_000;
       history[path] = { data: pipeline };
       history[path + "/jobs?include_retried=true&per_page=100&page=1"] = list([1, 2, 3, 4].map(shard => ({
         id: id * 10 + shard, name: `Daily mutation sweep ${shard}/4`,
-        status: red && shard === 1 ? "failed" : "success", allow_failure: false, commit: { id: base },
+        status: red && shard === 1 ? "failed" : "success", allow_failure: false, commit: { id: sha },
         pipeline: { id, project_id, sha, ref },
-        started_at: new Date(Date.now() - 60_000).toISOString(), finished_at: new Date(Date.now() - 30_000).toISOString(),
+        started_at: new Date(finished - 30_000).toISOString(), finished_at: new Date(finished).toISOString(),
       })));
     }
     return run({ history });
@@ -343,6 +345,29 @@ test("separately selected protected mainline readback satisfies both real native
   assert.deepEqual(outcome.evidence.mainline.streaks, { jobs: 4, red: 0, unknown: 0 });
   assert(Object.values(Object.groupBy(historyReads, url => url)).every(list => list.length === 2));
   assert(f.localRan() && f.breadthRan());
+});
+
+for (const origin of ["an old Alpha tip", "the MR head"]) {
+  test(`a green sweep at ${origin} cannot qualify the selected protected tip`, t => {
+    const f = fixture(t, { mainlineObservers: true, protectedMainline: true });
+    const sha = origin === "the MR head" ? f.head : "2".repeat(40);
+    const { outcome } = f.runWithHistory({ tips: [sha] });
+    assert.equal(outcome.evidence.mainline.liveness.state, "alive");
+    assert.equal(outcome.evidence.mainline.liveness.sha, sha);
+    assert.equal(outcome.status, "incomplete", JSON.stringify(outcome));
+    assert.equal(outcome.reasonCode, "local_checks_incomplete");
+    assert.deepEqual(outcome.evidence.checks.slice(2).map(row => row.status), ["unverified", "ok"]);
+  });
+}
+
+test("a newer historical sweep does not mask a green sweep at the selected protected tip", t => {
+  const f = fixture(t, { mainlineObservers: true, protectedMainline: true });
+  const historicalSha = "2".repeat(40);
+  const { outcome } = f.runWithHistory({ tips: [historicalSha, f.base] });
+  assert.equal(outcome.status, "review_checks_completed", JSON.stringify(outcome));
+  assert.equal(outcome.evidence.mainline.liveness.sha, historicalSha);
+  assert.equal(outcome.evidence.mainline.exactTipLiveness?.state, "alive");
+  assert.equal(outcome.evidence.mainline.exactTipLiveness.sha, f.base);
 });
 
 test("a verified dark sweep and red streak keep both native rows from passing", t => {

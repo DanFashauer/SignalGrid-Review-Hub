@@ -117,9 +117,10 @@ export async function runGitLabNativePreflight(options = {}) {
         });
         if (mainline.status !== "observed") return null;
         if (observation === "liveness") {
-          const state = mainline.liveness.state;
+          const state = mainline.exactTipLiveness.state;
           if (state === "alive") return { status: "ok" };
-          return { status: state === "dark" ? "reported" : "unverified", line: "GitLab mutation-sweep liveness " + state };
+          return { status: state === "dark" ? "reported" : "unverified",
+            line: "GitLab mutation-sweep liveness at the selected protected tip is " + state };
         }
         const { jobs, unknown, red } = mainline.streaks;
         if (!jobs || unknown) return { status: "unverified", line: "GitLab mainline historical verdicts are incomplete" };

@@ -232,12 +232,15 @@ export async function observeGitLabProtectedMainline(options = {}) {
     const nowMs = now();
     if (!Number.isSafeInteger(nowMs) || nowMs < 0) refuse(phase);
     const liveness = Object.freeze(observeGitLabLiveness(scheduled, nowMs));
+    const exactTipLiveness = Object.freeze(observeGitLabLiveness({
+      ...scheduled, pipelines: scheduled.pipelines.filter(pipeline => pipeline.sha === subject.targetSha),
+    }, nowMs));
     const rows = observeGitLabStreaks(general);
     const streaks = Object.freeze({ jobs: rows.length, red: rows.filter(row => row.streak).length,
       unknown: rows.filter(row => row.unknown !== null).length });
     return Object.freeze({ schema, status: 'observed', reasonCode: null, subject, observedAt: new Date(nowMs).toISOString(),
       readbackSha256: digest(JSON.stringify([...records].map(([path, value]) => [path, value.sha256]))),
-      liveness, streaks, evidenceOnly: true, authority: false });
+      liveness, exactTipLiveness, streaks, evidenceOnly: true, authority: false });
   } catch {
     return held(phase);
   }

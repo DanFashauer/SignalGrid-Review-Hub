@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { tmpdir } from "node:os";
 import { refName, validTaskId } from "../work-queue.mjs";
+import { isGitLabSeededClaimRef } from "./gitlab-queue-forge.mjs";
 
 const projectPath = /^https:\/\/gitlab\.com((?:\/[\w][\w.-]*){2,})$/;
 const oid = /^(?!0{40}$)[0-9a-f]{40}$/;
@@ -61,9 +62,11 @@ export function readGitLabGitHeads(options = {}) {
  * its provenance, and this reader never grants admission or writes refs.
  */
 export function readGitLabGitClaim(options = {}) {
-  const { taskId } = options;
-  if (!validTaskId(taskId)) return unverified("invalid_selection");
-  const ref = `refs/${refName(taskId)}`;
+  const { taskId, seededRef } = options;
+  if (!validTaskId(taskId) || (seededRef !== undefined && !isGitLabSeededClaimRef(seededRef, taskId))) {
+    return unverified("invalid_selection");
+  }
+  const ref = seededRef ?? `refs/${refName(taskId)}`;
   const result = readSelectedGitRefs(options, [ref], "incomplete_claim");
   if (!result.ok) return result;
   return { ok: true, ref, sha: result.refs.get(ref) };

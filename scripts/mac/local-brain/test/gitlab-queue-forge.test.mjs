@@ -86,6 +86,147 @@ function fixture(base = 'main') {
 }
 const own = (f, forge, result, taskId = TASK.id) => ({ forge, taskId, lane: 'mac-brain', token: result.token, now: f.now() });
 
+function seededFixture() {
+  const f = fixture('SignalGrid_Alpha'), sha = 'c'.repeat(40), tree = 'd'.repeat(40);
+  const digest = value => createHash('sha256').update(value).digest('hex');
+  const manifest = {
+    schema: 'signalgrid-claim-slot-reference/v1', project: PROJECT, namespace: 'signalgrid-claim-slots',
+    generation: 'g1', workId: TASK.id, attemptId: 'fixture-first-attempt', sourceSha: H, state: 'vacant',
+  };
+  const raw = Buffer.from(JSON.stringify(manifest));
+  const slot = { namespace: manifest.namespace, generation: manifest.generation, workId: TASK.id,
+    attemptId: manifest.attemptId, sourceSha: H, seedSha: sha, seedTree: tree, manifestSha256: digest(raw),
+    taskSha256: digest(JSON.stringify(TASK)), historySha256: 'e'.repeat(64), writerId: 'fixture-writer' };
+  const ref = `refs/heads/${slot.namespace}/${slot.generation}/${refName(TASK.id).split('/').at(-1)}`;
+  const legacyRef = `refs/${refName(TASK.id)}`;
+  f.refs.set(ref, sha);
+  f.commits.set(sha, { sha, tree, parents: [], message: 'initialize claim slot',
+    date: '2001-01-01T00:00:00Z', clock: 'client' });
+  f.parentTreeOnly = true;
+  f.primitives.observeClaimSlot = request => {
+    f.calls.push(['observeClaimSlot', structuredClone(request)]);
+    const branch = { status: 200, ref, sha: f.refs.get(ref), protected: true };
+    const evidence = {
+      project: PROJECT, status: 200, visibility: 'private', branchBefore: { ...branch }, branchAfter: { ...branch },
+      manifest: { status: 200, commitSha: sha, path: 'claim-slot.json', raw: Buffer.from(raw) },
+      policy: { complete: true, ref, allEffectiveMatchingRules: [{ allowForcePush: false, writerIds: [slot.writerId] }] },
+      history: { state: 'fresh', digest: slot.historySha256, workId: TASK.id, attemptId: slot.attemptId, legacyRef, ref },
+    };
+    return f.changeEvidence?.(evidence, request) ?? evidence;
+  };
+  const forge = implementation.createGitLabQueueForge({ project: PROJECT, base: 'SignalGrid_Alpha', primitives: f.primitives, seededSlot: slot });
+  const take = (task = TASK) => claim({ tasks: [task], lane: 'mac-brain', token: 'fixture-token', forge, now: f.now() });
+  return { f, sha, tree, ref, legacyRef, slot, forge, take };
+}
+
+test('a verified seed advances by one expected-tip update and the ordinary holder takes over', () => {
+  const { f, sha, tree, ref, legacyRef, forge, take } = seededFixture();
+  const before = readQueue([TASK], forge, f.now())[0];
+  assert.equal(before.slotState, 'vacant');
+  assert.equal(before.claimSha, sha);
+  assert.equal(before.claimedAt, null);
+  const first = take();
+  assert.equal(first.ok, true);
+  assert.equal(f.refs.get(ref), first.claimSha);
+  assert.equal(f.refs.has(legacyRef), false);
+  assert.deepEqual(f.commits.get(first.claimSha).parents, [sha]);
+  assert.equal(f.commits.get(first.claimSha).tree, tree);
+  assert.deepEqual(f.calls.filter(([name]) => name === 'compareAndSwapRef').map(([, request]) => request.expectedSha), [sha]);
+  assert.equal(f.calls.some(([name]) => name === 'createRef'), false);
+  assert.equal(take().ok, false);
+  assert.equal(move({ ...own(f, forge, first), state: 'built' }).ok, true);
+  assert.equal(readQueue([TASK], forge, f.now())[0].slotState, undefined);
+});
+
+test('an unavailable, changed or unqualified seed never reaches commit creation', () => {
+  const changes = [
+    evidence => ({ ...evidence, visibility: 'public' }),
+    evidence => ({ ...evidence, branchAfter: { ...evidence.branchAfter, sha: H } }),
+    evidence => ({ ...evidence, branchBefore: { ...evidence.branchBefore, protected: false } }),
+    evidence => ({ ...evidence, manifest: { ...evidence.manifest, raw: Buffer.from('{}') } }),
+    evidence => ({ ...evidence, history: { ...evidence.history, state: 'unknown' } }),
+    evidence => ({ ...evidence, history: { ...evidence.history, attemptId: 'different' } }),
+    evidence => ({ ...evidence, policy: { ...evidence.policy, complete: false } }),
+    evidence => ({ ...evidence, policy: { ...evidence.policy, allEffectiveMatchingRules: [
+      ...evidence.policy.allEffectiveMatchingRules, { allowForcePush: false, writerIds: ['another-writer'] },
+    ] } }),
+    evidence => ({ ...evidence, policy: { ...evidence.policy, allEffectiveMatchingRules: [
+      { allowForcePush: true, writerIds: [] }, ...evidence.policy.allEffectiveMatchingRules,
+    ] } }),
+  ];
+  for (const change of changes) {
+    const { f, take } = seededFixture();
+    f.changeEvidence = change;
+    assert.equal(take().ok, false);
+    assert.equal(f.calls.some(([name]) => name === 'createCommit'), false);
+  }
+  const { f, ref, take } = seededFixture();
+  f.refs.delete(ref);
+  assert.equal(take().ok, false);
+  assert.equal(f.calls.some(([name]) => ['createCommit', 'createRef'].includes(name)), false);
+});
+
+test('a slot binds the exact task, pinned source and brand even with an unchanged seed', () => {
+  const { f, take, forge, sha } = seededFixture();
+  const genuine = forge.read(refName(TASK.id));
+  const imitation = { ...forge, read: () => genuine };
+  assert.equal(readQueue([TASK], imitation, f.now())[0].held, true);
+  assert.equal(take({ ...TASK, priority: 5 }).ok, false);
+  assert.equal(take({ ...TASK, id: 'gitlab-issue:101:8' }).ok, false);
+  f.refs.set('refs/heads/SignalGrid_Alpha', sha);
+  assert.equal(take().ok, false);
+  assert.equal(f.calls.some(([name]) => name === 'createCommit'), false);
+});
+
+test('a competing first writer does not overwrite a moved seed or create another branch', () => {
+  const { f, ref, forge, take } = seededFixture();
+  f.beforeWrite = () => f.refs.set(ref, H);
+  assert.equal(take().ok, false);
+  assert.equal(f.refs.get(ref), H);
+  assert.equal(take().ok, false);
+  assert.equal(f.calls.filter(([name]) => name === 'createCommit').length, 1);
+  assert.throws(() => forge.createRef(refName(TASK.id), H));
+  assert.equal(f.calls.some(([name]) => name === 'createRef'), false);
+});
+
+test('a lost first update response settles only the exact original or holds an unread outcome', () => {
+  for (const loseRead of [false, true]) {
+    const { f, ref, sha, take } = seededFixture();
+    f.loseWrite = true;
+    f.loseRead = loseRead;
+    assert.equal(take().ok, !loseRead);
+    const applied = f.refs.get(ref);
+    assert.notEqual(applied, sha);
+    assert.equal(take().ok, false);
+    f.fault = null;
+    f.refs.set(ref, sha);
+    assert.equal(take().ok, false);
+    assert.equal(f.calls.filter(([name]) => name === 'createCommit').length, 1);
+  }
+});
+
+test('a failed first commit issuance is held, even while the branch still points at the seed', () => {
+  const { f, ref, sha, take } = seededFixture();
+  f.fault = 'createCommit';
+  assert.equal(take().ok, false);
+  f.fault = null;
+  assert.equal(take().ok, false);
+  assert.equal(f.calls.filter(([name]) => name === 'createCommit').length, 1);
+  assert.equal(f.refs.get(ref), sha);
+});
+
+test('an advanced tip with an unrelated claim lineage cannot borrow the selected seed tree', () => {
+  const { f, ref, sha, tree, take, forge } = seededFixture();
+  const completed = take();
+  assert.equal(completed.ok, true);
+  const foreign = 'f'.repeat(40);
+  f.commits.set(foreign, { ...f.commits.get(completed.claimSha), sha: foreign, tree, parents: [H] });
+  f.refs.set(ref, foreign);
+  assert.equal(readQueue([TASK], forge, f.now()), null);
+  f.refs.set(ref, sha);
+  assert.equal(take().ok, false);
+});
+
 test('ordinary Git claim pushes require the advertised old tip and a direct child', () => {
   const root = mkdtempSync(join(tmpdir(), 'sg-claim-push-'));
   try {
@@ -141,6 +282,43 @@ fi
     assert.equal(tip(), second);
     assert.notEqual(send(second, third, { rewind: first }).status, 0, 'receive-pack checks the old tip after the hook');
     assert.equal(tip(), first, 'the concurrent fixture update remains intact');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the managed Git hook updates an initialized slot only from its advertised exact tip', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sg-seeded-claim-push-'));
+  try {
+    const repo = join(root, 'source'), remote = join(root, 'origin.git'), bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\n[ "$*" = "install --frozen-lockfile --lockfile-only" ]\n', { mode: 0o700 });
+    scratchGitOk(root, ['init', '-q', repo]);
+    scratchGitOk(root, ['init', '--bare', '-q', remote]);
+    const commit = title => {
+      scratchGitOk(repo, ['commit', '-q', '--allow-empty', '-m', title]);
+      return scratchGitOk(repo, ['rev-parse', 'HEAD']);
+    };
+    const ancestor = commit('prior history'), seed = commit('empty claim slot'), next = commit('first claim');
+    const key = refName(TASK.id).split('/').at(-1);
+    const ref = `refs/heads/signalgrid-claim-slots/g1/${key}`;
+    const zero = '0'.repeat(40);
+    const hooks = fileURLToPath(new URL('../../../../.githooks/', import.meta.url));
+    const send = (expected, desired, target = ref) => scratchGit(repo, ['-c', `core.hooksPath=${hooks}`,
+      'push', '--porcelain', '--', remote, `${desired}:${target}`], { env: {
+      PATH: [bin, process.env.PATH].join(delimiter), TMPDIR: root,
+      SG_QUEUE_CLAIM_PUSH_EXPECTED: `${target} ${expected} ${desired}`,
+      SG_QUEUE_CLAIM_PUSH_REMOTE: remote,
+    } });
+    const tip = () => scratchGit(remote, ['rev-parse', '--verify', ref]).stdout.trim();
+    const provisionFixture = () => scratchGitOk(repo, ['push', '--', remote, `${seed}:${ref}`]);
+    assert.notEqual(send(zero, seed).status, 0, 'the claim writer cannot initialize a slot');
+    assert.notEqual(send(seed, next).status, 0, 'an unobserved seed is not vacancy');
+    provisionFixture();
+    assert.equal(send(seed, next).status, 0, 'one existing seeded slot can advance');
+    assert.equal(tip(), next);
+    scratchGitOk(remote, ['update-ref', ref, ancestor, next]);
+    assert.notEqual(send(seed, next).status, 0, 'an ordinary fast-forward from the wrong ancestor must fail');
+    assert.equal(tip(), ancestor);
+    assert.notEqual(send(zero, seed, 'refs/heads/another/' + key).status, 0);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

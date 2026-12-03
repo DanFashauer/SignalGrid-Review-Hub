@@ -7,6 +7,7 @@
  * canonical pre-push hook, exact destination and prior object, one non-force raw
  * SHA refspec, bounded output and normal process closure. This module does not
  * qualify a transport, establish commit/server-clock provenance or grant a run.
+ * A registered seeded writer may supply its already selected physical claim ref.
  *
  * Both primitives are synchronous. A thrown/lost push response is settled only
  * by a fresh independent advertisement of our candidate. Missing/hidden refs,
@@ -14,6 +15,7 @@
  */
 import { types } from 'node:util';
 import { refName, validTaskId } from '../work-queue.mjs';
+import { isGitLabSeededClaimRef } from './gitlab-queue-forge.mjs';
 
 const oid = value => typeof value === 'string' && value.length === 40 && /^(?!0{40}$)[0-9a-f]{40}$/.test(value);
 const unknown = reason => ({ ok: false, reason });
@@ -25,12 +27,13 @@ function synchronous(value) {
   return typeof value?.then !== 'function';
 }
 
-export function appendGitLabGitClaim({ projectUrl, taskId, expectedSha, sha, readClaim, pushExactTip } = {}) {
+export function appendGitLabGitClaim({ projectUrl, taskId, expectedSha, sha, readClaim, pushExactTip, seededRef } = {}) {
   const project = typeof projectUrl === 'string' && /^https:\/\/gitlab\.com(?:\/[\w][\w.-]*){2,}$/.exec(projectUrl);
   if (!project || project[0] !== projectUrl || projectUrl.includes('..') || !validTaskId(taskId)
+    || (seededRef !== undefined && !isGitLabSeededClaimRef(seededRef, taskId))
     || !oid(expectedSha) || !oid(sha) || sha === expectedSha
     || typeof readClaim !== 'function' || typeof pushExactTip !== 'function') return unknown('invalid_selection');
-  const ref = `refs/${refName(taskId)}`;
+  const ref = seededRef ?? `refs/${refName(taskId)}`;
   const selection = Object.freeze({ projectUrl, taskId });
   function readTip() {
     try {

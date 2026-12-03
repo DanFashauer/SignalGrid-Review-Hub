@@ -37,13 +37,20 @@ if [ -n "$managed_claim_push" ]; then
     exit 1
   }
   claim_ref_pattern='^refs/queue/claims/([0-9a-f]{2}){1,120}$'
+  seeded_ref_pattern='^refs/heads/signalgrid-claim-slots/[a-z0-9][a-z0-9-]{0,63}/([0-9a-f]{2}){1,120}$'
   claim_oid_pattern='^[0-9a-f]{40}$'
   absent_oid='0000000000000000000000000000000000000000'
   IFS=' ' read -r claim_ref expected_old claim_new extra <<< "${SG_QUEUE_CLAIM_PUSH_EXPECTED:-}" || reject_claim_push
-  if ! [[ "$claim_ref" =~ $claim_ref_pattern && "$expected_old" =~ $claim_oid_pattern && "$claim_new" =~ $claim_oid_pattern ]] ||
+  if ! [[ "$claim_ref" =~ $claim_ref_pattern || "$claim_ref" =~ $seeded_ref_pattern ]] ||
+     ! [[ "$expected_old" =~ $claim_oid_pattern && "$claim_new" =~ $claim_oid_pattern ]] ||
      [ "$claim_new" = "$absent_oid" ] || [ "$claim_new" = "$expected_old" ] ||
      [ "${SG_QUEUE_CLAIM_PUSH_EXPECTED:-}" != "$claim_ref $expected_old $claim_new" ] ||
      [ -z "${SG_QUEUE_CLAIM_PUSH_REMOTE:-}" ] || [ "${2:-}" != "$SG_QUEUE_CLAIM_PUSH_REMOTE" ]; then
+    reject_claim_push
+  fi
+  # This writer only appends to a provisioned branch. A missing or hidden seed
+  # must not turn into creation, even if the destination would allow it.
+  if [[ "$claim_ref" =~ $seeded_ref_pattern ]] && [ "$expected_old" = "$absent_oid" ]; then
     reject_claim_push
   fi
 

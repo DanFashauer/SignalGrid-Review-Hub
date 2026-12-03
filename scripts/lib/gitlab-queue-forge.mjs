@@ -32,13 +32,28 @@
  * new object, separated by spaces; zero old object for creation) and
  * SG_QUEUE_CLAIM_PUSH_REMOTE (exact destination). The writer must establish
  * that this hook ran and verify the actual GitLab ref update and readback.
+ *
+ * A seededSlot selects one existing, private, protected branch for one new
+ * work ID and exact source/task. It replaces createRef with observeClaimSlot.
+ * The observer supplies project/visibility, matching branch reads around the
+ * pinned seed manifest, complete effective protection, and the retained
+ * fresh-work disposition for both the legacy and selected refs. Production
+ * custody, administrative changes and unresolved originals across processes
+ * must be checked by the admitted native driver. This adapter is update-only
+ * and does not provision a slot, establish credentials or qualify a driver.
  */
+import { createHash } from 'node:crypto';
 import { types } from "node:util";
 import { isGitLabTimestamp } from './gitlab-timestamp.mjs';
 
 const instances = new WeakMap();
+const vacantSlots = new WeakMap();
 const SHA = /^(?!0{40}$)[0-9a-f]{40}$/;
+const DIGEST = /^[0-9a-f]{64}$/;
 const MAX_MESSAGE_BYTES = 1 << 20;
+const MAX_UNVERIFIED_SLOT_COMMITS = 256;
+const CLAIM_SLOT_NAMESPACE = 'signalgrid-claim-slots';
+const SELECTION_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const METHODS = ['readRef', 'readCommit', 'createCommit', 'createRef', 'compareAndSwapRef'];
 const exact = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value)
   && Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
@@ -72,6 +87,77 @@ function claimRef(name) {
   need(task.length <= 120 && /^[a-z][a-z0-9-]*:[!-~]+$/.test(task), 'invalid claim task');
   return `refs/${name}`;
 }
+
+export function isGitLabSeededClaimRef(ref, workId) {
+  if (typeof ref !== 'string' || typeof workId !== 'string'
+    || !/^gitlab-issue:[1-9][0-9]{0,15}:[1-9][0-9]{0,14}$/.test(workId)) return false;
+  const [root, heads, namespace, generation, workKey, extra] = ref.split('/');
+  return root === 'refs' && heads === 'heads' && namespace === CLAIM_SLOT_NAMESPACE
+    && typeof generation === 'string' && SELECTION_ID.test(generation)
+    && workKey === Buffer.from(workId, 'utf8').toString('hex') && extra === undefined;
+}
+
+export function gitLabSeededClaimBinding({ project, base = 'main', seededSlot: slot }) {
+  if (slot === undefined) return null;
+  const selected = projectValue(project), branch = baseValue(base);
+  const fields = ['namespace', 'generation', 'workId', 'attemptId', 'sourceSha', 'seedSha',
+    'seedTree', 'manifestSha256', 'taskSha256', 'historySha256', 'writerId'];
+  const identifier = value => typeof value === 'string' && SELECTION_ID.test(value);
+  const digest = value => typeof value === 'string' && DIGEST.test(value);
+  need(exact(slot, fields) && slot.namespace === CLAIM_SLOT_NAMESPACE && identifier(slot.generation)
+    && identifier(slot.attemptId) && identifier(slot.writerId)
+    && typeof slot.workId === 'string' && new RegExp(`^gitlab-issue:${selected.id}:[1-9][0-9]{0,14}$`).test(slot.workId)
+    && oid(slot.sourceSha) && oid(slot.seedSha) && oid(slot.seedTree) && slot.sourceSha !== slot.seedSha
+    && digest(slot.manifestSha256) && digest(slot.taskSha256) && digest(slot.historySha256),
+  'invalid seeded claim binding');
+  const workKey = Buffer.from(slot.workId, 'utf8').toString('hex');
+  const ref = `refs/heads/${slot.namespace}/${slot.generation}/${workKey}`;
+  need(isGitLabSeededClaimRef(ref, slot.workId) && ref !== `refs/heads/${branch}`, 'invalid seeded claim ref or base');
+  return Object.freeze({ ...slot, ref, legacyRef: `refs/queue/claims/${workKey}` });
+}
+
+function verifySlotEvidence(evidence, slot, project, tip) {
+  const branchMatches = branch => exact(branch, ['status', 'ref', 'sha', 'protected'])
+    && branch.status === 200 && branch.protected === true && branch.ref === slot.ref && branch.sha === tip;
+  need(evidence.status === 200 && evidence.visibility === 'private'
+    && branchMatches(evidence.branchBefore) && branchMatches(evidence.branchAfter),
+  'seeded claim branch or private project unverified');
+  const { policy, history, manifest } = evidence;
+  need(exact(history, ['state', 'digest', 'workId', 'attemptId', 'ref', 'legacyRef'])
+    && history.state === 'fresh' && history.digest === slot.historySha256 && history.workId === slot.workId
+    && history.attemptId === slot.attemptId && history.ref === slot.ref && history.legacyRef === slot.legacyRef,
+  'seeded claim work history unverified');
+  need(exact(policy, ['complete', 'ref', 'allEffectiveMatchingRules']) && policy.complete === true && policy.ref === slot.ref
+    && Array.isArray(policy.allEffectiveMatchingRules), 'seeded claim protection inventory unverified');
+  const rules = policy.allEffectiveMatchingRules;
+  need(rules.every(rule => exact(rule, ['allowForcePush', 'writerIds']) && rule.allowForcePush === false
+    && Array.isArray(rule.writerIds) && (rule.writerIds.length === 0
+      || (rule.writerIds.length === 1 && rule.writerIds[0] === slot.writerId)))
+    && rules.some(rule => rule.writerIds.length === 1), 'seeded claim writer protection differs');
+  need(exact(manifest, ['status', 'commitSha', 'path', 'raw']) && manifest.status === 200
+    && manifest.commitSha === slot.seedSha && manifest.path === 'claim-slot.json' && Buffer.isBuffer(manifest.raw)
+    && manifest.raw.length > 0 && manifest.raw.length <= 4096
+    && createHash('sha256').update(manifest.raw).digest('hex') === slot.manifestSha256, 'claim seed manifest bytes differ');
+  let decoded;
+  try { decoded = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifest.raw)); }
+  catch { throw new GitLabQueueForgeError('invalid claim seed manifest'); }
+  need(exact(decoded, ['schema', 'project', 'namespace', 'generation', 'workId', 'attemptId', 'sourceSha', 'state'])
+    && exact(decoded.project, ['id', 'url']) && decoded.project.id === project.id && decoded.project.url === project.url
+    && decoded.schema === 'signalgrid-claim-slot-reference/v1' && decoded.state === 'vacant'
+    && ['namespace', 'generation', 'workId', 'attemptId', 'sourceSha'].every(key => decoded[key] === slot[key]),
+  'claim seed manifest binding differs');
+}
+
+function messageValue(message) {
+  try { return JSON.parse(message); }
+  catch { throw new GitLabQueueForgeError('invalid claim slot commit message'); }
+}
+
+/** Only an observation produced by this exact adapter and logical ref represents a vacant slot. */
+export function gitLabVacantClaimSlot(record, forge, name) {
+  const observed = vacantSlots.get(record);
+  return observed && observed.forge === forge && observed.name === name ? observed.selection : null;
+}
 /** Opaque instance/projection check only; this does not qualify a live driver. */
 export function isGitLabQueueForge(forge, expected) {
   const bound = instances.get(forge);
@@ -79,13 +165,17 @@ export function isGitLabQueueForge(forge, expected) {
     && bound.id === expected.id && bound.url === expected.url && bound.base === expected.base);
 }
 
-export function createGitLabQueueForge({ project, base = 'main', primitives } = {}) {
+export function createGitLabQueueForge({ project, base = 'main', primitives, seededSlot } = {}) {
   const selected = projectValue(project), branch = baseValue(base);
-  need(primitives && METHODS.every(key => typeof primitives[key] === 'function'),
+  const slot = gitLabSeededClaimBinding({ project: selected, base: branch, seededSlot });
+  const required = slot ? [...METHODS.filter(key => key !== 'createRef'), 'observeClaimSlot'] : METHODS;
+  need(primitives && required.every(key => typeof primitives[key] === 'function'),
     'unsupported live transport: explicit synchronous primitives required');
   // Retain methods rather than consulting a changing method table per operation.
-  const methods = Object.fromEntries(METHODS.map(key => [key, primitives[key].bind(primitives)]));
+  const methods = Object.fromEntries(required.map(key => [key, primitives[key].bind(primitives)]));
   const issued = new Map();
+  const anchoredCommits = new Set();
+  let vacancyConsumed = false, pending = null, firstIssuanceStarted = false;
   const matchesProject = value => exact(value, ['id', 'url']) && value.id === selected.id && value.url === selected.url;
   function invoke(method, args) {
     let reply;
@@ -125,8 +215,58 @@ export function createGitLabQueueForge({ project, base = 'main', primitives } = 
     need(oid(sha), 'invalid commit id');
     return commitValue(invoke('readCommit', { sha }), sha, clock);
   }
+  function physicalRef(name) {
+    const legacy = claimRef(name);
+    if (!slot) return legacy;
+    need(legacy === slot.legacyRef, 'task is outside the selected claim slot');
+    return slot.ref;
+  }
+  function verifySlotLineage(tip) {
+    let current = tip;
+    const verified = new Set();
+    while (!anchoredCommits.has(current.sha)) {
+      const body = messageValue(current.message);
+      const parent = current.parents[0];
+      need(verified.size < MAX_UNVERIFIED_SLOT_COMMITS && !verified.has(current.sha)
+        && current.parents.length === 1 && current.tree === slot.seedTree
+        && body?.v === 2 && body.task === slot.workId && !Object.hasOwn(body, 'route'),
+      'claim slot lineage differs');
+      verified.add(current.sha);
+      if (parent === slot.seedSha) {
+        need(body.state === 'claimed', 'seed child is not a first claim');
+        break;
+      }
+      current = readCommit(parent);
+    }
+    for (const sha of verified) anchoredCommits.add(sha);
+  }
+  // The observer supplies fresh normalized GitLab observations and sealed
+  // fresh-work/legacy exclusion evidence from the admitted custodian. Missing
+  // history or policy, including a hidden branch, is held. Across processes the
+  // native writer must enforce the durable original-operation journal.
+  function readSlot() {
+    const sha = readRef(slot.ref);
+    if (sha !== slot.seedSha) vacancyConsumed = true;
+    need(sha !== null, 'selected claim slot is unreadable');
+    verifySlotEvidence(invoke('observeClaimSlot', { slot, tip: sha }), slot, selected, sha);
+    const after = readRef(slot.ref);
+    if (after !== sha) vacancyConsumed = true;
+    need(after === sha, 'selected claim slot moved during observation');
+    if (sha === slot.seedSha) {
+      need(!vacancyConsumed && pending === null, 'previous claim slot outcome remains held');
+    }
+    const record = readCommit(sha, sha !== slot.seedSha);
+    need(record.tree === slot.seedTree, 'claim slot tree changed');
+    if (sha !== slot.seedSha) verifySlotLineage(record);
+    if (pending !== null) {
+      need(sha === pending, 'previous claim slot outcome remains held');
+      pending = null;
+    }
+    return record;
+  }
   function write(method, name, sha) {
-    const ref = claimRef(name);
+    const ref = physicalRef(name);
+    need(!slot || method === 'compareAndSwapRef', 'selected claim slot is update-only');
     const commit = issued.get(sha);
     need(oid(sha) && commit, 'write requires an issued claim commit');
     let claim;
@@ -135,16 +275,27 @@ export function createGitLabQueueForge({ project, base = 'main', primitives } = 
     need(claim && Object.hasOwn(claim, 'task') && typeof claim.task === 'string'
       && name === `queue/claims/${Buffer.from(claim.task, 'utf8').toString('hex')}`, 'issued claim task differs from ref');
     const expectedSha = method === 'createRef' ? null : commit.parents[0];
+    if (slot) {
+      need(readSlot().sha === expectedSha, 'selected claim slot moved before update');
+      if (expectedSha === slot.seedSha) {
+        need(readRef(`refs/heads/${branch}`) === slot.sourceSha, 'selected source advanced before update');
+      }
+      pending = sha;
+    }
     const r = invoke(method, { ref, sha, ...(method === 'createRef' ? {} : { expectedSha }) });
     need(r.ref === ref && r.expectedSha === expectedSha, 'write response binding differs');
     if (r.outcome === 'conflict') {
       need(exact(r, ['project', 'ref', 'expectedSha', 'outcome', 'actualSha'])
         && (r.actualSha === null || oid(r.actualSha)) && r.actualSha !== expectedSha, 'ambiguous ref conflict');
+      if (slot) {
+        vacancyConsumed = true;
+        pending = null;
+      }
       throw new GitLabQueueForgeError('atomic ref conflict', true);
     }
     need(r.outcome === 'applied' && exact(r, ['project', 'ref', 'expectedSha', 'outcome', 'sha'])
       && r.sha === sha, 'unknown write result');
-    need(readRef(ref) === sha, 'write readback differs');
+    need((slot ? readSlot().sha : readRef(ref)) === sha, 'write readback differs');
     return undefined;
   }
   const forge = Object.freeze({
@@ -155,7 +306,16 @@ export function createGitLabQueueForge({ project, base = 'main', primitives } = 
       return { sha, tree: r.tree };
     },
     read(name) {
-      const sha = readRef(claimRef(name));
+      const ref = physicalRef(name);
+      if (slot) {
+        const r = readSlot();
+        if (r.sha !== slot.seedSha) return { sha: r.sha, message: r.message, date: r.date, appendTree: r.tree };
+        need(!firstIssuanceStarted, 'first claim issuance already attempted');
+        const vacant = Object.freeze({ sha: r.sha, appendTree: r.tree });
+        vacantSlots.set(vacant, { forge, name, selection: slot });
+        return vacant;
+      }
+      const sha = readRef(ref);
       if (sha === null) return null;
       const r = readCommit(sha);
       return { sha, message: r.message, date: r.date, appendTree: r.tree };
@@ -164,6 +324,16 @@ export function createGitLabQueueForge({ project, base = 'main', primitives } = 
     commit(message, tree, parent) {
       need(typeof message === 'string' && Buffer.byteLength(message) <= MAX_MESSAGE_BYTES
         && oid(tree) && oid(parent), 'invalid claim commit input');
+      if (slot) {
+        const body = messageValue(message);
+        need(body?.task === slot.workId && body.v === 2 && !Object.hasOwn(body, 'route')
+          && tree === slot.seedTree && readSlot().sha === parent, 'claim commit differs from selected slot');
+        if (parent === slot.seedSha) {
+          need(!firstIssuanceStarted && body.state === 'claimed' && readRef(`refs/heads/${branch}`) === slot.sourceSha,
+            'first claim or selected source differs');
+          firstIssuanceStarted = true;
+        }
+      }
       const r = commitValue(invoke('createCommit', { message, tree, parents: Object.freeze([parent]) }), undefined, true);
       need(r.sha !== parent && r.message === message && r.tree === tree
         && r.parents.length === 1 && r.parents[0] === parent, 'created commit differs');

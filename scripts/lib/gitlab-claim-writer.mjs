@@ -12,13 +12,14 @@
  * must be independently established. pushExactTip must perform one atomic
  * update using expectedSha (null means the ref must not exist) and the
  * existing protected push hook. This composition does not provide or qualify
- * that live transport, start work or grant approval.
+ * that live transport, start work or grant approval. A selected seeded slot
+ * uses its own positive observer and permits only physical expected-tip updates.
  */
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual, types } from "node:util";
 import { appendGitLabGitClaim } from "./gitlab-claim-append.mjs";
 import { makeGitLabClaimIssuance, verifyGitLabClaimIssuance } from "./gitlab-claim-issuance.mjs";
-import { createGitLabQueueForge } from "./gitlab-queue-forge.mjs";
+import { createGitLabQueueForge, gitLabSeededClaimBinding } from "./gitlab-queue-forge.mjs";
 import { openGitLabClaimJournal } from "./gitlab-claim-journal.mjs";
 
 const methods = ["readRef", "readCommit", "readIssuance", "issueCommit", "pushExactTip"];
@@ -33,13 +34,17 @@ function synchronous(value) {
   return value;
 }
 
-export function createGitLabClaimWriter({ project, base, stateDir, transport } = {}) {
-  if (!methods.every((name) => typeof transport?.[name] === "function")) {
-    throw new Error("GitLab claim writer requires the five registered transport operations");
+export function createGitLabClaimWriter({ project, base = "main", stateDir, transport, seededSlot } = {}) {
+  const slot = gitLabSeededClaimBinding({ project, base, seededSlot });
+  const required = slot ? [...methods, "observeClaimSlot"] : methods;
+  if (!required.every((name) => typeof transport?.[name] === "function")) {
+    throw new Error(slot ? "GitLab seeded claim writer requires a registered slot observer and transport"
+      : "GitLab claim writer requires the five registered transport operations");
   }
-  const io = Object.fromEntries(methods.map((name) => [name, transport[name].bind(transport)]));
-  const journal = openGitLabClaimJournal(stateDir);
+  const io = Object.fromEntries(required.map((name) => [name, transport[name].bind(transport)]));
+  const journal = openGitLabClaimJournal(stateDir, { seededSlot: slot });
   const held = new Map();
+  let activeSeededAttempt;
 
   function verifiedIssuance(request, expectedIntent) {
     const receipt = synchronous(io.readIssuance(Object.freeze(request)));
@@ -54,13 +59,16 @@ export function createGitLabClaimWriter({ project, base, stateDir, transport } =
   }
 
   function readRef(request) {
-    const reply = synchronous(io.readRef(Object.freeze(request)));
     const { project, ref } = request;
+    if (slot && ref !== slot.ref && ref !== `refs/heads/${base}`) {
+      throw new Error("GitLab seeded writer cannot observe that ref");
+    }
+    const reply = synchronous(io.readRef(Object.freeze(request)));
     if (!isDeepStrictEqual(reply?.project, project) || reply.ref !== ref
       || !["project", "ref", "state"].every((key) => Object.hasOwn(reply, key))) {
       throw new Error("GitLab claim ref readback differs from the selected request");
     }
-    if (reply.state === "absent" && Object.keys(reply).length === 3) return reply;
+    if (reply.state === "absent" && Object.keys(reply).length === 3 && ref !== slot?.ref) return reply;
     if (reply.state === "present" && Object.hasOwn(reply, "sha") && Object.keys(reply).length === 4
       && typeof reply.sha === "string" && shaPattern.test(reply.sha)) return reply;
     throw new Error("GitLab claim ref state is unverified");
@@ -69,6 +77,7 @@ export function createGitLabClaimWriter({ project, base, stateDir, transport } =
   function applied(request, expectedSha) {
     journal.complete(held.get(request.sha)?.attempt, { ref: request.ref, expectedSha, sha: request.sha });
     held.delete(request.sha);
+    if (slot) activeSeededAttempt = undefined;
     return { project: request.project, ref: request.ref, expectedSha, outcome: "applied", sha: request.sha };
   }
 
@@ -81,9 +90,33 @@ export function createGitLabClaimWriter({ project, base, stateDir, transport } =
     return io.pushExactTip(request);
   }
 
-  return createGitLabQueueForge({ project, base, primitives: {
+  function readSeededRef(request, reply) {
+    const { attempt, refUpdate, latestClosedSha } = journal.status(request.project, slot.workId);
+    let expectedTip = latestClosedSha ?? slot.seedSha;
+    if (attempt !== null) {
+      if (refUpdate?.ref === slot.ref && refUpdate.sha === reply.sha) {
+        verifiedIssuance({ project: request.project, sha: reply.sha }, attempt.original.intent);
+        journal.complete(attempt, refUpdate);
+        held.delete(reply.sha);
+        activeSeededAttempt = undefined;
+        expectedTip = refUpdate.sha;
+      } else {
+        // Only the writer that qualified this issuance can observe the prior
+        // tip between issuance and its one journaled push.
+        const ownBeforePush = refUpdate === null && activeSeededAttempt?.intent.nonce === attempt.original.intent.nonce
+          && reply.sha === attempt.original.intent.parent;
+        if (!ownBeforePush) throw new Error("GitLab seeded claim is held for original reconciliation");
+      }
+    }
+    if (reply.sha !== expectedTip) throw new Error("GitLab seeded claim tip differs from its journal");
+    return reply;
+  }
+
+  return createGitLabQueueForge({ project, base, seededSlot, primitives: {
+    ...(slot ? { observeClaimSlot: request => synchronous(io.observeClaimSlot(request)) } : {}),
     readRef(request) {
       const reply = readRef(request);
+      if (slot) return request.ref === slot.ref ? readSeededRef(request, reply) : reply;
       if (reply.state !== "present" || !request.ref.startsWith("refs/queue/claims/")) return reply;
 
       const taskId = Buffer.from(request.ref.slice("refs/queue/claims/".length), "hex").toString("utf8");
@@ -110,9 +143,11 @@ export function createGitLabClaimWriter({ project, base, stateDir, transport } =
       if (typeof sha !== "string" || !shaPattern.test(sha)) throw new Error("GitLab issuance is unverified");
       const issued = verifiedIssuance({ project, sha }, intent);
       held.set(sha, { attempt, refUpdate: null });
+      if (slot) activeSeededAttempt = attempt.original;
       return issued;
     },
     createRef(request) {
+      if (slot) throw new Error("GitLab seeded claim is update-only");
       const { project, ref, sha } = request;
       const refRequest = { project, ref };
       if (readRef(refRequest).state !== "absent") {
@@ -130,9 +165,12 @@ export function createGitLabClaimWriter({ project, base, stateDir, transport } =
     },
     compareAndSwapRef(request) {
       const { project, ref, expectedSha, sha } = request;
-      const taskId = Buffer.from(ref.slice("refs/queue/claims/".length), "hex").toString("utf8");
+      if (slot && (ref !== slot.ref || !shaPattern.test(expectedSha))) {
+        throw new Error("GitLab seeded claim expected tip is unverified");
+      }
+      const taskId = slot?.workId ?? Buffer.from(ref.slice("refs/queue/claims/".length), "hex").toString("utf8");
       const result = appendGitLabGitClaim({
-        projectUrl: project.url, taskId, expectedSha, sha,
+        projectUrl: project.url, taskId, expectedSha, sha, seededRef: slot?.ref,
         readClaim: () => {
           const reply = readRef({ project, ref });
           return reply.state === "present" ? { ok: true, ref, sha: reply.sha } : { ok: false };

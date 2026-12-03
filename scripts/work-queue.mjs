@@ -70,7 +70,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
 import { gitLabIssueSource } from "./lib/gitlab-issue-url.mjs";
-import { isGitLabQueueForge } from "./lib/gitlab-queue-forge.mjs";
+import { gitLabVacantClaimSlot, isGitLabQueueForge } from "./lib/gitlab-queue-forge.mjs";
 import { isGitLabDraftProposalSelection, observeGitLabDraftProposal } from "./lib/gitlab-merge-collector.mjs";
 import JobState from "./mac/local-brain/job-state.mjs";
 
@@ -364,11 +364,16 @@ export const ghForge = {
 // ── the queue ────────────────────────────────────────────────────────────────
 /** A claim tip and optional verified tree to preserve when appending to it. */
 function readOne(id, forge) {
-  const raw = forge.read(refName(id)); // may throw: the caller decides
+  const ref = refName(id);
+  const raw = forge.read(ref); // may throw: the caller decides
   if (!raw) return { claim: null, sha: null, date: null, leaseDate: null, held: false };
   const { appendTree } = raw;
   if (appendTree !== undefined && (typeof appendTree !== "string" || !SHA.test(appendTree))) {
     throw new Error("claim parent tree is unreadable");
+  }
+  const vacantSlot = gitLabVacantClaimSlot(raw, forge, ref);
+  if (vacantSlot) {
+    return { claim: null, sha: raw.sha, date: null, leaseDate: null, appendTree, vacantSlot, held: false };
   }
   const claim = parseClaim(raw.message, id);
   // A review writes a new tip but must not renew the holder's lease: the lease runs from
@@ -403,7 +408,8 @@ export function readQueue(tasks, forge, now = Date.now()) {
   for (const t of tasks) {
     let r;
     try { r = readOne(t.id, forge); } catch { return null; }
-    out.push({ ...t, claim: r.claim, held: r.held, free: isFree(r, t), stale: isStale(r, now), claimSha: r.sha, claimedAt: r.date });
+    out.push({ ...t, claim: r.claim, held: r.held, free: isFree(r, t), stale: isStale(r, now),
+      claimSha: r.sha, claimedAt: r.date, ...(r.vacantSlot ? { slotState: "vacant" } : {}) });
   }
   return out;
 }
@@ -508,6 +514,10 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
     let r;
     try { r = readOne(t.id, forge); } catch { return { ok: false, why: "could not read the claims; not claiming (an unread claim may be someone else's)" }; }
     if (!isFree(r, t)) continue;
+    if (r.vacantSlot && (route !== undefined || hash(JSON.stringify(t)) !== r.vacantSlot.taskSha256
+      || (expectedBase !== undefined && expectedBase !== r.vacantSlot.sourceSha))) {
+      return { ok: false, why: "the selected task or source differs from the verified GitLab claim slot" };
+    }
     if (route !== undefined && (r.sha !== null || route.binding.taskSha256 !== hash(JSON.stringify(t)))) {
       return { ok: false, why: "route continuation must be initialized in a new claim for the exact bound task" };
     }

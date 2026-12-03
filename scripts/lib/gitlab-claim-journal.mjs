@@ -11,6 +11,7 @@ import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFi
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { makeGitLabClaimIssuance } from "./gitlab-claim-issuance.mjs";
+import { isGitLabSeededClaimRef } from "./gitlab-queue-forge.mjs";
 import { refName, validTaskId } from "../work-queue.mjs";
 
 const mode = (info) => info.mode & 0o777;
@@ -25,7 +26,15 @@ function verifyTask({ id }, taskId) {
   }
 }
 
-export function openGitLabClaimJournal(directory) {
+export function openGitLabClaimJournal(directory, { seededSlot = null } = {}) {
+  if (seededSlot && !isGitLabSeededClaimRef(seededSlot.ref, seededSlot.workId)) {
+    throw new Error("GitLab claim journal requires the selected physical ref");
+  }
+  const selectedRef = taskId => {
+    if (!seededSlot) return `refs/${refName(taskId)}`;
+    if (taskId !== seededSlot.workId) throw new Error("GitLab claim journal task differs from its selected slot");
+    return seededSlot.ref;
+  };
   if (typeof directory !== "string" || !isAbsolute(directory) || realpathSync(directory) !== directory) {
     throw new Error("GitLab claim journal needs a private canonical directory");
   }
@@ -64,6 +73,9 @@ export function openGitLabClaimJournal(directory) {
         throw new Error("GitLab claim journal record custody changed");
       }
       const record = JSON.parse(readFileSync(fd, "utf8"));
+      if (record === null || typeof record !== "object" || Array.isArray(record)) {
+        throw new Error("GitLab claim journal record is malformed");
+      }
       // Ensure an observed closure is durable even if a concurrent closer
       // has written the bytes but has not finished flushing its descriptor.
       if (flush) fsyncSync(fd);
@@ -76,36 +88,50 @@ export function openGitLabClaimJournal(directory) {
   function locate(project, taskId) {
     verifyDirectory(lstatSync(directory));
     verifyTask(project, taskId);
+    const ref = selectedRef(taskId);
     const taskHash = createHash("sha256").update(JSON.stringify([project.id, project.url, taskId])).digest("hex");
     let slot = join(directory, `task-${taskHash}.pending.json`);
     const seen = new Set();
+    let latestClosedSha = null;
     for (;;) {
       const original = readRecord(slot, { missing: true });
-      if (original === null) return { slot, attempt: null };
+      if (original === null) return { slot, attempt: null, latestClosedSha };
+      // Historical records did not store a locator. They belong to the legacy
+      // ref, even when the same work ID is selected in a new generation.
+      const recordedRef = Object.hasOwn(original, "ref") ? original.ref : `refs/${refName(taskId)}`;
+      if (recordedRef !== ref || Object.hasOwn(original, "ref") !== Boolean(seededSlot)
+        || Object.keys(original).length !== (seededSlot ? 3 : 2)) {
+        throw new Error("GitLab claim journal is bound to a different physical ref");
+      }
       const intent = makeGitLabClaimIssuance(original.intent);
       if (original.taskId !== taskId || !isDeepStrictEqual(intent.project, project)
-        || !isDeepStrictEqual(intent, original.intent) || JSON.parse(intent.message)?.task !== taskId || seen.has(intent.nonce)) {
+        || !isDeepStrictEqual(intent, original.intent) || JSON.parse(intent.message)?.task !== taskId || seen.has(intent.nonce)
+        || (seededSlot && intent.parent !== (latestClosedSha ?? seededSlot.seedSha))) {
         throw new Error("GitLab claim journal history differs from the selected task");
       }
       seen.add(intent.nonce);
       const stem = join(directory, `claim-${intent.nonce}`);
       const attempt = { slot, stem, original };
       const closure = readRecord(stem + ".closed.json", { missing: true, flush: true });
-      if (closure === null) return { slot, attempt };
+      if (closure === null) return { slot, attempt, latestClosedSha };
       verifyOriginal(attempt, closure);
       if (!isDeepStrictEqual(closure, readRecord(stem + ".ref-intent.json"))) {
         throw new Error("GitLab claim journal closure differs from the recorded ref update");
       }
+      latestClosedSha = closure.sha;
       slot = stem + ".next.json";
     }
   }
 
   function begin(intent) {
     const taskId = JSON.parse(intent.message)?.task;
-    const { slot, attempt } = locate(intent.project, taskId);
+    const { slot, attempt, latestClosedSha } = locate(intent.project, taskId);
     if (attempt !== null) throw new Error("GitLab claim is held for reconciliation");
+    if (seededSlot && intent.parent !== (latestClosedSha ?? seededSlot.seedSha)) {
+      throw new Error("GitLab seeded claim parent differs from the journal tip");
+    }
     const stem = join(directory, `claim-${intent.nonce}`);
-    const original = { intent, taskId };
+    const original = { intent, taskId, ...(seededSlot ? { ref: selectedRef(taskId) } : {}) };
     try {
       writeOnce(slot, original);
     } catch (error) {
@@ -121,7 +147,9 @@ export function openGitLabClaimJournal(directory) {
     const { slot, original } = attempt;
     const { ref, expectedSha, sha } = refUpdate;
     verifyDirectory(lstatSync(directory));
-    if (ref !== `refs/${refName(original.taskId)}` || (expectedSha !== null && expectedSha !== original.intent.parent)
+    if (Object.keys(refUpdate).length !== 3 || ref !== selectedRef(original.taskId)
+      || (seededSlot && original.ref !== ref)
+      || ((seededSlot || expectedSha !== null) && expectedSha !== original.intent.parent)
       || typeof sha !== "string" || !/^(?!0{40}$)[0-9a-f]{40}$/.test(sha) || sha === original.intent.parent
       || !isDeepStrictEqual(readRecord(slot), original)
       || !isDeepStrictEqual(readRecord(attempt.stem + ".intent.json"), original)) {
@@ -135,10 +163,16 @@ export function openGitLabClaimJournal(directory) {
     flushDirectory();
   }
 
+  function status(project, taskId) {
+    const { attempt, latestClosedSha } = locate(project, taskId);
+    const refUpdate = attempt === null ? null
+      : readRecord(attempt.stem + ".ref-intent.json", { missing: true, flush: true });
+    if (refUpdate !== null) verifyOriginal(attempt, refUpdate);
+    return { attempt, refUpdate, latestClosedSha };
+  }
+
   function pendingUpdate(project, taskId) {
-    const { attempt } = locate(project, taskId);
-    if (attempt === null) return null;
-    const refUpdate = readRecord(attempt.stem + ".ref-intent.json", { missing: true, flush: true });
+    const { attempt, refUpdate } = status(project, taskId);
     return refUpdate === null ? null : { attempt, refUpdate };
   }
 
@@ -156,5 +190,5 @@ export function openGitLabClaimJournal(directory) {
     flushDirectory();
   }
 
-  return { begin, recordUpdate, pendingUpdate, complete };
+  return { begin, recordUpdate, status, pendingUpdate, complete };
 }

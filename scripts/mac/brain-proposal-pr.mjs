@@ -85,7 +85,7 @@ const EXECUTION_CONTROL = /^(?:\.git(?:attributes|modules|config)?|\.npmrc|\.pnp
 // that parent (results, evidence, heartbeats, raised hands) and every other application stay out.
 const NEW_PUBLIC_DIRECTORY = /^(?:(?:docs|src|web|apps|packages|tests?|public|assets)|artifacts\/signalgrid-(?:app|desktop|mobile-pwa)\/src)\//;
 // Exact pre-push source from the managed claim update in c5ac680ce.
-const ORDINARY_PRE_PUSH_SHA = "f7ab6812afa6f345351470810acb091a9b25cdb2e6a3d6e6f4a12f0766ad98bd";
+const ORDINARY_PRE_PUSH_SHA = "141576f81238aed2b3a2743182a718a3fa5d3c94d9f54446c03f00a9e4c7a369";
 const SCANNER_MANIFEST = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "auto-publish-review", "scanner.json");
 const PRIVACY_CLEARANCES = join(dirname(SCANNER_MANIFEST), "clearances");
 const MAX_PRIVACY_TTL_MS = 60 * 60 * 1000;

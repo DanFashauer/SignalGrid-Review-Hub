@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { claim, move, refName } from "../../../work-queue.mjs";
+import { claim, move, parseClaim, refName } from "../../../work-queue.mjs";
 import { createGitLabClaimWriter } from "../../../lib/gitlab-claim-writer.mjs";
+import { makeGitLabClaimIssuance } from "../../../lib/gitlab-claim-issuance.mjs";
 import { scratchGit, scratchGitOk } from "../../../lib/scratch-git.mjs";
 
 const project = { id: 101, url: "https://gitlab.com/fixture/review-hub" };
@@ -88,7 +90,7 @@ function fixture(t) {
   const writer = (overrides = {}) => createGitLabClaimWriter({ project, base, stateDir: journalDir, transport: { ...transport, ...overrides } });
   const take = (forge) => claim({ forge, tasks: [{ id: taskId }], taskId, lane: "mac-brain", token, expectedBase: initial,
     now: Date.parse(date) });
-  return { writer, take, transport, calls, initial, commit, directory, journalDir };
+  return { writer, take, transport, calls, initial, tree, commit, directory, journalDir };
 }
 
 test("the ordinary queue creates, reopens, and releases a claim through the writer", (t) => {
@@ -348,4 +350,193 @@ test("a positive ref read without its authenticated issuance leaves the original
   assert.equal(readdirSync(f.journalDir).filter((name) => name.endsWith(".closed.json")).length, 0);
   assert.equal(f.calls.issue.length, 1);
   assert.equal(f.calls.push.length, 1);
+});
+
+function seededFixture(f, generation = "g1") {
+  const namespace = "signalgrid-claim-slots";
+  const manifest = { schema: "signalgrid-claim-slot-reference/v1", project, namespace, generation,
+    workId: taskId, attemptId: "fixture-original", sourceSha: f.initial, state: "vacant" };
+  const manifestBytes = Buffer.from(JSON.stringify(manifest));
+  const digest = value => createHash("sha256").update(value).digest("hex");
+  const seedSha = f.commit("fixture vacant " + generation, f.initial);
+  const ref = `refs/heads/${namespace}/${generation}/${Buffer.from(taskId).toString("hex")}`;
+  scratchGitOk(f.directory, ["update-ref", ref, seedSha, zero]);
+  const seededSlot = { namespace, generation, workId: taskId, attemptId: manifest.attemptId,
+    sourceSha: f.initial, seedSha, seedTree: f.tree, manifestSha256: digest(manifestBytes),
+    taskSha256: digest(JSON.stringify({ id: taskId })), historySha256: digest("fixture fresh history"), writerId: "fixture-writer" };
+  const transport = {
+    ...f.transport,
+    readCommit(request) {
+      if (request.sha === seedSha) return { ...request, tree: f.tree, parents: [f.initial], message: "fixture vacant " + generation,
+        date, clock: "client" };
+      return f.transport.readCommit(request);
+    },
+    observeClaimSlot({ tip }) {
+      const branch = { status: 200, ref, sha: tip, protected: true };
+      return { project, status: 200, visibility: "private", branchBefore: branch, branchAfter: { ...branch },
+        policy: { complete: true, ref, allEffectiveMatchingRules: [{ allowForcePush: false, writerIds: [seededSlot.writerId] }] },
+        history: { state: "fresh", digest: seededSlot.historySha256, workId: taskId,
+          attemptId: seededSlot.attemptId, ref, legacyRef: fullClaimRef },
+        manifest: { status: 200, commitSha: seedSha, path: "claim-slot.json", raw: manifestBytes } };
+    },
+  };
+  const writer = (overrides = {}) => createGitLabClaimWriter({
+    project, base, seededSlot, stateDir: f.journalDir, transport: { ...transport, ...overrides },
+  });
+  return { writer, ref, seedSha };
+}
+
+test("a positive seed issues a direct child, records its physical ref, and remains update-only", (t) => {
+  const f = fixture(t);
+  const slot = seededFixture(f);
+  const forge = slot.writer();
+  const result = f.take(forge);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.throws(() => forge.createRef(refName(taskId), result.claimSha), /update-only/);
+  assert.equal(f.calls.push.length, 1);
+  const [request] = f.calls.push;
+  assert.deepEqual(request, { projectUrl: project.url, taskId, ref: slot.ref,
+    expectedSha: slot.seedSha, sha: result.claimSha });
+  assert.equal(f.calls.issue[0].parent, slot.seedSha);
+  assert.equal(f.calls.issue[0].tree, f.tree);
+  const path = readdirSync(f.journalDir).find(name => name.endsWith(".pending.json"));
+  assert.equal(JSON.parse(readFileSync(join(f.journalDir, path), "utf8")).ref, slot.ref);
+  assert.equal(f.transport.readRef({ project, ref: fullClaimRef }).state, "absent");
+  assert.equal(slot.writer().read(refName(taskId)).sha, result.claimSha);
+});
+
+test("a seeded writer refuses absent selected branches without calling issuance or push", (t) => {
+  const f = fixture(t);
+  const slot = seededFixture(f);
+  const writer = slot.writer({ readRef(request) {
+    return request.ref === slot.ref ? { ...request, state: "absent" } : f.transport.readRef(request);
+  } });
+  assert.equal(f.take(writer).ok, false);
+  assert.deepEqual(f.calls, { issue: [], push: [] });
+});
+
+test("the same journal fences a lost seeded update from legacy and another generation", (t) => {
+  const f = fixture(t);
+  const original = seededFixture(f);
+  const other = seededFixture(f, "g2");
+  let hidden = false;
+  const writer = original.writer({
+    readRef(request) {
+      if (hidden && request.ref === original.ref) return { ...request, state: "unknown" };
+      return f.transport.readRef(request);
+    },
+    pushExactTip(request) {
+      f.transport.pushExactTip(request);
+      hidden = true;
+      throw new Error("fixture lost response");
+    },
+  });
+  assert.equal(f.take(writer).ok, false);
+  assert.equal(hasPending(f.journalDir), true);
+  assert.equal(f.take(f.writer()).ok, false);
+  assert.equal(f.take(other.writer()).ok, false);
+  const sha = f.calls.push[0].sha;
+  assert.equal(original.writer().read(refName(taskId)).sha, sha);
+  assert.equal(hasPending(f.journalDir), false);
+  assert.equal(f.take(f.writer()).ok, false);
+  assert.equal(f.take(other.writer()).ok, false);
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 1);
+});
+
+test("the original legacy journal holds a later seeded selection before issuance", (t) => {
+  const f = fixture(t);
+  const slot = seededFixture(f);
+  const original = f.writer({ issueCommit(intent) {
+    f.transport.issueCommit(intent);
+    throw new Error("fixture lost legacy issuance response");
+  } });
+  assert.equal(f.take(original).ok, false);
+  assert.equal(f.take(slot.writer()).ok, false);
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 0);
+});
+
+test("a used seed rewound to its former SHA is held across restart", (t) => {
+  const f = fixture(t);
+  const slot = seededFixture(f);
+  const result = f.take(slot.writer());
+  assert.equal(result.ok, true, JSON.stringify(result));
+  scratchGitOk(f.directory, ["update-ref", slot.ref, slot.seedSha, result.claimSha]);
+  assert.equal(f.take(slot.writer()).ok, false);
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 1);
+});
+
+test("a seeded writer requires a selected observer before creating its forge", (t) => {
+  const f = fixture(t);
+  const slot = seededFixture(f);
+  assert.throws(() => slot.writer({ observeClaimSlot: undefined }), /registered slot observer/);
+  assert.deepEqual(f.calls, { issue: [], push: [] });
+});
+
+test("a later update under the same seeded selection uses the prior claim tip", (t) => {
+  const f = fixture(t);
+  const slot = seededFixture(f);
+  const first = f.take(slot.writer());
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const released = move({ forge: slot.writer(), lane: "mac-brain", token, taskId, state: "released", now: Date.parse(date) });
+  assert.equal(released.ok, true, JSON.stringify(released));
+  assert.equal(f.calls.issue[1].parent, first.claimSha);
+  assert.deepEqual(f.calls.push[1], { projectUrl: project.url, taskId, ref: slot.ref,
+    expectedSha: first.claimSha, sha: released.claimSha });
+  assert.equal(hasPending(f.journalDir), false);
+});
+
+test("a seeded original cannot be recovered from the candidate tip without its original issuance", (t) => {
+  const f = fixture(t);
+  const slot = seededFixture(f);
+  let hidden = false;
+  const writer = slot.writer({
+    readRef(request) {
+      if (hidden && request.ref === slot.ref) return { ...request, state: "unknown" };
+      return f.transport.readRef(request);
+    },
+    pushExactTip(request) {
+      f.transport.pushExactTip(request);
+      hidden = true;
+      throw new Error("fixture lost response");
+    },
+  });
+  assert.equal(f.take(writer).ok, false);
+  assert.equal(f.take(slot.writer({ readIssuance: () => null })).ok, false);
+  assert.equal(hasPending(f.journalDir), true);
+  assert.equal(slot.writer().read(refName(taskId)).sha, f.calls.push[0].sha);
+  assert.equal(hasPending(f.journalDir), false);
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 1);
+});
+
+test("a fresh writer refuses a rewind to an older genuine claim commit", (t) => {
+  const f = fixture(t);
+  const slot = seededFixture(f);
+  const first = f.take(slot.writer());
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const released = move({ forge: slot.writer(), lane: "mac-brain", token, taskId, state: "released", now: Date.parse(date) });
+  assert.equal(released.ok, true, JSON.stringify(released));
+  scratchGitOk(f.directory, ["update-ref", slot.ref, first.claimSha, released.claimSha]);
+  const reopened = slot.writer();
+  assert.throws(() => reopened.read(refName(taskId)), /unknown readRef outcome/);
+  assert.equal(f.calls.issue.length, 2);
+  assert.equal(f.calls.push.length, 2);
+});
+
+test("a fresh journal refuses a valid but unrecorded advance from the selected seed", (t) => {
+  const f = fixture(t);
+  const slot = seededFixture(f);
+  const message = JSON.stringify({ v: 2, task: taskId, lane: "mac-brain", state: "claimed", leaseMin: 120,
+    holder: createHash("sha256").update(token).digest("hex"), action: null, model: null, pr: null, headSha: null, reviews: {} });
+  assert.ok(parseClaim(message, taskId));
+  const intent = makeGitLabClaimIssuance({ project, tree: f.tree, parent: slot.seedSha, message, nonce: "a".repeat(32) });
+  const outside = f.transport.issueCommit(intent);
+  scratchGitOk(f.directory, ["update-ref", slot.ref, outside, slot.seedSha]);
+  assert.deepEqual(readdirSync(f.journalDir), []);
+  assert.throws(() => slot.writer().read(refName(taskId)), /unknown readRef outcome/);
+  assert.equal(f.calls.issue.length, 1);
+  assert.equal(f.calls.push.length, 0);
 });

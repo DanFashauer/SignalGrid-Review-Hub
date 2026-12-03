@@ -19,6 +19,7 @@ import { performance } from "node:perf_hooks";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { uncoveredLines } from "./lib/ci-jobs.mjs";
+import { usesGitHubCi } from "./lib/clock-gate-scope.mjs";
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
 import { classifyStep, playwrightFailureSummary } from "./lib/preflight-verdict.mjs";
 import { remeasureInconclusive } from "./lib/preflight-remeasure.mjs";
@@ -851,24 +852,17 @@ const STEPS = [
   { name: "Vendor-doc drift watch (report-only — informational, never fails on a stale or unverified URL)", cmd: ["node", "scripts/check-vendor-doc-drift.mjs"] },
   // Lesson L8 (DR-060): the Pages branch build was red on every mainline push for 34 days
   // and no gate read a non-gating workflow's conclusion. REPORT-ONLY on a streak. An
-  // unclassified workflow file is a tree defect and stays fatal everywhere; every other own
-  // error (an HTTP error, an unresolved workflow, a malformed payload) is FATAL in CI and
-  // REPORTED, exit 0, here — a container or dev-shell token is frequently a git-proxy
-  // credential with no `actions: read` scope, and this step must not fail a preflight for
-  // that (check-ci-liveness.mjs's header: "FATAL IN CI, REPORTED LOCALLY"). It needs the
-  // Actions API, so without ANY GITHUB_TOKEN it prints SKIPPED and preflight classifies that
-  // as a self-skip, never a pass. GH_TOKEN is blanked so a gh-CLI token in a dev shell
-  // cannot turn the step into a live run the GITHUB_TOKEN classification does not expect.
-  // With the token set it still exits 0 on BOTH report-only outcomes, so neither is a bare
-  // "ok" (scripts/lib/preflight-verdict.mjs): `REPORTED — could not read …` is UNVERIFIED,
-  // and a line matching `surface` is a REPORTED finding, printed with the verdict. Declaring
-  // `surface` is what opts a step in — a step without one (the self-tests) is never UNVERIFIED.
+  // unclassified legacy workflow file stays fatal everywhere. The live observer now
+  // reads the selected CI provider. It uses GitLab locally and requires its scoped
+  // token there. An absent token off CI prints SKIPPED, which never counts as a pass.
+  // The Actions reader keeps its original binding in explicit GitHub CI. The verdict
+  // classifier preserves REPORTED findings and unread results separately from green.
   { name: "Mainline workflow red streaks self-test (the verdict and its own-error paths must be able to fail)", cmd: ["node", "scripts/check-mainline-workflow-streaks.mjs", "--self-test"] },
   {
     name: "Mainline workflow red streaks (report-only — names every non-gating workflow red 3+ runs in a row; own errors REPORTED here, fatal only in CI)",
     cmd: ["node", "scripts/check-mainline-workflow-streaks.mjs"],
-    selfSkipsWithout: "GITHUB_TOKEN",
-    env: { GH_TOKEN: "" },
+    selfSkipsWithout: usesGitHubCi(process.env) ? "GITHUB_TOKEN" : "GITLAB_READ_TOKEN",
+    env: usesGitHubCi(process.env) ? { GH_TOKEN: "", GITLAB_READ_TOKEN: "" } : { GH_TOKEN: "", GITHUB_TOKEN: "" },
     surface: /red streak\(s\) of \d+\+ .* REPORTED, not fatal/,
   },
   { name: "Shared build-regression runner self-test (hash, case-count, counter-forgery, symlink and discovery defects must fail)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--self-test"] },

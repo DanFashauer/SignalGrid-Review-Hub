@@ -2,12 +2,15 @@ workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_PATH == "DanFashauer/signalgrid-review-hub" && $CI_COMMIT_BRANCH == "SignalGrid_Alpha" && $CI_COMMIT_REF_PROTECTED == "true"'
     - when: never
 
 review-hub-smoke:
   image: node:24-bookworm
   stage: test
   timeout: 10 minutes
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_PIPELINE_SOURCE == "web"'
   script:
     - node scripts/check-blocking-scope.mjs --self-test
     - node --test artifacts/api-server/test/audit-response.test.mjs
@@ -16,6 +19,8 @@ review-hub-smoke:
     - node --test scripts/mac/local-brain/test/gitlab-queue-forge.test.mjs scripts/mac/local-brain/test/gitlab-managed-route.test.mjs scripts/mac/local-brain/test/gitlab-merge-evidence.test.mjs scripts/mac/local-brain/test/gitlab-pipeline-readback.test.mjs scripts/mac/local-brain/test/gitlab-merge-collector.test.mjs scripts/mac/local-brain/test/gitlab-review-context.test.mjs scripts/mac/local-brain/test/route-runner.test.mjs
     - node --test scripts/mac/local-brain/test/gitlab-git-read.test.mjs scripts/mac/local-brain/test/gitlab-issue-reader.test.mjs scripts/mac/local-brain/test/gitlab-claim-issuance.test.mjs scripts/mac/local-brain/test/gitlab-claim-append.test.mjs scripts/mac/local-brain/test/gitlab-claim-writer.test.mjs
     - node --test scripts/mac/local-brain/test/validate-sim-native-setup.test.mjs scripts/mac/local-brain/test/validate-sim-redis.test.mjs
+    - node scripts/check-ci-liveness.mjs --self-test
+    - node scripts/check-mainline-workflow-streaks.mjs --self-test
 
 review-hub-validation:
   image: node:22-bookworm
@@ -38,3 +43,17 @@ review-hub-validation:
     - pnpm run proof:signalgrid-simulator
     - pnpm run proof:signalgrid-grid
     - pnpm run verify:breadth
+
+Daily mutation sweep:
+  image: node:22-bookworm
+  stage: test
+  timeout: 40 minutes
+  parallel: 4
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_PATH == "DanFashauer/signalgrid-review-hub" && $CI_COMMIT_BRANCH == "SignalGrid_Alpha" && $CI_COMMIT_REF_PROTECTED == "true"'
+  before_script:
+    - corepack enable pnpm
+    - pnpm install --frozen-lockfile
+  script:
+    - node scripts/mutation-guard.mjs --shard="$((CI_NODE_INDEX - 1))/$CI_NODE_TOTAL"

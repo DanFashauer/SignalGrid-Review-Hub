@@ -27,12 +27,15 @@
 //   node scripts/check-mainline-workflow-streaks.mjs --self-test
 //   node scripts/check-mainline-workflow-streaks.mjs --fixture runs.json   # a saved runs payload, offline
 
+// The CLI observes the selected CI provider. Off CI, it observes GitLab.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { apiWith } from "./check-ci-liveness.mjs";
+import { runGitLabCiObserver } from "./lib/gitlab-ci-observers.mjs";
+import { usesGitHubCi } from "./lib/clock-gate-scope.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -365,7 +368,7 @@ async function selfTest() {
   return fail === 0 ? 0 : 1;
 }
 
-/** Everything past argv dispatch: real classification + a real (or self-test-faked) API read.
+/** Read Actions only in the explicitly selected GitHub CI context.
  * Split out of main() so the self-test can drive this exact path — including its own-error
  * handling — with a fake global fetch, without re-entering the `--self-test` branch above it. */
 async function runLive({ inCi }) {
@@ -413,8 +416,11 @@ async function main() {
     print(fixtureRows(path));
     return 0;
   }
-  const inCi = Boolean(process.env.CI || process.env.GITHUB_ACTIONS);
-  return runLive({ inCi });
+  if (usesGitHubCi(process.env)) return runLive({ inCi: true });
+  // Preserve the existing source-file classification gate while migrating live reads.
+  const problems = classificationProblems(workflowFilesIn(join(repo, ".github/workflows")));
+  if (problems.length) { for (const problem of problems) console.error(problem); return 1; }
+  return runGitLabCiObserver("streaks");
 }
 
 // Importing this file (e.g. for WATCHED/streakVerdict/tokenVerdict) must not run main() or

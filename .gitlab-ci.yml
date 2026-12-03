@@ -13,7 +13,7 @@ review-hub-smoke:
     - node --test artifacts/api-server/test/audit-response.test.mjs
     - node --test scripts/mac/local-brain/test/stage-terminal-truth.test.mjs
     - node scripts/work-queue.mjs --self-test
-    - node --test scripts/mac/local-brain/test/gitlab-queue-forge.test.mjs scripts/mac/local-brain/test/gitlab-managed-route.test.mjs scripts/mac/local-brain/test/gitlab-merge-evidence.test.mjs scripts/mac/local-brain/test/gitlab-pipeline-readback.test.mjs scripts/mac/local-brain/test/gitlab-merge-collector.test.mjs scripts/mac/local-brain/test/route-runner.test.mjs
+    - node --test scripts/mac/local-brain/test/gitlab-queue-forge.test.mjs scripts/mac/local-brain/test/gitlab-managed-route.test.mjs scripts/mac/local-brain/test/gitlab-merge-evidence.test.mjs scripts/mac/local-brain/test/gitlab-pipeline-readback.test.mjs scripts/mac/local-brain/test/gitlab-merge-collector.test.mjs scripts/mac/local-brain/test/gitlab-review-context.test.mjs scripts/mac/local-brain/test/route-runner.test.mjs
     - node --test scripts/mac/local-brain/test/gitlab-git-read.test.mjs scripts/mac/local-brain/test/gitlab-issue-reader.test.mjs scripts/mac/local-brain/test/gitlab-claim-issuance.test.mjs scripts/mac/local-brain/test/gitlab-claim-append.test.mjs scripts/mac/local-brain/test/gitlab-claim-writer.test.mjs
     - node --test scripts/mac/local-brain/test/validate-sim-native-setup.test.mjs scripts/mac/local-brain/test/validate-sim-redis.test.mjs
 
@@ -22,12 +22,19 @@ review-hub-validation:
   stage: test
   timeout: 45 minutes
   allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    GIT_DEPTH: "0"
   before_script:
     - corepack enable pnpm
   script:
+    - node scripts/check-gitlab-review-context.mjs
     - pnpm install --frozen-lockfile
+    - node scripts/check-local-build-regressions.mjs --changed --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA"
     - pnpm run typecheck
     - PORT=3000 BASE_PATH=/ pnpm run build
     - pnpm run proof:intune-entra-posture
     - pnpm run proof:signalgrid-simulator
     - pnpm run proof:signalgrid-grid
+    - pnpm run verify:breadth

@@ -103,6 +103,38 @@ for (const [name, iid, total] of [
   assert.ok(f.reads.get("list") >= 2, "refresh the complete branch-pair inventory");
 });
 
+test("pinned title changes the proof digest while the legacy read-only proof stays byte-compatible", () => {
+  const f = fixture();
+  const title = "Draft: Exact fixture title";
+  f.projection.list[0].title = title;
+  f.projection.detail.title = title;
+  const unbound = f.observe();
+  assert.equal(unbound.status, "confirmed_draft");
+  const { recordSha256, ...binding } = unbound.proposal;
+  const originalProof = { ...binding, recordId: f.projection.detail.id,
+    authorId, descriptionSha256: f.expected.descriptionSha256 };
+  assert.equal(recordSha256, sha256(JSON.stringify(originalProof)));
+  const titleSha256 = sha256(title);
+  const bound = observeGitLabDraftProposal({ ...f.expected, titleSha256 }, f.get);
+  assert.equal(bound.status, "confirmed_draft");
+  assert.deepEqual(bound.proposal, { ...binding, recordSha256: sha256(JSON.stringify({ ...originalProof, titleSha256 })) });
+  assert.notEqual(bound.proposal.recordSha256, recordSha256);
+});
+
+for (const endpoint of ["list", "detail"]) test(`a different pinned title on the second ${endpoint} read stays held`, () => {
+  const f = fixture();
+  const title = "Draft: Exact fixture title";
+  f.projection.list[0].title = title;
+  f.projection.detail.title = title;
+  f.beforeReply.set(endpoint, count => {
+    if (count !== 2) return;
+    if (endpoint === "list") delete f.projection.list[0].title;
+    else f.projection.detail.title = "Draft: Renamed fixture";
+  });
+  assertHeld(observeGitLabDraftProposal({ ...f.expected, titleSha256: sha256(title) }, f.get));
+  assert.equal(f.reads.get(endpoint), 2);
+});
+
 for (const [name, change, endpoint] of [
   ["list head changes", f => { f.projection.list[0].sha = targetSha; }, "list"],
   ["detail diff head changes", f => { f.projection.detail.diff_refs.head_sha = targetSha; }, "detail"],
@@ -274,6 +306,7 @@ function draftCreationFixture(t, { publication = false } = {}) {
   f.projection.list = [];
   f.pagination.total = 0;
   const draft = f.projection.detail;
+  draft.title = title;
   let source = null;
   let now = Date.parse(date) + 30_000;
   const transport = {
@@ -423,6 +456,51 @@ test("a different draft record at the same IID after creation cannot be written 
   assert.equal(f.publish({ forge: f.makeForge() }).status, "held");
   assert.equal(f.readClaim().state, "built");
   assert.deepEqual(f.mutations, ["source", "draft"]);
+});
+
+test("a changed title at the same draft IID holds the exact original before any claim write", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  assert.equal(f.deliver().status, "confirmed_draft");
+  assert.equal(f.projection.detail.iid, mergeRequestIid);
+  f.projection.detail.title = "Draft: Changed public-safe fixture title";
+  assertHeld(f.publish({ forge: f.makeForge() }));
+  assertHeld(f.deliver());
+  assert.equal(f.readClaim().state, "built");
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+  assert.equal(readdirSync(f.temp).some(name => name.endsWith(".claim.intent.json")), false);
+});
+
+test("a title changed during resumed source verification holds before writing a claim intent", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  assert.equal(f.deliver().status, "confirmed_draft");
+  const readSource = f.transport.readSource;
+  f.transport.readSource = request => {
+    f.projection.detail.title = "Draft: Changed during resumed source verification";
+    return readSource(request);
+  };
+  assertHeld(f.publish({ forge: f.makeForge() }));
+  assert.deepEqual(f.mutations, ["source", "draft"]);
+  assert.equal(f.readClaim().state, "built");
+  assert.equal(readdirSync(f.temp).some(name => name.endsWith(".claim.intent.json")), false);
+});
+
+test("a title change during the claim update stays held without a terminal or replay", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  f.afterClaimWrite(() => { f.projection.detail.title = "Draft: Changed after an actual claim update"; });
+  assertHeld(f.publish());
+  assert.equal(f.readClaim().state, "pr");
+  assert.equal(readdirSync(f.temp).some(name => name.endsWith(".claim.recorded.json")), false);
+  assertHeld(f.publish({ forge: f.makeForge() }));
+  assert.deepEqual(f.mutations, ["source", "draft", "claim issuance", "claim append"]);
+});
+
+test("a changed title does not reopen an already recorded claim receipt", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  assert.equal(f.publish().status, "recorded");
+  const prior = f.mutations.slice();
+  f.projection.detail.title = "Draft: Changed after the recorded receipt";
+  assertHeld(f.publish({ forge: f.makeForge() }));
+  assert.deepEqual(f.mutations, prior);
 });
 
 test("creates one exact guarded source and draft from a qualified built claim and reads it back", t => {

@@ -824,17 +824,19 @@ function builtDraftFixture({ guarded = true, seed = false, exactBuild = false } 
   }
   assert.equal(built.ok, true);
   const attemptId = 'd'.repeat(32), source = 'brain/gitlab-issue-7-' + attemptId, headSha = 'c'.repeat(40);
+  const title = 'Draft: Verified artifact fixture';
   const description = 'Verified artifact fixture\n<!-- signalgrid-gitlab-draft:' + attemptId + ' -->';
   const mr = {
     id: 214, iid: 9, project_id: PROJECT.id, source_project_id: PROJECT.id, target_project_id: PROJECT.id,
     source_branch: source, target_branch: target, sha: headSha, diff_refs: { head_sha: headSha },
-    author: { id: 15 }, description, draft: true, state: 'opened',
+    author: { id: 15 }, title, description, draft: true, state: 'opened',
     web_url: PROJECT.url + '/-/merge_requests/9',
   };
   const selection = {
     projectId: PROJECT.id, repositoryUrl: PROJECT.url, issueIid: 7, targetSha: H, headSha, attemptId,
     authorId: 15, claimSha: built.claimSha, mergeRequestIid: null,
     descriptionSha256: createHash('sha256').update(description).digest('hex'),
+    titleSha256: createHash('sha256').update(title).digest('hex'),
   };
   const api = 'https://gitlab.com/api/v4/projects/' + PROJECT.id;
   const branch = (name, sha, protectedBranch) => ({
@@ -871,6 +873,21 @@ test('private proposal records only the confirmed GitLab draft at the built clai
   assert.deepEqual(fixture.f.commits.get(record.sha).parents, [fixture.built.claimSha]);
   assert.doesNotMatch(record.message, /Verified artifact fixture|signalgrid-gitlab-draft/);
   assert.equal(move({ ...fixture.owner, state: 'merged' }).ok, false);
+});
+
+test('a direct guarded proposal requires its selected title before any read or claim mutation', () => {
+  const fixture = builtDraftFixture({ seed: true, exactBuild: true });
+  delete fixture.selection.titleSha256;
+  const prior = claimMutations(fixture.f);
+  let reads = 0;
+  const outcome = fixture.deliver(request => {
+    reads++;
+    return fixture.get(request);
+  });
+  assert.equal(outcome.reasonCode, 'draft_selection_invalid');
+  assert.equal(reads, 0);
+  assert.equal(fixture.forge.read(refName(TASK.id)).sha, fixture.built.claimSha);
+  assert.deepEqual(claimMutations(fixture.f), prior);
 });
 
 test('private proposal refusal leaves the exact built claim untouched', () => {

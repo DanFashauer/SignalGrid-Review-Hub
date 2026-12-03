@@ -15,6 +15,7 @@ const digest = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value
 const hash = value => createHash("sha256").update(value).digest("hex");
 const proposalKeys = ["projectId", "repositoryUrl", "issueIid", "targetSha", "headSha", "attemptId", "authorId",
   "claimSha", "descriptionSha256", "mergeRequestIid"];
+const draftProofKeys = [...proposalKeys, "titleSha256"];
 const selectionKeys = [...proposalKeys, "generation", "buildAttemptId", "originalClaimSha", "buildBindingSha256",
   "treeSha", "artifactSha256", "clearanceSha256", "titleSha256"];
 const projectKeys = ["projectId", "repositoryUrl", "sourceBranch", "targetBranch", "targetSha"];
@@ -44,7 +45,7 @@ function synchronous(value) {
 function draftSelection(value) {
   if (!exact(value, selectionKeys)) return null;
   const selected = fields(value, selectionKeys);
-  if (!isGitLabDraftProposalSelection(fields(selected, proposalKeys))
+  if (!isGitLabDraftProposalSelection(fields(selected, draftProofKeys))
     || selected.repositoryUrl.length > 512 || selected.mergeRequestIid !== null
     || ![selected.treeSha, selected.originalClaimSha].every(oid) || selected.originalClaimSha === selected.claimSha
     || ![selected.generation, selected.buildAttemptId].every(id => typeof id === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(id))
@@ -215,7 +216,7 @@ function coordinate({ expected, token, forge, verifyArtifact, transport, stateDi
     const pushSource = transport.pushSource.bind(transport);
     const createDraft = transport.createDraft.bind(transport);
     const admission = builtAdmission({ selected, forge, token, now, workId });
-    const proposalSelection = fields(selected, proposalKeys);
+    const proposalSelection = fields(selected, draftProofKeys);
     const observe = () => observeGitLabDraftProposal(proposalSelection, get);
 
     phase = "draft_original_intent_unverified";
@@ -246,6 +247,8 @@ function coordinate({ expected, token, forge, verifyArtifact, transport, stateDi
           || claim.buildBindingSha256 !== selected.buildBindingSha256 || claim.pr !== proposal.mergeRequestIid
           || claim.headSha !== headSha || forge.mainline().sha !== targetSha
           || !journal("claim", "recorded", false, { ...evidence, claimSha: current.sha })) return hold(phase);
+        const readback = observe();
+        if (readback.status !== "confirmed_draft" || !isDeepStrictEqual(readback.proposal, proposal)) return hold(phase);
         return recorded(current.sha, proposal);
       }
     }
@@ -295,8 +298,11 @@ function coordinate({ expected, token, forge, verifyArtifact, transport, stateDi
       || !dispatch("draft", draftIntent, beforeWrite => createDraft(Object.freeze({
         ...pinned, headSha, treeSha, draft: true, attemptId, authorId: selected.authorId, ...metadata,
       }), beforeWrite), () => sourceState("present") && vacant())) return hold(phase);
-    const observed = priorObservation ?? observe();
+    const observed = observe();
     if (observed.status !== "confirmed_draft") return hold(observed.reasonCode);
+    if (priorObservation && !isDeepStrictEqual(priorObservation.proposal, observed.proposal)) {
+      return hold("draft_proof_changed");
+    }
     if (!recordClaim) return observed;
 
     phase = "draft_claim_recording_unconfirmed";

@@ -697,7 +697,9 @@ function appendGitLabLeaseBoundClaim({ taskId, current, next, forge, isCurrent, 
     if (attempts.has(current.sha)) return held("original_claim_attempted");
 
     const tree = current.appendTree ?? forge.mainline().tree;
-    if (!isCurrent()) return held("original_claim_changed");
+    if (!isCurrent() || (confirmSubject !== undefined && (!confirmSubject() || !isCurrent()))) {
+      return held("original_claim_changed");
+    }
     // The registered writer also fences unresolved issuance across its restarts.
     attempts.add(current.sha);
     const candidate = forge.commit(message, tree, current.sha);
@@ -713,7 +715,8 @@ function appendGitLabLeaseBoundClaim({ taskId, current, next, forge, isCurrent, 
     });
     const result = forge.read(name);
     if (result?.sha !== candidate || result.message !== message || result.date !== issuedDate
-      || result.appendTree !== tree || forge.mainline().sha !== expectedBase) return held("claim_update_unconfirmed");
+      || result.appendTree !== tree || forge.mainline().sha !== expectedBase
+      || (confirmSubject !== undefined && !confirmSubject())) return held("claim_update_unconfirmed");
     return { ok: true, claimSha: candidate };
   } catch {
     return held("claim_update_unconfirmed");
@@ -833,13 +836,13 @@ function moveClaim(taskId, r, forge, { state, pr = null, headSha = null, leaseMi
 
 /**
  * Record an existing draft on a built private GitLab claim. The managed caller
- * must bind the retained original build and one-shot proposal intent before
- * supplying this selection and its registered transports. Never create or
+ * must bind the retained original build and the exact title of the one-shot
+ * proposal before supplying this selection and its registered transports. Never create or
  * replay the proposal here. Existing review and merge gates still apply.
  */
 export function recordGitLabDraftProposal({ expected, proposalSha256, get, token, forge, now = Date.now } = {}) {
   const hold = reasonCode => ({ ok: false, status: "held", reasonCode });
-  if (!isGitLabDraftProposalSelection(expected) || !textField(token, 256)
+  if (!isGitLabDraftProposalSelection(expected) || !Object.hasOwn(expected, "titleSha256") || !textField(token, 256)
     || (proposalSha256 !== undefined && (typeof proposalSha256 !== "string" || !DIGEST.test(proposalSha256)))
     || typeof get !== "function" || typeof now !== "function"
     || !isGitLabQueueForge(forge, { id: expected.projectId, url: expected.repositoryUrl, base: BASE })) {

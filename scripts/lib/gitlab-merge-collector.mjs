@@ -222,7 +222,8 @@ const COMMIT_ID = /^(?!0{40}$)[0-9a-f]{40}$/;
 
 /** Exact original draft intent chosen and retained by the managed caller. */
 export function isGitLabDraftProposalSelection(expected) {
-  return dataFields(expected, DRAFT_SELECTION_FIELDS)
+  return dataFields(expected, DRAFT_SELECTION_FIELDS, ["titleSha256"])
+    && (!Object.hasOwn(expected, "titleSha256") || matches(expected.titleSha256, /^[0-9a-f]{64}$/))
     && [expected.projectId, expected.issueIid, expected.authorId].every(positiveId)
     && (expected.mergeRequestIid === null || positiveId(expected.mergeRequestIid))
     && [expected.targetSha, expected.headSha, expected.claimSha].every(value => matches(value, COMMIT_ID))
@@ -245,6 +246,8 @@ function matchesDraft(mr, expected, sourceBranch) {
     && mr.sha === expected.headSha && mr.author?.id === expected.authorId
     && mr.draft === true && mr.state === "opened"
     && (!Object.hasOwn(mr, "work_in_progress") || mr.work_in_progress === true)
+    && (!Object.hasOwn(expected, "titleSha256")
+      || (typeof mr.title === "string" && sha256(mr.title) === expected.titleSha256))
     && typeof mr.description === "string" && sha256(mr.description) === expected.descriptionSha256
     && mr.description.split(/\r?\n/).filter(
       line => line === "<!-- signalgrid-gitlab-draft:" + expected.attemptId + " -->").length === 1;
@@ -328,7 +331,9 @@ export function observeGitLabDraftProposal(expected, get) {
 
   const binding = { projectId, issueIid, mergeRequestIid: initial.iid, url: initial.url,
     sourceBranch, targetBranch: DRAFT_TARGET, headSha, targetSha, attemptId, claimSha };
-  const recordSha256 = sha256(JSON.stringify({ ...binding, recordId: initial.id,
-    authorId: selection.authorId, descriptionSha256: selection.descriptionSha256 }));
+  const record = { ...binding, recordId: initial.id, authorId: selection.authorId,
+    descriptionSha256: selection.descriptionSha256 };
+  if (Object.hasOwn(selection, "titleSha256")) record.titleSha256 = selection.titleSha256;
+  const recordSha256 = sha256(JSON.stringify(record));
   return { status: "confirmed_draft", proposal: { ...binding, recordSha256 }, authority: false };
 }

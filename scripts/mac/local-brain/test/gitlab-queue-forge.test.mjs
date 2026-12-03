@@ -138,6 +138,50 @@ test('a verified seed advances by one expected-tip update and the ordinary holde
   assert.equal(readQueue([TASK], forge, f.now())[0].slotState, undefined);
 });
 
+test('an active seeded claim retains its registered slot binding and an ordinary forge has none', () => {
+  assert.equal(typeof implementation.gitLabSelectedSeededClaimSlot, 'function');
+  const { forge, slot, ref, legacyRef, take } = seededFixture();
+  const selected = implementation.gitLabSelectedSeededClaimSlot(forge);
+  assert.deepEqual(selected, { ...slot, ref, legacyRef });
+  assert.ok(Object.isFrozen(selected));
+  assert.equal(take().ok, true);
+  assert.equal(implementation.gitLabSelectedSeededClaimSlot(forge), selected);
+  assert.equal(implementation.gitLabSelectedSeededClaimSlot(fixture().forge()), null);
+  assert.equal(implementation.gitLabSelectedSeededClaimSlot({ ...forge }), null);
+});
+
+test('a selected first claim cannot reclaim a slot another holder claimed and released', () => {
+  const { f, ref, forge, take } = seededFixture();
+  const name = refName(TASK.id);
+  const expectedVacantSlot = implementation.gitLabVacantClaimSlot(forge.read(name), forge, name);
+  assert.ok(expectedVacantSlot);
+  const winner = take();
+  assert.equal(winner.ok, true);
+  const released = move({ ...own(f, forge, winner), state: 'released' });
+  assert.equal(released.ok, true);
+  const writesBefore = f.calls.filter(([method]) => method === 'createCommit').length;
+
+  const result = claim({ tasks: [TASK], taskId: TASK.id, lane: 'mac-brain', forge,
+    token: 'later-holder', now: f.now(), expectedBase: H, expectedVacantSlot });
+  assert.equal(result.ok, false, 'the intended first claim may not replace a released original');
+  assert.equal(result.reasonCode, 'claim_vacancy_changed');
+  assert.equal(f.refs.get(ref), released.claimSha);
+  assert.equal(f.calls.filter(([method]) => method === 'createCommit').length, writesBefore);
+  assert.equal(take().ok, true, 'ordinary callers retain their existing released-claim behavior');
+});
+
+test('a copied vacancy cannot authorize first claim against the still-present seed', () => {
+  const { f, ref, forge, sha } = seededFixture();
+  const name = refName(TASK.id);
+  const brandedVacancy = implementation.gitLabVacantClaimSlot(forge.read(name), forge, name);
+  const result = claim({ tasks: [TASK], taskId: TASK.id, lane: 'mac-brain', forge, now: f.now(),
+    expectedBase: H, expectedVacantSlot: { ...brandedVacancy } });
+  assert.equal(result.ok, false);
+  assert.equal(result.reasonCode, 'claim_vacancy_changed');
+  assert.equal(f.refs.get(ref), sha);
+  assert.equal(f.calls.some(([method]) => method === 'createCommit'), false);
+});
+
 test('an unavailable, changed or unqualified seed never reaches commit creation', () => {
   const changes = [
     evidence => ({ ...evidence, visibility: 'public' }),

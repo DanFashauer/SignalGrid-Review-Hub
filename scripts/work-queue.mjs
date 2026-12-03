@@ -500,9 +500,13 @@ function settle(id, forge, ourSha) {
 /**
  * Claim one task. Reads claims lazily in priority order and stops at the first free one.
  * Returns { ok, task, token, claimSha } — the token is shown once; only its hash is stored.
+ * A caller may require a first claim by passing the exact branded seeded slot it observed.
  */
-export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now = Date.now(), forge = ghForge, token = randomBytes(16).toString("hex"), route, expectedBase }) {
+export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now = Date.now(), forge = ghForge, token = randomBytes(16).toString("hex"), route, expectedBase, expectedVacantSlot }) {
   if (!LANES.has(lane)) return { ok: false, why: `unknown lane ${lane}` };
+  if (expectedVacantSlot !== undefined && !validTaskId(taskId)) {
+    return { ok: false, reasonCode: "claim_vacancy_invalid", why: "a selected vacancy requires one explicit task" };
+  }
   if (route !== undefined && (!validTaskId(taskId) || !validRoute(route, taskId) || !untouchedRoute(route) || !textField(token, 256))) {
     return { ok: false, why: "a route claim requires an explicit task and an untouched bound route snapshot" };
   }
@@ -513,6 +517,10 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
   for (const t of list) {
     let r;
     try { r = readOne(t.id, forge); } catch { return { ok: false, why: "could not read the claims; not claiming (an unread claim may be someone else's)" }; }
+    if (expectedVacantSlot !== undefined
+      && (r.vacantSlot !== expectedVacantSlot || r.sha !== r.vacantSlot.seedSha)) {
+      return { ok: false, reasonCode: "claim_vacancy_changed", why: "the selected claim slot is no longer vacant" };
+    }
     if (!isFree(r, t)) continue;
     if (r.vacantSlot && (route !== undefined || hash(JSON.stringify(t)) !== r.vacantSlot.taskSha256
       || (expectedBase !== undefined && expectedBase !== r.vacantSlot.sourceSha))) {

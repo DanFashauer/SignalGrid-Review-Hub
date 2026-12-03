@@ -165,6 +165,11 @@ export function isGitLabQueueForge(forge, expected) {
     && bound.id === expected.id && bound.url === expected.url && bound.base === expected.base);
 }
 
+/** The immutable selected slot of this registered forge, including after its tip advances. */
+export function gitLabSelectedSeededClaimSlot(forge) {
+  return instances.get(forge)?.slot ?? null;
+}
+
 export function createGitLabQueueForge({ project, base = 'main', primitives, seededSlot } = {}) {
   const selected = projectValue(project), branch = baseValue(base);
   const slot = gitLabSeededClaimBinding({ project: selected, base: branch, seededSlot });
@@ -345,6 +350,6 @@ export function createGitLabQueueForge({ project, base = 'main', primitives, see
     createRef(name, sha) { return write('createRef', name, sha); },
     fastForward(name, sha) { return write('compareAndSwapRef', name, sha); },
   });
-  instances.set(forge, Object.freeze({ ...selected, base: branch }));
+  instances.set(forge, Object.freeze({ ...selected, base: branch, slot }));
   return forge;
 }

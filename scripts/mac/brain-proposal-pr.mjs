@@ -84,7 +84,8 @@ const EXECUTION_CONTROL = /^(?:\.git(?:attributes|modules|config)?|\.npmrc|\.pnp
 // repository's three web applications, which live under artifacts/. The record folders that share
 // that parent (results, evidence, heartbeats, raised hands) and every other application stay out.
 const NEW_PUBLIC_DIRECTORY = /^(?:(?:docs|src|web|apps|packages|tests?|public|assets)|artifacts\/signalgrid-(?:app|desktop|mobile-pwa)\/src)\//;
-const ORDINARY_PRE_PUSH_SHA = "ab88ceee48a25a9eb79f072e9315093336ab3ccc810e0fbbe2e49690fa5d8b59";
+// Exact pre-push source from the managed claim update in c5ac680ce.
+const ORDINARY_PRE_PUSH_SHA = "f7ab6812afa6f345351470810acb091a9b25cdb2e6a3d6e6f4a12f0766ad98bd";
 const SCANNER_MANIFEST = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "auto-publish-review", "scanner.json");
 const PRIVACY_CLEARANCES = join(dirname(SCANNER_MANIFEST), "clearances");
 const MAX_PRIVACY_TTL_MS = 60 * 60 * 1000;
@@ -2323,8 +2324,9 @@ process.exit(finding ? 2 : 0);
     writeFileSync(startup, `printf executed > ${quote(bashMarker)}\npnpm() { return 0; }\n`, { mode: 0o400 });
     const hookLog = join(root, "approved-hook.log"), probeHook = join(root, "approved-hook-private-log");
     const hookBytes = readFileSync(join(REPO, ".githooks/pre-push")), hookText = hookBytes.toString("utf8");
-    if (digest(hookBytes) !== ORDINARY_PRE_PUSH_SHA || (hookText.match(/\/tmp\/sg-prepush[.]log/g) ?? []).length !== 2) throw new Error("Approved-hook fixture source differs");
-    writeFileSync(probeHook, hookText.replaceAll("/tmp/sg-prepush.log", quote(hookLog)), { flag: "wx", mode: 0o500 });
+    const logAssignment = /^lockfile_log=\/tmp\/sg-prepush[.]log$/gm;
+    if (digest(hookBytes) !== ORDINARY_PRE_PUSH_SHA || [...hookText.matchAll(logAssignment)].length !== 1) throw new Error("Approved-hook fixture source differs");
+    writeFileSync(probeHook, hookText.replace(logAssignment, () => `lockfile_log=${quote(hookLog)}`), { flag: "wx", mode: 0o500 });
     const shellKeys = ["BASH_ENV", "ENV", "BASH_FUNC_pnpm%%"], priorShell = Object.fromEntries(shellKeys.map(k => [k, process.env[k]]));
     const hookProbe = () => spawnSync("/bin/bash", [probeHook], { cwd: canonical, env: gitEnv(), encoding: "utf8", timeout: 30000 });
     try {

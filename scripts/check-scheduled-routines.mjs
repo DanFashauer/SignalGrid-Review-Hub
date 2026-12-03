@@ -413,12 +413,28 @@ function defaultReadInstaller(rel) {
   return readFileSync(rel, "utf8");
 }
 
-/** origin heads matching a refs/heads glob, via ls-remote; throws when the remote cannot be asked. */
-function defaultListHeads(glob) {
-  const r = spawnSync("git", ["ls-remote", "--heads", "origin", `refs/heads/${glob}`], { encoding: "utf8", timeout: 60_000 });
-  if (r.error) throw r.error;
-  if (r.status !== 0) throw new Error(`git ls-remote exited ${r.status}: ${(r.stderr || "").trim().split("\n")[0]}`);
-  return r.stdout.split("\n").filter(Boolean).map((l) => l.split("\t")[1]?.replace("refs/heads/", "")).filter(Boolean);
+/** The retired GitHub lane's heads; a migrated origin cannot establish its silence. */
+function defaultListHeads(glob, runGit = spawnSync) {
+  const origin = runGit("git", ["remote", "get-url", "--all", "origin"], { encoding: "utf8", timeout: 60_000 });
+  if (origin.error || origin.status !== 0) throw new Error("could not read origin fetch URL");
+  const urls = origin.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+  const url = urls[0];
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)DanFashauer\/SignalGrid-Review-Hub(?:\.git)?$/i.exec(url);
+  if (urls.length !== 1 || match?.[0] !== url) throw new Error("origin must name exactly one GitHub DanFashauer/SignalGrid-Review-Hub fetch URL for retired-lane evidence");
+  // get-url expands insteadOf once; ls-remote would apply it again to this URL.
+  const resolved = runGit("git", ["ls-remote", "--get-url", url], { encoding: "utf8", timeout: 60_000 });
+  if (resolved.error || resolved.status !== 0) throw new Error("could not resolve retired-lane evidence URL");
+  if (resolved.stdout.replace(/\r?\n$/, "") !== url) throw new Error("retired-lane evidence URL is redirected by Git configuration");
+  // Bind this operation to the checked effective URL, rather than a movable remote alias.
+  const r = runGit("git", ["ls-remote", "--heads", url, `refs/heads/${glob}`], { encoding: "utf8", timeout: 60_000 });
+  if (r.error) throw new Error("git ls-remote could not start");
+  if (r.status !== 0) throw new Error(`git ls-remote exited ${r.status}`);
+  if (r.stdout === "") return [];
+  return r.stdout.replace(/\r?\n$/, "").split(/\r?\n/).map(line => {
+    const match = /^(?!0{40}\t)[0-9a-f]{40}\trefs\/heads\/([^\x00-\x20\x7f]+)$/.exec(line);
+    if (!match) throw new Error("invalid retired-lane branch listing");
+    return match[1];
+  });
 }
 
 // Exported for scripts/raised-hands.mjs, so it reads from a ROOT, never the caller's cwd.
@@ -501,6 +517,63 @@ function selfTest() {
   r = auditScheduledRoutines({ ...good, routines: [...good.routines, { ...retiredGood, status: "paused" }] }, { ...freshHb, ...oldHb }, "", noHeads);
   checks.push(["an unknown status is FATAL, not read as active", r.fatal.some((x) => x.includes("not a shape"))]);
   const retiredNull = { ...retiredGood, heartbeatPath: null, heartbeatPathReason: "branch-scoped writer", retiredEvidence: { branchGlob: "claude/build-agent-*" } };
+  // Exercise the real default lister with offline command replies, not a replacement lister.
+  const originAudit = (origin, { originStatus = 0, resolved = origin, resolvedStatus = 0, headsStatus = 0, heads = "" } = {}) => {
+    const calls = [];
+    const list = (glob) => defaultListHeads(glob, (command, args) => {
+      calls.push([command, ...args]);
+      if (args[0] === "remote") return { status: originStatus, stdout: `${origin}\n`, stderr: "FIXTURE_PRIVATE_REMOTE" };
+      if (args[1] === "--get-url") return { status: resolvedStatus, stdout: `${resolved}\n`, stderr: "FIXTURE_PRIVATE_REMOTE" };
+      return { status: headsStatus, stdout: heads, stderr: "FIXTURE_PRIVATE_TRANSPORT" };
+    });
+    return { result: auditScheduledRoutines({ ...good, routines: [...good.routines, retiredNull] }, freshHb, "", list), calls };
+  };
+  for (const origin of [
+    "https://github.com/DanFashauer/SignalGrid-Review-Hub.git",
+    "https://github.com/DanFashauer/SignalGrid-Review-Hub",
+    "git@github.com:DanFashauer/SignalGrid-Review-Hub.git",
+    "ssh://git@github.com/DanFashauer/SignalGrid-Review-Hub.git",
+  ]) {
+    const got = originAudit(origin);
+    checks.push([`the retired GitHub lane accepts its canonical origin ${origin}`, got.result.fatal.length === 0]);
+    checks.push([`the retired lister binds the resolved URL instead of rereading origin (${origin})`, JSON.stringify(got.calls) === JSON.stringify([
+      ["git", "remote", "get-url", "--all", "origin"],
+      ["git", "ls-remote", "--get-url", origin],
+      ["git", "ls-remote", "--heads", origin, "refs/heads/claude/build-agent-*"],
+    ])]);
+  }
+  for (const origin of [
+    "git@gitlab.com:fixture/SignalGrid-Review-Hub.git",
+    "https://github.com/fixture/SignalGrid-Review-Hub.git",
+    "https://github.com/DanFashauer/other.git",
+    "https://github.com/DanFashauer/SignalGrid-Review-Hub.git\nhttps://gitlab.com/fixture/repo.git",
+    "https://github.com.evil.invalid/DanFashauer/SignalGrid-Review-Hub.git",
+    "https://FIXTURE_PRIVATE_REMOTE@github.com/DanFashauer/SignalGrid-Review-Hub.git",
+    "https://github.com/DanFashauer/SignalGrid-Review-Hub.git?query=fixture",
+    "",
+  ]) {
+    const got = originAudit(origin);
+    checks.push(["an unrelated, ambiguous or credential-bearing origin cannot supply empty retired GitHub evidence", got.result.fatal.some((x) => x.includes("could not list")) && got.calls.every((x) => x[1] !== "ls-remote")]);
+    checks.push(["a refused origin never exposes its URL or transport diagnostic", !JSON.stringify(got.result).includes("FIXTURE_PRIVATE_REMOTE")]);
+  }
+  {
+    const got = originAudit("", { originStatus: 2 });
+    checks.push(["an unreadable origin remains fatal without asking another remote", got.result.fatal.some((x) => x.includes("could not list")) && got.calls.length === 1]);
+  }
+  {
+    const got = originAudit("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", { resolved: "https://FIXTURE_PRIVATE_REMOTE@gitlab.com/fixture/repo.git" });
+    checks.push(["a second insteadOf rewrite cannot turn checked GitHub evidence into GitLab evidence", got.result.fatal.some((x) => x.includes("could not list")) && got.calls.every((x) => x[1] !== "ls-remote" || x[2] === "--get-url") && !JSON.stringify(got.result).includes("FIXTURE_PRIVATE_REMOTE")]);
+    const unreadable = originAudit("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", { resolvedStatus: 2 });
+    checks.push(["an unreadable final URL resolution is fatal before any remote listing", unreadable.result.fatal.some((x) => x.includes("could not list")) && unreadable.calls.every((x) => x[1] !== "ls-remote" || x[2] === "--get-url")]);
+  }
+  {
+    const got = originAudit("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", { headsStatus: 1 });
+    checks.push(["an unreadable selected GitHub remains fatal with redacted transport diagnostics", got.result.fatal.some((x) => x.includes("could not list")) && !JSON.stringify(got.result).includes("FIXTURE_PRIVATE_TRANSPORT")]);
+    const present = originAudit("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", { heads: `${"a".repeat(40)}\trefs/heads/claude/build-agent-late\n` });
+    checks.push(["the selected GitHub's matching branch still makes retirement fatal", present.result.fatal.some((x) => x.includes("still carries"))]);
+    const malformed = originAudit("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", { heads: "FIXTURE_PRIVATE_TRANSPORT\n" });
+    checks.push(["unparseable output cannot establish silence or expose raw diagnostics", malformed.result.fatal.some((x) => x.includes("could not list")) && !JSON.stringify(malformed.result).includes("FIXTURE_PRIVATE_TRANSPORT")]);
+  }
   r = auditScheduledRoutines({ ...good, routines: [...good.routines, retiredNull] }, freshHb, "", noHeads);
   checks.push(["a retired null-heartbeat routine whose branch glob has NO heads on origin is clean", r.fatal.length === 0]);
   r = auditScheduledRoutines({ ...good, routines: [...good.routines, retiredNull] }, freshHb, "", () => ["claude/build-agent-late"]);

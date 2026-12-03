@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -248,6 +249,54 @@ test('a rejected asynchronous claim read stops without escaping the queue or wri
   await new Promise(resolve => setImmediate(resolve));
 });
 
+for (const method of ['readRef', 'createCommit']) {
+  for (const rejected of [false, true]) {
+    test(`${rejected ? 'rejected' : 'resolved'} asynchronous ${method} refuses without a crash, retry or ref write`, () => {
+      const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+        import { createGitLabQueueForge } from ${JSON.stringify(new URL('../../../lib/gitlab-queue-forge.mjs', import.meta.url).href)};
+        import { claim } from ${JSON.stringify(new URL('../../../work-queue.mjs', import.meta.url).href)};
+        const project = ${JSON.stringify(PROJECT)}, head = ${JSON.stringify(H)}, tree = ${JSON.stringify(TREE)};
+        const calls = [], refWrites = [];
+        const reply = (method, value) => {
+          calls.push(method);
+          if (method === ${JSON.stringify(method)}) return ${rejected
+            ? "Promise.reject(new Error('PRIVATE_ASYNC_REJECTION_CANARY'))" : 'Promise.resolve({ project, ...value })'};
+          return { project, ...value };
+        };
+        const forge = createGitLabQueueForge({ project, primitives: {
+          readRef: ({ ref }) => reply('readRef', ref === 'refs/heads/main'
+            ? { ref, state: 'present', sha: head } : { ref, state: 'absent' }),
+          readCommit: ({ sha }) => reply('readCommit', { sha, tree, parents: [], message: 'fixture base',
+            date: '2026-12-01T12:00:00.000Z', clock: 'client' }),
+          createCommit: ({ tree, parents, message }) => reply('createCommit', { sha: '1'.repeat(40), tree, parents, message,
+            date: '2026-12-01T12:00:00.000Z', clock: 'server' }),
+          createRef: (request) => { refWrites.push(request); throw new Error('unexpected fixture write'); },
+          compareAndSwapRef: (request) => { refWrites.push(request); throw new Error('unexpected fixture write'); },
+        } });
+        const result = claim({ tasks: [${JSON.stringify(TASK)}], lane: 'mac-brain', forge });
+        console.log(JSON.stringify({ result, calls, refWrites }));
+        await new Promise(setImmediate);
+      `], { encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024 });
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(child.signal, null);
+      assert.equal(child.error, undefined);
+      assert.equal(child.stderr.includes('PRIVATE_ASYNC_REJECTION_CANARY'), false);
+      const report = JSON.parse(child.stdout);
+      assert.equal(report.result.ok, false);
+      assert.equal(report.calls.filter(call => call === method).length, 1);
+      assert.deepEqual(report.refWrites, []);
+    });
+  }
+}
+
+test('an asynchronous primitive result raises a fixed typed error without race authority', () => {
+  const f = fixture();
+  f.primitives.readRef = () => Promise.resolve({});
+  const forge = f.forge();
+  assert.throws(() => forge.read(refName(TASK.id)), error => error instanceof implementation.GitLabQueueForgeError
+    && error.code === 'asynchronous primitive response unsupported' && error.status === undefined && error.cause === undefined);
+});
+
 test('foreign project, wrong ref, unknown state and incomplete commit reads cannot become absence', () => {
   for (const change of [r => ({ ...r, project: { ...PROJECT, id: 102 } }),
     r => ({ ...r, ref: 'refs/heads/main' }), r => ({ ...r, state: 'unknown' }),
@@ -272,7 +321,8 @@ test('claim dates require server-assigned time; ordinary client commit timestamp
 });
 
 test('unknown clock or malformed commit time refuses without claiming the ref', () => {
-  for (const fields of [{ clock: 'unknown' }, { date: 'not a date' }, { date: null }]) {
+  for (const fields of [{ clock: 'unknown' }, { date: 'not a date' }, { date: null },
+    { date: '2026-02-30T06:30:00.000-05:30' }, { date: '2026-12-01T12:00:00.000' }]) {
     const f = fixture(), forge = f.forge();
     f.transform = (m, _q, r) => m === 'createCommit' ? { ...r, ...fields } : r;
     assert.equal(claim({ tasks: [TASK], lane: 'mac-brain', forge }).ok, false);
@@ -280,19 +330,53 @@ test('unknown clock or malformed commit time refuses without claiming the ref', 
   }
 });
 
+test('GitLab claim dates accept an explicit offset without losing the lease instant', () => {
+  const f = fixture(), forge = f.forge();
+  const offsetTime = '2026-12-01T06:30:00.000-05:30';
+  f.transform = (_method, _request, row) => row.clock === 'server'
+    ? { ...row, date: offsetTime } : row;
+  const result = claim({ tasks: [TASK], lane: 'mac-brain', forge, now: f.now() });
+  assert.equal(result.ok, true, result.why);
+  assert.equal(forge.commitDate(result.claimSha), offsetTime);
+  assert.equal(Date.parse(forge.commitDate(result.claimSha)), f.now());
+});
+
 test('create races never overwrite the winner and only a genuine conflict maps to queue status 422', () => {
   const f = fixture(), a = f.forge(), b = f.forge();
   assert.equal(a.read(refName(TASK.id)), null); assert.equal(b.read(refName(TASK.id)), null);
-  const one = a.commit('{"holder":"first"}', TREE, H), two = b.commit('{"holder":"second"}', TREE, H);
+  const one = a.commit(JSON.stringify({ task: TASK.id, holder: 'first' }), TREE, H);
+  const two = b.commit(JSON.stringify({ task: TASK.id, holder: 'second' }), TREE, H);
   a.createRef(refName(TASK.id), one);
   assert.throws(() => b.createRef(refName(TASK.id), two), e => e.status === 422);
   assert.equal(a.read(refName(TASK.id)).sha, one);
 });
 
+test('claim creation refuses an issued commit for a different task before writing a ref', () => {
+  const f = fixture(), forge = f.forge();
+  const issued = forge.commit(JSON.stringify({ task: TASK.id }), TREE, H);
+  const otherRef = refName('gitlab-issue:101:8');
+  assert.throws(() => forge.createRef(otherRef, issued), /claim task differs/i);
+  assert.equal(f.calls.some(([method]) => method === 'createRef'), false);
+  assert.equal(f.refs.has('refs/' + otherRef), false);
+});
+
+test('claim updates refuse a mismatched task even when the destination parent matches', () => {
+  const f = fixture(), forge = f.forge();
+  const ref = refName(TASK.id);
+  const initial = forge.commit(JSON.stringify({ task: TASK.id }), TREE, H);
+  forge.createRef(ref, initial);
+  const issued = forge.commit(JSON.stringify({ task: 'gitlab-issue:101:8' }), TREE, initial);
+  assert.throws(() => forge.fastForward(ref, issued), /claim task differs/i);
+  assert.equal(f.calls.some(([method]) => method === 'compareAndSwapRef'), false);
+  assert.equal(f.refs.get('refs/' + ref), initial);
+});
+
 test('a stale-parent update loses even if the adapter can read a newer current ref', () => {
   const f = fixture(), a = f.forge(), b = f.forge();
-  const first = a.commit('{}', TREE, H); a.createRef(refName(TASK.id), first);
-  const winner = a.commit('{"next":1}', TREE, first), loser = b.commit('{"next":2}', TREE, first);
+  const first = a.commit(JSON.stringify({ task: TASK.id }), TREE, H);
+  a.createRef(refName(TASK.id), first);
+  const winner = a.commit(JSON.stringify({ task: TASK.id, next: 1 }), TREE, first);
+  const loser = b.commit(JSON.stringify({ task: TASK.id, next: 2 }), TREE, first);
   a.fastForward(refName(TASK.id), winner);
   assert.throws(() => b.fastForward(refName(TASK.id), loser), e => e.status === 422);
   const request = f.calls.filter(([m]) => m === 'compareAndSwapRef').at(-1)[1];
@@ -421,9 +505,9 @@ for (const field of ['tree', 'parents']) {
 test('a zero conflict identity is unknown while explicit absence remains a conflict', () => {
   for (const actual of ['0'.repeat(40), null]) {
     const f = fixture(), forge = f.forge();
-    const first = forge.commit('{}', TREE, H);
+    const first = forge.commit(JSON.stringify({ task: TASK.id }), TREE, H);
     forge.createRef(refName(TASK.id), first);
-    const next = forge.commit('{"next":1}', TREE, first);
+    const next = forge.commit(JSON.stringify({ task: TASK.id, next: 1 }), TREE, first);
     if (actual === null) f.refs.delete('refs/' + refName(TASK.id));
     else f.refs.set('refs/' + refName(TASK.id), actual);
     assert.throws(() => forge.fastForward(refName(TASK.id), next), error => actual === null

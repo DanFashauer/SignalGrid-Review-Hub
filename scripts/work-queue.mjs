@@ -529,7 +529,12 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
     if (parseClaim(JSON.stringify(body), t.id) === null) return { ok: false, why: "the claim would be invalid as stored (check --model ≤80 chars and the task's fields); nothing written" };
     let ours = null;
     try {
-      ours = forge.commit(JSON.stringify(body), r.appendTree ?? base.tree, r.sha ?? base.sha);
+      const candidate = forge.commit(JSON.stringify(body), r.appendTree ?? base.tree, r.sha ?? base.sha);
+      // Commit issuance may require a remote round trip. Recheck before taking ownership.
+      if (expectedBase !== undefined && forge.mainline().sha !== expectedBase) {
+        return { ok: false, reasonCode: "route_base_changed", why: "the queue base advanced during claim preparation" };
+      }
+      ours = candidate;
       if (r.sha) forge.fastForward(refName(t.id), ours); else forge.createRef(refName(t.id), ours);
       return { ok: true, task: t, token, claim: body, claimSha: ours };
     } catch (e) {

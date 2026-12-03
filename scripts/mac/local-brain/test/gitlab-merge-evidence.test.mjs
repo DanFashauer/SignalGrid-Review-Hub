@@ -60,6 +60,20 @@ test("a detached merge-request source-head pipeline can be selected explicitly",
   assert.equal(run(reseal(f)).status, "consistent");
 });
 
+for (const [name, source, ref] of [
+  ["web pipeline on another branch", "web", "unrelated-branch"],
+  ["detached pipeline for another MR IID", "merge_request_event", "refs/merge-requests/8/head"],
+  ["unsupported merged-results ref", "merge_request_event", "refs/merge-requests/7/merge"],
+]) test(`${name} refuses even when expected, pipeline and job refs agree`, () => {
+  const f = fixture();
+  f.expected.pipelineSource = f.records.pipeline.source = source;
+  f.expected.pipelineRef = f.records.pipeline.ref = f.records.jobs[0].pipeline.ref = ref;
+  const result = run(reseal(f));
+  assert.equal(result.status, "refused");
+  assert.equal(result.reasonCode, "expected_binding_invalid");
+  assert.equal(result.authority, false);
+});
+
 for (const [name, change] of [
   ["project ID", f => { f.records.project.id++; }],
   ["repository", f => { f.records.project.web_url += "-other"; }],

@@ -78,6 +78,8 @@ function validExpected(e) {
     || !sha(e.headSha) || !sha(e.targetSha)
     || ![e.sourceBranch, e.targetBranch, e.pipelineRef].every(text) || e.sourceBranch === e.targetBranch
     || !["web", "merge_request_event"].includes(e.pipelineSource)
+    || (e.pipelineSource === "web" ? e.pipelineRef !== e.sourceBranch
+      : e.pipelineRef !== `refs/merge-requests/${e.mergeRequestIid}/head`)
     || typeof e.repositoryUrl !== "string" || !/^https:\/\/gitlab\.com(?:\/[\w][\w.-]*){2,}$/.test(e.repositoryUrl)
     || e.repositoryUrl.includes("..") || /[\r\n\u2028\u2029]/.test(e.repositoryUrl)
     || !Array.isArray(e.requiredJobs) || e.requiredJobs.length === 0

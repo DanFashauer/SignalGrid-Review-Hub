@@ -2,13 +2,14 @@
  * Read-only GitLab.com issue/base transport core for runGitLabNext. No default
  * network client, credentials, token handling, writes, cache or CLI is provided.
  *
- * createGitLabIssueReader({project:{id,url},base,head,get}) -> {readIssue,readBase}
+ * createGitLabIssueReader({project:{id,url},base,head,get}) -> {readProject,readIssue,readBase}
  * get is an injected, synchronous ordinary authenticated GET transport:
  *   get({method:'GET',url,redirect:'error'}) -> {status,url,body:<raw JSON text>}
  * The transport must enforce GET, disable redirects, and report the actual final
  * response URL/status/body. Authentication and transport provenance belong to the
  * existing managed caller; an object or `authenticated` flag is not authority.
  *
+ * readProject({projectId}) returns the exact project identity and visibility.
  * readIssue({projectId,iid}) returns the native issue, retaining confidential,
  * closed and moved fields for the runner's existing eligibility checks.
  * readBase({projectId,branch}) returns only the exact protected, pinned base.
@@ -21,6 +22,7 @@
  */
 import { types } from "node:util";
 import { gitLabIssueSource } from "./gitlab-issue-url.mjs";
+import { isGitLabTimestamp } from "./gitlab-timestamp.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 const MAX_BODY_BYTES = 1 << 20;
@@ -43,10 +45,6 @@ export class GitLabIssueReadError extends Error {
 const stop = (outcome, code) => { throw new GitLabIssueReadError(outcome, code); };
 const need = (condition, code) => { if (!condition) stop("refused", code); };
 const text = (v) => typeof v === "string" && v.trim().length > 0 && !v.includes("\0");
-function timestamp(value) {
-  return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)
-    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-}
 function validBranch(value) {
   return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$/.test(value)
     && !value.startsWith("refs/") && !value.includes("..") && !value.includes("//")
@@ -89,6 +87,16 @@ export function createGitLabIssueReader(options) {
     return body;
   }
 
+  function readProject(request) {
+    need(fields(request, ["projectId"]) && request.projectId === selected.id, "invalid_project_request");
+    const project = read(prefix);
+    need(project.id === selected.id && project.web_url === selected.url
+      && project.path_with_namespace === selected.url.slice("https://gitlab.com/".length), "project_identity_mismatch");
+    need(["public", "internal", "private"].includes(project.visibility), "project_visibility_unavailable");
+    const { id, web_url, path_with_namespace, visibility } = project;
+    return { id, web_url, path_with_namespace, visibility };
+  }
+
   function readIssue(request) {
     need(fields(request, ["projectId", "iid"]) && request.projectId === selected.id && id(request.iid), "invalid_issue_request");
     const issue = read(`${prefix}/issues/${request.iid}`);
@@ -96,7 +104,7 @@ export function createGitLabIssueReader(options) {
       && gitLabIssueSource(selected.url, request.iid, issue.web_url) !== null, "issue_identity_mismatch");
     need(["opened", "closed"].includes(issue.state) && text(issue.issue_type) && typeof issue.confidential === "boolean"
       && Array.isArray(issue.labels) && issue.labels.every(text) && text(issue.title)
-      && (issue.description === null || typeof issue.description === "string") && timestamp(issue.updated_at)
+      && (issue.description === null || typeof issue.description === "string") && isGitLabTimestamp(issue.updated_at)
       && (!Object.hasOwn(issue, "moved_to_id") || issue.moved_to_id === null || id(issue.moved_to_id)), "invalid_issue_record");
     return issue;
   }
@@ -110,5 +118,5 @@ export function createGitLabIssueReader(options) {
     return branch;
   }
 
-  return Object.freeze({ readIssue, readBase });
+  return Object.freeze({ readProject, readIssue, readBase });
 }

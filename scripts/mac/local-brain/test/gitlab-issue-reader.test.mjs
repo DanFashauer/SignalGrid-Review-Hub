@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { gitLabIssueOrigin } from "../route-runner.mjs";
 
 let implementation;
 try { implementation = await import("../../../lib/gitlab-issue-reader.mjs"); }
 catch (error) { if (error.code !== "ERR_MODULE_NOT_FOUND") throw error; }
 const PROJECT = { id: 101, url: "https://gitlab.com/reader-fixtures/hub" };
 const BASE = "release/fixture", HEAD = "a".repeat(40);
+const PROJECT_URL = "https://gitlab.com/api/v4/projects/101";
 const ISSUE_URL = "https://gitlab.com/api/v4/projects/101/issues/7";
 const BASE_URL = "https://gitlab.com/api/v4/projects/101/repository/branches/release%2Ffixture";
 const copy = (v) => JSON.parse(JSON.stringify(v));
@@ -14,12 +16,14 @@ function fixture() {
     state: "opened", confidential: false, labels: ["brain:ready"], title: "Public fixture",
     description: "Fixture instructions.\nPreserve this text.", updated_at: "2026-12-01T12:00:00.000Z" };
   const branch = { name: BASE, protected: true, commit: { id: HEAD }, web_url: `${PROJECT.url}/-/tree/${BASE}` };
+  const projectRow = { id: 101, web_url: PROJECT.url, path_with_namespace: "reader-fixtures/hub", visibility: "public" };
   const calls = [];
   const get = (request) => {
     calls.push(request);
-    return { status: 200, url: request.url, body: JSON.stringify(request.url === ISSUE_URL ? issue : branch) };
+    return { status: 200, url: request.url, body: JSON.stringify(request.url === PROJECT_URL ? projectRow
+      : request.url === ISSUE_URL ? issue : branch) };
   };
-  return { issue, branch, calls, get };
+  return { issue, branch, projectRow, calls, get };
 }
 function reader(f, changes = {}) {
   assert.equal(typeof implementation?.createGitLabIssueReader, "function", "the read-only issue transport core must exist");
@@ -27,6 +31,7 @@ function reader(f, changes = {}) {
 }
 const readIssue = (r) => r.readIssue({ projectId: 101, iid: 7 });
 const readBase = (r) => r.readBase({ projectId: 101, branch: BASE });
+const readProject = (r) => r.readProject({ projectId: 101 });
 function outcome(action, expected, code) {
   assert.throws(action, (error) => error.name === "GitLabIssueReadError" && error.outcome === expected
     && (!code || error.code === code));
@@ -40,7 +45,7 @@ test("the reader returns the native issue and protected pinned branch through fi
     { method: "GET", url: BASE_URL, redirect: "error" },
   ]);
   assert.ok(f.calls.every(Object.isFrozen));
-  assert.deepEqual(Object.keys(r).sort(), ["readBase", "readIssue"]);
+  assert.deepEqual(Object.keys(r).sort(), ["readBase", "readIssue", "readProject"]);
   assert.ok(Object.isFrozen(r));
 });
 
@@ -52,6 +57,20 @@ test("each read is fresh, keeps native privacy/closed/moved fields and changes n
   const second = readIssue(r);
   assert.equal(second.confidential, true); assert.equal(second.state, "closed"); assert.equal(second.moved_to_id, 800);
   assert.deepEqual(second.labels, ["brain:ready"]); assert.equal(f.calls.length, 2);
+});
+
+test("the project read carries native visibility and refuses changed identity or missing visibility", () => {
+  const f = fixture(), r = reader(f);
+  assert.deepEqual(readProject(r), f.projectRow);
+  f.projectRow.visibility = "private";
+  assert.equal(readProject(r).visibility, "private");
+  delete f.projectRow.visibility;
+  outcome(() => readProject(r), "refused", "project_visibility_unavailable");
+  f.projectRow.visibility = "public";
+  f.projectRow.path_with_namespace = "other/project";
+  outcome(() => readProject(r), "refused", "project_identity_mismatch");
+  outcome(() => r.readProject({ projectId: 102 }), "refused", "invalid_project_request");
+  assert.ok(f.calls.every(({ url }) => url === PROJECT_URL));
 });
 
 test("factory configuration cannot create a default transport or trust an authentication flag", () => {
@@ -166,4 +185,50 @@ for (const [label, webUrl] of [
 ]) test(`native work-item URL with ${label} remains refused`, () => {
   const f = fixture(); f.issue.web_url = webUrl;
   outcome(() => readIssue(reader(f)), "refused");
+});
+
+test("documented ISO timestamp variants retain their raw issue revision", () => {
+  for (const timestamp of [
+    "2026-12-01T12:00:00+00:00", "2026-12-01T12:00:00Z", "2026-12-01T12:00:00.1+00:00",
+    "2026-12-01T17:30:00.000+05:30", "2026-12-01T07:00:00.000-05:00",
+    "2024-02-29T23:59:59.123456Z", "2026-12-01T12:00:00.123456789+00:00",
+  ]) {
+    const f = fixture(); f.issue.updated_at = timestamp;
+    const issue = readIssue(reader(f));
+    assert.equal(issue.updated_at, timestamp);
+    assert.equal(gitLabIssueOrigin(PROJECT, issue)?.updatedAt, timestamp);
+  }
+});
+
+test("invalid calendar in issue origin is refused rather than Date.parse-normalized", () => {
+  const f = fixture(); f.issue.updated_at = "2026-02-30T12:00:00.000Z";
+  assert.equal(gitLabIssueOrigin(PROJECT, f.issue), null);
+});
+
+test("reader and origin reject the same malformed, ambiguous or timezone-free timestamp shapes", () => {
+  for (const timestamp of [
+    "2026-12-01T12:00:00", "December 1, 2026 12:00 UTC", "2026-12-01T12:00:00.000Z\n",
+    "2026-12-01T12:00:00.000+24:00", "2026-12-01T12:00:00.000+01:60", "2026-12-01T24:00:00Z",
+    "2026-12-01T12:00:60Z", "2026-12-01T12:00:00-00:00", "2026-13-01T12:00:00Z",
+    "2026-00-01T12:00:00Z", "2026-12-00T12:00:00Z", "2026-12-01T12:00:00.1234567890Z",
+    "2026-12-01t12:00:00z", "2026-12-01T12:00:00.000+0530", "", null, 0,
+  ]) {
+    const f = fixture(); f.issue.updated_at = timestamp;
+    outcome(() => readIssue(reader(f)), "refused");
+    assert.equal(gitLabIssueOrigin(PROJECT, f.issue), null);
+  }
+});
+
+test("equivalent instants and submillisecond revisions never collapse the stable issue-origin representation", () => {
+  for (const [left, right] of [
+    ["2026-12-01T12:00:00.000Z", "2026-12-01T17:30:00.000+05:30"],
+    ["2026-12-01T12:00:00.123456Z", "2026-12-01T12:00:00.123457Z"],
+  ]) {
+    const a = fixture(), b = fixture(); a.issue.updated_at = left; b.issue.updated_at = right;
+    assert.equal(Date.parse(left), Date.parse(right));
+    const before = gitLabIssueOrigin(PROJECT, readIssue(reader(a)));
+    const after = gitLabIssueOrigin(PROJECT, readIssue(reader(b)));
+    assert.equal(before.updatedAt, left); assert.equal(after.updatedAt, right);
+    assert.notDeepEqual(before, after);
+  }
 });

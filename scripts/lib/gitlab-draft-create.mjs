@@ -56,8 +56,8 @@ function draftSelection(value) {
   return selected;
 }
 
-function draftMetadata(selected, verifyArtifact) {
-  const value = synchronous(verifyArtifact(selected));
+function draftMetadata(selected, verifyArtifact, stage) {
+  const value = synchronous(stage === undefined ? verifyArtifact(selected) : verifyArtifact(selected, stage));
   if (!exact(value, ["selection", "title", "description"]) || !isDeepStrictEqual(draftSelection(value.selection), selected)
     || typeof value.title !== "string" || !/^Draft: [^\x00-\x1f\x7f]+$/.test(value.title) || Buffer.byteLength(value.title) > 256
     || typeof value.description !== "string" || value.description.includes("\x00") || Buffer.byteLength(value.description) > 65536
@@ -409,7 +409,7 @@ function coordinate({ expected, token, forge, verifyArtifact, transport, stateDi
     if (!admission()) return hold(phase);
     phase = "draft_artifact_unverified";
     const metadata = draftMetadata(selected, verifyArtifact);
-    const metadataCurrent = () => isDeepStrictEqual(draftMetadata(selected, verifyArtifact), metadata);
+    const metadataCurrent = stage => isDeepStrictEqual(draftMetadata(selected, verifyArtifact, stage), metadata);
 
     function sourceState(state) {
       const row = synchronous(readSource(pinned));
@@ -482,10 +482,16 @@ function coordinate({ expected, token, forge, verifyArtifact, transport, stateDi
     const evidence = proposalEvidence(proposal);
     if (guarded && (!journal("source", "admitted") || !journal("draft", "admitted", false, evidence))) return hold(phase);
     if (!journal("claim", "intent", true, evidence)) return hold(phase);
+    // The provider's expected-tip update owns the claim read during dispatch.
+    // Join the local original after its final MR read without reopening the
+    // claim writer, which now has an in-flight update.
+    const verifyAdmission = guarded ? () => journal("source", "admitted")
+      && journal("draft", "admitted", false, evidence) && journal("claim", "intent", false, evidence)
+      && metadataCurrent("claim_before_write") : undefined;
     const result = recordGitLabDraftProposal({
       expected: { ...proposalSelection, mergeRequestIid: proposal.mergeRequestIid },
       proposalSha256: proposal.recordSha256,
-      token, forge, get, now,
+      token, forge, get, now, verifyAdmission,
     });
     if (!result.ok) return hold(result.reasonCode);
     if (!journal("claim", "recorded", true, { ...evidence, claimSha: result.claimSha })) return hold(phase);

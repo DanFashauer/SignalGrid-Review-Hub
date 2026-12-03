@@ -766,8 +766,16 @@ test("guarded delivery requires the original request hash and the same observed 
 test("guarded delivery durably ties the observed MR to the applied terminal and reopens after expiry", t => {
   const f = draftCreationFixture(t, { publication: true });
   useExactWrites(f);
-  const recorded = f.publishGuarded();
+  let claimChecks = 0;
+  const recorded = f.publishGuarded({ verifyArtifact(selection, stage) {
+    // The local clearance reader needs the original built claim and cannot
+    // authorize another write after a successful move to pr.
+    assert.equal(f.readClaim().state, "built");
+    if (stage === "claim_before_write") claimChecks++;
+    return { selection: { ...selection }, title: f.projection.detail.title, description };
+  } });
   assert.equal(recorded.status, "recorded", JSON.stringify(recorded));
+  assert.equal(claimChecks, 1);
   const name = readdirSync(f.temp).find(row => row.endsWith(".draft.admitted.json"));
   assert.deepEqual(JSON.parse(readFileSync(join(f.temp, name), "utf8")).evidence, {
     mergeRequestIid, recordSha256: recorded.proposal.recordSha256,
@@ -775,6 +783,44 @@ test("guarded delivery durably ties the observed MR to the applied terminal and 
   f.expire();
   assert.deepEqual(f.publishGuarded({ forge: f.makeForge() }), recorded);
   assert.deepEqual(f.mutations, ["source", "draft", "claim issuance", "claim append"]);
+});
+
+test("guarded draft claim holds when local clearance expires during the final MR read", t => {
+  const f = draftCreationFixture(t, { publication: true });
+  useExactWrites(f);
+  const read = f.transport.get;
+  let physicalChecks = 0;
+  let delayedReads = 0;
+  let current = true;
+  f.beforeClaimWrite(() => {
+    assert.deepEqual(f.mutations, ["source", "draft", "claim issuance"]);
+    physicalChecks++;
+  });
+  f.transport.get = request => {
+    if (physicalChecks && current) {
+      current = false;
+      delayedReads++;
+    }
+    return read(request);
+  };
+  const verifyArtifact = (selection, stage) => {
+    if (stage === "claim_before_write") assert.equal(delayedReads, 1);
+    return current ? { selection: { ...selection }, title: f.projection.detail.title, description } : null;
+  };
+  const result = f.publishGuarded({ verifyArtifact });
+  assert.equal(physicalChecks, 1, "the guarded expected-tip update must be reached");
+  assert.equal(delayedReads, 1, "the MR read after entering the write fence must expire local clearance");
+  assertHeld(result);
+  assert.equal(f.readClaim().state, "built");
+  assert.deepEqual(f.mutations, ["source", "draft", "claim issuance"]);
+  assert.equal(readdirSync(f.temp).filter(name => name.endsWith(".claim.intent.json")).length, 1);
+  assert.equal(readdirSync(f.temp).some(name => name.endsWith(".claim.recorded.json")), false);
+
+  current = true;
+  assertHeld(f.publishGuarded({ verifyArtifact, forge: f.makeForge() }));
+  assert.equal(physicalChecks, 1);
+  assert.equal(f.readClaim().state, "built");
+  assert.deepEqual(f.mutations, ["source", "draft", "claim issuance"]);
 });
 
 test("guarded delivery cannot adopt a legacy creation journal or resume it as a second attempt", t => {

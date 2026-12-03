@@ -676,7 +676,7 @@ function gitLabLeaseAdmission(current, now) {
 
 const guardedClaimAttempts = new WeakMap();
 
-function appendGitLabLeaseBoundClaim({ taskId, current, next, forge, isCurrent, expectedBase, confirmSubject, beforeIssue }) {
+function appendGitLabLeaseBoundClaim({ taskId, current, next, forge, isCurrent, expectedBase, confirmSubject, beforeIssue, verifyAdmission }) {
   const held = reasonCode => ({ ok: false, reasonCode });
   if (!gitLabSupportsGuardedClaimUpdate(forge)) return held("guarded_claim_update_unavailable");
   const message = JSON.stringify({ ...next, leaseFrom: current.claim.leaseFrom ?? current.sha });
@@ -707,7 +707,8 @@ function appendGitLabLeaseBoundClaim({ taskId, current, next, forge, isCurrent, 
     const name = refName(taskId);
     forge.fastForward(name, candidate, {
       beforeWrite: () => isCurrent(issuedDate) && forge.mainline().sha === expectedBase
-        && (confirmSubject === undefined || confirmSubject()) && isCurrent(issuedDate),
+        && (confirmSubject === undefined || confirmSubject())
+        && (verifyAdmission === undefined || verifyAdmission() === true) && isCurrent(issuedDate),
     });
     const result = forge.read(name);
     if (result?.sha !== candidate || result.message !== message || result.date !== issuedDate
@@ -836,10 +837,11 @@ function moveClaim(taskId, r, forge, { state, pr = null, headSha = null, leaseMi
  * proposal before supplying this selection and its registered transports. Never create or
  * replay the proposal here. Existing review and merge gates still apply.
  */
-export function recordGitLabDraftProposal({ expected, proposalSha256, get, token, forge, now = Date.now } = {}) {
+export function recordGitLabDraftProposal({ expected, proposalSha256, get, token, forge, now = Date.now, verifyAdmission } = {}) {
   const hold = reasonCode => ({ ok: false, status: "held", reasonCode });
   if (!isGitLabDraftProposalSelection(expected) || !Object.hasOwn(expected, "titleSha256") || !textField(token, 256)
     || (proposalSha256 !== undefined && (typeof proposalSha256 !== "string" || !DIGEST.test(proposalSha256)))
+    || (verifyAdmission !== undefined && (typeof verifyAdmission !== "function" || types.isProxy(verifyAdmission)))
     || typeof get !== "function" || typeof now !== "function"
     || !isGitLabQueueForge(forge, { id: expected.projectId, url: expected.repositoryUrl, base: BASE })) {
     return hold("draft_selection_invalid");
@@ -889,7 +891,7 @@ export function recordGitLabDraftProposal({ expected, proposalSha256, get, token
     return observed.status === "confirmed_draft" && isDeepStrictEqual(observed.proposal, observation.proposal);
   };
   const result = appendGitLabLeaseBoundClaim({
-    taskId, current, next, forge, isCurrent, expectedBase: selection.targetSha, confirmSubject,
+    taskId, current, next, forge, isCurrent, expectedBase: selection.targetSha, confirmSubject, verifyAdmission,
   });
   if (!result.ok) return hold("draft_claim_update_unconfirmed");
   return { ok: true, status: "recorded", claimSha: result.claimSha, proposal: observation.proposal };

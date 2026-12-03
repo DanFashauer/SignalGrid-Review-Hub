@@ -371,6 +371,16 @@ test('claim updates refuse a mismatched task even when the destination parent ma
   assert.equal(f.refs.get('refs/' + ref), initial);
 });
 
+test('malformed or missing issued task data cannot reach a primitive write', () => {
+  for (const message of ['{', '{}', 'null', '{"task":null}', '{"task":7}']) {
+    const f = fixture(), forge = f.forge();
+    const issued = forge.commit(message, TREE, H);
+    assert.throws(() => forge.createRef(refName(TASK.id), issued), /issued claim|claim task/i);
+    assert.equal(f.calls.some(([method]) => method === 'createRef'), false);
+    assert.equal(f.refs.has('refs/' + refName(TASK.id)), false);
+  }
+});
+
 test('a stale-parent update loses even if the adapter can read a newer current ref', () => {
   const f = fixture(), a = f.forge(), b = f.forge();
   const first = a.commit(JSON.stringify({ task: TASK.id }), TREE, H);

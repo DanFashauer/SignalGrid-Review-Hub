@@ -121,7 +121,8 @@ export function readGitLabToken({ env = process.env, home = homedir(), fs = { ls
     return value;
   };
   let dir;
-  try { dir = fs.lstatSync(dirname(file)); } catch { return fromKeychain(); }
+  try { dir = fs.lstatSync(dirname(file)); }
+  catch (e) { if (e?.code === "ENOENT") return fromKeychain(); stop("token_file_unsafe", "~/.config/signalgrid could not be inspected"); }
   need(dir.isDirectory() && !dir.isSymbolicLink() && (uid === undefined || dir.uid === uid) && (dir.mode & 0o022) === 0,
     "token_file_unsafe", "~/.config/signalgrid must be a real directory owned by this account and not group/other writable");
   // One descriptor for the checks and the read: O_NOFOLLOW refuses a symlink at open, the checks are made on the opened file.
@@ -402,8 +403,8 @@ export async function selfTest() {
   t("detect: userinfo-bearing https URL is neither", detectForge("https://someuser@gitlab.com/DanFashauer/signalgrid-review-hub.git") === null);
 
   // token
-  const fsOf = ({ dir = { isDirectory: () => true, isSymbolicLink: () => false, uid: 501, mode: 0o040700 }, file = { isFile: () => true, uid: 501, mode: 0o100600, size: 40 }, content = TOKEN, openError } = {}) => ({
-    lstatSync: () => { if (!dir) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); return dir; },
+  const fsOf = ({ dir = { isDirectory: () => true, isSymbolicLink: () => false, uid: 501, mode: 0o040700 }, file = { isFile: () => true, uid: 501, mode: 0o100600, size: 40 }, content = TOKEN, openError, dirError } = {}) => ({
+    lstatSync: () => { if (!dir) throw Object.assign(new Error(dirError ?? "ENOENT"), { code: dirError ?? "ENOENT" }); return dir; },
     openSync: () => { if (openError) throw Object.assign(new Error(openError), { code: openError }); return 7; },
     fstatSync: () => file, readFileSync: () => content, closeSync: () => {} });
   const tok = (o, env = {}, uid = 501, keychain = () => null) => readGitLabToken({ env, home: "/h", uid, fs: fsOf(o), keychain });
@@ -420,6 +421,7 @@ export async function selfTest() {
   t("token: missing refused", await throwsCode(() => tok({ openError: "ENOENT" }), "token_missing"));
   t("token: Keychain used when the file is absent", tok({ openError: "ENOENT" }, {}, 501, () => TOKEN) === TOKEN && tok({ dir: null }, {}, 501, () => TOKEN) === TOKEN);
   t("token: Keychain never consulted for an unsafe file", await throwsCode(() => tok({ openError: "ELOOP" }, {}, 501, () => TOKEN), "token_file_unsafe"));
+  t("token: Keychain never consulted when the directory cannot be inspected", await throwsCode(() => tok({ dir: null, dirError: "EACCES" }, {}, 501, () => TOKEN), "token_file_unsafe"));
   t("token: malformed Keychain value refused", await throwsCode(() => tok({ openError: "ENOENT" }, {}, 501, () => "two words"), "token_malformed"));
   t("token: Keychain helper off macOS, failing, or for another host yields none", keychainToken({ platform: "linux" }) === null
     && keychainToken({ platform: "darwin", run: () => ({ status: 1, stdout: "" }) }) === null

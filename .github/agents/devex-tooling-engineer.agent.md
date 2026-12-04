@@ -19,6 +19,7 @@ Canonical role `devex-tooling-engineer` (engineering) in `docs/agent/org-roster.
 - `artifacts/lab-collections/**`
 - `fixtures/**`
 - `.github/**`
+- `.gitlab-ci.yml`
 - `.githooks/**`
 - `.npmrc`
 - `.gitignore`

@@ -193,8 +193,11 @@ final class ConnectionTests: XCTestCase {
     func testRetiredConnectorSyncDoesNotFetchWithForgottenCredentials() async throws {
         let gate = Gate()
         let fetches = ConnectorFetches()
-        let live = DeferredAPI(syncGate: gate, connectorFetches: fetches)
-        let model = try model(api: MockSignalGridAPI(), liveAPI: { _ in live })
+        var live = DeferredAPI()
+        live.syncGate = gate
+        live.connectorFetches = fetches
+        let configured = live
+        let model = try model(api: MockSignalGridAPI(), liveAPI: { _ in configured })
         let connected = await model.connectLive(baseURL: "https://fixture.invalid/api", token: "fixture-only")
         XCTAssertTrue(connected)
         let connector = try XCTUnwrap(model.connectors.first)

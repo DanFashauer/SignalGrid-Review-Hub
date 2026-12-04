@@ -35,9 +35,10 @@
 // the last page, or a readback that does not match is an error. Nothing here turns
 // an error into "no open work".
 
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isMainModule } from "./is-main.mjs";
 
 export const GITHUB = Object.freeze({ kind: "github", slug: "DanFashauer/SignalGrid-Review-Hub" });
@@ -90,27 +91,49 @@ export function validBranch(value) {
  * The token, read now. Env first; otherwise the private file. Throws on anything
  * else. Never returns an empty or multi-line value, and never names the value.
  */
-export function readGitLabToken({ env = process.env, home = homedir(), fs = { lstatSync, readFileSync }, uid = process.getuid?.() } = {}) {
+export function readGitLabToken({ env = process.env, home = homedir(), fs = { lstatSync, openSync, fstatSync, readFileSync, closeSync }, uid = process.getuid?.() } = {}) {
+  // Model sessions and gate runs over worker-patched trees carry this marker: no token source exists for them.
+  need(env.SIGNALGRID_NO_FORGE_TOKEN === undefined, "token_disabled", "forge credentials are disabled in this environment (SIGNALGRID_NO_FORGE_TOKEN)");
   const fromEnv = env.GITLAB_TOKEN;
   if (typeof fromEnv === "string" && fromEnv.length) {
     need(/^[A-Za-z0-9_.-]{20,255}$/.test(fromEnv), "token_malformed", "GITLAB_TOKEN is not a single token value");
     return fromEnv;
   }
   const file = join(home, ".config", "signalgrid", "gitlab-token");
-  let st;
-  try { st = fs.lstatSync(file); } catch { stop("token_missing", "GITLAB_TOKEN is unset and ~/.config/signalgrid/gitlab-token is absent"); }
-  need(st.isFile() && !st.isSymbolicLink(), "token_file_unsafe", "token file is not a regular file");
-  need(uid === undefined || st.uid === uid, "token_file_unsafe", "token file is not owned by this account");
-  need((st.mode & 0o077) === 0, "token_file_unsafe", "token file must be mode 600 (no group/other bits)");
-  const raw = String(fs.readFileSync(file, "utf8")).replace(/\r?\n$/, "");
-  need(/^[A-Za-z0-9_.-]{20,255}$/.test(raw), "token_malformed", "token file does not hold a single token value");
-  return raw;
+  let dir;
+  try { dir = fs.lstatSync(dirname(file)); } catch { stop("token_missing", "GITLAB_TOKEN is unset and ~/.config/signalgrid/gitlab-token is absent"); }
+  need(dir.isDirectory() && !dir.isSymbolicLink() && (uid === undefined || dir.uid === uid) && (dir.mode & 0o022) === 0,
+    "token_file_unsafe", "~/.config/signalgrid must be a real directory owned by this account and not group/other writable");
+  // One descriptor for the checks and the read: O_NOFOLLOW refuses a symlink at open, the checks are made on the opened file.
+  let fd;
+  try { fd = fs.openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
+  catch (e) { stop(e?.code === "ENOENT" ? "token_missing" : "token_file_unsafe", e?.code === "ENOENT" ? "GITLAB_TOKEN is unset and ~/.config/signalgrid/gitlab-token is absent" : "token file could not be opened safely (symlink or unreadable)"); }
+  try {
+    const st = fs.fstatSync(fd);
+    need(st.isFile(), "token_file_unsafe", "token file is not a regular file");
+    need(uid === undefined || st.uid === uid, "token_file_unsafe", "token file is not owned by this account");
+    need((st.mode & 0o077) === 0, "token_file_unsafe", "token file must be mode 600 (no group/other bits)");
+    need(st.size <= 4096, "token_malformed", "token file is too large");
+    const raw = String(fs.readFileSync(fd, "utf8")).replace(/\r?\n$/, "");
+    need(/^[A-Za-z0-9_.-]{20,255}$/.test(raw), "token_malformed", "token file does not hold a single token value");
+    return raw;
+  } finally { fs.closeSync(fd); }
 }
 
 /** Default transport: Node's fetch, no redirects, bounded time. */
 export async function fetchTransport({ method, url, headers, body }) {
   const response = await fetch(url, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(60_000) });
-  const text = await response.text();
+  // The size cap applies while the body streams in, not after a large download has already landed.
+  const chunks = [];
+  let size = 0;
+  if (response.body) {
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) { await response.body.cancel?.().catch(() => {}); throw new ForgeError("bad_body", `${method} response exceeds ${MAX_BODY_BYTES} bytes`); }
+      chunks.push(chunk);
+    }
+  }
+  const text = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
   return { status: response.status, url: response.url, headers: { get: (name) => response.headers.get(name) }, text };
 }
 
@@ -123,6 +146,16 @@ function cleanMessage(text) {
   } catch { return ""; }
 }
 
+// The mark openOrUpdate leaves at the end of a description it wrote: the sha256 of the text before it. A later
+// update overwrites only a description that still carries a matching mark.
+const OWNER_MARK = /\n\n<!-- forge\.mjs description sha256:([0-9a-f]{64}) -->$/;
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+export function withOwnerMark(body) { return `${body}\n\n<!-- forge.mjs description sha256:${sha256(body)} -->`; }
+export function ownedByTool(description) {
+  const m = OWNER_MARK.exec(description ?? "");
+  return !!m && sha256(description.slice(0, m.index)) === m[1];
+}
+
 /** GitLab client over an injected transport. `token` is a function so it is read at call time. */
 export function createGitLabForge({ transport = fetchTransport, token = () => readGitLabToken(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), readbackTries = 5 } = {}) {
   async function call(method, path, { query, body, expect } = {}) {
@@ -133,7 +166,7 @@ export function createGitLabForge({ transport = fetchTransport, token = () => re
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let res;
     try { res = await transport({ method, url, headers, body: body === undefined ? undefined : JSON.stringify(body) }); }
-    catch (e) { stop("transport_failed", `${method} ${path}: ${e?.name ?? "error"}`); }
+    catch (e) { if (e instanceof ForgeError) throw e; stop("transport_failed", `${method} ${path}: ${e?.name ?? "error"}`); }
     need(res && Number.isInteger(res.status), "transport_failed", `${method} ${path}: no status`);
     if (!(expect ?? [200]).includes(res.status)) {
       const hint = cleanMessage(res.text).split(secret).join("[redacted]");
@@ -203,11 +236,11 @@ export function createGitLabForge({ transport = fetchTransport, token = () => re
   }
 
   /** Read until GitLab has computed the head sha (it can lag creation briefly); a different sha is never retried. */
-  async function verifiedReadback(number, { source, target, sha, title }) {
+  async function verifiedReadback(number, { source, target, sha, title, draft = true }) {
     for (let attempt = 1; ; attempt += 1) {
       const item = await read(number);
       need(item.headBranch === source && item.baseBranch === target, "readback_mismatch", `!${number} branches differ from the request`);
-      need(item.state === "opened" && item.draft === true, "readback_mismatch", `!${number} is not an open draft`);
+      need(item.state === "opened" && item.draft === draft, "readback_mismatch", `!${number} is not open${draft ? " as a draft" : ""}`);
       if (title !== undefined) need(item.title === title, "readback_mismatch", `!${number} title differs`);
       if (item.headSha === sha) return item;
       need(item.headSha === null && attempt < readbackTries, "readback_mismatch", `!${number} head ${item.headSha ?? "unknown"} is not the pushed ${sha}`);
@@ -227,26 +260,33 @@ export function createGitLabForge({ transport = fetchTransport, token = () => re
   }
 
   /** Open a draft MR for an already-pushed branch. Refuses when one is already open (readback-only, no replay). */
-  async function createDraft({ source, target = GITLAB.base, sha, title, body = "" }) {
+  async function createDraft({ source, target = GITLAB.base, sha, title, body = "", owned = false }) {
     checkRequest({ source, target, sha, body });
+    if (owned) body = withOwnerMark(body);
     const t = draftTitle(title);
     const existing = await findForHead(source, { target });
     need(existing.length === 0, "already_open", `an open merge request already exists for ${source}: ${existing.map((m) => m.url).join(" ")}`);
     const created = mr((await call("POST", "/merge_requests", { body: { source_branch: source, target_branch: target, title: t, description: body, remove_source_branch: false }, expect: [201] })).value);
-    return verifiedReadback(created.number, { source, target, sha, title: t });
+    return verifiedReadback(created.number, { source, target, sha, title: t, draft: true });
   }
 
-  /** gh-pr.mjs semantics: look first; update title/body of the one open MR, else create a draft. */
+  /**
+   * gh-pr.mjs semantics: look first; update the one open MR for this head, else create a draft. An MR this tool
+   * does not own any more is left alone and reported: one a person marked ready (not a draft, so never flipped
+   * back), or one whose description no longer matches the mark this tool wrote (a person edited it).
+   */
   async function openOrUpdate({ source, target = GITLAB.base, sha, title, body = "" }) {
     checkRequest({ source, target, sha, body });
     const t = draftTitle(title);
     const existing = await findForHead(source, { target });
     need(existing.length <= 1, "ambiguous", `${existing.length} open merge requests for ${source}`);
-    if (existing.length === 0) return { verb: "opened", mr: await createDraft({ source, target, sha, title, body }) };
+    if (existing.length === 0) return { verb: "opened", mr: await createDraft({ source, target, sha, title, body, owned: true }) };
     const n = existing[0].number;
-    const updated = mr((await call("PUT", `/merge_requests/${n}`, { body: { title: t, description: body } })).value);
+    if (!existing[0].draft) return { verb: `left !${n} unchanged: a person marked it ready`, mr: await verifiedReadback(n, { source, target, sha, draft: false }) };
+    if (!ownedByTool(existing[0].body)) return { verb: `left !${n} unchanged: its description was edited by a person`, mr: await verifiedReadback(n, { source, target, sha, draft: true }) };
+    const updated = mr((await call("PUT", `/merge_requests/${n}`, { body: { title: t, description: withOwnerMark(body) } })).value);
     need(updated.number === n, "readback_mismatch", "update answered for another merge request");
-    return { verb: `updated !${n}`, mr: await verifiedReadback(n, { source, target, sha, title: t }) };
+    return { verb: `updated !${n}`, mr: await verifiedReadback(n, { source, target, sha, title: t, draft: true }) };
   }
 
   async function comment(number, body) {
@@ -342,15 +382,33 @@ export async function selfTest() {
   t("detect: userinfo-bearing https URL is neither", detectForge("https://someuser@gitlab.com/DanFashauer/signalgrid-review-hub.git") === null);
 
   // token
-  const fsOf = (st, content) => ({ lstatSync: () => { if (!st) throw new Error("ENOENT"); return st; }, readFileSync: () => content });
-  const st = (mode, extra = {}) => ({ isFile: () => true, isSymbolicLink: () => false, uid: 501, mode, ...extra });
-  t("token: env wins", readGitLabToken({ env: { GITLAB_TOKEN: TOKEN }, fs: fsOf(null) }) === TOKEN);
-  t("token: file 600 accepted", readGitLabToken({ env: {}, home: "/h", uid: 501, fs: fsOf(st(0o100600), TOKEN + "\n") }) === TOKEN);
-  t("token: file 644 refused", await throwsCode(() => readGitLabToken({ env: {}, home: "/h", uid: 501, fs: fsOf(st(0o100644), TOKEN) }), "token_file_unsafe"));
-  t("token: other owner refused", await throwsCode(() => readGitLabToken({ env: {}, home: "/h", uid: 502, fs: fsOf(st(0o100600), TOKEN) }), "token_file_unsafe"));
-  t("token: symlink refused", await throwsCode(() => readGitLabToken({ env: {}, home: "/h", uid: 501, fs: fsOf(st(0o120600, { isFile: () => false, isSymbolicLink: () => true }), TOKEN) }), "token_file_unsafe"));
-  t("token: missing refused", await throwsCode(() => readGitLabToken({ env: {}, home: "/h", fs: fsOf(null) }), "token_missing"));
-  t("token: two lines refused", await throwsCode(() => readGitLabToken({ env: {}, home: "/h", uid: 501, fs: fsOf(st(0o100600), TOKEN + "\nmore") }), "token_malformed"));
+  const fsOf = ({ dir = { isDirectory: () => true, isSymbolicLink: () => false, uid: 501, mode: 0o040700 }, file = { isFile: () => true, uid: 501, mode: 0o100600, size: 40 }, content = TOKEN, openError } = {}) => ({
+    lstatSync: () => { if (!dir) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); return dir; },
+    openSync: () => { if (openError) throw Object.assign(new Error(openError), { code: openError }); return 7; },
+    fstatSync: () => file, readFileSync: () => content, closeSync: () => {} });
+  const tok = (o, env = {}, uid = 501) => readGitLabToken({ env, home: "/h", uid, fs: fsOf(o) });
+  t("token: env wins", tok({ dir: null }, { GITLAB_TOKEN: TOKEN }) === TOKEN);
+  t("token: malformed env value refused", await throwsCode(() => tok({}, { GITLAB_TOKEN: "two words here" }), "token_malformed"));
+  t("token: disabled marker refuses even an env token", await throwsCode(() => tok({}, { GITLAB_TOKEN: TOKEN, SIGNALGRID_NO_FORGE_TOKEN: "1" }), "token_disabled"));
+  t("token: disabled marker refuses the file", await throwsCode(() => tok({}, { SIGNALGRID_NO_FORGE_TOKEN: "1" }), "token_disabled"));
+  t("token: file 600 accepted", tok({ content: TOKEN + "\n" }) === TOKEN);
+  t("token: file 644 refused", await throwsCode(() => tok({ file: { isFile: () => true, uid: 501, mode: 0o100644, size: 40 } }), "token_file_unsafe"));
+  t("token: other owner refused", await throwsCode(() => tok({}, {}, 502), "token_file_unsafe"));
+  t("token: symlink refused at open (O_NOFOLLOW)", await throwsCode(() => tok({ openError: "ELOOP" }), "token_file_unsafe"));
+  t("token: group-writable directory refused", await throwsCode(() => tok({ dir: { isDirectory: () => true, isSymbolicLink: () => false, uid: 501, mode: 0o040770 } }), "token_file_unsafe"));
+  t("token: symlinked directory refused", await throwsCode(() => tok({ dir: { isDirectory: () => false, isSymbolicLink: () => true, uid: 501, mode: 0o120777 } }), "token_file_unsafe"));
+  t("token: missing refused", await throwsCode(() => tok({ openError: "ENOENT" }), "token_missing"));
+  t("token: two lines refused", await throwsCode(() => tok({ content: TOKEN + "\nmore" }), "token_malformed"));
+  // transport identity
+  {
+    const forge = createGitLabForge({ token: () => TOKEN, transport: async (req) => ({ status: 302, url: req.url, headers: hdr({ location: "https://elsewhere.example/" }), text: "" }) });
+    t("http: a 3xx is an error, never followed", await throwsCode(() => forge.read(1), "http_error"));
+    const moved = createGitLabForge({ token: () => TOKEN, transport: async () => ({ status: 200, url: "https://gitlab.com/api/v4/projects/1/merge_requests/1", headers: hdr({}), text: "{}" }) });
+    t("http: a response from another URL is refused", await throwsCode(() => moved.read(1), "unexpected_url"));
+  }
+  // ownership mark
+  t("mark: a description this tool wrote is owned", ownedByTool(withOwnerMark("body\ntext")));
+  t("mark: an edited description is not owned", !ownedByTool(withOwnerMark("body").replace("body", "edited")) && !ownedByTool("plain text"));
 
   // list: success, header use, no token in URL
   {
@@ -462,11 +520,18 @@ export async function selfTest() {
   }
   // open-or-update
   {
-    const { calls, forge } = fake([[is("GET", "source_branch="), { json: [row(5, { source_branch: "claude/x" })] }],
+    const { calls, forge } = fake([[is("GET", "source_branch="), { json: [row(5, { source_branch: "claude/x", description: withOwnerMark("old") })] }],
       [is("PUT", "/merge_requests/5"), { json: row(5, { source_branch: "claude/x", title: "Draft: new" }) }],
       [is("GET", "/merge_requests/5"), { json: row(5, { source_branch: "claude/x", title: "Draft: new" }) }]]);
     const r = await forge.openOrUpdate({ source: "claude/x", sha: SHA1, title: "new", body: "b2" });
-    t("open-or-update: updates the existing MR", r.verb === "updated !5" && calls.some((c) => c.method === "PUT") && !calls.some((c) => c.method === "POST"));
+    t("open-or-update: updates the existing MR it owns", r.verb === "updated !5" && calls.some((c) => c.method === "PUT") && !calls.some((c) => c.method === "POST")
+      && ownedByTool(JSON.parse(calls.find((c) => c.method === "PUT").body).description));
+  }
+  for (const [name, extra] of [["marked ready by a person", { draft: false, title: "t5", description: withOwnerMark("old") }], ["description edited by a person", { description: "a person wrote this" }]]) {
+    const { calls, forge } = fake([[is("GET", "source_branch="), { json: [row(5, { source_branch: "claude/x", ...extra })] }],
+      [is("GET", "/merge_requests/5"), { json: row(5, { source_branch: "claude/x", ...extra }) }]]);
+    const r = await forge.openOrUpdate({ source: "claude/x", sha: SHA1, title: "new", body: "b2" });
+    t(`open-or-update: an MR ${name} is left unchanged and reported`, /^left !5 unchanged/.test(r.verb) && !calls.some((c) => c.method === "PUT" || c.method === "POST"));
   }
   // comment + close
   {
@@ -502,6 +567,14 @@ export async function selfTest() {
       [is("GET", "/merge_requests/9"), { json: row(9, { source_branch: "brain/job-j1" }) }], [is("GET", "/repository/commits/"), { json: { id: SHA2, parent_ids: [] } }]]);
     t("readback: a commit that is not the asked sha refuses", await throwsCode(() => bad.forge.publicationReadback({ branch: "brain/job-j1", sha: SHA1 }), "readback_mismatch"));
   }
+  // CLI parsing
+  {
+    const p = parseArgs(["create-draft", "--title", "--body-file", "--body-file", "/tmp/b"]);
+    t("cli: a title equal to a flag name stays the title", p.get("--title") === "--body-file" && p.get("--body-file") === "/tmp/b");
+    t("cli: an unknown flag is refused", await throwsCode(() => parseArgs(["read", "--numbr", "1"]), "bad_input"));
+    t("cli: a repeated flag is refused", await throwsCode(() => parseArgs(["read", "--number", "1", "--number", "2"]), "bad_input"));
+    t("cli: a flag without a value is refused", await throwsCode(() => parseArgs(["read", "--number"]), "bad_input"));
+  }
   // errors never carry the token
   {
     const { forge } = fake([[() => true, { status: 401, json: { message: `bad ${TOKEN}` } }]]);
@@ -517,10 +590,25 @@ export async function selfTest() {
 }
 
 // ── CLI ──────────────────────────────────────────────────────────────────────
+/** `<op> --flag value ...`: every flag known, given once, followed by its own value; a value is never re-read as a flag. */
+export function parseArgs(argv) {
+  const FLAGS = new Set(["--origin", "--format", "--branch", "--target", "--number", "--source", "--sha", "--title", "--body-file"]);
+  const out = new Map();
+  for (let i = 1; i < argv.length; i += 2) {
+    const flag = argv[i], value = argv[i + 1];
+    if (!FLAGS.has(flag)) throw new ForgeError("bad_input", `unknown argument ${JSON.stringify(String(flag).slice(0, 40))}`);
+    if (out.has(flag)) throw new ForgeError("bad_input", `${flag} given twice`);
+    if (value === undefined) throw new ForgeError("bad_input", `${flag} needs a value`);
+    out.set(flag, value);
+  }
+  return out;
+}
+
 async function main(argv) {
-  const val = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
   const op = argv[0];
   if (op === "--self-test") return selfTest();
+  const args = parseArgs(argv);
+  const val = (n) => args.get(n);
   if (op === "detect") {
     const kind = detectForge(val("--origin"));
     if (!kind) { console.error("forge: origin is neither the canonical GitHub nor the canonical GitLab repository"); return 3; }
@@ -529,7 +617,15 @@ async function main(argv) {
   }
   const forge = createGitLabForge();
   const num = () => { const n = Number(val("--number")); if (!Number.isSafeInteger(n) || n <= 0 || String(n) !== val("--number")) throw new ForgeError("bad_input", "--number"); return n; };
-  const body = () => { const f = val("--body-file"); if (!f) throw new ForgeError("bad_input", "--body-file is required"); return readFileSync(f, "utf8"); };
+  const body = () => {
+    const f = val("--body-file");
+    if (!f) throw new ForgeError("bad_input", "--body-file is required");
+    const fd = openSync(f, constants.O_RDONLY);
+    try {
+      if (fstatSync(fd).size >= 1_000_000) throw new ForgeError("bad_input", "--body-file is too large");
+      return readFileSync(fd, "utf8");
+    } finally { closeSync(fd); }
+  };
   const req = () => ({ source: val("--source"), target: val("--target") ?? GITLAB.base, sha: val("--sha"), title: val("--title"), body: body() });
   let out;
   if (op === "list-open") {

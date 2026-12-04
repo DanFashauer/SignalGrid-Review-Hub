@@ -28,3 +28,21 @@ test("MR URLs are only the canonical project's", () => {
   assert.ok(!GITLAB_MR_URL.test("https://gitlab.com/other/signalgrid-review-hub/-/merge_requests/12"));
   assert.ok(!GITLAB_MR_URL.test(`${GITLAB.web}/-/merge_requests/0`));
 });
+
+test("the default transport stops reading a body past the cap while it streams", async () => {
+  const { createServer } = await import("node:http");
+  const { fetchTransport } = await import("../../../lib/forge.mjs");
+  let sent = 0;
+  const server = createServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    const chunk = Buffer.alloc(1 << 20, 0x20);
+    const pump = () => { while (sent < 64 * (1 << 20)) { sent += chunk.length; if (!res.write(chunk)) return res.once("drain", pump); } res.end(); };
+    res.on("error", () => {}); pump();
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    await assert.rejects(fetchTransport({ method: "GET", url: `http://127.0.0.1:${server.address().port}/x`, headers: {} }),
+      (e) => e instanceof ForgeError && e.code === "bad_body");
+    assert.ok(sent < 64 * (1 << 20), "the transport hung up before the whole body was sent");
+  } finally { server.closeAllConnections?.(); server.close(); }
+});

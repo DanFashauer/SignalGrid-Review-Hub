@@ -152,7 +152,8 @@ const BUILD_ALLOW = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(git status*)
 // clone's .git after every writing stage, and git() reads real objects (GIT_NO_REPLACE_OBJECTS, no graft file).
 const BUILD_DENY = ["Bash(git push*)", "Bash(git commit*)", "Bash(git update-ref*)", "Bash(git symbolic-ref*)", "Bash(git replace*)", "Bash(git fetch*)",
   "Bash(git reset*)", "Bash(git stash*)", "Bash(git merge*)", "Bash(git -c *)", "Bash(git -C *)", "Bash(git --*)", "Bash(git remote*)",
-  "Bash(git config*)", "Bash(gh *)", "Bash(ssh*)", "Bash(curl*)", "Bash(wget*)", "Bash(node scripts/lane-deliver*)", "Bash(node scripts/mac/gh-pr*)", "Bash(node scripts/lib/forge*)",
+  "Bash(git config*)", "Bash(gh *)", "Bash(ssh*)", "Bash(curl*)", "Bash(wget*)", "Bash(node scripts/lane-deliver*)", "Bash(node scripts/mac/gh-pr*)", "Bash(*forge.mjs*)", "Bash(*forge *)", "Bash(*gitlab-token*)", "Bash(*signalgrid/gitlab*)",
+  "Read(~/.config/signalgrid/**)", "Edit(~/.config/signalgrid/**)",
   "Bash(pnpm run lane:*)", "Bash(pnpm run hand:*)"];
 
 // The build and fix stages' tool SET. --allowedTools and --disallowedTools govern permission, not what exists:
@@ -188,7 +189,8 @@ export function scrubbedEnv(cache, base = process.env) {
     "OPENAI_API_KEY", "OPENAI_ACCESS_TOKEN", "AZURE_OPENAI_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OPENAI_API_BASE", "AZURE_OPENAI_ENDPOINT"]) delete env[k];
   const gh = join(cache, "empty-gh-config");
   mkdirSync(gh, { recursive: true });
-  return { ...env, GIT_SSH_COMMAND: "false", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GH_CONFIG_DIR: gh };
+  // SIGNALGRID_NO_FORGE_TOKEN: scripts/lib/forge.mjs loads no token at all (env or file) in a model session.
+  return { ...env, GIT_SSH_COMMAND: "false", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GH_CONFIG_DIR: gh, SIGNALGRID_NO_FORGE_TOKEN: "1" };
 }
 
 // SG_STAGE_RUNNER is an explicit host-side transport, not a shell command or a provider implementation.
@@ -1480,8 +1482,9 @@ process.stdout.write(JSON.stringify(result)); process.stderr.write(r.stderr || '
       claimBody.includes("load_inflight") && claimBody.indexOf("load_inflight") < claimBody.indexOf("in_flight \"$PICK_ID\"") && claimBody.indexOf("in_flight \"$PICK_ID\"") < claimBody.indexOf("git switch"), claimBody.slice(0, 200));
     ok("nit: the dry-run only says it would run the refresh when mainline's pinned sha has pr-refresh.mjs (the cat-file test comes first)",
       /if \[ -n "\$MAINLINE_SHA" \] && git cat-file -e "\$MAINLINE_SHA:scripts\/mac\/pr-refresh\.mjs"[^\n]*; then\n\s*say "dry-run: would run mainline's/.test(sh));
-    ok("S4 preflight and breadth run under capped (a group kill), and no bare `alarm shift` + exec launcher is left anywhere",
-      /^capped "\$PREFLIGHT_SECONDS" node scripts\/preflight\.mjs > /m.test(sh) && /^\s*capped "\$BREADTH_SECONDS" pnpm run verify:breadth > /m.test(sh) && !/alarm shift/.test(sh));
+    ok("S4 preflight and breadth run under capped (a group kill) with no forge credential, and no bare `alarm shift` + exec launcher is left anywhere",
+      /^capped "\$PREFLIGHT_SECONDS" "\$\{NOFORGE\[@\]\}" node scripts\/preflight\.mjs > /m.test(sh) && /^\s*capped "\$BREADTH_SECONDS" "\$\{NOFORGE\[@\]\}" pnpm run verify:breadth > /m.test(sh) && !/alarm shift/.test(sh)
+      && /^NOFORGE=\(env -u GITLAB_TOKEN SIGNALGRID_NO_FORGE_TOKEN=1\)$/m.test(sh));
     // The pinned objective reader is IMPORTED from a cache dir holding only the files `git show` put there, so
     // a helper that one of them imports and the list leaves out is ERR_MODULE_NOT_FOUND on every Mac tick (the
     // symlink-entry-guard PR added lib/is-main.mjs to two of them). Linux runs this: the darwin-only N-7 cases
@@ -2461,6 +2464,14 @@ sg_tick_guard_cleanup`);
 
   // ── B-1(d) + N-1: the deny list ──
   const mustDeny = ["git push*", "git commit*", "git update-ref*", "git symbolic-ref*", "git replace*", "git fetch*", "git reset*", "git stash*", "git merge*", "git -c *", "git -C *", "git config*", "git remote*", "git --*"];
+  {
+    const env = scrubbedEnv(mkdtempSync(join(tmpdir(), "scrub-")), { GITLAB_TOKEN: "planted-token", PATH: "/usr/bin" });
+    ok("F-1 model sessions get no GitLab token and the forge credential-off marker", env.GITLAB_TOKEN === undefined && env.SIGNALGRID_NO_FORGE_TOKEN === "1");
+    ok("F-2 BUILD_DENY covers every path-spelling of forge.mjs and reads/edits of the token directory",
+      ["Bash(*forge.mjs*)", "Bash(*gitlab-token*)", "Read(~/.config/signalgrid/**)", "Edit(~/.config/signalgrid/**)"].every((d) => BUILD_DENY.includes(d)));
+    const forged = spawnSync(process.execPath, [join(HERE, "..", "lib", "forge.mjs"), "list-open"], { encoding: "utf8", env: { ...env, GITLAB_TOKEN: "planted-token-planted-token" } });
+    ok("F-3 forge.mjs run inside a scrubbed session refuses before any request (token_disabled)", forged.status === 1 && /token_disabled/.test(forged.stderr), forged.stderr);
+  }
   ok("B-1 BUILD_DENY carries update-ref, symbolic-ref, replace, fetch, reset, stash, merge, `-c`, `-C`, config, and git --git-dir style options", mustDeny.every((d) => BUILD_DENY.includes(`Bash(${d})`)), mustDeny.filter((d) => !BUILD_DENY.includes(`Bash(${d})`)).join(", "));
   const header = sh.split("\n").slice(0, 45).filter((l) => /^#/.test(l)).join("\n");
   const verbs = [...new Set(BUILD_DENY.map((d) => /^Bash\(git ([a-z][a-z-]*)\*\)$/.exec(d)?.[1]).filter(Boolean))];

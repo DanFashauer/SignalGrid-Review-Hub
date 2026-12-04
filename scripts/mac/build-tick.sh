@@ -360,7 +360,7 @@ printf '%s' "$REPO_SLUG" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || REPO_
 # edits); a dry run uses the copy in front of you. Its token is read by forge.mjs itself, never passed here.
 # >>> forge helpers (scripts/mac/local-brain/test/build-tick-forge.test.mjs runs this block)
 FORGE="github"
-FORGE_DIR="$CACHE/forge-$STAMP"
+FORGE_DIR="$CACHE/forge-$STAMP"   # holds only the last error text (FORGE_DIR.err)
 forge_detect() {
   FORGE="github"
   if printf '%s' "$ORIGIN_URL" | grep -qiE '^(git@gitlab\.com:|https://gitlab\.com/)danfashauer/signalgrid-review-hub(\.git)?$'; then
@@ -369,21 +369,31 @@ forge_detect() {
   fi
 }
 forge_detect
+# Code from the build clone (installs, gates) runs with no forge credential: GITLAB_TOKEN removed and forge.mjs told
+# to load no token at all. The array is never empty, so expanding it is bash-3.2 safe under set -u.
+NOFORGE=(env -u GITLAB_TOKEN SIGNALGRID_NO_FORGE_TOKEN=1)
+# Every call extracts forge.mjs afresh into a new private directory, checks the bytes against the pinned blob, runs it
+# and removes it: nothing a model session could have written between calls is ever executed with the token.
 forge() {
-  if [ ! -s "$FORGE_DIR/scripts/lib/forge.mjs" ]; then
-    rm -rf "${FORGE_DIR:?}"
-    mkdir -p "$FORGE_DIR/scripts/lib" || return 1
-    if [ "$DRY" = "1" ]; then
-      cp "$REPO_ROOT/scripts/lib/forge.mjs" "$REPO_ROOT/scripts/lib/is-main.mjs" "$FORGE_DIR/scripts/lib/" || return 1
-    elif ! git -C "$REPO_ROOT" show "$MAINLINE_SHA:scripts/lib/forge.mjs" > "$FORGE_DIR/scripts/lib/forge.mjs" 2>/dev/null \
-      || ! git -C "$REPO_ROOT" show "$MAINLINE_SHA:scripts/lib/is-main.mjs" > "$FORGE_DIR/scripts/lib/is-main.mjs" 2>/dev/null \
-      || [ ! -s "$FORGE_DIR/scripts/lib/forge.mjs" ]; then
-      rm -rf "${FORGE_DIR:?}"
-      echo "mainline $MAINLINE_SHA has no scripts/lib/forge.mjs" >&2
-      return 1
-    fi
+  _fd="$(mktemp -d "${TMPDIR:-/tmp}/sg-forge.XXXXXX")" || return 1
+  mkdir -p "$_fd/scripts/lib" || { rm -rf "$_fd"; return 1; }
+  if [ "$DRY" = "1" ]; then
+    cp "$REPO_ROOT/scripts/lib/forge.mjs" "$REPO_ROOT/scripts/lib/is-main.mjs" "$_fd/scripts/lib/" || { rm -rf "$_fd"; return 1; }
+  else
+    for _f in forge.mjs is-main.mjs; do
+      _want="$(git -C "$REPO_ROOT" rev-parse --verify -q "$MAINLINE_SHA:scripts/lib/$_f" 2>/dev/null)"
+      if [ -z "$_want" ] || ! git -C "$REPO_ROOT" cat-file blob "$_want" > "$_fd/scripts/lib/$_f" 2>/dev/null \
+        || [ "$(git -C "$REPO_ROOT" hash-object "$_fd/scripts/lib/$_f" 2>/dev/null)" != "$_want" ]; then
+        rm -rf "$_fd"
+        echo "mainline $MAINLINE_SHA has no verifiable scripts/lib/$_f" >&2
+        return 1
+      fi
+    done
   fi
-  node "$FORGE_DIR/scripts/lib/forge.mjs" "$@"
+  node "$_fd/scripts/lib/forge.mjs" "$@"
+  _rc=$?
+  rm -rf "$_fd"
+  return $_rc
 }
 # <<< forge helpers
 
@@ -783,7 +793,7 @@ cd "$BUILD_WT" || fail "cannot enter the build clone at $BUILD_WT"
 LOCK_SHA="$(shasum -a 256 pnpm-lock.yaml 2>/dev/null | cut -d' ' -f1)"
 INSTALL_STAMP="node_modules/.sg-installed-lock-sha"
 if [ -z "$LOCK_SHA" ] || [ ! -f "$INSTALL_STAMP" ] || [ "$(cat "$INSTALL_STAMP" 2>/dev/null)" != "$LOCK_SHA" ]; then
-  pnpm install --frozen-lockfile >> "$RUN_LOG" 2>&1 || fail "pnpm install --frozen-lockfile in $BUILD_WT"
+  "${NOFORGE[@]}" pnpm install --frozen-lockfile >> "$RUN_LOG" 2>&1 || fail "pnpm install --frozen-lockfile in $BUILD_WT"
   printf '%s' "$LOCK_SHA" > "$INSTALL_STAMP"
   say "pnpm install --frozen-lockfile (lockfile moved)"
 fi
@@ -900,12 +910,12 @@ if [ "$CLASS" = "OWNER_RESERVED" ]; then
   fail "plan row $PICK_ID: the change touches owner-reserved paths the build tick may not land ($CLASS). Nothing pushed past the claim; the commit $HEAD_SHA stays on the local branch $BRANCH"
 fi
 say "committed $HEAD_SHA ($CLASS); preflight then breadth"
-capped "$PREFLIGHT_SECONDS" node scripts/preflight.mjs > "$RUN_DIR/preflight.log" 2>&1 < /dev/null
+capped "$PREFLIGHT_SECONDS" "${NOFORGE[@]}" node scripts/preflight.mjs > "$RUN_DIR/preflight.log" 2>&1 < /dev/null
 PF=$?
 printf '\nPREFLIGHT_EXIT %s %s\n' "$PF" "$(sgit rev-parse HEAD 2>/dev/null)" >> "$RUN_DIR/preflight.log"
 BR=1
 if [ "$PF" = "0" ]; then
-  capped "$BREADTH_SECONDS" pnpm run verify:breadth > "$RUN_DIR/breadth.log" 2>&1 < /dev/null
+  capped "$BREADTH_SECONDS" "${NOFORGE[@]}" pnpm run verify:breadth > "$RUN_DIR/breadth.log" 2>&1 < /dev/null
   BR=$?
   printf '\nBREADTH_EXIT %s %s\n' "$BR" "$(sgit rev-parse HEAD 2>/dev/null)" >> "$RUN_DIR/breadth.log"
 fi

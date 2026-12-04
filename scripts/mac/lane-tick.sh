@@ -1000,20 +1000,7 @@ if [ -n "$(git status --porcelain -- artifacts/sim-results artifacts/live-eviden
       && git push -q -u origin "$TICK_BRANCH"; then
       say "pushed $TICK_BRANCH (the cloud steward opens its PR within the hour)"
       RESULT="$SIM_RESULT; changes on $TICK_BRANCH"
-      # The canonical GitLab project (the pattern scripts/lib/forge.mjs detects) opens a draft MR through forge.mjs.
-      # The sha is the commit just pushed; forge.mjs reads the MR back and exits 0 only when it names that sha.
-      if git remote get-url origin 2>/dev/null | grep -qiE '^(git@gitlab\.com:|https://gitlab\.com/)danfashauer/signalgrid-review-hub(\.git)?$'; then
-        _tick_sha="$(git rev-parse HEAD)"
-        _tick_body="$(mktemp "${TMPDIR:-/tmp}/sg-tick-mr.XXXXXX")" || _tick_body=""
-        if [ -n "$_tick_body" ] \
-          && printf 'Mac tick %s: sim outcomes; objective loop: %s\n' "$STAMP" "$LOOP_VERDICT" > "$_tick_body" \
-          && _tick_mr="$(node scripts/lib/forge.mjs open-or-update --source "$TICK_BRANCH" --sha "$_tick_sha" --title "Mac tick $STAMP: sim outcomes" --body-file "$_tick_body" 2>&1)"; then
-          say "opened the merge request for $TICK_BRANCH"
-        else
-          say "WARN could not open or verify a merge request for $TICK_BRANCH (the branch is pushed; no MR is claimed): $(printf '%s' "${_tick_mr:-}" | tail -1 | head -c 300)"
-        fi
-        rm -f "${_tick_body:-}"
-      elif command -v gh >/dev/null 2>&1; then
+      if command -v gh >/dev/null 2>&1; then
         gh pr create --base SignalGrid_Alpha --head "$TICK_BRANCH" --fill >/dev/null 2>&1 && say "opened the PR for $TICK_BRANCH"
       fi
     else
@@ -1088,12 +1075,6 @@ cd "$EXECUTION_ROOT" || { say "execution root unavailable; publication held"; ex
 # Missing/corrupt/lost custody stops; a failed or unknown attempt is consumed.
 # Metadata runs without the heavy host. Each new CLI has its own ordinary admission.
 PUBLISH_MAX="${SIGNALGRID_PUBLISH_MAX:-1}"
-# GitHub needs gh, exactly as before. Without gh, publication runs only when origin, read by the step's trusted Git
-# client (never a caller-PATH git here), is the GitLab project, whose client is the pinned scripts/lib/forge.mjs.
-lane_forge_client() {
-  command -v gh >/dev/null 2>&1 && return 0
-  [ -f scripts/lib/forge.mjs ] && [ "$(brain_publication_step forge 2>/dev/null)" = "gitlab" ]
-}
 # The two publication acquisitions wait a bounded time for ordinary admission, then defer as before.
 # Fixed, not configurable, like the sim/objective admission bound (SIM_ADMISSION_WAIT_SEC) above.
 PUBLISH_ADMISSION_WAIT_SEC=90
@@ -1114,7 +1095,8 @@ import sys
 
 MODE, RAW_STATE, JOB, CAP, RAW_TICK = sys.argv[1:]
 UID = os.getuid()
-REPO = 'DanFashauer/SignalGrid-Review-Hub'
+REPO = 'DanFashauer/signalgrid-review-hub'
+ORIGIN = 'git@gitlab.com:' + REPO + '.git'
 BASE = 'SignalGrid_Alpha'
 JOB_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,127}')
 OID_RE = re.compile(r'[0-9a-f]{40}')
@@ -1125,12 +1107,8 @@ PUBLICATION_TIMEOUT_SEC = 600
 # A plain literal: the publisher's handoff fixture reads this one list with ast.literal_eval.
 DEPENDENCIES = ('scripts/check-owner-gated-surfaces.mjs', 'scripts/lib/is-main.mjs',
                 'scripts/lib/scratch-git.mjs', 'scripts/lib/tick-runtime.mjs', '.githooks/pre-push',
-                'scripts/lib/forge.mjs', 'scripts/mac/host-verification-lock.sh')
+                'scripts/mac/host-verification-lock.sh')
 HOST_HELPER = DEPENDENCIES[-1]
-# The canonical GitLab project, in its ssh or https form (the pattern scripts/lib/forge.mjs detects).
-GITLAB_ORIGIN_RE = re.compile(r'(?:git@gitlab\.com:|https://gitlab\.com/)danfashauer/signalgrid-review-hub(?:\.git)?', re.I)
-GITLAB_WEB = 'https://gitlab.com/DanFashauer/signalgrid-review-hub'
-FORGE = 'scripts/lib/forge.mjs'
 
 class Refusal(Exception):
     pass
@@ -1161,7 +1139,6 @@ def trusted_client(name):
     paths = {
         'git': ('/Applications/Xcode.app/Contents/Developer/usr/bin/git',) if sys.platform == 'darwin' else ('/usr/bin/git',),
         'node': ('/usr/local/bin/node', '/opt/homebrew/bin/node', '/usr/bin/node'),
-        'gh': ('/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh'),
     }
     for value in paths[name]:
         candidate = Path(value)
@@ -1177,7 +1154,7 @@ def trusted_client(name):
 def client_env():
     # Preserve normal account credentials and locale/temp data, never caller
     # executable startup channels, imported functions or client configuration.
-    allowed = ('SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'GH_TOKEN', 'GITHUB_TOKEN',
+    allowed = ('SSH_AUTH_SOCK', 'SSH_AGENT_PID',
                'LANG', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'TZ', 'TMPDIR', 'TMP', 'TEMP',
                '__CF_USER_TEXT_ENCODING', 'SYSTEMROOT', 'WINDIR')
     env = {key: os.environ[key] for key in allowed
@@ -1185,18 +1162,7 @@ def client_env():
     home = account_home()
     env.update(HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(home / '.config'),
                PATH='/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-               GIT_NO_LAZY_FETCH='1', GIT_TERMINAL_PROMPT='0', SSH_ASKPASS_REQUIRE='never',
-               GH_HOST='github.com', GH_REPO='github.com/' + REPO,
-               GH_CONFIG_DIR=str(home / '.config/gh'), GH_PROMPT_DISABLED='1')
-    return env
-
-def forge_env():
-    # Only the node processes that use scripts/lib/forge.mjs (the GitLab readback and a GitLab publication) receive
-    # GITLAB_TOKEN; every other client gets client_env() without it. Without it forge.mjs reads the private token file.
-    env = client_env()
-    value = os.environ.get('GITLAB_TOKEN')
-    if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.-]{20,255}', value):
-        env['GITLAB_TOKEN'] = value
+               GIT_NO_LAZY_FETCH='1', GIT_TERMINAL_PROMPT='0', SSH_ASKPASS_REQUIRE='never')
     return env
 
 def utc():
@@ -1375,16 +1341,6 @@ def need_inert_worktree_config(prefix, env):
     need(result.returncode == 0 and identity(after) == identity(before)
          and result.stdout == b'codex.localenvironmentconfigpath\n__none__\0')
 
-def canonical_origin(value):
-    return value == 'git@github.com:' + REPO + '.git' or GITLAB_ORIGIN_RE.fullmatch(value) is not None
-
-def origin_forge():
-    # Which forge the one validated origin destination names; git() refuses anything else.
-    origin = git('remote', 'get-url', 'origin')
-    need(origin.returncode == 0)
-    value = origin.stdout.decode('utf-8', errors='strict').strip()
-    return 'gitlab' if GITLAB_ORIGIN_RE.fullmatch(value) else 'github'
-
 def git(*args):
     binary = trusted_client('git')
     prefix = [binary, '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
@@ -1395,7 +1351,6 @@ def git(*args):
     need(result.returncode == 0 and len(result.stdout) <= 1048576)
     rows = result.stdout.decode('utf-8', errors='strict').split('\0')
     origin = []
-    pushurls = []
     per_worktree = False
     for row in filter(None, rows):
         key, _, value = row.partition('\n')
@@ -1408,24 +1363,18 @@ def git(*args):
         if key.lower() == 'remote.origin.url':
             origin.append(value)
         if key.lower() == 'remote.origin.pushurl':
-            pushurls.append(value)
-    # One destination: the exact GitHub SSH form, or the canonical GitLab project; every push URL is that same one.
-    need(len(origin) == 1 and canonical_origin(origin[0]) and all(value == origin[0] for value in pushurls))
+            need(value == ORIGIN)
+    need(origin == [ORIGIN])
     if per_worktree:
         need_inert_worktree_config(prefix, config_env)
     env = client_env()
-    env['GIT_ALLOW_PROTOCOL'] = 'https' if origin[0].lower().startswith('https://') else 'ssh'
+    env['GIT_ALLOW_PROTOCOL'] = 'ssh'
     for options in (['--all'], ['--push', '--all']):
         effective = subprocess.run(prefix + ['remote', 'get-url'] + options + ['origin'],
                                    env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
         need(effective.returncode == 0 and len(effective.stdout) <= 1048576)
-        need(effective.stdout.decode('utf-8', errors='strict').splitlines() == origin)
+        need(effective.stdout.decode('utf-8', errors='strict').splitlines() == [ORIGIN])
     return subprocess.run(prefix + list(args), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-
-def gh(endpoint):
-    need(endpoint.startswith('repos/' + REPO + '/'))
-    return subprocess.run([trusted_client('gh'), 'api', '--hostname', 'github.com', '--method', 'GET', endpoint],
-                          env=client_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
 
 def listed_jobs(active, flag):
     # The publisher's two listings share one bounded read; the flag is never caller text.
@@ -1606,7 +1555,7 @@ def preparation_step(state, active, active_ref, source_ref, tick_ref):
             return
         need(JOB in preparation_jobs(active))
         head, _ = remote_branch(JOB)
-        values, _ = prs(JOB)
+        values, _ = merge_requests(head)
         print('EXISTS_READBACK_ONLY' if head is not None or values else 'ABSENT')
     elif MODE == 'prepare-claim':
         need_sourced_host_helper()
@@ -1659,27 +1608,28 @@ def remote_branch(job):
         return fields[0], result
     return None, result
 
-def gitlab_readback(job, head=None):
-    # GET-only, through the pinned forge module; its token comes from GITLAB_TOKEN or the private token file.
-    argv = [trusted_client('node'), FORGE, 'publication-readback', '--branch', 'brain/job-' + job, '--target', BASE]
-    if head is not None:
-        need(OID_RE.fullmatch(head) is not None)
-        argv += ['--sha', head]
-    return subprocess.run(argv, env=forge_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
-
-def prs(job):
-    if origin_forge() == 'gitlab':
-        result = gitlab_readback(job)
-        need(result.returncode == 0 and len(result.stdout) <= 4194304)
-        value = json.loads(result.stdout)
-        need(isinstance(value, dict) and value.get('format') == 'signalgrid-gitlab-publication-readback/v1'
-             and isinstance(value.get('mrs'), list) and len(value['mrs']) < 100)
-        return value['mrs'], result
-    result = gh('repos/' + REPO + '/pulls?state=all&head=DanFashauer:brain/job-' + job + '&base=' + BASE + '&per_page=100')
-    need(result.returncode == 0)
-    value = json.loads(result.stdout)
-    need(isinstance(value, list) and len(value) < 100)
-    return value, result
+def merge_requests(head):
+    # GitLab keeps refs/merge-requests/<n>/head for every request. The requests at this exact commit
+    # are this job's; a branch that does not exist has none. Git refs only: no API and no token here.
+    # Known limit of a refs-only read: it cannot see a request's state or target branch. The head is a
+    # commit this publication created and pushed with the request's target set in the same push, and
+    # custody refuses a second attempt for the job, so a closed or retargeted request at this exact
+    # commit is not a case the tick can reach; the landing step reads the request itself.
+    if head is None:
+        return [], None
+    result = git('ls-remote', 'origin', 'refs/merge-requests/*/head')
+    need(result.returncode == 0 and len(result.stdout) <= 4194304)
+    found = []
+    for line in result.stdout.decode('utf-8', errors='strict').splitlines():
+        fields = line.split()
+        need(len(fields) == 2 and OID_RE.fullmatch(fields[0]))
+        if not fields[1].startswith('refs/merge-requests/'):
+            continue  # ls-remote patterns match a tail: refs/heads/refs/merge-requests/1/head is a branch.
+        match = re.fullmatch(r'refs/merge-requests/([1-9][0-9]{0,9})/head', fields[1])
+        need(match is not None)
+        if fields[0] == head:
+            found.append({'number': int(match.group(1))})
+    return found, result
 
 def job_intent(state, job, active_ref):
     mirror, attempts = custody(state, active_ref)
@@ -1704,8 +1654,7 @@ def run_original(attempt, intent, *, prepare=False):
     child, code, receipt_error, timed_out = None, None, None, False
     try:
         sync_dir(attempt)
-        child = subprocess.Popen(argv, env=forge_env() if not prepare and origin_forge() == 'gitlab' else client_env(),
-                                 stdin=subprocess.DEVNULL, stdout=out_fd, stderr=err_fd,
+        child = subprocess.Popen(argv, env=client_env(), stdin=subprocess.DEVNULL, stdout=out_fd, stderr=err_fd,
                                  close_fds=True, start_new_session=True)
         try:
             write_new(attempt / 'started.json', {'job_id': JOB, 'pid': child.pid, 'at': utc(), 'argv': argv})
@@ -1742,47 +1691,6 @@ def run_original(attempt, intent, *, prepare=False):
                   'stdout_ref': read_file(stdout)[1], 'stderr_ref': read_file(stderr)[1],
                   'retry_forbidden': True})
 
-def get_json(endpoint, observations):
-    result = gh(endpoint)
-    observations.append({'endpoint': endpoint, 'returncode': result.returncode,
-                         'stdout': result.stdout.decode('utf-8', errors='replace'),
-                         'stderr': result.stderr.decode('utf-8', errors='replace')})
-    need(result.returncode == 0)
-    return json.loads(result.stdout)
-
-class _Verified(Exception):
-    pass
-
-def verify_gitlab_publication(fact, head, number, expected, observations):
-    # The same facts the GitHub readback proves, read from GitLab: the one MR for this exact head/base is
-    # open and unmerged, names the pushed sha, changes exactly the published files; the commit's parent is the
-    # replay base; the branch head is the sha; the published tree is that commit's own tree.
-    url = GITLAB_WEB + '/-/merge_requests/' + str(number)
-    need(fact.get('prUrl') == url)
-    result = gitlab_readback(JOB, head)
-    observations.append({'command': 'forge.mjs GET exact deterministic head/base merge request readback',
-                         'returncode': result.returncode,
-                         'stdout': result.stdout.decode('utf-8', errors='replace'),
-                         'stderr': result.stderr.decode('utf-8', errors='replace')})
-    need(result.returncode == 0 and len(result.stdout) <= 4194304)
-    value = json.loads(result.stdout)
-    need(isinstance(value, dict) and value.get('format') == 'signalgrid-gitlab-publication-readback/v1')
-    mrs, mr = value.get('mrs'), value.get('mr')
-    need(isinstance(mrs, list) and len(mrs) == 1 and isinstance(mrs[0], dict) and mrs[0].get('number') == number)
-    need(isinstance(mr, dict) and mr.get('number') == number and mr.get('url') == url
-         and mr.get('state') == 'opened' and mr.get('headBranch') == fact['branch']
-         and mr.get('headSha') == head and mr.get('baseBranch') == BASE)
-    files = value.get('files')
-    need(isinstance(files, list) and all(isinstance(f, str) for f in files)
-         and len(files) == len(expected) and sorted(files) == sorted(expected))
-    commit = value.get('commit')
-    need(isinstance(commit, dict) and commit.get('id') == head and commit.get('parents') == [fact['replayBase']])
-    branch = value.get('branch')
-    need(isinstance(branch, dict) and branch.get('name') == fact['branch'] and branch.get('sha') == head)
-    tree = git('rev-parse', '--verify', head + '^{tree}')
-    need(tree.returncode == 0 and tree.stdout.decode('utf-8', errors='strict').strip() == fact['publishedTree'])
-    return url
-
 def verify_publication(attempt, intent):
     terminal, _ = read_json(attempt / 'terminal.json')
     observations, outcome, url = [], 'unknown-readback-only', None
@@ -1792,11 +1700,11 @@ def verify_publication(attempt, intent):
                              'returncode': remote.returncode,
                              'stdout': remote.stdout.decode('utf-8', errors='replace'),
                              'stderr': remote.stderr.decode('utf-8', errors='replace')})
-        values, pr_result = prs(JOB)
-        observations.append({'command': 'gh GET exact deterministic head/base PR list',
-                             'returncode': pr_result.returncode,
-                             'stdout': pr_result.stdout.decode('utf-8', errors='replace'),
-                             'stderr': pr_result.stderr.decode('utf-8', errors='replace')})
+        values, pr_result = merge_requests(head)
+        if pr_result is not None:
+            observations.append({'command': 'git ls-remote merge-request heads at the exact published commit',
+                                 'returncode': pr_result.returncode, 'matched': values,
+                                 'stderr': pr_result.stderr.decode('utf-8', errors='replace')})
         need(terminal.get('normal_exit') is True and terminal.get('returncode') == 0
              and terminal.get('original_wait_completed') is True and not terminal.get('interruptions')
              and terminal.get('started_receipt_error') is None)
@@ -1821,42 +1729,31 @@ def verify_publication(attempt, intent):
         need(len(values) == 1 and isinstance(values[0], dict))
         number = values[0].get('number')
         need(isinstance(number, int) and not isinstance(number, bool) and number > 0)
-        if origin_forge() == 'gitlab':
-            url = verify_gitlab_publication(fact, head, number, expected, observations)
-            need_source_pins(intent)
-            outcome = 'verified-publication'
-            raise _Verified()
-        url = 'https://github.com/' + REPO + '/pull/' + str(number)
+        url = 'https://gitlab.com/' + REPO + '/-/merge_requests/' + str(number)
         need(fact.get('prUrl') == url)
-        pr = get_json('repos/' + REPO + '/pulls/' + str(number), observations)
-        need(isinstance(pr, dict) and pr.get('number') == number and pr.get('html_url') == url
-             and pr.get('state') == 'open' and pr.get('merged') is False
-             and pr.get('head', {}).get('ref') == fact['branch'] and pr.get('head', {}).get('sha') == head
-             and pr.get('base', {}).get('ref') == BASE
-             and pr.get('head', {}).get('repo', {}).get('full_name') == REPO
-             and pr.get('base', {}).get('repo', {}).get('full_name') == REPO)
-        files = []
-        for page in range(1, 12):
-            current = get_json('repos/' + REPO + '/pulls/' + str(number) + '/files?per_page=100&page=' + str(page), observations)
-            need(isinstance(current, list) and len(current) <= 100)
-            files.extend(current)
-            if len(current) < 100:
-                break
-        else:
-            raise Refusal()
-        need(all(isinstance(f, dict) and isinstance(f.get('filename'), str) for f in files)
-             and len(files) == len(expected) and sorted(f['filename'] for f in files) == sorted(expected))
-        commit = get_json('repos/' + REPO + '/git/commits/' + head, observations)
-        need(isinstance(commit, dict) and commit.get('sha') == head
-             and commit.get('tree', {}).get('sha') == fact['publishedTree']
-             and [p.get('sha') for p in commit.get('parents', [])] == [fact['replayBase']])
-        branch = get_json('repos/' + REPO + '/git/ref/heads/' + fact['branch'], observations)
-        need(isinstance(branch, dict) and branch.get('ref') == 'refs/heads/' + fact['branch']
-             and branch.get('object', {}).get('type') == 'commit' and branch.get('object', {}).get('sha') == head)
+        # The published commit itself is the evidence: fetch the exact branch and check its head,
+        # single parent, tree and changed paths against what the publisher recorded.
+        tracking = 'refs/remotes/origin/' + fact['branch']
+        def observed(label, *args):
+            result = git(*args)
+            observations.append({'command': label, 'returncode': result.returncode,
+                                 'stdout': result.stdout.decode('utf-8', errors='replace')[:65536],
+                                 'stderr': result.stderr.decode('utf-8', errors='replace')[:65536]})
+            need(result.returncode == 0 and len(result.stdout) <= 4194304)
+            return result.stdout.decode('utf-8', errors='strict')
+        observed('git fetch exact published branch', 'fetch', '-q', '--no-tags', '--no-recurse-submodules',
+                 '--no-auto-maintenance', '--no-write-fetch-head', 'origin',
+                 '+refs/heads/' + fact['branch'] + ':' + tracking)
+        need(observed('git rev-parse fetched branch', 'rev-parse', '--verify', tracking + '^{commit}').split() == [head])
+        need(observed('git rev-list parents of published commit', 'rev-list', '--parents', '-n', '1', head).split()
+             == [head, fact['replayBase']])
+        need(observed('git rev-parse published tree', 'rev-parse', '--verify', head + '^{tree}').split()
+             == [fact['publishedTree']])
+        changed = observed('git diff-tree changed paths', 'diff-tree', '-r', '--no-renames', '--name-only', '-z',
+                           fact['replayBase'], head).split('\0')
+        need(changed and changed[-1] == '' and sorted(changed[:-1]) == sorted(expected))
         need_source_pins(intent)
         outcome = 'verified-publication'
-    except _Verified:
-        pass
     except Exception:
         url = None
     write_new(attempt / 'readback.json', {'job_id': JOB, 'at': utc(), 'outcome': outcome,
@@ -1865,11 +1762,7 @@ def verify_publication(attempt, intent):
     return outcome, url
 
 try:
-    need(MODE in ('forge', 'inspect', 'preflight', 'claim', 'run', 'finish', 'prepare-inspect', 'prepare-preflight', 'prepare-claim', 'prepare-run', 'prepare-finish'))
-    if MODE == 'forge':
-        # Which forge origin names, read through the trusted Git client; asked only when gh is absent.
-        print(origin_forge())
-        sys.exit(0)
+    need(MODE in ('inspect', 'preflight', 'claim', 'run', 'finish', 'prepare-inspect', 'prepare-preflight', 'prepare-claim', 'prepare-run', 'prepare-finish'))
     state, active, active_ref, source_ref, tick_ref = activation()
     mirror, attempts = custody(state, active_ref)
     if MODE.startswith('prepare-'):
@@ -1896,13 +1789,10 @@ try:
                 # inspection. A stale initial selection grants no authority.
                 need(JOB in review_jobs(active))
                 head, _ = remote_branch(JOB)
-                values, _ = prs(JOB)
+                values, _ = merge_requests(head)
                 print('EXISTS_READBACK_ONLY' if head is not None or values else 'ABSENT')
         elif MODE == 'claim':
             need_sourced_host_helper()
-            # A GitHub publication needs the trusted gh for its PR and readback: refuse before the one-shot attempt.
-            if origin_forge() == 'github':
-                trusted_client('gh')
             need(JOB in review_jobs(active))
             need(not (mirror / (JOB + '.json')).exists() and not (attempts / JOB).exists())
             attempt = attempts / JOB
@@ -1915,7 +1805,7 @@ try:
                       'dependency_refs': dependency_refs(),
                       'argv': [trusted_client('node'), 'scripts/mac/brain-proposal-pr.mjs', '--job', JOB, '--publish'],
                       'branch': 'brain/job-' + JOB, 'base': BASE, 'repo': REPO,
-                      'preflight': 'exact remote branch and exact head/base PR lookup absent',
+                      'preflight': 'exact remote branch and merge requests at its head absent',
                       'normal_host_admission_owned_by_parent': True, 'retry_forbidden': True}
             write_new(mirror / (JOB + '.json'), intent)
             write_new(attempt / 'intent.json', intent)
@@ -1937,7 +1827,7 @@ PY_BRAIN_PUBLICATION
 # Do not borrow the earlier sim/objective reservation for publication metadata.
 if [ "${SG_VERIFY_LOCK_HELD:-0}" = "1" ]; then sg_host_verify_release; fi
 _pub_n=0
-if [ -f scripts/mac/brain-proposal-pr.mjs ] && lane_forge_client && command -v python3 >/dev/null 2>&1; then
+if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v python3 >/dev/null 2>&1; then
   _pub_selection="$(brain_publication_step inspect 2>/dev/null)"
   case "$_pub_selection" in
     ACTIVE|ACTIVE$'\n'*|ACTIVE_WITHHELD\ *)
@@ -1973,7 +1863,7 @@ if [ -f scripts/mac/brain-proposal-pr.mjs ] && lane_forge_client && command -v p
         sg_host_verify_release
         _pub_readback="$(brain_publication_step finish "$_job" 2>/dev/null)"
         case "$_pub_readback" in
-          VERIFIED\ https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/[0-9]*|VERIFIED\ https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/[0-9]*)
+          VERIFIED\ https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/[0-9]*)
             RESULT="$RESULT; verified brain publication: ${_pub_readback#VERIFIED }" ;;
           *) RESULT="$RESULT; brain publication attempted once; readback required" ;;
         esac
@@ -1987,7 +1877,7 @@ fi
 
 # Prepare at most the remaining per-tick CLI budget, after cleared jobs had
 # their publication opportunity. The preparer never creates reviewer evidence.
-if [ -f scripts/mac/brain-proposal-pr.mjs ] && lane_forge_client && command -v python3 >/dev/null 2>&1; then
+if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v python3 >/dev/null 2>&1; then
   _prep_selection="$(brain_publication_step prepare-inspect 2>/dev/null)"
   case "$_prep_selection" in
     ACTIVE|ACTIVE$'\n'*)

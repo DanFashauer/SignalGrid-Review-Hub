@@ -18,7 +18,7 @@ test("origin detection accepts only the canonical GitLab project in both remote 
 });
 
 test("an empty page without x-next-page is pagination uncertainty, never 'no open work'", async () => {
-  const forge = createGitLabForge({ token: () => "glpat-TESTTESTTESTTESTTEST",
+  const forge = createGitLabForge({ token: () => "synthetic-test-token-0000000000",
     transport: async (req) => ({ status: 200, url: req.url, headers: { get: () => null }, text: "[]" }) });
   await assert.rejects(forge.listOpen(), (e) => e instanceof ForgeError && e.code === "pagination_uncertain");
 });

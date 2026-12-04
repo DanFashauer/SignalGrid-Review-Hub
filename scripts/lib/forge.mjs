@@ -312,7 +312,7 @@ export async function selfTest() {
   const checks = [];
   const t = (name, ok) => checks.push([name, !!ok]);
   const throwsCode = async (fn, code) => { try { await fn(); return false; } catch (e) { return e instanceof ForgeError && e.code === code; } };
-  const SHA1 = "a".repeat(40), SHA2 = "b".repeat(40), TOKEN = "glpat-SELFTESTSELFTESTSELFTEST";
+  const SHA1 = "a".repeat(40), SHA2 = "b".repeat(40), TOKEN = "synthetic-selftest-token-0000";
   const row = (iid, extra = {}) => ({ iid, project_id: GITLAB.projectId, source_project_id: GITLAB.projectId, target_project_id: GITLAB.projectId,
     web_url: `${GITLAB.web}/-/merge_requests/${iid}`, source_branch: `claude/b${iid}`, target_branch: GITLAB.base, sha: SHA1,
     draft: true, state: "opened", title: `Draft: t${iid}`, description: `body\n${iid}`, ...extra });

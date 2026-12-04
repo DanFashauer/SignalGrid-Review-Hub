@@ -1024,7 +1024,7 @@ async function openProposal({ forge, repo, branch, publishedHead, prTitle, body,
   if (forge === "gitlab") {
     let mr;
     try {
-      mr = await createGitLabForge(SELF_TEST_SCANNER?.forgeTransport ? { transport: SELF_TEST_SCANNER.forgeTransport, token: () => "glpat-SYNTHETICSYNTHETIC", sleep: async () => {} } : {})
+      mr = await createGitLabForge(SELF_TEST_SCANNER?.forgeTransport ? { transport: SELF_TEST_SCANNER.forgeTransport, token: () => "synthetic-fixture-token-000000", sleep: async () => {} } : {})
         .createDraft({ source: branch, target: BASE, sha: publishedHead, title: prTitle, body });
     } catch (e) { throw new Error(`pushed ${branch}, but the GitLab merge request could not be opened and verified: ${e?.code ?? "error"}`); }
     if (!GITLAB_MR_URL.test(mr.url) || mr.headSha !== publishedHead || mr.headBranch !== branch || mr.baseBranch !== BASE) refuse("created merge request is outside the canonical repository; exact readback required, no replay");

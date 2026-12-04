@@ -25,6 +25,11 @@ OID_RE = re.compile(r"[0-9a-f]{40}")
 
 def main():
     raw = sys.stdin.buffer.read(1048577)
+    if not raw.strip():
+        # Not a standalone test: without the publisher's fixture on stdin there is nothing to check.
+        print("no fixture input on stdin: this bridge is run by "
+              "`node scripts/mac/brain-proposal-pr.mjs --self-test`, which reports its two checks", file=sys.stderr)
+        raise SystemExit(2)
     if len(raw) > 1048576:
         raise ValueError("Fixture input exceeds its bound")
     value = json.loads(raw.decode("utf-8", errors="strict"))

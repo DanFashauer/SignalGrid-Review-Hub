@@ -38,6 +38,7 @@ import { isBuiltin } from "node:module";
 import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
 import { scratchGitOk, scrubProcessGitEnv } from "../lib/scratch-git.mjs";
 import { isMainModule } from "../lib/is-main.mjs";
+import { createGitLabForge, isCanonicalGitLabOrigin, GITLAB_MR_URL } from "../lib/forge.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BASE = "SignalGrid_Alpha";
@@ -1000,15 +1001,49 @@ function safePath(file) {
   return [file, privacyText(file)].every((name) => !name.startsWith("/") && !/[\x00-\x1f\x7f\\]/.test(name) && !name.split("/").some((p) => p === "" || p === ".." || p === "." || SCAN_CONTROL.test(p) || PRIVATE_DIRECTORY.test(p) || EXECUTION_CONTROL.test(p)) && !PRIVATE.test(name) && !PRIVATE_MARKUP.test(name));
 }
 
+const GITHUB_SSH_ORIGIN = "git@github.com:DanFashauer/SignalGrid-Review-Hub.git";
+/**
+ * The forge of origin's one destination. GitHub keeps its exact SSH form; GitLab is
+ * the canonical project in its ssh or https form. Every fetch and push URL (inherited
+ * and fallback ones included, via --all) must be that single destination.
+ */
+function publicationForge(repo) {
+  const fetchUrls = gitOk(repo, ["remote", "get-url", "--all", "origin"]).trim();
+  const pushUrls = gitOk(repo, ["remote", "get-url", "--push", "--all", "origin"]).trim();
+  if (fetchUrls === GITHUB_SSH_ORIGIN && pushUrls === GITHUB_SSH_ORIGIN) return "github";
+  if (fetchUrls === pushUrls && !/\s/.test(fetchUrls) && isCanonicalGitLabOrigin(fetchUrls)) return "gitlab";
+  refuse("publication remote is not the existing canonical repository");
+}
+
+/**
+ * Open the proposal for an already-pushed, read-back branch. GitHub: the existing
+ * `gh pr create`, unchanged. GitLab: a draft MR through scripts/lib/forge.mjs, read
+ * back (source branch, target, sha, draft) before its URL is reported.
+ */
+async function openProposal({ forge, repo, branch, publishedHead, prTitle, body, bodyFile }) {
+  if (forge === "gitlab") {
+    let mr;
+    try {
+      mr = await createGitLabForge(SELF_TEST_SCANNER?.forgeTransport ? { transport: SELF_TEST_SCANNER.forgeTransport, token: () => "glpat-SYNTHETICSYNTHETIC", sleep: async () => {} } : {})
+        .createDraft({ source: branch, target: BASE, sha: publishedHead, title: prTitle, body });
+    } catch (e) { throw new Error(`pushed ${branch}, but the GitLab merge request could not be opened and verified: ${e?.code ?? "error"}`); }
+    if (!GITLAB_MR_URL.test(mr.url) || mr.headSha !== publishedHead || mr.headBranch !== branch || mr.baseBranch !== BASE) refuse("created merge request is outside the canonical repository; exact readback required, no replay");
+    return mr.url;
+  }
+  const gh = spawnSync("gh", ["pr", "create", "--repo", "github.com/DanFashauer/SignalGrid-Review-Hub", "--base", BASE, "--head", branch, "--title", prTitle, "--body-file", bodyFile], { cwd: repo, encoding: "utf8", env: ghEnv(), timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1 << 20 });
+  if (gh.status !== 0) throw new Error(`pushed ${branch}, but gh pr create failed: ${(gh.stderr || gh.error?.message || "").trim()}`);
+  const prUrl = gh.stdout.trim();
+  if (!/^https:\/\/github\.com\/DanFashauer\/SignalGrid-Review-Hub\/pull\/[1-9][0-9]*$/.test(prUrl)) refuse("created PR URL is outside the canonical repository; exact readback required, no replay");
+  return prUrl;
+}
+
 function ordinaryHooks(wt, repo) {
   requireHookDependencies();
   if (SELF_TEST_SCANNER && !SELF_TEST_SCANNER.enforceOrdinaryHookChecks) return []; // Only the unexported synthetic fixture sets this.
   rejectExecutableLocalConfig(repo);
   // --all includes inherited pushurls and the fallback URL list. Requiring one
   // exact destination also avoids publishing the same attempt multiple times.
-  for (const args of [["remote", "get-url", "--all", "origin"], ["remote", "get-url", "--push", "--all", "origin"]]) {
-    if (gitOk(repo, args).trim() !== "git@github.com:DanFashauer/SignalGrid-Review-Hub.git") refuse("publication remote is not the existing canonical SSH repository");
-  }
+  publicationForge(repo);
   const hook = gitOk(wt, ["config", "--get", "core.hooksPath"]).trim();
   const common = gitOk(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
   const path = isAbsolute(hook) ? resolve(hook) : resolve(wt, hook);
@@ -1270,10 +1305,9 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
     if (actualRemote.length !== 2 || actualRemote[0] !== publishedHead || actualRemote[1] !== `refs/heads/${branch}`) refuse("pushed branch identity is unknown; exact readback required, no replay");
     const bf = join(scratch, "body.md");
     writeFileSync(bf, body);
-    const gh = spawnSync("gh", ["pr", "create", "--repo", "github.com/DanFashauer/SignalGrid-Review-Hub", "--base", BASE, "--head", branch, "--title", prTitle, "--body-file", bf], { cwd: repo, encoding: "utf8", env: ghEnv(), timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1 << 20 });
-    if (gh.status !== 0) throw new Error(`pushed ${branch}, but gh pr create failed: ${(gh.stderr || gh.error?.message || "").trim()}`);
-    const prUrl = gh.stdout.trim();
-    if (!/^https:\/\/github\.com\/DanFashauer\/SignalGrid-Review-Hub\/pull\/[1-9][0-9]*$/.test(prUrl)) refuse("created PR URL is outside the canonical repository; exact readback required, no replay");
+    // The unexported fixture skips the remote checks (as ordinaryHooks does) and names its forge.
+    const forge = SELF_TEST_SCANNER && !SELF_TEST_SCANNER.enforceOrdinaryHookChecks ? (SELF_TEST_SCANNER.forge ?? "github") : publicationForge(repo);
+    const prUrl = await openProposal({ forge, repo, branch, publishedHead, prTitle, body, bodyFile: bf });
     const facts = { format: "signalgrid-publication-facts/v1", job, branch, base: BASE, replayBase, publishedHead, publishedTree, files: artifact.files, pushed: true, prUrl };
     log(prUrl);
     log(FACTS_MARKER + JSON.stringify(facts));
@@ -2460,6 +2494,20 @@ process.exit(finding ? 2 : 0);
       GIT_EXTRA = ["-c", "remote.origin.pushurl=git@github.com:DanFashauer/SignalGrid-Review-Hub.git", "-c", "remote.origin.pushurl=ssh://synthetic.invalid/other/project.git"];
       check("(security) inherited effective push URLs cannot add a foreign destination", refusedOrigin());
       GIT_EXTRA = [];
+      GIT_EXTRA = [];
+      for (const url of ["git@gitlab.com:DanFashauer/signalgrid-review-hub.git", "https://gitlab.com/DanFashauer/signalgrid-review-hub.git", "https://gitlab.com/danfashauer/signalgrid-review-hub"]) {
+        scratchGitOk(canonical, ["config", "remote.origin.url", url]);
+        check(`(gitlab) canonical GitLab origin accepted: ${url}`, publicationForge(canonical) === "gitlab" && !refusedOrigin());
+      }
+      scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
+      check("(gitlab) a GitLab fetch URL with a different push destination is refused", refusedOrigin());
+      scratchGitOk(canonical, ["config", "--unset-all", "remote.origin.pushurl"]);
+      for (const url of ["git@gitlab.com:someone-else/signalgrid-review-hub.git", "https://oauth2:x@gitlab.com/DanFashauer/signalgrid-review-hub.git", "https://gitlab.example/DanFashauer/signalgrid-review-hub.git"]) {
+        scratchGitOk(canonical, ["config", "remote.origin.url", url]);
+        check(`(gitlab) non-canonical GitLab-like origin refused: ${url.replace(/\/\/[^@/]*@/, "//<userinfo>@")}`, refusedOrigin());
+      }
+      scratchGitOk(canonical, ["config", "remote.origin.url", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
+      check("(github) the exact GitHub SSH origin is still accepted", publicationForge(canonical) === "github" && !refusedOrigin());
       const altered = brain("altered-approved-hook-fixture", () => {});
       mkdirSync(join(altered, ".githooks"));
       writeFileSync(join(altered, ".githooks/pre-push"), Buffer.concat([hookBytes, Buffer.from("\n# Synthetic altered hook.\n")]), { flag: "wx", mode: 0o700 });
@@ -2652,6 +2700,40 @@ console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
     check("(auto) no invented Claude attribution", !/Generated with.*Claude Code|claude[.]com[/]claude-code/i.test(publishedBody) && !/^Co-Authored-By: Claude /mi.test(publishedCommit));
     const r6b = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
     check("(6) existing remote branch: exit clean, nothing pushed, gh not called again", !r6b.pushed && ghCalls().length === 1);
+    {
+      // GitLab: the same pushed branch becomes a draft MR through scripts/lib/forge.mjs, read back before its URL is reported.
+      const head = r6.publishedHead, web = "https://gitlab.com/DanFashauer/signalgrid-review-hub";
+      const mrRow = (extra = {}) => ({ iid: 41, project_id: 89699548, source_project_id: 89699548, target_project_id: 89699548, web_url: `${web}/-/merge_requests/41`,
+        source_branch: "brain/job-jdocs", target_branch: BASE, sha: head, draft: true, state: "opened", title: "Draft: brain: update 2 files (job jdocs)", description: "b", ...extra });
+      const fakeGitLab = (readback, status = 201) => {
+        const calls = [];
+        const transport = async (req) => {
+          calls.push(req);
+          const headers = { get: (n) => ({ "x-page": "1", "x-next-page": "" })[n] ?? null };
+          if (req.method === "GET" && req.url.includes("source_branch=")) return { status: 200, url: req.url, headers, text: "[]" };
+          if (req.method === "POST") return { status, url: req.url, headers, text: JSON.stringify(mrRow({ sha: null, title: JSON.parse(req.body).title })) };
+          return { status: 200, url: req.url, headers, text: JSON.stringify(readback) };
+        };
+        return { calls, transport };
+      };
+      const attempt = async (fake) => {
+        scannerFixture.forgeTransport = fake.transport;
+        try { return { url: await openProposal({ forge: "gitlab", repo, branch: "brain/job-jdocs", publishedHead: head, prTitle: "brain: update 2 files (job jdocs)", body: "b", bodyFile: null }) }; }
+        catch (e) { return { error: e }; }
+        finally { delete scannerFixture.forgeTransport; }
+      };
+      const good = fakeGitLab(mrRow()), ok = await attempt(good);
+      const post = good.calls.find((c) => c.method === "POST"), sent = post ? JSON.parse(post.body) : {};
+      check("(gitlab) draft MR opened for the pushed branch, target Alpha, URL reported only after readback",
+        ok.url === `${web}/-/merge_requests/41` && sent.source_branch === "brain/job-jdocs" && sent.target_branch === BASE && sent.title === "Draft: brain: update 2 files (job jdocs)" && ghCalls().length === 1);
+      check("(gitlab) the token travels only in the PRIVATE-TOKEN header", good.calls.length > 0 && good.calls.every((c) => c.headers["PRIVATE-TOKEN"] && !c.url.includes(c.headers["PRIVATE-TOKEN"])));
+      const moved = await attempt(fakeGitLab(mrRow({ sha: "f".repeat(40) })));
+      check("(gitlab) a readback naming another sha is an error, never a URL", !moved.url && /^pushed brain\/job-jdocs, but the GitLab merge request could not be opened and verified: readback_mismatch$/.test(moved.error?.message ?? ""));
+      const foreign = await attempt(fakeGitLab(mrRow({ source_project_id: 7 })));
+      check("(gitlab) a fork or foreign-project MR is an error", !foreign.url && /wrong_project$/.test(foreign.error?.message ?? ""));
+      const denied = await attempt(fakeGitLab(mrRow(), 401));
+      check("(gitlab) an unauthorized create is an error and gh is never called", !denied.url && /unauthorized$/.test(denied.error?.message ?? "") && ghCalls().length === 1);
+    }
     for (const id of ["junreviewed", "jprivateorigin"]) {
       let blocked = false;
       try { await run({ job: id, db, repo, publish: true, log: quiet }); }

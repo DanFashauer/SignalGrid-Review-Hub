@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scratchGitOk } from "../../../lib/scratch-git.mjs";
+// Rides this already-wired test file: the resume script's GitLab SSH check tests run with it.
+import "./gitlab-ssh-check.test.mjs";
 import { classifyMacScope as rawClassify, decide as rawDecide, exemptPattern, EXEMPT, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE, parseNameStatus, gitChangedFiles } from "../../mac-scope.mjs";
 import { deriveExecuted, parseStepListing } from "./support/derive-executed.mjs";
 

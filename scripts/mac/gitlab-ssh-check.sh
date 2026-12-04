@@ -15,6 +15,9 @@
 # SG_SSH overrides the ssh binary (tests only). Runs under bash 3.2.
 set -u
 
+# macOS only, like the lane scripts that call it; SG_SSH (a test's fake ssh) is the one exception.
+if [ "$(uname -s)" != "Darwin" ] && [ -z "${SG_SSH:-}" ]; then echo "gitlab-ssh-check.sh: macOS only" >&2; exit 1; fi
+
 SSH_BIN="${SG_SSH:-ssh}"
 HOST="${SG_GITLAB_SSH_HOST:-git@gitlab.com}"
 

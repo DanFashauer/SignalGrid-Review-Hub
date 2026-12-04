@@ -26,7 +26,9 @@
 //
 // CREDENTIAL. Read at call time from env GITLAB_TOKEN or, when that is unset, from
 // ~/.config/signalgrid/gitlab-token (a regular file owned by this account, no group
-// or other permission bits, not a symlink). It is sent only as the PRIVATE-TOKEN
+// or other permission bits, not a symlink) or, when that file is absent, on macOS
+// from the login Keychain entry git already uses for this project (the Mac keeps
+// its token there, so no second copy is written to disk). It is sent only as the PRIVATE-TOKEN
 // header of a request to the fixed API origin, never put in argv, a URL, a log line
 // or an error message.
 //
@@ -37,6 +39,7 @@
 
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isMainModule } from "./is-main.mjs";
@@ -87,11 +90,22 @@ export function validBranch(value) {
     && value.split("/").every((p) => p && !p.startsWith(".") && !p.endsWith(".") && !p.endsWith(".lock"));
 }
 
+/** The project's token from the macOS login Keychain through git's own helper, or null. Same call the brain makes. */
+export function keychainToken({ platform = process.platform, run = spawnSync } = {}) {
+  if (platform !== "darwin") return null;
+  const done = run("/usr/bin/git", ["-c", "credential.helper=", "-c", "credential.helper=osxkeychain", "-c", "credential.useHttpPath=true", "credential", "fill"], {
+    input: `protocol=https\nhost=gitlab.com\npath=${GITLAB.path}.git\n\n`, cwd: "/", encoding: "utf8", timeout: 5000, maxBuffer: 8192,
+    env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "/usr/bin/false" } });
+  if (done?.status !== 0 || typeof done.stdout !== "string") return null;
+  const fields = Object.fromEntries(done.stdout.split("\n").filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+  return fields.host === "gitlab.com" && typeof fields.password === "string" ? fields.password : null;
+}
+
 /**
- * The token, read now. Env first; otherwise the private file. Throws on anything
+ * The token, read now. Env first; otherwise the private file; otherwise the Keychain. Throws on anything
  * else. Never returns an empty or multi-line value, and never names the value.
  */
-export function readGitLabToken({ env = process.env, home = homedir(), fs = { lstatSync, openSync, fstatSync, readFileSync, closeSync }, uid = process.getuid?.() } = {}) {
+export function readGitLabToken({ env = process.env, home = homedir(), fs = { lstatSync, openSync, fstatSync, readFileSync, closeSync }, uid = process.getuid?.(), keychain = keychainToken } = {}) {
   // Model sessions and gate runs over worker-patched trees carry this marker: no token source exists for them.
   need(env.SIGNALGRID_NO_FORGE_TOKEN === undefined, "token_disabled", "forge credentials are disabled in this environment (SIGNALGRID_NO_FORGE_TOKEN)");
   const fromEnv = env.GITLAB_TOKEN;
@@ -100,14 +114,21 @@ export function readGitLabToken({ env = process.env, home = homedir(), fs = { ls
     return fromEnv;
   }
   const file = join(home, ".config", "signalgrid", "gitlab-token");
+  const fromKeychain = () => {
+    const value = keychain();
+    need(value !== null, "token_missing", "GITLAB_TOKEN is unset, ~/.config/signalgrid/gitlab-token is absent and the Keychain has no entry");
+    need(typeof value === "string" && /^[A-Za-z0-9_.-]{20,255}$/.test(value), "token_malformed", "Keychain entry is not a single token value");
+    return value;
+  };
   let dir;
-  try { dir = fs.lstatSync(dirname(file)); } catch { stop("token_missing", "GITLAB_TOKEN is unset and ~/.config/signalgrid/gitlab-token is absent"); }
+  try { dir = fs.lstatSync(dirname(file)); }
+  catch (e) { if (e?.code === "ENOENT") return fromKeychain(); stop("token_file_unsafe", "~/.config/signalgrid could not be inspected"); }
   need(dir.isDirectory() && !dir.isSymbolicLink() && (uid === undefined || dir.uid === uid) && (dir.mode & 0o022) === 0,
     "token_file_unsafe", "~/.config/signalgrid must be a real directory owned by this account and not group/other writable");
   // One descriptor for the checks and the read: O_NOFOLLOW refuses a symlink at open, the checks are made on the opened file.
   let fd;
   try { fd = fs.openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
-  catch (e) { stop(e?.code === "ENOENT" ? "token_missing" : "token_file_unsafe", e?.code === "ENOENT" ? "GITLAB_TOKEN is unset and ~/.config/signalgrid/gitlab-token is absent" : "token file could not be opened safely (symlink or unreadable)"); }
+  catch (e) { if (e?.code === "ENOENT") return fromKeychain(); stop("token_file_unsafe", "token file could not be opened safely (symlink or unreadable)"); }
   try {
     const st = fs.fstatSync(fd);
     need(st.isFile(), "token_file_unsafe", "token file is not a regular file");
@@ -382,11 +403,11 @@ export async function selfTest() {
   t("detect: userinfo-bearing https URL is neither", detectForge("https://someuser@gitlab.com/DanFashauer/signalgrid-review-hub.git") === null);
 
   // token
-  const fsOf = ({ dir = { isDirectory: () => true, isSymbolicLink: () => false, uid: 501, mode: 0o040700 }, file = { isFile: () => true, uid: 501, mode: 0o100600, size: 40 }, content = TOKEN, openError } = {}) => ({
-    lstatSync: () => { if (!dir) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); return dir; },
+  const fsOf = ({ dir = { isDirectory: () => true, isSymbolicLink: () => false, uid: 501, mode: 0o040700 }, file = { isFile: () => true, uid: 501, mode: 0o100600, size: 40 }, content = TOKEN, openError, dirError } = {}) => ({
+    lstatSync: () => { if (!dir) throw Object.assign(new Error(dirError ?? "ENOENT"), { code: dirError ?? "ENOENT" }); return dir; },
     openSync: () => { if (openError) throw Object.assign(new Error(openError), { code: openError }); return 7; },
     fstatSync: () => file, readFileSync: () => content, closeSync: () => {} });
-  const tok = (o, env = {}, uid = 501) => readGitLabToken({ env, home: "/h", uid, fs: fsOf(o) });
+  const tok = (o, env = {}, uid = 501, keychain = () => null) => readGitLabToken({ env, home: "/h", uid, fs: fsOf(o), keychain });
   t("token: env wins", tok({ dir: null }, { GITLAB_TOKEN: TOKEN }) === TOKEN);
   t("token: malformed env value refused", await throwsCode(() => tok({}, { GITLAB_TOKEN: "two words here" }), "token_malformed"));
   t("token: disabled marker refuses even an env token", await throwsCode(() => tok({}, { GITLAB_TOKEN: TOKEN, SIGNALGRID_NO_FORGE_TOKEN: "1" }), "token_disabled"));
@@ -398,6 +419,14 @@ export async function selfTest() {
   t("token: group-writable directory refused", await throwsCode(() => tok({ dir: { isDirectory: () => true, isSymbolicLink: () => false, uid: 501, mode: 0o040770 } }), "token_file_unsafe"));
   t("token: symlinked directory refused", await throwsCode(() => tok({ dir: { isDirectory: () => false, isSymbolicLink: () => true, uid: 501, mode: 0o120777 } }), "token_file_unsafe"));
   t("token: missing refused", await throwsCode(() => tok({ openError: "ENOENT" }), "token_missing"));
+  t("token: Keychain used when the file is absent", tok({ openError: "ENOENT" }, {}, 501, () => TOKEN) === TOKEN && tok({ dir: null }, {}, 501, () => TOKEN) === TOKEN);
+  t("token: Keychain never consulted for an unsafe file", await throwsCode(() => tok({ openError: "ELOOP" }, {}, 501, () => TOKEN), "token_file_unsafe"));
+  t("token: Keychain never consulted when the directory cannot be inspected", await throwsCode(() => tok({ dir: null, dirError: "EACCES" }, {}, 501, () => TOKEN), "token_file_unsafe"));
+  t("token: malformed Keychain value refused", await throwsCode(() => tok({ openError: "ENOENT" }, {}, 501, () => "two words"), "token_malformed"));
+  t("token: Keychain helper off macOS, failing, or for another host yields none", keychainToken({ platform: "linux" }) === null
+    && keychainToken({ platform: "darwin", run: () => ({ status: 1, stdout: "" }) }) === null
+    && keychainToken({ platform: "darwin", run: () => ({ status: 0, stdout: "host=example.com\npassword=" + TOKEN + "\n" }) }) === null
+    && keychainToken({ platform: "darwin", run: () => ({ status: 0, stdout: "host=gitlab.com\npassword=" + TOKEN + "\n" }) }) === TOKEN);
   t("token: two lines refused", await throwsCode(() => tok({ content: TOKEN + "\nmore" }), "token_malformed"));
   // transport identity
   {
@@ -464,7 +493,7 @@ export async function selfTest() {
     t("list: transport failure is an error", await throwsCode(() => forge.listOpen(), "transport_failed"));
   }
   {
-    const forge = createGitLabForge({ transport: async () => ({ status: 200, headers: hdr({}), text: "[]" }), token: () => readGitLabToken({ env: {}, home: "/nonexistent-selftest" }) });
+    const forge = createGitLabForge({ transport: async () => ({ status: 200, headers: hdr({}), text: "[]" }), token: () => readGitLabToken({ env: {}, home: "/nonexistent-selftest", keychain: () => null }) });
     t("list: missing token stops before any request", await throwsCode(() => forge.listOpen(), "token_missing"));
   }
   // find + read

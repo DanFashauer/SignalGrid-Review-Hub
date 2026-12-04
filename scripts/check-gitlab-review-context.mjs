@@ -31,7 +31,8 @@ export function readCommittedGitLabScheduledRegistry(headSha, git, env) {
   const result = auditGitLabScheduledRegistry(registry, heartbeats, rosterText, read, env);
   if (result.fatal.length) throw new Error(result.fatal.join("\n"));
   return { status: "checked", declaredRoutines: registry.routines.length, heartbeats: paths.length,
-    outstandingAudits: result.outstandingAudits, reported: result.reported };
+    outstandingAudits: result.outstandingAudits, ...(result.closedAudits.length ? { closedAudits: result.closedAudits } : {}),
+    reported: result.reported };
 }
 
 function main(env, { scheduledRegistry = false } = {}) {

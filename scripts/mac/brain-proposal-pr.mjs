@@ -108,7 +108,10 @@ export const MERGE_REQUEST_BASE = "https://gitlab.com/DanFashauer/signalgrid-rev
 // written with the \n escape GitLab documents; text that already holds a backslash is refused, not guessed.
 export function pushOptionValue(text) {
   if (typeof text !== "string" || !text || /[\\\r\0]/.test(text)) refuse("publication text cannot be carried as a push option");
-  return text.replace(/\n/g, "\\n");
+  const value = text.replace(/\n/g, "\\n");
+  // Git refuses a push option line near 65 KB, and it would do so after custody is claimed.
+  if (Buffer.byteLength(value) > 60000) refuse("publication text is too long to be carried as a push option");
+  return value;
 }
 // The merge request GitLab opened for this exact commit, from Git refs alone: exactly one
 // refs/merge-requests/<n>/head must point at the published head. None, or more than one, is unknown.
@@ -122,7 +125,7 @@ export function mergeRequestFor(listing, head) {
 // underlying system error. Anything that is not one of these is reported without its message.
 class FixedReason extends Error {}
 class FixedRefusal extends Refusal {}
-// What a published pull request says about itself. The commit message and the body are public and are
+// What a published merge request says about itself. The commit message and the body are public and are
 // screened and privacy-reviewed like the files, so they carry only what the diff itself supports: the file
 // list and three fixed sentences. No job, branch or replay narration, no lane or role names, no record or
 // classification names: a reviewer of public text has no source for any of those and must refuse them.
@@ -1009,7 +1012,7 @@ function scannerConfiguration() {
 
 function safePath(file) {
   if (typeof file !== "string" || !file.length) return false;
-  return [file, privacyText(file)].every((name) => !name.startsWith("/") && !/[\x00-\x1f\x7f\\]/.test(name) && !name.split("/").some((p) => p === "" || p === ".." || p === "." || SCAN_CONTROL.test(p) || PRIVATE_DIRECTORY.test(p) || EXECUTION_CONTROL.test(p)) && !PRIVATE.test(name) && !PRIVATE_MARKUP.test(name));
+  return [file, privacyText(file)].every((name) => !name.startsWith("/") && !/[\x00-\x1f\x7f\\`]/.test(name) && !name.split("/").some((p) => p === "" || p === ".." || p === "." || SCAN_CONTROL.test(p) || PRIVATE_DIRECTORY.test(p) || EXECUTION_CONTROL.test(p)) && !PRIVATE.test(name) && !PRIVATE_MARKUP.test(name));
 }
 
 function ordinaryHooks(wt, repo) {
@@ -1259,6 +1262,7 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
     const publishedHead = gitOk(wt, ["rev-parse", "HEAD"]).trim();
     const publishedTree = gitOk(wt, ["rev-parse", "HEAD^{tree}"]).trim();
     const body = publicationBody(files);
+    pushOptionValue(prTitle); pushOptionValue(body); // Refuse unpublishable text now, before a review is prepared.
     const artifact = committedExport(wt, replayBase, files, prTitle, body);
     if (artifact.head !== publishedHead || artifact.tree !== publishedTree) refuse("committed publication identity changed before screening");
     scanPublication(artifact);
@@ -1283,11 +1287,13 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
       "origin", `${publishedHead}:refs/heads/${branch}`]);
     const actualRemote = gitOk(repo, ["ls-remote", "origin", `refs/heads/${branch}`]).trim().split(/\s+/);
     if (actualRemote.length !== 2 || actualRemote[0] !== publishedHead || actualRemote[1] !== `refs/heads/${branch}`) refuse("pushed branch identity is unknown; exact readback required, no replay");
-    // The request ref can trail the push by a moment; read it a few times, never push again.
+    // The request ref can trail the push, and one read can fail in transit. Read for about a minute;
+    // a failed read counts as "not yet". Never push again.
     let prUrl = null;
-    for (let attempt = 0; attempt < 5 && !prUrl; attempt++) {
-      if (attempt) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
-      prUrl = mergeRequestFor(gitOk(repo, ["ls-remote", "origin", "refs/merge-requests/*/head"]), publishedHead);
+    for (let attempt = 0; attempt < 20 && !prUrl; attempt++) {
+      if (attempt) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+      const listing = git(repo, ["ls-remote", "origin", "refs/merge-requests/*/head"]);
+      if (listing.ok) prUrl = mergeRequestFor(listing.out, publishedHead);
     }
     if (!prUrl) refuse("pushed branch has no single merge request; exact readback required, no replay");
     const facts = { format: "signalgrid-publication-facts/v1", job, branch, base: BASE, replayBase, publishedHead, publishedTree, files: artifact.files, pushed: true, prUrl };
@@ -2775,6 +2781,11 @@ for (const line of lines) { const [, sha, ref] = line.split(" "); if (ref.starts
     let optionRefused = 0;
     for (const bad of ["a\\b", "a\rb", "", "a\0b", null]) { try { pushOptionValue(bad); } catch (e) { if (e instanceof Refusal) optionRefused++; } }
     check("(push options) a line break is escaped; a backslash, carriage return, NUL or empty text is refused", pushOptionValue("a\nb\n") === "a\\nb\\n" && optionRefused === 5);
+    let longRefused = false;
+    try { pushOptionValue("x".repeat(60001)); } catch (e) { longRefused = e instanceof Refusal; }
+    check("(push options) text Git could not carry in one option line is refused; text within the bound passes", longRefused && pushOptionValue("x".repeat(60000)).length === 60000);
+    check("(readback) a branch named like a request ref is not a request", mergeRequestFor(`${H}\trefs/heads/refs/merge-requests/7/head\n`, H) === null);
+    check("(paths) a backtick in a file name is refused", safePath("docs/`x`.md") === false && safePath("docs/x.md") === true);
     check("(*) no scratch worktrees left registered", scratchGitOk(repo, ["worktree", "list"]).split("\n").length === 1);
     check("(auto) real export crossed synthetic external scanner boundary", scannerFixture.calls >= 4);
   } finally { SELF_TEST_SCANNER = null; rmSync(root, { recursive: true, force: true }); }
@@ -2814,7 +2825,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
       } else {
         // stdout stays the id list; the reason a fresh job is withheld goes to stderr.
         for (const id of jobs) console.log(id);
-        for (const [id, why] of withheld) console.error(`withheld ${id}: ${why}`);
+        for (const [id, why] of withheld) console.error(`withheld ${id}: ${why}`); // Same text as withheldLine; kept inline for the tick fixture that runs this block alone.
       }
     }
     else if (a.includes("--not-before")) refuse("--not-before applies only to the read-only listing actions");

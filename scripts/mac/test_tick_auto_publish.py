@@ -179,9 +179,9 @@ BASE_OID="3333333333333333333333333333333333333333"
 TREE="2222222222222222222222222222222222222222"
 job=json.loads((r/"published.json").read_text())["job"] if (r/"published.json").exists() and not cfg.get("branch_only") else None
 tracking="refs/remotes/origin/brain/job-"+str(job)
-exact_fetch=["fetch","-q","--no-tags","origin","+refs/heads/brain/job-"+str(job)+":"+tracking]
+exact_fetch=["fetch","-q","--no-tags","--no-recurse-submodules","--no-auto-maintenance","--no-write-fetch-head","origin","+refs/heads/brain/job-"+str(job)+":"+tracking]
 # The one fetch the readback may make is the exact published branch; any other fetch, and any push, is refused.
-if any(x in a for x in ["push","commit","checkout","worktree","add","reset","clean"]) or ("fetch" in a and (job is None or a[-5:]!=exact_fetch)):
+if any(x in a for x in ["push","commit","checkout","worktree","add","reset","clean"]) or ("fetch" in a and (job is None or a[-8:]!=exact_fetch)):
     print("fixture refuses unexpected Git mutation",file=sys.stderr);sys.exit(98)
 if "ls-remote" in a or "fetch" in a:
     with (r/"host-events").open("a") as f: f.write("metadata\n")
@@ -225,6 +225,8 @@ elif "ls-remote" in a:
             print("5555555555555555555555555555555555555555\trefs/merge-requests/7/head")
             print(("6666666666666666666666666666666666666666" if cfg.get("mr_other_sha") else HEAD)+"\trefs/merge-requests/999999/head")
             if cfg.get("mr_two_at_head"): print(HEAD+"\trefs/merge-requests/999998/head")
+            # ls-remote patterns match a tail, so a branch can appear in this listing; it is not a request.
+            print(HEAD+"\trefs/heads/refs/merge-requests/1/head")
     elif (cfg.get("branch_only") and ref=="refs/heads/brain/job-freshA") or (job and ref=="refs/heads/brain/job-"+job):
         print(HEAD+"\t"+ref)
 elif "fetch" in a:
@@ -964,7 +966,7 @@ sg_host_verify_acquire_bounded() {
         self.assertIn("verified brain publication: "+self.MR_URL,out.split("__RESULT__")[-1])
         head,base,branch="1234567890abcdef1234567890abcdef12345678","3"*40,"brain/job-freshA"
         self.assertEqual(self.readback_commands(),[
-            ["fetch","-q","--no-tags","origin","+refs/heads/"+branch+":refs/remotes/origin/"+branch],
+            ["fetch","-q","--no-tags","--no-recurse-submodules","--no-auto-maintenance","--no-write-fetch-head","origin","+refs/heads/"+branch+":refs/remotes/origin/"+branch],
             ["rev-parse","--verify","refs/remotes/origin/"+branch+"^{commit}"],
             ["rev-list","--parents","-n","1",head],
             ["rev-parse","--verify",head+"^{tree}"],
@@ -1016,7 +1018,7 @@ sg_host_verify_acquire_bounded() {
         remote=[a for a in self.git_argvs() if "ls-remote" in a or "fetch" in a]
         self.assertTrue(remote)
         for a in remote:
-            self.assertEqual(a[a.index("ls-remote" if "ls-remote" in a else "--no-tags")+1],"origin",a)
+            self.assertEqual(a[a.index("ls-remote" if "ls-remote" in a else "--no-write-fetch-head")+1],"origin",a)
         self.assertFalse([a for a in self.git_argvs() if "push" in a],"The tick itself never pushes")
         intent=json.loads((self.state/"attempts/freshA/intent.json").read_text())
         self.assertEqual(intent["repo"],"DanFashauer/signalgrid-review-hub")

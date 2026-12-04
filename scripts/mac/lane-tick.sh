@@ -1623,6 +1623,8 @@ def merge_requests(head):
     for line in result.stdout.decode('utf-8', errors='strict').splitlines():
         fields = line.split()
         need(len(fields) == 2 and OID_RE.fullmatch(fields[0]))
+        if not fields[1].startswith('refs/merge-requests/'):
+            continue  # ls-remote patterns match a tail: refs/heads/refs/merge-requests/1/head is a branch.
         match = re.fullmatch(r'refs/merge-requests/([1-9][0-9]{0,9})/head', fields[1])
         need(match is not None)
         if fields[0] == head:
@@ -1739,7 +1741,8 @@ def verify_publication(attempt, intent):
                                  'stderr': result.stderr.decode('utf-8', errors='replace')[:65536]})
             need(result.returncode == 0 and len(result.stdout) <= 4194304)
             return result.stdout.decode('utf-8', errors='strict')
-        observed('git fetch exact published branch', 'fetch', '-q', '--no-tags', 'origin',
+        observed('git fetch exact published branch', 'fetch', '-q', '--no-tags', '--no-recurse-submodules',
+                 '--no-auto-maintenance', '--no-write-fetch-head', 'origin',
                  '+refs/heads/' + fact['branch'] + ':' + tracking)
         need(observed('git rev-parse fetched branch', 'rev-parse', '--verify', tracking + '^{commit}').split() == [head])
         need(observed('git rev-list parents of published commit', 'rev-list', '--parents', '-n', '1', head).split()

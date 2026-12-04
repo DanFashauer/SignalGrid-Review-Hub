@@ -1119,7 +1119,6 @@ def trusted_client(name):
     paths = {
         'git': ('/Applications/Xcode.app/Contents/Developer/usr/bin/git',) if sys.platform == 'darwin' else ('/usr/bin/git',),
         'node': ('/usr/local/bin/node', '/opt/homebrew/bin/node', '/usr/bin/node'),
-        'gh': ('/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh'),
     }
     for value in paths[name]:
         candidate = Path(value)
@@ -1135,7 +1134,7 @@ def trusted_client(name):
 def client_env():
     # Preserve normal account credentials and locale/temp data, never caller
     # executable startup channels, imported functions or client configuration.
-    allowed = ('SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'GH_TOKEN', 'GITHUB_TOKEN',
+    allowed = ('SSH_AUTH_SOCK', 'SSH_AGENT_PID',
                'LANG', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'TZ', 'TMPDIR', 'TMP', 'TEMP',
                '__CF_USER_TEXT_ENCODING', 'SYSTEMROOT', 'WINDIR')
     env = {key: os.environ[key] for key in allowed
@@ -1577,6 +1576,10 @@ def remote_branch(job):
 def merge_requests(head):
     # GitLab keeps refs/merge-requests/<n>/head for every request. The requests at this exact commit
     # are this job's; a branch that does not exist has none. Git refs only: no API and no token here.
+    # Known limit of a refs-only read: it cannot see a request's state or target branch. The head is a
+    # commit this publication created and pushed with the request's target set in the same push, and
+    # custody refuses a second attempt for the job, so a closed or retargeted request at this exact
+    # commit is not a case the tick can reach; the landing step reads the request itself.
     if head is None:
         return [], None
     result = git('ls-remote', 'origin', 'refs/merge-requests/*/head')
@@ -1786,7 +1789,7 @@ PY_BRAIN_PUBLICATION
 # Do not borrow the earlier sim/objective reservation for publication metadata.
 if [ "${SG_VERIFY_LOCK_HELD:-0}" = "1" ]; then sg_host_verify_release; fi
 _pub_n=0
-if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v gh >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v python3 >/dev/null 2>&1; then
   _pub_selection="$(brain_publication_step inspect 2>/dev/null)"
   case "$_pub_selection" in
     ACTIVE|ACTIVE$'\n'*)
@@ -1832,7 +1835,7 @@ fi
 
 # Prepare at most the remaining per-tick CLI budget, after cleared jobs had
 # their publication opportunity. The preparer never creates reviewer evidence.
-if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v gh >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v python3 >/dev/null 2>&1; then
   _prep_selection="$(brain_publication_step prepare-inspect 2>/dev/null)"
   case "$_prep_selection" in
     ACTIVE|ACTIVE$'\n'*)

@@ -11,11 +11,11 @@ what the owner does on the Mac, and what is still GitHub-only.
 publishes with **one SSH `git push`** of `brain/job-<id>` carrying GitLab merge-request push options, using
 the Mac account's existing SSH key. The tick reads the result back from Git refs only:
 `git ls-remote origin refs/heads/brain/job-<id>` and `refs/merge-requests/*/head`. No API call and no token is
-on this path. Every existing gate (privacy clearance, scanner, ordinary pre-push hook, custody, one attempt
+on this path. Every existing gate (privacy clearance, scanner, ordinary pre-push hook, the attempt record, one attempt
 per job) is unchanged.
 
 Known limit, stated in `lane-tick.sh` itself: a refs-only read cannot see a request's state or target
-branch. Custody refuses a second attempt for the job, so a closed or retargeted request at the published
+branch. The tick's attempt record refuses a second attempt for the job, so a closed or retargeted request at the published
 commit is not a case the tick can reach.
 
 ## What needs a token (the build tick only)

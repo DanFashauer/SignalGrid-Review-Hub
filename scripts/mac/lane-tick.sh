@@ -1001,11 +1001,17 @@ if [ -n "$(git status --porcelain -- artifacts/sim-results artifacts/live-eviden
       say "pushed $TICK_BRANCH (the cloud steward opens its PR within the hour)"
       RESULT="$SIM_RESULT; changes on $TICK_BRANCH"
       # The canonical GitLab project (the pattern scripts/lib/forge.mjs detects) opens a draft MR through forge.mjs.
+      # The sha is the commit just pushed; forge.mjs reads the MR back and exits 0 only when it names that sha.
       if git remote get-url origin 2>/dev/null | grep -qiE '^(git@gitlab\.com:|https://gitlab\.com/)danfashauer/signalgrid-review-hub(\.git)?$'; then
-        _tick_body="$(mktemp)" \
+        _tick_sha="$(git rev-parse HEAD)"
+        _tick_body="$(mktemp "${TMPDIR:-/tmp}/sg-tick-mr.XXXXXX")" || _tick_body=""
+        if [ -n "$_tick_body" ] \
           && printf 'Mac tick %s: sim outcomes; objective loop: %s\n' "$STAMP" "$LOOP_VERDICT" > "$_tick_body" \
-          && node scripts/lib/forge.mjs open-or-update --source "$TICK_BRANCH" --sha "$(git rev-parse HEAD)" --title "Mac tick $STAMP: sim outcomes" --body-file "$_tick_body" >/dev/null 2>&1 \
-          && say "opened the merge request for $TICK_BRANCH"
+          && _tick_mr="$(node scripts/lib/forge.mjs open-or-update --source "$TICK_BRANCH" --sha "$_tick_sha" --title "Mac tick $STAMP: sim outcomes" --body-file "$_tick_body" 2>&1)"; then
+          say "opened the merge request for $TICK_BRANCH"
+        else
+          say "WARN could not open or verify a merge request for $TICK_BRANCH (the branch is pushed; no MR is claimed): $(printf '%s' "${_tick_mr:-}" | tail -1 | head -c 300)"
+        fi
         rm -f "${_tick_body:-}"
       elif command -v gh >/dev/null 2>&1; then
         gh pr create --base SignalGrid_Alpha --head "$TICK_BRANCH" --fill >/dev/null 2>&1 && say "opened the PR for $TICK_BRANCH"
@@ -1082,9 +1088,12 @@ cd "$EXECUTION_ROOT" || { say "execution root unavailable; publication held"; ex
 # Missing/corrupt/lost custody stops; a failed or unknown attempt is consumed.
 # Metadata runs without the heavy host. Each new CLI has its own ordinary admission.
 PUBLISH_MAX="${SIGNALGRID_PUBLISH_MAX:-1}"
-# A forge client must exist: gh (GitHub) or the pinned scripts/lib/forge.mjs (GitLab). Which one is used is
-# decided inside the step from origin as read by the trusted Git client, never by a caller-PATH git here.
-lane_forge_client() { command -v gh >/dev/null 2>&1 || [ -f scripts/lib/forge.mjs ]; }
+# GitHub needs gh, exactly as before. Without gh, publication runs only when origin, read by the step's trusted Git
+# client (never a caller-PATH git here), is the GitLab project, whose client is the pinned scripts/lib/forge.mjs.
+lane_forge_client() {
+  command -v gh >/dev/null 2>&1 && return 0
+  [ -f scripts/lib/forge.mjs ] && [ "$(brain_publication_step forge 2>/dev/null)" = "gitlab" ]
+}
 # The two publication acquisitions wait a bounded time for ordinary admission, then defer as before.
 # Fixed, not configurable, like the sim/objective admission bound (SIM_ADMISSION_WAIT_SEC) above.
 PUBLISH_ADMISSION_WAIT_SEC=90
@@ -1168,7 +1177,7 @@ def trusted_client(name):
 def client_env():
     # Preserve normal account credentials and locale/temp data, never caller
     # executable startup channels, imported functions or client configuration.
-    allowed = ('SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'GH_TOKEN', 'GITHUB_TOKEN', 'GITLAB_TOKEN',
+    allowed = ('SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'GH_TOKEN', 'GITHUB_TOKEN',
                'LANG', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'TZ', 'TMPDIR', 'TMP', 'TEMP',
                '__CF_USER_TEXT_ENCODING', 'SYSTEMROOT', 'WINDIR')
     env = {key: os.environ[key] for key in allowed
@@ -1179,6 +1188,15 @@ def client_env():
                GIT_NO_LAZY_FETCH='1', GIT_TERMINAL_PROMPT='0', SSH_ASKPASS_REQUIRE='never',
                GH_HOST='github.com', GH_REPO='github.com/' + REPO,
                GH_CONFIG_DIR=str(home / '.config/gh'), GH_PROMPT_DISABLED='1')
+    return env
+
+def forge_env():
+    # Only the node processes that use scripts/lib/forge.mjs (the GitLab readback and a GitLab publication) receive
+    # GITLAB_TOKEN; every other client gets client_env() without it. Without it forge.mjs reads the private token file.
+    env = client_env()
+    value = os.environ.get('GITLAB_TOKEN')
+    if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.-]{20,255}', value):
+        env['GITLAB_TOKEN'] = value
     return env
 
 def utc():
@@ -1647,7 +1665,7 @@ def gitlab_readback(job, head=None):
     if head is not None:
         need(OID_RE.fullmatch(head) is not None)
         argv += ['--sha', head]
-    return subprocess.run(argv, env=client_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+    return subprocess.run(argv, env=forge_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
 
 def prs(job):
     if origin_forge() == 'gitlab':
@@ -1686,7 +1704,8 @@ def run_original(attempt, intent, *, prepare=False):
     child, code, receipt_error, timed_out = None, None, None, False
     try:
         sync_dir(attempt)
-        child = subprocess.Popen(argv, env=client_env(), stdin=subprocess.DEVNULL, stdout=out_fd, stderr=err_fd,
+        child = subprocess.Popen(argv, env=forge_env() if not prepare and origin_forge() == 'gitlab' else client_env(),
+                                 stdin=subprocess.DEVNULL, stdout=out_fd, stderr=err_fd,
                                  close_fds=True, start_new_session=True)
         try:
             write_new(attempt / 'started.json', {'job_id': JOB, 'pid': child.pid, 'at': utc(), 'argv': argv})
@@ -1846,7 +1865,11 @@ def verify_publication(attempt, intent):
     return outcome, url
 
 try:
-    need(MODE in ('inspect', 'preflight', 'claim', 'run', 'finish', 'prepare-inspect', 'prepare-preflight', 'prepare-claim', 'prepare-run', 'prepare-finish'))
+    need(MODE in ('forge', 'inspect', 'preflight', 'claim', 'run', 'finish', 'prepare-inspect', 'prepare-preflight', 'prepare-claim', 'prepare-run', 'prepare-finish'))
+    if MODE == 'forge':
+        # Which forge origin names, read through the trusted Git client; asked only when gh is absent.
+        print(origin_forge())
+        sys.exit(0)
     state, active, active_ref, source_ref, tick_ref = activation()
     mirror, attempts = custody(state, active_ref)
     if MODE.startswith('prepare-'):
@@ -1877,6 +1900,9 @@ try:
                 print('EXISTS_READBACK_ONLY' if head is not None or values else 'ABSENT')
         elif MODE == 'claim':
             need_sourced_host_helper()
+            # A GitHub publication needs the trusted gh for its PR and readback: refuse before the one-shot attempt.
+            if origin_forge() == 'github':
+                trusted_client('gh')
             need(JOB in review_jobs(active))
             need(not (mirror / (JOB + '.json')).exists() and not (attempts / JOB).exists())
             attempt = attempts / JOB

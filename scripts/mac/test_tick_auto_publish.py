@@ -451,8 +451,9 @@ const opt = (flag) => flag === '--not-before' ? '2026-11-06T16:40:00Z' : undefin
                 self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
 
     def test_gitlab_readback_mismatch_is_never_verified(self):
-        for change in ({"forge_mr_sha":"9"*40}, {"forge_files":["docs/x.md","docs/extra.md"]}, {"forge_mr_state":"merged"},
-                       {"local_tree":"4"*40}, {"forge_error":True}):
+        # A forge that cannot be read stops before the claim (0 attempts); every other mismatch is found after the one attempt.
+        for change, attempts in (({"forge_mr_sha":"9"*40}, 1), ({"forge_files":["docs/x.md","docs/extra.md"]}, 1), ({"forge_mr_state":"merged"}, 1),
+                                 ({"local_tree":"4"*40}, 1), ({"forge_error":True}, 0)):
             with self.subTest(change=change):
                 self.tearDown(); self.setUp()
                 self.cfg.update(gitlab_origin=self.GITLAB_HTTPS, **change)
@@ -460,7 +461,30 @@ const opt = (flag) => flag === '--not-before' ? '2026-11-06T16:40:00Z' : undefin
                 result = out.split("__RESULT__")[-1]
                 self.assertNotIn("verified brain publication", result)
                 self.assertTrue("readback required" in result or "brain publication unavailable" in result, result)
-                self.assertLessEqual(len(self.calls()), 1, "never a second publication attempt")
+                self.assertEqual(len(self.calls()), attempts, "exactly the expected publication attempts, never a second")
+
+    def without_gh(self):
+        # No gh anywhere on PATH: the fixture's own stand-in is removed and the system directories carry none.
+        (self.bin/"gh").unlink()
+        self.extra_env["PATH"] = str(self.bin) + os.pathsep + "/usr/bin:/bin"
+
+    def test_github_origin_without_gh_skips_publication_as_before(self):
+        self.without_gh()
+        out, err = self.run_step()
+        result = out.split("__RESULT__")[-1]
+        self.assertIn("brain publication unavailable", result)
+        self.assertNotIn("verified brain publication", result)
+        self.assertEqual(self.calls(), [], "no one-shot publisher attempt can start without the GitHub client")
+        self.assertFalse((self.root/"listing-count").exists(), "as before the GitLab port, the step does not even list jobs")
+        self.assertEqual(self.jsonlines("forge-calls.jsonl"), [])
+        self.assertEqual(self.host_events(), [])
+
+    def test_gitlab_origin_without_gh_still_publishes_and_verifies(self):
+        self.without_gh()
+        self.cfg.update(gitlab_origin=self.GITLAB_HTTPS)
+        out, err = self.run_step()
+        self.assertIn("verified brain publication: " + self.GITLAB_URL, out.split("__RESULT__")[-1])
+        self.assertEqual(len(self.calls()), 1)
 
     def test_non_canonical_gitlab_origin_refuses_before_publication(self):
         for origin in ("https://gitlab.com/someone/signalgrid-review-hub.git", "https://someuser@gitlab.com/DanFashauer/signalgrid-review-hub.git"):

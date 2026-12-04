@@ -29,6 +29,26 @@ let passed = 0;
 const failures: string[] = [];
 const check = (name: string, ok: boolean) => { ok ? (passed += 1) : failures.push(name); };
 
+// A reported sighting must name an actual instant, independently of host TZ.
+const timestampHost: FleetHostReport = {
+  hostRef: "clock-contract", mdmEnrolled: true, supervised: true,
+  diskEncryption: "on", screenLock: "on", osMajor: 27, osFloor: 26,
+  lastSeenAt: "2026-03-02T10:00:00Z",
+};
+const clockReference = "2026-03-02T12:00:00Z";
+for (const seenAt of ["2026-03-02T10:00:00", "2026-03-02", "2026-02-30T10:00:00Z"]) {
+  const result = normalizeFleetReport({ ...timestampHost, lastSeenAt: seenAt }, clockReference);
+  check(`unreadable sighting ${seenAt} is unknown`, result.postureFreshness === "unknown");
+  check(`unreadable sighting ${seenAt} raises assurance`, result.assurance === "raise_step_up");
+}
+for (const seenAt of ["2026-03-02T10:00:00Z", "2026-03-02T12:00:00+02:00"]) {
+  const result = normalizeFleetReport({ ...timestampHost, lastSeenAt: seenAt }, clockReference);
+  check(`zoned sighting ${seenAt} remains fresh`, result.postureFreshness === "fresh");
+  check(`zoned sighting ${seenAt} preserves ordinary assurance`, result.assurance === "standard");
+}
+check("an offset-less reference does not establish freshness",
+  normalizeFleetReport(timestampHost, "2026-03-02T12:00:00").postureFreshness === "unknown");
+
 const signals = normalizeFleetReports(DEMO_FLEET_REPORTS, FLEET_OBSERVED_AT);
 const byRef = (ref: string) => signals.find((s) => s.hostRef === ref)!;
 

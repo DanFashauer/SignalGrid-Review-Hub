@@ -18,16 +18,20 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // down starts its shells through its own run() wrapper, on a default pipe, and is not covered here.
 const bashNoRc = (args, options) => spawnSync("/bin/bash", args, { stdio: ["ignore", "pipe", "pipe"], ...options });
 const BASE = "SignalGrid_Alpha";
+const LEGACY_ORIGIN = "https://github.com/DanFashauer/SignalGrid-Review-Hub.git";
+const LEGACY_SSH_ORIGIN = "git@github.com:DanFashauer/SignalGrid-Review-Hub.git";
+const GITLAB_ORIGIN = "https://gitlab.com/DanFashauer/signalgrid-review-hub.git";
+const GITLAB_SSH_ORIGIN = "git@gitlab.com:DanFashauer/signalgrid-review-hub.git";
 const GIT = spawnSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
 let passed = 0;
 let failed = 0;
 
 function fixture({ lane = "mac", reject = false, loseResponse = false, failBeforePush = false, gateFails = false,
-  firstHeartbeat = null, readbackCanonicalRace = false, fixedClock = false, readbackState = "MERGED", readbackObservation = null, denyCleanup = false, ghAuthFails = false, ghCreateFails = false, ghAutoFails = false, autoMergesImmediately = false, createPublishesHold = false, wakeMailbox = false, hand = false, tick = false, omitReceipt = false, ...tickOptions } = {}) {
+  firstHeartbeat = null, readbackCanonicalRace = false, fixedClock = false, readbackState = "MERGED", readbackObservation = null, denyCleanup = false, ghAuthFails = false, ghCreateFails = false, ghAutoFails = false, autoMergesImmediately = false, createPublishesHold = false, wakeMailbox = false, hand = false, tick = false, omitReceipt = false, testOrigin = null, ...tickOptions } = {}) {
   if (tick) return heartbeatFixture(tickOptions);
   const root = mkdtempSync(join(tmpdir(), "sg-delivery-test-"));
   const repo = join(root, "repo"), remote = join(root, "remote.git"), bin = join(root, "bin");
-  const ghLog = join(root, "gh.jsonl"), pushLog = join(root, "push.jsonl"), mergeOID = join(root,"merge.oid"), handOps = join(root,"hand-ops.json");
+  const ghLog = join(root, "gh.jsonl"), originEffects = join(root, "origin-effects.jsonl"), pushLog = join(root, "push.jsonl"), mergeOID = join(root,"merge.oid"), handOps = join(root,"hand-ops.json");
   mkdirSync(repo); mkdirSync(bin);
   const env = { PATH: `${bin}:${dirname(process.execPath)}:${dirname(GIT)}:/usr/bin:/bin`, HOME: process.env.HOME,
     TMPDIR: root, LANG: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
@@ -116,9 +120,18 @@ require("node:module").syncBuiltinESMExports();\n`);
   const hook = join(remote, "hooks/pre-receive");
   file(hook, `#!/bin/sh\nwhile read old new ref; do\n case "$ref" in refs/heads/${BASE}) echo 'GH013: Repository rule violations: changes must be made through a pull request' >&2; exit 1;; esac\n ${reject ? "echo 'GH013: rejected by repository rule' >&2; exit 1" : ":"}\ndone\n`);
   chmodSync(hook, 0o755);
-  // The wrapper always uses the real local Git. No request can reach GitHub.
+  if (testOrigin) {
+    git(["remote", "set-url", "origin", testOrigin.fetch]);
+    for (const fetch of testOrigin.additionalFetch ?? []) git(["config", "--add", "remote.origin.url", fetch]);
+    for (const push of testOrigin.push ?? []) git(["config", "--add", "remote.origin.pushurl", push]);
+    if (testOrigin.rewrite) {
+      git(["config", "--add", `url.${testOrigin.fetch}.insteadOf`, testOrigin.rewrite]);
+      git(["remote", "set-url", "origin", testOrigin.rewrite]);
+    }
+  }
+  // The wrapper always uses the real local Git. No request can reach a hosted forge.
   const wrapper = join(bin, "git");
-  file(wrapper, `#!${process.execPath}\nimport {spawnSync} from 'node:child_process';\nimport {appendFileSync,readFileSync,writeFileSync} from 'node:fs';\nconst args=process.argv.slice(2);\nif(args[0]==='remote'&&args[1]==='get-url'&&args[2]==='origin'){console.log(${JSON.stringify(url)});process.exit(0)}\nif(args[0]==='push')appendFileSync(${JSON.stringify(pushLog)},JSON.stringify(args)+'\\n');\n${failBeforePush ? "if(args[0]==='push'){console.error('fixture transport stopped before transmission');process.exit(1)}" : ""}\nconst r=spawnSync(${JSON.stringify(GIT)},args,{stdio:'inherit'});\n${readbackCanonicalRace ? `if(args[0]==='fetch'&&r.status===0){try{const rows=readFileSync(${JSON.stringify(pushLog)},'utf8').trim().split(String.fromCharCode(10)).filter(Boolean).map(JSON.parse);const ref=rows.at(-1).at(-1).slice('HEAD:'.length);const oid=spawnSync(${JSON.stringify(GIT)},['--git-dir',${JSON.stringify(remote)},'rev-parse',ref],{encoding:'utf8'}).stdout.trim();if(/^[a-f0-9]{40}$/.test(oid))writeFileSync(${JSON.stringify(join(repo,'.git/FETCH_HEAD'))},oid+String.fromCharCode(9,9)+'concurrent fixture fetch'+String.fromCharCode(10));}catch{}}` : ""}\n${loseResponse ? "if(args[0]==='push' && r.status===0){console.error('fixture transport response lost');process.exit(1)}" : ""}\nprocess.exit(r.status??1);\n`);
+  file(wrapper, `#!${process.execPath}\nimport {spawnSync} from 'node:child_process';\nimport {appendFileSync,readFileSync,writeFileSync} from 'node:fs';\nconst args=process.argv.slice(2);\n${testOrigin ? `if(['fetch','push'].includes(args[0])||(args[0]==='ls-remote'&&args[1]!=='--get-url')){appendFileSync(${JSON.stringify(originEffects)},JSON.stringify(args)+'\\n');process.exit(53)}` : `if(args[0]==='remote'&&args[1]==='get-url'&&args[2]==='origin'){console.log(${JSON.stringify(url)});process.exit(0)}`}\nif(args[0]==='push')appendFileSync(${JSON.stringify(pushLog)},JSON.stringify(args)+'\\n');\n${failBeforePush ? "if(args[0]==='push'){console.error('fixture transport stopped before transmission');process.exit(1)}" : ""}\nconst r=spawnSync(${JSON.stringify(GIT)},args,{stdio:'inherit'});\n${readbackCanonicalRace ? `if(args[0]==='fetch'&&r.status===0){try{const rows=readFileSync(${JSON.stringify(pushLog)},'utf8').trim().split(String.fromCharCode(10)).filter(Boolean).map(JSON.parse);const ref=rows.at(-1).at(-1).slice('HEAD:'.length);const oid=spawnSync(${JSON.stringify(GIT)},['--git-dir',${JSON.stringify(remote)},'rev-parse',ref],{encoding:'utf8'}).stdout.trim();if(/^[a-f0-9]{40}$/.test(oid))writeFileSync(${JSON.stringify(join(repo,'.git/FETCH_HEAD'))},oid+String.fromCharCode(9,9)+'concurrent fixture fetch'+String.fromCharCode(10));}catch{}}` : ""}\n${loseResponse ? "if(args[0]==='push' && r.status===0){console.error('fixture transport response lost');process.exit(1)}" : ""}\nprocess.exit(r.status??1);\n`);
   chmodSync(wrapper, 0o755);
   const gh = join(bin, "gh");
   file(gh, `#!${process.execPath}\nimport {appendFileSync,chmodSync,existsSync,readFileSync} from 'node:fs';\nimport {spawnSync} from 'node:child_process';\nconst a=process.argv.slice(2);appendFileSync(${JSON.stringify(ghLog)},JSON.stringify(a)+'\\n');\nif(a[0]==='pr'&&a[1]==='view'){
@@ -177,7 +190,9 @@ else if(a[0]==='auth'&&a[1]==='status'){${ghAuthFails ? "process.exit(1)" : "pro
     git(["add","artifacts/raised-hands/fixture-build-hand.json"]);git(["commit","-qm","disposable canonical hand resolution"]);
     git(["fetch",repo,`HEAD:refs/heads/${BASE}`],remote);
     return git(["rev-parse","HEAD:artifacts/raised-hands/fixture-build-hand.json"]);
-  }, pushes: () => records(pushLog), ghCalls: () => records(ghLog), refs: () => git(["for-each-ref", "--format=%(refname)", "refs/heads"], remote).split("\n") };
+  }, checkTransport(...args) {
+    return spawnSync(process.execPath, [join(repo, "scripts/lane-deliver.mjs"), "check-transport", ...args], {cwd:repo,env,encoding:"utf8",timeout:10000});
+  }, originEffects: () => records(originEffects), pushes: () => records(pushLog), ghCalls: () => records(ghLog), refs: () => git(["for-each-ref", "--format=%(refname)", "refs/heads"], remote).split("\n") };
 }
 
 function control(name, options, verify) {
@@ -187,6 +202,82 @@ function control(name, options, verify) {
   finally { if (f) rmSync(f.root, { recursive: true, force: true }); }
 }
 
+control("GitLab heartbeat holds before either forge and retains its untouched original", {testOrigin:{fetch:GITLAB_ORIGIN},ghAuthFails:true}, (f) => {
+  const result = f.run();
+  assert.equal(result.status, 7, result.stderr);
+  assert.match(result.stderr, /GitLab lane delivery and receipt readback are not registered/);
+  assert.deepEqual(f.originEffects(), []);
+  assert.deepEqual(f.ghCalls(), []);
+  const receipt = join(f.root, "fixture-1.submission.json");
+  assert.equal(existsSync(receipt), false);
+  assert.equal(readFileSync(receipt + ".attempt.json", "utf8"), JSON.stringify({state:"one fixture attempt",receipt}) + "\n");
+  assert.equal(f.git(["rev-parse", "HEAD"]), f.base);
+});
+control("GitLab lane mail batch and legacy receipt readback hold without rewriting local data", {testOrigin:{fetch:GITLAB_SSH_ORIGIN},hand:true}, (f) => {
+  const original = join(f.root, "original.submission.json");
+  const bytes = Buffer.from('{"original":"GitHub attempt retained before migration"}\n');
+  writeFileSync(original, bytes, {mode:0o600});
+  for (const result of [f.run(), f.readback(original), f.checkTransport()]) {
+    assert.equal(result.status, 7, result.stderr);
+    assert.match(result.stderr, /GitLab lane delivery and receipt readback are not registered/);
+  }
+  assert.deepEqual(readFileSync(original), bytes);
+  assert.deepEqual(f.originEffects(), []);
+  assert.deepEqual(f.ghCalls(), []);
+});
+control("Git-resolved exact GitLab origin is recognized without contacting its transport", {testOrigin:{fetch:GITLAB_ORIGIN,rewrite:"fixture-gitlab:project"}}, (f) => {
+  const result = f.checkTransport();
+  assert.equal(result.status, 7, result.stderr);
+  assert.match(result.stderr, /GitLab lane delivery and receipt readback are not registered/);
+  assert.deepEqual(f.originEffects(), []);
+  assert.deepEqual(f.ghCalls(), []);
+});
+control("mixed GitLab fetch and unrelated push URLs are held as ambiguous", {testOrigin:{fetch:GITLAB_ORIGIN,push:["https://example.invalid/fixture.git"]}}, (f) => {
+  const result = f.run();
+  assert.equal(result.status, 7, result.stderr);
+  assert.match(result.stderr, /GitLab lane origin is ambiguous or rewritten/);
+  assert.doesNotMatch(result.stderr, /example.invalid/);
+  assert.deepEqual(f.originEffects(), []);
+  assert.deepEqual(f.ghCalls(), []);
+});
+control("an unrelated GitLab project does not receive the selected project's registration status", {testOrigin:{fetch:GITLAB_ORIGIN.replace("review-hub", "review-hub-other")}}, (f) => {
+  const result = f.checkTransport();
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /lane delivery origin is not registered/);
+  assert.doesNotMatch(result.stderr, /GitLab lane delivery|review-hub-other/);
+  assert.deepEqual(f.originEffects(), []);
+  assert.deepEqual(f.ghCalls(), []);
+});
+control("the exact legacy GitHub project remains eligible for existing recovery", {testOrigin:{fetch:LEGACY_ORIGIN,push:[LEGACY_SSH_ORIGIN],rewrite:"fixture-legacy:project"}}, (f) => {
+  const original = join(f.root, "original.submission.json");
+  writeFileSync(original, '{"repository":"DanFashauer/SignalGrid-Review-Hub"}\n', {mode:0o600});
+  const result = f.checkTransport(original);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(f.originEffects(), []);
+  assert.deepEqual(f.ghCalls(), []);
+});
+for (const [description, testOrigin] of [
+  ["GitHub fork", {fetch:LEGACY_ORIGIN.replace("DanFashauer", "fixture")}],
+  ["duplicate legacy origin", {fetch:LEGACY_ORIGIN, additionalFetch:[LEGACY_ORIGIN]}],
+  ["GitHub fetch paired with GitLab push", {fetch:LEGACY_ORIGIN, push:[GITLAB_ORIGIN]}],
+]) control(`${description} cannot prove a prior heartbeat's disposition`, {testOrigin}, (f) => {
+  const result = f.checkTransport();
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /lane delivery origin is not registered/);
+  assert.deepEqual(f.originEffects(), []);
+  assert.deepEqual(f.ghCalls(), []);
+});
+control("a legacy origin cannot qualify a receipt from a different repository", {testOrigin:{fetch:LEGACY_ORIGIN}}, (f) => {
+  const original = join(f.root, "original.submission.json");
+  const bytes = Buffer.from('{"repository":"fixture/SignalGrid-Review-Hub"}\n');
+  writeFileSync(original, bytes, {mode:0o600});
+  const result = f.checkTransport(original);
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /original receipt repository is unverified/);
+  assert.deepEqual(readFileSync(original), bytes);
+  assert.deepEqual(f.originEffects(), []);
+  assert.deepEqual(f.ghCalls(), []);
+});
 control("first-heartbeat delivery clears only its own waiting fields in the same gated topic", { lane: "cloud", firstHeartbeat: "awaiting" }, (f) => {
   const before = JSON.parse(readFileSync(join(f.repo, "docs/agent/scheduled-routines.json"), "utf8"));
   const r = f.run(); assert.equal(r.status, 0, r.stderr + r.stdout);
@@ -509,7 +600,7 @@ for (const damaged of ["missing", "malformed"]) control(`a ${damaged} independen
 // Read a line log without a prior existence check (no check-then-use on the path).
 function linesOrNone(path) { try { return readFileSync(path, "utf8").trim().split("\n"); } catch (error) { if (error.code === "ENOENT") return []; throw error; } }
 function heartbeatFixture({ age = 30, result = "quiet", dry = false,
-  deliveryCode = 0, priorAttempt = null, agedPrior = false } = {}) {
+  deliveryCode = 0, transportStatus = 0, priorAttempt = null, agedPrior = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), "sg-heartbeat-test-"));
   const cache = join(root, "node_modules"), deliveries = join(root, "deliveries"), readbacks = join(root,"readbacks");
   mkdirSync(cache); mkdirSync(join(root, "scripts/mac"), { recursive: true });
@@ -553,11 +644,35 @@ function heartbeatFixture({ age = 30, result = "quiet", dry = false,
   const declarations = tick.split("\n").filter((line) => /^(QUIET_HEARTBEAT_MIN|HB_[A-Z_]+|ESTATE_RESULT)=/.test(line)).join("\n");
   const quote = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
   return { root, runTick(body = "heartbeat") {
-    const script = `set -u\nREPO_ROOT=${quote(root)}\nEXECUTION_ROOT=${quote(root)}\nRECORD_DIR=${quote(cache)}\n${declarations}\nSTAMP=20261030T010000Z\nDRY=${dry ? 1 : 0}\nRESULT=${quote(result)}\nDELIVERY_RC=${deliveryCode}\nESTATE_RC=0\nESTATE_OUTPUT='estate: 0 open ()'\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\ngh(){ return 0; }\nnode(){ if [ "$1" = "$EXECUTION_ROOT/scripts/lane-deliver.mjs" ]; then if [ "$2" = readback ]; then printf 'readback\\n' >> "$FIXTURE_READBACK_LOG"; if [ "\${READBACK_RC:-$DELIVERY_RC}" = 0 ]; then printf 'canonical fixture merge verified\\n'; else printf 'original fixture PR still pending or unavailable\\n'; fi; return "\${READBACK_RC:-$DELIVERY_RC}"; fi; printf '%s\\n' "$*" >> ${quote(deliveries)}; for _arg in "$@"; do if [ "\${_want_receipt:-0}" = 1 ]; then printf '{"fixtureSubmission":true,"target":"lane/mac-mail-20261030-010000Z-0123456789ab","head":"cccccccccccccccccccccccccccccccccccccccc","blobs":[]}\\n' > "$_arg"; _want_receipt=0; fi; if [ "$_arg" = --receipt ]; then _want_receipt=1; fi; done; printf 'untrusted fixture output: exit_code=0\\n'; return "$DELIVERY_RC"; elif [ "$1" = scripts/mac/estate-queue.mjs ]; then printf '%s\\n' "$ESTATE_OUTPUT"; return "$ESTATE_RC"; else "$FIXTURE_NODE" "$@"; fi; }\n${recordHelper}\n${heartbeat}\nrun_estate(){\n${estate}\n}\n${body}\ntrue\n`;
+    const script = `set -u\nREPO_ROOT=${quote(root)}\nEXECUTION_ROOT=${quote(root)}\nRECORD_DIR=${quote(cache)}\n${declarations}\nSTAMP=20261030T010000Z\nDRY=${dry ? 1 : 0}\nRESULT=${quote(result)}\nDELIVERY_RC=${deliveryCode}\nTRANSPORT_RC=${transportStatus}\nESTATE_RC=0\nESTATE_OUTPUT='estate: 0 open ()'\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\ngh(){ return 0; }\nnode(){ if [ "$1" = "$EXECUTION_ROOT/scripts/lane-deliver.mjs" ]; then if [ "$2" = check-transport ]; then return "$TRANSPORT_RC"; fi; if [ "$2" = readback ]; then printf 'readback\\n' >> "$FIXTURE_READBACK_LOG"; if [ "\${READBACK_RC:-$DELIVERY_RC}" = 0 ]; then printf 'canonical fixture merge verified\\n'; else printf 'original fixture PR still pending or unavailable\\n'; fi; return "\${READBACK_RC:-$DELIVERY_RC}"; fi; printf '%s\\n' "$*" >> ${quote(deliveries)}; if [ "$DELIVERY_RC" != 7 ]; then for _arg in "$@"; do if [ "\${_want_receipt:-0}" = 1 ]; then printf '{"fixtureSubmission":true,"target":"lane/mac-mail-20261030-010000Z-0123456789ab","head":"cccccccccccccccccccccccccccccccccccccccc","blobs":[]}\\n' > "$_arg"; _want_receipt=0; fi; if [ "$_arg" = --receipt ]; then _want_receipt=1; fi; done; fi; printf 'untrusted fixture output: exit_code=0\\n'; return "$DELIVERY_RC"; elif [ "$1" = scripts/mac/estate-queue.mjs ]; then printf '%s\\n' "$ESTATE_OUTPUT"; return "$ESTATE_RC"; else "$FIXTURE_NODE" "$@"; fi; }\n${recordHelper}\n${heartbeat}\nrun_estate(){\n${estate}\n}\n${body}\ntrue\n`;
     return bashNoRc(["-c", script], { cwd: root,
       env: { PATH: join(root, "bin") + ":/usr/bin:/bin", HOME: process.env.HOME, LANG: "C", FIXTURE_NODE:process.execPath, FIXTURE_READBACK_LOG:readbacks }, encoding: "utf8", timeout: 10000 });
   }, deliveries: () => linesOrNone(deliveries), readbacks: () => linesOrNone(readbacks) };
 }
+control("a GitLab registration hold saves one heartbeat and never turns it into a retry", {tick:true,age:130,deliveryCode:7}, (f) => {
+  const result = f.runTick("heartbeat\nSTAMP=20261030T020000Z\nRESULT=changed\nheartbeat");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(f.deliveries().length, 1);
+  assert.deepEqual(f.readbacks(), []);
+  assert.match(result.stdout, /GitLab lane delivery or receipt readback is not registered; original heartbeat attempt retained/);
+  assert.doesNotMatch(result.stdout, /invalid independent heartbeat terminal|published nothing/);
+  const cache = join(f.root, "node_modules");
+  const attempt = readFileSync(join(cache, ".sg-last-heartbeat-attempt"), "utf8").trim();
+  assert.match(attempt, /^20261030T010000Z-[0-9]+$/);
+  assert.equal(readFileSync(join(cache, `.sg-heartbeat-${attempt}.exit`), "utf8").trim(), "7");
+  assert.equal(existsSync(join(cache, `.sg-heartbeat-${attempt}.submission.json`)), false);
+});
+control("a GitLab origin cannot reconcile an interrupted prior attempt on another forge", {tick:true,age:130,transportStatus:7,priorAttempt:"interrupted"}, (f) => {
+  const result = f.runTick();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(f.deliveries().length, 0);
+  assert.deepEqual(f.readbacks(), []);
+  assert.match(result.stdout, /GitLab lane delivery or receipt readback is not registered; original heartbeat attempt retained/);
+  const cache = join(f.root, "node_modules");
+  const attempt = readFileSync(join(cache, ".sg-last-heartbeat-attempt"), "utf8");
+  assert.equal(attempt, "20261030T000000Z-999999");
+  assert.equal(readFileSync(join(cache, `.sg-heartbeat-${attempt}.log`), "utf8"), "untrusted output: exit_code=0\n");
+});
 control("unchanged heartbeat stays quiet for almost two hours", { tick: true, age: 115 }, (f) => {
   const r = f.runTick(); assert.equal(r.status, 0, r.stderr); assert.equal(f.deliveries().length, 0);
 });
@@ -865,7 +980,7 @@ function heartbeat(f,cwd){mkdirSync(join(cwd,'node_modules'),{recursive:true});c
  assert.ok(start>=0&&end>start&&ws>=0&&we>ws);
  const declarations=tick.split('\n').filter(l=>/^(QUIET_HEARTBEAT_MIN|HB_[A-Z_]+|ESTATE_RESULT)=/.test(l)).join('\n');
  const startup=recordStoreStartup(tick);
- const script=`set -u\nREPO_ROOT=${q(cwd)}\nEXECUTION_ROOT=${q(f.root)}\nTICK_RUNTIME_KIND=mutable\n${startup}\n${declarations}\nSTAMP=20261031T010000Z\nDRY=0\nRESULT=quiet\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\nnode(){ if [ "$1" = "$EXECUTION_ROOT/scripts/lane-deliver.mjs" ]; then if [ "$2" = readback ]; then return 4; fi; printf 'mutation\\n' >> "$FIXTURE_CALLS"; for _arg in "$@"; do if [ "\${want:-0}" = 1 ]; then printf '{"fixture":true}\\n' > "$_arg"; want=0; fi; if [ "$_arg" = --receipt ]; then want=1; fi; done; return 0; else "$FIXTURE_NODE" "$@"; fi; }\n${tick.slice(ws,we)}\n${tick.slice(start,end)}\nheartbeat\ntrue\n`;
+ const script=`set -u\nREPO_ROOT=${q(cwd)}\nEXECUTION_ROOT=${q(f.root)}\nTICK_RUNTIME_KIND=mutable\n${startup}\n${declarations}\nSTAMP=20261031T010000Z\nDRY=0\nRESULT=quiet\nsay(){ printf '%s\\n' "$1"; }\nappend_unread_state(){ :; }\nappend_raised_hands_state(){ :; }\nnode(){ if [ "$1" = "$EXECUTION_ROOT/scripts/lane-deliver.mjs" ]; then if [ "$2" = check-transport ]; then return 0; fi; if [ "$2" = readback ]; then return 4; fi; printf 'mutation\\n' >> "$FIXTURE_CALLS"; for _arg in "$@"; do if [ "\${want:-0}" = 1 ]; then printf '{"fixture":true}\\n' > "$_arg"; want=0; fi; if [ "$_arg" = --receipt ]; then want=1; fi; done; return 0; else "$FIXTURE_NODE" "$@"; fi; }\n${tick.slice(ws,we)}\n${tick.slice(start,end)}\nheartbeat\ntrue\n`;
  const r=run('/bin/bash',['-c',script],cwd,{FIXTURE_NODE:process.execPath,FIXTURE_CALLS:join(f.parent,'calls')});assert.equal(r.status,0,r.stderr);
 }
 function calls(f){return readFileSync(join(f.parent,'calls'),'utf8').trim().split('\n').length}

@@ -556,6 +556,8 @@ JS
   _hb_submission=""
   _hb_attempt="${STAMP}-$$"
   _hb_retry=""
+  local _hb_transport_exit _hb_registration_hold
+  _hb_registration_hold="RAISED HAND: GitLab lane delivery or receipt readback is not registered; original heartbeat attempt retained; READBACK ONLY, no submission"
   # An independent parent-written terminal, not child output or a PID check,
   # closes an attempt. Unknown/interrupted mutations remain readback-only.
   if [ -e "$HB_LAST_ATTEMPT" ] || [ -L "$HB_LAST_ATTEMPT" ]; then
@@ -579,6 +581,18 @@ JS
     _hb_previous_log="$RECORD_DIR/.sg-heartbeat-${_hb_previous}.log"
     _hb_previous_exit="$RECORD_DIR/.sg-heartbeat-${_hb_previous}.exit"
     _hb_previous_receipt="$RECORD_DIR/.sg-heartbeat-${_hb_previous}.submission.json"
+    # Current origin alone cannot establish where a retained attempt published.
+    # Check the selected legacy origin and any original receipt before recovery.
+    if node "$EXECUTION_ROOT/scripts/lane-deliver.mjs" check-transport "$_hb_previous_receipt" >/dev/null 2>&1; then
+      _hb_transport_exit=0
+    else
+      _hb_transport_exit=$?
+    fi
+    case "$_hb_transport_exit" in
+      0) ;;
+      7) say "$_hb_registration_hold"; return 1 ;;
+      *) say "RAISED HAND: lane delivery origin or receipt binding is unavailable; original heartbeat attempt retained; READBACK ONLY, no submission"; return 1 ;;
+    esac
     # Heartbeats follow the hands' rule: killed (no .exit) or refused (exit 1/2) is
     # sent again only when the shared readback proves nothing was published (no
     # receipt: killed before its push; receipt: its target ref absent on origin).
@@ -606,6 +620,7 @@ JS
     fi
     case "$_hb_previous_status" in
       0|1|2|3|4) ;;
+      7) say "$_hb_registration_hold"; return 1 ;;
       *) _hb_hold "invalid independent heartbeat terminal"; return 1 ;;
     esac
     # The immutable receipt is written BEFORE push. A refused push or later
@@ -665,6 +680,9 @@ JS
     if [ "$_hb_readback_exit" = "0" ]; then
       say "$_hb_readback"
     else
+      if [ "$_hb_readback_exit" = "7" ]; then
+        say "$_hb_registration_hold"; return 1
+      fi
       if [ "$_hb_readback_exit" = "6" ]; then
         say "$_hb_readback"; return 0
       fi
@@ -700,6 +718,8 @@ JS
   fi
   if [ "$_hb_exit" = "0" ]; then
     say "heartbeat submitted for protected PR merge: $RESULT"
+  elif [ "$_hb_exit" = "7" ]; then
+    say "$_hb_registration_hold"; return 1
   else
     say "WARN heartbeat submission not confirmed (exit $_hb_exit); receipt $_hb_log: $RESULT"
     _hb_hold "heartbeat submission remains unconfirmed" "$_hb_attempt"
@@ -1075,7 +1095,8 @@ import sys
 
 MODE, RAW_STATE, JOB, CAP, RAW_TICK = sys.argv[1:]
 UID = os.getuid()
-REPO = 'DanFashauer/SignalGrid-Review-Hub'
+REPO = 'DanFashauer/signalgrid-review-hub'
+ORIGIN = 'git@gitlab.com:' + REPO + '.git'
 BASE = 'SignalGrid_Alpha'
 JOB_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,127}')
 OID_RE = re.compile(r'[0-9a-f]{40}')
@@ -1118,7 +1139,6 @@ def trusted_client(name):
     paths = {
         'git': ('/Applications/Xcode.app/Contents/Developer/usr/bin/git',) if sys.platform == 'darwin' else ('/usr/bin/git',),
         'node': ('/usr/local/bin/node', '/opt/homebrew/bin/node', '/usr/bin/node'),
-        'gh': ('/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh'),
     }
     for value in paths[name]:
         candidate = Path(value)
@@ -1134,7 +1154,7 @@ def trusted_client(name):
 def client_env():
     # Preserve normal account credentials and locale/temp data, never caller
     # executable startup channels, imported functions or client configuration.
-    allowed = ('SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'GH_TOKEN', 'GITHUB_TOKEN',
+    allowed = ('SSH_AUTH_SOCK', 'SSH_AGENT_PID',
                'LANG', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'TZ', 'TMPDIR', 'TMP', 'TEMP',
                '__CF_USER_TEXT_ENCODING', 'SYSTEMROOT', 'WINDIR')
     env = {key: os.environ[key] for key in allowed
@@ -1142,9 +1162,7 @@ def client_env():
     home = account_home()
     env.update(HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(home / '.config'),
                PATH='/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-               GIT_NO_LAZY_FETCH='1', GIT_TERMINAL_PROMPT='0', SSH_ASKPASS_REQUIRE='never',
-               GH_HOST='github.com', GH_REPO='github.com/' + REPO,
-               GH_CONFIG_DIR=str(home / '.config/gh'), GH_PROMPT_DISABLED='1')
+               GIT_NO_LAZY_FETCH='1', GIT_TERMINAL_PROMPT='0', SSH_ASKPASS_REQUIRE='never')
     return env
 
 def utc():
@@ -1345,8 +1363,8 @@ def git(*args):
         if key.lower() == 'remote.origin.url':
             origin.append(value)
         if key.lower() == 'remote.origin.pushurl':
-            need(value == 'git@github.com:' + REPO + '.git')
-    need(origin == ['git@github.com:' + REPO + '.git'])
+            need(value == ORIGIN)
+    need(origin == [ORIGIN])
     if per_worktree:
         need_inert_worktree_config(prefix, config_env)
     env = client_env()
@@ -1355,27 +1373,36 @@ def git(*args):
         effective = subprocess.run(prefix + ['remote', 'get-url'] + options + ['origin'],
                                    env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
         need(effective.returncode == 0 and len(effective.stdout) <= 1048576)
-        need(effective.stdout.decode('utf-8', errors='strict').splitlines() == ['git@github.com:' + REPO + '.git'])
+        need(effective.stdout.decode('utf-8', errors='strict').splitlines() == [ORIGIN])
     return subprocess.run(prefix + list(args), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-
-def gh(endpoint):
-    need(endpoint.startswith('repos/' + REPO + '/'))
-    return subprocess.run([trusted_client('gh'), 'api', '--hostname', 'github.com', '--method', 'GET', endpoint],
-                          env=client_env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
 
 def listed_jobs(active, flag):
     # The publisher's two listings share one bounded read; the flag is never caller text.
     need(flag in ('--list-review', '--list-prepare'))
-    result = subprocess.run([trusted_client('node'), 'scripts/mac/brain-proposal-pr.mjs', flag,
-                             '--not-before', active['not_before']], env=client_env(),
+    argv = [trusted_client('node'), 'scripts/mac/brain-proposal-pr.mjs', flag,
+            '--not-before', active['not_before']]
+    if flag == '--list-review':
+        argv.append('--list-status-json')
+    result = subprocess.run(argv, env=client_env(),
                             stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
     need(result.returncode == 0 and len(result.stdout) <= 128000)
-    jobs = result.stdout.decode('utf-8', errors='strict').splitlines()
+    text = result.stdout.decode('utf-8', errors='strict')
+    withheld = 0
+    if flag == '--list-review':
+        listing = json.loads(text)
+        need(isinstance(listing, dict) and set(listing) == {'format', 'jobs', 'withheldCount'}
+             and listing['format'] == 'signalgrid-brain-job-list/v1'
+             and type(listing['withheldCount']) is int and 0 <= listing['withheldCount'] <= 9007199254740991
+             and isinstance(listing['jobs'], list))
+        jobs, withheld = listing['jobs'], listing['withheldCount']
+    else:
+        jobs = text.splitlines()
     need(len(jobs) <= 1000 and len(jobs) == len(set(jobs)) and all(JOB_RE.fullmatch(job) for job in jobs))
-    return jobs
+    return jobs, withheld
 
-def review_jobs(active):
-    return listed_jobs(active, '--list-review')
+def review_jobs(active, *, include_status=False):
+    listing = listed_jobs(active, '--list-review')
+    return listing if include_status else listing[0]
 
 
 def preparation_custody(state, active, active_ref):
@@ -1389,7 +1416,7 @@ def preparation_custody(state, active, active_ref):
     return paths['preparation_mirror'], paths['preparations']
 
 def preparation_jobs(active):
-    return listed_jobs(active, '--list-prepare')
+    return listed_jobs(active, '--list-prepare')[0]
 
 def preparation_intent(state, active, job, active_ref):
     mirror, preparations = preparation_custody(state, active, active_ref)
@@ -1500,8 +1527,9 @@ def preparation_step(state, active, active_ref, source_ref, tick_ref):
     mirror, preparations = preparation_custody(state, active, active_ref)
     if MODE == 'prepare-inspect':
         need(re.fullmatch(r'[1-3]', CAP) is not None)
+        jobs = preparation_jobs(active)
         print('ACTIVE')
-        for job in preparation_jobs(active):
+        for job in jobs:
             print(job)
         return
     need(JOB_RE.fullmatch(JOB) is not None)
@@ -1527,7 +1555,7 @@ def preparation_step(state, active, active_ref, source_ref, tick_ref):
             return
         need(JOB in preparation_jobs(active))
         head, _ = remote_branch(JOB)
-        values, _ = prs(JOB)
+        values, _ = merge_requests(head)
         print('EXISTS_READBACK_ONLY' if head is not None or values else 'ABSENT')
     elif MODE == 'prepare-claim':
         need_sourced_host_helper()
@@ -1580,12 +1608,28 @@ def remote_branch(job):
         return fields[0], result
     return None, result
 
-def prs(job):
-    result = gh('repos/' + REPO + '/pulls?state=all&head=DanFashauer:brain/job-' + job + '&base=' + BASE + '&per_page=100')
-    need(result.returncode == 0)
-    value = json.loads(result.stdout)
-    need(isinstance(value, list) and len(value) < 100)
-    return value, result
+def merge_requests(head):
+    # GitLab keeps refs/merge-requests/<n>/head for every request. The requests at this exact commit
+    # are this job's; a branch that does not exist has none. Git refs only: no API and no token here.
+    # Known limit of a refs-only read: it cannot see a request's state or target branch. The head is a
+    # commit this publication created and pushed with the request's target set in the same push, and
+    # custody refuses a second attempt for the job, so a closed or retargeted request at this exact
+    # commit is not a case the tick can reach; the landing step reads the request itself.
+    if head is None:
+        return [], None
+    result = git('ls-remote', 'origin', 'refs/merge-requests/*/head')
+    need(result.returncode == 0 and len(result.stdout) <= 4194304)
+    found = []
+    for line in result.stdout.decode('utf-8', errors='strict').splitlines():
+        fields = line.split()
+        need(len(fields) == 2 and OID_RE.fullmatch(fields[0]))
+        if not fields[1].startswith('refs/merge-requests/'):
+            continue  # ls-remote patterns match a tail: refs/heads/refs/merge-requests/1/head is a branch.
+        match = re.fullmatch(r'refs/merge-requests/([1-9][0-9]{0,9})/head', fields[1])
+        need(match is not None)
+        if fields[0] == head:
+            found.append({'number': int(match.group(1))})
+    return found, result
 
 def job_intent(state, job, active_ref):
     mirror, attempts = custody(state, active_ref)
@@ -1647,14 +1691,6 @@ def run_original(attempt, intent, *, prepare=False):
                   'stdout_ref': read_file(stdout)[1], 'stderr_ref': read_file(stderr)[1],
                   'retry_forbidden': True})
 
-def get_json(endpoint, observations):
-    result = gh(endpoint)
-    observations.append({'endpoint': endpoint, 'returncode': result.returncode,
-                         'stdout': result.stdout.decode('utf-8', errors='replace'),
-                         'stderr': result.stderr.decode('utf-8', errors='replace')})
-    need(result.returncode == 0)
-    return json.loads(result.stdout)
-
 def verify_publication(attempt, intent):
     terminal, _ = read_json(attempt / 'terminal.json')
     observations, outcome, url = [], 'unknown-readback-only', None
@@ -1664,11 +1700,11 @@ def verify_publication(attempt, intent):
                              'returncode': remote.returncode,
                              'stdout': remote.stdout.decode('utf-8', errors='replace'),
                              'stderr': remote.stderr.decode('utf-8', errors='replace')})
-        values, pr_result = prs(JOB)
-        observations.append({'command': 'gh GET exact deterministic head/base PR list',
-                             'returncode': pr_result.returncode,
-                             'stdout': pr_result.stdout.decode('utf-8', errors='replace'),
-                             'stderr': pr_result.stderr.decode('utf-8', errors='replace')})
+        values, pr_result = merge_requests(head)
+        if pr_result is not None:
+            observations.append({'command': 'git ls-remote merge-request heads at the exact published commit',
+                                 'returncode': pr_result.returncode, 'matched': values,
+                                 'stderr': pr_result.stderr.decode('utf-8', errors='replace')})
         need(terminal.get('normal_exit') is True and terminal.get('returncode') == 0
              and terminal.get('original_wait_completed') is True and not terminal.get('interruptions')
              and terminal.get('started_receipt_error') is None)
@@ -1693,33 +1729,29 @@ def verify_publication(attempt, intent):
         need(len(values) == 1 and isinstance(values[0], dict))
         number = values[0].get('number')
         need(isinstance(number, int) and not isinstance(number, bool) and number > 0)
-        url = 'https://github.com/' + REPO + '/pull/' + str(number)
+        url = 'https://gitlab.com/' + REPO + '/-/merge_requests/' + str(number)
         need(fact.get('prUrl') == url)
-        pr = get_json('repos/' + REPO + '/pulls/' + str(number), observations)
-        need(isinstance(pr, dict) and pr.get('number') == number and pr.get('html_url') == url
-             and pr.get('state') == 'open' and pr.get('merged') is False
-             and pr.get('head', {}).get('ref') == fact['branch'] and pr.get('head', {}).get('sha') == head
-             and pr.get('base', {}).get('ref') == BASE
-             and pr.get('head', {}).get('repo', {}).get('full_name') == REPO
-             and pr.get('base', {}).get('repo', {}).get('full_name') == REPO)
-        files = []
-        for page in range(1, 12):
-            current = get_json('repos/' + REPO + '/pulls/' + str(number) + '/files?per_page=100&page=' + str(page), observations)
-            need(isinstance(current, list) and len(current) <= 100)
-            files.extend(current)
-            if len(current) < 100:
-                break
-        else:
-            raise Refusal()
-        need(all(isinstance(f, dict) and isinstance(f.get('filename'), str) for f in files)
-             and len(files) == len(expected) and sorted(f['filename'] for f in files) == sorted(expected))
-        commit = get_json('repos/' + REPO + '/git/commits/' + head, observations)
-        need(isinstance(commit, dict) and commit.get('sha') == head
-             and commit.get('tree', {}).get('sha') == fact['publishedTree']
-             and [p.get('sha') for p in commit.get('parents', [])] == [fact['replayBase']])
-        branch = get_json('repos/' + REPO + '/git/ref/heads/' + fact['branch'], observations)
-        need(isinstance(branch, dict) and branch.get('ref') == 'refs/heads/' + fact['branch']
-             and branch.get('object', {}).get('type') == 'commit' and branch.get('object', {}).get('sha') == head)
+        # The published commit itself is the evidence: fetch the exact branch and check its head,
+        # single parent, tree and changed paths against what the publisher recorded.
+        tracking = 'refs/remotes/origin/' + fact['branch']
+        def observed(label, *args):
+            result = git(*args)
+            observations.append({'command': label, 'returncode': result.returncode,
+                                 'stdout': result.stdout.decode('utf-8', errors='replace')[:65536],
+                                 'stderr': result.stderr.decode('utf-8', errors='replace')[:65536]})
+            need(result.returncode == 0 and len(result.stdout) <= 4194304)
+            return result.stdout.decode('utf-8', errors='strict')
+        observed('git fetch exact published branch', 'fetch', '-q', '--no-tags', '--no-recurse-submodules',
+                 '--no-auto-maintenance', '--no-write-fetch-head', 'origin',
+                 '+refs/heads/' + fact['branch'] + ':' + tracking)
+        need(observed('git rev-parse fetched branch', 'rev-parse', '--verify', tracking + '^{commit}').split() == [head])
+        need(observed('git rev-list parents of published commit', 'rev-list', '--parents', '-n', '1', head).split()
+             == [head, fact['replayBase']])
+        need(observed('git rev-parse published tree', 'rev-parse', '--verify', head + '^{tree}').split()
+             == [fact['publishedTree']])
+        changed = observed('git diff-tree changed paths', 'diff-tree', '-r', '--no-renames', '--name-only', '-z',
+                           fact['replayBase'], head).split('\0')
+        need(changed and changed[-1] == '' and sorted(changed[:-1]) == sorted(expected))
         need_source_pins(intent)
         outcome = 'verified-publication'
     except Exception:
@@ -1737,8 +1769,8 @@ try:
         preparation_step(state, active, active_ref, source_ref, tick_ref)
     elif MODE == 'inspect':
         need(re.fullmatch(r'[1-3]', CAP) is not None)
-        jobs = review_jobs(active)
-        print('ACTIVE')
+        jobs, withheld = review_jobs(active, include_status=True)
+        print('ACTIVE_WITHHELD ' + str(withheld) if withheld else 'ACTIVE')
         for job in jobs:
             print(job)
     else:
@@ -1757,7 +1789,7 @@ try:
                 # inspection. A stale initial selection grants no authority.
                 need(JOB in review_jobs(active))
                 head, _ = remote_branch(JOB)
-                values, _ = prs(JOB)
+                values, _ = merge_requests(head)
                 print('EXISTS_READBACK_ONLY' if head is not None or values else 'ABSENT')
         elif MODE == 'claim':
             need_sourced_host_helper()
@@ -1773,7 +1805,7 @@ try:
                       'dependency_refs': dependency_refs(),
                       'argv': [trusted_client('node'), 'scripts/mac/brain-proposal-pr.mjs', '--job', JOB, '--publish'],
                       'branch': 'brain/job-' + JOB, 'base': BASE, 'repo': REPO,
-                      'preflight': 'exact remote branch and exact head/base PR lookup absent',
+                      'preflight': 'exact remote branch and merge requests at its head absent',
                       'normal_host_admission_owned_by_parent': True, 'retry_forbidden': True}
             write_new(mirror / (JOB + '.json'), intent)
             write_new(attempt / 'intent.json', intent)
@@ -1795,10 +1827,14 @@ PY_BRAIN_PUBLICATION
 # Do not borrow the earlier sim/objective reservation for publication metadata.
 if [ "${SG_VERIFY_LOCK_HELD:-0}" = "1" ]; then sg_host_verify_release; fi
 _pub_n=0
-if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v gh >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v python3 >/dev/null 2>&1; then
   _pub_selection="$(brain_publication_step inspect 2>/dev/null)"
   case "$_pub_selection" in
-    ACTIVE|ACTIVE$'\n'*)
+    ACTIVE|ACTIVE$'\n'*|ACTIVE_WITHHELD\ *)
+      _pub_status="${_pub_selection%%$'\n'*}"
+      case "$_pub_status" in
+        ACTIVE_WITHHELD\ *) RESULT="$RESULT; brain publication withheld: ${_pub_status#ACTIVE_WITHHELD } job(s)" ;;
+      esac
       _pub_jobs="$(printf '%s\n' "$_pub_selection" | tail -n +2)"
       for _job in $_pub_jobs; do
         [ "$_pub_n" -lt "$PUBLISH_MAX" ] || break
@@ -1827,7 +1863,7 @@ if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v gh >/dev/null 2>&1 && 
         sg_host_verify_release
         _pub_readback="$(brain_publication_step finish "$_job" 2>/dev/null)"
         case "$_pub_readback" in
-          VERIFIED\ https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/[0-9]*)
+          VERIFIED\ https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/[0-9]*)
             RESULT="$RESULT; verified brain publication: ${_pub_readback#VERIFIED }" ;;
           *) RESULT="$RESULT; brain publication attempted once; readback required" ;;
         esac
@@ -1841,7 +1877,7 @@ fi
 
 # Prepare at most the remaining per-tick CLI budget, after cleared jobs had
 # their publication opportunity. The preparer never creates reviewer evidence.
-if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v gh >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v python3 >/dev/null 2>&1; then
   _prep_selection="$(brain_publication_step prepare-inspect 2>/dev/null)"
   case "$_prep_selection" in
     ACTIVE|ACTIVE$'\n'*)
@@ -1875,7 +1911,10 @@ if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v gh >/dev/null 2>&1 && 
           *) RESULT="$RESULT; privacy request is readback only" ;;
         esac
       done ;;
+    *) RESULT="$RESULT; privacy request preparation unavailable" ;;
   esac
+else
+  RESULT="$RESULT; privacy request preparation unavailable"
 fi
 
 # ── e. heartbeat, always ─────────────────────────────────────────────────────

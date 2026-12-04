@@ -82,6 +82,7 @@ import { clockVerdictsBlock } from "./lib/clock-gate-scope.mjs";
 const REGISTRY = "docs/agent/scheduled-routines.json";
 const HEARTBEATS_DIR = "artifacts/agent-heartbeats";
 const ROSTER = "docs/agent/org-roster.json";
+const OUTSIDE_GITLAB_REVIEW = Symbol("original GitHub retirement audit");
 
 /** A heartbeat may run a few minutes ahead of this clock (two hosts); further is a broken clock. */
 const FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -150,7 +151,7 @@ export function parseInstaller(text) {
   };
 }
 
-export function auditScheduledRoutines(registry, heartbeats, rosterText, listHeads = defaultListHeads, readInstaller = defaultReadInstaller) {
+export function auditScheduledRoutines(registry, heartbeats, rosterText, listHeads = listRetiredHeads, readInstaller = defaultReadInstaller) {
   const fatal = [];
   const reported = [];
   // The fatal findings whose ONLY cause is the wall clock passing a bound on another lane's routine
@@ -203,7 +204,8 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
         } else {
           let heads;
           try {
-            heads = listHeads(glob);
+            heads = listHeads(glob, r.retiredEvidence.repositoryUrl, name);
+            if (heads !== OUTSIDE_GITLAB_REVIEW && !Array.isArray(heads)) throw new Error("invalid branch listing");
           } catch (e) {
             fatal.push(`${name}: could not list origin heads for ${glob} (${e.message}) — this gate refuses to call a retired lane silent when it could not look`);
           }
@@ -397,6 +399,21 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
   return { fatal, reported, clockFatal };
 }
 
+/** Registry review for the current GitLab candidate. The original GitHub audit runs separately. */
+export function auditGitLabScheduledRegistry(registry, heartbeats, rosterText, readInstaller, env) {
+  const outstandingAudits = [];
+  const listHeads = (glob, repositoryUrl, name) => {
+    if (name !== "nightly-build-agent" || repositoryUrl !== "https://github.com/DanFashauer/SignalGrid-Review-Hub.git"
+        || glob !== "claude/build-agent-*") throw new Error("unrecognized historical evidence binding for GitLab review");
+    outstandingAudits.push(name);
+    return OUTSIDE_GITLAB_REVIEW;
+  };
+  const verdict = scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText, listHeads, readInstaller), env);
+  if (outstandingAudits.length !== 1) verdict.fatal.push("expected one separately tracked GitHub retirement audit");
+  const reported = [...verdict.reported, ...outstandingAudits.map(name => `${name}: original GitHub retirement remains outside GitLab review`)];
+  return { ...verdict, outstandingAudits, reported };
+}
+
 /** Pure. On a pull_request event (clockVerdictsBlock false) the clock-only fatal findings move to
  *  `reported`, marked so; every other finding — and all of them on mainline/schedule — stays fatal. */
 export function scopeClockFindings({ fatal, reported, clockFatal = [] }, env) {
@@ -413,12 +430,38 @@ function defaultReadInstaller(rel) {
   return readFileSync(rel, "utf8");
 }
 
-/** origin heads matching a refs/heads glob, via ls-remote; throws when the remote cannot be asked. */
-function defaultListHeads(glob) {
-  const r = spawnSync("git", ["ls-remote", "--heads", "origin", `refs/heads/${glob}`], { encoding: "utf8", timeout: 60_000 });
-  if (r.error) throw r.error;
-  if (r.status !== 0) throw new Error(`git ls-remote exited ${r.status}: ${(r.stderr || "").trim().split("\n")[0]}`);
-  return r.stdout.split("\n").filter(Boolean).map((l) => l.split("\t")[1]?.replace("refs/heads/", "")).filter(Boolean);
+/** Historical evidence comes from the recorded GitHub repository, even after origin changes. */
+function listRetiredHeads(glob, repositoryUrl) {
+  return defaultListHeads(glob, repositoryUrl);
+}
+
+function defaultListHeads(glob, repositoryUrl, runGit = spawnSync) {
+  let url = repositoryUrl;
+  if (url === undefined) {
+    // Registries that predate the explicit binding still require the original GitHub origin.
+    const origin = runGit("git", ["remote", "get-url", "--all", "origin"], { encoding: "utf8", timeout: 60_000 });
+    if (origin.error || origin.status !== 0) throw new Error("could not read origin fetch URL");
+    const urls = origin.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+    if (urls.length !== 1) throw new Error("origin must name exactly one GitHub DanFashauer/SignalGrid-Review-Hub fetch URL for retired-lane evidence");
+    url = urls[0];
+  }
+  const match = typeof url === "string"
+    && /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)DanFashauer\/SignalGrid-Review-Hub(?:\.git)?$/i.exec(url);
+  if (match?.[0] !== url) throw new Error("retired-lane evidence must name the original GitHub DanFashauer/SignalGrid-Review-Hub repository");
+  // Reject URL rewrites before attempting to inspect historical branches.
+  const resolved = runGit("git", ["ls-remote", "--get-url", url], { encoding: "utf8", timeout: 60_000 });
+  if (resolved.error || resolved.status !== 0) throw new Error("could not resolve retired-lane evidence URL");
+  if (resolved.stdout.replace(/\r?\n$/, "") !== url) throw new Error("retired-lane evidence URL is redirected by Git configuration");
+  // Bind this operation to the checked effective URL, rather than a movable remote alias.
+  const r = runGit("git", ["ls-remote", "--heads", url, `refs/heads/${glob}`], { encoding: "utf8", timeout: 60_000 });
+  if (r.error) throw new Error("git ls-remote could not start");
+  if (r.status !== 0) throw new Error(`git ls-remote exited ${r.status}`);
+  if (r.stdout === "") return [];
+  return r.stdout.replace(/\r?\n$/, "").split(/\r?\n/).map(line => {
+    const match = /^(?!0{40}\t)[0-9a-f]{40}\trefs\/heads\/([^\x00-\x20\x7f]+)$/.exec(line);
+    if (!match) throw new Error("invalid retired-lane branch listing");
+    return match[1];
+  });
 }
 
 // Exported for scripts/raised-hands.mjs, so it reads from a ROOT, never the caller's cwd.
@@ -501,6 +544,87 @@ function selfTest() {
   r = auditScheduledRoutines({ ...good, routines: [...good.routines, { ...retiredGood, status: "paused" }] }, { ...freshHb, ...oldHb }, "", noHeads);
   checks.push(["an unknown status is FATAL, not read as active", r.fatal.some((x) => x.includes("not a shape"))]);
   const retiredNull = { ...retiredGood, heartbeatPath: null, heartbeatPathReason: "branch-scoped writer", retiredEvidence: { branchGlob: "claude/build-agent-*" } };
+  // Exercise the real default lister with offline command replies, not a replacement lister.
+  const originAudit = (origin, {
+    originStatus = 0, resolved = origin, resolvedStatus = 0, headsStatus = 0, heads = "", recordedRepository,
+  } = {}) => {
+    const row = recordedRepository === undefined ? retiredNull : {
+      ...retiredNull, retiredEvidence: { ...retiredNull.retiredEvidence, repositoryUrl: recordedRepository },
+    };
+    const calls = [];
+    const list = (glob, repositoryUrl) => defaultListHeads(glob, repositoryUrl, (command, args) => {
+      calls.push([command, ...args]);
+      if (args[0] === "remote") return { status: originStatus, stdout: `${origin}\n`, stderr: "FIXTURE_PRIVATE_REMOTE" };
+      if (args[1] === "--get-url") return { status: resolvedStatus, stdout: `${resolved}\n`, stderr: "FIXTURE_PRIVATE_REMOTE" };
+      return { status: headsStatus, stdout: heads, stderr: "FIXTURE_PRIVATE_TRANSPORT" };
+    });
+    return { result: auditScheduledRoutines({ ...good, routines: [...good.routines, row] }, freshHb, "", list), calls };
+  };
+  {
+    const historical = "https://github.com/DanFashauer/SignalGrid-Review-Hub.git";
+    const gitlab = "https://gitlab.com/fixture/review-hub.git";
+    const bound = originAudit(gitlab, { recordedRepository: historical, resolved: historical });
+    checks.push(["the explicitly bound historical GitHub audit is independent of the active GitLab remote",
+      bound.result.fatal.length === 0 && JSON.stringify(bound.calls) === JSON.stringify([
+        ["git", "ls-remote", "--get-url", historical],
+        ["git", "ls-remote", "--heads", historical, "refs/heads/claude/build-agent-*"],
+      ])]);
+    const redirected = originAudit(gitlab, { recordedRepository: historical, resolved: gitlab });
+    checks.push(["an explicitly bound historical check still refuses a redirect to the active GitLab remote",
+      redirected.result.fatal.some(x => x.includes("redirected")) && redirected.calls.length === 1]);
+    const unavailable = originAudit(gitlab, { recordedRepository: historical, resolved: historical, headsStatus: 128 });
+    checks.push(["unavailable canonical GitHub history is distinct from a clean historical check",
+      unavailable.result.fatal.some(x => x.includes("git ls-remote exited 128")) && unavailable.calls.length === 2]);
+    const foreign = originAudit(historical, { recordedRepository: gitlab });
+    checks.push(["an explicitly recorded GitLab URL cannot become historical GitHub evidence",
+      foreign.result.fatal.length === 1 && foreign.calls.length === 0]);
+  }
+  for (const origin of [
+    "https://github.com/DanFashauer/SignalGrid-Review-Hub.git",
+    "https://github.com/DanFashauer/SignalGrid-Review-Hub",
+    "git@github.com:DanFashauer/SignalGrid-Review-Hub.git",
+    "ssh://git@github.com/DanFashauer/SignalGrid-Review-Hub.git",
+  ]) {
+    const got = originAudit(origin);
+    checks.push([`the retired GitHub lane accepts its canonical origin ${origin}`, got.result.fatal.length === 0]);
+    checks.push([`the retired lister binds the resolved URL instead of rereading origin (${origin})`, JSON.stringify(got.calls) === JSON.stringify([
+      ["git", "remote", "get-url", "--all", "origin"],
+      ["git", "ls-remote", "--get-url", origin],
+      ["git", "ls-remote", "--heads", origin, "refs/heads/claude/build-agent-*"],
+    ])]);
+  }
+  for (const origin of [
+    "git@gitlab.com:fixture/SignalGrid-Review-Hub.git",
+    "https://github.com/fixture/SignalGrid-Review-Hub.git",
+    "https://github.com/DanFashauer/other.git",
+    "https://github.com/DanFashauer/SignalGrid-Review-Hub.git\nhttps://gitlab.com/fixture/repo.git",
+    "https://github.com.evil.invalid/DanFashauer/SignalGrid-Review-Hub.git",
+    "https://FIXTURE_PRIVATE_REMOTE@github.com/DanFashauer/SignalGrid-Review-Hub.git",
+    "https://github.com/DanFashauer/SignalGrid-Review-Hub.git?query=fixture",
+    "",
+  ]) {
+    const got = originAudit(origin);
+    checks.push(["an unrelated, ambiguous or credential-bearing origin cannot supply empty retired GitHub evidence", got.result.fatal.some((x) => x.includes("could not list")) && got.calls.every((x) => x[1] !== "ls-remote")]);
+    checks.push(["a refused origin never exposes its URL or transport diagnostic", !JSON.stringify(got.result).includes("FIXTURE_PRIVATE_REMOTE")]);
+  }
+  {
+    const got = originAudit("", { originStatus: 2 });
+    checks.push(["an unreadable origin remains fatal without asking another remote", got.result.fatal.some((x) => x.includes("could not list")) && got.calls.length === 1]);
+  }
+  {
+    const got = originAudit("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", { resolved: "https://FIXTURE_PRIVATE_REMOTE@gitlab.com/fixture/repo.git" });
+    checks.push(["a second insteadOf rewrite cannot turn checked GitHub evidence into GitLab evidence", got.result.fatal.some((x) => x.includes("could not list")) && got.calls.every((x) => x[1] !== "ls-remote" || x[2] === "--get-url") && !JSON.stringify(got.result).includes("FIXTURE_PRIVATE_REMOTE")]);
+    const unreadable = originAudit("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", { resolvedStatus: 2 });
+    checks.push(["an unreadable final URL resolution is fatal before any remote listing", unreadable.result.fatal.some((x) => x.includes("could not list")) && unreadable.calls.every((x) => x[1] !== "ls-remote" || x[2] === "--get-url")]);
+  }
+  {
+    const got = originAudit("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", { headsStatus: 1 });
+    checks.push(["an unreadable selected GitHub remains fatal with redacted transport diagnostics", got.result.fatal.some((x) => x.includes("could not list")) && !JSON.stringify(got.result).includes("FIXTURE_PRIVATE_TRANSPORT")]);
+    const present = originAudit("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", { heads: `${"a".repeat(40)}\trefs/heads/claude/build-agent-late\n` });
+    checks.push(["the selected GitHub's matching branch still makes retirement fatal", present.result.fatal.some((x) => x.includes("still carries"))]);
+    const malformed = originAudit("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", { heads: "FIXTURE_PRIVATE_TRANSPORT\n" });
+    checks.push(["unparseable output cannot establish silence or expose raw diagnostics", malformed.result.fatal.some((x) => x.includes("could not list")) && !JSON.stringify(malformed.result).includes("FIXTURE_PRIVATE_TRANSPORT")]);
+  }
   r = auditScheduledRoutines({ ...good, routines: [...good.routines, retiredNull] }, freshHb, "", noHeads);
   checks.push(["a retired null-heartbeat routine whose branch glob has NO heads on origin is clean", r.fatal.length === 0]);
   r = auditScheduledRoutines({ ...good, routines: [...good.routines, retiredNull] }, freshHb, "", () => ["claude/build-agent-late"]);

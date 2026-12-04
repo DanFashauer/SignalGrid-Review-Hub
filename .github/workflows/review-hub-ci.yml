@@ -525,6 +525,8 @@ jobs:
         run: node scripts/check-agent-raise-hand.mjs --self-test
       - name: Agent raise-your-hand (every subagent definition carries the surface-when-stuck contract)
         run: node scripts/check-agent-raise-hand.mjs
+      - name: GitLab review context self-test (offline fixtures)
+        run: node scripts/check-gitlab-review-context.mjs --self-test
       - name: Gate self-tests run self-test (a gate's --self-test that no step runs is run by a gate)
         run: node scripts/check-gate-self-tests-run.mjs --self-test
       - name: Gate self-tests run (a flag-less gate names a control; an unregistered --self-test is spawned)
@@ -1905,7 +1907,18 @@ jobs:
       # The durable lane: postgres + redis under podman, then the three
       # durable-persistence proofs and the enrollment-race proof against them.
       - name: Durable verification lane under podman
-        run: node scripts/docker-verify.mjs
+        run: |
+          evidence=artifacts/live-evidence/docker-run.json
+          # The tracked snapshot cannot stand in for evidence from this run.
+          rm -f "$evidence"
+          node scripts/docker-verify.mjs --emit-evidence
+          test -s "$evidence"
+      - name: Retain this revision's container evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: container-evidence-${{ github.sha }}
+          path: artifacts/live-evidence/docker-run.json
+          if-no-files-found: error
 
   deploy-stack:
     name: Prod stack (Docker compose smoke)

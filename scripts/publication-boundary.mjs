@@ -83,6 +83,7 @@ export const AREAS = [
   { path: "scripts", class: "tooling", reason: "Proof harnesses, gates and preflight — including this boundary gate." },
   { path: "tests", class: "tooling", reason: "Load and integration harnesses." },
   { path: ".github", class: "tooling", reason: "CI workflows and repository automation." },
+  { path: ".gitlab-ci.yml", class: "tooling", reason: "GitLab CI smoke checks for the review surface using repository fixtures." },
   { path: ".githooks", class: "tooling", reason: "The pre-push lockfile hook." },
   { path: ".agents", class: "tooling", reason: "Agent-lane coordination material." },
   // Classified deliberately rather than waved through. This repository is PUBLIC,

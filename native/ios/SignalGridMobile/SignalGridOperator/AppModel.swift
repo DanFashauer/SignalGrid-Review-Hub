@@ -33,49 +33,81 @@ final class AppModel {
     var tokenPresent = false
 
     @ObservationIgnored private var api: any SignalGridAPI
-    @ObservationIgnored private let keychain = KeychainStore()
-    @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private let keychain: any LiveCredentialStoring
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let liveAPI: (APIConfiguration) -> any SignalGridAPI
     @ObservationIgnored private var evidenceCache: [String: EvidenceFetch] = [:]
+    @ObservationIgnored private var connectionID = UUID()
 
-    init() {
-        self.api = MockSignalGridAPI()
-        self.baseURLText = UserDefaults.standard.string(forKey: "signalgrid.baseURL")
+    init(api: any SignalGridAPI = MockSignalGridAPI(),
+         keychain: any LiveCredentialStoring = KeychainStore(),
+         defaults: UserDefaults = .standard,
+         liveAPI: @escaping (APIConfiguration) -> any SignalGridAPI = { LiveSignalGridAPI(configuration: $0) }) {
+        self.api = api
+        self.keychain = keychain
+        self.defaults = defaults
+        self.liveAPI = liveAPI
+        self.baseURLText = defaults.string(forKey: "signalgrid.baseURL")
             // Loopback default for the local dev/demo control plane only — the same
             // exemption the insecure_url rule already grants the "localhost" spelling.
             // Any non-loopback base URL must be HTTPS; the rule still enforces that.
             // swiftlint:disable:next insecure_url
             ?? "http://127.0.0.1:5174/api"
-        self.tokenPresent = KeychainStore().load() != nil
+        self.tokenPresent = keychain.load() != nil
     }
 
     var isLive: Bool { mode == .live }
 
+    private func selectConnection(api: any SignalGridAPI, mode: ConnectionMode) {
+        connectionID = UUID()
+        self.api = api
+        self.mode = mode
+        context = nil
+        metrics = nil
+        decisions = []
+        connectors = []
+        policies = []
+        fleetPosture = nil
+        audit = nil
+        appIntegrations = []
+        activeSession = nil
+        lastEvaluation = nil
+        lastAppEvaluation = nil
+        lastRefresh = nil
+        errorMessage = nil
+        evidenceCache.removeAll()
+        isLoading = false
+        isEvaluating = false
+    }
+
     func bootstrap() async {
         guard !isLoading else { return }
+        let currentID = connectionID
+        let selectedAPI = api
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer { if currentID == connectionID { isLoading = false } }
 
         do {
-            async let contextValue = api.fetchContext()
-            async let metricsValue = api.fetchMetrics()
-            async let decisionsValue = api.fetchDecisions()
-            async let connectorsValue = api.fetchConnectors()
-            async let policiesValue = api.fetchPolicies()
-            async let auditValue = api.fetchAudit()
-            async let integrationsValue = api.fetchAppIntegrations(vertical: nil)
+            async let contextValue = selectedAPI.fetchContext()
+            async let metricsValue = selectedAPI.fetchMetrics()
+            async let decisionsValue = selectedAPI.fetchDecisions()
+            async let connectorsValue = selectedAPI.fetchConnectors()
+            async let policiesValue = selectedAPI.fetchPolicies()
+            async let auditValue = selectedAPI.fetchAudit()
+            async let integrationsValue = selectedAPI.fetchAppIntegrations(vertical: nil)
 
-            context = try await contextValue
-            metrics = try await metricsValue
-            decisions = try await decisionsValue
-            connectors = try await connectorsValue
-            policies = try await policiesValue
-            audit = try await auditValue
-            appIntegrations = try await integrationsValue
+            let values = try await (contextValue, metricsValue, decisionsValue, connectorsValue,
+                                    policiesValue, auditValue, integrationsValue)
+            guard currentID == connectionID else { return }
+            (context, metrics, decisions, connectors, policies, audit, appIntegrations) = values
             // Fleet (open-source MDM) posture via the control plane — non-fatal.
-            fleetPosture = try? await api.fetchFleetPosture()
+            let fleet = try? await selectedAPI.fetchFleetPosture()
+            guard currentID == connectionID else { return }
+            fleetPosture = fleet
             lastRefresh = Date()
         } catch {
+            guard currentID == connectionID else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -108,8 +140,7 @@ final class AppModel {
             defaults.set(base, forKey: "signalgrid.baseURL")
             baseURLText = base
             tokenPresent = true
-            mode = .live
-            api = LiveSignalGridAPI(configuration: APIConfiguration(baseURL: url, bearerToken: token))
+            selectConnection(api: liveAPI(APIConfiguration(baseURL: url, bearerToken: token)), mode: .live)
             await bootstrap()
             return
         }
@@ -118,12 +149,7 @@ final class AppModel {
     }
 
     func useDemoMode() async {
-        mode = .demo
-        api = MockSignalGridAPI()
-        activeSession = nil
-        lastEvaluation = nil
-        lastAppEvaluation = nil
-        evidenceCache.removeAll()
+        selectConnection(api: MockSignalGridAPI(), mode: .demo)
         await bootstrap()
     }
 
@@ -163,10 +189,10 @@ final class AppModel {
         defaults.set(baseURL, forKey: "signalgrid.baseURL")
         baseURLText = baseURL
         tokenPresent = true
-        mode = .live
-        api = LiveSignalGridAPI(configuration: APIConfiguration(baseURL: url, bearerToken: token))
+        selectConnection(api: liveAPI(APIConfiguration(baseURL: url, bearerToken: token)), mode: .live)
+        let selectedID = connectionID
         await bootstrap()
-        return errorMessage == nil
+        return selectedID == connectionID && errorMessage == nil
     }
 
     func reconnectSavedLiveMode() async -> Bool {
@@ -178,10 +204,10 @@ final class AppModel {
             errorMessage = "The saved live API base URL is not https (or http to localhost); refusing to send the saved token over it."
             return false
         }
-        mode = .live
-        api = LiveSignalGridAPI(configuration: APIConfiguration(baseURL: url, bearerToken: token))
+        selectConnection(api: liveAPI(APIConfiguration(baseURL: url, bearerToken: token)), mode: .live)
+        let selectedID = connectionID
         await bootstrap()
-        return errorMessage == nil
+        return selectedID == connectionID && errorMessage == nil
     }
 
     func forgetLiveCredentials() async {
@@ -192,12 +218,14 @@ final class AppModel {
 
     func evaluate(scenario: TrustScenario) async {
         guard !isEvaluating else { return }
+        let currentID = connectionID
+        let selectedAPI = api
         isEvaluating = true
         errorMessage = nil
-        defer { isEvaluating = false }
+        defer { if currentID == connectionID { isEvaluating = false } }
 
         do {
-            let result = try await api.evaluate(
+            let result = try await selectedAPI.evaluate(
                 EvaluateRequest(
                     identityRef: scenario.identityRef,
                     deviceRef: scenario.deviceRef,
@@ -208,22 +236,30 @@ final class AppModel {
                     ]
                 )
             )
+            guard currentID == connectionID else { return }
             lastEvaluation = result
-            decisions = try await api.fetchDecisions()
-            metrics = try await api.fetchMetrics()
+            let currentDecisions = try await selectedAPI.fetchDecisions()
+            guard currentID == connectionID else { return }
+            decisions = currentDecisions
+            let currentMetrics = try await selectedAPI.fetchMetrics()
+            guard currentID == connectionID else { return }
+            metrics = currentMetrics
         } catch {
+            guard currentID == connectionID else { return }
             errorMessage = error.localizedDescription
         }
     }
 
     func evaluateApp(integration: AppIntegration, scenario: TrustScenario) async {
         guard !isEvaluating else { return }
+        let currentID = connectionID
+        let selectedAPI = api
         isEvaluating = true
         errorMessage = nil
-        defer { isEvaluating = false }
+        defer { if currentID == connectionID { isEvaluating = false } }
 
         do {
-            let result = try await api.evaluateAppWorkflow(
+            let result = try await selectedAPI.evaluateAppWorkflow(
                 AppWorkflowRequest(
                     integrationId: integration.id,
                     identityRef: scenario.identityRef,
@@ -234,23 +270,31 @@ final class AppModel {
                     ]
                 )
             )
+            guard currentID == connectionID else { return }
             lastAppEvaluation = result
             lastEvaluation = result.decision
-            decisions = try await api.fetchDecisions()
-            metrics = try await api.fetchMetrics()
+            let currentDecisions = try await selectedAPI.fetchDecisions()
+            guard currentID == connectionID else { return }
+            decisions = currentDecisions
+            let currentMetrics = try await selectedAPI.fetchMetrics()
+            guard currentID == connectionID else { return }
+            metrics = currentMetrics
         } catch {
+            guard currentID == connectionID else { return }
             errorMessage = error.localizedDescription
         }
     }
 
     func startSession(scenario: TrustScenario) async {
         guard !isEvaluating else { return }
+        let currentID = connectionID
+        let selectedAPI = api
         isEvaluating = true
         errorMessage = nil
-        defer { isEvaluating = false }
+        defer { if currentID == connectionID { isEvaluating = false } }
 
         do {
-            let started = try await api.startSession(
+            let started = try await selectedAPI.startSession(
                 EvaluateRequest(
                     identityRef: scenario.identityRef,
                     deviceRef: scenario.deviceRef,
@@ -259,29 +303,45 @@ final class AppModel {
                 ),
                 ttlSeconds: 900
             )
+            guard currentID == connectionID else { return }
             activeSession = started.session
             lastEvaluation = started.decision
-            decisions = try await api.fetchDecisions()
-            metrics = try await api.fetchMetrics()
+            let currentDecisions = try await selectedAPI.fetchDecisions()
+            guard currentID == connectionID else { return }
+            decisions = currentDecisions
+            let currentMetrics = try await selectedAPI.fetchMetrics()
+            guard currentID == connectionID else { return }
+            metrics = currentMetrics
         } catch {
+            guard currentID == connectionID else { return }
             errorMessage = error.localizedDescription
         }
     }
 
     func refreshSession() async {
         guard let activeSession else { return }
+        let currentID = connectionID
+        let selectedAPI = api
         do {
-            self.activeSession = try await api.refreshSession(id: activeSession.id, ttlSeconds: 900)
+            let session = try await selectedAPI.refreshSession(id: activeSession.id, ttlSeconds: 900)
+            guard currentID == connectionID else { return }
+            self.activeSession = session
         } catch {
+            guard currentID == connectionID else { return }
             errorMessage = error.localizedDescription
         }
     }
 
     func endSession() async {
         guard let activeSession else { return }
+        let currentID = connectionID
+        let selectedAPI = api
         do {
-            self.activeSession = try await api.endSession(id: activeSession.id)
+            let session = try await selectedAPI.endSession(id: activeSession.id)
+            guard currentID == connectionID else { return }
+            self.activeSession = session
         } catch {
+            guard currentID == connectionID else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -290,29 +350,43 @@ final class AppModel {
         if let cached = evidenceCache[decision.id] {
             return cached
         }
+        let currentID = connectionID
+        let selectedAPI = api
         do {
-            let value = try await api.fetchEvidence(decisionId: decision.id)
+            let value = try await selectedAPI.fetchEvidence(decisionId: decision.id)
+            guard currentID == connectionID else { return nil }
             evidenceCache[decision.id] = value
             return value
         } catch {
+            guard currentID == connectionID else { return nil }
             errorMessage = error.localizedDescription
             return nil
         }
     }
 
     func sync(connector: Connector) async {
+        let currentID = connectionID
+        let selectedAPI = api
         do {
-            _ = try await api.syncConnector(id: connector.id)
-            connectors = try await api.fetchConnectors()
+            _ = try await selectedAPI.syncConnector(id: connector.id)
+            guard currentID == connectionID else { return }
+            let currentConnectors = try await selectedAPI.fetchConnectors()
+            guard currentID == connectionID else { return }
+            connectors = currentConnectors
         } catch {
+            guard currentID == connectionID else { return }
             errorMessage = error.localizedDescription
         }
     }
 
     func versions(for policy: Policy) async -> [PolicyVersion] {
+        let currentID = connectionID
+        let selectedAPI = api
         do {
-            return try await api.fetchPolicyVersions(policyId: policy.id)
+            let versions = try await selectedAPI.fetchPolicyVersions(policyId: policy.id)
+            return currentID == connectionID ? versions : []
         } catch {
+            guard currentID == connectionID else { return [] }
             errorMessage = error.localizedDescription
             return []
         }

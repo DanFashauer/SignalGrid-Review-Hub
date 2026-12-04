@@ -96,13 +96,6 @@
 //      prose, like a plain no-such.ts, and is not read (the un-backticked-
 //      citation ceiling).
 //
-// KNOWN FAILURES. The matrix is an owner-gated surface (compliance docs in
-// scripts/check-owner-gated-surfaces.mjs); this gate does not edit it. Rows the
-// real matrix failed on the day the gate landed are listed in KNOWN_FAILURES by
-// Control + exact Status + exact failure list, each absorbing ONE row, quoted on
-// every run. A stale entry fails; any other failure on that row is new. Empty is
-// the goal state; the owner decides how each is resolved.
-//
 // SELF-TEST (`--self-test`, also run first on every normal invocation): plant one
 // defect per class above in a copy of the real doc — each must exit 1 with the row
 // quoted — plus VALID controls that must not fail. The repository context (git
@@ -160,35 +153,7 @@ const FRAMEWORK_REFS_CHARSET = /^[A-Za-z0-9 .;,()\/+-]+$/; // the matrix cannot 
 const IMPLEMENTED_LIKE = /implement/i;
 const PATH_CHECKED = new Set(["Automated (CI bot)"]);
 
-/** Failures present on the real matrix when the gate landed (2026-10-01). Each
- *  entry absorbs exactly ONE row whose Control, exact Status and exact failure
- *  list all match — any other failure on that row, a changed status, or a
- *  second row of the same name is a NEW failure. Each needs an owner decision. */
 const LEGEND_LIST = EXPECTED_LEGEND.join(" | ");
-const KNOWN_FAILURES = [
-  {
-    control: "Real authentication provider, sessions, MFA/step-up assurance",
-    status: "Implemented in THIS repo",
-    why: [`status "Implemented in THIS repo" is not in the Status legend (${LEGEND_LIST})`],
-    reason: "not a legend status — owner decides which legend word (or a new legend row) applies",
-  },
-  {
-    control: "Durable, retained audit storage and log retention policy",
-    status: "Partially implemented in THIS repo — durable storage yes; retention/deletion policy and mechanism not yet (`docs/DATA_RETENTION_AND_PERSONAL_DATA.md`)",
-    why: [`status "Partially implemented in THIS repo — durable storage yes; retention/deletion policy and mechanism not yet (\`docs/DATA_RETENTION_AND_PERSONAL_DATA.md\`)" is not in the Status legend (${LEGEND_LIST})`],
-    reason: "not a legend status — owner decides which legend word (or a new legend row) applies",
-  },
-  // found by the line-anchor check (round 30): the proof:backup-restore step moved
-  // in scripts/preflight.mjs, and the matrix's anchor still names the old line.
-  // A factual line-number correction, but in an owner-gated file this gate does
-  // not edit — so it is held here until the owner corrects the anchor (or drops it)
-  {
-    control: "Backup and restore, with a verified restore test",
-    status: IMPLEMENTED,
-    why: ["cited anchor `scripts/preflight.mjs:486` does not land on what the row cites: line 486 of `scripts/preflight.mjs` names none of `proof:backup-restore`"],
-    reason: "stale line anchor — the proof:backup-restore step is no longer on line 486 of scripts/preflight.mjs; owner corrects the anchor to the step's current line (a factual line-number fix) or drops it",
-  },
-];
 
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = join(dirname(SELF), "..");
@@ -867,23 +832,12 @@ function evaluate(text, ctx, docPath) {
   let bad = res.structural.length;
   for (const s of res.structural) err.push(`FAIL  ${s}`);
   if (res.rows.length < ROW_FLOOR) { err.push(`FAIL  parsed ${res.rows.length} control rows (< floor ${ROW_FLOOR}) — the parser broke`); bad += 1; }
-  const known = [];
-  const used = new Set();
   for (const f of res.fails) {
-    const k = KNOWN_FAILURES.findIndex((e, idx) => !used.has(idx) && e.control === f.control && e.status === f.status
-      && e.why.length === f.why.length && e.why.every((w, n) => w === f.why[n]));
-    if (k !== -1) { used.add(k); known.push({ ...f, reason: KNOWN_FAILURES[k].reason }); continue; }
     bad += 1;
     err.push(`FAIL  ${docPath}:${f.line}\n      ${f.raw}\n      - ${f.why.join("\n      - ")}`);
   }
-  KNOWN_FAILURES.forEach((e, idx) => {
-    if (!used.has(idx)) { bad += 1; err.push(`FAIL  KNOWN_FAILURES entry "${e.control}" no longer fails exactly as declared (row gone, status changed, or its failures changed) — update or remove it`); }
-  });
-  for (const f of known) {
-    out.push(`KNOWN (owner decision needed)  ${docPath}:${f.line}\n      ${f.raw}\n      - ${f.why.join("\n      - ")}\n      - declared: ${f.reason}`);
-  }
   const impl = res.rows.filter((r) => r.status === IMPLEMENTED).length;
-  out.push(`security-controls-matrix: ${res.rows.length} rows, ${impl} "${IMPLEMENTED}", matrix-wide proof ${res.defaultProof ?? "MISSING"}; ${bad} new failure(s), ${known.length} known (owner decision needed)`);
+  out.push(`security-controls-matrix: ${res.rows.length} rows, ${impl} "${IMPLEMENTED}", matrix-wide proof ${res.defaultProof ?? "MISSING"}; ${bad} failure(s)`);
   return { status: bad === 0 ? 0 : 1, stdout: out.join("\n"), stderr: err.join("\n") };
 }
 
@@ -921,17 +875,15 @@ function selfTest() {
     ["fail: Implemented row citing a missing path", plant("| Planted missing path | ASVS 5.0 | Implemented (public core) | `lib/signalgrid-core/src/no-such-file.ts` |"), 1],
     ["fail: Implemented row citing a missing proof", plant("| Planted missing proof | ASVS 5.0 | Implemented (public core) | `lib/signalgrid-core/src/policy.ts`; `pnpm run proof:no-such-proof` |"), 1],
     ["fail: Implemented row citing no path", plant("| Planted no path | ASVS 5.0 | Implemented (public core) | the core, somewhere |"), 1],
-    ["fail: a KNOWN_FAILURES entry outlives its reason", real.replace("| **Implemented in THIS repo** |", "| Private-core (planned) |"), 1],
     // review round 1 of PR #1349: rows the parser cannot place must fail, never vanish
     ["fail: a blank line splits rows from their table", real.replace("\n| Deny-by-default RBAC", "\n\n| Deny-by-default RBAC"), 1],
     ["fail: a controls table's Status column renamed", real.replace("| Control | Framework refs | Status | Where |", "| Control | Framework refs | State | Where |"), 1],
     ["fail: an unrecognised table appended", `${real}\n| Control | Refs | Status | Evidence |\n| --- | --- | --- | --- |\n| Planted bogus | x | Bogus | \`nope.ts\` |\n`, 1],
     ["fail: an escaped pipe shifts a row's columns", plant("| Planted a \\| b control | ASVS 5.0 | Implemented (public core) | `lib/signalgrid-core/src/policy.ts` |"), 1],
-    // review round 2 of PR #1349: KNOWN_FAILURES match exactly; the legend is pinned;
+    // review round 2 of PR #1349: the legend is pinned;
     // evidence must be tracked; a rendered row without a leading pipe is still a row
-    ["fail: a known row's status changed", real.replace("| **Implemented in THIS repo** |", "| **Shipped and SOC2 certified** |"), 1],
-    ["fail: a known row gains a second failure", real.replace("`lib/webauthn`", "`lib/no-such-dir`"), 1],
-    ["fail: a duplicate Control row", plant("| Real authentication provider, sessions, MFA/step-up assurance | ASVS 5.0 | Private-core (planned) | private repo |"), 1],
+    ["fail: a real control row cites a missing path", real.replace("`lib/webauthn`", "`lib/no-such-dir`"), 1],
+    ["fail: a duplicate Control row", plant("| OIDC token verification, session lifecycle, and WebAuthn verification | ASVS 5.0 | Private-core (planned) | private repo |"), 1],
     ["fail: a word added to the legend", real.replace("| **Human-owned (planned)** | A program", "| **Implemented** | done |\n| **Human-owned (planned)** | A program"), 1],
     ["fail: a second legend table", `${real}\n| Status | Meaning |\n| --- | --- |\n| Enforced (production) | done |\n`, 1],
     ["fail: evidence outside the repo (`..`)", plant("| Planted escape | ASVS 5.0 | Implemented (public core) | `lib/../../../../etc/passwd` |"), 1],
@@ -1062,7 +1014,6 @@ function selfTest() {
     ["fail: a backslash before a backtick (\"\\` <details> `\")", `${real}\nx \\\` <details> \` y\n`, 1],
     ["pass: a tag inside a properly paired span, including a nested shorter run", `${real}\nNo \`<details>\` and no \`\`<b> \` x\`\` here.\n`, 0],
     // round 30 (Codex): a `path:NN` anchor must exist and land on the row's subject
-    ["fail: correcting the real row's anchor leaves its KNOWN_FAILURES entry stale", real.replace("`scripts/preflight.mjs:486`", `\`scripts/preflight.mjs:${anchorAt.m}\``), 1],
     ["pass: an anchor on the line that defines the cited identifier", plant(`| Planted N7 | ASVS 5.0 | Implemented (public core) | \`lib/signalgrid-core/src/policy.ts:${anchorAt.n}\` (\`validatePolicyRules\`) |`), 0],
     ["pass: an anchor on the line of the cited proof's step, on an Automated row", plant(`| Planted N8 | ASVS 5.0 | Automated (CI bot) | \`scripts/preflight.mjs:${anchorAt.m}\`; \`pnpm run proof:backup-restore\` |`), 0],
     ["pass: a unique, present bare basename resolves (`PURPOSE.md` -> docs/PURPOSE.md)",plant("| Planted H9 | ASVS 5.0 | Implemented (public core) | `PURPOSE.md` |"), 0],
@@ -1098,8 +1049,8 @@ function selfTest() {
     }
     for (const [name, text, want] of cases) {
       const r = evaluate(text, ctx, "SECURITY_CONTROLS_MATRIX.md");
-      // a failure must QUOTE the offending row (or name the stale entry), never just exit 1
-      const quoted = want === 1 ? /FAIL {2}.*\n {6}.*\S/.test(r.stderr) || /KNOWN_FAILURES entry ".+" no longer fails/.test(r.stderr) || /FAIL {2}(Status legend is|expected exactly one Status legend)/.test(r.stderr) : true;
+      // a failure must QUOTE the offending row, never just exit 1
+      const quoted = want === 1 ? /FAIL {2}.*\n {6}.*\S/.test(r.stderr) || /FAIL {2}(Status legend is|expected exactly one Status legend)/.test(r.stderr) : true;
       const pass = r.status === want && quoted;
       if (!pass) ok = false;
       console.log(`${pass ? "ok  " : "BAD "} self-test ${name} (exit ${r.status}, want ${want})${pass ? "" : `\n${r.stderr}`}`);

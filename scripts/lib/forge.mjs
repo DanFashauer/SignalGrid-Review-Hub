@@ -9,6 +9,7 @@
 //   listOpen      every open MR (number, head branch, head sha, url, draft, title, body)
 //   findForHead   the open MR(s) for one head branch
 //   read          one MR by number
+//   publicationReadback  GET-only facts for the lane tick's brain publication readback
 //   comment       add one note to an MR
 //   close         close one MR (used only by the live proof; never by a tick)
 //
@@ -20,6 +21,7 @@
 //   node scripts/lib/forge.mjs create-draft --source <b> --sha <40-hex> --title <t> --body-file <f> [--target <t>]
 //   node scripts/lib/forge.mjs open-or-update --source <b> --sha <40-hex> --title <t> --body-file <f> [--target <t>]
 //   node scripts/lib/forge.mjs comment --number <n> --body-file <f>
+//   node scripts/lib/forge.mjs publication-readback --branch <b> [--target <t>] [--sha <40-hex>]   # GET only
 //   node scripts/lib/forge.mjs --self-test
 //
 // CREDENTIAL. Read at call time from env GITLAB_TOKEN or, when that is unset, from
@@ -160,7 +162,7 @@ export function createGitLabForge({ transport = fetchTransport, token = () => re
   }
 
   /** Every page of a list endpoint; pagination must prove it reached the last page. */
-  async function pages(path, query) {
+  async function pages(path, query, map = mr, key = (item) => item.number) {
     const out = [], seen = new Set();
     for (let page = 1; ; page += 1) {
       need(page <= MAX_PAGES, "pagination_uncertain", `${path}: more than ${MAX_PAGES} pages`);
@@ -170,9 +172,9 @@ export function createGitLabForge({ transport = fetchTransport, token = () => re
       need(xPage === String(page) && typeof next === "string", "pagination_uncertain", `${path}: page ${page} lacks x-page/x-next-page`);
       need(value.length <= PER_PAGE, "pagination_uncertain", `${path}: page ${page} is larger than requested`);
       for (const row of value) {
-        const item = mr(row);
-        need(!seen.has(item.number), "pagination_uncertain", `${path}: !${item.number} appeared twice`);
-        seen.add(item.number);
+        const item = map(row);
+        need(!seen.has(key(item)), "pagination_uncertain", `${path}: ${key(item)} appeared twice`);
+        seen.add(key(item));
         out.push(item);
       }
       if (next === "") return out;
@@ -264,7 +266,39 @@ export function createGitLabForge({ transport = fetchTransport, token = () => re
     return after;
   }
 
-  return { createDraft, openOrUpdate, listOpen, findForHead, read, comment, close };
+  function diffPath(row) {
+    need(row && typeof row.new_path === "string" && typeof row.old_path === "string" && row.new_path.length > 0, "bad_record", "diff entry paths");
+    return row.deleted_file === true ? row.old_path : row.new_path;
+  }
+
+  /**
+   * What the lane tick's publication readback needs, read fresh (GET only): every MR in any state for
+   * branch -> target; with a sha and exactly one MR, that MR, its changed paths (waiting a bounded time
+   * while GitLab is still computing a non-empty diff), the commit's parents and the branch head.
+   * It asserts identity only; the tick decides what the facts mean.
+   */
+  async function publicationReadback({ branch, target = GITLAB.base, sha }) {
+    need(validBranch(branch) && validBranch(target) && (sha === undefined || SHA.test(sha)), "bad_input", "branch, target or sha");
+    const mrs = await pages("/merge_requests", { state: "all", source_branch: branch, target_branch: target });
+    need(mrs.every((m) => m.headBranch === branch && m.baseBranch === target), "bad_record", "server filter returned another branch");
+    const out = { format: "signalgrid-gitlab-publication-readback/v1", mrs, mr: null, files: null, commit: null, branch: null };
+    if (sha === undefined || mrs.length !== 1) return out;
+    out.mr = await read(mrs[0].number);
+    for (let attempt = 1; ; attempt += 1) {
+      out.files = await pages(`/merge_requests/${out.mr.number}/diffs`, {}, diffPath, (path) => path);
+      if (out.files.length > 0 || attempt >= readbackTries) break;
+      await sleep(5000);
+    }
+    const commit = (await call("GET", `/repository/commits/${sha}`)).value;
+    need(commit?.id === sha && Array.isArray(commit.parent_ids) && commit.parent_ids.every((p) => SHA.test(p)), "readback_mismatch", "commit readback");
+    out.commit = { id: commit.id, parents: commit.parent_ids };
+    const head = (await call("GET", `/repository/branches/${encodeURIComponent(branch)}`)).value;
+    need(head?.name === branch && SHA.test(head?.commit?.id ?? ""), "readback_mismatch", "branch readback");
+    out.branch = { name: head.name, sha: head.commit.id };
+    return out;
+  }
+
+  return { createDraft, openOrUpdate, listOpen, findForHead, read, comment, close, publicationReadback };
 }
 
 /** build-tick's in-flight lines: head<TAB>title<TAB>body, whitespace collapsed (same shape as its gh --jq). */
@@ -447,6 +481,27 @@ export async function selfTest() {
     const { forge } = fake([[is("PUT", "/merge_requests/5"), { json: row(5, { state: "closed" }) }], [is("GET", "/merge_requests/5"), { json: row(5, { state: "closed" }) }]]);
     t("close: verified closed", (await forge.close(5)).state === "closed");
   }
+  // publication readback
+  {
+    const routes = (diffs) => [[is("GET", "state=all"), { json: [row(9, { source_branch: "brain/job-j1" })] }],
+      [is("GET", "/merge_requests/9/diffs"), { json: diffs }],
+      [is("GET", "/merge_requests/9"), { json: row(9, { source_branch: "brain/job-j1" }) }],
+      [is("GET", `/repository/commits/${SHA1}`), { json: { id: SHA1, parent_ids: [SHA2] } }],
+      [is("GET", "/repository/branches/brain%2Fjob-j1"), { json: { name: "brain/job-j1", commit: { id: SHA1 } } }]];
+    const { calls, forge } = fake(routes([{ old_path: "docs/a.md", new_path: "docs/a.md" }, { old_path: "docs/gone.md", new_path: "docs/gone.md", deleted_file: true }]));
+    const r = await forge.publicationReadback({ branch: "brain/job-j1", sha: SHA1 });
+    t("readback: MR, paths, commit parents and branch head", r.mrs.length === 1 && r.mr.number === 9 && r.files.join() === "docs/a.md,docs/gone.md"
+      && r.commit.parents.join() === SHA2 && r.branch.sha === SHA1 && calls.every((c) => c.method === "GET"));
+    const none = fake([[is("GET", "state=all"), { json: [] }]]);
+    const r0 = await none.forge.publicationReadback({ branch: "brain/job-j1" });
+    t("readback: no MR is an empty list (existence check), nothing else read", r0.mrs.length === 0 && r0.mr === null && none.calls.length === 1);
+    const empty = fake(routes([]));
+    t("readback: a diff that stays empty is reported empty after bounded retries", (await empty.forge.publicationReadback({ branch: "brain/job-j1", sha: SHA1 })).files.length === 0
+      && empty.calls.filter((c) => c.url.includes("/diffs")).length === 5);
+    const bad = fake([[is("GET", "state=all"), { json: [row(9, { source_branch: "brain/job-j1" })] }], [is("GET", "/diffs"), { json: [{ old_path: "a", new_path: "a" }] }],
+      [is("GET", "/merge_requests/9"), { json: row(9, { source_branch: "brain/job-j1" }) }], [is("GET", "/repository/commits/"), { json: { id: SHA2, parent_ids: [] } }]]);
+    t("readback: a commit that is not the asked sha refuses", await throwsCode(() => bad.forge.publicationReadback({ branch: "brain/job-j1", sha: SHA1 }), "readback_mismatch"));
+  }
   // errors never carry the token
   {
     const { forge } = fake([[() => true, { status: 401, json: { message: `bad ${TOKEN}` } }]]);
@@ -486,7 +541,8 @@ async function main(argv) {
   else if (op === "create-draft") out = await forge.createDraft(req());
   else if (op === "open-or-update") out = await forge.openOrUpdate(req());
   else if (op === "comment") out = await forge.comment(num(), body());
-  else { console.error("usage: forge.mjs detect|list-open|find-head|read|create-draft|open-or-update|comment|--self-test"); return 2; }
+  else if (op === "publication-readback") out = await forge.publicationReadback({ branch: val("--branch"), target: val("--target") ?? GITLAB.base, sha: val("--sha") });
+  else { console.error("usage: forge.mjs detect|list-open|find-head|read|create-draft|open-or-update|comment|publication-readback|--self-test"); return 2; }
   console.log(JSON.stringify(out));
   return 0;
 }

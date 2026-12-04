@@ -37,6 +37,24 @@ cfg = json.loads((root/"fixture.json").read_text())
 with (root/"client-context.jsonl").open("a") as f:
     keys=["GIT_SSH_COMMAND","BASH_ENV","ENV","SHELLOPTS","BASHOPTS"]+[k for k in os.environ if k.startswith("BASH_FUNC_")]
     f.write(json.dumps({"client":"node","argv":a,"env":{k:os.environ.get(k) for k in keys}})+"\n")
+if a[:2] == ["scripts/lib/forge.mjs", "publication-readback"]:
+    # GET-only GitLab readback through the pinned forge module (fixture answer).
+    with (root/"forge-calls.jsonl").open("a") as f: f.write(json.dumps(a)+"\n")
+    if cfg.get("forge_error"): print("forge: unauthorized: GET /merge_requests returned HTTP 401", file=sys.stderr); sys.exit(1)
+    branch = a[a.index("--branch")+1]
+    published = json.loads((root/"published.json").read_text())["job"] if (root/"published.json").exists() else None
+    head = "1234567890abcdef1234567890abcdef12345678"
+    url = "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/7"
+    mr = {"number":7,"url":url,"headBranch":branch,"headSha":cfg.get("forge_mr_sha", head),"baseBranch":"SignalGrid_Alpha",
+          "draft":True,"state":cfg.get("forge_mr_state","opened"),"title":"Draft: brain: update 1 file","body":"b"}
+    out = {"format":"signalgrid-gitlab-publication-readback/v1","mrs":[],"mr":None,"files":None,"commit":None,"branch":None}
+    if published and branch == "brain/job-"+published and not cfg.get("branch_only"):
+        out["mrs"] = [mr]
+        if "--sha" in a:
+            out.update(mr=mr, files=cfg.get("forge_files", ["docs/x.md"]),
+                       commit={"id":a[a.index("--sha")+1],"parents":["3333333333333333333333333333333333333333"]},
+                       branch={"name":branch,"sha":head})
+    print(json.dumps(out)); sys.exit(0)
 if "--list-review" in a or "--list-prepare" in a:
     if "--list-prepare" in a:
         if cfg.get("prepare_list_error"):
@@ -136,7 +154,7 @@ if cfg.get("branch_only"):
     print("brain/job-"+job+" already exists on origin — nothing pushed (idempotent)")
 else:
     (root/"published.json").write_text(json.dumps({"job":job}))
-    url="https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/999999"
+    url="https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/7" if cfg.get("gitlab_origin") else "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/999999"
     print(url)
     if not cfg.get("no_facts"):
         print("SIGNALGRID_PUBLICATION_FACTS "+json.dumps({"format":"signalgrid-publication-facts/v1",
@@ -225,11 +243,11 @@ if "config" in a:
         real=subprocess.run(["/usr/bin/git"]+a,env={"PATH":"/usr/bin:/bin","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","HOME":"/nonexistent"},stdin=subprocess.DEVNULL,capture_output=True)
         sys.stdout.buffer.write(real.stdout); sys.exit(real.returncode)
     elif "--list" in a:
-        print("remote.origin.url\ngit@github.com:DanFashauer/SignalGrid-Review-Hub.git\0"+("core.sshcommand\nsynthetic-worker-command\0" if cfg.get("unsafe_local_config") else "")+("extensions.worktreeconfig\ntrue\0" if cfg.get("worktree_config_extension") else ""),end="")
-    elif "remote.origin.url" in a: print("git@github.com:DanFashauer/SignalGrid-Review-Hub.git")
+        print("remote.origin.url\n"+cfg.get("gitlab_origin","git@github.com:DanFashauer/SignalGrid-Review-Hub.git")+"\0"+("core.sshcommand\nsynthetic-worker-command\0" if cfg.get("unsafe_local_config") else "")+("extensions.worktreeconfig\ntrue\0" if cfg.get("worktree_config_extension") else ""),end="")
+    elif "remote.origin.url" in a: print(cfg.get("gitlab_origin","git@github.com:DanFashauer/SignalGrid-Review-Hub.git"))
     else: sys.exit(98)
 elif "remote" in a and "get-url" in a:
-    print("git@github.com:DanFashauer/SignalGrid-Review-Hub.git")
+    print(cfg.get("gitlab_origin","git@github.com:DanFashauer/SignalGrid-Review-Hub.git"))
     if cfg.get("extra_effective_pushurl") and "--push" in a:
         print("ssh://synthetic.invalid/other/project.git")
 elif "ls-remote" in a:
@@ -239,6 +257,8 @@ elif "ls-remote" in a:
     job=json.loads((r/"published.json").read_text())["job"] if (r/"published.json").exists() else None
     if (cfg.get("branch_only") and ref=="refs/heads/brain/job-freshA") or (job and ref=="refs/heads/brain/job-"+job):
         print("1234567890abcdef1234567890abcdef12345678\t"+ref)
+elif "rev-parse" in a and a[-1].endswith("^{tree}"):
+    print(cfg.get("local_tree","2222222222222222222222222222222222222222"))
 elif "rev-parse" in a:
     print("1234567890abcdef1234567890abcdef12345678")
 else:
@@ -268,7 +288,7 @@ class TickAutoPublishRegression(unittest.TestCase):
         self.activation["publisher_sha256"]=hashlib.sha256((REPO/"scripts/mac/brain-proposal-pr.mjs").read_bytes()).hexdigest()
         self.activation["tick_sha256"]=hashlib.sha256((REPO/"scripts/mac/lane-tick.sh").read_bytes()).hexdigest()
         self.activation["dependency_sha256"]={p:hashlib.sha256((REPO/p).read_bytes()).hexdigest() for p in (
-            "scripts/check-owner-gated-surfaces.mjs", "scripts/lib/is-main.mjs", "scripts/lib/scratch-git.mjs", "scripts/lib/tick-runtime.mjs", ".githooks/pre-push", HOST_HELPER)}
+            "scripts/check-owner-gated-surfaces.mjs", "scripts/lib/is-main.mjs", "scripts/lib/scratch-git.mjs", "scripts/lib/tick-runtime.mjs", ".githooks/pre-push", "scripts/lib/forge.mjs", HOST_HELPER)}
         self.write_activation()
         self.bootstrap_custody()
         self.cfg={"jobs":["freshA"]}
@@ -353,7 +373,8 @@ class TickAutoPublishRegression(unittest.TestCase):
         end = source.index('    else if (a.includes("--not-before"))', start)
         cli = source[start:end]
         reasons = "\n".join(line for line in source.splitlines()
-                            if line.startswith(("const WITHHELD_UNNAMED =", "const withheldReason =")))
+                            if line.startswith(("const WITHHELD_UNNAMED =", "const withheldReason =",
+                                                "const withheldLine =", "const LIST_REVIEW_UNEXPECTED =")))
         dependencies = r'''
 class Refusal extends Error {}
 class FixedRefusal extends Refusal {}
@@ -409,6 +430,46 @@ const opt = (flag) => flag === '--not-before' ? '2026-11-06T16:40:00Z' : undefin
         self.assertEqual(len(self.calls()), 1)
         self.assertEqual(self.calls()[0]["job"], "freshA")
         self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+
+    GITLAB_HTTPS = "https://gitlab.com/DanFashauer/signalgrid-review-hub.git"
+    GITLAB_URL = "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/7"
+
+    def test_gitlab_origin_publishes_and_verifies_without_gh(self):
+        for origin in (self.GITLAB_HTTPS, "git@gitlab.com:DanFashauer/signalgrid-review-hub.git"):
+            with self.subTest(origin=origin):
+                self.tearDown(); self.setUp()
+                self.cfg.update(gitlab_origin=origin)
+                out, err = self.run_step()
+                self.assertIn("verified brain publication: " + self.GITLAB_URL, out.split("__RESULT__")[-1])
+                self.assertEqual(len(self.calls()), 1)
+                self.assertEqual(self.jsonlines("get-calls.jsonl"), [], "no gh call on the GitLab path")
+                forge = self.jsonlines("forge-calls.jsonl")
+                self.assertTrue(any("--sha" in c for c in forge), "the exact-sha readback ran")
+                self.assertTrue(all(c[1] == "publication-readback" for c in forge), "GET-only readback op only")
+                readback = json.loads(next((self.state/"attempts/freshA").glob("readback.json")).read_text())
+                self.assertEqual((readback["outcome"], readback["public_url"]), ("verified-publication", self.GITLAB_URL))
+                self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+
+    def test_gitlab_readback_mismatch_is_never_verified(self):
+        for change in ({"forge_mr_sha":"9"*40}, {"forge_files":["docs/x.md","docs/extra.md"]}, {"forge_mr_state":"merged"},
+                       {"local_tree":"4"*40}, {"forge_error":True}):
+            with self.subTest(change=change):
+                self.tearDown(); self.setUp()
+                self.cfg.update(gitlab_origin=self.GITLAB_HTTPS, **change)
+                out, _ = self.run_step()
+                result = out.split("__RESULT__")[-1]
+                self.assertNotIn("verified brain publication", result)
+                self.assertTrue("readback required" in result or "brain publication unavailable" in result, result)
+                self.assertLessEqual(len(self.calls()), 1, "never a second publication attempt")
+
+    def test_non_canonical_gitlab_origin_refuses_before_publication(self):
+        for origin in ("https://gitlab.com/someone/signalgrid-review-hub.git", "https://oauth2:x@gitlab.com/DanFashauer/signalgrid-review-hub.git"):
+            with self.subTest(origin=origin):
+                self.tearDown(); self.setUp()
+                self.cfg.update(gitlab_origin=origin)
+                out, _ = self.run_step()
+                self.assertNotIn("verified brain publication", out)
+                self.assertEqual(self.calls(), [], "no publisher run against a foreign destination")
 
     def test_malformed_listing_status_never_selects_or_claims_jobs(self):
         good = {"format":"signalgrid-brain-job-list/v1", "jobs":["freshA"], "withheldCount":0}
@@ -767,7 +828,7 @@ sg_host_verify_acquire_bounded() {
         intents=[json.loads(p.read_text()) for p in self.state.rglob("intent.json")]
         self.assertEqual(len(intents),1)
         self.assertEqual(intents[0]["dependency_refs"][HOST_HELPER]["sha256"],hashlib.sha256((REPO/HOST_HELPER).read_bytes()).hexdigest())
-        self.assertEqual(len(intents[0]["dependency_refs"]),6)
+        self.assertEqual(len(intents[0]["dependency_refs"]),7)
         self.assertEqual(intents[0]["dependency_refs"]["scripts/lib/tick-runtime.mjs"]["sha256"],hashlib.sha256((REPO/"scripts/lib/tick-runtime.mjs").read_bytes()).hexdigest())
 
     # ── per-worktree configuration on the canonical checkout: the physical file is validated, never trusted ──

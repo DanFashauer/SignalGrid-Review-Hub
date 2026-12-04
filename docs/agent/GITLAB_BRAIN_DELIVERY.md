@@ -73,9 +73,9 @@ Anything else (`readback required`, `unavailable`) is a stop, not a retry.
 - Lane mailbox and lane delivery: `scripts/lane-deliver.mjs:745` (`gh auth status --hostname github.com`),
   `:781` (GitHub compare URL), `:810` (comment on mailbox PR #2536, `docs/agent/lane-mailbox.json:3`).
 - `scripts/mac/lane-tick.sh:525` — a raised hand for a refused lane delivery links a GitHub compare/PR URL.
-- `scripts/mac/lane-tick.sh:1011` — the GitHub `gh pr create --fill` arm for `mac/tick-*` result branches
+- `scripts/mac/lane-tick.sh:1017` — the GitHub `gh pr create --fill` arm for `mac/tick-*` result branches
   (GitLab now has its own arm just above it, through `forge.mjs open-or-update`).
-- `scripts/mac/lane-tick.sh:1059` and `scripts/mac/estate-queue.mjs:131` — the estate queue (multi-repository,
+- `scripts/mac/lane-tick.sh:1065` and `scripts/mac/estate-queue.mjs:131` — the estate queue (multi-repository,
   `gh api`); it is skipped when `gh` is absent.
 - `scripts/mac/resume-lane.sh:139` — checks `gh auth status`.
 - `scripts/mac/gh-pr.mjs` — GitHub only (refuses on GitLab; its only caller, the build tick, has a GitLab path).
@@ -83,10 +83,17 @@ Anything else (`readback required`, `unavailable`) is a stop, not a retry.
 
 ## Remaining risks
 
-- The token file sits in your home directory. A model session that can read arbitrary files could read
-  it, the same residual risk the repository already documents for on-disk SSH keys; the environment scrub
-  and deny list are not an OS sandbox.
+- **The token file is readable by any process running as your account.** What is hardened: model sessions run
+  with `GITLAB_TOKEN` removed and `SIGNALGRID_NO_FORGE_TOKEN=1`, under which `forge.mjs` loads no token at all;
+  their deny list blocks any spelling of `forge.mjs` and reads or edits of `~/.config/signalgrid`. The build
+  tick's install, preflight and breadth runs over a worker-patched tree get the same marker and no `GITLAB_TOKEN`.
+  Each forge call the tick makes runs a fresh copy of `forge.mjs` checked against the pinned mainline blob.
+  What is not closed: worker code run by the gates, or a session that escapes its deny list, can still open the
+  token file directly (a plain read needs no `forge.mjs`). This is the same residual class the repository already
+  documents for on-disk SSH keys. The permission rules and environment scrub are not an OS sandbox. A
+  project-scoped token with the least scope (`api` on this project only, short expiry) limits the damage.
 - GitLab computes an MR's diff asynchronously. The readback waits a bounded time for a non-empty file
   list; if GitLab is slower, the tick records `readback required` and does not retry the publication.
-- The live transport was proven from a cloud session against the real project (draft MR created, read
-  back, listed, commented, closed). Nothing has been run on the Mac yet.
+- The live transport was proven from a cloud session against the real project: draft MR created, read
+  back, listed, commented, closed, and the publication readback read !5 (22 files, one page) and !4
+  (106 files over two pages). Nothing has been run on the Mac yet.

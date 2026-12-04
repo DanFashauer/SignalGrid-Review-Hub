@@ -362,6 +362,12 @@ jobs:
         run: node scripts/check-ci-host-observer-lock.mjs
       - name: Sim-request runner self-test (awaiting-landing classifier, both directions)
         run: node scripts/mac/run-requests.mjs --self-test
+      - name: Forge transport self-test (GitLab MR create/list/read/comment over a fake transport; 401/404/500, truncated JSON, uncertain pagination, wrong project and sha mismatch all refuse)
+        run: node scripts/lib/forge.mjs --self-test
+      - name: Forge transport tests (only the canonical GitLab project is detected; an unproven last page is an error, never no open work)
+        run: node scripts/mac/local-brain/test/forge.test.mjs
+      - name: Build tick on GitLab (forge from origin, no gh needed, forge.mjs run from the pinned mainline sha and never the build clone)
+        run: node scripts/mac/local-brain/test/build-tick-forge.test.mjs
       - name: Brain proposal-PR route self-test (review build only; governance, decision-path and non-applying patches refused; publish idempotent)
         run: node scripts/mac/brain-proposal-pr.mjs --self-test
       - name: "Local-brain guard repairs self-test (stripped synthetic brain: --check fails, --apply restores and re-pins, drift refused; needs python3, FAILS without it)"

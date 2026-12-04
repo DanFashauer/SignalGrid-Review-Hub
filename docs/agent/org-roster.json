@@ -229,6 +229,7 @@
         "artifacts/lab-collections/**",
         "fixtures/**",
         ".github/**",
+        ".gitlab-ci.yml",
         ".githooks/**",
         ".npmrc",
         ".gitignore",

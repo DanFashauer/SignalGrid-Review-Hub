@@ -354,6 +354,48 @@ BR_VERDICT='^Breadth lane PASSED( — .*)?$'
 # owner/repo for gh, from the URL read before any session — never from the clone's own config, which a session can edit.
 REPO_SLUG="$(printf '%s' "$ORIGIN_URL" | sed -E 's#^.*github\.com[:/]##; s#\.git$##; s#/+$##')"
 printf '%s' "$REPO_SLUG" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || REPO_SLUG=""
+# The forge, from the same URL: the canonical GitLab project (ssh or https form, the pattern scripts/lib/forge.mjs
+# detects) or GitHub, which keeps every gh call below unchanged. On GitLab no gh is needed: each forge call runs
+# scripts/lib/forge.mjs as extracted from the pinned mainline sha (never the build clone's copy, which a session
+# edits); a dry run uses the copy in front of you. Its token is read by forge.mjs itself, never passed here.
+# >>> forge helpers (scripts/mac/local-brain/test/build-tick-forge.test.mjs runs this block)
+FORGE="github"
+FORGE_DIR="$CACHE/forge-$STAMP"   # holds only the last error text (FORGE_DIR.err)
+forge_detect() {
+  FORGE="github"
+  if printf '%s' "$ORIGIN_URL" | grep -qiE '^(git@gitlab\.com:|https://gitlab\.com/)danfashauer/signalgrid-review-hub(\.git)?$'; then
+    FORGE="gitlab"
+    REPO_SLUG="DanFashauer/signalgrid-review-hub"
+  fi
+}
+forge_detect
+# Code from the build clone (installs, gates) runs with no forge credential: GITLAB_TOKEN removed and forge.mjs told
+# to load no token at all. The array is never empty, so expanding it is bash-3.2 safe under set -u.
+NOFORGE=(env -u GITLAB_TOKEN SIGNALGRID_NO_FORGE_TOKEN=1)
+# Every call extracts forge.mjs afresh into a new private directory, checks the bytes against the pinned blob, runs it
+# and removes it: nothing a model session could have written between calls is ever executed with the token.
+forge() {
+  _fd="$(mktemp -d "${TMPDIR:-/tmp}/sg-forge.XXXXXX")" || return 1
+  mkdir -p "$_fd/scripts/lib" || { rm -rf "$_fd"; return 1; }
+  if [ "$DRY" = "1" ]; then
+    cp "$REPO_ROOT/scripts/lib/forge.mjs" "$REPO_ROOT/scripts/lib/is-main.mjs" "$_fd/scripts/lib/" || { rm -rf "$_fd"; return 1; }
+  else
+    for _f in forge.mjs is-main.mjs; do
+      _want="$(git -C "$REPO_ROOT" rev-parse --verify -q "$MAINLINE_SHA:scripts/lib/$_f" 2>/dev/null)"
+      if [ -z "$_want" ] || ! git -C "$REPO_ROOT" cat-file blob "$_want" > "$_fd/scripts/lib/$_f" 2>/dev/null \
+        || [ "$(git -C "$REPO_ROOT" hash-object "$_fd/scripts/lib/$_f" 2>/dev/null)" != "$_want" ]; then
+        rm -rf "$_fd"
+        echo "mainline $MAINLINE_SHA has no verifiable scripts/lib/$_f" >&2
+        return 1
+      fi
+    done
+  fi
+  node "$_fd/scripts/lib/forge.mjs" "$@"
+  _rc=$?
+  rm -rf "$_fd"
+  return $_rc
+}
+# <<< forge helpers
 
 # Every script-side git call in the build clone goes through sgit. A session can plant .git/hooks,
 # point core.hooksPath at hooks it wrote, or set core.fsmonitor to a command; none of that may run
@@ -460,13 +502,14 @@ if ! mkdir "$LOCK" 2>/dev/null; then
   mkdir "$LOCK" 2>/dev/null || { say "result: skipped: could not take $LOCK"; exit 0; }
 fi
 printf '%s' "$$" > "$LOCK/pid"
-trap 'if declare -F sg_host_verify_release >/dev/null; then sg_host_verify_release; fi; rm -f "$LOCK/pid" "$LOCK/hung-hand" "$CLASSIFIER"; rmdir "$LOCK" 2>/dev/null' EXIT
+trap 'if declare -F sg_host_verify_release >/dev/null; then sg_host_verify_release; fi; rm -f "$LOCK/pid" "$LOCK/hung-hand" "$CLASSIFIER"; rm -rf "${FORGE_DIR:?}" "$FORGE_DIR.err"; rmdir "$LOCK" 2>/dev/null' EXIT
 # The empty hooks directory every sgit call points core.hooksPath at, recreated empty each run before any session exists.
 rm -rf "${CACHE:?}/no-hooks"
 mkdir -p "$NOHOOKS" || { echo "cannot create $NOHOOKS" >&2; exit 1; }
 
 for _tool in git gh node pnpm npm claude perl; do
   if [ "$_tool" = "claude" ] && [ -n "${SG_STAGE_RUNNER:-}" ]; then continue; fi
+  if [ "$_tool" = "gh" ] && [ "$FORGE" = "gitlab" ]; then continue; fi
   command -v "$_tool" >/dev/null 2>&1 || fail "$_tool is not on PATH for launchd (edit PATH at the top of scripts/mac/build-tick.sh)"
 done
 
@@ -566,6 +609,7 @@ if [ "$DRY" = "1" ]; then
   [ -n "$ORIGIN_URL" ] || ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
   REPO_SLUG="$(printf '%s' "$ORIGIN_URL" | sed -E 's#^.*github\.com[:/]##; s#\.git$##; s#/+$##')"
   printf '%s' "$REPO_SLUG" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || REPO_SLUG=""
+  forge_detect
   if [ "$SEAMS" = "1" ]; then
     _dry_src="$REMOTE"; MAINLINE_SHA="$(remote_mainline_sha "$_dry_src")"
   else
@@ -678,6 +722,10 @@ load_inflight() {
     || fail "could not list $_src's branches — in-flight work unknown, not building blind"
   if [ "$SEAMS" = "1" ]; then
     PRS=""
+  elif [ "$FORGE" = "gitlab" ]; then
+    PRS="$(forge list-open --format inflight-tsv 2>"$FORGE_DIR.err")" \
+      || fail "could not list open merge requests (forge.mjs: $(head -c 300 "$FORGE_DIR.err" 2>/dev/null | tr '\n' ' ')) — in-flight work unknown, not building blind"
+    rm -f "$FORGE_DIR.err"
   else
     [ -n "$REPO_SLUG" ] || fail "could not read owner/repo from the origin URL ($ORIGIN_URL) — in-flight work unknown, not building blind"
     PRS="$(gh api --paginate "repos/$REPO_SLUG/pulls?state=open&per_page=100" --jq '.[] | "\(.head.ref)\t\(.title | gsub("\\s+"; " "))\t\(.body // "" | gsub("\\s+"; " "))"' 2>&1)" \
@@ -745,7 +793,7 @@ cd "$BUILD_WT" || fail "cannot enter the build clone at $BUILD_WT"
 LOCK_SHA="$(shasum -a 256 pnpm-lock.yaml 2>/dev/null | cut -d' ' -f1)"
 INSTALL_STAMP="node_modules/.sg-installed-lock-sha"
 if [ -z "$LOCK_SHA" ] || [ ! -f "$INSTALL_STAMP" ] || [ "$(cat "$INSTALL_STAMP" 2>/dev/null)" != "$LOCK_SHA" ]; then
-  pnpm install --frozen-lockfile >> "$RUN_LOG" 2>&1 || fail "pnpm install --frozen-lockfile in $BUILD_WT"
+  ${NOFORGE+"${NOFORGE[@]}"} pnpm install --frozen-lockfile >> "$RUN_LOG" 2>&1 || fail "pnpm install --frozen-lockfile in $BUILD_WT"
   printf '%s' "$LOCK_SHA" > "$INSTALL_STAMP"
   say "pnpm install --frozen-lockfile (lockfile moved)"
 fi
@@ -862,12 +910,12 @@ if [ "$CLASS" = "OWNER_RESERVED" ]; then
   fail "plan row $PICK_ID: the change touches owner-reserved paths the build tick may not land ($CLASS). Nothing pushed past the claim; the commit $HEAD_SHA stays on the local branch $BRANCH"
 fi
 say "committed $HEAD_SHA ($CLASS); preflight then breadth"
-capped "$PREFLIGHT_SECONDS" node scripts/preflight.mjs > "$RUN_DIR/preflight.log" 2>&1 < /dev/null
+capped "$PREFLIGHT_SECONDS" ${NOFORGE+"${NOFORGE[@]}"} node scripts/preflight.mjs > "$RUN_DIR/preflight.log" 2>&1 < /dev/null
 PF=$?
 printf '\nPREFLIGHT_EXIT %s %s\n' "$PF" "$(sgit rev-parse HEAD 2>/dev/null)" >> "$RUN_DIR/preflight.log"
 BR=1
 if [ "$PF" = "0" ]; then
-  capped "$BREADTH_SECONDS" pnpm run verify:breadth > "$RUN_DIR/breadth.log" 2>&1 < /dev/null
+  capped "$BREADTH_SECONDS" ${NOFORGE+"${NOFORGE[@]}"} pnpm run verify:breadth > "$RUN_DIR/breadth.log" 2>&1 < /dev/null
   BR=$?
   printf '\nBREADTH_EXIT %s %s\n' "$BR" "$(sgit rev-parse HEAD 2>/dev/null)" >> "$RUN_DIR/breadth.log"
 fi
@@ -887,6 +935,13 @@ _why="$(push_branch 2>&1)" || fail "plan row $PICK_ID: gates green but the push 
   printf '\n\n## Gates (run by scripts/mac/build-tick.sh on %s, after the pipeline)\n\n- `node scripts/preflight.mjs` exit %s: %s\n- `pnpm run verify:breadth` exit %s: %s\n\nOpened by the unattended build tick (DR-050 placement; DR-060 delegation). It never merges; a lane merges it, if at all, under DR-037; owner-gated decision-path changes remain owner-gated.\n' \
     "$HEAD_SHA" "$PF" "$PF_LINE" "$BR" "$BR_LINE"
 } > "$RUN_DIR/pr-body-final.md"
+if [ "$FORGE" = "gitlab" ]; then
+  # Open (or update) a draft MR into SignalGrid_Alpha; forge.mjs reads it back (branch, target, sha $HEAD_SHA, draft) before exiting 0.
+  forge open-or-update --source "$BRANCH" --target SignalGrid_Alpha --sha "$HEAD_SHA" --title "$(head -1 "$RUN_DIR/pr-title.txt")" --body-file "$RUN_DIR/pr-body-final.md" >> "$RUN_LOG" 2>&1 \
+    || fail "plan row $PICK_ID: pushed $BRANCH but forge.mjs could not open and verify its merge request"
+  _open="$(forge find-head --branch "$BRANCH" --target SignalGrid_Alpha 2>/dev/null | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d;}).on("end",()=>{try{const a=JSON.parse(s);console.log(Array.isArray(a)?a.length:0);}catch{console.log(0);}})')"
+  [ "${_open:-0}" -ge 1 ] 2>/dev/null || fail "plan row $PICK_ID: pushed $BRANCH but no open merge request for it could be found afterwards"
+else
 node scripts/mac/gh-pr.mjs open --head "$BRANCH" --title "$(head -1 "$RUN_DIR/pr-title.txt")" --body-file "$RUN_DIR/pr-body-final.md" >> "$RUN_LOG" 2>&1 \
   || fail "plan row $PICK_ID: pushed $BRANCH but gh-pr.mjs could not open its PR"
 # The owner comes from origin's URL; an empty owner would make head=:<branch> match any PR.
@@ -894,5 +949,6 @@ OWNER="${REPO_SLUG%%/*}"
 [ -n "$OWNER" ] || fail "plan row $PICK_ID: pushed $BRANCH but could not read the repo owner from origin to verify its PR"
 _open="$(gh api "repos/$REPO_SLUG/pulls?head=$OWNER:$BRANCH&state=open" --jq length 2>/dev/null)"
 [ "${_open:-0}" -ge 1 ] 2>/dev/null || fail "plan row $PICK_ID: pushed $BRANCH but no open PR for it could be found afterwards"
+fi
 say "result: acted: plan row $PICK_ID — $BRANCH at $HEAD_SHA, preflight + breadth green, PR open"
 exit 0

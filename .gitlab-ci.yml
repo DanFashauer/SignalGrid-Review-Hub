@@ -18,6 +18,9 @@ review-hub-smoke:
     - node scripts/work-queue.mjs --self-test
     - node --test scripts/mac/local-brain/test/gitlab-queue-forge.test.mjs scripts/mac/local-brain/test/gitlab-managed-route.test.mjs scripts/mac/local-brain/test/gitlab-merge-evidence.test.mjs scripts/mac/local-brain/test/gitlab-pipeline-readback.test.mjs scripts/mac/local-brain/test/gitlab-merge-collector.test.mjs scripts/mac/local-brain/test/gitlab-draft-proposal.test.mjs scripts/mac/local-brain/test/route-runner.test.mjs
     - node --test scripts/mac/local-brain/test/gitlab-git-read.test.mjs scripts/mac/local-brain/test/gitlab-issue-reader.test.mjs scripts/mac/local-brain/test/gitlab-claim-issuance.test.mjs scripts/mac/local-brain/test/gitlab-claim-append.test.mjs scripts/mac/local-brain/test/gitlab-claim-writer.test.mjs
+    - node --test scripts/mac/local-brain/test/forge.test.mjs
+    - node scripts/lib/forge.mjs --self-test
+    - node --test scripts/mac/local-brain/test/build-tick-forge.test.mjs
     - node --test scripts/mac/local-brain/test/validate-sim-native-setup.test.mjs scripts/mac/local-brain/test/validate-sim-redis.test.mjs
     - node scripts/check-gitlab-review-context.mjs --self-test
     - node scripts/check-ci-liveness.mjs --self-test

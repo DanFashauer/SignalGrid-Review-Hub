@@ -263,6 +263,12 @@ export const CROSS_REPO = {
     "docs/PRIVATE_CORE_HANDOFF.md": "the private core repository (not this public surface)",
     "docs/PRODUCT_CORE_FOUNDATION.md": "the private core repository (not this public surface)",
   },
+  // The same repository after its move to GitLab (2026-12): gitlab.com/DanFashauer/signalgrid-review-hub.
+  // Its owner/repo key differs from the GitHub one (lower-case name), so it is declared, not inferred.
+  "DanFashauer/signalgrid-review-hub": {
+    "docs/PRIVATE_CORE_HANDOFF.md": "the private core repository (not this public surface)",
+    "docs/PRODUCT_CORE_FOUNDATION.md": "the private core repository (not this public surface)",
+  },
 };
 
 // Name-only aliases, consulted ONLY when the remote carries no owner segment at all —
@@ -551,6 +557,8 @@ export function scanRepo(root) {
 
 // This repository's own identity key, named once so the self-test never restates it.
 const SELF_KEY = "DanFashauer/SignalGrid-Review-Hub";
+// This repository's own identities: the GitHub key above and, since the move, the GitLab project's key.
+const SELF_KEYS = [SELF_KEY, "DanFashauer/signalgrid-review-hub"];
 
 function selfTest() {
   const checks = [];
@@ -893,7 +901,7 @@ function selfTest() {
     "this checkout's key is owner/repo from its origin remote, whatever the directory is called",
     (() => {
       const k = repoKey(SELF_ROOT);
-      return k.key === SELF_KEY && k.source === "origin remote (owner/repo)";
+      return SELF_KEYS.includes(k.key) && CROSS_REPO[k.key] !== undefined && k.source === "origin remote (owner/repo)";
     })(),
   ]);
 

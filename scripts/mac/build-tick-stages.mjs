@@ -2137,8 +2137,10 @@ git() {
 
     // ── the runner's source: a slice leaves before the verdict line, and the listing block is untouched
     const source = readFileSync(preflight, "utf8");
-    const sliceExit = source.indexOf("if (slice) {\n  // A SLICE IS A SUBSET."), plainVerdict = source.indexOf("console.log(`\\nPreflight PASSED${quick");
-    const sliceBody = source.slice(sliceExit, source.indexOf("\n}\n", sliceExit));
+    // Located by shape, not by a fixed indentation: the block's closing brace is the first one at its own indent.
+    const sliceHead = /^( *)if \(slice\) \{\n *\/\/ A SLICE IS A SUBSET\./m.exec(source);
+    const sliceExit = sliceHead ? sliceHead.index : -1, plainVerdict = source.indexOf("console.log(`\\nPreflight PASSED${quick");
+    const sliceBody = sliceHead ? source.slice(sliceExit, source.indexOf(`\n${sliceHead[1]}}\n`, sliceExit)) : "";
     ok("slices: in the runner, slice mode exits on both paths before the plain verdict line and never prints it",
       sliceExit > 0 && plainVerdict > sliceExit && /process\.exit\(1\);[\s\S]*process\.exit\(0\);\s*$/.test(sliceBody) && !/Preflight PASSED/.test(sliceBody)
       && (source.match(/Preflight PASSED/g) ?? []).length === 2);

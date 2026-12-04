@@ -362,6 +362,8 @@ jobs:
         run: node scripts/check-ci-host-observer-lock.mjs
       - name: Sim-request runner self-test (awaiting-landing classifier, both directions)
         run: node scripts/mac/run-requests.mjs --self-test
+      - name: Forge state migration self-test (dry run changes nothing; backup, restore, secret skip, symlink refusal, unmapped issue numbers and evidence stores all hold; planted mutants must fail)
+        run: node scripts/mac/migrate-forge-state.mjs --self-test
       - name: Forge transport self-test (GitLab MR create/list/read/comment over a fake transport; 401/404/500, truncated JSON, uncertain pagination, wrong project and sha mismatch all refuse)
         run: node scripts/lib/forge.mjs --self-test
       - name: Forge transport tests (only the canonical GitLab project is detected; an unproven last page is an error, never no open work)

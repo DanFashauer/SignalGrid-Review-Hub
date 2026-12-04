@@ -152,7 +152,7 @@ const BUILD_ALLOW = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(git status*)
 // clone's .git after every writing stage, and git() reads real objects (GIT_NO_REPLACE_OBJECTS, no graft file).
 const BUILD_DENY = ["Bash(git push*)", "Bash(git commit*)", "Bash(git update-ref*)", "Bash(git symbolic-ref*)", "Bash(git replace*)", "Bash(git fetch*)",
   "Bash(git reset*)", "Bash(git stash*)", "Bash(git merge*)", "Bash(git -c *)", "Bash(git -C *)", "Bash(git --*)", "Bash(git remote*)",
-  "Bash(git config*)", "Bash(gh *)", "Bash(ssh*)", "Bash(curl*)", "Bash(wget*)", "Bash(node scripts/lane-deliver*)", "Bash(node scripts/mac/gh-pr*)",
+  "Bash(git config*)", "Bash(gh *)", "Bash(ssh*)", "Bash(curl*)", "Bash(wget*)", "Bash(node scripts/lane-deliver*)", "Bash(node scripts/mac/gh-pr*)", "Bash(node scripts/lib/forge*)",
   "Bash(pnpm run lane:*)", "Bash(pnpm run hand:*)"];
 
 // The build and fix stages' tool SET. --allowedTools and --disallowedTools govern permission, not what exists:
@@ -184,7 +184,7 @@ export function claudeArgv(stage, kind, brief, runDir) {
 /** The claude CHILD's environment, never this process's: no ssh agent or token, no git config, an empty gh config. */
 export function scrubbedEnv(cache, base = process.env) {
   const env = { ...base };
-  for (const k of ["SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+  for (const k of ["SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITLAB_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
     "OPENAI_API_KEY", "OPENAI_ACCESS_TOKEN", "AZURE_OPENAI_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OPENAI_API_BASE", "AZURE_OPENAI_ENDPOINT"]) delete env[k];
   const gh = join(cache, "empty-gh-config");
   mkdirSync(gh, { recursive: true });

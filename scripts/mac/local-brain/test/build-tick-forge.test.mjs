@@ -90,13 +90,17 @@ test("forge(): bytes that differ from the pinned blob are refused, never run", (
 const region = (start, end) => { const a = SCRIPT.indexOf(start), b = SCRIPT.indexOf(end, a); assert.ok(a >= 0 && b > a, start); return SCRIPT.slice(a, b); };
 const TOOL_LOOP = region("for _tool in git gh node", "\ndone\n") + "\ndone\n";
 const LOAD_INFLIGHT = region("load_inflight() {", "\nload_inflight\n");
+// A PATH with no gh: the real tools the snippets use, plus a stub for every other tool the check names, so the result
+// depends only on gh and never on what the host happens to have installed (CI's smoke image has no pnpm).
 function noGhPath(root) {
   const bin = join(root, "nogh");
   mkdirSync(bin);
-  for (const tool of ["git", "node", "pnpm", "npm", "perl", "cat", "cut", "head", "tr", "rm", "mktemp"]) {
+  for (const tool of ["git", "cat", "cut", "head", "tr", "rm", "mktemp"]) {
     const found = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
-    if (found) symlinkSync(found, join(bin, tool));
+    assert.ok(found, `${tool} is needed by the fixture`);
+    symlinkSync(found, join(bin, tool));
   }
+  for (const tool of ["node", "pnpm", "npm", "perl", "claude"]) writeFileSync(join(bin, tool), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   return bin;
 }
 

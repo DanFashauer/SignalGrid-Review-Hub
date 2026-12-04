@@ -1,0 +1,505 @@
+#!/usr/bin/env node
+// forge.mjs — the one place the Mac scripts learn which forge `origin` is and, on
+// GitLab, talk to it. GitHub callers keep their existing `gh` code unchanged; this
+// module only tells them they are on GitHub. On GitLab it offers exactly the
+// operations the Mac scripts used `gh` for:
+//
+//   createDraft   open a draft MR for an already-pushed branch, then read it back
+//   openOrUpdate  look first; update the open MR for a head branch, else create a draft
+//   listOpen      every open MR (number, head branch, head sha, url, draft, title, body)
+//   findForHead   the open MR(s) for one head branch
+//   read          one MR by number
+//   comment       add one note to an MR
+//   close         close one MR (used only by the live proof; never by a tick)
+//
+// CLI (stdout is JSON, or the named text format; stderr is one line on failure):
+//   node scripts/lib/forge.mjs detect --origin <url>              # prints github|gitlab, exit 3 if neither
+//   node scripts/lib/forge.mjs list-open [--format json|inflight-tsv]
+//   node scripts/lib/forge.mjs find-head --branch <b> [--target <t>]
+//   node scripts/lib/forge.mjs read --number <n>
+//   node scripts/lib/forge.mjs create-draft --source <b> --sha <40-hex> --title <t> --body-file <f> [--target <t>]
+//   node scripts/lib/forge.mjs open-or-update --source <b> --sha <40-hex> --title <t> --body-file <f> [--target <t>]
+//   node scripts/lib/forge.mjs comment --number <n> --body-file <f>
+//   node scripts/lib/forge.mjs --self-test
+//
+// CREDENTIAL. Read at call time from env GITLAB_TOKEN or, when that is unset, from
+// ~/.config/signalgrid/gitlab-token (a regular file owned by this account, no group
+// or other permission bits, not a symlink). It is sent only as the PRIVATE-TOKEN
+// header of a request to the fixed API origin, never put in argv, a URL, a log line
+// or an error message.
+//
+// FAIL CLOSED. A missing token, any non-2xx status, an unparsable or oversized body,
+// a record from another project or a fork, a pagination header that does not prove
+// the last page, or a readback that does not match is an error. Nothing here turns
+// an error into "no open work".
+
+import { lstatSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { isMainModule } from "./is-main.mjs";
+
+export const GITHUB = Object.freeze({ kind: "github", slug: "DanFashauer/SignalGrid-Review-Hub" });
+export const GITLAB = Object.freeze({
+  kind: "gitlab",
+  path: "DanFashauer/signalgrid-review-hub",
+  projectId: 89699548,
+  api: "https://gitlab.com/api/v4/projects/89699548",
+  web: "https://gitlab.com/DanFashauer/signalgrid-review-hub",
+  base: "SignalGrid_Alpha",
+});
+
+const SHA = /^[0-9a-f]{40}$/;
+const MAX_BODY_BYTES = 8 << 20;
+const MAX_PAGES = 20;
+const PER_PAGE = 100;
+const GITLAB_ORIGIN = /^(?:git@gitlab\.com:|https:\/\/gitlab\.com\/)danfashauer\/signalgrid-review-hub(?:\.git)?$/i;
+const GITHUB_ORIGIN = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/github\.com\/)[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?(?:\.git)?\/*$/;
+export const GITLAB_MR_URL = /^https:\/\/gitlab\.com\/DanFashauer\/signalgrid-review-hub\/-\/merge_requests\/[1-9][0-9]*$/;
+
+export class ForgeError extends Error {
+  constructor(code, detail = "") {
+    super(detail ? `${code}: ${detail}` : code);
+    this.name = "ForgeError";
+    this.code = code;
+  }
+}
+const stop = (code, detail) => { throw new ForgeError(code, detail); };
+const need = (ok, code, detail) => { if (!ok) stop(code, detail); };
+
+/** "github" | "gitlab" | null, from an origin URL as `git remote get-url` prints it. */
+export function detectForge(url) {
+  const value = typeof url === "string" ? url.trim() : "";
+  if (GITLAB_ORIGIN.test(value)) return "gitlab";
+  if (GITHUB_ORIGIN.test(value)) return "github";
+  return null;
+}
+
+export function isCanonicalGitLabOrigin(url) {
+  return typeof url === "string" && GITLAB_ORIGIN.test(url);
+}
+
+export function validBranch(value) {
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(value)
+    && !value.startsWith("refs/") && !value.includes("..") && !value.includes("//") && !value.endsWith("/")
+    && value.split("/").every((p) => p && !p.startsWith(".") && !p.endsWith(".") && !p.endsWith(".lock"));
+}
+
+/**
+ * The token, read now. Env first; otherwise the private file. Throws on anything
+ * else. Never returns an empty or multi-line value, and never names the value.
+ */
+export function readGitLabToken({ env = process.env, home = homedir(), fs = { lstatSync, readFileSync }, uid = process.getuid?.() } = {}) {
+  const fromEnv = env.GITLAB_TOKEN;
+  if (typeof fromEnv === "string" && fromEnv.length) {
+    need(/^[A-Za-z0-9_.-]{20,255}$/.test(fromEnv), "token_malformed", "GITLAB_TOKEN is not a single token value");
+    return fromEnv;
+  }
+  const file = join(home, ".config", "signalgrid", "gitlab-token");
+  let st;
+  try { st = fs.lstatSync(file); } catch { stop("token_missing", "GITLAB_TOKEN is unset and ~/.config/signalgrid/gitlab-token is absent"); }
+  need(st.isFile() && !st.isSymbolicLink(), "token_file_unsafe", "token file is not a regular file");
+  need(uid === undefined || st.uid === uid, "token_file_unsafe", "token file is not owned by this account");
+  need((st.mode & 0o077) === 0, "token_file_unsafe", "token file must be mode 600 (no group/other bits)");
+  const raw = String(fs.readFileSync(file, "utf8")).replace(/\r?\n$/, "");
+  need(/^[A-Za-z0-9_.-]{20,255}$/.test(raw), "token_malformed", "token file does not hold a single token value");
+  return raw;
+}
+
+/** Default transport: Node's fetch, no redirects, bounded time. */
+export async function fetchTransport({ method, url, headers, body }) {
+  const response = await fetch(url, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(60_000) });
+  const text = await response.text();
+  return { status: response.status, url: response.url, headers: { get: (name) => response.headers.get(name) }, text };
+}
+
+function cleanMessage(text) {
+  try {
+    const value = JSON.parse(text);
+    const m = value?.message ?? value?.error;
+    const s = typeof m === "string" ? m : m ? JSON.stringify(m) : "";
+    return s.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 200);
+  } catch { return ""; }
+}
+
+/** GitLab client over an injected transport. `token` is a function so it is read at call time. */
+export function createGitLabForge({ transport = fetchTransport, token = () => readGitLabToken(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), readbackTries = 5 } = {}) {
+  async function call(method, path, { query, body, expect } = {}) {
+    const qs = query ? "?" + new URLSearchParams(query).toString() : "";
+    const url = `${GITLAB.api}${path}${qs}`;
+    const secret = token();
+    const headers = { "PRIVATE-TOKEN": secret, Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    let res;
+    try { res = await transport({ method, url, headers, body: body === undefined ? undefined : JSON.stringify(body) }); }
+    catch (e) { stop("transport_failed", `${method} ${path}: ${e?.name ?? "error"}`); }
+    need(res && Number.isInteger(res.status), "transport_failed", `${method} ${path}: no status`);
+    if (!(expect ?? [200]).includes(res.status)) {
+      const hint = cleanMessage(res.text).split(secret).join("[redacted]");
+      stop(res.status === 401 ? "unauthorized" : res.status === 403 ? "forbidden" : res.status === 404 ? "not_found" : "http_error",
+        `${method} ${path} returned HTTP ${res.status}${hint ? ` (${hint})` : ""}`);
+    }
+    need(typeof res.url !== "string" || res.url === "" || res.url === url, "unexpected_url", `${method} ${path}: response came from another URL`);
+    need(typeof res.text === "string" && Buffer.byteLength(res.text) <= MAX_BODY_BYTES, "bad_body", `${method} ${path}: body missing or too large`);
+    let value;
+    try { value = JSON.parse(res.text); } catch { stop("bad_body", `${method} ${path}: body is not JSON`); }
+    return { value, headers: res.headers };
+  }
+
+  function mr(raw) {
+    need(raw && typeof raw === "object" && !Array.isArray(raw), "bad_record", "merge request is not an object");
+    need(Number.isSafeInteger(raw.iid) && raw.iid > 0, "bad_record", "merge request iid");
+    need(raw.project_id === GITLAB.projectId && raw.target_project_id === GITLAB.projectId && raw.source_project_id === GITLAB.projectId,
+      "wrong_project", `merge request !${raw.iid} is not inside ${GITLAB.path} (or comes from a fork)`);
+    const url = `${GITLAB.web}/-/merge_requests/${raw.iid}`;
+    need(raw.web_url === url && GITLAB_MR_URL.test(url), "wrong_project", `merge request !${raw.iid} URL is not canonical`);
+    need(typeof raw.source_branch === "string" && typeof raw.target_branch === "string", "bad_record", "merge request branches");
+    need(raw.sha === null || (typeof raw.sha === "string" && SHA.test(raw.sha)), "bad_record", "merge request sha");
+    need(typeof raw.draft === "boolean" && typeof raw.state === "string" && typeof raw.title === "string", "bad_record", "merge request fields");
+    return { number: raw.iid, url, headBranch: raw.source_branch, headSha: raw.sha, baseBranch: raw.target_branch,
+      draft: raw.draft, state: raw.state, title: raw.title, body: typeof raw.description === "string" ? raw.description : "" };
+  }
+
+  /** Every page of a list endpoint; pagination must prove it reached the last page. */
+  async function pages(path, query) {
+    const out = [], seen = new Set();
+    for (let page = 1; ; page += 1) {
+      need(page <= MAX_PAGES, "pagination_uncertain", `${path}: more than ${MAX_PAGES} pages`);
+      const { value, headers } = await call("GET", path, { query: { ...query, per_page: String(PER_PAGE), page: String(page) } });
+      need(Array.isArray(value), "bad_body", `${path}: list body is not an array`);
+      const xPage = headers?.get?.("x-page"), next = headers?.get?.("x-next-page");
+      need(xPage === String(page) && typeof next === "string", "pagination_uncertain", `${path}: page ${page} lacks x-page/x-next-page`);
+      need(value.length <= PER_PAGE, "pagination_uncertain", `${path}: page ${page} is larger than requested`);
+      for (const row of value) {
+        const item = mr(row);
+        need(!seen.has(item.number), "pagination_uncertain", `${path}: !${item.number} appeared twice`);
+        seen.add(item.number);
+        out.push(item);
+      }
+      if (next === "") return out;
+      need(next === String(page + 1), "pagination_uncertain", `${path}: next page ${JSON.stringify(next)} after ${page}`);
+    }
+  }
+
+  async function read(number) {
+    need(Number.isSafeInteger(number) && number > 0, "bad_input", "merge request number");
+    const item = mr((await call("GET", `/merge_requests/${number}`)).value);
+    need(item.number === number, "readback_mismatch", `asked for !${number}, got !${item.number}`);
+    return item;
+  }
+
+  async function listOpen() {
+    const all = await pages("/merge_requests", { state: "opened", order_by: "created_at", sort: "asc" });
+    need(all.every((m) => m.state === "opened"), "bad_record", "an open-list row is not open");
+    return all;
+  }
+
+  async function findForHead(branch, { target } = {}) {
+    need(validBranch(branch) && (target === undefined || validBranch(target)), "bad_input", "branch name");
+    const rows = await pages("/merge_requests", { state: "opened", source_branch: branch, ...(target ? { target_branch: target } : {}) });
+    need(rows.every((m) => m.headBranch === branch && m.state === "opened" && (!target || m.baseBranch === target)), "bad_record", "server filter returned another branch");
+    return rows;
+  }
+
+  /** Read until GitLab has computed the head sha (it can lag creation briefly); a different sha is never retried. */
+  async function verifiedReadback(number, { source, target, sha, title }) {
+    for (let attempt = 1; ; attempt += 1) {
+      const item = await read(number);
+      need(item.headBranch === source && item.baseBranch === target, "readback_mismatch", `!${number} branches differ from the request`);
+      need(item.state === "opened" && item.draft === true, "readback_mismatch", `!${number} is not an open draft`);
+      if (title !== undefined) need(item.title === title, "readback_mismatch", `!${number} title differs`);
+      if (item.headSha === sha) return item;
+      need(item.headSha === null && attempt < readbackTries, "readback_mismatch", `!${number} head ${item.headSha ?? "unknown"} is not the pushed ${sha}`);
+      await sleep(2000);
+    }
+  }
+
+  function draftTitle(title) {
+    need(typeof title === "string" && title.trim().length > 0 && !/[\r\n\0]/.test(title) && title.length <= 255, "bad_input", "title");
+    return /^draft:\s/i.test(title) ? title : `Draft: ${title}`;
+  }
+  function checkRequest({ source, target, sha, body }) {
+    need(validBranch(source) && validBranch(target) && source !== target, "bad_input", "source/target branch");
+    need(![GITLAB.base, "main"].includes(source) && !/^(?:codex|queue-issuance|signalgrid-claim-slots)\//.test(source), "bad_input", "refusing a protected or foreign source branch");
+    need(typeof sha === "string" && SHA.test(sha), "bad_input", "head sha");
+    need(typeof body === "string" && !body.includes("\0") && Buffer.byteLength(body) < 1_000_000, "bad_input", "description");
+  }
+
+  /** Open a draft MR for an already-pushed branch. Refuses when one is already open (readback-only, no replay). */
+  async function createDraft({ source, target = GITLAB.base, sha, title, body = "" }) {
+    checkRequest({ source, target, sha, body });
+    const t = draftTitle(title);
+    const existing = await findForHead(source, { target });
+    need(existing.length === 0, "already_open", `an open merge request already exists for ${source}: ${existing.map((m) => m.url).join(" ")}`);
+    const created = mr((await call("POST", "/merge_requests", { body: { source_branch: source, target_branch: target, title: t, description: body, remove_source_branch: false }, expect: [201] })).value);
+    return verifiedReadback(created.number, { source, target, sha, title: t });
+  }
+
+  /** gh-pr.mjs semantics: look first; update title/body of the one open MR, else create a draft. */
+  async function openOrUpdate({ source, target = GITLAB.base, sha, title, body = "" }) {
+    checkRequest({ source, target, sha, body });
+    const t = draftTitle(title);
+    const existing = await findForHead(source, { target });
+    need(existing.length <= 1, "ambiguous", `${existing.length} open merge requests for ${source}`);
+    if (existing.length === 0) return { verb: "opened", mr: await createDraft({ source, target, sha, title, body }) };
+    const n = existing[0].number;
+    const updated = mr((await call("PUT", `/merge_requests/${n}`, { body: { title: t, description: body } })).value);
+    need(updated.number === n, "readback_mismatch", "update answered for another merge request");
+    return { verb: `updated !${n}`, mr: await verifiedReadback(n, { source, target, sha, title: t }) };
+  }
+
+  async function comment(number, body) {
+    need(Number.isSafeInteger(number) && number > 0, "bad_input", "merge request number");
+    need(typeof body === "string" && body.trim().length > 0 && Buffer.byteLength(body) < 1_000_000, "bad_input", "comment body");
+    const { value } = await call("POST", `/merge_requests/${number}/notes`, { body: { body }, expect: [201] });
+    need(value && Number.isSafeInteger(value.id) && value.id > 0 && value.body === body
+      && (value.noteable_iid === undefined || value.noteable_iid === number), "readback_mismatch", "note was not recorded as sent");
+    return { id: value.id, number };
+  }
+
+  async function close(number) {
+    need(Number.isSafeInteger(number) && number > 0, "bad_input", "merge request number");
+    mr((await call("PUT", `/merge_requests/${number}`, { body: { state_event: "close" } })).value);
+    const after = await read(number);
+    need(after.state === "closed", "readback_mismatch", `!${number} is ${after.state} after close`);
+    return after;
+  }
+
+  return { createDraft, openOrUpdate, listOpen, findForHead, read, comment, close };
+}
+
+/** build-tick's in-flight lines: head<TAB>title<TAB>body, whitespace collapsed (same shape as its gh --jq). */
+export function inflightTsv(rows) {
+  const flat = (s) => String(s ?? "").replace(/\s+/g, " ");
+  return rows.map((m) => `${m.headBranch}\t${flat(m.title)}\t${flat(m.body)}`).join("\n");
+}
+
+// ── self-test: a fake transport, no network ──────────────────────────────────
+export async function selfTest() {
+  const checks = [];
+  const t = (name, ok) => checks.push([name, !!ok]);
+  const throwsCode = async (fn, code) => { try { await fn(); return false; } catch (e) { return e instanceof ForgeError && e.code === code; } };
+  const SHA1 = "a".repeat(40), SHA2 = "b".repeat(40), TOKEN = "glpat-SELFTESTSELFTESTSELFTEST";
+  const row = (iid, extra = {}) => ({ iid, project_id: GITLAB.projectId, source_project_id: GITLAB.projectId, target_project_id: GITLAB.projectId,
+    web_url: `${GITLAB.web}/-/merge_requests/${iid}`, source_branch: `claude/b${iid}`, target_branch: GITLAB.base, sha: SHA1,
+    draft: true, state: "opened", title: `Draft: t${iid}`, description: `body\n${iid}`, ...extra });
+  const hdr = (h) => ({ get: (n) => (n in h ? h[n] : null) });
+  function fake(routes) {
+    const calls = [];
+    const transport = async (req) => {
+      calls.push(req);
+      for (const [match, reply] of routes) {
+        if (match(req)) {
+          const r = typeof reply === "function" ? reply(req) : reply;
+          return { status: r.status ?? 200, url: req.url, headers: hdr(r.headers ?? { "x-page": new URL(req.url).searchParams.get("page") ?? "1", "x-next-page": "" }), text: r.text ?? JSON.stringify(r.json) };
+        }
+      }
+      return { status: 599, url: req.url, headers: hdr({}), text: "{}" };
+    };
+    return { calls, forge: createGitLabForge({ transport, token: () => TOKEN, sleep: async () => {} }) };
+  }
+  const is = (method, frag) => (req) => req.method === method && req.url.includes(frag);
+
+  // detection
+  t("detect: gitlab ssh", detectForge("git@gitlab.com:DanFashauer/signalgrid-review-hub.git") === "gitlab");
+  t("detect: gitlab https, mixed case, no .git", detectForge("https://gitlab.com/danfashauer/SignalGrid-Review-Hub") === "gitlab");
+  t("detect: github ssh", detectForge("git@github.com:DanFashauer/SignalGrid-Review-Hub.git") === "github");
+  t("detect: other gitlab project is neither", detectForge("git@gitlab.com:someone/signalgrid-review-hub.git") === null);
+  t("detect: lookalike host is neither", detectForge("https://gitlab.com.evil.example/DanFashauer/signalgrid-review-hub.git") === null);
+  t("detect: token-bearing https URL is neither", detectForge("https://oauth2:x@gitlab.com/DanFashauer/signalgrid-review-hub.git") === null);
+
+  // token
+  const fsOf = (st, content) => ({ lstatSync: () => { if (!st) throw new Error("ENOENT"); return st; }, readFileSync: () => content });
+  const st = (mode, extra = {}) => ({ isFile: () => true, isSymbolicLink: () => false, uid: 501, mode, ...extra });
+  t("token: env wins", readGitLabToken({ env: { GITLAB_TOKEN: TOKEN }, fs: fsOf(null) }) === TOKEN);
+  t("token: file 600 accepted", readGitLabToken({ env: {}, home: "/h", uid: 501, fs: fsOf(st(0o100600), TOKEN + "\n") }) === TOKEN);
+  t("token: file 644 refused", await throwsCode(() => readGitLabToken({ env: {}, home: "/h", uid: 501, fs: fsOf(st(0o100644), TOKEN) }), "token_file_unsafe"));
+  t("token: other owner refused", await throwsCode(() => readGitLabToken({ env: {}, home: "/h", uid: 502, fs: fsOf(st(0o100600), TOKEN) }), "token_file_unsafe"));
+  t("token: symlink refused", await throwsCode(() => readGitLabToken({ env: {}, home: "/h", uid: 501, fs: fsOf(st(0o120600, { isFile: () => false, isSymbolicLink: () => true }), TOKEN) }), "token_file_unsafe"));
+  t("token: missing refused", await throwsCode(() => readGitLabToken({ env: {}, home: "/h", fs: fsOf(null) }), "token_missing"));
+  t("token: two lines refused", await throwsCode(() => readGitLabToken({ env: {}, home: "/h", uid: 501, fs: fsOf(st(0o100600), TOKEN + "\nmore") }), "token_malformed"));
+
+  // list: success, header use, no token in URL
+  {
+    const { calls, forge } = fake([[is("GET", "/merge_requests?"), { json: [row(1), row(2, { draft: false })] }]]);
+    const rows = await forge.listOpen();
+    t("list: two rows", rows.length === 2 && rows[1].draft === false && rows[0].url.endsWith("/merge_requests/1"));
+    t("list: token only in PRIVATE-TOKEN header", calls.every((c) => c.headers["PRIVATE-TOKEN"] === TOKEN && !c.url.includes(TOKEN)));
+    t("list: inflight tsv collapses whitespace", inflightTsv(rows).split("\n")[0] === "claude/b1\tDraft: t1\tbody 1");
+  }
+  // pagination
+  {
+    const { forge } = fake([[is("GET", "/merge_requests?"), (req) => {
+      const p = new URL(req.url).searchParams.get("page");
+      return p === "1" ? { json: [row(1)], headers: { "x-page": "1", "x-next-page": "2" } } : { json: [row(2)], headers: { "x-page": "2", "x-next-page": "" } };
+    }]]);
+    t("pagination: follows x-next-page", (await forge.listOpen()).map((m) => m.number).join() === "1,2");
+  }
+  for (const [name, headers] of [["missing x-next-page", { "x-page": "1" }], ["wrong x-page", { "x-page": "2", "x-next-page": "" }], ["skipping next page", { "x-page": "1", "x-next-page": "5" }]]) {
+    const { forge } = fake([[is("GET", "/merge_requests?"), { json: [row(1)], headers }]]);
+    t(`pagination: ${name} is uncertain, not empty`, await throwsCode(() => forge.listOpen(), "pagination_uncertain"));
+  }
+  {
+    const { forge } = fake([[is("GET", "/merge_requests?"), (req) => ({ json: [row(1)], headers: { "x-page": new URL(req.url).searchParams.get("page"), "x-next-page": String(Number(new URL(req.url).searchParams.get("page")) + 1) } })]]);
+    t("pagination: duplicate row across pages refused", await throwsCode(() => forge.listOpen(), "pagination_uncertain"));
+  }
+  // HTTP failures
+  for (const [status, code] of [[401, "unauthorized"], [403, "forbidden"], [404, "not_found"], [500, "http_error"]]) {
+    const { forge } = fake([[() => true, { status, json: { message: `${status} x` } }]]);
+    t(`list: HTTP ${status} is ${code}`, await throwsCode(() => forge.listOpen(), code));
+  }
+  {
+    const { forge } = fake([[() => true, { text: '[{"iid":1,' }]]);
+    t("list: truncated JSON refused", await throwsCode(() => forge.listOpen(), "bad_body"));
+  }
+  {
+    const { forge } = fake([[() => true, { json: { message: "x" } }]]);
+    t("list: object instead of array refused", await throwsCode(() => forge.listOpen(), "bad_body"));
+  }
+  {
+    const { forge } = fake([[() => true, { json: [row(1, { project_id: 1 })] }]]);
+    t("list: wrong project refused", await throwsCode(() => forge.listOpen(), "wrong_project"));
+  }
+  {
+    const { forge } = fake([[() => true, { json: [row(1, { source_project_id: 42 })] }]]);
+    t("list: fork MR refused", await throwsCode(() => forge.listOpen(), "wrong_project"));
+  }
+  {
+    const { forge } = fake([[() => true, { json: [row(1, { web_url: "https://gitlab.com/other/x/-/merge_requests/1" })] }]]);
+    t("list: non-canonical URL refused", await throwsCode(() => forge.listOpen(), "wrong_project"));
+  }
+  {
+    const forge = createGitLabForge({ transport: async () => { throw new Error("ECONNRESET"); }, token: () => TOKEN });
+    t("list: transport failure is an error", await throwsCode(() => forge.listOpen(), "transport_failed"));
+  }
+  {
+    const forge = createGitLabForge({ transport: async () => ({ status: 200, headers: hdr({}), text: "[]" }), token: () => readGitLabToken({ env: {}, home: "/nonexistent-selftest" }) });
+    t("list: missing token stops before any request", await throwsCode(() => forge.listOpen(), "token_missing"));
+  }
+  // find + read
+  {
+    const { forge } = fake([[is("GET", "source_branch=claude%2Fb1"), { json: [row(1)] }], [is("GET", "/merge_requests/1"), { json: row(1) }]]);
+    t("find: one row for head", (await forge.findForHead("claude/b1")).length === 1);
+    t("read: one MR", (await forge.read(1)).headSha === SHA1);
+  }
+  {
+    const { forge } = fake([[is("GET", "source_branch="), { json: [row(7)] }]]);
+    t("find: server returning another branch refused", await throwsCode(() => forge.findForHead("claude/b1"), "bad_record"));
+  }
+  {
+    const { forge } = fake([[is("GET", "/merge_requests/3"), { json: row(4) }]]);
+    t("read: other iid refused", await throwsCode(() => forge.read(3), "readback_mismatch"));
+  }
+  // create
+  const createRoutes = (readSha, extra = {}) => [
+    [is("GET", "source_branch="), { json: [] }],
+    [is("POST", "/merge_requests"), (req) => { const b = JSON.parse(req.body); return { status: 201, json: row(9, { source_branch: b.source_branch, title: b.title, sha: null }) }; }],
+    [is("GET", "/merge_requests/9"), { json: row(9, { source_branch: "claude/x", title: "Draft: hello", sha: readSha, ...extra }) }],
+  ];
+  {
+    const { calls, forge } = fake(createRoutes(SHA1));
+    const m = await forge.createDraft({ source: "claude/x", sha: SHA1, title: "hello", body: "b" });
+    const post = calls.find((c) => c.method === "POST");
+    t("create: draft prefix, target Alpha, verified readback", m.number === 9 && m.draft && JSON.parse(post.body).title === "Draft: hello" && JSON.parse(post.body).target_branch === GITLAB.base);
+    t("create: URL is canonical", GITLAB_MR_URL.test(m.url));
+  }
+  {
+    const { forge } = fake(createRoutes(SHA2));
+    t("create: sha mismatch on readback refused", await throwsCode(() => forge.createDraft({ source: "claude/x", sha: SHA1, title: "hello" }), "readback_mismatch"));
+  }
+  {
+    const { forge } = fake(createRoutes(null));
+    t("create: sha never computed refused after bounded retries", await throwsCode(() => forge.createDraft({ source: "claude/x", sha: SHA1, title: "hello" }), "readback_mismatch"));
+  }
+  {
+    const { forge } = fake(createRoutes(SHA1, { draft: false }));
+    t("create: non-draft readback refused", await throwsCode(() => forge.createDraft({ source: "claude/x", sha: SHA1, title: "hello" }), "readback_mismatch"));
+  }
+  {
+    const { forge } = fake([[is("GET", "source_branch="), { json: [row(5, { source_branch: "claude/x" })] }]]);
+    t("create: already open refuses (no replay)", await throwsCode(() => forge.createDraft({ source: "claude/x", sha: SHA1, title: "hello" }), "already_open"));
+  }
+  {
+    const { forge } = fake([[is("GET", "source_branch="), { json: [] }], [is("POST", "/merge_requests"), { status: 409, json: { message: ["Another open merge request already exists"] } }]]);
+    t("create: HTTP 409 refused", await throwsCode(() => forge.createDraft({ source: "claude/x", sha: SHA1, title: "hello" }), "http_error"));
+  }
+  for (const source of ["SignalGrid_Alpha", "main", "codex/x", "queue-issuance/y", "../x"]) {
+    const { calls, forge } = fake([]);
+    t(`create: source ${source} refused before any request`, await throwsCode(() => forge.createDraft({ source, sha: SHA1, title: "x" }), "bad_input") && calls.length === 0);
+  }
+  // open-or-update
+  {
+    const { calls, forge } = fake([[is("GET", "source_branch="), { json: [row(5, { source_branch: "claude/x" })] }],
+      [is("PUT", "/merge_requests/5"), { json: row(5, { source_branch: "claude/x", title: "Draft: new" }) }],
+      [is("GET", "/merge_requests/5"), { json: row(5, { source_branch: "claude/x", title: "Draft: new" }) }]]);
+    const r = await forge.openOrUpdate({ source: "claude/x", sha: SHA1, title: "new", body: "b2" });
+    t("open-or-update: updates the existing MR", r.verb === "updated !5" && calls.some((c) => c.method === "PUT") && !calls.some((c) => c.method === "POST"));
+  }
+  // comment + close
+  {
+    const { forge } = fake([[is("POST", "/notes"), (req) => ({ status: 201, json: { id: 77, body: JSON.parse(req.body).body, noteable_iid: 5 } })]]);
+    t("comment: recorded", (await forge.comment(5, "hi")).id === 77);
+  }
+  {
+    const { forge } = fake([[is("POST", "/notes"), { status: 201, json: { id: 77, body: "other" } }]]);
+    t("comment: altered body refused", await throwsCode(() => forge.comment(5, "hi"), "readback_mismatch"));
+  }
+  {
+    const { forge } = fake([[is("PUT", "/merge_requests/5"), { json: row(5, { state: "closed" }) }], [is("GET", "/merge_requests/5"), { json: row(5, { state: "closed" }) }]]);
+    t("close: verified closed", (await forge.close(5)).state === "closed");
+  }
+  // errors never carry the token
+  {
+    const { forge } = fake([[() => true, { status: 401, json: { message: `bad ${TOKEN}` } }]]);
+    let msg = "";
+    try { await forge.listOpen(); } catch (e) { msg = e.message; }
+    t("errors: a server echo of the token is scrubbed from the message", msg.includes("HTTP 401") && !msg.includes(TOKEN));
+  }
+
+  const failed = checks.filter(([, ok]) => !ok);
+  for (const [n, ok] of checks) console.log(`  ${ok ? "ok" : "FAIL"} — ${n}`);
+  console.log(`\nforge self-test ${failed.length === 0 ? "passed" : "FAILED"} (${checks.length - failed.length}/${checks.length})`);
+  return failed.length === 0 ? 0 : 1;
+}
+
+// ── CLI ──────────────────────────────────────────────────────────────────────
+async function main(argv) {
+  const val = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
+  const op = argv[0];
+  if (op === "--self-test") return selfTest();
+  if (op === "detect") {
+    const kind = detectForge(val("--origin"));
+    if (!kind) { console.error("forge: origin is neither the canonical GitHub nor the canonical GitLab repository"); return 3; }
+    console.log(kind);
+    return 0;
+  }
+  const forge = createGitLabForge();
+  const num = () => { const n = Number(val("--number")); if (!Number.isSafeInteger(n) || n <= 0 || String(n) !== val("--number")) throw new ForgeError("bad_input", "--number"); return n; };
+  const body = () => { const f = val("--body-file"); if (!f) throw new ForgeError("bad_input", "--body-file is required"); return readFileSync(f, "utf8"); };
+  const req = () => ({ source: val("--source"), target: val("--target") ?? GITLAB.base, sha: val("--sha"), title: val("--title"), body: body() });
+  let out;
+  if (op === "list-open") {
+    const rows = await forge.listOpen();
+    if (val("--format") === "inflight-tsv") { const s = inflightTsv(rows); if (s) console.log(s); return 0; }
+    out = rows;
+  } else if (op === "find-head") out = await forge.findForHead(val("--branch"), { target: val("--target") });
+  else if (op === "read") out = await forge.read(num());
+  else if (op === "create-draft") out = await forge.createDraft(req());
+  else if (op === "open-or-update") out = await forge.openOrUpdate(req());
+  else if (op === "comment") out = await forge.comment(num(), body());
+  else { console.error("usage: forge.mjs detect|list-open|find-head|read|create-draft|open-or-update|comment|--self-test"); return 2; }
+  console.log(JSON.stringify(out));
+  return 0;
+}
+
+if (isMainModule(process.argv[1], import.meta.url)) {
+  let code;
+  try { code = await main(process.argv.slice(2)); }
+  catch (e) {
+    const token = process.env.GITLAB_TOKEN;
+    let msg = e instanceof ForgeError ? e.message : `unexpected ${e?.name ?? "error"}`;
+    if (token) msg = msg.split(token).join("[redacted]");
+    console.error(`forge: ${msg}`);
+    code = 1;
+  }
+  process.exit(code);
+}

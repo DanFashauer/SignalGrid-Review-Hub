@@ -25,7 +25,8 @@
 // never changes the gates that judge it through this route.
 //
 // Publication screening is separate from full final-head validation and landing.
-// --publish uses ordinary Git hooks/network and the existing authenticated gh.
+// --publish uses ordinary Git hooks/network and the account's existing SSH key. GitLab is the forge: one
+// push publishes the branch and opens its merge request, and the request is read back from Git refs.
 
 import { spawnSync } from "node:child_process";
 import { accessSync, copyFileSync, existsSync, symlinkSync, linkSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync, chmodSync, fchmodSync, mkdirSync, lstatSync, readdirSync, openSync, closeSync, fstatSync, fsyncSync, constants, realpathSync } from "node:fs";
@@ -45,7 +46,7 @@ const ACCOUNT_HOME = userInfo().homedir;
 const GIT_BINARY = process.platform === "darwin" ? "/Applications/Xcode.app/Contents/Developer/usr/bin/git" : "/usr/bin/git";
 const TOOL_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 const DEFAULT_DB = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "autonomy.sqlite3");
-const DENY = [/^AGENTS\.md$/, /^CLAUDE\.md$/, /^docs\/DECISION_RECORDS\.md$/, /^\.github\//, /^docs\/PURPOSE\.md$/, /^artifacts\/agent-heartbeats\//];
+const DENY = [/^AGENTS\.md$/, /^CLAUDE\.md$/, /^docs\/DECISION_RECORDS\.md$/, /^\.github\//, /^\.gitlab-ci\.yml$/, /^\.gitlab\//, /^docs\/PURPOSE\.md$/, /^artifacts\/agent-heartbeats\//];
 const PRIVATE = /[/\\](?:users|home)[/\\]|[a-z]:[/\\]users[/\\]|(?:\$\{?home\}?|%userprofile%|~)[/\\]|library[/\\]mobile\s+documents|icloud~md~obsidian|SignalGrid-Local-AI|brain-state|brain-worktrees|[/\\]private[/\\]|[/\\]var[/\\]folders[/\\]/i;
 const PRIVATE_MARKUP = /\.obsidian(?:[/\\]|$)|\[\[[^\]\[\r\n]{1,240}\]\]|%%/i;
 // PRIVATE_MARKUP stays whole for every path name, title, body, commit and any file whose type is not
@@ -98,6 +99,23 @@ let SELF_TEST_SCANNER = null;
 
 class Refusal extends Error {}
 const refuse = (m) => { throw new Refusal(m); };
+// The one publication destination and the only merge-request address this publisher will report.
+export const CANONICAL_REMOTE = "git@gitlab.com:DanFashauer/signalgrid-review-hub.git";
+export const MERGE_REQUEST_BASE = "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/";
+// GitLab opens the merge request from push options. A value cannot hold a line break, so each one is
+// written with the \n escape GitLab documents; text that already holds a backslash is refused, not guessed.
+export function pushOptionValue(text) {
+  if (typeof text !== "string" || !text || /[\\\r\0]/.test(text)) refuse("publication text cannot be carried as a push option");
+  return text.replace(/\n/g, "\\n");
+}
+// The merge request GitLab opened for this exact commit, from Git refs alone: exactly one
+// refs/merge-requests/<n>/head must point at the published head. None, or more than one, is unknown.
+export function mergeRequestFor(listing, head) {
+  const found = String(listing).split("\n").map((line) => line.trim().split(/\s+/))
+    .filter((parts) => parts.length === 2 && parts[0] === head)
+    .map((parts) => /^refs\/merge-requests\/([1-9][0-9]{0,9})\/head$/.exec(parts[1])?.[1]).filter(Boolean);
+  return found.length === 1 ? MERGE_REQUEST_BASE + found[0] : null;
+}
 // A reason that is safe to name to an operator: only ever built from a literal in this file, never from an
 // underlying system error. Anything that is not one of these is reported without its message.
 class FixedReason extends Error {}
@@ -136,10 +154,10 @@ function gitEnv(extra = {}) {
   // Pass data and ordinary account credentials, not the caller's executable
   // startup/configuration channels (shell functions, Bash/Node preloads, package
   // manager overrides, dynamic-loader controls, Git helpers or proxy routing).
-  // The existing account SSH agent/key and GitHub credentials remain available;
+  // The existing account SSH agent/key remains available;
   // this changes only these child processes, never global configuration.
   const env = {};
-  for (const key of ["SSH_AUTH_SOCK", "SSH_AGENT_PID", "GH_TOKEN", "GITHUB_TOKEN", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "TMPDIR", "TMP", "TEMP", "__CF_USER_TEXT_ENCODING", "SYSTEMROOT", "WINDIR"]) {
+  for (const key of ["SSH_AUTH_SOCK", "SSH_AGENT_PID", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "TMPDIR", "TMP", "TEMP", "__CF_USER_TEXT_ENCODING", "SYSTEMROOT", "WINDIR"]) {
     const value = process.env[key];
     if (typeof value === "string" && !/^\(\)\s*\{/.test(value)) env[key] = value;
   }
@@ -148,12 +166,6 @@ function gitEnv(extra = {}) {
   return { ...env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, ".config"),
     PATH: SELF_TEST_SCANNER?.toolPath ?? TOOL_PATH, ...extra,
     SSH_ASKPASS_REQUIRE: "never", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" };
-}
-function ghEnv() {
-  const env = gitEnv();
-  for (const key of Object.keys(env)) if (key.startsWith("GH_") && key !== "GH_TOKEN") delete env[key];
-  return { ...env, GH_HOST: "github.com", GH_REPO: "github.com/DanFashauer/SignalGrid-Review-Hub",
-    GH_CONFIG_DIR: join(env.HOME, ".config", "gh"), GH_PROMPT_DISABLED: "1" };
 }
 function requireHookDependencies() {
   // The approved hook exits zero when pnpm is missing. Presence of the hook
@@ -1005,7 +1017,7 @@ function ordinaryHooks(wt, repo) {
   // --all includes inherited pushurls and the fallback URL list. Requiring one
   // exact destination also avoids publishing the same attempt multiple times.
   for (const args of [["remote", "get-url", "--all", "origin"], ["remote", "get-url", "--push", "--all", "origin"]]) {
-    if (gitOk(repo, args).trim() !== "git@github.com:DanFashauer/SignalGrid-Review-Hub.git") refuse("publication remote is not the existing canonical SSH repository");
+    if (gitOk(repo, args).trim() !== CANONICAL_REMOTE) refuse("publication remote is not the existing canonical SSH repository");
   }
   const hook = gitOk(wt, ["config", "--get", "core.hooksPath"]).trim();
   const common = gitOk(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
@@ -1263,15 +1275,19 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
     }
 
     if (requirePrivacyClearance(privacyRequest).sha256 !== privacy.sha256) refuse("privacy clearance changed before push");
-    gitOk(wt, [...ordinaryHooks(wt, repo), "push", "-q", "origin", `${publishedHead}:refs/heads/${branch}`]);
+    gitOk(wt, [...ordinaryHooks(wt, repo), "push", "-q",
+      "-o", "merge_request.create", "-o", `merge_request.target=${BASE}`,
+      "-o", `merge_request.title=${pushOptionValue(prTitle)}`, "-o", `merge_request.description=${pushOptionValue(body)}`,
+      "origin", `${publishedHead}:refs/heads/${branch}`]);
     const actualRemote = gitOk(repo, ["ls-remote", "origin", `refs/heads/${branch}`]).trim().split(/\s+/);
     if (actualRemote.length !== 2 || actualRemote[0] !== publishedHead || actualRemote[1] !== `refs/heads/${branch}`) refuse("pushed branch identity is unknown; exact readback required, no replay");
-    const bf = join(scratch, "body.md");
-    writeFileSync(bf, body);
-    const gh = spawnSync("gh", ["pr", "create", "--repo", "github.com/DanFashauer/SignalGrid-Review-Hub", "--base", BASE, "--head", branch, "--title", prTitle, "--body-file", bf], { cwd: repo, encoding: "utf8", env: ghEnv(), timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1 << 20 });
-    if (gh.status !== 0) throw new Error(`pushed ${branch}, but gh pr create failed: ${(gh.stderr || gh.error?.message || "").trim()}`);
-    const prUrl = gh.stdout.trim();
-    if (!/^https:\/\/github\.com\/DanFashauer\/SignalGrid-Review-Hub\/pull\/[1-9][0-9]*$/.test(prUrl)) refuse("created PR URL is outside the canonical repository; exact readback required, no replay");
+    // The request ref can trail the push by a moment; read it a few times, never push again.
+    let prUrl = null;
+    for (let attempt = 0; attempt < 5 && !prUrl; attempt++) {
+      if (attempt) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+      prUrl = mergeRequestFor(gitOk(repo, ["ls-remote", "origin", "refs/merge-requests/*/head"]), publishedHead);
+    }
+    if (!prUrl) refuse("pushed branch has no single merge request; exact readback required, no replay");
     const facts = { format: "signalgrid-publication-facts/v1", job, branch, base: BASE, replayBase, publishedHead, publishedTree, files: artifact.files, pushed: true, prUrl };
     log(prUrl);
     log(FACTS_MARKER + JSON.stringify(facts));
@@ -2063,6 +2079,7 @@ process.exit(finding ? 2 : 0);
     }
     const origin = join(root, "origin.git"), repo = join(root, "repo"), seed = join(root, "seed");
     scratchGitOk(root, ["init", "-q", "--bare", origin]);
+    scratchGitOk(origin, ["config", "receive.advertisePushOptions", "true"]); // GitLab accepts push options; so does the fixture.
     scratchGitOk(root, ["init", "-q", "-b", BASE, seed]);
     mkdirSync(join(seed, "docs"));
     writeFileSync(join(seed, "docs/x.md"), "one\ntwo\nthree\n");
@@ -2379,7 +2396,7 @@ process.exit(finding ? 2 : 0);
     mkdirSync(join(canonical, ".githooks"));
     writeFileSync(join(canonical, ".githooks/pre-push"), readFileSync(join(REPO, ".githooks/pre-push")), { mode: 0o700 });
     scratchGitOk(canonical, ["config", "core.hooksPath", join(canonical, ".githooks")]);
-    scratchGitOk(canonical, ["remote", "set-url", "origin", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
+    scratchGitOk(canonical, ["remote", "set-url", "origin", CANONICAL_REMOTE]);
     mkdirSync(sshHome, { mode: 0o700 });
     writeFileSync(sshProgram, `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(sshMarker)}, "executed"); process.exit(1);\n`, { mode: 0o500 });
     writeFileSync(join(sshHome, ".gitconfig"), `[core]\n  sshCommand = ${JSON.stringify(sshProgram)}\n`);
@@ -2446,22 +2463,22 @@ process.exit(finding ? 2 : 0);
         try { ordinaryHooks(canonical, canonical); return false; }
         catch (e) { if (!(e instanceof Refusal)) throw e; return true; }
       };
-      scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
+      scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", CANONICAL_REMOTE]);
       scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", "ssh://synthetic.invalid/other/project.git"]);
       check("(security) every configured push URL must be canonical", refusedOrigin());
       scratchGitOk(canonical, ["config", "--unset-all", "remote.origin.pushurl"]);
       scratchGitOk(canonical, ["config", "--add", "remote.origin.url", "ssh://synthetic.invalid/other/project.git"]);
       check("(security) fallback push URL inventory cannot hide a second destination", refusedOrigin());
       scratchGitOk(canonical, ["config", "--unset-all", "remote.origin.url"]);
-      scratchGitOk(canonical, ["config", "remote.origin.url", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
-      GIT_EXTRA = ["-c", "remote.origin.pushurl=git@github.com:DanFashauer/SignalGrid-Review-Hub.git", "-c", "remote.origin.pushurl=ssh://synthetic.invalid/other/project.git"];
+      scratchGitOk(canonical, ["config", "remote.origin.url", CANONICAL_REMOTE]);
+      GIT_EXTRA = ["-c", "remote.origin.pushurl=" + CANONICAL_REMOTE, "-c", "remote.origin.pushurl=ssh://synthetic.invalid/other/project.git"];
       check("(security) inherited effective push URLs cannot add a foreign destination", refusedOrigin());
       GIT_EXTRA = [];
       const altered = brain("altered-approved-hook-fixture", () => {});
       mkdirSync(join(altered, ".githooks"));
       writeFileSync(join(altered, ".githooks/pre-push"), Buffer.concat([hookBytes, Buffer.from("\n# Synthetic altered hook.\n")]), { flag: "wx", mode: 0o700 });
       scratchGitOk(altered, ["config", "core.hooksPath", join(altered, ".githooks")]);
-      scratchGitOk(altered, ["remote", "set-url", "origin", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
+      scratchGitOk(altered, ["remote", "set-url", "origin", CANONICAL_REMOTE]);
       let alteredRefused = false;
       try { ordinaryHooks(altered, altered); }
       catch (e) { if (!(e instanceof Refusal)) throw e; alteredRefused = e.message === "ordinary pre-push hook source changed"; }
@@ -2594,24 +2611,21 @@ fs.unlinkSync("synthetic-history-secret.txt"); git("add","-u","--","synthetic-hi
       const lr = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--list-review", "--not-before", "2026-11-06T16:40:00Z", "--db", db], { encoding: "utf8", timeout: 30000 });
       check("(list-review) stderr names a job and a reason but never a path", lr.status === 0 && lr.stderr.includes("withheld ") && !lr.stderr.includes(root) && !lr.stderr.includes(tmpdir()) && !/(?:^|[\s'"(])(?:\/|~\/|\.\.?\/)[^\s]*\//.test(lr.stderr.replace(/withheld [A-Za-z0-9_-]+: /g, "")));
     }
-    // (6) publish with a stubbed gh
-    const bin = join(root, "bin"), ghLog = join(root, "gh.log"), ghBody = join(root, "actual-gh-body.md"), ghContext = join(root, "gh-context.json"), ghReply = join(root, "gh-reply.txt");
+    // (6) publish against a stubbed forge: the fixture remote records the push options it was sent and,
+    // like GitLab, opens one merge-request ref for a brain branch pushed with merge_request.create.
+    const bin = join(root, "bin"), forgeLog = join(root, "forge.log");
     mkdirSync(bin);
-    writeFileSync(ghReply, "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/999999\n");
-    writeFileSync(join(bin, "gh"), `#!${process.execPath}
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(ghLog)}, args.join(" ") + "\\n");
-fs.writeFileSync(${JSON.stringify(ghContext)}, JSON.stringify(Object.fromEntries(["GH_HOST","GH_REPO","GH_CONFIG_DIR"].map(k=>[k,process.env[k]??null]))));
-const at = args.indexOf("--body-file");
-if (at < 0 || !args[at + 1]) process.exit(2);
-fs.copyFileSync(args[at + 1], ${JSON.stringify(ghBody)});
-console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
-`);
-    chmodSync(join(bin, "gh"), 0o755);
+    const forgeHook = `#!${process.execPath}
+const fs = require("node:fs"), cp = require("node:child_process");
+const opts = []; for (let i = 0; i < Number(process.env.GIT_PUSH_OPTION_COUNT || 0); i++) opts.push(process.env["GIT_PUSH_OPTION_" + i]);
+const lines = fs.readFileSync(0, "utf8").trim().split("\\n").filter(Boolean);
+const seen = fs.existsSync(${JSON.stringify(forgeLog)}) ? fs.readFileSync(${JSON.stringify(forgeLog)}, "utf8").trim().split("\\n").filter(Boolean).length : 0;
+fs.appendFileSync(${JSON.stringify(forgeLog)}, JSON.stringify({ opts, lines }) + "\\n");
+if (!opts.includes("merge_request.create")) process.exit(0);
+for (const line of lines) { const [, sha, ref] = line.split(" "); if (ref.startsWith("refs/heads/brain/job-")) cp.execFileSync(${JSON.stringify(GIT_BINARY)}, ["update-ref", "refs/merge-requests/" + (901 + seen) + "/head", sha]); }
+`;
     process.env.PATH = `${bin}:${process.env.PATH}`;
     scannerFixture.toolPath = bin + ":" + trustedHookBin + ":" + TOOL_PATH; // Fixture only; production has no override.
-    const ghCalls = () => (existsSync(ghLog) ? readFileSync(ghLog, "utf8").trim().split("\n").filter(Boolean) : []);
     // Exercise an ordinary pre-push hook against the bare fixture remote. Like
     // the repository's pnpm hook, it can load a root package-manager control.
     const publishHooks = join(root, "ordinary-publish-hooks");
@@ -2620,35 +2634,31 @@ console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
     writeFileSync(join(publishHooks, "pre-push"), `#!${process.execPath}\n` +
       `const fs=require("node:fs"); fs.appendFileSync(${JSON.stringify(hookMarker)},"hook\\n"); if(fs.existsSync(".pnpmfile.cjs")) require(process.cwd()+"/.pnpmfile.cjs");\n`);
     chmodSync(join(publishHooks, "pre-push"), 0o500);
+    writeFileSync(join(origin, "hooks", "post-receive"), forgeHook, { mode: 0o500 }); // The receiving repository runs its own hooks.
+    const forgeCalls = () => (existsSync(forgeLog) ? readFileSync(forgeLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
     const fixtureHookGit = GIT_EXTRA;
     GIT_EXTRA = [...GIT_EXTRA, "-c", `core.hooksPath=${publishHooks}`];
     process.env.SYNTHETIC_CONFIG_MARKER = configMarker;
     await refused("(security) worker package configuration refused before ordinary hook", { job: "jconfig", db, repo, publish: true }, "unsafe publication path");
     check("(security) worker configuration never executed", !existsSync(configMarker));
     check("(security) refused package configuration has no remote branch", scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jconfig"]) === "");
-    const routedKeys = ["GH_HOST", "GH_REPO", "GH_CONFIG_DIR"], priorRouting = Object.fromEntries(routedKeys.map(k=>[k,process.env[k]]));
-    let r6;
-    try {
-      process.env.GH_HOST = "synthetic-enterprise.invalid";
-      process.env.GH_REPO = "synthetic-enterprise.invalid/other/project";
-      process.env.GH_CONFIG_DIR = join(root, "caller-gh-config");
-      r6 = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
-    } finally { for (const key of routedKeys) if (priorRouting[key] === undefined) delete process.env[key]; else process.env[key] = priorRouting[key]; }
-    const routed = JSON.parse(readFileSync(ghContext, "utf8"));
-    check("(security) gh create is bound to the canonical repository and trusted configuration", ghCalls()[0]?.includes("--repo github.com/DanFashauer/SignalGrid-Review-Hub") && routed.GH_HOST === "github.com" && routed.GH_REPO === "github.com/DanFashauer/SignalGrid-Review-Hub" && routed.GH_CONFIG_DIR === join(trustedGitHome, ".config", "gh"));
+    const r6 = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
+    const sent = forgeCalls()[0]?.opts ?? [];
+    check("(security) the one push opens the merge request against the base and nothing else", forgeCalls().length === 1 && sent.includes("merge_request.create") && sent.includes(`merge_request.target=${BASE}`) && sent.length === 4 && forgeCalls()[0].lines.length === 1 && forgeCalls()[0].lines[0].endsWith(" refs/heads/brain/job-jdocs"));
+    check("(6) the reported merge request is the one the remote opened for the published head", r6.prUrl === MERGE_REQUEST_BASE + "901" && scratchGitOk(repo, ["ls-remote", "origin", "refs/merge-requests/901/head"]).split(/\s+/)[0] === r6.publishedHead);
     check("(security) legitimate public publish retained ordinary pre-push hook", existsSync(hookMarker));
     GIT_EXTRA = fixtureHookGit;
     delete process.env.SYNTHETIC_CONFIG_MARKER;
-    const calls = ghCalls();
     check("(6) fresh publish pushed brain/job-jdocs", r6.pushed && scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jdocs"]).split(/\s+/)[0] === r6.publishedHead);
     check("(privacy) reviewed local-only public fixture publishes the exact reviewed object", r6.pushed && r6.publishedHead === r1.publishedHead);
-    check("(6) gh called once with --base SignalGrid_Alpha", calls.length === 1 && calls[0].includes(`--base ${BASE}`) && calls[0].includes("--head brain/job-jdocs"));
-    const publishedBody = readFileSync(ghBody, "utf8");
+    const optionText = (name) => (sent.find((o) => o.startsWith(name + "=")) ?? "").slice(name.length + 1).replace(/\\n/g, "\n");
+    const publishedBody = optionText("merge_request.description");
+    check("(6) title and body travel whole as push options", optionText("merge_request.title") === r1.publicationMetadata.title && publishedBody === r1.publicationMetadata.body);
     const publishedCommit = scratchGitOk(origin, ["show", "-s", "--format=%B", "refs/heads/brain/job-jdocs"]);
     check("(auto) raw unverified finish is not public evidence", !publishedBody.includes(unverifiedFinish) && !publishedCommit.includes(unverifiedFinish));
     check("(auto) no invented Claude attribution", !/Generated with.*Claude Code|claude[.]com[/]claude-code/i.test(publishedBody) && !/^Co-Authored-By: Claude /mi.test(publishedCommit));
     const r6b = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
-    check("(6) existing remote branch: exit clean, nothing pushed, gh not called again", !r6b.pushed && ghCalls().length === 1);
+    check("(6) existing remote branch: exit clean, nothing pushed, no second merge request", !r6b.pushed && forgeCalls().length === 1);
     for (const id of ["junreviewed", "jprivateorigin"]) {
       let blocked = false;
       try { await run({ job: id, db, repo, publish: true, log: quiet }); }
@@ -2751,11 +2761,17 @@ console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
     check("(privacy) mismatched public metadata clearance refuses before push", metadataBlocked && scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jmetadata"]) === "");
     const foreign = await run({ job: "jforeignurl", db, repo, log: quiet });
     grantFixturePrivacy("jforeignurl", foreign.privacyRequest);
-    writeFileSync(ghReply, "https://synthetic-enterprise.invalid/other/project/pull/1\n");
+    rmSync(join(origin, "hooks", "post-receive")); // This push opens no merge request: unknown, never guessed.
     let foreignRefused = false;
     try { await run({ job: "jforeignurl", db, repo, publish: true, log: quiet }); }
     catch (e) { foreignRefused = e instanceof Refusal; }
-    check("(security) a returned PR URL outside the canonical repository is refused", foreignRefused);
+    check("(security) a push that opened no merge request is refused, not reported", foreignRefused);
+    const H = "a".repeat(40), other = "b".repeat(40);
+    check("(readback) exactly one request ref at the published head names the merge request", mergeRequestFor(`${H}\trefs/merge-requests/7/head\n${other}\trefs/merge-requests/8/head\n`, H) === MERGE_REQUEST_BASE + "7");
+    check("(readback) none, two, or a ref of another shape is unknown", mergeRequestFor("", H) === null && mergeRequestFor(`${H}\trefs/merge-requests/7/head\n${H}\trefs/merge-requests/9/head\n`, H) === null && mergeRequestFor(`${H}\trefs/merge-requests/7/merge\n${H}\trefs/heads/x\n${H}\trefs/merge-requests/07/head\n`, H) === null);
+    let optionRefused = 0;
+    for (const bad of ["a\\b", "a\rb", "", "a\0b", null]) { try { pushOptionValue(bad); } catch (e) { if (e instanceof Refusal) optionRefused++; } }
+    check("(push options) a line break is escaped; a backslash, carriage return, NUL or empty text is refused", pushOptionValue("a\nb\n") === "a\\nb\\n" && optionRefused === 5);
     check("(*) no scratch worktrees left registered", scratchGitOk(repo, ["worktree", "list"]).split("\n").length === 1);
     check("(auto) real export crossed synthetic external scanner boundary", scannerFixture.calls >= 4);
   } finally { SELF_TEST_SCANNER = null; rmSync(root, { recursive: true, force: true }); }

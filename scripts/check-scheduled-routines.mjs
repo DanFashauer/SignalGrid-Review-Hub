@@ -110,8 +110,9 @@ function auditClosureProblems(name, r, readFile) {
   const extra = Object.keys(c).filter((k) => !CLOSURE_KEYS.includes(k));
   if (extra.length) why(`unknown field(s) ${extra.join(", ")}`);
   if (c.reason !== "forge-terminated") why('reason must be exactly "forge-terminated"');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(c.closedOn ?? "") || Number.isNaN(Date.parse(c.closedOn))) why("closedOn must be a YYYY-MM-DD date");
-  else if (Date.parse(c.closedOn) > Date.now() + 86_400_000) why(`closedOn ${c.closedOn} is in the future`);
+  const closedOn = /^\d{4}-\d{2}-\d{2}$/.test(c.closedOn ?? "") ? Date.parse(c.closedOn) : NaN;
+  if (!Number.isFinite(closedOn)) why("closedOn must be a real YYYY-MM-DD date");
+  else if (closedOn > Date.now() + 86_400_000) why(`closedOn ${c.closedOn} is in the future`);
   const host = forgeHost(r.retiredEvidence.repositoryUrl);
   if (host === null) why("retiredEvidence.repositoryUrl is missing or is not a git remote URL, so the forge it names cannot be identified");
   else if (!TERMINATED_FORGE_HOSTS.includes(host)) why(`${host} is not a forge declared terminated (${TERMINATED_FORGE_HOSTS.join(", ")}) — an evidence repository on a live forge, GitLab included, must be audited, not closed`);

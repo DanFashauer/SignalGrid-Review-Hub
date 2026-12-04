@@ -73,10 +73,13 @@
 // borderline, stale, and missing inputs before any network call. A gate that
 // cannot fail proves nothing.
 
+// The CLI selects the CI provider before reading credentials. Off CI, it reads GitLab.
 import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { runGitLabCiObserver } from "./lib/gitlab-ci-observers.mjs";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
-import { clockVerdictsBlock } from "./lib/clock-gate-scope.mjs";
+import { clockVerdictsBlock, usesGitHubCi } from "./lib/clock-gate-scope.mjs";
 
 const REPO = process.env.GITHUB_REPOSITORY || "DanFashauer/SignalGrid-Review-Hub";
 const WORKFLOW_FILE = "scheduled-verification.yml";
@@ -883,8 +886,14 @@ if (!invokedDirectly) {
 // `--self-test`: the self-test blocks above already ran at load and exit 1 on a failure,
 // so reaching this line means they held. Print the tally and stop BEFORE any network call.
 if (process.argv.includes("--self-test")) {
+  const gitlab = spawnSync(process.execPath, ["--test", fileURLToPath(new URL("./mac/local-brain/test/gitlab-ci-observers.test.mjs", import.meta.url))], { stdio: "inherit" });
+  if (gitlab.status !== 0) process.exit(gitlab.status ?? 1);
   console.log(`ci-liveness self-test: ${SELF_TEST.passed}/${SELF_TEST.ran} checks passed (no network call made)`);
   process.exit(SELF_TEST.passed === SELF_TEST.ran ? 0 : 1);
+}
+
+if (!usesGitHubCi(process.env)) {
+  process.exit(await runGitLabCiObserver("liveness", { clockBlocks: darkSweepBlocks(process.env) }));
 }
 
 console.log("CI liveness — a sweep that stops running must fail a build, not go quiet\n");

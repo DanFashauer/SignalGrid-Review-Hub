@@ -47,6 +47,7 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const SAFETY_MACHINERY = [
   { rule: "scripts/**", re: /^scripts\// },
   { rule: ".github/workflows/**", re: /^\.github\/workflows\// },
+  { rule: ".gitlab-ci.yml", re: /^\.gitlab-ci\.yml$/ },
   { rule: "any proof harness", re: /(^|\/)[\w.-]*proof[\w.-]*\.(ts|mjs|js)$/i },
   { rule: "any fixtures dir", re: /(^|\/)fixtures?\// },
   { rule: "the gate/guard registries", re: /^scripts\/(mutation-guard|check-guard-registries|check-mutation-sharding)\.mjs$/ },
@@ -196,6 +197,13 @@ function selfTest() {
   // Each owner-gated category must route to owner-gated.
   t("scripts/ change is SAFETY_MACHINERY", cls(["scripts/mutation-guard.mjs"]).tier === "owner-gated");
   t("a CI workflow change is SAFETY_MACHINERY", cls([".github/workflows/review-hub-ci.yml"]).tier === "owner-gated");
+  for (const file of [".gitlab-ci.yml", "./.gitlab-ci.yml", "a/.gitlab-ci.yml", "b/.gitlab-ci.yml"]) {
+    const result = cls([file]);
+    t(`${file} is SAFETY_MACHINERY`, result.tier === "owner-gated"
+      && result.matched.some((match) => match.category === "SAFETY_MACHINERY"));
+  }
+  t("example and backup names do not match the root GitLab pipeline rule",
+    cls(["docs/examples/.gitlab-ci.yml", ".gitlab-ci.yml.bak"]).tier === "autonomous");
   t("a proof harness is SAFETY_MACHINERY", cls(["scripts/src/webauthn-verify-proof.ts"]).tier === "owner-gated");
   t("a fixtures dir is SAFETY_MACHINERY", cls(["lib/foo/fixtures/case.json"]).tier === "owner-gated");
   t("the lockfile is SAFETY_MACHINERY", cls(["pnpm-lock.yaml"]).tier === "owner-gated");

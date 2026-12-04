@@ -135,7 +135,8 @@ export interface V1EvidenceSnapshot {
 export interface V1AuditEvent {
   id: string;
   tenantId: string;
-  seq: number;
+  /** Durable rows have no tenant sequence; a global ledger index is not one. */
+  seq: number | null;
   type: string;
   actor: string;
   subject: string;
@@ -144,6 +145,9 @@ export interface V1AuditEvent {
   recordedAt: string;
   prevDigest: string;
   digest: string;
+  digestScope?: "global-ledger";
+  /** Original durable hash input, distinct from the display projection. */
+  ledgerRecord?: Record<string, unknown>;
 }
 
 export interface V1ChainVerification {

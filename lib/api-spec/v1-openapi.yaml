@@ -537,7 +537,15 @@ paths:
       description: >-
         With a Postgres ledger: the caller's tenant's rows from the single global chain plus that
         whole chain's verification (`chain.scope: global-ledger`, `source: durable`); otherwise the
-        in-memory demo ledger (`source: memory`).
+        in-memory demo ledger (`source: memory`). Both return the display event fields
+        id, tenantId, seq, type, actor, subject, summary, references, recordedAt,
+        prevDigest and digest. Durable rows have seq null (the reader has no tenant
+        sequence), digestScope global-ledger, and ledgerRecord containing the original
+        unmodified row. Its hash/prevHash, not a hash of the display projection, are
+        exposed as digest/prevDigest. Durable summary is the recorded eventType;
+        actor is the recorded actor type and optional id. No tenant-local sequence
+        or human narrative is inferred from a page offset or global verifier index.
+        Missing completeness metadata is unverified, never a whole-history pass.
       parameters:
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }, description: Durable ledger only. }
         - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 }, description: Durable ledger only. }

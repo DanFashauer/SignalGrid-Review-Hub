@@ -556,6 +556,8 @@ JS
   _hb_submission=""
   _hb_attempt="${STAMP}-$$"
   _hb_retry=""
+  local _hb_transport_exit _hb_registration_hold
+  _hb_registration_hold="RAISED HAND: GitLab lane delivery or receipt readback is not registered; original heartbeat attempt retained; READBACK ONLY, no submission"
   # An independent parent-written terminal, not child output or a PID check,
   # closes an attempt. Unknown/interrupted mutations remain readback-only.
   if [ -e "$HB_LAST_ATTEMPT" ] || [ -L "$HB_LAST_ATTEMPT" ]; then
@@ -579,6 +581,18 @@ JS
     _hb_previous_log="$RECORD_DIR/.sg-heartbeat-${_hb_previous}.log"
     _hb_previous_exit="$RECORD_DIR/.sg-heartbeat-${_hb_previous}.exit"
     _hb_previous_receipt="$RECORD_DIR/.sg-heartbeat-${_hb_previous}.submission.json"
+    # Current origin alone cannot establish where a retained attempt published.
+    # Check the selected legacy origin and any original receipt before recovery.
+    if node "$EXECUTION_ROOT/scripts/lane-deliver.mjs" check-transport "$_hb_previous_receipt" >/dev/null 2>&1; then
+      _hb_transport_exit=0
+    else
+      _hb_transport_exit=$?
+    fi
+    case "$_hb_transport_exit" in
+      0) ;;
+      7) say "$_hb_registration_hold"; return 1 ;;
+      *) say "RAISED HAND: lane delivery origin or receipt binding is unavailable; original heartbeat attempt retained; READBACK ONLY, no submission"; return 1 ;;
+    esac
     # Heartbeats follow the hands' rule: killed (no .exit) or refused (exit 1/2) is
     # sent again only when the shared readback proves nothing was published (no
     # receipt: killed before its push; receipt: its target ref absent on origin).
@@ -606,6 +620,7 @@ JS
     fi
     case "$_hb_previous_status" in
       0|1|2|3|4) ;;
+      7) say "$_hb_registration_hold"; return 1 ;;
       *) _hb_hold "invalid independent heartbeat terminal"; return 1 ;;
     esac
     # The immutable receipt is written BEFORE push. A refused push or later
@@ -665,6 +680,9 @@ JS
     if [ "$_hb_readback_exit" = "0" ]; then
       say "$_hb_readback"
     else
+      if [ "$_hb_readback_exit" = "7" ]; then
+        say "$_hb_registration_hold"; return 1
+      fi
       if [ "$_hb_readback_exit" = "6" ]; then
         say "$_hb_readback"; return 0
       fi
@@ -700,6 +718,8 @@ JS
   fi
   if [ "$_hb_exit" = "0" ]; then
     say "heartbeat submitted for protected PR merge: $RESULT"
+  elif [ "$_hb_exit" = "7" ]; then
+    say "$_hb_registration_hold"; return 1
   else
     say "WARN heartbeat submission not confirmed (exit $_hb_exit); receipt $_hb_log: $RESULT"
     _hb_hold "heartbeat submission remains unconfirmed" "$_hb_attempt"
@@ -1359,16 +1379,30 @@ def git(*args):
 def listed_jobs(active, flag):
     # The publisher's two listings share one bounded read; the flag is never caller text.
     need(flag in ('--list-review', '--list-prepare'))
-    result = subprocess.run([trusted_client('node'), 'scripts/mac/brain-proposal-pr.mjs', flag,
-                             '--not-before', active['not_before']], env=client_env(),
+    argv = [trusted_client('node'), 'scripts/mac/brain-proposal-pr.mjs', flag,
+            '--not-before', active['not_before']]
+    if flag == '--list-review':
+        argv.append('--list-status-json')
+    result = subprocess.run(argv, env=client_env(),
                             stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
     need(result.returncode == 0 and len(result.stdout) <= 128000)
-    jobs = result.stdout.decode('utf-8', errors='strict').splitlines()
+    text = result.stdout.decode('utf-8', errors='strict')
+    withheld = 0
+    if flag == '--list-review':
+        listing = json.loads(text)
+        need(isinstance(listing, dict) and set(listing) == {'format', 'jobs', 'withheldCount'}
+             and listing['format'] == 'signalgrid-brain-job-list/v1'
+             and type(listing['withheldCount']) is int and 0 <= listing['withheldCount'] <= 9007199254740991
+             and isinstance(listing['jobs'], list))
+        jobs, withheld = listing['jobs'], listing['withheldCount']
+    else:
+        jobs = text.splitlines()
     need(len(jobs) <= 1000 and len(jobs) == len(set(jobs)) and all(JOB_RE.fullmatch(job) for job in jobs))
-    return jobs
+    return jobs, withheld
 
-def review_jobs(active):
-    return listed_jobs(active, '--list-review')
+def review_jobs(active, *, include_status=False):
+    listing = listed_jobs(active, '--list-review')
+    return listing if include_status else listing[0]
 
 
 def preparation_custody(state, active, active_ref):
@@ -1382,7 +1416,7 @@ def preparation_custody(state, active, active_ref):
     return paths['preparation_mirror'], paths['preparations']
 
 def preparation_jobs(active):
-    return listed_jobs(active, '--list-prepare')
+    return listed_jobs(active, '--list-prepare')[0]
 
 def preparation_intent(state, active, job, active_ref):
     mirror, preparations = preparation_custody(state, active, active_ref)
@@ -1493,8 +1527,9 @@ def preparation_step(state, active, active_ref, source_ref, tick_ref):
     mirror, preparations = preparation_custody(state, active, active_ref)
     if MODE == 'prepare-inspect':
         need(re.fullmatch(r'[1-3]', CAP) is not None)
+        jobs = preparation_jobs(active)
         print('ACTIVE')
-        for job in preparation_jobs(active):
+        for job in jobs:
             print(job)
         return
     need(JOB_RE.fullmatch(JOB) is not None)
@@ -1731,8 +1766,8 @@ try:
         preparation_step(state, active, active_ref, source_ref, tick_ref)
     elif MODE == 'inspect':
         need(re.fullmatch(r'[1-3]', CAP) is not None)
-        jobs = review_jobs(active)
-        print('ACTIVE')
+        jobs, withheld = review_jobs(active, include_status=True)
+        print('ACTIVE_WITHHELD ' + str(withheld) if withheld else 'ACTIVE')
         for job in jobs:
             print(job)
     else:
@@ -1792,7 +1827,11 @@ _pub_n=0
 if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v python3 >/dev/null 2>&1; then
   _pub_selection="$(brain_publication_step inspect 2>/dev/null)"
   case "$_pub_selection" in
-    ACTIVE|ACTIVE$'\n'*)
+    ACTIVE|ACTIVE$'\n'*|ACTIVE_WITHHELD\ *)
+      _pub_status="${_pub_selection%%$'\n'*}"
+      case "$_pub_status" in
+        ACTIVE_WITHHELD\ *) RESULT="$RESULT; brain publication withheld: ${_pub_status#ACTIVE_WITHHELD } job(s)" ;;
+      esac
       _pub_jobs="$(printf '%s\n' "$_pub_selection" | tail -n +2)"
       for _job in $_pub_jobs; do
         [ "$_pub_n" -lt "$PUBLISH_MAX" ] || break
@@ -1869,7 +1908,10 @@ if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v python3 >/dev/null 2>&
           *) RESULT="$RESULT; privacy request is readback only" ;;
         esac
       done ;;
+    *) RESULT="$RESULT; privacy request preparation unavailable" ;;
   esac
+else
+  RESULT="$RESULT; privacy request preparation unavailable"
 fi
 
 # ── e. heartbeat, always ─────────────────────────────────────────────────────

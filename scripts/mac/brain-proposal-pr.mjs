@@ -5,6 +5,7 @@
 //   node scripts/mac/brain-proposal-pr.mjs --job <id> [--db <sqlite>]           # dry run (default)
 //   node scripts/mac/brain-proposal-pr.mjs --job <id> --publish                  # push brain/job-<id> + open PR
 //   node scripts/mac/brain-proposal-pr.mjs --list-review [--not-before <ISO>] [--db <sqlite>]
+//     --list-status-json adds count-only status and requires --not-before.
 //   node scripts/mac/brain-proposal-pr.mjs --list-prepare --not-before <ISO> [--db <sqlite>] # private requests only
 //   node scripts/mac/brain-proposal-pr.mjs --self-test
 //   node scripts/mac/brain-proposal-pr.mjs --qualify-scanner --binary <private-binary> --output <new-private-dir> --host-fd <inherited-fd> --parent-pid <parent>
@@ -84,7 +85,8 @@ const EXECUTION_CONTROL = /^(?:\.git(?:attributes|modules|config)?|\.npmrc|\.pnp
 // repository's three web applications, which live under artifacts/. The record folders that share
 // that parent (results, evidence, heartbeats, raised hands) and every other application stay out.
 const NEW_PUBLIC_DIRECTORY = /^(?:(?:docs|src|web|apps|packages|tests?|public|assets)|artifacts\/signalgrid-(?:app|desktop|mobile-pwa)\/src)\//;
-const ORDINARY_PRE_PUSH_SHA = "ab88ceee48a25a9eb79f072e9315093336ab3ccc810e0fbbe2e49690fa5d8b59";
+// Exact pre-push source for ordinary and seeded managed claim updates.
+const ORDINARY_PRE_PUSH_SHA = "141576f81238aed2b3a2743182a718a3fa5d3c94d9f54446c03f00a9e4c7a369";
 const SCANNER_MANIFEST = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "auto-publish-review", "scanner.json");
 const PRIVACY_CLEARANCES = join(dirname(SCANNER_MANIFEST), "clearances");
 const MAX_PRIVACY_TTL_MS = 60 * 60 * 1000;
@@ -2426,8 +2428,9 @@ process.exit(finding ? 2 : 0);
     writeFileSync(startup, `printf executed > ${quote(bashMarker)}\npnpm() { return 0; }\n`, { mode: 0o400 });
     const hookLog = join(root, "approved-hook.log"), probeHook = join(root, "approved-hook-private-log");
     const hookBytes = readFileSync(join(REPO, ".githooks/pre-push")), hookText = hookBytes.toString("utf8");
-    if (digest(hookBytes) !== ORDINARY_PRE_PUSH_SHA || (hookText.match(/\/tmp\/sg-prepush[.]log/g) ?? []).length !== 2) throw new Error("Approved-hook fixture source differs");
-    writeFileSync(probeHook, hookText.replaceAll("/tmp/sg-prepush.log", quote(hookLog)), { flag: "wx", mode: 0o500 });
+    const logAssignment = /^lockfile_log=\/tmp\/sg-prepush[.]log$/gm;
+    if (digest(hookBytes) !== ORDINARY_PRE_PUSH_SHA || [...hookText.matchAll(logAssignment)].length !== 1) throw new Error("Approved-hook fixture source differs");
+    writeFileSync(probeHook, hookText.replace(logAssignment, () => `lockfile_log=${quote(hookLog)}`), { flag: "wx", mode: 0o500 });
     const shellKeys = ["BASH_ENV", "ENV", "BASH_FUNC_pnpm%%"], priorShell = Object.fromEntries(shellKeys.map(k => [k, process.env[k]]));
     const hookProbe = () => spawnSync("/bin/bash", [probeHook], { cwd: canonical, env: gitEnv(), encoding: "utf8", timeout: 30000 });
     try {
@@ -2783,6 +2786,8 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const a = process.argv.slice(2);
   const opt = (n) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
   try {
+    if (a.includes("--list-status-json") && (!a.includes("--list-review") || !opt("--not-before")
+        || ["--job", "--publish", "--list-prepare", "--self-test", "--qualify-scanner"].some((flag) => a.includes(flag)))) refuse("--list-status-json requires a separate fresh review listing");
     if (a.includes("--qualify-scanner")) qualifyScanner(a);
     else if (a.includes("--self-test")) await selfTest();
     else if (a.includes("--list-prepare")) {
@@ -2793,8 +2798,9 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     else if (a.includes("--list-review")) {
       if (a.includes("--not-before") && !opt("--not-before")) refuse("--not-before requires a timezone-bearing timestamp");
       const withheld = [];
+      let jobs;
       try {
-        for (const id of await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld })) console.log(id);
+        jobs = await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld });
       } catch (e) {
         // A refusal keeps its own report below. Anything else is unexpected and its text can carry a path:
         // print one fixed line and keep the same failing status the tick already treats as a failed listing.
@@ -2802,8 +2808,14 @@ if (isMainModule(process.argv[1], import.meta.url)) {
         console.error(LIST_REVIEW_UNEXPECTED);
         process.exit(1);
       }
-      // stdout stays the id list the tick parses; the reason a fresh job is withheld goes to stderr.
-      for (const entry of withheld) console.error(withheldLine(entry));
+      if (a.includes("--list-status-json")) {
+        // The tick needs a count, never private diagnostics or withheld identities.
+        console.log(JSON.stringify({ format: "signalgrid-brain-job-list/v1", jobs, withheldCount: withheld.length }));
+      } else {
+        // stdout stays the id list; the reason a fresh job is withheld goes to stderr.
+        for (const id of jobs) console.log(id);
+        for (const [id, why] of withheld) console.error(`withheld ${id}: ${why}`);
+      }
     }
     else if (a.includes("--not-before")) refuse("--not-before applies only to the read-only listing actions");
     else await run({ job: opt("--job"), db: opt("--db") ?? DEFAULT_DB, publish: a.includes("--publish") });

@@ -96,10 +96,12 @@ export function Audit() {
             ) : (
               (data?.events ?? [])
                 .slice()
-                .sort((a, b) => b.seq - a.seq)
+                // Durable rows arrive in ledger order and have no tenant sequence.
+                .reverse()
+                .sort((a, b) => a.seq !== null && b.seq !== null ? b.seq - a.seq : 0)
                 .map((e) => (
                   <TableRow key={e.id} className="border-border">
-                    <TableCell className="font-mono text-xs text-muted-foreground">{e.seq}</TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground" title={e.seq === null ? "Tenant sequence unavailable for this global-ledger record" : undefined}>{e.seq ?? "—"}</TableCell>
                     <TableCell>
                       <Badge variant="secondary" className="font-mono text-xs">{e.type}</Badge>
                     </TableCell>

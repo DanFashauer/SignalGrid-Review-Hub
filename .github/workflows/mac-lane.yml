@@ -18,6 +18,7 @@
 # real Mac — see docs/MAC_LANE.md.
 
 name: Mac lane (full suite)
+run-name: "Mac evidence: ${{ inputs.sim_only && 'simulator only' || 'full suite' }}"
 
 on:
   workflow_dispatch:
@@ -42,10 +43,9 @@ on:
 # at 13:08, and the re-run cancelled the fix. The survivor was the run testing STALE
 # code — the exact inversion of what the rule was for.
 #
-# On the SHA, two dispatches of the same commit still dedupe (the real waste), while a
-# run of a different commit can never be killed by one of another.
+# Dedupe only identical commit and scope. A simulator run cannot cancel a full suite.
 concurrency:
-  group: mac-lane-${{ github.sha }}
+  group: mac-lane-${{ github.sha }}-${{ inputs.sim_only && 'sim-only' || 'full' }}
   cancel-in-progress: true
 
 permissions:

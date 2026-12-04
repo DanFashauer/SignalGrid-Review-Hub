@@ -128,13 +128,13 @@ struct SystemsView: View {
             SGCard {
                 HStack {
                     Label(
-                        audit.chain.valid ? "Chain verified" : "Chain invalid",
-                        systemImage: audit.chain.valid ? "checkmark.seal.fill" : "xmark.seal.fill"
+                        audit.chain.verificationLabel,
+                        systemImage: audit.chain.isFullyVerified ? "checkmark.seal.fill" : "exclamationmark.shield.fill"
                     )
-                    .foregroundStyle(audit.chain.valid ? Color.sgAllow : Color.sgDeny)
+                    .foregroundStyle(audit.chain.isFullyVerified ? Color.sgAllow : Color.sgDeny)
                     .font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text("\(audit.chain.eventCount) events")
+                    Text(audit.chain.coverageDescription)
                         .font(.caption.monospaced())
                         .foregroundStyle(Color.sgMuted)
                 }

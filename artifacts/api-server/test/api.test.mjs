@@ -2347,6 +2347,18 @@ async function run() {
       check("durable audit: the tenant view is still a READ slice of the one chain (northwind's rows only)",
         Array.isArray(durableBody?.events) && durableBody.events.length === TENANT_ROWS &&
         durableBody.events.every((e) => e.tenantId === "tenant_northwind"));
+      const seedRows = new Map((await readFile(seed, "utf8")).trim().split("\n").map((line) => {
+        const row = JSON.parse(line); return [row.id, row];
+      }));
+      check("durable audit: display fields decode in web/iOS while original hashes keep their global-ledger provenance",
+        durableBody?.events?.length > 0 && durableBody.events.every((event) => {
+          const original = seedRows.get(event.id);
+          return original && event.seq === null && typeof event.actor === "string" &&
+            typeof event.type === "string" && typeof event.summary === "string" && Array.isArray(event.references) &&
+            event.recordedAt === original.ts && event.digest === original.hash &&
+            event.prevDigest === original.prev_hash && event.digestScope === "global-ledger" &&
+            event.ledgerRecord?.hash === original.hash && event.ledgerRecord?.eventType === original.event_type;
+        }));
       server7a.kill("SIGTERM");
       server7a = undefined;
 

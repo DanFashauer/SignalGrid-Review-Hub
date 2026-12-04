@@ -793,7 +793,7 @@ cd "$BUILD_WT" || fail "cannot enter the build clone at $BUILD_WT"
 LOCK_SHA="$(shasum -a 256 pnpm-lock.yaml 2>/dev/null | cut -d' ' -f1)"
 INSTALL_STAMP="node_modules/.sg-installed-lock-sha"
 if [ -z "$LOCK_SHA" ] || [ ! -f "$INSTALL_STAMP" ] || [ "$(cat "$INSTALL_STAMP" 2>/dev/null)" != "$LOCK_SHA" ]; then
-  "${NOFORGE[@]}" pnpm install --frozen-lockfile >> "$RUN_LOG" 2>&1 || fail "pnpm install --frozen-lockfile in $BUILD_WT"
+  ${NOFORGE+"${NOFORGE[@]}"} pnpm install --frozen-lockfile >> "$RUN_LOG" 2>&1 || fail "pnpm install --frozen-lockfile in $BUILD_WT"
   printf '%s' "$LOCK_SHA" > "$INSTALL_STAMP"
   say "pnpm install --frozen-lockfile (lockfile moved)"
 fi
@@ -910,12 +910,12 @@ if [ "$CLASS" = "OWNER_RESERVED" ]; then
   fail "plan row $PICK_ID: the change touches owner-reserved paths the build tick may not land ($CLASS). Nothing pushed past the claim; the commit $HEAD_SHA stays on the local branch $BRANCH"
 fi
 say "committed $HEAD_SHA ($CLASS); preflight then breadth"
-capped "$PREFLIGHT_SECONDS" "${NOFORGE[@]}" node scripts/preflight.mjs > "$RUN_DIR/preflight.log" 2>&1 < /dev/null
+capped "$PREFLIGHT_SECONDS" ${NOFORGE+"${NOFORGE[@]}"} node scripts/preflight.mjs > "$RUN_DIR/preflight.log" 2>&1 < /dev/null
 PF=$?
 printf '\nPREFLIGHT_EXIT %s %s\n' "$PF" "$(sgit rev-parse HEAD 2>/dev/null)" >> "$RUN_DIR/preflight.log"
 BR=1
 if [ "$PF" = "0" ]; then
-  capped "$BREADTH_SECONDS" "${NOFORGE[@]}" pnpm run verify:breadth > "$RUN_DIR/breadth.log" 2>&1 < /dev/null
+  capped "$BREADTH_SECONDS" ${NOFORGE+"${NOFORGE[@]}"} pnpm run verify:breadth > "$RUN_DIR/breadth.log" 2>&1 < /dev/null
   BR=$?
   printf '\nBREADTH_EXIT %s %s\n' "$BR" "$(sgit rev-parse HEAD 2>/dev/null)" >> "$RUN_DIR/breadth.log"
 fi

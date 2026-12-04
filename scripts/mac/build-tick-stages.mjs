@@ -1483,7 +1483,7 @@ process.stdout.write(JSON.stringify(result)); process.stderr.write(r.stderr || '
     ok("nit: the dry-run only says it would run the refresh when mainline's pinned sha has pr-refresh.mjs (the cat-file test comes first)",
       /if \[ -n "\$MAINLINE_SHA" \] && git cat-file -e "\$MAINLINE_SHA:scripts\/mac\/pr-refresh\.mjs"[^\n]*; then\n\s*say "dry-run: would run mainline's/.test(sh));
     ok("S4 preflight and breadth run under capped (a group kill) with no forge credential, and no bare `alarm shift` + exec launcher is left anywhere",
-      /^capped "\$PREFLIGHT_SECONDS" "\$\{NOFORGE\[@\]\}" node scripts\/preflight\.mjs > /m.test(sh) && /^\s*capped "\$BREADTH_SECONDS" "\$\{NOFORGE\[@\]\}" pnpm run verify:breadth > /m.test(sh) && !/alarm shift/.test(sh)
+      /^capped "\$PREFLIGHT_SECONDS" \$\{NOFORGE\+"\$\{NOFORGE\[@\]\}"\} node scripts\/preflight\.mjs > /m.test(sh) && /^\s*capped "\$BREADTH_SECONDS" \$\{NOFORGE\+"\$\{NOFORGE\[@\]\}"\} pnpm run verify:breadth > /m.test(sh) && !/alarm shift/.test(sh)
       && /^NOFORGE=\(env -u GITLAB_TOKEN SIGNALGRID_NO_FORGE_TOKEN=1\)$/m.test(sh));
     // The pinned objective reader is IMPORTED from a cache dir holding only the files `git show` put there, so
     // a helper that one of them imports and the list leaves out is ERR_MODULE_NOT_FOUND on every Mac tick (the

@@ -15,6 +15,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scratchGitOk } from "../../../lib/scratch-git.mjs";
 import { classifyMacScope as rawClassify, decide as rawDecide, exemptPattern, EXEMPT, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE, parseNameStatus, gitChangedFiles } from "../../mac-scope.mjs";
 import { deriveExecuted, parseStepListing } from "./support/derive-executed.mjs";
 
@@ -576,8 +577,7 @@ test("the step listing is read from its JSON line, past the info line preflight 
 // No forge API: `--base`/`--head` (or CI_MERGE_REQUEST_DIFF_BASE_SHA / CI_COMMIT_SHA) name two commits and the
 // list is `git diff --name-status -z -M base head` in the checkout. A list git cannot give is the restrictive answer.
 const SCOPE_CLI = join(ROOT, "scripts", "mac", "mac-scope.mjs");
-const GIT_ENV = { PATH: process.env.PATH, HOME: tmpdir(), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
-const git = (cwd, ...a) => execFileSync("git", a, { cwd, env: GIT_ENV, encoding: "utf8" }).trim();
+const git = (cwd, ...a) => scratchGitOk(cwd, a);
 
 /** A repo with a base commit and a head commit that applies `change(dir)`; returns { dir, base, head }. */
 function repoWithChange(change) {

@@ -50,10 +50,10 @@
 // record as a ready-to-paste restore command, written before the first mutation. A deletion whose
 // tip was never recorded is not reversible, and this is the only moment that record can be made.
 
-import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { scratchGit } from "./lib/scratch-git.mjs";
 
 const APPLY = process.env.APPLY === "true";
 const REMOTE = process.env.REMOTE || "origin";
@@ -208,7 +208,7 @@ export const isRefName = (s) =>
 // land there, never in the caller's checkout, and pushes run from it.
 let scratch = null;
 function git(args, { cwd } = {}) {
-  const r = spawnSync("git", args, { cwd: cwd ?? scratch ?? undefined, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 300000 });
+  const r = scratchGit(cwd ?? scratch ?? process.cwd(), args, { timeout: 300000 });
   if (r.error || r.signal) throw new Error(`git ${args[0]} did not complete: ${r.error?.message ?? r.signal}`);
   if (r.status !== 0) {
     const e = new Error(`git ${args.join(" ")} exited ${r.status}: ${String(r.stderr).trim().slice(0, 200)}`);
@@ -295,7 +295,7 @@ for (const b of branches) {
 
   // CONTAINMENT. Is this tip already in the default branch? Exit 0 yes, 1 no; anything else is an
   // error and the branch is refused.
-  const anc = spawnSync("git", ["merge-base", "--is-ancestor", sha, defaultSha], { cwd: scratch, encoding: "utf8", timeout: 60000 });
+  const anc = scratchGit(scratch, ["merge-base", "--is-ancestor", sha, defaultSha]);
   if (anc.error || anc.signal || (anc.status !== 0 && anc.status !== 1)) {
     kept.push({ name, reason: `CONTAINMENT CHECK FAILED — refusing to judge it (${String(anc.stderr ?? anc.error?.message ?? "").trim().slice(0, 120)})` });
     continue;

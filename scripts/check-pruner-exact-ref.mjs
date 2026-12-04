@@ -11,15 +11,13 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import { scratchGitOk } from "./lib/scratch-git.mjs";
 
 const BRANCH = "mac/cas-fixture";
 const REAL_GIT = (() => { const r = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }); return r.stdout.trim(); })();
 
-function sh(cwd, args, env = {}) {
-  const r = spawnSync(REAL_GIT, args, { cwd, encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: cwd, GIT_AUTHOR_NAME: "f", GIT_AUTHOR_EMAIL: "f@example.invalid", GIT_COMMITTER_NAME: "f", GIT_COMMITTER_EMAIL: "f@example.invalid", ...env } });
-  if (r.status !== 0) throw new Error(`fixture git ${args.join(" ")} failed: ${r.stderr}`);
-  return r.stdout.trim();
-}
+// Every scratch git call goes through scratchGitOk (scrubs GIT_DIR and friends, fixed identity, no signing).
+const sh = (cwd, args, env = {}) => scratchGitOk(cwd, args, { env: { HOME: cwd, ...env } });
 
 /**
  * A bare remote with default branch SignalGrid_Alpha.
@@ -51,7 +49,8 @@ function writeShim(dir, { bare, next, log, summary, moveOnDelete }) {
   // Pushes are logged with whether the audit record was already complete; a delete push of BRANCH
   // optionally moves the branch first (the race).
   writeFileSync(shim, `#!/bin/sh
-if [ "$1" = "push" ]; then
+case " $* " in *" push "*) is_push=1;; *) is_push=0;; esac
+if [ "$is_push" = "1" ]; then
   rec=no; if [ -f "${summary}" ] && grep -q '### Restore any of these' "${summary}"; then rec=yes; fi
   echo "push rec=$rec $*" >> "${log}"
   case " $* " in *":refs/heads/${BRANCH}"*) if [ "${moveOnDelete}" = "1" ]; then "${REAL_GIT}" --git-dir="${bare}" update-ref refs/heads/${BRANCH} ${next}; fi;; esac
@@ -87,7 +86,7 @@ function runCases(subject, root, prefix) {
     const archiveCorrect = flow === "forced" ? archive === remote.old : archive === null;
     const recoveryBeforeMutation = r.pushes.length > 0 && r.pushes.every((p) => p.startsWith("push rec=yes")) &&
       r.summary.includes("### Restore any of these") && r.summary.includes(flow === "forced" ? "archive/" + BRANCH : remote.old);
-    cases.push({ label, passed: selectedOutcome && archiveCorrect && recoveryBeforeMutation, status: r.child.status, diagnostic: r.child.stderr.slice(-400) });
+    cases.push({ label, passed: selectedOutcome && archiveCorrect && recoveryBeforeMutation, status: r.child.status, diagnostic: r.child.stderr.slice(-400) + r.child.stdout.slice(-600) });
   }
   return cases;
 }
@@ -170,7 +169,9 @@ function main() {
     if (sh2.length) throw new Error("cleanup-merged-branches.sh: " + JSON.stringify(sh2));
 
     // The gate must also reject the old behavior in BOTH mutation sites.
-    const source = readFileSync(subject, "utf8");
+    // Mutants live in the scratch dir, so the pruner's relative import is pinned to the real helper.
+    const helperUrl = new URL("./lib/scratch-git.mjs", import.meta.url).href;
+    const source = readFileSync(subject, "utf8").replace('"./lib/scratch-git.mjs"', JSON.stringify(helperUrl));
     const calls = /deleteExactHeadRef\(([df])\.name, \1\.sha\);/g;
     let changed = 0;
     const mutant = source.replace(calls, (_m, v) => { changed++; return 'git(["push", REMOTE, ":refs/heads/" + ' + v + ".name]);"; });

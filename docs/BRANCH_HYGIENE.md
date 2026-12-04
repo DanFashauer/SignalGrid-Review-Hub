@@ -48,29 +48,39 @@ reversible**: a deleted branch is restored with
 git push origin <tip-sha>:refs/heads/<branch>
 ```
 
-**To prune: Actions → "Branch prune" → Run workflow.** Leave `apply` unchecked for a
-dry run that writes the full plan and a restore command per branch to the run
-summary; read it, then run again with `apply` checked. It works from the GitHub
-mobile app, so this needs no laptop.
+**To prune, run the script locally against the remote** (plain git, no forge API):
 
-The workflow (`.github/workflows/branch-prune.yml`,
-`scripts/prune-merged-branches.mjs`) **re-derives everything at run time and never
-reads the snapshot below.** Two independent sufficient conditions, either of which
-releases a branch:
+```bash
+node scripts/prune-merged-branches.mjs                 # dry run: writes the plan, deletes nothing
+REMOTE=origin APPLY=true node scripts/prune-merged-branches.mjs   # opt-in delete
+```
 
-1. it has a **merged** pull request, or
-2. its tip is **already contained** in the default branch (compare status
-   `identical` or `behind`) — every commit on it is reachable from the default
-   branch, so the ref is a pointer and nothing else.
+The dry run prints the full plan and a restore command per branch (and appends it to
+`PRUNE_SUMMARY_FILE` when set). Deletion is
+`git push --force-with-lease=refs/heads/<branch>:<tip> <remote> :refs/heads/<branch>`, a
+compare-and-swap on the exact tip that was judged. The older Actions workflow
+(`.github/workflows/branch-prune.yml`) targets the retired GitHub environment and no longer
+matches this script's environment. `scripts/cleanup-merged-branches.sh` is the quick
+containment-only variant, also git-only.
 
-Condition 2 exists because the four tier pointers `alpha`/`beta`/`dev`/`prod` were
-absorbed by direct push and never had a pull request. Judging on PR state alone
-would strand them forever; judging by name would be a hand-typed exception list
-that goes stale the moment someone adds a fifth.
+`scripts/prune-merged-branches.mjs` **re-derives everything at run time and never
+reads the snapshot below.** One sufficient condition releases a branch: its tip is
+**already contained** in the default branch (`git merge-base --is-ancestor`), so every
+commit on it is reachable from the default branch and the ref is a pointer and nothing
+else.
+
+What git cannot tell us: a **squash merge** leaves the branch tip outside the default
+branch, so a squash-merged branch reads as unmerged work and is kept (or archived and
+deleted through `FORCE_BRANCHES`). `refs/merge-requests/N/head` exists for open, merged
+and closed merge requests alike, so a branch whose tip equals any merge-request head is
+**kept**, and `FORCE_BRANCHES` cannot override that. Server-side protection is not
+readable with git; a protected branch that slips past is refused by the server at delete
+time and shows up as a failed deletion.
 
 Everything else is **refused and named in the summary**: the default branch,
-`dependabot/*`, any open PR, any protected branch, any branch carrying commits that
-exist nowhere else, and — importantly — any branch whose API lookup *errored*. A
+`dependabot/*`, any branch at a merge-request head, the long-lived tier names, any branch
+carrying commits that exist nowhere else, and — importantly — a remote that could not
+be read or a branch whose containment check *errored*. A
 failed read is not an empty result, and the consequence here is irreversible.
 
 ### Deleting a branch that holds unmerged work

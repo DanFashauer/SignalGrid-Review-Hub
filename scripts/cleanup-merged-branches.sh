@@ -17,8 +17,12 @@
 #      script would quietly never clean up anything this workflow produces.
 #      Signal (2) is the one that matches how the work actually lands.
 #
-# Signal (2) needs the `gh` CLI. Without it the script degrades to (1) alone and
-# says so, rather than reporting a tidy-looking empty result.
+# NO FORGE API. This script reads only git. Signal (2) above ("the PR/MR is merged") has no git
+# equivalent, so it is NOT used: a squash-merged branch is not an ancestor of the base and is left
+# alone, and the script says so. What git CAN tell us is which tips are merge-request heads:
+# refs/merge-requests/N/head exists for open, merged and closed merge requests alike, so a branch
+# whose tip equals ANY of them is kept (it may be open, and deleting its source branch closes it).
+# If the merge-request listing cannot be read, the script stops: an unknown is not an empty list.
 #
 # PROTECTED names are excluded on top of both, because "already merged" is true
 # of the long-lived environment branches too and they must survive anyway.
@@ -61,52 +65,38 @@ read_lines MERGED < <(
     | sort
 )
 
-OPEN_HEADS=()
-SQUASHED=()
-if command -v gh >/dev/null 2>&1; then
-  # Never delete a branch that still has an OPEN pull request, even if its commits
-  # are all in the base — deleting the head branch closes the PR.
-  read_lines OPEN_HEADS < <(gh pr list --state open --json headRefName -q '.[].headRefName' 2>/dev/null || true)
-  # Signal (2): branches whose PR GitHub reports as merged. Squash merges land here
-  # and nowhere else.
-  read_lines SQUASHED < <(
-    gh pr list --state merged --limit 200 --json headRefName,headRepositoryOwner \
-      -q '.[] | select(.headRepositoryOwner.login != null) | .headRefName' 2>/dev/null || true
-  )
-else
-  echo "note: gh CLI not found. Falling back to git-containment only — because this" >&2
-  echo "      repo SQUASH-merges, that will MISS every branch merged through a PR." >&2
-  echo "      Install gh for a complete cleanup." >&2
+# Merge-request head shas, from the remote itself. A failed listing is fatal (never `|| true`).
+if ! MR_LISTING=$(git ls-remote "$REMOTE" 'refs/merge-requests/*/head'); then
+  echo "error: could not list merge-request heads on $REMOTE; refusing to judge any branch." >&2
+  exit 1
 fi
+MR_SHAS=$(printf '%s\n' "$MR_LISTING" | cut -f1)
+echo "note: squash-merged branches are not detectable with git alone and are left alone." >&2
 
 # Guarded expansion: under `set -u`, bash 3.2 treats an EMPTY array's "${a[@]}" as
 # unbound and aborts (bash 4+ expands it to nothing). Same ${var+...} form already
 # used below — applied here so a repo with no contained branches still runs.
 CANDIDATES=(${MERGED+"${MERGED[@]}"})
-for b in ${SQUASHED+"${SQUASHED[@]}"}; do
-  [[ -z "$b" ]] && continue
-  # Only branches that still exist on the remote, and never a protected one.
-  git show-ref --verify --quiet "refs/remotes/$REMOTE/$b" || continue
-  [[ "$b" =~ $PROTECTED || "$b" =~ $BOT_PREFIX ]] && continue
-  CANDIDATES+=("$b")
-done
-read_lines CANDIDATES < <(printf '%s\n' ${CANDIDATES+"${CANDIDATES[@]}"} | sort -u)
 
 TO_DELETE=()
+TO_DELETE_SHAS=()
 for b in ${CANDIDATES+"${CANDIDATES[@]}"}; do
-  skip=0
-  for open in ${OPEN_HEADS+"${OPEN_HEADS[@]}"}; do
-    [[ "$b" == "$open" ]] && skip=1 && break
-  done
-  (( skip )) || TO_DELETE+=("$b")
+  tip=$(git rev-parse --verify --quiet "refs/remotes/$REMOTE/$b^{commit}") || continue
+  # Keep a branch whose tip is any merge-request head (it may be open).
+  if printf '%s\n' "$MR_SHAS" | grep -qx "$tip"; then
+    echo "kept $b: a merge-request head points at its tip" >&2
+    continue
+  fi
+  TO_DELETE+=("$b")
+  TO_DELETE_SHAS+=("$tip")
 done
 
-if (( ${#TO_DELETE[@]:-0} == 0 )); then
+if (( ${#TO_DELETE[@]} == 0 )); then
   echo "Nothing to clean up: no fully-merged, unprotected branches remain."
   exit 0
 fi
 
-echo "Safe to delete (${#TO_DELETE[@]}) — all commits already in $BASE, or the PR is merged:"
+echo "Safe to delete (${#TO_DELETE[@]}) — all commits already in $BASE:"
 printf '  %s\n' ${TO_DELETE+"${TO_DELETE[@]}"}
 
 # Report what is being LEFT BEHIND and why. A cleanup that silently skips
@@ -127,6 +117,10 @@ if (( ! APPLY )); then
 fi
 
 echo
+# Delete with a lease on the exact tip that was judged: if the branch moved since, the push is
+# refused and the newer tip survives. No name-only delete.
+i=0
 for b in ${TO_DELETE+"${TO_DELETE[@]}"}; do
-  git push "$REMOTE" --delete "$b" && echo "deleted $b"
+  git push "--force-with-lease=refs/heads/$b:${TO_DELETE_SHAS[$i]}" "$REMOTE" ":refs/heads/$b" && echo "deleted $b"
+  i=$((i + 1))
 done

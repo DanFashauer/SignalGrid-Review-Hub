@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { scratchGitOk } from "../../../lib/scratch-git.mjs";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import fs from "node:fs";
@@ -408,11 +408,7 @@ function useExactWrites(f) {
 function mergedGitFixture(t, { changeDuringMerge = false, sideParent = false, longHistory = false } = {}) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "sg-private-merge-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const env = { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid", GIT_COMMITTER_NAME: "Fixture",
-    GIT_COMMITTER_EMAIL: "fixture@example.invalid" };
-  const git = (...args) => execFileSync("/usr/bin/git", ["-c", "core.hooksPath=/dev/null", ...args],
-    { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 5000 }).trim();
+  const git = (...args) => scratchGitOk(root, args, { timeout: 5000 });
   const write = (name, content) => fs.writeFileSync(join(root, name), content);
   git("init", "-q", "-b", targetBranch);
   write("existing.txt", "original target\n");
@@ -427,8 +423,7 @@ function mergedGitFixture(t, { changeDuringMerge = false, sideParent = false, lo
       history.push("\n");
     }
     history.push("done\n");
-    execFileSync("/usr/bin/git", ["-c", "core.hooksPath=/dev/null", "fast-import", "--quiet"],
-      { cwd: root, env, input: history.join(""), timeout: 10000 });
+    scratchGitOk(root, ["fast-import", "--quiet"], { input: history.join(""), timeout: 10000 });
     assert.equal(git("rev-list", "--first-parent", "--count", "HEAD"), "4097");
   }
   const targetSha = git("rev-parse", "HEAD");

@@ -339,7 +339,7 @@ export async function selfTest() {
   t("detect: github ssh", detectForge("git@github.com:DanFashauer/SignalGrid-Review-Hub.git") === "github");
   t("detect: other gitlab project is neither", detectForge("git@gitlab.com:someone/signalgrid-review-hub.git") === null);
   t("detect: lookalike host is neither", detectForge("https://gitlab.com.evil.example/DanFashauer/signalgrid-review-hub.git") === null);
-  t("detect: token-bearing https URL is neither", detectForge("https://oauth2:x@gitlab.com/DanFashauer/signalgrid-review-hub.git") === null);
+  t("detect: userinfo-bearing https URL is neither", detectForge("https://someuser@gitlab.com/DanFashauer/signalgrid-review-hub.git") === null);
 
   // token
   const fsOf = (st, content) => ({ lstatSync: () => { if (!st) throw new Error("ENOENT"); return st; }, readFileSync: () => content });

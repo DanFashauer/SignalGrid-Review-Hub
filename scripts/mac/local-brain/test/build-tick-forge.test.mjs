@@ -9,15 +9,12 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectForge } from "../../../lib/forge.mjs";
+import { scratchGitOk } from "../../../lib/scratch-git.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const SCRIPT = readFileSync(join(REPO, "scripts/mac/build-tick.sh"), "utf8");
 const BLOCK = SCRIPT.slice(SCRIPT.indexOf("# >>> forge helpers"), SCRIPT.indexOf("# <<< forge helpers"));
-const git = (cwd, ...args) => {
-  const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd, encoding: "utf8" });
-  assert.equal(r.status, 0, r.stderr);
-  return r.stdout.trim();
-};
+const git = (cwd, ...args) => scratchGitOk(cwd, args);
 function helpers(env, tail) {
   return spawnSync("/bin/bash", ["-c", `set -u\n${BLOCK}\n${tail}`], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } });
 }
@@ -30,7 +27,7 @@ test("the helper block exists and is bash-3.2 shaped (no arrays, no [[ =~ ]])", 
 test("forge_detect: only the canonical GitLab project selects the GitLab path, and agrees with forge.mjs", () => {
   const urls = ["git@gitlab.com:DanFashauer/signalgrid-review-hub.git", "https://gitlab.com/DanFashauer/signalgrid-review-hub.git",
     "https://gitlab.com/danfashauer/SIGNALGRID-REVIEW-HUB", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git",
-    "git@gitlab.com:other/signalgrid-review-hub.git", "https://oauth2:x@gitlab.com/DanFashauer/signalgrid-review-hub.git",
+    "git@gitlab.com:other/signalgrid-review-hub.git", "https://someuser@gitlab.com/DanFashauer/signalgrid-review-hub.git",
     "https://gitlab.com.evil.example/DanFashauer/signalgrid-review-hub.git", "/tmp/scratch-remote.git"];
   for (const url of urls) {
     const r = helpers({ ORIGIN_URL: url, REPO_SLUG: "", CACHE: tmpdir(), STAMP: "t" }, 'forge_detect; printf "%s %s" "$FORGE" "$REPO_SLUG"');
@@ -46,7 +43,8 @@ test("forge(): a real run executes mainline's forge.mjs at the pinned sha, not t
     const repo = join(root, "repo"), cache = join(root, "cache");
     mkdirSync(join(repo, "scripts/lib"), { recursive: true });
     mkdirSync(cache);
-    git(root, "init", "-q", repo);
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "-q");
     writeFileSync(join(repo, "README"), "x\n");
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "no forge yet");
     const without = git(repo, "rev-parse", "HEAD");

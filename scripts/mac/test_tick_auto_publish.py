@@ -463,7 +463,7 @@ const opt = (flag) => flag === '--not-before' ? '2026-11-06T16:40:00Z' : undefin
                 self.assertLessEqual(len(self.calls()), 1, "never a second publication attempt")
 
     def test_non_canonical_gitlab_origin_refuses_before_publication(self):
-        for origin in ("https://gitlab.com/someone/signalgrid-review-hub.git", "https://oauth2:x@gitlab.com/DanFashauer/signalgrid-review-hub.git"):
+        for origin in ("https://gitlab.com/someone/signalgrid-review-hub.git", "https://someuser@gitlab.com/DanFashauer/signalgrid-review-hub.git"):
             with self.subTest(origin=origin):
                 self.tearDown(); self.setUp()
                 self.cfg.update(gitlab_origin=origin)

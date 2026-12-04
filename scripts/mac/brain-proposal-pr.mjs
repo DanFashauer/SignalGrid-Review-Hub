@@ -2502,7 +2502,7 @@ process.exit(finding ? 2 : 0);
       scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
       check("(gitlab) a GitLab fetch URL with a different push destination is refused", refusedOrigin());
       scratchGitOk(canonical, ["config", "--unset-all", "remote.origin.pushurl"]);
-      for (const url of ["git@gitlab.com:someone-else/signalgrid-review-hub.git", "https://oauth2:x@gitlab.com/DanFashauer/signalgrid-review-hub.git", "https://gitlab.example/DanFashauer/signalgrid-review-hub.git"]) {
+      for (const url of ["git@gitlab.com:someone-else/signalgrid-review-hub.git", "https://someuser@gitlab.com/DanFashauer/signalgrid-review-hub.git", "https://gitlab.example/DanFashauer/signalgrid-review-hub.git"]) {
         scratchGitOk(canonical, ["config", "remote.origin.url", url]);
         check(`(gitlab) non-canonical GitLab-like origin refused: ${url.replace(/\/\/[^@/]*@/, "//<userinfo>@")}`, refusedOrigin());
       }

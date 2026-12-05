@@ -13,3 +13,12 @@ test("all passing results is 'passed'", () => {
 test("any failing result is 'failing'", () => {
   assert.equal(policyTestSetStatus([{ passed: true }, { passed: false }]), "failing");
 });
+
+test("only the boolean true counts as passing", () => {
+  type Results = { passed: boolean }[];
+  const stringFalse = [{ passed: true }, { passed: "false" }] as unknown as Results;
+  const numberOne = [{ passed: 1 }] as unknown as Results;
+  assert.equal(policyTestSetStatus(stringFalse), "failing");
+  assert.equal(policyTestSetStatus(numberOne), "failing");
+  assert.equal(policyTestSetStatus([{ passed: true }]), "passed");
+});

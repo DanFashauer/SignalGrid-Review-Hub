@@ -10,5 +10,7 @@ export type PolicyTestSetStatus = "passed" | "failing" | "empty";
 
 export function policyTestSetStatus(results: { passed: boolean }[]): PolicyTestSetStatus {
   if (results.length === 0) return "empty";
-  return results.every((r) => r.passed) ? "passed" : "failing";
+  // The /v1 response is cast, not parsed, so `passed` may arrive as a truthy
+  // non-boolean such as "false" or 1. Only the boolean `true` counts as passing.
+  return results.every((r) => r.passed === true) ? "passed" : "failing";
 }

@@ -3512,6 +3512,55 @@ const monotonicityTable: string[] = [];
       );
     }
 
+    // (d2) ISSUE #60: A NOT-FRESH READING MUST NOT ERASE A FRESH ACCUSATION. "Latest" was decided by observedAt
+    // alone, so a NEWER reading stamped stale/expired/unknown replaced an older FRESH accusation and a good
+    // value (compliant, tamper none) from a reading that cannot vouch for its own currency lowered assurance.
+    // A not-fresh reading no later than the fresh one still loses; a newer FRESH reading still wins (a real
+    // recovery); array order never decides.
+    {
+      const T1 = "2026-07-13T11:00:00.000Z";
+      const T2 = "2026-07-13T11:30:00.000Z";
+      const only = (...signals: NormalizedSignal[]) => buildEvidence(identity, device, workflow, signals);
+      const orders = <X,>(a: X, b: X): [string, X[]][] => [["fresh first", [a, b]], ["stale first", [b, a]]];
+      for (const stale of ["stale", "expired", "unknown"] as const) {
+        const acc = sig("device_compliance", "non_compliant", { observedAt: T1, freshness: "fresh", id: "acc" });
+        const good = sig("device_compliance", "compliant", { observedAt: T2, freshness: stale, id: "good" });
+        for (const [label, list] of orders(acc, good)) {
+          check(
+            `60 newer ${stale} compliant does not erase an older fresh non_compliant (${label}) (got ${only(...list).deviceCompliance})`,
+            only(...list).deviceCompliance === "non_compliant",
+          );
+        }
+        const tAcc = sig("tamper_state", "confirmed", { observedAt: T1, freshness: "fresh", id: "tacc" });
+        const tGood = sig("tamper_state", "none", { observedAt: T2, freshness: stale, id: "tgood" });
+        for (const [label, list] of orders(tAcc, tGood)) {
+          check(
+            `60 newer ${stale} tamper none does not erase an older fresh confirmed (${label}) (got ${only(...list).tamperState})`,
+            only(...list).tamperState === "confirmed",
+          );
+        }
+      }
+      const recovered = [
+        sig("device_compliance", "non_compliant", { observedAt: T1, freshness: "fresh", id: "r1" }),
+        sig("device_compliance", "compliant", { observedAt: T2, freshness: "fresh", id: "r2" }),
+      ];
+      check("60 a newer FRESH compliant still supersedes an older fresh non_compliant (recovery is real)", only(...recovered).deviceCompliance === "compliant");
+      check(
+        "60 a stale accusation newer than a fresh good reading still stands (worst-wins, as before)",
+        only(
+          sig("device_compliance", "compliant", { observedAt: T1, freshness: "fresh", id: "g" }),
+          sig("device_compliance", "non_compliant", { observedAt: T2, freshness: "stale", id: "a" }),
+        ).deviceCompliance === "non_compliant",
+      );
+      check(
+        "60 with no fresh reading the newest not-fresh one is still the answer (unchanged)",
+        only(
+          sig("device_compliance", "non_compliant", { observedAt: T1, freshness: "stale", id: "o" }),
+          sig("device_compliance", "compliant", { observedAt: T2, freshness: "stale", id: "n" }),
+        ).deviceCompliance === "compliant",
+      );
+    }
+
     // (e) CROSS-MATRIX PARITY. For every overlapping row, attach.ts's puckVerdict and
     // the live SHARED_DEVICE_RULES_V1 give the same verdict (and the matrix's reason
     // code is among the live ones). The situation is otherwise fully confirmed so the

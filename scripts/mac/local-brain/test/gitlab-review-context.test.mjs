@@ -18,7 +18,12 @@ const retiredRoutine = {
   retiredEvidence: { repositoryUrl: "https://github.com/DanFashauer/SignalGrid-Review-Hub.git", branchGlob: "claude/build-agent-*" },
 };
 
-function fixture(t, routines) {
+const closedRoutine = { ...retiredRoutine, retiredEvidence: { ...retiredRoutine.retiredEvidence,
+  auditClosure: { reason: "forge-terminated", decisionRecord: "DR-068", closedOn: "2026-12-04" } } };
+const closingRecord = "# Decision records\n\n## DR-068 \u2014 close the audit (PROPOSED)\n\n**Status: PROPOSED \u2014 awaits the owner.**\n\n"
+  + "Closes-retirement-audit: nightly-build-agent\n";
+
+function fixture(t, routines, decisionRecords) {
   const cwd = mkdtempSync(join(tmpdir(), "sg-gitlab-review-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) => scratchGitOk(cwd, args);
@@ -32,7 +37,8 @@ function fixture(t, routines) {
     mkdirSync(join(cwd, "docs/agent"), { recursive: true });
     writeFileSync(join(cwd, "docs/agent/scheduled-routines.json"), JSON.stringify({ transcribedFrom: "Test fixture", routines }));
     writeFileSync(join(cwd, "docs/agent/org-roster.json"), "{}\n");
-    git("add", "docs/agent");
+    if (decisionRecords) writeFileSync(join(cwd, "docs/DECISION_RECORDS.md"), decisionRecords);
+    git("add", "docs");
   }
   git("commit", "--allow-empty", "-m", "MR head");
   const head = git("rev-parse", "HEAD");
@@ -90,6 +96,39 @@ test("GitLab registry validation names the separate GitHub audit and binds to ex
     reported: ["nightly-build-agent: original GitHub retirement remains outside GitLab review"],
   });
   assert.equal(evidence.legacyGitHubRetirement, "not_evaluated");
+});
+
+test("a closed audit is carried as closedAudits evidence, with the unlisted current-forge glob named", t => {
+  const f = fixture(t, [closedRoutine], closingRecord);
+  const result = f.run({}, ["--scheduled-registry"]);
+  assert.equal(result.status, 0, result.stderr);
+  const evidence = JSON.parse(result.stdout);
+  assert.deepEqual(evidence.scheduledRegistry, {
+    status: "checked", declaredRoutines: 1, heartbeats: 0,
+    outstandingAudits: [],
+    closedAudits: [{ name: "nightly-build-agent", decisionRecord: "DR-068" }],
+    reported: [
+      "nightly-build-agent: retirement audit closed by DR-068: original forge terminated, post-retirement silence was never verified",
+      "nightly-build-agent: current-forge claude/build-agent-* branch listing remains outside GitLab review (the strict audit runs it)",
+    ],
+  });
+  assert.equal(evidence.legacyGitHubRetirement, "not_evaluated");
+});
+
+test("a closure the cited record does not state, or on another repository, fails GitLab registry validation", t => {
+  const elsewhere = { ...closedRoutine, retiredEvidence: { ...closedRoutine.retiredEvidence, repositoryUrl: "https://github.com/DanFashauer/other.git" } };
+  for (const [routine, records] of [
+    [closedRoutine, closingRecord.replace("Closes-retirement-audit: nightly-build-agent", "This record mentions nightly-build-agent.")],
+    [closedRoutine, closingRecord.replace("PROPOSED \u2014 awaits the owner", "REJECTED by the owner")],
+    [closedRoutine, undefined],
+    [elsewhere, closingRecord],
+  ]) {
+    const f = fixture(t, [routine], records);
+    const result = f.run({}, ["--scheduled-registry"]);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /auditClosure refused/);
+    assert.equal(result.stdout, "");
+  }
 });
 
 test("GitLab registry validation still rejects invalid declarations and new outside evidence", t => {

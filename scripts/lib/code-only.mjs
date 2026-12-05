@@ -40,7 +40,11 @@ export function codeOnly(text, keepStrings = false) {
         i = j;
       } else if (c === '"' || c === "'") {
         let j = i + 1;
-        while (j < n && text[j] !== c && text[j] !== "\n") j += text[j] === "\\" ? 2 : 1;
+        while (j < n && text[j] !== c && text[j] !== "\n") {
+          // A backslash escapes the next char; backslash + CRLF is ONE escaped line continuation (as backslash + LF is).
+          if (text[j] === "\\") j += text[j + 1] === "\r" && text[j + 2] === "\n" ? 3 : 2;
+          else j += 1;
+        }
         j = Math.min(j + 1, n);
         const lit = text.slice(i, j);
         // Offsets are preserved in every mode (a module specifier can be read back from the original text at the

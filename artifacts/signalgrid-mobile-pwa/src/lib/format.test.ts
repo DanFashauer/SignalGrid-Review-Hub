@@ -30,12 +30,45 @@ test("non-string timestamps are unknown, never dated", () => {
 });
 
 test("loose non-ISO strings are unknown, never dated", () => {
-  // The date parser accepts loose text that never held a time. Only a string
-  // that begins with YYYY-MM-DD is dated.
+  // The date parser accepts loose text that never held a time. Only a whole
+  // ISO 8601 date or date-time is dated.
   for (const bad of ["7", "allow 1", "decision 3", "2026", "12/04/2026"]) {
     assert.equal(formatTimeAgo(bad), "unknown", JSON.stringify(bad));
   }
   // A valid ISO timestamp keeps its age.
   const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   assert.equal(formatTimeAgo(hourAgo), "1 hour ago");
+});
+
+test("a date followed by trailing text is unknown, never dated", () => {
+  // A YYYY-MM-DD prefix is not a timestamp. Text after it reached the loose
+  // parser: "junk" read as June and "march" as March, so the age shown
+  // belonged to a day the string never named.
+  for (const bad of [
+    "2026-12-04junk",
+    "2026-12-04 march",
+    "2026-12-04 10:00",
+    "2026-12-04Z",
+    "2026-12-04T10:00:00Z junk",
+  ]) {
+    assert.equal(formatTimeAgo(bad), "unknown", JSON.stringify(bad));
+  }
+  // Whole ISO 8601 dates and date-times keep their age: toISOString() output,
+  // the same instant without fraction or seconds, and with numeric offsets.
+  const hourAgoMs = Date.now() - 60 * 60 * 1000;
+  const iso = new Date(hourAgoMs).toISOString();
+  const east = new Date(hourAgoMs + 330 * 60 * 1000).toISOString().slice(0, 23);
+  const west = new Date(hourAgoMs - 8 * 60 * 60 * 1000).toISOString().slice(0, 19);
+  for (const good of [
+    iso,
+    `${iso.slice(0, 19)}Z`,
+    `${iso.slice(0, 16)}Z`,
+    `${east}+05:30`,
+    `${east}+0530`,
+    `${west}-08:00`,
+  ]) {
+    assert.equal(formatTimeAgo(good), "1 hour ago", good);
+  }
+  // A bare YYYY-MM-DD date is dated too.
+  assert.match(formatTimeAgo("2020-01-01"), / ago$/);
 });

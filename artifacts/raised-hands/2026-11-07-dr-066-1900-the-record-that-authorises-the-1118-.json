@@ -11,5 +11,5 @@
   "routedTo": null,
   "where": "PRs #1900, #1121",
   "resolution": "Done: the owner record asked for here, DR-066, merged on 2026-11-28 (commit 16c3e9ada, docs/DECISION_RECORDS.md). The remaining re-land work is tracked by the 2026-09-28 hand and GitLab issue #53.",
-  "resolvedAt": "2026-12-05T01:00:00Z"
+  "resolvedAt": "2026-12-05T00:29:04Z"
 }

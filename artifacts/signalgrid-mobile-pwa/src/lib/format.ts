@@ -17,6 +17,10 @@ export function formatTimeAgo(dateString: string | undefined): string {
   // A non-string timestamp is malformed input, not a date: `new Date(1)` reads
   // as 1970 and an array is coerced to its string. Never date it.
   if (typeof dateString !== "string") return "unknown";
+  // The API sends ISO 8601 timestamps, but the date parser also accepts loose
+  // text that never held a time: "7", "allow 1" and "decision 3" each read as
+  // a date decades ago. Only a string that begins with YYYY-MM-DD is dated.
+  if (!/^\d{4}-\d{2}-\d{2}/.test(dateString)) return "unknown";
   try {
     return formatDistanceToNow(new Date(dateString), { addSuffix: true })
       .replace("about ", "")

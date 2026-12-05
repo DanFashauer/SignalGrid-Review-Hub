@@ -28,3 +28,14 @@ test("non-string timestamps are unknown, never dated", () => {
     assert.equal(formatTimeAgo(v), "unknown", JSON.stringify(v));
   }
 });
+
+test("loose non-ISO strings are unknown, never dated", () => {
+  // The date parser accepts loose text that never held a time. Only a string
+  // that begins with YYYY-MM-DD is dated.
+  for (const bad of ["7", "allow 1", "decision 3", "2026", "12/04/2026"]) {
+    assert.equal(formatTimeAgo(bad), "unknown", JSON.stringify(bad));
+  }
+  // A valid ISO timestamp keeps its age.
+  const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  assert.equal(formatTimeAgo(hourAgo), "1 hour ago");
+});

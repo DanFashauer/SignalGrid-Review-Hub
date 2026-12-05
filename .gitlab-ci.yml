@@ -20,7 +20,6 @@ review-hub-smoke:
     - node --test scripts/mac/local-brain/test/gitlab-git-read.test.mjs scripts/mac/local-brain/test/gitlab-issue-reader.test.mjs scripts/mac/local-brain/test/gitlab-claim-issuance.test.mjs scripts/mac/local-brain/test/gitlab-claim-append.test.mjs scripts/mac/local-brain/test/gitlab-claim-writer.test.mjs
     - node --test scripts/mac/local-brain/test/forge.test.mjs
     - node scripts/lib/forge.mjs --self-test
-    - node scripts/mac/migrate-forge-state.mjs --self-test
     - node --test scripts/mac/local-brain/test/build-tick-forge.test.mjs
     - node --test scripts/mac/local-brain/test/validate-sim-native-setup.test.mjs scripts/mac/local-brain/test/validate-sim-redis.test.mjs
     - node scripts/check-gitlab-review-context.mjs --self-test

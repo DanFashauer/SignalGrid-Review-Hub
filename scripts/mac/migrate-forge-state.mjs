@@ -12,12 +12,14 @@
 // canonical GitLab SSH URL the publisher demands, and any GitHub `pushurl` removed. Rule json-issue-fields/v1 converts a JSON
 // store ONLY when the caller supplies a descriptor for it (shape declared explicitly, never inferred), issue numbers go
 // through docs/agent/forge-issue-map.json and an unmapped number leaves the whole record untouched and is reported.
+// The brain's own stores (public-ready-issue-intake, public-ready-issue-refile, autonomous-intake, any ledger.json,
+// brain-memory) are keyed by file name: a descriptor aimed at one refuses the whole run, and no flag overrides that.
 // What is NEVER rewritten: evidence of past GitHub events (lane receipts and records, brain publication attempts and
 // readbacks, custody, clearances, journals, the estate ledger, the brain's autonomy database). They are reported and left.
 // There are no clock reads here: the stamp is an argument. Secrets are never opened, printed, moved or copied.
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -39,10 +41,33 @@ const SECRET_PATH = /(?:token|secret|credential|passw|\.pem$|\.p12$|id_rsa|id_ed
 const SECRET_BODY = /(?:gh[pousr]_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abp]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{20,})/;
 // Receipts, journals and other evidence of a past GitHub event: no descriptor may point a conversion at these.
 const EVIDENCE_PATH = /(?:lane-records|submission|brain-publications|[\/\\]attempts[\/\\]|attempts$|readback|receipt|journal|terminal|\.sg-|custody|clearance|stdout\.raw|estate-attempts|autonomy\.sqlite)/i;
+// The brain's own stores. It derives the issue number from the FILE NAME and refuses a receipt whose inner issue_number
+// differs; the old `<n>-intent.json` is what stops an old issue being taken in again; GitLab-era records already carry a
+// `gitlab-` name prefix, so old and new never collide. Not converted, not archived, and no flag overrides this.
+const PROTECTED_NAMES = ["public-ready-issue-intake", "public-ready-issue-refile", "autonomous-intake", "ledger.json", "brain-memory"];
+const isProtectedName = (n) => PROTECTED_NAMES.includes(n.toLowerCase()) || n.toLowerCase().startsWith("brain-memory.");
+function refuseProtected(...paths) {
+  for (const p of paths) for (const seg of String(p).split(/[\/\\]/)) {
+    if (isProtectedName(seg)) throw new Refusal(`descriptor refused: it targets a protected brain store (${seg.toLowerCase()}). These stores are keyed by file name and must stay as they are: never converted, never archived, and no flag overrides this`);
+  }
+}
 const ROOT_ARGS = ["brain-state", "state-dir", "lane-records", "home"];
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 
 class Refusal extends Error { constructor(m, code = 2) { super(m); this.code = code; } }
+
+// ---------- output: no absolute paths, no user name ----------
+// Every printed line passes through scrub(): a path under a directory the caller passed is shown relative to that
+// argument's label, and whatever is left of the home directory or the user name is masked.
+const LABELS = new Map();
+function label(path, name) { for (const p of new Set([resolve(path), nearestReal(path)])) if (!LABELS.has(p)) LABELS.set(p, name); }
+export function scrub(line) {
+  let t = String(line);
+  for (const [p, name] of [...LABELS].sort((a, b) => b[0].length - a[0].length)) t = t.split(p).join(name);
+  for (const h of new Set([homedir(), nearestReal(homedir())])) if (h.length > 1) t = t.split(h).join("<home>");
+  let user = ""; try { user = userInfo().username; } catch { /* no passwd entry */ }
+  return user ? t.split(`/${user}/`).join("/<user>/") : t;
+}
 
 // ---------- path safety ----------
 function realUnder(root, p) {
@@ -74,10 +99,20 @@ function nearestReal(p) {
   while (!existsSync(cur)) { tail.unshift(basename(cur)); const up = dirname(cur); if (up === cur) break; cur = up; }
   return join(realpathSync(cur), ...tail);
 }
+// git is asked, never .git parsed by hand: in a worktree `.git` is a file and the configuration lives in the common directory.
+function git(dir, args) {
+  const env = { ...process.env };
+  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"]) delete env[k];
+  return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", env, timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+}
+// Values of a configuration query. git exits 1 for "no such key": that is []. Anything else (timeout included) throws.
+function gitConfig(dir, args) {
+  try { return git(dir, ["config", ...args]).split("\n").filter(Boolean); } catch (e) { if (e.status === 1) return []; throw e; }
+}
 function gitTopLevels(dirs) {
   const tops = new Set();
   for (const d of dirs) {
-    try { tops.add(realpathSync(execFileSync("git", ["-C", d, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim())); } catch { /* not in a git tree */ }
+    try { tops.add(realpathSync(git(d, ["rev-parse", "--show-toplevel"]).trim())); } catch { /* not in a git tree */ }
   }
   return tops;
 }
@@ -100,18 +135,27 @@ export function loadMap(path) {
 // and drop a GitHub pushurl. Anything else is UNRECOGNISED and left alone.
 export function planGitOrigin(checkout, opts) {
   const store = `git-origin ${checkout}`;
-  const cfgPath = join(checkout, ".git", "config");
+  // What git itself resolves (worktrees, includes and the user's own configuration included) decides; the file is
+  // read only to build the byte-exact edit, and must agree with git or nothing is planned.
+  let gitUrls, gitPush, insteadOf, common;
+  try {
+    if (realpathSync(git(checkout, ["rev-parse", "--show-toplevel"]).trim()) !== realpathSync(checkout)) return { store, notes: ["UNRECOGNISED | not the top of a git work tree"], unrecognised: 1, edits: [] };
+    gitUrls = gitConfig(checkout, ["--get-all", "remote.origin.url"]);
+    gitPush = gitConfig(checkout, ["--get-all", "remote.origin.pushurl"]);
+    insteadOf = gitConfig(checkout, ["--get-regexp", "^url\\..*\\.(push)?insteadof$"]).length;
+    common = realpathSync(git(checkout, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim());
+  } catch { return { store, notes: ["UNRECOGNISED | git could not read this checkout's configuration (not a git work tree, or git timed out)"], unrecognised: 1, edits: [] }; }
+  if (insteadOf) return { store, notes: ["UNRECOGNISED | url insteadOf rewrite present; not touched"], unrecognised: 1, edits: [] };
+  const cfgPath = join(common, "config");
   let raw;
-  try { ({ raw } = readSafe(checkout, cfgPath, opts, 256 * 1024)); } catch (e) { return { store, notes: [`UNRECOGNISED | .git/config unreadable or not a plain file: ${e.message}`], unrecognised: 1, edits: [] }; }
+  try { ({ raw } = readSafe(common, cfgPath, opts, 256 * 1024)); } catch { return { store, notes: ["UNRECOGNISED | git config file unreadable, a symlink or not a plain file"], unrecognised: 1, edits: [] }; }
   const text = raw.toString("utf8");
-  if (text.includes("\r")) return { store, notes: ["UNRECOGNISED | .git/config has CR line endings"], unrecognised: 1, edits: [] };
+  if (text.includes("\r")) return { store, notes: ["UNRECOGNISED | git config file has CR line endings"], unrecognised: 1, edits: [] };
   const lines = text.split("\n");
   const sections = [];
   lines.forEach((l, i) => { const m = /^\s*\[remote "([^"]+)"\]\s*$/.exec(l); if (m) sections.push({ name: m[1], at: i }); });
   const origins = sections.filter((s) => s.name === "origin");
-  const insteadOf = lines.filter((l) => /^\s*insteadof\s*=/i.test(l)).length;
   if (origins.length !== 1) return { store, notes: [`UNRECOGNISED | ${origins.length} [remote "origin"] sections`], unrecognised: 1, edits: [] };
-  if (insteadOf) return { store, notes: ["UNRECOGNISED | url insteadOf rewrite present; not touched"], unrecognised: 1, edits: [] };
   const start = origins[0].at, end = lines.findIndex((l, i) => i > start && /^\s*\[/.test(l));
   const stop = end === -1 ? lines.length : end;
   const urlIdx = [], pushIdx = [];
@@ -121,6 +165,7 @@ export function planGitOrigin(checkout, opts) {
   }
   if (urlIdx.length !== 1) return { store, notes: [`UNRECOGNISED | ${urlIdx.length} url lines in origin`], unrecognised: 1, edits: [] };
   const url = urlIdx[0].value;
+  if (gitUrls.join("\n") !== url || gitPush.join("\n") !== pushIdx.map((p) => p.value).join("\n")) return { store, notes: ["UNRECOGNISED | the origin url or pushurl git resolves is not the one written in the git config file (include, quoting or another configuration file)"], unrecognised: 1, edits: [] };
   const urlKnown = GITHUB_URL.test(url) || GITLAB_URLS.has(url);
   if (!urlKnown) return { store, notes: ["UNRECOGNISED | origin url is not a known form of this project (another repository?)"], unrecognised: 1, edits: [] };
   const badPush = pushIdx.filter((p) => GITHUB_URL.test(p.value));
@@ -133,7 +178,7 @@ export function planGitOrigin(checkout, opts) {
   const after = Buffer.from(out.join("\n"));
   const kind = GITHUB_URL.test(url) ? "GitHub" : "non-canonical GitLab";
   return { store, notes: [`CONVERT | origin url (${kind} form) -> canonical GitLab SSH${badPush.length ? `; ${badPush.length} GitHub pushurl line(s) removed` : ""}`], unrecognised: 0,
-    edits: [{ kind: "edit", root: checkout, path: cfgPath, before: raw, after, rule: "git-origin/v1" }] };
+    edits: [{ kind: "edit", root: common, path: cfgPath, before: raw, after, rule: "git-origin/v1" }] };
 }
 
 // ---------- evidence stores: inventory only, never rewritten ----------
@@ -188,9 +233,9 @@ export function planStateDir(dir, opts) {
   return { store, notes, unrecognised: 0, edits: [] };
 }
 const BRAIN_COVERAGE = [
-  ["public-ready-issue-intake", "NOT-COVERED | shape not provable from the repo (GitHub numbers as file keys); only a Mac-supplied --rules descriptor can act"],
-  ["public-ready-issue-refile", "NOT-COVERED | shape not provable from the repo"],
-  ["autonomous-intake", "NOT-COVERED | shape not provable from the repo; may hold private notes: never read"],
+  ["public-ready-issue-intake", "LEAVE | keyed by file name (the brain reads the issue number from the name); GitLab-era records already use a gitlab- prefix; a --rules descriptor aimed here is refused"],
+  ["public-ready-issue-refile", "LEAVE | keyed by file name; a --rules descriptor aimed here is refused"],
+  ["autonomous-intake", "LEAVE | holds private notes: never read; a --rules descriptor aimed here is refused"],
   ["merge-queue.json", "NOT-COVERED | GitHub snapshot of 2026-11-28 per the Mac; shape not provable; point-in-time, ARCHIVE by the owner"],
   ["github-workbench", "NOT-COVERED | GitHub-era by name; shape not provable"],
   ["autonomy.sqlite3", "LEAVE | the publisher filters repo='SignalGrid-Review-Hub' (brain-proposal-pr.mjs:225,1193): rewriting the column to the GitLab spelling makes it refuse every job"],
@@ -215,6 +260,9 @@ export function validateDescriptor(d) {
   if (typeof d.dir !== "string" || d.dir.split(/[\/\\]/).includes("..") || isAbsolute(d.dir)) bad("dir must be relative with no ..");
   if (typeof d.filePattern !== "string") bad("filePattern missing");
   let re; try { re = new RegExp(d.filePattern); } catch { bad("filePattern is not a regular expression"); }
+  refuseProtected(d.dir);
+  const literal = d.filePattern.replace(/\\(.)/g, "$1").toLowerCase();
+  for (const n of PROTECTED_NAMES) if (literal.includes(n) || re.test(n)) refuseProtected(n);
   if (!["convert", "archive"].includes(d.action)) bad("action must be convert or archive");
   const m = d.marker;
   if (!m || !PTR.test(m.pointer ?? "") || typeof m.github !== "string" || typeof m.gitlab !== "string") bad("marker needs pointer, github and gitlab values");
@@ -229,6 +277,7 @@ export function planDescriptor(d, roots, map, opts) {
   const root = roots[d.rootArg];
   if (!root) return { store, notes: [`ABSENT | --${d.rootArg} not given`], unrecognised: 0, edits: [] };
   const dir = join(root, d.dir);
+  refuseProtected(dir, nearestReal(dir));
   const names = listNames(dir);
   if (!names) return { store, notes: ["ABSENT | directory not present"], unrecognised: 0, edits: [] };
   const edits = [], notes = [];
@@ -238,6 +287,7 @@ export function planDescriptor(d, roots, map, opts) {
     const p = join(dir, n);
     if (SECRET_PATH.test(p)) { tally.secret++; notes.push(`SKIPPED-SECRET | ${n} (name only)`); continue; }
     if (!re.test(n)) { tally.unmatched++; continue; }
+    refuseProtected(n);
     let raw, mode;
     try { ({ raw, mode } = readSafe(root, p, opts, 2 * 1024 * 1024)); } catch (e) { tally.unrecognised++; notes.push(`UNRECOGNISED | ${n}: ${e.message}`); continue; }
     if (opts.mutant !== "read-secret" && SECRET_BODY.test(raw.toString("utf8"))) { tally.secret++; notes.push(`SKIPPED-SECRET | ${n} (content matched a credential pattern; not parsed, not copied)`); continue; }
@@ -285,7 +335,7 @@ export function makeBackup(edits, backupDir, stamp, refuseInside, opts) {
     const bpath = join(dir, "files", id);
     writeNew(bpath, e.before);
     if (!readFileSync(bpath).equals(e.before) || !readFileSync(e.path).equals(e.before)) throw new Refusal(`backup of ${e.path} did not read back identically; nothing changed`, 4);
-    manifest.entries.push({ id: i, path: e.path, kind: e.kind, backup: `files/${id}`, beforeSha256: sha(e.before), afterSha256: e.after ? sha(e.after) : null, mode: lstatSync(e.path).mode & 0o777, rule: e.rule });
+    manifest.entries.push({ id: i, path: e.path, display: scrub(e.path), kind: e.kind, backup: `files/${id}`, beforeSha256: sha(e.before), afterSha256: e.after ? sha(e.after) : null, mode: lstatSync(e.path).mode & 0o777, rule: e.rule });
   });
   const mp = join(dir, "restore-manifest.json");
   writeNew(mp, JSON.stringify(manifest, null, 2) + "\n");
@@ -308,34 +358,43 @@ export function applyEdits(edits, opts) {
     if (e.kind === "archive" ? existsSync(e.path) : !readFileSync(e.path).equals(e.after)) throw new Refusal(`post-apply check failed for ${e.path}`, 5);
   }
 }
-export function restore(manifestPath, out) {
+export function restore(manifestPath, say) {
   const mdir = dirname(resolve(manifestPath));
+  label(mdir, "<backup>");
+  const out = (l) => say(scrub(l));
   const m = JSON.parse(readFileSync(manifestPath, "utf8"));
   if (m.version !== 1 || !Array.isArray(m.entries)) throw new Refusal("restore manifest: unknown version", 4);
   const todo = [];
+  const name = (e) => e.display ?? `entry ${e.id}`;
   for (const e of m.entries) {
     if (!e.backup) throw new Refusal(`entry ${e.id} has no backup copy; cannot restore`, 4);
     const b = readFileSync(join(mdir, e.backup));
     if (sha(b) !== e.beforeSha256) throw new Refusal(`backup copy ${e.backup} fails its hash`, 4);
     let cur = null; try { cur = readFileSync(e.path); } catch { /* removed (archived) */ }
     const now = cur ? sha(cur) : null;
-    if (now === e.beforeSha256) { out(`restore | ${e.path} already original (no-op)`); continue; }
-    if (now !== e.afterSha256) throw new Refusal(`${e.path} is neither the original nor the converted bytes; refusing to overwrite later changes`, 4);
+    if (now === e.beforeSha256) { out(`restore | ${name(e)} already original (no-op)`); continue; }
+    if (now !== e.afterSha256) throw new Refusal(`${name(e)} is neither the original nor the converted bytes; refusing to overwrite later changes`, 4);
     todo.push([e, b]);
   }
-  for (const [e, b] of todo) { replaceFile(e.path, b, e.mode ?? 0o600); out(`restore | ${e.path} restored`); }
+  for (const [e, b] of todo) { replaceFile(e.path, b, e.mode ?? 0o600); out(`restore | ${name(e)} restored`); }
   return 0;
 }
 
 // ---------- orchestration ----------
-export function execute(a, out, mutant = null) {
+export function execute(a, say, mutant = null) {
   const opts = { mutant };
+  const out = (l) => say(scrub(l));
+  LABELS.clear();
+  label(REPO_ROOT, "<repo>");
+  a.checkouts.forEach((c, i) => label(c, `<checkout ${i + 1}>`));
+  a.rules.forEach((r, i) => label(r, `<rules ${i + 1}>`));
+  for (const k of [...ROOT_ARGS, "map", "backup-dir"]) if (a[k]) label(a[k], `<${k}>`);
   const map = loadMap(a.map ?? join(REPO_ROOT, "docs", "agent", "forge-issue-map.json"));
   const roots = {};
   for (const r of ROOT_ARGS) if (a[r]) roots[r] = resolve(a[r]);
   roots["state-dir"] ??= undefined;
   const plans = [];
-  for (const c of a.checkouts) plans.push(planGitOrigin(resolve(c), opts));
+  a.checkouts.forEach((c, i) => { const p = planGitOrigin(resolve(c), opts); for (const e of p.edits) label(e.root, `<checkout ${i + 1} git dir>`); plans.push(p); });
   if (a["lane-records"]) plans.push(planLaneRecords(resolve(a["lane-records"]), opts));
   if (a["state-dir"]) plans.push(planStateDir(resolve(a["state-dir"]), opts));
   if (a["brain-state"]) plans.push(planBrainState(resolve(a["brain-state"])));
@@ -349,7 +408,8 @@ export function execute(a, out, mutant = null) {
   if (!a.apply && mutant !== "dry-run-writes") { out("dry run: nothing was changed"); return 0; }
   if (a.strict && unrecognised > 0) { out(`refused | strict: ${unrecognised} UNRECOGNISED/UNMAPPED record(s); nothing changed (--no-strict applies only the recognised subset)`); return 3; }
   if (!edits.length) { out("no-op | nothing to change; already converted"); return 0; }
-  const inside = new Set([...gitTopLevels([REPO_ROOT, ...a.checkouts.map((c) => resolve(c))])]);
+  const inside = new Set([...gitTopLevels([REPO_ROOT, ...a.checkouts.map((c) => resolve(c)), ...edits.map((e) => dirname(e.root))])]);
+  for (const e of edits) inside.add(nearestReal(e.root));
   for (const r of Object.values(roots)) if (r) inside.add(nearestReal(r));
   for (const c of a.checkouts) inside.add(nearestReal(resolve(c)));
   const bk = makeBackup(edits, a["backup-dir"], a.stamp, inside, opts);
@@ -376,13 +436,31 @@ export function parseArgs(argv) {
 }
 
 // ---------- self-test ----------
-function fixture(mutantless = true) {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "forge-migrate-")));
+// Every directory the self-test makes is recorded here and removed by runScenarios; selfTest checks none is left.
+const MADE = [];
+// Fixtures live outside every git tree (the backup refusal would otherwise fire on the fixture itself): the system
+// temp directory, or /private/tmp or /tmp when TMPDIR is inside a work tree.
+function scratchBase() {
+  for (const d of [tmpdir(), "/private/tmp", "/tmp"]) {
+    let base; try { base = mkdtempSync(join(realpathSync(d), "forge-migrate-")); } catch { continue; }
+    if (!gitTopLevels([base]).size) { MADE.push(base); return base; }
+    rmSync(base, { recursive: true, force: true });
+  }
+  throw new Refusal("self-test: no temporary directory outside a git tree");
+}
+function fixture() {
+  const base = scratchBase();
   const mk = (p, c) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, c); return p; };
+  const repo = (dir, config) => { git(base, ["init", "-q", dir]); return mk(join(dir, ".git", "config"), config); };
   const checkout = join(base, "co"); const cfg = (url, extra = "") => `[core]\n\tbare = false\n[remote "origin"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n${extra}[branch "main"]\n\tremote = origin\n`;
-  mk(join(checkout, ".git", "config"), cfg("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", "\tpushurl = https://github.com/DanFashauer/SignalGrid-Review-Hub.git\n"));
-  const other = join(base, "other"); mk(join(other, ".git", "config"), cfg("git@github.com:DanFashauer/DEV.git"));
-  const done = join(base, "done"); mk(join(done, ".git", "config"), cfg(CANONICAL_REMOTE));
+  repo(checkout, cfg("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", "\tpushurl = https://github.com/DanFashauer/SignalGrid-Review-Hub.git\n"));
+  const other = join(base, "other"); repo(other, cfg("git@github.com:DanFashauer/DEV.git"));
+  const done = join(base, "done"); repo(done, cfg(CANONICAL_REMOTE));
+  const inst = join(base, "inst"); const instCfg = repo(inst, cfg("git@github.com:DanFashauer/SignalGrid-Review-Hub.git") + `[url "git@github.com:"]\n\tinsteadOf = gh:\n`);
+  // a linked worktree: `.git` is a file there and the configuration lives in the main repository
+  const main = join(base, "main"), wt = join(base, "wt"); const mainCfg = repo(main, cfg("https://github.com/DanFashauer/SignalGrid-Review-Hub.git"));
+  git(main, ["-c", "user.name=self-test", "-c", "user.email=self-test@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"]);
+  git(main, ["worktree", "add", "-q", "-b", "wt", wt]);
   const lane = join(base, "lane"); const receipt = mk(join(lane, ".sg-heartbeat-1.submission.json"), JSON.stringify({ version: 1, repository: GITHUB_SLUG, pr_number: 2536 }, null, 2) + "\n");
   const brain = join(base, "brain");
   const rec = (o) => JSON.stringify(o, null, 2) + "\n";
@@ -393,6 +471,11 @@ function fixture(mutantless = true) {
   mk(join(brain, "intake", "5-observed.json"), "{ not json");
   mk(join(brain, "intake", "6-observed.json"), rec({ repository: GITHUB_SLUG, number: 2095, note: "ghp_" + "a".repeat(30) }));
   mk(join(brain, "intake", "api-token.json"), rec({ repository: GITHUB_SLUG, number: 2065 }));
+  const odd = mk(join(brain, "intake", "8-observed.json"), JSON.stringify({ repository: GITHUB_SLUG, number: 2065 }, null, 4) + "\n");
+  const big = mk(join(brain, "intake", "9-observed.json"), rec({ repository: GITHUB_SLUG, number: 2065, pad: "x".repeat(3 * 1024 * 1024) }));
+  const unmatched = mk(join(brain, "intake", "notes.json"), rec({ repository: GITHUB_SLUG, number: 2065 }));
+  const guarded = ["public-ready-issue-intake/2065-intent.json", "public-ready-issue-refile/2065-intent.json", "autonomous-intake/ledger.json", "autonomous-intake/1.json", "notes/ledger.json", "caps/Ledger.json", "brain-memory/1.json"]
+    .map((n) => mk(join(brain, n), rec({ repository: GITHUB_SLUG, issue_number: 2065 })));
   mk(join(brain, "old", "1.json"), rec({ repository: GITHUB_SLUG, number: 5 }));
   mk(join(brain, "autonomy.sqlite3"), "x");
   const rules = join(base, "rules.json");
@@ -400,17 +483,30 @@ function fixture(mutantless = true) {
   const arch = join(base, "arch.json");
   mk(arch, JSON.stringify({ version: 1, rule: "json-issue-fields/v1", store: "old", rootArg: "brain-state", dir: "old", filePattern: "^[0-9]+\\.json$", marker: { pointer: "/repository", github: GITHUB_SLUG, gitlab: GITLAB_SLUG }, action: "archive" }));
   const map = join(base, "map.json"); mk(map, JSON.stringify({ version: 1, entries: [{ github: 2065, gitlab: 3 }, { github: 2095, gitlab: 4 }] }));
-  return { base, checkout, other, done, lane, receipt, brain, rules, arch, map, cfg: join(checkout, ".git", "config"), backup: join(base, "backups") };
+  return { base, checkout, other, done, inst, instCfg, main, mainCfg, wt, odd, big, unmatched, guarded, lane, receipt, brain, rules, arch, map, cfg: join(checkout, ".git", "config"), backup: join(base, "backups") };
 }
 const readText = (p) => readFileSync(p, "utf8");
 
+// Hermetic: the user's own and the system git configuration are not read, and every fixture directory is removed.
 export function runScenarios(mutant) {
+  const saved = { GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
+  Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+  const made = MADE.length;
+  try { return scenarios(mutant); } finally {
+    for (const d of MADE.slice(made)) rmSync(d, { recursive: true, force: true });
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+}
+function scenarios(mutant) {
   const results = []; const check = (name, ok) => results.push({ name, ok: Boolean(ok) });
+  const said = [];
   const f = fixture();
   const base = { checkouts: [f.checkout], rules: [f.rules, f.arch], strict: false, apply: false, map: f.map, "lane-records": f.lane, "brain-state": f.brain };
-  const run = (a, m = mutant) => { const lines = []; let code; try { code = execute(a, (l) => lines.push(l), m); } catch (e) { code = e.code ?? 99; lines.push(`ERR ${e.message}`); } return { code, lines, text: lines.join("\n") }; };
+  const run = (a, m = mutant) => { const lines = []; let code; try { code = execute(a, (l) => lines.push(l), m); } catch (e) { code = e.code ?? 99; lines.push(scrub(`ERR ${e.message}`)); } said.push(...lines); return { code, lines, text: lines.join("\n") }; };
   const snap = () => [f.cfg, f.receipt, join(f.brain, "intake", "1-observed.json"), join(f.brain, "old", "1.json")].map((p) => existsSync(p) ? sha(readFileSync(p)) : "gone").join();
   const before = snap();
+  const left = [f.odd, f.big, f.unmatched, f.instCfg, ...f.guarded]; const leftSnap = () => left.map((p) => sha(readFileSync(p))).join();
+  const leftBefore = leftSnap();
   // dry run changes nothing and says what it would do
   const d = run(base);
   check("dry run exits 0", d.code === 0);
@@ -419,6 +515,8 @@ export function runScenarios(mutant) {
   check("dry run reports UNMAPPED without guessing", /UNMAPPED \| 2-observed\.json/.test(d.text));
   check("dry run reports UNRECOGNISED shapes", /UNRECOGNISED \| 4-observed/.test(d.text) && /UNRECOGNISED \| 5-observed/.test(d.text));
   check("secret-named and secret-content records are skipped by name only", /SKIPPED-SECRET \| api-token\.json/.test(d.text) && /SKIPPED-SECRET \| 6-observed/.test(d.text) && !/ghp_/.test(d.text));
+  check("a record whose bytes would not round-trip is UNRECOGNISED", /UNRECOGNISED \| 8-observed\.json: bytes would not round-trip/.test(d.text));
+  check("a record over the size limit is UNRECOGNISED, not read", /UNRECOGNISED \| 9-observed\.json: .*exceeds/.test(d.text));
   check("other-repository checkout is UNRECOGNISED, not converted", /UNRECOGNISED \| origin url is not a known form/.test(run({ ...base, checkouts: [f.other] }).text));
   // strict refuses and changes nothing
   const s = run({ ...base, strict: true, apply: true, "backup-dir": f.backup, stamp: "20261204T220000Z" });
@@ -441,12 +539,14 @@ export function runScenarios(mutant) {
   check("secret-content record untouched and not rewritten", JSON.parse(readText(join(f.brain, "intake", "6-observed.json"))).number === 2095);
   check("archive rule removes the original only after its backup exists", !existsSync(join(f.brain, "old", "1.json")) && man && man.entries.some((e) => e.kind === "archive" && e.backup));
   check("receipts are evidence: lane receipt bytes unchanged", JSON.parse(readText(f.receipt)).repository === GITHUB_SLUG);
+  check("apply leaves alone: the non-round-trip record, the oversize record, the file the pattern does not match", leftSnap() === leftBefore);
   // idempotence
   const afterApply = snap();
   const again = run({ ...base, apply: true, "backup-dir": f.backup, stamp: "20261204T220100Z" });
   check("second run is a no-op and says so", again.code === 0 && /no-op/.test(again.text) && snap() === afterApply);
   // restore round trip
-  const rl = []; let rcode = 99; try { rcode = restore(mpath, (l) => rl.push(l)); } catch (e) { rl.push(e.message); }
+  const rl = []; let rcode = 99; try { rcode = restore(mpath, (l) => rl.push(l)); } catch (e) { rl.push(scrub(e.message)); }
+  said.push(...rl);
   check("restore returns every file to its original bytes", rcode === 0 && snap() === before);
   const rl2 = []; try { restore(mpath, (l) => rl2.push(l)); } catch { /* ignore */ }
   check("restore is idempotent", rl2.every((l) => /already original/.test(l)));
@@ -465,6 +565,48 @@ export function runScenarios(mutant) {
   const ev = join(f.base, "ev.json"); writeFileSync(ev, JSON.stringify({ version: 1, rule: "json-issue-fields/v1", rootArg: "lane-records", dir: ".", filePattern: "^x\\.submission\\.json$", marker: { pointer: "/repository", github: "a", gitlab: "b" }, issueFields: ["/pr_number"], action: "convert" }));
   const evRun = run({ ...base, rules: [ev] });
   check("a descriptor aimed at evidence is refused", evRun.code === 2 && /evidence store/.test(evRun.text));
+  // each half of the evidence refusal on its own: the root, the directory, the directory plus file pattern, every name
+  const desc = (over) => ({ version: 1, rule: "json-issue-fields/v1", rootArg: "state-dir", dir: "plain", filePattern: "^[0-9]+\\.json$", marker: { pointer: "/repository", github: GITHUB_SLUG, gitlab: GITLAB_SLUG }, issueFields: ["/number"], action: "convert", ...over });
+  const refusedAs = (d, re) => { try { validateDescriptor(d); return false; } catch (e) { return e.code === 2 && re.test(e.message); } };
+  check("a plain descriptor is accepted (the refusals below are not vacuous)", (() => { try { validateDescriptor(desc({})); return true; } catch { return false; } })());
+  check("evidence refusal: the lane-records root alone", refusedAs(desc({ rootArg: "lane-records" }), /evidence store/));
+  check("evidence refusal: the directory alone", refusedAs(desc({ dir: "attempts" }), /evidence store/));
+  check("evidence refusal: the file pattern alone", refusedAs(desc({ filePattern: "^[0-9]+-readback\\.json$" }), /evidence store/));
+  const EVIDENCE_NAMES = ["lane-records", "submission", "brain-publications", "x/attempts/y", "attempts", "readback", "receipt", "journal", "terminal", ".sg-heartbeat", "custody", "clearance", "stdout.raw", "estate-attempts", "autonomy.sqlite"];
+  check("evidence refusal: every evidence name, as a directory and as an archive", EVIDENCE_NAMES.every((n) => refusedAs(desc({ dir: n }), /evidence store/) && refusedAs(desc({ dir: n, action: "archive" }), /evidence store/)));
+  // the brain's own stores: refused whole, for convert and archive, with --apply and --no-strict, nothing written
+  const PROTECTED_CASES = [
+    ["public-ready-issue-intake", "public-ready-issue-intake", "^[0-9]+-intent\\.json$"], ["public-ready-issue-refile", "public-ready-issue-refile", "^[0-9]+-intent\\.json$"],
+    ["autonomous-intake", "autonomous-intake", "^[0-9]+\\.json$"], ["ledger.json", "notes", "^ledger\\.json$"], ["brain-memory", "brain-memory", "^[0-9]+\\.json$"],
+    ["a nested protected directory", "x/Autonomous-Intake/y", "^[0-9]+\\.json$"], ["a broad pattern that would match ledger.json", "notes", "^[a-z]+\\.json$"], ["a matched file named Ledger.json", "caps", "^L[a-z]+\\.json$"],
+  ];
+  check("protected brain stores are refused from the descriptor alone, before any directory is looked at", PROTECTED_CASES.slice(0, 7).every(([, dir, filePattern]) => ["convert", "archive"].every((action) => refusedAs(desc({ dir, filePattern, action }), /keyed by file name/))));
+  for (const [what, dir, filePattern] of PROTECTED_CASES) for (const action of ["convert", "archive"]) {
+    const pf = join(f.base, "protected.json"); writeFileSync(pf, JSON.stringify(desc({ rootArg: "brain-state", dir, filePattern, issueFields: ["/issue_number"], action })));
+    const r = run({ ...base, checkouts: [], rules: [f.rules, pf], strict: false, apply: true, "backup-dir": f.backup, stamp: "20261204T230000Z" });
+    check(`protected brain store refused whole, nothing written: ${what} (${action})`, r.code === 2 && /keyed by file name/.test(r.text) && leftSnap() === leftBefore && !existsSync(join(f.backup, "20261204T230000Z")));
+  }
+  const rootAimed = run({ ...base, checkouts: [], "brain-state": join(f.brain, "autonomous-intake"), rules: [f.rules], strict: false, apply: true, "backup-dir": f.backup, stamp: "20261204T230000Z" });
+  check("protected brain store refused when the root itself is the store", rootAimed.code === 2 && /keyed by file name/.test(rootAimed.text) && leftSnap() === leftBefore);
+  // git is asked, not .git/config read: insteadOf is refused, a linked worktree is recognised and converted
+  const io = run({ ...base, checkouts: [f.inst], rules: [], "lane-records": undefined, "brain-state": undefined, apply: true, "backup-dir": f.backup, stamp: "20261204T230100Z" });
+  check("a checkout with a url insteadOf rewrite is UNRECOGNISED and untouched", /UNRECOGNISED \| url insteadOf rewrite present/.test(io.text) && leftSnap() === leftBefore);
+  const wtArgs = { ...base, checkouts: [f.wt], rules: [], "lane-records": undefined, "brain-state": undefined };
+  check("a linked worktree (.git is a file) is recognised", lstatSync(join(f.wt, ".git")).isFile() && /CONVERT \| origin url \(GitHub form\)/.test(run(wtArgs).text));
+  const wtApply = run({ ...wtArgs, apply: true, "backup-dir": f.backup, stamp: "20261204T230200Z" });
+  let wtUrl = ""; try { wtUrl = git(f.wt, ["config", "--get", "remote.origin.url"]).trim(); } catch { /* unreadable */ }
+  check("a linked worktree's origin is converted in the main repository's configuration", wtApply.code === 0 && wtUrl === CANONICAL_REMOTE && readText(f.mainCfg).includes(`url = ${CANONICAL_REMOTE}`));
+  check("a directory that is not the top of a git work tree is UNRECOGNISED", (mkdirSync(join(f.checkout, "sub")), /UNRECOGNISED \| not the top of a git work tree/.test(run({ ...wtArgs, checkouts: [join(f.checkout, "sub")] }).text)));
+  // the apply and backup guards, called directly
+  const codeOf = (fn) => { try { fn(); return 0; } catch (e) { return e.code ?? 99; } };
+  const A = Buffer.from("A\n"), B = Buffer.from("B\n"), C = Buffer.from("C\n");
+  const tf = join(f.brain, "direct.txt"); writeFileSync(tf, A);
+  check("apply refuses a file that changed since the plan, and leaves it", codeOf(() => applyEdits([{ kind: "edit", root: f.brain, path: tf, before: B, after: C }], {})) === 5 && readFileSync(tf).equals(A));
+  check("backup refuses when the file no longer holds the planned bytes", codeOf(() => makeBackup([{ kind: "edit", root: f.brain, path: tf, before: B, after: C }], f.backup, "20261204T230300Z", new Set(), {})) === 4 && readFileSync(tf).equals(A));
+  check("post-apply verification catches a file that does not hold its planned bytes", codeOf(() => applyEdits([{ kind: "edit", root: f.brain, path: tf, before: A, after: B }, { kind: "edit", root: f.brain, path: tf, before: B, after: C }], {})) === 5);
+  // nothing printed names an absolute path or the home directory
+  const all = said.join("\n");
+  check("output carries no absolute path and no home directory", !all.includes(f.base) && !all.includes(g.base) && !all.includes(homedir()) && !/(?:^|[\s'"(=])\/(?:Users|home|private|var|tmp|Volumes)\//m.test(all));
   return results;
 }
 export function selfTest() {
@@ -484,6 +626,8 @@ export function selfTest() {
   // the checked-in issue map is well formed
   let mapOk = false; try { const m = loadMap(join(REPO_ROOT, "docs", "agent", "forge-issue-map.json")); mapOk = m.size > 0; } catch { /* bad */ }
   lines.push(`${mapOk ? "ok  " : "FAIL"} checked-in issue map loads, no duplicate GitHub numbers`); if (!mapOk) failed++;
+  const leftBehind = MADE.filter((d) => existsSync(d)).length;
+  lines.push(`${leftBehind ? "FAIL" : "ok  "} self-test removed every temporary directory it made (${MADE.length})`); if (leftBehind) failed++;
   lines.push(`${failed ? "FAIL" : "PASS"} forge-state migration self-test: ${base.length} scenario checks, ${MUTANTS.length} mutants, ${failed} failure(s)`);
   return { failed, lines };
 }
@@ -496,7 +640,7 @@ function main() {
     if (a.restore) process.exit(restore(a.restore, out));
     process.exit(execute(a, out));
   } catch (e) {
-    process.stderr.write(`refused: ${e.message}\n`);
+    process.stderr.write(scrub(`refused: ${e.message}`) + "\n");
     process.exit(e instanceof Refusal ? e.code : 2);
   }
 }

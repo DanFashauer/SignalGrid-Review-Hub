@@ -9,7 +9,8 @@ Map taken at Alpha `5a5a971b0e2fa450680b99482ac5faef6277fdec`, read from the cod
 Almost nothing on the Mac can be converted by rewriting bytes, and the code is the reason:
 
 - Receipts, journals, publication attempts and the estate ledger are evidence of past GitHub events and are hash-bound to each other. Rewriting `repository` or a PR number breaks every binding and makes history lie. The converter reports them and leaves them.
-- The brain's own stores (`public-ready-issue-intake`, `public-ready-issue-refile`, `autonomous-intake`, `merge-queue.json`, `github-workbench`) are not in this repo (the brain's Python is not tracked). The repo proves nothing about their shape, so the converter does not touch them. See "Questions only the Mac can answer".
+- The brain's intake, re-file and ledger stores (`public-ready-issue-intake`, `public-ready-issue-refile`, `autonomous-intake`, any `ledger.json`, `brain-memory`) are not converted and not archived. See "The brain's intake, re-file and ledger stores stay as they are".
+- The brain's other stores (`merge-queue.json`, `github-workbench`) are not in this repo (the brain's Python is not tracked). The repo proves nothing about their shape, so the converter does not touch them.
 - What the repo proves is mechanically convertible: the `origin` remote of a checkout (the publisher refuses anything but one exact SSH URL). That is rule `git-origin/v1`.
 - Issue numbers are converted only through `docs/agent/forge-issue-map.json` (23 entries, built from the GitLab issue titles `(GitHub #NNNN)` on #3 to #25), and only in a store the Mac names with an explicit descriptor (rule `json-issue-fields/v1`). An unmapped number leaves its record untouched and is reported. No number is guessed.
 
@@ -38,7 +39,8 @@ Treatment: CONVERT, ARCHIVE (move aside, keep a copy) or LEAVE. "GitLab path" sa
 | launchd plists `com.signalgrid.*` | `scripts/mac/install-launchd.sh:63-93` | launchd | none (label, WorkingDirectory, PATH, HOME) | WorkingDirectory is a runtime copy at a GitHub-era commit until the installer is re-run | LEAVE; owner re-runs the installer |
 | work-queue claims `refs/queue/claims/<hex>` | `scripts/work-queue.mjs:22,355-373` | same | `pr` (GitHub PR number), `task` ids `pr:<n>`, `issue:<n>` | remote forge refs, not on disk. GitHub claim records are refused by the GitLab claim journal (`scripts/lib/gitlab-claim-journal.mjs:22-28`) | LEAVE |
 | saved route runs, intake snapshots, admission inputs | route runner, brain | `scripts/mac/local-brain/route-runner.mjs:389-397`, `scripts/work-queue.mjs:432-505`, `scripts/mac/local-brain/admission-check.mjs:343` | `repository`, GitHub `number`, `repository_url` | each parser refuses the other forge's snapshot whole | ARCHIVE by the owner if any are stored; never convert `iid` and `number` |
-| brain intake, refile, ledger, merge queue, workbench | brain Python, **not in this repo** | not in this repo | unknown | unknown | see questions below |
+| `brain-state/public-ready-issue-intake/<n>-{intent,observed,note}.json`, `brain-state/public-ready-issue-refile/<n>-*.json`, `brain-state/autonomous-intake/ledger.json` | brain Python, **not in this repo** | brain Python, not in this repo | the issue number is the FILE NAME, repeated inside as `issue_number` | accepted as is: an old `<n>-intent.json` is what stops an old issue being taken in again; GitLab-era records are written as `gitlab-<n>-*` | LEAVE; a `--rules` descriptor aimed here refuses the whole run |
+| brain merge queue, workbench | brain Python, **not in this repo** | not in this repo | unknown | unknown | LEAVE; see questions below |
 | tracked `docs/agent/lane-mailbox.json` | by hand | `lane-deliver.mjs:803-810`, `scripts/raised-hands.mjs:497`, `scripts/src/lane-messages-proof.ts:192` | `pr` 2536, `url`, `branch` | not reached on GitLab (exit 7 first) | needs a decision in a merge request: the wake mechanism (`gh pr comment`) has no GitLab twin |
 | tracked `docs/agent/scheduled-routines.json:58` `retiredEvidence.repositoryUrl` | by hand | `scripts/check-scheduled-routines.mjs:405-407,446-448` | exact GitHub URL | refuses if rewritten (both paths) | LEAVE |
 | tracked `artifacts/lane-messages/**` (650 files), `artifacts/raised-hands/**` (140), `artifacts/agent-heartbeats/**` | `scripts/lane-message.mjs:273,314`, `scripts/mac/lane-tick.sh:525` | `scripts/check-lane-messages.mjs`, `scripts/check-raised-hands.mjs:152-155` | free text only (`#NNNN`, github.com URLs, run ids); `where` URL on 19 hands | no reader validates a number or host | LEAVE (history) |
@@ -54,9 +56,11 @@ No digest, hash or seal covers any GitHub-bound field in `artifacts/**`, `docs/a
 `scripts/mac/migrate-forge-state.mjs` (Node, no dependencies):
 
 - **Default is a dry run.** It prints one line per store (store, records, action, reason) and exits 0 changing nothing. `--apply` is required to change anything.
-- **`git-origin/v1`** (`--checkout <dir>`, repeatable): rewrites `remote.origin.url` to `git@gitlab.com:DanFashauer/signalgrid-review-hub.git` when it is a GitHub form of this project (https, ssh, scp style, with or without `.git`) or a non-canonical GitLab form, and removes any GitHub `pushurl`. Any other URL, a second origin section, or an `insteadOf` rewrite is UNRECOGNISED and untouched.
+- **`git-origin/v1`** (`--checkout <dir>`, repeatable): rewrites `remote.origin.url` to `git@gitlab.com:DanFashauer/signalgrid-review-hub.git` when it is a GitHub form of this project (https, ssh, scp style, with or without `.git`) or a non-canonical GitLab form, and removes any GitHub `pushurl`. Any other URL, a second origin section, or an `insteadOf` rewrite is UNRECOGNISED and untouched. The values are read with `git config`, so a linked worktree (where `.git` is a file) works and the edit lands in the main repository's configuration.
 - **Evidence stores** (`--lane-records`, `--state-dir`, `--brain-state`): inventory only. It counts and names, reads a receipt only for its `repository` field, and never rewrites or moves them. It says so in its output.
-- **`json-issue-fields/v1`** (`--rules <descriptor.json>`, repeatable): the Mac supplies the shape explicitly. A descriptor names a root (`brain-state`, `state-dir`, `lane-records` is refused, `home`), a directory, a filename pattern, a marker field holding the repository (GitHub value to GitLab value), and for `convert` the JSON pointers of integer issue-number fields. A record converts only when its marker is the GitHub repository, every issue field is in the map, and its bytes round-trip exactly. A marker already at the GitLab value is a no-op. A descriptor aimed at a receipt, journal, attempt, readback, anchor, clearance, ledger or secret-named path is refused. `action: "archive"` moves matching GitHub-marked records out after the backup copy exists.
+- **`json-issue-fields/v1`** (`--rules <descriptor.json>`, repeatable): the Mac supplies the shape explicitly. A descriptor names a root (`brain-state`, `state-dir`, `lane-records` is refused, `home`), a directory, a filename pattern, a marker field holding the repository (GitHub value to GitLab value), and for `convert` the JSON pointers of integer issue-number fields. A record converts only when its marker is the GitHub repository, every issue field is in the map, and its bytes round-trip exactly. A marker already at the GitLab value is a no-op. A descriptor aimed at a receipt, journal, attempt, readback, anchor, clearance or secret-named path is refused. `action: "archive"` moves matching GitHub-marked records out after the backup copy exists.
+- **Protected brain stores.** A descriptor (`convert` or `archive`) whose target has a path segment named `public-ready-issue-intake`, `public-ready-issue-refile`, `autonomous-intake` or `brain-memory`, or that can match a file named `ledger.json`, refuses the whole run with exit 2 before anything is written. No flag overrides it.
+- **Output.** Paths are printed relative to the directories passed on the command line (`<checkout 1>`, `<brain-state>`, `<backup-dir>`), never as absolute paths, and never with the user name.
 - **Backup first.** `--backup-dir` must be outside every git tree and every converted root; the converter refuses otherwise. Each touched file is copied to `<backup-dir>/<stamp>/files/NNNN`, read back and compared byte for byte, and a `restore-manifest.json` with before and after hashes is written and read back. If any read-back differs, nothing is changed.
 - **Stamp.** `--stamp YYYYMMDDTHHMMSSZ` is an argument. The conversion logic reads no clock.
 - **Strict by default.** Any UNRECOGNISED or UNMAPPED record makes `--apply` refuse with exit 3 and change nothing. `--no-strict` applies only the recognised subset and still reports the rest.
@@ -66,6 +70,10 @@ No digest, hash or seal covers any GitHub-bound field in `artifacts/**`, `docs/a
 - It does **not** touch launchd, the Actions runner, credentials, the Keychain, activation or its anchor, any receipt, journal, attempt, readback or ledger, `autonomy.sqlite3`, or any tracked file.
 
 Exit codes: 0 ok or dry run, 1 self-test failure, 2 usage or refusal, 3 strict stop, 4 backup or restore failure, 5 post-apply check failure.
+
+## The brain's intake, re-file and ledger stores stay as they are
+
+`public-ready-issue-intake`, `public-ready-issue-refile` and `autonomous-intake/ledger.json` are not converted and not archived. The brain reads the issue number from the file name (`<n>-intent.json`) and refuses a record whose inner `issue_number` differs, and the records are hash-bound to each other, so renumbering one breaks it and moving one lets an old issue be taken in a second time. Nothing needs separating either: the brain already writes its GitLab-era records under `gitlab-<n>-*` names, so old and new records do not collide. The ledger also holds private notes, which is one more reason the converter never opens it.
 
 ## Commands for the Mac
 
@@ -78,7 +86,7 @@ node scripts/mac/migrate-forge-state.mjs \
   --checkout <checkout> --checkout <checkout>.build \
   --lane-records "<lane-records>" --state-dir "$HOME/.local/state/signalgrid" \
   --brain-state "$HOME/SignalGrid-Local-AI/brain-state"
-# 2. review every line. Reply on GitLab issue #29 with the output (names and counts only).
+# 2. review every line before going on
 # 3. apply (the backup directory is outside every git tree)
 node scripts/mac/migrate-forge-state.mjs <same arguments> \
   --apply --backup-dir "$HOME/SignalGrid-Migration-Backups" --stamp "$(date -u +%Y%m%dT%H%M%SZ)"
@@ -99,7 +107,7 @@ Names and counts only; never paste contents.
 3. `ls -la ~/.local/state/signalgrid ~/.local/state/signalgrid/brain-publications`, and `grep -l github.com ~/.local/state/signalgrid/brain-publications/attempts/*/readback.json | wc -l`. First line of `estate-attempts.jsonl` (header only).
 4. `pnpm run brain:activation-check` (fixed words), and the `runtime-age=` line of `node scripts/mac/diagnose-independence.mjs`.
 5. `grep -rIl -E 'github\.com|SignalGrid-Review-Hub' ~/SignalGrid-Local-AI/brain-state --include='*.json' --include='*.jsonl'` (file names only), and `sqlite3 -readonly autonomy.sqlite3 "select repo,kind,status,count(*) from autonomy_jobs group by 1,2,3"`.
-6. For each brain store named in issue #29 (`public-ready-issue-intake`, `-refile`, `autonomous-intake/ledger.json`, `merge-queue.json`, `github-workbench`): the key names of one record (not values), which field holds the repository, which holds the issue or PR number, whether the number is an integer, and what the one GitLab record in `public-ready-issue-intake` looks like. With that, write a `json-issue-fields/v1` descriptor and run it as a dry run.
+6. For `merge-queue.json` and `github-workbench` only: the key names of one record (not values), which field holds the repository, which holds the issue or PR number, and whether the number is an integer. Do not write a descriptor for `public-ready-issue-intake`, `public-ready-issue-refile` or `autonomous-intake/ledger.json`: the converter refuses it (see the section above).
 7. Is `gh` on PATH and authenticated? If yes, `estate-queue.mjs` runs hourly against GitHub (`lane-tick.sh:1052`).
 8. Is gitlab.com in `known_hosts`, is the account SSH key registered on GitLab, and does `~/.config/signalgrid/gitlab-token` or a Keychain entry exist (yes or no only)?
 9. Where does the route runner keep `route-runner.config.json` and the claim holder token (`work-queue.mjs:517` stores only a hash remotely)?

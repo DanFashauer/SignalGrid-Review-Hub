@@ -14,6 +14,9 @@ export function formatRate(fraction: number | undefined): string {
 
 export function formatTimeAgo(dateString: string | undefined): string {
   if (!dateString) return "unknown";
+  // A non-string timestamp is malformed input, not a date: `new Date(1)` reads
+  // as 1970 and an array is coerced to its string. Never date it.
+  if (typeof dateString !== "string") return "unknown";
   try {
     return formatDistanceToNow(new Date(dateString), { addSuffix: true })
       .replace("about ", "")

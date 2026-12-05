@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatRate } from "./format.ts";
+import { formatRate, formatTimeAgo } from "./format.ts";
 
 test("valid endpoints and interior fractions keep their formatting", () => {
   assert.equal(formatRate(0), "0.0%");
@@ -17,5 +17,14 @@ test("finite fractions outside 0..1 are unavailable, not clamped", () => {
 test("missing and nonfinite values stay unavailable", () => {
   for (const v of [undefined, NaN, Infinity, -Infinity]) {
     assert.equal(formatRate(v), "–", String(v));
+  }
+});
+
+test("non-string timestamps are unknown, never dated", () => {
+  for (const bad of [1, true, ["2026-01-01"]] as unknown[]) {
+    assert.equal(formatTimeAgo(bad as string), "unknown", JSON.stringify(bad));
+  }
+  for (const v of [undefined, "", "not a date"]) {
+    assert.equal(formatTimeAgo(v), "unknown", JSON.stringify(v));
   }
 });

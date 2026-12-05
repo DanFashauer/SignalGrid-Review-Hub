@@ -48,9 +48,14 @@ export function formatTimeAgo(dateString: string | undefined): string {
     return "unknown";
   }
   try {
+    // A server timestamp a few seconds ahead of the device clock is ordinary
+    // clock skew, not a future event, and it read "in less than a minute". An
+    // event that has just happened reads "just now" on either side of the
+    // device clock. Times further in the future keep their "in ..." wording.
     return formatDistanceToNow(parsed, { addSuffix: true })
       .replace("about ", "")
-      .replace("less than a minute ago", "just now");
+      .replace("less than a minute ago", "just now")
+      .replace("in less than a minute", "just now");
   } catch (e) {
     return "unknown";
   }

@@ -8,88 +8,17 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Search, ExternalLink } from "lucide-react";
 import { GithubIcon } from "@/components/ui/brand-icons";
-
-type ExtendedIntegration = {
-  id: string;
-  vendor: string;
-  product: string;
-  category: string;
-  signalTypes: string[];
-  status: string;
-  lastSync: string | null;
-  signalsIngested24h: number;
-  latencyMs: number;
-  errorMessage?: string;
-  description?: string;
-  githubUrl?: string;
-  apiDocsUrl?: string;
-};
-
-const CATEGORY_ORDER = [
-  "IGA / IDP",
-  "MDM / UEM",
-  "EDR / XDR",
-  "SIEM",
-  "Networking / SDN",
-  "Firewall / SASE",
-  "Physical Access (PACS)",
-  "Security Keys / FIDO2",
-  "Mobile Credentials",
-  "IoT / Smart Building",
-  "Cellular / eSIM",
-  "Infrastructure Monitoring",
-  "SOAR / Automation",
-  "ITSM",
-  "Disaster Recovery / BC",
-  "GRC / Compliance",
-];
-
-const CATEGORY_DESCRIPTIONS: Record<string, string> = {
-  "IGA / IDP": "Identity governance, administration, and authentication providers",
-  "MDM / UEM": "Mobile device management and unified endpoint management",
-  "EDR / XDR": "Endpoint detection, response, and extended detection & response",
-  "SIEM": "Security information and event management platforms",
-  "Networking / SDN": "Network infrastructure, SDN controllers, and access control",
-  "Firewall / SASE": "Next-gen firewalls, SASE platforms, and SOAR orchestration",
-  "Physical Access (PACS)": "Physical access control systems, biometrics, and badge credential platforms",
-  "Security Keys / FIDO2": "Hardware security keys, passkeys, and phishing-resistant authenticators",
-  "Mobile Credentials": "Apple Wallet, Google Wallet, and mobile badge credential platforms",
-  "IoT / Smart Building": "Matter/CSA, building automation, and smart environment signal sources",
-  "Cellular / eSIM": "Carrier IoT connectivity, eSIM management, and post-exit device reachability",
-  "Infrastructure Monitoring": "Observability, metrics, and infrastructure health signal sources",
-  "SOAR / Automation": "Security orchestration, event routing, and automated response platforms",
-  "ITSM": "IT service management, incident response, and on-call platforms",
-  "Disaster Recovery / BC": "Backup, replication, and business continuity resilience signal sources",
-  "GRC / Compliance": "Governance, risk, compliance, and vulnerability management platforms — including DISA STIG, FedRAMP, and CMMC",
-};
-
-const CATEGORY_OWNER_TEAM: Record<string, string> = {
-  "IGA / IDP": "IAM",
-  "MDM / UEM": "Endpoint Mgmt",
-  "EDR / XDR": "SOC",
-  "SIEM": "SOC",
-  "Networking / SDN": "NetOps",
-  "Firewall / SASE": "NetSecOps",
-  "Physical Access (PACS)": "Physical Security",
-  "Security Keys / FIDO2": "IAM",
-  "Mobile Credentials": "IAM",
-  "IoT / Smart Building": "Facilities",
-  "Cellular / eSIM": "NetOps",
-  "Infrastructure Monitoring": "SRE",
-  "SOAR / Automation": "SOC",
-  "ITSM": "IT Service Desk",
-  "Disaster Recovery / BC": "Business Continuity",
-  "GRC / Compliance": "GRC",
-};
-
-const SIGNAL_TYPE_COLORS: Record<string, string> = {
-  "identity": "text-teal-400 bg-teal-400/10 border-teal-400/20",
-  "device-posture": "text-green-400 bg-green-400/10 border-green-400/20",
-  "session-context": "text-purple-400 bg-purple-400/10 border-purple-400/20",
-  "operational-signals": "text-amber-400 bg-amber-400/10 border-amber-400/20",
-  "network-posture": "text-teal-400 bg-teal-400/10 border-teal-400/20",
-  "physical-access": "text-orange-400 bg-orange-400/10 border-orange-400/20",
-};
+import {
+  CATEGORY_DESCRIPTIONS,
+  CATEGORY_ORDER,
+  CATEGORY_OWNER_TEAM,
+  filterIntegrations,
+  groupByCategory,
+  latencyClass,
+  signalTypeColor,
+  statusTotals,
+  type ExtendedIntegration,
+} from "@/lib/integrationCatalog";
 
 export function IntegrationList() {
   const { data: integrationsData, isLoading, isError, error } = useListIntegrations();
@@ -99,29 +28,11 @@ export function IntegrationList() {
 
   const allIntegrations = (integrationsData?.integrations ?? []) as ExtendedIntegration[];
 
-  const filtered = useMemo(() => {
-    return allIntegrations.filter((i) => {
-      const matchesSearch =
-        !search ||
-        i.vendor.toLowerCase().includes(search.toLowerCase()) ||
-        i.product.toLowerCase().includes(search.toLowerCase()) ||
-        i.category.toLowerCase().includes(search.toLowerCase());
-      const matchesCategory = activeCategory === "all" || i.category === activeCategory;
-      return matchesSearch && matchesCategory;
-    });
-  }, [allIntegrations, search, activeCategory]);
+  const filtered = useMemo(() => filterIntegrations(allIntegrations, search, activeCategory), [allIntegrations, search, activeCategory]);
 
-  const grouped = useMemo(() => {
-    const map: Record<string, ExtendedIntegration[]> = {};
-    for (const cat of CATEGORY_ORDER) {
-      const items = filtered.filter((i) => i.category === cat);
-      if (items.length > 0) map[cat] = items;
-    }
-    return map;
-  }, [filtered]);
+  const grouped = useMemo(() => groupByCategory(filtered, CATEGORY_ORDER), [filtered]);
 
-  const totalConnected = allIntegrations.filter((i) => i.status === "connected").length;
-  const totalDegraded = allIntegrations.filter((i) => i.status === "degraded").length;
+  const { totalConnected, totalDegraded } = statusTotals(allIntegrations);
 
   // A failed read is its own state — not TOTAL 0 / CONNECTED 0 over "No integrations
   // match your search", which is what a dead backend used to render here.
@@ -246,7 +157,7 @@ export function IntegrationList() {
                       {integration.signalTypes.map((st) => (
                         <span
                           key={st}
-                          className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono uppercase tracking-wider ${SIGNAL_TYPE_COLORS[st] ?? "text-muted-foreground bg-muted/20 border-border"}`}
+                          className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono uppercase tracking-wider ${signalTypeColor(st)}`}
                         >
                           {st}
                         </span>
@@ -262,7 +173,7 @@ export function IntegrationList() {
                         </div>
                         <div>
                           <div className="text-[10px] text-muted-foreground font-mono">LATENCY</div>
-                          <div className={`font-mono text-sm ${integration.latencyMs > 1000 ? "text-amber-400" : ""}`}>
+                          <div className={`font-mono text-sm ${latencyClass(integration.latencyMs)}`}>
                             {integration.latencyMs}ms
                           </div>
                         </div>

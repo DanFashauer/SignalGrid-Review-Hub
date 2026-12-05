@@ -122,8 +122,13 @@ export function layoutFacilityGraph(nodes: readonly GraphNodeInput[]): GraphLayo
   const edges: GraphEdge[] = [];
   for (const n of nodes) {
     if (n.parentId !== null && byId.has(n.parentId)) edges.push({ from: n.parentId, to: n.spaceId, kind: "parent" });
+    // A target listed more than once in this node's `connects` still gets one door edge,
+    // emitted at its first listing; later listings of the same target add nothing.
+    const doorTargets = new Set<string>();
     for (const target of n.connects ?? []) {
-      if (byId.has(target)) edges.push({ from: n.spaceId, to: target, kind: "door" });
+      if (!byId.has(target) || doorTargets.has(target)) continue;
+      doorTargets.add(target);
+      edges.push({ from: n.spaceId, to: target, kind: "door" });
     }
   }
 

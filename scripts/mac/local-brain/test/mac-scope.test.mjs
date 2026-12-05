@@ -15,7 +15,10 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { classifyMacScope as rawClassify, decide as rawDecide, exemptPattern, EXEMPT, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE } from "../../mac-scope.mjs";
+import { scratchGitOk } from "../../../lib/scratch-git.mjs";
+// Rides this already-wired test file: the resume script's GitLab SSH check tests run with it.
+import "./gitlab-ssh-check.test.mjs";
+import { classifyMacScope as rawClassify, decide as rawDecide, exemptPattern, EXEMPT, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE, parseNameStatus, gitChangedFiles } from "../../mac-scope.mjs";
 import { deriveExecuted, parseStepListing } from "./support/derive-executed.mjs";
 
 // A real checkout always tracks files; an EMPTY list is refused, so fixtures carry a neutral one.
@@ -570,4 +573,78 @@ test("the step listing is read from its JSON line, past the info line preflight 
   assert.deepEqual(parseStepListing(`${list}\n`), JSON.parse(list));
   for (const bad of ["", "ℹ native web build unavailable\n", "{}", null]) assert.throws(() => parseStepListing(bad), /no step list/);
   assert.throws(() => parseStepListing("[not json"), SyntaxError);
+});
+
+// ───────────────────────── Part 4: the file list comes from local git ─────────────────────────
+// No forge API: `--base`/`--head` (or CI_MERGE_REQUEST_DIFF_BASE_SHA / CI_COMMIT_SHA) name two commits and the
+// list is `git diff --name-status -z -M base head` in the checkout. A list git cannot give is the restrictive answer.
+const SCOPE_CLI = join(ROOT, "scripts", "mac", "mac-scope.mjs");
+const git = (cwd, ...a) => scratchGitOk(cwd, a);
+
+/** A repo with a base commit and a head commit that applies `change(dir)`; returns { dir, base, head }. */
+function repoWithChange(change) {
+  const dir = mkdtempSync(join(tmpdir(), "mac-scope-git-"));
+  git(dir, "init", "--quiet", "--initial-branch=main");
+  mkdirSync(join(dir, "docs"), { recursive: true });
+  writeFileSync(join(dir, "docs", "a.md"), "a\n");
+  writeFileSync(join(dir, "docs", "old.md"), "the same content for rename detection, long enough to match\n".repeat(5));
+  git(dir, "add", "-A"); git(dir, "commit", "--quiet", "-m", "base");
+  const base = git(dir, "rev-parse", "HEAD");
+  change(dir);
+  git(dir, "add", "-A"); git(dir, "commit", "--quiet", "--allow-empty", "-m", "head");
+  return { dir, base, head: git(dir, "rev-parse", "HEAD") };
+}
+const runCli = (cwd, args, env = {}) => {
+  const r = spawnSync(process.execPath, [SCOPE_CLI, ...args], { cwd, encoding: "utf8", env: { PATH: process.env.PATH, HOME: tmpdir(), ...env } });
+  return { status: r.status, out: r.stdout };
+};
+
+test("parseNameStatus reads added, modified, removed and renamed records, and throws on anything else", () => {
+  assert.deepEqual(parseNameStatus("A\0docs/a.md\0M\0x.js\0D\0y.js\0R100\0docs/o.md\0docs/n.md\0"),
+    [{ filename: "docs/a.md", status: "added" }, { filename: "x.js", status: "modified" }, { filename: "y.js", status: "removed" }, { filename: "docs/n.md", status: "renamed", previous_filename: "docs/o.md" }]);
+  assert.throws(() => parseNameStatus("Z\0f\0"), /unknown git status/, "an unknown status letter");
+  assert.throws(() => parseNameStatus("M\0"), /truncated/, "a record cut short");
+  assert.throws(() => parseNameStatus("R90\0only-one\0"), /truncated/, "a rename with one path");
+});
+
+test("a docs-only change between two local commits is not applicable (the old GitHub-only path called gh and failed closed)", () => {
+  const { dir, base, head } = repoWithChange((d) => writeFileSync(join(d, "docs", "b.md"), "b\n"));
+  try {
+    assert.deepEqual(gitChangedFiles(base, head, dir), [{ filename: "docs/b.md", status: "added" }]);
+    const r = runCli(dir, ["--base", base, "--head", head]);
+    assert.equal(r.status, 0);
+    assert.match(r.out, /^sensitive=false$/m);
+    assert.match(r.out, /^reason=not applicable: no macOS-sensitive path$/m);
+    // The GitLab CI variables carry the same two shas.
+    const viaEnv = runCli(dir, [], { CI_MERGE_REQUEST_DIFF_BASE_SHA: base, CI_COMMIT_SHA: head });
+    assert.match(viaEnv.out, /^sensitive=false$/m);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a code change, and a rename out of an exempt path into code, are applicable", () => {
+  const code = repoWithChange((d) => { mkdirSync(join(d, "scripts")); writeFileSync(join(d, "scripts", "x.mjs"), "x\n"); });
+  const ren = repoWithChange((d) => { mkdirSync(join(d, "lib")); git(d, "mv", "docs/old.md", "lib/old.md"); });
+  try {
+    assert.match(runCli(code.dir, ["--base", code.base, "--head", code.head]).out, /^sensitive=true$/m);
+    const out = runCli(ren.dir, ["--base", ren.base, "--head", ren.head]).out;
+    assert.match(out, /^sensitive=true$/m);
+    assert.deepEqual(gitChangedFiles(ren.base, ren.head, ren.dir), [{ filename: "lib/old.md", status: "renamed", previous_filename: "docs/old.md" }]);
+  } finally { rmSync(code.dir, { recursive: true, force: true }); rmSync(ren.dir, { recursive: true, force: true }); }
+});
+
+test("fail closed: no shas, a short sha, an unknown sha, a count that disagrees and an empty diff are all applicable", () => {
+  const { dir, base, head } = repoWithChange((d) => writeFileSync(join(d, "docs", "b.md"), "b\n"));
+  const same = repoWithChange(() => {});
+  try {
+    const sensitive = (out) => /^sensitive=true$/m.test(out);
+    assert.ok(sensitive(runCli(dir, []).out), "no base or head at all");
+    assert.ok(sensitive(runCli(dir, ["--base", base]).out), "no head");
+    assert.ok(sensitive(runCli(dir, ["--base", base.slice(0, 7), "--head", head.slice(0, 7)]).out), "short shas are refused");
+    assert.ok(sensitive(runCli(dir, ["--base", "0".repeat(40), "--head", head]).out), "an unknown base");
+    assert.ok(sensitive(runCli(tmpdir(), ["--base", base, "--head", head]).out), "run outside the repository");
+    assert.ok(sensitive(runCli(dir, ["--base", base, "--head", head, "--changed-files", "5"]).out), "an explicit count that differs from the list");
+    assert.match(runCli(dir, ["--base", base, "--head", head, "--changed-files", "1"]).out, /^sensitive=false$/m, "control: the matching count is judged");
+    assert.match(runCli(same.dir, ["--base", same.head, "--head", same.head]).out, /^reason=empty diff/m, "an empty diff");
+    assert.throws(() => gitChangedFiles("nothex", head, dir), /40-hex/);
+  } finally { rmSync(dir, { recursive: true, force: true }); rmSync(same.dir, { recursive: true, force: true }); }
 });

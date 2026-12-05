@@ -489,7 +489,12 @@ const readText = (p) => readFileSync(p, "utf8");
 
 // Hermetic: the user's own and the system git configuration are not read, and every fixture directory is removed.
 export function runScenarios(mutant) {
-  const saved = { GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
+  // Every way the environment can inject git configuration: the global/system files, and the GIT_CONFIG_COUNT /
+  // GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n (and legacy GIT_CONFIG_PARAMETERS) variables an outer harness may set,
+  // e.g. a url.*.insteadOf rule, which would make every fixture checkout read as rewritten.
+  const injected = Object.keys(process.env).filter((k) => /^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/.test(k));
+  const saved = Object.fromEntries([...injected, "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"].map((k) => [k, process.env[k]]));
+  for (const k of injected) delete process.env[k];
   Object.assign(process.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
   const made = MADE.length;
   try { return scenarios(mutant); } finally {
@@ -618,6 +623,19 @@ export function selfTest() {
     const caught = runScenarios(m).filter((r) => !r.ok).map((r) => r.name);
     lines.push(`${caught.length ? "ok  " : "FAIL"} mutant ${m} ${caught.length ? `caught by: ${caught[0]}` : "NOT CAUGHT"}`);
     if (!caught.length) failed++;
+  }
+  // Injected git configuration (GIT_CONFIG_COUNT/KEY_n/VALUE_n) must not leak into the fixtures, and must be put back.
+  {
+    const keys = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"];
+    const before = keys.map((k) => process.env[k]);
+    Object.assign(process.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.https://github.com/.insteadOf", GIT_CONFIG_VALUE_0: "git@github.com:" });
+    let leaked = -1; let restored = false;
+    try { leaked = runScenarios(null).filter((r) => !r.ok).length; } finally {
+      restored = process.env.GIT_CONFIG_COUNT === "1" && process.env.GIT_CONFIG_KEY_0 === "url.https://github.com/.insteadOf" && process.env.GIT_CONFIG_VALUE_0 === "git@github.com:";
+      keys.forEach((k, i) => { if (before[i] === undefined) delete process.env[k]; else process.env[k] = before[i]; });
+    }
+    const ok = leaked === 0 && restored;
+    lines.push(`${ok ? "ok  " : "FAIL"} an injected GIT_CONFIG_COUNT/KEY/VALUE insteadOf rule changes no scenario result and is restored`); if (!ok) failed++;
   }
   // the canonical remote must match the publisher's own constant
   const pub = join(REPO_ROOT, "scripts", "mac", "brain-proposal-pr.mjs");

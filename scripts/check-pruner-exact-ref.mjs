@@ -23,9 +23,11 @@ const sh = (cwd, args, env = {}) => scratchGitOk(cwd, args, { env: { HOME: cwd, 
  * A bare remote with default branch SignalGrid_Alpha.
  *   base ← alpha        (SignalGrid_Alpha tip)
  *   base ← BRANCH       (`contained`: the base commit itself; `ahead`: one commit off base)
+ * `extra` adds branches ([name, "alpha" | "old" | "next" | sha]); `head` repoints the remote's HEAD
+ * (the forge default branch, which is NOT the base).
  * Returns { bare, old, next } — OLD is the branch tip, NEXT a later commit that exists in the bare repo.
  */
-function makeRemote(root, { flavor, mrHead = false, extra = [] }) {
+function makeRemote(root, { flavor, mrHead = false, extra = [], head = null }) {
   const work = join(root, "work"), bare = join(root, "remote.git");
   mkdirSync(work, { recursive: true });
   sh(root, ["init", "--quiet", "--bare", "--initial-branch=SignalGrid_Alpha", bare]);
@@ -38,23 +40,29 @@ function makeRemote(root, { flavor, mrHead = false, extra = [] }) {
   const next = commit("next");
   const old = flavor === "contained" ? base : side;
   sh(work, ["push", "--quiet", bare, "SignalGrid_Alpha:refs/heads/SignalGrid_Alpha", `${old}:refs/heads/${BRANCH}`, `${next}:refs/fixture/next`]);
-  for (const [name, sha] of extra) sh(work, ["push", "--quiet", bare, `${sha === "alpha" ? alpha : sha === "old" ? old : sha}:refs/heads/${name}`]);
+  for (const [name, sha] of extra) sh(work, ["push", "--quiet", bare, `${sha === "alpha" ? alpha : sha === "old" ? old : sha === "next" ? next : sha}:refs/heads/${name}`]);
+  if (head) sh(root, ["--git-dir=" + bare, "symbolic-ref", "HEAD", "refs/heads/" + head]);
   if (mrHead) sh(work, ["push", "--quiet", bare, `${old}:refs/merge-requests/7/head`]);
   return { bare, work, old, next, alpha };
 }
 
-function writeShim(dir, { bare, next, log, summary, moveOnDelete }) {
+function writeShim(dir, { bare, next, log, summary, moveOnDelete, failMergeBase = false, dropTagPush = false, shortSha = false }) {
   mkdirSync(dir, { recursive: true });
   const shim = join(dir, "git");
   // Pushes are logged with whether the audit record was already complete; a delete push of BRANCH
-  // optionally moves the branch first (the race).
+  // optionally moves the branch first (the race). Three more staged faults, each off by default:
+  // merge-base errors (exit 128); the archive-tag push reports success but writes nothing; the head
+  // listing reports BRANCH with a 39-character tip.
   writeFileSync(shim, `#!/bin/sh
 case " $* " in *" push "*) is_push=1;; *) is_push=0;; esac
 if [ "$is_push" = "1" ]; then
   rec=no; if [ -f "${summary}" ] && grep -q '### Restore any of these' "${summary}"; then rec=yes; fi
   echo "push rec=$rec $*" >> "${log}"
+  case " $* " in *":refs/tags/archive/"*) if [ "${dropTagPush ? 1 : 0}" = "1" ]; then exit 0; fi;; esac
   case " $* " in *":refs/heads/${BRANCH}"*) if [ "${moveOnDelete}" = "1" ]; then "${REAL_GIT}" --git-dir="${bare}" update-ref refs/heads/${BRANCH} ${next}; fi;; esac
 fi
+case " $* " in *" merge-base "*) if [ "${failMergeBase ? 1 : 0}" = "1" ]; then echo "simulated merge-base failure" >&2; exit 128; fi;; esac
+case " $* " in *" ls-remote --heads "*) if [ "${shortSha ? 1 : 0}" = "1" ]; then "${REAL_GIT}" "$@" | sed 's|^\\(.\\{39\\}\\).\\(\trefs/heads/${BRANCH}\\)$|\\1\\2|'; exit 0; fi;; esac
 exec "${REAL_GIT}" "$@"
 `);
   chmodSync(shim, 0o755);
@@ -62,9 +70,10 @@ exec "${REAL_GIT}" "$@"
 
 function runPruner(subject, home, remote, env, shimOpts) {
   const shimDir = join(home, "shim"), log = join(home, "pushes.log"), summary = join(home, "summary.md");
-  writeShim(shimDir, { bare: remote.bare, next: remote.next, log, summary, moveOnDelete: shimOpts?.move ? "1" : "0" });
+  writeShim(shimDir, { bare: remote.bare, next: remote.next, log, summary, moveOnDelete: shimOpts?.move ? "1" : "0",
+    failMergeBase: shimOpts?.failMergeBase, dropTagPush: shimOpts?.dropTagPush, shortSha: shimOpts?.shortSha });
   const child = spawnSync(process.execPath, [subject], {
-    cwd: home, encoding: "utf8", timeout: 60000, maxBuffer: 1 << 20,
+    cwd: shimOpts?.cwd ?? home, encoding: "utf8", timeout: 60000, maxBuffer: 1 << 20,
     env: { PATH: shimDir + ":" + dirname(process.execPath) + ":/usr/bin:/bin", HOME: home, TMPDIR: home,
       REMOTE: remote.bare, PRUNE_SUMMARY_FILE: summary, ...env },
   });
@@ -92,13 +101,15 @@ function runCases(subject, root, prefix) {
 }
 
 /** Extra properties of the git-only read side. Each returns an error string or null. */
-function readSideCases(subject, root, prefix) {
+function readSideCases(subject, root, prefix, only = null) {
   const out = [];
-  const one = (label, setup, env, check) => {
+  const one = (label, setup, env, check, shimOpts = {}) => {
+    if (only && !only.includes(label)) return;
     const home = join(root, prefix + "-" + label);
     mkdirSync(home, { mode: 0o700 });
     const remote = makeRemote(home, setup);
-    const r = runPruner(subject, home, remote, env);
+    if (shimOpts.byName) { sh(remote.work, ["remote", "add", "origin", remote.bare]); shimOpts = { ...shimOpts, cwd: remote.work }; }
+    const r = runPruner(subject, home, remote, env, shimOpts);
     out.push({ label, passed: check(r, remote) === true, diagnostic: r.child.stderr.slice(-300) + r.child.stdout.slice(-300) });
   };
   one("dry-run-default", { flavor: "contained" }, {},
@@ -113,21 +124,54 @@ function readSideCases(subject, root, prefix) {
     (r, rm) => r.ref("refs/heads/dev") === rm.old && r.ref("refs/heads/" + BRANCH) === null);
   one("unreadable-remote-fails-closed", { flavor: "contained" }, { APPLY: "true", REMOTE: join(root, "does-not-exist.git") },
     (r, rm) => r.child.status === 1 && r.ref("refs/heads/" + BRANCH) === rm.old && r.pushes.length === 0);
+  // A remote NAME is resolved in the caller's directory, not in the scratch repository.
+  one("remote-by-name", { flavor: "contained" }, { APPLY: "true", REMOTE: "origin" },
+    (r) => r.child.status === 0 && r.ref("refs/heads/" + BRANCH) === null, { byName: true });
+  // The merge hold, delivery, brain and bot branches survive by NAME: contained, and when forced.
+  const named = ["lane/merge-hold", "lane/cloud-x-1", "brain/job-1", "dependabot/npm/x"];
+  const namedExtra = named.map((n) => [n, "old"]);
+  one("protected-names-kept", { flavor: "contained", extra: namedExtra }, { APPLY: "true" },
+    (r, rm) => r.child.status === 0 && named.every((n) => r.ref("refs/heads/" + n) === rm.old) && r.ref("refs/heads/" + BRANCH) === null);
+  one("protected-names-beat-force", { flavor: "ahead", extra: namedExtra }, { APPLY: "true", FORCE_BRANCHES: named.join(",") },
+    (r, rm) => r.child.status === 0 && named.every((n) => r.ref("refs/heads/" + n) === rm.old && r.ref("refs/tags/archive/" + n) === null));
+  // "Merged" means contained in BASE. The remote's HEAD is `main`; a branch contained only in it is kept.
+  one("main-only-branch-kept", { flavor: "ahead", extra: [["main", "next"]], head: "main" }, { APPLY: "true" },
+    (r, rm) => r.child.status === 0 && r.ref("refs/heads/" + BRANCH) === rm.old && r.pushes.length === 0 && /exist ONLY here \(not in SignalGrid_Alpha\)/.test(r.child.stdout));
+  one("absent-base-fails-closed", { flavor: "contained" }, { APPLY: "true", BASE: "no-such-base" },
+    (r, rm) => r.child.status === 1 && r.ref("refs/heads/" + BRANCH) === rm.old && r.pushes.length === 0);
+  // An errored containment check is neither "contained" nor "unmerged": kept, not forceable, exit 1.
+  one("containment-error-kept", { flavor: "contained" }, { APPLY: "true" },
+    (r, rm) => r.child.status === 1 && r.ref("refs/heads/" + BRANCH) === rm.old && r.pushes.length === 0 && /CONTAINMENT CHECK FAILED/.test(r.child.stdout),
+    { failMergeBase: true });
+  one("containment-error-beats-force", { flavor: "ahead" }, { APPLY: "true", FORCE_BRANCHES: BRANCH },
+    (r, rm) => r.child.status === 1 && r.ref("refs/heads/" + BRANCH) === rm.old && r.ref("refs/tags/archive/" + BRANCH) === null && r.pushes.length === 0,
+    { failMergeBase: true });
+  // The archive-tag push "succeeds" but leaves no tag: the read-back must stop the forced delete.
+  one("archive-not-readable-keeps-branch", { flavor: "ahead" }, { APPLY: "true", FORCE_BRANCHES: BRANCH },
+    (r, rm) => r.child.status === 1 && r.ref("refs/heads/" + BRANCH) === rm.old && r.ref("refs/tags/archive/" + BRANCH) === null,
+    { dropTagPush: true });
+  one("non-sha-tip-kept", { flavor: "contained" }, { APPLY: "true" },
+    (r, rm) => r.child.status === 0 && r.ref("refs/heads/" + BRANCH) === rm.old && r.pushes.length === 0 && /no full commit sha/.test(r.child.stdout),
+    { shortSha: true });
   return out;
 }
 
 /** The shell cleanup script against the same kind of fixture. */
-function cleanupCases(script, root) {
+function cleanupCases(script, root, prefix = "cleanup", only = null) {
   const out = [];
-  const one = (label, setup, args, check) => {
-    const home = join(root, "cleanup-" + label);
+  const one = (label, setup, args, check, { move = false, env = {} } = {}) => {
+    if (only && !only.includes(label)) return;
+    const home = join(root, prefix + "-" + label);
     mkdirSync(home, { mode: 0o700 });
     const remote = makeRemote(home, setup);
     const clone = join(home, "clone");
     sh(home, ["clone", "--quiet", remote.bare, clone]);
+    // The same shim as the pruner's: it only passes git through unless the race is asked for.
+    const shimDir = join(home, "race-shim");
+    writeShim(shimDir, { bare: remote.bare, next: remote.next, log: join(home, "pushes.log"), summary: join(home, "summary.md"), moveOnDelete: move ? "1" : "0" });
     const r = spawnSync("bash", [script, ...args], { cwd: clone, encoding: "utf8", timeout: 60000,
-      env: { PATH: "/usr/bin:/bin:" + dirname(process.execPath), HOME: home, REMOTE: "origin", BASE: "SignalGrid_Alpha",
-        GIT_AUTHOR_NAME: "f", GIT_AUTHOR_EMAIL: "f@example.invalid", GIT_COMMITTER_NAME: "f", GIT_COMMITTER_EMAIL: "f@example.invalid" } });
+      env: { PATH: shimDir + ":/usr/bin:/bin:" + dirname(process.execPath), HOME: home, REMOTE: "origin", BASE: "SignalGrid_Alpha",
+        GIT_AUTHOR_NAME: "f", GIT_AUTHOR_EMAIL: "f@example.invalid", GIT_COMMITTER_NAME: "f", GIT_COMMITTER_EMAIL: "f@example.invalid", ...env } });
     const ref = (n) => { try { return sh(home, ["--git-dir=" + remote.bare, "rev-parse", "--verify", "--quiet", n]); } catch { return null; } };
     out.push({ label: "cleanup-" + label, passed: check(r, ref, remote) === true, diagnostic: (r.stderr + r.stdout).slice(-300) });
     return { remote, clone, home };
@@ -136,8 +180,20 @@ function cleanupCases(script, root) {
   one("apply-deletes-contained", { flavor: "contained" }, ["--apply"], (r, ref) => r.status === 0 && ref("refs/heads/" + BRANCH) === null);
   one("mr-head-kept", { flavor: "contained", mrHead: true }, ["--apply"], (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old);
   one("unmerged-kept", { flavor: "ahead" }, ["--apply"], (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old);
-  {
-    const home = join(root, "cleanup-ls-remote-fails");
+  // The branch moves between the judgement and the delete: the lease refuses it, and the run is not green.
+  one("moved-refused-exits-nonzero", { flavor: "contained" }, ["--apply"],
+    (r, ref, rm) => r.status !== 0 && ref("refs/heads/" + BRANCH) === rm.next && /could not delete/.test(r.stderr), { move: true });
+  const named = ["dev", "lane/merge-hold", "lane/cloud-x-1", "brain/job-1", "dependabot/npm/x"];
+  one("protected-names-kept", { flavor: "contained", extra: named.map((n) => [n, "old"]) }, ["--apply"],
+    (r, ref, rm) => r.status === 0 && named.every((n) => ref("refs/heads/" + n) === rm.old) && ref("refs/heads/" + BRANCH) === null);
+  one("main-only-branch-kept", { flavor: "ahead", extra: [["main", "next"]], head: "main" }, ["--apply"],
+    (r, ref, rm) => r.status === 0 && ref("refs/heads/" + BRANCH) === rm.old);
+  one("unreachable-remote-says-so", { flavor: "contained" }, ["--apply"],
+    (r, ref, rm) => r.status !== 0 && ref("refs/heads/" + BRANCH) === rm.old && /could not fetch from no-such-remote/.test(r.stderr), { env: { REMOTE: "no-such-remote" } });
+  one("absent-base-fails-closed", { flavor: "contained" }, ["--apply"],
+    (r, ref, rm) => r.status !== 0 && ref("refs/heads/" + BRANCH) === rm.old && /base branch no-such-base is not on origin/.test(r.stderr), { env: { BASE: "no-such-base" } });
+  if (!only || only.includes("ls-remote-fails")) {
+    const home = join(root, prefix + "-ls-remote-fails");
     mkdirSync(home, { mode: 0o700 });
     const remote = makeRemote(home, { flavor: "contained" });
     const clone = join(home, "clone");
@@ -163,9 +219,10 @@ function main() {
     const cases = runCases(subject, scratch, "current");
     const failed = cases.filter((c) => !c.passed);
     if (failed.length) throw new Error("Actual pruner exact-tip regression: " + JSON.stringify(failed));
-    const read = readSideCases(subject, scratch, "read").filter((c) => !c.passed);
+    const readAll = readSideCases(subject, scratch, "read"), cleanupAll = cleanupCases(cleanup, scratch);
+    const read = readAll.filter((c) => !c.passed);
     if (read.length) throw new Error("Pruner git-only read side: " + JSON.stringify(read));
-    const sh2 = cleanupCases(cleanup, scratch).filter((c) => !c.passed);
+    const sh2 = cleanupAll.filter((c) => !c.passed);
     if (sh2.length) throw new Error("cleanup-merged-branches.sh: " + JSON.stringify(sh2));
 
     // The gate must also reject the old behavior in BOTH mutation sites.
@@ -184,16 +241,54 @@ function main() {
       throw new Error("Regression gate did not reject exactly both concurrent name-only deletions: " + JSON.stringify(rejected));
     }
     // Two more mutants: the dry-run default and the merge-request-head guard must each be load-bearing.
-    const mutate = (from, to, file) => {
-      if (!source.includes(from)) throw new Error("mutation target missing: " + from);
-      const p = join(scratch, file); writeFileSync(p, source.replace(from, to), { flag: "wx", mode: 0o600 }); return p;
+    // `from` → `to`, or several [from, to] pairs applied together. Every target must be present.
+    const mutateText = (text, from, to, file) => {
+      let out = text;
+      for (const [f, t] of Array.isArray(from) ? from : [[from, to]]) {
+        if (!out.includes(f)) throw new Error("mutation target missing: " + f);
+        out = out.replace(f, t);
+      }
+      const p = join(scratch, file); writeFileSync(p, out, { flag: "wx", mode: 0o600 }); return p;
     };
+    const mutate = (from, to, file) => mutateText(source, from, to, file);
     const applyMutant = mutate('const APPLY = process.env.APPLY === "true";', "const APPLY = true;", "always-apply.mjs");
-    if (!readSideCases(applyMutant, scratch, "m-apply").some((c) => c.label === "dry-run-default" && !c.passed)) throw new Error("dry-run default is not protected by the gate");
+    if (!readSideCases(applyMutant, scratch, "m-apply", ["dry-run-default"]).some((c) => c.label === "dry-run-default" && !c.passed)) throw new Error("dry-run default is not protected by the gate");
     const mrMutant = mutate("if (mrHeads.has(sha)) {", "if (false) {", "no-mr-guard.mjs");
-    const mrRejected = readSideCases(mrMutant, scratch, "m-mr").filter((c) => !c.passed).map((c) => c.label);
+    const mrRejected = readSideCases(mrMutant, scratch, "m-mr", ["mr-head-kept", "mr-head-beats-force"]).filter((c) => !c.passed).map((c) => c.label);
     if (!mrRejected.includes("mr-head-kept") || !mrRejected.includes("mr-head-beats-force")) throw new Error("merge-request-head guard is not protected by the gate: " + JSON.stringify(mrRejected));
-    console.log("PASS branch-prune exact-tip self-test: 4 real CLI cases on a local bare remote; 6 read-side cases; 5 cleanup-script cases; 4 mutants caught (2 name-only deleters, always-apply, no-MR-guard)");
+
+    // Each remaining guard, switched off one at a time: the named cases must then FAIL.
+    const containmentGuard = "if (anc.error || anc.signal || (anc.status !== 0 && anc.status !== 1)) {";
+    const pruneMutants = [
+      ["name-guards-off", [["if (PROTECTED_NAME.test(name)) {", "if (false) {"], ["if (HUMAN_ONLY_NAME.test(name)) {", "if (false) {"]], ["protected-names-kept", "protected-names-beat-force"]],
+      ["human-only-guard-off", [["if (HUMAN_ONLY_NAME.test(name)) {", "if (false) {"]], ["protected-names-kept"]],
+      ["remote-head-as-base", [["const defaultBranch = BASE;", 'const defaultBranch = "main";']], ["main-only-branch-kept"]],
+      ["remote-name-unresolved", [["const url = r.status === 0 && r.stdout.trim() ? r.stdout.trim() : REMOTE_GIVEN;", "const url = REMOTE_GIVEN;"]], ["remote-by-name"]],
+      ["containment-error-not-refused", [[containmentGuard, "if (false) {"]], ["containment-error-kept", "containment-error-beats-force"]],
+      ["containment-error-as-contained", [[containmentGuard, "if (false) {"], ["if (anc.status === 0) {", "if (anc.status !== 1) {"]], ["containment-error-kept", "containment-error-beats-force"]],
+      ["no-archive-read-back", [["if (!anchored) {", "if (false) {"]], ["archive-not-readable-keeps-branch"]],
+      ["dependabot-guard-off", [['if (name.startsWith("dependabot/")) {', "if (false) {"]], ["protected-names-kept"]],
+      ["non-sha-tip-accepted", [["if (!SHA40.test(sha)) {", "if (false) {"]], ["non-sha-tip-kept"]],
+    ];
+    for (const [name, pairs, mustFail] of pruneMutants) {
+      const got = readSideCases(mutate(pairs, null, name + ".mjs"), scratch, "m-" + name, mustFail);
+      const survived = mustFail.filter((l) => !got.some((c) => c.label === l && !c.passed));
+      if (survived.length) throw new Error(`pruner mutant ${name} is not caught by: ${survived.join(", ")}`);
+    }
+    // The shell script's two guards, the same way.
+    const shellSource = readFileSync(cleanup, "utf8");
+    const shellMutants = [
+      ["name-only-delete", [['git push "--force-with-lease=refs/heads/$b:${TO_DELETE_SHAS[$i]}" "$REMOTE"', 'git push "$REMOTE"']], ["moved-refused-exits-nonzero"]],
+      ["no-protected-filter", [['    | grep -Ev "$PROTECTED" \\\n', ""]], ["protected-names-kept"]],
+      ["no-bot-filter", [['    | grep -Ev "$BOT_PREFIX" \\\n', ""]], ["protected-names-kept"]],
+      ["delete-failure-exits-zero", [['echo "error: $FAILED deletion(s) failed." >&2\n  exit 1', "exit 0"]], ["moved-refused-exits-nonzero"]],
+    ];
+    for (const [name, pairs, mustFail] of shellMutants) {
+      const got = cleanupCases(mutateText(shellSource, pairs, null, "cleanup-" + name + ".sh"), scratch, "ms-" + name, mustFail);
+      const survived = mustFail.filter((l) => !got.some((c) => c.label === "cleanup-" + l && !c.passed));
+      if (survived.length) throw new Error(`cleanup mutant ${name} is not caught by: ${survived.join(", ")}`);
+    }
+    console.log(`PASS branch-prune exact-tip self-test: 4 real CLI cases on a local bare remote; ${readAll.length} read-side cases; ${cleanupAll.length} cleanup-script cases; ${4 + pruneMutants.length + shellMutants.length} mutants caught (2 name-only deleters, always-apply, no-MR-guard, ${[...pruneMutants, ...shellMutants].map((m) => m[0]).join(", ")})`);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

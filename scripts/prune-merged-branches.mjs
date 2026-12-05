@@ -6,6 +6,9 @@
 //
 // ENVIRONMENT
 //   REMOTE            the remote to read and delete from: a name or a URL/path (default `origin`).
+//                     A name is resolved once, in the directory the script is run from.
+//   BASE              the branch "merged" is judged against (default `SignalGrid_Alpha`). It is
+//                     NOT the remote's HEAD: the forge's default branch is not the mainline.
 //   APPLY=true        delete. Anything else is a dry run, and the default is a dry run.
 //   FORCE_BRANCHES    comma-separated EXACT names whose unmerged commits may be deleted after an
 //                     `archive/<branch>` tag anchors the tip (see below).
@@ -13,10 +16,10 @@
 //                     GITHUB_STEP_SUMMARY when that is set).
 //
 // WHERE THE FACTS COME FROM. No forge API is called. Everything is read with git:
-//   · branches and the default branch   `git ls-remote --heads --symref REMOTE HEAD`
+//   · branches                          `git ls-remote --heads REMOTE`
 //   · merge-request heads               `git ls-remote REMOTE 'refs/merge-requests/*/head'`
-//   · "is this tip already in the default branch?"   a fetch into a throwaway bare repo, then
-//                                       `git merge-base --is-ancestor TIP DEFAULT`
+//   · "is this tip already in BASE?"    a fetch into a throwaway bare repo, then
+//                                       `git merge-base --is-ancestor TIP BASE`
 // Deletion is `git push --force-with-lease=refs/heads/NAME:TIP REMOTE :refs/heads/NAME`: a
 // compare-and-swap on the exact tip that was judged. If the branch moved after it was read, the
 // push is refused and the newer tip survives. There is no name-only delete and no retry.
@@ -36,12 +39,17 @@
 // in the report, because a prune that silently skipped things would leave you unable to tell
 // "nothing to do" from "it did not look":
 //
-//   · the default branch, and the long-lived tier names (alpha, beta, dev, prod, main, master)
+//   · the base branch, and the long-lived tier names (alpha, beta, dev, prod, main, master)
+//   · `lane/merge-hold` — an absent hold reads as OPEN, so deleting it unfreezes mainline
+//   · any `lane/*` or `brain/job-*` branch — delivery and brain branches; a human removes them
+//     deliberately, not this tool. FORCE_BRANCHES cannot override either of these.
 //   · any `dependabot/*` branch — bot-owned; deleting one makes it reopen
 //   · any branch whose tip is a merge-request head (see above)
 //   · any branch with commits that exist nowhere else (unmerged work), unless named in
 //     FORCE_BRANCHES, and then only after the archive tag is created AND read back
-//   · any branch whose containment check ERRORED. A failed read is not "not contained".
+//   · any branch whose containment check ERRORED. A failed read is not "not contained", and
+//     the run exits 1 after reporting it.
+//   · every branch, when BASE is not a branch on the remote: the run stops with exit 1.
 //   · every branch, when the remote listing or the fetch fails: the run stops with exit 1.
 //   · any branch whose NAME is outside the ref grammar below. Such a name is refused UNREAD — not
 //     compared, not rendered, not deleted — and the report names it by length and tip sha.
@@ -50,21 +58,32 @@
 // record as a ready-to-paste restore command, written before the first mutation. A deletion whose
 // tip was never recorded is not reversible, and this is the only moment that record can be made.
 
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { scratchGit } from "./lib/scratch-git.mjs";
 
 const APPLY = process.env.APPLY === "true";
-const REMOTE = process.env.REMOTE || "origin";
+// REMOTE_GIVEN is what the caller typed and what the report and restore commands show. REMOTE is
+// what git is handed: every call below runs inside a scratch repository that has no remotes, so a
+// remote NAME is resolved to its URL here, once, in the caller's directory. A value that is not a
+// configured remote name is taken to be a URL or path already (a path is made absolute, because
+// the scratch repository is somewhere else).
+const REMOTE_GIVEN = process.env.REMOTE || "origin";
+const REMOTE = (() => {
+  const r = scratchGit(process.cwd(), ["remote", "get-url", REMOTE_GIVEN]);
+  const url = r.status === 0 && r.stdout.trim() ? r.stdout.trim() : REMOTE_GIVEN;
+  return existsSync(url) ? resolve(url) : url;
+})();
+const BASE = process.env.BASE || "SignalGrid_Alpha";
 const SUMMARY_FILE = process.env.PRUNE_SUMMARY_FILE || process.env.GITHUB_STEP_SUMMARY || "";
 
 // Branches to delete even though they carry commits that exist nowhere else. This is
 // the ONE way past the "unmerged work" refusal, and it is deliberately awkward: an
 // explicit, comma-separated list of exact names, typed per run, never a pattern.
 //
-// It cannot override the other refusals. The default branch, `dependabot/*`, a merge-request
-// head and the long-lived tier names stay refused even when named here.
+// It cannot override the other refusals. The base branch, `dependabot/*`, a merge-request
+// head, the long-lived tier names, `lane/*` and `brain/job-*` stay refused even when named here.
 //
 // AND IT CANNOT DELETE UNANCHORED WORK. Before a forced branch is removed, its tip is
 // tagged `archive/<branch>` on the remote and the tag is read back. If that fails, the
@@ -78,7 +97,9 @@ const FORCE = new Set(
     .filter(Boolean),
 );
 
-const PROTECTED_NAME = /^(?:SignalGrid_Alpha|alpha|beta|dev|prod|main|master)$/;
+const PROTECTED_NAME = /^(?:SignalGrid_Alpha|alpha|beta|dev|prod|main|master|lane\/merge-hold)$/;
+// Delivery and brain branches. A human removes these deliberately; this tool never does.
+const HUMAN_ONLY_NAME = /^(?:lane\/|brain\/job-)/;
 const SHA40 = /^[0-9a-f]{40}$/;
 
 // ── Rendering untrusted names safely ─────────────────────────────────────────
@@ -246,15 +267,15 @@ try {
 process.on("exit", () => { try { if (scratch) rmSync(scratch, { recursive: true, force: true }); } catch { /* best effort */ } });
 
 // ── Read the remote. A failed read stops the run: it is not an empty result. ───
-let defaultBranch, branches, mrHeads;
+// "Merged" is judged against BASE, never the remote's HEAD: the forge's default branch (`main`) is
+// not the mainline, and a branch contained only in it is not merged.
+const defaultBranch = BASE;
+let branches, mrHeads;
 try {
-  const sym = git(["ls-remote", "--symref", REMOTE, "HEAD"]);
-  const m = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(sym);
-  if (!m) throw new Error("the remote did not report its default branch");
-  defaultBranch = m[1];
+  if (!isRefName(BASE)) throw new Error("BASE is not an acceptable branch name");
   branches = lsRemote(["--heads"]).map((r) => ({ name: r.ref.replace(/^refs\/heads\//, ""), sha: r.sha }));
   mrHeads = new Set(lsRemote([], ["refs/merge-requests/*/head"]).map((r) => r.sha));
-  if (!branches.some((b) => b.name === defaultBranch)) throw new Error(`the default branch ${defaultBranch} is not among the remote's branches`);
+  if (!branches.some((b) => b.name === defaultBranch)) throw new Error(`the base branch ${defaultBranch} is not among the remote's branches`);
   // One fetch of every head, into the scratch repo, so containment can be asked locally.
   git(["fetch", "--quiet", "--no-tags", REMOTE, "+refs/heads/*:refs/prune/heads/*"]);
 } catch (err) {
@@ -263,13 +284,14 @@ try {
 }
 const defaultSha = branches.find((b) => b.name === defaultBranch).sha;
 
-console.log(`Branch prune — ${REMOTE}, default branch ${defaultBranch}`);
+console.log(`Branch prune — ${REMOTE_GIVEN}, base branch ${defaultBranch}`);
 console.log(`Mode: ${APPLY ? "APPLY (branches will be deleted)" : "DRY RUN (nothing will be deleted)"}`);
 console.log(`${branches.length} remote branches\n`);
 
 const doomed = [];
 const forced = []; // {name, sha, unique} — unmerged, named explicitly, archived then deleted
 const kept = []; // {name, reason}
+let unjudged = 0; // branches kept because a check ERRORED — the run is not clean
 
 for (const b of branches) {
   const name = b.name;
@@ -282,8 +304,9 @@ for (const b of branches) {
     continue;
   }
   const sha = typeof b.sha === "string" ? b.sha.trim() : "";
-  if (name === defaultBranch) { kept.push({ name, reason: "default branch" }); continue; }
-  if (PROTECTED_NAME.test(name)) { kept.push({ name, reason: "long-lived tier name" }); continue; }
+  if (name === defaultBranch) { kept.push({ name, reason: "base branch" }); continue; }
+  if (PROTECTED_NAME.test(name)) { kept.push({ name, reason: "protected name" }); continue; }
+  if (HUMAN_ONLY_NAME.test(name)) { kept.push({ name, reason: "delivery/brain branch — removed by a human, never by this tool" }); continue; }
   if (name.startsWith("dependabot/")) { kept.push({ name, reason: "dependabot-owned (deleting makes it reopen)" }); continue; }
   // NOT `?? ""`. An empty sha renders the restore line as `git push origin :refs/heads/'x'` — an
   // empty SOURCE refspec, which git reads as DELETE. A tip that is not a full sha is unrestorable.
@@ -293,11 +316,12 @@ for (const b of branches) {
     continue;
   }
 
-  // CONTAINMENT. Is this tip already in the default branch? Exit 0 yes, 1 no; anything else is an
+  // CONTAINMENT. Is this tip already in the base branch? Exit 0 yes, 1 no; anything else is an
   // error and the branch is refused.
   const anc = scratchGit(scratch, ["merge-base", "--is-ancestor", sha, defaultSha]);
   if (anc.error || anc.signal || (anc.status !== 0 && anc.status !== 1)) {
     kept.push({ name, reason: `CONTAINMENT CHECK FAILED — refusing to judge it (${String(anc.stderr ?? anc.error?.message ?? "").trim().slice(0, 120)})` });
+    unjudged += 1;
     continue;
   }
   if (anc.status === 0) {
@@ -310,6 +334,7 @@ for (const b of branches) {
     if (!Number.isInteger(ahead) || ahead < 1) throw new Error("unexpected count");
   } catch (err) {
     kept.push({ name, reason: `COUNT FAILED — refusing to judge it (${err.message.slice(0, 120)})` });
+    unjudged += 1;
     continue;
   }
   const unmerged = `${ahead} commit(s) exist ONLY here (not in ${defaultBranch}) — this is unmerged work`;
@@ -320,9 +345,9 @@ for (const b of branches) {
 // ── The recovery record, emitted BEFORE any deletion ──────────────────────────
 // One command PER branch, kept as an array so each reaches the summary as its own element.
 const restoreLines = [
-  ...doomed.map((d) => `git push ${shellQuote(REMOTE)} ${d.sha}:refs/heads/${shellQuote(d.name)}`),
+  ...doomed.map((d) => `git push ${shellQuote(REMOTE_GIVEN)} ${d.sha}:refs/heads/${shellQuote(d.name)}`),
   // A forced branch restores from its archive tag, a real ref that survives indefinitely.
-  ...forced.map((f) => `git push ${shellQuote(REMOTE)} ${shellQuote(`archive/${f.name}`)}:refs/heads/${shellQuote(f.name)}`),
+  ...forced.map((f) => `git push ${shellQuote(REMOTE_GIVEN)} ${shellQuote(`archive/${f.name}`)}:refs/heads/${shellQuote(f.name)}`),
 ];
 
 const summary = [
@@ -419,5 +444,10 @@ if (APPLY) {
 // thing this repository keeps refusing to ship.
 if (failed.length > 0) {
   console.error(`\n✗ ${failed.length} deletion(s) failed — see above. The rest succeeded.`);
+  process.exit(1);
+}
+// So is a branch that could not be judged: it was kept, and "kept because unreadable" is not green.
+if (unjudged > 0) {
+  console.error(`\n✗ ${unjudged} branch(es) could not be judged and were kept — see above.`);
   process.exit(1);
 }

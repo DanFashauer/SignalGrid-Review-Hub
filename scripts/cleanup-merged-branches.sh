@@ -35,12 +35,24 @@ APPLY=0
 [[ "${1:-}" == "--apply" ]] && APPLY=1
 
 # Long-lived branches that are merged by construction and must never be deleted.
+# lane/merge-hold is the mainline freeze: an absent hold reads as OPEN, so deleting it unfreezes
+# mainline. Every other lane/* and brain/job-* branch is a delivery or brain branch that a human
+# removes deliberately, never this script.
 # Dependabot branches are excluded too: Dependabot owns their lifecycle, and
 # deleting one out from under it makes it re-open the same PR.
-PROTECTED='^(SignalGrid_Alpha|alpha|beta|dev|prod|main|master)$'
+PROTECTED='^(SignalGrid_Alpha|alpha|beta|dev|prod|main|master|lane/merge-hold|lane/.*|brain/job-.*)$'
 BOT_PREFIX='^dependabot/'
 
-git fetch --prune "$REMOTE" >/dev/null 2>&1
+# An unreachable remote or an absent base is a stop, said out loud: under `set -e` a bare failing
+# fetch ended the script with no message, and a missing base read as "nothing to clean up".
+if ! git fetch --prune "$REMOTE" >/dev/null 2>&1; then
+  echo "error: could not fetch from $REMOTE; refusing to judge any branch." >&2
+  exit 1
+fi
+if ! git rev-parse --verify --quiet "refs/remotes/$REMOTE/$BASE^{commit}" >/dev/null; then
+  echo "error: base branch $BASE is not on $REMOTE; refusing to judge any branch." >&2
+  exit 1
+fi
 
 # `mapfile` is a bash 4+ builtin and macOS still ships bash 3.2, where it does not
 # exist: the script errored at this line, produced an EMPTY candidate set, and
@@ -120,7 +132,18 @@ echo
 # Delete with a lease on the exact tip that was judged: if the branch moved since, the push is
 # refused and the newer tip survives. No name-only delete.
 i=0
+FAILED=0
 for b in ${TO_DELETE+"${TO_DELETE[@]}"}; do
-  git push "--force-with-lease=refs/heads/$b:${TO_DELETE_SHAS[$i]}" "$REMOTE" ":refs/heads/$b" && echo "deleted $b"
+  if git push "--force-with-lease=refs/heads/$b:${TO_DELETE_SHAS[$i]}" "$REMOTE" ":refs/heads/$b"; then
+    echo "deleted $b"
+  else
+    echo "error: could not delete $b (refused or moved); it is left in place." >&2
+    FAILED=$((FAILED + 1))
+  fi
   i=$((i + 1))
 done
+# A refused delete is a failed run, not a quiet skip.
+if (( FAILED > 0 )); then
+  echo "error: $FAILED deletion(s) failed." >&2
+  exit 1
+fi

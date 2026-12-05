@@ -2,6 +2,9 @@
 // so it loads under plain `node` (no bundler, no React, no `@/` alias, no value import from
 // `@workspace/*`). Behaviour is unchanged from the component, defects included: the suspected ones
 // are listed in issue #109 for the brain to fix afterwards, not here.
+//
+// `CATEGORY_DESCRIPTIONS` stays in the component: the claim inventory quotes its buyer-facing copy at a
+// cited line in `IntegrationList.tsx`, and moving the text would take the quotation out of its file.
 
 export type ExtendedIntegration = {
   id: string;
@@ -37,25 +40,6 @@ export const CATEGORY_ORDER = [
   "Disaster Recovery / BC",
   "GRC / Compliance",
 ];
-
-export const CATEGORY_DESCRIPTIONS: Record<string, string> = {
-  "IGA / IDP": "Identity governance, administration, and authentication providers",
-  "MDM / UEM": "Mobile device management and unified endpoint management",
-  "EDR / XDR": "Endpoint detection, response, and extended detection & response",
-  "SIEM": "Security information and event management platforms",
-  "Networking / SDN": "Network infrastructure, SDN controllers, and access control",
-  "Firewall / SASE": "Next-gen firewalls, SASE platforms, and SOAR orchestration",
-  "Physical Access (PACS)": "Physical access control systems, biometrics, and badge credential platforms",
-  "Security Keys / FIDO2": "Hardware security keys, passkeys, and phishing-resistant authenticators",
-  "Mobile Credentials": "Apple Wallet, Google Wallet, and mobile badge credential platforms",
-  "IoT / Smart Building": "Matter/CSA, building automation, and smart environment signal sources",
-  "Cellular / eSIM": "Carrier IoT connectivity, eSIM management, and post-exit device reachability",
-  "Infrastructure Monitoring": "Observability, metrics, and infrastructure health signal sources",
-  "SOAR / Automation": "Security orchestration, event routing, and automated response platforms",
-  "ITSM": "IT service management, incident response, and on-call platforms",
-  "Disaster Recovery / BC": "Backup, replication, and business continuity resilience signal sources",
-  "GRC / Compliance": "Governance, risk, compliance, and vulnerability management platforms — including DISA STIG, FedRAMP, and CMMC",
-};
 
 export const CATEGORY_OWNER_TEAM: Record<string, string> = {
   "IGA / IDP": "IAM",

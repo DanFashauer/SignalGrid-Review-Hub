@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  CATEGORY_DESCRIPTIONS,
   CATEGORY_ORDER,
   CATEGORY_OWNER_TEAM,
   SIGNAL_TYPE_COLORS,
@@ -25,11 +24,10 @@ const LIST = [
   item("4", "Splunk", "Enterprise", "SIEM", "disconnected"),
 ];
 
-test("CATEGORY_ORDER has sixteen categories and each has a description and an owner team", () => {
+test("CATEGORY_ORDER has sixteen categories and each has an owner team", () => {
   assert.equal(CATEGORY_ORDER.length, 16);
   assert.equal(new Set(CATEGORY_ORDER).size, 16);
   for (const c of CATEGORY_ORDER) {
-    assert.equal(typeof CATEGORY_DESCRIPTIONS[c], "string", c);
     assert.equal(typeof CATEGORY_OWNER_TEAM[c], "string", c);
   }
 });

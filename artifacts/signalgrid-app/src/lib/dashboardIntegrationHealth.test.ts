@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   HEALTH_BUCKET,
-  HEALTH_STATUSES,
   bucketOf,
   countByStatus,
   noStaleSignals,
@@ -18,8 +17,12 @@ const row = (id: string, status: string, signalsIngested24h = 0, latencyMs = 0) 
 });
 
 test("the four wire statuses each have a bucket, in the tile order the page renders", () => {
-  assert.deepEqual([...HEALTH_STATUSES], ["connected", "degraded", "disconnected", "not-configured"]);
-  assert.deepEqual(HEALTH_STATUSES.map((s) => HEALTH_BUCKET[s].label), ["CONNECTED", "DEGRADED", "DOWN", "NOT CONFIGURED"]);
+  assert.deepEqual(Object.keys(HEALTH_BUCKET).sort(), ["connected", "degraded", "disconnected", "not-configured"]);
+  assert.deepEqual(
+    (["connected", "degraded", "disconnected", "not-configured"] as const).map((s) => HEALTH_BUCKET[s].label),
+    ["CONNECTED", "DEGRADED", "DOWN", "NOT CONFIGURED"],
+  );
+  assert.deepEqual(Object.values(HEALTH_BUCKET).map((b) => b.rank).sort(), [0, 1, 2, 3]);
 });
 
 test("bucketOf returns the bucket of a known status and the worst bucket for an unknown one", () => {
@@ -82,7 +85,7 @@ test("notConnectedView shows the first three worst-first and counts the rest", (
 test("an unknown status is listed as not connected, in the DOWN rank, though no tile counts it", () => {
   const list = [row("x", "error"), row("a", "connected")];
   assert.deepEqual(notConnectedWorstFirst(list).map((i) => i.id), ["x"]);
-  assert.equal(HEALTH_STATUSES.reduce((n, s) => n + countByStatus(list, s), 0), 1);
+  assert.equal((Object.keys(HEALTH_BUCKET) as string[]).reduce((n, s) => n + countByStatus(list, s), 0), 1);
 });
 
 test("staleSignals keeps every status except nominal", () => {

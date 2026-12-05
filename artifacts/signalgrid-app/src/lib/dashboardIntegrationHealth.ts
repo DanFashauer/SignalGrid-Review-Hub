@@ -3,9 +3,8 @@
 // import from `@workspace/*`). Behaviour is unchanged from the component, defects included: the
 // suspected ones are listed in issue #108 for the brain to fix afterwards, not here.
 
-/** The wire enum `IntegrationHealthStatus`, in the order `Object.values` returned it (tile order). */
-export const HEALTH_STATUSES = ["connected", "degraded", "disconnected", "not-configured"] as const;
-export type HealthStatus = (typeof HEALTH_STATUSES)[number];
+/** The four members of the wire enum `IntegrationHealthStatus` (the component binds this to the enum at compile time). */
+export type HealthStatus = "connected" | "degraded" | "disconnected" | "not-configured";
 
 export interface HealthBucket {
   label: string;

@@ -5,6 +5,7 @@ import {
   useGetDecisionSeries,
   useListIntegrations,
   useListLatestSignals,
+  type IntegrationHealthStatus,
 } from "@workspace/api-client-react";
 import { useQuery } from "@tanstack/react-query";
 import { getContextV1, listConnectorsV1, listDecisionsV1 } from "@/lib/v1";
@@ -18,7 +19,7 @@ import { usePrefersReducedMotion } from "@/hooks/use-reduced-motion";
 import { formatTimeAgo, formatDate } from "@/lib/format";
 import {
   HEALTH_BUCKET,
-  HEALTH_STATUSES,
+  type HealthBucket,
   bucketOf,
   countByStatus,
   noStaleSignals,
@@ -26,6 +27,16 @@ import {
   staleSignalsShown,
   topConnectedBySignals,
 } from "@/lib/dashboardIntegrationHealth";
+
+// Tile order of the integration-health card, in the order the wire enum lists its members. The bucket
+// table and its logic live in `@/lib/dashboardIntegrationHealth`. Both declarations below are bound to
+// the generated `IntegrationHealthStatus` at compile time: a member added upstream fails the build until
+// it has a tile and a bucket, so no integration can fall through the card unaccounted for.
+const HEALTH_STATUSES = ["connected", "degraded", "disconnected", "not-configured"] as const;
+const _everyMemberHasATile: [Exclude<IntegrationHealthStatus, (typeof HEALTH_STATUSES)[number]>] extends [never] ? true : never = true;
+const _everyMemberHasABucket: Record<IntegrationHealthStatus, HealthBucket> = HEALTH_BUCKET;
+void _everyMemberHasATile;
+void _everyMemberHasABucket;
 
 export function Dashboard() {
   const reduceMotion = usePrefersReducedMotion();

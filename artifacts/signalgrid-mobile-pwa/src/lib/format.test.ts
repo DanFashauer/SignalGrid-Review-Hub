@@ -72,3 +72,28 @@ test("a date followed by trailing text is unknown, never dated", () => {
   // A bare YYYY-MM-DD date is dated too.
   assert.match(formatTimeAgo("2020-01-01"), / ago$/);
 });
+
+test("a calendar date that does not exist is unknown, never dated", () => {
+  // The parser rolls a day that does not exist into the next month:
+  // "2026-02-31" was dated from 3 March, a day the string never named. Month
+  // 13 and hour 25 name no date or time at all. A date-time whose date part
+  // does not exist is not dated either.
+  for (const bad of [
+    "2026-02-31",
+    "2026-04-31",
+    "2026-13-01",
+    "2026-02-29",
+    "1900-02-29",
+    "2026-00-10",
+    "2026-12-00",
+    "2026-02-31T10:00:00Z",
+    "2026-12-04T25:00:00Z",
+  ]) {
+    assert.equal(formatTimeAgo(bad), "unknown", JSON.stringify(bad));
+  }
+  // Real leap days are dated, and a valid date-time an hour old keeps its age.
+  assert.match(formatTimeAgo("2024-02-29"), / ago$/);
+  assert.match(formatTimeAgo("2000-02-29"), / ago$/);
+  const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  assert.equal(formatTimeAgo(hourAgo), "1 hour ago");
+});

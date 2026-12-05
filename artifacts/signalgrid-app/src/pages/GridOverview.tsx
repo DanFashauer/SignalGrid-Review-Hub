@@ -121,11 +121,11 @@ export function GridOverview() {
 
       {/* Pillars — each links to its surface */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <PillarCard href="/intelligence" title="Grid intelligence" line={pillars.intelligence.line} />
-        <PillarCard href="/signal-sourcing" title="Signal sourcing" line={pillars.sourcing.line} tone={pillars.sourcing.tone} />
-        <PillarCard href="/grid-config" title="Grid config" line={pillars.config.line} tone={pillars.config.tone} />
-        <PillarCard href="/provisioning" title="Device recorder" line={pillars.provisioning.line} />
-        <PillarCard href="/app-resilience" title="App resilience" line={pillars.resilience.line} tone={pillars.resilience.tone} />
+        <PillarCard href="/intelligence" title="Grid intelligence" line={pillars.intelligence ? pillars.intelligence.line : "flow health · recommendations"} />
+        <PillarCard href="/signal-sourcing" title="Signal sourcing" line={pillars.sourcing ? pillars.sourcing.line : "how each signal reaches the grid"} tone={pillars.sourcing ? pillars.sourcing.tone : undefined} />
+        <PillarCard href="/grid-config" title="Grid config" line={pillars.config ? pillars.config.line : "workflows as code"} tone={pillars.config ? pillars.config.tone : undefined} />
+        <PillarCard href="/provisioning" title="Device recorder" line={pillars.provisioning ? pillars.provisioning.line : "zero-touch provisioning"} />
+        <PillarCard href="/app-resilience" title="App resilience" line={pillars.resilience ? pillars.resilience.line : "work through cloud downtime"} tone={pillars.resilience ? pillars.resilience.tone : undefined} />
       </div>
     </div>
   );

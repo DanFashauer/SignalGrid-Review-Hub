@@ -82,35 +82,32 @@ export function gridHeadlineKind(args: { failed: readonly string[]; caveats: rea
 
 export type PillarTone = "ok" | "warn" | "bad";
 
-/** The one-line summary and tone of each pillar card; the fallback line shows until its surface has loaded. */
+/**
+ * The one-line summary and tone of each pillar card, or `undefined` until that pillar's surface has loaded.
+ * The component shows its own fallback line (and no tone) for an absent pillar, so a good-state tone is
+ * never painted from data that has not arrived.
+ */
 export function pillarSummaries(input: GridInput): {
-  intelligence: { line: string };
-  sourcing: { line: string; tone?: PillarTone };
-  config: { line: string; tone?: PillarTone };
-  provisioning: { line: string };
-  resilience: { line: string; tone?: PillarTone };
+  intelligence?: { line: string };
+  sourcing?: { line: string; tone: PillarTone };
+  config?: { line: string; tone: PillarTone };
+  provisioning?: { line: string };
+  resilience?: { line: string; tone: PillarTone };
 } {
   const { covProjected, gaps, blocked, configOk } = gridFacts(input);
   const { coverage, sourcing, config, plan, fleet } = input;
   return {
-    intelligence: {
-      line: coverage ? `${coverage.coveragePct}% ${covProjected ? "ceiling" : "coverage"} · ${coverage.handled}/${coverage.total} ${covProjected ? "reachable" : "handled"}` : "flow health · recommendations",
-    },
-    sourcing: {
-      line: sourcing ? `${sourcing.wireable}/${sourcing.total} wireable · ${gaps} gap${gaps === 1 ? "" : "s"}` : "how each signal reaches the grid",
-      tone: sourcing ? (gaps > 0 ? "warn" : "ok") : undefined,
-    },
-    config: {
-      line: config ? `${config.summary.workflows} workflows · ${config.summary.signals} signals · ${configOk ? "valid" : "invalid"}` : "workflows as code",
-      tone: config ? (configOk ? "ok" : "bad") : undefined,
-    },
-    provisioning: {
-      line: plan ? `${plan.steps.length} steps · ${plan.matched ? "matched" : "no match"} · simulated` : "zero-touch provisioning",
-    },
-    resilience: {
-      line: fleet ? `${fleet.workable}/${fleet.total} workable · ${blocked} blocked` : "work through cloud downtime",
-      tone: fleet ? (blocked > 0 ? "warn" : "ok") : undefined,
-    },
+    intelligence: coverage
+      ? { line: `${coverage.coveragePct}% ${covProjected ? "ceiling" : "coverage"} · ${coverage.handled}/${coverage.total} ${covProjected ? "reachable" : "handled"}` }
+      : undefined,
+    sourcing: sourcing
+      ? { line: `${sourcing.wireable}/${sourcing.total} wireable · ${gaps} gap${gaps === 1 ? "" : "s"}`, tone: gaps > 0 ? "warn" : "ok" }
+      : undefined,
+    config: config
+      ? { line: `${config.summary.workflows} workflows · ${config.summary.signals} signals · ${configOk ? "valid" : "invalid"}`, tone: configOk ? "ok" : "bad" }
+      : undefined,
+    provisioning: plan ? { line: `${plan.steps.length} steps · ${plan.matched ? "matched" : "no match"} · simulated` } : undefined,
+    resilience: fleet ? { line: `${fleet.workable}/${fleet.total} workable · ${blocked} blocked`, tone: blocked > 0 ? "warn" : "ok" } : undefined,
   };
 }
 

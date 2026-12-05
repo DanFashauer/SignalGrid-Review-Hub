@@ -73,21 +73,19 @@ test("the headline kind falls through loading, caveats, partial and clear in tha
   assert.equal(gridHeadlineKind({ failed: [], caveats: [], anyLoaded: true, allLoaded: true }), "clear");
 });
 
-test("pillar summaries show the fallback line and no tone until a surface has loaded", () => {
-  const p = pillarSummaries({});
-  assert.deepEqual(p.intelligence, { line: "flow health · recommendations" });
-  assert.deepEqual(p.sourcing, { line: "how each signal reaches the grid", tone: undefined });
-  assert.deepEqual(p.config, { line: "workflows as code", tone: undefined });
-  assert.deepEqual(p.provisioning, { line: "zero-touch provisioning" });
-  assert.deepEqual(p.resilience, { line: "work through cloud downtime", tone: undefined });
+test("a pillar summary is absent until its surface has loaded, so the component shows its own fallback and no tone", () => {
+  assert.deepEqual(pillarSummaries({}), { intelligence: undefined, sourcing: undefined, config: undefined, provisioning: undefined, resilience: undefined });
+  const p = pillarSummaries({ sourcing: { unavailable: 0, wireable: 1, total: 1 } });
+  assert.equal(p.sourcing?.tone, "ok");
+  assert.equal(p.config, undefined);
 });
 
 test("pillar summaries for a loaded, observed grid", () => {
   const p = pillarSummaries(observed);
-  assert.equal(p.intelligence.line, "100% coverage · 10/10 handled");
+  assert.equal(p.intelligence?.line, "100% coverage · 10/10 handled");
   assert.deepEqual(p.sourcing, { line: "8/8 wireable · 0 gaps", tone: "ok" });
   assert.deepEqual(p.config, { line: "4 workflows · 12 signals · valid", tone: "ok" });
-  assert.equal(p.provisioning.line, "3 steps · matched · simulated");
+  assert.equal(p.provisioning?.line, "3 steps · matched · simulated");
   assert.deepEqual(p.resilience, { line: "5/5 workable · 0 blocked", tone: "ok" });
 });
 
@@ -99,10 +97,10 @@ test("pillar summaries for a projected, gappy, invalid grid use the cautious wor
     fleet: { blocked: 2, workable: 3, total: 5 },
     plan: { steps: [], matched: false },
   });
-  assert.equal(p.intelligence.line, "80% ceiling · 8/10 reachable");
+  assert.equal(p.intelligence?.line, "80% ceiling · 8/10 reachable");
   assert.deepEqual(p.sourcing, { line: "7/8 wireable · 1 gap", tone: "warn" });
   assert.deepEqual(p.config, { line: "1 workflows · 2 signals · invalid", tone: "bad" });
-  assert.equal(p.provisioning.line, "0 steps · no match · simulated");
+  assert.equal(p.provisioning?.line, "0 steps · no match · simulated");
   assert.deepEqual(p.resilience, { line: "3/5 workable · 2 blocked", tone: "warn" });
 });
 

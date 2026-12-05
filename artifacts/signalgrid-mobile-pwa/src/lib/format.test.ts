@@ -97,3 +97,22 @@ test("a calendar date that does not exist is unknown, never dated", () => {
   const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   assert.equal(formatTimeAgo(hourAgo), "1 hour ago");
 });
+
+test("an event that has just happened reads just now on either side of the device clock", () => {
+  // A server timestamp a few seconds ahead of the device clock is ordinary
+  // clock skew, not a future event. It read "in less than a minute"; it reads
+  // "just now", the same as a timestamp a few seconds behind the clock.
+  const now = Date.now();
+  for (const offsetMs of [20 * 1000, -20 * 1000]) {
+    const stamp = new Date(now + offsetMs).toISOString();
+    assert.equal(formatTimeAgo(stamp), "just now", stamp);
+  }
+  // Every other result keeps its wording: an hour ago is still "1 hour ago",
+  // and times further in the future keep their "in ..." wording.
+  const hourAgo = new Date(now - 60 * 60 * 1000).toISOString();
+  assert.equal(formatTimeAgo(hourAgo), "1 hour ago");
+  const fiveMinutesAhead = new Date(now + 5 * 60 * 1000).toISOString();
+  assert.equal(formatTimeAgo(fiveMinutesAhead), "in 5 minutes");
+  const twoHoursAhead = new Date(now + 2 * 60 * 60 * 1000).toISOString();
+  assert.match(formatTimeAgo(twoHoursAhead), /^in /);
+});

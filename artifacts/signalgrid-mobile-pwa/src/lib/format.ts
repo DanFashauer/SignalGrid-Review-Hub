@@ -12,6 +12,12 @@ export function formatRate(fraction: number | undefined): string {
   return `${(fraction * 100).toFixed(1)}%`;
 }
 
+// A whole ISO 8601 date or date-time, anchored at both ends: YYYY-MM-DD alone,
+// or the date, "T", HH:MM with optional :SS and fraction, then an optional "Z"
+// or numeric offset (+HH:MM or +HHMM). Nothing may precede or follow it.
+const ISO_8601_TIMESTAMP =
+  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
 export function formatTimeAgo(dateString: string | undefined): string {
   if (!dateString) return "unknown";
   // A non-string timestamp is malformed input, not a date: `new Date(1)` reads
@@ -19,8 +25,10 @@ export function formatTimeAgo(dateString: string | undefined): string {
   if (typeof dateString !== "string") return "unknown";
   // The API sends ISO 8601 timestamps, but the date parser also accepts loose
   // text that never held a time: "7", "allow 1" and "decision 3" each read as
-  // a date decades ago. Only a string that begins with YYYY-MM-DD is dated.
-  if (!/^\d{4}-\d{2}-\d{2}/.test(dateString)) return "unknown";
+  // a date decades ago. A YYYY-MM-DD prefix is not enough: text after it still
+  // reached the parser, so "2026-12-04junk" read "jun" as June and was dated
+  // from a day the string never named. Only the whole ISO string is dated.
+  if (!ISO_8601_TIMESTAMP.test(dateString)) return "unknown";
   try {
     return formatDistanceToNow(new Date(dateString), { addSuffix: true })
       .replace("about ", "")

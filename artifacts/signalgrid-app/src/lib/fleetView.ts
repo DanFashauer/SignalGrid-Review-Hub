@@ -1,0 +1,56 @@
+// Pure logic of the Fleet page, lifted out of `pages/Fleet.tsx` so it loads under plain `node`
+// (no bundler, no React, no `@/` alias, no value import from `@workspace/*`, no `import.meta.env`).
+// The label map is a parameter because `control-plane.ts` reads `import.meta.env` at load. Behaviour
+// is unchanged from the component, defects included: the suspected ones are listed in issue #110
+// for the brain to fix afterwards, not here.
+import type { EdgeNode, EdgeStatus, PolicyBundle, Site, SyncPlan } from "./control-plane.ts";
+
+export interface StatusStyle {
+  dot: string;
+  text: string;
+  label: string;
+}
+
+export const STATUS_STYLE: Record<EdgeStatus, StatusStyle> = {
+  healthy: { dot: "bg-emerald-400", text: "text-emerald-400", label: "HEALTHY" },
+  degraded: { dot: "bg-amber-400", text: "text-amber-400", label: "DEGRADED" },
+  unreachable: { dot: "bg-red-400", text: "text-red-400", label: "UNREACHABLE" },
+};
+
+// A status outside the union renders as UNKNOWN in the unknown tone with the raw
+// value beside it — never a throw to the ErrorBoundary (which took the whole page
+// down) and never a healthy-looking row.
+export const statusStyle = (status: string): StatusStyle =>
+  STATUS_STYLE[status as EdgeStatus] ?? { dot: "bg-gray-500", text: "text-gray-500", label: `UNKNOWN (${status})` };
+
+// Same for a vertical the label map does not know: the raw value, not "undefined".
+export const verticalLabel = (vertical: string, labels: Record<string, string>): string => labels[vertical] ?? vertical;
+
+/** Percent of `a` in `b`, rounded; 0 when `b` is not positive. */
+export const pct = (a: number, b: number): number => (b > 0 ? Math.round((a / b) * 100) : 0);
+
+/** Sync plans keyed by node id. */
+export const indexSyncByNode = (plans: readonly SyncPlan[] | undefined): Map<string, SyncPlan> =>
+  new Map<string, SyncPlan>((plans ?? []).map((s) => [s.nodeId, s]));
+
+/** Sites keyed by site id. */
+export const indexSiteById = (sites: readonly Site[] | undefined): Map<string, Site> =>
+  new Map<string, Site>((sites ?? []).map((s) => [s.id, s]));
+
+/** Policy bundles keyed by tenant id. */
+export const indexBundleByTenant = (bundles: readonly PolicyBundle[] | undefined): Map<string, PolicyBundle> =>
+  new Map((bundles ?? []).map((b) => [b.tenantId, b]));
+
+/** The edge nodes whose site belongs to the tenant. A node whose site is not in the map belongs to no tenant. */
+export const nodesForTenant = (nodes: readonly EdgeNode[], siteById: ReadonlyMap<string, Site>, tenantId: string): EdgeNode[] =>
+  nodes.filter((n) => siteById.get(n.siteId)?.tenantId === tenantId);
+
+export type SyncState = "unread" | "update" | "current";
+
+/**
+ * Three-way. An absent sync plan (read failed, or not yet read) is NOT "no drift": the old two-way
+ * rendered it in the same muted current-version form as a node on target, so a dead sync route
+ * painted the whole fleet as current.
+ */
+export const syncState = (plan: SyncPlan | undefined): SyncState =>
+  plan === undefined ? "unread" : plan.updateAvailable ? "update" : "current";

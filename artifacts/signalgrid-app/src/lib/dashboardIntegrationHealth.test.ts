@@ -31,6 +31,38 @@ test("bucketOf returns the bucket of a known status and the worst bucket for an 
   assert.equal(bucketOf(""), HEALTH_BUCKET.disconnected);
 });
 
+test("bucketOf returns each of the four wire statuses its own bucket", () => {
+  const statuses = ["connected", "degraded", "disconnected", "not-configured"] as const;
+  for (const s of statuses) {
+    assert.equal(bucketOf(s), HEALTH_BUCKET[s], s);
+  }
+});
+
+test("bucketOf gives an inherited name such as constructor, toString or __proto__ the worst bucket", () => {
+  assert.equal(bucketOf("constructor"), HEALTH_BUCKET.disconnected);
+  assert.equal(bucketOf("toString"), HEALTH_BUCKET.disconnected);
+  assert.equal(bucketOf("__proto__"), HEALTH_BUCKET.disconnected);
+  // Every other name a plain object inherits is unknown to the table too.
+  for (const name of Object.getOwnPropertyNames(Object.prototype)) {
+    assert.equal(bucketOf(name), HEALTH_BUCKET.disconnected, name);
+  }
+});
+
+test("notConnectedWorstFirst ranks an inherited name with the worst bucket, ahead of degraded", () => {
+  const list = [row("t", "toString"), row("g", "degraded"), row("d", "disconnected")];
+  const order = notConnectedWorstFirst(list).map((i) => i.status);
+  // "toString" and "disconnected" share the DOWN rank, so either may come first; "degraded" is last.
+  assert.deepEqual(order.slice(0, 2).sort(), ["disconnected", "toString"]);
+  assert.deepEqual(order.slice(2), ["degraded"]);
+});
+
+test("notConnectedWorstFirst moves an inherited name listed after degraded ahead of it", () => {
+  const list = [row("g", "degraded"), row("t", "toString"), row("d", "disconnected")];
+  const order = notConnectedWorstFirst(list).map((i) => i.status);
+  assert.deepEqual(order.slice(0, 2).sort(), ["disconnected", "toString"]);
+  assert.deepEqual(order.slice(2), ["degraded"]);
+});
+
 test("countByStatus counts exactly the integrations in that status", () => {
   const list = [row("a", "connected"), row("b", "connected"), row("c", "degraded")];
   assert.equal(countByStatus(list, "connected"), 2);

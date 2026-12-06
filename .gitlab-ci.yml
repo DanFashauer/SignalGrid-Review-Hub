@@ -1,3 +1,6 @@
+# Merge-request jobs run on the SignalGrid Mac runner (owner, 2026-12-06): a GitLab project runner on the second
+# brain's Mac runs each job inside an amd64 Linux VM, only while the brain is idle. The tag keeps GitLab's hosted
+# runners (and their compute minutes) out of these jobs; the pipeline is still the real merge request pipeline.
 workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -7,6 +10,7 @@ workflow:
 
 review-hub-smoke:
   image: node:24-bookworm
+  tags: [mac-vm]
   stage: test
   timeout: 10 minutes
   rules:
@@ -28,6 +32,7 @@ review-hub-smoke:
 
 review-hub-validation:
   image: node:22-bookworm
+  tags: [mac-vm]
   stage: test
   timeout: 45 minutes
   allow_failure: false

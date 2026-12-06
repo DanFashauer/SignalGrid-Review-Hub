@@ -88,13 +88,14 @@
 // fingerprint the evidence records and the ones this gate (and the readiness
 // figure) require cannot come from two separate readings.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { gitHasHistory, isShallowRepo, readRatchetFile, refusalLines } from "./lib/ratchet-read.mjs";
+import { ScanReadError, readScanned } from "./lib/scan-read.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -382,8 +383,8 @@ export function liveSelfSkipping(repoRoot = repo) {
   if (files.size === 0) throw new Error("resolved zero proof:* scripts to a file on disk — package.json's shape changed");
   const map = new Map();
   for (const [name, relPath] of files) {
-    let text;
-    try { text = readFileSync(resolve(repoRoot, relPath), "utf8"); } catch { continue; }
+    const text = readScanned(resolve(repoRoot, relPath));
+    if (text === null) continue;
     const env = selfSkipEnv(text);
     if (env) map.set(name, env);
   }
@@ -488,8 +489,8 @@ export function gitDirListing(repoRoot, relDir) {
  */
 export function proofSourceDigest(repoRoot, relPath, pkgDirs) {
   const ownBlob = gitBlobOf(repoRoot, relPath);
-  let source = "";
-  try { source = readFileSync(resolve(repoRoot, relPath), "utf8"); } catch { /* digest still meaningful on ownBlob alone */ }
+  // A missing proof source leaves the digest meaningful on ownBlob alone; one that exists and cannot be read does not.
+  const source = readScanned(resolve(repoRoot, relPath)) ?? "";
   const dirs = workspaceImportsOf(source, pkgDirs);
   const dirListings = new Map([...dirs].map((d) => [d, gitDirListing(repoRoot, d)]));
   return sourceDigestOf(ownBlob, dirListings);
@@ -755,6 +756,32 @@ function selfTest() {
     checks.push(["ratchet-read: full clone — a deleted-but-committed record HAS history; a never-existed path has none", gitHasHistory("record.json", full) && !gitHasHistory("never.json", full) && !isShallowRepo(full)]);
     checks.push(["ratchet-read: SHALLOW clone (injected) — the probe fails closed, so a deleted record REFUSES instead of re-baselining", isShallowRepo(shallow) && gitHasHistory("record.json", shallow) && readRatchetFile(join(shallow, "record.json"), "bindings", (p) => gitHasHistory(p, shallow)).action === "refuse"]);
     rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // SCANNED-FILE READS: only ENOENT skips a scanned file; an unreadable one must fail the gate (issue #64).
+  {
+    const tmp = mkdtempSync(join(tmpdir(), "proof-bindings-scan-"));
+    const eacces = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    let threw = null;
+    try { readScanned("/x/unreadable.ts", "utf8", () => { throw eacces; }); } catch (e) { threw = e; }
+    const locked = join(tmp, "locked.ts");
+    writeFileSync(locked, "text\n");
+    chmodSync(locked, 0);
+    // A superuser reads a mode-000 file, so the real-file case is only meaningful off root.
+    const offRoot = typeof process.getuid === "function" && process.getuid() !== 0;
+    let realThrew = null;
+    if (offRoot) { try { readScanned(locked); } catch (e) { realThrew = e; } }
+    chmodSync(locked, 0o600);
+    rmSync(tmp, { recursive: true, force: true });
+    const src = readFileSync(fileURLToPath(import.meta.url), "utf8");
+    // The old shape, assembled from pieces so this line is not itself a match.
+    const bare = new RegExp(["try\\s*\\{[^}]*readFile", "Sync\\(resolve\\(repoRoot,\\s*relPath\\)[^}]*\\}\\s*catch"].join(""));
+    const planted = "try { zz = readFile" + "Sync(resolve(repoRoot, relPath), \"utf8\"); } catch { continue; }";
+    checks.push(["scanned read: a missing file is skipped (null)", readScanned(join(tmpdir(), "__no-such-scanned-file__.ts")) === null]);
+    checks.push(["scanned read: an EACCES read throws ScanReadError naming the code", threw instanceof ScanReadError && threw.code === "EACCES" && /EACCES/.test(threw.message)]);
+    checks.push([offRoot ? "scanned read: a real mode-000 file throws ScanReadError" : "scanned read: a real mode-000 file (SKIPPED: running as root can read it)", !offRoot || realThrew instanceof ScanReadError]);
+    checks.push(["scanned read: the old swallow-everything shape is detectable (planted)", bare.test(planted)]);
+    checks.push(["scanned read: no proof-source read in this gate still swallows every error", !bare.test(src)]);
   }
 
   // ── LIVE smoke checks against the real repo — cheap, and the whole point

@@ -79,6 +79,43 @@ test("signalTypeColor returns the mapped class for a known type and the fallback
   assert.equal(SIGNAL_TYPE_FALLBACK_COLOR, "text-muted-foreground bg-muted/20 border-border");
 });
 
+test("signalTypeColor returns the own value for each of the six SIGNAL_TYPE_COLORS keys", () => {
+  assert.deepEqual(Object.keys(SIGNAL_TYPE_COLORS), [
+    "identity",
+    "device-posture",
+    "session-context",
+    "operational-signals",
+    "network-posture",
+    "physical-access",
+  ]);
+  for (const [key, value] of Object.entries(SIGNAL_TYPE_COLORS)) {
+    assert.equal(signalTypeColor(key), value, key);
+  }
+});
+
+test("signalTypeColor gives the fallback for an unknown or empty signal type", () => {
+  assert.equal(signalTypeColor("unknown-type"), SIGNAL_TYPE_FALLBACK_COLOR);
+  assert.equal(signalTypeColor(""), SIGNAL_TYPE_FALLBACK_COLOR);
+});
+
+// An index read on a plain object also reaches Object.prototype, so only own entries may count.
+test("signalTypeColor gives the fallback for an inherited name such as constructor, toString or __proto__", () => {
+  assert.equal(signalTypeColor("constructor"), SIGNAL_TYPE_FALLBACK_COLOR);
+  assert.equal(signalTypeColor("toString"), SIGNAL_TYPE_FALLBACK_COLOR);
+  assert.equal(signalTypeColor("__proto__"), SIGNAL_TYPE_FALLBACK_COLOR);
+});
+
+test("signalTypeColor returns a string, the fallback, for every name a plain object inherits", () => {
+  const inherited = Object.getOwnPropertyNames(Object.prototype);
+  for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
+    assert.ok(inherited.includes(name), name);
+  }
+  for (const name of inherited) {
+    assert.equal(typeof signalTypeColor(name), "string", name);
+    assert.equal(signalTypeColor(name), SIGNAL_TYPE_FALLBACK_COLOR, name);
+  }
+});
+
 test("latencyClass is amber only above one second", () => {
   assert.equal(latencyClass(1000), "");
   assert.equal(latencyClass(1001), "text-amber-400");

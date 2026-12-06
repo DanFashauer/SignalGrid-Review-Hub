@@ -276,6 +276,35 @@ const CLEAN_WIRE = {
   managementReachable: true,
 } as const;
 check("the base wire report used by the hostile-shape checks below DOES grant (they are not vacuous)", evaluateDeviceManagementHealth(normalizeReport("cw", { ...CLEAN_WIRE })).recommendedAction === "none");
+// FAIL-CLOSED AT THE EVALUATOR, NOT ONLY AT THE NORMALIZER. `normalizeReport` folds an out-of-set or missing value to
+// "unknown", so no report reaches the evaluator with one today. The grant must not depend on that: each check below
+// hands the evaluator a granting report with one judged field set, bypassing `normalizeReport`, to a value outside its
+// declared set and then to `undefined`, and requires step_up, never a grant, with the same reason code and unknown
+// signal as the existing "unknown" branch.
+const GRANTING = normalizeReport("fc", { ...CLEAN_WIRE });
+const OUT_OF_SET: readonly unknown[] = ["banana", "FRESH", 1];
+const judgedFields: ReadonlyArray<readonly [keyof NormalizedDeviceManagementHealth, string, string]> = [
+  ["mdmCheckInFreshness", "mdm_check_in_freshness", "MANAGEMENT_STATE_UNKNOWN"],
+  ["agentCheckInFreshness", "agent_check_in_freshness", "MANAGEMENT_STATE_UNKNOWN"],
+  ["remediationHealth", "remediation_health", "MANAGEMENT_STATE_UNKNOWN"],
+  ["enrollmentState", "enrollment_state", "MANAGEMENT_STATE_UNKNOWN"],
+  ["complianceCoverage", "compliance_coverage", "MANAGEMENT_STATE_UNKNOWN"],
+  ["policyDrift", "policy_drift", "MANAGEMENT_STATE_UNKNOWN"],
+  ["managementReachable", "management_reachable", "MANAGEMENT_UNREACHABLE"],
+];
+for (const [field, signal, reason] of judgedFields) {
+  for (const [label, values] of [["an out-of-set value", OUT_OF_SET], ["an absent value", [undefined]]] as const) {
+    const verdicts = values.map((v) => evaluateDeviceManagementHealth({ ...GRANTING, [field]: v } as unknown as NormalizedDeviceManagementHealth));
+    check(
+      `evaluator, normalizer bypassed: ${field} holding ${label} steps up and never grants (${signal})`,
+      verdicts.every((v) => v.recommendedAction === "step_up" && v.managementEffective === false && v.reasonCode === reason && v.unknownSignals.includes(signal)),
+    );
+  }
+}
+check(
+  "evaluator, normalizer bypassed: a report carrying only deviceId, reportIntegrity clean and managementReachable true is not granted",
+  (() => { const v = evaluateDeviceManagementHealth({ deviceId: "bare", reportIntegrity: "clean", managementReachable: true } as unknown as NormalizedDeviceManagementHealth); return v.recommendedAction !== "none" && v.managementEffective === false; })(),
+);
 const inherited = normalizeReport("inh", Object.create({ ...CLEAN_WIRE }) as DeviceManagementHealthReportRaw);
 check("a report with ZERO own keys asserts nothing — every field falls to unknown", inherited.mdmCheckInFreshness === "unknown" && inherited.agentCheckInFreshness === "unknown" && inherited.remediationHealth === "unknown" && inherited.managementReachable === null);
 check("...and therefore cannot grant", evaluateDeviceManagementHealth(inherited).recommendedAction !== "none");

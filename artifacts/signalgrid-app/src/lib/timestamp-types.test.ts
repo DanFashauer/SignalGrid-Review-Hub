@@ -49,3 +49,26 @@ for (const [name, fn] of [["formatDate", formatDate], ["formatTimeAgo", formatTi
     for (const v of wholeIso) assert.equal(fn(v), priorRenderingOf[name](v), v);
   });
 }
+
+// Work item 106: the parser can roll a day that does not exist in its month into the next month, so "2026-02-31"
+// was dated 3 March, a day the string never named. Such a date is unparseable in both helpers, with or without a
+// time. A real day, including a leap day, still renders exactly as before. "2028-02-29T23:30:00-05:00" is 1 March
+// in UTC, yet it names a real day, so the check compares the written date part, never the parsed instant.
+const nonexistentDays = ["2026-02-31", "2026-02-30T10:00:00Z", "2026-04-31", "2026-02-29", "2026-06-31T23:59:59+05:30"];
+const realDays = ["2028-02-29", "2026-12-04", "2026-04-30T10:00:00Z", "2028-02-29T23:30:00-05:00"];
+
+test("formatDate and formatTimeAgo: a calendar day that does not exist is unparseable; a real day still renders", () => {
+  assert.equal(formatDate("2026-02-31"), "unparseable timestamp");
+  assert.equal(formatDate("2026-02-30T10:00:00Z"), "unparseable timestamp");
+  assert.equal(formatTimeAgo("2026-04-31"), "unparseable timestamp");
+  assert.notEqual(formatDate("2028-02-29"), "unparseable timestamp");
+  assert.notEqual(formatDate("2026-12-04"), "unparseable timestamp");
+  for (const v of nonexistentDays) {
+    assert.equal(formatDate(v), "unparseable timestamp", v);
+    assert.equal(formatTimeAgo(v), "unparseable timestamp", v);
+  }
+  for (const v of realDays) {
+    assert.equal(formatDate(v), priorRenderingOf.formatDate(v), v);
+    assert.equal(formatTimeAgo(v), priorRenderingOf.formatTimeAgo(v), v);
+  }
+});

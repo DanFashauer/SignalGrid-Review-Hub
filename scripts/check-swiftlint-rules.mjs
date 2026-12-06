@@ -104,9 +104,24 @@ export function auditRules(rules, fixtures = FIXTURES) {
       fatal.push(`${name}: a custom rule with no planted fixture — nothing shows it can fire`);
       continue;
     }
+    // A missing or empty regex would compile to a pattern that matches every line: refuse it by name, uncompiled.
+    const regex = rules[name]?.regex;
+    if (typeof regex !== "string" || regex.length === 0) {
+      fatal.push(`${name}: the rule has no regex (missing or not a non-empty string) — nothing here can be checked against it`);
+      continue;
+    }
+    // A malformed fixture is reported by name, never thrown on.
+    if (!Array.isArray(fx.fires) || !Array.isArray(fx.silent)) {
+      fatal.push(`${name}: the fixture's firing and silent entries must both be arrays of lines — a malformed fixture proves nothing`);
+      continue;
+    }
+    if (fx.fires.length === 0) {
+      fatal.push(`${name}: the fixture has no planted positive — nothing shows the rule can fire, and an empty list lets a rule that matches nothing pass`);
+      continue;
+    }
     let re;
     try {
-      re = new RegExp(rules[name].regex);
+      re = new RegExp(regex);
     } catch (e) {
       fatal.push(`${name}: regex does not compile as a JavaScript RegExp (${e.message}) — cannot be vouched for here`);
       continue;
@@ -131,6 +146,12 @@ function selfTest() {
   checks.push(["a rule with no fixture is FATAL — a rule nobody has seen fire is not a rule",
     auditRules({ ...rules, ghost_rule: { regex: "x", severity: "warning" } }).fatal.some((f) => f.includes("ghost_rule"))]);
   checks.push(["a fixture whose rule vanished is FATAL — a fossil fixture", auditRules(rules, { ...FIXTURES, gone: { fires: ["x"], silent: [] } }).fatal.some((f) => f.includes("gone"))]);
+  const mal = (r, f) => { try { return auditRules({ x: r }, { x: f }).fatal; } catch { return null; } };
+  const named = (fatal) => fatal !== null && fatal.length === 1 && fatal[0].startsWith("x:");
+  checks.push(["a fixture with no planted positive, no regex, or a malformed list is FATAL by name and never throws",
+    named(mal({ regex: "a" }, { fires: [], silent: ["b"] })) && /no planted positive/.test(mal({ regex: "a" }, { fires: [], silent: ["b"] })?.[0] ?? "") &&
+    named(mal({ regex: "a" }, { fires: [], silent: [] })) && named(mal({}, { fires: ["a"], silent: [] })) && named(mal({ regex: "a" }, { silent: ["b"] })) &&
+    mal({ regex: "a" }, { fires: ["a"], silent: ["b"] })?.length === 0]);
   checks.push(["an empty config refuses to conclude", auditRules({}).fatal.some((f) => f.includes("refusing"))]);
   const failed = checks.filter(([, ok]) => !ok);
   for (const [name, ok] of checks) console.log(`  ${ok ? "ok" : "FAIL"} — self-test: ${name}`);

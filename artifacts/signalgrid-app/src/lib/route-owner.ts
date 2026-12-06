@@ -85,14 +85,15 @@ export function routeOwnersFor(reasonCodes: string[]): {
   const owners: Array<{ id: string; label: string; covers: string }> = [];
   const unclassified: string[] = [];
   for (const code of reasonCodes) {
-    const ownerId = ROUTE_OWNER_BY_REASON_CODE[code];
+    // Own keys only: `constructor`, `toString` and `__proto__` are inherited, not classified.
+    const ownerId = Object.hasOwn(ROUTE_OWNER_BY_REASON_CODE, code) ? ROUTE_OWNER_BY_REASON_CODE[code] : undefined;
     if (!ownerId) {
       unclassified.push(code);
       continue;
     }
     if (seen.has(ownerId)) continue;
     seen.add(ownerId);
-    const role = OWNER_ROLE_LABELS[ownerId];
+    const role = Object.hasOwn(OWNER_ROLE_LABELS, ownerId) ? OWNER_ROLE_LABELS[ownerId] : undefined;
     owners.push({ id: ownerId, label: role?.label ?? ownerId, covers: role?.covers ?? "" });
   }
   return { owners, unclassified };

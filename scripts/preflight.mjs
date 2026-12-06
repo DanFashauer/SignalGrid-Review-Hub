@@ -731,7 +731,7 @@ const STEPS = [
   { name: "Lane repair bounds (fair cursor and healthy hand suppression)", cmd: ["node", "scripts/check-lane-repair-bounds.mjs"] },
   // The review console's own node:test suite (policy-test-set status, facility-graph layout);
   // the test-execution gate refused these files while nothing reached them.
-  { name: "Console + PWA unit tests (policyTests, facilityGraphLayout, outcomeTone, signal-tone)", cmd: ["pnpm", "run", "test:console"] },
+  { name: "Console + PWA + desktop unit tests (every src/**/*.test.ts of each app)", cmd: ["pnpm", "run", "test:console"] },
   // The MCP server's own node:test suite (wire-visible tool/resource contract +
   // read-only annotations, incl. the not-read-only bruno_collection_run). It sat
   // executed by no lane until 2026-09-02; wired here and in CI beside the

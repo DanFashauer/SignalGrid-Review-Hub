@@ -270,25 +270,23 @@ test("the Declared-paths list ends at the next heading", () => {
   const s = parseScope("## Declared paths\n\n- `scripts/a.mjs`\n- `scripts/a.test.mjs`\n\n## Acceptance criteria\n\n- `scripts/other.mjs` is mentioned here and is not declared.\n- Pass `node --test scripts/a.test.mjs`.\n");
   assert.deepEqual(s.writeSet.sort(), ["scripts/a.mjs", "scripts/a.test.mjs"]);
 });
-test("#114's shape refuses (R2): the new test sits in an app package and its package.json is not declared", () => {
+test("#114's shape admits: the app package runs a src glob, so its new test needs no package.json edit", () => {
   const r = run(fixture(114));
-  assert.equal(r.verdict, "refuse");
-  assert.deepEqual(ids(r), ["R2:refuse"]);
-  assert.deepEqual(r.rules[0].evidence.missingFromWriteSet, ["artifacts/signalgrid-app/package.json"]);
-});
-test("#107's shape refuses (R2) for the mobile package's package.json", () => {
-  const r = run(fixture(107));
-  assert.equal(r.verdict, "refuse");
-  assert.deepEqual(ids(r), ["R2:refuse"]);
-  assert.deepEqual(r.rules[0].evidence.missingFromWriteSet, ["artifacts/signalgrid-mobile-pwa/package.json"]);
-});
-test("the same Declared-paths task admits once it also declares the package.json that registers the new test", () => {
-  const issue = fixture(114);
-  const fixed = { ...issue, body: issue.body.replace("- `artifacts/signalgrid-app/src/lib/route-owner.test.ts`\n", "- `artifacts/signalgrid-app/src/lib/route-owner.test.ts`\n- `artifacts/signalgrid-app/package.json`\n") };
-  assert.notEqual(fixed.body, issue.body);
-  const r = run(fixed);
   assert.equal(r.verdict, "admit");
   assert.deepEqual(ids(r), []);
+});
+test("#107's shape admits: the mobile package runs a src glob too", () => {
+  const r = run(fixture(107));
+  assert.equal(r.verdict, "admit");
+  assert.deepEqual(ids(r), []);
+});
+test("a planned new test OUTSIDE a package's src glob still refuses (R2)", () => {
+  const issue = fixture(114);
+  const moved = { ...issue, body: issue.body.split("artifacts/signalgrid-app/src/lib/route-owner.test.ts").join("artifacts/signalgrid-app/test/zz-new.test.ts") };
+  assert.notEqual(moved.body, issue.body);
+  const r = run(moved);
+  assert.equal(r.verdict, "refuse");
+  assert.equal(r.rules[0].id, "R2");
 });
 test("a Declared-paths task that only edits a test that already exists needs no registrar and admits", () => {
   const body = "## Requested change\n\nTighten the layout test.\n\n## Declared paths\n\n- `artifacts/signalgrid-app/src/lib/facilityGraphLayout.ts`\n- `artifacts/signalgrid-app/src/lib/facilityGraphLayout.test.ts`\n\nBoth files exist today.\n\n## Acceptance criteria\n\n- Pass `node --test src/lib/facilityGraphLayout.test.ts` from `artifacts/signalgrid-app`.\n";

@@ -102,8 +102,15 @@ export function statusTotals(list: ExtendedIntegration[]): { totalConnected: num
 
 export const SIGNAL_TYPE_FALLBACK_COLOR = "text-muted-foreground bg-muted/20 border-border";
 
-/** The pill colour of a signal type, with the fallback for an unknown one. */
-export const signalTypeColor = (st: string): string => SIGNAL_TYPE_COLORS[st] ?? SIGNAL_TYPE_FALLBACK_COLOR;
+/**
+ * The pill colour of a signal type, with the fallback for an unknown one. Only the own entries of
+ * `SIGNAL_TYPE_COLORS` count: a plain index read also reaches `Object.prototype`, so an inherited name
+ * such as "constructor" or "toString" would otherwise return a function rather than a colour class.
+ */
+export const signalTypeColor = (st: string): string => {
+  if (!Object.hasOwn(SIGNAL_TYPE_COLORS, st)) return SIGNAL_TYPE_FALLBACK_COLOR;
+  return SIGNAL_TYPE_COLORS[st] ?? SIGNAL_TYPE_FALLBACK_COLOR;
+};
 
 /** A latency over a second is shown amber. */
 export const latencyClass = (latencyMs: number): string => (latencyMs > 1000 ? "text-amber-400" : "");

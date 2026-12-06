@@ -8017,7 +8017,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/integrations/IntegrationList.tsx",
-   "line": ":143, 144",
+   "line": "100",
    "claim": "\"Integrations\" / \"CANDIDATE SIGNAL SOURCES (CATALOG — not connected)\"",
    "kind": "availability",
    "classification": "demo-only",
@@ -8044,7 +8044,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/integrations/IntegrationList.tsx",
-   "line": ":63",
+   "line": "38",
    "claim": "GRC/Compliance category described as \"Governance, risk, compliance, and vulnerability management platforms — including DISA STIG, FedRAMP, and CMMC\"",
    "kind": "framework",
    "classification": "deferred",

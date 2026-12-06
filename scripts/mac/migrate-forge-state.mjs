@@ -24,6 +24,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { isMainModule } from "../lib/is-main.mjs";
+import { scratchGitOk } from "../lib/scratch-git.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
@@ -451,7 +452,7 @@ function scratchBase() {
 function fixture() {
   const base = scratchBase();
   const mk = (p, c) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, c); return p; };
-  const repo = (dir, config) => { git(base, ["init", "-q", dir]); return mk(join(dir, ".git", "config"), config); };
+  const repo = (dir, config) => { scratchGitOk(base, ["init", "-q", dir]); return mk(join(dir, ".git", "config"), config); };
   const checkout = join(base, "co"); const cfg = (url, extra = "") => `[core]\n\tbare = false\n[remote "origin"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n${extra}[branch "main"]\n\tremote = origin\n`;
   repo(checkout, cfg("git@github.com:DanFashauer/SignalGrid-Review-Hub.git", "\tpushurl = https://github.com/DanFashauer/SignalGrid-Review-Hub.git\n"));
   const other = join(base, "other"); repo(other, cfg("git@github.com:DanFashauer/DEV.git"));

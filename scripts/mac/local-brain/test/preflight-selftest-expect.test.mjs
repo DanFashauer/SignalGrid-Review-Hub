@@ -20,3 +20,12 @@ test("every --self-test command gets an expect by default; a plain gate gets non
   assert.equal(classifyStep({ status: 0, combined: "", expect: expectFor(cmd) }).verdict, "failed");
   assert.equal(classifyStep({ status: 0, combined: "x self-test passed (2/2)", expect: expectFor(cmd) }).verdict, "ok");
 });
+
+test("a measured per-script override replaces the default, and still refuses empty output", () => {
+  const rc = ["node", "scripts/check-gitlab-review-context.mjs", "--self-test"];
+  const e = expectFor(rc);
+  assert.equal(classifyStep({ status: 0, combined: "ℹ tests 9\nℹ pass 9\nℹ fail 0\n", expect: e }).verdict, "ok");
+  assert.equal(classifyStep({ status: 0, combined: "ℹ tests 0\nℹ pass 0\n", expect: e }).verdict, "failed");
+  assert.equal(classifyStep({ status: 0, combined: "", expect: expectFor(["node", "scripts/check-keep-awake-installer.mjs", "--self-test"]) }).verdict, "failed");
+  assert.equal(classifyStep({ status: 0, combined: "build-tick host gate passed: a fit host proceeds.", expect: expectFor(["node", "scripts/check-build-tick-host-gate.mjs", "--self-test"]) }).verdict, "ok");
+});

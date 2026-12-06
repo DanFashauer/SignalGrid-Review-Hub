@@ -35,8 +35,14 @@ export const SELF_TEST_EXPECT =
   /self-?test[^\n]*(?:pass|green|\bok\b|✓|\d+\/\d+)|(?:pass|green|✓)[^\n]*self-?test|\d+\/\d+ (?:[\w-]+ )*(?:passed|self-?test)|PASS\s+\d+\/\d+|self-?test:\s*\d+\/\d+/i;
 
 // Per-script overrides, for a self-test whose pass line has another shape (script path -> RegExp).
-// Add a row here; never loosen the default.
-export const SELF_TEST_EXPECT_OVERRIDES = new Map();
+// Add a row here; never loosen the default. Each row was measured against the script's real output (#132,
+// 2026-12-06: these three were the only misses among the 157 `--self-test` steps then in preflight).
+export const SELF_TEST_EXPECT_OVERRIDES = new Map([
+  // Delegates to `node --test`; at least one test must pass (a run of zero tests prints "ℹ pass 0").
+  ["scripts/check-gitlab-review-context.mjs", /^ℹ pass [1-9]\d*$/m],
+  ["scripts/check-build-tick-host-gate.mjs", /^build-tick host gate passed: /m],
+  ["scripts/check-keep-awake-installer.mjs", /^keep-awake installer check passed: /m],
+]);
 
 /** The regex a finished step's output must contain, or null when the step declares none.
  *  `cmd` is the argv ([bin, script, ...args]); an explicit `declared` regex wins. A `--self-test`

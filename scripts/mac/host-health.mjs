@@ -205,8 +205,10 @@ export function tickSummary(reading, top = null) {
     else tags.push("other");
   }
   // top= only on a host that is NOT ok: a healthy tick stays exactly "host=ok" (build-tick.sh compares to that
-  // string, and a healthy host's top names would otherwise change the heartbeat every tick).
-  const tp = top && reading.verdict !== "ok" ? ` top=${top}` : "";
+  // string, and a healthy host's top names would otherwise change the heartbeat every tick). NAMES only here, no
+  // MB: the tick throttles identical results, so moving figures would beat every tick; --json and the plain line
+  // keep the figures. One line always (lane-tick forwards the whole line into RESULT).
+  const tp = top && reading.verdict !== "ok" ? ` top=${String(top).replace(/:\d+MB/g, "").replace(/[\r\n]/g, "")}` : "";
   return `host=${reading.verdict}${tags.length ? ` (${tags.join(",")})` : ""}${tp}`;
 }
 
@@ -323,13 +325,13 @@ function selfTest() {
         ["tick summary carries top= beside host= on a non-ok host, and stays exactly host=ok on a healthy one (build-tick compares to that string)", (() => {
           const bad = judge({ platform: "darwin", freePct: 15, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 });
           const ok = judge({ platform: "darwin", freePct: 60, swap: { totalBytes: 2 * GiB, usedBytes: 0 }, chrome: { procs: 0, rssBytes: 0 }, memBytes: G8 });
-          return typeof t === "string" && tickSummary(bad, t) === "host=pressure (free<20%) top=" + t && tickSummary(bad, null) === "host=pressure (free<20%)" && tickSummary(ok, t) === "host=ok";
+          return typeof t === "string" && tickSummary(bad, t) === "host=pressure (free<20%) top=Google Chrome,bonsai,Claude" && tickSummary(bad, null) === "host=pressure (free<20%)" && tickSummary(ok, t) === "host=ok" && !/\n|MB/.test(tickSummary(bad, t));
         })()],
         ["measure→judge→tickSummary: the real path surfaces top= from one ps listing, and a path never reaches the line", (() => {
           const runner = (cmd, args) => cmd === "ps" ? "4194304 /Users/someone/Applications/bonsai\n 1024 /sbin/launchd\n" : cmd === "memory_pressure" ? "System-wide memory free percentage: 12%" : `${cmd} ${args.join(" ")}` === "sysctl -n vm.swapusage" ? "total = 2048.00M  used = 100.00M  free = 1948.00M" : `${cmd} ${args.join(" ")}` === "sysctl -n hw.memsize" ? String(G8) : null;
           const m = measure({ platform: "darwin", runner });
           const line = tickSummary(judge(m), m.top);
-          return line === "host=pressure (free<20%) top=bonsai:4100MB,launchd:100MB" && !/Users|someone/.test(line) && /top=bonsai:4100MB,launchd:100MB/.test(summary(judge(m), m));
+          return line === "host=pressure (free<20%) top=bonsai,launchd" && !/Users|someone/.test(line) && /top=bonsai:4100MB,launchd:100MB/.test(summary(judge(m), m));
         })()],
         // MUTANT: a grouper that keeps the path (what a leaking implementation would emit) must fail the basename-only assertion.
         ["mutant: a path-keeping grouper is rejected by the same basename-only predicate", (() => { const mutant = (txt) => `${String(txt).split("\n")[0].replace(/^\s*\d+\s+/, "")}:2000MB`; const out = mutant("2048000 /Users/someone/Library/bin/leakyd"); const passesBasenameOnly = out === "leakyd:2000MB,launchd:100MB" && !/\/|someone|Users|Library/.test(out); return passesBasenameOnly === false; })()],

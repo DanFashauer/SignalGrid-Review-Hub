@@ -9677,6 +9677,26 @@
     },
     {
       "type": "library",
+      "name": "@esbuild/darwin-arm64",
+      "version": "0.28.2",
+      "bom-ref": "pkg:npm/%40esbuild/darwin-arm64@0.28.2",
+      "purl": "pkg:npm/%40esbuild/darwin-arm64@0.28.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "registry.npmjs.org manifest (npm view <pkg> license -> MIT), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@esbuild/linux-x64",
       "version": "0.28.2",
       "bom-ref": "pkg:npm/%40esbuild/linux-x64@0.28.2",
@@ -10989,6 +11009,26 @@
     },
     {
       "type": "library",
+      "name": "@rolldown/binding-darwin-arm64",
+      "version": "1.2.16",
+      "bom-ref": "pkg:npm/%40rolldown/binding-darwin-arm64@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-darwin-arm64@1.2.16",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "registry.npmjs.org manifest (npm view <pkg> license -> MIT), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@rolldown/binding-linux-x64-gnu",
       "version": "1.2.16",
       "bom-ref": "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.16",
@@ -11716,6 +11756,26 @@
           "license": {
             "id": "MIT"
           }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@tailwindcss/oxide-darwin-arm64",
+      "version": "4.3.4",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.4",
+      "purl": "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "registry.npmjs.org manifest (npm view <pkg> license -> MIT), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
         }
       ]
     },
@@ -16283,6 +16343,26 @@
           "license": {
             "id": "MIT"
           }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "lightningcss-darwin-arm64",
+      "version": "1.33.0",
+      "bom-ref": "pkg:npm/lightningcss-darwin-arm64@1.33.0",
+      "purl": "pkg:npm/lightningcss-darwin-arm64@1.33.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "registry.npmjs.org manifest (npm view <pkg> license -> MPL-2.0), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
         }
       ]
     },

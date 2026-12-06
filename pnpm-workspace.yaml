@@ -65,7 +65,9 @@ onlyBuiltDependencies:
 
 overrides:
   # CI and deploy run on linux-x64 only, so we can exclude all other platforms
-  "esbuild>@esbuild/darwin-arm64": "-"
+  # Exception (owner, 2026-12-06): the darwin-arm64 build tools (esbuild, lightningcss, tailwind oxide,
+  # rolldown, rollup) are NOT excluded, so the web build and tsx run natively on the Apple Silicon Mac
+  # project runner. Every other platform variant below stays excluded.
   "esbuild>@esbuild/darwin-x64": "-"
   "esbuild>@esbuild/freebsd-arm64": "-"
   "esbuild>@esbuild/freebsd-x64": "-"
@@ -88,7 +90,6 @@ overrides:
   "esbuild>@esbuild/android-x64": '-'
   "esbuild>@esbuild/openharmony-arm64": '-'
   "lightningcss>lightningcss-android-arm64": "-"
-  "lightningcss>lightningcss-darwin-arm64": "-"
   "lightningcss>lightningcss-darwin-x64": "-"
   "lightningcss>lightningcss-freebsd-x64": "-"
   "lightningcss>lightningcss-linux-arm-gnueabihf": "-"
@@ -96,7 +97,6 @@ overrides:
   "lightningcss>lightningcss-linux-arm64-musl": "-"
   "lightningcss>lightningcss-linux-x64-musl": "-"
   "@tailwindcss/oxide>@tailwindcss/oxide-android-arm64": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-darwin-arm64": "-"
   "@tailwindcss/oxide>@tailwindcss/oxide-darwin-x64": "-"
   "@tailwindcss/oxide>@tailwindcss/oxide-freebsd-x64": "-"
   "@tailwindcss/oxide>@tailwindcss/oxide-linux-arm-gnueabihf": "-"
@@ -108,7 +108,6 @@ overrides:
   # shell's windows-latest CI builds with vite, everything else stripped.
   "rolldown>@rolldown/binding-android-arm-eabi": "-"
   "rolldown>@rolldown/binding-android-arm64": "-"
-  "rolldown>@rolldown/binding-darwin-arm64": "-"
   "rolldown>@rolldown/binding-darwin-x64": "-"
   "rolldown>@rolldown/binding-freebsd-x64": "-"
   "rolldown>@rolldown/binding-linux-arm-gnueabihf": "-"
@@ -120,7 +119,6 @@ overrides:
   "rolldown>@rolldown/binding-openharmony-arm64": "-"
   "rollup>@rollup/rollup-android-arm-eabi": "-"
   "rollup>@rollup/rollup-android-arm64": "-"
-  "rollup>@rollup/rollup-darwin-arm64": "-"
   "rollup>@rollup/rollup-darwin-x64": "-"
   "rollup>@rollup/rollup-freebsd-arm64": "-"
   "rollup>@rollup/rollup-freebsd-x64": "-"

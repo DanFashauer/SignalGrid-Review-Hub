@@ -1,0 +1,37 @@
+// Pure logic of the Decisions list page, lifted out of `pages/decisions/DecisionList.tsx` so it loads
+// under plain `node` (no bundler, no React, no `@/` alias, no value import from `@workspace/*`, no
+// `import.meta.env`; the only import is type-only and erased). Behaviour is unchanged from the
+// component, defects included: the suspected ones are listed in issue #111 for the brain to fix
+// afterwards, not here. The Blob, anchor and download stay in the component.
+//
+// The desktop app carries a separate copy of this export (`artifacts/signalgrid-desktop/src/pages/
+// Decisions.tsx`, its own row type and filename); it is a different package and is not changed here.
+import type { V1DecisionRecord, V1Outcome } from "./v1.ts";
+
+export const DECISIONS_CSV_HEADER = ["id", "identityId", "deviceId", "workflowId", "outcome", "reasonCodes", "latencyMs", "createdAt", "policyId", "policyVersion"];
+
+/** The CSV text of the decisions: a header row and one row per decision, joined by newlines. */
+export function decisionsToCsv(decisions: V1DecisionRecord[]): string {
+  const rows = decisions.map((d) =>
+    [d.id, d.identityId, d.deviceId, d.workflowId, d.outcome, d.reasonCodes.join("|"), d.latencyMs, d.createdAt, d.policyId, d.policyVersion].join(","),
+  );
+  return [DECISIONS_CSV_HEADER.join(","), ...rows].join("\n");
+}
+
+/** The outcome filter: everything for "all", otherwise only that outcome. */
+export function filterByOutcome(decisions: V1DecisionRecord[] | undefined, outcomeFilter: V1Outcome | "all"): V1DecisionRecord[] {
+  return (decisions ?? []).filter((d) => outcomeFilter === "all" || d.outcome === outcomeFilter);
+}
+
+const localTime = (iso: string): string => new Date(iso).toLocaleTimeString();
+
+/** The live-region summary: how many shown, how many denied, and the newest record's last six id characters and time. */
+export function decisionsSummaryMessage(
+  decisions: V1DecisionRecord[] | undefined,
+  filtered: V1DecisionRecord[],
+  formatTime: (iso: string) => string = localTime,
+): string {
+  return decisions
+    ? `${filtered.length} decisions shown, ${filtered.filter((d) => d.outcome === "deny").length} denied${filtered[0] ? `, newest record ${filtered[0].id.slice(-6)} at ${formatTime(filtered[0].createdAt)}` : ""}.`
+    : "";
+}

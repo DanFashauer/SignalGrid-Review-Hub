@@ -6825,7 +6825,8 @@
    "kind": "capability",
    "classification": "deferred",
    "evidence": "\"It evaluates session context and operational signals\" is present tense for deferred kinds: shift_context (scripts/launch-profile.mjs:294), session_readiness (:293), task_exception (:297); deferred families itsm (:212) and shift-context (:230). No qualifier.",
-   "action": "rewrite"
+   "action": "rewrite",
+   "resolution": "RESOLVED 2026-12-05: the sentence now reads \"It is designed to weigh session context and operational signals that Okta's policy engine doesn't natively access, at workflow execution time rather than session initiation; the signal families involved (shift context, session readiness, task exceptions, ITSM) are not in the current launch scope.\" — it says the product is designed for this and that these signal families are not in the current launch scope, instead of stating the deferred capability in the present tense."
   },
   {
    "file": "artifacts/signalgrid-review/src/data/competitiveData.ts",
@@ -8016,7 +8017,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/integrations/IntegrationList.tsx",
-   "line": ":143, 144",
+   "line": "100",
    "claim": "\"Integrations\" / \"CANDIDATE SIGNAL SOURCES (CATALOG — not connected)\"",
    "kind": "availability",
    "classification": "demo-only",
@@ -8043,7 +8044,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/integrations/IntegrationList.tsx",
-   "line": ":63",
+   "line": "38",
    "claim": "GRC/Compliance category described as \"Governance, risk, compliance, and vulnerability management platforms — including DISA STIG, FedRAMP, and CMMC\"",
    "kind": "framework",
    "classification": "deferred",

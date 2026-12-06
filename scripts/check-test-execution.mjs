@@ -180,6 +180,25 @@ const walkPkgs = (d) => {
 };
 walkPkgs(".");
 
+// A package `test` script of the form `node --test "src/**/*.test.ts"` reaches every file under that package
+// the quoted glob matches, so a NEW test file there needs no package.json edit. Only a literal, quoted,
+// repo-relative glob made of [A-Za-z0-9_./*-] counts; `**` is any depth (incl. none), `*` stays in one segment.
+// Matching is pure path logic, so a test a task only PLANS to create is answered the same way.
+export const globToRe = (g) =>
+  new RegExp(`^${g.split("**/").map((p) => p.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")).join("(?:.*/)?")}$`);
+export const scriptGlobs = (dir, body) =>
+  [...body.matchAll(/(?:^|[\s&;])node\s+--test\s+"([A-Za-z0-9_./*-]+)"/g)]
+    .map((m) => m[1])
+    .filter((g) => /[*]/.test(g) && !g.startsWith("/") && !g.split("/").includes(".."))
+    .map((g) => ({ dir, pattern: g, re: globToRe(g) }));
+export const globReach = (file, rules) => {
+  for (const { dir, pattern, re } of rules) {
+    const prefix = dir ? `${dir}/` : "";
+    if (file.startsWith(prefix) && re.test(file.slice(prefix.length))) return `package test glob (${dir ? `${dir}: ` : ""}${pattern})`;
+  }
+  return null;
+};
+const globsByName = new Map(); // script name -> [{dir, pattern, re}]
 const scriptsByName = new Map(); // "name" -> [body, …] across all packages
 for (const pj of packageJsons) {
   let parsed;
@@ -191,6 +210,10 @@ for (const pj of packageJsons) {
   for (const [name, body] of Object.entries(parsed.scripts ?? {})) {
     if (!scriptsByName.has(name)) scriptsByName.set(name, []);
     scriptsByName.get(name).push(String(body));
+    for (const g of scriptGlobs(dirname(pj).replace(/^\.$/, ""), String(body))) {
+      if (!globsByName.has(name)) globsByName.set(name, []);
+      globsByName.get(name).push(g);
+    }
   }
 }
 
@@ -235,6 +258,7 @@ while (frontier.size > 0) {
   frontier = next;
 }
 const CORPUS = corpusParts.join("\n");
+const globRules = [...reachedScriptNames].flatMap((n) => globsByName.get(n) ?? []);
 
 // Playwright contributes a whole directory rather than named files.
 let playwrightDirs = [];
@@ -361,7 +385,7 @@ export function corpusReach(file, corpus) {
 }
 
 function reaches(file) {
-  const named = corpusReach(file, CORPUS);
+  const named = corpusReach(file, CORPUS) ?? globReach(file, globRules);
   if (named) return named;
   for (const dir of playwrightDirs) if (file.startsWith(dir.replace(/^\.\//, ""))) return "playwright testDir";
   if (suiteReaches(file, suiteDirs)) return "shared runner --suite directory";
@@ -533,6 +557,20 @@ const staleKeys = (files, decls) => {
     corpusReach("artifacts/x/src/lib/latency-format.test.ts", NAMED) === "package-relative path (src/lib/latency-format.test.ts)" &&
     corpusReach("artifacts/x/test/api.test.mjs", NAMED) === "package-relative path (test/api.test.mjs)" &&
     corpusReach("src/lib/latency-format.test.ts", NAMED) === "path named by a runner";
+  const GB = scriptGlobs("artifacts/p", 'node --test "src/**/*.test.ts"');
+  const globPositive =
+    GB.length === 1 &&
+    globReach("artifacts/p/src/lib/zz.test.ts", GB) !== null &&
+    globReach("artifacts/p/src/zz.test.ts", GB) !== null &&
+    globReach("artifacts/p/src/a/b/c/zz.test.ts", GB) !== null;
+  const globNegative =
+    globReach("artifacts/p/test/zz.test.ts", GB) === null &&
+    globReach("artifacts/p/zz.test.ts", GB) === null &&
+    globReach("artifacts/p/src/lib/zz.test.mjs", GB) === null &&
+    globReach("artifacts/q/src/lib/zz.test.ts", GB) === null &&
+    globReach("artifacts/pp/src/lib/zz.test.ts", GB) === null &&
+    scriptGlobs("a", "node --test src/lib/a.test.ts").length === 0 &&
+    scriptGlobs("a", 'node --test "../x/*.test.ts"').length === 0;
   const gitLabFixture = `
 workflow:
   rules:
@@ -616,6 +654,8 @@ active:
     !suiteCustody ||
     !exactNegative ||
     !exactPositive ||
+    !globPositive ||
+    !globNegative ||
     !gitLabReach
   ) {
     console.error(
@@ -623,7 +663,7 @@ active:
         `testFiles=${testFiles.length} (floor ${FILE_FLOOR}), reachedScripts=${reachedScriptNames.size} ` +
         `(floor ${SCRIPT_FLOOR}), knownReached=${knownReached ?? "(none found)"}, positive=${positive}, ` +
         `negative=${negative}, stalePositive=${stalePositive}, staleNegative=${staleNegative}, ` +
-        `suitePositive=${suitePositive}, suiteNegative=${suiteNegative}, suiteLive=${suiteLive}, libSuiteLive=${libSuiteLive}, libReach=${libReach}, suiteCustody=${suiteCustody}, gitLabReach=${gitLabReach}. ` +
+        `suitePositive=${suitePositive}, suiteNegative=${suiteNegative}, suiteLive=${suiteLive}, libSuiteLive=${libSuiteLive}, libReach=${libReach}, suiteCustody=${suiteCustody}, gitLabReach=${gitLabReach}, globPositive=${globPositive}, globNegative=${globNegative}. ` +
         "The reachability derivation has drifted from how this repo invokes tests; " +
         "a gate that resolves nothing is green about nothing.",
     );
@@ -641,7 +681,7 @@ if (process.argv.includes("--reach-json")) {
   const named = process.argv.slice(process.argv.indexOf("--reach-json") + 1).filter((a) => !a.startsWith("--"));
   const answer = {};
   for (const f of named.length > 0 ? named : testFiles.slice().sort()) {
-    const how = corpusReach(f, CORPUS) ??
+    const how = corpusReach(f, CORPUS) ?? globReach(f, globRules) ??
       (playwrightDirs.some((d) => f.startsWith(d.replace(/^\.\//, ""))) ? "playwright testDir" : null) ??
       (suiteReaches(f, suiteDirs, new Set([f])) ? "shared runner --suite directory" : null);
     answer[f] = how;

@@ -6,23 +6,17 @@ import {
   VERTICAL_LABEL,
   type EdgeNode,
   type Tenant,
-  type Site,
-  type SyncPlan,
-  type EdgeStatus,
 } from "@/lib/control-plane";
-
-const STATUS_STYLE: Record<EdgeStatus, { dot: string; text: string; label: string }> = {
-  healthy: { dot: "bg-emerald-400", text: "text-emerald-400", label: "HEALTHY" },
-  degraded: { dot: "bg-amber-400", text: "text-amber-400", label: "DEGRADED" },
-  unreachable: { dot: "bg-red-400", text: "text-red-400", label: "UNREACHABLE" },
-};
-// A status outside the union renders as UNKNOWN in the unknown tone with the raw
-// value beside it — never a throw to the ErrorBoundary (which took the whole page
-// down) and never a healthy-looking row.
-const statusStyle = (status: string) =>
-  STATUS_STYLE[status as EdgeStatus] ?? { dot: "bg-gray-500", text: "text-gray-500", label: `UNKNOWN (${status})` };
-// Same for a vertical the label map does not know: the raw value, not "undefined".
-const verticalLabel = (vertical: string) => VERTICAL_LABEL[vertical as keyof typeof VERTICAL_LABEL] ?? vertical;
+import {
+  indexBundleByTenant,
+  indexSiteById,
+  indexSyncByNode,
+  nodesForTenant,
+  pct,
+  statusStyle,
+  syncState,
+  verticalLabel,
+} from "@/lib/fleetView";
 
 export function Fleet() {
   const health = useQuery({ queryKey: ["cp-health"], queryFn: () => controlPlane.health() });
@@ -45,12 +39,11 @@ export function Fleet() {
   });
   const ops = useQuery({ queryKey: ["cp-ops"], queryFn: () => controlPlane.opsIntelligence() });
 
-  const syncByNode = new Map<string, SyncPlan>((sync.data ?? []).map((s) => [s.nodeId, s]));
-  const siteById = new Map<string, Site>((sites.data ?? []).map((s) => [s.id, s]));
-  const bundleByTenant = new Map((bundles.data ?? []).map((b) => [b.tenantId, b]));
+  const syncByNode = indexSyncByNode(sync.data);
+  const siteById = indexSiteById(sites.data);
+  const bundleByTenant = indexBundleByTenant(bundles.data);
 
   const h = health.data;
-  const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0);
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8">
@@ -76,7 +69,7 @@ export function Fleet() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {(h?.byVertical ?? []).map((v) => (
               <div key={v.vertical} className="border border-border rounded-lg p-4">
-                <div className="font-mono text-xs uppercase tracking-wider text-primary">{verticalLabel(v.vertical)}</div>
+                <div className="font-mono text-xs uppercase tracking-wider text-primary">{verticalLabel(v.vertical, VERTICAL_LABEL)}</div>
                 <div className="mt-2 grid grid-cols-3 gap-2 text-center">
                   <Stat n={v.sites} label="sites" />
                   <Stat n={v.devices} label="devices" />
@@ -149,13 +142,13 @@ export function Fleet() {
         </CardHeader>
         <CardContent className="space-y-5">
           {(tenants.data ?? []).map((t: Tenant) => {
-            const tNodes = nodeList.filter((n) => siteById.get(n.siteId)?.tenantId === t.id);
+            const tNodes = nodesForTenant(nodeList, siteById, t.id);
             const bundle = bundleByTenant.get(t.id);
             return (
               <div key={t.id}>
                 <div className="flex items-center gap-2 mb-2 flex-wrap">
                   <span className="font-mono text-sm font-semibold">{t.name}</span>
-                  <span className="font-mono text-[0.6rem] uppercase tracking-wider px-1.5 py-0.5 rounded border border-primary/30 text-primary">{verticalLabel(t.vertical)}</span>
+                  <span className="font-mono text-[0.6rem] uppercase tracking-wider px-1.5 py-0.5 rounded border border-primary/30 text-primary">{verticalLabel(t.vertical, VERTICAL_LABEL)}</span>
                   <span className="font-mono text-[0.6rem] uppercase tracking-wider px-1.5 py-0.5 rounded border border-border text-muted-foreground">tier {t.tier}</span>
                   {/* "signature present", not "signed": PolicyBundle carries checksum and
                       signature STRINGS and no verification result (lib/control-plane.ts).
@@ -203,9 +196,9 @@ export function Fleet() {
                                   is NOT "no drift": the old two-way rendered it in the same
                                   muted current-version form as a node on target, so a dead
                                   sync route painted the whole fleet as current. */}
-                              {sp === undefined ? (
+                              {syncState(sp) === "unread" ? (
                                 <span className="text-amber-400" title="the sync plan for this node was not read — target bundle unknown, drift cannot be assessed">v{n.bundleVersion} · target unread</span>
-                              ) : sp.updateAvailable ? (
+                              ) : sp !== undefined && syncState(sp) === "update" ? (
                                 <span className="text-amber-400">v{n.bundleVersion} → v{sp.targetBundleVersion}</span>
                               ) : (
                                 <span className="text-muted-foreground">v{n.bundleVersion}</span>

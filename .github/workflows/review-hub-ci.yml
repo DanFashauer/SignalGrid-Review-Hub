@@ -362,6 +362,8 @@ jobs:
         run: node scripts/check-ci-host-observer-lock.mjs
       - name: Sim-request runner self-test (awaiting-landing classifier, both directions)
         run: node scripts/mac/run-requests.mjs --self-test
+      - name: "Forge state migration self-test (hermetic: fixtures outside every git tree, injected git configuration ignored; dry run changes nothing, protected brain stores and evidence stores are refused, planted mutants must fail)"
+        run: node scripts/mac/migrate-forge-state.mjs --self-test
       - name: Forge transport self-test (GitLab MR create/list/read/comment over a fake transport; 401/404/500, truncated JSON, uncertain pagination, wrong project and sha mismatch all refuse)
         run: node scripts/lib/forge.mjs --self-test
       - name: Forge transport tests (only the canonical GitLab project is detected; an unproven last page is an error, never no open work)
@@ -764,6 +766,8 @@ jobs:
         run: node scripts/mac/local-brain/test/task-selector-control-scope.test.mjs
       - name: "Entry identity: a query or fragment import is never the entry (#2185)"
         run: node scripts/mac/local-brain/test/entry-guard-url.test.mjs
+      - name: "Container engine: an unknown explicitly requested engine is refused unexecuted (#36)"
+        run: node scripts/mac/local-brain/test/container-engine-unknown-request.test.mjs
       - name: "Preflight verdict: indented unread diagnostic stays unverified (#2583)"
         run: node scripts/mac/local-brain/test/preflight-verdict-indent.test.mjs
       - name: "Mac PR check is not-applicable when no macOS-sensitive path changed, and fails closed otherwise (#2635)"

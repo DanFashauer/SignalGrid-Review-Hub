@@ -18,3 +18,8 @@ test("an explicitly set port is respected, never replaced", async () => {
   assert.ok(!("E2E_API_PORT" in got));
   assert.equal(Object.keys(got).length, E2E_PORT_VARS.length - 1);
 });
+
+test("the E2E port variable registry is frozen", () => {
+  assert.ok(Object.isFrozen(E2E_PORT_VARS));
+  assert.throws(() => E2E_PORT_VARS.push("E2E_EXTRA_PORT"), TypeError);
+});

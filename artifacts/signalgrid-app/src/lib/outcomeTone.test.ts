@@ -23,3 +23,34 @@ test("a missing, empty or prototype-key outcome is never undefined and never all
     assert.match(t.label, /^UNKNOWN: /);
   }
 });
+
+test("a write to a returned tone never changes a later lookup of a known or unknown outcome", () => {
+  const expected = {
+    allow: { dot: "bg-[hsl(var(--decision-allow))]", text: "text-status-allow", ring: "border-[hsl(var(--decision-allow)/0.4)]", label: "ALLOW" },
+    step_up: { dot: "bg-[hsl(var(--decision-review))]", text: "text-status-step-up", ring: "border-[hsl(var(--decision-review)/0.4)]", label: "STEP-UP" },
+    restrict: { dot: "bg-[hsl(var(--decision-deny))]", text: "text-status-restrict", ring: "border-[hsl(var(--decision-deny)/0.4)]", label: "RESTRICT" },
+    deny: { dot: "bg-[hsl(var(--decision-deny))]", text: "text-status-deny", ring: "border-[hsl(var(--decision-deny)/0.4)]", label: "DENY" },
+  };
+  const unknown = { ...expected.deny, label: "UNKNOWN: ESCALATE" };
+  // Each field is written on its own. A write may throw (a frozen tone in strict mode)
+  // or be ignored; neither may stop the next field from being tried.
+  const attemptWrite = (target: Record<string, unknown>, values: Record<string, string>): void => {
+    for (const [field, value] of Object.entries(values)) {
+      try {
+        target[field] = value;
+      } catch {
+        // A throwing write is accepted. Only the fresh lookups below are judged.
+      }
+    }
+  };
+  for (const outcome of ["deny", "allow", "step_up", "restrict"] as const) {
+    attemptWrite(outcomeTone(outcome), outcome === "allow" ? expected.deny : expected.allow);
+    assert.deepEqual(outcomeTone(outcome), expected[outcome], `${outcome} after a write to its returned tone`);
+    assert.deepEqual(outcomeTone("escalate"), unknown, `unknown outcome after a write to ${outcome}`);
+  }
+  attemptWrite(outcomeTone("escalate"), expected.allow);
+  assert.deepEqual(outcomeTone("escalate"), unknown, "unknown outcome after a write to its own returned tone");
+  for (const outcome of ["allow", "step_up", "restrict", "deny"] as const) {
+    assert.deepEqual(outcomeTone(outcome), expected[outcome], `${outcome} after every write`);
+  }
+});

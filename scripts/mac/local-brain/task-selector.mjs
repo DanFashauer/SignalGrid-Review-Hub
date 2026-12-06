@@ -1,15 +1,16 @@
 export function selectEligible(tasks, allowedScope) {
   const safePath = p => typeof p === 'string' && p.length > 0 &&
     !p.startsWith('/') && !p.includes('\\') && !/[^\u0020-\u007F\u00A0-\uFFFF]/.test(p) &&
+    !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(p) &&
     p.split('/').every(x => x !== '' && x !== '.' && x !== '..');
   if (!Array.isArray(tasks) || !safePath(allowedScope)) throw new TypeError('Invalid task selection input');
   const byId = new Map();
   for (const task of tasks) {
     if (!task || typeof task !== 'object' || Array.isArray(task) ||
-        typeof task.id !== 'string' || task.id.length === 0 ||
+        typeof task.id !== 'string' || task.id.trim().length === 0 ||
         typeof task.status !== 'string' || !Number.isFinite(task.priority) ||
         !safePath(task.scope) || !Array.isArray(task.dependencies) ||
-        !task.dependencies.every(x => typeof x === 'string' && x.length > 0)) {
+        !task.dependencies.every(x => typeof x === 'string' && x.trim().length > 0)) {
       throw new TypeError('Malformed task');
     }
     if (byId.has(task.id)) throw new Error('Duplicate task id');

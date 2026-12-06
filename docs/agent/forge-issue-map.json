@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "purpose": "GitHub issue number to GitLab issue iid, built only from GitLab issue titles that end in '(GitHub #NNNN)'. Unlisted numbers are UNMAPPED and must never be guessed.",
+  "githubRepository": "DanFashauer/SignalGrid-Review-Hub",
+  "gitlabRepository": "DanFashauer/signalgrid-review-hub",
+  "gitlabProjectId": 89699548,
+  "builtFrom": "GitLab issues API, project 89699548, issues #3-#25, read 2026-12-04",
+  "entries": [
+    {
+      "github": 2065,
+      "gitlab": 3,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2095,
+      "gitlab": 4,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2118,
+      "gitlab": 5,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2126,
+      "gitlab": 6,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2169,
+      "gitlab": 7,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2241,
+      "gitlab": 8,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2249,
+      "gitlab": 9,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2278,
+      "gitlab": 10,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2290,
+      "gitlab": 11,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2296,
+      "gitlab": 12,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2303,
+      "gitlab": 13,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2317,
+      "gitlab": 14,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2350,
+      "gitlab": 15,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2355,
+      "gitlab": 16,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2357,
+      "gitlab": 17,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2370,
+      "gitlab": 18,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2374,
+      "gitlab": 19,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2441,
+      "gitlab": 20,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2455,
+      "gitlab": 21,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2638,
+      "gitlab": 22,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2719,
+      "gitlab": 23,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2720,
+      "gitlab": 24,
+      "evidence": "gitlab-issue-title"
+    },
+    {
+      "github": 2742,
+      "gitlab": 25,
+      "evidence": "gitlab-issue-title"
+    }
+  ]
+}

@@ -51,6 +51,9 @@ const FORBIDS_REGISTRATION = /\b(?:do not|don't|never|must not|may not|no)\b[^.]
 const CREATION_CONTEXT = /\b(?:create|creates|created|add|adds|new)\b/i;
 const PATH_TOKEN = /^(?:[A-Za-z0-9_.@-]+\/)+[A-Za-z0-9_.@-]+\.[A-Za-z0-9]+$/;
 const TEST_PATH = /\.(?:test|spec)\.[A-Za-z0-9]+$/;
+// The shape the task issues use now: a "## Declared paths" heading followed by the paths the task may touch.
+const DECLARED_HEADING = /^\s{0,3}#{1,6}\s*declared paths?\s*:?\s*$/i;
+const ANY_HEADING = /^\s{0,3}#{1,6}\s+\S/;
 // "#N not followed by a word character", spelled without `\\b`: git's -E is the platform's POSIX ERE, and on macOS
 // (where the brain runs) `\\b` is not a word boundary there, so `#2120\\b` matched nothing and an already-done task
 // looked new. A bracket expression and an end anchor mean the same on every platform.
@@ -133,6 +136,18 @@ export function parseScope(body) {
     }
   }
 
+  // A "Declared paths" section lists the write set directly (the issue shape that has no "Change only ..." sentence).
+  // Without this an issue in that shape parsed as "unparseable scope", so nothing here ever reached R2 for it.
+  const declared = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!DECLARED_HEADING.test(lines[i])) continue;
+    for (let j = i + 1; j < lines.length && !ANY_HEADING.test(lines[j]); j += 1) {
+      for (const p of pathsIn(lines[j])) if (!declared.includes(p)) declared.push(p);
+    }
+  }
+  if (declared.length > 0) triggerSeen = true;
+  for (const p of declared) writeSet.add(p);
+
   // A test path the task says to CREATE (a created `*.test.*` path).
   const createdTests = new Set();
   const plannedTests = new Set();
@@ -147,6 +162,11 @@ export function parseScope(body) {
   }
 
   for (const t of createdTests) writeSet.add(t);
+  // A declared test path is a planned test: R2 asks whether a runner reaches it when it is new at base. An
+  // acceptance line such as `node --test src/lib/x.test.ts` names the same file relative to its package, which is
+  // not a repository path and has no registrar, so it is dropped when a declared path says where the file lives.
+  for (const p of declared) if (TEST_PATH.test(p)) plannedTests.add(p);
+  for (const t of [...plannedTests]) if (declared.some((p) => p !== t && p.endsWith(`/${t}`))) plannedTests.delete(t);
 
   // "change only these two existing files": the files are named by the pinned source links.
   const pinned = [];

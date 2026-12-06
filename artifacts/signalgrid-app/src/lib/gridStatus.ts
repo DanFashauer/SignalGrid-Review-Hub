@@ -39,8 +39,8 @@ export interface GridInput {
 export function gridFacts(input: GridInput): { covProjected: boolean; gaps: number; blocked: number; configOk: boolean } {
   return {
     // `/cp/v1/grid/coverage` serves a projection (states inferred from acquisition method, nothing contacted),
-    // so these figures are a ceiling, not a reading. Green is reserved for an observed basis.
-    covProjected: input.coverage?.basis === "projected_from_sourcing",
+    // so these figures are a ceiling, not a reading. Green is reserved for exactly "observed": any other basis, even a missing one, fails closed.
+    covProjected: input.coverage ? input.coverage.basis !== "observed" : false, // no coverage object: nothing has loaded yet
     gaps: input.sourcing?.unavailable ?? 0,
     blocked: input.fleet?.blocked ?? 0,
     configOk: input.config?.valid ?? false,

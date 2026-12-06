@@ -1,6 +1,9 @@
+# Merge-request checks run on the local second brain, not on GitLab's hosted runners (owner, 2026-12-05):
+# the brain runs review-hub-smoke and review-hub-validation in the amd64 VM on the Mac and posts the commit
+# status "second-brain/checks" to the MR head. No hosted pipeline starts for an MR, so no compute minutes are
+# used. A manual "Run pipeline" (web) and the protected nightly schedule still work.
 workflow:
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_PIPELINE_SOURCE == "web"'
     - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_PATH == "DanFashauer/signalgrid-review-hub" && $CI_COMMIT_BRANCH == "SignalGrid_Alpha" && $CI_COMMIT_REF_PROTECTED == "true"'
     - when: never

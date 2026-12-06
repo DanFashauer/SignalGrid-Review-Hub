@@ -52,7 +52,10 @@ export function repoKeyFromRemote(url) {
   // `#`, `?` and `\` end the authority in a URL, so `https://evil.invalid#@github.com/o/r` is
   // host `evil.invalid` — yet the userinfo strip below would read past them to github.com.
   const authority = trimmed.split("/")[2] ?? "";
-  const hosted = scp || (scheme && scheme !== "file" && /^[^#?\\\s]+$/.test(authority));
+  // A literal `#` in an http(s) remote starts a fragment, which git never sends: `http://h/o/r#x/y/z` fetches `o/r`, so the
+  // text after it is no repository identity. Such a remote is an unverified transport (raw key, no owner); `%23` is path text.
+  const httpFragment = (scheme === "http" || scheme === "https") && trimmed.includes("#");
+  const hosted = !httpFragment && (scp || (scheme && scheme !== "file" && /^[^#?\\\s]+$/.test(authority)));
 
   const segs = (scp ? scp[2] : trimmed.replace(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, "")).split("/").filter(Boolean);
   const name = segs[segs.length - 1];

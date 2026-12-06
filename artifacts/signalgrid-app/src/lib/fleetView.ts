@@ -20,8 +20,13 @@ export const STATUS_STYLE: Record<EdgeStatus, StatusStyle> = {
 // A status outside the union renders as UNKNOWN in the unknown tone with the raw
 // value beside it — never a throw to the ErrorBoundary (which took the whole page
 // down) and never a healthy-looking row.
+// Only an own entry of STATUS_STYLE counts: a plain index read also finds names
+// inherited from Object.prototype ("constructor", "toString", "__proto__") and
+// hands back a function or an object that is not a style.
 export const statusStyle = (status: string): StatusStyle =>
-  STATUS_STYLE[status as EdgeStatus] ?? { dot: "bg-gray-500", text: "text-gray-500", label: `UNKNOWN (${status})` };
+  Object.hasOwn(STATUS_STYLE, status)
+    ? STATUS_STYLE[status as EdgeStatus]
+    : { dot: "bg-gray-500", text: "text-gray-500", label: `UNKNOWN (${status})` };
 
 // Same for a vertical the label map does not know: the raw value, not "undefined".
 export const verticalLabel = (vertical: string, labels: Record<string, string>): string => labels[vertical] ?? vertical;

@@ -27,6 +27,33 @@ test("statusStyle returns the style of each known status", () => {
 test("statusStyle renders an unknown status as UNKNOWN in the unknown tone, keeping the raw value", () => {
   assert.deepEqual(statusStyle("rebooting"), { dot: "bg-gray-500", text: "text-gray-500", label: "UNKNOWN (rebooting)" });
   assert.equal(statusStyle("").label, "UNKNOWN ()");
+  assert.deepEqual(statusStyle("offline"), { dot: "bg-gray-500", text: "text-gray-500", label: "UNKNOWN (offline)" });
+});
+
+test("statusStyle returns the STATUS_STYLE entry itself for each of the three real statuses", () => {
+  assert.deepEqual(Object.keys(STATUS_STYLE), ["healthy", "degraded", "unreachable"]);
+  for (const status of ["healthy", "degraded", "unreachable"] as const) {
+    assert.equal(statusStyle(status), STATUS_STYLE[status]);
+  }
+});
+
+test("statusStyle renders an inherited name such as constructor, toString or __proto__ as UNKNOWN, keeping the raw value", () => {
+  for (const name of ["constructor", "toString", "__proto__"]) {
+    assert.deepEqual(statusStyle(name), { dot: "bg-gray-500", text: "text-gray-500", label: `UNKNOWN (${name})` });
+  }
+});
+
+test("statusStyle renders every name a plain object inherits as UNKNOWN", () => {
+  const inherited = Object.getOwnPropertyNames(Object.prototype);
+  for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+    assert.ok(inherited.includes(name), `expected Object.prototype to carry ${name}`);
+  }
+  for (const name of inherited) {
+    const style = statusStyle(name);
+    assert.equal(typeof style.label, "string", `label of ${name}`);
+    assert.ok(style.label.startsWith("UNKNOWN ("), `label of ${name}`);
+    assert.deepEqual(style, { dot: "bg-gray-500", text: "text-gray-500", label: `UNKNOWN (${name})` });
+  }
 });
 
 test("verticalLabel maps a known vertical and returns the raw value for an unknown one", () => {

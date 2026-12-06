@@ -12,7 +12,10 @@ review-hub-smoke:
   image: node:24-bookworm
   tags: [mac-vm]
   stage: test
-  timeout: 10 minutes
+  # The Mac runner waits up to 20 minutes for the second brain to go idle before it starts the job, and GitLab
+  # counts that wait against this limit. 10 minutes failed good changes whose tests were still passing
+  # (job 18690559453: picked up 08:39Z, started 08:47Z after the wait, cut off 08:49Z). 30 = 20 wait + the run.
+  timeout: 30 minutes
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_PIPELINE_SOURCE == "web"'
   script:

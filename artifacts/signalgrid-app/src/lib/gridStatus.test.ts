@@ -25,6 +25,59 @@ test("gridFacts reads the projection flag and defaults missing summaries to zero
   assert.deepEqual(gridFacts(observed), { covProjected: false, gaps: 0, blocked: 0, configOk: true });
 });
 
+// A coverage object with the given basis (no `basis` key at all when it is undefined), 6 of 10 handled.
+const withBasis = (basis: string | undefined): GridInput => ({
+  coverage: basis === undefined ? { coveragePct: 60, handled: 6, total: 10 } : { basis, coveragePct: 60, handled: 6, total: 10 },
+});
+// Bases that are not exactly "observed": missing, empty, differently cased, padded, and one the server might add later.
+const notObserved: ReadonlyArray<string | undefined> = [undefined, "", "Observed", "OBSERVED", "observed ", "measured"];
+const CEILING = "coverage is a ceiling";
+
+test("an observed basis is a reading; a projection, and no coverage object at all, behave as before", () => {
+  assert.equal(gridFacts(withBasis("observed")).covProjected, false);
+  assert.deepEqual(gridCaveats(withBasis("observed")), []);
+  assert.equal(gridFacts(withBasis("projected_from_sourcing")).covProjected, true);
+  assert.ok(gridCaveats(withBasis("projected_from_sourcing"))[0]?.startsWith(CEILING));
+  assert.equal(gridFacts({}).covProjected, false);
+  assert.deepEqual(gridCaveats({}), []);
+});
+
+test("covProjected fails closed: a missing, empty, differently cased, padded or unknown basis is a projection with the ceiling caveat", () => {
+  for (const basis of notObserved) {
+    const label = `basis ${JSON.stringify(basis)}`;
+    assert.equal(gridFacts(withBasis(basis)).covProjected, true, label);
+    assert.ok(gridCaveats(withBasis(basis)).some((c) => c.startsWith(CEILING)), label);
+  }
+});
+
+test("the intelligence pillar says ceiling and reachable, not coverage and handled, for any basis but observed", () => {
+  for (const basis of notObserved) {
+    const line = pillarSummaries(withBasis(basis)).intelligence?.line ?? "";
+    assert.ok(line.startsWith("60% ceiling") && line.endsWith("6/10 reachable"), `basis ${JSON.stringify(basis)}: ${line}`);
+    assert.doesNotMatch(line, /\b(coverage|handled)\b/, `basis ${JSON.stringify(basis)}`);
+  }
+  const observedLine = pillarSummaries(withBasis("observed")).intelligence?.line ?? "";
+  assert.ok(observedLine.startsWith("60% coverage") && observedLine.endsWith("6/10 handled"), observedLine);
+});
+
+test("the headline is never clear when the coverage basis is not observed, even with every surface loaded", () => {
+  const states = [
+    { anyLoaded: true, allLoaded: true },
+    { anyLoaded: true, allLoaded: false },
+    { anyLoaded: false, allLoaded: false },
+  ];
+  for (const basis of [...notObserved, "projected_from_sourcing"]) {
+    const caveats = gridCaveats({ ...observed, ...withBasis(basis) });
+    for (const state of states) {
+      assert.notEqual(gridHeadlineKind({ failed: [], caveats, ...state }), "clear", `basis ${JSON.stringify(basis)}`);
+    }
+    assert.equal(gridHeadlineKind({ failed: [], caveats, anyLoaded: true, allLoaded: true }), "caveats", `basis ${JSON.stringify(basis)}`);
+  }
+  // The control: the same fully loaded grid with an observed basis does reach the all-clear.
+  const observedCaveats = gridCaveats({ ...observed, ...withBasis("observed") });
+  assert.equal(gridHeadlineKind({ failed: [], caveats: observedCaveats, anyLoaded: true, allLoaded: true }), "clear");
+});
+
 test("a clean observed grid has no caveats", () => {
   assert.deepEqual(gridCaveats(observed), []);
 });

@@ -69,14 +69,24 @@ export const SIGNAL_TYPE_COLORS: Record<string, string> = {
   "physical-access": "text-orange-400 bg-orange-400/10 border-orange-400/20",
 };
 
-/** The card-grid filter: case-insensitive search over vendor, product and category, then the category tab. */
+/**
+ * A searched field as lower-case text. The list is a server response cast to `ExtendedIntegration` and
+ * never checked, so vendor, product or category can arrive null, undefined, absent or of another type:
+ * anything that is not a string reads as empty text, and the row then does not match on that field.
+ */
+const searchableText = (value: unknown): string => (typeof value === "string" ? value.toLowerCase() : "");
+
+/**
+ * The card-grid filter: case-insensitive search over vendor, product and category, then the category tab.
+ * A vendor, product or category that is not a string gives no match on that field and never throws.
+ */
 export function filterIntegrations(list: ExtendedIntegration[], search: string, activeCategory: string): ExtendedIntegration[] {
   return list.filter((i) => {
     const matchesSearch =
       !search ||
-      i.vendor.toLowerCase().includes(search.toLowerCase()) ||
-      i.product.toLowerCase().includes(search.toLowerCase()) ||
-      i.category.toLowerCase().includes(search.toLowerCase());
+      searchableText(i.vendor).includes(search.toLowerCase()) ||
+      searchableText(i.product).includes(search.toLowerCase()) ||
+      searchableText(i.category).includes(search.toLowerCase());
     const matchesCategory = activeCategory === "all" || i.category === activeCategory;
     return matchesSearch && matchesCategory;
   });

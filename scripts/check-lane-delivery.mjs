@@ -460,7 +460,7 @@ control("SIGNALGRID_MERGE_HOLD=1 holds without any ref", { lane: "cloud" }, (f) 
 {
   const name = "mergeHoldState lease (#2637): explicit until expires as EXPIRED with a raised hand, no-until expires after the lease the same way (#37), every doubt stays held";
   try {
-    const { mergeHoldState, MERGE_HOLD_LEASE_MS } = await import("./lib/merge-hold.mjs");
+    const { mergeHoldState, MERGE_HOLD_LEASE_MS, MERGE_HOLD_NO_UNTIL_LEASE_MS } = await import("./lib/merge-hold.mjs");
     const S = "b".repeat(40), ls = { code: 0, out: `${S}\trefs/heads/lane/merge-hold\n` };
     const T0 = Date.parse("2026-11-26T10:00:00Z"), MIN = 60000, at = (m) => T0 + m * MIN;
     const st = (subject, now, commit = T0, extra = {}) =>
@@ -486,6 +486,7 @@ control("SIGNALGRID_MERGE_HOLD=1 holds without any ref", { lane: "cloud" }, (f) 
     ]) { r = st(subj, far); assert.equal(r.held, true, `${label} → held`); assert.equal(r.expired, undefined, `${label} never expired-open`); }
     assert.equal(st("HOLD until 2026-11-26T11:30:00Z x", at(91)).expired, true, "exactly 90 min is the accepted maximum");
     assert.equal(MERGE_HOLD_LEASE_MS, 90 * MIN);
+    assert.equal(MERGE_HOLD_NO_UNTIL_LEASE_MS, 240 * MIN);
     assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(-5)).held, true, "commit time in the future → held");
     assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", at(-5)).expired, undefined);
     for (const bad of [NaN, Infinity, undefined, "2026", null]) assert.equal(st("HOLD until 2026-11-26T11:00:00Z x", bad).held, true, `now=${String(bad)} → held`);
@@ -494,14 +495,16 @@ control("SIGNALGRID_MERGE_HOLD=1 holds without any ref", { lane: "cloud" }, (f) 
     assert.equal(mergeHoldState({ env: {}, lsRemote: ls, subjectOf: () => "HOLD until 2026-11-26T11:00:00Z x", now: far }).held, true, "no commitTimeOf supplied → held");
     // HOLD with no until (every real hold, #37): the lease runs from the commit. Fresh still blocks; past it, EXPIRED + raised hand.
     r = st("HOLD Mac proof #2481 START", at(0)); assert.equal(r.held, true); assert.equal(r.expired, undefined); assert.equal(r.raiseHand, undefined);
-    r = st("HOLD Mac proof #2481 START", at(89)); assert.equal(r.held, true, "a fresh no-until hold still blocks"); assert.equal(r.expired, undefined); assert.equal(r.raiseHand, undefined);
-    assert.equal(st("HOLD Mac proof #2481 START", at(90)).held, true, "boundary instant still held");
-    r = st("HOLD Mac proof #2481 START", at(91)); assert.equal(r.held, false, "a no-until hold older than the lease no longer blocks"); assert.equal(r.expired, true); assert.equal(r.stale, undefined);
+    for (const m of [89, 91, 179, 180, 239, 240]) {
+      r = st("HOLD Mac proof #2481 START", at(m)); assert.equal(r.held, true, `a no-until hold at ${m} minutes is still held`); assert.equal(r.expired, undefined); assert.equal(r.raiseHand, undefined);
+    }
+    assert.equal(st("HOLD Mac proof #2481 START", at(179)).held, true, "a 179-minute real window is still held");
+    r = st("HOLD Mac proof #2481 START", at(241)); assert.equal(r.held, false, "a no-until hold older than the lease no longer blocks"); assert.equal(r.expired, true); assert.equal(r.stale, undefined);
     assert.equal(r.raiseHand.who, "mac lane"); assert.match(r.why, /EXPIRED HOLD \(not a RELEASE\): no `until`/); assert.match(r.raiseHand.blocked, /no RELEASE/);
     r = st("HOLD automatic Mac window #2690 146d", at(100000)); assert.equal(r.held, false, "no until: opens after the lease however late"); assert.equal(r.expired, true);
     assert.equal(st("HOLD Mac proof #2481 START", far, NaN).held, true, "no-until with unreadable commit time → held");
     assert.equal(st("HOLD Mac proof #2481 START", far, NaN).expired, undefined, "unreadable commit time cannot expire a hold");
-    assert.equal(st("HOLD Mac proof #2481 START", at(91), at(120)).held, true, "no-until with future commit time → held");
+    assert.equal(st("HOLD Mac proof #2481 START", at(241), at(300)).held, true, "no-until with future commit time → held");
     assert.equal(st("HOLD Mac proof #2481 START", far, T0, { env: { SIGNALGRID_MERGE_HOLD: "1" } }).held, true, "env hold beats an expired no-until lease");
     // out-of-range numbers are unreadable, never a throw
     for (const bad of [1e16, -1e16, 8.64e15 + 1]) {
@@ -523,7 +526,7 @@ control("SIGNALGRID_MERGE_HOLD=1 holds without any ref", { lane: "cloud" }, (f) 
     passed++; console.log(`PASS ${name}`);
   } catch (e) { failed++; console.error(`FAIL ${name}: ${e.message}`); }
 }
-control("a no-until HOLD on the real ref past 90 minutes reads open-EXPIRED with a raise-hand line, never released", { lane: "cloud" }, (f) => {
+control("a no-until HOLD on the real ref past 240 minutes reads open-EXPIRED with a raise-hand line, never released", { lane: "cloud" }, (f) => {
   const remote = join(f.root, "remote.git");
   const tree = f.git(["rev-parse", `${f.base}^{tree}`], remote);
   const old = "2020-01-01T00:00:00Z";

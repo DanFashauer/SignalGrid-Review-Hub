@@ -56,6 +56,77 @@ test("the category tab narrows by exact category and combines with the search", 
   assert.deepEqual(filterIntegrations(LIST, "okta", "MDM / UEM"), []);
 });
 
+// The list is a server response cast to ExtendedIntegration and never checked, so vendor, product or
+// category can arrive null, undefined, absent or of another type. The search reads such a field as empty
+// text: the row does not match on that field, and the call never throws.
+const rawRow = (id: string, fields: Record<string, unknown>): ExtendedIntegration =>
+  ({ id, signalTypes: [], status: "connected", lastSync: null, signalsIngested24h: 0, latencyMs: 0, ...fields }) as unknown as ExtendedIntegration;
+
+const NULL_VENDOR = rawRow("5", { vendor: null, product: "Intune", category: "MDM / UEM" });
+const UNDEFINED_PRODUCT = rawRow("6", { vendor: "Okta", product: undefined, category: "IGA / IDP" });
+const MISSING_CATEGORY = rawRow("7", { vendor: "CrowdStrike", product: "Falcon" });
+const ALL_NULL = rawRow("8", { vendor: null, product: null, category: null });
+const OTHER_TYPES = rawRow("9", { vendor: 42, product: ["Intune"], category: { name: "SIEM" } });
+const MALFORMED = [NULL_VENDOR, UNDEFINED_PRODUCT, MISSING_CATEGORY, ALL_NULL, OTHER_TYPES];
+
+test("a non-empty search does not throw for a null vendor, an undefined product or a missing category", () => {
+  assert.equal(NULL_VENDOR.vendor, null);
+  assert.equal(Object.hasOwn(UNDEFINED_PRODUCT, "product"), true);
+  assert.equal(UNDEFINED_PRODUCT.product, undefined);
+  assert.equal(Object.hasOwn(MISSING_CATEGORY, "category"), false);
+  for (const row of MALFORMED) {
+    for (const search of ["a", "okta", "Intune", "MDM / UEM", "zzz"]) {
+      assert.doesNotThrow(() => filterIntegrations([row], search, "all"), `row ${row.id}, search ${search}`);
+      assert.doesNotThrow(() => filterIntegrations([row], search, "MDM / UEM"), `row ${row.id}, search ${search}, tab MDM / UEM`);
+    }
+  }
+});
+
+test("a null vendor gives no vendor match while the product and category still match", () => {
+  assert.deepEqual(filterIntegrations([NULL_VENDOR], "intune", "all").map((i) => i.id), ["5"]);
+  assert.deepEqual(filterIntegrations([NULL_VENDOR], "okta", "all"), []);
+  assert.deepEqual(filterIntegrations([NULL_VENDOR], "uem", "all").map((i) => i.id), ["5"]);
+  assert.deepEqual(filterIntegrations([NULL_VENDOR], "null", "all"), []);
+});
+
+test("an undefined product or a missing category gives no match on that field while the others still match", () => {
+  assert.deepEqual(filterIntegrations([UNDEFINED_PRODUCT], "okta", "all").map((i) => i.id), ["6"]);
+  assert.deepEqual(filterIntegrations([UNDEFINED_PRODUCT], "idp", "all").map((i) => i.id), ["6"]);
+  assert.deepEqual(filterIntegrations([UNDEFINED_PRODUCT], "undefined", "all"), []);
+  assert.deepEqual(filterIntegrations([MISSING_CATEGORY], "falcon", "all").map((i) => i.id), ["7"]);
+  assert.deepEqual(filterIntegrations([MISSING_CATEGORY], "CROWD", "all").map((i) => i.id), ["7"]);
+  assert.deepEqual(filterIntegrations([MISSING_CATEGORY], "undefined", "all"), []);
+  assert.deepEqual(filterIntegrations([MISSING_CATEGORY], "falcon", "EDR / XDR"), []);
+});
+
+test("a row with vendor, product and category all null is kept by an empty search on the all tab and by no other search", () => {
+  assert.deepEqual(filterIntegrations([ALL_NULL], "", "all").map((i) => i.id), ["8"]);
+  assert.deepEqual(filterIntegrations([...LIST, ALL_NULL], "", "all").map((i) => i.id), ["1", "2", "3", "4", "8"]);
+  assert.deepEqual(filterIntegrations([ALL_NULL], "", "MDM / UEM"), []);
+  const searches = ["okta", "Intune", "MDM / UEM", "null", "undefined", "  "];
+  for (let c = 0x20; c <= 0x7e; c++) searches.push(String.fromCharCode(c));
+  for (const search of searches) {
+    assert.deepEqual(filterIntegrations([ALL_NULL], search, "all"), [], JSON.stringify(search));
+  }
+});
+
+test("a number, an array or an object in a searched field also reads as empty text", () => {
+  assert.deepEqual(filterIntegrations([OTHER_TYPES], "", "all").map((i) => i.id), ["9"]);
+  for (const search of ["42", "intune", "siem", "object", "["]) {
+    assert.deepEqual(filterIntegrations([OTHER_TYPES], search, "all"), [], search);
+  }
+});
+
+test("malformed rows leave the results for well-formed rows unchanged", () => {
+  const mixed = [...LIST, ...MALFORMED];
+  assert.deepEqual(filterIntegrations(mixed, "", "all").map((i) => i.id), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+  assert.deepEqual(filterIntegrations(mixed, "InTuNe", "all").map((i) => i.id), ["3", "5"]);
+  assert.deepEqual(filterIntegrations(mixed, "mdm", "all").map((i) => i.id), ["2", "3", "5"]);
+  assert.deepEqual(filterIntegrations(mixed, "", "MDM / UEM").map((i) => i.id), ["2", "3", "5"]);
+  assert.deepEqual(filterIntegrations(mixed, "okta", "IGA / IDP").map((i) => i.id), ["1", "6"]);
+  assert.deepEqual(filterIntegrations(mixed, "zzz", "all"), []);
+});
+
 test("groupByCategory follows CATEGORY_ORDER, omits empty categories and keeps item order", () => {
   const grouped = groupByCategory(LIST, CATEGORY_ORDER);
   assert.deepEqual(Object.keys(grouped), ["IGA / IDP", "MDM / UEM", "SIEM"]);

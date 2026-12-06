@@ -22,8 +22,11 @@ export const HEALTH_BUCKET: Record<HealthStatus, HealthBucket> = {
   connected: { label: "CONNECTED", text: "text-green-400", dot: "bg-green-400", rank: 3 },
 };
 
-// A status the enum does not know is treated as the worst bucket, never dropped.
-export const bucketOf = (status: string): HealthBucket => HEALTH_BUCKET[status as HealthStatus] ?? HEALTH_BUCKET.disconnected;
+// A status the enum does not know is treated as the worst bucket, never dropped. Only the table's own
+// four entries count: an inherited name such as "constructor", "toString" or "__proto__" is unknown too,
+// where an index read would hand back a function or `Object.prototype` instead of a bucket.
+export const bucketOf = (status: string): HealthBucket =>
+  Object.hasOwn(HEALTH_BUCKET, status) ? HEALTH_BUCKET[status as HealthStatus] : HEALTH_BUCKET.disconnected;
 
 /** The minimal integration row shape the card reads. */
 export interface IntegrationRow {

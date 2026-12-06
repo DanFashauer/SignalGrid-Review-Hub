@@ -31,8 +31,15 @@ export const statusStyle = (status: string): StatusStyle =>
 // Same for a vertical the label map does not know: the raw value, not "undefined".
 export const verticalLabel = (vertical: string, labels: Record<string, string>): string => labels[vertical] ?? vertical;
 
-/** Percent of `a` in `b`, rounded; 0 when `b` is not positive. */
-export const pct = (a: number, b: number): number => (b > 0 ? Math.round((a / b) * 100) : 0);
+/**
+ * Percent of `a` in `b`, rounded; 0 unless both are finite numbers and `b` is greater than zero.
+ * The Fleet page passes counts from a server response that is cast to its type and not checked, so
+ * either can be missing, null, NaN, Infinity or a string at run time; a missing `a` used to render
+ * "NaN%". `Number.isFinite` does not coerce, so a numeric string is rejected too. Not clamped: an
+ * `a` larger than `b` gives more than 100.
+ */
+export const pct = (a: number, b: number): number =>
+  Number.isFinite(a) && Number.isFinite(b) && b > 0 ? Math.round((a / b) * 100) : 0;
 
 /** Sync plans keyed by node id. */
 export const indexSyncByNode = (plans: readonly SyncPlan[] | undefined): Map<string, SyncPlan> =>

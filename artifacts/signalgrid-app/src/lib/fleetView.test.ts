@@ -72,6 +72,42 @@ test("pct rounds, and is 0 when the denominator is not positive", () => {
   assert.equal(pct(1, 8), 13);
 });
 
+// The Fleet page feeds `pct` counts from a server response that is cast to its type and never
+// checked, so at run time either argument can be missing, null, NaN, Infinity or a string. The
+// alias only widens the static type so those values can be passed; it is the same function.
+const loosePct = pct as (a: unknown, b: unknown) => number;
+
+test("pct is 0 when the first argument is not a finite number", () => {
+  for (const a of [undefined, null, NaN, Infinity, -Infinity, "5", "abc"]) {
+    const result = loosePct(a, 10);
+    assert.equal(result, 0, `pct(${String(a)}, 10)`);
+    assert.ok(Number.isFinite(result), `pct(${String(a)}, 10) is finite`);
+  }
+});
+
+test("pct is 0 when the second argument is not a finite number greater than zero", () => {
+  for (const b of [undefined, null, NaN, Infinity, -Infinity, "10", "abc", 0, -1, -10]) {
+    const result = loosePct(5, b);
+    assert.equal(result, 0, `pct(5, ${String(b)})`);
+    assert.ok(Number.isFinite(result), `pct(5, ${String(b)}) is finite`);
+  }
+});
+
+test("pct keeps its result for two finite numbers with a positive second argument, and does not clamp", () => {
+  const cases: Array<[number, number, number]> = [
+    [1, 3, 33],
+    [2, 3, 67],
+    [5, 5, 100],
+    [0, 7, 0],
+    [12, 10, 120],
+  ];
+  for (const [a, b, expected] of cases) {
+    const result = pct(a, b);
+    assert.equal(result, expected, `pct(${a}, ${b})`);
+    assert.ok(Number.isFinite(result), `pct(${a}, ${b}) is finite`);
+  }
+});
+
 test("the index builders key by node id, site id and tenant id", () => {
   const syncs = indexSyncByNode([plan("n1", true), plan("n2", false)]);
   assert.deepEqual([...syncs.keys()], ["n1", "n2"]);

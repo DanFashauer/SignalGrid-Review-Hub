@@ -1023,7 +1023,7 @@ function groupLatest(signals: NormalizedSignal[], preStrictInstant?: (observedAt
       // Same instant, equal claim. Kept, never dropped; folded worst-wins by
       // every reader, so arrival order cannot pick the answer.
       reading.tied.push(signal);
-    } else if (!fresh && currentFresh) {
+    } else if (!fresh) {
       const parked = notFreshAt.get(signal.category) ?? [];
       parked.push({ signal, at: observed });
       notFreshAt.set(signal.category, parked);

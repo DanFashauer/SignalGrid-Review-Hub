@@ -3559,6 +3559,27 @@ const monotonicityTable: string[] = [];
           sig("device_compliance", "compliant", { observedAt: T2, freshness: "stale", id: "n" }),
         ).deviceCompliance === "compliant",
       );
+      // Arrival order must not matter when SEVERAL not-fresh readings sit beside the fresh one: an older stale
+      // accusation must survive a newer stale good reading whichever of the three arrives first.
+      const permutations = <X,>(a: X[]): X[][] =>
+        a.length <= 1 ? [a] : a.flatMap((x, i) => permutations([...a.slice(0, i), ...a.slice(i + 1)]).map((rest) => [x, ...rest]));
+      const fresh10 = sig("device_compliance", "compliant", { observedAt: "2026-07-13T10:00:00.000Z", freshness: "fresh", id: "pc" });
+      const stale11 = sig("device_compliance", "non_compliant", { observedAt: "2026-07-13T11:00:00.000Z", freshness: "stale", id: "pb" });
+      const stale12 = sig("device_compliance", "compliant", { observedAt: "2026-07-13T12:00:00.000Z", freshness: "stale", id: "pa" });
+      const names = new Map([[fresh10, "C"], [stale11, "B"], [stale12, "A"]]);
+      const sixWays = permutations([fresh10, stale11, stale12]).map((list) => `${list.map((s) => names.get(s)).join("")}=${only(...list).deviceCompliance}`);
+      check(
+        `60 fresh compliant + older stale non_compliant + newer stale compliant → non_compliant in ALL SIX arrival orders (got ${sixWays.join(" ")})`,
+        sixWays.length === 6 && sixWays.every((r) => r.endsWith("=non_compliant")),
+      );
+      const tFresh = sig("device_compliance", "compliant", { observedAt: "2026-07-13T10:00:00.000Z", freshness: "fresh", id: "qc" });
+      const tStaleBad = sig("device_compliance", "non_compliant", { observedAt: "2026-07-13T10:00:00.000Z", freshness: "stale", id: "qb" });
+      const tStaleGood = sig("device_compliance", "compliant", { observedAt: "2026-07-13T11:00:00.000Z", freshness: "stale", id: "qa" });
+      const tiedWays = permutations([tFresh, tStaleBad, tStaleGood]).map((list) => only(...list).deviceCompliance);
+      check(
+        `60 equal-instant stale non_compliant beside a fresh compliant, plus a newer stale compliant → every arrival order agrees (got ${tiedWays.join(" ")})`,
+        tiedWays.length === 6 && tiedWays.every((r) => r === tiedWays[0]),
+      );
     }
 
     // (e) CROSS-MATRIX PARITY. For every overlapping row, attach.ts's puckVerdict and

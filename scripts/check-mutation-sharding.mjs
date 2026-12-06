@@ -1768,6 +1768,17 @@ console.log(`  ${TARGETS.length} targets · ${TARGETS.reduce((n, t) => n + t.fil
     let inRepo = false;
     try { privateJournalDir(REPO, join(REPO, "scripts")); } catch { inRepo = true; }
     check("restore: a journal directory inside the repo is refused", inRepo);
+    // A child whose NAME starts with two dots ("..cache") is inside the repo, not "outside" it; an external two-dot sibling still works.
+    const twoDotIn = join(root, "..cache");
+    const twoDotNested = join(twoDotIn, "..deep");
+    mkdirSync(twoDotNested, { recursive: true });
+    let twoDotRefused = 0;
+    for (const b of [root, twoDotIn, twoDotNested]) { try { privateJournalDir(root, b); } catch { twoDotRefused++; } }
+    check("restore: the repo root and a two-dot child ('..cache') and its nested child are refused as journal bases, and nothing is created in them",
+      twoDotRefused === 3 && readdirSync(twoDotIn).join() === "..deep" && readdirSync(twoDotNested).length === 0);
+    const twoDotOut = join(scratch, "..cache");
+    mkdirSync(twoDotOut);
+    check("restore: an external base named '..cache' (outside the repo) still yields a journal directory", privateJournalDir(root, twoDotOut).startsWith(twoDotOut));
     const priv = privateJournalDir(REPO, scratch);
     check("restore: the private journal directory is mode 0700", (statSync(priv).mode & 0o777) === 0o700);
     check(`restore: the signal list covers INT TERM HUP QUIT USR2 ALRM XCPU IO (${TERMINATING_SIGNALS.length} signals), not only INT/TERM/HUP`, ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGUSR2", "SIGALRM", "SIGXCPU", "SIGIO"].every((s) => TERMINATING_SIGNALS.includes(s)));

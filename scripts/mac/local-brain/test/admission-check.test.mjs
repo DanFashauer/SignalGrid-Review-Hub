@@ -39,7 +39,7 @@ git(root, "commit", "-q", "--allow-empty", "-m", "Merged under DR-037: checks gr
 const BASE = git(root, "rev-parse", "HEAD");
 
 // Stand-in for the checker's answer: the persistent suite directory reaches, nothing else does.
-const reach = (_repo, paths) => Object.fromEntries(paths.map((p) => [p, p.startsWith("scripts/mac/local-brain/test/") ? "shared runner --suite directory" : null]));
+const reach = (_repo, paths) => Object.fromEntries(paths.map((p) => [p, p.startsWith("scripts/mac/local-brain/test/") ? "shared runner --suite directory" : /^artifacts\/signalgrid-(app|mobile-pwa|desktop)\/src\/.*\.test\.ts$/.test(p) ? "package test glob" : null]));
 const git0 = (repo, args) => { const r = scratchGit(repo, args); return { ok: r.status === 0, out: r.stdout ?? "", status: r.status }; };
 const run = (issue, extra = {}) => admitIssue({ issue, base: BASE, repo: root, reach, ...extra });
 const ids = (r) => r.rules.map((x) => `${x.id}:${x.level}`);
@@ -155,6 +155,13 @@ test("the reachability answer is the checker's own: tests/ is unreached, the scr
   assert.equal(got["scripts/lib/zz-admission-probe.test.mjs"], "shared runner --suite directory");
   assert.equal(got["tests/zz-admission-probe.test.mjs"], null);
   assert.equal(got["scripts/mac/local-brain/test/zz-admission-probe.test.mjs"], "shared runner --suite directory");
+});
+test("the checker reaches a planned new test under each app package's src glob and refuses one outside it", () => {
+  const repoRoot = join(HERE, "..", "..", "..", "..");
+  const got = reachViaChecker(repoRoot, ["artifacts/signalgrid-app/src/lib/zz-p.test.ts", "artifacts/signalgrid-mobile-pwa/src/lib/zz-p.test.ts", "artifacts/signalgrid-desktop/src/lib/zz-p.test.ts", "artifacts/signalgrid-app/test/zz-p.test.ts"]);
+  assert.ok(got);
+  for (const p of ["app", "mobile-pwa", "desktop"]) assert.match(got[`artifacts/signalgrid-${p}/src/lib/zz-p.test.ts`], /^package test glob/);
+  assert.equal(got["artifacts/signalgrid-app/test/zz-p.test.ts"], null);
 });
 
 const cli = (args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });

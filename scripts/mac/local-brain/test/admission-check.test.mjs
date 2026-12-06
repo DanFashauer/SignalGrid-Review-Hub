@@ -39,7 +39,7 @@ git(root, "commit", "-q", "--allow-empty", "-m", "Merged under DR-037: checks gr
 const BASE = git(root, "rev-parse", "HEAD");
 
 // Stand-in for the checker's answer: the persistent suite directory reaches, nothing else does.
-const reach = (_repo, paths) => Object.fromEntries(paths.map((p) => [p, p.startsWith("scripts/mac/local-brain/test/") ? "shared runner --suite directory" : null]));
+const reach = (_repo, paths) => Object.fromEntries(paths.map((p) => [p, p.startsWith("scripts/mac/local-brain/test/") ? "shared runner --suite directory" : /^artifacts\/signalgrid-(app|mobile-pwa|desktop)\/src\/.*\.test\.ts$/.test(p) ? "package test glob" : null]));
 const git0 = (repo, args) => { const r = scratchGit(repo, args); return { ok: r.status === 0, out: r.stdout ?? "", status: r.status }; };
 const run = (issue, extra = {}) => admitIssue({ issue, base: BASE, repo: root, reach, ...extra });
 const ids = (r) => r.rules.map((x) => `${x.id}:${x.level}`);
@@ -156,6 +156,13 @@ test("the reachability answer is the checker's own: tests/ is unreached, the scr
   assert.equal(got["tests/zz-admission-probe.test.mjs"], null);
   assert.equal(got["scripts/mac/local-brain/test/zz-admission-probe.test.mjs"], "shared runner --suite directory");
 });
+test("the checker reaches a planned new test under each app package's src glob and refuses one outside it", () => {
+  const repoRoot = join(HERE, "..", "..", "..", "..");
+  const got = reachViaChecker(repoRoot, ["artifacts/signalgrid-app/src/lib/zz-p.test.ts", "artifacts/signalgrid-mobile-pwa/src/lib/zz-p.test.ts", "artifacts/signalgrid-desktop/src/lib/zz-p.test.ts", "artifacts/signalgrid-app/test/zz-p.test.ts"]);
+  assert.ok(got);
+  for (const p of ["app", "mobile-pwa", "desktop"]) assert.match(got[`artifacts/signalgrid-${p}/src/lib/zz-p.test.ts`], /^package test glob/);
+  assert.equal(got["artifacts/signalgrid-app/test/zz-p.test.ts"], null);
+});
 
 const cli = (args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
 test("CLI: exit codes 0 admit, 3 refuse, 4 defer", () => {
@@ -270,25 +277,23 @@ test("the Declared-paths list ends at the next heading", () => {
   const s = parseScope("## Declared paths\n\n- `scripts/a.mjs`\n- `scripts/a.test.mjs`\n\n## Acceptance criteria\n\n- `scripts/other.mjs` is mentioned here and is not declared.\n- Pass `node --test scripts/a.test.mjs`.\n");
   assert.deepEqual(s.writeSet.sort(), ["scripts/a.mjs", "scripts/a.test.mjs"]);
 });
-test("#114's shape refuses (R2): the new test sits in an app package and its package.json is not declared", () => {
+test("#114's shape admits: the app package runs a src glob, so its new test needs no package.json edit", () => {
   const r = run(fixture(114));
-  assert.equal(r.verdict, "refuse");
-  assert.deepEqual(ids(r), ["R2:refuse"]);
-  assert.deepEqual(r.rules[0].evidence.missingFromWriteSet, ["artifacts/signalgrid-app/package.json"]);
-});
-test("#107's shape refuses (R2) for the mobile package's package.json", () => {
-  const r = run(fixture(107));
-  assert.equal(r.verdict, "refuse");
-  assert.deepEqual(ids(r), ["R2:refuse"]);
-  assert.deepEqual(r.rules[0].evidence.missingFromWriteSet, ["artifacts/signalgrid-mobile-pwa/package.json"]);
-});
-test("the same Declared-paths task admits once it also declares the package.json that registers the new test", () => {
-  const issue = fixture(114);
-  const fixed = { ...issue, body: issue.body.replace("- `artifacts/signalgrid-app/src/lib/route-owner.test.ts`\n", "- `artifacts/signalgrid-app/src/lib/route-owner.test.ts`\n- `artifacts/signalgrid-app/package.json`\n") };
-  assert.notEqual(fixed.body, issue.body);
-  const r = run(fixed);
   assert.equal(r.verdict, "admit");
   assert.deepEqual(ids(r), []);
+});
+test("#107's shape admits: the mobile package runs a src glob too", () => {
+  const r = run(fixture(107));
+  assert.equal(r.verdict, "admit");
+  assert.deepEqual(ids(r), []);
+});
+test("a planned new test OUTSIDE a package's src glob still refuses (R2)", () => {
+  const issue = fixture(114);
+  const moved = { ...issue, body: issue.body.split("artifacts/signalgrid-app/src/lib/route-owner.test.ts").join("artifacts/signalgrid-app/test/zz-new.test.ts") };
+  assert.notEqual(moved.body, issue.body);
+  const r = run(moved);
+  assert.equal(r.verdict, "refuse");
+  assert.equal(r.rules[0].id, "R2");
 });
 test("a Declared-paths task that only edits a test that already exists needs no registrar and admits", () => {
   const body = "## Requested change\n\nTighten the layout test.\n\n## Declared paths\n\n- `artifacts/signalgrid-app/src/lib/facilityGraphLayout.ts`\n- `artifacts/signalgrid-app/src/lib/facilityGraphLayout.test.ts`\n\nBoth files exist today.\n\n## Acceptance criteria\n\n- Pass `node --test src/lib/facilityGraphLayout.test.ts` from `artifacts/signalgrid-app`.\n";

@@ -54,7 +54,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MIRRORED, NOT_A_GATE, classifyCiJobs, enumerateCiJobs, readCiWorkflows } from "./lib/ci-jobs.mjs";
-import { classifyStep } from "./lib/preflight-verdict.mjs";
+import { classifyStep, expectFor } from "./lib/preflight-verdict.mjs";
 import { ENV, SEP, gateWiredIn, maskQuoted, runCommands, runSteps, stripYamlComments } from "./lib/workflow-invocation.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -504,6 +504,16 @@ function selfTest() {
     gateWiredIn("scripts/mac/x.sh --self-test", "  - run: bash scripts/mac/x.sh --self-test\n") === true &&
       gateWiredIn("scripts/mac/x.sh", "  - run: bash scripts/mac/x.sh --self-test\n") === false,
   ]);
+  // ── per-step `expect` (#132): a `--self-test` step that exits 0 without its pass line is not a pass ──
+  const stCmd = ["node", "scripts/check-x.mjs", "--self-test"];
+  const stExpect = expectFor(stCmd);
+  checks.push(["a `--self-test` step has a default expect; a plain gate has none", stExpect instanceof RegExp && expectFor(["node", "scripts/check-x.mjs"]) === null]);
+  checks.push(["SYNTHETIC VIOLATION: a self-test step exiting 0 with NO output classifies 'failed' (missing-expect)", (() => { const v = classifyStep({ status: 0, combined: "", envSet: false, expect: stExpect }); return v.verdict === "failed" && v.reason === "missing-expect"; })()]);
+  checks.push(["a self-test step exiting 0 that only names itself in a banner classifies 'failed'", classifyStep({ status: 0, combined: "check-x --self-test: running\n", envSet: false, expect: stExpect }).verdict === "failed"]);
+  checks.push(["a self-test step exiting 0 and printing `self-test passed (3/3)` classifies 'ok'", classifyStep({ status: 0, combined: "x self-test passed (3/3)\n", envSet: false, expect: stExpect }).verdict === "ok"]);
+  checks.push(["every self-test pass-line shape in use classifies 'ok' (PASS / N/N passed / OK: N/N self-test cases)", ["PASS  self-test — fine", "19/19 passed", "OK: 7/7 self-test cases behaved as declared.", "x self-test: 5/5"].every((c) => classifyStep({ status: 0, combined: c, envSet: false, expect: stExpect }).verdict === "ok")]);
+  checks.push(["a non-zero exit is still 'failed' with the pass line printed", classifyStep({ status: 1, combined: "self-test passed (1/1)", envSet: false, expect: stExpect }).verdict === "failed"]);
+  checks.push(["MUTANT: classifyStep with its expect check deleted is caught by the synthetic violation above", (() => { const src = readFileSync(join(repo, "scripts/lib/preflight-verdict.mjs"), "utf8"); const mutated = src.replace(/  if \(expect && combined\.search\(expect\) === -1\) return [^\n]*\n/, ""); if (mutated === src) return false; const mod = new Function(`${mutated.replace(/^export /gm, "")}\nreturn classifyStep;`)(); return mod({ status: 0, combined: "", envSet: false, expect: stExpect }).verdict !== "failed"; })()]);
   // ── command position (Codex on PR #1450, 2026-10-08): a path that is merely NAMED in a
   // step is not a step that RUNS it. Each case marked [old: true] returned true under the
   // anywhere-after-whitespace matcher and must now be false.

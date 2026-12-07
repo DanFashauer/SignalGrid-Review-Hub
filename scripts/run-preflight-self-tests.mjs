@@ -36,7 +36,10 @@ for (const s of steps) {
   if (verdict === "skipped-env") { skipped.push(`${s.name} (needs ${s.selfSkipsWithout})`); continue; }
   if (verdict !== "failed") { passed++; console.log(`  ✓ ${s.name} (${took})`); continue; }
   const why = r.error ? r.error.code ?? r.error.message : reason ?? `exit ${r.status}`;
-  const row = `${s.name} — ${why}\n${combined.trimEnd().split("\n").slice(-15).join("\n")}`;
+  // Every failing assertion line, then the tail: a 15-line tail alone cut the failing lines off (!89's first run).
+  const lines = combined.trimEnd().split("\n");
+  const failing = lines.filter((l) => /\bFAIL|✗|^\s*not ok\b/.test(l)).slice(0, 60);
+  const row = `${s.name} — ${why}\n${failing.join("\n")}\n  … last lines:\n${lines.slice(-15).join("\n")}`;
   (s.reportOnly ? reported : failed).push(row);
   console.log(`  ${s.reportOnly ? "!" : "✗"} ${s.name} — ${why} (${took})`);
 }

@@ -2267,6 +2267,7 @@ async function run() {
     let server7c;
     let server7d;
     let server7e;
+    let server7f;
     try {
       // Mint the seed with the ONE implementation of the chain (@workspace/audit's
       // appendAuditRecord over its in-memory backend), bundled on the fly so this
@@ -2466,12 +2467,46 @@ async function run() {
       const earlyReads = (await readFile(earlyLogFile, "utf8")).split("\n").filter(Boolean).length;
       check("durable audit: a client gone BEFORE the walk starts no walk (0 page reads)",
         bootedE.up === true && earlyReads === 0);
+
+      // SESSION START RECORDS WHY (#47, #154): the session.start ledger row carried only
+      // workflowKey, deviceRef and outcome, so the audit trail said a session was gated
+      // "allow" without the reason codes or the evidence snapshot behind it. The ledger
+      // has no HTTP route of its own, but the fake-pg server serves it through the real
+      // GET /v1/audit durable branch (ledgerRecord is the row as hashed), so the row's meta
+      // is readable here.
+      const PORT7F = await freePort();
+      const bootedF = await bootFakePg(PORT7F, seed);
+      server7f = bootedF.child;
+      const startedF = await fetch(`http://localhost:${PORT7F}/api/v1/sessions/start`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+        body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session", ttlSeconds: 600 }),
+      });
+      const startedFBody = await startedF.json().catch(() => null);
+      const auditF = await getAudit(PORT7F);
+      const auditFBody = await auditF.json().catch(() => null);
+      const startRow = (auditFBody?.events ?? []).find((e) => e.type === "session.start" && e.subject === startedFBody?.session?.id);
+      check("session start audit: the durable server starts a session and serves its session.start row",
+        bootedF.up === true && startedF.status === 200 && typeof startedFBody?.session?.id === "string" && startRow !== undefined);
+      // workflowKey is not asserted: the ledger's redactor matches any meta key containing
+      // "key", so the row stores it as "[REDACTED]" (reported on #154, not changed here).
+      check("session start audit: the row keeps deviceRef and outcome",
+        startRow?.ledgerRecord?.meta?.deviceRef === "ipad-ward-01" &&
+        startRow?.ledgerRecord?.meta?.outcome === startedFBody?.decision?.outcome);
+      check("session start audit: the row records the gating decision's reason codes and evidence snapshot id",
+        Array.isArray(startedFBody?.decision?.reasonCodes) &&
+        JSON.stringify(startRow?.ledgerRecord?.meta?.reasonCodes) === JSON.stringify(startedFBody.decision.reasonCodes) &&
+        typeof startedFBody?.decision?.evidenceSnapshotId === "string" &&
+        startRow?.ledgerRecord?.meta?.evidenceSnapshotId === startedFBody.decision.evidenceSnapshotId);
+      server7f.kill("SIGTERM");
+      server7f = undefined;
     } finally {
       server7a?.kill("SIGTERM");
       server7b?.kill("SIGTERM");
       server7c?.kill("SIGTERM");
       server7d?.kill("SIGTERM");
       server7e?.kill("SIGTERM");
+      server7f?.kill("SIGTERM");
       await rm(work, { recursive: true, force: true });
     }
   }

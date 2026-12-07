@@ -9946,9 +9946,9 @@
     {
       "type": "library",
       "name": "@hookform/resolvers",
-      "version": "3.10.0",
-      "bom-ref": "pkg:npm/%40hookform/resolvers@3.10.0",
-      "purl": "pkg:npm/%40hookform/resolvers@3.10.0",
+      "version": "5.9.2",
+      "bom-ref": "pkg:npm/%40hookform/resolvers@5.9.2",
+      "purl": "pkg:npm/%40hookform/resolvers@5.9.2",
       "licenses": [
         {
           "license": {
@@ -11747,6 +11747,20 @@
     },
     {
       "type": "library",
+      "name": "@standard-schema/utils",
+      "version": "0.3.0",
+      "bom-ref": "pkg:npm/%40standard-schema/utils@0.3.0",
+      "purl": "pkg:npm/%40standard-schema/utils@0.3.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@tailwindcss/node",
       "version": "4.3.4",
       "bom-ref": "pkg:npm/%40tailwindcss/node@4.3.4",
@@ -12226,9 +12240,9 @@
     {
       "type": "library",
       "name": "@types/node",
-      "version": "25.6.2",
-      "bom-ref": "pkg:npm/%40types/node@25.6.2",
-      "purl": "pkg:npm/%40types/node@25.6.2",
+      "version": "26.6.11",
+      "bom-ref": "pkg:npm/%40types/node@26.6.11",
+      "purl": "pkg:npm/%40types/node@26.6.11",
       "licenses": [
         {
           "license": {
@@ -16681,9 +16695,9 @@
     {
       "type": "library",
       "name": "lucide-react",
-      "version": "0.545.0",
-      "bom-ref": "pkg:npm/lucide-react@0.545.0",
-      "purl": "pkg:npm/lucide-react@0.545.0",
+      "version": "1.88.0",
+      "bom-ref": "pkg:npm/lucide-react@1.88.0",
+      "purl": "pkg:npm/lucide-react@1.88.0",
       "licenses": [
         {
           "license": {
@@ -18501,20 +18515,6 @@
     {
       "type": "library",
       "name": "real-require",
-      "version": "0.2.0",
-      "bom-ref": "pkg:npm/real-require@0.2.0",
-      "purl": "pkg:npm/real-require@0.2.0",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "real-require",
       "version": "1.0.0",
       "bom-ref": "pkg:npm/real-require@1.0.0",
       "purl": "pkg:npm/real-require@1.0.0",
@@ -19523,23 +19523,9 @@
     {
       "type": "library",
       "name": "thread-stream",
-      "version": "3.1.0",
-      "bom-ref": "pkg:npm/thread-stream@3.1.0",
-      "purl": "pkg:npm/thread-stream@3.1.0",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "thread-stream",
-      "version": "4.2.1",
-      "bom-ref": "pkg:npm/thread-stream@4.2.1",
-      "purl": "pkg:npm/thread-stream@4.2.1",
+      "version": "4.2.0",
+      "bom-ref": "pkg:npm/thread-stream@4.2.0",
+      "purl": "pkg:npm/thread-stream@4.2.0",
       "licenses": [
         {
           "license": {
@@ -19863,9 +19849,9 @@
     {
       "type": "library",
       "name": "undici-types",
-      "version": "7.19.2",
-      "bom-ref": "pkg:npm/undici-types@7.19.2",
-      "purl": "pkg:npm/undici-types@7.19.2",
+      "version": "8.9.0",
+      "bom-ref": "pkg:npm/undici-types@8.9.0",
+      "purl": "pkg:npm/undici-types@8.9.0",
       "licenses": [
         {
           "license": {
@@ -20540,20 +20526,6 @@
         {
           "license": {
             "id": "ISC"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zod",
-      "version": "3.25.76",
-      "bom-ref": "pkg:npm/zod@3.25.76",
-      "purl": "pkg:npm/zod@3.25.76",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
           }
         }
       ]

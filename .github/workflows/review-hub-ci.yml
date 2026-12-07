@@ -770,6 +770,8 @@ jobs:
         run: node scripts/mac/local-brain/test/container-engine-unknown-request.test.mjs
       - name: "Preflight verdict: indented unread diagnostic stays unverified (#2583)"
         run: node scripts/mac/local-brain/test/preflight-verdict-indent.test.mjs
+      - name: "WebAuthn: the retired admin step-up knob is not read and not shipped (plan row 27, #66)"
+        run: node scripts/mac/local-brain/test/webauthn-admin-step-up-retired.test.mjs
       - name: "Mac PR check is not-applicable when no macOS-sensitive path changed, and fails closed otherwise (#2635)"
         run: node scripts/mac/local-brain/test/mac-scope.test.mjs
       - name: "Local worker task-selector C0 proof envelope"

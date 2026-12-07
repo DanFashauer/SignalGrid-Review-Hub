@@ -5,13 +5,17 @@
 // genuine). It also answers the three statements PostgresSessionStore issues to
 // create the table, check its columns and INSERT a started session (the rows are
 // kept in `sessions` and read by nothing yet), so a test can start a session on the
-// durable server and read the audit row that start wrote. FAIL-CLOSED: a statement it does not recognise THROWS, so a code
+// durable server and read the audit row that start wrote. It answers the
+// PostgresDecisionStore statements a session start and the decision reads issue
+// (create, column check, the write-once INSERT pair, the two tenant-keyed reads)
+// over in-process `decisions` / `evidence_snapshots` maps (#155). FAIL-CLOSED: a statement it does not recognise THROWS, so a code
 // path this fake was never taught can never pass silently as an empty result.
 //
 // Test knobs for the whole-chain walk's keyset page (`WHERE seq > $1`), all optional:
 //   SIGNALGRID_FAKE_PG_PAGE_DELAY_MS   each page answers after this many ms (a walk that takes time)
 //   SIGNALGRID_FAKE_PG_READ_LOG        a file that gets one line per page read (how many walks ran)
 //   SIGNALGRID_FAKE_PG_FAIL_AFTER_SEQ  a page starting at or past this seq THROWS (a database error mid-walk)
+//   SIGNALGRID_FAKE_PG_FAIL_DECISION_WRITE=1  the decision INSERT THROWS (an unwritable decision store)
 //   SIGNALGRID_FAKE_PG_TENANT_DELAY_MS the tenant-scoped read answers after this many ms (the window
 //                                      BEFORE the route reaches the walk)
 import { appendFileSync, readFileSync } from "node:fs";
@@ -26,6 +30,10 @@ const failAfterSeq = process.env.SIGNALGRID_FAKE_PG_FAIL_AFTER_SEQ;
 const sessions = [];
 const SESSION_COLUMNS = ["id", "tenant_id", "identity_ref", "device_ref", "workflow_key", "status", "outcome", "decision_id", "created_at", "last_seen_at", "expires_at", "reason_codes", "evidence_snapshot_id"];
 const tenantDelayMs = Number(process.env.SIGNALGRID_FAKE_PG_TENANT_DELAY_MS ?? 0);
+const failDecisionWrite = process.env.SIGNALGRID_FAKE_PG_FAIL_DECISION_WRITE === "1";
+const decisions = new Map();
+const snapshots = new Map();
+const DECISION_COLUMNS = { decisions: ["id", "tenant_id", "created_at", "outcome", "data"], evidence_snapshots: ["id", "tenant_id", "decision_id", "data"] };
 
 const norm = (sql) => sql.replace(/\s+/g, " ").trim();
 const result = (rows) => ({ rows, rowCount: rows.length });
@@ -43,6 +51,27 @@ async function query(sqlIn, params = []) {
   if (sql.startsWith("CREATE TABLE IF NOT EXISTS public.sessions")) return result([]);
   if (sql.includes("FROM information_schema.columns") && sql.includes("table_name = 'sessions'")) return result(SESSION_COLUMNS.map((column_name) => ({ column_name })));
   if (sql.startsWith("INSERT INTO public.sessions")) { sessions.push(params); return result([]); }
+  if (sql.startsWith("CREATE TABLE IF NOT EXISTS public.decisions")) return result([]);
+  if (sql === "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1" && DECISION_COLUMNS[params[0]]) {
+    return result(DECISION_COLUMNS[params[0]].map((column_name) => ({ column_name })));
+  }
+  if (sql.startsWith("INSERT INTO public.decisions")) {
+    if (failDecisionWrite) throw new Error("fake-pg: planted decision write failure");
+    const [id, tenant_id, , , data] = params;
+    if (decisions.has(id)) return { rows: [], rowCount: 0 };
+    decisions.set(id, { tenant_id, data: JSON.parse(data) });
+    return { rows: [], rowCount: 1 };
+  }
+  if (sql.startsWith("INSERT INTO public.evidence_snapshots")) {
+    const [id, tenant_id, , data] = params;
+    if (snapshots.has(id)) return { rows: [], rowCount: 0 };
+    snapshots.set(id, { tenant_id, data: JSON.parse(data) });
+    return { rows: [], rowCount: 1 };
+  }
+  if (sql === "SELECT data FROM public.decisions WHERE id = $1 AND tenant_id = $2" || sql === "SELECT data FROM public.evidence_snapshots WHERE id = $1 AND tenant_id = $2") {
+    const row = (sql.includes("public.decisions") ? decisions : snapshots).get(params[0]);
+    return result(row && row.tenant_id === params[1] ? [{ data: row.data }] : []);
+  }
   if (sql === "SELECT 1") return result([{ "?column?": 1 }]);
   if (sql.includes("FROM information_schema.columns") && sql.includes("column_name = 'tenant_id'")) return result([{ "?column?": 1 }]);
   if (sql.startsWith("SELECT has_table_privilege('public.audit_ledger', 'SELECT')")) return result([{ ok: true, forbidden: false }]);

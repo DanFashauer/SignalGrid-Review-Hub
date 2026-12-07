@@ -12226,9 +12226,9 @@
     {
       "type": "library",
       "name": "@types/node",
-      "version": "25.6.2",
-      "bom-ref": "pkg:npm/%40types/node@25.6.2",
-      "purl": "pkg:npm/%40types/node@25.6.2",
+      "version": "26.6.11",
+      "bom-ref": "pkg:npm/%40types/node@26.6.11",
+      "purl": "pkg:npm/%40types/node@26.6.11",
       "licenses": [
         {
           "license": {
@@ -19877,9 +19877,9 @@
     {
       "type": "library",
       "name": "undici-types",
-      "version": "7.19.2",
-      "bom-ref": "pkg:npm/undici-types@7.19.2",
-      "purl": "pkg:npm/undici-types@7.19.2",
+      "version": "8.9.0",
+      "bom-ref": "pkg:npm/undici-types@8.9.0",
+      "purl": "pkg:npm/undici-types@8.9.0",
       "licenses": [
         {
           "license": {

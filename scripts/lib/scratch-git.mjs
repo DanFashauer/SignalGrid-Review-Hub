@@ -18,7 +18,8 @@
 
 import { spawnSync } from "node:child_process";
 
-// Every variable `git rev-parse --local-env-vars` lists (git 2.x: 15), plus GIT_NAMESPACE.
+// Every variable `git rev-parse --local-env-vars` lists (git 2.x: 15; older git such as Debian bookworm's 2.39
+// also lists GIT_INTERNAL_SUPER_PREFIX), plus GIT_NAMESPACE.
 export const SCRATCH_GIT_SCRUB = Object.freeze([
   "GIT_DIR",
   "GIT_WORK_TREE",
@@ -33,6 +34,7 @@ export const SCRATCH_GIT_SCRUB = Object.freeze([
   "GIT_CONFIG_PARAMETERS",
   "GIT_GRAFT_FILE",
   "GIT_IMPLICIT_WORK_TREE",
+  "GIT_INTERNAL_SUPER_PREFIX",
   "GIT_NO_REPLACE_OBJECTS",
   "GIT_REPLACE_REF_BASE",
   "GIT_SHALLOW_FILE",

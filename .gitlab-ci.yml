@@ -33,6 +33,7 @@ review-hub-smoke:
     - node --test scripts/mac/local-brain/test/forge.test.mjs
     - node scripts/lib/forge.mjs --self-test
     - node --test scripts/mac/local-brain/test/build-tick-forge.test.mjs
+    - node --test scripts/mac/local-brain/test/webauthn-admin-step-up-retired.test.mjs
     - node --test scripts/mac/local-brain/test/validate-sim-native-setup.test.mjs scripts/mac/local-brain/test/validate-sim-redis.test.mjs
     - node scripts/check-gitlab-review-context.mjs --self-test
     - node scripts/check-ci-liveness.mjs --self-test

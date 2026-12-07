@@ -64,6 +64,25 @@ review-hub-validation:
     - pnpm run proof:signalgrid-grid
     - pnpm run verify:breadth
 
+review-hub-preflight-self-tests:
+  # Every preflight --self-test step (#132's runner). The MR pipeline ran none of them, so a change that broke a
+  # text-pinned self-test merged green. Exit 0 without the step's pass line fails. Skips are named in the log.
+  # About 16 minutes on the Mac natively (157 steps, 2026-12-06); same 50-minute idle-wait envelope as validation.
+  image: node:22-bookworm
+  tags: [mac-vm]
+  stage: test
+  timeout: 95 minutes
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  before_script:
+    - corepack enable pnpm
+    - pnpm install --frozen-lockfile
+  script:
+    - node scripts/run-preflight-self-tests.mjs
+
 Daily mutation sweep:
   image: node:22-bookworm
   stage: test

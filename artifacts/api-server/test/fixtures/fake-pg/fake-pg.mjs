@@ -24,7 +24,7 @@ const pageDelayMs = Number(process.env.SIGNALGRID_FAKE_PG_PAGE_DELAY_MS ?? 0);
 const readLog = process.env.SIGNALGRID_FAKE_PG_READ_LOG;
 const failAfterSeq = process.env.SIGNALGRID_FAKE_PG_FAIL_AFTER_SEQ;
 const sessions = [];
-const SESSION_COLUMNS = ["id", "tenant_id", "identity_ref", "device_ref", "workflow_key", "status", "outcome", "decision_id", "created_at", "last_seen_at", "expires_at"];
+const SESSION_COLUMNS = ["id", "tenant_id", "identity_ref", "device_ref", "workflow_key", "status", "outcome", "decision_id", "created_at", "last_seen_at", "expires_at", "reason_codes", "evidence_snapshot_id"];
 const tenantDelayMs = Number(process.env.SIGNALGRID_FAKE_PG_TENANT_DELAY_MS ?? 0);
 
 const norm = (sql) => sql.replace(/\s+/g, " ").trim();

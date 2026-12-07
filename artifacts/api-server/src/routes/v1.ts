@@ -290,6 +290,9 @@ router.post("/v1/sessions/start", async (req: Request, res: Response, next: Next
       status: "active",
       outcome: result.outcome,
       decisionId: result.decisionId,
+      // Why the gate answered as it did rides on the session record too (#156).
+      reasonCodes: result.reasonCodes,
+      evidenceSnapshotId: result.evidenceSnapshotId,
       createdAt: new Date(now).toISOString(),
       lastSeenAt: new Date(now).toISOString(),
       expiresAt: new Date(now + ttlSeconds * 1000).toISOString(),

@@ -34,7 +34,7 @@ for (const s of steps) {
   if (process.platform !== "darwin" && MAC_HOST_ONLY.has(s.cmd[1])) { skipped.push(`${s.name} (${MAC_HOST_ONLY.get(s.cmd[1])})`); continue; }
   if (s.heavy || s.needsNativeBuild) { skipped.push(`${s.name} (${s.heavy ? "heavy" : "native build"})`); continue; }
   const t0 = Date.now();
-  const r = spawnSync(s.cmd[0] === "node" ? process.execPath : s.cmd[0], s.cmd.slice(1), { cwd: repo, encoding: "utf8", maxBuffer: 1e8, timeout: 10 * 60_000 });
+  const r = spawnSync(s.cmd[0] === "node" ? process.execPath : s.cmd[0], s.cmd.slice(1), { cwd: repo, encoding: "utf8", maxBuffer: 1e8, timeout: 20 * 60_000 }); // loop-state took 579s in the VM; preflight itself has no per-step cap
   const combined = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   const envSet = Boolean(s.selfSkipsWithout && process.env[s.selfSkipsWithout]);
   const { verdict, reason } = classifyStep({ status: r.status, combined, selfSkipsWithout: s.selfSkipsWithout, envSet, expect: expectFor(s.cmd) });

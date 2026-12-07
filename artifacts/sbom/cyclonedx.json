@@ -15036,9 +15036,9 @@
     {
       "type": "library",
       "name": "framer-motion",
-      "version": "12.38.0",
-      "bom-ref": "pkg:npm/framer-motion@12.38.0",
-      "purl": "pkg:npm/framer-motion@12.38.0",
+      "version": "13.5.1",
+      "bom-ref": "pkg:npm/framer-motion@13.5.1",
+      "purl": "pkg:npm/framer-motion@13.5.1",
       "licenses": [
         {
           "license": {
@@ -16947,9 +16947,9 @@
     {
       "type": "library",
       "name": "motion-dom",
-      "version": "12.38.0",
-      "bom-ref": "pkg:npm/motion-dom@12.38.0",
-      "purl": "pkg:npm/motion-dom@12.38.0",
+      "version": "13.5.1",
+      "bom-ref": "pkg:npm/motion-dom@13.5.1",
+      "purl": "pkg:npm/motion-dom@13.5.1",
       "licenses": [
         {
           "license": {
@@ -16961,9 +16961,9 @@
     {
       "type": "library",
       "name": "motion-utils",
-      "version": "12.36.0",
-      "bom-ref": "pkg:npm/motion-utils@12.36.0",
-      "purl": "pkg:npm/motion-utils@12.36.0",
+      "version": "13.5.0",
+      "bom-ref": "pkg:npm/motion-utils@13.5.0",
+      "purl": "pkg:npm/motion-utils@13.5.0",
       "licenses": [
         {
           "license": {
@@ -19684,20 +19684,6 @@
         {
           "license": {
             "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "tslib",
-      "version": "2.8.1",
-      "bom-ref": "pkg:npm/tslib@2.8.1",
-      "purl": "pkg:npm/tslib@2.8.1",
-      "licenses": [
-        {
-          "license": {
-            "id": "0BSD"
           }
         }
       ]

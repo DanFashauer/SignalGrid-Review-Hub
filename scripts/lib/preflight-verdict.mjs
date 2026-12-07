@@ -39,7 +39,8 @@ export const SELF_TEST_EXPECT =
 // 2026-12-06: these three were the only misses among the 157 `--self-test` steps then in preflight).
 export const SELF_TEST_EXPECT_OVERRIDES = new Map([
   // Delegates to `node --test`; at least one test must pass (a run of zero tests prints "ℹ pass 0").
-  ["scripts/check-gitlab-review-context.mjs", /^ℹ pass [1-9]\d*$/m],
+  // Spec reporter ("ℹ", Node 24 default) or TAP ("#", older Node or NODE_TEST_REPORTER=tap).
+  ["scripts/check-gitlab-review-context.mjs", /^(?:#|ℹ) pass [1-9]\d*$/m],
   ["scripts/check-build-tick-host-gate.mjs", /^build-tick host gate passed: /m],
   ["scripts/check-keep-awake-installer.mjs", /^keep-awake installer check passed: /m],
 ]);

@@ -26,6 +26,8 @@ test("a measured per-script override replaces the default, and still refuses emp
   const e = expectFor(rc);
   assert.equal(classifyStep({ status: 0, combined: "ℹ tests 9\nℹ pass 9\nℹ fail 0\n", expect: e }).verdict, "ok");
   assert.equal(classifyStep({ status: 0, combined: "ℹ tests 0\nℹ pass 0\n", expect: e }).verdict, "failed");
+  assert.equal(classifyStep({ status: 0, combined: "# tests 9\n# pass 9\n# fail 0\n", expect: e }).verdict, "ok");
+  assert.equal(classifyStep({ status: 0, combined: "# tests 0\n# pass 0\n", expect: e }).verdict, "failed");
   assert.equal(classifyStep({ status: 0, combined: "", expect: expectFor(["node", "scripts/check-keep-awake-installer.mjs", "--self-test"]) }).verdict, "failed");
   assert.equal(classifyStep({ status: 0, combined: "build-tick host gate passed: a fit host proceeds.", expect: expectFor(["node", "scripts/check-build-tick-host-gate.mjs", "--self-test"]) }).verdict, "ok");
 });

@@ -89,6 +89,50 @@ review-hub-preflight-self-tests:
   script:
     - tini -s -- node scripts/run-preflight-self-tests.mjs
 
+# The repo's real-Postgres proofs (audit ledger, decision store, session store, backup/restore, role
+# split) have only run on GitHub's durable-persistence job, so a merge request pipeline here showed
+# none of them (#167 C1; #155, #156 and #59 need them). This mirrors that job. The proofs DROP the
+# tables they test and the role-split proof alters a cluster-wide role, so they run only against the
+# throwaway cluster this job creates (SIGNALGRID_DB_DISPOSABLE=1 declares it). Production is
+# Postgres 16 and the backup proof needs the client major to equal the server major, so the job
+# installs 16 from the PostgreSQL project's apt repository rather than Debian bookworm's 15.
+review-hub-postgres-proof:
+  image: node:22-bookworm
+  tags: [mac-vm]
+  stage: test
+  timeout: 95 minutes  # 50-minute idle wait + the run; see review-hub-smoke
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    DATABASE_URL: postgres://sg:sg@localhost:5432/signalgrid
+    PGPASSWORD: sg
+    SIGNALGRID_DB_DISPOSABLE: "1"
+  before_script:
+    - corepack enable pnpm
+    - apt-get update -qq
+    - apt-get install -y -qq postgresql-common
+    - /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+    - apt-get install -y -qq postgresql-16
+    - export PATH=/usr/lib/postgresql/16/bin:$PATH
+    - pg_ctlcluster 16 main start
+    - su postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE ROLE sg LOGIN SUPERUSER PASSWORD 'sg'\" -c 'CREATE DATABASE signalgrid OWNER sg'"
+  script:
+    - export PATH=/usr/lib/postgresql/16/bin:$PATH
+    - pg_dump --version
+    - pnpm install --frozen-lockfile
+    - pnpm run db:migrate
+    - test "$(psql -h localhost -U sg -d signalgrid -tAc 'SELECT COALESCE(MAX(version),0) FROM schema_version')" -ge 1
+    - pnpm run db:migrate
+    - pnpm run proof:audit-ledger-pg
+    - pnpm run proof:decision-store-pg
+    - pnpm run proof:session-store-pg
+    - pnpm run proof:backup-restore
+    - pnpm run proof:db-role-split
+
 Daily mutation sweep:
   image: node:22-bookworm
   stage: test

@@ -20561,20 +20561,6 @@
     {
       "type": "library",
       "name": "zod",
-      "version": "3.25.76",
-      "bom-ref": "pkg:npm/zod@3.25.76",
-      "purl": "pkg:npm/zod@3.25.76",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zod",
       "version": "4.6.7",
       "bom-ref": "pkg:npm/zod@4.6.7",
       "purl": "pkg:npm/zod@4.6.7",

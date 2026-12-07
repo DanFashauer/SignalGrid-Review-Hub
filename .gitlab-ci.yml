@@ -80,11 +80,13 @@ review-hub-preflight-self-tests:
   before_script:
     # The deny-list hook reads its input with jq and DENIES everything without it (by design), so the skill
     # instruction conflicts self-test needs jq; node:22-bookworm does not ship it.
-    - apt-get update -qq && apt-get install -y -qq jq
+    # PID 1 in the runner's VM is `sleep`, which never reaps orphans, so a killed child stays a zombie and the
+    # entry-guard real-signal cases read it as alive (job 18702200960). tini -s adopts and reaps them.
+    - apt-get update -qq && apt-get install -y -qq jq tini
     - corepack enable pnpm
     - pnpm install --frozen-lockfile
   script:
-    - node scripts/run-preflight-self-tests.mjs
+    - tini -s -- node scripts/run-preflight-self-tests.mjs
 
 Daily mutation sweep:
   image: node:22-bookworm

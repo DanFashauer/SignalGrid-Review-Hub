@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import vm from "node:vm";
 import ts from "typescript";
 import { performance } from "node:perf_hooks";
-import { classifyStep, playwrightFailureSummary, readStepReports } from "../../../lib/preflight-verdict.mjs";
+import { classifyStep, expectFor, playwrightFailureSummary, readStepReports } from "../../../lib/preflight-verdict.mjs";
 import { remeasureInconclusive } from "../../../lib/preflight-remeasure.mjs";
 import { freeE2ePorts } from "../../../lib/e2e-ports.mjs";
 import { checkOutcome } from "../../../raised-hands.mjs";
@@ -20,6 +20,16 @@ import { ratchetObject, serializeRatchet } from "../../../check-claim-inventory-
 import { scratchGit, scratchGitEnv, scratchGitOk } from "../../../lib/scratch-git.mjs";
 
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
+// #132: preflight fails a self-test step that exits 0 without its pass line, so a simulated
+// successful prerequisite prints one that matches that step's expect. A step no line fits fails loudly.
+const PASS_LINES = ["self-test passed (1/1)", "ℹ pass 1", "build-tick host gate passed: fixture", "keep-awake installer check passed: fixture"];
+const passing = (cmd, text) => {
+  const expect = expectFor(cmd);
+  if (!expect) return text;
+  const line = PASS_LINES.find((l) => l.search(expect) !== -1);
+  assert(line, `no fixture pass line matches ${expect} for ${cmd.join(" ")}`);
+  return `${text}\n${line}`;
+};
 const source = readFileSync(new URL("../../../preflight.mjs", import.meta.url), "utf8");
 const emitter = readFileSync(new URL("../../../verify-all.mjs", import.meta.url), "utf8");
 const loopStart = source.indexOf("for (const step of STEPS) {");
@@ -79,7 +89,7 @@ async function produce(steps, { execute = spawnSync, admit = () => {}, role = "o
     // These fixtures exercise the ordinary producer without a native qualification selection.
     gitLabNative: null, gitLabRegistrySteps: [], gitLabMainlineObservation: () => undefined,
     ...fixtureFs, join, Buffer, playwrightFailureSummary, ...filesystem,
-    classifyStep, performance, ensureCloudQualificationLease: admit,
+    classifyStep, expectFor, performance, ensureCloudQualificationLease: admit,
     remeasureInconclusive, remeasureEvidence: [], freeE2ePorts,
     // Only this deterministic Node fixture runs. No full entrypoint or benchmark worker.
     spawnSync: execute, process: { env: {}, stdout: { write: () => {} } },
@@ -421,7 +431,7 @@ test("actual registered source gates precede cleanup and successful prefix admit
     execute: (bin, args) => {
       const cmd = [bin, ...args]; calls.push(cmd);
       // Stop at the first later command; no cleanup or heavy worker executes.
-      return { status: commandKey(cmd) === commandKey(cleanup.cmd) ? 1 : 0, stdout: "fixture", stderr: "" };
+      return { status: commandKey(cmd) === commandKey(cleanup.cmd) ? 1 : 0, stdout: passing(cmd, "fixture"), stderr: "" };
     },
   });
   assert.equal(admissions, 1);
@@ -458,7 +468,7 @@ for (const kind of ["missing ShellCheck", "stale claim citation"]) {
       assert.match(actual.stdout + actual.stderr, kind === "missing ShellCheck" ? /shellcheck is not installed/ : /1 evidence citation\(s\).*more than 10 lines/);
       const p = await produce(steps, { execute: (bin, args) => {
         const cmd = [bin, ...args]; calls.push(cmd);
-        return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: "fixture prerequisite satisfied", stderr: "" };
+        return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: passing(cmd, "fixture prerequisite satisfied"), stderr: "" };
       } });
       assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
       const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check", "--warn"], ...earlySourceCommands].map(commandKey));
@@ -493,7 +503,7 @@ test("real stale line count refuses the actual registered producer before any la
     const steps = liveSteps(), calls = [];
     const p = await produce(steps, { execute: (bin, args) => {
       const cmd = [bin, ...args]; calls.push(cmd);
-      return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: "fixture prerequisite satisfied", stderr: "" };
+      return commandKey(cmd) === commandKey(target) ? actual : { status: 0, stdout: passing(cmd, "fixture prerequisite satisfied"), stderr: "" };
     } });
     assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
     const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check", "--warn"], ...earlySourceCommands].map(commandKey));
@@ -521,7 +531,7 @@ test("real stale STATUS inventory refuses the actual producer before later work"
       const cmd = [bin, ...args]; calls.push(cmd);
       if (commandKey(cmd) === commandKey(target)) return actual;
       // A simulated later-work sentinel stops the old ordering; no cleanup runs.
-      return { status: commandKey(cmd) === commandKey(cleanup.cmd) ? 1 : 0, stdout: "OWN later-work sentinel", stderr: "" };
+      return { status: commandKey(cmd) === commandKey(cleanup.cmd) ? 1 : 0, stdout: passing(cmd, "OWN later-work sentinel"), stderr: "" };
     } });
     assert.equal(p.failed, steps.find((s) => commandKey(s.cmd) === commandKey(target)).name);
     const allowed = new Set([["node", "scripts/raised-hands.mjs", "--check", "--warn"], ...earlySourceCommands].map(commandKey));
@@ -539,7 +549,7 @@ test("actual discovery dispatch follows lockfile validation and precedes slow wo
   const p = await produce(steps, { execute: (bin, args) => {
     const cmd = [bin, ...args]; calls.push(cmd);
     // Explicit dispatcher control: no parser body, cleanup or slow fixture runs.
-    return { status: [discovery, slow].some((s) => commandKey(cmd) === commandKey(s.cmd)) ? 1 : 0, stdout: "OWN dispatch control", stderr: "" };
+    return { status: [discovery, slow].some((s) => commandKey(cmd) === commandKey(s.cmd)) ? 1 : 0, stdout: passing(cmd, "OWN dispatch control"), stderr: "" };
   } });
   assert.equal(p.failed, discovery.name);
   const lockAt = calls.findIndex((c) => commandKey(c) === commandKey(lockfile.cmd));

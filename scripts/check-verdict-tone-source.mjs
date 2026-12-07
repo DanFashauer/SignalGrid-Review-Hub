@@ -2485,7 +2485,9 @@ async function selfTest() {
   {
     const DESK = "artifacts/signalgrid-desktop/src/lib/outcome-tone.ts";
     const realDesk = readFileSync(join(repo, DESK), "utf8");
-    const FN = /export function outcomeTone\(outcome: string\): string \{\n  return OUTCOME_TONE\[outcome as Outcome\] \?\? "text-status-restrict";\n\}/;
+    // The real body is the own-key form since brain job ef9bbb39 (fcb649c8d, the Object.prototype names fix); the
+    // plants replace whichever body is there, so this matches that form exactly.
+    const FN = /export function outcomeTone\(outcome: string\): string \{\n  return Object\.hasOwn\(OUTCOME_TONE, outcome\)\n    \? OUTCOME_TONE\[outcome as Outcome\]\n    : "text-status-restrict";\n\}/;
     checks.push(["round 8: the real desktop outcomeTone() has the shape the plants replace", FN.test(realDesk)]);
     const onDesk = async (label, expectCode, expectInErr, fnText, prelude = "") => {
       const planted = realDesk.replace(FN, () => `${prelude}${fnText}`);

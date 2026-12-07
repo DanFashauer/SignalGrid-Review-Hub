@@ -12,10 +12,15 @@ review-hub-smoke:
   image: node:24-bookworm
   tags: [mac-vm]
   stage: test
-  # The Mac runner waits up to 20 minutes for the second brain to go idle before it starts the job, and GitLab
+  # The Mac runner waits for the second brain to go idle before it starts the job, and GitLab
   # counts that wait against this limit. 10 minutes failed good changes whose tests were still passing
-  # (job 18690559453: picked up 08:39Z, started 08:47Z after the wait, cut off 08:49Z). 30 = 20 wait + the run.
-  timeout: 30 minutes
+  # (job 18690559453: picked up 08:39Z, started 08:47Z after the wait, cut off 08:49Z). The wait is now up to
+  # 50 minutes, because a brain build runs 20-40 minutes and the queue refills (job 18697176058 starved behind
+  # #135), so each Mac job's limit is 50 + its own run. One retry covers a runner restart or a wait that ran out.
+  timeout: 80 minutes
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_PIPELINE_SOURCE == "web"'
   script:
@@ -37,7 +42,10 @@ review-hub-validation:
   image: node:22-bookworm
   tags: [mac-vm]
   stage: test
-  timeout: 45 minutes
+  timeout: 95 minutes  # 50-minute idle wait + the run; see review-hub-smoke
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
   allow_failure: false
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -59,7 +67,7 @@ review-hub-validation:
 Daily mutation sweep:
   image: node:22-bookworm
   stage: test
-  timeout: 40 minutes
+  timeout: 90 minutes  # room for the Mac runner's 50-minute idle wait if this job lands there
   parallel: 4
   allow_failure: false
   rules:

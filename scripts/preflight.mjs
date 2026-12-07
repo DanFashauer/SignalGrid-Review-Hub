@@ -22,7 +22,7 @@ import { uncoveredLines } from "./lib/ci-jobs.mjs";
 import { usesGitHubCi } from "./lib/clock-gate-scope.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
-import { classifyStep, playwrightFailureSummary } from "./lib/preflight-verdict.mjs";
+import { classifyStep, expectFor, playwrightFailureSummary } from "./lib/preflight-verdict.mjs";
 import { remeasureInconclusive } from "./lib/preflight-remeasure.mjs";
 import { aggregate, expectedSequence, parseSlice, planHash, planOf, roleOf, sliceRecord } from "./lib/preflight-slice.mjs";
 
@@ -1123,6 +1123,7 @@ for (const step of STEPS) {
     selfSkipsWithout: step.selfSkipsWithout,
     envSet: !observation && Boolean(step.selfSkipsWithout && process.env[step.selfSkipsWithout]),
     surface: step.surface,
+    expect: expectFor(step.cmd),
   });
   if (role === "prelude") {
     // Run for what it sets up, judged strictly (only a clean ok), and never counted here.
@@ -1174,6 +1175,18 @@ for (const step of STEPS) {
     console.log("ok");
     echoRecords();
     results.push({ name: step.name, status: "ok", seconds: took() });
+  } else if (r.status === 0 && c.reason === "missing-expect") {
+    // Exit 0 without the pass line the step must print: a self-test that skipped its own body (#132).
+    console.log("FAILED");
+    console.error(
+      `\n─── ${step.name} ───\n` +
+        `exited 0 but its output never matched the expected pass line ${expectFor(step.cmd)}.\n` +
+        `A self-test that prints nothing has not run; exit 0 alone is not evidence.\n`,
+    );
+    failureOutput();
+    sliceRows.push([stepIndex, "owned", "failed", 0, took()]);
+    failed = step.name;
+    break;
   } else if (r.status === 0) {
     // The declaration and the behaviour disagree: it exited 0 with its input unset and no
     // SKIPPED. Either the proof stopped self-skipping (drop the marker) or it ran a real

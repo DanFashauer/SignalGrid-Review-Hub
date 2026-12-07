@@ -430,6 +430,19 @@ function defaultReadInstaller(rel) {
   return readFileSync(rel, "utf8");
 }
 
+/** The GitLab project as origin (#140). The GitHub repository is suspended, so a plain run from a GitLab
+ *  checkout takes the GitLab registry review (the same one the MR job runs) and names the GitHub retirement
+ *  audit as outstanding. Any other origin, or an unreadable one, keeps the GitHub path, which fails closed. */
+const GITLAB_ORIGIN = /^(?:https:\/\/gitlab\.com\/|git@gitlab\.com:|ssh:\/\/git@gitlab\.com\/)DanFashauer\/signalgrid-review-hub(?:\.git)?$/i;
+export function isGitLabOrigin(stdout) {
+  const urls = String(stdout ?? "").replace(/\r?\n$/, "").split(/\r?\n/);
+  return urls.length === 1 && GITLAB_ORIGIN.test(urls[0]);
+}
+function originIsGitLab(cwd, runGit = spawnSync) {
+  const r = runGit("git", ["remote", "get-url", "--all", "origin"], { cwd, encoding: "utf8", timeout: 60_000 });
+  return !r.error && r.status === 0 && isGitLabOrigin(r.stdout);
+}
+
 /** Historical evidence comes from the recorded GitHub repository, even after origin changes. */
 function listRetiredHeads(glob, repositoryUrl) {
   return defaultListHeads(glob, repositoryUrl);
@@ -762,6 +775,15 @@ function selfTest() {
     })(),
   ]);
 
+  checks.push(["a single GitLab project origin (ssh or https) takes the GitLab registry review (#140)",
+    isGitLabOrigin("git@gitlab.com:DanFashauer/signalgrid-review-hub.git\n") && isGitLabOrigin("https://gitlab.com/DanFashauer/signalgrid-review-hub")]);
+  checks.push(["…a GitHub, look-alike, doubled or empty origin keeps the fail-closed GitHub path",
+    !isGitLabOrigin("https://github.com/DanFashauer/SignalGrid-Review-Hub.git") &&
+    !isGitLabOrigin("https://gitlab.com.example.net/DanFashauer/signalgrid-review-hub.git") &&
+    !isGitLabOrigin("https://gitlab.com/DanFashauer/signalgrid-review-hub-fork.git") &&
+    !isGitLabOrigin("git@gitlab.com:DanFashauer/signalgrid-review-hub.git\nhttps://github.com/DanFashauer/SignalGrid-Review-Hub.git\n") &&
+    !isGitLabOrigin("") && !isGitLabOrigin(undefined)]);
+
   const failed = checks.filter(([, ok]) => !ok);
   for (const [name, ok] of checks) console.log(`  ${ok ? "ok" : "FAIL"} — self-test: ${name}`);
   console.log(`\nself-test ${failed.length === 0 ? "passed" : "FAILED"} (${checks.length - failed.length}/${checks.length})`);
@@ -770,8 +792,11 @@ function selfTest() {
 
 if (isMainModule(process.argv[1], import.meta.url)) {
   if (process.argv.includes("--self-test")) process.exit(selfTest());
-  const { registry, heartbeats, rosterText } = load();
-  const { fatal, reported } = scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText), process.env);
+  const root = process.env.SIGNALGRID_LANE_REPO ? resolve(process.env.SIGNALGRID_LANE_REPO) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const { registry, heartbeats, rosterText } = load(root);
+  const { fatal, reported } = originIsGitLab(root)
+    ? auditGitLabScheduledRegistry(registry, heartbeats, rosterText, defaultReadInstaller, process.env)
+    : scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText), process.env);
   console.log(`Scheduled-routine registry — ${registry.routines?.length ?? 0} declared lane(s), ${Object.keys(heartbeats).length} heartbeat(s)`);
   for (const r of reported) console.log(`  · REPORTED: ${r}`);
   if (fatal.length > 0) {

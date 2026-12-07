@@ -67,7 +67,7 @@ review-hub-validation:
 review-hub-preflight-self-tests:
   # Every preflight --self-test step (#132's runner). The MR pipeline ran none of them, so a change that broke a
   # text-pinned self-test merged green. Exit 0 without the step's pass line fails. Skips are named in the log.
-  # About 16 minutes on the Mac natively (157 steps, 2026-12-06); same 50-minute idle-wait envelope as validation.
+  # About 16 minutes on the Mac natively and 35 in the VM (157 steps, 2026-12-06); 50-minute idle wait + run.
   image: node:22-bookworm
   tags: [mac-vm]
   stage: test
@@ -78,6 +78,9 @@ review-hub-preflight-self-tests:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   before_script:
+    # The deny-list hook reads its input with jq and DENIES everything without it (by design), so the skill
+    # instruction conflicts self-test needs jq; node:22-bookworm does not ship it.
+    - apt-get update -qq && apt-get install -y -qq jq
     - corepack enable pnpm
     - pnpm install --frozen-lockfile
   script:

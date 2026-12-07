@@ -23,9 +23,15 @@ const steps = JSON.parse(execFileSync(process.execPath, ["scripts/preflight.mjs"
 // A walker that finds nothing is broken, not clean.
 if (steps.length < 100) { console.error(`only ${steps.length} --self-test steps listed; expected 100+`); process.exit(1); }
 
+// Steps whose subject only exists on the Mac host. Off macOS they are SKIPPED by name, never silently;
+// preflight on the Mac still runs them.
+const MAC_HOST_ONLY = new Map([
+  ["scripts/mac/build-tick-stages.mjs", "macOS host wrapper; its lock-FD check (/dev/fd/9) holds only on the Mac host"],
+]);
 const failed = [], reported = [], skipped = [];
 let passed = 0;
 for (const s of steps) {
+  if (process.platform !== "darwin" && MAC_HOST_ONLY.has(s.cmd[1])) { skipped.push(`${s.name} (${MAC_HOST_ONLY.get(s.cmd[1])})`); continue; }
   if (s.heavy || s.needsNativeBuild) { skipped.push(`${s.name} (${s.heavy ? "heavy" : "native build"})`); continue; }
   const t0 = Date.now();
   const r = spawnSync(s.cmd[0] === "node" ? process.execPath : s.cmd[0], s.cmd.slice(1), { cwd: repo, encoding: "utf8", maxBuffer: 1e8, timeout: 10 * 60_000 });

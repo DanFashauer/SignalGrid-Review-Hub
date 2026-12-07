@@ -296,7 +296,9 @@ router.post("/v1/sessions/start", async (req: Request, res: Response, next: Next
     };
     await getSessionStore().start(session);
     await audit(req, "session.start", startCtx.principal.subjectId, { type: "session", id: session.id },
-      { workflowKey: body.workflowKey, deviceRef: body.deviceRef, outcome: result.outcome });
+      { workflowKey: body.workflowKey, deviceRef: body.deviceRef, outcome: result.outcome,
+        // Why the gate answered as it did, not only what it answered (#47, #154).
+        reasonCodes: result.reasonCodes, evidenceSnapshotId: result.evidenceSnapshotId });
     res.json(envelope(req, { session, decision: result }));
   } catch (err) {
     next(err);

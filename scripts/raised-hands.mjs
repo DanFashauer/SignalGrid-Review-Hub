@@ -115,7 +115,7 @@ import { SOFT_LIMIT_H, AUTO_KINDS } from "./lib/raised-hand-kinds.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 export const HARD_MULTIPLE = 3;
 /** Every auto-hand kind, plus the two routes every explicit hand falls into. Each needs a responder. */
-export const REQUIRED_ROUTES = [...AUTO_KINDS, "owner", "capability-gap"];
+export const REQUIRED_ROUTES = Object.freeze([...AUTO_KINDS, "owner", "capability-gap"]);
 /** A lane hand nobody has taken (`hand:take`) for this long is reported as unanswered. */
 export const UNTAKEN_LIMIT_H = 2;
 /** How long a RAISED hand may stay open before it is OVERDUE on the owner's issue. */
@@ -774,6 +774,8 @@ async function selfTest() {
   checks.push(["no decisive Mac result is reported as unknown", render({ open: [], auto: [] }, { prsChecked: true, macChecked: false }).includes("status is unknown")]);
   // routing: the new kinds are REQUIRED, so a detector cannot ship without an answerer
   for (const k of ["objective-owner", "mac-lane-red"]) checks.push([`${k} is a REQUIRED route — a routing table without it is fatal`, REQUIRED_ROUTES.includes(k) && auditRouting({ routes: Object.fromEntries(REQUIRED_ROUTES.filter((r) => r !== k).map((r) => [r, { responder: { owner: true }, action: "a" }])) }, allExist).some((p) => p.includes(`"${k}"`))]);
+
+  checks.push(["REQUIRED_ROUTES is frozen — an importer cannot shrink the routes a routing table must answer", Object.isFrozen(REQUIRED_ROUTES) && (() => { try { REQUIRED_ROUTES.push("x"); return false; } catch { return true; } })()]);
 
   // (b) a stale hand: covers an auto-stall that is no longer measured -> fatal, with the clear command
   const openOf = (hs, autos, measured) => evaluate(hs, autos, T, route, measured);

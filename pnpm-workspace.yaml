@@ -35,7 +35,7 @@ packages:
 catalog:
   '@tailwindcss/vite': ^4.3.4
   '@tanstack/react-query': ^5.105.3
-  '@types/node': ^25.3.3
+  '@types/node': ^26.6.3
   '@types/react': ^19.3.0
   '@types/react-dom': ^19.3.0
   '@vitejs/plugin-react': ^5.0.4
@@ -43,7 +43,7 @@ catalog:
   clsx: ^2.1.1
   drizzle-orm: ^0.45.2
   framer-motion: ^12.23.24
-  lucide-react: ^0.545.0
+  lucide-react: ^1.48.0
   # Must be this exact version because expo requires it
   react: 19.3.1
   # Must be this exact version because expo requires it
@@ -53,7 +53,7 @@ catalog:
   tsx: ^4.23.15
   vite: ^8.3.5
   wouter: ^3.13.0
-  zod: ^3.25.76
+  zod: ^4.6.5
 
 autoInstallPeers: false
 
@@ -65,7 +65,9 @@ onlyBuiltDependencies:
 
 overrides:
   # CI and deploy run on linux-x64 only, so we can exclude all other platforms
-  "esbuild>@esbuild/darwin-arm64": "-"
+  # Exception (owner, 2026-12-06): the darwin-arm64 build tools (esbuild, lightningcss, tailwind oxide,
+  # rolldown, rollup) are NOT excluded, so the web build and tsx run natively on the Apple Silicon Mac
+  # project runner. Every other platform variant below stays excluded.
   "esbuild>@esbuild/darwin-x64": "-"
   "esbuild>@esbuild/freebsd-arm64": "-"
   "esbuild>@esbuild/freebsd-x64": "-"
@@ -88,7 +90,6 @@ overrides:
   "esbuild>@esbuild/android-x64": '-'
   "esbuild>@esbuild/openharmony-arm64": '-'
   "lightningcss>lightningcss-android-arm64": "-"
-  "lightningcss>lightningcss-darwin-arm64": "-"
   "lightningcss>lightningcss-darwin-x64": "-"
   "lightningcss>lightningcss-freebsd-x64": "-"
   "lightningcss>lightningcss-linux-arm-gnueabihf": "-"
@@ -96,7 +97,6 @@ overrides:
   "lightningcss>lightningcss-linux-arm64-musl": "-"
   "lightningcss>lightningcss-linux-x64-musl": "-"
   "@tailwindcss/oxide>@tailwindcss/oxide-android-arm64": "-"
-  "@tailwindcss/oxide>@tailwindcss/oxide-darwin-arm64": "-"
   "@tailwindcss/oxide>@tailwindcss/oxide-darwin-x64": "-"
   "@tailwindcss/oxide>@tailwindcss/oxide-freebsd-x64": "-"
   "@tailwindcss/oxide>@tailwindcss/oxide-linux-arm-gnueabihf": "-"
@@ -108,7 +108,6 @@ overrides:
   # shell's windows-latest CI builds with vite, everything else stripped.
   "rolldown>@rolldown/binding-android-arm-eabi": "-"
   "rolldown>@rolldown/binding-android-arm64": "-"
-  "rolldown>@rolldown/binding-darwin-arm64": "-"
   "rolldown>@rolldown/binding-darwin-x64": "-"
   "rolldown>@rolldown/binding-freebsd-x64": "-"
   "rolldown>@rolldown/binding-linux-arm-gnueabihf": "-"
@@ -120,7 +119,6 @@ overrides:
   "rolldown>@rolldown/binding-openharmony-arm64": "-"
   "rollup>@rollup/rollup-android-arm-eabi": "-"
   "rollup>@rollup/rollup-android-arm64": "-"
-  "rollup>@rollup/rollup-darwin-arm64": "-"
   "rollup>@rollup/rollup-darwin-x64": "-"
   "rollup>@rollup/rollup-freebsd-arm64": "-"
   "rollup>@rollup/rollup-freebsd-x64": "-"

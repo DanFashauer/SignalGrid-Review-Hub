@@ -18,7 +18,7 @@ const LOCAL_SIGNALS = [
 ];
 
 const CLOUD_SIGNALS = [
-  { re: /\b(keep building|while i'?m (out|away|gone)|overnight|walk away|autonomous|unattended)\b/, why: "long autonomous build; runs while you're away" },
+  { re: /\b(keep building|while i['’]?m (out|away|gone)|overnight|walk away|autonomous|unattended)\b/, why: "long autonomous build; runs while you're away" },
   { re: /\b(pr|pull request|review|codex|ci|babysit|monitor|triage|merge)\b/, why: "PR / CI / review work" },
   { re: /\b(from my phone|on my phone|no laptop|browser only|on the go)\b/, why: "started without a laptop" },
   { re: /\b(clean|disposable|fresh|ephemeral|sandbox)\b/, why: "wants a clean, disposable environment" },

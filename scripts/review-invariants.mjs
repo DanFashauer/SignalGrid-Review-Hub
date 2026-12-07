@@ -435,6 +435,9 @@ if (process.argv.includes("--self-test")) {
   const failed = checks.filter(([, k]) => !k);
   for (const [n, k] of checks) console.log(`  ${k ? "ok" : "FAIL"} — self-test: ${n}`);
   console.log(`\nself-test ${failed.length === 0 ? "passed" : "FAILED"} (${checks.length - failed.length}/${checks.length})`);
+  // Drain stdout BEFORE exiting: with stdout a pipe, process.exit() right after hundreds of lines can drop
+  // the tail, including the pass line preflight now requires (#132).
+  await new Promise((done) => process.stdout.write("", done));
   process.exit(failed.length === 0 ? 0 : 1);
 }
 

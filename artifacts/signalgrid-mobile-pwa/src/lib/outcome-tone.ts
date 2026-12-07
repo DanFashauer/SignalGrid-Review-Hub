@@ -35,7 +35,7 @@ export const OUTCOME_BADGE_TONE: Record<Outcome, string> = {
  * not look benign.
  */
 export function outcomeBadgeTone(outcome: string): string {
-  return OUTCOME_BADGE_TONE[outcome as Outcome] ?? "bg-status-restrict";
+  return Object.hasOwn(OUTCOME_BADGE_TONE, outcome) ? OUTCOME_BADGE_TONE[outcome as Outcome] : "bg-status-restrict";
 }
 
 /**

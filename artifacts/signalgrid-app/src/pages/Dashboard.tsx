@@ -5,7 +5,7 @@ import {
   useGetDecisionSeries,
   useListIntegrations,
   useListLatestSignals,
-  IntegrationHealthStatus,
+  type IntegrationHealthStatus,
 } from "@workspace/api-client-react";
 import { useQuery } from "@tanstack/react-query";
 import { getContextV1, listConnectorsV1, listDecisionsV1 } from "@/lib/v1";
@@ -17,24 +17,26 @@ import { LiveDecisionPanel } from "@/components/LiveDecisionPanel";
 import { LiveRegion } from "@/components/LiveRegion";
 import { usePrefersReducedMotion } from "@/hooks/use-reduced-motion";
 import { formatTimeAgo, formatDate } from "@/lib/format";
+import {
+  HEALTH_BUCKET,
+  type HealthBucket,
+  bucketOf,
+  countByStatus,
+  noStaleSignals,
+  notConnectedView,
+  staleSignalsShown,
+  topConnectedBySignals,
+} from "@/lib/dashboardIntegrationHealth";
 
-// Integration-health buckets, derived from the wire enum (lib/api-zod's generated
-// IntegrationHealthStatus, re-exported by the client) rather than three literals.
-// `Record<IntegrationHealthStatus, …>` is exhaustive by construction — add a member
-// to the enum and this fails to compile until it has a tile. The literal list this
-// replaces knew connected/degraded/disconnected only, so the served payload's 88
-// `not-configured` integrations had no tile anywhere, and DOWN was structurally 0.
-// `rank` orders the not-connected list worst-first so a slice never hides a
-// disconnected integration behind an unconfigured one.
-const HEALTH_BUCKET: Record<IntegrationHealthStatus, { label: string; text: string; dot: string; rank: number }> = {
-  disconnected: { label: "DOWN", text: "text-red-400", dot: "bg-red-400", rank: 0 },
-  degraded: { label: "DEGRADED", text: "text-yellow-400", dot: "bg-yellow-400", rank: 1 },
-  "not-configured": { label: "NOT CONFIGURED", text: "text-muted-foreground", dot: "bg-gray-500", rank: 2 },
-  connected: { label: "CONNECTED", text: "text-green-400", dot: "bg-green-400", rank: 3 },
-};
-const HEALTH_STATUSES = Object.values(IntegrationHealthStatus);
-// A status the enum does not know is treated as the worst bucket, never dropped.
-const bucketOf = (status: string) => HEALTH_BUCKET[status as IntegrationHealthStatus] ?? HEALTH_BUCKET.disconnected;
+// Tile order of the integration-health card, in the order the wire enum lists its members. The bucket
+// table and its logic live in `@/lib/dashboardIntegrationHealth`. Both declarations below are bound to
+// the generated `IntegrationHealthStatus` at compile time: a member added upstream fails the build until
+// it has a tile and a bucket, so no integration can fall through the card unaccounted for.
+const HEALTH_STATUSES = ["connected", "degraded", "disconnected", "not-configured"] as const;
+const _everyMemberHasATile: [Exclude<IntegrationHealthStatus, (typeof HEALTH_STATUSES)[number]>] extends [never] ? true : never = true;
+const _everyMemberHasABucket: Record<IntegrationHealthStatus, HealthBucket> = HEALTH_BUCKET;
+void _everyMemberHasATile;
+void _everyMemberHasABucket;
 
 export function Dashboard() {
   const reduceMotion = usePrefersReducedMotion();
@@ -169,7 +171,7 @@ export function Dashboard() {
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                     {HEALTH_STATUSES.map((status) => {
                       const b = HEALTH_BUCKET[status];
-                      const count = integrationsData.integrations.filter(i => i.status === status).length;
+                      const count = countByStatus(integrationsData.integrations, status);
                       return (
                         <div key={status} className="p-3 border border-border rounded text-center">
                           <div className={`text-2xl font-mono font-bold ${b.text}`}>{count}</div>
@@ -180,10 +182,7 @@ export function Dashboard() {
                   </div>
                   {/* Active integrations with signals */}
                   <div className="space-y-1.5 mt-2">
-                    {integrationsData.integrations
-                      .filter(i => i.status === "connected" && i.signalsIngested24h > 0)
-                      .sort((a, b) => b.signalsIngested24h - a.signalsIngested24h)
-                      .slice(0, 6)
+                    {topConnectedBySignals(integrationsData.integrations)
                       .map(i => (
                         <div key={i.id} className="flex items-center justify-between p-2 rounded hover:bg-muted/30 transition-colors">
                           <div className="flex items-center gap-2">
@@ -202,14 +201,11 @@ export function Dashboard() {
                       used to name two literals, so `not-configured` was neither a tile
                       nor an alert and read as fine by omission. Worst-first. */}
                   {(() => {
-                    const notConnected = integrationsData.integrations
-                      .filter(i => i.status !== "connected")
-                      .slice()
-                      .sort((a, b) => bucketOf(a.status).rank - bucketOf(b.status).rank);
-                    if (notConnected.length === 0) return null;
+                    const notConnected = notConnectedView(integrationsData.integrations);
+                    if (notConnected === null) return null;
                     return (
                       <div className="space-y-1.5 border-t border-border pt-2">
-                        {notConnected.slice(0, 3).map(i => {
+                        {notConnected.shown.map(i => {
                           const b = bucketOf(i.status);
                           return (
                             <div key={i.id} className="flex items-center justify-between p-2 rounded bg-red-500/5 border border-red-500/10">
@@ -221,9 +217,9 @@ export function Dashboard() {
                             </div>
                           );
                         })}
-                        {notConnected.length > 3 && (
+                        {notConnected.more > 0 && (
                           <div className="text-[10px] font-mono text-muted-foreground px-2">
-                            +{notConnected.length - 3} more not connected
+                            +{notConnected.more} more not connected
                           </div>
                         )}
                       </div>
@@ -258,7 +254,7 @@ export function Dashboard() {
                       unreachable connector) used to be excluded from both the list
                       and the emptiness test, so the "Stale / non-compliant" card read
                       "No stale or non-compliant signals" over a dark connector. */}
-                  {(signalsData?.signals ?? []).filter(s => s.status !== 'nominal').slice(0, 3).map(s => (
+                  {staleSignalsShown(signalsData?.signals).map(s => (
                     <div key={s.id} className="p-2 text-sm border border-border rounded flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <SignalStatusBadge status={s.status} />
@@ -267,7 +263,7 @@ export function Dashboard() {
                       <span className="font-mono text-xs text-muted-foreground">{formatTimeAgo(s.receivedAt)}</span>
                     </div>
                   ))}
-                  {(signalsData?.signals ?? []).filter(s => s.status !== 'nominal').length === 0 && (
+                  {noStaleSignals(signalsData?.signals) && (
                     <div className="text-sm text-muted-foreground p-4 text-center border border-dashed border-border rounded">
                       No stale or non-compliant signals
                     </div>

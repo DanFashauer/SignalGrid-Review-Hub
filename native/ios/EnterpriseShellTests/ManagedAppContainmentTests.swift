@@ -52,4 +52,21 @@ final class ManagedAppContainmentTests: XCTestCase {
         XCTAssertFalse(ManagedAppContainment.isPermitted(host: "anything.com", permitted: permitted),
                        "no launch host and no allowlist → permit nothing (fail closed)")
     }
+
+    func testBlankAllowlistEntryPermitsNothingNotEvenATrailingDotHost() {
+        // A blank entry names no host. Left in the list it turned the subdomain rule into
+        // `hasSuffix(".")`, which every trailing-dot host satisfies, and `"" == ""` permitted an empty host.
+        XCTAssertFalse(ManagedAppContainment.isPermitted(host: "attacker.com.", permitted: [""]))
+        XCTAssertFalse(ManagedAppContainment.isPermitted(host: "x.attacker.com.", permitted: ["portal.example.com", ""]))
+        XCTAssertFalse(ManagedAppContainment.isPermitted(host: "", permitted: [""]))
+        XCTAssertFalse(ManagedAppContainment.isPermitted(host: "attacker.com.", permitted: [" "]))
+        XCTAssertFalse(ManagedAppContainment.isPermitted(host: "", permitted: ["portal.example.com"]))
+        XCTAssertEqual(ManagedAppContainment.permittedHosts(launchHost: "app.example.com", allowedDomains: ["", " "]),
+                       ["app.example.com"], "blank allowlist entries are dropped")
+        XCTAssertEqual(ManagedAppContainment.permittedHosts(launchHost: " ", allowedDomains: nil), [],
+                       "a blank launch host is dropped")
+        // Unchanged: exact, dot-boundary and case-insensitive matches still permit.
+        XCTAssertTrue(ManagedAppContainment.isPermitted(host: "Portal.Example.com", permitted: ["portal.example.com", ""]))
+        XCTAssertTrue(ManagedAppContainment.isPermitted(host: "a.portal.example.com", permitted: ["portal.example.com", ""]))
+    }
 }

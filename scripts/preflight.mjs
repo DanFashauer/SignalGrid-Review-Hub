@@ -22,7 +22,7 @@ import { uncoveredLines } from "./lib/ci-jobs.mjs";
 import { usesGitHubCi } from "./lib/clock-gate-scope.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
-import { classifyStep, playwrightFailureSummary } from "./lib/preflight-verdict.mjs";
+import { classifyStep, expectFor, playwrightFailureSummary } from "./lib/preflight-verdict.mjs";
 import { remeasureInconclusive } from "./lib/preflight-remeasure.mjs";
 import { aggregate, expectedSequence, parseSlice, planHash, planOf, roleOf, sliceRecord } from "./lib/preflight-slice.mjs";
 
@@ -181,6 +181,8 @@ const STEPS = [
   { name: "Local worker task-selector C0 regressions", cmd: ["node", "scripts/mac/local-brain/test/task-selector-control-scope.test.mjs"] },
   { name: "Entry identity: a query or fragment import is never the entry (#2185)", cmd: ["node", "scripts/mac/local-brain/test/entry-guard-url.test.mjs"] },
   { name: "Preflight verdict: indented unread diagnostic stays unverified (#2583)", cmd: ["node", "scripts/mac/local-brain/test/preflight-verdict-indent.test.mjs"] },
+  { name: "WebAuthn: the retired admin step-up knob is not read and not shipped (plan row 27, #66)", cmd: ["node", "scripts/mac/local-brain/test/webauthn-admin-step-up-retired.test.mjs"] },
+  { name: "Container engine: an unknown explicitly requested engine is refused unexecuted (#36)", cmd: ["node", "scripts/mac/local-brain/test/container-engine-unknown-request.test.mjs"] },
   { name: "Mac PR check is not-applicable when no macOS-sensitive path changed, and fails closed otherwise (#2635)", cmd: ["node", "scripts/mac/local-brain/test/mac-scope.test.mjs"] },
   { name: "Local worker task-selector C0 proof envelope", cmd: ["node", "scripts/check-local-worker-task-selector-proof.mjs"] },
   { name: "Local worker proof-policy proofs", cmd: ["node", "scripts/mac/local-brain/test/proof-policy.test.mjs"] },
@@ -407,6 +409,7 @@ const STEPS = [
   { name: "CI host observer lock self-test (the gate must be able to fail)", cmd: ["node", "scripts/check-ci-host-observer-lock.mjs", "--self-test"] },
   { name: "CI host observer lock (the brain is observed without the host reservation or fd 9; only a fresh acquisition authorizes work)", cmd: ["node", "scripts/check-ci-host-observer-lock.mjs"] },
   { name: "Sim-request runner self-test (a result awaiting landing on a tick branch is never re-run; refused/unreadable stays pending)", cmd: ["node", "scripts/mac/run-requests.mjs", "--self-test"] },
+  { name: "Forge state migration self-test (dry run changes nothing; backup, restore, secret skip, symlink refusal, unmapped issue numbers and evidence stores all hold; planted mutants must fail)", cmd: ["node", "scripts/mac/migrate-forge-state.mjs", "--self-test"] },
   { name: "Forge transport self-test (GitLab MR create/list/read/comment over a fake transport; 401/404/500, truncated JSON, uncertain pagination, wrong project and sha mismatch all refuse)", cmd: ["node", "scripts/lib/forge.mjs", "--self-test"] },
   { name: "Forge transport tests (only the canonical GitLab project is detected; an unproven last page is an error, never no open work)", cmd: ["node", "scripts/mac/local-brain/test/forge.test.mjs"] },
   { name: "Build tick on GitLab (forge from origin, no gh needed, forge.mjs run from the pinned mainline sha and never the build clone)", cmd: ["node", "scripts/mac/local-brain/test/build-tick-forge.test.mjs"] },
@@ -729,7 +732,7 @@ const STEPS = [
   { name: "Lane repair bounds (fair cursor and healthy hand suppression)", cmd: ["node", "scripts/check-lane-repair-bounds.mjs"] },
   // The review console's own node:test suite (policy-test-set status, facility-graph layout);
   // the test-execution gate refused these files while nothing reached them.
-  { name: "Console + PWA unit tests (policyTests, facilityGraphLayout, outcomeTone, signal-tone)", cmd: ["pnpm", "run", "test:console"] },
+  { name: "Console + PWA + desktop unit tests (every src/**/*.test.ts of each app)", cmd: ["pnpm", "run", "test:console"] },
   // The MCP server's own node:test suite (wire-visible tool/resource contract +
   // read-only annotations, incl. the not-read-only bruno_collection_run). It sat
   // executed by no lane until 2026-09-02; wired here and in CI beside the
@@ -1120,6 +1123,7 @@ for (const step of STEPS) {
     selfSkipsWithout: step.selfSkipsWithout,
     envSet: !observation && Boolean(step.selfSkipsWithout && process.env[step.selfSkipsWithout]),
     surface: step.surface,
+    expect: expectFor(step.cmd),
   });
   if (role === "prelude") {
     // Run for what it sets up, judged strictly (only a clean ok), and never counted here.
@@ -1171,6 +1175,18 @@ for (const step of STEPS) {
     console.log("ok");
     echoRecords();
     results.push({ name: step.name, status: "ok", seconds: took() });
+  } else if (r.status === 0 && c.reason === "missing-expect") {
+    // Exit 0 without the pass line the step must print: a self-test that skipped its own body (#132).
+    console.log("FAILED");
+    console.error(
+      `\n─── ${step.name} ───\n` +
+        `exited 0 but its output never matched the expected pass line ${expectFor(step.cmd)}.\n` +
+        `A self-test that prints nothing has not run; exit 0 alone is not evidence.\n`,
+    );
+    failureOutput();
+    sliceRows.push([stepIndex, "owned", "failed", 0, took()]);
+    failed = step.name;
+    break;
   } else if (r.status === 0) {
     // The declaration and the behaviour disagree: it exited 0 with its input unset and no
     // SKIPPED. Either the proof stopped self-skipping (drop the marker) or it ran a real

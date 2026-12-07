@@ -5,24 +5,25 @@
 // holds locally. Fail-closed: a ref that cannot be read, or a subject that is
 // neither word, counts as HELD. Only a readable, absent ref or a RELEASE tip opens it.
 //
-// THE LEASE (#2637). #2481 was left with no RELEASE and a hold with no end freezes
-// mainline for good. A HOLD therefore carries `HOLD until <ISO-8601 with zone>`, at
-// most MERGE_HOLD_LEASE_MS after the HOLD commit's committer time. ONLY that explicit,
-// well-formed `until` can expire: a hold past it reads OPEN, but as `expired: true`
-// (NOT a release) with a `raiseHand` request naming the Mac lane, so the lapse is
-// never mistaken for a RELEASE. A HOLD with NO `until` (every real hold today:
-// `HOLD automatic Mac window #2690 ...`, with windows measured up to 179 minutes)
-// NEVER opens by lease: it stays `held: true` forever, and once its commit time + the
-// lease has passed it additionally reads `stale: true` with the same `raiseHand`
-// signal. A stale hold raises a hand; it never opens. The function stays pure: the
-// wall clock is the caller's `now` (epoch ms, read at the edge) and the commit time
-// comes from `commitTimeOf(sha)` (epoch ms or null). Every doubt keeps it held:
-// unparseable or impossible `until`, `until` beyond the lease or before the commit,
-// unreadable or out-of-range commit time, a commit time after `now`, a bad `now`.
-// An UNREADABLE ref stays held with no expiry: with the tip unread there is no
-// trustworthy commit time to measure a lease from (a deliberate deviation from #2637).
+// THE LEASE (#2637, #37). #2481 was left with no RELEASE and a hold with no end freezes
+// mainline for good. EVERY hold therefore has a lease: a HOLD that names
+// `HOLD until <ISO-8601 with zone>` (at most MERGE_HOLD_LEASE_MS, 90 minutes, after the
+// HOLD commit's committer time) ends at that `until`; a HOLD with NO `until` (every real
+// hold today: `HOLD automatic Mac window #2690 ...`) ends MERGE_HOLD_NO_UNTIL_LEASE_MS
+// (240 minutes) after its commit time, above the longest measured Mac window. Past its end a hold reads OPEN, but as `expired: true` (NOT a release) with a
+// `raiseHand` request naming the Mac lane, so the lapse is never mistaken for a RELEASE.
+// A fresh hold, inside its lease, still blocks. The function stays pure: the wall clock
+// is the caller's `now` (epoch ms, read at the edge) and the commit time comes from
+// `commitTimeOf(sha)` (epoch ms or null). Every doubt keeps it held: an unparseable or
+// impossible `until`, `until` beyond MERGE_HOLD_LEASE_MS or before the commit, an unreadable or
+// out-of-range commit time, a commit time after `now`, a bad `now`. An UNREADABLE ref
+// stays held with no expiry: with the tip unread there is no trustworthy commit time to
+// measure a lease from (a deliberate deviation from #2637).
 export const MERGE_HOLD_REF = "refs/heads/lane/merge-hold";
 export const MERGE_HOLD_LEASE_MS = 90 * 60 * 1000;
+// A HOLD with no `until` leases longer: the longest measured Mac build window is 179
+// minutes, so 240 keeps the hold shut for a real window, with margin (90 opened it mid-window).
+export const MERGE_HOLD_NO_UNTIL_LEASE_MS = 240 * 60 * 1000;
 const MAX_MS = 8.64e15; // the Date range; beyond it a number is not a time
 const ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 const usable = (n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= MAX_MS;
@@ -56,12 +57,14 @@ function holdLease({ subject, sha, now, commitTimeOf }) {
     need: `the Mac lane to push RELEASE (or a fresh HOLD until <ISO>) on ${MERGE_HOLD_REF}`,
   });
   if (!/^HOLD until(?=\s|$)/.test(subject)) {
-    const lapse = c + MERGE_HOLD_LEASE_MS;
-    if (now <= lapse) return held("no `until`: held until a RELEASE, never by lease");
+    // No `until` (#37): the lease is measured from the commit. Inside it the hold
+    // still blocks; past it the hold opens as EXPIRED (not a RELEASE) and raises a hand.
+    const lapse = c + MERGE_HOLD_NO_UNTIL_LEASE_MS;
+    if (now <= lapse) return held(`no \`until\`: lease from the commit runs to ${iso(lapse)}, then it opens as EXPIRED`);
     return {
-      held: true, stale: true,
-      why: `${tag} is a STALE HOLD, still HELD: no \`until\`, so it never expires; ${MERGE_HOLD_LEASE_MS / 60000} minutes from its commit passed at ${iso(lapse)}, now ${iso(now)}; waiting for RELEASE or the owner: ${subject}`,
-      raiseHand: hand(`the HOLD at ${sha} has no \`until\` and has run past ${MERGE_HOLD_LEASE_MS / 60000} minutes (${iso(lapse)}) with no RELEASE pushed`),
+      held: false, expired: true,
+      why: `${tag} is an EXPIRED HOLD (not a RELEASE): no \`until\`, so the ${MERGE_HOLD_NO_UNTIL_LEASE_MS / 60000}-minute lease from its commit ended ${iso(lapse)}, now ${iso(now)}: ${subject}`,
+      raiseHand: hand(`the HOLD at ${sha} has no \`until\` and ran past ${MERGE_HOLD_NO_UNTIL_LEASE_MS / 60000} minutes (${iso(lapse)}) with no RELEASE pushed`),
     };
   }
   const m = /^HOLD until (\S+)/.exec(subject);

@@ -3,6 +3,15 @@ import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { controlPlane } from "@/lib/control-plane";
+import {
+  allLoaded as everySurfaceLoaded,
+  anyLoaded as someSurfaceLoaded,
+  failedSurfaceNames,
+  gridCaveats,
+  gridFacts,
+  gridHeadlineKind,
+  pillarSummaries,
+} from "@/lib/gridStatus";
 
 // Grid overview — the whole grid at a glance (the capstone of the Build-the-grid
 // surfaces). Composes the five read-only rollups the mobile PWA already exposes —
@@ -23,19 +32,16 @@ export function GridOverview() {
   // method, nothing contacted — so these figures are a ceiling, not a reading. The
   // hero metric used to paint 100% emerald and the pillar card used to say "handled".
   // Green is reserved for an observed basis, because green means measured.
-  const covProjected = coverage?.basis === "projected_from_sourcing";
   const sourcing = src.data?.summary;
   const config = cfg.data;
   const plan = prov.data?.plan;
   const fleet = res.data?.fleet;
 
-  const gaps = sourcing?.unavailable ?? 0;
-  const blocked = fleet?.blocked ?? 0;
-  const configOk = config?.valid ?? false;
+  const grid = { coverage, sourcing, config, fleet, plan };
+  const { covProjected, configOk } = gridFacts(grid);
 
   // The honest headline: autonomous where every dependency holds; the caveats are
   // named, never hidden (gaps in sourcing, blocked apps, config errors).
-  const caveats: string[] = [];
   // The caveat that was missing, and the one that gates the green line below.
   //
   // "The grid is handling its situations on its own" is a claim about now. Coverage
@@ -49,32 +55,28 @@ export function GridOverview() {
   // the correct outcome rather than a regression: that sentence cannot be earned by a
   // ceiling. It becomes reachable again the moment coverage is computed from observed
   // signal states, which is exactly when it would be true.
-  if (covProjected) caveats.push("coverage is a ceiling, not a reading — no signal was observed");
-  if (gaps > 0) caveats.push(`${gaps} signal gap${gaps === 1 ? "" : "s"}`);
-  if (blocked > 0) caveats.push(`${blocked} app${blocked === 1 ? "" : "s"} blocked`);
-  if (config && !configOk) caveats.push(`${config.summary.errors} config error${config.summary.errors === 1 ? "" : "s"}`);
+  const caveats = gridCaveats(grid);
   // Fail-safe honesty: only claim "all clear" once EVERY surface has loaded.
   // Caveats accumulate only from data already in hand, so gating the green state
   // on `anyLoaded` would read false-green while a slow/errored surface (whose
   // gaps/blocked default to 0) is still pending. Require all five.
-  const anyLoaded = cov.data || src.data || cfg.data || prov.data || res.data;
-  const allLoaded = cov.data && src.data && cfg.data && prov.data && res.data;
+  const loaded = [cov.data, src.data, cfg.data, prov.data, res.data];
+  const anyLoaded = someSurfaceLoaded(loaded);
+  const allLoaded = everySurfaceLoaded(loaded);
   // A settled error is not "loading": with every /cp/v1 read 404ing (the
   // shared-device-gateway profile does not mount the control-plane router) this
   // hero read "Loading the grid…" forever, and a partial failure read "no issues in
   // what has loaded so far" — a pending word over a dead surface. Name the surfaces
   // that did not answer; nothing here can be called clear until they do.
-  const failed = (
-    [
-      [cov, "coverage"],
-      [src, "sourcing"],
-      [cfg, "config"],
-      [prov, "provisioning"],
-      [res, "app resilience"],
-    ] as const
-  )
-    .filter(([q]) => q.isError)
-    .map(([, name]) => name);
+  const failed = failedSurfaceNames([
+    [cov, "coverage"],
+    [src, "sourcing"],
+    [cfg, "config"],
+    [prov, "provisioning"],
+    [res, "app resilience"],
+  ]);
+  const headline = gridHeadlineKind({ failed, caveats, anyLoaded, allLoaded });
+  const pillars = pillarSummaries(grid);
 
   return (
     <div className="p-8 max-w-6xl mx-auto space-y-8">
@@ -96,16 +98,16 @@ export function GridOverview() {
             <Metric label="Apps workable" value={fleet ? `${fleet.workable}/${fleet.total}` : "-"} accent={fleet ? (fleet.blocked ? "text-amber-400" : "text-emerald-400") : undefined} sub={fleet ? (fleet.blocked ? `${fleet.blocked} blocked` : "all workable") : ""} />
           </div>
           <p className="text-sm">
-            {failed.length > 0 ? (
+            {headline === "failed" ? (
               <span className="text-red-400">
                 Grid status unavailable — the control plane did not answer for {failed.join(", ")}.
                 {caveats.length > 0 ? ` Caveats from what did load: ${caveats.join(" · ")}.` : ""} Nothing here reads as clear until every surface answers.
               </span>
-            ) : !anyLoaded ? (
+            ) : headline === "loading" ? (
               <span className="text-muted-foreground">Loading the grid…</span>
-            ) : caveats.length > 0 ? (
+            ) : headline === "caveats" ? (
               <span className="text-amber-400">The grid runs, with named caveats: {caveats.join(" · ")}. Nothing is papered over.</span>
-            ) : !allLoaded ? (
+            ) : headline === "partial" ? (
               <span className="text-muted-foreground">Reading the grid… (no issues in what has loaded so far)</span>
             ) : (
               <span className="text-emerald-400">The grid is handling its situations on its own — every dependency holds.</span>
@@ -119,11 +121,11 @@ export function GridOverview() {
 
       {/* Pillars — each links to its surface */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <PillarCard href="/intelligence" title="Grid intelligence" line={coverage ? `${coverage.coveragePct}% ${covProjected ? "ceiling" : "coverage"} · ${coverage.handled}/${coverage.total} ${covProjected ? "reachable" : "handled"}` : "flow health · recommendations"} />
-        <PillarCard href="/signal-sourcing" title="Signal sourcing" line={sourcing ? `${sourcing.wireable}/${sourcing.total} wireable · ${gaps} gap${gaps === 1 ? "" : "s"}` : "how each signal reaches the grid"} tone={sourcing ? (gaps > 0 ? "warn" : "ok") : undefined} />
-        <PillarCard href="/grid-config" title="Grid config" line={config ? `${config.summary.workflows} workflows · ${config.summary.signals} signals · ${configOk ? "valid" : "invalid"}` : "workflows as code"} tone={config ? (configOk ? "ok" : "bad") : undefined} />
-        <PillarCard href="/provisioning" title="Device recorder" line={plan ? `${plan.steps.length} steps · ${plan.matched ? "matched" : "no match"} · simulated` : "zero-touch provisioning"} />
-        <PillarCard href="/app-resilience" title="App resilience" line={fleet ? `${fleet.workable}/${fleet.total} workable · ${blocked} blocked` : "work through cloud downtime"} tone={fleet ? (blocked > 0 ? "warn" : "ok") : undefined} />
+        <PillarCard href="/intelligence" title="Grid intelligence" line={pillars.intelligence ? pillars.intelligence.line : "flow health · recommendations"} />
+        <PillarCard href="/signal-sourcing" title="Signal sourcing" line={pillars.sourcing ? pillars.sourcing.line : "how each signal reaches the grid"} tone={pillars.sourcing ? pillars.sourcing.tone : undefined} />
+        <PillarCard href="/grid-config" title="Grid config" line={pillars.config ? pillars.config.line : "workflows as code"} tone={pillars.config ? pillars.config.tone : undefined} />
+        <PillarCard href="/provisioning" title="Device recorder" line={pillars.provisioning ? pillars.provisioning.line : "zero-touch provisioning"} />
+        <PillarCard href="/app-resilience" title="App resilience" line={pillars.resilience ? pillars.resilience.line : "work through cloud downtime"} tone={pillars.resilience ? pillars.resilience.tone : undefined} />
       </div>
     </div>
   );

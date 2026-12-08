@@ -80,6 +80,11 @@ whose admin never attached a payload is one of those. The accessor family it
 checks is derived from the `static func managed<X>(_ key: String, default:)`
 definitions in the tree rather than listed, and both gates carry a `--self-test`
 that runs immediately before them in preflight and in CI.
+A third, `check-ios-pinning-enforced.mjs` (#153), fails when any Swift file reads
+`CERT_PINNING_ENABLED` or `CERT_HASHES` while no file implements
+`urlSession(_:didReceive:completionHandler:)`: a configured certificate pin that
+nothing enforces is an unpinned connection the operator cannot see. It carries a
+`--self-test` the same way.
 
 **Failing the `Lint & Security` job earlier.** That job needs a macOS runner and
 swiftlint, neither of which the cloud lane has, so an error-severity Swift violation

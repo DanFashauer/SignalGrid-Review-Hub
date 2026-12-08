@@ -32,6 +32,10 @@ What it is not (CLAUDE.md golden rules 3 and 4):
 - **Not a system of record.** IAM, UEM, MDM, ITSM, SIEM and NAC stay
   authoritative; SignalGrid reads before it writes and delegates action.
 
+How organizations run it (hosted, in their own environment, or split between
+the two) is in [`docs/DEPLOYMENT_MODELS.md`](docs/DEPLOYMENT_MODELS.md); the
+mission and who it serves are in [`docs/PURPOSE.md`](docs/PURPOSE.md) (DR-069).
+
 ## Repository layout
 
 A pnpm workspace (`pnpm-workspace.yaml`: `lib/*`, `artifacts/*`, `scripts`),

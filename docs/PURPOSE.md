@@ -10,6 +10,33 @@ Internal preference alone is not sufficient grounds to reopen the doctrine.
 
 ---
 
+## Mission
+
+**Decided 2026-12-07 (DR-069), restoring the original company's mission inside the v2 scope.**
+
+SignalGrid serves organizations whose people share devices and move between
+systems that different teams own: regulated, high-consequence frontline work,
+hospitals first, then logistics and similar operations. It gives them secure,
+contextual access at the moment of use. It weighs identity, device trust and
+operational context when a person starts work, decides what happens next, and
+keeps a record of every decision that can be reconstructed afterwards.
+
+It is offered as a service that runs hosted, in the customer's own environment,
+or split between the two (`docs/DEPLOYMENT_MODELS.md`). It does not replace the
+identity provider, device management, network access control, security
+monitoring or ticketing systems an organization already runs; it connects them
+and leaves each one authoritative.
+
+Values, carried from the original company:
+
+- Trust is earned, never assumed.
+- Security without workflow friction.
+- Operational clarity over tool sprawl.
+- Real-world context matters.
+- Build for resilience and accountability.
+
+---
+
 ## 1. Purpose
 
 **Make the right things happen when a person and their devices enter an
@@ -233,10 +260,12 @@ room.
 
 ## Economic buyer
 
-**Unresolved.** The champion is likely clinical informatics - the **CNIO** or
-nursing informatics leadership, who own whether staff actually use the thing -
-not the security team. Adoption is their language. Security is the CISO's. Test
-this directly; do not assume it.
+**Decided 2026-12-07 (DR-069).** The economic buyer is IT and security
+leadership: the identity, device-management and security owners, framed for the
+CIO and CISO, as in the original company definition. The clinical champion is
+nursing informatics - the **CNIO** - who decides whether staff actually use the
+thing. Adoption is the champion's language; security and accountability are the
+buyer's. DR-069 names the discovery finding that would reopen this.
 
 ---
 

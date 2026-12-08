@@ -7,6 +7,7 @@ first change. These rules override default behavior.
 
 A pnpm/TypeScript monorepo for **SignalGrid**. `docs/PURPOSE.md` is canonical
 (DR-020) and states what SignalGrid is; this file governs implementation only.
+Its mission (`docs/PURPOSE.md` § Mission, DR-069): a service for organizations whose people share devices and move between systems different teams own, hospitals first, that connects the systems they already run and keeps a reconstructable record of every decision.
 SignalGrid connects the systems a company runs, legacy systems included, into one grid that decides and
 acts on a person's behalf as they move through door, device, room and app — a
 decision is the trigger for a cascade, not the end of it, and the worker never

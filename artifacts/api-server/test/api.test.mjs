@@ -2268,6 +2268,7 @@ async function run() {
     let server7d;
     let server7e;
     let server7f;
+    let server7g;
     try {
       // Mint the seed with the ONE implementation of the chain (@workspace/audit's
       // appendAuditRecord over its in-memory backend), bundled on the fly so this
@@ -2498,8 +2499,43 @@ async function run() {
         JSON.stringify(startRow?.ledgerRecord?.meta?.reasonCodes) === JSON.stringify(startedFBody.decision.reasonCodes) &&
         typeof startedFBody?.decision?.evidenceSnapshotId === "string" &&
         startRow?.ledgerRecord?.meta?.evidenceSnapshotId === startedFBody.decision.evidenceSnapshotId);
+      // SESSION START SAVES ITS GATING DECISION (#155): on the durable server the
+      // session's decisionId must resolve at GET /v1/decisions/:id and /evidence in its
+      // own tenant (the real-Postgres twin lives in proof:decision-store-pg).
+      const decF = await fetch(`http://localhost:${PORT7F}/api/v1/decisions/${startedFBody?.session?.decisionId}`, {
+        headers: { authorization: `Bearer ${KEYS.operator}` },
+      });
+      const decFBody = await decF.json().catch(() => null);
+      const evF = await fetch(`http://localhost:${PORT7F}/api/v1/decisions/${startedFBody?.session?.decisionId}/evidence`, {
+        headers: { authorization: `Bearer ${KEYS.operator}` },
+      });
+      const evFBody = await evF.json().catch(() => null);
+      check("session start (durable): the gating decision and its evidence are saved and readable (#155)",
+        decF.status === 200 && decFBody?.decision?.id === startedFBody?.session?.decisionId &&
+        evF.status === 200 && evFBody?.verified === true);
       server7f.kill("SIGTERM");
       server7f = undefined;
+
+      // FAIL-CLOSED (#155): when the durable decision store cannot be written, the
+      // session start FAILS — no session is handed out and no session.start row is
+      // appended for a gate whose decision was never recorded.
+      const PORT7G = await freePort();
+      const bootedG = await bootFakePg(PORT7G, seed, { SIGNALGRID_FAKE_PG_FAIL_DECISION_WRITE: "1" });
+      server7g = bootedG.child;
+      const startedG = await fetch(`http://localhost:${PORT7G}/api/v1/sessions/start`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+        body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session", ttlSeconds: 600 }),
+      });
+      const startedGBody = await startedG.json().catch(() => null);
+      const auditG = await getAudit(PORT7G);
+      const auditGBody = await auditG.json().catch(() => null);
+      check("session start (durable, unwritable decision store): the start FAILS and hands out no session (#155)",
+        bootedG.up === true && startedG.status >= 500 && startedGBody?.session === undefined);
+      check("session start (durable, unwritable decision store): no session.start audit row is appended (#155)",
+        auditG.status === 200 && !(auditGBody?.events ?? []).some((e) => e.type === "session.start"));
+      server7g.kill("SIGTERM");
+      server7g = undefined;
     } finally {
       server7a?.kill("SIGTERM");
       server7b?.kill("SIGTERM");
@@ -2507,6 +2543,7 @@ async function run() {
       server7d?.kill("SIGTERM");
       server7e?.kill("SIGTERM");
       server7f?.kill("SIGTERM");
+      server7g?.kill("SIGTERM");
       await rm(work, { recursive: true, force: true });
     }
   }
@@ -2590,9 +2627,20 @@ async function run() {
   check("session start returns a session and the decision that opened it", typeof started.json?.session?.id === "string" && started.json?.decision?.decisionId !== undefined);
   check("a started session is active with an expiry", started.json?.session?.status === "active" && typeof started.json?.session?.expiresAt === "string");
   const sessionId = started.json?.session?.id ?? "";
+  // WHY the session was gated rides on the session record itself (#156, child of
+  // #47): the reason codes and evidence snapshot id the gating decision returned,
+  // on the start response and on a later read of the same session.
+  check("a started session carries the gating decision's reasonCodes and evidenceSnapshotId (#156)",
+    Array.isArray(started.json?.decision?.reasonCodes) &&
+    JSON.stringify(started.json?.session?.reasonCodes) === JSON.stringify(started.json.decision.reasonCodes) &&
+    typeof started.json?.decision?.evidenceSnapshotId === "string" &&
+    started.json?.session?.evidenceSnapshotId === started.json.decision.evidenceSnapshotId);
 
   const fetched = await req("GET", `/v1/sessions/${sessionId}`, { token: KEYS.operator });
   check("session read → 200 for the tenant that started it", fetched.status === 200 && fetched.json?.session?.id === sessionId);
+  check("a session read back keeps the gating reasonCodes and evidenceSnapshotId (#156)",
+    JSON.stringify(fetched.json?.session?.reasonCodes) === JSON.stringify(started.json?.decision?.reasonCodes) &&
+    fetched.json?.session?.evidenceSnapshotId === started.json?.decision?.evidenceSnapshotId);
 
   // Cross-tenant isolation is the property that matters most here: a session id is
   // a bearer-ish handle, and another tenant holding it must still get nothing.

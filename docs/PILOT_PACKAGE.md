@@ -34,8 +34,9 @@ public repository on every commit.
   gate-checked in public.
 - **Time**: one 45-minute setup session, one mid-point check-in, one results
   readout. No agent rollout is required for the shadow phase's core signals.
-- **Money**: the pilot is free. If it earns a yes, Limited GA pricing is
-  published ($8/$14 per device/month) with its cost basis documented.
+- **Money**: the pilot is free. Pricing after the pilot is not yet decided;
+  it is the owner's decision (DR-005, DR-069) and is published with its cost
+  basis once made.
 
 ## What we will never do during the pilot
 

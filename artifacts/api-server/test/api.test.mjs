@@ -2590,9 +2590,20 @@ async function run() {
   check("session start returns a session and the decision that opened it", typeof started.json?.session?.id === "string" && started.json?.decision?.decisionId !== undefined);
   check("a started session is active with an expiry", started.json?.session?.status === "active" && typeof started.json?.session?.expiresAt === "string");
   const sessionId = started.json?.session?.id ?? "";
+  // WHY the session was gated rides on the session record itself (#156, child of
+  // #47): the reason codes and evidence snapshot id the gating decision returned,
+  // on the start response and on a later read of the same session.
+  check("a started session carries the gating decision's reasonCodes and evidenceSnapshotId (#156)",
+    Array.isArray(started.json?.decision?.reasonCodes) &&
+    JSON.stringify(started.json?.session?.reasonCodes) === JSON.stringify(started.json.decision.reasonCodes) &&
+    typeof started.json?.decision?.evidenceSnapshotId === "string" &&
+    started.json?.session?.evidenceSnapshotId === started.json.decision.evidenceSnapshotId);
 
   const fetched = await req("GET", `/v1/sessions/${sessionId}`, { token: KEYS.operator });
   check("session read → 200 for the tenant that started it", fetched.status === 200 && fetched.json?.session?.id === sessionId);
+  check("a session read back keeps the gating reasonCodes and evidenceSnapshotId (#156)",
+    JSON.stringify(fetched.json?.session?.reasonCodes) === JSON.stringify(started.json?.decision?.reasonCodes) &&
+    fetched.json?.session?.evidenceSnapshotId === started.json?.decision?.evidenceSnapshotId);
 
   // Cross-tenant isolation is the property that matters most here: a session id is
   // a bearer-ish handle, and another tenant holding it must still get nothing.

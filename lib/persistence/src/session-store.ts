@@ -27,9 +27,35 @@ export interface Session {
   status: SessionStatus;
   outcome: DecisionOutcome;
   decisionId: string;
+  /** Why the gating decision answered as it did (#156, child of #47). OPTIONAL:
+   *  a session written before these existed (a NULL column) reads back with the
+   *  field ABSENT — never "" or [] — so "not recorded" is never mistaken for
+   *  "recorded as nothing". Informational: no lifecycle rule reads them. */
+  reasonCodes?: string[];
+  /** The evidence snapshot the gating decision was made on (#156). */
+  evidenceSnapshotId?: string;
   createdAt: string;
   lastSeenAt: string;
   expiresAt: string;
+}
+
+// The store's own copy of a session: the reason list is copied (a caller that
+// mutates its array after start must not rewrite the record) and an absent or
+// undefined optional field is left OUT, not stored as a present key.
+function stored(s: Session): Session {
+  const { reasonCodes, evidenceSnapshotId, ...rest } = s;
+  return {
+    ...rest,
+    ...(reasonCodes !== undefined ? { reasonCodes: [...reasonCodes] } : {}),
+    ...(evidenceSnapshotId !== undefined ? { evidenceSnapshotId } : {}),
+  };
+}
+
+// A durable reason_codes value is used only when it is exactly a list of strings;
+// anything else (NULL, a planted object, mixed types) reads back ABSENT rather
+// than being coerced into a list nobody wrote.
+function readReasonCodes(v: unknown): string[] | undefined {
+  return Array.isArray(v) && v.every((c) => typeof c === "string") ? [...v] : undefined;
 }
 
 export interface SessionStore {
@@ -82,7 +108,7 @@ export class InMemorySessionStore implements SessionStore {
   private byId = new Map<string, Session>();
 
   async start(session: Session): Promise<void> {
-    this.byId.set(session.id, { ...session });
+    this.byId.set(session.id, stored(session));
   }
 
   async get(tenantId: string, id: string, nowMs: number): Promise<Session | null> {
@@ -189,9 +215,15 @@ export class PostgresSessionStore implements SessionStore {
           decision_id  TEXT NOT NULL,
           created_at   TIMESTAMPTZ NOT NULL,
           last_seen_at TIMESTAMPTZ NOT NULL,
-          expires_at   TIMESTAMPTZ NOT NULL
+          expires_at   TIMESTAMPTZ NOT NULL,
+          reason_codes         JSONB,
+          evidence_snapshot_id TEXT
         );
         CREATE INDEX IF NOT EXISTS sessions_tenant_idx ON public.sessions (tenant_id);
+        -- A table created before migration v4 (#156) gains the nullable columns;
+        -- its rows read back with both fields absent. Same statements as v4.
+        ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS reason_codes JSONB;
+        ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS evidence_snapshot_id TEXT;
       `);
     } catch (err) {
       // Under the role split the runtime credential holds NO DDL privilege, and
@@ -218,7 +250,7 @@ export class PostgresSessionStore implements SessionStore {
   /** Every column the store's statements bind. */
   private static readonly BOUND_COLUMNS = [
     "id", "tenant_id", "identity_ref", "device_ref", "workflow_key", "status", "outcome",
-    "decision_id", "created_at", "last_seen_at", "expires_at",
+    "decision_id", "created_at", "last_seen_at", "expires_at", "reason_codes", "evidence_snapshot_id",
   ];
 
   private async assertSchema(): Promise<void> {
@@ -260,6 +292,8 @@ export class PostgresSessionStore implements SessionStore {
 
   private rowToSession(r: any): Session {
     const iso = (v: any) => (v instanceof Date ? v.toISOString() : String(v));
+    const reasonCodes = readReasonCodes(r.reason_codes);
+    const evidenceSnapshotId = typeof r.evidence_snapshot_id === "string" ? r.evidence_snapshot_id : undefined;
     return {
       id: r.id,
       tenantId: r.tenant_id,
@@ -269,6 +303,8 @@ export class PostgresSessionStore implements SessionStore {
       status: r.status as SessionStatus,
       outcome: r.outcome as DecisionOutcome,
       decisionId: r.decision_id,
+      ...(reasonCodes !== undefined ? { reasonCodes } : {}),
+      ...(evidenceSnapshotId !== undefined ? { evidenceSnapshotId } : {}),
       createdAt: iso(r.created_at),
       lastSeenAt: iso(r.last_seen_at),
       expiresAt: iso(r.expires_at),
@@ -279,10 +315,14 @@ export class PostgresSessionStore implements SessionStore {
     await this.ensureReady();
     await this.pool.query(
       `INSERT INTO public.sessions
-         (id, tenant_id, identity_ref, device_ref, workflow_key, status, outcome, decision_id, created_at, last_seen_at, expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         (id, tenant_id, identity_ref, device_ref, workflow_key, status, outcome, decision_id, created_at, last_seen_at, expires_at,
+          reason_codes, evidence_snapshot_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)
        ON CONFLICT (id) DO NOTHING`,
-      [s.id, s.tenantId, s.identityRef, s.deviceRef, s.workflowKey, s.status, s.outcome, s.decisionId, s.createdAt, s.lastSeenAt, s.expiresAt],
+      [s.id, s.tenantId, s.identityRef, s.deviceRef, s.workflowKey, s.status, s.outcome, s.decisionId, s.createdAt, s.lastSeenAt, s.expiresAt,
+        // Absent stays SQL NULL (never "" or "[]"), so it reads back absent.
+        s.reasonCodes !== undefined ? JSON.stringify(s.reasonCodes) : null,
+        s.evidenceSnapshotId ?? null],
     );
   }
 

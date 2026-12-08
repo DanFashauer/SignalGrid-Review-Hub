@@ -86,3 +86,16 @@ test("no fallback ever lands on mac-brain", () => {
   const r = selectExecutor(t, { paths: ["artifacts/signalgrid-app/src/x.ts"], small: true, laneStatus: { "mac-brain": { available: false } } });
   assert.equal(r.lane, "cloud-build");
 });
+
+test("privacy-only Mac work that is small and brain-publishable may go to mac-brain; hardware Mac work never does", () => {
+  const web = ["artifacts/signalgrid-app/src/lib/x.ts"];
+  assert.equal(selectExecutor(t, { paths: web, bonsaiNeedsMac: true, macReason: "privacy", small: true }).lane, "mac-brain");
+  assert.equal(selectExecutor(t, { paths: web, bonsaiNeedsMac: "unknown", small: true }).lane, "mac-brain"); // unclear = treated as private
+  assert.notEqual(selectExecutor(t, { paths: web, bonsaiNeedsMac: true, macReason: "privacy" }).lane, "mac-brain"); // not small
+  assert.notEqual(selectExecutor(t, { paths: web, bonsaiNeedsMac: true, macReason: "hardware", small: true }).lane, "mac-brain");
+  const ios = ["native/ios/EnterpriseShell/Services/BackendService.swift"];
+  assert.notEqual(selectExecutor(t, { paths: ios, bonsaiNeedsMac: true, macReason: "privacy", small: true }).lane, "mac-brain"); // kind needs Xcode
+  // private work never leaves the Mac, even with the brain out
+  const r = selectExecutor(t, { paths: web, bonsaiNeedsMac: true, macReason: "privacy", small: true, laneStatus: { "mac-brain": { available: false } } });
+  assert.ok(["local-codex", "local-claude"].includes(r.lane), r.lane);
+});

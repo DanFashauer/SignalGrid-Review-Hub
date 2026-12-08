@@ -174,7 +174,7 @@ const LEDGER_PROVIDER = { "local-codex": "codex", "local-claude": "claude", "clo
 // history kept continuous: one label per decision, never a relabel.
 export const LANE_LABEL = Object.freeze({ "mac-brain": "brain:next", "cloud-build": "brain:offload", "local-codex": "codex:offload", "local-claude": "hands" });
 
-export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {}, cells = new Map(), small = false, today = null, bonsaiNeedsMac } = {}) {
+export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {}, cells = new Map(), small = false, today = null, bonsaiNeedsMac, macReason } = {}) {
   const reasons = [];
   const picked = givenKind ? { kind: givenKind } : kindForPaths(table, paths);
   if (picked.gap) {
@@ -194,6 +194,12 @@ export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {},
   let order;
   if (needsMac) {
     order = entry.tier === "build" ? ["local-codex", "local-claude"] : ["local-claude", "local-codex"];
+    // Second's refinement: when the ONLY reason to stay on the Mac is private data (Bonsai said so, or it is
+    // unclear), and the task is small, brain-publishable and not judgment work, the brain may build it: Bonsai
+    // runs here, so the data stays here. Xcode, simulator, hardware or signals (a needsMac kind, or any other
+    // reason) still go to a local session. Never to the cloud either way.
+    const privacyOnly = entry.needsMac !== true && (bonsaiNeedsMac === "unknown" || macReason === "privacy");
+    if (privacyOnly && small === true && entry.localPublishable !== false && route.tier !== "judgment") order = ["mac-brain", ...order];
     reasons.push(entry.needsMac === true ? `${kind} needs the Mac: local session lanes only` : `Bonsai says ${bonsaiNeedsMac === true ? "it needs the Mac" : "it is unclear whether it needs the Mac (private data?)"}: local session lanes only`);
   } else {
     // The brain's own pipeline (Bonsai decides, then its publisher) takes small work it can publish; the cloud

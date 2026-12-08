@@ -55,6 +55,14 @@
       "tier": "build", "role": "web-engineer", "skills": ["frontend-ui-engineering"], "validators": ["qa-engineer"],
       "when": "Web app, PWA or accessibility work outside the decision path."
     },
+    "ios-native": {
+      "tier": "build",
+      "role": "mobile-native-engineer",
+      "skills": ["signalgrid-native", "ios-simulator-skill"],
+      "validators": ["qa-engineer"],
+      "localPublishable": false,
+      "when": "iOS app and Swift port work under native/ios outside the two byte-faithful engine ports; needs the Mac with Xcode (swift test, xcodebuild, the simulator), so a session builds it. The brain publisher refuses new native/ios files (#168)."
+    },
     "build-failure": {
       "tier": "build", "role": "devex-tooling-engineer", "skills": ["debugging-and-error-recovery"], "validators": ["qa-engineer"],
       "when": "A red build, typecheck or failing test that must be root-caused."
@@ -133,6 +141,18 @@
       {
         "glob": "native/ios/EnterpriseShell/Services/AppWorkflows.swift",
         "kind": "decision-core"
+      },
+      {
+        "glob": "lib/**",
+        "kind": "decision-core"
+      },
+      {
+        "glob": "artifacts/api-server/**",
+        "kind": "decision-core"
+      },
+      {
+        "glob": "native/ios/**",
+        "kind": "ios-native"
       },
       {
         "glob": ".gitlab-ci.yml",

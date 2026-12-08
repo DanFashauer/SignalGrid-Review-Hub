@@ -48,7 +48,7 @@ function run(cmd) {
   return new Promise((done) => {
     const out = [], err = [];
     let error;
-    const child = spawn(cmd[0] === "node" ? process.execPath : cmd[0], cmd.slice(1), { cwd: repo });
+    const child = spawn(cmd[0] === "node" ? process.execPath : cmd[0], cmd.slice(1), { cwd: repo, stdio: ["ignore", "pipe", "pipe"] }); // stdin at EOF, as spawnSync gave
     // loop-state took 579s in the VM; preflight itself has no per-step cap.
     const timer = setTimeout(() => { error = Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }); child.kill("SIGKILL"); }, 20 * 60_000);
     child.stdout.on("data", (d) => out.push(d));

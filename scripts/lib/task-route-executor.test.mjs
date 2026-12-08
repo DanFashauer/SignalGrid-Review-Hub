@@ -57,3 +57,32 @@ test("a lane whose `until` date has passed is available again; on or before it, 
   assert.equal(selectExecutor(t, { paths: ios, laneStatus: codexOut }).lane, "local-claude"); // no date given: stays out
   assert.equal(selectExecutor(t, { paths: ios, laneStatus: { "local-codex": { available: false } }, today: "2027-01-01" }).lane, "local-claude"); // no until: stays out
 });
+
+test("Bonsai's needs-the-Mac answer: true or unknown -> Mac lanes; only an explicit false allows the cloud", () => {
+  const web = ["artifacts/signalgrid-app/src/lib/x.ts"];
+  for (const answer of [true, "unknown"]) {
+    const r = selectExecutor(t, { paths: web, bonsaiNeedsMac: answer });
+    assert.ok(["local-codex", "local-claude"].includes(r.lane), `${answer}: ${r.lane}`);
+    assert.equal(r.needsMac, true);
+  }
+  assert.equal(selectExecutor(t, { paths: web, bonsaiNeedsMac: false }).lane, "cloud-build");
+  // an explicit false never overrides a kind that needs the Mac
+  assert.equal(selectExecutor(t, { paths: ["native/ios/EnterpriseShell/Services/BackendService.swift"], bonsaiNeedsMac: false }).needsMac, true);
+});
+
+test("no fallback ever lands on mac-brain", () => {
+  const lanes = ["cloud-build", "local-codex", "local-claude"];
+  const statuses = [{}, ...lanes.map((l) => ({ [l]: { available: false } })), Object.fromEntries(lanes.map((l) => [l, { available: false }]))];
+  for (const paths of [["native/ios/EnterpriseShell/Services/BackendService.swift"], ["scripts/x.mjs"], ["lib/integrations/src/x.ts"], ["artifacts/signalgrid-app/src/x.ts"], ["docs/a.md"]]) {
+    for (const laneStatus of statuses) {
+      for (const bonsaiNeedsMac of [undefined, true, "unknown", false]) {
+        const r = selectExecutor(t, { paths, laneStatus, bonsaiNeedsMac });
+        // the brain is a first choice for small work only, never a fallback
+        if (r.lane === "mac-brain") assert.fail(`fell back to mac-brain: ${JSON.stringify({ paths, laneStatus, bonsaiNeedsMac })}`);
+      }
+    }
+  }
+  // and the brain is never chosen once anything ahead of it was skipped
+  const r = selectExecutor(t, { paths: ["artifacts/signalgrid-app/src/x.ts"], small: true, laneStatus: { "mac-brain": { available: false } } });
+  assert.equal(r.lane, "cloud-build");
+});

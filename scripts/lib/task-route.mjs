@@ -174,7 +174,7 @@ const LEDGER_PROVIDER = { "local-codex": "codex", "local-claude": "claude", "clo
 // history kept continuous: one label per decision, never a relabel.
 export const LANE_LABEL = Object.freeze({ "mac-brain": "brain:next", "cloud-build": "brain:offload", "local-codex": "codex:offload", "local-claude": "hands" });
 
-export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {}, cells = new Map(), small = false, today = null } = {}) {
+export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {}, cells = new Map(), small = false, today = null, bonsaiNeedsMac } = {}) {
   const reasons = [];
   const picked = givenKind ? { kind: givenKind } : kindForPaths(table, paths);
   if (picked.gap) {
@@ -186,11 +186,15 @@ export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {},
   const route = resolveRoute(table, kind, { cloudBuildAvailable: true });
   if (route.gap) return { gap: true, kind, route: route.route, reasons: [`kind ${kind} is not routed: capability gap`] };
   const entry = table.kinds[kind];
-  const needsMac = entry.needsMac === true;
+  // Bonsai's answer to "does this need the Mac?" (Second's ruling on #185): true or "unknown" keeps it on the
+  // Mac; only an explicit false lets it leave, and a false never overrides a kind that needs the Mac. Absent
+  // (not asked) leaves the kind's own rule in charge.
+  const bonsaiSaysMac = bonsaiNeedsMac === true || bonsaiNeedsMac === "unknown";
+  const needsMac = entry.needsMac === true || bonsaiSaysMac;
   let order;
   if (needsMac) {
     order = entry.tier === "build" ? ["local-codex", "local-claude"] : ["local-claude", "local-codex"];
-    reasons.push(`${kind} needs the Mac: local session lanes only`);
+    reasons.push(entry.needsMac === true ? `${kind} needs the Mac: local session lanes only` : `Bonsai says ${bonsaiNeedsMac === true ? "it needs the Mac" : "it is unclear whether it needs the Mac (private data?)"}: local session lanes only`);
   } else {
     // The brain's own pipeline (Bonsai decides, then its publisher) takes small work it can publish; the cloud
     // takes the rest by default; the local sessions are the fallback.

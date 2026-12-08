@@ -49,3 +49,11 @@ test("no declared paths -> needs-breakdown; an unmatched path -> hands with the 
   const g = selectExecutor(t, { paths: ["native/android/x.kt"] });
   assert.deepEqual([g.gap, g.label], [true, "hands"]);
 });
+
+test("a lane whose `until` date has passed is available again; on or before it, still out", () => {
+  const ios = ["native/ios/EnterpriseShell/Services/BackendService.swift"];
+  assert.equal(selectExecutor(t, { paths: ios, laneStatus: codexOut, today: "2026-12-11" }).lane, "local-codex");
+  assert.equal(selectExecutor(t, { paths: ios, laneStatus: codexOut, today: "2026-12-10" }).lane, "local-claude");
+  assert.equal(selectExecutor(t, { paths: ios, laneStatus: codexOut }).lane, "local-claude"); // no date given: stays out
+  assert.equal(selectExecutor(t, { paths: ios, laneStatus: { "local-codex": { available: false } }, today: "2027-01-01" }).lane, "local-claude"); // no until: stays out
+});

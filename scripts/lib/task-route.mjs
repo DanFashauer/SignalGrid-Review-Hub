@@ -174,7 +174,7 @@ const LEDGER_PROVIDER = { "local-codex": "codex", "local-claude": "claude", "clo
 // history kept continuous: one label per decision, never a relabel.
 export const LANE_LABEL = Object.freeze({ "mac-brain": "brain:next", "cloud-build": "brain:offload", "local-codex": "codex:offload", "local-claude": "hands" });
 
-export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {}, cells = new Map(), small = false } = {}) {
+export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {}, cells = new Map(), small = false, today = null } = {}) {
   const reasons = [];
   const picked = givenKind ? { kind: givenKind } : kindForPaths(table, paths);
   if (picked.gap) {
@@ -201,7 +201,9 @@ export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {},
   let lane = null;
   for (const candidate of order) {
     const status = laneStatus[candidate];
-    if (status && status.available === false) { reasons.push(`skip ${candidate}: unavailable${status.until ? ` until ${status.until}` : ""}${status.reason ? ` (${status.reason})` : ""}`); continue; }
+    // An `until` date before `today` (both YYYY-MM-DD, injected; no clock here) has lapsed: the lane is back.
+    if (status && status.available === false && today && typeof status.until === "string" && /^\d{4}-\d{2}-\d{2}$/.test(status.until) && status.until < today) reasons.push(`${candidate} was out until ${status.until}: lapsed, available again`);
+    else if (status && status.available === false) { reasons.push(`skip ${candidate}: unavailable${status.until ? ` until ${status.until}` : ""}${status.reason ? ` (${status.reason})` : ""}`); continue; }
     const cell = cells.get(`${kind}\t${LEDGER_PROVIDER[candidate]}`);
     if (cell && cell.trials >= 5 && cell.successes / cell.trials < 0.2) { reasons.push(`skip ${candidate}: proven bad at ${kind} (${cell.successes}/${cell.trials})`); continue; }
     lane = candidate;

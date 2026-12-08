@@ -34,9 +34,9 @@ export function declaredPaths(body) {
 }
 
 /** Pure: one report row for an issue: the label, lane, model, skills, agents and reasons selectExecutor gives. */
-export function routeIssue(table, issue, laneStatus = {}) {
+export function routeIssue(table, issue, laneStatus = {}, today = null) {
   const paths = declaredPaths(issue.description);
-  const r = selectExecutor(table, { paths, laneStatus });
+  const r = selectExecutor(table, { paths, laneStatus, today });
   return { iid: issue.iid, title: issue.title, paths, routed: !r.gap && !r.pending, ...r };
 }
 
@@ -75,7 +75,7 @@ async function main() {
     for (const issue of JSON.parse(res.text)) seen.set(issue.iid, issue);
   }
   const laneStatus = readLaneStatus();
-  const rows = [...seen.values()].sort((a, b) => a.iid - b.iid).map((i) => routeIssue(table, i, laneStatus));
+  const rows = [...seen.values()].sort((a, b) => a.iid - b.iid).map((i) => routeIssue(table, i, laneStatus, new Date().toISOString().slice(0, 10)));
   for (const r of rows) {
     const what = r.lane ? `${r.lane}; ${r.model ?? "-"}${r.effort ? ` @ ${r.effort}` : ""}; skills ${r.skills?.join(", ") || "none"}; agents ${r.agents?.join(", ") || "none"}` : (r.pending ? "pending" : r.route ?? "");
     console.log(`  #${r.iid} [${r.label ?? "-"}] ${r.kind ?? ""} ${what} — ${r.reasons.at(-1)}`);

@@ -2010,6 +2010,10 @@
         }
       ]
     },
+    "native/macos": {
+      "path": "native/macos",
+      "reads": []
+    },
     "native/shared": {
       "path": "native/shared",
       "reads": [

@@ -123,9 +123,11 @@ function gitLabRulesRun(rules, source) {
   for (const rule of rules) {
     if (!gitLabMap(rule) || Object.keys(rule).some((key) => key !== "if" && key !== "when")) return false;
     if (Object.hasOwn(rule, "if")) {
-      const condition = typeof rule.if === "string" ? sourceCondition.exec(rule.if) : null;
-      if (!condition) return false;
-      if (condition[2] !== source) continue;
+      // One source comparison, or several joined by `||` (review-hub-smoke's rule, #177). Every part must be a
+      // source comparison: `&&`, another variable or a regex match still fails closed.
+      const parts = typeof rule.if === "string" ? rule.if.split("||").map((part) => sourceCondition.exec(part.trim())) : [null];
+      if (parts.some((part) => !part)) return false;
+      if (!parts.some((part) => part[2] === source)) continue;
     }
     return rule.when === undefined || rule.when === "on_success" || rule.when === "always";
   }
@@ -588,6 +590,18 @@ push-only:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push"'
   script: node --test fixtures/gitlab/push.test.mjs
+or-sources:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "merge_request_event"'
+  script: node --test fixtures/gitlab/or-sources.test.mjs
+and-mixed:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_COMMIT_BRANCH == "main"'
+  script: node --test fixtures/gitlab/and-mixed.test.mjs
+or-other-variable:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $FORCE == "1"'
+  script: node --test fixtures/gitlab/or-other-variable.test.mjs
 active:
   before_script:
     - node --test fixtures/gitlab/helper.test.mjs
@@ -607,9 +621,10 @@ active:
   const gitLabReach =
     corpusReach("fixtures/gitlab/only.test.mjs", gitLabCorpus) !== null &&
     corpusReach("fixtures/gitlab/other.test.mjs", gitLabCorpus) !== null &&
+    corpusReach("fixtures/gitlab/or-sources.test.mjs", gitLabCorpus) !== null &&
     invocationsIn(gitLabCorpus).has("fixture:test") &&
     suiteDirsFrom({ commands: fixtureCommands }).includes("scripts/gitlab/test") &&
-    ["variable", "hidden", "disabled", "push", "helper", "echo", "help", "test-help", "argument", "version", "comment", "package-argument"]
+    ["variable", "hidden", "disabled", "push", "and-mixed", "or-other-variable", "helper", "echo", "help", "test-help", "argument", "version", "comment", "package-argument"]
       .every((name) => corpusReach(`fixtures/gitlab/${name}.test.mjs`, gitLabCorpus) === null);
   // Same custody as the runner: inherited repository/index overrides change nothing.
   const overridden = trackedFilesIn(REPO_ROOT, {

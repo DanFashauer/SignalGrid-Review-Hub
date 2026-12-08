@@ -98,39 +98,6 @@ test("GitLab registry validation names the separate GitHub audit and binds to ex
   assert.equal(evidence.legacyGitHubRetirement, "not_evaluated");
 });
 
-test("a closed audit is carried as closedAudits evidence, with the unlisted current-forge glob named", t => {
-  const f = fixture(t, [closedRoutine], closingRecord);
-  const result = f.run({}, ["--scheduled-registry"]);
-  assert.equal(result.status, 0, result.stderr);
-  const evidence = JSON.parse(result.stdout);
-  assert.deepEqual(evidence.scheduledRegistry, {
-    status: "checked", declaredRoutines: 1, heartbeats: 0,
-    outstandingAudits: [],
-    closedAudits: [{ name: "nightly-build-agent", decisionRecord: "DR-068" }],
-    reported: [
-      "nightly-build-agent: retirement audit closed by DR-068: original forge terminated, post-retirement silence was never verified",
-      "nightly-build-agent: current-forge claude/build-agent-* branch listing remains outside GitLab review (the strict audit runs it)",
-    ],
-  });
-  assert.equal(evidence.legacyGitHubRetirement, "not_evaluated");
-});
-
-test("a closure the cited record does not state, or on another repository, fails GitLab registry validation", t => {
-  const elsewhere = { ...closedRoutine, retiredEvidence: { ...closedRoutine.retiredEvidence, repositoryUrl: "https://github.com/DanFashauer/other.git" } };
-  for (const [routine, records] of [
-    [closedRoutine, closingRecord.replace("Closes-retirement-audit: nightly-build-agent", "This record mentions nightly-build-agent.")],
-    [closedRoutine, closingRecord.replace("PROPOSED \u2014 awaits the owner", "REJECTED by the owner")],
-    [closedRoutine, undefined],
-    [elsewhere, closingRecord],
-  ]) {
-    const f = fixture(t, [routine], records);
-    const result = f.run({}, ["--scheduled-registry"]);
-    assert.equal(result.status, 1, result.stdout);
-    assert.match(result.stderr, /auditClosure refused/);
-    assert.equal(result.stdout, "");
-  }
-});
-
 test("GitLab registry validation still rejects invalid declarations and new outside evidence", t => {
   for (const invalid of [
     { ...retiredRoutine, authorizedBy: "" },

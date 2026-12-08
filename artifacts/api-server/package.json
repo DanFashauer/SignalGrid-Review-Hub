@@ -7,7 +7,7 @@
     "dev": "pnpm run build && pnpm run start",
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
-    "test:api": "node --test ./test/audit-response.test.mjs && pnpm run build && node ./test/api.test.mjs",
+    "test:api": "node --test ./test/audit-response.test.mjs ./test/logger-transport.test.mjs && pnpm run build && node ./test/api.test.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:load": "pnpm run build && node ./test/load.test.mjs",
     "test:stress": "pnpm run build && node ./test/load.test.mjs --stress",
@@ -49,6 +49,6 @@
     "esbuild": "0.28.2",
     "esbuild-plugin-pino": "^2.3.3",
     "pino-pretty": "^13.2.0",
-    "thread-stream": "3.1.0"
+    "thread-stream": "4.2.0"
   }
 }

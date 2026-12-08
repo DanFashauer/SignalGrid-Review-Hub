@@ -2,7 +2,10 @@
 // (lib/audit/src/backend.ts) issues, over an in-process `audit_ledger` table
 // seeded from the NDJSON file named by SIGNALGRID_FAKE_PG_SEED (rows in the
 // DB's own column shape, minted by the real appendAuditRecord so every hash is
-// genuine). FAIL-CLOSED: a statement it does not recognise THROWS, so a code
+// genuine). It also answers the three statements PostgresSessionStore issues to
+// create the table, check its columns and INSERT a started session (the rows are
+// kept in `sessions` and read by nothing yet), so a test can start a session on the
+// durable server and read the audit row that start wrote. FAIL-CLOSED: a statement it does not recognise THROWS, so a code
 // path this fake was never taught can never pass silently as an empty result.
 //
 // Test knobs for the whole-chain walk's keyset page (`WHERE seq > $1`), all optional:
@@ -20,6 +23,8 @@ const table = readFileSync(seedPath, "utf8").split("\n").filter(Boolean).map((li
 const pageDelayMs = Number(process.env.SIGNALGRID_FAKE_PG_PAGE_DELAY_MS ?? 0);
 const readLog = process.env.SIGNALGRID_FAKE_PG_READ_LOG;
 const failAfterSeq = process.env.SIGNALGRID_FAKE_PG_FAIL_AFTER_SEQ;
+const sessions = [];
+const SESSION_COLUMNS = ["id", "tenant_id", "identity_ref", "device_ref", "workflow_key", "status", "outcome", "decision_id", "created_at", "last_seen_at", "expires_at"];
 const tenantDelayMs = Number(process.env.SIGNALGRID_FAKE_PG_TENANT_DELAY_MS ?? 0);
 
 const norm = (sql) => sql.replace(/\s+/g, " ").trim();
@@ -35,6 +40,9 @@ async function query(sqlIn, params = []) {
     return result(table.filter((r) => Number(r.seq) > after).slice(0, limit));
   }
   if (sql.startsWith("CREATE TABLE IF NOT EXISTS public.audit_ledger")) return result([]);
+  if (sql.startsWith("CREATE TABLE IF NOT EXISTS public.sessions")) return result([]);
+  if (sql.includes("FROM information_schema.columns") && sql.includes("table_name = 'sessions'")) return result(SESSION_COLUMNS.map((column_name) => ({ column_name })));
+  if (sql.startsWith("INSERT INTO public.sessions")) { sessions.push(params); return result([]); }
   if (sql === "SELECT 1") return result([{ "?column?": 1 }]);
   if (sql.includes("FROM information_schema.columns") && sql.includes("column_name = 'tenant_id'")) return result([{ "?column?": 1 }]);
   if (sql.startsWith("SELECT has_table_privilege('public.audit_ledger', 'SELECT')")) return result([{ ok: true, forbidden: false }]);

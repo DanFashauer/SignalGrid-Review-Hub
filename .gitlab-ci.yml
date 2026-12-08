@@ -33,6 +33,7 @@ review-hub-smoke:
     - node --test scripts/mac/local-brain/test/forge.test.mjs
     - node scripts/lib/forge.mjs --self-test
     - node --test scripts/mac/local-brain/test/build-tick-forge.test.mjs
+    - node --test scripts/mac/local-brain/test/webauthn-admin-step-up-retired.test.mjs
     - node --test scripts/mac/local-brain/test/validate-sim-native-setup.test.mjs scripts/mac/local-brain/test/validate-sim-redis.test.mjs
     - node scripts/check-gitlab-review-context.mjs --self-test
     - node scripts/check-ci-liveness.mjs --self-test
@@ -87,6 +88,30 @@ review-hub-redis-proof:
     - redis-server --version
     - pnpm install --frozen-lockfile
     - pnpm --filter @workspace/scripts run proof:redis-stores
+
+review-hub-preflight-self-tests:
+  # Every preflight --self-test step (#132's runner). The MR pipeline ran none of them, so a change that broke a
+  # text-pinned self-test merged green. Exit 0 without the step's pass line fails. Skips are named in the log.
+  # About 16 minutes on the Mac natively and 35 in the VM (157 steps, 2026-12-06); 50-minute idle wait + run.
+  image: node:22-bookworm
+  tags: [mac-vm]
+  stage: test
+  timeout: 95 minutes
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  before_script:
+    # The deny-list hook reads its input with jq and DENIES everything without it (by design), so the skill
+    # instruction conflicts self-test needs jq; node:22-bookworm does not ship it.
+    # PID 1 in the runner's VM is `sleep`, which never reaps orphans, so a killed child stays a zombie and the
+    # entry-guard real-signal cases read it as alive (job 18702200960). tini -s adopts and reaps them.
+    - apt-get update -qq && apt-get install -y -qq jq tini
+    - corepack enable pnpm
+    - pnpm install --frozen-lockfile
+  script:
+    - tini -s -- node scripts/run-preflight-self-tests.mjs
 
 Daily mutation sweep:
   image: node:22-bookworm

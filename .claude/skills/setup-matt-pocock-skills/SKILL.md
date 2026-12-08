@@ -103,7 +103,7 @@ Include the `### Triage labels` sub-block, and write `docs/agents/triage-labels.
 
 Then write the docs files using the seed templates in this skill folder as a starting point:
 
-- [issue-tracker-github.md](./issue-tracker-github.md): GitHub issue tracker
+- GitHub issue tracker: archived with the GitHub-era state at `docs/archive/github-era/skills/setup-matt-pocock-skills/issue-tracker-github.md`; this project's forge is GitLab, so use the GitLab seed below
 - [issue-tracker-gitlab.md](./issue-tracker-gitlab.md): GitLab issue tracker
 - [issue-tracker-local.md](./issue-tracker-local.md): local-markdown issue tracker
 - [triage-labels.md](./triage-labels.md): label mapping (only if `triage` is installed)

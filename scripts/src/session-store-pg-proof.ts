@@ -110,6 +110,57 @@ async function main() {
   check("race: the losing refresh did not move expires_at",
     raced.rows[0] && new Date(raced.rows[0].expires_at).getTime() === T0 + 900 * 1000);
 
+  // ── WHY the session was gated is durable (#156, child of #47) ───────────────
+  // reasonCodes and evidenceSnapshotId survive a fresh instance; a row written
+  // without them (NULL columns, as every pre-v4 row is) reads back with both
+  // fields ABSENT, never as "" or []; an unreadable stored list is reported as
+  // absent rather than invented.
+  await store.start({ ...mk("sess_pg_why", "tenant_northwind", 900), reasonCodes: ["DEVICE_COMPLIANT", "BADGE_PRESENT"], evidenceSnapshotId: "snap_pg_why" });
+  const whyStore = new PostgresSessionStore(url!);
+  const why = await whyStore.get("tenant_northwind", "sess_pg_why", T0 + 1000).catch(() => null);
+  await whyStore.close?.();
+  check("reasonCodes are durable: a fresh instance reads them back exactly (#156)",
+    JSON.stringify(why?.reasonCodes) === JSON.stringify(["DEVICE_COMPLIANT", "BADGE_PRESENT"]));
+  check("evidenceSnapshotId is durable: a fresh instance reads it back (#156)", why?.evidenceSnapshotId === "snap_pg_why");
+  await store.start(mk("sess_pg_old", "tenant_northwind", 900));
+  const old = await store.get("tenant_northwind", "sess_pg_old", T0 + 1000);
+  check("a session started without them reads back with both fields ABSENT (#156)",
+    !!old && !("reasonCodes" in old) && !("evidenceSnapshotId" in old));
+  const storedOld = await admin.query("SELECT * FROM sessions WHERE id = 'sess_pg_old'").catch(() => ({ rows: [] as any[] }));
+  check("…stored as SQL NULL, not as an empty string or empty list (#156)",
+    storedOld.rows[0] !== undefined && storedOld.rows[0].reason_codes === null && storedOld.rows[0].evidence_snapshot_id === null);
+  const plantedOk = await admin.query(
+    `INSERT INTO sessions (id, tenant_id, identity_ref, device_ref, workflow_key, status, outcome, decision_id, created_at, last_seen_at, expires_at, reason_codes)
+     VALUES ('sess_pg_badcodes','tenant_northwind','nurse.compliant','ipad-ward-01','clinical-session','active','allow','dec_test',$1,$1,$2,'{"not":"a list"}'::jsonb)`,
+    [iso(T0), iso(T0 + 900_000)],
+  ).then(() => true, () => false);
+  const bad = plantedOk ? await store.get("tenant_northwind", "sess_pg_badcodes", T0 + 1000) : null;
+  check("a stored reason_codes that is not a list of strings reads back ABSENT, not coerced (#156)",
+    plantedOk && !!bad && !("reasonCodes" in bad));
+
+  // ── UPGRADE: a pre-v4 sessions table gains the columns; its rows read absent ─
+  // The inline bootstrap (admin credential, no migration run) meets a table in
+  // the OLD shape: it must add the nullable columns rather than refuse forever,
+  // and the old row must read back with the fields absent.
+  await admin.query("DROP TABLE IF EXISTS sessions");
+  await admin.query(`CREATE TABLE sessions (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, identity_ref TEXT NOT NULL, device_ref TEXT NOT NULL,
+    workflow_key TEXT NOT NULL, status TEXT NOT NULL, outcome TEXT NOT NULL, decision_id TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL, last_seen_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL)`);
+  await admin.query(
+    `INSERT INTO sessions VALUES ('sess_pg_v3','tenant_northwind','nurse.compliant','ipad-ward-01','clinical-session','active','allow','dec_test',$1,$1,$2)`,
+    [iso(T0), iso(T0 + 900_000)],
+  );
+  const upgraded = new PostgresSessionStore(url!);
+  const v3 = await upgraded.get("tenant_northwind", "sess_pg_v3", T0 + 1000).catch(() => null);
+  check("upgrade: a pre-v4 row reads back active with both fields absent (#156)",
+    v3?.status === "active" && !("reasonCodes" in v3) && !("evidenceSnapshotId" in v3));
+  await upgraded.start({ ...mk("sess_pg_v4", "tenant_northwind", 900), reasonCodes: ["X"], evidenceSnapshotId: "snap_v4" }).catch(() => {});
+  const v4 = await upgraded.get("tenant_northwind", "sess_pg_v4", T0 + 1000).catch(() => null);
+  check("upgrade: the upgraded table stores the new fields (#156)",
+    JSON.stringify(v4?.reasonCodes) === JSON.stringify(["X"]) && v4?.evidenceSnapshotId === "snap_v4");
+  await upgraded.close?.();
+
   // ── CONCURRENCY: N parallel starts all persist ──────────────────────────────
   await admin.query("TRUNCATE sessions");
   const N = 20;

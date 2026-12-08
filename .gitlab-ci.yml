@@ -107,6 +107,7 @@ review-hub-postgres-proof:
   allow_failure: false
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes: [pnpm-lock.yaml, pnpm-workspace.yaml, "lib/persistence/**/*", "lib/audit/**/*", "artifacts/api-server/**/*", "scripts/src/*-pg-proof.ts", scripts/src/backup-restore-proof.ts, scripts/src/backup-cli.ts, scripts/src/db-role-split-proof.ts, .gitlab-ci.yml]
   variables:
     DATABASE_URL: postgres://sg:sg@localhost:5432/signalgrid
     PGPASSWORD: sg

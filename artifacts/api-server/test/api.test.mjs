@@ -2268,6 +2268,7 @@ async function run() {
     let server7d;
     let server7e;
     let server7f;
+    let server7g;
     try {
       // Mint the seed with the ONE implementation of the chain (@workspace/audit's
       // appendAuditRecord over its in-memory backend), bundled on the fly so this
@@ -2498,8 +2499,43 @@ async function run() {
         JSON.stringify(startRow?.ledgerRecord?.meta?.reasonCodes) === JSON.stringify(startedFBody.decision.reasonCodes) &&
         typeof startedFBody?.decision?.evidenceSnapshotId === "string" &&
         startRow?.ledgerRecord?.meta?.evidenceSnapshotId === startedFBody.decision.evidenceSnapshotId);
+      // SESSION START SAVES ITS GATING DECISION (#155): on the durable server the
+      // session's decisionId must resolve at GET /v1/decisions/:id and /evidence in its
+      // own tenant (the real-Postgres twin lives in proof:decision-store-pg).
+      const decF = await fetch(`http://localhost:${PORT7F}/api/v1/decisions/${startedFBody?.session?.decisionId}`, {
+        headers: { authorization: `Bearer ${KEYS.operator}` },
+      });
+      const decFBody = await decF.json().catch(() => null);
+      const evF = await fetch(`http://localhost:${PORT7F}/api/v1/decisions/${startedFBody?.session?.decisionId}/evidence`, {
+        headers: { authorization: `Bearer ${KEYS.operator}` },
+      });
+      const evFBody = await evF.json().catch(() => null);
+      check("session start (durable): the gating decision and its evidence are saved and readable (#155)",
+        decF.status === 200 && decFBody?.decision?.id === startedFBody?.session?.decisionId &&
+        evF.status === 200 && evFBody?.verified === true);
       server7f.kill("SIGTERM");
       server7f = undefined;
+
+      // FAIL-CLOSED (#155): when the durable decision store cannot be written, the
+      // session start FAILS — no session is handed out and no session.start row is
+      // appended for a gate whose decision was never recorded.
+      const PORT7G = await freePort();
+      const bootedG = await bootFakePg(PORT7G, seed, { SIGNALGRID_FAKE_PG_FAIL_DECISION_WRITE: "1" });
+      server7g = bootedG.child;
+      const startedG = await fetch(`http://localhost:${PORT7G}/api/v1/sessions/start`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+        body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session", ttlSeconds: 600 }),
+      });
+      const startedGBody = await startedG.json().catch(() => null);
+      const auditG = await getAudit(PORT7G);
+      const auditGBody = await auditG.json().catch(() => null);
+      check("session start (durable, unwritable decision store): the start FAILS and hands out no session (#155)",
+        bootedG.up === true && startedG.status >= 500 && startedGBody?.session === undefined);
+      check("session start (durable, unwritable decision store): no session.start audit row is appended (#155)",
+        auditG.status === 200 && !(auditGBody?.events ?? []).some((e) => e.type === "session.start"));
+      server7g.kill("SIGTERM");
+      server7g = undefined;
     } finally {
       server7a?.kill("SIGTERM");
       server7b?.kill("SIGTERM");
@@ -2507,6 +2543,7 @@ async function run() {
       server7d?.kill("SIGTERM");
       server7e?.kill("SIGTERM");
       server7f?.kill("SIGTERM");
+      server7g?.kill("SIGTERM");
       await rm(work, { recursive: true, force: true });
     }
   }

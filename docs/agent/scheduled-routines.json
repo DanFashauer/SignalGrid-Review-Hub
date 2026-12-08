@@ -57,7 +57,12 @@
    "retiredEvidence": {
     "repositoryUrl": "https://github.com/DanFashauer/SignalGrid-Review-Hub.git",
     "branchGlob": "claude/build-agent-*",
-    "reason": "its write scope was claude/build-agent-* branches only, so a fire after retirement can show nowhere else"
+    "reason": "its write scope was claude/build-agent-* branches only, so a fire after retirement can show nowhere else",
+    "auditClosure": {
+     "reason": "forge-terminated",
+     "decisionRecord": "DR-068",
+     "closedOn": "2026-12-04"
+    }
    }
   },
   {

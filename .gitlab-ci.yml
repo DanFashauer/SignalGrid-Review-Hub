@@ -2,6 +2,12 @@
 # brain's Mac runs each job inside an amd64 Linux VM, only while the brain is idle. The tag keeps GitLab's hosted
 # runners (and their compute minutes) out of these jobs; the pipeline is still the real merge request pipeline.
 workflow:
+  # A newer push to the same MR cancels the older pipeline, but only while every job still running in it is
+  # `interruptible: true` (the three MR jobs below). On the single Mac runner a superseded head otherwise holds
+  # the queue for 35-80 minutes before its result is thrown away (!109 and !110 were cancelled by hand, 2026-12-07).
+  # The scheduled mutation sweep is not interruptible and is never cancelled by this.
+  auto_cancel:
+    on_new_commit: interruptible
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_PIPELINE_SOURCE == "web"'
@@ -18,9 +24,12 @@ review-hub-smoke:
   # 50 minutes, because a brain build runs 20-40 minutes and the queue refills (job 18697176058 starved behind
   # #135), so each Mac job's limit is 50 + its own run. One retry covers a runner restart or a wait that ran out.
   timeout: 80 minutes
+  interruptible: true
   retry:
     max: 1
-    when: [runner_system_failure, stuck_or_timeout_failure]
+    # script_failure too: one rerun absorbs a VM-load flake (gitlab-review-context.test.mjs, job 18761612012, a
+    # test the MR never touched). A real failure fails both runs.
+    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_PIPELINE_SOURCE == "web"'
   script:
@@ -45,6 +54,7 @@ review-hub-validation:
   tags: [mac-vm]
   stage: test
   timeout: 95 minutes  # 50-minute idle wait + the run; see review-hub-smoke
+  interruptible: true
   retry:
     max: 1
     when: [runner_system_failure, stuck_or_timeout_failure]
@@ -74,6 +84,7 @@ review-hub-preflight-self-tests:
   tags: [mac-vm]
   stage: test
   timeout: 95 minutes
+  interruptible: true
   retry:
     max: 1
     when: [runner_system_failure, stuck_or_timeout_failure]

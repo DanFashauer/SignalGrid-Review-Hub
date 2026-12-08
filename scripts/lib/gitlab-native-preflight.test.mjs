@@ -17,7 +17,12 @@ const historical = {
   retiredEvidence: { repositoryUrl: "https://github.com/DanFashauer/SignalGrid-Review-Hub.git", branchGlob: "claude/build-agent-*" },
 };
 
-function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSync("ran-local", "1")',
+const closedRoutine = { ...historical, retiredEvidence: { ...historical.retiredEvidence,
+  auditClosure: { reason: "forge-terminated", decisionRecord: "DR-068", closedOn: "2026-12-04" } } };
+const closingRecord = "# Decision records\n\n## DR-068 \u2014 close the audit (PROPOSED)\n\n**Status: PROPOSED \u2014 awaits the owner.**\n\n"
+  + "Closes-retirement-audit: nightly-build-agent\n";
+
+function fixture(t, { sourceOverride, decisionRecords, stepBody = 'require("node:fs").writeFileSync("ran-local", "1")',
   breadthProof = true, mainlineObservers = false, unclassifiedWorkflow = false, protectedMainline = false } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "gitlab-native-preflight-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -72,6 +77,7 @@ function fixture(t, { sourceOverride, stepBody = 'require("node:fs").writeFileSy
   writeFileSync(join(dir, "docs/agent/scheduled-routines.json"), JSON.stringify({
     transcribedFrom: "Fixture", routines: [sourceOverride ?? historical],
   }));
+  if (decisionRecords) writeFileSync(join(dir, "docs/DECISION_RECORDS.md"), decisionRecords);
   const git = (...args) => scratchGitOk(dir, args);
   git("init", "-q");
   git("add", ".");
@@ -218,6 +224,17 @@ test("exact hosted and local evidence executes the actual plan and breadth while
   assert.ok(f.localRan());
   assert.ok(f.breadthRan());
   assert.doesNotMatch(stdout, /Preflight PASSED/);
+});
+
+test("a closed audit reads closed-unverified with its record, never resolved", t => {
+  const f = fixture(t, { sourceOverride: closedRoutine, decisionRecords: closingRecord });
+  const { outcome } = f.run();
+  assert.equal(outcome.status, "review_checks_completed", JSON.stringify(outcome));
+  assert.equal(outcome.legacyGitHubRetirement, "closed-unverified (DR-068)");
+  assert.doesNotMatch(JSON.stringify(outcome), /"resolved"/);
+  assert.equal(outcome.authority, false);
+  assert.deepEqual(outcome.evidence.scheduledRegistry.outstandingAudits, []);
+  assert.deepEqual(outcome.evidence.scheduledRegistry.closedAudits, [{ name: "nightly-build-agent", decisionRecord: "DR-068" }]);
 });
 
 test("a retained hosted capture qualifies the same owned plan and breadth without implying a route result", t => {

@@ -27,7 +27,9 @@ review-hub-smoke:
   interruptible: true
   retry:
     max: 1
-    when: [runner_system_failure, stuck_or_timeout_failure]
+    # script_failure too: one rerun absorbs a VM-load flake (gitlab-review-context.test.mjs, job 18761612012, a
+    # test the MR never touched). A real failure fails both runs.
+    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_PIPELINE_SOURCE == "web"'
   script:
@@ -52,12 +54,6 @@ review-hub-validation:
   stage: test
   timeout: 95 minutes  # 50-minute idle wait + the run; see review-hub-smoke
   interruptible: true
-  cache:
-    # pnpm store in the project dir (the only place the runner caches), keyed on the lockfile. Optimisation only: a
-    # miss, or a runner with no cache backend, falls back to the normal frozen-lockfile install below.
-    key:
-      files: [pnpm-lock.yaml]
-    paths: [.pnpm-store]
   retry:
     max: 1
     when: [runner_system_failure, stuck_or_timeout_failure]
@@ -66,12 +62,11 @@ review-hub-validation:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   variables:
     GIT_DEPTH: "0"
-    npm_config_store_dir: "$CI_PROJECT_DIR/.pnpm-store"
   before_script:
     - corepack enable pnpm
   script:
     - node scripts/check-gitlab-review-context.mjs --scheduled-registry
-    - pnpm install --frozen-lockfile --prefer-offline
+    - pnpm install --frozen-lockfile
     - node scripts/check-local-build-regressions.mjs --changed --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA"
     - pnpm run typecheck
     - PORT=3000 BASE_PATH=/ pnpm run build
@@ -89,19 +84,11 @@ review-hub-preflight-self-tests:
   stage: test
   timeout: 95 minutes
   interruptible: true
-  cache:
-    # pnpm store in the project dir (the only place the runner caches), keyed on the lockfile. Optimisation only: a
-    # miss, or a runner with no cache backend, falls back to the normal frozen-lockfile install below.
-    key:
-      files: [pnpm-lock.yaml]
-    paths: [.pnpm-store]
   retry:
     max: 1
     when: [runner_system_failure, stuck_or_timeout_failure]
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-  variables:
-    npm_config_store_dir: "$CI_PROJECT_DIR/.pnpm-store"
   before_script:
     # The deny-list hook reads its input with jq and DENIES everything without it (by design), so the skill
     # instruction conflicts self-test needs jq; node:22-bookworm does not ship it.
@@ -109,7 +96,7 @@ review-hub-preflight-self-tests:
     # entry-guard real-signal cases read it as alive (job 18702200960). tini -s adopts and reaps them.
     - apt-get update -qq && apt-get install -y -qq jq tini
     - corepack enable pnpm
-    - pnpm install --frozen-lockfile --prefer-offline
+    - pnpm install --frozen-lockfile
   script:
     - tini -s -- node scripts/run-preflight-self-tests.mjs
 

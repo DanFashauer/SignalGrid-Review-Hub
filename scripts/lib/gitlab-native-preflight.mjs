@@ -19,8 +19,19 @@ const legacyArguments = new Set(["--quick", "--slice", "--slice-record", "--slic
   "--slices", "--jobs-result", "--list-steps"]);
 let active = null;
 
+/** "unresolved" until a decision record closes the audit; then "closed-unverified (DR-nnn)" — closed by a
+ *  proposed record that takes effect only by the owner's merge, because the original repository could not be
+ *  reached; never "resolved": post-retirement silence was not verified. */
+function legacyRetirementState(evidence) {
+  const closed = evidence?.scheduledRegistry?.closedAudits;
+  if (Array.isArray(closed) && closed.length === 1 && /^DR-\d{3}$/.test(closed[0]?.decisionRecord ?? "")) {
+    return `closed-unverified (${closed[0].decisionRecord})`;
+  }
+  return "unresolved";
+}
+
 function report(status, reasonCode, evidence = null) {
-  return { schema: nativeSchema, status, reasonCode, evidence, legacyGitHubRetirement: "unresolved",
+  return { schema: nativeSchema, status, reasonCode, evidence, legacyGitHubRetirement: legacyRetirementState(evidence),
     evidenceOnly: true, authority: false };
 }
 

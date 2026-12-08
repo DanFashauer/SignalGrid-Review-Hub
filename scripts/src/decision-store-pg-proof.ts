@@ -19,6 +19,10 @@
 import { SignalGridCore, verifySnapshot } from "@workspace/signalgrid-core";
 import { PostgresDecisionStore, setDecisionStore } from "@workspace/persistence";
 import { requireDisposableCluster } from "./lib/db-guard";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:net";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -180,6 +184,31 @@ async function main() {
   check("write-once: tenant B still cannot read tenant A's decision",
     (await store.getDecision("tenant_atlas", first.decision.id)) === null);
 
+  // ── 8. SESSION START SAVES ITS GATING DECISION (#155, child of #47) ─────────
+  // POST /v1/decisions/evaluate saves the decision and its evidence snapshot when
+  // a durable store is configured; POST /v1/sessions/start evaluated and saved
+  // neither, so on a durable deployment the decisionId a session carries 404'd at
+  // GET /v1/decisions/:id and /evidence. The REAL api-server (built here, so this
+  // proof never runs a stale bundle) is booted against this database.
+  await admin.query("TRUNCATE decisions, evidence_snapshots");
+  // The server also appends a session.start ledger row. proof:audit-ledger-pg runs
+  // first in CI and leaves audit_ledger in a pre-v3 shape on purpose (its readiness
+  // negative drops tenant_id), so the ledger is dropped here and the server's own
+  // backend recreates it whole: this section tests the decision save, not that
+  // leftover. The cluster is disposable (requireDisposableCluster above).
+  await admin.query("DROP TABLE IF EXISTS audit_ledger");
+  const sessionStart = await sessionStartGatingDecisionResolves(url!);
+  check("session start (durable): the server boots against real Postgres and starts a session (#155)", sessionStart.started);
+  check("session start (durable): its decisionId resolves at GET /v1/decisions/:id in the same tenant (#155)", sessionStart.decisionResolves);
+  check("session start (durable): its evidence resolves at /evidence and verifies true (#155)", sessionStart.evidenceVerified);
+  check("session start (durable): the saved decision is the one the session reports (outcome, reasons, snapshot id) (#155)", sessionStart.sameDecision);
+  check("session start (durable): another tenant gets 404 for that decision and its evidence (#155)", sessionStart.crossTenant404);
+  const persistedRow = sessionStart.decisionId
+    ? (await admin.query("SELECT tenant_id FROM decisions WHERE id = $1", [sessionStart.decisionId])).rows[0]
+    : undefined;
+  check("session start (durable): the decision row is in the database under the session's tenant (#155)",
+    persistedRow?.tenant_id === tenantId);
+
   await admin.query("DROP TABLE IF EXISTS decisions");
   await admin.query("DROP TABLE IF EXISTS evidence_snapshots");
   await admin.end();
@@ -194,6 +223,64 @@ async function main() {
     process.exit(1);
   }
   console.log("Durable decision + evidence store verified on real Postgres — save/get/list, tenant isolation, tamper-evident snapshots, durability, concurrency.");
+}
+
+// Boot the built api-server against `dbUrl`, start a session as northwind's
+// operator, and read its gating decision back over HTTP in both tenants.
+async function sessionStartGatingDecisionResolves(dbUrl: string) {
+  const out = { started: false, decisionResolves: false, evidenceVerified: false, sameDecision: false, crossTenant404: false, decisionId: "" };
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  const build = spawnSync("pnpm", ["--filter", "@workspace/api-server", "run", "build"], { cwd: repoRoot, stdio: ["ignore", "ignore", "inherit"] });
+  if (build.status !== 0) { console.error("session start (durable): api-server build failed"); return out; }
+  const port = await new Promise<number>((done, fail) => {
+    const srv = createServer();
+    srv.once("error", fail);
+    srv.listen(0, "127.0.0.1", () => { const p = (srv.address() as { port: number }).port; srv.close(() => done(p)); });
+  });
+  const base = `http://127.0.0.1:${port}/api`;
+  const server = spawn(process.execPath, [resolve(repoRoot, "artifacts/api-server/dist/index.mjs")], {
+    env: { PATH: process.env.PATH ?? "", PORT: String(port), NODE_ENV: "production", LOG_LEVEL: "silent", DATABASE_URL: dbUrl },
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  const closed = new Promise<void>((done) => server.once("close", () => done()));
+  try {
+    const t0 = Date.now();
+    let up = false;
+    while (Date.now() - t0 < 20_000 && server.exitCode === null) {
+      try { if ((await fetch(`${base}/healthz`)).ok) { up = true; break; } } catch { /* not up yet */ }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (!up) return out;
+    const auth = (t: string) => ({ authorization: `Bearer ${t}`, "content-type": "application/json" });
+    const OPERATOR = "sgk_demo_northwind_operator";
+    const ATLAS = "sgk_demo_atlas_owner";
+    const started = await fetch(`${base}/v1/sessions/start`, {
+      method: "POST", headers: auth(OPERATOR),
+      body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session", ttlSeconds: 600 }),
+    });
+    const body = (await started.json().catch(() => null)) as any;
+    const decisionId: string = body?.session?.decisionId ?? "";
+    out.decisionId = decisionId;
+    out.started = started.status === 200 && typeof body?.session?.id === "string" && decisionId !== "";
+    if (!out.started) return out;
+    const dec = await fetch(`${base}/v1/decisions/${decisionId}`, { headers: auth(OPERATOR) });
+    const decBody = (await dec.json().catch(() => null)) as any;
+    out.decisionResolves = dec.status === 200 && decBody?.decision?.id === decisionId;
+    out.sameDecision = out.decisionResolves &&
+      decBody.decision.outcome === body.decision?.outcome &&
+      JSON.stringify(decBody.decision.reasonCodes) === JSON.stringify(body.decision?.reasonCodes) &&
+      decBody.decision.evidenceSnapshotId === body.decision?.evidenceSnapshotId;
+    const ev = await fetch(`${base}/v1/decisions/${decisionId}/evidence`, { headers: auth(OPERATOR) });
+    const evBody = (await ev.json().catch(() => null)) as any;
+    out.evidenceVerified = ev.status === 200 && evBody?.verified === true && evBody?.evidence?.decisionId === decisionId;
+    const crossDec = await fetch(`${base}/v1/decisions/${decisionId}`, { headers: auth(ATLAS) });
+    const crossEv = await fetch(`${base}/v1/decisions/${decisionId}/evidence`, { headers: auth(ATLAS) });
+    out.crossTenant404 = crossDec.status === 404 && crossEv.status === 404;
+    return out;
+  } finally {
+    server.kill("SIGTERM");
+    await closed;
+  }
 }
 
 main().catch((err) => { console.error(err); process.exit(1); });

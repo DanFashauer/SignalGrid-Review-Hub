@@ -83,6 +83,49 @@ const REGISTRY = "docs/agent/scheduled-routines.json";
 const HEARTBEATS_DIR = "artifacts/agent-heartbeats";
 const ROSTER = "docs/agent/org-roster.json";
 const OUTSIDE_GITLAB_REVIEW = Symbol("original GitHub retirement audit");
+const DECISION_RECORDS = "docs/DECISION_RECORDS.md";
+
+/** The one repository a retired lane's historical evidence, and so a retirement-audit closure, may name: the
+ *  project's original GitHub repository. A closure is bound to this exact repository, never to a host —
+ *  any other repository, on github.com or elsewhere, must be audited, not closed. Widening it is a reviewed
+ *  code change, not a registry edit. */
+const HISTORICAL_GITHUB_REPOSITORY = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)DanFashauer\/SignalGrid-Review-Hub(?:\.git)?$/i;
+const CLOSURE_KEYS = ["reason", "decisionRecord", "closedOn"];
+const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+/** Findings that stop `retiredEvidence.auditClosure` from being accepted; empty means it stands.
+ *  The closure cites a decision record stating that the evidence repository could not be reached, so the audit
+ *  it replaces cannot be performed. The record is a proposal that takes effect only by the owner's merge; this
+ *  gate reads the merged tree and never treats a closure as evidence of silence. */
+function auditClosureProblems(name, r, retiredAt, readFile) {
+  const c = r.retiredEvidence.auditClosure;
+  const bad = [];
+  const why = (m) => bad.push(`${name}: retiredEvidence.auditClosure refused — ${m}`);
+  if (c === null || typeof c !== "object" || Array.isArray(c)) { why("it must be an object {reason, decisionRecord, closedOn}"); return bad; }
+  const extra = Object.keys(c).filter((k) => !CLOSURE_KEYS.includes(k));
+  if (extra.length) why(`unknown field(s) ${extra.join(", ")}`);
+  if (c.reason !== "forge-terminated") why('reason must be exactly "forge-terminated"');
+  // Round-tripping is the format check and the calendar check at once: 2026-02-31 and 2026-12-04T00:00Z both fail it.
+  const closedOn = Date.parse(c.closedOn);
+  if (!Number.isFinite(closedOn) || utcDay(closedOn) !== c.closedOn) why("closedOn must be a real YYYY-MM-DD date");
+  else if (c.closedOn > utcDay(Date.now())) why(`closedOn ${c.closedOn} is in the future`);
+  else if (!Number.isFinite(retiredAt) || c.closedOn < utcDay(retiredAt)) why(`closedOn ${c.closedOn} must be on or after the row's retiredAt — an audit cannot be closed before the retirement it audits`);
+  const url = r.retiredEvidence.repositoryUrl;
+  if (typeof url !== "string" || HISTORICAL_GITHUB_REPOSITORY.exec(url)?.[0] !== url) why("retiredEvidence.repositoryUrl must name the original GitHub DanFashauer/SignalGrid-Review-Hub repository — evidence on any other repository, GitLab and the rest of github.com included, must be audited, not closed");
+  if (!/^DR-\d{3}$/.test(c.decisionRecord ?? "")) { why("decisionRecord must name a record like DR-068"); return bad; }
+  let text;
+  try { text = readFile(DECISION_RECORDS); } catch (e) { why(`could not read ${DECISION_RECORDS} (${e.message}) — a closure whose record cannot be read is not cited`); return bad; }
+  const record = String(text).split(/\n## (?=DR-\d+)/).slice(1).find((chunk) => chunk.startsWith(`${c.decisionRecord} `) || chunk.startsWith(`${c.decisionRecord}\u2014`));
+  if (!record) { why(`${c.decisionRecord} is not a record in ${DECISION_RECORDS}`); return bad; }
+  const lines = record.split(/\r?\n/);
+  // A mention is not a decision: the record must carry this exact line for this routine.
+  if (!lines.includes(`Closes-retirement-audit: ${name}`)) why(`${c.decisionRecord} carries no line "Closes-retirement-audit: ${name}", so it does not close this routine's audit`);
+  // No "accepted" status is demanded: a proposed record is accepted by the owner's merge of the tree this gate reads.
+  const status = lines.find((line) => line.startsWith("**Status"));
+  if (status === undefined) why(`${c.decisionRecord} has no **Status line, so it cannot be read as still standing`);
+  else if (/rejected|struck|superseded/i.test(status)) why(`${c.decisionRecord} is marked rejected, struck or superseded in its status line`);
+  return bad;
+}
 
 /** A heartbeat may run a few minutes ahead of this clock (two hosts); further is a broken clock. */
 const FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -151,14 +194,16 @@ export function parseInstaller(text) {
   };
 }
 
-export function auditScheduledRoutines(registry, heartbeats, rosterText, listHeads = listRetiredHeads, readInstaller = defaultReadInstaller) {
+export function auditScheduledRoutines(registry, heartbeats, rosterText, listHeads = listRetiredHeads, readInstaller = defaultReadInstaller, listForgeHeads = listCurrentForgeHeads) {
   const fatal = [];
   const reported = [];
   // The fatal findings whose ONLY cause is the wall clock passing a bound on another lane's routine
   // (30 days awaiting, 168h never fired). scopeClockFindings() reports them on a pull request.
   const clockFatal = [];
+  // Retirement audits closed by a decision record (original repository unreachable), never verified silent.
+  const closedAudits = [];
   const routines = registry?.routines;
-  if (!Array.isArray(routines)) return { fatal: [`${REGISTRY} carries no routines array`], reported, clockFatal };
+  if (!Array.isArray(routines)) return { fatal: [`${REGISTRY} carries no routines array`], reported, clockFatal, closedAudits };
   if (!registry.transcribedFrom) {
     fatal.push("the registry does not record when it was transcribed from the live scheduler — an undated transcription is a guess");
   }
@@ -199,7 +244,32 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
       // cannot answer is fatal: "could not look" is not "nothing there".
       if (r.heartbeatPath === null) {
         const glob = r.retiredEvidence?.branchGlob;
-        if (!glob) {
+        if (r.retiredEvidence?.auditClosure !== undefined) {
+          // Closed by decision record: the original repository cannot be listed, so listHeads is NOT consulted,
+          // valid or not — an invalid closure is fatal, never a fallback to "could not look".
+          const problems = auditClosureProblems(name, r, retiredAt, readInstaller);
+          if (!glob) problems.push(`${name}: retired with a null heartbeat and no retiredEvidence.branchGlob — a closure does not remove the need to name the evidence the audit would have read`);
+          if (problems.length) fatal.push(...problems);
+          else {
+            // The disabled account trigger could be re-enabled and would then write this glob to the CURRENT
+            // forge, so a closed audit still lists it there, and could-not-look stays fatal.
+            let heads = null;
+            try {
+              const listed = listForgeHeads(glob, r.retiredEvidence.repositoryUrl, name);
+              if (listed !== OUTSIDE_GITLAB_REVIEW && !Array.isArray(listed)) throw new Error("invalid branch listing");
+              heads = listed;
+            } catch (e) {
+              fatal.push(`${name}: could not list current-forge heads for ${glob} (${e.message}) — a closed retirement audit still refuses to call the lane silent on the live forge when it could not look`);
+            }
+            if (Array.isArray(heads) && heads.length > 0) {
+              fatal.push(`${name}: retirement audit closed, but the current forge carries ${heads.length} head(s) matching ${glob}: ${heads.join(", ")} — either the retired trigger fired again or the namespace was reused; delete them or un-retire the row`);
+            } else if (heads !== null) {
+              const dr = r.retiredEvidence.auditClosure.decisionRecord;
+              closedAudits.push({ name, decisionRecord: dr });
+              reported.push(`${name}: retirement audit closed by ${dr}: original forge terminated, post-retirement silence was never verified`);
+            }
+          }
+        } else if (!glob) {
           fatal.push(`${name}: retired with a null heartbeat and no retiredEvidence.branchGlob — with no heartbeat, the branches its write scope names are the only place a post-retirement fire could show, and this row names none`);
         } else {
           let heads;
@@ -214,6 +284,9 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
           }
         }
       }
+    }
+    if (r.retiredEvidence?.auditClosure !== undefined && (!retired || r.heartbeatPath !== null)) {
+      fatal.push(`${name}: retiredEvidence.auditClosure refused — only a retired routine with a null heartbeat can close its branch-evidence retirement audit (a routine that wrote heartbeats is audited through them)`);
     }
     // `awaiting-activation` is the honest escape from rule 1, and it earns that by
     // saying WHY and SINCE WHEN. A day-precision awaitingSince is enough (unlike
@@ -396,22 +469,35 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
       if (!ids.has(m[1])) fatal.push(`org-roster attributes output to routine "${m[1]}", which the registry does not declare`);
     }
   }
-  return { fatal, reported, clockFatal };
+  return { fatal, reported, clockFatal, closedAudits };
 }
 
 /** Registry review for the current GitLab candidate. The original GitHub audit runs separately. */
 export function auditGitLabScheduledRegistry(registry, heartbeats, rosterText, readInstaller, env) {
   const outstandingAudits = [];
-  const listHeads = (glob, repositoryUrl, name) => {
+  const unlistedForgeGlobs = [];
+  const bound = (glob, repositoryUrl, name) => {
     if (name !== "nightly-build-agent" || repositoryUrl !== "https://github.com/DanFashauer/SignalGrid-Review-Hub.git"
         || glob !== "claude/build-agent-*") throw new Error("unrecognized historical evidence binding for GitLab review");
+  };
+  const listHeads = (glob, repositoryUrl, name) => {
+    bound(glob, repositoryUrl, name);
     outstandingAudits.push(name);
     return OUTSIDE_GITLAB_REVIEW;
   };
-  const verdict = scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText, listHeads, readInstaller), env);
-  if (outstandingAudits.length !== 1) verdict.fatal.push("expected one separately tracked GitHub retirement audit");
-  const reported = [...verdict.reported, ...outstandingAudits.map(name => `${name}: original GitHub retirement remains outside GitLab review`)];
-  return { ...verdict, outstandingAudits, reported };
+  // A closed audit must be the same name + URL + glob tuple. This review reads committed blobs only and
+  // cannot list the forge, so the current-forge glob listing stays with the strict audit and is named here.
+  const listForgeHeads = (glob, repositoryUrl, name) => {
+    bound(glob, repositoryUrl, name);
+    unlistedForgeGlobs.push(`${name}: current-forge ${glob} branch listing remains outside GitLab review (the strict audit runs it)`);
+    return OUTSIDE_GITLAB_REVIEW;
+  };
+  const audited = auditScheduledRoutines(registry, heartbeats, rosterText, listHeads, readInstaller, listForgeHeads);
+  const closedAudits = audited.closedAudits;
+  const verdict = scopeClockFindings(audited, env);
+  if (outstandingAudits.length + closedAudits.length !== 1) verdict.fatal.push("expected one separately tracked GitHub retirement audit");
+  const reported = [...verdict.reported, ...outstandingAudits.map(name => `${name}: original GitHub retirement remains outside GitLab review`), ...unlistedForgeGlobs];
+  return { ...verdict, outstandingAudits, closedAudits, reported };
 }
 
 /** Pure. On a pull_request event (clockVerdictsBlock false) the clock-only fatal findings move to
@@ -458,15 +544,23 @@ function defaultListHeads(glob, repositoryUrl, runGit = spawnSync) {
     if (urls.length !== 1) throw new Error("origin must name exactly one GitHub DanFashauer/SignalGrid-Review-Hub fetch URL for retired-lane evidence");
     url = urls[0];
   }
-  const match = typeof url === "string"
-    && /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)DanFashauer\/SignalGrid-Review-Hub(?:\.git)?$/i.exec(url);
+  const match = typeof url === "string" && HISTORICAL_GITHUB_REPOSITORY.exec(url);
   if (match?.[0] !== url) throw new Error("retired-lane evidence must name the original GitHub DanFashauer/SignalGrid-Review-Hub repository");
   // Reject URL rewrites before attempting to inspect historical branches.
   const resolved = runGit("git", ["ls-remote", "--get-url", url], { encoding: "utf8", timeout: 60_000 });
   if (resolved.error || resolved.status !== 0) throw new Error("could not resolve retired-lane evidence URL");
   if (resolved.stdout.replace(/\r?\n$/, "") !== url) throw new Error("retired-lane evidence URL is redirected by Git configuration");
   // Bind this operation to the checked effective URL, rather than a movable remote alias.
-  const r = runGit("git", ["ls-remote", "--heads", url, `refs/heads/${glob}`], { encoding: "utf8", timeout: 60_000 });
+  return lsRemoteHeads(url, glob, runGit);
+}
+
+/** A closed audit's glob on the forge this checkout delivers to: origin, wherever it points now. */
+function listCurrentForgeHeads(glob, _repositoryUrl, _name, runGit = spawnSync) {
+  return lsRemoteHeads("origin", glob, runGit);
+}
+
+function lsRemoteHeads(remote, glob, runGit) {
+  const r = runGit("git", ["ls-remote", "--heads", remote, `refs/heads/${glob}`], { encoding: "utf8", timeout: 60_000 });
   if (r.error) throw new Error("git ls-remote could not start");
   if (r.status !== 0) throw new Error(`git ls-remote exited ${r.status}`);
   if (r.stdout === "") return [];
@@ -647,6 +741,144 @@ function selfTest() {
   r = auditScheduledRoutines({ ...good, routines: [...good.routines, { ...retiredNull, retiredEvidence: undefined }] }, freshHb, "", noHeads);
   checks.push(["a retired null-heartbeat routine that names no evidence is FATAL", r.fatal.some((x) => x.includes("no retiredEvidence"))]);
 
+  // ── Retirement-audit closure: the evidence forge was terminated (DR cited, never "verified silent") ──
+  {
+    const gh = "https://github.com/DanFashauer/SignalGrid-Review-Hub.git";
+    const closure = { reason: "forge-terminated", decisionRecord: "DR-900", closedOn: "2026-12-04" };
+    const closedRow = (over = {}, closureOver = {}) => ({ ...retiredNull, id: "closure-fixture", ...over,
+      retiredEvidence: { ...retiredNull.retiredEvidence, repositoryUrl: gh, auditClosure: { ...closure, ...closureOver }, ...(over.retiredEvidence ?? {}) } });
+    const records = (body) => (file) => {
+      if (file !== "docs/DECISION_RECORDS.md") throw new Error("unexpected read");
+      return `# Decision records\n\n## DR-899 \u2014 an unrelated record\n\n**Status: PROPOSED.**\n\nclosure-fixture\n\nCloses-retirement-audit: closure-fixture\n\n## DR-900 \u2014 close the audit (PROPOSED)\n\n${body}\n\n## DR-901 \u2014 next\n\nbody\n`;
+    };
+    const standing = "**Status: PROPOSED \u2014 awaits the owner.**";
+    const closes = "Closes-retirement-audit: closure-fixture\nCloses-retirement-audit: nightly-build-agent";
+    const names = records(`${standing}\n\nThe routine closure-fixture was retired; its forge could not be reached.\n\n${closes}`);
+    const unreachable = () => { throw new Error("git ls-remote exited 128"); };
+    const run = (row, read = names, lister = noHeads, forge = noHeads) => auditScheduledRoutines({ ...good, routines: [...good.routines, row] }, freshHb, "", lister, read, forge);
+    r = run(closedRow(), names, unreachable);
+    checks.push(["CLOSURE: a valid forge-terminated closure citing a record that names the routine passes where the lister cannot look", r.fatal.length === 0 && r.closedAudits.length === 1 && r.closedAudits[0].decisionRecord === "DR-900"]);
+    checks.push(["…and it is REPORTED on every run as closed-by-record with silence never verified — never silent or verified",
+      r.reported.includes("closure-fixture: retirement audit closed by DR-900: original forge terminated, post-retirement silence was never verified")]);
+    r = run(closedRow(), names, () => { throw new Error("closed audit must not consult the lister"); });
+    checks.push(["…the lister is not consulted for a closed audit (the forge is gone; there is nothing to ask)", r.fatal.length === 0]);
+    r = run(closedRow(), () => { throw new Error("ENOENT"); });
+    checks.push(["CLOSURE WITHOUT A READABLE DECISION-RECORD FILE is FATAL — an uncited closure is not a closure", r.fatal.some((x) => x.includes("auditClosure refused") && x.includes("could not read")) && r.closedAudits.length === 0]);
+    r = run(closedRow({}, { decisionRecord: "DR-777" }));
+    checks.push(["CLOSURE CITING A RECORD THAT DOES NOT EXIST is FATAL", r.fatal.some((x) => x.includes("DR-777 is not a record"))]);
+    r = run(closedRow(), records(`${standing}\n\nA record about something else entirely.`));
+    checks.push(["CLOSURE CITING A RECORD THAT DOES NOT NAME THE ROUTINE is FATAL (a closure line in a neighbouring record does not count)", r.fatal.some((x) => x.includes('carries no line "Closes-retirement-audit: closure-fixture"')) && r.closedAudits.length === 0]);
+    // DR-032's shape: the record mentions the routine, and decides something else.
+    for (const body of ["The retired routine closure-fixture is mentioned here, as DR-032 mentions nightly-build-agent.", "Closes-retirement-audit: closure-fixture-two", "  Closes-retirement-audit: closure-fixture", "This record says Closes-retirement-audit: closure-fixture in passing."]) {
+      r = run(closedRow(), records(`${standing}\n\n${body}`));
+      checks.push([`CLOSURE CITING A RECORD THAT ONLY MENTIONS THE ROUTINE (${body.slice(0, 40)}) is FATAL — a mention is not a closure statement`, r.fatal.length === 1 && r.fatal[0].includes("carries no line") && r.closedAudits.length === 0]);
+    }
+    for (const status of ["**Status: REJECTED by the owner, 2026-12-05.**", "**Status: struck 2026-12-05.**", "**Status: PROPOSED \u2014 superseded by DR-901.**"]) {
+      r = run(closedRow(), records(`${status}\n\n${closes}`));
+      checks.push([`CLOSURE CITING A RECORD WHOSE STATUS LINE READS ${status} is FATAL`, r.fatal.length === 1 && r.fatal[0].includes("marked rejected, struck or superseded") && r.closedAudits.length === 0]);
+    }
+    r = run(closedRow(), records(closes));
+    checks.push(["CLOSURE CITING A RECORD WITH NO STATUS LINE is FATAL — an unreadable status is not a standing one", r.fatal.length === 1 && r.fatal[0].includes("has no **Status line") && r.closedAudits.length === 0]);
+    r = run(closedRow(), records(`${standing}\n\n${closes}\n\n**Reversal.** The owner reverses this by removing the closure; the record is struck here with the date.`));
+    checks.push(["…while a PROPOSED record that only describes its own reversal still stands — the status line is what is read, and no accepted status is demanded", r.fatal.length === 0 && r.closedAudits.length === 1]);
+    for (const bad of [{ decisionRecord: "068" }, { decisionRecord: undefined }, { reason: "lane-silent" }, { reason: undefined }, { closedOn: "yesterday" }, { closedOn: "2999-01-01" }]) {
+      r = run(closedRow({}, bad), names);
+      checks.push([`a malformed closure (${JSON.stringify(bad)}) is FATAL`, r.fatal.some((x) => x.includes("auditClosure refused")) && r.closedAudits.length === 0]);
+    }
+    // Without the DR-nnn shape check this value would find DR-900 by its heading prefix.
+    r = run(closedRow({}, { decisionRecord: "DR-900 \u2014 close the audit" }), names);
+    checks.push(["a decisionRecord that is a heading prefix rather than DR-nnn is FATAL", r.fatal.length === 1 && r.fatal[0].includes("decisionRecord must name a record like DR-068") && r.closedAudits.length === 0]);
+    const today = new Date().toISOString().slice(0, 10);
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    r = run(closedRow({}, { closedOn: today }), names);
+    checks.push(["a closure dated the current UTC day stands", r.fatal.length === 0 && r.closedAudits.length === 1]);
+    r = run(closedRow({}, { closedOn: tomorrow }), names);
+    checks.push(["a closure dated TOMORROW (UTC) is FATAL — there is no slack beyond the current day", r.fatal.length === 1 && r.fatal[0].includes("is in the future") && r.closedAudits.length === 0]);
+    for (const closedOn of ["2026-02-31", "2026-13-01", "2026-12-04T00:00:00Z", "2026-12-4", "12/04/2026", "Dec 4 2026", 20261204, ["2026-12-04"]]) {
+      r = run(closedRow({}, { closedOn }), names);
+      checks.push([`a closedOn that is not a real YYYY-MM-DD calendar date (${JSON.stringify(closedOn)}) is FATAL`, r.fatal.length === 1 && r.fatal[0].includes("closedOn must be a real YYYY-MM-DD date") && r.closedAudits.length === 0]);
+    }
+    r = run(closedRow({}, { closedOn: "2026-08-31" }), names);
+    checks.push(["a closure dated BEFORE the row's retiredAt is FATAL — an audit cannot close before the retirement it audits", r.fatal.length === 1 && r.fatal[0].includes("must be on or after the row's retiredAt") && r.closedAudits.length === 0]);
+    r = run(closedRow({}, { closedOn: "2026-09-01" }), names);
+    checks.push(["…and one dated the retirement day itself stands", r.fatal.length === 0 && r.closedAudits.length === 1]);
+    r = run(closedRow({ retiredAt: "2026-09-01" }), names);
+    checks.push(["…and with an unreadable retiredAt the closure date cannot be placed, so it is refused too", r.fatal.some((x) => x.includes("must be on or after the row's retiredAt")) && r.closedAudits.length === 0]);
+    r = run(closedRow({ retiredEvidence: { auditClosure: { ...closure, extra: "x" } } }), names);
+    checks.push(["a closure carrying an unknown field is FATAL — the shape is closed", r.fatal.some((x) => x.includes("unknown field"))]);
+    r = run({ ...closedRow(), status: "active", retiredAt: undefined, retiredBy: undefined, retiredReason: undefined, cadenceToleranceHours: 50 }, names);
+    checks.push(["CLOSURE ON AN ACTIVE ROUTINE is FATAL", r.fatal.some((x) => x.includes("only a retired routine")) && r.closedAudits.length === 0]);
+    r = run({ ...closedRow(), heartbeatPath: "artifacts/agent-heartbeats/c.json" }, names);
+    checks.push(["closure on a retired routine that wrote heartbeats is FATAL — those are audited through the heartbeats", r.fatal.some((x) => x.includes("only a retired routine with a null heartbeat"))]);
+    for (const url of ["https://gitlab.com/DanFashauer/signalgrid-review-hub.git", "git@gitlab.com:DanFashauer/signalgrid-review-hub.git", "https://gitlab.example.com/a/b.git", undefined, "not a url"]) {
+      r = run(closedRow({ retiredEvidence: { repositoryUrl: url } }), names);
+      checks.push([`CLOSURE ON A LIVE-FORGE OR UNREADABLE EVIDENCE URL (${url}) is FATAL`, r.fatal.some((x) => x.includes("auditClosure refused")) && r.closedAudits.length === 0]);
+    }
+    // The closure is bound to the one historical repository, not to the github.com host.
+    const elsewhere = ["https://github.com/DanFashauer/other.git", "https://github.com/fixture/SignalGrid-Review-Hub.git", "git@github.com:fixture/anything.git",
+      "https://github.com.example/DanFashauer/SignalGrid-Review-Hub.git", "https://github.com/DanFashauer/SignalGrid-Review-Hub.git/extra", "https://github.com/DanFashauer/SignalGrid-Review-Hub.git\n"];
+    for (const url of elsewhere) {
+      r = run(closedRow({ retiredEvidence: { repositoryUrl: url } }), names, () => { throw new Error("closed audit must not consult the lister"); }, () => { throw new Error("a refused closure must not list the forge"); });
+      checks.push([`CLOSURE ON ANOTHER GITHUB REPOSITORY OR A LOOK-ALIKE HOST (${JSON.stringify(url)}) is FATAL and is never listed`, r.fatal.length === 1 && r.fatal[0].includes("must name the original GitHub DanFashauer/SignalGrid-Review-Hub repository") && r.closedAudits.length === 0]);
+    }
+    for (const url of ["https://github.com/DanFashauer/SignalGrid-Review-Hub", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git", "ssh://git@github.com/DanFashauer/SignalGrid-Review-Hub.git"]) {
+      r = run(closedRow({ retiredEvidence: { repositoryUrl: url } }), names);
+      checks.push([`…while the same spellings of the historical repository the lister accepts (${url}) may be closed`, r.fatal.length === 0 && r.closedAudits.length === 1]);
+    }
+    // A closed audit still lists its glob on the CURRENT forge: the disabled trigger could be re-enabled and would write there.
+    r = run(closedRow(), names, noHeads, () => ["claude/build-agent-late"]);
+    checks.push(["A CLOSED AUDIT WHOSE GLOB HAS A HEAD ON THE CURRENT FORGE is FATAL and is not recorded as closed", r.fatal.length === 1 && r.fatal[0].includes("the current forge carries 1 head(s) matching claude/build-agent-*: claude/build-agent-late") && r.closedAudits.length === 0 && !r.reported.some((x) => x.includes("retirement audit closed"))]);
+    for (const forge of [() => { throw new Error("no network"); }, () => undefined, () => "claude/build-agent-late"]) {
+      r = run(closedRow(), names, noHeads, forge);
+      checks.push(["…and a current-forge listing that cannot look, or answers with no list, is FATAL — a closure does not turn could-not-look into nothing-there", r.fatal.length === 1 && r.fatal[0].includes("could not list current-forge heads for claude/build-agent-*") && r.closedAudits.length === 0]);
+    }
+    {
+      const forgeCalls = [];
+      const viaOrigin = (stdout, status = 0) => (glob, url, id) => listCurrentForgeHeads(glob, url, id, (command, args) => { forgeCalls.push([command, ...args]); return { status, stdout, stderr: "FIXTURE_PRIVATE_TRANSPORT" }; });
+      r = run(closedRow(), names, noHeads, viaOrigin(""));
+      checks.push(["the default current-forge lister asks origin for exactly the closed audit's glob, and an empty answer is clean", r.fatal.length === 0 && r.closedAudits.length === 1 && JSON.stringify(forgeCalls) === JSON.stringify([["git", "ls-remote", "--heads", "origin", "refs/heads/claude/build-agent-*"]])]);
+      r = run(closedRow(), names, noHeads, viaOrigin(`${"a".repeat(40)}\trefs/heads/claude/build-agent-late\n`));
+      checks.push(["…a matching head it returns is FATAL", r.fatal.length === 1 && r.fatal[0].includes("claude/build-agent-late")]);
+      r = run(closedRow(), names, noHeads, viaOrigin("", 128));
+      checks.push(["…and an unreachable origin is FATAL with redacted transport diagnostics", r.fatal.length === 1 && r.fatal[0].includes("git ls-remote exited 128") && !JSON.stringify(r).includes("FIXTURE_PRIVATE_TRANSPORT")]);
+    }
+    r = run(closedRow({ retiredEvidence: { branchGlob: undefined } }), names);
+    checks.push(["a closure that drops the evidence glob is FATAL — the record must still say what would have been read", r.fatal.some((x) => x.includes("no retiredEvidence.branchGlob"))]);
+    r = run({ ...retiredNull, retiredEvidence: { ...retiredNull.retiredEvidence, repositoryUrl: gh } }, names, unreachable);
+    checks.push(["AN UNREACHABLE REMOTE WITHOUT A CLOSURE STILL FAILS exactly as before — could not look is not nothing there", r.fatal.length === 1 && r.fatal[0].includes("could not list origin heads") && r.closedAudits.length === 0]);
+    const nonClosed = auditScheduledRoutines({ ...good, routines: [...good.routines, retiredNull] }, freshHb, "", noHeads, names);
+    checks.push(["a routine with no closure is unaffected: no closedAudits, no closure line", nonClosed.closedAudits.length === 0 && !nonClosed.reported.some((x) => x.includes("retirement audit closed"))]);
+    // The GitLab-side wrapper: a closure replaces, never adds to, the one tracked outside audit.
+    const gl = (row, read = names) => auditGitLabScheduledRegistry({ ...good, routines: [...good.routines, row] }, freshHb, "", read, { GITLAB_CI: "true", CI_PIPELINE_SOURCE: "merge_request_event" });
+    const tracked = (over = {}, closureOver = {}) => closedRow({ id: "nightly-build-agent", ...over }, closureOver);
+    const glClosed = gl(tracked());
+    checks.push(["GITLAB REVIEW: a valid closure leaves no outstanding GitHub audit and carries the REPORTED line", glClosed.fatal.length === 0 && glClosed.outstandingAudits.length === 0 && glClosed.closedAudits[0]?.decisionRecord === "DR-900" && glClosed.reported.some((x) => x.includes("closed by DR-900: original forge terminated, post-retirement silence was never verified")) && !glClosed.reported.some((x) => x.includes("original GitHub retirement remains outside GitLab review"))]);
+    checks.push(["…and it says out loud that this review did not list the glob on the current forge", glClosed.reported.includes("nightly-build-agent: current-forge claude/build-agent-* branch listing remains outside GitLab review (the strict audit runs it)")]);
+    const glOpen = gl({ ...retiredNull, id: "nightly-build-agent", retiredEvidence: { ...retiredNull.retiredEvidence, repositoryUrl: gh } });
+    checks.push(["…without a closure it still names the outstanding audit exactly as before", glOpen.fatal.length === 0 && glOpen.outstandingAudits.length === 1 && glOpen.reported.some((x) => x.includes("remains outside GitLab review"))]);
+    const glBad = gl(tracked({}, { decisionRecord: "DR-777" }));
+    checks.push(["…and an invalid closure is FATAL in the GitLab review too", glBad.fatal.some((x) => x.includes("auditClosure refused"))]);
+    for (const url of elsewhere) {
+      const got = gl(tracked({ retiredEvidence: { repositoryUrl: url } }));
+      checks.push([`GITLAB REVIEW: a closure on another GitHub repository or a look-alike host (${JSON.stringify(url)}) is FATAL`, got.fatal.some((x) => x.includes("must name the original GitHub DanFashauer/SignalGrid-Review-Hub repository")) && got.closedAudits.length === 0]);
+    }
+    // Closures the strict gate accepts, which are still not the one tuple this review tracks.
+    for (const [what, row] of [["another routine name", closedRow()], ["another spelling of the URL", tracked({ retiredEvidence: { repositoryUrl: "git@github.com:DanFashauer/SignalGrid-Review-Hub.git" } })], ["another branch glob", tracked({ retiredEvidence: { branchGlob: "claude/other-*" } })]]) {
+      const strict = run(row);
+      const got = gl(row);
+      checks.push([`GITLAB REVIEW: a closed audit with ${what} is not the tracked name + URL + glob tuple and is FATAL`, strict.fatal.length === 0 && got.fatal.some((x) => x.includes("unrecognized historical evidence binding for GitLab review")) && got.closedAudits.length === 0]);
+    }
+    const count = "expected one separately tracked GitHub retirement audit";
+    const glMany = (...rows) => auditGitLabScheduledRegistry({ ...good, routines: [...good.routines, ...rows] }, freshHb, "", names, { GITLAB_CI: "true", CI_PIPELINE_SOURCE: "merge_request_event" });
+    const glTwoClosed = glMany(tracked(), tracked());
+    checks.push(["GITLAB REVIEW: TWO closed audits are FATAL — exactly one audit is tracked", glTwoClosed.closedAudits.length === 2 && glTwoClosed.fatal.includes(count)]);
+    const glBoth = glMany(tracked(), { ...retiredNull, id: "nightly-build-agent", retiredEvidence: { ...retiredNull.retiredEvidence, repositoryUrl: gh } });
+    checks.push(["GITLAB REVIEW: one closed audit PLUS one outstanding audit is FATAL — a closure replaces the audit, never adds to it", glBoth.closedAudits.length === 1 && glBoth.outstandingAudits.length === 1 && glBoth.fatal.includes(count)]);
+    const glNone = glMany();
+    checks.push(["GITLAB REVIEW: no tracked audit at all is FATAL", glNone.fatal.includes(count)]);
+    checks.push(["…and exactly one closed audit does not raise the count finding", !glClosed.fatal.includes(count)]);
+  }
+
   // ── Rule 1: undeclared retirement, and the two honest escapes ─────────────────
   const noStatusNeverFired = (days, tol = 3) => ({
     ...good,
@@ -775,6 +1007,19 @@ function selfTest() {
     })(),
   ]);
 
+  {
+    // The live closure against the live decision records: DR-068 states it, DR-032 only mentions the routine.
+    const live = JSON.parse(readFileSync(REGISTRY, "utf8"));
+    const row = live.routines.find((x) => x.id === "nightly-build-agent");
+    const records = readFileSync(DECISION_RECORDS, "utf8");
+    const cite = (decisionRecord, text = records) => auditScheduledRoutines({ ...live, routines: [{ ...row, retiredEvidence: { ...row.retiredEvidence, auditClosure: { ...row.retiredEvidence.auditClosure, decisionRecord } } }] }, {}, "", noHeads, () => text, noHeads);
+    r = cite("DR-068");
+    checks.push(["the live nightly-build-agent closure citing the live DR-068 stands, and is reported as never verified", r.fatal.length === 0 && r.closedAudits.length === 1 && r.reported.some((x) => x.includes("silence was never verified"))]);
+    r = cite("DR-032");
+    checks.push(["…citing the live DR-032, which mentions the routine and closes nothing, is FATAL", /(?<![\w-])nightly-build-agent(?![\w-])/.test(records.split(/\n## (?=DR-\d+)/).find((x) => x.startsWith("DR-032 ")) ?? "") && r.fatal.some((x) => x.includes('DR-032 carries no line "Closes-retirement-audit: nightly-build-agent"')) && r.closedAudits.length === 0]);
+    r = cite("DR-068", records.replace("**Status: PROPOSED \u2014 awaits the owner. Only the owner can accept it.**", "**Status: REJECTED by the owner.**"));
+    checks.push(["…and the live DR-068 with its status rewritten to rejected is FATAL", r.fatal.length === 1 && r.fatal[0].includes("DR-068 is marked rejected, struck or superseded") && r.closedAudits.length === 0]);
+  }
   checks.push(["a single GitLab project origin (ssh or https) takes the GitLab registry review (#140)",
     isGitLabOrigin("git@gitlab.com:DanFashauer/signalgrid-review-hub.git\n") && isGitLabOrigin("https://gitlab.com/DanFashauer/signalgrid-review-hub")]);
   checks.push(["…a GitHub, look-alike, doubled or empty origin keeps the fail-closed GitHub path",

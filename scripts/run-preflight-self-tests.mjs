@@ -12,7 +12,8 @@
 // Skips are named too, never silent: heavy and native-build steps (preflight's own skips off a full run),
 // and a step whose self-skip env var is unset that prints SKIPPED. A reportOnly step's failure is
 // printed and not fatal, as in preflight.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { cpus } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyStep, expectFor } from "./lib/preflight-verdict.mjs";
@@ -30,17 +31,42 @@ const MAC_HOST_ONLY = new Map([
 ]);
 const failed = [], reported = [], skipped = [];
 let passed = 0;
-for (const s of steps) {
-  if (process.platform !== "darwin" && MAC_HOST_ONLY.has(s.cmd[1])) { skipped.push(`${s.name} (${MAC_HOST_ONLY.get(s.cmd[1])})`); continue; }
-  if (s.heavy || s.needsNativeBuild) { skipped.push(`${s.name} (${s.heavy ? "heavy" : "native build"})`); continue; }
+
+// Steps run JOBS at a time (default: CPU count, at most 4). Serially the job took ~31 min of every MR's
+// ~45 on the single Mac runner, so merges queued behind it. Each step is its own process, as before;
+// only the waiting overlaps. The slowest known step starts first so it is not the tail.
+const JOBS = Math.max(1, Number(process.env.SELF_TEST_JOBS) || Math.min(4, cpus().length));
+const SLOW_FIRST = ["scripts/loop-state.mjs", "scripts/check-scratch-git-hygiene.mjs"];
+const queue = steps.filter((s) => {
+  if (process.platform !== "darwin" && MAC_HOST_ONLY.has(s.cmd[1])) { skipped.push(`${s.name} (${MAC_HOST_ONLY.get(s.cmd[1])})`); return false; }
+  if (s.heavy || s.needsNativeBuild) { skipped.push(`${s.name} (${s.heavy ? "heavy" : "native build"})`); return false; }
+  return true;
+}).sort((a, b) => SLOW_FIRST.includes(b.cmd[1]) - SLOW_FIRST.includes(a.cmd[1]));
+
+// spawnSync's result shape, asynchronously: { status, error, stdout, stderr }.
+function run(cmd) {
+  return new Promise((done) => {
+    const out = [], err = [];
+    let error;
+    const child = spawn(cmd[0] === "node" ? process.execPath : cmd[0], cmd.slice(1), { cwd: repo });
+    // loop-state took 579s in the VM; preflight itself has no per-step cap.
+    const timer = setTimeout(() => { error = Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }); child.kill("SIGKILL"); }, 20 * 60_000);
+    child.stdout.on("data", (d) => out.push(d));
+    child.stderr.on("data", (d) => err.push(d));
+    child.on("error", (e) => { error = e; });
+    child.on("close", (status) => { clearTimeout(timer); done({ status: error ? null : status, error, stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString() }); });
+  });
+}
+
+async function judge(s) {
   const t0 = Date.now();
-  const r = spawnSync(s.cmd[0] === "node" ? process.execPath : s.cmd[0], s.cmd.slice(1), { cwd: repo, encoding: "utf8", maxBuffer: 1e8, timeout: 20 * 60_000 }); // loop-state took 579s in the VM; preflight itself has no per-step cap
+  const r = await run(s.cmd);
   const combined = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   const envSet = Boolean(s.selfSkipsWithout && process.env[s.selfSkipsWithout]);
   const { verdict, reason } = classifyStep({ status: r.status, combined, selfSkipsWithout: s.selfSkipsWithout, envSet, expect: expectFor(s.cmd) });
   const took = `${((Date.now() - t0) / 1000).toFixed(1)}s`;
-  if (verdict === "skipped-env") { skipped.push(`${s.name} (needs ${s.selfSkipsWithout})`); continue; }
-  if (verdict !== "failed") { passed++; console.log(`  ✓ ${s.name} (${took})`); continue; }
+  if (verdict === "skipped-env") { skipped.push(`${s.name} (needs ${s.selfSkipsWithout})`); return; }
+  if (verdict !== "failed") { passed++; console.log(`  ✓ ${s.name} (${took})`); return; }
   const why = r.error ? r.error.code ?? r.error.message : reason ?? `exit ${r.status}`;
   // Every failing assertion line, then the tail: a 15-line tail alone cut the failing lines off (!89's first run).
   const lines = combined.trimEnd().split("\n");
@@ -49,6 +75,10 @@ for (const s of steps) {
   (s.reportOnly ? reported : failed).push(row);
   console.log(`  ${s.reportOnly ? "!" : "✗"} ${s.name} — ${why} (${took})`);
 }
+
+const t0 = Date.now();
+await Promise.all(Array.from({ length: JOBS }, async () => { while (queue.length) await judge(queue.shift()); }));
+console.log(`\n${JOBS} at a time, ${((Date.now() - t0) / 60_000).toFixed(1)} min`);
 
 for (const row of skipped) console.log(`  SKIPPED: ${row}`);
 for (const row of reported) console.log(`\n── REPORTED (not fatal): ${row}`);

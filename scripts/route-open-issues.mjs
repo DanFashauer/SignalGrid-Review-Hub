@@ -11,7 +11,10 @@
 // preflight gate: it needs the network, so the review tick runs it, not CI. Exit 1 only on a read failure.
 import { fetchTransport, GITLAB, readGitLabToken } from "./lib/forge.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
-import { kindForPaths, loadRoutingTable, resolveRoute } from "./lib/task-route.mjs";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { loadRoutingTable, selectExecutor } from "./lib/task-route.mjs";
 
 const LABELS = ["brain:backlog", "brain:ready", "brain:next"];
 
@@ -30,13 +33,18 @@ export function declaredPaths(body) {
   return out;
 }
 
-/** Pure: one report row for an issue. */
-export function routeIssue(table, issue) {
+/** Pure: one report row for an issue: the label, lane, model, skills, agents and reasons selectExecutor gives. */
+export function routeIssue(table, issue, laneStatus = {}) {
   const paths = declaredPaths(issue.description);
-  const r = kindForPaths(table, paths);
-  if (r.gap) return { iid: issue.iid, title: issue.title, routed: false, paths, unmatched: r.unmatched };
-  const route = resolveRoute(table, r.kind);
-  return { iid: issue.iid, title: issue.title, routed: true, kind: r.kind, role: route.role, skills: route.skills ?? [], validators: route.validators ?? [] };
+  const r = selectExecutor(table, { paths, laneStatus });
+  return { iid: issue.iid, title: issue.title, paths, routed: !r.gap && !r.pending, ...r };
+}
+
+// Lane availability the sessions keep current (#184): { "<lane>": { "available": false, "until": "...", "reason": "..." } }.
+// Absent or unreadable means no lane is known to be out.
+function readLaneStatus() {
+  const file = process.env.SIGNALGRID_LANE_STATUS ?? join(homedir(), "SignalGrid-Local-AI", "brain-state", "lane-status.json");
+  try { return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}; } catch { return {}; }
 }
 
 function selfTest() {
@@ -46,9 +54,9 @@ function selfTest() {
     ["paths are read from the Declared paths section only", JSON.stringify(declaredPaths(body("- `scripts/a.mjs` (new)\n- `docs/b.md`"))) === '["scripts/a.mjs","docs/b.md"]'],
     ["no Declared paths section declares nothing", declaredPaths("## Requested change\n\n- `scripts/a.mjs`\n").length === 0],
     ["a parent-directory path is not a path", declaredPaths(body("- `../escape.mjs`")).length === 0],
-    ["an issue with routable paths gets a role and skills", (() => { const r = routeIssue(table, { iid: 1, title: "t", description: body("- `scripts/a.mjs`") }); return r.routed && r.kind === "gate-or-proof" && r.role && r.skills.length > 0; })()],
-    ["an unmatched path leaves the issue unrouted, never defaulted", (() => { const r = routeIssue(table, { iid: 2, title: "t", description: body("- `native/android/x.kt`") }); return !r.routed && r.unmatched[0] === "native/android/x.kt"; })()],
-    ["an issue with no declared paths is unrouted", !routeIssue(table, { iid: 3, title: "t", description: "no sections" }).routed],
+    ["an issue with routable paths gets a lane, label, model, role and skills", (() => { const r = routeIssue(table, { iid: 1, title: "t", description: body("- `scripts/a.mjs`") }); return r.routed && r.kind === "gate-or-proof" && r.lane === "cloud-build" && r.label === "brain:offload" && r.model && r.role && r.skills.length > 0; })()],
+    ["an unmatched path leaves the issue unrouted (hands), never defaulted", (() => { const r = routeIssue(table, { iid: 2, title: "t", description: body("- `native/android/x.kt`") }); return !r.routed && r.label === "hands" && r.unmatched[0] === "native/android/x.kt"; })()],
+    ["an issue with no declared paths is needs-breakdown", (() => { const r = routeIssue(table, { iid: 3, title: "t", description: "no sections" }); return !r.routed && r.label === "needs-breakdown"; })()],
   ];
   for (const [name, ok] of cases) console.log(`${ok ? "ok  " : "FAIL"} ${name}`);
   const passed = cases.filter(([, ok]) => ok).length;
@@ -66,11 +74,11 @@ async function main() {
     if (res.status !== 200) { console.error(`route-open-issues: GitLab answered ${res.status} for ${label}`); process.exit(1); }
     for (const issue of JSON.parse(res.text)) seen.set(issue.iid, issue);
   }
-  const rows = [...seen.values()].sort((a, b) => a.iid - b.iid).map((i) => routeIssue(table, i));
+  const laneStatus = readLaneStatus();
+  const rows = [...seen.values()].sort((a, b) => a.iid - b.iid).map((i) => routeIssue(table, i, laneStatus));
   for (const r of rows) {
-    console.log(r.routed
-      ? `  #${r.iid} → ${r.kind} (${r.role}; skills ${r.skills.join(", ") || "none"}; validators ${r.validators.join(", ") || "none"})`
-      : `  #${r.iid} UNROUTED: ${r.paths.length ? `no rule matches ${r.unmatched.join(", ")}` : "declares no paths"} — ${r.title.slice(0, 70)}`);
+    const what = r.lane ? `${r.lane}; ${r.model ?? "-"}${r.effort ? ` @ ${r.effort}` : ""}; skills ${r.skills?.join(", ") || "none"}; agents ${r.agents?.join(", ") || "none"}` : (r.pending ? "pending" : r.route ?? "");
+    console.log(`  #${r.iid} [${r.label ?? "-"}] ${r.kind ?? ""} ${what} — ${r.reasons.at(-1)}`);
   }
   const unrouted = rows.filter((r) => !r.routed).length;
   console.log(`route-open-issues: ${rows.length} open brain issue(s), ${rows.length - unrouted} routed, ${unrouted} unrouted (reported, not defaulted)`);

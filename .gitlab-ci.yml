@@ -91,6 +91,7 @@ review-hub-redis-proof:
   allow_failure: false
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes: [pnpm-lock.yaml, pnpm-workspace.yaml, "lib/webauthn/**/*", "lib/integrations/**/*", scripts/src/redis-stores-proof.ts, .gitlab-ci.yml]
   before_script:
     - corepack enable pnpm
     - apt-get update -qq

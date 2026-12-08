@@ -57,6 +57,7 @@ review-hub-validation:
     - corepack enable pnpm
   script:
     - node scripts/check-gitlab-review-context.mjs --scheduled-registry
+    - node --test native/macos/posture-bridge/bridge.test.mjs
     - pnpm install --frozen-lockfile
     - node scripts/check-local-build-regressions.mjs --changed --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA"
     - pnpm run typecheck

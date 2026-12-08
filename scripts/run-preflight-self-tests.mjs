@@ -58,7 +58,11 @@ function run(cmd) {
   });
 }
 
-async function judge(s) {
+// A step that fails in the parallel pass is not judged yet: it is re-run once, alone, after the pass, and
+// only that clean run decides. VM contention at 4 at a time failed two steps that pass alone (job
+// 18744806576). A pass on retry is printed as such, so flakiness stays visible; a real failure fails twice.
+const retry = [], passedOnRetry = [];
+async function judge(s, firstPass = true) {
   const t0 = Date.now();
   const r = await run(s.cmd);
   const combined = `${r.stdout ?? ""}${r.stderr ?? ""}`;
@@ -66,8 +70,14 @@ async function judge(s) {
   const { verdict, reason } = classifyStep({ status: r.status, combined, selfSkipsWithout: s.selfSkipsWithout, envSet, expect: expectFor(s.cmd) });
   const took = `${((Date.now() - t0) / 1000).toFixed(1)}s`;
   if (verdict === "skipped-env") { skipped.push(`${s.name} (needs ${s.selfSkipsWithout})`); return; }
-  if (verdict !== "failed") { passed++; console.log(`  ✓ ${s.name} (${took})`); return; }
+  if (verdict !== "failed") {
+    passed++;
+    if (!firstPass) passedOnRetry.push(s.name);
+    console.log(`  ✓ ${s.name} (${took}${firstPass ? "" : ", passed on serial retry"})`);
+    return;
+  }
   const why = r.error ? r.error.code ?? r.error.message : reason ?? `exit ${r.status}`;
+  if (firstPass) { retry.push(s); console.log(`  ~ ${s.name} — ${why} (${took}); re-run alone after the parallel pass`); return; }
   // Every failing assertion line, then the tail: a 15-line tail alone cut the failing lines off (!89's first run).
   const lines = combined.trimEnd().split("\n");
   const failing = lines.filter((l) => /\bFAIL|✗|^\s*not ok\b/.test(l)).slice(0, 60);
@@ -79,9 +89,12 @@ async function judge(s) {
 const t0 = Date.now();
 await Promise.all(Array.from({ length: JOBS }, async () => { while (queue.length) await judge(queue.shift()); }));
 console.log(`\n${JOBS} at a time, ${((Date.now() - t0) / 60_000).toFixed(1)} min`);
+if (retry.length) console.log(`\nre-running ${retry.length} step(s) alone:`);
+for (const s of retry) await judge(s, false);
 
+for (const name of passedOnRetry) console.log(`  PASSED ON SERIAL RETRY (failed in the parallel pass): ${name}`);
 for (const row of skipped) console.log(`  SKIPPED: ${row}`);
 for (const row of reported) console.log(`\n── REPORTED (not fatal): ${row}`);
 for (const row of failed) console.log(`\n── FAILED: ${row}`);
-console.log(`\npreflight self-tests: ${passed} passed, ${failed.length} failed, ${reported.length} reported, ${skipped.length} skipped (of ${steps.length})`);
+console.log(`\npreflight self-tests: ${passed} passed, ${failed.length} failed, ${reported.length} reported, ${skipped.length} skipped (of ${steps.length})${passedOnRetry.length ? `; ${passedOnRetry.length} of the passes on serial retry` : ""}`);
 process.exit(failed.length ? 1 : 0);

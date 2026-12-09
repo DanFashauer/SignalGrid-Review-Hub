@@ -10,10 +10,13 @@ export interface GateOutcomeResult {
 }
 
 // Total over the ladder by construction: the Record type makes a new UnifiedAction a compile error here.
-// none/monitor are "allow IF observed" — gateOutcome downgrades them when nothing/not enough was seen.
+// Only `none` is allow (and only when every required kind was observed). `monitor` is step_up: across the
+// connector catalogue `monitor` is how "unknown / not observed" is reported (NOT_SCANNED, NOT_REPORTING,
+// NO_LOCATION, NETWORK_STATE_UNKNOWN, REACHABILITY_UNKNOWN, NOT_COVERED, *_FEED_UNOBSERVED) — a blind spot,
+// not a clean bill. Stricter than benign advisories need; that is the side golden rule 2 wants.
 const OUTCOME_BY_ACTION: Record<UnifiedAction, GateOutcome> = {
   none: "allow",
-  monitor: "allow",
+  monitor: "step_up",
   patch: "step_up",
   locate: "step_up",
   step_up: "step_up",
@@ -31,20 +34,23 @@ export function gateOutcome(
   posture: UnifiedPosture,
   opts: { requiredKinds: readonly SignalKind[] },
 ): GateOutcomeResult {
+  // Never throw on a malformed input: missing/empty declarations or drivers are step_up.
+  const drivers = Array.isArray(posture?.drivers) ? posture.drivers : [];
+  const canon = (reasons: string[]): string[] => [...new Set(reasons)].sort();
+  const worstOf = [posture?.strongestAction, ...drivers.map((d) => d.action)].filter((x) => x !== undefined) as string[];
+  const worst = worstOf.length === 0 ? undefined : worstOf.reduce((a, b) => (rankOf(b) > rankOf(a) ? b : a));
   // The worst of strongestAction and every driver, ranked through the guard (a hand-built posture can disagree with itself).
-  const actions: string[] = [posture.strongestAction, ...posture.drivers.map((d) => d.action)];
-  const worst = actions.reduce((a, b) => (rankOf(b) > rankOf(a) ? b : a));
-  if (!Object.prototype.hasOwnProperty.call(OUTCOME_BY_ACTION, worst) || rankOf(worst) >= UNIFIED_ACTIONS.length) {
+  if (worst !== undefined && (!Object.prototype.hasOwnProperty.call(OUTCOME_BY_ACTION, worst) || rankOf(worst) >= UNIFIED_ACTIONS.length)) {
     return { outcome: "deny", reasons: [`action "${worst}" is not on the ladder`] };
   }
-  const outcome = OUTCOME_BY_ACTION[worst as UnifiedAction];
-  if (outcome !== "allow") return { outcome, reasons: [`strongest action ${worst}`] };
+  const outcome = worst === undefined ? "step_up" : OUTCOME_BY_ACTION[worst as UnifiedAction];
+  if (outcome !== "allow") return { outcome, reasons: canon([worst === undefined ? "no signals observed" : `strongest action ${worst}`]) };
 
-  if (posture.signalCount === 0 || posture.drivers.length === 0) {
-    return { outcome: "step_up", reasons: ["no signals observed"] };
-  }
-  const seen = new Set<string>(posture.drivers.map((d) => d.kind));
-  const missing = opts.requiredKinds.filter((k) => !seen.has(k));
-  if (missing.length > 0) return { outcome: "step_up", reasons: missing.map((k) => `required kind ${k} not observed`) };
+  const required = Array.isArray(opts?.requiredKinds) ? opts.requiredKinds : [];
+  if (required.length === 0) return { outcome: "step_up", reasons: ["no required kinds declared"] };
+  if (posture.signalCount === 0 || drivers.length === 0) return { outcome: "step_up", reasons: ["no signals observed"] };
+  const seen = new Set<string>(drivers.map((d) => d.kind));
+  const missing = required.filter((k) => !seen.has(k));
+  if (missing.length > 0) return { outcome: "step_up", reasons: canon(missing.map((k) => `required kind ${k} not observed`)) };
   return { outcome: "allow", reasons: [`strongest action ${worst}`] };
 }

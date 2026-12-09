@@ -23,6 +23,7 @@ import {
   fromVuln,
   type ComposableSignal,
 } from "@workspace/posture-composition";
+import { evaluateVulnPosture } from "@workspace/integrations/vuln-scan";
 import type { ThreatVerdict } from "@workspace/integrations/edr-threat";
 import type { IdentityRiskVerdict } from "@workspace/integrations/identity-risk";
 import type { CustodyVerdict } from "@workspace/integrations/rtls-custody";
@@ -438,7 +439,16 @@ const gOn = (action: ComposableSignal["action"], kind: ComposableSignal["kind"] 
 check("no signals is never allow (step_up)", gateOutcome(composeDeviceRisk([]), { requiredKinds: [] }).outcome === "step_up");
 check("every ladder action maps to a gate answer; escalate=deny restrict=restrict", UNIFIED_ACTIONS.every((x) => ["allow", "step_up", "restrict", "deny"].includes(gOn(x))) && gOn("escalate") === "deny" && gOn("restrict") === "restrict");
 check("step_up/alert/patch/locate map to step_up", (["step_up", "alert", "patch", "locate"] as const).every((x) => gOn(x) === "step_up"));
-check("none/monitor with every required kind present => allow", gOn("none") === "allow" && gOn("monitor") === "allow");
+const sig1 = (action: ComposableSignal["action"], kind: ComposableSignal["kind"]): ComposableSignal => ({ kind, posture: "p", action, reason: "r" });
+const gO = (sigs: ComposableSignal[], requiredKinds: any) => gateOutcome(composeDeviceRisk(sigs), { requiredKinds });
+check("monitor-only (every required kind present) => step_up, never allow", gO([sig1("monitor", "reachability")], ["reachability"]).outcome === "step_up");
+const notScanned = fromVuln(evaluateVulnPosture([], {})); // real evaluator: NOT_SCANNED / monitor
+check("D1: a real NOT_SCANNED vuln signal with requiredKinds=[vulnerability] => step_up", notScanned.action === "monitor" && gO([notScanned], ["vulnerability"]).outcome === "step_up");
+check("D1b: three required kinds all reporting unknown (monitor) => step_up", gO([sig1("monitor", "vulnerability"), sig1("monitor", "threat"), sig1("monitor", "location")], ["vulnerability", "threat", "location"]).outcome === "step_up");
+check("none with every required kind present => allow", gO([sig1("none", "vulnerability"), sig1("none", "threat")], ["vulnerability", "threat"]).outcome === "allow");
+check("empty or missing requiredKinds => step_up (no throw)", gO([sig1("none", "vulnerability")], []).outcome === "step_up" && gO([sig1("none", "vulnerability")], undefined).outcome === "step_up" && gateOutcome(composeDeviceRisk([sig1("none", "vulnerability")]), undefined as never).outcome === "step_up" && gateOutcome({ riskTier: "ok", strongestAction: "none", signalCount: 1 } as never, { requiredKinds: ["vulnerability"] }).outcome === "step_up");
+const multi = gO([sig1("none", "threat")], ["vulnerability", "location", "vulnerability"]).reasons;
+check("reasons are deduped and sorted", JSON.stringify(multi) === JSON.stringify(["required kind location not observed", "required kind vulnerability not observed"]));
 check("a required kind missing => step_up", gateOutcome(composeDeviceRisk([{ kind: "reachability", posture: "p", action: "none", reason: "r" }]), { requiredKinds: ["reachability", "device_posture"] }).outcome === "step_up");
 check("an off-ladder action => deny", gOn("bogus" as never) === "deny");
 check("gateOutcome is deterministic", JSON.stringify(gateOutcome(a, { requiredKinds: ["reachability"] })) === JSON.stringify(gateOutcome(a, { requiredKinds: ["reachability"] })));

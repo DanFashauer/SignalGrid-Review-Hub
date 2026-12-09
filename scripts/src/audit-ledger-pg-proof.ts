@@ -256,6 +256,19 @@ async function main() {
   await readyPreV3.close?.();
   await admin.query(`DROP OWNED BY sg_probe; DROP ROLE sg_probe;`);
 
+  // ── #229: undefined fields hash as they are stored; non-finite is refused ──
+  await admin.query("DROP TABLE IF EXISTS audit_ledger");
+  setAuditBackend(new PostgresAuditBackend(url!));
+  await appendAuditRecord("decision.evaluated", { type: "user", id: undefined as unknown as string },
+    { meta: { reason: undefined, kept: "x" } });
+  const undefPg = await verifyLedgerFull();
+  check("#229 PG: append with meta {reason: undefined} and actor.id undefined verifies ok after the jsonb round-trip",
+    undefPg.ok === true && undefPg.count === 1);
+  const nanRefused = await appendAuditRecord("decision.evaluated", { type: "system" }, { meta: { n: NaN } })
+    .then(() => false, () => true);
+  check("#229 PG: an append with NaN is refused and nothing is written",
+    nanRefused && (await getAuditRecords()).length === 1 && (await verifyLedgerFull()).ok === true);
+
   await admin.end();
   await b.close?.();
 

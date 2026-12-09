@@ -128,6 +128,38 @@ function canonicalize(obj: Record<string, unknown>, depth = 0): string {
   return `{${parts.join(",")}}`;
 }
 
+// ONE VALUE, HASHED AND STORED (#229). canonicalize() writes an undefined field as
+// "k":null, but the stored jsonb (JSON.stringify) DROPS it and NaN becomes null,
+// so an append that reported success later failed verifyLedgerFull. Every append
+// now normalizes actor/target/meta ONCE, exactly as JSON.stringify would (undefined
+// object fields dropped, undefined array elements -> null), and refuses anything
+// JSON.stringify would silently change (non-finite numbers, BigInt, functions,
+// symbols, Dates and other non-plain objects). The normalized value is what is
+// hashed AND what is stored, in every backend. A record that already round-trips
+// is returned unchanged, so its hash is unchanged.
+function normalizeForLedger(value: unknown, path: string, depth: number): unknown {
+  if (depth > MAX_CANONICAL_DEPTH) throw new Error(`audit: refusing to append — ${path} nests beyond depth ${MAX_CANONICAL_DEPTH}`);
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error(`audit: refusing to append — ${path} is a non-finite number`);
+    return value;
+  }
+  if (Array.isArray(value)) return value.map((v, i) => (v === undefined ? null : normalizeForLedger(v, `${path}[${i}]`, depth + 1)));
+  if (typeof value === "object") {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new Error(`audit: refusing to append — ${path} is not a plain object (Date/Map/class instances do not survive a JSON round-trip)`);
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) out[k] = normalizeForLedger(v, `${path}.${k}`, depth + 1);
+    }
+    return out;
+  }
+  // undefined at the root, bigint, function, symbol
+  throw new Error(`audit: refusing to append — ${path} is a ${typeof value}, which JSON would drop or reject`);
+}
+
 // Compute hash for a record (without the hash field)
 function computeHash(recordWithoutHash: Omit<AuditRecord, "hash">, prevHash: string): string {
   const payload = canonicalize({ ...recordWithoutHash, prevHash });
@@ -150,7 +182,10 @@ export async function appendAuditRecord(
   }
 ): Promise<AuditRecord> {
   const now = new Date().toISOString();
-  const meta = options?.meta ? redactSecrets(options.meta) : undefined;
+  // Normalize BEFORE redaction (redactValue would turn a Date into {} silently).
+  const meta = options?.meta ? redactSecrets(normalizeForLedger(options.meta, "meta", 1) as Record<string, unknown>) : undefined;
+  const actorN = normalizeForLedger(actor, "actor", 1) as Actor;
+  const targetN = options?.target ? (normalizeForLedger(options.target, "target", 1) as Target) : undefined;
 
   return getAuditBackend().appendWithChain((prevHash) => {
     const recordWithoutHash: Omit<AuditRecord, "hash"> = {
@@ -160,9 +195,9 @@ export async function appendAuditRecord(
       // Hashed only when PRESENT: canonicalize() writes an absent key as null, so an
       // unconditional key would change every pre-column row's hash on verify.
       ...(options?.tenantId !== undefined ? { tenantId: options.tenantId } : {}),
-      actor,
+      actor: actorN,
       eventType,
-      target: options?.target,
+      target: targetN,
       meta,
       prevHash,
     };

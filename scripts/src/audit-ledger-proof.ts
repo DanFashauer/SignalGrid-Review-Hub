@@ -20,6 +20,7 @@ import {
   verifyLedgerFull,
   setAuditBackend,
   InMemoryAuditBackend,
+  verifySegment,
 } from "@workspace/audit";
 import { exportLedger, verifyExportContent, verifyExportLines } from "./ledger-export";
 
@@ -310,6 +311,39 @@ async function main() {
   (all[1] as { tenantId?: string }).tenantId = "t-a"; // move t-b's record into t-a without re-hashing
   const moved = await verifyLedger();
   check("moving a record between tenants is DETECTED at that record (tenant is hashed)", moved.ok === false && moved.brokenAtIndex === 1);
+
+  // ── #229: the record that is HASHED is the record that is STORED ───────────
+  // An undefined field used to hash as "k":null while JSON.stringify (the stored
+  // jsonb) dropped it, so a successful append broke verifyLedgerFull later.
+  setAuditBackend(new InMemoryAuditBackend());
+  await appendAuditRecord("decision.evaluated", { type: "user", id: undefined as unknown as string },
+    { meta: { reason: undefined, kept: "x", nested: { gone: undefined, list: [undefined, 1] } } });
+  const undef = await verifyLedgerFull();
+  check("#229: append with meta {reason: undefined} and actor.id undefined verifies ok (verifyLedgerFull)",
+    undef.ok === true && undef.count === 1);
+  const stored = (await getAuditRecords())[0];
+  check("#229: the stored record equals its own JSON round-trip (what Postgres jsonb returns)",
+    JSON.stringify(JSON.parse(JSON.stringify(stored))) === JSON.stringify(stored) &&
+    !("reason" in (stored.meta as object)) && JSON.stringify(stored.meta).includes('"list":[null,1]'));
+  const refused = async (meta: Record<string, unknown>) =>
+    appendAuditRecord("decision.evaluated", { type: "system" }, { meta }).then(() => false, () => true);
+  check("#229: NaN is refused (fail closed)", await refused({ n: NaN }));
+  check("#229: Infinity is refused", await refused({ n: Infinity }));
+  check("#229: BigInt, function, symbol, Date are refused",
+    (await refused({ n: 1n })) && (await refused({ f: () => 1 })) && (await refused({ s: Symbol("x") })) && (await refused({ d: new Date() })));
+  check("#229: a refused append left the ledger untouched and still intact",
+    (await getAuditRecords()).length === 1 && (await verifyLedgerFull()).ok === true);
+
+  // Digests of two fixed records, computed on the PRE-#229 code: the fix must not
+  // move the hash of any record that already round-trips (existing ledgers verify).
+  const fixed = { id: "00000000-0000-4000-8000-000000000229", ts: "2026-12-09T00:00:00.000Z", requestId: "req-1", tenantId: "t-1",
+    actor: { type: "user", id: "u-1" }, eventType: "decision.evaluated", target: { type: "door", id: "d-1" },
+    meta: { b: 1, a: [1, "x", null, { z: true, y: 2.5 }], 'q"k': "v\\" }, prevHash: "" } as never as import("@workspace/audit").AuditRecord;
+  const digest = (r: object) => (verifySegment([{ ...r, hash: "x" } as never], 0, "").broken?.expectedHash);
+  check("#229: hash of a fixed round-tripping record is byte-identical to the pre-fix digest",
+    digest(fixed) === "edb59a9da2b366e17501117215308dec48ddb3137922b3d03568ce5f87f24c16");
+  check("#229: …and so is a fixed record with every optional top-level field absent (still hashed as null)",
+    digest({ ...fixed, requestId: undefined, target: undefined, meta: undefined, tenantId: undefined }) === "65c6685ef073823bbc4b1e0f2321826f02124880fd8c10a26b731afe127ce31a");
 
   const total = passed + failures.length;
   console.log(`Audit-ledger proof: ${passed}/${total} assertions passed`);

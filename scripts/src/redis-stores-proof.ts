@@ -1,5 +1,5 @@
-// proof:redis-stores — runs the Redis-backed stores (lib/webauthn stepUpStore and the
-// lib/integrations webhook store) against a REAL throwaway redis-server, so an ioredis
+// proof:redis-stores — runs the Redis-backed stores (lib/webauthn stepUpStore, the
+// lib/integrations webhook store and device registry) against a REAL throwaway redis-server, so an ioredis
 // major bump is exercised end to end (connect, SETEX/GET/DEL, HSET/HGETALL/SADD/SMEMBERS,
 // pipeline, LPUSH/LTRIM/EXPIRE/LRANGE). Nothing here uses the in-memory fallback.
 //
@@ -95,6 +95,22 @@ async function checks(url: string): Promise<void> {
     check("webhook: DLQ key has a TTL", (await raw.ttl("webhooks:dlq")) > 0);
     await raw.del(hkey, `webhooks:delivery:${w.id}`, "webhooks:dlq");
     await raw.srem("webhooks:index", w.id);
+
+    // ---- device registry (the third ioredis consumer, #196) ----
+    const { deviceRegistry: dr } = await import("@workspace/integrations");
+    const reg: any = dr.deviceRegistry;
+    const devId = `proof-device-${randomUUID().slice(0, 8)}`;
+    const dkey = `device:${encodeURIComponent(devId)}`;
+    await reg.enroll({ deviceId: devId, deviceSerial: "PROOF-SERIAL", deviceModel: "proof", osVersion: "0", mdmEnrolled: true });
+    check("device: enrolled record written to the server", JSON.parse((await raw.get(dkey)) ?? "{}").deviceId === devId);
+    check("device: record key carries a TTL", (await raw.ttl(dkey)) > 0);
+    check("device: id is in the index set", (await raw.sismember("device:index", devId)) === 1);
+    check("device: get reads it back from the server", (await reg.get(devId))?.deviceId === devId);
+    check("device: list includes it", (await reg.list()).some((d: any) => d.deviceId === devId));
+    check("device: remove reports a deletion", (await reg.remove(devId)) === true);
+    check("device: key is gone from the server", (await raw.exists(dkey)) === 0);
+    check("device: index no longer holds it", (await raw.sismember("device:index", devId)) === 0);
+    await reg.close?.();
   } finally {
     raw.disconnect();
   }

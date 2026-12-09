@@ -253,6 +253,7 @@ HIPAA/SOC 2 — a human compliance review is required, not optional.
 ## Working with Dan (owner) — communication contract
 - Non-engineer founder, dyslexic, usually reading on a phone. Be extremely concise: answer first, no preamble, no recaps, no hedging filler, plain prose over bullets. 1–3 sentences for simple answers; go long only when asked.
 - Blunt and short beats warm and long. Never pad for politeness.
+- Anything that needs Dan goes only into the `owner-actions` block on GitLab #167 (the CEO dashboard), with the link and the steps; see AGENTS.md, "Owner attention". Resolve or route everything else without him.
 - Explain any risky command in one line before running it. Show a plan before editing.
 - Dan decides; Claude Code executes. Strategy and doctrine debates happen in chat, never here.
 - When Dan shares external material (repositories, articles, tools, vendor content), absorb it: log it in `docs/agent/RESOURCE_INTAKE.md`, evaluate it by use, and wire in what strengthens the repo — never answer it with a memo of reasons. (Amended per DR-021; the original handoff line said "never a build order.")

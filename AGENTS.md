@@ -20,6 +20,17 @@ That skill adapts the Google developer documentation style guide to SignalGrid. 
 
 Keep one source of truth. Do not create a parallel ChatGPT-, Codex-, Gemini-, or Claude-specific owner-writing guide that can drift from `owner-comms`.
 
+### Owner attention: one place, and only when it must be the owner
+
+Resolve an item yourself, or route it to the lane that can (Second, Mac Local, the cloud lane, the brain queue), whenever it is within the agents' authority. Only four kinds of item reach the owner:
+
+1. an owner-reserved decision: the decision core, the launch profile, launch claims, the publication boundary, or anything labelled OWNER_RESERVED;
+2. a step only the owner's accounts or machine can take: a login, an account or permission setting, or a physical action at the Mac;
+3. a Merge tap on an owner-merge request;
+4. an action Claude or Codex usage policy does not allow an agent to take.
+
+Record each one as a row in the `owner-actions` block at the top of GitLab issue #167; the CEO/Founder dashboard reads it. A row says what the owner does, why only the owner can, the direct link, and the exact steps. Remove the row when it is done. Do not ask the owner in chat, in a merge request or in an issue comment instead, and never list an item an agent could resolve.
+
 ## Repository scope
 
 SignalGrid Review Hub is the public pre-production, review, and validation surface for SignalGrid. It may contain documentation, deterministic fixtures, proof harnesses, review apps, and public-safe automation that explain or validate the SignalGrid direction without exposing protected core implementation details.

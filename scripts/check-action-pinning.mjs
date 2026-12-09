@@ -20,6 +20,11 @@
 //                it is a different threat model, so this names them rather than
 //                failing the build over them.
 //   EXEMPT     — `./`-relative actions defined inside this repository.
+//
+// GitLab CI (#38 slice 4): `.gitlab-ci.yml` runs every job in a container `image:`. An image counts as
+// pinned only with a real `@sha256:<64 hex>` digest. The file uses tag-only images today (node:22-bookworm),
+// so a tag-only, empty or malformed digest is REPORTED as unpinned, never fatal, and nothing here edits the
+// CI file. Pinning the images is a separate, reviewable change.
 
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -28,6 +33,7 @@ import { isMainModule } from "./lib/is-main.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKFLOW_DIR = join(repo, ".github/workflows");
+const GITLAB_CI = join(repo, ".gitlab-ci.yml");
 
 /** Owners whose tags are trusted at the platform level (see the header). */
 export const FIRST_PARTY = new Set(["actions", "github"]);
@@ -77,6 +83,23 @@ export function auditActionPinning(files) {
   return { problems, reported, pinned };
 }
 
+const IMAGE = /^\s*image:\s*["']?([^"'\s#]+)/;
+const DIGEST = /@sha256:[0-9a-f]{64}$/;
+
+/** Pure audit of `image:` lines over `[{ file, text }]`: { pinned, unpinned: [{ image, where }] }. */
+export function auditImagePinning(files) {
+  const pinned = [];
+  const unpinned = [];
+  for (const { file, text } of files) {
+    text.split("\n").forEach((line, i) => {
+      const m = IMAGE.exec(line);
+      if (!m) return;
+      (DIGEST.test(m[1]) ? pinned : unpinned).push({ image: m[1], where: `${file}:${i + 1}` });
+    });
+  }
+  return { pinned, unpinned };
+}
+
 function selfTest() {
   const checks = [];
   const f = (text) => [{ file: "w.yml", text }];
@@ -104,6 +127,14 @@ function selfTest() {
 
   a = auditActionPinning(f("        uses: gitleaks/gitleaks-action@v3\n        uses: pnpm/action-setup@v6"));
   checks.push(["every offending line is named, not just the first", a.problems.length === 2]);
+
+  const img = (text) => auditImagePinning([{ file: ".gitlab-ci.yml", text }]);
+  let im = img("job:\n  image: node@sha256:" + "c".repeat(64) + "\n");
+  checks.push(["GitLab: an image with a sha256 digest is pinned", im.pinned.length === 1 && im.unpinned.length === 0]);
+  im = img("job:\n  image: node:22-bookworm\n");
+  checks.push(["GitLab: a tag-only image is reported as unpinned", im.pinned.length === 0 && im.unpinned[0]?.image === "node:22-bookworm"]);
+  im = img("a:\n  image: node@sha256:\nb:\n  image: node@sha256:" + "c".repeat(63) + "\nc:\n  image: 'node@sha256:" + "G".repeat(64) + "'\n");
+  checks.push(["GitLab: an empty, short or non-hex digest is not pinned", im.pinned.length === 0 && im.unpinned.length === 3]);
 
   const failed = checks.filter(([, ok]) => !ok);
   for (const [name, ok] of checks) console.log(`  ${ok ? "ok" : "FAIL"} — self-test: ${name}`);
@@ -150,6 +181,11 @@ function runGate() {
       console.log(`    \u00b7 ${name}: ${[...versions.keys()].sort().join(" vs ")} — ${[...new Set(where)].join(", ")}`);
     }
   }
+  let gitlab = "";
+  try { gitlab = readFileSync(GITLAB_CI, "utf8"); } catch { /* no GitLab CI file: nothing to report */ }
+  const images = auditImagePinning(gitlab ? [{ file: ".gitlab-ci.yml", text: gitlab }] : []);
+  console.log(`\nGitLab CI images — ${images.pinned.length} pinned by digest, ${images.unpinned.length} not (reported, never fatal):`);
+  for (const { image, where } of images.unpinned) console.log(`    \u00b7 ${where}: ${image} has no sha256 digest; the tag can be repointed`);
   if (problems.length > 0) {
     console.error(`\nAction pinning check FAILED: ${problems.length} problem(s).`);
     for (const p of problems) console.error(`  ✗ ${p}`);

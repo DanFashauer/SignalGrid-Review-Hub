@@ -149,6 +149,9 @@ export class GraphPostureConnector {
         deviceManagementState: normalizeManagement(device.managementState, device.managementAgent),
         deviceRegistrationState: normalizeRegistration(device.deviceRegistrationState),
         deviceLastSeenAt: device.lastSyncDateTime ?? null,
+        ownership: device.managedDeviceOwnerType === "company" ? "corporate" : device.managedDeviceOwnerType === "personal" ? "personal" : "unknown",
+        enrollmentType: nonBlank(device.deviceEnrollmentType),
+        enrollmentProfileName: nonBlank(device.enrollmentProfileName),
       };
     });
   }
@@ -211,6 +214,11 @@ function errorFor(status: number): GraphConnectorError {
     return new GraphConnectorError("auth_failed", `Graph returned ${status} — token or scope is insufficient.`, status);
   }
   return new GraphConnectorError("upstream_error", `Graph returned HTTP ${status}.`, status);
+}
+
+/** A string with content, else null (empty string = Graph's "none assigned"; a non-string is garbled). */
+function nonBlank(v: unknown): string | null {
+  return typeof v === "string" && v.trim() !== "" ? v : null;
 }
 
 function normalizeIdentityStatus(accountEnabled: boolean | undefined): IdentityStatus {

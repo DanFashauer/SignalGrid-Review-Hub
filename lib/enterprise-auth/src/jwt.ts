@@ -67,6 +67,14 @@ export type VerifyResult =
 const SUPPORTED_ALG = "RS256";
 
 /**
+ * The most clock skew, in seconds, any caller may ask the verifier to forgive. It is
+ * skew allowance, not token lifetime: 1e9 would accept a token 31 years past `exp`.
+ * Over the cap the verifier REFUSES (it does not clamp). config.ts imports this for
+ * the env knob, so there is one number.
+ */
+export const MAX_CLOCK_TOLERANCE_SEC = 300;
+
+/**
  * Read the `kid` out of a token's header WITHOUT verifying anything.
  *
  * This is deliberately unverified input and is safe for exactly one purpose:
@@ -128,6 +136,13 @@ export function peekJwtCallerRef(token: string): string | undefined {
 export function verifyJwtRs256(token: string, opts: VerifyOptions): VerifyResult {
   if (typeof token !== "string") {
     return fail("token is not a string");
+  }
+  // A NaN clock or tolerance (or Infinity) makes the `exp` comparison false, so an
+  // EXPIRED token would verify; an unbounded finite tolerance does the same in
+  // effect. Refuse whatever the token is, before any key material is touched.
+  const toleranceSec = opts.clockToleranceSec ?? 60;
+  if (!Number.isFinite(opts.nowMs) || !Number.isFinite(toleranceSec) || toleranceSec > MAX_CLOCK_TOLERANCE_SEC) {
+    return fail(`verifier clock inputs refused: nowMs and clockToleranceSec must be finite, clockToleranceSec at most ${MAX_CLOCK_TOLERANCE_SEC}`);
   }
   const parts = token.split(".");
   if (parts.length !== 3 || parts.some((p) => p.length === 0)) {
@@ -193,7 +208,7 @@ export function verifyJwtRs256(token: string, opts: VerifyOptions): VerifyResult
   }
 
   // Signature is valid — now enforce the registered claims. Still fail-closed.
-  const tolMs = Math.max(0, (opts.clockToleranceSec ?? 60)) * 1000;
+  const tolMs = Math.max(0, toleranceSec) * 1000;
   const now = opts.nowMs;
 
   // RFC 7519 NumericDate: a FINITE JSON number. `nbf`/`iat` are optional, but a

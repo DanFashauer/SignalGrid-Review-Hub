@@ -648,6 +648,8 @@ jobs:
         run: node scripts/check-task-routing.mjs
       - name: Task routing self-test (the gate can fail)
         run: node scripts/check-task-routing.mjs --self-test
+      - name: Open-issue routing self-test (declared paths route to one kind; unmatched is reported, never defaulted)
+        run: node scripts/route-open-issues.mjs --self-test
       - name: Backlog ownership (work left in a row names the role that owns it)
         run: node scripts/check-backlog-ownership.mjs
       - name: Backlog ownership self-test (the gate can fail)

@@ -49,7 +49,7 @@
 import { existsSync, readFileSync, lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LOCAL_SESSION_LANES, CLOUD_BUILD_LANE, resolveRoute } from "./lib/task-route.mjs";
+import { LOCAL_SESSION_LANES, CLOUD_BUILD_LANE, resolveRoute, kindForPaths } from "./lib/task-route.mjs";
 import { budgetProblems, MAX_CONTEXT_TOKENS } from "./lib/workload-estimate.mjs";
 import { catalogProblems, nextLane } from "./lib/local-model-select.mjs";
 
@@ -215,6 +215,13 @@ export function problems(table, { roles, skillExists, handRoutes, measurementExi
     const none = resolveRoute(table, kind, { unavailableTiers: Object.keys(table.tiers ?? {}) });
     if (none.pending !== true || none.passes) out.push(`${kind}: with every tier unavailable the route must be pending, not scheduled`);
   }
+  // #81: declared paths route to a kind. The list must exist, and every rule must name a real kind with a glob.
+  const rules = table.pathKinds?.rules;
+  if (!Array.isArray(rules) || rules.length === 0) out.push("pathKinds.rules is missing or empty: a task's declared paths would route to nothing (#81)");
+  else for (const [i, r] of rules.entries()) {
+    if (typeof r?.glob !== "string" || !r.glob.trim()) out.push(`pathKinds.rules[${i}]: glob must be a non-empty string`);
+    if (!Object.hasOwn(table.kinds ?? {}, r?.kind)) out.push(`pathKinds.rules[${i}] (${r?.glob}): kind ${JSON.stringify(r?.kind)} is not a routed kind`);
+  }
   return out;
 }
 
@@ -258,6 +265,9 @@ function selfTest() {
     ["a non-gated kind given the decision-record skill", (t) => { t.kinds.architecture.skills = ["documentation-and-adrs"]; }],
     ["review tier set to the build tier", (t) => { t.reviewTier = "build"; }],
     ["review tier missing", (t) => { delete t.reviewTier; }],
+    ["a pathKinds rule naming an unknown kind", (t) => { t.pathKinds.rules[0].kind = "no-such-kind"; }],
+    ["the pathKinds list removed", (t) => { delete t.pathKinds; }],
+    ["a pathKinds rule with an empty glob", (t) => { t.pathKinds.rules[0].glob = ""; }],
     ["a local-llm decision budget removed", (t) => { delete t.lanes["local-llm"].budget; }],
     ["gate-or-proof made locally publishable", (t) => { delete t.kinds["gate-or-proof"].localPublishable; }],
     ["ci-workflow localPublishable set to true", (t) => { t.kinds["ci-workflow"].localPublishable = true; }],
@@ -357,6 +367,18 @@ function selfTest() {
     if (g.gap && !g.tier) passed++; else { failed++; console.error(`FAIL a malformed kind ${JSON.stringify(bad)} got a tier`); }
   }
   console.log("PASS malformed kinds (empty, uppercase, path, null, number, prototype keys) all resolve to the capability gap");
+  { // #81: declared paths -> one kind, highest tier wins, anything unmatched is the gap
+    const k = (p) => kindForPaths(base, p);
+    const ok = k(["scripts/check-x.mjs"]).kind === "gate-or-proof"
+      && k(["docs/a.md", "lib/signalgrid-core/src/policy.ts"]).kind === "decision-core"
+      && k(["artifacts/signalgrid-app/src/x.ts", "docs/y.md"]).kind === "web-ui"
+      && k(["native/android/app/x.kt"]).gap === true && k(["native/android/app/x.kt"]).unmatched[0] === "native/android/app/x.kt"
+      && k(["scripts/check-x.mjs", "native/android/app/x.kt"]).gap === true
+      && k([]).gap === true && k(null).gap === true
+      && k(["scriptsX/a.mjs"]).gap === true;
+    if (ok) { passed++; console.log("PASS declared paths route to one kind (highest tier wins); an unmatched path, or none, is the capability gap"); }
+    else { failed++; console.error("FAIL kindForPaths routed a path it should not have, or missed one"); }
+  }
   console.log(`task-routing self-test: ${passed} passed, ${failed} failed`);
   return failed === 0;
 }

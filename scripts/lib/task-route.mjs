@@ -130,3 +130,29 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const [kind, reviewLane] = process.argv.slice(2);
   console.log(JSON.stringify(resolveRoute(loadRoutingTable(), kind, reviewLane === undefined ? {} : { reviewLane }), null, 2));
 }
+
+// #81: a glob from task-routing.json's pathKinds. `**` crosses directories, `*` stays within one segment.
+function globRegExp(glob) {
+  const body = glob.split("**").map((part) => part.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")).join(".*");
+  return new RegExp(`^${body}$`);
+}
+
+/** #81: one kind for a task's declared paths, or the capability gap. Each path takes the first matching rule;
+ *  across paths the highest-tier kind wins (a tie keeps the earlier rule). Any unmatched path, or no paths at
+ *  all, is the gap: reported, never defaulted. */
+export function kindForPaths(table, paths) {
+  const rules = (table.pathKinds?.rules ?? []).map((r) => ({ ...r, re: globRegExp(r.glob) }));
+  const rank = (k) => ["mechanical", "build", "judgment"].indexOf(table.kinds?.[k]?.tier);
+  const list = Array.isArray(paths) ? paths.filter((p) => typeof p === "string" && p) : [];
+  const unmatched = [];
+  let best = null;
+  for (const path of list) {
+    const i = rules.findIndex((r) => r.re.test(path));
+    if (i < 0) { unmatched.push(path); continue; }
+    if (!best || rank(rules[i].kind) > rank(best.kind) || (rank(rules[i].kind) === rank(best.kind) && i < best.i)) best = { kind: rules[i].kind, i };
+  }
+  if (!list.length || unmatched.length || !best) {
+    return { gap: true, unmatched, route: table.fallback?.route ?? "capability-gap" };
+  }
+  return { kind: best.kind };
+}

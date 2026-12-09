@@ -8,6 +8,8 @@
 import {
   SIGNAL_KINDS,
   composeDeviceRisk,
+  gateOutcome,
+  UNIFIED_ACTIONS,
   fromDetection,
   fromDevicePosture,
   fromLocation,
@@ -427,6 +429,19 @@ check("equal-rank drivers keep input order (stable sort)", stable.drivers[0].rea
     emittedSet.size > 30,
   );
 }
+
+// ── GATE OUTCOME (#259): composed posture -> the host's four answers ─────────────────────
+// composeDeviceRisk([]) is ok/none ("nothing known wrong"); a naive tier->answer table would allow a
+// device nobody observed. gateOutcome fails closed on that, and is total over the ladder.
+const gOn = (action: ComposableSignal["action"], kind: ComposableSignal["kind"] = "reachability") =>
+  gateOutcome(composeDeviceRisk([{ kind, posture: "p", action, reason: "r" }]), { requiredKinds: [] }).outcome;
+check("no signals is never allow (step_up)", gateOutcome(composeDeviceRisk([]), { requiredKinds: [] }).outcome === "step_up");
+check("every ladder action maps to a gate answer; escalate=deny restrict=restrict", UNIFIED_ACTIONS.every((x) => ["allow", "step_up", "restrict", "deny"].includes(gOn(x))) && gOn("escalate") === "deny" && gOn("restrict") === "restrict");
+check("step_up/alert/patch/locate map to step_up", (["step_up", "alert", "patch", "locate"] as const).every((x) => gOn(x) === "step_up"));
+check("none/monitor with every required kind present => allow", gOn("none") === "allow" && gOn("monitor") === "allow");
+check("a required kind missing => step_up", gateOutcome(composeDeviceRisk([{ kind: "reachability", posture: "p", action: "none", reason: "r" }]), { requiredKinds: ["reachability", "device_posture"] }).outcome === "step_up");
+check("an off-ladder action => deny", gOn("bogus" as never) === "deny");
+check("gateOutcome is deterministic", JSON.stringify(gateOutcome(a, { requiredKinds: ["reachability"] })) === JSON.stringify(gateOutcome(a, { requiredKinds: ["reachability"] })));
 
 const total = passed + failures.length;
 console.log(`summary=${failures.length === 0 ? "pass" : "fail"} (${passed}/${total})`);

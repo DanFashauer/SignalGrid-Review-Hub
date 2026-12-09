@@ -1,4 +1,4 @@
-#!/bin/zsh
+#!/bin/sh
 # Prints BUSY (exit 1) when a brain build is running or in review, else IDLE (exit 0). Read-only.
 # Any error counts as BUSY: merges wait for the brain, never the reverse.
 # ponytail: a 'review' job with no update for 30 min is stalled, not building (7248a289 held every gate 2 h on

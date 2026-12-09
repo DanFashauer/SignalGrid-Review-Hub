@@ -29,7 +29,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveItsmEmitter, type ItsmEmitterResolution, GenericWebhookAdapter } from "@workspace/integrations/itsm";
+import { resolveItsmEmitter, type ItsmEmitterResolution, GenericWebhookAdapter, decisionRecordToTicketRequest, serviceNowIncidentBody } from "@workspace/integrations/itsm";
 import { WebhookSIEMAdapter } from "@workspace/integrations/siem";
 import { SIGNING_SECRET_MISSING } from "@workspace/integrations/emit-gate/signing";
 import { credentialAbsentReason } from "@workspace/integrations/emit-gate";
@@ -804,6 +804,65 @@ check("syslog: under a suppressing env the adapter reports status 'suppressed', 
     if (sT === undefined) delete process.env.SIGNALGRID_TIER; else process.env.SIGNALGRID_TIER = sT;
     if (sL === undefined) delete process.env.SIGNALGRID_LIVE_INTEGRATIONS; else process.env.SIGNALGRID_LIVE_INTEGRATIONS = sL;
   }
+}
+
+// ── DECISION RECORD -> SERVICENOW INCIDENT BODY (#258, fixture only) ─────────
+// allow -> no ticket; step_up / restrict / deny -> a ticket request whose ServiceNow body carries the decision id
+// as correlation_id and lists reason codes, policy id/version, evidence snapshot id and decision time. A malformed
+// decision is refused and nothing is recorded. Deterministic; the fixture record says delivered:false.
+{
+  const decision: Decision = {
+    id: "dec-0002", tenantId: "t-1", identityId: "id-1", deviceId: "dev-1", workflowId: "wf-1", outcome: "restrict",
+    policyId: "pol-1", policyVersionId: "polv-3", policyVersion: 3, matchedRules: [], reasonCodes: ["DEVICE_NONCOMPLIANT", "STALE_NETWORK_STATE"],
+    signalIds: [], evidenceSnapshotId: "snap-2", requestContext: {}, latencyMs: 4, createdAt: "2026-09-02T10:20:30.000Z",
+    reviewStatus: "not_required", reviewable: false, explanation: "x",
+  };
+  const itsm = resolveItsmEmitter({}, undefined);
+  const tick = (d: unknown) => decisionRecordToTicketRequest(d as Decision);
+  const body = (d: unknown) => { const r = tick(d); return r.ok && r.request ? serviceNowIncidentBody(r.request) : null; };
+  const allow = tick({ ...decision, outcome: "allow" });
+  check("decision-record/servicenow: allow -> no ticket (ok, request null)", allow.ok && allow.request === null);
+  for (const o of ["step_up", "restrict", "deny"] as const) {
+    const b = body({ ...decision, outcome: o });
+    const text = String(b?.description ?? "");
+    check(`decision-record/servicenow: ${o} -> a body whose correlation_id is the decision id and whose text lists the reason codes, policy, snapshot and decision time`,
+      b !== null && b.correlation_id === "dec-0002" && ["DEVICE_NONCOMPLIANT", "STALE_NETWORK_STATE", "pol-1", "3", "polv-3", "snap-2", "2026-09-02T10:20:30.000Z"].every((t) => text.includes(t)));
+  }
+  const r1 = tick(decision);
+  check("decision-record/servicenow: rawEvent carries the same fields",
+    r1.ok && r1.request !== null && JSON.stringify(r1.request.rawEvent) === JSON.stringify({
+      decisionId: "dec-0002", outcome: "restrict", reasonCodes: ["DEVICE_NONCOMPLIANT", "STALE_NETWORK_STATE"], policyId: "pol-1", policyVersion: 3,
+      policyVersionId: "polv-3", evidenceSnapshotId: "snap-2", workflowId: "wf-1", deviceId: "dev-1", createdAt: "2026-09-02T10:20:30.000Z" }));
+  check("decision-record/servicenow: severity by outcome (step_up medium, restrict high, deny critical)",
+    (["step_up", "restrict", "deny"] as const).map((o) => { const r = tick({ ...decision, outcome: o }); return r.ok && r.request ? r.request.severity : "refused"; }).join() === "medium,high,critical");
+  check("decision-record/servicenow: deterministic — the same decision gives a byte-identical body",
+    JSON.stringify(body(decision)) === JSON.stringify(body({ ...decision })) && body(decision) !== null);
+  // serviceNowIncidentBody is the adapter's own builder, unchanged for existing callers (literal pinned from the base tree).
+  check("servicenow: serviceNowIncidentBody output is UNCHANGED for an existing caller's request",
+    JSON.stringify(serviceNowIncidentBody({ title: "T", description: "D", severity: "high", category: "policy_violation", source: "signalgrid", correlationId: "c-1", userEmail: "a@b.example", deviceId: "dev-9" })) ===
+    '{"short_description":"T","description":"D\\n\\nUser Email: a@b.example\\nDevice ID: dev-9","impact":2,"urgency":2,"category":"Software","subcategory":"Policy","source":"signalgrid","correlation_id":"c-1","cmdb_ci":"dev-9"}');
+  const rec = (() => { const b = body(decision); return b && itsm.mode === "fixture" ? itsm.emitter.record(b) : null; })();
+  check("decision-record/servicenow: captured through resolveItsmEmitter in fixture mode, and the record says delivered:false",
+    itsm.mode === "fixture" && rec !== null && rec.delivered === false && rec.mode === "fixture" && itsm.emitter.entries().length === 1);
+  const before = itsm.mode === "fixture" ? itsm.emitter.entries().length : -1;
+  const planted: Array<[string, unknown]> = [
+    ["step_up with empty reason codes", { ...decision, outcome: "step_up", reasonCodes: [] }],
+    ["deny with reason codes not an array", { ...decision, outcome: "deny", reasonCodes: "X" }],
+    ["restrict with a blank reason code", { ...decision, reasonCodes: ["A", ""] }],
+    ["garbled createdAt", { ...decision, createdAt: "soon" }],
+    ["missing createdAt", { ...decision, createdAt: undefined }],
+    ["offset-less createdAt", { ...decision, createdAt: "2026-09-02T10:20:30" }],
+    ["unknown outcome", { ...decision, outcome: "permit" }],
+    ["missing decision id", { ...decision, id: "" }],
+    ["missing evidence snapshot id", { ...decision, evidenceSnapshotId: "" }],
+    ["null decision", null],
+  ];
+  for (const [name, d] of planted) {
+    check(`decision-record/servicenow: ${name} is REFUSED and nothing is recorded`, tick(d).ok === false && body(d) === null);
+  }
+  check("decision-record/servicenow: allow with empty reason codes is still no ticket, not a refusal (allow needs no reasons)",
+    (() => { const r = tick({ ...decision, outcome: "allow", reasonCodes: [] }); return r.ok && r.request === null; })());
+  check("decision-record/servicenow: no planted refusal added a fixture record", itsm.mode === "fixture" && itsm.emitter.entries().length === before);
 }
 
 // Determinism: two identical resolutions produce identical fixture logs.

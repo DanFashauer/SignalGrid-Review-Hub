@@ -453,6 +453,14 @@ check("a required kind missing => step_up", gateOutcome(composeDeviceRisk([{ kin
 check("an off-ladder action => deny", gOn("bogus" as never) === "deny");
 check("gateOutcome is deterministic", JSON.stringify(gateOutcome(a, { requiredKinds: ["reachability"] })) === JSON.stringify(gateOutcome(a, { requiredKinds: ["reachability"] })));
 
+// M1/M2: a driver with a missing action is off-ladder (deny) — its kind must never count as observed.
+const undef1 = { ...sig1("none", "vulnerability"), action: undefined as never };
+check("M1: one undefined-action driver plus a none, required [vulnerability, threat] => deny", gO([undef1, sig1("none", "threat")], ["vulnerability", "threat"]).outcome === "deny");
+const noRec = fromVuln({ posture: "unknown", highestSeverity: "unknown", findingCount: 0, exploitableCount: 0, reasonCode: "NOT_SCANNED" } as never);
+check("M2: fromVuln on a verdict without recommendedAction plus threat none => deny", gO([noRec, sig1("none", "threat")], ["vulnerability", "threat"]).outcome === "deny");
+check("drivers [null] => deny, no throw", gateOutcome({ riskTier: "ok", strongestAction: "none", signalCount: 1, drivers: [null] } as never, { requiredKinds: ["vulnerability"] }).outcome === "deny");
+check("requiredKinds [null] or [\"\"] => step_up (never satisfied)", gO([sig1("none", "vulnerability")], [null]).outcome === "step_up" && gO([sig1("none", "vulnerability")], [""]).outcome === "step_up");
+
 const total = passed + failures.length;
 console.log(`summary=${failures.length === 0 ? "pass" : "fail"} (${passed}/${total})`);
 if (failures.length > 0) { console.error("Failed checks:"); for (const f of failures) console.error(`  - ${f}`); process.exitCode = 1; }

@@ -245,7 +245,7 @@ export class PostgresDecisionStore implements DecisionStore {
     json: string,
   ): Promise<void> {
     const res = await client.query(
-      `SELECT tenant_id, (data = $2::jsonb) AS same FROM public.${table} WHERE id = $1`,
+      `SELECT tenant_id, (data = $2::jsonb) AS same FROM ONLY public.${table} WHERE id = $1`,
       [id, json],
     );
     const row = res.rows[0];
@@ -264,7 +264,7 @@ export class PostgresDecisionStore implements DecisionStore {
     await this.ensureReady();
     // Keyed on (id, tenant_id): a cross-tenant id returns nothing.
     const res = await this.pool.query(
-      "SELECT data FROM public.decisions WHERE id = $1 AND tenant_id = $2",
+      "SELECT data FROM ONLY public.decisions WHERE id = $1 AND tenant_id = $2",
       [id, tenantId],
     );
     return res.rows[0] ? (res.rows[0].data as Decision) : null;
@@ -275,7 +275,7 @@ export class PostgresDecisionStore implements DecisionStore {
     // `id DESC` as the tiebreak: deterministic fixtures make equal created_at
     // likely, and without it "newest first" was nondeterministic among ties.
     const res = await this.pool.query(
-      "SELECT data FROM public.decisions WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
+      "SELECT data FROM ONLY public.decisions WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
       [tenantId, limit],
     );
     return res.rows.map((r: any) => r.data as Decision);
@@ -283,7 +283,7 @@ export class PostgresDecisionStore implements DecisionStore {
 
   async countDecisions(tenantId: string): Promise<number> {
     await this.ensureReady();
-    const res = await this.pool.query("SELECT COUNT(*)::int AS n FROM public.decisions WHERE tenant_id = $1", [tenantId]);
+    const res = await this.pool.query("SELECT COUNT(*)::int AS n FROM ONLY public.decisions WHERE tenant_id = $1", [tenantId]);
     const n = res.rows[0]?.n;
     if (typeof n !== "number" || !Number.isFinite(n)) throw new Error("decision count did not come back as a number");
     return n;
@@ -292,7 +292,7 @@ export class PostgresDecisionStore implements DecisionStore {
   async getSnapshot(tenantId: string, id: string): Promise<EvidenceSnapshot | null> {
     await this.ensureReady();
     const res = await this.pool.query(
-      "SELECT data FROM public.evidence_snapshots WHERE id = $1 AND tenant_id = $2",
+      "SELECT data FROM ONLY public.evidence_snapshots WHERE id = $1 AND tenant_id = $2",
       [id, tenantId],
     );
     return res.rows[0] ? (res.rows[0].data as EvidenceSnapshot) : null;

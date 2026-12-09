@@ -341,14 +341,14 @@ export class PostgresSessionStore implements SessionStore {
   async get(tenantId: string, id: string, nowMs: number): Promise<Session | null> {
     await this.ensureReady();
     const res = await this.pool.query(
-      "SELECT * FROM public.sessions WHERE id = $1 AND tenant_id = $2",
+      "SELECT * FROM ONLY public.sessions WHERE id = $1 AND tenant_id = $2",
       [id, tenantId],
     );
     if (!res.rows[0]) return null;
     const s = this.rowToSession(res.rows[0]);
     const applied = withExpiry(s, nowMs);
     if (applied.status !== s.status) {
-      await this.pool.query("UPDATE public.sessions SET status = $1 WHERE id = $2 AND tenant_id = $3", [applied.status, id, tenantId]);
+      await this.pool.query("UPDATE ONLY public.sessions SET status = $1 WHERE id = $2 AND tenant_id = $3", [applied.status, id, tenantId]);
     }
     return applied;
   }
@@ -364,7 +364,7 @@ export class PostgresSessionStore implements SessionStore {
     // answers 404 and appends no session.refresh audit row) instead of echoing an
     // `active` session that is already ended.
     const res = await this.pool.query(
-      "UPDATE public.sessions SET last_seen_at = $1, expires_at = $2 WHERE id = $3 AND tenant_id = $4 AND status = 'active' RETURNING *",
+      "UPDATE ONLY public.sessions SET last_seen_at = $1, expires_at = $2 WHERE id = $3 AND tenant_id = $4 AND status = 'active' RETURNING *",
       [lastSeenAt, expiresAt, id, tenantId],
     );
     return res.rows[0] ? this.rowToSession(res.rows[0]) : null;
@@ -373,7 +373,7 @@ export class PostgresSessionStore implements SessionStore {
   async end(tenantId: string, id: string): Promise<Session | null> {
     await this.ensureReady();
     const res = await this.pool.query(
-      "UPDATE public.sessions SET status = 'ended' WHERE id = $1 AND tenant_id = $2 RETURNING *",
+      "UPDATE ONLY public.sessions SET status = 'ended' WHERE id = $1 AND tenant_id = $2 RETURNING *",
       [id, tenantId],
     );
     return res.rows[0] ? this.rowToSession(res.rows[0]) : null;

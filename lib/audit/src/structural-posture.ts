@@ -32,7 +32,7 @@ const MANAGED_LIST = MANAGED_TABLES.map((t) => `'${t}'`).join(", ");
  *  call (pg_advisory_xact_lock, nextval, =, >...). The stores schema-qualify
  *  their own tables, so `public` second costs nothing. */
 export const PINNED_PG_OPTIONS =
-  "-c search_path=pg_catalog,public -c default_transaction_isolation=read\\ committed -c synchronous_commit=on";
+  "-c search_path=pg_catalog,public -c default_transaction_isolation=read\\ committed -c synchronous_commit=on -c TimeZone=UTC -c DateStyle=ISO,MDY";
 
 /** The connection string a store pool must use: the pin MERGED into any `options` the URL
  *  already carries (pg lets a URL's options replace the pool's explicit field, which
@@ -198,7 +198,12 @@ export function structuralProblemsSql(roleExpr: string, opts: { missing?: boolea
        AND s.setrole IN (0, (SELECT r.oid FROM ${PC}pg_roles r WHERE r.rolname = ${roleExpr}))
        AND ((cfg LIKE 'search_path=%' AND cfg NOT LIKE 'search_path=pg_catalog%')
          OR (cfg LIKE 'default_transaction_isolation=%' AND cfg <> 'default_transaction_isolation=read committed')
-         OR cfg IN ('synchronous_commit=off', 'synchronous_commit=local'))
+         OR cfg IN ('synchronous_commit=off', 'synchronous_commit=local')
+         -- node-pg misreads some TimeZone offsets and any non-ISO DateStyle: expiry and ledger
+         -- timestamps would be read wrong.
+         OR (${PC}lower(cfg) LIKE 'timezone=%' AND ${PC}lower(cfg) <> 'timezone=utc')
+         OR (${PC}lower(cfg) LIKE 'datestyle=%' AND ${PC}lower(cfg) NOT LIKE 'datestyle=iso%')
+         OR (${PC}lower(cfg) LIKE 'intervalstyle=%' AND ${PC}lower(cfg) <> 'intervalstyle=postgres'))
     UNION ALL
     SELECT 'publication', pt.pubname || ' ' || pt.tablename
       FROM ${PC}pg_publication_tables pt
@@ -207,7 +212,7 @@ export function structuralProblemsSql(roleExpr: string, opts: { missing?: boolea
     SELECT 'ledger sequence', 'audit_ledger_seq_seq'
       FROM ${PC}pg_sequence q
      WHERE q.seqrelid = ${PC}to_regclass('public.audit_ledger_seq_seq')
-       AND (q.seqincrement <> 1 OR q.seqmin < 1 OR q.seqcycle)
+       AND (q.seqincrement <> 1 OR q.seqmin < 1 OR q.seqcycle OR q.seqcache <> 1)
     UNION ALL
     ${fingerprintSql(opts.missing !== false)}
     UNION ALL
@@ -246,15 +251,26 @@ export async function assertStructuralPosture(pool: PoolLike, required: readonly
   let effective = "";
   let isolation = "";
   let syncCommit = "";
+  let tz = "";
+  let dateStyle = "";
   try {
     const eff = (await probe.query(
       `SELECT pg_catalog.current_setting('search_path') AS sp, pg_catalog.current_setting('transaction_isolation') AS iso,
-              pg_catalog.current_setting('synchronous_commit') AS sc`)).rows[0] ?? {};
+              pg_catalog.current_setting('synchronous_commit') AS sc,
+              pg_catalog.current_setting('TimeZone') AS tz, pg_catalog.current_setting('DateStyle') AS ds`)).rows[0] ?? {};
     effective = String(eff.sp ?? "");
     isolation = String(eff.iso ?? "");
     syncCommit = String(eff.sc ?? "");
+    tz = String(eff.tz ?? "");
+    dateStyle = String(eff.ds ?? "");
   } finally {
     probe.release();
+  }
+  if (tz !== "UTC" || !/^ISO/i.test(dateStyle)) {
+    throw new Error(
+      "the connection's effective TimeZone is '" + tz + "' and DateStyle '" + dateStyle + "' (they must be UTC and ISO): " +
+        "timestamps — session expiry, ledger ts — would be read wrong; refusing to report ready.",
+    );
   }
   // A non-default isolation level moves the snapshot to the first statement of a transaction
   // (before the advisory-lock wait), so the head read after the lock is stale; asynchronous

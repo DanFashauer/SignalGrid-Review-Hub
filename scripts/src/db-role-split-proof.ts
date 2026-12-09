@@ -793,6 +793,44 @@ async function main() {
       /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
     await pingsRefuse("a publication containing the ledger");
     await admin.query("DROP PUBLICATION sg_pub");
+    // TIMEZONE / DATESTYLE. node-pg misparses a timestamptz rendered with a three-digit-hour offset
+    // (TimeZone '<X>-167'), so an expired session read back ACTIVE and refresh() extended it; a
+    // non-ISO DateStyle reads ts as null. The pool pins TimeZone=UTC and DateStyle=ISO,MDY, ping
+    // checks the effective values, and the settings rows are refused.
+    await admin.query(
+      `INSERT INTO public.sessions (id, tenant_id, identity_ref, device_ref, workflow_key, status, outcome, decision_id, created_at, last_seen_at, expires_at)
+       VALUES ('ses-tz', 'tenant_northwind', 'nurse.compliant', 'ipad-ward-01', 'clinical-session', 'active', 'allow', 'dec_tz',
+               '2026-08-20T18:00:00Z', '2026-08-20T18:00:00Z', '2026-08-20T20:00:00Z')`);
+    const expiredReadsExpired = async (): Promise<boolean> => {
+      const st = new PostgresSessionStore(runtimeUrl);
+      const got = await st.get("tenant_northwind", "ses-tz", Date.parse("2026-08-21T20:00:00Z")).catch(() => null);
+      await st.close();
+      return got?.status === "expired";
+    };
+    await setDb("TimeZone", "<X>-167");
+    check("an EXPIRED session reads back expired under a database-level TimeZone '<X>-167'", await expiredReadsExpired());
+    await pingsRefuse("a database-level TimeZone <X>-167");
+    await setDb("TimeZone", null);
+    await admin.query("UPDATE public.sessions SET status = 'active' WHERE id = 'ses-tz'");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} SET TimeZone = '<X>-167'`);
+    check("…and under a role-level TimeZone '<X>-167' on the runtime role", await expiredReadsExpired());
+    await pingsRefuse("a runtime-role-level TimeZone <X>-167");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} RESET TimeZone`);
+    await admin.query("DELETE FROM public.sessions WHERE id = 'ses-tz'");
+    await setDb("DateStyle", "SQL, DMY");
+    await pingsRefuse("a database-level DateStyle 'SQL, DMY'");
+    await setDb("DateStyle", null);
+    const tzUrl = new URL(runtimeUrl);
+    tzUrl.searchParams.set("options", "-c TimeZone=<X>-167");
+    const tzPing = new PostgresAuditBackend(tzUrl.toString());
+    check("ping REFUSES a connection whose effective TimeZone is not UTC (a URL's own -c TimeZone wins over the pin; the effective check catches it)",
+      /TimeZone/.test(await failureOf(() => tzPing.ping())));
+    await tzPing.close();
+    await admin.query("ALTER SEQUENCE public.audit_ledger_seq_seq CACHE 50");
+    check("role split REFUSES a ledger sequence with CACHE 50",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a CACHE 50 ledger sequence");
+    await admin.query("ALTER SEQUENCE public.audit_ledger_seq_seq CACHE 1");
     // RLS enabled BETWEEN a ping and an append, hiding only the true head: the head read used to be
     // filtered, the append chained to an older row, and the read-back (of the new row) passed.
     {

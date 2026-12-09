@@ -8,6 +8,7 @@
     "bench:decision-throughput": "tsx ./src/throughput-bench.ts",
     "build:evidence-coverage": "node ./build-evidence-coverage.mjs",
     "build:room-console": "node ./build-room-console.mjs",
+    "demo:badge-tap": "tsx ./src/badge-tap-demo.ts",
     "db:backup": "tsx ./src/backup-cli.ts backup",
     "db:restore": "tsx ./src/backup-cli.ts restore",
     "db:verify-backup": "tsx ./src/backup-cli.ts verify",

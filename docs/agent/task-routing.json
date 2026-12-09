@@ -34,6 +34,7 @@
   },
   "kinds": {
     "docs-restamp": {
+      "agents": ["doc-updater"],
       "tier": "mechanical", "role": "docs-writer", "skills": ["documentation"], "validators": ["qa-engineer"],
       "when": "Docs-only restamps, figure re-measures a gate already computes, ledger rows."
     },
@@ -42,16 +43,19 @@
       "when": "Read-only scanning of logs, CI output or tables to map facts for a later decision."
     },
     "gate-or-proof": {
+      "agents": ["gate-and-proof-engineer", "tdd-guide"],
       "tier": "build", "role": "devex-tooling-engineer", "skills": ["test-driven-development", "poka-yoke"], "validators": ["qa-engineer", "security-engineer"],
       "localPublishable": false,
       "when": "A gate, proof or script under scripts/** with a falsifiable check."
     },
     "ci-workflow": {
+      "agents": ["gate-and-proof-engineer"],
       "tier": "build", "role": "release-engineer", "skills": ["ci-cd-and-automation"], "validators": ["devex-tooling-engineer", "security-engineer"],
       "localPublishable": false,
       "when": "A .github/workflows edit or CI job change."
     },
     "web-ui": {
+      "agents": ["e2e-runner"],
       "tier": "build", "role": "web-engineer", "skills": ["frontend-ui-engineering"], "validators": ["qa-engineer"],
       "when": "Web app, PWA or accessibility work outside the decision path."
     },
@@ -61,17 +65,30 @@
       "skills": ["signalgrid-native", "ios-simulator-skill"],
       "validators": ["qa-engineer"],
       "localPublishable": false,
+      "needsMac": true,
       "when": "iOS app and Swift port work under native/ios outside the two byte-faithful engine ports; needs the Mac with Xcode (swift test, xcodebuild, the simulator), so a session builds it. The brain publisher refuses new native/ios files (#168)."
     },
+    "mac-native": {
+      "tier": "build",
+      "role": "mac-lane-steward",
+      "skills": ["signalgrid-native"],
+      "validators": ["qa-engineer"],
+      "localPublishable": false,
+      "needsMac": true,
+      "when": "Work that only this Mac can run or prove: native/macos (the posture bridge, live macOS signals), the runner and brain host. Built by a session on the Mac."
+    },
     "build-failure": {
+      "agents": ["build-error-resolver"],
       "tier": "build", "role": "devex-tooling-engineer", "skills": ["debugging-and-error-recovery"], "validators": ["qa-engineer"],
       "when": "A red build, typecheck or failing test that must be root-caused."
     },
     "security-review": {
+      "agents": ["security-reviewer"],
       "tier": "judgment", "role": "security-engineer", "skills": ["security-and-hardening"], "validators": ["threat-modeler"],
       "when": "Anything handling input, auth, secrets, credentials or a trust boundary."
     },
     "architecture": {
+      "agents": ["architect"],
       "tier": "judgment", "role": "principal-engineer", "skills": ["codebase-design"], "validators": ["security-engineer", "qa-engineer"],
       "when": "Design and module boundaries. Never edits docs/DECISION_RECORDS.md: that is the decision-record kind."
     },
@@ -87,6 +104,7 @@
       "when": "Creating or changing a .claude agent, skill or command; also where a capability gap lands once specified."
     },
     "decision-core": {
+      "agents": ["verdict-core-reader", "fail-closed-auditor"],
       "tier": "judgment", "role": "principal-engineer", "skills": ["signalgrid-core"], "validators": ["security-engineer", "qa-engineer"],
       "ownerGated": true,
       "localPublishable": false,
@@ -99,6 +117,7 @@
       "when": "The launch profile, the launch-claims gate, the publication boundary or an OWNER_RESERVED surface; the owner merges these whatever their size."
     },
     "prioritization": {
+      "agents": ["planner"],
       "tier": "judgment", "role": "product-manager", "skills": ["planning-and-task-breakdown"], "validators": [],
       "when": "Which work next, how items fit together, grooming the queue."
     }
@@ -153,6 +172,10 @@
       {
         "glob": "native/ios/**",
         "kind": "ios-native"
+      },
+      {
+        "glob": "native/macos/**",
+        "kind": "mac-native"
       },
       {
         "glob": ".gitlab-ci.yml",

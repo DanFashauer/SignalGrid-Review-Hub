@@ -33,7 +33,8 @@ import { resolveItsmEmitter, type ItsmEmitterResolution, GenericWebhookAdapter }
 import { WebhookSIEMAdapter } from "@workspace/integrations/siem";
 import { SIGNING_SECRET_MISSING } from "@workspace/integrations/emit-gate/signing";
 import { credentialAbsentReason } from "@workspace/integrations/emit-gate";
-import { resolveSiemEmitter } from "@workspace/integrations/siem";
+import { resolveSiemEmitter, decisionRecordToSiemEvent, splunkHecEvent, SplunkAdapter as SplunkAdapterUnderTest } from "@workspace/integrations/siem";
+import type { Decision } from "@workspace/signalgrid-core";
 import { resolveSyslogEmitter, SyslogAdapter } from "@workspace/integrations/syslog";
 import { resolveTelemetryEmitter } from "@workspace/integrations/telemetry";
 import { resolveWebhooksEmitter } from "@workspace/integrations/webhooks";
@@ -722,6 +723,87 @@ check("syslog: under a suppressing env the adapter reports status 'suppressed', 
     detailOf(() => asVendorInstant("not a date", "created")).includes("unparseable") && detailOf(() => asVendorInstant(NaN, "created")).includes("unparseable"));
   check("vendor-values: an ISO instant and an epoch number both normalise to ISO-8601",
     asVendorInstant("2026-01-01T00:00:00Z", "f") === "2026-01-01T00:00:00.000Z" && asVendorInstant(0, "f") === "1970-01-01T00:00:00.000Z");
+}
+
+// ── DECISION RECORD -> SPLUNK HEC (#257, fixture only) ───────────────────────
+// The event time comes from the DECISION (`createdAt`), never a wall clock: the same decision gives a
+// byte-identical HEC body twice and HEC `time` is createdAt in epoch seconds. A missing or garbled `createdAt`,
+// or an outcome outside the four, is refused and nothing is recorded. The fixture record says delivered:false.
+{
+  const decision: Decision = {
+    id: "dec-0001", tenantId: "t-1", identityId: "id-1", deviceId: "dev-1", workflowId: "wf-1", outcome: "step_up",
+    policyId: "pol-1", policyVersionId: "polv-3", policyVersion: 3, matchedRules: [], reasonCodes: ["DEVICE_NONCOMPLIANT", "STALE_NETWORK_STATE"],
+    signalIds: [], evidenceSnapshotId: "snap-1", requestContext: {}, latencyMs: 4, createdAt: "2026-09-02T10:20:30.000Z",
+    reviewStatus: "not_required", reviewable: false, explanation: "x",
+  };
+  const HEC_CFG = { index: "main", source: "signalgrid", sourcetype: "signalgrid:decision" };
+  const resolved = resolveSiemEmitter({}, undefined);
+  const hecOf = (d: unknown) => {
+    const ev = decisionRecordToSiemEvent(d as Decision);
+    return ev.ok ? splunkHecEvent(ev.event, HEC_CFG) : ev;
+  };
+  const record = (d: unknown) => {
+    const hec = hecOf(d);
+    if (!hec.ok || resolved.mode !== "fixture") return null;
+    return resolved.emitter.record(hec.payload);
+  };
+  const ok1 = hecOf(decision), ok2 = hecOf({ ...decision });
+  check("decision-record/splunk: the same decision gives a byte-identical HEC body twice",
+    ok1.ok && ok2.ok && JSON.stringify(ok1.payload) === JSON.stringify(ok2.payload));
+  check("decision-record/splunk: HEC `time` equals createdAt in epoch seconds",
+    ok1.ok && ok1.payload.time === Math.floor(Date.parse(decision.createdAt) / 1000) && ok1.payload.time === 1788344430);
+  const ev1 = decisionRecordToSiemEvent(decision);
+  check("decision-record/splunk: type, severity, timestamp and correlationId come from the decision",
+    ev1.ok && ev1.event.type === "signalgrid.decision" && ev1.event.severity === "medium" && ev1.event.timestamp === decision.createdAt && ev1.event.correlationId === "dec-0001");
+  check("decision-record/splunk: customFields carry outcome, reason codes, policy id/version/version id, snapshot id, workflow id",
+    ev1.ok && JSON.stringify(ev1.event.customFields) === JSON.stringify({
+      outcome: "step_up", reasonCodes: ["DEVICE_NONCOMPLIANT", "STALE_NETWORK_STATE"], policyId: "pol-1", policyVersion: 3,
+      policyVersionId: "polv-3", evidenceSnapshotId: "snap-1", workflowId: "wf-1" }));
+  check("decision-record/splunk: severity is set by outcome (allow info, step_up medium, restrict high, deny critical)",
+    (["allow", "step_up", "restrict", "deny"] as const).map((o) => { const e = decisionRecordToSiemEvent({ ...decision, outcome: o }); return e.ok ? e.event.severity : "refused"; }).join() === "info,medium,high,critical");
+  const rec = record(decision);
+  check("decision-record/splunk: recorded through resolveSiemEmitter in fixture mode, and the record says delivered:false",
+    resolved.mode === "fixture" && rec !== null && rec.delivered === false && rec.mode === "fixture" && resolved.emitter.entries().length === 1);
+  const before = resolved.mode === "fixture" ? resolved.emitter.entries().length : -1;
+  const planted: Array<[string, unknown]> = [
+    ["missing createdAt", { ...decision, createdAt: undefined }],
+    ["empty createdAt", { ...decision, createdAt: "" }],
+    ["garbled createdAt", { ...decision, createdAt: "yesterday-ish" }],
+    ["offset-less createdAt", { ...decision, createdAt: "2026-09-02T10:20:30" }],
+    ["numeric createdAt", { ...decision, createdAt: 1788344430 }],
+    ["unknown outcome", { ...decision, outcome: "permit" }],
+    ["missing outcome", { ...decision, outcome: undefined }],
+    ["missing decision id", { ...decision, id: "" }],
+    ["reason codes not an array", { ...decision, reasonCodes: "DEVICE_NONCOMPLIANT" }],
+    ["null decision", null],
+  ];
+  for (const [name, d] of planted) {
+    check(`decision-record/splunk: ${name} is REFUSED and nothing is recorded`, hecOf(d).ok === false && record(d) === null);
+  }
+  check("decision-record/splunk: none of the planted refusals added a fixture record", resolved.mode === "fixture" && resolved.emitter.entries().length === before);
+  check("decision-record/splunk: splunkHecEvent has NO wall-clock fallback — no timestamp, or an unparseable one, is refused",
+    splunkHecEvent({ type: "t", severity: "info" }, HEC_CFG).ok === false && splunkHecEvent({ type: "t", severity: "info", timestamp: "nope" }, HEC_CFG).ok === false &&
+    splunkHecEvent({ type: "t", severity: "info", timestamp: "2026-09-02T00:00:00Z" }, HEC_CFG).ok === true);
+
+  // The adapter's own send path uses the same function: live boundary open, no timestamp -> refused, fetch never called.
+  const realFetch = globalThis.fetch;
+  const sT = process.env.SIGNALGRID_TIER, sL = process.env.SIGNALGRID_LIVE_INTEGRATIONS;
+  process.env.SIGNALGRID_TIER = "beta"; process.env.SIGNALGRID_LIVE_INTEGRATIONS = "true";
+  let fetched = 0; let body = "";
+  globalThis.fetch = ((_i: unknown, init?: { body?: string }) => { fetched += 1; body = String(init?.body ?? ""); return Promise.resolve(new Response(JSON.stringify({ code: 0, text: "Success" }), { status: 200 })); }) as unknown as typeof globalThis.fetch;
+  try {
+    const sp = new SplunkAdapterUnderTest({ hecUrl: "https://collector.invalid", hecToken: "tok-abc" });
+    const noTs = await sp.sendEvent({ type: "t", severity: "info" } as never);
+    check("siem/splunk: an event with no timestamp is REFUSED by the adapter (no wall-clock time invented) and nothing is sent",
+      noTs.status === "failed" && fetched === 0 && typeof (noTs as { reason?: string }).reason === "string" && ((noTs as { reason?: string }).reason ?? "").length > 0);
+    const sent = await sp.sendEvent({ type: "t", severity: "info", timestamp: "2026-09-02T10:20:30.000Z" } as never);
+    check("siem/splunk: NON-VACUITY — the same adapter sends a timestamped event, with `time` = its epoch seconds",
+      sent.status === "sent" && fetched === 1 && (JSON.parse(body) as { time: number }).time === 1788344430);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (sT === undefined) delete process.env.SIGNALGRID_TIER; else process.env.SIGNALGRID_TIER = sT;
+    if (sL === undefined) delete process.env.SIGNALGRID_LIVE_INTEGRATIONS; else process.env.SIGNALGRID_LIVE_INTEGRATIONS = sL;
+  }
 }
 
 // Determinism: two identical resolutions produce identical fixture logs.

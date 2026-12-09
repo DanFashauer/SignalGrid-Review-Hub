@@ -2,6 +2,7 @@ import type { SIEMAdapter, SIEMEventRequest, SIEMEventResponse } from '../adapte
 import { resolveEmission, EMIT_SUPPRESSED, type EmissionCredential } from '../adapters/emit-gate';
 import { isRedirectStatus, redirectRefusal } from '../adapters/redirect';
 import { validateWebhookUrl } from '../adapters/url-guard';
+import { parseObservedInstant } from '@workspace/signalgrid-core';
 
 /**
  * Splunk HEC (HTTP Event Collector) Adapter Configuration
@@ -94,8 +95,18 @@ export class SplunkAdapter implements SIEMAdapter {
       };
     }
 
-    const payload = this.buildEventPayload(event);
-    
+    // The event's own time, or a refusal — see SplunkAdapter.buildEventPayload. Returned, not thrown: nothing left the process.
+    const built = SplunkAdapter.buildEventPayload(event, this.config);
+    if (!built.ok) {
+      return {
+        eventId: event.correlationId || 'event-refused',
+        status: 'failed',
+        reason: built.reason,
+        receivedAt: new Date().toISOString(),
+      };
+    }
+    const payload = built.payload;
+
     const response = await fetch(`${this.config.hecUrl}/services/collector`, {
       method: 'POST',
       headers: {
@@ -199,18 +210,25 @@ export class SplunkAdapter implements SIEMAdapter {
    * element shape. Both are named in ../adapters/payload-fields.ts and in
    * docs/DATA_RETENTION_AND_PERSONAL_DATA.md.
    */
-  private buildEventPayload(event: SIEMEventRequest): Record<string, unknown> {
+  static buildEventPayload(event: SIEMEventRequest, config: SplunkHecEventConfig): HecEventResult {
+    // NO WALL-CLOCK FALLBACK. The event time is the event's own `timestamp`; a missing or unparseable one is a
+    // refusal, never "now" (a retry or replay would otherwise re-stamp the record) and never a NaN `time`.
+    if (typeof event.timestamp !== 'string' || event.timestamp === '') {
+      return { ok: false, reason: 'HEC_EVENT_TIMESTAMP_MISSING' };
+    }
+    const ms = parseObservedInstant(event.timestamp);
+    if (!Number.isFinite(ms)) return { ok: false, reason: 'HEC_EVENT_TIMESTAMP_UNPARSEABLE' };
     const payload: Record<string, unknown> = {
-      time: this.timestampToUnix(event.timestamp || new Date().toISOString()),
+      time: Math.floor(ms / 1000),
       host: event.device?.deviceId || 'unknown',
-      index: this.config.index,
-      source: this.config.source,
-      sourcetype: this.config.sourcetype,
+      index: config.index,
+      source: config.source,
+      sourcetype: config.sourcetype,
       event: {
         // Event metadata
         type: event.type,
         severity: event.severity,
-        timestamp: event.timestamp || new Date().toISOString(),
+        timestamp: event.timestamp,
 
         // Correlation IDs
         caseId: event.caseId,
@@ -279,13 +297,15 @@ export class SplunkAdapter implements SIEMAdapter {
       payload.host = event.device.ip;
     }
 
-    return payload;
-  }
-
-  /**
-   * Convert ISO timestamp to Unix epoch (Splunk expects this)
-   */
-  private timestampToUnix(timestamp: string): number {
-    return Math.floor(new Date(timestamp).getTime() / 1000);
+    return { ok: true, payload };
   }
 }
+
+/** The three config fields the HEC event shape needs. */
+export type SplunkHecEventConfig = Pick<Required<SplunkConfig>, 'index' | 'source' | 'sourcetype'>;
+
+/** A refusal is typed and carries no payload: the caller sends nothing. */
+export type HecEventResult = { ok: true; payload: Record<string, unknown> } | { ok: false; reason: string };
+
+/** The adapter's own builder, exported: pure and deterministic, a typed refusal instead of a wall-clock time. */
+export const splunkHecEvent = SplunkAdapter.buildEventPayload;

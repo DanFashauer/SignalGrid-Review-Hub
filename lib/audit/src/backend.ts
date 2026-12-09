@@ -284,7 +284,9 @@ export class PostgresAuditBackend implements AuditBackend {
     await this.ensureReady();
     const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      // Explicit: no default_transaction_isolation (role, database, URL options) may move the
+      // snapshot ahead of the lock wait, which would make the head read below stale.
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       // Belt over the pool's startup option: pg_catalog first for this transaction, and the
       // lock called by its qualified name — a shadowing public.pg_advisory_xact_lock would
       // otherwise turn the serialization into a no-op and fork the chain.

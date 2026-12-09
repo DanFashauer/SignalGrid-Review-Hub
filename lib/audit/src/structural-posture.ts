@@ -31,7 +31,8 @@ const MANAGED_LIST = MANAGED_TABLES.map((t) => `'${t}'`).join(", ");
  *  and any public.* function or operator cannot shadow the built-ins the stores
  *  call (pg_advisory_xact_lock, nextval, =, >...). The stores schema-qualify
  *  their own tables, so `public` second costs nothing. */
-export const PINNED_PG_OPTIONS = "-c search_path=pg_catalog,public";
+export const PINNED_PG_OPTIONS =
+  "-c search_path=pg_catalog,public -c default_transaction_isolation=read\\ committed -c synchronous_commit=on";
 
 /** The connection string a store pool must use: the pin MERGED into any `options` the URL
  *  already carries (pg lets a URL's options replace the pool's explicit field, which
@@ -191,11 +192,17 @@ export function structuralProblemsSql(roleExpr: string, opts: { missing?: boolea
       FROM ${PC}pg_operator po
      WHERE po.oprnamespace = 'public'::${PC}regnamespace AND po.oprname IN (${lit(SHADOWED_OPERATORS)})
     UNION ALL
-    SELECT 'search_path setting', cfg
+    SELECT 'unsafe session setting', cfg
       FROM ${PC}pg_db_role_setting s, ${PC}unnest(s.setconfig) AS cfg
      WHERE s.setdatabase IN (0, (SELECT d.oid FROM ${PC}pg_database d WHERE d.datname = ${PC}current_database()))
        AND s.setrole IN (0, (SELECT r.oid FROM ${PC}pg_roles r WHERE r.rolname = ${roleExpr}))
-       AND cfg LIKE 'search_path=%' AND cfg NOT LIKE 'search_path=pg_catalog%'
+       AND ((cfg LIKE 'search_path=%' AND cfg NOT LIKE 'search_path=pg_catalog%')
+         OR (cfg LIKE 'default_transaction_isolation=%' AND cfg <> 'default_transaction_isolation=read committed')
+         OR cfg IN ('synchronous_commit=off', 'synchronous_commit=local'))
+    UNION ALL
+    SELECT 'publication', pt.pubname || ' ' || pt.tablename
+      FROM ${PC}pg_publication_tables pt
+     WHERE pt.schemaname = 'public' AND pt.tablename IN (${MANAGED_LIST})
     UNION ALL
     SELECT 'ledger sequence', 'audit_ledger_seq_seq'
       FROM ${PC}pg_sequence q
@@ -237,10 +244,26 @@ export async function assertStructuralPosture(pool: PoolLike, required: readonly
   // the role, database, server or URL options say, it must start with pg_catalog.
   const probe = await pool.connect();
   let effective = "";
+  let isolation = "";
+  let syncCommit = "";
   try {
-    effective = String((await probe.query("SELECT pg_catalog.current_setting('search_path') AS sp")).rows[0]?.sp ?? "");
+    const eff = (await probe.query(
+      `SELECT pg_catalog.current_setting('search_path') AS sp, pg_catalog.current_setting('transaction_isolation') AS iso,
+              pg_catalog.current_setting('synchronous_commit') AS sc`)).rows[0] ?? {};
+    effective = String(eff.sp ?? "");
+    isolation = String(eff.iso ?? "");
+    syncCommit = String(eff.sc ?? "");
   } finally {
     probe.release();
+  }
+  // A non-default isolation level moves the snapshot to the first statement of a transaction
+  // (before the advisory-lock wait), so the head read after the lock is stale; asynchronous
+  // commit acknowledges an append that a crash can still lose.
+  if (isolation !== "read committed" || syncCommit === "off" || syncCommit === "local") {
+    throw new Error(
+      "the connection's effective transaction_isolation is '" + isolation + "' and synchronous_commit is '" + syncCommit +
+        "' (they must be 'read committed' and not off/local) — refusing to report ready.",
+    );
   }
   if (!/^\s*"?pg_catalog"?\s*(,|$)/.test(effective)) {
     throw new Error(

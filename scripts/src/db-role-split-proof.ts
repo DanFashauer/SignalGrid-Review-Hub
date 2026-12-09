@@ -744,6 +744,55 @@ async function main() {
     check("ping REFUSES a connection whose effective search_path does not start with pg_catalog",
       /search_path/.test(await failureOf(() => unpinned.ping())));
     await unpinned.close();
+    // TRANSACTION ISOLATION / COMMIT MODE. Under REPEATABLE READ the snapshot is taken at the
+    // transaction's FIRST statement (the advisory-lock SELECT), before the lock wait, so the head
+    // read after the lock is stale and concurrent appends fork the chain while every check passes.
+    // Appends now BEGIN ISOLATION LEVEL READ COMMITTED explicitly, connections pin read committed +
+    // synchronous_commit=on, and ping/apply refuse settings that say otherwise.
+    const seqBeforeIso = (await admin.query("SELECT max(seq)::text AS m FROM ONLY public.audit_ledger")).rows[0].m;
+    const dropIsoProbeRows = async () => {
+      await admin.query("DELETE FROM public.audit_ledger WHERE seq > $1", [seqBeforeIso]);
+      await admin.query(`SELECT setval('public.audit_ledger_seq_seq', ${seqBeforeIso})`);
+    };
+    const sixtyAppends = async (backend: InstanceType<typeof PostgresAuditBackend>): Promise<boolean> => {
+      setAuditBackend(backend);
+      await Promise.allSettled(Array.from({ length: 60 }, (_, i) => appendAuditRecord("decision.allow", { type: "system" }, { meta: { iso: i } })));
+      return (await verifyLedgerFull({ batchSize: 200 })).ok === true;
+    };
+    const setDb = (setting: string, value: string | null) =>
+      admin.query(
+        `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I ${value === null ? `RESET ${setting}` : `SET ${setting} = %L`}', current_database()${value === null ? "" : `, '${value}'`}); END $$`);
+    await setDb("default_transaction_isolation", "repeatable read");
+    check("60 concurrent appends under a database-level default_transaction_isolation = repeatable read leave the chain INTACT",
+      await sixtyAppends(new PostgresAuditBackend(runtimeUrl)));
+    await pingsRefuse("a database-level repeatable-read default");
+    await setDb("default_transaction_isolation", null);
+    await dropIsoProbeRows();
+    const rrUrl = new URL(runtimeUrl);
+    rrUrl.searchParams.set("options", "-c default_transaction_isolation=repeatable\\ read");
+    check("…and the same through a URL's ?options=-c default_transaction_isolation=repeatable\\ read",
+      await sixtyAppends(new PostgresAuditBackend(rrUrl.toString())));
+    const rrPing = new PostgresAuditBackend(rrUrl.toString());
+    check("ping REFUSES a connection whose effective transaction_isolation is not read committed",
+      /transaction_isolation/.test(await failureOf(() => rrPing.ping())));
+    await rrPing.close();
+    await dropIsoProbeRows();
+    await setDb("synchronous_commit", "off");
+    await pingsRefuse("a database-level synchronous_commit = off");
+    await setDb("synchronous_commit", null);
+    const scUrl = new URL(runtimeUrl);
+    scUrl.searchParams.set("options", "-c synchronous_commit=off");
+    const scPing = new PostgresAuditBackend(scUrl.toString());
+    check("ping REFUSES a connection whose effective synchronous_commit is off",
+      /synchronous_commit/.test(await failureOf(() => scPing.ping())));
+    await scPing.close();
+    // A publication containing a managed table: nothing in this repo expects one, and it can
+    // export or (with replica identity NOTHING) break the writes.
+    await admin.query("CREATE PUBLICATION sg_pub FOR TABLE public.audit_ledger");
+    check("role split REFUSES a publication containing a managed table",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a publication containing the ledger");
+    await admin.query("DROP PUBLICATION sg_pub");
     // RLS enabled BETWEEN a ping and an append, hiding only the true head: the head read used to be
     // filtered, the append chained to an older row, and the read-back (of the new row) passed.
     {

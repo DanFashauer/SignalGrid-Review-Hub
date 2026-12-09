@@ -190,7 +190,7 @@ export class PostgresDecisionStore implements DecisionStore {
     await this.ensureReady();
     const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       await client.query("SET LOCAL search_path = pg_catalog, pg_temp");
       // WRITE-ONCE. A decision and its evidence snapshot are immutable audit
       // records (engine.ts documents the decision immutable; the snapshot is what

@@ -55,6 +55,14 @@
       "tier": "build", "role": "web-engineer", "skills": ["frontend-ui-engineering"], "validators": ["qa-engineer"],
       "when": "Web app, PWA or accessibility work outside the decision path."
     },
+    "ios-native": {
+      "tier": "build",
+      "role": "mobile-native-engineer",
+      "skills": ["signalgrid-native", "ios-simulator-skill"],
+      "validators": ["qa-engineer"],
+      "localPublishable": false,
+      "when": "iOS app and Swift port work under native/ios outside the two byte-faithful engine ports; needs the Mac with Xcode (swift test, xcodebuild, the simulator), so a session builds it. The brain publisher refuses new native/ios files (#168)."
+    },
     "build-failure": {
       "tier": "build", "role": "devex-tooling-engineer", "skills": ["debugging-and-error-recovery"], "validators": ["qa-engineer"],
       "when": "A red build, typecheck or failing test that must be root-caused."
@@ -101,6 +109,83 @@
       "Search the existing roster, skills and agents for a fit (docs/agent/org-roster.json, .claude/skills, .claude/agents).",
       "Search the sibling repositories for a tool to absorb (pnpm run scan:estate; docs/agent/RESOURCE_INTAKE.md rules).",
       "If none fits, raise a capability-gap hand: blocker-dispatcher writes the spec and agent-platform-steward builds and registers the agent or skill, then the kind is added here."
+    ]
+  },
+  "pathKinds": {
+    "$comment": "#81: a task's declared paths -> one kind, so its route (role, skills, validators, tier) is derived, not chosen by hand. Rules are tried in order and the first glob that matches a path wins for that path (`**` crosses directories, `*` does not). When an issue's paths fall under several kinds, the kind on the HIGHEST tier wins (judgment > build > mechanical), so a mixed change is never routed below its most demanding part; a tie keeps the earlier rule. A path no rule matches makes the whole task unrouted: kindForPaths returns the capability gap (the fallback route), never a default kind. scripts/route-open-issues.mjs reports every open brain:backlog issue against this list.",
+    "rules": [
+      {
+        "glob": "docs/DECISION_RECORDS.md",
+        "kind": "decision-record"
+      },
+      {
+        "glob": "scripts/launch-profile.mjs",
+        "kind": "launch-surface"
+      },
+      {
+        "glob": "scripts/check-launch-claims.mjs",
+        "kind": "launch-surface"
+      },
+      {
+        "glob": "docs/LAUNCH_PROFILE.md",
+        "kind": "launch-surface"
+      },
+      {
+        "glob": "lib/signalgrid-core/**",
+        "kind": "decision-core"
+      },
+      {
+        "glob": "native/ios/EnterpriseShell/Services/DecisionEngine.swift",
+        "kind": "decision-core"
+      },
+      {
+        "glob": "native/ios/EnterpriseShell/Services/AppWorkflows.swift",
+        "kind": "decision-core"
+      },
+      {
+        "glob": "lib/**",
+        "kind": "decision-core"
+      },
+      {
+        "glob": "artifacts/api-server/**",
+        "kind": "decision-core"
+      },
+      {
+        "glob": "native/ios/**",
+        "kind": "ios-native"
+      },
+      {
+        "glob": ".gitlab-ci.yml",
+        "kind": "ci-workflow"
+      },
+      {
+        "glob": ".github/workflows/**",
+        "kind": "ci-workflow"
+      },
+      {
+        "glob": ".claude/skills/**",
+        "kind": "agent-or-skill"
+      },
+      {
+        "glob": ".claude/agents/**",
+        "kind": "agent-or-skill"
+      },
+      {
+        "glob": "scripts/**",
+        "kind": "gate-or-proof"
+      },
+      {
+        "glob": "artifacts/signalgrid-*/**",
+        "kind": "web-ui"
+      },
+      {
+        "glob": "docs/**",
+        "kind": "docs-restamp"
+      },
+      {
+        "glob": "*.md",
+        "kind": "docs-restamp"
+      }
     ]
   }
 }

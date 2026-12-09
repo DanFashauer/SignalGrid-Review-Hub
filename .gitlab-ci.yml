@@ -71,6 +71,7 @@ review-hub-validation:
     - corepack enable pnpm
   script:
     - node scripts/check-gitlab-review-context.mjs --scheduled-registry
+    - node --test native/macos/posture-bridge/bridge.test.mjs
     - pnpm install --frozen-lockfile
     - node scripts/check-local-build-regressions.mjs --changed --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA"
     - pnpm run typecheck
@@ -79,6 +80,31 @@ review-hub-validation:
     - pnpm run proof:signalgrid-simulator
     - pnpm run proof:signalgrid-grid
     - pnpm run verify:breadth
+
+# The ioredis major bump (#134, !93) has to be exercised against a real Redis, and the job log is
+# where a reviewer reads that it ran. The proof starts its own redis-server on 127.0.0.1 (it needs the
+# binary, not a service container, and its controls kill or no-op the client), so this job installs
+# the Debian redis-server package instead of declaring `services: redis`.
+review-hub-redis-proof:
+  image: node:22-bookworm
+  tags: [mac-vm]
+  stage: test
+  timeout: 95 minutes  # 50-minute idle wait + the run; see review-hub-smoke
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes: [pnpm-lock.yaml, pnpm-workspace.yaml, "lib/webauthn/**/*", "lib/integrations/**/*", scripts/src/redis-stores-proof.ts, .gitlab-ci.yml]
+  before_script:
+    - corepack enable pnpm
+    - apt-get update -qq
+    - apt-get install -y -qq redis-server
+  script:
+    - redis-server --version
+    - pnpm install --frozen-lockfile
+    - pnpm --filter @workspace/scripts run proof:redis-stores
 
 review-hub-preflight-self-tests:
   # Every preflight --self-test step (#132's runner). The MR pipeline ran none of them, so a change that broke a

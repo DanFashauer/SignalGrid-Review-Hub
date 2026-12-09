@@ -64,6 +64,7 @@
     "proof:edr-threat": "tsx ./src/edr-threat-proof.ts",
     "proof:emit-gate": "tsx ./src/emit-gate-proof.ts",
     "proof:emitter-discipline": "tsx ./src/emitter-discipline-proof.ts",
+    "proof:redis-stores": "tsx ./src/redis-stores-proof.ts",
     "proof:enrollment-race": "tsx ./src/webauthn-enrollment-race-proof.ts",
     "proof:enterprise-auth": "tsx ./src/enterprise-auth-proof.ts",
     "test:fixture-idp": "tsx ./src/fixture-idp-selftest.ts",
@@ -218,7 +219,7 @@
     "@workspace/verdict-attestation": "workspace:*",
     "@workspace/webauthn": "workspace:*",
     "@workspace/work-context": "workspace:*",
-    "ioredis": "^5.4.1",
+    "ioredis": "^6.0.0",
     "pg": "^8.23.1",
     "@workspace/secrets": "workspace:*"
   },

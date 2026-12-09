@@ -13,7 +13,7 @@
 // Time is injectable (`nowMs`) so lifecycle/expiry is tested deterministically
 // without sleeping; it defaults to Date.now() at the call site.
 
-import { durableDatabaseUrl, assertStructuralPosture, catalogQuery } from "@workspace/audit";
+import { durableDatabaseUrl, assertStructuralPosture, catalogQuery, PINNED_PG_OPTIONS } from "@workspace/audit";
 import type { DecisionOutcome } from "@workspace/signalgrid-core";
 
 export type SessionStatus = "active" | "expired" | "ended";
@@ -201,7 +201,7 @@ export class PostgresSessionStore implements SessionStore {
   private async init(connectionString: string): Promise<void> {
     const pg = await import("pg");
     const Pool = (pg as any).default?.Pool ?? (pg as any).Pool;
-    this.pool = new Pool({ connectionString, max: 10 });
+    this.pool = new Pool({ connectionString, max: 10, options: PINNED_PG_OPTIONS });
     try {
       await this.pool.query(`
         CREATE TABLE IF NOT EXISTS public.sessions (

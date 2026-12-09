@@ -14,7 +14,7 @@
 // is never loaded on the default path.
 
 import { durableDatabaseUrl } from "./database-url";
-import { assertStructuralPosture, catalogQuery } from "./structural-posture";
+import { assertStructuralPosture, catalogQuery, PINNED_PG_OPTIONS } from "./structural-posture";
 import type { AuditRecord } from "./types";
 
 export interface AuditBackend {
@@ -148,7 +148,7 @@ export class PostgresAuditBackend implements AuditBackend {
     // Lazy import so `pg` is only loaded when a Postgres backend is selected.
     const pg = await import("pg");
     const Pool = (pg as any).default?.Pool ?? (pg as any).Pool;
-    this.pool = new Pool({ connectionString, max: 10 });
+    this.pool = new Pool({ connectionString, max: 10, options: PINNED_PG_OPTIONS });
     try {
       await this.pool.query(`
         CREATE TABLE IF NOT EXISTS public.audit_ledger (
@@ -260,9 +260,18 @@ export class PostgresAuditBackend implements AuditBackend {
       this.pool,
       `SELECT (SELECT max(seq) FROM ONLY public.audit_ledger) AS max_seq,
               (SELECT last_value FROM pg_catalog.pg_sequences
-                WHERE schemaname = 'public' AND sequencename = 'audit_ledger_seq_seq') AS last_value`,
+                WHERE schemaname = 'public' AND sequencename = 'audit_ledger_seq_seq') AS last_value,
+              (SELECT seqmax FROM pg_catalog.pg_sequence
+                WHERE seqrelid = pg_catalog.to_regclass('public.audit_ledger_seq_seq')) AS seq_max`,
     );
-    const { max_seq, last_value } = seqRes.rows[0] ?? {};
+    const { max_seq, last_value, seq_max } = seqRes.rows[0] ?? {};
+    // Within a million of the sequence's own maximum, the next appends fail on overflow.
+    if (last_value != null && seq_max != null && BigInt(last_value) > BigInt(seq_max) - 1_000_000n) {
+      throw new Error(
+        "the audit_ledger sequence (last_value " + last_value + ") is within 1,000,000 of its maximum " + seq_max +
+          " — appends are about to overflow; refusing to report ready.",
+      );
+    }
     if (max_seq != null && (last_value == null || BigInt(last_value) < BigInt(max_seq))) {
       throw new Error(
         "the audit_ledger sequence (last_value " + last_value + ") sits below max(seq) " + max_seq +
@@ -276,8 +285,12 @@ export class PostgresAuditBackend implements AuditBackend {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      // Belt over the pool's startup option: pg_catalog first for this transaction, and the
+      // lock called by its qualified name — a shadowing public.pg_advisory_xact_lock would
+      // otherwise turn the serialization into a no-op and fork the chain.
+      await client.query("SET LOCAL search_path = pg_catalog, pg_temp");
       // Serialize the critical section across all writers.
-      await client.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCK_KEY]);
+      await client.query("SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)", [ADVISORY_LOCK_KEY]);
       // With row_security off a table that has RLS makes a statement ERROR instead of
       // silently filtering — a policy hiding the true head (enabled after the last
       // ping) must not let the append chain to an older row. ONLY: a table inheriting

@@ -26,7 +26,17 @@ export const MANAGED_TABLES = ["audit_ledger", "decisions", "evidence_snapshots"
 
 const MANAGED_LIST = MANAGED_TABLES.map((t) => `'${t}'`).join(", ");
 
+/** Startup option for EVERY store connection: pg_catalog first, so a role- or
+ *  database-level `SET search_path` (which a client startup option overrides)
+ *  and any public.* function or operator cannot shadow the built-ins the stores
+ *  call (pg_advisory_xact_lock, nextval, =, >...). The stores schema-qualify
+ *  their own tables, so `public` second costs nothing. */
+export const PINNED_PG_OPTIONS = "-c search_path=pg_catalog,public";
+
 const PC = "pg_catalog.";
+const SHADOWED_FUNCTIONS = ["pg_advisory_xact_lock", "nextval", "count", "max", "min", "string_agg", "to_regclass", "current_setting", "now", "has_table_privilege", "has_any_column_privilege", "has_sequence_privilege", "has_schema_privilege", "pg_get_expr", "pg_get_serial_sequence", "unnest"];
+const SHADOWED_OPERATORS = ["=", ">", "<", ">=", "<=", "<>", "||", "~~", "!~~"];
+const lit = (xs: string[]) => xs.map((x) => `'${x}'`).join(", ");
 const managedOids = `(SELECT o.oid FROM ${PC}pg_class o WHERE o.relnamespace = 'public'::${PC}regnamespace AND o.relname IN (${MANAGED_LIST}))`;
 
 /** Rows of (kind, detail) naming each piece of foreign structure. `roleExpr` is
@@ -65,6 +75,25 @@ export function structuralProblemsSql(roleExpr: string): string {
           WHERE d.adrelid = ${PC}to_regclass('public.audit_ledger') AND a.attname = 'seq'
             AND ${PC}pg_get_expr(d.adbin, d.adrelid) IN (
               'nextval(''audit_ledger_seq_seq''::regclass)', 'nextval(''public.audit_ledger_seq_seq''::regclass)'))
+    UNION ALL
+    SELECT 'shadowing function', pf.proname || '(' || ${PC}pg_get_function_identity_arguments(pf.oid) || ')'
+      FROM ${PC}pg_proc pf
+     WHERE pf.pronamespace = 'public'::${PC}regnamespace AND pf.proname IN (${lit(SHADOWED_FUNCTIONS)})
+    UNION ALL
+    SELECT 'shadowing operator', po.oprname
+      FROM ${PC}pg_operator po
+     WHERE po.oprnamespace = 'public'::${PC}regnamespace AND po.oprname IN (${lit(SHADOWED_OPERATORS)})
+    UNION ALL
+    SELECT 'search_path setting', cfg
+      FROM ${PC}pg_db_role_setting s, ${PC}unnest(s.setconfig) AS cfg
+     WHERE s.setdatabase IN (0, (SELECT d.oid FROM ${PC}pg_database d WHERE d.datname = ${PC}current_database()))
+       AND s.setrole IN (0, (SELECT r.oid FROM ${PC}pg_roles r WHERE r.rolname = ${roleExpr}))
+       AND cfg LIKE 'search_path=%' AND cfg NOT LIKE 'search_path=pg_catalog%'
+    UNION ALL
+    SELECT 'ledger sequence', 'audit_ledger_seq_seq'
+      FROM ${PC}pg_sequence q
+     WHERE q.seqrelid = ${PC}to_regclass('public.audit_ledger_seq_seq')
+       AND (q.seqincrement <> 1 OR q.seqmin < 1 OR q.seqcycle)
     UNION ALL
     SELECT 'role membership', g.rolname
       FROM ${PC}pg_auth_members m JOIN ${PC}pg_roles g ON g.oid = m.roleid

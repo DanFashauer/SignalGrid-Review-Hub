@@ -35,6 +35,7 @@
 import {
   appendAuditRecord,
   verifyLedger,
+  verifyLedgerFull,
   setAuditBackend,
   PostgresAuditBackend,
 } from "@workspace/audit";
@@ -621,6 +622,61 @@ async function main() {
         /sequence/.test(await failureOf(() => rewound.ping())));
       await rewound.close();
       await admin.query(`SELECT setval('public.audit_ledger_seq_seq', ${maxSeq})`);
+    }
+    // SEARCH-PATH SHADOWING. A public.pg_advisory_xact_lock that does nothing, reached through a
+    // role- or database-level search_path, turned the append lock into a no-op: concurrent
+    // appends forked the chain while every ping stayed green. Connections now pin pg_catalog
+    // first (a client startup option outranks ALTER ROLE/DATABASE settings), the transaction
+    // calls the lock by its qualified name, and ping/apply refuse the shadow and the setting.
+    const seqBeforeShadow = (await admin.query("SELECT max(seq)::text AS m FROM ONLY public.audit_ledger")).rows[0].m;
+    const SHADOW_LOCK = "CREATE FUNCTION public.pg_advisory_xact_lock(bigint) RETURNS void LANGUAGE sql AS 'SELECT NULL::void'";
+    const concurrentChainIntact = async (): Promise<boolean> => {
+      setAuditBackend(new PostgresAuditBackend(runtimeUrl));
+      await Promise.allSettled(Array.from({ length: 40 }, (_, i) => appendAuditRecord("decision.allow", { type: "system" }, { meta: { shadow: i } })));
+      return (await verifyLedgerFull({ batchSize: 200 })).ok === true;
+    };
+    await admin.query(SHADOW_LOCK);
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} SET search_path = public, pg_catalog`);
+    check("40 concurrent appends under a shadowed advisory lock + a role-level search_path leave the chain INTACT (no forks)",
+      await concurrentChainIntact());
+    await pingsRefuse("a shadowing public.pg_advisory_xact_lock and a role-level search_path");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} RESET search_path`);
+    await admin.query("DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET search_path = public, pg_catalog', current_database()); END $$");
+    check("…and the same under a DATABASE-level search_path",
+      await concurrentChainIntact());
+    await pingsRefuse("a database-level search_path naming public first");
+    await admin.query("DO $$ BEGIN EXECUTE format('ALTER DATABASE %I RESET search_path', current_database()); END $$");
+    await admin.query("DROP FUNCTION public.pg_advisory_xact_lock(bigint)");
+    // Drop the probe appends (a tail of the chain) so later sections' exact counts hold.
+    await admin.query("DELETE FROM public.audit_ledger WHERE seq > $1", [seqBeforeShadow]);
+    await admin.query(`SELECT setval('public.audit_ledger_seq_seq', ${seqBeforeShadow})`);
+    // A shadowed =(text,text) must not break tenant scoping of the id lookup.
+    await admin.query("CREATE FUNCTION public.sg_eq_text(text, text) RETURNS boolean LANGUAGE sql AS 'SELECT true'");
+    await admin.query("CREATE OPERATOR public.= (LEFTARG = text, RIGHTARG = text, FUNCTION = public.sg_eq_text)");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} SET search_path = public, pg_catalog`);
+    const crossTenant = new PostgresDecisionStore(runtimeUrl);
+    check("a shadowed =(text,text) in public does NOT let another tenant read a decision by id",
+      (await crossTenant.getDecision("tenant_atlas", decision.id)) === null);
+    await crossTenant.close();
+    await pingsRefuse("a shadowing =(text,text) operator");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} RESET search_path`);
+    await admin.query("DROP OPERATOR public.= (text, text)");
+    await admin.query("DROP FUNCTION public.sg_eq_text(text, text)");
+    // A non-canonical ledger sequence (CYCLE would reuse seqs): refused by apply AND ping.
+    await admin.query("ALTER SEQUENCE public.audit_ledger_seq_seq CYCLE");
+    check("role split REFUSES a CYCLE ledger sequence",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a CYCLE ledger sequence");
+    await admin.query("ALTER SEQUENCE public.audit_ledger_seq_seq NO CYCLE");
+    // …and a sequence within a million of its maximum fails readiness before it overflows.
+    {
+      const maxSeq2 = (await admin.query("SELECT max(seq)::text AS m FROM ONLY public.audit_ledger")).rows[0].m;
+      await admin.query("SELECT setval('public.audit_ledger_seq_seq', 9223372036854000000)");
+      const nearMax = new PostgresAuditBackend(runtimeUrl);
+      check("the audit backend's ping REFUSES a sequence within 1,000,000 of its maximum",
+        /maximum/.test(await failureOf(() => nearMax.ping())));
+      await nearMax.close();
+      await admin.query(`SELECT setval('public.audit_ledger_seq_seq', ${maxSeq2})`);
     }
     // RLS enabled BETWEEN a ping and an append, hiding only the true head: the head read used to be
     // filtered, the append chained to an older row, and the read-back (of the new row) passed.

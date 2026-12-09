@@ -12,7 +12,7 @@
 // every single-object read is keyed on `(id, tenant_id)` — a decision is never
 // looked up by id alone, mirroring the in-memory store's invariant.
 
-import { durableDatabaseUrl, assertStructuralPosture, catalogQuery } from "@workspace/audit";
+import { durableDatabaseUrl, assertStructuralPosture, catalogQuery, PINNED_PG_OPTIONS } from "@workspace/audit";
 import type { Decision, EvidenceSnapshot } from "@workspace/signalgrid-core";
 
 export interface DecisionStore {
@@ -95,7 +95,7 @@ export class PostgresDecisionStore implements DecisionStore {
   private async init(connectionString: string): Promise<void> {
     const pg = await import("pg");
     const Pool = (pg as any).default?.Pool ?? (pg as any).Pool;
-    this.pool = new Pool({ connectionString, max: 10 });
+    this.pool = new Pool({ connectionString, max: 10, options: PINNED_PG_OPTIONS });
     try {
       await this.pool.query(`
         CREATE TABLE IF NOT EXISTS public.decisions (
@@ -191,6 +191,7 @@ export class PostgresDecisionStore implements DecisionStore {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SET LOCAL search_path = pg_catalog, pg_temp");
       // WRITE-ONCE. A decision and its evidence snapshot are immutable audit
       // records (engine.ts documents the decision immutable; the snapshot is what
       // verifySnapshot re-derives over). `DO UPDATE` here used to let a re-mint

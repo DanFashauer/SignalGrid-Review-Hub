@@ -273,12 +273,23 @@ export class PostgresSessionStore implements SessionStore {
     const priv = await this.pool.query(`
       SELECT has_table_privilege('public.sessions', 'SELECT')
          AND has_table_privilege('public.sessions', 'INSERT')
-         AND has_table_privilege('public.sessions', 'UPDATE') AS ok
+         AND has_table_privilege('public.sessions', 'UPDATE') AS ok,
+             has_table_privilege('public.sessions', 'DELETE')
+          OR has_table_privilege('public.sessions', 'TRUNCATE')
+          OR has_any_column_privilege('public.sessions', 'REFERENCES')
+          OR has_table_privilege('public.sessions', 'TRIGGER') AS forbidden
     `);
     if (!priv.rows[0]?.ok) {
       throw new Error(
         "this credential is missing table privileges on sessions — re-apply the role split " +
           "with the admin credential (`pnpm run db:migrate`); refusing to report ready for work that would fail.",
+      );
+    }
+    if (priv.rows[0]?.forbidden) {
+      throw new Error(
+        "this credential holds FORBIDDEN privileges on sessions (DELETE, TRUNCATE, REFERENCES, or " +
+          "TRIGGER — directly or via PUBLIC): more than the documented posture. Re-apply the role split " +
+          "with the admin credential (`pnpm run db:migrate`); refusing to report ready.",
       );
     }
   }

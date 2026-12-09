@@ -131,6 +131,8 @@ async function main() {
       DROP FUNCTION IF EXISTS public.sg_locked_probe();
       DROP SCHEMA IF EXISTS sg_probe_schema CASCADE;
       DROP SCHEMA IF EXISTS sg_ambient_probe CASCADE;
+      DROP TABLE IF EXISTS public.sg_foreign;
+      DROP FUNCTION IF EXISTS public.sg_invoker_trigger_probe();
     `);
     // Its own statement: DROP DATABASE refuses to run inside a transaction,
     // and a multi-statement simple query is one implicit transaction.
@@ -337,6 +339,10 @@ async function main() {
       (await deniedCode(runtime, "ALTER TABLE audit_ledger ADD COLUMN sneaky TEXT")) === "42501");
     check("runtime CREATE TABLE is DENIED (no CREATE on the schema)",
       (await deniedCode(runtime, "CREATE TABLE runtime_probe (x INT)")) === "42501");
+    // TEMP is DDL too: PUBLIC holds TEMPORARY on every database by default, and a
+    // temp table is created (and owned) by the runtime.
+    check("runtime CREATE TEMP TABLE is DENIED (42501) — no ambient TEMPORARY",
+      (await deniedCode(runtime, "CREATE TEMP TABLE sg_tmp (x INT)")) === "42501");
 
     // ── 2b. POISONED GRANTS CONVERGE: the reset is wider than the role ───────
     // Three ways an UPDATE can reach the runtime that a plain role-level
@@ -382,6 +388,23 @@ async function main() {
     check("…and the audit backend's ping REFUSES while forbidden privileges stand (append-only is a negative claim)",
       /FORBIDDEN/.test(await failureOf(() => poisonedLedger.ping())));
     await poisonedLedger.close();
+    // The same negative claim for the other stores: decisions are immutable
+    // (no UPDATE, DELETE, TRUNCATE, REFERENCES or TRIGGER), sessions may
+    // UPDATE but never DELETE, TRUNCATE, REFERENCES or TRIGGER.
+    await admin.query("GRANT DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.decisions, public.evidence_snapshots TO PUBLIC");
+    const poisonedDecisionsDel = new PostgresDecisionStore(runtimeUrl);
+    check("…the decision store's ping REFUSES while DELETE/TRUNCATE/REFERENCES/TRIGGER stand via PUBLIC",
+      /FORBIDDEN/.test(await failureOf(() => poisonedDecisionsDel.ping())));
+    await poisonedDecisionsDel.close();
+    await admin.query("REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.decisions, public.evidence_snapshots FROM PUBLIC");
+    for (const privilege of ["DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"]) {
+      await admin.query(`GRANT ${privilege} ON public.sessions TO PUBLIC`);
+      const poisonedSessions = new PostgresSessionStore(runtimeUrl);
+      check(`…the session store's ping REFUSES while ${privilege} on sessions stands via PUBLIC`,
+        /FORBIDDEN/.test(await failureOf(() => poisonedSessions.ping())));
+      await poisonedSessions.close();
+      await admin.query(`REVOKE ${privilege} ON public.sessions FROM PUBLIC`);
+    }
     await applyRoleSplit(url!);
     const converged = (await admin.query(WEDGES)).rows[0] ?? {};
     check("re-apply CONVERGES: all five back-door paths are revoked (PUBLIC, column ACL, sequence, schema CREATE, database CREATE)",
@@ -457,6 +480,20 @@ async function main() {
       /SECURITY DEFINER trigger/.test(await failureOf(() => applyRoleSplit(url!))));
     await admin.query("DROP TRIGGER sg_probe_trg ON public.audit_ledger");
     await admin.query("DROP FUNCTION public.sg_trigger_probe()");
+    // A SECURITY INVOKER trigger needs no owner rights to do harm: RETURN NULL
+    // silently suppresses the runtime's append, and a BEFORE trigger can
+    // rewrite NEW. So ANY trigger on a managed table is refused.
+    await admin.query(
+      "CREATE OR REPLACE FUNCTION public.sg_invoker_trigger_probe() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER AS " +
+        "$fn$ BEGIN RETURN NULL; END $fn$",
+    );
+    await admin.query(
+      "CREATE TRIGGER sg_invoker_trg BEFORE INSERT ON public.audit_ledger FOR EACH ROW EXECUTE FUNCTION public.sg_invoker_trigger_probe()",
+    );
+    check("role split REFUSES a SECURITY INVOKER trigger on a managed table too (RETURN NULL suppresses appends)",
+      /TRIGGER sits on a managed table/.test(await failureOf(() => applyRoleSplit(url!))));
+    await admin.query("DROP TRIGGER sg_invoker_trg ON public.audit_ledger");
+    await admin.query("DROP FUNCTION public.sg_invoker_trigger_probe()");
 
     // REWRITE RULES are the third owner-rights path (after definer routines
     // and triggers): a rule's action runs with the table owner's privileges
@@ -476,6 +513,27 @@ async function main() {
     await admin.query("REVOKE CREATE ON SCHEMA sg_ambient_probe FROM PUBLIC");
     await admin.query("DROP SCHEMA sg_ambient_probe");
     await applyRoleSplit(url!); // clean again
+
+    // A PUBLIC grant on a NON-canonical relation reaches the runtime the same
+    // way — no role ACL, no pg_shdepend row — and the apply never resets it.
+    await admin.query("CREATE TABLE public.sg_foreign (i int)");
+    await admin.query("GRANT SELECT, INSERT ON public.sg_foreign TO PUBLIC");
+    const foreign = await failureOf(() => applyRoleSplit(url!));
+    check("role split REFUSES a PUBLIC grant on a non-canonical relation, naming it",
+      /non-canonical/.test(foreign) && /sg_foreign/.test(foreign));
+    await admin.query("REVOKE ALL ON public.sg_foreign FROM PUBLIC");
+    check("…and converges once the administrator revokes it",
+      (await failureOf(() => applyRoleSplit(url!))) === "");
+    // A COLUMN-level grant: has_table_privilege reads false for it, so a check
+    // built on table privileges alone lets the runtime read the column anyway.
+    await admin.query("GRANT SELECT (i) ON public.sg_foreign TO PUBLIC");
+    const foreignColumn = await failureOf(() => applyRoleSplit(url!));
+    check("role split REFUSES a column-level PUBLIC grant on a non-canonical relation, naming it",
+      /non-canonical/.test(foreignColumn) && /sg_foreign/.test(foreignColumn));
+    await admin.query("REVOKE ALL ON public.sg_foreign FROM PUBLIC");
+    check("…and converges once the administrator revokes the column grant",
+      (await failureOf(() => applyRoleSplit(url!))) === "");
+    await admin.query("DROP TABLE public.sg_foreign");
 
     // ── 3. NON-VACUITY: the ADMIN can do what the runtime cannot ─────────────
     // Inside a rolled-back transaction so the genuine chain is untouched: the

@@ -156,7 +156,15 @@ export class PostgresDecisionStore implements DecisionStore {
          AND has_table_privilege('public.evidence_snapshots', 'SELECT')
          AND has_table_privilege('public.evidence_snapshots', 'INSERT') AS ok,
              has_any_column_privilege('public.decisions', 'UPDATE')
-          OR has_any_column_privilege('public.evidence_snapshots', 'UPDATE') AS forbidden
+          OR has_table_privilege('public.decisions', 'DELETE')
+          OR has_table_privilege('public.decisions', 'TRUNCATE')
+          OR has_any_column_privilege('public.decisions', 'REFERENCES')
+          OR has_table_privilege('public.decisions', 'TRIGGER')
+          OR has_any_column_privilege('public.evidence_snapshots', 'UPDATE')
+          OR has_table_privilege('public.evidence_snapshots', 'DELETE')
+          OR has_table_privilege('public.evidence_snapshots', 'TRUNCATE')
+          OR has_any_column_privilege('public.evidence_snapshots', 'REFERENCES')
+          OR has_table_privilege('public.evidence_snapshots', 'TRIGGER') AS forbidden
     `);
     if (!priv.rows[0]?.ok) {
       throw new Error(
@@ -171,7 +179,7 @@ export class PostgresDecisionStore implements DecisionStore {
     // evidence snapshot could be rewritten in place. Not a ready state.
     if (priv.rows[0]?.forbidden) {
       throw new Error(
-        "this credential holds FORBIDDEN privileges on decisions/evidence_snapshots (UPDATE — directly, " +
+        "this credential holds FORBIDDEN privileges on decisions/evidence_snapshots (UPDATE, DELETE, TRUNCATE, REFERENCES or TRIGGER — directly, " +
           "via PUBLIC, or column-level): decisions would not be write-once. Re-apply the role split with " +
           "the admin credential (`pnpm run db:migrate`); refusing to report ready.",
       );

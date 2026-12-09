@@ -8,14 +8,14 @@ import { useSyncExternalStore } from "react";
 // scripts/check-web-a11y-basics.mjs.
 const QUERY = "(prefers-reduced-motion: reduce)";
 
-function subscribe(onChange: () => void) {
+export function subscribe(onChange: () => void) {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
   const mql = window.matchMedia(QUERY);
   mql.addEventListener("change", onChange);
   return () => mql.removeEventListener("change", onChange);
 }
 
-function getSnapshot() {
+export function getSnapshot() {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
   return window.matchMedia(QUERY).matches;
 }

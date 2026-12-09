@@ -102,6 +102,19 @@ export const MIGRATIONS: readonly Migration[] = [
         ON audit_ledger (tenant_id, seq);
     `,
   },
+  {
+    version: 4,
+    name: "session-decision-reasons-2026-12-07",
+    // #156 (child of #47): the session record carries WHY its gating decision
+    // answered as it did. Both columns are NULLABLE with no default, so every
+    // existing row reads back with the fields absent — never "" or []. The
+    // runtime role's grants are table-level (role-split.ts: SELECT, INSERT,
+    // UPDATE on sessions), so they cover the new columns without a change.
+    statements: `
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS reason_codes JSONB;
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS evidence_snapshot_id TEXT;
+    `,
+  },
 ];
 
 export interface MigrationResult {

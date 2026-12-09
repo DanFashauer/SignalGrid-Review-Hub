@@ -709,7 +709,7 @@ for (const name of [...namedScripts].sort()) {
 const { jobs: ciJobs, uncovered: ciUncovered, stale: ciStale } = classifyCiJobs();
 for (const id of ciStale) {
   console.error(
-    `  ✗ ${id}: classified in scripts/lib/ci-jobs.mjs but NO workflow defines it any more — ` +
+    `  ✗ ${id}: classified in scripts/lib/ci-jobs.mjs but .gitlab-ci.yml no longer defines it — ` +
       `delete the entry. Leaving it silently shortens preflight's "not covered" list.`,
   );
   problems += 1;
@@ -722,9 +722,10 @@ console.log(
 // FLOOR (DR-054): this count feeds preflight's load-bearing "not covered" disclaimer,
 // but classifyCiJobs()/ci-jobs.mjs had no non-vacuity floor — its two siblings (gates,
 // self-skipping proofs) do. A workflow-YAML format drift that shrinks the enumeration
-// would silently shorten the disclaimer, re-permitting a gap as "intentional". 35 jobs
-// today; a floor the tree provably exceeds turns the shrink loud.
-const CI_JOB_FLOOR = 25;
+// would silently shorten the disclaimer, re-permitting a gap as "intentional". Since #38 the
+// count is of .gitlab-ci.yml's jobs (4 on 2026-12-08; GitHub's 35 no longer run anything), so the
+// floor is the three merge-request jobs every pipeline has; a reader that loses one of them is loud.
+const CI_JOB_FLOOR = 3;
 if (ciJobs.length < CI_JOB_FLOOR) {
   console.error(
     `  ✗ only ${ciJobs.length} CI job(s) enumerated (floor ${CI_JOB_FLOOR}) — scripts/lib/ci-jobs.mjs drifted, ` +

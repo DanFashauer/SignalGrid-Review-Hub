@@ -18,7 +18,12 @@ const retiredRoutine = {
   retiredEvidence: { repositoryUrl: "https://github.com/DanFashauer/SignalGrid-Review-Hub.git", branchGlob: "claude/build-agent-*" },
 };
 
-function fixture(t, routines) {
+const closedRoutine = { ...retiredRoutine, retiredEvidence: { ...retiredRoutine.retiredEvidence,
+  auditClosure: { reason: "forge-terminated", decisionRecord: "DR-068", closedOn: "2026-12-04" } } };
+const closingRecord = "# Decision records\n\n## DR-068 \u2014 close the audit (PROPOSED)\n\n**Status: PROPOSED \u2014 awaits the owner.**\n\n"
+  + "Closes-retirement-audit: nightly-build-agent\n";
+
+function fixture(t, routines, decisionRecords) {
   const cwd = mkdtempSync(join(tmpdir(), "sg-gitlab-review-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) => scratchGitOk(cwd, args);
@@ -32,7 +37,8 @@ function fixture(t, routines) {
     mkdirSync(join(cwd, "docs/agent"), { recursive: true });
     writeFileSync(join(cwd, "docs/agent/scheduled-routines.json"), JSON.stringify({ transcribedFrom: "Test fixture", routines }));
     writeFileSync(join(cwd, "docs/agent/org-roster.json"), "{}\n");
-    git("add", "docs/agent");
+    if (decisionRecords) writeFileSync(join(cwd, "docs/DECISION_RECORDS.md"), decisionRecords);
+    git("add", "docs");
   }
   git("commit", "--allow-empty", "-m", "MR head");
   const head = git("rev-parse", "HEAD");

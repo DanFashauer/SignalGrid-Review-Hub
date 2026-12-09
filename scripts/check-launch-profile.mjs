@@ -27,7 +27,8 @@
 // `derivedFrom` field. This file never trusts a count the profile states about
 // itself — a self-reported total is the fossil class this repo keeps finding.
 
-import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -258,24 +259,26 @@ for (const gap of GAPS) {
 const stripComments = (s) =>
   s.replace(/\/\*[\s\S]*?\*\//g, (m) => " ".repeat(m.length)).replace(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
 
-function conditionMet(cond) {
+// `root` and `strip` are parameters only so the self-test below can aim this at a scratch tree and prove that
+// removing the comment-stripping makes it fail; every real call uses the repository and stripComments.
+function conditionMet(cond, root = repoRoot, strip = stripComments) {
   if (cond.dir) {
-    const dirPath = join(repoRoot, cond.dir);
+    const dirPath = join(root, cond.dir);
     if (!existsSync(dirPath)) return { met: false, why: `${cond.dir} does not exist` };
     for (const f of readdirSync(dirPath)) {
       if (!f.endsWith(".ts")) continue;
-      const src = stripComments(readFileSync(join(dirPath, f), "utf8"));
+      const src = strip(readFileSync(join(dirPath, f), "utf8"));
       if (cond.anyFileContainsAll.every((needle) => src.includes(needle))) {
         return { met: true, why: `${cond.dir}/${f} now carries ${cond.anyFileContainsAll.join(" + ")}` };
       }
     }
     return { met: false, why: `no file in ${cond.dir} carries all of ${cond.anyFileContainsAll.join(" + ")}` };
   }
-  const filePath = join(repoRoot, cond.file);
+  const filePath = join(root, cond.file);
   // A missing file cannot establish that work was done. Fail closed: treat the gap
   // as still open and say why, rather than silently reporting it closed.
   if (!existsSync(filePath)) return { met: false, why: `${cond.file} does not exist` };
-  const src = stripComments(readFileSync(filePath, "utf8"));
+  const src = strip(readFileSync(filePath, "utf8"));
   if (cond.contains !== undefined) {
     return src.includes(cond.contains)
       ? { met: true, why: `${cond.file} now contains "${cond.contains}"` }
@@ -284,6 +287,48 @@ function conditionMet(cond) {
   return !src.includes(cond.absent)
     ? { met: true, why: `${cond.file} no longer contains "${cond.absent}"` }
     : { met: false, why: `${cond.file} still contains "${cond.absent}"` };
+}
+
+// ── Self-test: the closedWhen DIRECTORY branch (`{ dir, anyFileContainsAll }`) can tell closed from open ──────
+// The directory form is how a gap says "some file under this directory now carries all of these needles". It had
+// no test of its own: a branch that always said "open" would leave a finished gap declared forever, and one that
+// always said "closed" would fail the build on gaps that are still real. Each case below is run against a scratch
+// tree, and the comment case is run a second time with the stripping removed to show the check can fail.
+{
+  const scratch = mkdtempSync(join(tmpdir(), "launch-profile-dir-"));
+  try {
+    const put = (rel, text) => {
+      mkdirSync(dirname(join(scratch, rel)), { recursive: true });
+      writeFileSync(join(scratch, rel), text);
+    };
+    put("wired/both.ts", 'export const a = "NEEDLE_ONE"; export const b = "NEEDLE_TWO";\n');
+    put("split/one.ts", 'export const a = "NEEDLE_ONE";\n');
+    put("split/two.ts", 'export const b = "NEEDLE_TWO";\n');
+    put("prose/only.ts", '// NEEDLE_ONE and NEEDLE_TWO are described here\n/* NEEDLE_ONE NEEDLE_TWO */\nexport const x = 1;\n');
+    put("notts/readme.md", "NEEDLE_ONE NEEDLE_TWO\n");
+    const need = ["NEEDLE_ONE", "NEEDLE_TWO"];
+    const at = (dir, strip) => conditionMet({ dir, anyFileContainsAll: need }, scratch, strip);
+    const identity = (t) => t;
+    if (
+      !at("wired").met ||
+      at("split").met ||
+      at("prose").met ||
+      at("notts").met ||
+      at("absent").met ||
+      !/does not exist/.test(at("absent").why) ||
+      !/wired\/both\.ts/.test(at("wired").why) ||
+      // The same comment-only file counts as closed once the stripping is taken away: the case has teeth.
+      !at("prose", identity).met
+    ) {
+      die(
+        "closedWhen directory self-test failed: the dir branch did not tell a file carrying every needle from" +
+          "\n  needles split across files, needles only in comments, a non-.ts file or a missing directory." +
+          "\n  Fix conditionMet before trusting what it says about the real gaps.",
+      );
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 for (const gap of GAPS) {
@@ -295,7 +340,7 @@ for (const gap of GAPS) {
     failures += 1;
     continue;
   }
-  const results = gap.closedWhen.map(conditionMet);
+  const results = gap.closedWhen.map((c) => conditionMet(c));
   if (results.every((r) => r.met)) {
     console.error(
       `\n✗ gap "${gap.id}" appears CLOSED — the work it says is missing is present:\n` +

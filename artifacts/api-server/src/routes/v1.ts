@@ -279,6 +279,18 @@ router.post("/v1/sessions/start", async (req: Request, res: Response, next: Next
     // scripts/check-durable-path-authorization.mjs.
     authorize(startCtx.principal, "session:write");
     const tenantId = startCtx.tenant.id;
+    // With a durable store, the decision that gates the session is saved with its
+    // evidence snapshot exactly as /v1/decisions/evaluate saves it (#155), so the
+    // decisionId on the session resolves at GET /v1/decisions/:id and /evidence. It is
+    // saved BEFORE the session row and the session.start audit row: a store that
+    // cannot be written fails the request, and no session is handed out on a
+    // decision that was never recorded (fail closed). No store, no change.
+    const decisionStore = getDecisionStore();
+    if (decisionStore) {
+      const decision = core.getDecision(token(req), result.decisionId);
+      const snapshot = core.getSnapshot(token(req), decision.evidenceSnapshotId);
+      await decisionStore.saveDecision(decision, snapshot);
+    }
     const ttlSeconds = clampTtl((req.body as Record<string, unknown>)?.["ttlSeconds"]);
     const now = Date.now();
     const session: Session = {
@@ -290,6 +302,9 @@ router.post("/v1/sessions/start", async (req: Request, res: Response, next: Next
       status: "active",
       outcome: result.outcome,
       decisionId: result.decisionId,
+      // Why the gate answered as it did rides on the session record too (#156).
+      reasonCodes: result.reasonCodes,
+      evidenceSnapshotId: result.evidenceSnapshotId,
       createdAt: new Date(now).toISOString(),
       lastSeenAt: new Date(now).toISOString(),
       expiresAt: new Date(now + ttlSeconds * 1000).toISOString(),

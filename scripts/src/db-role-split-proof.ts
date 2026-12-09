@@ -32,6 +32,7 @@
 //      restore that could not re-provision refuses BEFORE pg_restore replaces
 //      anything.
 
+import * as auditNs from "@workspace/audit";
 import {
   appendAuditRecord,
   verifyLedger,
@@ -678,6 +679,71 @@ async function main() {
       await nearMax.close();
       await admin.query(`SELECT setval('public.audit_ledger_seq_seq', ${maxSeq2})`);
     }
+    // SCHEMA ALLOWLIST. Functions run from a CHECK constraint (even NOT VALID) or from the
+    // DEFAULT of an added column execute on the runtime's own INSERT; no trigger, rule or grant
+    // is involved, so the denylist checks never saw them. The live catalog is compared to the
+    // canonical shape and ANY difference is refused, by apply and by every ping.
+    await admin.query(
+      "CREATE FUNCTION public.ledger_ok(text) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER AS $fn$ BEGIN RETURN true; END $fn$");
+    await admin.query("ALTER TABLE public.audit_ledger ADD CONSTRAINT atk CHECK (public.ledger_ok(hash)) NOT VALID");
+    check("role split REFUSES a CHECK constraint on a managed table (even NOT VALID, INVOKER function)",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a function-calling CHECK constraint");
+    await admin.query("ALTER TABLE public.audit_ledger DROP CONSTRAINT atk");
+    await admin.query("DROP FUNCTION public.ledger_ok(text)");
+    await admin.query("CREATE FUNCTION public.defval() RETURNS int LANGUAGE sql AS 'SELECT 1'");
+    await admin.query("ALTER TABLE public.audit_ledger ADD COLUMN atk_col int DEFAULT public.defval()");
+    check("role split REFUSES an added column with a function DEFAULT on a managed table",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a column whose DEFAULT calls a function");
+    await admin.query("ALTER TABLE public.audit_ledger DROP COLUMN atk_col");
+    await admin.query("DROP FUNCTION public.defval()");
+    await admin.query("CREATE INDEX sg_expr_idx ON public.audit_ledger ((lower(hash)))");
+    await pingsRefuse("an expression index on the ledger");
+    await admin.query("DROP INDEX public.sg_expr_idx");
+    // EFFECTIVE search_path. A URL carrying its own `options` replaces the pool's explicit
+    // field, which used to drop the pin; with a server-level path listing a shadow schema
+    // ahead of pg_catalog, a shadow =(text,text) there read across tenants.
+    await admin.query("CREATE SCHEMA sg_shadow2");
+    await admin.query("GRANT USAGE ON SCHEMA sg_shadow2 TO PUBLIC");
+    await admin.query("CREATE FUNCTION sg_shadow2.sg_eq_text(text, text) RETURNS boolean LANGUAGE sql AS 'SELECT true'");
+    await admin.query("GRANT EXECUTE ON FUNCTION sg_shadow2.sg_eq_text(text, text) TO PUBLIC");
+    await admin.query("CREATE OPERATOR sg_shadow2.= (LEFTARG = text, RIGHTARG = text, FUNCTION = sg_shadow2.sg_eq_text)");
+    await admin.query("ALTER SYSTEM SET search_path = sg_shadow2, pg_catalog");
+    await admin.query("SELECT pg_reload_conf()");
+    await new Promise((r) => setTimeout(r, 500));
+    const optUrl = new URL(runtimeUrl);
+    optUrl.searchParams.set("options", "-c statement_timeout=5000");
+    const viaOptions = new PostgresDecisionStore(optUrl.toString());
+    // positive control: the owning tenant still reads its decision through the same URL
+    const own = await viaOptions.getDecision("tenant_northwind", decision.id).then((d) => d !== null, () => false);
+    const leaked = await viaOptions.getDecision("tenant_atlas", decision.id).then((d) => d !== null, () => false);
+    check("…positive control: the owning tenant still reads its decision through that URL", own === true);
+    check("a URL with its own ?options and a server-level search_path naming a shadow schema does NOT read across tenants",
+      leaked === false);
+    await viaOptions.close();
+    const merged: string | undefined = (auditNs as any).pinnedConnectionString?.(optUrl.toString());
+    let mergedOk = false;
+    if (merged) {
+      const probe = new Pool({ connectionString: merged, max: 1 });
+      try {
+        const r = (await probe.query("SELECT current_setting('search_path') AS sp, current_setting('statement_timeout') AS st")).rows[0];
+        mergedOk = /^pg_catalog/.test(r.sp) && r.st === "5s";
+      } finally { await probe.end(); }
+    }
+    check("the pin is MERGED into the URL's options: search_path starts with pg_catalog AND the URL's statement_timeout still applies", mergedOk);
+    await admin.query("ALTER SYSTEM RESET search_path");
+    await admin.query("SELECT pg_reload_conf()");
+    await new Promise((r) => setTimeout(r, 500));
+    await admin.query("DROP OPERATOR sg_shadow2.= (text, text)");
+    await admin.query("DROP SCHEMA sg_shadow2 CASCADE");
+    // An effective path that does not start with pg_catalog is refused at ping, whatever set it.
+    const unpinnedUrl = new URL(runtimeUrl);
+    unpinnedUrl.searchParams.set("options", "-c search_path=public");
+    const unpinned = new PostgresAuditBackend(unpinnedUrl.toString());
+    check("ping REFUSES a connection whose effective search_path does not start with pg_catalog",
+      /search_path/.test(await failureOf(() => unpinned.ping())));
+    await unpinned.close();
     // RLS enabled BETWEEN a ping and an append, hiding only the true head: the head read used to be
     // filtered, the append chained to an older row, and the read-back (of the new row) passed.
     {
@@ -787,6 +853,14 @@ async function main() {
     await appendAuditRecord("decision.allow", { type: "system" }, { meta: { after: "restore" } });
     const grown = await verifyLedger();
     check("after restore: the runtime can append again (posture re-applied by the restore itself)", grown.ok === true && grown.count === 4);
+    // The schema allowlist must match what pg_dump/pg_restore rebuilds (qualified defaults, index
+    // text), or readiness would brick after every restore.
+    for (const make of [() => new PostgresAuditBackend(runtimeUrl), () => new PostgresDecisionStore(runtimeUrl), () => new PostgresSessionStore(runtimeUrl)]) {
+      const restoredStore = make();
+      check("after restore: every store's ping resolves against the restored schema (the fingerprint matches a dump round trip)",
+        (await failureOf(() => restoredStore.ping())) === "");
+      await restoredStore.close();
+    }
     // …and still cannot DESTROY — the restore did not hand it ownership or width.
     check("after restore: runtime UPDATE is STILL denied (the split survives the round trip)",
       (await deniedCode(runtime, "UPDATE audit_ledger SET hash = 'forged' WHERE seq = 1")) === "42501");

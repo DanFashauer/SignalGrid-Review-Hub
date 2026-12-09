@@ -129,13 +129,15 @@ const OWNER_RIGHTS_CHECKS = `
         'owner''s privileges on the runtime''s own statements, an owner-rights write path no grant '
         'closes. DROP RULE it, then re-run.';
     END IF;
+    -- (The apply runs mid-migration, when later migrations' columns do not exist yet, so
+    -- it refuses only UNEXPECTED schema; ping() also refuses a MISSING one.)
     -- The structural checks ping() also runs (lib/audit/src/structural-posture.ts):
     -- foreign keys (cascades run through INTERNAL triggers with the owner's
     -- rights), row-level security and policies (a SELECT policy shows the runtime a
     -- prefix of the ledger and forks the chain), and role memberships.
-    IF EXISTS (SELECT 1 FROM (${structuralProblemsSql("'signalgrid_runtime'")}) sp) THEN
+    IF EXISTS (SELECT 1 FROM (${structuralProblemsSql("'signalgrid_runtime'", { missing: false })}) sp) THEN
       RAISE EXCEPTION 'foreign structure on the managed tables or the runtime role: %',
-        (SELECT string_agg(sp.kind || ' ' || sp.detail, ', ') FROM (${structuralProblemsSql("'signalgrid_runtime'")}) sp)
+        (SELECT string_agg(sp.kind || ' ' || sp.detail, ', ') FROM (${structuralProblemsSql("'signalgrid_runtime'", { missing: false })}) sp)
         || ' — a foreign key, trigger, rule, row-level security/policy or role membership reopens a '
         'write or fork path no grant closes. Remove it with the admin credential, then re-run.';
     END IF;

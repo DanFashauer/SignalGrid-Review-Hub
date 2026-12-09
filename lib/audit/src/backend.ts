@@ -14,7 +14,7 @@
 // is never loaded on the default path.
 
 import { durableDatabaseUrl } from "./database-url";
-import { assertStructuralPosture, catalogQuery, PINNED_PG_OPTIONS } from "./structural-posture";
+import { assertStructuralPosture, catalogQuery, PINNED_PG_OPTIONS, pinnedConnectionString } from "./structural-posture";
 import type { AuditRecord } from "./types";
 
 export interface AuditBackend {
@@ -148,7 +148,7 @@ export class PostgresAuditBackend implements AuditBackend {
     // Lazy import so `pg` is only loaded when a Postgres backend is selected.
     const pg = await import("pg");
     const Pool = (pg as any).default?.Pool ?? (pg as any).Pool;
-    this.pool = new Pool({ connectionString, max: 10, options: PINNED_PG_OPTIONS });
+    this.pool = new Pool({ connectionString: pinnedConnectionString(connectionString), max: 10, options: PINNED_PG_OPTIONS });
     try {
       await this.pool.query(`
         CREATE TABLE IF NOT EXISTS public.audit_ledger (
@@ -364,7 +364,7 @@ export class PostgresAuditBackend implements AuditBackend {
     await this.ensureReady();
     const res = await this.pool.query(
       `SELECT id, ts, request_id, actor, event_type, target, meta, tenant_id, prev_hash, hash
-         FROM public.audit_ledger ORDER BY seq ASC OFFSET $1 LIMIT $2`,
+         FROM ONLY public.audit_ledger ORDER BY seq ASC OFFSET $1 LIMIT $2`,
       [offset, limit],
     );
     return res.rows.map(rowToRecord);
@@ -395,7 +395,7 @@ export class PostgresAuditBackend implements AuditBackend {
     await this.ensureReady();
     const res = await this.pool.query(
       `SELECT id, ts, request_id, actor, event_type, target, meta, tenant_id, prev_hash, hash
-         FROM public.audit_ledger WHERE tenant_id = $1 ORDER BY seq ASC OFFSET $2 LIMIT $3`,
+         FROM ONLY public.audit_ledger WHERE tenant_id = $1 ORDER BY seq ASC OFFSET $2 LIMIT $3`,
       [tenantId, offset, limit],
     );
     return res.rows.map(rowToRecord);

@@ -19,6 +19,8 @@ import {
   GraphConnectorError,
   GraphPostureConnector,
   createMockGraphTransport,
+  evaluateConditionalAccess,
+  normalizeSignInConditionalAccess,
   guardReadOnly,
   resolveGraphPostureConnector,
   toEstateSubjects,
@@ -371,6 +373,37 @@ checkLiveGateIsolated({
     (() => { const m = toEstateSubjects([owned]); return m.skippedOwnerless === 0 && m.subjects.length === 1; })());
   check("estate: no mapped subject carries the literal \"null\" or a shared synthetic identity",
     mapped.subjects.every((sub) => sub.identity.externalRef !== "null" && sub.identity.externalRef !== "unknown"));
+}
+
+// ENTRA SIGN-IN CONDITIONAL ACCESS (#253, fixture only). Graph v1.0 signIn: conditionalAccessStatus,
+// appliedConditionalAccessPolicies[].result / enforcedGrantControls, createdDateTime, deviceDetail.deviceId.
+// Only ENFORCED results count (report-only is tallied separately and never enforcement); strength is affirmed
+// only by an enforced-success policy naming an exact grant control; a malformed or stale read never grades `none`.
+{
+  interface CaCase { name: string; signIn: unknown; expect: Record<string, unknown>; action: string; reasonCode: string; }
+  const caFx = JSON.parse(await readFile(resolve(dirname(fixturePath), "signins.json"), "utf8")) as { nowIso: string; maxAgeMs: number; signIns: CaCase[] };
+  const caNow = Date.parse(caFx.nowIso);
+  for (const c of caFx.signIns) {
+    const sig = normalizeSignInConditionalAccess(c.signIn);
+    check(`CA ${c.name}: normalized ${JSON.stringify(c.expect)}`,
+      Object.entries(c.expect).every(([k, v]) => (sig as unknown as Record<string, unknown>)[k] === v));
+    const v = evaluateConditionalAccess(sig, caNow, { maxAgeMs: caFx.maxAgeMs });
+    check(`CA ${c.name}: ${c.action} / ${c.reasonCode}`, v.recommendedAction === c.action && v.reasonCode === c.reasonCode);
+  }
+  check("CA: exactly one fixture sign-in grades none, and no malformed or stale one does",
+    caFx.signIns.filter((c) => evaluateConditionalAccess(normalizeSignInConditionalAccess(c.signIn), caNow, { maxAgeMs: caFx.maxAgeMs }).recommendedAction === "none").length === 1);
+  const good = caFx.signIns[0]!.signIn;
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1]) {
+    check(`CA: a garbled maxAgeMs (${String(bad)}) grades a fresh success STALE, never none`,
+      evaluateConditionalAccess(normalizeSignInConditionalAccess(good), caNow, { maxAgeMs: bad }).reasonCode === "CA_STALE");
+  }
+  check("CA: non-object / array / null sign-ins are malformed and step up",
+    [null, undefined, "x", 7, []].every((r) => {
+      const s = normalizeSignInConditionalAccess(r);
+      return s.integrity === "malformed" && evaluateConditionalAccess(s, caNow, { maxAgeMs: caFx.maxAgeMs }).recommendedAction === "step_up";
+    }));
+  check("CA: a garbled posed clock (NaN) never grades none", evaluateConditionalAccess(normalizeSignInConditionalAccess(good), Number.NaN, { maxAgeMs: caFx.maxAgeMs }).recommendedAction !== "none");
+  check("CA: normalization is deterministic", JSON.stringify(normalizeSignInConditionalAccess(good)) === JSON.stringify(normalizeSignInConditionalAccess(good)));
 }
 
 const total = passed + failures.length;

@@ -345,6 +345,18 @@ async function main() {
   check("#229: …and so is a fixed record with every optional top-level field absent (still hashed as null)",
     digest({ ...fixed, requestId: undefined, target: undefined, meta: undefined, tenantId: undefined }) === "65c6685ef073823bbc4b1e0f2321826f02124880fd8c10a26b731afe127ce31a");
 
+  // #229 review: sparse arrays and non-string top-level scalars.
+  setAuditBackend(new InMemoryAuditBackend());
+  // eslint-disable-next-line no-sparse-arrays
+  const sparse = await appendAuditRecord("decision.evaluated", { type: "system" }, { meta: { a: [, 1], b: new Array(2) } }).then(() => true, () => false);
+  const sparseStored = (await getAuditRecords())[0];
+  check("#229: sparse arrays ([,1], new Array(2)) append ok, store as nulls, and still verify after a JSON round-trip",
+    sparse && JSON.stringify(sparseStored.meta) === '{"a":[null,1],"b":[null,null]}' && (await verifyLedgerFull()).ok === true &&
+    verifySegment(JSON.parse(JSON.stringify(await getAuditRecords())), 0, "").broken === undefined);
+  const badScalar = (o: object) => appendAuditRecord("decision.evaluated", { type: "system" }, o as never).then(() => false, () => true);
+  check("#229: tenantId null / requestId 5 are refused (columns store TEXT/NULL)",
+    (await badScalar({ tenantId: null })) && (await badScalar({ requestId: 5 })));
+
   const total = passed + failures.length;
   console.log(`Audit-ledger proof: ${passed}/${total} assertions passed`);
   if (failures.length) {

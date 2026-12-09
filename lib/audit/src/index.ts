@@ -144,7 +144,7 @@ function normalizeForLedger(value: unknown, path: string, depth: number): unknow
     if (!Number.isFinite(value)) throw new Error(`audit: refusing to append — ${path} is a non-finite number`);
     return value;
   }
-  if (Array.isArray(value)) return value.map((v, i) => (v === undefined ? null : normalizeForLedger(v, `${path}[${i}]`, depth + 1)));
+  if (Array.isArray(value)) return Array.from(value, (v, i) => (v === undefined ? null : normalizeForLedger(v, `${path}[${i}]`, depth + 1)));
   if (typeof value === "object") {
     const proto = Object.getPrototypeOf(value);
     if (proto !== Object.prototype && proto !== null) {
@@ -182,6 +182,10 @@ export async function appendAuditRecord(
   }
 ): Promise<AuditRecord> {
   const now = new Date().toISOString();
+  // Top-level scalars: the columns store TEXT/NULL, so only string|undefined round-trips.
+  for (const [name, v] of [["tenantId", options?.tenantId], ["requestId", options?.requestId]] as const) {
+    if (v !== undefined && typeof v !== "string") throw new Error(`audit: refusing to append — ${name} must be a string or undefined`);
+  }
   // Normalize BEFORE redaction (redactValue would turn a Date into {} silently).
   const meta = options?.meta ? redactSecrets(normalizeForLedger(options.meta, "meta", 1) as Record<string, unknown>) : undefined;
   const actorN = normalizeForLedger(actor, "actor", 1) as Actor;

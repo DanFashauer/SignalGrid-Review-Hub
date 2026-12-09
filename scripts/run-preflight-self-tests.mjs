@@ -19,7 +19,13 @@ import { fileURLToPath } from "node:url";
 import { classifyStep, expectFor } from "./lib/preflight-verdict.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const steps = JSON.parse(execFileSync(process.execPath, ["scripts/preflight.mjs", "--list-steps"], { cwd: repo, encoding: "utf8", maxBuffer: 1e8 }))
+// --list-steps may print an "ℹ native web build unavailable on <platform>" notice before the JSON line (it does on
+// linux-arm64, where the job VM now runs). The step list is the last line that starts with "[", as
+// scripts/mac/local-brain/test/support/derive-executed.mjs parseStepListing reads it.
+const listing = execFileSync(process.execPath, ["scripts/preflight.mjs", "--list-steps"], { cwd: repo, encoding: "utf8", maxBuffer: 1e8 });
+const stepLine = listing.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("[")).pop();
+if (stepLine === undefined) { console.error("preflight --list-steps printed no step list"); process.exit(1); }
+const steps = JSON.parse(stepLine)
   .filter((s) => Array.isArray(s.cmd) && s.cmd.includes("--self-test"));
 // A walker that finds nothing is broken, not clean.
 if (steps.length < 100) { console.error(`only ${steps.length} --self-test steps listed; expected 100+`); process.exit(1); }

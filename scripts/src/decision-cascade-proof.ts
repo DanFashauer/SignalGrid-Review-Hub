@@ -78,7 +78,7 @@ import {
 } from "@workspace/signalgrid-core";
 
 import { readFileSync } from "node:fs";
-import { narrate, runBadgeTapStory, type BadgeTapRun } from "./badge-tap-demo";
+import { narrate, runBadgeTapStory, TRAIL_PATH, trailJson, type BadgeTapRun } from "./badge-tap-demo";
 
 const selfTestOnly = process.argv.includes("--self-test");
 
@@ -498,6 +498,31 @@ check("badge tap: the narration says it runs on fixtures with no live badge syst
 const demoSource = readFileSync(new URL("./badge-tap-demo.ts", import.meta.url), "utf8");
 check("badge tap: the runner reads no wall clock and no random source",
   !/Date\.now|new Date\(\s*\)|Math\.random/.test(demoSource));
+
+// ── The replayable decision trail (#251): committed, re-run, replayed, verified ──
+const trailRun = await runBadgeTapStory("tap");
+const freshTrail = trailJson(trailRun.trail);
+let committedTrail: string | null = null;
+try {
+  committedTrail = readFileSync(TRAIL_PATH, "utf8");
+} catch {
+  committedTrail = null;
+}
+check("trail: artifacts/badge-tap-demo/trail.json is committed", committedTrail !== null);
+check("trail: the committed trail matches a fresh run byte for byte", committedTrail === freshTrail);
+const edited = committedTrail === null ? null : JSON.parse(committedTrail) as { entries: Array<{ outcome: string }> };
+if (edited !== null) edited.entries[0]!.outcome = edited.entries[0]!.outcome === "allow" ? "deny" : "allow";
+check("trail (planted defect): an edited outcome in a copy of the trail is caught by the comparison",
+  edited !== null && trailJson(edited as never) !== freshTrail);
+check("trail: every recorded decision replays through simulateDecision to the same outcome",
+  trailRun.verification.replays.length === trailRun.trail.entries.length && trailRun.verification.replays.length > 0 &&
+    trailRun.verification.replays.every((r) => r.storedOutcome === r.replayedOutcome));
+check("trail: every evidence snapshot verifies", trailRun.verification.snapshots.every((x) => x.verified));
+check("trail: the audit chain verifies and is not truncated", trailRun.trail.audit.valid && !trailRun.trail.audit.truncated && trailRun.trail.audit.length > 0);
+const storyTimes = new Set(trailRun.steps.map((st) => st.at));
+check("trail: the only instants in it are story times — no wall clock",
+  (freshTrail.match(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g) ?? []).every((t) => storyTimes.has(t)));
+check("trail: it holds no credential or token", !/token|secret|password|sgk_/i.test(freshTrail));
 
 // ── The trust drop: removal (and the forced variant), incident, notices, verified restore (#250) ──
 for (const dropKind of ["removed", "forced"] as const) {

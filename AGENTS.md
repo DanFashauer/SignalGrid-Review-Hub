@@ -1,6 +1,6 @@
 # SignalGrid Review Hub Agent Instructions
 
-These instructions apply to the entire repository.
+These instructions apply to the entire repository. `CLAUDE.md` is the checked-in guidance for Claude Code sessions; read it too, and where the two differ, `CLAUDE.md` governs implementation.
 
 **[`docs/PURPOSE.md`](docs/PURPOSE.md) is canonical (DR-020).** It states what
 SignalGrid is — an orchestration grid that decides and acts on a person's behalf,
@@ -61,6 +61,7 @@ Run the relevant checks before opening or updating a pull request. For standard 
 pnpm install --frozen-lockfile
 pnpm run typecheck
 PORT=3000 BASE_PATH=/ pnpm run build
+# the vite web build only runs natively on linux-x64 or CI; on macOS use `bash scripts/mac/linux-web-build.sh`
 pnpm run proof:intune-entra-posture
 pnpm run proof:signalgrid-simulator
 pnpm run proof:signalgrid-grid

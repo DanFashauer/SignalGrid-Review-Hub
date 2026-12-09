@@ -48,7 +48,7 @@ review-hub-smoke:
     - node scripts/check-ci-liveness.mjs --self-test
     - node scripts/check-mainline-workflow-streaks.mjs --self-test
     - node scripts/check-ios-pinning-enforced.mjs
-    - node --test scripts/mac/local-brain/test/raised-hands-gitlab.test.mjs
+    - node --test scripts/mac/local-brain/test/raised-hands-gitlab.test.mjs scripts/mac/local-brain/test/raised-hands-gitlab-cli.test.mjs
 
 review-hub-validation:
   image: node:22-bookworm

@@ -533,7 +533,64 @@ async function main() {
     await admin.query("REVOKE ALL ON public.sg_foreign FROM PUBLIC");
     check("…and converges once the administrator revokes the column grant",
       (await failureOf(() => applyRoleSplit(url!))) === "");
+    // Extension membership can be FORGED (ALTER EXTENSION … ADD TABLE): the
+    // exclusion holds only while the relation's ACL is still what the extension
+    // installed, so a later GRANT to PUBLIC makes it foreign again.
+    await admin.query("ALTER EXTENSION plpgsql ADD TABLE public.sg_foreign");
+    await admin.query("GRANT SELECT ON public.sg_foreign TO PUBLIC");
+    check("role split REFUSES a PUBLIC grant on a relation forged into an extension",
+      /non-canonical/.test(await failureOf(() => applyRoleSplit(url!))));
+    await admin.query("REVOKE ALL ON public.sg_foreign FROM PUBLIC");
+    await admin.query("ALTER EXTENSION plpgsql DROP TABLE public.sg_foreign");
     await admin.query("DROP TABLE public.sg_foreign");
+
+    // ── 2c. STRUCTURE THAT NO PRIVILEGE QUERY SEES ───────────────────────────
+    // Foreign keys (their cascade actions run with the OWNER's rights through
+    // INTERNAL triggers), row-level security, and SET-only role membership each
+    // reopen a write or fork path with every table grant intact. Both the apply
+    // AND every store's ping() must refuse them — /readyz must not stay green
+    // for machinery added after migration.
+    await admin.query(dropRoleSql("sg_grp"));
+    const pingsRefuse = async (label: string): Promise<boolean> => {
+      let all = true;
+      for (const make of [() => new PostgresAuditBackend(runtimeUrl), () => new PostgresDecisionStore(runtimeUrl), () => new PostgresSessionStore(runtimeUrl)]) {
+        const store = make();
+        if (!/foreign structure/.test(await failureOf(() => store.ping()))) all = false;
+        await store.close();
+      }
+      check(`${label}: every store's ping REFUSES (readiness runs the structural checks, not only apply)`, all);
+      return all;
+    };
+    // FK cascade: an UPDATE of sessions.id rewrites the ledger's request_id.
+    await admin.query(
+      "ALTER TABLE public.audit_ledger ADD CONSTRAINT sg_fk FOREIGN KEY (request_id) REFERENCES public.sessions(id) ON UPDATE CASCADE NOT VALID");
+    check("role split REFUSES a foreign key touching a managed table (its cascade rewrites the ledger past the grants)",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a foreign key on the ledger");
+    await admin.query("ALTER TABLE public.audit_ledger DROP CONSTRAINT sg_fk");
+    // Row-level security: a SELECT policy shows the runtime a PREFIX of the
+    // ledger, so the next append chains to the wrong head and forks it.
+    await admin.query("ALTER TABLE public.audit_ledger ENABLE ROW LEVEL SECURITY");
+    await admin.query("CREATE POLICY sg_pol ON public.audit_ledger FOR SELECT USING (seq <= 2)");
+    check("role split REFUSES row-level security + a policy on a managed table (the chain would fork silently)",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("RLS and a policy on the ledger");
+    await admin.query("DROP POLICY sg_pol ON public.audit_ledger");
+    check("…RLS enabled with NO policy is still refused by the apply",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await admin.query("ALTER TABLE public.audit_ledger DISABLE ROW LEVEL SECURITY");
+    // SET-only membership: has_*_privilege ignores it, yet SET ROLE reaches the group's rights.
+    await admin.query("CREATE ROLE sg_grp NOLOGIN");
+    await admin.query(`GRANT sg_grp TO ${RUNTIME_ROLE} WITH INHERIT FALSE, SET TRUE`);
+    await pingsRefuse("a SET-only role membership");
+    await admin.query(`REVOKE sg_grp FROM ${RUNTIME_ROLE}`);
+    await admin.query(dropRoleSql("sg_grp"));
+    await applyRoleSplit(url!);
+    for (const make of [() => new PostgresAuditBackend(runtimeUrl), () => new PostgresDecisionStore(runtimeUrl), () => new PostgresSessionStore(runtimeUrl)]) {
+      const store = make();
+      check("…clean again: the structural checks pass and ping() resolves", (await failureOf(() => store.ping())) === "");
+      await store.close();
+    }
 
     // ── 3. NON-VACUITY: the ADMIN can do what the runtime cannot ─────────────
     // Inside a rolled-back transaction so the genuine chain is untouched: the

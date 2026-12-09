@@ -30,6 +30,8 @@
 // RESET-then-GRANT shape means re-running always converges to the same
 // posture.
 
+import { structuralProblemsSql } from "@workspace/audit";
+
 export const RUNTIME_ROLE = "signalgrid_runtime";
 
 /**
@@ -127,6 +129,16 @@ const OWNER_RIGHTS_CHECKS = `
         'owner''s privileges on the runtime''s own statements, an owner-rights write path no grant '
         'closes. DROP RULE it, then re-run.';
     END IF;
+    -- The structural checks ping() also runs (lib/audit/src/structural-posture.ts):
+    -- foreign keys (cascades run through INTERNAL triggers with the owner's
+    -- rights), row-level security and policies (a SELECT policy shows the runtime a
+    -- prefix of the ledger and forks the chain), and role memberships.
+    IF EXISTS (SELECT 1 FROM (${structuralProblemsSql("'signalgrid_runtime'")}) sp) THEN
+      RAISE EXCEPTION 'foreign structure on the managed tables or the runtime role: %',
+        (SELECT string_agg(sp.kind || ' ' || sp.detail, ', ') FROM (${structuralProblemsSql("'signalgrid_runtime'")}) sp)
+        || ' — a foreign key, trigger, rule, row-level security/policy or role membership reopens a '
+        'write or fork path no grant closes. Remove it with the admin credential, then re-run.';
+    END IF;
     -- Effective CREATE on OTHER schemas — including CREATE inherited from a
     -- PUBLIC grant, which no role-specific ACL scan can see. The apply resets
     -- schema public itself, so it is excluded here; any other schema the
@@ -168,8 +180,13 @@ const OWNER_RIGHTS_CHECKS = `
           CASE WHEN to_regclass('public.audit_ledger') IS NOT NULL
                THEN to_regclass(pg_get_serial_sequence('public.audit_ledger', 'seq')) END
         ]::oid[], NULL))
-        AND NOT EXISTS (SELECT 1 FROM pg_depend d
-                        WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+        -- An extension member is the extension's own business ONLY while its ACL is
+        -- still the one the extension installed (pg_init_privs): a later GRANT to
+        -- PUBLIC changes relacl, and the relation is then foreign again.
+        AND NOT EXISTS (SELECT 1 FROM pg_depend d JOIN pg_init_privs ip
+                          ON ip.classoid = 'pg_class'::regclass AND ip.objoid = c.oid AND ip.objsubid = 0
+                        WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e'
+                          AND c.relacl IS NOT DISTINCT FROM ip.initprivs)
         AND CASE WHEN c.relkind = 'S' THEN
               has_sequence_privilege('signalgrid_runtime', c.oid, 'SELECT')
               OR has_sequence_privilege('signalgrid_runtime', c.oid, 'UPDATE')

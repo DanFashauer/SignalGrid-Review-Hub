@@ -13,7 +13,7 @@
 // Time is injectable (`nowMs`) so lifecycle/expiry is tested deterministically
 // without sleeping; it defaults to Date.now() at the call site.
 
-import { durableDatabaseUrl } from "@workspace/audit";
+import { durableDatabaseUrl, assertStructuralPosture } from "@workspace/audit";
 import type { DecisionOutcome } from "@workspace/signalgrid-core";
 
 export type SessionStatus = "active" | "expired" | "ended";
@@ -299,6 +299,7 @@ export class PostgresSessionStore implements SessionStore {
     await this.pool.query("SELECT 1");
     await this.assertPrivileges();
     await this.assertSchema();
+    await assertStructuralPosture(this.pool, ["sessions"]);
   }
 
   private rowToSession(r: any): Session {

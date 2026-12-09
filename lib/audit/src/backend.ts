@@ -14,6 +14,7 @@
 // is never loaded on the default path.
 
 import { durableDatabaseUrl } from "./database-url";
+import { assertStructuralPosture } from "./structural-posture";
 import type { AuditRecord } from "./types";
 
 export interface AuditBackend {
@@ -250,6 +251,7 @@ export class PostgresAuditBackend implements AuditBackend {
     await this.pool.query("SELECT 1");
     await this.assertPrivileges();
     await this.assertSchema();
+    await assertStructuralPosture(this.pool, ["audit_ledger"]);
   }
 
   async appendWithChain(build: (prevHash: string) => AuditRecord): Promise<AuditRecord> {
@@ -286,6 +288,25 @@ export class PostgresAuditBackend implements AuditBackend {
       // reached the ledger.
       if (ins.rowCount !== 1) {
         throw new Error("audit append wrote " + ins.rowCount + " rows — refusing to report an unwritten record as appended");
+      }
+      // rowCount is not proof of a write: a DO INSTEAD rule reports the rewritten
+      // statement's count, and a BEFORE trigger can rewrite NEW. Read the row back
+      // by id and compare it to what is about to be returned.
+      const back = await client.query(
+        `SELECT (hash = $2 AND prev_hash = $3 AND event_type = $4
+                 AND tenant_id IS NOT DISTINCT FROM $5::text AND request_id IS NOT DISTINCT FROM $6::text
+                 AND actor = $7::jsonb AND target IS NOT DISTINCT FROM $8::jsonb
+                 AND meta IS NOT DISTINCT FROM $9::jsonb AND ts = $10::timestamptz) AS same
+           FROM public.audit_ledger WHERE id = $1`,
+        [
+          record.id, record.hash, record.prevHash, record.eventType, record.tenantId ?? null,
+          record.requestId ?? null, JSON.stringify(record.actor),
+          record.target ? JSON.stringify(record.target) : null,
+          record.meta ? JSON.stringify(record.meta) : null, record.ts,
+        ],
+      );
+      if (back.rows.length !== 1 || back.rows[0].same !== true) {
+        throw new Error("audit append read-back found " + back.rows.length + " row(s) and/or content differing from what was appended — refusing to report it as appended");
       }
       await client.query("COMMIT");
       return record;

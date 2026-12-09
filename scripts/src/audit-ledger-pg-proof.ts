@@ -230,6 +230,35 @@ async function main() {
   check("PG: …and the ledger count is unchanged", (await getAuditRecords()).length === beforeSuppressed);
   await admin.query("DROP TRIGGER sg_suppress_trg ON public.audit_ledger; DROP FUNCTION public.sg_suppress_probe();");
 
+  // rowCount is not proof of a write: a DO INSTEAD rule reports the rewritten
+  // statement's count, and a BEFORE trigger can rewrite NEW. The append reads the
+  // row back by id and compares it to what it returned.
+  await admin.query(`
+    CREATE TABLE public.sg_sink (LIKE public.audit_ledger INCLUDING DEFAULTS);
+    CREATE RULE sg_redirect AS ON INSERT TO public.audit_ledger DO INSTEAD
+      INSERT INTO public.sg_sink (id, ts, request_id, actor, event_type, target, meta, tenant_id, prev_hash, hash)
+      VALUES (NEW.id, NEW.ts, NEW.request_id, NEW.actor, NEW.event_type, NEW.target, NEW.meta, NEW.tenant_id, NEW.prev_hash, NEW.hash);
+  `);
+  const beforeRule = (await getAuditRecords()).length;
+  const redirected = await appendAuditRecord("decision.evaluated", { type: "system" }, { meta: { n: 6 } })
+    .then(() => "resolved", (err: unknown) => String((err as Error)?.message ?? err));
+  check("PG: an append a DO INSTEAD rule REDIRECTED (rowCount 1, nothing in the ledger) REJECTS on read-back",
+    redirected !== "resolved" && redirected.includes("read-back"));
+  check("PG: …and the ledger count is unchanged", (await getAuditRecords()).length === beforeRule);
+  await admin.query("DROP RULE sg_redirect ON public.audit_ledger; DROP TABLE public.sg_sink;");
+  await admin.query(`
+    CREATE OR REPLACE FUNCTION public.sg_rewrite_probe() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER AS
+      $fn$ BEGIN NEW.meta := '{"n":999}'::jsonb; RETURN NEW; END $fn$;
+    CREATE TRIGGER sg_rewrite_trg BEFORE INSERT ON public.audit_ledger
+      FOR EACH ROW EXECUTE FUNCTION public.sg_rewrite_probe();
+  `);
+  const rewritten = await appendAuditRecord("decision.evaluated", { type: "system" }, { meta: { n: 7 } })
+    .then(() => "resolved", (err: unknown) => String((err as Error)?.message ?? err));
+  check("PG: an append whose content a BEFORE trigger REWROTE rejects on read-back instead of returning different content",
+    rewritten !== "resolved" && rewritten.includes("read-back"));
+  check("PG: …and the ledger count is unchanged", (await getAuditRecords()).length === beforeRule);
+  await admin.query("DROP TRIGGER sg_rewrite_trg ON public.audit_ledger; DROP FUNCTION public.sg_rewrite_probe();");
+
   // ── 7. READINESS vs a PRE-v3 SCHEMA ───────────────────────────────────────
   // `CREATE TABLE IF NOT EXISTS` is a no-op against an older shape, so a pre-v3
   // ledger let ping() resolve and /readyz report READY while `GET /v1/audit`

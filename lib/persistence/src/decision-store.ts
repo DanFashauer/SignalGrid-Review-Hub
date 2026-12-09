@@ -12,7 +12,7 @@
 // every single-object read is keyed on `(id, tenant_id)` — a decision is never
 // looked up by id alone, mirroring the in-memory store's invariant.
 
-import { durableDatabaseUrl, assertStructuralPosture } from "@workspace/audit";
+import { durableDatabaseUrl, assertStructuralPosture, catalogQuery } from "@workspace/audit";
 import type { Decision, EvidenceSnapshot } from "@workspace/signalgrid-core";
 
 export interface DecisionStore {
@@ -150,7 +150,7 @@ export class PostgresDecisionStore implements DecisionStore {
    * running process instead of reporting a health it no longer has.
    */
   private async assertPrivileges(): Promise<void> {
-    const priv = await this.pool.query(`
+    const priv = await catalogQuery(this.pool, `
       SELECT has_table_privilege('public.decisions', 'SELECT')
          AND has_table_privilege('public.decisions', 'INSERT')
          AND has_table_privilege('public.evidence_snapshots', 'SELECT')
@@ -307,7 +307,7 @@ export class PostgresDecisionStore implements DecisionStore {
 
   private async assertSchema(): Promise<void> {
     for (const [table, columns] of Object.entries(PostgresDecisionStore.BOUND_COLUMNS)) {
-      const res = await this.pool.query(
+      const res = await catalogQuery(this.pool, 
         `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
         [table],
       );

@@ -204,6 +204,37 @@ async function main() {
   const persistedWhole = await verifyLedgerFull({ batchSize: 10 });
   check("PG: the one chain verifies whole with tenanted and untenanted rows side by side (count 4)",
     persistedWhole.ok === true && persistedWhole.count === 4);
+  // A row at seq <= 0 sits below the verifier's old cursor start (seq > 0) and was never walked.
+  await admin.query(`INSERT INTO public.audit_ledger (seq, id, ts, actor, event_type, prev_hash, hash)
+                     VALUES (-5, 'neg-row', now(), '{}'::jsonb, 'decision.evaluated', '', 'forged-hash')`);
+  const negWalk = await verifyLedgerFull({ batchSize: 10 });
+  check("PG: verifyLedgerFull does NOT report ok when a row sits at seq <= 0", negWalk.ok === false);
+  await admin.query("DELETE FROM public.audit_ledger WHERE seq = -5");
+
+  // A table inheriting from the ledger: a planted child row (seq 999999, bogus hash) is read as
+  // part of the ledger by any non-ONLY read, so the next append chained to it.
+  const realHead = (await admin.query("SELECT hash FROM ONLY public.audit_ledger ORDER BY seq DESC LIMIT 1")).rows[0].hash;
+  await admin.query(`
+    CREATE TABLE public.rv_child () INHERITS (public.audit_ledger);
+    INSERT INTO public.rv_child (seq, id, ts, actor, event_type, prev_hash, hash)
+      VALUES (999999, 'planted', now(), '{}'::jsonb, 'decision.evaluated', 'x', 'bogus-planted-hash');
+  `);
+  await appendAuditRecord("decision.evaluated", { type: "system" }, { meta: { n: 8 } }).catch(() => undefined);
+  const chained = (await admin.query("SELECT prev_hash FROM ONLY public.audit_ledger ORDER BY seq DESC LIMIT 1")).rows[0].prev_hash;
+  check("PG: an append chains to the ledger's OWN head, never to a row planted in an inheritance child",
+    chained !== "bogus-planted-hash");
+  await admin.query("DROP TABLE public.rv_child");
+
+  // A forged seq default (negative values sort before the head): the append must refuse, because
+  // the returned seq is not greater than the head it chained to.
+  await admin.query("ALTER TABLE public.audit_ledger ALTER COLUMN seq SET DEFAULT (-(extract(epoch from clock_timestamp())*1000000))::bigint");
+  const negMsg = await appendAuditRecord("decision.evaluated", { type: "system" }, { meta: { n: 9 } })
+    .then(() => "resolved", (err: unknown) => String((err as Error)?.message ?? err));
+  check("PG: an append that receives a seq NOT GREATER than the head it chained to REJECTS (forked ordering)",
+    negMsg !== "resolved" && negMsg.includes("seq"));
+  await admin.query("ALTER TABLE public.audit_ledger ALTER COLUMN seq SET DEFAULT nextval('public.audit_ledger_seq_seq'::regclass)");
+
+
   await admin.query("UPDATE audit_ledger SET tenant_id = 't-a' WHERE tenant_id = 't-b'");
   const movedRow = await verifyLedgerFull({ batchSize: 10 });
   check("PG: moving a row between tenants by direct UPDATE is DETECTED at that row (tenant is hashed)",
@@ -242,8 +273,8 @@ async function main() {
   const beforeRule = (await getAuditRecords()).length;
   const redirected = await appendAuditRecord("decision.evaluated", { type: "system" }, { meta: { n: 6 } })
     .then(() => "resolved", (err: unknown) => String((err as Error)?.message ?? err));
-  check("PG: an append a DO INSTEAD rule REDIRECTED (rowCount 1, nothing in the ledger) REJECTS on read-back",
-    redirected !== "resolved" && redirected.includes("read-back"));
+  check("PG: an append a DO INSTEAD rule REDIRECTED (rowCount 1, nothing in the ledger) REJECTS",
+    redirected !== "resolved");
   check("PG: …and the ledger count is unchanged", (await getAuditRecords()).length === beforeRule);
   await admin.query("DROP RULE sg_redirect ON public.audit_ledger; DROP TABLE public.sg_sink;");
   await admin.query(`

@@ -2,7 +2,7 @@ import { createHash } from "crypto";
 import { v4 as uuidv4 } from "uuid";
 import { getAuditBackend } from "./backend";
 export { durableDatabaseUrl } from "./database-url";
-export { assertStructuralPosture, structuralProblemsSql, MANAGED_TABLES } from "./structural-posture";
+export { assertStructuralPosture, catalogQuery, structuralProblemsSql, MANAGED_TABLES } from "./structural-posture";
 import type { AuditEventType, Actor, Target, AuditRecord } from "./types";
 
 // Types live in ./types so the storage backends can share them without a cycle.
@@ -310,6 +310,9 @@ export async function verifyLedger(limit = 10000): Promise<LedgerVerification> {
 export async function verifyLedgerFull(options?: { batchSize?: number; signal?: AbortSignal }): Promise<LedgerVerification> {
   const batchSize = Math.max(1, Math.floor(options?.batchSize ?? 1000));
   const backend = getAuditBackend();
+  // Rows the ledger holds BEFORE the walk: appends during the walk only add, so a walk
+  // that reads fewer rows than this missed some (never a false alarm from a live ledger).
+  const expected = backend.countRecords ? await backend.countRecords() : 0;
 
   let offset = 0;
   let cursor = "";
@@ -358,6 +361,21 @@ export async function verifyLedgerFull(options?: { batchSize?: number; signal?: 
     // A short batch is the backend saying "that was the end" — stop without
     // issuing a read that would return nothing.
     if (records.length < batchSize) break;
+  }
+
+  if (count < expected) {
+    return {
+      ok: false,
+      count,
+      headHash: prevHash,
+      firstTs,
+      lastTs,
+      truncated: false,
+      batches: Math.max(batches, 1),
+      brokenAtIndex: count,
+      expectedHash: "rows:" + expected,
+      actualHash: "walked:" + count,
+    };
   }
 
   return {

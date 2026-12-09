@@ -14,7 +14,7 @@
 // is never loaded on the default path.
 
 import { durableDatabaseUrl } from "./database-url";
-import { assertStructuralPosture } from "./structural-posture";
+import { assertStructuralPosture, catalogQuery } from "./structural-posture";
 import type { AuditRecord } from "./types";
 
 export interface AuditBackend {
@@ -31,6 +31,8 @@ export interface AuditBackend {
    * keeps the walk linear. The cursor is only ever one this method returned.
    */
   getRecordsAfter?(cursor: string, limit: number): Promise<{ records: AuditRecord[]; cursor: string }>;
+  /** Row count of the ledger itself (durable backends): the whole-chain walk cross-checks it. */
+  countRecords?(): Promise<number>;
   /** One tenant's records in ledger order, sliced (a READ view over the one chain). */
   getRecordsForTenant?(tenantId: string, limit: number, offset: number): Promise<AuditRecord[]>;
   /**
@@ -195,7 +197,7 @@ export class PostgresAuditBackend implements AuditBackend {
    *  every ping(), like assertPrivileges, so a schema regressing under a running
    *  process is NOT ready. A future migration adds its own check. */
   private async assertSchema(): Promise<void> {
-    const res = await this.pool.query(
+    const res = await catalogQuery(this.pool, 
       `SELECT 1 FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = 'audit_ledger'
           AND column_name = 'tenant_id'`,
@@ -212,7 +214,7 @@ export class PostgresAuditBackend implements AuditBackend {
   /** The exact privileges appendWithChain needs; also run on every ping() so
    *  /readyz flips when the posture regresses mid-flight. */
   private async assertPrivileges(): Promise<void> {
-    const priv = await this.pool.query(`
+    const priv = await catalogQuery(this.pool, `
       SELECT has_table_privilege('public.audit_ledger', 'SELECT')
          AND has_table_privilege('public.audit_ledger', 'INSERT')
          AND has_sequence_privilege(pg_get_serial_sequence('public.audit_ledger', 'seq'), 'USAGE') AS ok,
@@ -252,6 +254,21 @@ export class PostgresAuditBackend implements AuditBackend {
     await this.assertPrivileges();
     await this.assertSchema();
     await assertStructuralPosture(this.pool, ["audit_ledger"]);
+    // A sequence rewound below max(seq) (an admin setval) fails appends closed on a
+    // duplicate key — readiness must say so before the first append does.
+    const seqRes = await catalogQuery(
+      this.pool,
+      `SELECT (SELECT max(seq) FROM ONLY public.audit_ledger) AS max_seq,
+              (SELECT last_value FROM pg_catalog.pg_sequences
+                WHERE schemaname = 'public' AND sequencename = 'audit_ledger_seq_seq') AS last_value`,
+    );
+    const { max_seq, last_value } = seqRes.rows[0] ?? {};
+    if (max_seq != null && (last_value == null || BigInt(last_value) < BigInt(max_seq))) {
+      throw new Error(
+        "the audit_ledger sequence (last_value " + last_value + ") sits below max(seq) " + max_seq +
+          " — it was rewound; appends would fail on a duplicate key. Repair with the admin credential; refusing to report ready.",
+      );
+    }
   }
 
   async appendWithChain(build: (prevHash: string) => AuditRecord): Promise<AuditRecord> {
@@ -261,15 +278,22 @@ export class PostgresAuditBackend implements AuditBackend {
       await client.query("BEGIN");
       // Serialize the critical section across all writers.
       await client.query("SELECT pg_advisory_xact_lock($1)", [ADVISORY_LOCK_KEY]);
+      // With row_security off a table that has RLS makes a statement ERROR instead of
+      // silently filtering — a policy hiding the true head (enabled after the last
+      // ping) must not let the append chain to an older row. ONLY: a table inheriting
+      // from the ledger must not supply the head (or be read back).
+      await client.query("SET LOCAL row_security = off");
       const head = await client.query(
-        "SELECT hash FROM public.audit_ledger ORDER BY seq DESC LIMIT 1",
+        "SELECT seq::text AS seq_text, hash FROM ONLY public.audit_ledger ORDER BY seq DESC LIMIT 1",
       );
       const prevHash: string = head.rows[0]?.hash ?? "";
+      const headSeq = BigInt(head.rows[0]?.seq_text ?? "0");
       const record = build(prevHash);
       const ins = await client.query(
         `INSERT INTO public.audit_ledger
            (id, ts, request_id, actor, event_type, target, meta, tenant_id, prev_hash, hash)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         RETURNING seq::text AS seq_text`,
         [
           record.id,
           record.ts,
@@ -289,6 +313,11 @@ export class PostgresAuditBackend implements AuditBackend {
       if (ins.rowCount !== 1) {
         throw new Error("audit append wrote " + ins.rowCount + " rows — refusing to report an unwritten record as appended");
       }
+      // The ledger's order IS its seq: a row that did not land AFTER the head it chained
+      // to (a forged default, a rewound or negative sequence) forks the chain silently.
+      if (record.prevHash !== prevHash || BigInt(ins.rows[0].seq_text) <= headSeq) {
+        throw new Error("audit append received seq " + ins.rows[0].seq_text + " not greater than the head seq " + headSeq + " it chained to — refusing to fork the ledger");
+      }
       // rowCount is not proof of a write: a DO INSTEAD rule reports the rewritten
       // statement's count, and a BEFORE trigger can rewrite NEW. Read the row back
       // by id and compare it to what is about to be returned.
@@ -297,7 +326,7 @@ export class PostgresAuditBackend implements AuditBackend {
                  AND tenant_id IS NOT DISTINCT FROM $5::text AND request_id IS NOT DISTINCT FROM $6::text
                  AND actor = $7::jsonb AND target IS NOT DISTINCT FROM $8::jsonb
                  AND meta IS NOT DISTINCT FROM $9::jsonb AND ts = $10::timestamptz) AS same
-           FROM public.audit_ledger WHERE id = $1`,
+           FROM ONLY public.audit_ledger WHERE id = $1`,
         [
           record.id, record.hash, record.prevHash, record.eventType, record.tenantId ?? null,
           record.requestId ?? null, JSON.stringify(record.actor),
@@ -334,11 +363,19 @@ export class PostgresAuditBackend implements AuditBackend {
     // where OFFSET would re-scan every row before it. Same order as getRecords.
     const res = await this.pool.query(
       `SELECT seq, id, ts, request_id, actor, event_type, target, meta, tenant_id, prev_hash, hash
-         FROM public.audit_ledger WHERE seq > $1 ORDER BY seq ASC LIMIT $2`,
-      [cursor === "" ? "0" : cursor, limit],
+         FROM ONLY public.audit_ledger WHERE seq > $1 ORDER BY seq ASC LIMIT $2`,
+      // "" starts BELOW every possible bigint: a row at seq <= 0 (forged default,
+      // direct insert) must be walked, not skipped.
+      [cursor === "" ? "-9223372036854775808" : cursor, limit],
     );
     const last = res.rows[res.rows.length - 1];
     return { records: res.rows.map(rowToRecord), cursor: last ? String(last.seq) : cursor };
+  }
+
+  async countRecords(): Promise<number> {
+    await this.ensureReady();
+    const res = await this.pool.query("SELECT count(*)::text AS n FROM ONLY public.audit_ledger");
+    return Number(res.rows[0].n);
   }
 
   async getRecordsForTenant(tenantId: string, limit: number, offset: number): Promise<AuditRecord[]> {

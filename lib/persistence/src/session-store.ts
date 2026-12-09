@@ -13,7 +13,7 @@
 // Time is injectable (`nowMs`) so lifecycle/expiry is tested deterministically
 // without sleeping; it defaults to Date.now() at the call site.
 
-import { durableDatabaseUrl, assertStructuralPosture } from "@workspace/audit";
+import { durableDatabaseUrl, assertStructuralPosture, catalogQuery } from "@workspace/audit";
 import type { DecisionOutcome } from "@workspace/signalgrid-core";
 
 export type SessionStatus = "active" | "expired" | "ended";
@@ -254,7 +254,7 @@ export class PostgresSessionStore implements SessionStore {
   ];
 
   private async assertSchema(): Promise<void> {
-    const res = await this.pool.query(
+    const res = await catalogQuery(this.pool, 
       `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sessions'`,
     );
     const present = new Set(res.rows.map((r: any) => String(r.column_name)));
@@ -270,7 +270,7 @@ export class PostgresSessionStore implements SessionStore {
   /** The exact per-table privileges the store's statements need; also run on
    *  every ping() so /readyz flips when the posture regresses mid-flight. */
   private async assertPrivileges(): Promise<void> {
-    const priv = await this.pool.query(`
+    const priv = await catalogQuery(this.pool, `
       SELECT has_table_privilege('public.sessions', 'SELECT')
          AND has_table_privilege('public.sessions', 'INSERT')
          AND has_table_privilege('public.sessions', 'UPDATE') AS ok,

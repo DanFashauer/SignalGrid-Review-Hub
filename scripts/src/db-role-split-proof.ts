@@ -585,6 +585,63 @@ async function main() {
     await pingsRefuse("a SET-only role membership");
     await admin.query(`REVOKE sg_grp FROM ${RUNTIME_ROLE}`);
     await admin.query(dropRoleSql("sg_grp"));
+    // Table inheritance: a child of the ledger inherits seq/hash columns and, unless a read
+    // says ONLY, is read as part of the ledger — a planted row becomes the chain head.
+    await admin.query("CREATE TABLE public.rv_child () INHERITS (public.audit_ledger)");
+    check("role split REFUSES a table inheriting from a managed table (a planted child row becomes the head)",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("an inheritance child of the ledger");
+    await admin.query("DROP TABLE public.rv_child");
+    // A forged seq default: negative seqs sort BEFORE the head, so appends chain to a stale head.
+    await admin.query("ALTER TABLE public.audit_ledger ALTER COLUMN seq SET DEFAULT (-(extract(epoch from clock_timestamp())*1000000))::bigint");
+    check("role split REFUSES a non-canonical seq default on the ledger",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a forged seq default");
+    await admin.query("ALTER TABLE public.audit_ledger ALTER COLUMN seq SET DEFAULT nextval('public.audit_ledger_seq_seq'::regclass)");
+    // Catalog shadowing: a public.pg_trigger view that returns nothing, plus a role-level search_path
+    // putting public first, used to blind the unqualified catalog reads in the readiness probe.
+    await admin.query(
+      "CREATE OR REPLACE FUNCTION public.sg_invoker_trigger_probe() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER AS $fn$ BEGIN RETURN NEW; END $fn$");
+    await admin.query("CREATE TRIGGER sg_shadow_trg BEFORE INSERT ON public.audit_ledger FOR EACH ROW EXECUTE FUNCTION public.sg_invoker_trigger_probe()");
+    await admin.query("CREATE VIEW public.pg_trigger AS SELECT * FROM pg_catalog.pg_trigger WHERE false");
+    await admin.query("GRANT SELECT ON public.pg_trigger TO PUBLIC");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} SET search_path = public, pg_catalog`);
+    await pingsRefuse("a trigger hidden by a shadowing public.pg_trigger view and a public-first role search_path");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} RESET search_path`);
+    await admin.query("DROP VIEW public.pg_trigger");
+    await admin.query("DROP TRIGGER sg_shadow_trg ON public.audit_ledger");
+    await admin.query("DROP FUNCTION public.sg_invoker_trigger_probe()");
+    // The ledger sequence rewound below max(seq) (an admin setval): appends fail closed on a
+    // duplicate key, but readiness used to stay green.
+    {
+      const maxSeq = (await admin.query("SELECT max(seq)::text AS m FROM ONLY public.audit_ledger")).rows[0].m;
+      await admin.query("SELECT setval('public.audit_ledger_seq_seq', 1)");
+      const rewound = new PostgresAuditBackend(runtimeUrl);
+      check("the audit backend's ping REFUSES when the ledger sequence sits below max(seq) (rewound)",
+        /sequence/.test(await failureOf(() => rewound.ping())));
+      await rewound.close();
+      await admin.query(`SELECT setval('public.audit_ledger_seq_seq', ${maxSeq})`);
+    }
+    // RLS enabled BETWEEN a ping and an append, hiding only the true head: the head read used to be
+    // filtered, the append chained to an older row, and the read-back (of the new row) passed.
+    {
+      const midflight = new PostgresAuditBackend(runtimeUrl);
+      await midflight.ping();
+      const headRow = (await admin.query("SELECT hash FROM public.audit_ledger ORDER BY seq DESC LIMIT 1")).rows[0];
+      const rowsBefore = (await admin.query("SELECT count(*)::int AS n FROM public.audit_ledger")).rows[0].n;
+      await admin.query("ALTER TABLE public.audit_ledger ENABLE ROW LEVEL SECURITY");
+      await admin.query(`CREATE POLICY sg_hide_head ON public.audit_ledger FOR SELECT USING (hash <> '${headRow.hash}')`);
+      await admin.query("CREATE POLICY sg_ins ON public.audit_ledger FOR INSERT WITH CHECK (true)");
+      setAuditBackend(midflight);
+      const forked = await appendAuditRecord("decision.allow", { type: "system" }, { meta: { midflight: true } })
+        .then(() => "resolved", (e: unknown) => String((e as Error)?.message ?? e));
+      const rowsAfter = (await admin.query("SELECT count(*)::int AS n FROM public.audit_ledger")).rows[0].n;
+      check("an append under RLS enabled after the ping (head hidden) is REFUSED, not chained to an older row",
+        forked !== "resolved" && rowsAfter === rowsBefore);
+      await admin.query("DROP POLICY sg_hide_head ON public.audit_ledger; DROP POLICY sg_ins ON public.audit_ledger");
+      await admin.query("ALTER TABLE public.audit_ledger DISABLE ROW LEVEL SECURITY");
+      await midflight.close();
+    }
     await applyRoleSplit(url!);
     for (const make of [() => new PostgresAuditBackend(runtimeUrl), () => new PostgresDecisionStore(runtimeUrl), () => new PostgresSessionStore(runtimeUrl)]) {
       const store = make();

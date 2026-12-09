@@ -106,7 +106,7 @@ export function readCiWorkflows(dir) {
     const firstNl = rest.indexOf("\n");
     const stop = firstNl < 0 ? -1 : rest.slice(firstNl).search(/\n[^\s#]/);
     const body = stop < 0 ? rest : rest.slice(0, firstNl + stop + 1);
-    const keys = [...body.matchAll(/^ {2}([a-zA-Z0-9_-]+):$/gm)];
+    const keys = [...body.matchAll(/^ {2}([a-zA-Z0-9_-]+):[ \t]*(?:#.*)?$/gm)];
     keys.forEach((m, i) => {
       // The job's own block ends where the next job key starts; only a DIRECT
       // (4-space) `name:` inside it is the job's display name. Nested step names

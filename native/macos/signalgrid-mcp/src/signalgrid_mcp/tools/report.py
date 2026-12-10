@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Annotated, Any
 
@@ -63,7 +64,10 @@ _DEFAULT_SECTIONS = [
 
 
 def build_report(sections: list[ReportSection]) -> dict[str, Any]:
-    report: dict[str, Any] = {}
+    # One timestamp per report, taken before collection: when these facts were read (#203).
+    report: dict[str, Any] = {
+        "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    }
     for section in sections:
         try:
             report[section.value] = _COLLECTORS[section]()

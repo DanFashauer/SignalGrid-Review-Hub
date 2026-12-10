@@ -29,10 +29,10 @@ longer asserts one. What survives:
   in the apps your staff already use." This is a description, not a category
   claim.
 
-**One-line description: pending the owner's choice (DR-069, 2026-12-07).**
-DR-069 lists candidate one-liners for the owner to pick from and ratifies none,
-and the retired website badge is not revived. Until a later record ratifies the
-owner's pick, this page carries no one-liner; use the descriptor above.
+**One-line description (ratified, DR-070, 2026-12-09):** "The right access for
+every worker on every shared device, decided at the moment of use, with a record
+you can replay." It is a description, not a category name (DR-019 stands), and
+the retired website badge is not revived.
 
 Any document asserting a coined category label as SignalGrid's name is wrong
 and gets fixed to this rule. (The 2026-08 category name is superseded, DR-019 —

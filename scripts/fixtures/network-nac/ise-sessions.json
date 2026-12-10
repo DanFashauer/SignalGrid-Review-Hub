@@ -1,0 +1,32 @@
+{
+  "fixtureName": "network-nac-ise-session",
+  "fixtureVersion": "2026-12-09.v1",
+  "note": "Public-safe SYNTHETIC Cisco ISE pxGrid session objects (field names per the pxGrid com.cisco.ise.session reference; no real MACs, devices or topology). observedAt 2026-07-20T12:00:00Z; a session timestamp older than 30m is stale. `expect` is the normalizer output (null = refused); `action` is evaluateNetwork's answer under no segment policy.",
+  "observedAt": "2026-07-20T12:00:00.000Z",
+  "sessions": [
+    { "name": "compliant-fresh", "session": { "macAddress": "02:00:00:00:00:01", "state": "AUTHENTICATED", "postureStatus": "Compliant", "nasPortId": "GigabitEthernet1/0/5", "vlan": 20, "timestamp": "2026-07-20T11:55:00Z" },
+      "expect": { "deviceId": "02:00:00:00:00:01", "authState": "authenticated", "nacCompliant": true }, "action": "none" },
+    { "name": "noncompliant", "session": { "macAddress": "02:00:00:00:00:02", "state": "AUTHENTICATED", "postureStatus": "NonCompliant", "timestamp": "2026-07-20T11:55:00Z" },
+      "expect": { "deviceId": "02:00:00:00:00:02", "authState": "authenticated", "nacCompliant": false }, "action": "step_up" },
+    { "name": "stale-compliant", "session": { "macAddress": "02:00:00:00:00:03", "state": "POSTURED", "postureStatus": "Compliant", "timestamp": "2026-07-20T10:00:00Z" },
+      "expect": { "deviceId": "02:00:00:00:00:03", "authState": "authenticated", "nacCompliant": true }, "action": "step_up", "reasonCode": "STALE_NETWORK_STATE" },
+    { "name": "posture-trailing-space", "session": { "macAddress": "02:00:00:00:00:04", "state": "AUTHENTICATED", "postureStatus": "Compliant ", "timestamp": "2026-07-20T11:55:00Z" },
+      "expect": { "deviceId": "02:00:00:00:00:04", "authState": "authenticated" }, "action": "monitor" },
+    { "name": "posture-lowercase", "session": { "macAddress": "02:00:00:00:00:05", "state": "AUTHENTICATED", "postureStatus": "compliant", "timestamp": "2026-07-20T11:55:00Z" },
+      "expect": { "deviceId": "02:00:00:00:00:05", "authState": "authenticated" }, "action": "monitor" },
+    { "name": "posture-number", "session": { "macAddress": "02:00:00:00:00:06", "state": "AUTHENTICATED", "postureStatus": 1, "timestamp": "2026-07-20T11:55:00Z" },
+      "expect": { "deviceId": "02:00:00:00:00:06", "authState": "authenticated" }, "action": "monitor" },
+    { "name": "posture-pending", "session": { "macAddress": "02:00:00:00:00:07", "state": "AUTHENTICATED", "postureStatus": "Pending", "timestamp": "2026-07-20T11:55:00Z" },
+      "expect": { "deviceId": "02:00:00:00:00:07", "authState": "authenticated" }, "action": "monitor" },
+    { "name": "posture-unlisted-word", "session": { "macAddress": "02:00:00:00:00:08", "state": "AUTHENTICATED", "postureStatus": "Unknown", "timestamp": "2026-07-20T11:55:00Z" },
+      "expect": { "deviceId": "02:00:00:00:00:08", "authState": "authenticated" }, "action": "monitor" },
+    { "name": "state-not-authenticated", "session": { "macAddress": "02:00:00:00:00:09", "state": "AUTHENTICATING", "postureStatus": "Compliant", "timestamp": "2026-07-20T11:55:00Z" },
+      "expect": { "deviceId": "02:00:00:00:00:09", "nacCompliant": true }, "action": "monitor" },
+    { "name": "no-timestamp", "session": { "macAddress": "02:00:00:00:00:0a", "state": "AUTHENTICATED", "postureStatus": "Compliant" },
+      "expect": { "deviceId": "02:00:00:00:00:0a", "authState": "authenticated", "nacCompliant": true }, "action": "monitor" },
+    { "name": "missing-endpoint-id", "session": { "state": "AUTHENTICATED", "postureStatus": "Compliant", "timestamp": "2026-07-20T11:55:00Z" },
+      "expect": null },
+    { "name": "blank-endpoint-id", "session": { "macAddress": "  ", "state": "AUTHENTICATED", "postureStatus": "Compliant", "timestamp": "2026-07-20T11:55:00Z" },
+      "expect": null }
+  ]
+}

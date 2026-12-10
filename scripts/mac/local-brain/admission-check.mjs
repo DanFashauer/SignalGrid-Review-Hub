@@ -36,7 +36,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../../lib/is-main.mjs";
-import { SCRATCH_GIT_SCRUB } from "../../lib/scratch-git.mjs";
+import { SCRATCH_GIT_SCRUB, scratchGit } from "../../lib/scratch-git.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO = resolve(HERE, "..", "..", "..");
@@ -196,9 +196,10 @@ export function reachViaChecker(repo, paths, base) {
     if (typeof base !== "string" || !SHA_RE.test(base)) return null;
     const tree = mkdtempSync(join(tmpdir(), "admission-reach-"));
     try {
-      const run = (args) => spawnSync("git", args, { env: gitEnv(), shell: false, encoding: "utf8", timeout: 120_000 });
-      if (run(["clone", "--quiet", "--shared", "--no-checkout", repo, tree]).status !== 0) return null;
-      if (run(["-C", tree, "checkout", "--quiet", "--detach", base]).status !== 0) return null;
+      // #222: the temp clone goes through scratchGit (scrubbed GIT_* env, no signing, no hooks, a timeout).
+      const ok = (dir, args) => { const r = scratchGit(dir, args, { timeout: 120_000 }); return r.status === 0 && !r.error; };
+      if (!ok(repo, ["clone", "--quiet", "--shared", "--no-checkout", repo, tree])) return null;
+      if (!ok(tree, ["checkout", "--quiet", "--detach", base])) return null;
       for (const nm of ["node_modules", "scripts/node_modules"]) {
         if (existsSync(join(repo, nm)) && !existsSync(join(tree, nm))) symlinkSync(join(repo, nm), join(tree, nm));
       }

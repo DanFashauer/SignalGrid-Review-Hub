@@ -119,9 +119,13 @@ function opFromSymbol(sym) {
   return null;
 }
 
+// Test files assert against a stubbed fetch; their URL literals are fixtures, not
+// requests the console makes, so they are out of scope (served source only).
+const isServedSource = (f) => !/\.test\.tsx?$/.test(f);
+
 function consoleTargets() {
   const targets = [];
-  const files = walk(CONSOLE_SRC, [".ts", ".tsx"]);
+  const files = walk(CONSOLE_SRC, [".ts", ".tsx"]).filter(isServedSource);
 
   // Source A — /api/ string literals, method from the nearest method: in-call.
   for (const f of files) {
@@ -204,6 +208,8 @@ function unservedTargets(targets, keys, allPaths) {
     planted.length === 1 &&
     methodMismatch.length === 1 && // the exact PolicyCreate defect class: path served, method not
     paramOk.length === 0 &&
+    !isServedSource("src/lib/x.test.ts") && // a test-file literal is ignored...
+    isServedSource("src/lib/x.ts") && // ...real source still scanned (and a planted route still fails, above)
     scanFrom("/api/v1/decisions/${encodeURIComponent(id)}/evidence", 0) === "/api/v1/decisions/:param/evidence" &&
     scanFrom('/api/cp/v1/edge-nodes${tenant ? "?x" : ""}', 0) === "/api/cp/v1/edge-nodes" &&
     scanFrom("/api/cp/v1/policy-bundle?tenant=x", 0) === "/api/cp/v1/policy-bundle" &&

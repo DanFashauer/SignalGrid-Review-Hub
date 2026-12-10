@@ -7,8 +7,13 @@
 // ISO time and the core runs on a clock this file steps by hand, so two runs print
 // identical output. Nothing here reads wall time or a random source.
 //
-// Run: pnpm --filter @workspace/scripts run demo:badge-tap
-import { readFileSync } from "node:fs";
+// The run also returns a TRAIL: per decision the story time, workflow, decision id, outcome,
+// reason codes, evidence snapshot id and policy version id, plus the audit-chain verdict.
+// `--record` writes it to artifacts/badge-tap-demo/trail.json (stable key order, story times
+// only); decision-cascade-proof re-runs the story and compares it byte for byte.
+//
+// Run: pnpm --filter @workspace/scripts run demo:badge-tap [-- --record]
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import type { Detection } from "@workspace/event-contract";
 import { dispatchIncident, mapDetectionToIncident } from "@workspace/incident-playbook";
@@ -76,6 +81,7 @@ export interface StoryDecision {
   reasonCodes: string[];
   evidenceSnapshotId: string;
   decisionId: string;
+  policyVersionId: string;
 }
 
 export interface StoryStep {
@@ -110,12 +116,59 @@ export interface TrustDrop {
   restore: RestoreCheck[];
 }
 
+export interface TrailEntry {
+  stepId: string;
+  storyTime: string;
+  workflowKey: string;
+  decisionId: string;
+  outcome: DecisionOutcome;
+  reasonCodes: string[];
+  evidenceSnapshotId: string;
+  policyVersionId: string;
+}
+
+export interface Trail {
+  schema: string;
+  notice: string;
+  variant: BadgeTapVariant;
+  entries: TrailEntry[];
+  trustDrop: TrustDrop | null;
+  audit: { valid: boolean; brokenAtSeq: number | null; length: number; truncated: boolean; evictedCount: number };
+}
+
+/** What re-checking the recorded decisions found. Computed against the live core, not stored in the trail. */
+export interface TrailVerification {
+  replays: Array<{ decisionId: string; storedOutcome: DecisionOutcome; replayedOutcome: DecisionOutcome }>;
+  snapshots: Array<{ evidenceSnapshotId: string; verified: boolean }>;
+}
+
 export interface BadgeTapRun {
   variant: BadgeTapVariant;
   notice: string;
   steps: StoryStep[];
   trustDrop: TrustDrop | null;
+  trail: Trail;
+  verification: TrailVerification;
 }
+
+function sortKeys(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(sortKeys);
+  if (v !== null && typeof v === "object") {
+    return Object.fromEntries(
+      Object.entries(v as Record<string, unknown>)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([k, x]) => [k, sortKeys(x)]),
+    );
+  }
+  return v;
+}
+
+/** The committed form: sorted keys at every level, two-space indent, trailing newline. */
+export function trailJson(trail: Trail): string {
+  return `${JSON.stringify(sortKeys(trail), null, 2)}\n`;
+}
+
+export const TRAIL_PATH = new URL("../../artifacts/badge-tap-demo/trail.json", import.meta.url);
 
 const HOUR_MS = 3_600_000;
 // A variant moves only the age or readability of the badge read, never the story's own time.
@@ -191,6 +244,7 @@ export async function runBadgeTapStory(
         reasonCodes: r.reasonCodes,
         evidenceSnapshotId: r.evidenceSnapshotId,
         decisionId: r.decisionId,
+        policyVersionId: r.policyVersionId,
       };
     });
     steps.push({ id: spec.id, label: spec.label, at: spec.at, badge, holder: spec.holder, decisions });
@@ -290,7 +344,43 @@ export async function runBadgeTapStory(
       });
     }
   }
-  return { variant, notice: story.notice, steps, trustDrop };
+
+  const entries: TrailEntry[] = steps.flatMap((step) =>
+    step.decisions.map((d) => ({
+      stepId: step.id,
+      storyTime: step.at,
+      workflowKey: d.workflowKey,
+      decisionId: d.decisionId,
+      outcome: d.outcome,
+      reasonCodes: d.reasonCodes,
+      evidenceSnapshotId: d.evidenceSnapshotId,
+      policyVersionId: d.policyVersionId,
+    })),
+  );
+  const chain = core.verifyAudit(owner);
+  const trail: Trail = {
+    schema: "signalgrid.badge-tap-trail/v1",
+    notice: story.notice,
+    variant,
+    entries,
+    trustDrop,
+    audit: {
+      valid: chain.valid,
+      brokenAtSeq: chain.brokenAtSeq,
+      length: chain.length,
+      truncated: chain.truncated,
+      evictedCount: chain.evictedCount,
+    },
+  };
+  const verification: TrailVerification = {
+    replays: entries.map((e) => ({
+      decisionId: e.decisionId,
+      storedOutcome: e.outcome,
+      replayedOutcome: core.simulateDecision(owner, e.decisionId, e.policyVersionId).simulatedOutcome,
+    })),
+    snapshots: entries.map((e) => ({ evidenceSnapshotId: e.evidenceSnapshotId, verified: core.verifyEvidence(owner, e.evidenceSnapshotId) })),
+  };
+  return { variant, notice: story.notice, steps, trustDrop, trail, verification };
 }
 
 export function narrate(run: BadgeTapRun): string[] {
@@ -321,4 +411,9 @@ export function narrate(run: BadgeTapRun): string[] {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const run = await runBadgeTapStory();
   for (const line of narrate(run)) console.log(line);
+  if (process.argv.includes("--record")) {
+    mkdirSync(new URL("./", TRAIL_PATH), { recursive: true });
+    writeFileSync(TRAIL_PATH, trailJson(run.trail));
+    console.log("Recorded the decision trail (story times only; replay it with proof:decision-cascade).");
+  }
 }

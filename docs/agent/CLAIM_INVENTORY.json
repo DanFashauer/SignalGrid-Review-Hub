@@ -7676,7 +7676,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/decisions/DecisionDetail.tsx",
-   "line": "118",
+   "line": "94",
    "claim": "Link \"View tamper-evident audit ledger →\"",
    "kind": "capability",
    "classification": "launch",
@@ -7685,7 +7685,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/decisions/DecisionDetail.tsx",
-   "line": "155",
+   "line": "131",
    "claim": "\"Evidence snapshot\" with a \"digest verified\" / \"DIGEST MISMATCH\" badge",
    "kind": "capability",
    "classification": "launch",
@@ -7694,7 +7694,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/decisions/DecisionDetail.tsx",
-   "line": "194",
+   "line": "170",
    "claim": "\"Signals used\" rows with a source-system chip and a freshness badge per signal",
    "kind": "capability",
    "classification": "launch",
@@ -7703,7 +7703,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/decisions/DecisionDetail.tsx",
-   "line": "218",
+   "line": "194",
    "claim": "\"No cached signals — evidence derived from defaults (fail-closed).\"",
    "kind": "status",
    "classification": "launch",

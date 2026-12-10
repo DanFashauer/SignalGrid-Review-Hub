@@ -765,6 +765,12 @@ export const SURFACES = [
       "surface — no person opens them.",
   },
   {
+    id: "native:macos",
+    reason:
+      "internal macOS posture tool (signalgrid-mcp, posture-bridge); not a shipped app " +
+      "surface; owner decision 2026-12-09.",
+  },
+  {
     id: "tools:evidence-coverage",
     reason: "Generated evidence-coverage output. Plumbing behind a proof, not a surface.",
   },

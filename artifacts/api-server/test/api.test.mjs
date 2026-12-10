@@ -1349,6 +1349,14 @@ async function run() {
     });
     const credentialId = rVerify.json?.credentialId;
     check("revoke fixture enrolled a credential to revoke", rVerify.status === 200 && typeof credentialId === "string");
+    // Revocation is audited like enrollment is; /v1/audit here is the core's in-memory
+    // chain, so the row is witnessed by the counter beside the route's appendAuditRecord.
+    const revokedAudited = async () => {
+      const text = await (await fetch(`${BASE.replace(/\/api$/, "")}/metrics`)).text();
+      const m = text.match(/signalgrid_audit_events_total\{event_type="security\.webauthn\.revoked"\} (\d+)/);
+      return m ? Number(m[1]) : 0;
+    };
+    const revokedBefore = await revokedAudited();
 
     // NEGATIVE CONTROL (revocation RBAC): same privilege as enrolling — an auditor
     // key must be refused before any store work happens.
@@ -1368,12 +1376,14 @@ async function run() {
       token: KEYS.operator, body: { identityRef: revokeIdentity, credentialId: "cred-never-enrolled" },
     });
     check("revoking an unknown credential id → 200 with revoked:false (fail-closed, not a 404 oracle)", unknownCred.status === 200 && unknownCred.json?.revoked === false);
+    check("...and a revocation that did not happen writes no security.webauthn.revoked row", (await revokedAudited()) === revokedBefore);
 
     // The real revoke.
     const revoke = await req("POST", "/v1/step-up/enroll/revoke", {
       token: KEYS.operator, body: { identityRef: revokeIdentity, credentialId },
     });
     check("revoking the enrolled credential → 200 with revoked:true", revoke.status === 200 && revoke.json?.revoked === true);
+    check("the real revocation writes exactly one security.webauthn.revoked audit row", (await revokedAudited()) === revokedBefore + 1);
 
     // Effect proven end to end: a step-up challenge for this identity now fails
     // closed exactly like an identity that was never enrolled at all.
@@ -3423,6 +3433,44 @@ async function run() {
     const demoRefreshExit = await exitOf(demoRefresh);
     check("estate refresh: the knob set while SIGNALGRID_CORE is not estate refuses at boot (never a silent no-op loop)",
       demoRefreshExit !== "still-running" && demoRefreshExit !== 0);
+
+    // Overlapping ticks must not run concurrently (a slow older read landing after a
+    // newer one overwrites fresher posture). Pinned by source text: importing core.ts
+    // from a proof fails typecheck (TS6059).
+    const coreSrc = await readFile(new URL("../src/lib/core.ts", import.meta.url), "utf8");
+    check("estate refresh: the served loop builds its tick from singleFlightTick and the timer calls it (an unguarded loop lets an older read land last)",
+      /const tick = singleFlightTick\(/.test(coreSrc) && /setInterval\(\(\) => \{\s*void tick\(\);/.test(coreSrc));
+  }
+
+  // ── A WHITESPACE-ONLY SIGNALGRID_PRODUCT_PROFILE must refuse to boot ──────────
+  // `resolveProfile` trimmed before its "unset" test, so "   " took the unset branch and
+  // served review-demo (published demo bearers, open simulator) past compose's
+  // `${VAR:-shared-device-gateway}` default, which only fires on unset-or-empty.
+  {
+    const PORT_P = await freePort();
+    const startProfile = (port, value) => spawn("node", [serverEntry], {
+      env: { ...process.env, PORT: String(port), NODE_ENV: "production", LOG_LEVEL: "silent", SIGNALGRID_PRODUCT_PROFILE: value },
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    const exitOfP = (child) => new Promise((resolveExit) => {
+      const timer = setTimeout(() => { child.kill("SIGKILL"); resolveExit("still-running"); }, 8000);
+      child.on("exit", (code) => { clearTimeout(timer); resolveExit(code); });
+    });
+    const whitespaceProfileExit = await exitOfP(startProfile(PORT_P, "   "));
+    check("SIGNALGRID_PRODUCT_PROFILE=\"   \" refuses at boot (never silently the review-demo profile)",
+      whitespaceProfileExit !== "still-running" && whitespaceProfileExit !== 0);
+    const misspeltProfileExit = await exitOfP(startProfile(PORT_P, "gatewy"));
+    check("control: a misspelt SIGNALGRID_PRODUCT_PROFILE refuses at boot too",
+      misspeltProfileExit !== "still-running" && misspeltProfileExit !== 0);
+    // POSITIVE CONTROL: a padded REAL profile still boots (refusal is about blankness).
+    const PORT_P2 = await freePort();
+    const padded = startProfile(PORT_P2, " shared-device-gateway ");
+    try {
+      check("...and a padded \" shared-device-gateway \" boots (the value is still trimmed)", await waitReady(PORT_P2));
+    } finally {
+      padded.kill("SIGTERM");
+      await exitOfP(padded);
+    }
   }
 
   // ── every spawned server binds its OWN port ──────────────────────────────

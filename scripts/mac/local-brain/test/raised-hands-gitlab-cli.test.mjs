@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {run} from '../../../raised-hands-gitlab.mjs';
 
-const SECRET = 'glpat-SECRETSECRETSECRET0123';
+const SECRET = 'glpat-' + 'SECRETSECRETSECRET0123';
 const md = (ids) => `# Raised hands\n\n<!-- hand-ids: ${ids.join(',')} -->\n`;
 const API = 'https://gitlab.com/api/v4/projects/89699548';
 

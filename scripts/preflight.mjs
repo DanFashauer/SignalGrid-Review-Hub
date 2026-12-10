@@ -618,6 +618,7 @@ const STEPS = [
   // Same lane order as remediation-allow — TS wrapper + vectors first, Swift twin second.
   { name: "Proof: posture-allow (an unknown or illegible posture never buys an allow)", cmd: ["pnpm", "run", "proof:posture-allow"] },
   { name: "Proof: device-registry (injective keys, an allowlist that opens only on an explicit false, freshness consulted)", cmd: ["pnpm", "run", "proof:device-registry"] },
+  { name: "Proof: app-workflows parity (the committed Swift replay vectors equal a fresh TS regeneration)", cmd: ["pnpm", "run", "proof:app-workflows-parity"] },
   { name: "Posture-allow conformance (the shared vectors bind the TS proof AND the Swift twin's XCTest)", cmd: ["node", "scripts/check-posture-allow-conformance.mjs"] },
   { name: "Proof: signalgrid-grid", cmd: ["pnpm", "run", "proof:signalgrid-grid"] },
   { name: "Proof: microsoft-graph-sandbox", cmd: ["pnpm", "run", "proof:microsoft-graph-sandbox"] },

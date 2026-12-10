@@ -1458,7 +1458,7 @@
    "claim": "\"A hardened device carrier that physically binds badge custody to digital identity. BLE + UWB zone detection, electromagnetic badge lock, eSIM cellular keepalive, and tamper-evident post-exit recovery — in a shift-durable form factor. Custody, charge, and tamper events feed the decision engine through the DockBridge custody connector.\"",
    "kind": "capability",
    "classification": "deferred",
-   "evidence": "Present tense (\"binds\", \"feed\") for hardware that does not exist. custody deferred at scripts/launch-profile.mjs:275, location deferred at :281, pacs_access at :287. DockBridge is fixture-only — lib/signalgrid-core/src/dock.ts:147 \"DockBridge fixture sync ...: synthetic custody events only, read-only, no dock action.\" DR-005 (docs/DECISION_RECORDS.md:236-259) removes present-tense claims for deferred badge capabilities.",
+   "evidence": "Present tense (\"binds\", \"feed\") for hardware that does not exist. custody deferred at scripts/launch-profile.mjs:275, location deferred at :281, pacs_access at :287. DockBridge is fixture-only — lib/signalgrid-core/src/dock.ts:179 \"DockBridge fixture sync ...: synthetic custody events only, read-only, no dock action.\" DR-005 (docs/DECISION_RECORDS.md:236-259) removes present-tense claims for deferred badge capabilities.",
    "action": "rewrite"
   },
   {
@@ -1577,7 +1577,7 @@
    "claim": "SmartDock: \"Power + network in, nothing else required\" — \"The embedded SignalGrid agent streams normalized custody/charge/tamper/dock/badge signals — every ALLOW / STEP-UP / RESTRICT / DENY decision runs in your own deployment. The dock supplies signals and never decides.\"",
    "kind": "capability",
    "classification": "deferred",
-   "evidence": "Present tense (\"streams\") for a dock that does not exist; custody deferred at scripts/launch-profile.mjs:275, pacs_access (badge) at :287. The fixture path is lib/signalgrid-core/src/dock.ts:147 (\"synthetic custody events only, read-only, no dock action\"). The four-verdict vocabulary and the \"never decides\" split are true of the core.",
+   "evidence": "Present tense (\"streams\") for a dock that does not exist; custody deferred at scripts/launch-profile.mjs:275, pacs_access (badge) at :287. The fixture path is lib/signalgrid-core/src/dock.ts:179 (\"synthetic custody events only, read-only, no dock action\"). The four-verdict vocabulary and the \"never decides\" split are true of the core.",
    "action": "rewrite"
   },
   {
@@ -1651,7 +1651,7 @@
    "claim": "\"Modeled end-to-end in the deterministic core (connector → sync → normalized signals → decision → audit), fixture-backed and read-only.\"",
    "kind": "capability",
    "classification": "demo-only",
-   "evidence": "True of the fixture path: lib/signalgrid-core/src/dock.ts:147 runs the sync and stamps \"synthetic custody events only, read-only, no dock action\"; `pnpm run proof:rtls-custody` and `pnpm run proof:custody-beacon` exist in package.json. Accurately labeled fixture-backed and read-only.",
+   "evidence": "True of the fixture path: lib/signalgrid-core/src/dock.ts:179 runs the sync and stamps \"synthetic custody events only, read-only, no dock action\"; `pnpm run proof:rtls-custody` and `pnpm run proof:custody-beacon` exist in package.json. Accurately labeled fixture-backed and read-only.",
    "action": "keep"
   },
   {
@@ -10235,7 +10235,7 @@
    "claim": "\"four, each with a `closedWhen` condition the\" — declared gaps, \"verified 2026-09-02 by running the proof\"",
    "kind": "count",
    "classification": "launch",
-   "evidence": "Measured: `import('./scripts/launch-profile.mjs')` → GAPS.length = 4, every entry has a non-empty closedWhen array (ids: device-management-health, step-up-answerability, runtime-launch-status, non-demo-core-constructor — scripts/launch-profile.mjs:683-753); docs/LAUNCH_PROFILE.md:149-154 (\"4 declared gaps\", checked by check-launch-profile.mjs against GAPS.length).",
+   "evidence": "Measured: `import('./scripts/launch-profile.mjs')` → GAPS.length = 2 (re-measured 2026-12-10; step-up-answerability and runtime-launch-status were closed), every entry has a non-empty closedWhen array (ids: device-management-health, non-demo-core-constructor — scripts/launch-profile.mjs:840); docs/LAUNCH_PROFILE.md:149-154 (\"2 declared gaps\", checked by check-launch-profile.mjs against GAPS.length).",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },

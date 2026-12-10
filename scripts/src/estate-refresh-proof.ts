@@ -311,6 +311,47 @@ function main(): void {
   const again = custodyRun();
   ok("two runs on the same clock mint the same decision ids", tap.ids.length === 3 && tap.ids.every((id, i) => id !== undefined && id === again.ids[i]), tap.ids.join(","));
 
+  // DR-061: an older or illegible read cannot replace a known forced removal,
+  // even when the replay is still inside the custody freshness window.
+  const orderedClock = steppingClock();
+  const orderedCore = SignalGridCore.fromEstate(orderedClock, custodySpec());
+  const custodyDecision = () => orderedCore.evaluate(OPERATOR, {
+    identityRef: healthy.identity.externalRef,
+    deviceRef: healthy.device.externalRef,
+    workflowKey: "clinical-session",
+  });
+  const forcedAt = "2026-06-16T12:00:00.0009Z";
+  orderedCore.refreshEstateCustody([dockRecord("forced", forcedAt)]);
+  const forced = custodyDecision();
+  ok("control: forced removal at T denies before any replay",
+    forced.outcome === "deny" && forced.reasonCodes.includes(codeOf("badge-forced-removal")));
+  for (const [name, observedAt] of [
+    ["badge-present replay at T-60min", new Date(START_MS - 60 * 60_000).toISOString()],
+    ["older badge-present read inside the same millisecond", "2026-06-16T12:00:00.0008Z"],
+    ["older badge-present read with an equivalent zone offset", "2026-06-16T13:00:00.0008+01:00"],
+    ["badge-present read with an invalid timestamp", "not-a-time"],
+    ["badge-present read without a time zone", "2026-06-16T12:01:00"],
+  ] as const) {
+    const run = orderedCore.refreshEstateCustody([dockRecord("present", observedAt)]);
+    const decision = custodyDecision();
+    ok(`${name} preserves the forced-removal deny and policy code`,
+      decision.outcome === "deny" && decision.reasonCodes.includes(codeOf("badge-forced-removal")),
+      `${decision.outcome} ${decision.reasonCodes}`);
+    ok(`${name} is counted as skipped and reports partial`,
+      run.status === "partial" && run.recordsProcessed === 0 && run.signalsNormalized === 0,
+      `${run.status} processed=${run.recordsProcessed} normalized=${run.signalsNormalized}`);
+  }
+  const equalTime = orderedCore.refreshEstateCustody([dockRecord("present", "2026-06-16T12:00:00.00090Z")]);
+  ok("equal-time badge-present records retain the existing allow behavior",
+    equalTime.status === "success" && custodyDecision().outcome === "allow");
+  orderedClock.advanceMinutes(1);
+  const newerRemoval = orderedCore.refreshEstateCustody([dockRecord("forced", orderedClock.now().toISOString())]);
+  const afterNewerRemoval = custodyDecision();
+  ok("badge present at T then forced removal at T+1min applies the newer deny",
+    newerRemoval.status === "success" && afterNewerRemoval.outcome === "deny" &&
+      afterNewerRemoval.reasonCodes.includes(codeOf("badge-forced-removal")),
+    `${newerRemoval.status} ${afterNewerRemoval.outcome} ${afterNewerRemoval.reasonCodes}`);
+
   // a stale badge read never yields allow, whatever it says
   const staleCore = SignalGridCore.fromEstate(steppingClock(), custodySpec());
   staleCore.refreshEstateCustody([dockRecord("present", new Date(START_MS - 30 * 3_600_000).toISOString())]);

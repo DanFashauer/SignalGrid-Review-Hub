@@ -4852,7 +4852,7 @@ TIERED READ-LIST — SignalGrid-Review-Hub (all listed files verified UNREAD aga
 == TIER 1 — 25 files, ~7,900 lines. An unread defect here costs the most. Target: 25/25 at depth >= audited within 5 shift-days. ==
 
 Decision core (the verdict mechanism):
-1. lib/signalgrid-core/src/engine.ts (805) — SignalGridCore itself; every /v1 decision flows through it via api-server lib/core.ts.
+1. lib/signalgrid-core/src/engine.ts (849) — SignalGridCore itself; every /v1 decision flows through it via api-server lib/core.ts.
 2. lib/signalgrid-core/src/decision.ts (216) — where allow/step_up/restrict/deny is actually computed.
 3. lib/signalgrid-core/src/policy.ts (994) — policy resolution feeding the verdict; the largest logic file in the core.
 4. lib/signalgrid-core/src/resolution.ts (576) — signal-to-assurance resolution; the file where 'unknown raises assurance, never lowers it' must hold.

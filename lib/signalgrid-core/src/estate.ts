@@ -50,12 +50,20 @@ export interface EstateSpec {
     permissionScope: string;
     credentialRef: string;
   };
+  /**
+   * Optional badge/dock custody feed (`dockbridge-custody`). Declaring it is what lets a
+   * badge tap or removal reach the core after boot via `refreshEstateCustody`; an estate
+   * that declares none refuses that refresh. No records are applied at boot.
+   */
+  custody?: EstateSpec["connector"];
   subjects: EstateSubject[];
 }
 
 export interface EstateBuild {
   store: MemoryStore;
   connectorId: string;
+  /** Present only when the spec declared a custody connector. */
+  custodyConnectorId?: string;
   postureRecords: FixturePostureRecord[];
 }
 
@@ -151,7 +159,22 @@ export function buildEstateStore(
     references: [connector.id, run.id],
     recordedAt: createdAt,
   });
-  return { store, connectorId: connector.id, postureRecords };
+  let custodyConnectorId: string | undefined;
+  if (spec.custody) {
+    const custody: Connector = {
+      id: spec.custody.id ?? `conn_${tenantId}_dockbridge`,
+      tenantId,
+      kind: "dockbridge-custody",
+      mode: spec.custody.mode,
+      permissionScope: spec.custody.permissionScope,
+      credentialRef: spec.custody.credentialRef,
+      status: "never_synced",
+      lastSyncAt: null,
+    };
+    store.putConnector(custody);
+    custodyConnectorId = custody.id;
+  }
+  return { store, connectorId: connector.id, custodyConnectorId, postureRecords };
 }
 
 /**

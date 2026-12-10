@@ -31,6 +31,15 @@ Resolve an item yourself, or route it to the lane that can (Second, Mac Local, t
 
 Record each one as a row in the `owner-actions` block at the top of GitLab issue #167; the CEO/Founder dashboard reads it. A row says what the owner does, why only the owner can, the direct link, and the exact steps. Remove the row when it is done. Do not ask the owner in chat, in a merge request or in an issue comment instead, and never list an item an agent could resolve.
 
+### Two homes, one source of truth (owner, 2026-12-10)
+
+The repository lives on GitLab and GitHub, so that losing one account never stops the work again. **GitLab is the source of truth:** `SignalGrid_Alpha` on GitLab, the GitLab issues and merge requests, and the 🧠 brain queue (issues labelled `brain:*`, routed by Second). **GitHub is a one-way copy** that only GitLab's push mirror updates. Every agent, Codex included, follows these rules:
+
+- Never push to, merge into, or open a pull request against GitHub's `SignalGrid_Alpha`. Never label, close or comment on GitHub issues or pull requests as a way of doing work. A change made only on GitHub breaks the mirror and is lost.
+- Deliver work as a GitLab merge request into `SignalGrid_Alpha`, from your own branch (`codex/*` for Codex, `claude/*` for Claude), through the same gates, review and merge queue as the brain. Before you start, read GitLab issue #190 (live status) and the top of #167 (blockers and owner actions), and skip anything #167 lists as held, claimed or being built.
+- The brain's machinery changes only through a brain-queue issue that names you as the builder: `scripts/mac/local-brain/**`, `scripts/second-ops/**`, `docs/agent/task-routing.json`, `.gitlab-ci.yml`, the merge queue and the `brain:*` labels. Never relabel, reroute, close or rebuild a brain job, and never edit the brain's private state on the Mac.
+- If one host is unreachable, keep working on the other and say so on #167. Never rewrite history on either host to make them match.
+
 ## Repository scope
 
 SignalGrid Review Hub is the public pre-production, review, and validation surface for SignalGrid. It may contain documentation, deterministic fixtures, proof harnesses, review apps, and public-safe automation that explain or validate the SignalGrid direction without exposing protected core implementation details.

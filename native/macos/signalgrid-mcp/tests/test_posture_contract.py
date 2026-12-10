@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 
 from signalgrid_mcp.tools.report import signalgrid_posture_report
 
@@ -86,3 +87,13 @@ def test_posture_report_emits_the_contract_shape():
         assert parent is not None, f"posture_report is missing contract path '{path}' (or it is not a dict)"
         for leaf in leaves:
             assert leaf in parent, f"posture_report '{path}' is missing contract field '{leaf}'"
+
+
+def test_posture_report_stamps_observed_at():
+    """#203 / LAB_001: the envelope carries when the facts were read (aware UTC)."""
+    report = signalgrid_posture_report()
+    body = report.get("result", report) if isinstance(report, dict) else report
+    stamp = body.get("observed_at")
+    assert isinstance(stamp, str) and stamp.endswith("Z"), f"observed_at missing or not UTC-Z: {stamp!r}"
+    parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    assert parsed.tzinfo is not None and parsed.utcoffset() == timezone.utc.utcoffset(None)

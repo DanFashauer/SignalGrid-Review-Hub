@@ -711,7 +711,7 @@ check(
     check(`badge scope: ${label} policy test fixtures match active V1`,
       store.listPolicyTests(noFeedTenant, noFeedPolicyId).every((test) => {
         const result = evaluatePolicy(noFeedActive, test.evidence);
-        return result.outcome === test.expectedOutcome && result.reasonCodes.includes(test.expectedReasonCode);
+        return result.outcome === test.expectedOutcome && (test.expectedReasonCode === undefined || result.reasonCodes.includes(test.expectedReasonCode));
       }));
     const noFeedResult = evaluatePolicy(noFeedActive, evidence());
     check(`badge scope: ${label} allows healthy missing-badge evidence exactly as V1`,

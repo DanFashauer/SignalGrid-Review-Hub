@@ -77,6 +77,9 @@ import {
   type ScopeHolder,
 } from "@workspace/signalgrid-core";
 
+import { readFileSync } from "node:fs";
+import { narrate, runBadgeTapStory, type BadgeTapRun } from "./badge-tap-demo";
+
 const selfTestOnly = process.argv.includes("--self-test");
 
 let passed = 0;
@@ -464,6 +467,37 @@ check("matrix: a lost presence radio never SUSPENDS a session with the puck seat
 // unknown to allow in seed.ts; this domain does not inherit that.
 check("matrix: unknown is NOT treated as attached (the sibling rule is deliberately not inherited)",
   puckVerdict(situation({ attach: "unknown" })).verdict !== puckVerdict(situation({})).verdict);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE BADGE TAP — one tap, then a decision per action (#249, parent #244). Fixtures only.
+// ─────────────────────────────────────────────────────────────────────────────
+if (!selfTestOnly) console.log("THE BADGE TAP");
+const tapRun: BadgeTapRun = runBadgeTapStory("tap");
+const tapDecisions = tapRun.steps[0]!.decisions;
+const OUTCOMES = new Set(["allow", "step_up", "restrict", "deny"]);
+check("badge tap: one badge-read step decides every workflow for the same identity and device at one instant",
+  tapRun.steps.length === 1 && tapDecisions.length === 3 && new Set(tapDecisions.map((d) => d.workflowKey)).size === 3);
+check("badge tap: at least two workflows get DIFFERENT outcomes at the same instant",
+  new Set(tapDecisions.map((d) => d.outcome)).size >= 2);
+check("badge tap: every decision carries reason codes and an evidence snapshot id",
+  tapDecisions.every((d) => d.reasonCodes.length > 0 && /^evid_/.test(d.evidenceSnapshotId) && d.decisionId.length > 0));
+check("badge tap: outcomes are only allow / step_up / restrict / deny", tapDecisions.every((d) => OUTCOMES.has(d.outcome)));
+check("badge tap (control): the tap itself does allow the standard lookup, so the no-allow checks below are not vacuous",
+  tapDecisions.some((d) => d.outcome === "allow"));
+for (const variant of ["stale", "expired", "unreadable"] as const) {
+  const decisions = runBadgeTapStory(variant).steps.flatMap((s) => s.decisions);
+  check(`badge tap (fail-closed): the ${variant} badge read gives no allow on any workflow`,
+    decisions.length === 3 && decisions.every((d) => d.outcome !== "allow"));
+}
+check("badge tap: two runs produce identical output",
+  JSON.stringify(runBadgeTapStory("tap")) === JSON.stringify(tapRun) &&
+    narrate(runBadgeTapStory("tap")).join("\n") === narrate(tapRun).join("\n"));
+const narration = narrate(tapRun).join("\n");
+check("badge tap: the narration says it runs on fixtures with no live badge system",
+  /fixtures/i.test(narration) && /No live badge system/.test(narration));
+const demoSource = readFileSync(new URL("./badge-tap-demo.ts", import.meta.url), "utf8");
+check("badge tap: the runner reads no wall clock and no random source",
+  !/Date\.now|new Date\(\s*\)|Math\.random/.test(demoSource));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // THE CHAIN ITSELF — the record, and the gaps it has none of.

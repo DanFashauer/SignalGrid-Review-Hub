@@ -98,8 +98,6 @@ export function buildEstateStore(
     tenantId,
     spec.workflows ?? [{ key: "shared-device-session", name: "Shared device session", riskTier: "standard" }],
   );
-  seedPolicy(store, tenantId, createdAt);
-
   for (const principal of spec.principals) {
     store.putUser({
       id: principal.subjectId,
@@ -140,6 +138,9 @@ export function buildEstateStore(
     lastSyncAt: null,
   };
   store.putConnector(connector);
+  // This constructor configures Microsoft posture only, so V1 remains active;
+  // seedPolicy also retains the badge-only V3 draft for later activation.
+  seedPolicy(store, tenantId, createdAt);
   const run = runPostureSync(store, clock, connector, postureRecords);
   appendAudit(store, {
     tenantId,

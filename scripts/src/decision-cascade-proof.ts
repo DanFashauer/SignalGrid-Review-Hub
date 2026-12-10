@@ -417,7 +417,7 @@ for (const [label, overrides, verdict, reasonCode] of MATRIX) {
   check(`matrix: ${label} → ${verdict} (${reasonCode})`, row.verdict === verdict && row.reasonCode === reasonCode);
 }
 check(`matrix: every row is graded (${MATRIX.length} rows)`, MATRIX.length === 28);
-// The LIVE /v1 gate (SHARED_DEVICE_RULES_V1) carries the same step-up cells, and its
+// The LIVE /v1 gate (SHARED_DEVICE_RULES_V3) carries the same step-up cells, and its
 // seeded policy tests pin them — so deleting the live rows fails THIS proof too, not
 // only the core proof's cell-by-cell parity.
 const liveStrengthTests = core
@@ -460,8 +460,8 @@ check("hop 8 (Puck 6): dock.returned is a lifecycle event type beside dock.remov
 check("matrix: a lost presence radio never SUSPENDS a session with the puck seated",
   puckVerdict(situation({ presenceRadioLost: true })).verdict !== "restrict" &&
     puckVerdict(situation({ presenceRadioLost: true })).verdict !== "allow");
-// And `unknown` diverges from its siblings on purpose: badgeBinding/dockState pin
-// unknown to allow in seed.ts; this domain does not inherit that.
+// Unknown attach state independently raises assurance. Historical badge V1 and
+// dock silence stay quiet; active badge V3 also steps up on silence (DR-071).
 check("matrix: unknown is NOT treated as attached (the sibling rule is deliberately not inherited)",
   puckVerdict(situation({ attach: "unknown" })).verdict !== puckVerdict(situation({})).verdict);
 

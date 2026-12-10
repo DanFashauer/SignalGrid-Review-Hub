@@ -1,4 +1,4 @@
-import { ageMs } from "../../utils/freshness";
+import { ageMs, parseSightingInstant } from "../../utils/freshness";
 import {
   type AccessGovernancePosture,
   type AccessGovernanceReasonCode,
@@ -66,7 +66,7 @@ const INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
 function instantMs(v: string | undefined | null): number | null {
   if (typeof v !== "string" || !INSTANT_RE.test(v.trim())) return null;
-  const ms = Date.parse(v.trim());
+  const ms = parseSightingInstant(v.trim());
   return Number.isFinite(ms) ? ms : null;
 }
 

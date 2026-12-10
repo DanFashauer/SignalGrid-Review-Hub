@@ -1,0 +1,544 @@
+{
+  "fixtureName": "microsoft-graph-signins-conditional-access",
+  "fixtureVersion": "2026-12-09.v1",
+  "note": "Public-safe SYNTHETIC Microsoft Graph v1.0 signIn objects (conditionalAccessStatus, appliedConditionalAccessPolicies[].result/enforcedGrantControls, createdDateTime, deviceDetail.deviceId). No tenant, GUIDs or PII. `expect` lists normalizer fields; `action` is evaluateConditionalAccess at nowIso with maxAgeMs.",
+  "nowIso": "2026-07-20T12:00:00.000Z",
+  "maxAgeMs": 1800000,
+  "signIns": [
+    {
+      "name": "success-mfa-fresh",
+      "signIn": {
+        "id": "signin-1",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "status": "success",
+        "strength": "affirmed",
+        "integrity": "intact",
+        "observedAt": "2026-07-20T11:55:00Z",
+        "deviceId": "dev-0001",
+        "userId": "user-0001",
+        "signInId": "signin-1"
+      },
+      "action": "none",
+      "reasonCode": "CA_SATISFIED"
+    },
+    {
+      "name": "success-no-grant-controls",
+      "signIn": {
+        "id": "signin-2",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "status": "success",
+        "strength": "unknown",
+        "integrity": "intact"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_STRENGTH_UNAFFIRMED"
+    },
+    {
+      "name": "success-unrecognised-control",
+      "signIn": {
+        "id": "signin-3",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require something new"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "strength": "unknown"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_STRENGTH_UNAFFIRMED"
+    },
+    {
+      "name": "report-only-success-never-enforcement",
+      "signIn": {
+        "id": "signin-4",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "reportOnlySuccess",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "status": "success",
+        "strength": "unknown",
+        "reportOnlyCount": 1,
+        "enforcedSuccessCount": 0
+      },
+      "action": "step_up",
+      "reasonCode": "CA_STRENGTH_UNAFFIRMED"
+    },
+    {
+      "name": "not-applied",
+      "signIn": {
+        "id": "signin-5",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "notApplied",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "notApplied",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "status": "not_applied",
+        "integrity": "intact"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_NOT_APPLIED"
+    },
+    {
+      "name": "unknown-future-value",
+      "signIn": {
+        "id": "signin-6",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "unknownFutureValue",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "status": "unknown",
+        "integrity": "intact"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_UNKNOWN"
+    },
+    {
+      "name": "failure",
+      "signIn": {
+        "id": "signin-7",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "failure",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "failure",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "status": "failure",
+        "integrity": "intact"
+      },
+      "action": "restrict",
+      "reasonCode": "CA_FAILURE"
+    },
+    {
+      "name": "enforced-failure-under-success-status",
+      "signIn": {
+        "id": "signin-8",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          },
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "failure",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "status": "failure"
+      },
+      "action": "restrict",
+      "reasonCode": "CA_FAILURE"
+    },
+    {
+      "name": "malformed-no-createdDateTime",
+      "signIn": {
+        "id": "signin-9",
+        "userId": "user-0001",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "integrity": "malformed",
+        "observedAt": null
+      },
+      "action": "step_up",
+      "reasonCode": "CA_MALFORMED"
+    },
+    {
+      "name": "malformed-unparseable-createdDateTime",
+      "signIn": {
+        "id": "signin-10",
+        "userId": "user-0001",
+        "createdDateTime": "not-a-date",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "integrity": "malformed"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_MALFORMED"
+    },
+    {
+      "name": "malformed-unlisted-status",
+      "signIn": {
+        "id": "signin-11",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "Success ",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "status": "unknown",
+        "integrity": "malformed"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_MALFORMED"
+    },
+    {
+      "name": "malformed-policies-not-array",
+      "signIn": {
+        "id": "signin-12",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": {
+          "result": "success"
+        }
+      },
+      "expect": {
+        "integrity": "malformed"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_MALFORMED"
+    },
+    {
+      "name": "malformed-policies-missing",
+      "signIn": {
+        "id": "signin-13",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        }
+      },
+      "expect": {
+        "integrity": "malformed"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_MALFORMED"
+    },
+    {
+      "name": "malformed-unlisted-policy-result",
+      "signIn": {
+        "id": "signin-14",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "Success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "integrity": "malformed",
+        "strength": "unknown"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_MALFORMED"
+    },
+    {
+      "name": "malformed-grant-controls-not-array",
+      "signIn": {
+        "id": "signin-15",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00Z",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "p",
+            "result": "success",
+            "enforcedGrantControls": "Require multifactor authentication"
+          }
+        ]
+      },
+      "expect": {
+        "integrity": "malformed",
+        "strength": "unknown"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_MALFORMED"
+    },
+    {
+      "name": "malformed-failure-still-restricts",
+      "signIn": {
+        "id": "signin-16",
+        "userId": "user-0001",
+        "conditionalAccessStatus": "failure",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "failure",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "status": "failure",
+        "integrity": "malformed"
+      },
+      "action": "restrict",
+      "reasonCode": "CA_FAILURE"
+    },
+    {
+      "name": "stale",
+      "signIn": {
+        "id": "signin-17",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T10:00:00Z",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "status": "success",
+        "strength": "affirmed",
+        "integrity": "intact"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_STALE"
+    },
+    {
+      "name": "future-dated",
+      "signIn": {
+        "id": "signin-18",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T13:00:00Z",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "integrity": "intact"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_STALE"
+    },
+    {
+      "name": "offset-less-createdDateTime",
+      "signIn": {
+        "id": "signin-19",
+        "userId": "user-0001",
+        "createdDateTime": "2026-07-20T11:55:00",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "dev-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "expect": {
+        "integrity": "malformed"
+      },
+      "action": "step_up",
+      "reasonCode": "CA_MALFORMED"
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
-  "manifestVersion": 106,
-  "fingerprint": "ae64867bbc7b6d066b49ad39cbf9c74658e897d23a214ba5a72a6819e9e206a0",
+  "manifestVersion": 107,
+  "fingerprint": "b8f596195f6a53517ec7ee066d3119bf471accefc20e12a107899b276b581d2b",
   "body": {
     "schema": "signalgrid-live-sync-manifest/v1",
     "contract": {
@@ -105,7 +105,7 @@
       "unknown_step_kind"
     ],
     "proofCounts": {
-      "access-governance": 84,
+      "access-governance": 88,
       "adaptive-proposals": 48,
       "agent-behavior": 56,
       "agent-identity": 152,
@@ -139,7 +139,7 @@
       "mcp-server": 11,
       "mobile-app-catalog": 19,
       "nac": 59,
-      "network-nac": 69,
+      "network-nac": 98,
       "oauth-consent": 74,
       "ot-posture": 47,
       "pacs-access": 109,

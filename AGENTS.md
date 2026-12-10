@@ -24,7 +24,7 @@ This section is added on the owner's direction of 2026-12-09 ("make sure that co
 
 ## Owner-facing communication
 
-For any text written directly to the owner — chat replies, status reports, PR summaries, owner-board entries, or action instructions — follow `.claude/skills/owner-comms/SKILL.md` as the canonical communication standard, even when the current agent is not Claude.
+For any text written directly to the owner — chat replies, status reports, MR descriptions, owner-board entries, or action instructions — follow `.claude/skills/owner-comms/SKILL.md` as the canonical communication standard, even when the current agent is not Claude.
 
 That skill adapts the Google developer documentation style guide to SignalGrid. The priority order is:
 
@@ -89,7 +89,7 @@ Use the existing roles named there; do not create a new department because a use
 
 ## Validation commands
 
-Run the relevant checks before opening or updating a pull request. For standard Review Hub changes, use:
+Run the relevant checks before opening or updating a merge request (MR). For standard Review Hub changes, use:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -103,11 +103,20 @@ git grep -nE "SignalGrid is production-ready|SignalGrid replaces|SignalGrid is a
 git diff --check
 ```
 
-If an environment limitation prevents a command from running, document the limitation in the PR body.
+If an environment limitation prevents a command from running, document the limitation in the MR description.
 
-## Pull request guidance
+## Merge request guidance
 
-Every PR should include:
+This project is on GitLab. Open every MR with git push options, in the same command as the push:
+
+```bash
+git push -o merge_request.create -o merge_request.target=SignalGrid_Alpha \
+  -o merge_request.title="<title>" origin <branch>
+```
+
+Check the tip subject of `lane/merge-hold` first (`git ls-remote origin refs/heads/lane/merge-hold`, then read the commit subject of that sha). While it starts with `HOLD`, do not push to anything that starts a pipeline; add `-o ci.skip` if the push cannot wait. `RELEASE` means mainline is open. The protocol is in `docs/LANE_COORDINATION.md`. Coordination is on issue #70, the review board is #116 and the Mac state report is #130.
+
+Every MR description should include:
 
 - Summary
 - What changed
@@ -116,7 +125,7 @@ Every PR should include:
 - Remaining risks or owner decisions
 - Screenshots or local QA notes when UI changes are perceptible
 
-Under DR-037 and the owner's current delegation, the repository steward selects bounded source-backed work, claims it visibly and may apply `brain:ready`; the owner need not label or press merge for each task. Land only after the applicable same-head source reviews, full local preflight/breadth, the current GitLab MR pipeline (for a cloud-built `claude/` MR, the quoted cloud gate evidence under #167's "Trust cloud checks" rule, with the Mac-only jobs still run on the Mac), findings disposition and DR-037 qualification. Use an expected-head serial merge and verify ancestry and journals. Preserve owner-reserved decisions, protections and branches; never force-push or bypass checks. Genuine source review is evidence, never a fabricated approving vote.
+Under DR-037 and the owner's current delegation, the repository steward selects bounded source-backed work, claims it visibly and may apply `brain:ready` (`brain:next` queues the job the brain takes next; `[session work]` marks work for a session, not the brain); the owner need not label or press merge for each task. An MR lands only after the applicable same-head source reviews, full local preflight/breadth, a green GitLab pipeline on the reviewed head (for a cloud-built `claude/` MR, the quoted cloud gate evidence under #167's "Trust cloud checks" rule, with the Mac-only jobs still run on the Mac), findings disposition and DR-037 qualification. Second's review names the head sha it reviewed; a new push needs a new review. The Mac merge queue lands one MR at a time; verify ancestry and journals after each landing. Preserve owner-reserved decisions, protections and branches; never force-push or bypass checks. Genuine source review is evidence, never a fabricated approving vote.
 
 Selection rule: apply `brain:ready` only when every declared path is classifyDiff-autonomous and each pinned source is at most 16000 bytes. Otherwise apply `cloud:build`. A kind marked `localPublishable: false` in `docs/agent/task-routing.json` (`gate-or-proof`, `ci-workflow`, `agent-or-skill`: scripts, workflows, `.claude`; and the owner-gated `decision-core`, `decision-record`, `launch-surface`) is work the local brain publication route refuses after the build, because it refuses any path `classifyDiff` calls SAFETY_MACHINERY, DECISION_PATH or OWNER_RESERVED; it is cloud-lane work and the local route hands it back before any pass runs (a job of such a kind being restored is handed back too, not resumed). This paragraph is added on the owner's word (issue #2634, filed by the owner on 2026-11-24; the owner approved building it on 2026-11-27 in the cloud lane's session), not on a lane's own authority: DR-037 says a lane does not edit `AGENTS.md` on its own authority.
 

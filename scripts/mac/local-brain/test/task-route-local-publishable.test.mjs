@@ -65,13 +65,19 @@ test('absent localPublishable is unchanged: locally publishable, complete with c
   assert.equal(no.passes[0].missing, true);
 });
 
-test('the committed table: the kinds the local publish route refuses (SAFETY_MACHINERY, DECISION_PATH, OWNER_RESERVED) are not locally publishable, every other kind is', () => {
+// Two reasons a kind is not locally publishable: the local publish route refuses its class (SAFETY_MACHINERY,
+// DECISION_PATH, OWNER_RESERVED), or it needs the Mac toolchain and a session builds it (needsMac: ios-native and
+// mac-native since !132/!136; the brain publisher refuses new native/ios files, #168).
+test('the committed table: owner-gated-class kinds and needsMac kinds are not locally publishable, every other kind is', () => {
   const table = loadRoutingTable();
   const gated = new Set(['gate-or-proof', 'ci-workflow', 'agent-or-skill', 'decision-core', 'decision-record', 'launch-surface']);
+  const needsMac = new Set(Object.keys(table.kinds).filter((k) => table.kinds[k].needsMac === true));
+  assert.ok(needsMac.has('ios-native'), 'ios-native is a needsMac kind');
   for (const kind of Object.keys(table.kinds)) {
     const r = resolveRoute(table, kind, { cloudBuildAvailable: true });
-    assert.equal(r.localPublishable, !gated.has(kind), kind);
-    assert.equal(r.complete, !gated.has(kind), kind);
+    const local = !gated.has(kind) && !needsMac.has(kind);
+    assert.equal(r.localPublishable, local, kind);
+    assert.equal(r.complete, local, kind);
     assert.equal(r.passes[0].lane, 'cloud-build', kind);
   }
 });

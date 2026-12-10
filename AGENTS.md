@@ -29,7 +29,7 @@ Resolve an item yourself, or route it to the lane that can (Second, Mac Local, t
 3. a Merge tap on an owner-merge request;
 4. an action Claude or Codex usage policy does not allow an agent to take.
 
-Record each one as a row in the `owner-actions` block at the top of GitLab issue #167; the CEO/Founder dashboard reads it. A row says what the owner does, why only the owner can, the direct link, and the exact steps. Remove the row when it is done. Do not ask the owner in chat, in a merge request or in an issue comment instead, and never list an item an agent could resolve.
+Post each one as a note on GitLab issue #167 saying what the owner does, why only the owner can, the direct link and the exact steps. Second checks it and adds or removes the row in the `owner-actions` block at the top of #167, which the CEO/Founder dashboard reads. Never edit that block yourself (only Second does, per BROKER.md). Do not ask the owner in chat or in a merge request instead, and never list an item an agent could resolve.
 
 ### Two homes, one source of truth (owner, 2026-12-10)
 

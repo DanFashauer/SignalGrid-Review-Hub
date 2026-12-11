@@ -12,7 +12,7 @@
 // every single-object read is keyed on `(id, tenant_id)` — a decision is never
 // looked up by id alone, mirroring the in-memory store's invariant.
 
-import { durableDatabaseUrl } from "@workspace/audit";
+import { durableDatabaseUrl, assertStructuralPosture, catalogQuery, PINNED_PG_OPTIONS, pinnedConnectionString } from "@workspace/audit";
 import type { Decision, EvidenceSnapshot } from "@workspace/signalgrid-core";
 
 export interface DecisionStore {
@@ -95,7 +95,7 @@ export class PostgresDecisionStore implements DecisionStore {
   private async init(connectionString: string): Promise<void> {
     const pg = await import("pg");
     const Pool = (pg as any).default?.Pool ?? (pg as any).Pool;
-    this.pool = new Pool({ connectionString, max: 10 });
+    this.pool = new Pool({ connectionString: pinnedConnectionString(connectionString), max: 10, options: PINNED_PG_OPTIONS });
     try {
       await this.pool.query(`
         CREATE TABLE IF NOT EXISTS public.decisions (
@@ -150,13 +150,21 @@ export class PostgresDecisionStore implements DecisionStore {
    * running process instead of reporting a health it no longer has.
    */
   private async assertPrivileges(): Promise<void> {
-    const priv = await this.pool.query(`
+    const priv = await catalogQuery(this.pool, `
       SELECT has_table_privilege('public.decisions', 'SELECT')
          AND has_table_privilege('public.decisions', 'INSERT')
          AND has_table_privilege('public.evidence_snapshots', 'SELECT')
          AND has_table_privilege('public.evidence_snapshots', 'INSERT') AS ok,
              has_any_column_privilege('public.decisions', 'UPDATE')
-          OR has_any_column_privilege('public.evidence_snapshots', 'UPDATE') AS forbidden
+          OR has_table_privilege('public.decisions', 'DELETE')
+          OR has_table_privilege('public.decisions', 'TRUNCATE')
+          OR has_any_column_privilege('public.decisions', 'REFERENCES')
+          OR has_table_privilege('public.decisions', 'TRIGGER')
+          OR has_any_column_privilege('public.evidence_snapshots', 'UPDATE')
+          OR has_table_privilege('public.evidence_snapshots', 'DELETE')
+          OR has_table_privilege('public.evidence_snapshots', 'TRUNCATE')
+          OR has_any_column_privilege('public.evidence_snapshots', 'REFERENCES')
+          OR has_table_privilege('public.evidence_snapshots', 'TRIGGER') AS forbidden
     `);
     if (!priv.rows[0]?.ok) {
       throw new Error(
@@ -171,7 +179,7 @@ export class PostgresDecisionStore implements DecisionStore {
     // evidence snapshot could be rewritten in place. Not a ready state.
     if (priv.rows[0]?.forbidden) {
       throw new Error(
-        "this credential holds FORBIDDEN privileges on decisions/evidence_snapshots (UPDATE — directly, " +
+        "this credential holds FORBIDDEN privileges on decisions/evidence_snapshots (UPDATE, DELETE, TRUNCATE, REFERENCES or TRIGGER — directly, " +
           "via PUBLIC, or column-level): decisions would not be write-once. Re-apply the role split with " +
           "the admin credential (`pnpm run db:migrate`); refusing to report ready.",
       );
@@ -182,7 +190,8 @@ export class PostgresDecisionStore implements DecisionStore {
     await this.ensureReady();
     const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+      await client.query("SET LOCAL search_path = pg_catalog, pg_temp");
       // WRITE-ONCE. A decision and its evidence snapshot are immutable audit
       // records (engine.ts documents the decision immutable; the snapshot is what
       // verifySnapshot re-derives over). `DO UPDATE` here used to let a re-mint
@@ -237,7 +246,7 @@ export class PostgresDecisionStore implements DecisionStore {
     json: string,
   ): Promise<void> {
     const res = await client.query(
-      `SELECT tenant_id, (data = $2::jsonb) AS same FROM public.${table} WHERE id = $1`,
+      `SELECT tenant_id, (data = $2::jsonb) AS same FROM ONLY public.${table} WHERE id = $1`,
       [id, json],
     );
     const row = res.rows[0];
@@ -256,7 +265,7 @@ export class PostgresDecisionStore implements DecisionStore {
     await this.ensureReady();
     // Keyed on (id, tenant_id): a cross-tenant id returns nothing.
     const res = await this.pool.query(
-      "SELECT data FROM public.decisions WHERE id = $1 AND tenant_id = $2",
+      "SELECT data FROM ONLY public.decisions WHERE id = $1 AND tenant_id = $2",
       [id, tenantId],
     );
     return res.rows[0] ? (res.rows[0].data as Decision) : null;
@@ -267,7 +276,7 @@ export class PostgresDecisionStore implements DecisionStore {
     // `id DESC` as the tiebreak: deterministic fixtures make equal created_at
     // likely, and without it "newest first" was nondeterministic among ties.
     const res = await this.pool.query(
-      "SELECT data FROM public.decisions WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
+      "SELECT data FROM ONLY public.decisions WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
       [tenantId, limit],
     );
     return res.rows.map((r: any) => r.data as Decision);
@@ -275,7 +284,7 @@ export class PostgresDecisionStore implements DecisionStore {
 
   async countDecisions(tenantId: string): Promise<number> {
     await this.ensureReady();
-    const res = await this.pool.query("SELECT COUNT(*)::int AS n FROM public.decisions WHERE tenant_id = $1", [tenantId]);
+    const res = await this.pool.query("SELECT COUNT(*)::int AS n FROM ONLY public.decisions WHERE tenant_id = $1", [tenantId]);
     const n = res.rows[0]?.n;
     if (typeof n !== "number" || !Number.isFinite(n)) throw new Error("decision count did not come back as a number");
     return n;
@@ -284,7 +293,7 @@ export class PostgresDecisionStore implements DecisionStore {
   async getSnapshot(tenantId: string, id: string): Promise<EvidenceSnapshot | null> {
     await this.ensureReady();
     const res = await this.pool.query(
-      "SELECT data FROM public.evidence_snapshots WHERE id = $1 AND tenant_id = $2",
+      "SELECT data FROM ONLY public.evidence_snapshots WHERE id = $1 AND tenant_id = $2",
       [id, tenantId],
     );
     return res.rows[0] ? (res.rows[0].data as EvidenceSnapshot) : null;
@@ -299,7 +308,7 @@ export class PostgresDecisionStore implements DecisionStore {
 
   private async assertSchema(): Promise<void> {
     for (const [table, columns] of Object.entries(PostgresDecisionStore.BOUND_COLUMNS)) {
-      const res = await this.pool.query(
+      const res = await catalogQuery(this.pool, 
         `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
         [table],
       );
@@ -322,6 +331,7 @@ export class PostgresDecisionStore implements DecisionStore {
     await this.pool.query("SELECT 1");
     await this.assertPrivileges();
     await this.assertSchema();
+    await assertStructuralPosture(this.pool, ["decisions", "evidence_snapshots"]);
   }
 
   async close(): Promise<void> {

@@ -132,7 +132,12 @@ export async function runMigrations(connectionString: string): Promise<Migration
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock($1)", [MIGRATION_LOCK_KEY]);
+      // The lock by its qualified name FIRST: a shadowing public.pg_advisory_xact_lock under a
+      // role/database search_path would make it a no-op. Then the baseline DDL, which is
+      // unqualified, is pinned to public so a caller's search_path cannot build tables elsewhere
+      // (transaction-scoped; never leaks past COMMIT).
+      await client.query("SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)", [MIGRATION_LOCK_KEY]);
+      await client.query("SET LOCAL search_path = public, pg_temp");
       await client.query(`
         CREATE TABLE IF NOT EXISTS schema_version (
           version    INTEGER PRIMARY KEY,

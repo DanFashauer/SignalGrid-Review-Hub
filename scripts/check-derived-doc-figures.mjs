@@ -250,6 +250,20 @@ export function signalCategoryCount(root = ROOT) {
   return countArrayEntries(src.slice(start, end));
 }
 
+/**
+ * Cases in the shared Assist wire conformance file — `cases.length` in
+ * native/shared/assist-wire-conformance.json, the same array
+ * check-assist-conformance.mjs floors. The /v1/authorize route header (v1.ts) and its
+ * OpenAPI description both said "42 shared conformance vectors" while the file held 75
+ * (issue #292): the figure was copied when the route landed and never moved again.
+ * A non-array `cases` derives 0, which auditFigure treats as a broken parser.
+ */
+const ASSIST_VECTORS = "native/shared/assist-wire-conformance.json";
+export function assistConformanceVectorCount(root = ROOT) {
+  const cases = JSON.parse(read(ASSIST_VECTORS, root)).cases;
+  return Array.isArray(cases) ? cases.length : 0;
+}
+
 /** Pure: quoted entries, one per line, tolerating a digit in the name and a trailing
  *  same-line `//` comment — a stricter pattern silently skipped both (review of #1234). */
 export function countArrayEntries(body) {
@@ -568,6 +582,23 @@ export const FIGURES = [
     re: /A tolerance below (\d+)s will reject/,
     derive: webhookEnvelopeSeconds,
     from: "the same envelope — the floor a receiver's window must clear, stated as a bound not an estimate",
+  },
+  // ── The Assist wire's conformance-vector count, stated in code and spec (#292) ──
+  // Not markdown, so the sweep below never reads either file; each sentence is pinned
+  // by its own row. Both said 42 while the fixture held 75.
+  {
+    id: "assist-vectors-v1-route",
+    doc: "artifacts/api-server/src/routes/v1.ts",
+    re: /The (\d+) shared conformance vectors \(native\/shared\/assist-wire-conformance\.json\)/,
+    derive: assistConformanceVectorCount,
+    from: `cases[] in ${ASSIST_VECTORS} (the array check-assist-conformance.mjs floors)`,
+  },
+  {
+    id: "assist-vectors-openapi",
+    doc: "lib/api-spec/v1-openapi.yaml",
+    re: /Bound by the (\d+) shared conformance vectors in/,
+    derive: assistConformanceVectorCount,
+    from: `cases[] in ${ASSIST_VECTORS} (the array check-assist-conformance.mjs floors)`,
   },
   // docs/COMPANY_BUILD_PLAN.md row 17: the live-check coverage counts. The ledger holds
   // the records; check-wire-truth-ledger.mjs derives the counts (never stored).

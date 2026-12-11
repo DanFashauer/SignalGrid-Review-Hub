@@ -259,11 +259,21 @@ if (members.length < FLOOR_MEMBERS) {
   fail(`parsed only ${members.length} member(s) of ${enumName} from ${ENUM_FILE} (floor ${FLOOR_MEMBERS}) — the parse has drifted; an empty member set would pass every check vacuously.`);
 }
 
+// The badge may delegate its switch to a helper it imports from `@/lib/…` (#192 moved
+// IntegrationStatusBadge's mapping into lib/integration-status.ts). Follow those imports
+// one level, so the switch is found wherever the badge's own code puts it. An import
+// that names a file this cannot find is fatal: unknown is not clean.
+const badgeOwn = readFileSync(badgePath, "utf8");
+const badgeLibs = [...stripComments(badgeOwn).matchAll(/from\s+["']@\/lib\/([\w./-]+)["']/g)].map((m) => {
+  const hit = ["", ".ts", ".tsx"].map((ext) => join(SRC, "lib", m[1] + ext)).find((p) => existsSync(p) && !p.endsWith("/"));
+  if (!hit) fail(`${badgePath} imports @/lib/${m[1]}, which resolves to no file under ${join(SRC, "lib")} — fix this derivation.`);
+  return hit;
+});
 const { failures, exhaustiveByType, casedBlocks } = analyse({
   members,
   enumName,
   dashboard: readFileSync(dashboardPath, "utf8"),
-  badge: readFileSync(badgePath, "utf8"),
+  badge: [badgeOwn, ...badgeLibs.map((p) => readFileSync(p, "utf8"))].join("\n"),
   dashboardPath,
   badgePath,
 });

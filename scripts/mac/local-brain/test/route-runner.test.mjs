@@ -357,6 +357,9 @@ test('local LLM is available only on a fit host with no operator opt-out: pressu
 // so the run stops with a hand for public and private work alike. It is never a reason to implement locally,
 // and never a reason to skip the decision and code in the cloud. The control run proves the same queue DOES
 // proceed on an "ok" host, so the hand below is caused by the host verdict and nothing else.
+// Amended by DR-072 (owner, 2026-12-11: "Yes, hand off to Claude or Codex when overloaded"): with failover on and a
+// local Claude/Codex executor installed, a measured pressure/critical host moves a PUBLIC task's decision to that
+// session (route-runner-failover.test.mjs). This test keeps the no-failover-executor case: still a hand.
 test('a starved host gives no Bonsai decision: public and private tasks both stop with a hand, nothing executes (owner rule)', () => {
   const ctlCalls = [];
   const ctl = runNext(base(withCloudBuild(ctlCalls), { tasks: queue({ privacy: 'public' }), localLlmAvailable: localLlmAvailableFor({ hostVerdict: 'ok' }) }));

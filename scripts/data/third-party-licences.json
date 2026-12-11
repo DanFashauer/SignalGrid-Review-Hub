@@ -1856,6 +1856,22 @@
     "pkg:npm/%40tailwindcss/oxide-wasm32-wasi@4.3.4": {
       "licence": "MIT",
       "basis": "registry.npmjs.org manifest for @tailwindcss/oxide-wasm32-wasi@4.3.4 (installed on linux-x64 but not on darwin; npm view license -> MIT), recorded 2026-11-07 so Linux and macOS SBOM regeneration agree (PR #1908)"
+    },
+    "pkg:npm/%40esbuild/darwin-arm64@0.28.2": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest (npm view <pkg> license -> MIT), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
+    },
+    "pkg:npm/%40rolldown/binding-darwin-arm64@1.2.16": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest (npm view <pkg> license -> MIT), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
+    },
+    "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.4": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest (npm view <pkg> license -> MIT), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
+    },
+    "pkg:npm/lightningcss-darwin-arm64@1.33.0": {
+      "licence": "MPL-2.0",
+      "basis": "registry.npmjs.org manifest (npm view <pkg> license -> MPL-2.0), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
     }
   }
 }

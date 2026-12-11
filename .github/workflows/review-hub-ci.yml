@@ -164,6 +164,8 @@ jobs:
         run: pnpm run proof:posture-allow
       - name: Proof — device registry (injective keys, fail-closed allowlist, freshness)
         run: pnpm run proof:device-registry
+      - name: Proof — app-workflows parity (committed Swift replay vectors equal a fresh TS regeneration)
+        run: pnpm run proof:app-workflows-parity
 
       - name: Posture-allow conformance (shared vectors bound on both sides — TS proof and Swift XCTest)
         run: node scripts/check-posture-allow-conformance.mjs
@@ -334,6 +336,10 @@ jobs:
         run: node scripts/check-ios-policy-defaults.mjs --self-test
       - name: iOS policy defaults (no managed-config default derived from the absence of policy)
         run: node scripts/check-ios-policy-defaults.mjs
+      - name: iOS pinning enforced self-test (the gate must be able to fail)
+        run: node scripts/check-ios-pinning-enforced.mjs --self-test
+      - name: iOS pinning enforced (a configured certificate pin needs a URLSession challenge delegate)
+        run: node scripts/check-ios-pinning-enforced.mjs
       - name: Override parity self-test (the gate must be able to fail)
         run: node scripts/check-override-parity.mjs --self-test
       - name: Override parity (a package.json version that the workspace override overrides is dead text)
@@ -362,6 +368,14 @@ jobs:
         run: node scripts/check-ci-host-observer-lock.mjs
       - name: Sim-request runner self-test (awaiting-landing classifier, both directions)
         run: node scripts/mac/run-requests.mjs --self-test
+      - name: "Forge state migration self-test (hermetic: fixtures outside every git tree, injected git configuration ignored; dry run changes nothing, protected brain stores and evidence stores are refused, planted mutants must fail)"
+        run: node scripts/mac/migrate-forge-state.mjs --self-test
+      - name: Forge transport self-test (GitLab MR create/list/read/comment over a fake transport; 401/404/500, truncated JSON, uncertain pagination, wrong project and sha mismatch all refuse)
+        run: node scripts/lib/forge.mjs --self-test
+      - name: Forge transport tests (only the canonical GitLab project is detected; an unproven last page is an error, never no open work)
+        run: node scripts/mac/local-brain/test/forge.test.mjs
+      - name: Build tick on GitLab (forge from origin, no gh needed, forge.mjs run from the pinned mainline sha and never the build clone)
+        run: node scripts/mac/local-brain/test/build-tick-forge.test.mjs
       - name: Brain proposal-PR route self-test (review build only; governance, decision-path and non-applying patches refused; publish idempotent)
         run: node scripts/mac/brain-proposal-pr.mjs --self-test
       - name: "Local-brain guard repairs self-test (stripped synthetic brain: --check fails, --apply restores and re-pins, drift refused; needs python3, FAILS without it)"
@@ -525,6 +539,8 @@ jobs:
         run: node scripts/check-agent-raise-hand.mjs --self-test
       - name: Agent raise-your-hand (every subagent definition carries the surface-when-stuck contract)
         run: node scripts/check-agent-raise-hand.mjs
+      - name: GitLab review context self-test (offline fixtures)
+        run: node scripts/check-gitlab-review-context.mjs --self-test
       - name: Gate self-tests run self-test (a gate's --self-test that no step runs is run by a gate)
         run: node scripts/check-gate-self-tests-run.mjs --self-test
       - name: Gate self-tests run (a flag-less gate names a control; an unregistered --self-test is spawned)
@@ -634,6 +650,8 @@ jobs:
         run: node scripts/check-task-routing.mjs
       - name: Task routing self-test (the gate can fail)
         run: node scripts/check-task-routing.mjs --self-test
+      - name: Open-issue routing self-test (declared paths route to one kind; unmatched is reported, never defaulted)
+        run: node scripts/route-open-issues.mjs --self-test
       - name: Backlog ownership (work left in a row names the role that owns it)
         run: node scripts/check-backlog-ownership.mjs
       - name: Backlog ownership self-test (the gate can fail)
@@ -756,8 +774,12 @@ jobs:
         run: node scripts/mac/local-brain/test/task-selector-control-scope.test.mjs
       - name: "Entry identity: a query or fragment import is never the entry (#2185)"
         run: node scripts/mac/local-brain/test/entry-guard-url.test.mjs
+      - name: "Container engine: an unknown explicitly requested engine is refused unexecuted (#36)"
+        run: node scripts/mac/local-brain/test/container-engine-unknown-request.test.mjs
       - name: "Preflight verdict: indented unread diagnostic stays unverified (#2583)"
         run: node scripts/mac/local-brain/test/preflight-verdict-indent.test.mjs
+      - name: "WebAuthn: the retired admin step-up knob is not read and not shipped (plan row 27, #66)"
+        run: node scripts/mac/local-brain/test/webauthn-admin-step-up-retired.test.mjs
       - name: "Mac PR check is not-applicable when no macOS-sensitive path changed, and fails closed otherwise (#2635)"
         run: node scripts/mac/local-brain/test/mac-scope.test.mjs
       - name: "Local worker task-selector C0 proof envelope"
@@ -766,6 +788,10 @@ jobs:
         run: node scripts/mac/local-brain/test/proof-policy.test.mjs
       - name: "Local worker route-runner proofs (queue -> local LLM -> local sessions -> cloud, fail-closed)"
         run: node scripts/mac/local-brain/test/route-runner.test.mjs
+      - name: "Local worker route-runner failover (DR-072): an outage re-issues the same unit on the other provider; a failed check still stops"
+        run: node scripts/mac/local-brain/test/route-runner-failover.test.mjs
+      - name: "Brain failover diagnosis and coordinator watchdog (DR-072): closed cause set, independence, status-script tick is not a live coordinator"
+        run: node scripts/mac/local-brain/test/brain-failover.test.mjs
       - name: "Shared work queue self-test (claims, route continuation and read-only Cloud intake)"
         run: node scripts/work-queue.mjs --self-test
       - name: "Local worker decision workload fit: the Bonsai decision runs only when the task fits (tokens, tier, quota, host); Cloud still codes pass 1"
@@ -1905,7 +1931,18 @@ jobs:
       # The durable lane: postgres + redis under podman, then the three
       # durable-persistence proofs and the enrollment-race proof against them.
       - name: Durable verification lane under podman
-        run: node scripts/docker-verify.mjs
+        run: |
+          evidence=artifacts/live-evidence/docker-run.json
+          # The tracked snapshot cannot stand in for evidence from this run.
+          rm -f "$evidence"
+          node scripts/docker-verify.mjs --emit-evidence
+          test -s "$evidence"
+      - name: Retain this revision's container evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: container-evidence-${{ github.sha }}
+          path: artifacts/live-evidence/docker-run.json
+          if-no-files-found: error
 
   deploy-stack:
     name: Prod stack (Docker compose smoke)

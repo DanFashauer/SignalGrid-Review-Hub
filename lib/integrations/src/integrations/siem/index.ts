@@ -14,3 +14,4 @@ export * from "./webhook";
 // the adapter. No name collides (SplunkConfig/SplunkAdapter, SentinelConfig/SentinelAdapter).
 export * from "./splunk";
 export * from "./sentinel";
+export * from "./decision-record";

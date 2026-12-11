@@ -76,6 +76,9 @@ export class SignalGridCore {
   /** Set only by `fromEstate`: the one connector a posture REFRESH may re-apply to.
    *  Null on a demo core, which is what makes `refreshEstatePosture` refuse there. */
   private estateConnector: { tenantId: string; id: string } | null = null;
+  /** Set only by `fromEstate` when the spec declared a custody connector; null otherwise,
+   *  which is what makes `refreshEstateCustody` refuse on an estate that declared none. */
+  private estateCustody: { tenantId: string; id: string } | null = null;
 
   private constructor(
     store: MemoryStore,
@@ -102,8 +105,10 @@ export class SignalGridCore {
    */
   static fromEstate(clock: Clock, spec: EstateSpec, storeOptions?: { maxDecisionsPerTenant?: number }): SignalGridCore {
     const built = buildEstateStore(clock, spec, storeOptions);
-    const core = new SignalGridCore(built.store, clock, { [built.connectorId]: built.postureRecords }, {}, {}, false);
+    const dock: Record<string, DockCustodyRecord[]> = built.custodyConnectorId ? { [built.custodyConnectorId]: [] } : {};
+    const core = new SignalGridCore(built.store, clock, { [built.connectorId]: built.postureRecords }, dock, {}, false);
     core.estateConnector = { tenantId: spec.tenant.id, id: built.connectorId };
+    if (built.custodyConnectorId) core.estateCustody = { tenantId: spec.tenant.id, id: built.custodyConnectorId };
     return core;
   }
 
@@ -147,6 +152,45 @@ export class SignalGridCore {
       subject: id,
       summary:
         `Estate posture refreshed: ${run.signalsNormalized} signals normalized from ` +
+        `${run.recordsProcessed} records (${run.status}). ${run.note}`,
+      references: [id, run.id],
+      recordedAt: run.completedAt,
+    });
+    return run;
+  }
+
+  /**
+   * Apply badge/dock custody events the CALLER read (a badge tap, a removal, a forced
+   * removal), so a decision after the event reflects it. Same boundary as
+   * `refreshEstatePosture`: no I/O here, the same `runDockSync` runs on the clock handed
+   * to `fromEstate`, and no policy rule is added — the badge reason codes are the policy's.
+   *
+   * Refuses (403) on a demo core and on an estate built without a custody connector:
+   * a refresh that silently did nothing would read as a badge still seated.
+   */
+  refreshEstateCustody(records: DockCustodyRecord[]): ConnectorSyncRun {
+    if (this.demoMode || this.estateCustody === null) {
+      throw new CoreError(
+        "forbidden",
+        "Custody refresh is an estate-core operation; this core holds no custody connector.",
+        403,
+      );
+    }
+    const { tenantId, id } = this.estateCustody;
+    const connector = this.store.getConnector(tenantId, id);
+    if (!connector) {
+      throw new CoreError("not_found", `Estate custody connector "${id}" not found.`, 404);
+    }
+    // The replayable set moves with the live one, as in refreshEstatePosture.
+    this.dockRecords[id] = records;
+    const run = runDockSync(this.store, this.clock, connector, records);
+    appendAudit(this.store, {
+      tenantId,
+      type: "connector.synced",
+      actor: "estate-refresh",
+      subject: id,
+      summary:
+        `Estate custody refreshed: ${run.signalsNormalized} signals normalized from ` +
         `${run.recordsProcessed} records (${run.status}). ${run.note}`,
       references: [id, run.id],
       recordedAt: run.completedAt,

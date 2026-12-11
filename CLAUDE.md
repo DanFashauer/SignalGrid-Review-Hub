@@ -7,6 +7,7 @@ first change. These rules override default behavior.
 
 A pnpm/TypeScript monorepo for **SignalGrid**. `docs/PURPOSE.md` is canonical
 (DR-020) and states what SignalGrid is; this file governs implementation only.
+Its mission (`docs/PURPOSE.md` § Mission, DR-069): a service for organizations whose people share devices and move between systems different teams own, hospitals first, that connects the systems they already run and keeps a reconstructable record of every decision.
 SignalGrid connects the systems a company runs, legacy systems included, into one grid that decides and
 acts on a person's behalf as they move through door, device, room and app — a
 decision is the trigger for a cascade, not the end of it, and the worker never
@@ -18,6 +19,28 @@ Layout: `lib/*` (decision core, connectors, flows), `artifacts/api-server`
 (Node/esbuild control-plane + `/v1` decision API), `artifacts/signalgrid-*`
 (web), `scripts/*` (proof harnesses), `native/ios/*` (Swift apps), `docs/*`
 (product + design docs — the de-facto PRD; start at `docs/CI_AND_VALIDATION.md`).
+
+## Session start (broker and lanes, GitLab)
+
+Every session (Mac, Mac Local, cloud workers, Codex) works from the broker's board, per
+[`docs/agent/BROKER.md`](docs/agent/BROKER.md). GitLab `DanFashauer/signalgrid-review-hub`
+(mainline `SignalGrid_Alpha`) is home; GitHub is retired, and GitLab is the only channel
+between cloud and Mac sessions.
+
+1. Start every run by reading GitLab #190 (live status: merge queue, CI, lanes; rewritten
+   every 15 min) and the "Live blockers" block of #167 (the only blocker register). If either
+   names your work as blocked, held or owned by another lane, skip it or fix the blocker first.
+2. Take work only from the board, by lane label: `hands`, `brain:ready`/`brain:next`,
+   `brain:offload`, `codex:offload`, `lane:local-codex`, `lane:local-claude`;
+   `needs-breakdown` and `triage:held` are not buildable.
+3. Claim before building ("Offload claim:" note or the lane's claim note); stop if an
+   older claim from the last 6 hours exists.
+4. Same gates on every lane, on the exact head: `pnpm install --frozen-lockfile`, the touched
+   tests, `node scripts/preflight.mjs`, `pnpm run verify:breadth`. A cloud-built MR's
+   description starts with `Cloud gate evidence: head <40-hex> | preflight exit <code> |
+   verify:breadth exit <code>` (Trust cloud checks, #167); a moved head needs a new line.
+5. When blocked, post what blocked you on the issue (and #167). Never retry or route around
+   a refusal, and never ask the owner to relay messages between sessions.
 
 ## Golden rules — do not break these
 
@@ -252,6 +275,8 @@ HIPAA/SOC 2 — a human compliance review is required, not optional.
 ## Working with Dan (owner) — communication contract
 - Non-engineer founder, dyslexic, usually reading on a phone. Be extremely concise: answer first, no preamble, no recaps, no hedging filler, plain prose over bullets. 1–3 sentences for simple answers; go long only when asked.
 - Blunt and short beats warm and long. Never pad for politeness.
+- Anything that needs Dan goes only to a note on GitLab #167 for Second, with the link and the steps; Second keeps the `owner-actions` block (the CEO dashboard); see AGENTS.md, "Owner attention". Resolve or route everything else without him.
+- GitLab is the source of truth; GitHub is a one-way mirror. Never push, merge or open PRs on GitHub; see AGENTS.md, "Two homes, one source of truth".
 - Explain any risky command in one line before running it. Show a plan before editing.
 - Dan decides; Claude Code executes. Strategy and doctrine debates happen in chat, never here.
 - When Dan shares external material (repositories, articles, tools, vendor content), absorb it: log it in `docs/agent/RESOURCE_INTAKE.md`, evaluate it by use, and wire in what strengthens the repo — never answer it with a memo of reasons. (Amended per DR-021; the original handoff line said "never a build order.")

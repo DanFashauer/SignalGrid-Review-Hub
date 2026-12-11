@@ -35,6 +35,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { isMainModule } from "../lib/is-main.mjs";
+import { detectForge } from "../lib/forge.mjs";
 
 const REPO = process.env.SIGNALGRID_REPO ?? "DanFashauer/SignalGrid-Review-Hub";
 const DEFAULT_BASE = "SignalGrid_Alpha";
@@ -150,6 +151,14 @@ async function main() {
   if (argv.includes("--self-test")) process.exit(selfTest());
   const cmd = argv[0];
   if (cmd === "limits") process.exit(limits());
+  if (cmd === "open" || cmd === "limits") {
+    // GitHub only. On the GitLab project, scripts/lib/forge.mjs open-or-update is the equivalent (it needs the pushed sha).
+    const origin = spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" });
+    if (origin.status === 0 && detectForge(origin.stdout.trim()) === "gitlab") {
+      console.error("gh-pr.mjs is GitHub-only; origin is the GitLab project — use: node scripts/lib/forge.mjs open-or-update --source <b> --sha <pushed sha> --title <t> --body-file <f>");
+      process.exit(2);
+    }
+  }
   if (cmd === "open") {
     const head = val("--head");
     const title = val("--title");

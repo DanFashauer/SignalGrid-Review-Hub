@@ -92,8 +92,8 @@ public actor MockSignalGridAPI: SignalGridAPI {
             workflowId: "wf_\(request.workflowKey)",
             outcome: verdict.outcome,
             policyId: DemoFixtures.policies[0].id,
-            policyVersionId: DemoFixtures.policyVersions[0].id,
-            policyVersion: 1,
+            policyVersionId: DemoFixtures.activeSharedDevicePolicyVersion.id,
+            policyVersion: DemoFixtures.activeSharedDevicePolicyVersion.version,
             matchedRules: [rule],
             reasonCodes: [verdict.reasonCode],
             signalIds: ["sig_identity", "sig_device", "sig_freshness", "sig_custody"],
@@ -346,6 +346,9 @@ public actor MockSignalGridAPI: SignalGridAPI {
         if identity.contains("overdue") {
             return Verdict(.restrict, "CUSTODY_OVERDUE", "custody-overdue", .high, "The shared device is overdue in the custody system.")
         }
+        if identity.contains("badge_absent") || identity.contains("badge_unknown") || identity.contains("badge_missing") {
+            return Verdict(.stepUp, "BADGE_NOT_PRESENT", "badge-unestablished", .medium, "Badge binding is absent or unknown, so additional verification is required before the shared-device session.")
+        }
         if identity.contains("stale") {
             return Verdict(.stepUp, "POSTURE_STALE", "posture-stale", .medium, "Device posture is stale, so higher-assurance actions require a native step-up.")
         }
@@ -427,6 +430,19 @@ public actor MockSignalGridAPI: SignalGridAPI {
 
     private static func evidenceSnapshot(for decision: Decision) -> EvidenceSnapshot {
         let reason = decision.reasonCodes.first ?? "TRUST_ESTABLISHED"
+        let identity = decision.identityId.lowercased()
+        let badgeBinding: String
+        if identity.contains("badge_forced") {
+            badgeBinding = "forced"
+        } else if identity.contains("badge_removed") {
+            badgeBinding = "removed"
+        } else if identity.contains("badge_absent") {
+            badgeBinding = "absent"
+        } else if identity.contains("badge_unknown") || identity.contains("badge_missing") {
+            badgeBinding = "unknown"
+        } else {
+            badgeBinding = "present"
+        }
         let evidence = DecisionEvidence(
             identityEnabled: reason == "IDENTITY_DISABLED" ? .value(false) : .value(true),
             deviceManaged: reason == "DEVICE_UNMANAGED" ? .value(false) : .value(true),
@@ -441,7 +457,7 @@ public actor MockSignalGridAPI: SignalGridAPI {
             tamperState: reason == "BADGE_FORCED_REMOVAL" ? "confirmed" : "none",
             dockState: "occupied",
             baselineCompliance: reason == "BASELINE_DRIFTED" ? "drifted" : "aligned",
-            badgeBinding: reason == "BADGE_REMOVED" ? "removed" : (reason == "BADGE_FORCED_REMOVAL" ? "forced" : "present"),
+            badgeBinding: badgeBinding,
             criticalSignalsPresent: !["IDENTITY_DISABLED", "POSTURE_MISSING"].contains(reason)
         )
         let signals = [
@@ -481,7 +497,11 @@ public actor MockSignalGridAPI: SignalGridAPI {
                 freshness: .fresh,
                 sourceReference: "fixture:credential-reader"
             )
-        ]
+        ].filter {
+            // Unknown badge evidence represents no reading; emitting "unknown"
+            // would instead be an unreadable reading in the TypeScript core.
+            evidence.badgeBinding != "unknown" || $0.category != "badge_binding"
+        }
         return EvidenceSnapshot(
             id: decision.evidenceSnapshotId,
             tenantId: decision.tenantId,
@@ -528,8 +548,8 @@ public actor MockSignalGridAPI: SignalGridAPI {
                 workflowId: "wf_\(item.workflow)",
                 outcome: item.outcome,
                 policyId: DemoFixtures.policies[0].id,
-                policyVersionId: DemoFixtures.policyVersions[0].id,
-                policyVersion: 1,
+                policyVersionId: DemoFixtures.activeSharedDevicePolicyVersion.id,
+                policyVersion: DemoFixtures.activeSharedDevicePolicyVersion.version,
                 matchedRules: [
                     MatchedRule(
                         ruleId: item.reason.lowercased(), reasonCode: item.reason,

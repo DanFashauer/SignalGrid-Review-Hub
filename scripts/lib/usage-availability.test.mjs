@@ -294,3 +294,22 @@ test("local decision and wrong-kind issuer never request commercial account evid
   assert.equal(reduce(read({}, decision), expected(decision)).state, "unknown");
   assert.equal(reads, 0);
 });
+
+test("DR-072 failover scopes: a decision on a local Claude/Codex session and pass 2/3 on the cloud review lane read account evidence; nothing else widens", () => {
+  const CLAUDE = { ...SUBSCRIPTION, client: "claude-code", provider: "claude", model: "fixture-claude" };
+  const CLOUD = { ...SUBSCRIPTION, client: "cloud-worker", provider: "claude", model: "fixture-claude" };
+  const state = (request, ref) => reduce(read({}, request, ref), expected(request, ref)).state;
+  assert.equal(state({ ...REQUEST, unit: "decision", lane: "local-claude" }, CLAUDE), "available");
+  assert.equal(state({ ...REQUEST, unit: "decision", lane: "local-codex" }, SUBSCRIPTION), "available");
+  assert.equal(state({ ...REQUEST, unit: "pass:2", lane: "cloud-review" }, CLOUD), "available");
+  assert.equal(state({ ...REQUEST, unit: "pass:3", lane: "cloud-review" }, { ...CLOUD, provider: "codex" }), "available");
+  for (const [request, ref] of [
+    [{ ...REQUEST, unit: "decision", lane: "local-llm" }, CLAUDE],
+    [{ ...REQUEST, unit: "decision", lane: "local-claude" }, SUBSCRIPTION],
+    [{ ...REQUEST, unit: "decision", lane: "cloud-review" }, CLOUD],
+    [{ ...REQUEST, unit: "decision", lane: "cloud-build" }, CLOUD],
+    [{ ...REQUEST, unit: "pass:2", lane: "cloud-review" }, CLAUDE],
+    [{ ...REQUEST, unit: "pass:1", lane: "cloud-review" }, CLOUD],
+    [{ ...REQUEST, unit: "pass:4", lane: "cloud-review" }, CLOUD],
+  ]) assert.equal(state(request, ref), "unknown", `${request.unit} on ${request.lane} via ${ref.client}`);
+});

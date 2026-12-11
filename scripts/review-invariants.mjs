@@ -101,7 +101,7 @@ const DECLARED_CLOCK_READS = new Map([
   [
     "lib/integrations/src/",
     {
-      count: 64,
+      count: 63,
       reason:
         "Connector boundary. Fixture/demo enrolment and last-seen timestamps, and freshness computed " +
         "AT the boundary where wall-clock is the input being read. The 21st and 22nd (2026-09-06) are " +
@@ -142,7 +142,11 @@ const DECLARED_CLOCK_READS = new Map([
         "randomUUID()/randomBytes() 10 (correlation, event and delivery ids, the ITSM IV, webhook " +
         "secrets). 25 + 29 + 10 = 64. The one Math.random() is webhooks/retry.ts backoff jitter. Each is " +
         "an identifier, timestamp or backoff at the connector boundary; none feeds a verdict. The jitter " +
-        "and the ids are non-deterministic by design, which is why they live HERE and not in the core.",
+        "and the ids are non-deterministic by design, which is why they live HERE and not in the core. " +
+        "DROPPED 64 -> 63 (2026-12-09, #257): siem/splunk.ts's HEC payload no longer falls back to " +
+        "`new Date().toISOString()` for the event `time` and `timestamp` (two lines removed); an event with no " +
+        "parseable timestamp is refused instead. One line was added: the refusal's `receivedAt` response stamp, " +
+        "the same boundary-metadata shape as the two beside it. Net -1.",
       retires: "When connector fixtures move to injected clocks, this drops to the freshness derivations only.",
     },
   ],
@@ -435,6 +439,9 @@ if (process.argv.includes("--self-test")) {
   const failed = checks.filter(([, k]) => !k);
   for (const [n, k] of checks) console.log(`  ${k ? "ok" : "FAIL"} — self-test: ${n}`);
   console.log(`\nself-test ${failed.length === 0 ? "passed" : "FAILED"} (${checks.length - failed.length}/${checks.length})`);
+  // Drain stdout BEFORE exiting: with stdout a pipe, process.exit() right after hundreds of lines can drop
+  // the tail, including the pass line preflight now requires (#132).
+  await new Promise((done) => process.stdout.write("", done));
   process.exit(failed.length === 0 ? 0 : 1);
 }
 

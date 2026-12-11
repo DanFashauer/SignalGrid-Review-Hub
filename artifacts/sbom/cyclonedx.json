@@ -9677,6 +9677,26 @@
     },
     {
       "type": "library",
+      "name": "@esbuild/darwin-arm64",
+      "version": "0.28.2",
+      "bom-ref": "pkg:npm/%40esbuild/darwin-arm64@0.28.2",
+      "purl": "pkg:npm/%40esbuild/darwin-arm64@0.28.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "registry.npmjs.org manifest (npm view <pkg> license -> MIT), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@esbuild/linux-x64",
       "version": "0.28.2",
       "bom-ref": "pkg:npm/%40esbuild/linux-x64@0.28.2",
@@ -9926,9 +9946,9 @@
     {
       "type": "library",
       "name": "@hookform/resolvers",
-      "version": "3.10.0",
-      "bom-ref": "pkg:npm/%40hookform/resolvers@3.10.0",
-      "purl": "pkg:npm/%40hookform/resolvers@3.10.0",
+      "version": "5.9.2",
+      "bom-ref": "pkg:npm/%40hookform/resolvers@5.9.2",
+      "purl": "pkg:npm/%40hookform/resolvers@5.9.2",
       "licenses": [
         {
           "license": {
@@ -9940,9 +9960,9 @@
     {
       "type": "library",
       "name": "@ioredis/commands",
-      "version": "1.10.0",
-      "bom-ref": "pkg:npm/%40ioredis/commands@1.10.0",
-      "purl": "pkg:npm/%40ioredis/commands@1.10.0",
+      "version": "2.4.0",
+      "bom-ref": "pkg:npm/%40ioredis/commands@2.4.0",
+      "purl": "pkg:npm/%40ioredis/commands@2.4.0",
       "licenses": [
         {
           "license": {
@@ -10989,6 +11009,26 @@
     },
     {
       "type": "library",
+      "name": "@rolldown/binding-darwin-arm64",
+      "version": "1.2.16",
+      "bom-ref": "pkg:npm/%40rolldown/binding-darwin-arm64@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-darwin-arm64@1.2.16",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "registry.npmjs.org manifest (npm view <pkg> license -> MIT), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@rolldown/binding-linux-x64-gnu",
       "version": "1.2.16",
       "bom-ref": "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.16",
@@ -11707,6 +11747,20 @@
     },
     {
       "type": "library",
+      "name": "@standard-schema/utils",
+      "version": "0.3.0",
+      "bom-ref": "pkg:npm/%40standard-schema/utils@0.3.0",
+      "purl": "pkg:npm/%40standard-schema/utils@0.3.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@tailwindcss/node",
       "version": "4.3.4",
       "bom-ref": "pkg:npm/%40tailwindcss/node@4.3.4",
@@ -11716,6 +11770,26 @@
           "license": {
             "id": "MIT"
           }
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@tailwindcss/oxide-darwin-arm64",
+      "version": "4.3.4",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.4",
+      "purl": "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "registry.npmjs.org manifest (npm view <pkg> license -> MIT), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
         }
       ]
     },
@@ -12166,9 +12240,9 @@
     {
       "type": "library",
       "name": "@types/node",
-      "version": "25.6.2",
-      "bom-ref": "pkg:npm/%40types/node@25.6.2",
-      "purl": "pkg:npm/%40types/node@25.6.2",
+      "version": "26.6.11",
+      "bom-ref": "pkg:npm/%40types/node@26.6.11",
+      "purl": "pkg:npm/%40types/node@26.6.11",
       "licenses": [
         {
           "license": {
@@ -13261,20 +13335,6 @@
         {
           "license": {
             "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "cluster-key-slot",
-      "version": "1.1.1",
-      "bom-ref": "pkg:npm/cluster-key-slot@1.1.1",
-      "purl": "pkg:npm/cluster-key-slot@1.1.1",
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
           }
         }
       ]
@@ -14976,9 +15036,9 @@
     {
       "type": "library",
       "name": "framer-motion",
-      "version": "12.38.0",
-      "bom-ref": "pkg:npm/framer-motion@12.38.0",
-      "purl": "pkg:npm/framer-motion@12.38.0",
+      "version": "13.5.1",
+      "bom-ref": "pkg:npm/framer-motion@13.5.1",
+      "purl": "pkg:npm/framer-motion@13.5.1",
       "licenses": [
         {
           "license": {
@@ -15708,9 +15768,9 @@
     {
       "type": "library",
       "name": "ioredis",
-      "version": "5.11.1",
-      "bom-ref": "pkg:npm/ioredis@5.11.1",
-      "purl": "pkg:npm/ioredis@5.11.1",
+      "version": "6.1.1",
+      "bom-ref": "pkg:npm/ioredis@6.1.1",
+      "purl": "pkg:npm/ioredis@6.1.1",
       "licenses": [
         {
           "license": {
@@ -16288,6 +16348,26 @@
     },
     {
       "type": "library",
+      "name": "lightningcss-darwin-arm64",
+      "version": "1.33.0",
+      "bom-ref": "pkg:npm/lightningcss-darwin-arm64@1.33.0",
+      "purl": "pkg:npm/lightningcss-darwin-arm64@1.33.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "registry.npmjs.org manifest (npm view <pkg> license -> MPL-2.0), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "lightningcss-linux-x64-gnu",
       "version": "1.33.0",
       "bom-ref": "pkg:npm/lightningcss-linux-x64-gnu@1.33.0",
@@ -16601,9 +16681,9 @@
     {
       "type": "library",
       "name": "lucide-react",
-      "version": "0.545.0",
-      "bom-ref": "pkg:npm/lucide-react@0.545.0",
-      "purl": "pkg:npm/lucide-react@0.545.0",
+      "version": "1.88.0",
+      "bom-ref": "pkg:npm/lucide-react@1.88.0",
+      "purl": "pkg:npm/lucide-react@1.88.0",
       "licenses": [
         {
           "license": {
@@ -16867,9 +16947,9 @@
     {
       "type": "library",
       "name": "motion-dom",
-      "version": "12.38.0",
-      "bom-ref": "pkg:npm/motion-dom@12.38.0",
-      "purl": "pkg:npm/motion-dom@12.38.0",
+      "version": "13.5.1",
+      "bom-ref": "pkg:npm/motion-dom@13.5.1",
+      "purl": "pkg:npm/motion-dom@13.5.1",
       "licenses": [
         {
           "license": {
@@ -16881,9 +16961,9 @@
     {
       "type": "library",
       "name": "motion-utils",
-      "version": "12.36.0",
-      "bom-ref": "pkg:npm/motion-utils@12.36.0",
-      "purl": "pkg:npm/motion-utils@12.36.0",
+      "version": "13.5.0",
+      "bom-ref": "pkg:npm/motion-utils@13.5.0",
+      "purl": "pkg:npm/motion-utils@13.5.0",
       "licenses": [
         {
           "license": {
@@ -18421,20 +18501,6 @@
     {
       "type": "library",
       "name": "real-require",
-      "version": "0.2.0",
-      "bom-ref": "pkg:npm/real-require@0.2.0",
-      "purl": "pkg:npm/real-require@0.2.0",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "real-require",
       "version": "1.0.0",
       "bom-ref": "pkg:npm/real-require@1.0.0",
       "purl": "pkg:npm/real-require@1.0.0",
@@ -18494,20 +18560,6 @@
       "version": "1.2.0",
       "bom-ref": "pkg:npm/redis-errors@1.2.0",
       "purl": "pkg:npm/redis-errors@1.2.0",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "redis-parser",
-      "version": "3.0.0",
-      "bom-ref": "pkg:npm/redis-parser@3.0.0",
-      "purl": "pkg:npm/redis-parser@3.0.0",
       "licenses": [
         {
           "license": {
@@ -19443,23 +19495,9 @@
     {
       "type": "library",
       "name": "thread-stream",
-      "version": "3.1.0",
-      "bom-ref": "pkg:npm/thread-stream@3.1.0",
-      "purl": "pkg:npm/thread-stream@3.1.0",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "thread-stream",
-      "version": "4.2.1",
-      "bom-ref": "pkg:npm/thread-stream@4.2.1",
-      "purl": "pkg:npm/thread-stream@4.2.1",
+      "version": "4.2.0",
+      "bom-ref": "pkg:npm/thread-stream@4.2.0",
+      "purl": "pkg:npm/thread-stream@4.2.0",
       "licenses": [
         {
           "license": {
@@ -19604,20 +19642,6 @@
         {
           "license": {
             "id": "MIT"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "tslib",
-      "version": "2.8.1",
-      "bom-ref": "pkg:npm/tslib@2.8.1",
-      "purl": "pkg:npm/tslib@2.8.1",
-      "licenses": [
-        {
-          "license": {
-            "id": "0BSD"
           }
         }
       ]
@@ -19797,9 +19821,9 @@
     {
       "type": "library",
       "name": "undici-types",
-      "version": "7.19.2",
-      "bom-ref": "pkg:npm/undici-types@7.19.2",
-      "purl": "pkg:npm/undici-types@7.19.2",
+      "version": "8.9.0",
+      "bom-ref": "pkg:npm/undici-types@8.9.0",
+      "purl": "pkg:npm/undici-types@8.9.0",
       "licenses": [
         {
           "license": {
@@ -20474,20 +20498,6 @@
         {
           "license": {
             "id": "ISC"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "zod",
-      "version": "3.25.76",
-      "bom-ref": "pkg:npm/zod@3.25.76",
-      "purl": "pkg:npm/zod@3.25.76",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
           }
         }
       ]

@@ -5,6 +5,7 @@
 //   node scripts/mac/brain-proposal-pr.mjs --job <id> [--db <sqlite>]           # dry run (default)
 //   node scripts/mac/brain-proposal-pr.mjs --job <id> --publish                  # push brain/job-<id> + open PR
 //   node scripts/mac/brain-proposal-pr.mjs --list-review [--not-before <ISO>] [--db <sqlite>]
+//     --list-status-json adds count-only status and requires --not-before.
 //   node scripts/mac/brain-proposal-pr.mjs --list-prepare --not-before <ISO> [--db <sqlite>] # private requests only
 //   node scripts/mac/brain-proposal-pr.mjs --self-test
 //   node scripts/mac/brain-proposal-pr.mjs --qualify-scanner --binary <private-binary> --output <new-private-dir> --host-fd <inherited-fd> --parent-pid <parent>
@@ -25,10 +26,11 @@
 // never changes the gates that judge it through this route.
 //
 // Publication screening is separate from full final-head validation and landing.
-// --publish uses ordinary Git hooks/network and the existing authenticated gh.
+// --publish uses ordinary Git hooks/network and the account's existing SSH key. GitLab is the forge: one
+// push publishes the branch and opens its merge request, and the request is read back from Git refs.
 
 import { spawnSync } from "node:child_process";
-import { accessSync, existsSync, symlinkSync, linkSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync, chmodSync, fchmodSync, mkdirSync, lstatSync, readdirSync, openSync, closeSync, fstatSync, fsyncSync, constants, realpathSync } from "node:fs";
+import { accessSync, copyFileSync, existsSync, symlinkSync, linkSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync, chmodSync, fchmodSync, mkdirSync, lstatSync, readdirSync, openSync, closeSync, fstatSync, fsyncSync, constants, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve, isAbsolute, sep } from "node:path";
@@ -45,7 +47,7 @@ const ACCOUNT_HOME = userInfo().homedir;
 const GIT_BINARY = process.platform === "darwin" ? "/Applications/Xcode.app/Contents/Developer/usr/bin/git" : "/usr/bin/git";
 const TOOL_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 const DEFAULT_DB = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "autonomy.sqlite3");
-const DENY = [/^AGENTS\.md$/, /^CLAUDE\.md$/, /^docs\/DECISION_RECORDS\.md$/, /^\.github\//, /^docs\/PURPOSE\.md$/, /^artifacts\/agent-heartbeats\//];
+const DENY = [/^AGENTS\.md$/, /^CLAUDE\.md$/, /^docs\/DECISION_RECORDS\.md$/, /^\.github\//, /^\.gitlab-ci\.yml$/, /^\.gitlab\//, /^docs\/PURPOSE\.md$/, /^artifacts\/agent-heartbeats\//];
 const PRIVATE = /[/\\](?:users|home)[/\\]|[a-z]:[/\\]users[/\\]|(?:\$\{?home\}?|%userprofile%|~)[/\\]|library[/\\]mobile\s+documents|icloud~md~obsidian|SignalGrid-Local-AI|brain-state|brain-worktrees|[/\\]private[/\\]|[/\\]var[/\\]folders[/\\]/i;
 const PRIVATE_MARKUP = /\.obsidian(?:[/\\]|$)|\[\[[^\]\[\r\n]{1,240}\]\]|%%/i;
 // PRIVATE_MARKUP stays whole for every path name, title, body, commit and any file whose type is not
@@ -83,7 +85,8 @@ const EXECUTION_CONTROL = /^(?:\.git(?:attributes|modules|config)?|\.npmrc|\.pnp
 // repository's three web applications, which live under artifacts/. The record folders that share
 // that parent (results, evidence, heartbeats, raised hands) and every other application stay out.
 const NEW_PUBLIC_DIRECTORY = /^(?:(?:docs|src|web|apps|packages|tests?|public|assets)|artifacts\/signalgrid-(?:app|desktop|mobile-pwa)\/src)\//;
-const ORDINARY_PRE_PUSH_SHA = "ab88ceee48a25a9eb79f072e9315093336ab3ccc810e0fbbe2e49690fa5d8b59";
+// Exact pre-push source for ordinary and seeded managed claim updates.
+const ORDINARY_PRE_PUSH_SHA = "141576f81238aed2b3a2743182a718a3fa5d3c94d9f54446c03f00a9e4c7a369";
 const SCANNER_MANIFEST = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "auto-publish-review", "scanner.json");
 const PRIVACY_CLEARANCES = join(dirname(SCANNER_MANIFEST), "clearances");
 const MAX_PRIVACY_TTL_MS = 60 * 60 * 1000;
@@ -98,10 +101,45 @@ let SELF_TEST_SCANNER = null;
 
 class Refusal extends Error {}
 const refuse = (m) => { throw new Refusal(m); };
+// The one publication destination and the only merge-request address this publisher will report.
+export const CANONICAL_REMOTE = "git@gitlab.com:DanFashauer/signalgrid-review-hub.git";
+export const MERGE_REQUEST_BASE = "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/";
+// GitLab opens the merge request from push options. A value cannot hold a line break, so each one is
+// written with the \n escape GitLab documents; text that already holds a backslash is refused, not guessed.
+export function pushOptionValue(text) {
+  if (typeof text !== "string" || !text || /[\\\r\0]/.test(text)) refuse("publication text cannot be carried as a push option");
+  const value = text.replace(/\n/g, "\\n");
+  // Git refuses a push option line near 65 KB, and it would do so after custody is claimed.
+  if (Buffer.byteLength(value) > 60000) refuse("publication text is too long to be carried as a push option");
+  return value;
+}
+// The merge request GitLab opened for this exact commit, from Git refs alone: exactly one
+// refs/merge-requests/<n>/head must point at the published head. None, or more than one, is unknown.
+export function mergeRequestFor(listing, head) {
+  const found = String(listing).split("\n").map((line) => line.trim().split(/\s+/))
+    .filter((parts) => parts.length === 2 && parts[0] === head)
+    .map((parts) => /^refs\/merge-requests\/([1-9][0-9]{0,9})\/head$/.exec(parts[1])?.[1]).filter(Boolean);
+  return found.length === 1 ? MERGE_REQUEST_BASE + found[0] : null;
+}
 // A reason that is safe to name to an operator: only ever built from a literal in this file, never from an
 // underlying system error. Anything that is not one of these is reported without its message.
 class FixedReason extends Error {}
 class FixedRefusal extends Refusal {}
+// What a published merge request says about itself. The commit message and the body are public and are
+// screened and privacy-reviewed like the files, so they carry only what the diff itself supports: the file
+// list and three fixed sentences. No job, branch or replay narration, no lane or role names, no record or
+// classification names: a reviewer of public text has no source for any of those and must refuse them.
+export const PUBLICATION_TEXT_FORBIDDEN = ["Mac lane", "owner's order", "DR-037", "OWNER_RESERVED", "Cloud lane", "DECISION_PATH", "SAFETY_MACHINERY", "Local-brain", "privacy clearance", "replayed"];
+export function publicationCommitMessage(title) { return String(title).split("\n")[0]; }
+export function publicationBody(files) {
+  return [
+    "## Summary", "", `Updates ${files.length} file${files.length === 1 ? "" : "s"}.`, "",
+    "## What changed", "", ...files.map((f) => `- \`${f}\``), "",
+    "## Validation", "", "Not yet validated here; current-head CI and review are required before landing.", "",
+    "## Public-safety note", "", "Contains only the files listed above.", "",
+    "## Remaining risks", "", "Correctness and completeness are not yet reviewed.", "",
+  ].join("\n");
+}
 // The one output schema a stand-in review run is held to: this job, this request, this stage, and the full
 // response shape the brain's reviewer uses. Compared whole; a missing or extra key refuses.
 function standInSchema(job,requestSHA,kind,decision){return {type:'object',properties:{
@@ -112,6 +150,8 @@ function standInSchema(job,requestSHA,kind,decision){return {type:'object',prope
 const reasonSuffix = (e) => (e instanceof FixedReason ? ": " + e.message : "");
 const WITHHELD_UNNAMED = "privacy or source check refused";
 const withheldReason = (e) => (e instanceof FixedRefusal ? e.message : WITHHELD_UNNAMED);
+const LIST_REVIEW_UNEXPECTED = "ERROR: --list-review failed unexpectedly";
+const withheldLine = ([id, why]) => `withheld ${id}: ${why}`;
 
 /** Every git call goes through here; the self-test injects -c overrides via GIT_EXTRA. */
 let GIT_EXTRA = [];
@@ -119,10 +159,10 @@ function gitEnv(extra = {}) {
   // Pass data and ordinary account credentials, not the caller's executable
   // startup/configuration channels (shell functions, Bash/Node preloads, package
   // manager overrides, dynamic-loader controls, Git helpers or proxy routing).
-  // The existing account SSH agent/key and GitHub credentials remain available;
+  // The existing account SSH agent/key remains available;
   // this changes only these child processes, never global configuration.
   const env = {};
-  for (const key of ["SSH_AUTH_SOCK", "SSH_AGENT_PID", "GH_TOKEN", "GITHUB_TOKEN", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "TMPDIR", "TMP", "TEMP", "__CF_USER_TEXT_ENCODING", "SYSTEMROOT", "WINDIR"]) {
+  for (const key of ["SSH_AUTH_SOCK", "SSH_AGENT_PID", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "TMPDIR", "TMP", "TEMP", "__CF_USER_TEXT_ENCODING", "SYSTEMROOT", "WINDIR"]) {
     const value = process.env[key];
     if (typeof value === "string" && !/^\(\)\s*\{/.test(value)) env[key] = value;
   }
@@ -131,12 +171,6 @@ function gitEnv(extra = {}) {
   return { ...env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, ".config"),
     PATH: SELF_TEST_SCANNER?.toolPath ?? TOOL_PATH, ...extra,
     SSH_ASKPASS_REQUIRE: "never", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" };
-}
-function ghEnv() {
-  const env = gitEnv();
-  for (const key of Object.keys(env)) if (key.startsWith("GH_") && key !== "GH_TOKEN") delete env[key];
-  return { ...env, GH_HOST: "github.com", GH_REPO: "github.com/DanFashauer/SignalGrid-Review-Hub",
-    GH_CONFIG_DIR: join(env.HOME, ".config", "gh"), GH_PROMPT_DISABLED: "1" };
 }
 function requireHookDependencies() {
   // The approved hook exits zero when pnpm is missing. Presence of the hook
@@ -212,7 +246,7 @@ export async function listReview(db = DEFAULT_DB, { notBefore, withheld } = {}) 
   const cutoff = notBefore === undefined ? null : timestamp(notBefore);
   const rows = await reviewRows(db);
   // Manual listing is read-only and retains its unbounded historical view.
-  if (cutoff === null) return rows.map((row) => String(row.id));
+  if (cutoff === null) return rows.map((row) => row.id).filter((id) => typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id));
   const eligible = [];
   for (const row of rows) {
     if (!/^[A-Za-z0-9_-]+$/.test(row.id ?? "") || row.cancel_requested !== 0 || !freshSince(row, cutoff)) continue;
@@ -690,6 +724,23 @@ function standInExecutable(path,home) {
   } catch { return false; }
 }
 
+// The recorded Codex command line is fixed, in this order; each -c and --disable value is its own element and the prompt
+// arrives on stdin through the final "-". Only the executable and the two output files vary (each checked by the reader).
+const CODEX_CONFIG=['forced_login_method="chatgpt"','mcp_servers={}','web_search="disabled"','approval_policy="never"',
+  'project_doc_max_bytes=0','include_environment_context=false','skills.bundled.enabled=false','skills.include_instructions=false',
+  'cloud.skills.enabled=false','notify=[]','tools.update_plan.enabled=false','tools.experimental_request_user_input.enabled=false'];
+const CODEX_DISABLED=['stable_environment_tools','shell_tool','unified_exec','shell_snapshot','plugins','apps','hooks','code_mode',
+  'browser_use','computer_use','multi_agent','memories','image_generation','unbounded_connection_retries'];
+function codexExpectedArgv(exe,schemaPath,lastPath){
+  return [exe,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--skip-git-repo-check','--sandbox','read-only',
+    '--output-schema',schemaPath,'--output-last-message',lastPath,'--json',
+    ...CODEX_CONFIG.flatMap(x=>['-c',x]),...CODEX_DISABLED.flatMap(x=>['--disable',x]),'-'];
+}
+// An output file of one stage lives inside that stage's own directory, written as a normalised absolute path.
+function stageOutputPath(p,stage){
+  return typeof p==='string'&&isAbsolute(p)&&resolve(p)===p&&p.startsWith(stage+sep)&&p.length>stage.length+1;
+}
+
 function readContainedClearance(job,{root,publisherRef,validateContent,verifySource,now=Date.now()}) {
   need(typeof job==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(job)&&typeof validateContent==='function'&&typeof verifySource==='function',
        'Contained reader needs exact job, content validator and current source check');
@@ -761,7 +812,14 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
          equal(invocation.inherited_host,{device:host.dev,inode:host.ino}), 'Actual Native execution is incomplete or changed');
     const argv=invocation.argv;let data;
     if(system==='codex'){
-    need(Array.isArray(argv)&&realpathSync(argv[0])===realpathSync(profile.cli)&&argv[1]==='exec','Selected Native executable differs');
+    need(Array.isArray(argv)&&argv.every(x=>typeof x==='string')&&realpathSync(argv[0])===realpathSync(profile.cli)&&argv[1]==='exec','Selected Native executable differs');
+    // Whole-array equality: nothing may be added, removed, reordered or respelled; only the two output files vary.
+    const schemaAt=argv.indexOf('--output-schema'),lastAt=argv.indexOf('--output-last-message');
+    need(schemaAt>0&&lastAt>0&&stageOutputPath(argv[schemaAt+1],stage)&&stageOutputPath(argv[lastAt+1],stage)&&argv[schemaAt+1]!==argv[lastAt+1],
+         'Native output files are outside the stage');
+    const canonicalArgv=codexExpectedArgv(argv[0],argv[schemaAt+1],argv[lastAt+1]);
+    need(argv.length===canonicalArgv.length&&canonicalArgv.every((x,i)=>typeof argv[i]==='string'&&argv[i]===x),
+         'Ambient Native capability was not disabled');
     for(const flag of ['--ignore-user-config','--ignore-rules','--ephemeral','project_doc_max_bytes=0','include_environment_context=false',
       'skills.bundled.enabled=false','skills.include_instructions=false','cloud.skills.enabled=false','notify=[]',
       'tools.update_plan.enabled=false','tools.experimental_request_user_input.enabled=false'])need(argv.includes(flag),'Ambient Native capability was not disabled');
@@ -786,7 +844,10 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
     need(schemas.length===1&&equal(schema,standInSchema(job,requestSHA,kind,decision)),'Stand-in output schema names another review');
     const framing=argv.filter((x,i)=>i>0&&argv[i-1]==='--system-prompt'),userText=new TextDecoder('utf-8',{fatal:true}).decode(stdin.raw);
     // The admission binds system prompt + wrapper + data; the stand-in receives the first two as its system prompt.
-    need(framing.length===1&&framing[0].endsWith(WRAPPER.trimEnd())&&digest(framing[0]+'\n\n'+userText)===admission.prompt_sha256,'Stand-in input framing differs');
+    // Same rule as the native path above: the wrapper occurs exactly once, and that one occurrence is the end of the framing.
+    const wrapped=WRAPPER.trimEnd(),wrappedAt=framing.length===1?framing[0].indexOf(wrapped):-1;
+    need(framing.length===1&&wrappedAt>=0&&wrappedAt===framing[0].length-wrapped.length&&framing[0].indexOf(wrapped,wrappedAt+wrapped.length)===-1&&
+         digest(framing[0]+'\n\n'+userText)===admission.prompt_sha256,'Stand-in input framing differs');
     // The whole recorded command line is fixed; only the executable, the bound schema and the admitted framing vary.
     const expected=[argv[0],'-p','--output-format','json','--json-schema',schemas[0],'--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
       '--safe-mode','--setting-sources','','--no-session-persistence','--no-chrome','--disable-slash-commands','--permission-prompts','none',
@@ -951,7 +1012,7 @@ function scannerConfiguration() {
 
 function safePath(file) {
   if (typeof file !== "string" || !file.length) return false;
-  return [file, privacyText(file)].every((name) => !name.startsWith("/") && !/[\x00-\x1f\x7f\\]/.test(name) && !name.split("/").some((p) => p === "" || p === ".." || p === "." || SCAN_CONTROL.test(p) || PRIVATE_DIRECTORY.test(p) || EXECUTION_CONTROL.test(p)) && !PRIVATE.test(name) && !PRIVATE_MARKUP.test(name));
+  return [file, privacyText(file)].every((name) => !name.startsWith("/") && !/[\x00-\x1f\x7f\\`]/.test(name) && !name.split("/").some((p) => p === "" || p === ".." || p === "." || SCAN_CONTROL.test(p) || PRIVATE_DIRECTORY.test(p) || EXECUTION_CONTROL.test(p)) && !PRIVATE.test(name) && !PRIVATE_MARKUP.test(name));
 }
 
 function ordinaryHooks(wt, repo) {
@@ -961,7 +1022,7 @@ function ordinaryHooks(wt, repo) {
   // --all includes inherited pushurls and the fallback URL list. Requiring one
   // exact destination also avoids publishing the same attempt multiple times.
   for (const args of [["remote", "get-url", "--all", "origin"], ["remote", "get-url", "--push", "--all", "origin"]]) {
-    if (gitOk(repo, args).trim() !== "git@github.com:DanFashauer/SignalGrid-Review-Hub.git") refuse("publication remote is not the existing canonical SSH repository");
+    if (gitOk(repo, args).trim() !== CANONICAL_REMOTE) refuse("publication remote is not the existing canonical SSH repository");
   }
   const hook = gitOk(wt, ["config", "--get", "core.hooksPath"]).trim();
   const common = gitOk(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
@@ -1196,22 +1257,12 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
       // reviewed object so author/time/body bytes cannot change after approval.
       gitOk(wt, ["reset", "--hard", approved.head]);
     } else {
-      gitOk(wt, [...ordinaryHooks(wt, repo), "commit", "-q", "-m", `${prTitle}\n\nLocal-brain build job ${job}, published by the Mac lane on the owner's order.`]);
+      gitOk(wt, [...ordinaryHooks(wt, repo), "commit", "-q", "-m", publicationCommitMessage(prTitle)]);
     }
     const publishedHead = gitOk(wt, ["rev-parse", "HEAD"]).trim();
     const publishedTree = gitOk(wt, ["rev-parse", "HEAD^{tree}"]).trim();
-    const body = [
-      "## Summary", "",
-      `Local-brain build job \`${job}\`.`, "",
-      `The patch was replayed with \`git apply --3way --index\` onto \`${replayBase}\` from \`origin/${BASE}\`.`,
-      `Published branch: \`${branch}\` at \`${publishedHead}\` (tree \`${publishedTree}\`).`, "",
-      "## What changed", "", ...files.map((f) => `- \`${f}\``), "",
-      "## Validation", "",
-      "This publisher did not run full validation or independently verify worker completion claims. Worker-result text is not exported as evidence.", "",
-      "Full applicable local validation, current-head required CI and independent Codex and Claude reviews remain required. Cloud lane: inspect this exact head and land only under the current owner requirements and DR-037, or return findings on this PR.", "",
-      "## Public-safety note", "", "The route refused any file classified OWNER_RESERVED, DECISION_PATH or SAFETY_MACHINERY, and governance/heartbeat deny-list paths. A separate frozen source/privacy clearance bound to this exact job, publisher and artifact is required before push. Credential screening is not that clearance; private review evidence is not exported.", "",
-      "## Remaining risks", "", "Successful replay and publication do not establish task completeness, passing gates, review acceptance or landing clearance. Findings and final-head validation remain to be resolved.", "",
-    ].join("\n");
+    const body = publicationBody(files);
+    pushOptionValue(prTitle); pushOptionValue(body); // Refuse unpublishable text now, before a review is prepared.
     const artifact = committedExport(wt, replayBase, files, prTitle, body);
     if (artifact.head !== publishedHead || artifact.tree !== publishedTree) refuse("committed publication identity changed before screening");
     scanPublication(artifact);
@@ -1230,15 +1281,21 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
     }
 
     if (requirePrivacyClearance(privacyRequest).sha256 !== privacy.sha256) refuse("privacy clearance changed before push");
-    gitOk(wt, [...ordinaryHooks(wt, repo), "push", "-q", "origin", `${publishedHead}:refs/heads/${branch}`]);
+    gitOk(wt, [...ordinaryHooks(wt, repo), "push", "-q",
+      "-o", "merge_request.create", "-o", `merge_request.target=${BASE}`,
+      "-o", `merge_request.title=${pushOptionValue(prTitle)}`, "-o", `merge_request.description=${pushOptionValue(body)}`,
+      "origin", `${publishedHead}:refs/heads/${branch}`]);
     const actualRemote = gitOk(repo, ["ls-remote", "origin", `refs/heads/${branch}`]).trim().split(/\s+/);
     if (actualRemote.length !== 2 || actualRemote[0] !== publishedHead || actualRemote[1] !== `refs/heads/${branch}`) refuse("pushed branch identity is unknown; exact readback required, no replay");
-    const bf = join(scratch, "body.md");
-    writeFileSync(bf, body);
-    const gh = spawnSync("gh", ["pr", "create", "--repo", "github.com/DanFashauer/SignalGrid-Review-Hub", "--base", BASE, "--head", branch, "--title", prTitle, "--body-file", bf], { cwd: repo, encoding: "utf8", env: ghEnv(), timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1 << 20 });
-    if (gh.status !== 0) throw new Error(`pushed ${branch}, but gh pr create failed: ${(gh.stderr || gh.error?.message || "").trim()}`);
-    const prUrl = gh.stdout.trim();
-    if (!/^https:\/\/github\.com\/DanFashauer\/SignalGrid-Review-Hub\/pull\/[1-9][0-9]*$/.test(prUrl)) refuse("created PR URL is outside the canonical repository; exact readback required, no replay");
+    // The request ref can trail the push, and one read can fail in transit. Read for about a minute;
+    // a failed read counts as "not yet". Never push again.
+    let prUrl = null;
+    for (let attempt = 0; attempt < 20 && !prUrl; attempt++) {
+      if (attempt) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+      const listing = git(repo, ["ls-remote", "origin", "refs/merge-requests/*/head"]);
+      if (listing.ok) prUrl = mergeRequestFor(listing.out, publishedHead);
+    }
+    if (!prUrl) refuse("pushed branch has no single merge request; exact readback required, no replay");
     const facts = { format: "signalgrid-publication-facts/v1", job, branch, base: BASE, replayBase, publishedHead, publishedTree, files: artifact.files, pushed: true, prUrl };
     log(prUrl);
     log(FACTS_MARKER + JSON.stringify(facts));
@@ -1330,12 +1387,16 @@ function fixture(system = 'codex') {
     const stdoutRef=write(join(execution,'stdout.raw'),stdout,0o600), stderrRef=write(join(execution,'stderr.raw'),'',0o600);
     const argv=system!=='codex' ? [standIn.path,'-p','--output-format','json','--json-schema',JSON.stringify(standInSchema(job,digest(request),kind,decision)),'--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
       '--safe-mode','--setting-sources','','--no-session-persistence','--no-chrome','--disable-slash-commands','--permission-prompts','none',
-      '--permission-mode','dontAsk','--max-turns','1','--system-prompt',framing] : [cliRef.path,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--sandbox','read-only',
+      '--permission-mode','dontAsk','--max-turns','1','--system-prompt',framing] : [cliRef.path,'exec','--ignore-user-config','--ignore-rules','--ephemeral','--skip-git-repo-check','--sandbox','read-only',
+      '--output-schema',join(execution,'output-schema.json'),'--output-last-message',join(execution,'last-message.txt'),'--json',
+      '-c','forced_login_method="chatgpt"','-c','mcp_servers={}','-c','web_search="disabled"','-c','approval_policy="never"',
       '-c','project_doc_max_bytes=0','-c','include_environment_context=false','-c','skills.bundled.enabled=false',
       '-c','skills.include_instructions=false','-c','cloud.skills.enabled=false','-c','notify=[]',
       '-c','tools.update_plan.enabled=false','-c','tools.experimental_request_user_input.enabled=false',
-      '--disable','stable_environment_tools','--disable','shell_tool','--disable','unified_exec',
-      '--disable','plugins','--disable','hooks','--disable','apps','--disable','memories','--disable','multi_agent'];
+      '--disable','stable_environment_tools','--disable','shell_tool','--disable','unified_exec','--disable','shell_snapshot',
+      '--disable','plugins','--disable','apps','--disable','hooks','--disable','code_mode','--disable','browser_use',
+      '--disable','computer_use','--disable','multi_agent','--disable','memories','--disable','image_generation',
+      '--disable','unbounded_connection_retries','-'];
     invocations[kind]={argv,once_only:true,stdin_sha256:inputRef.sha256,inherited_host:{device:hs.dev,inode:hs.ino}};
     write(join(execution,'invocation.json'),invocations[kind],0o600);
     write(join(execution,'terminal.json'),{pid:12345,returncode:0,normal_original_wait_closed:true,child_wait_closed:true,
@@ -1465,6 +1526,23 @@ refusedCase('a stand-in executable outside the installed version directory is re
 refusedCase('a stand-in system prompt that is not the admitted framing is refused',f=>{
   const argv=f.invocations.source_review.argv;argv[argv.indexOf('--system-prompt')+1]='Other instructions'+WRAPPER.trimEnd();reinvoke(f,'source_review');
 },/^Stand-in input framing differs$/,'claude');
+// A second wrapper must refuse even when the admitted prompt hash is rebound to the doctored framing,
+// so the refusal can only come from the framing rule and never from the hash.
+const reframe=(f,framing)=>{
+  const argv=f.invocations.source_review.argv;argv[argv.indexOf('--system-prompt')+1]=framing;reinvoke(f,'source_review');
+  const userText=fs.readFileSync(join(f.attempt,'source_review/native/execution/stdin.raw'),'utf8');
+  f.packet.admissions.source_review.prompt_sha256=sha(framing+'\n\n'+userText);redispatch(f,'source_review');f.save();
+};
+refusedCase('a stand-in framing with a second trimmed wrapper is refused even with the admitted hash rebound',f=>{
+  reframe(f,'Synthetic fixed privacy instructions'+WRAPPER.trimEnd()+' Hostile text.'+WRAPPER.trimEnd());
+},/^Stand-in input framing differs$/,'claude');
+refusedCase('a stand-in framing with a second full wrapper is refused even with the admitted hash rebound',f=>{
+  reframe(f,'Synthetic fixed privacy instructions'+WRAPPER+'Hostile text.'+WRAPPER.trimEnd());
+},/^Stand-in input framing differs$/,'claude');
+checkCase('a rebound admitted hash alone does not move the stand-in framing rule',f=>{
+  assert.deepEqual(f.read().value.request,f.request);
+  reframe(f,'Synthetic fixed privacy instructions'+WRAPPER.trimEnd());assert.deepEqual(f.read().value.request,f.request);
+},'claude');
 refusedCase('a stand-in transcript with a denied permission or a subagent is refused',f=>{
   const p=join(f.attempt,'source_review/native/execution'),out=JSON.parse(fs.readFileSync(join(p,'stdout.raw'),'utf8'));
   out.subagent_stats.spawned=1;const ref=f.write(join(p,'stdout.raw'),JSON.stringify(out)+'\n',0o600);
@@ -1506,6 +1584,39 @@ refusedCase('a stand-in run with a non-string argument is refused',f=>{
 refusedCase('a stand-in run with a --flag=value spelling of a required flag is refused',f=>{
   const a=f.invocations.source_review.argv,i=a.indexOf('--max-turns');a.splice(i,2,'--max-turns=1');reinvoke(f,'source_review');
 },ARGV_REFUSAL,'claude');
+// --- the recorded Codex command line is one exact array (#2727 item 1) ---
+checkCase('the real-shape Codex command line has exactly 66 elements and is accepted',f=>{
+  assert.equal(f.invocations.source_review.argv.length,66);assert.equal(f.invocations.artifact_review.argv.length,66);
+  assert.deepEqual(f.read().value.request,f.request);});
+const CODEX_ARGV_REFUSAL=/^(Ambient Native capability was not disabled|Selected Native executable differs|Native output files are outside the stage)$/;
+const codexEdit=(label,edit)=>refusedCase('a Codex run with '+label+' is refused',f=>{
+  for(const kind of ['source_review','artifact_review']){edit(f.invocations[kind].argv);reinvoke(f,kind);}},CODEX_ARGV_REFUSAL);
+for(const [label,extra] of [['a second --sandbox danger-full-access',['--sandbox','danger-full-access']],
+    ['--dangerously-bypass-approvals-and-sandbox',['--dangerously-bypass-approvals-and-sandbox']],
+    ['-c approval_policy="on-request"',['-c','approval_policy="on-request"']],['-c mcp_servers={"x":{}}',['-c','mcp_servers={"x":{}}']],
+    ['--enable shell_tool',['--enable','shell_tool']],['--full-auto',['--full-auto']],['-m other',['-m','other']],
+    ['--add-dir /',['--add-dir','/']],['an extra positional',['extra']]]) {
+  codexEdit('an appended '+label,a=>{a.push(...extra);});
+  codexEdit('an inserted '+label+' before the stdin marker',a=>{a.splice(a.length-1,0,...extra);});
+  codexEdit('an inserted '+label+' mid-array',a=>{a.splice(20,0,...extra);});
+}
+codexEdit('a removed --disable shell_tool pair',a=>{a.splice(a.indexOf('shell_tool')-1,2);});
+codexEdit('a reordered --disable pair',a=>{const i=a.indexOf('shell_tool'),j=a.indexOf('unified_exec');[a[i],a[j]]=[a[j],a[i]];});
+codexEdit('two reordered flags',a=>{[a[2],a[3]]=[a[3],a[2]];});
+codexEdit('the --sandbox=read-only spelling',a=>{a.splice(a.indexOf('--sandbox'),2,'--sandbox=read-only');});
+codexEdit('a non-string element',a=>{a[a.indexOf('--disable')+1]=1;});
+codexEdit('a non-string last element',a=>{a[a.length-1]=null;});
+codexEdit('the stdin marker not last',a=>{a.splice(a.length-1,1);a.splice(a.length-2,0,'-');});
+codexEdit('the stdin marker missing',a=>{a.pop();});
+codexEdit('the sandbox value changed',a=>{a[a.indexOf('--sandbox')+1]='danger-full-access';});
+codexEdit('an output schema outside the stage',a=>{a[a.indexOf('--output-schema')+1]='/tmp/elsewhere.json';});
+codexEdit('a relative output file',a=>{a[a.indexOf('--output-last-message')+1]='last-message.txt';});
+codexEdit('an output file that climbs out of the stage',a=>{a[a.indexOf('--output-last-message')+1]=a[a.indexOf('--output-last-message')+1].replace('/native/execution/','/native/execution/../../../');});
+codexEdit('both outputs written to one file',a=>{a[a.indexOf('--output-last-message')+1]=a[a.indexOf('--output-schema')+1];});
+for(const [label,find,suffix] of [['read-only value','read-only','-x'],['--json flag','--json','l'],['--ephemeral flag','--ephemeral','=1'],
+    ['-c value','notify=[]','x'],['--disable value','shell_tool','2'],['stdin marker','-','x'],['exec subcommand','exec','x']])
+  codexEdit('a suffixed '+label,a=>{const i=a.lastIndexOf(find);a[i]+=suffix;});
+codexEdit('a second --output-schema',a=>{a.splice(a.length-1,0,'--output-schema',a[a.indexOf('--output-schema')+1]);});
 for(const [name,edit] of [['an extra property',s=>{s.properties.extra={enum:['x']};}],['a required list',s=>{s.required=['job'];}],
     ['a changed type',s=>{s.type='array';}],['additionalProperties changed',s=>{s.additionalProperties=true;}],
     ['an extra decision value',s=>{s.properties.decision.enum.push('allow');}],['a loosened property',s=>{s.properties.job={type:'string'};}]])
@@ -1976,6 +2087,7 @@ process.exit(finding ? 2 : 0);
     }
     const origin = join(root, "origin.git"), repo = join(root, "repo"), seed = join(root, "seed");
     scratchGitOk(root, ["init", "-q", "--bare", origin]);
+    scratchGitOk(origin, ["config", "receive.advertisePushOptions", "true"]); // GitLab accepts push options; so does the fixture.
     scratchGitOk(root, ["init", "-q", "-b", BASE, seed]);
     mkdirSync(join(seed, "docs"));
     writeFileSync(join(seed, "docs/x.md"), "one\ntwo\nthree\n");
@@ -2292,7 +2404,7 @@ process.exit(finding ? 2 : 0);
     mkdirSync(join(canonical, ".githooks"));
     writeFileSync(join(canonical, ".githooks/pre-push"), readFileSync(join(REPO, ".githooks/pre-push")), { mode: 0o700 });
     scratchGitOk(canonical, ["config", "core.hooksPath", join(canonical, ".githooks")]);
-    scratchGitOk(canonical, ["remote", "set-url", "origin", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
+    scratchGitOk(canonical, ["remote", "set-url", "origin", CANONICAL_REMOTE]);
     mkdirSync(sshHome, { mode: 0o700 });
     writeFileSync(sshProgram, `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(sshMarker)}, "executed"); process.exit(1);\n`, { mode: 0o500 });
     writeFileSync(join(sshHome, ".gitconfig"), `[core]\n  sshCommand = ${JSON.stringify(sshProgram)}\n`);
@@ -2322,8 +2434,9 @@ process.exit(finding ? 2 : 0);
     writeFileSync(startup, `printf executed > ${quote(bashMarker)}\npnpm() { return 0; }\n`, { mode: 0o400 });
     const hookLog = join(root, "approved-hook.log"), probeHook = join(root, "approved-hook-private-log");
     const hookBytes = readFileSync(join(REPO, ".githooks/pre-push")), hookText = hookBytes.toString("utf8");
-    if (digest(hookBytes) !== ORDINARY_PRE_PUSH_SHA || (hookText.match(/\/tmp\/sg-prepush[.]log/g) ?? []).length !== 2) throw new Error("Approved-hook fixture source differs");
-    writeFileSync(probeHook, hookText.replaceAll("/tmp/sg-prepush.log", quote(hookLog)), { flag: "wx", mode: 0o500 });
+    const logAssignment = /^lockfile_log=\/tmp\/sg-prepush[.]log$/gm;
+    if (digest(hookBytes) !== ORDINARY_PRE_PUSH_SHA || [...hookText.matchAll(logAssignment)].length !== 1) throw new Error("Approved-hook fixture source differs");
+    writeFileSync(probeHook, hookText.replace(logAssignment, () => `lockfile_log=${quote(hookLog)}`), { flag: "wx", mode: 0o500 });
     const shellKeys = ["BASH_ENV", "ENV", "BASH_FUNC_pnpm%%"], priorShell = Object.fromEntries(shellKeys.map(k => [k, process.env[k]]));
     const hookProbe = () => spawnSync("/bin/bash", [probeHook], { cwd: canonical, env: gitEnv(), encoding: "utf8", timeout: 30000 });
     try {
@@ -2359,22 +2472,22 @@ process.exit(finding ? 2 : 0);
         try { ordinaryHooks(canonical, canonical); return false; }
         catch (e) { if (!(e instanceof Refusal)) throw e; return true; }
       };
-      scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
+      scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", CANONICAL_REMOTE]);
       scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", "ssh://synthetic.invalid/other/project.git"]);
       check("(security) every configured push URL must be canonical", refusedOrigin());
       scratchGitOk(canonical, ["config", "--unset-all", "remote.origin.pushurl"]);
       scratchGitOk(canonical, ["config", "--add", "remote.origin.url", "ssh://synthetic.invalid/other/project.git"]);
       check("(security) fallback push URL inventory cannot hide a second destination", refusedOrigin());
       scratchGitOk(canonical, ["config", "--unset-all", "remote.origin.url"]);
-      scratchGitOk(canonical, ["config", "remote.origin.url", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
-      GIT_EXTRA = ["-c", "remote.origin.pushurl=git@github.com:DanFashauer/SignalGrid-Review-Hub.git", "-c", "remote.origin.pushurl=ssh://synthetic.invalid/other/project.git"];
+      scratchGitOk(canonical, ["config", "remote.origin.url", CANONICAL_REMOTE]);
+      GIT_EXTRA = ["-c", "remote.origin.pushurl=" + CANONICAL_REMOTE, "-c", "remote.origin.pushurl=ssh://synthetic.invalid/other/project.git"];
       check("(security) inherited effective push URLs cannot add a foreign destination", refusedOrigin());
       GIT_EXTRA = [];
       const altered = brain("altered-approved-hook-fixture", () => {});
       mkdirSync(join(altered, ".githooks"));
       writeFileSync(join(altered, ".githooks/pre-push"), Buffer.concat([hookBytes, Buffer.from("\n# Synthetic altered hook.\n")]), { flag: "wx", mode: 0o700 });
       scratchGitOk(altered, ["config", "core.hooksPath", join(altered, ".githooks")]);
-      scratchGitOk(altered, ["remote", "set-url", "origin", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
+      scratchGitOk(altered, ["remote", "set-url", "origin", CANONICAL_REMOTE]);
       let alteredRefused = false;
       try { ordinaryHooks(altered, altered); }
       catch (e) { if (!(e instanceof Refusal)) throw e; alteredRefused = e.message === "ordinary pre-push hook source changed"; }
@@ -2507,24 +2620,21 @@ fs.unlinkSync("synthetic-history-secret.txt"); git("add","-u","--","synthetic-hi
       const lr = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--list-review", "--not-before", "2026-11-06T16:40:00Z", "--db", db], { encoding: "utf8", timeout: 30000 });
       check("(list-review) stderr names a job and a reason but never a path", lr.status === 0 && lr.stderr.includes("withheld ") && !lr.stderr.includes(root) && !lr.stderr.includes(tmpdir()) && !/(?:^|[\s'"(])(?:\/|~\/|\.\.?\/)[^\s]*\//.test(lr.stderr.replace(/withheld [A-Za-z0-9_-]+: /g, "")));
     }
-    // (6) publish with a stubbed gh
-    const bin = join(root, "bin"), ghLog = join(root, "gh.log"), ghBody = join(root, "actual-gh-body.md"), ghContext = join(root, "gh-context.json"), ghReply = join(root, "gh-reply.txt");
+    // (6) publish against a stubbed forge: the fixture remote records the push options it was sent and,
+    // like GitLab, opens one merge-request ref for a brain branch pushed with merge_request.create.
+    const bin = join(root, "bin"), forgeLog = join(root, "forge.log");
     mkdirSync(bin);
-    writeFileSync(ghReply, "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/999999\n");
-    writeFileSync(join(bin, "gh"), `#!${process.execPath}
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(ghLog)}, args.join(" ") + "\\n");
-fs.writeFileSync(${JSON.stringify(ghContext)}, JSON.stringify(Object.fromEntries(["GH_HOST","GH_REPO","GH_CONFIG_DIR"].map(k=>[k,process.env[k]??null]))));
-const at = args.indexOf("--body-file");
-if (at < 0 || !args[at + 1]) process.exit(2);
-fs.copyFileSync(args[at + 1], ${JSON.stringify(ghBody)});
-console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
-`);
-    chmodSync(join(bin, "gh"), 0o755);
+    const forgeHook = `#!${process.execPath}
+const fs = require("node:fs"), cp = require("node:child_process");
+const opts = []; for (let i = 0; i < Number(process.env.GIT_PUSH_OPTION_COUNT || 0); i++) opts.push(process.env["GIT_PUSH_OPTION_" + i]);
+const lines = fs.readFileSync(0, "utf8").trim().split("\\n").filter(Boolean);
+const seen = fs.existsSync(${JSON.stringify(forgeLog)}) ? fs.readFileSync(${JSON.stringify(forgeLog)}, "utf8").trim().split("\\n").filter(Boolean).length : 0;
+fs.appendFileSync(${JSON.stringify(forgeLog)}, JSON.stringify({ opts, lines }) + "\\n");
+if (!opts.includes("merge_request.create")) process.exit(0);
+for (const line of lines) { const [, sha, ref] = line.split(" "); if (ref.startsWith("refs/heads/brain/job-")) cp.execFileSync(${JSON.stringify(GIT_BINARY)}, ["update-ref", "refs/merge-requests/" + (901 + seen) + "/head", sha]); }
+`;
     process.env.PATH = `${bin}:${process.env.PATH}`;
     scannerFixture.toolPath = bin + ":" + trustedHookBin + ":" + TOOL_PATH; // Fixture only; production has no override.
-    const ghCalls = () => (existsSync(ghLog) ? readFileSync(ghLog, "utf8").trim().split("\n").filter(Boolean) : []);
     // Exercise an ordinary pre-push hook against the bare fixture remote. Like
     // the repository's pnpm hook, it can load a root package-manager control.
     const publishHooks = join(root, "ordinary-publish-hooks");
@@ -2533,35 +2643,31 @@ console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
     writeFileSync(join(publishHooks, "pre-push"), `#!${process.execPath}\n` +
       `const fs=require("node:fs"); fs.appendFileSync(${JSON.stringify(hookMarker)},"hook\\n"); if(fs.existsSync(".pnpmfile.cjs")) require(process.cwd()+"/.pnpmfile.cjs");\n`);
     chmodSync(join(publishHooks, "pre-push"), 0o500);
+    writeFileSync(join(origin, "hooks", "post-receive"), forgeHook, { mode: 0o500 }); // The receiving repository runs its own hooks.
+    const forgeCalls = () => (existsSync(forgeLog) ? readFileSync(forgeLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
     const fixtureHookGit = GIT_EXTRA;
     GIT_EXTRA = [...GIT_EXTRA, "-c", `core.hooksPath=${publishHooks}`];
     process.env.SYNTHETIC_CONFIG_MARKER = configMarker;
     await refused("(security) worker package configuration refused before ordinary hook", { job: "jconfig", db, repo, publish: true }, "unsafe publication path");
     check("(security) worker configuration never executed", !existsSync(configMarker));
     check("(security) refused package configuration has no remote branch", scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jconfig"]) === "");
-    const routedKeys = ["GH_HOST", "GH_REPO", "GH_CONFIG_DIR"], priorRouting = Object.fromEntries(routedKeys.map(k=>[k,process.env[k]]));
-    let r6;
-    try {
-      process.env.GH_HOST = "synthetic-enterprise.invalid";
-      process.env.GH_REPO = "synthetic-enterprise.invalid/other/project";
-      process.env.GH_CONFIG_DIR = join(root, "caller-gh-config");
-      r6 = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
-    } finally { for (const key of routedKeys) if (priorRouting[key] === undefined) delete process.env[key]; else process.env[key] = priorRouting[key]; }
-    const routed = JSON.parse(readFileSync(ghContext, "utf8"));
-    check("(security) gh create is bound to the canonical repository and trusted configuration", ghCalls()[0]?.includes("--repo github.com/DanFashauer/SignalGrid-Review-Hub") && routed.GH_HOST === "github.com" && routed.GH_REPO === "github.com/DanFashauer/SignalGrid-Review-Hub" && routed.GH_CONFIG_DIR === join(trustedGitHome, ".config", "gh"));
+    const r6 = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
+    const sent = forgeCalls()[0]?.opts ?? [];
+    check("(security) the one push opens the merge request against the base and nothing else", forgeCalls().length === 1 && sent.includes("merge_request.create") && sent.includes(`merge_request.target=${BASE}`) && sent.length === 4 && forgeCalls()[0].lines.length === 1 && forgeCalls()[0].lines[0].endsWith(" refs/heads/brain/job-jdocs"));
+    check("(6) the reported merge request is the one the remote opened for the published head", r6.prUrl === MERGE_REQUEST_BASE + "901" && scratchGitOk(repo, ["ls-remote", "origin", "refs/merge-requests/901/head"]).split(/\s+/)[0] === r6.publishedHead);
     check("(security) legitimate public publish retained ordinary pre-push hook", existsSync(hookMarker));
     GIT_EXTRA = fixtureHookGit;
     delete process.env.SYNTHETIC_CONFIG_MARKER;
-    const calls = ghCalls();
     check("(6) fresh publish pushed brain/job-jdocs", r6.pushed && scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jdocs"]).split(/\s+/)[0] === r6.publishedHead);
     check("(privacy) reviewed local-only public fixture publishes the exact reviewed object", r6.pushed && r6.publishedHead === r1.publishedHead);
-    check("(6) gh called once with --base SignalGrid_Alpha", calls.length === 1 && calls[0].includes(`--base ${BASE}`) && calls[0].includes("--head brain/job-jdocs"));
-    const publishedBody = readFileSync(ghBody, "utf8");
+    const optionText = (name) => (sent.find((o) => o.startsWith(name + "=")) ?? "").slice(name.length + 1).replace(/\\n/g, "\n");
+    const publishedBody = optionText("merge_request.description");
+    check("(6) title and body travel whole as push options", optionText("merge_request.title") === r1.publicationMetadata.title && publishedBody === r1.publicationMetadata.body);
     const publishedCommit = scratchGitOk(origin, ["show", "-s", "--format=%B", "refs/heads/brain/job-jdocs"]);
     check("(auto) raw unverified finish is not public evidence", !publishedBody.includes(unverifiedFinish) && !publishedCommit.includes(unverifiedFinish));
     check("(auto) no invented Claude attribution", !/Generated with.*Claude Code|claude[.]com[/]claude-code/i.test(publishedBody) && !/^Co-Authored-By: Claude /mi.test(publishedCommit));
     const r6b = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
-    check("(6) existing remote branch: exit clean, nothing pushed, gh not called again", !r6b.pushed && ghCalls().length === 1);
+    check("(6) existing remote branch: exit clean, nothing pushed, no second merge request", !r6b.pushed && forgeCalls().length === 1);
     for (const id of ["junreviewed", "jprivateorigin"]) {
       let blocked = false;
       try { await run({ job: id, db, repo, publish: true, log: quiet }); }
@@ -2584,12 +2690,77 @@ console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
           ["clearance does not match the current job or publisher", "job worktree is missing", "worktree owner differs from the cleared worker",
            "worktree head differs from the cleared head", "worktree patch differs from the cleared patch"].includes(why))));
     }
+    {
+      // One job per withhold branch, each holding an otherwise valid clearance for a job that is fresh, so the single
+      // mismatch it carries is the only reason it can be withheld. jwok has none and must be listed.
+      const db2 = join(root, "list-review-withhold.sqlite3"), cut = "2026-11-06T16:40:00Z", gone = join(root, "w-list-review-gone");
+      copyFileSync(db, db2);
+      const ids = { digest: "jwdigest", missing: "jwmissing", uid: "jwuid", head: "jwhead", patch: "jwpatch", ok: "jwok" };
+      const insert = Object.values(ids).map((id) => `INSERT INTO autonomy_jobs (id,kind,status,repo,worktree,title,result,updated_at,created_at,cancel_requested) VALUES ('${id}','build','review','SignalGrid-Review-Hub','${id === ids.missing ? gone : wDocs}','title ${id}','"result"','2026-11-06T17:00:00Z','2026-11-06T16:41:00Z',0);`);
+      const sql = ["DELETE FROM autonomy_jobs;", ...insert].join("\n");
+      if (isBuiltin("node:sqlite")) { const { DatabaseSync } = await import("node:sqlite"); const d = new DatabaseSync(db2); try { d.exec(sql); } finally { d.close(); } }
+      else { const w = spawnSync("/usr/bin/sqlite3", [db2], { input: sql, encoding: "utf8" }); if (w.status !== 0) throw new Error("synthetic withhold fixture failed"); }
+      const goodHead = sourceGitBytes(wDocs, ["rev-parse", "HEAD"]).toString("utf8").trim();
+      const goodPatch = digest(Buffer.from(worktreePatch(wDocs).patch));
+      for (const id of Object.values(ids)) {
+        const request = { ...r1.privacyRequest, job: id, job_sha256: valueDigest(await readJob(db2, id)), publisher_sha256: publisherDigest(),
+          worker_uid: worktreeOwner(id === ids.missing ? root : wDocs), worker_head: goodHead, patch_sha256: goodPatch };
+        if (id === ids.digest) request.job_sha256 = "0".repeat(64);
+        if (id === ids.uid) request.worker_uid = request.worker_uid + 1;
+        if (id === ids.head) request.worker_head = "0".repeat(40);
+        if (id === ids.patch) request.patch_sha256 = "0".repeat(64);
+        grantFixturePrivacy(id, request);
+      }
+      const held2 = [];
+      const listed2 = await listReview(db2, { notBefore: cut, withheld: held2 });
+      check("(list-review) the one job with a fully matching clearance is listed, so each withhold below is its own mismatch", JSON.stringify(listed2) === JSON.stringify([ids.ok]));
+      const lines = held2.map(withheldLine);
+      for (const [name, id, literal] of [
+        ["job digest", ids.digest, "clearance does not match the current job or publisher"],
+        ["worktree missing", ids.missing, "job worktree is missing"],
+        ["worktree uid", ids.uid, "worktree owner differs from the cleared worker"],
+        ["worktree head", ids.head, "worktree head differs from the cleared head"],
+        ["worktree patch", ids.patch, "worktree patch differs from the cleared patch"],
+      ]) {
+        const mine = held2.filter(([held]) => held === id), line = lines.filter((l) => l.startsWith(`withheld ${id}: `));
+        check(`(list-review) ${name} mismatch is withheld with exactly its fixed literal and no path`,
+          mine.length === 1 && mine[0][1] === literal && line.length === 1 && line[0] === `withheld ${id}: ${literal}` &&
+          !line[0].includes(root) && !line[0].includes(tmpdir()));
+      }
+      check("(list-review) nothing else is withheld from the fixture", held2.length === 5);
+      // A listing that fails for a reason that is not a refusal prints one fixed line, never the underlying text or path.
+      const notDb = join(root, "list-review-not-a-database-CANARY.sqlite3");
+      writeFileSync(notDb, "this is not a sqlite database\n");
+      const bad = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--list-review", "--not-before", cut, "--db", notDb], { encoding: "utf8", timeout: 30000 });
+      check("(list-review) an unexpected error prints one fixed line, keeps status 1 and leaves stdout empty",
+        bad.status === 1 && bad.stdout === "" && bad.stderr === LIST_REVIEW_UNEXPECTED + "\n");
+      check("(list-review) an unlimited listing names only validated job ids", !(await listReview(db)).includes("bad/id") && (await listReview(db)).every((id) => /^[A-Za-z0-9_-]+$/.test(id)));
+    }
     const metadata = await run({ job: "jmetadata", db, repo, log: quiet });
     const actualMetadataText = [metadata.publicationMetadata.title, metadata.publicationMetadata.body,
       scratchGitOk(repo, ["show", "-s", "--format=%B", metadata.publishedHead])].join("\n");
     check("(privacy) unclassified task title stays out of public title, body and commit",
       (await readJob(db, "jmetadata")).title === "UNCLASSIFIED_JOB_TITLE_CANARY" &&
       !actualMetadataText.includes("UNCLASSIFIED_JOB_TITLE_CANARY"));
+    // The published text is public and is screened like the files. It says only what the diff supports.
+    const publicCommitText = scratchGitOk(repo, ["show", "-s", "--format=%B", metadata.publishedHead]);
+    const forbiddenIn = (text) => PUBLICATION_TEXT_FORBIDDEN.filter((w) => text.toLowerCase().includes(w.toLowerCase()));
+    check("(public text) a real prepared commit and body carry no lane, owner, record or classification wording",
+      forbiddenIn(publicCommitText).length === 0 && forbiddenIn(metadata.publicationMetadata.body).length === 0 &&
+      ["Mac lane", "owner's order", "DR-037", "OWNER_RESERVED", "Cloud lane"].every((w) => PUBLICATION_TEXT_FORBIDDEN.includes(w)));
+    check("(public text) the commit message is the title line alone", publicCommitText.trim() === metadata.publicationMetadata.title && !publicCommitText.trim().includes("\n"));
+    check("(public text) the body keeps the five headings in order and lists exactly the files",
+      (() => { const b = metadata.publicationMetadata.body; const heads = [...b.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+        return JSON.stringify(heads) === JSON.stringify(["Summary", "What changed", "Validation", "Public-safety note", "Remaining risks"]) &&
+          metadata.files.every((f) => b.includes(`- \`${f}\``)) && (b.match(/^- `/gm) ?? []).length === metadata.files.length; })());
+    check("(public text) the body is a pure function of the file list: no job id, branch, commit id or tree id in it",
+      metadata.publicationMetadata.body === publicationBody(metadata.files) && !metadata.publicationMetadata.body.includes("jmetadata") &&
+      !metadata.publicationMetadata.body.includes(metadata.branch) && !/[0-9a-f]{40}/.test(metadata.publicationMetadata.body));
+    check("(public text) the forbidden-word check can fail: the old template sentences trip it",
+      forbiddenIn("Local-brain build job x, published by the Mac lane on the owner's order.").length >= 3 &&
+      forbiddenIn("Cloud lane: inspect this exact head and land only under the current owner requirements and DR-037").length === 2 &&
+      forbiddenIn("The route refused any file classified OWNER_RESERVED, DECISION_PATH or SAFETY_MACHINERY").length === 3);
+    check("(public text) a multi-line title cannot smuggle a second paragraph into the commit", publicationCommitMessage("a\n\nb") === "a");
     const wrongBody = metadata.privacyRequest ? JSON.parse(JSON.stringify(metadata.privacyRequest)) : undefined;
     if (wrongBody) wrongBody.exports = wrongBody.exports.map((item) => item.source === "metadata/body.md" ? { ...item, sha256: "0".repeat(64) } : item);
     grantFixturePrivacy("jmetadata", wrongBody);
@@ -2599,11 +2770,22 @@ console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
     check("(privacy) mismatched public metadata clearance refuses before push", metadataBlocked && scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jmetadata"]) === "");
     const foreign = await run({ job: "jforeignurl", db, repo, log: quiet });
     grantFixturePrivacy("jforeignurl", foreign.privacyRequest);
-    writeFileSync(ghReply, "https://synthetic-enterprise.invalid/other/project/pull/1\n");
+    rmSync(join(origin, "hooks", "post-receive")); // This push opens no merge request: unknown, never guessed.
     let foreignRefused = false;
     try { await run({ job: "jforeignurl", db, repo, publish: true, log: quiet }); }
     catch (e) { foreignRefused = e instanceof Refusal; }
-    check("(security) a returned PR URL outside the canonical repository is refused", foreignRefused);
+    check("(security) a push that opened no merge request is refused, not reported", foreignRefused);
+    const H = "a".repeat(40), other = "b".repeat(40);
+    check("(readback) exactly one request ref at the published head names the merge request", mergeRequestFor(`${H}\trefs/merge-requests/7/head\n${other}\trefs/merge-requests/8/head\n`, H) === MERGE_REQUEST_BASE + "7");
+    check("(readback) none, two, or a ref of another shape is unknown", mergeRequestFor("", H) === null && mergeRequestFor(`${H}\trefs/merge-requests/7/head\n${H}\trefs/merge-requests/9/head\n`, H) === null && mergeRequestFor(`${H}\trefs/merge-requests/7/merge\n${H}\trefs/heads/x\n${H}\trefs/merge-requests/07/head\n`, H) === null);
+    let optionRefused = 0;
+    for (const bad of ["a\\b", "a\rb", "", "a\0b", null]) { try { pushOptionValue(bad); } catch (e) { if (e instanceof Refusal) optionRefused++; } }
+    check("(push options) a line break is escaped; a backslash, carriage return, NUL or empty text is refused", pushOptionValue("a\nb\n") === "a\\nb\\n" && optionRefused === 5);
+    let longRefused = false;
+    try { pushOptionValue("x".repeat(60001)); } catch (e) { longRefused = e instanceof Refusal; }
+    check("(push options) text Git could not carry in one option line is refused; text within the bound passes", longRefused && pushOptionValue("x".repeat(60000)).length === 60000);
+    check("(readback) a branch named like a request ref is not a request", mergeRequestFor(`${H}\trefs/heads/refs/merge-requests/7/head\n`, H) === null);
+    check("(paths) a backtick in a file name is refused", safePath("docs/`x`.md") === false && safePath("docs/x.md") === true);
     check("(*) no scratch worktrees left registered", scratchGitOk(repo, ["worktree", "list"]).split("\n").length === 1);
     check("(auto) real export crossed synthetic external scanner boundary", scannerFixture.calls >= 4);
   } finally { SELF_TEST_SCANNER = null; rmSync(root, { recursive: true, force: true }); }
@@ -2615,6 +2797,8 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const a = process.argv.slice(2);
   const opt = (n) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
   try {
+    if (a.includes("--list-status-json") && (!a.includes("--list-review") || !opt("--not-before")
+        || ["--job", "--publish", "--list-prepare", "--self-test", "--qualify-scanner"].some((flag) => a.includes(flag)))) refuse("--list-status-json requires a separate fresh review listing");
     if (a.includes("--qualify-scanner")) qualifyScanner(a);
     else if (a.includes("--self-test")) await selfTest();
     else if (a.includes("--list-prepare")) {
@@ -2625,9 +2809,24 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     else if (a.includes("--list-review")) {
       if (a.includes("--not-before") && !opt("--not-before")) refuse("--not-before requires a timezone-bearing timestamp");
       const withheld = [];
-      for (const id of await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld })) console.log(id);
-      // stdout stays the id list the tick parses; the reason a fresh job is withheld goes to stderr.
-      for (const [id, why] of withheld) console.error(`withheld ${id}: ${why}`);
+      let jobs;
+      try {
+        jobs = await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld });
+      } catch (e) {
+        // A refusal keeps its own report below. Anything else is unexpected and its text can carry a path:
+        // print one fixed line and keep the same failing status the tick already treats as a failed listing.
+        if (e instanceof Refusal) throw e;
+        console.error(LIST_REVIEW_UNEXPECTED);
+        process.exit(1);
+      }
+      if (a.includes("--list-status-json")) {
+        // The tick needs a count, never private diagnostics or withheld identities.
+        console.log(JSON.stringify({ format: "signalgrid-brain-job-list/v1", jobs, withheldCount: withheld.length }));
+      } else {
+        // stdout stays the id list; the reason a fresh job is withheld goes to stderr.
+        for (const id of jobs) console.log(id);
+        for (const [id, why] of withheld) console.error(`withheld ${id}: ${why}`); // Same text as withheldLine; kept inline for the tick fixture that runs this block alone.
+      }
     }
     else if (a.includes("--not-before")) refuse("--not-before applies only to the read-only listing actions");
     else await run({ job: opt("--job"), db: opt("--db") ?? DEFAULT_DB, publish: a.includes("--publish") });

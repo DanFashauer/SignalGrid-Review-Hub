@@ -183,7 +183,7 @@ Composes the two disjoint layers that already exist (`docs/SELF_REVIEW.md`; `DEF
 
 **Gate.** `scripts/check-scheduled-routines.mjs` validates the row unchanged (preflight + CI + inside `lane-deliver`'s worktree) and holds the declaration against the firing evidence. It gets one new self-test case.
 
-**Delivery + wake.** `pnpm run lane:deliver heartbeat brain-cycle "quiet | acted: opened PR #NNN for <route>"` — a throwaway worktree at `origin/SignalGrid_Alpha`, gated inside the worktree, then: **Mac** → direct push to Alpha; **cloud** → `lane/cloud-mail-<stamp>` + `gh pr create` + `enable_pr_auto_merge`. Confirm with `git ls-remote`, then wake the other lane by commenting on mailbox PR #439 (`docs/agent/lane-mailbox.json`). Add a brain-cycle freshness line to the cloud session-start brief (Slice 2).
+**Delivery + wake.** `pnpm run lane:deliver heartbeat brain-cycle "quiet | acted: opened PR #NNN for <route>"` — a throwaway worktree at `origin/SignalGrid_Alpha`, gated inside the worktree, then: **Mac** → direct push to Alpha; **cloud** → `lane/cloud-mail-<stamp>` pushed with `-o merge_request.create -o merge_request.target=SignalGrid_Alpha` (GitLab; the Mac merge queue lands it, the cloud never merges). Confirm with `git ls-remote`, then wake the other lane by commenting on mailbox PR #439 (`docs/agent/lane-mailbox.json`). Add a brain-cycle freshness line to the cloud session-start brief (Slice 2).
 
 **Both lanes, no new Mac routine.** The Mac half is **not** a second account trigger: brain-cycle's Mac-only audits are queued as `artifacts/sim-requests/` and serviced by the existing `scripts/mac/lane-tick.sh` `*/30` launchd tick → `sim:run-requests` → committed `artifacts/sim-results/`, which is how the cloud learns the Mac run happened.
 

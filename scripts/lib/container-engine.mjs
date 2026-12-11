@@ -78,8 +78,10 @@ export function resolveContainerEngine() {
   const requested = process.env.CONTAINER_ENGINE?.trim();
 
   if (requested) {
-    // Named explicitly — honour it exactly, including the failure.
-    const version = probe(requested);
+    // Named explicitly — honour it exactly, including the failure. A name this repo
+    // does not know is refused WITHOUT running it: any program that exits 0 and prints
+    // something would otherwise pass for a working engine.
+    const version = KNOWN.includes(requested) ? probe(requested) : null;
     if (version) {
       return {
         ok: true,

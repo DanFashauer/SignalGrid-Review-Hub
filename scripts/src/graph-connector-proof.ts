@@ -18,7 +18,10 @@ import { fileURLToPath } from "node:url";
 import {
   GraphConnectorError,
   GraphPostureConnector,
+  createFixtureGraphPostureConnector,
   createMockGraphTransport,
+  evaluateConditionalAccess,
+  normalizeSignInConditionalAccess,
   guardReadOnly,
   resolveGraphPostureConnector,
   toEstateSubjects,
@@ -371,6 +374,79 @@ checkLiveGateIsolated({
     (() => { const m = toEstateSubjects([owned]); return m.skippedOwnerless === 0 && m.subjects.length === 1; })());
   check("estate: no mapped subject carries the literal \"null\" or a shared synthetic identity",
     mapped.subjects.every((sub) => sub.identity.externalRef !== "null" && sub.identity.externalRef !== "unknown"));
+}
+
+// ENTRA SIGN-IN CONDITIONAL ACCESS (#253, fixture only). Graph v1.0 signIn: conditionalAccessStatus,
+// appliedConditionalAccessPolicies[].result / enforcedGrantControls, createdDateTime, deviceDetail.deviceId.
+// Only ENFORCED results count (report-only is tallied separately and never enforcement); strength is affirmed
+// only by an enforced-success policy naming an exact grant control; a malformed or stale read never grades `none`.
+{
+  interface CaCase { name: string; signIn: unknown; expect: Record<string, unknown>; action: string; reasonCode: string; }
+  const caFx = JSON.parse(await readFile(resolve(dirname(fixturePath), "signins.json"), "utf8")) as { nowIso: string; maxAgeMs: number; signIns: CaCase[] };
+  const caNow = Date.parse(caFx.nowIso);
+  for (const c of caFx.signIns) {
+    const sig = normalizeSignInConditionalAccess(c.signIn);
+    check(`CA ${c.name}: normalized ${JSON.stringify(c.expect)}`,
+      Object.entries(c.expect).every(([k, v]) => (sig as unknown as Record<string, unknown>)[k] === v));
+    const v = evaluateConditionalAccess(sig, caNow, { maxAgeMs: caFx.maxAgeMs });
+    check(`CA ${c.name}: ${c.action} / ${c.reasonCode}`, v.recommendedAction === c.action && v.reasonCode === c.reasonCode);
+  }
+  check("CA: exactly one fixture sign-in grades none, and no malformed or stale one does",
+    caFx.signIns.filter((c) => evaluateConditionalAccess(normalizeSignInConditionalAccess(c.signIn), caNow, { maxAgeMs: caFx.maxAgeMs }).recommendedAction === "none").length === 1);
+  const good = caFx.signIns[0]!.signIn;
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1]) {
+    check(`CA: a garbled maxAgeMs (${String(bad)}) grades a fresh success STALE, never none`,
+      evaluateConditionalAccess(normalizeSignInConditionalAccess(good), caNow, { maxAgeMs: bad }).reasonCode === "CA_STALE");
+  }
+  check("CA: non-object / array / null sign-ins are malformed and step up",
+    [null, undefined, "x", 7, []].every((r) => {
+      const s = normalizeSignInConditionalAccess(r);
+      return s.integrity === "malformed" && evaluateConditionalAccess(s, caNow, { maxAgeMs: caFx.maxAgeMs }).recommendedAction === "step_up";
+    }));
+  check("CA: a garbled posed clock (NaN) never grades none", evaluateConditionalAccess(normalizeSignInConditionalAccess(good), Number.NaN, { maxAgeMs: caFx.maxAgeMs }).recommendedAction !== "none");
+  check("CA: normalization is deterministic", JSON.stringify(normalizeSignInConditionalAccess(good)) === JSON.stringify(normalizeSignInConditionalAccess(good)));
+}
+
+// INTUNE OWNERSHIP / ENROLLMENT (#255). managedDevice v1.0 `managedDeviceOwnerType` (unknown | company | personal),
+// `deviceEnrollmentType`, `enrollmentProfileName` (empty string = none assigned). None is a non-default list
+// property on Microsoft Learn, so the default list read (no $select) carries them. Fail-closed: only the exact
+// `company` reads corporate; anything else, garbled or absent reads unknown, never corporate.
+{
+  const planted: GraphManagedDeviceRaw[] = [
+    { id: "own-company", userId: "u1", managedDeviceOwnerType: "company", deviceEnrollmentType: "windowsAutoEnrollment", enrollmentProfileName: "Shared ward profile" },
+    { id: "own-personal", userId: "u1", managedDeviceOwnerType: "personal", deviceEnrollmentType: "userEnrollment", enrollmentProfileName: "" },
+    { id: "own-unknown", userId: "u1", managedDeviceOwnerType: "unknown", deviceEnrollmentType: "unknown", enrollmentProfileName: "   " },
+    { id: "own-garbled-case", userId: "u1", managedDeviceOwnerType: "Company" },
+    { id: "own-garbled-space", userId: "u1", managedDeviceOwnerType: "company " },
+    { id: "own-garbled-number", userId: "u1", managedDeviceOwnerType: 1 as unknown as string, deviceEnrollmentType: 7 as unknown as string, enrollmentProfileName: 9 as unknown as string },
+    { id: "own-garbled-corporate", userId: "u1", managedDeviceOwnerType: "corporate" },
+    { id: "own-absent", userId: "u1" },
+  ];
+  const ownConnector = new GraphPostureConnector(
+    { accessToken: "t", baseUrl: BASE_URL },
+    createMockGraphTransport({ users: [{ id: "u1", accountEnabled: true }], devices: planted, expectedToken: "t", baseUrl: BASE_URL }),
+  );
+  const got = new Map((await ownConnector.fetchPosture(OBSERVED_AT)).map((x) => [x.deviceId, x]));
+  const own = (id: string) => got.get(id)!;
+  check("ownership: company -> corporate, with enrollment type and profile name carried",
+    own("own-company").ownership === "corporate" && own("own-company").enrollmentType === "windowsAutoEnrollment" && own("own-company").enrollmentProfileName === "Shared ward profile");
+  check("ownership: personal -> personal; an empty profile name (none assigned) -> null",
+    own("own-personal").ownership === "personal" && own("own-personal").enrollmentProfileName === null);
+  check("ownership: unknown -> unknown; a blank profile name -> null", own("own-unknown").ownership === "unknown" && own("own-unknown").enrollmentProfileName === null);
+  for (const id of ["own-garbled-case", "own-garbled-space", "own-garbled-number", "own-garbled-corporate", "own-absent"]) {
+    check(`ownership: planted garbled/absent owner type (${id}) reads unknown, never corporate`, own(id).ownership === "unknown");
+  }
+  check("ownership: non-string enrollment type / profile name and absent ones read null",
+    own("own-garbled-number").enrollmentType === null && own("own-garbled-number").enrollmentProfileName === null &&
+    own("own-absent").enrollmentType === null && own("own-absent").enrollmentProfileName === null);
+  check("ownership: the default list URL carries no $select (the fields arrive by default), so the read set is unchanged",
+    (await (async () => { const urls: string[] = []; await new GraphPostureConnector({ accessToken: "t", baseUrl: BASE_URL },
+      async (r) => { urls.push(r.url); return createMockGraphTransport({ users: [], devices: [], expectedToken: "t", baseUrl: BASE_URL })(r); }).listManagedDevices(); return urls; })())
+      .every((u) => !u.includes("$select")));
+  const fx = new Map((await createFixtureGraphPostureConnector().fetchPosture(OBSERVED_AT)).map((x) => [x.deviceId, x]));
+  check("ownership: the fixture devices carry the new fields (company, personal and a null profile all present)",
+    [...fx.values()].some((x) => x.ownership === "corporate") && [...fx.values()].some((x) => x.ownership === "personal") &&
+    [...fx.values()].some((x) => x.enrollmentProfileName === null) && [...fx.values()].some((x) => typeof x.enrollmentProfileName === "string"));
 }
 
 const total = passed + failures.length;

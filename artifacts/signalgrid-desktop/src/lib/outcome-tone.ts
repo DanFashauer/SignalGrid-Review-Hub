@@ -46,9 +46,18 @@ export const OUTCOME_TONE: Record<Outcome, string> = {
  * one and never to absence. The doctrine is that an unknown must tighten the
  * answer; on a rendered surface that means it must be visible and it must not
  * look benign.
+ *
+ * The lookup is an own-property check, not an index read with a `??` fallback.
+ * `OUTCOME_TONE` is an ordinary object, so an index read also finds names on
+ * `Object.prototype`: `"toString"` and `"constructor"` return functions and
+ * `"__proto__"` returns an object. None of those is null or undefined, so the
+ * `??` never fired and a non-string reached the caller. `Object.hasOwn` admits
+ * only the four keys written in the table.
  */
 export function outcomeTone(outcome: string): string {
-  return OUTCOME_TONE[outcome as Outcome] ?? "text-status-restrict";
+  return Object.hasOwn(OUTCOME_TONE, outcome)
+    ? OUTCOME_TONE[outcome as Outcome]
+    : "text-status-restrict";
 }
 
 /**

@@ -21,6 +21,7 @@
 //          --receipt <file> required for Mac mutation entry; persist exact
 //                           submission binding before the push
 //   lane:deliver readback <receipt> verifies canonical landing without mutations
+//   lane:deliver check-transport [<receipt>] checks the local origin before recovery
 //   add --resolved-hand <id> to require that exact hand is now resolved in canonical
 //   --pending-cadence <tick-token> <Bash-PID> is only for the actual owned tick:
 //   fixed 120-minute read cadence, exit 6 means deferred and never canonical success.
@@ -48,6 +49,7 @@
 // merge. Exit 3 requires readback of an unconfirmed mutation. A cloud
 // session without gh can publish the topic and receives exit 4 for its PR-tool
 // handoff. An unattended Mac requires gh before it pushes anything.
+// Exit 7 retains the original attempt when GitLab delivery/readback is unavailable.
 //
 // FAIL CLOSED. Every artifact is gated inside the worktree by the same checks CI
 // runs (`check-lane-messages.mjs`; `check-scheduled-routines.mjs` for a
@@ -72,6 +74,20 @@ const COVERAGE_SCRIPT = "scripts/check-surface-review-coverage.mjs";
 const COVERAGE_PAGE = "docs/agent/SURFACE_REVIEW_COVERAGE.md";
 const MAILBOX_FILE = "docs/agent/lane-mailbox.json";
 const ROUTINES_FILE = "docs/agent/scheduled-routines.json";
+const GITLAB_DELIVERY_HOLD = 7;
+const LEGACY_REPOSITORY = "danfashauer/signalgrid-review-hub";
+const LEGACY_GITHUB_ORIGINS = new Set([
+  `https://github.com/${LEGACY_REPOSITORY}`,
+  `https://github.com/${LEGACY_REPOSITORY}.git`,
+  `git@github.com:${LEGACY_REPOSITORY}.git`,
+  `ssh://git@github.com/${LEGACY_REPOSITORY}.git`,
+]);
+const MIGRATED_GITLAB_ORIGINS = new Set([
+  "https://gitlab.com/DanFashauer/signalgrid-review-hub",
+  "https://gitlab.com/DanFashauer/signalgrid-review-hub.git",
+  "git@gitlab.com:DanFashauer/signalgrid-review-hub.git",
+  "ssh://git@gitlab.com/DanFashauer/signalgrid-review-hub.git",
+]);
 
 let publicationAttempted = false;
 process.on("uncaughtException", (error) => {
@@ -215,6 +231,7 @@ for (let i = 0; i < argv.length; i += 1) {
 const [cmd, ...rest] = positional;
 if (flags.resolvedHand && cmd !== "readback") die("--resolved-hand is readback-only");
 if (flags.pendingCadence && cmd !== "readback") die("--pending-cadence is readback-only");
+if (cmd === "check-transport" && rest.length > 1) die("usage: lane:deliver check-transport [<original-receipt>]");
 const ALLOW_UNGATED = flags.allowUngated;
 
 /** @returns {Array<{op:string,[k:string]:string}>} */
@@ -281,10 +298,53 @@ if (mutationLane === "mac") {
   }
 }
 
-// Resolve repository identity once; unknown identity never grants a fallback.
-const remoteUrl = git(["remote", "get-url", "origin"]);
+// These local Git queries honor effective URL rewriting without opening a
+// transport. A change, duplicate, or foreign push destination cannot select
+// the GitLab route. No mailbox or receipt registration for it exists yet.
+function localOrigin(args) {
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete env[key];
+  return run("git", args, { cwd: repo, env, timeout: 3000, maxBuffer: 16384 });
+}
+function exactOriginUrl(result) {
+  return result.code === 0 && result.out.endsWith("\n") ? result.out.slice(0, -1) : "";
+}
+function singleEffectiveOrigin(selected, matches) {
+  const fetch = exactOriginUrl(localOrigin(["remote", "get-url", "--all", "origin"]));
+  const push = exactOriginUrl(localOrigin(["remote", "get-url", "--push", "--all", "origin"]));
+  return fetch === selected && matches(push) &&
+    [fetch, push].every(url => exactOriginUrl(localOrigin(["ls-remote", "--get-url", url])) === url);
+}
+
+// Unknown identity never grants access to another forge's retained history.
+const originArgs = ["remote", "get-url", "origin"];
+const remoteUrl = cmd === "check-transport" ? localOrigin(originArgs) : git(originArgs);
+const selectedOrigin = exactOriginUrl(remoteUrl);
+if ((mutationLane !== null || cmd === "readback" || cmd === "check-transport") &&
+    MIGRATED_GITLAB_ORIGINS.has(selectedOrigin)) {
+  const cause = singleEffectiveOrigin(selectedOrigin, url => MIGRATED_GITLAB_ORIGINS.has(url))
+    ? "GitLab lane delivery and receipt readback are not registered"
+    : "GitLab lane origin is ambiguous or rewritten";
+  die(cause + "; original evidence retained, no publication attempted", GITLAB_DELIVERY_HOLD);
+}
 const slugMatch = /github\.com[:/]([^/]+)\/([^/.]+)(?:\.git)?$/.exec(remoteUrl.out.trim());
 const repoSlug = remoteUrl.code === 0 && slugMatch ? `${slugMatch[1]}/${slugMatch[2]}` : null;
+if (cmd === "check-transport") {
+  const matchesLegacy = url => LEGACY_GITHUB_ORIGINS.has(url.toLowerCase());
+  if (!matchesLegacy(selectedOrigin) || !singleEffectiveOrigin(selectedOrigin, matchesLegacy)) {
+    die("lane delivery origin is not registered; original evidence retained, no publication attempted");
+  }
+  if (rest.length === 1) {
+    const held = "original receipt repository is unverified; original evidence retained, no publication attempted";
+    try {
+      const { value } = receiptRead(resolve(rest[0]));
+      if (typeof value?.repository !== "string" || value.repository.toLowerCase() !== LEGACY_REPOSITORY) die(held);
+    } catch (error) {
+      if (error.code !== "ENOENT") die(held);
+    }
+  }
+  process.exit(0);
+}
 
 // Immutable private receipts bind a caller's one attempt to its exact Git data.
 // Readback uses GET/fetch only; it never repeats a publication mutation.
@@ -292,7 +352,7 @@ function receiptWrite(path, value) {
   writeFileSync(path, JSON.stringify(value) + "\n", { flag: "wx", mode: 0o600, flush: true });
 }
 function receiptRead(path, canonical = false) {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const st = fstatSync(fd);
     if (!st.isFile() || st.nlink !== 1 || st.size > 1024 * 1024) throw Error("owned regular receipt required");
@@ -734,7 +794,7 @@ console.log(`  worktree    ${wt} @ ${base} (origin/${MAINLINE})`);
   // steward_pending, and the one serial Cloud steward lands it outside a window.
   // The hold is still read, for the operator's line only; it decides nothing.
   const hold = mergeHold(wt);
-  console.log(`  auto-merge  not armed — the Cloud steward lands this PR outside a Mac window (merge hold now: ${hold.stale ? "HELD (STALE HOLD, no `until`, never expires; waiting for RELEASE or the owner)" : hold.held ? "HELD" : hold.expired ? "open (EXPIRED HOLD, no RELEASE)" : "open"} — ${hold.why})`);
+  console.log(`  auto-merge  not armed — the Cloud steward lands this PR outside a Mac window (merge hold now: ${hold.held ? "HELD" : hold.expired ? "open (EXPIRED HOLD, no RELEASE)" : "open"} — ${hold.why})`);
   if (hold.raiseHand) console.log(`  raise-hand  pnpm run hand:raise -- --doing ${JSON.stringify(hold.raiseHand.doing)} --blocked ${JSON.stringify(hold.raiseHand.blocked)} --need ${JSON.stringify(hold.raiseHand.need)} --who "mac lane"`);
 
   // ── 7. wake the other lane: a comment on the standing mailbox PR ────────────

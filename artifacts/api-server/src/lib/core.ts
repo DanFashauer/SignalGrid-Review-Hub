@@ -1,4 +1,4 @@
-import { CoreError, SignalGridCore, type Clock, type EstateSpec } from "@workspace/signalgrid-core";
+import { CoreError, SignalGridCore, singleFlightTick, type Clock, type EstateSpec } from "@workspace/signalgrid-core";
 import { resolveGraphPostureConnector, toEstateSubjects, type GraphPostureConnector } from "@workspace/integrations/graph";
 import { readSecret, outboundSecret, secretInventory } from "@workspace/secrets";
 import { logger } from "./logger";
@@ -241,8 +241,10 @@ if (estateRefreshSeconds !== undefined && (core.isDemo() || built.estate === nul
 }
 if (estateRefreshSeconds !== undefined && built.estate !== null) {
   const read = built.estate;
-  const timer = setInterval(() => {
-    void (async () => {
+  // Single-flight: a tick that fires while the previous read is still running is
+  // SKIPPED, not queued, so a slow older read can never land after a newer one.
+  const tick = singleFlightTick(
+    async () => {
       try {
         const signals = await read.connector.fetchPosture(read.clock.now().toISOString());
         const mapped = toEstateSubjects(signals);
@@ -269,7 +271,11 @@ if (estateRefreshSeconds !== undefined && built.estate !== null) {
           "estate core: posture refresh FAILED; the last good posture still decides and no sync run was recorded",
         );
       }
-    })();
+    },
+    () => logger.warn("estate core: previous posture refresh still running; tick skipped"),
+  );
+  const timer = setInterval(() => {
+    void tick();
   }, estateRefreshSeconds * 1000);
   // The loop must never be the reason a process refuses to exit.
   timer.unref();

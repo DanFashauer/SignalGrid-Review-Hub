@@ -1,0 +1,223 @@
+# Merge-request jobs run on the SignalGrid Mac runner (owner, 2026-12-06): a GitLab project runner on the second
+# brain's Mac runs each job inside an amd64 Linux VM, only while the brain is idle. The tag keeps GitLab's hosted
+# runners (and their compute minutes) out of these jobs; the pipeline is still the real merge request pipeline.
+workflow:
+  # A newer push to the same MR cancels the older pipeline, but only while every job still running in it is
+  # `interruptible: true` (the three MR jobs below). On the single Mac runner a superseded head otherwise holds
+  # the queue for 35-80 minutes before its result is thrown away (!109 and !110 were cancelled by hand, 2026-12-07).
+  # The scheduled mutation sweep is not interruptible and is never cancelled by this.
+  auto_cancel:
+    on_new_commit: interruptible
+  rules:
+    # Draft MRs run no pipeline (the single Mac runner is the bottleneck, #194). Marking a draft ready does NOT
+    # start one: the author pushes a commit or triggers a pipeline.
+    - if: '$CI_MERGE_REQUEST_DRAFT == "true"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_PATH == "DanFashauer/signalgrid-review-hub" && $CI_COMMIT_BRANCH == "SignalGrid_Alpha" && $CI_COMMIT_REF_PROTECTED == "true"'
+    - when: never
+
+review-hub-smoke:
+  image: node:24-bookworm
+  tags: [mac-vm]
+  stage: test
+  # The Mac runner waits for the second brain to go idle before it starts the job, and GitLab
+  # counts that wait against this limit. 10 minutes failed good changes whose tests were still passing
+  # (job 18690559453: picked up 08:39Z, started 08:47Z after the wait, cut off 08:49Z). The wait is now up to
+  # 50 minutes, because a brain build runs 20-40 minutes and the queue refills (job 18697176058 starved behind
+  # #135), so each Mac job's limit is 50 + its own run. One retry covers a runner restart or a wait that ran out.
+  timeout: 80 minutes
+  interruptible: true
+  retry:
+    max: 1
+    # script_failure too: one rerun absorbs a VM-load flake (gitlab-review-context.test.mjs, job 18761612012, a
+    # test the MR never touched). A real failure fails both runs.
+    when: [runner_system_failure, stuck_or_timeout_failure, script_failure]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_PIPELINE_SOURCE == "web"'
+  script:
+    - node scripts/check-blocking-scope.mjs --self-test
+    - node --test artifacts/api-server/test/audit-response.test.mjs
+    - node --test scripts/mac/local-brain/test/stage-terminal-truth.test.mjs
+    - node scripts/work-queue.mjs --self-test
+    - node --test scripts/mac/local-brain/test/gitlab-queue-forge.test.mjs scripts/mac/local-brain/test/gitlab-managed-route.test.mjs scripts/mac/local-brain/test/gitlab-merge-evidence.test.mjs scripts/mac/local-brain/test/gitlab-pipeline-readback.test.mjs scripts/mac/local-brain/test/gitlab-merge-collector.test.mjs scripts/mac/local-brain/test/gitlab-draft-proposal.test.mjs scripts/mac/local-brain/test/route-runner.test.mjs scripts/mac/local-brain/test/route-runner-failover.test.mjs scripts/mac/local-brain/test/brain-failover.test.mjs
+    - node --test scripts/mac/local-brain/test/gitlab-git-read.test.mjs scripts/mac/local-brain/test/gitlab-issue-reader.test.mjs scripts/mac/local-brain/test/gitlab-claim-issuance.test.mjs scripts/mac/local-brain/test/gitlab-claim-append.test.mjs scripts/mac/local-brain/test/gitlab-claim-writer.test.mjs
+    - node --test scripts/mac/local-brain/test/forge.test.mjs
+    - node scripts/lib/forge.mjs --self-test
+    - node --test scripts/mac/local-brain/test/build-tick-forge.test.mjs
+    - node --test scripts/mac/local-brain/test/webauthn-admin-step-up-retired.test.mjs
+    - node --test scripts/mac/local-brain/test/validate-sim-native-setup.test.mjs scripts/mac/local-brain/test/validate-sim-redis.test.mjs
+    - node --test scripts/mac/local-brain/test/gitlab-ci-sbom-job.test.mjs
+    - node scripts/check-gitlab-review-context.mjs --self-test
+    - node scripts/check-ci-liveness.mjs --self-test
+    - node scripts/check-mainline-workflow-streaks.mjs --self-test
+    - node scripts/check-ios-pinning-enforced.mjs
+    - node --test scripts/mac/local-brain/test/raised-hands-gitlab.test.mjs scripts/mac/local-brain/test/raised-hands-gitlab-cli.test.mjs
+
+review-hub-validation:
+  image: node:22-bookworm
+  tags: [mac-vm]
+  stage: test
+  timeout: 95 minutes  # 50-minute idle wait + the run; see review-hub-smoke
+  interruptible: true
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
+  allow_failure: false
+  rules:
+    # Owner decision 2026-12-08 (#167, "Trust cloud checks"): a cloud-built MR whose description carries the cloud
+    # worker's gate evidence skips this job; merge-tick refuses it unless that evidence names the MR's exact head.
+    - if: '$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^claude\// && $CI_MERGE_REQUEST_DESCRIPTION =~ /Cloud gate evidence: head [0-9a-f]{40} \| preflight exit 0 \| verify:breadth exit 0/'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    GIT_DEPTH: "0"
+  before_script:
+    - corepack enable pnpm
+  script:
+    - node scripts/check-gitlab-review-context.mjs --scheduled-registry
+    - node --test native/macos/posture-bridge/bridge.test.mjs
+    - pnpm install --frozen-lockfile
+    - node scripts/check-local-build-regressions.mjs --changed --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA"
+    - pnpm run typecheck
+    - PORT=3000 BASE_PATH=/ pnpm run build
+    - pnpm run proof:intune-entra-posture
+    - pnpm run proof:signalgrid-simulator
+    - pnpm run proof:signalgrid-grid
+    - pnpm run verify:breadth
+
+# The ioredis major bump (#134, !93) has to be exercised against a real Redis, and the job log is
+# where a reviewer reads that it ran. The proof starts its own redis-server on 127.0.0.1 (it needs the
+# binary, not a service container, and its controls kill or no-op the client), so this job installs
+# the Debian redis-server package instead of declaring `services: redis`.
+review-hub-redis-proof:
+  image: node:22-bookworm
+  tags: [mac-vm]
+  stage: test
+  timeout: 95 minutes  # 50-minute idle wait + the run; see review-hub-smoke
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes: [pnpm-lock.yaml, pnpm-workspace.yaml, "lib/webauthn/**/*", "lib/integrations/**/*", scripts/src/redis-stores-proof.ts, .gitlab-ci.yml]
+  before_script:
+    - corepack enable pnpm
+    - apt-get update -qq
+    - apt-get install -y -qq redis-server
+  script:
+    - redis-server --version
+    - pnpm install --frozen-lockfile
+    - pnpm --filter @workspace/scripts run proof:redis-stores
+
+review-hub-preflight-self-tests:
+  # Every preflight --self-test step (#132's runner). The MR pipeline ran none of them, so a change that broke a
+  # text-pinned self-test merged green. Exit 0 without the step's pass line fails. Skips are named in the log.
+  # About 16 minutes on the Mac natively and 35 in the VM (157 steps, 2026-12-06); 50-minute idle wait + run.
+  image: node:22-bookworm
+  tags: [mac-vm]
+  stage: test
+  timeout: 95 minutes
+  interruptible: true
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
+  rules:
+    # Owner decision 2026-12-08 (#167, "Trust cloud checks"): a cloud-built MR whose description carries the cloud
+    # worker's gate evidence skips this job; merge-tick refuses it unless that evidence names the MR's exact head.
+    - if: '$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^claude\// && $CI_MERGE_REQUEST_DESCRIPTION =~ /Cloud gate evidence: head [0-9a-f]{40} \| preflight exit 0 \| verify:breadth exit 0/'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  before_script:
+    # The deny-list hook reads its input with jq and DENIES everything without it (by design), so the skill
+    # instruction conflicts self-test needs jq; node:22-bookworm does not ship it.
+    # PID 1 in the runner's VM is `sleep`, which never reaps orphans, so a killed child stays a zombie and the
+    # entry-guard real-signal cases read it as alive (job 18702200960). tini -s adopts and reaps them.
+    - apt-get update -qq && apt-get install -y -qq jq tini
+    - corepack enable pnpm
+    - pnpm install --frozen-lockfile
+  script:
+    - tini -s -- node scripts/run-preflight-self-tests.mjs
+
+# Port of the supply-chain workflow's sbom job (#204, slice 1 of #50): regenerate the CycloneDX SBOM from the
+# lockfile, run the licence policy, and fail when the tracked file is out of date. Read-only: it never commits.
+review-hub-sbom:
+  image: node:22-bookworm
+  tags: [mac-vm]
+  stage: test
+  timeout: 95 minutes  # 50-minute idle wait + the run; see review-hub-smoke
+  interruptible: true
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - corepack enable pnpm
+    - pnpm install --frozen-lockfile
+    - pnpm run sbom
+    - node scripts/check-licence-policy.mjs --self-test
+    - node scripts/check-licence-policy.mjs
+    - git ls-files --error-unmatch artifacts/sbom/cyclonedx.json
+    - git diff --exit-code -- artifacts/sbom/cyclonedx.json
+
+# The repo's real-Postgres proofs (audit ledger, decision store, session store, backup/restore, role
+# split) have only run on GitHub's durable-persistence job, so a merge request pipeline here showed
+# none of them (#167 C1; #155, #156 and #59 need them). This mirrors that job. The proofs DROP the
+# tables they test and the role-split proof alters a cluster-wide role, so they run only against the
+# throwaway cluster this job creates (SIGNALGRID_DB_DISPOSABLE=1 declares it). Production is
+# Postgres 16 and the backup proof needs the client major to equal the server major, so the job
+# installs 16 from the PostgreSQL project's apt repository rather than Debian bookworm's 15.
+review-hub-postgres-proof:
+  image: node:22-bookworm
+  tags: [mac-vm]
+  stage: test
+  timeout: 95 minutes  # 50-minute idle wait + the run; see review-hub-smoke
+  retry:
+    max: 1
+    when: [runner_system_failure, stuck_or_timeout_failure]
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes: [pnpm-lock.yaml, pnpm-workspace.yaml, "lib/persistence/**/*", "lib/audit/**/*", "artifacts/api-server/**/*", "scripts/src/*-pg-proof.ts", scripts/src/backup-restore-proof.ts, scripts/src/backup-cli.ts, scripts/src/db-role-split-proof.ts, .gitlab-ci.yml]
+  variables:
+    DATABASE_URL: postgres://sg:sg@localhost:5432/signalgrid
+    PGPASSWORD: sg
+    SIGNALGRID_DB_DISPOSABLE: "1"
+  before_script:
+    - corepack enable pnpm
+    - apt-get update -qq
+    - apt-get install -y -qq postgresql-common
+    - /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+    - apt-get install -y -qq postgresql-16
+    - export PATH=/usr/lib/postgresql/16/bin:$PATH
+    - pg_ctlcluster 16 main start
+    - su postgres -c "psql -v ON_ERROR_STOP=1 -c \"CREATE ROLE sg LOGIN SUPERUSER PASSWORD 'sg'\" -c 'CREATE DATABASE signalgrid OWNER sg'"
+  script:
+    - export PATH=/usr/lib/postgresql/16/bin:$PATH
+    - pg_dump --version
+    - pnpm install --frozen-lockfile
+    - pnpm run db:migrate
+    - test "$(psql -h localhost -U sg -d signalgrid -tAc 'SELECT COALESCE(MAX(version),0) FROM schema_version')" -ge 1
+    - pnpm run db:migrate
+    - pnpm run proof:audit-ledger-pg
+    - pnpm run proof:decision-store-pg
+    - pnpm run proof:session-store-pg
+    - pnpm run proof:backup-restore
+    - pnpm run proof:db-role-split
+
+Daily mutation sweep:
+  image: node:22-bookworm
+  stage: test
+  timeout: 90 minutes  # room for the Mac runner's 50-minute idle wait if this job lands there
+  parallel: 4
+  allow_failure: false
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_PATH == "DanFashauer/signalgrid-review-hub" && $CI_COMMIT_BRANCH == "SignalGrid_Alpha" && $CI_COMMIT_REF_PROTECTED == "true"'
+  before_script:
+    - corepack enable pnpm
+    - pnpm install --frozen-lockfile
+  script:
+    - node scripts/mutation-guard.mjs --shard="$((CI_NODE_INDEX - 1))/$CI_NODE_TOTAL"

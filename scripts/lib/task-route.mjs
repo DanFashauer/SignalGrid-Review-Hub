@@ -130,3 +130,102 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const [kind, reviewLane] = process.argv.slice(2);
   console.log(JSON.stringify(resolveRoute(loadRoutingTable(), kind, reviewLane === undefined ? {} : { reviewLane }), null, 2));
 }
+
+// #81: a glob from task-routing.json's pathKinds. `**` crosses directories, `*` stays within one segment.
+function globRegExp(glob) {
+  const body = glob.split("**").map((part) => part.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")).join(".*");
+  return new RegExp(`^${body}$`);
+}
+
+/** #81: one kind for a task's declared paths, or the capability gap. Each path takes the first matching rule;
+ *  across paths the highest-tier kind wins (a tie keeps the earlier rule). Any unmatched path, or no paths at
+ *  all, is the gap: reported, never defaulted. */
+export function kindForPaths(table, paths) {
+  const rules = (table.pathKinds?.rules ?? []).map((r) => ({ ...r, re: globRegExp(r.glob) }));
+  const rank = (k) => ["mechanical", "build", "judgment"].indexOf(table.kinds?.[k]?.tier);
+  const list = Array.isArray(paths) ? paths.filter((p) => typeof p === "string" && p) : [];
+  const unmatched = [];
+  let best = null;
+  for (const path of list) {
+    const i = rules.findIndex((r) => r.re.test(path));
+    if (i < 0) { unmatched.push(path); continue; }
+    if (!best || rank(rules[i].kind) > rank(best.kind) || (rank(rules[i].kind) === rank(best.kind) && i < best.i)) best = { kind: rules[i].kind, i };
+  }
+  if (!list.length || unmatched.length || !best) {
+    return { gap: true, unmatched, route: table.fallback?.route ?? "capability-gap" };
+  }
+  return { kind: best.kind };
+}
+
+// ── #184 follow-up: which session lane BUILDS a task, and on which model ─────────────────────────────────────
+// Owner, 2026-12-08: the brain should know whether a task is for the Mac itself, a local Claude or Codex
+// session, or the cloud, and which model, skills and agents it needs; same process either way. This picks
+// the IMPLEMENTER only. Bonsai's decision step (decision-only, owner rule #2605), the review and validation
+// passes and every owner-gated refusal are unchanged: the result carries resolveRoute's verdict through.
+//   1. needsMac (a kind flag): a local session (local-codex for build-tier coding, else local-claude).
+//   2. otherwise cloud-build (the default lane since 2026-12-08), then the local sessions as fallback.
+//   3. a lane marked unavailable in laneStatus (out of usage, rate-limited) is skipped;
+//      a lane the outcome ledger has PROVEN bad at this kind (>= 5 outcomes, < 20% success) is skipped.
+// Every step is recorded in `reasons`. Pure: laneStatus and ledger cells are injected.
+const SESSION_LANES = ["local-codex", "local-claude"];
+const LEDGER_PROVIDER = { "local-codex": "codex", "local-claude": "claude", "cloud-build": "cloud-build", "mac-brain": "mlx" };
+
+// Labels Second's duty watch already applies (its interim lane_for), so this router can replace it with the
+// history kept continuous: one label per decision, never a relabel.
+export const LANE_LABEL = Object.freeze({ "mac-brain": "brain:next", "cloud-build": "brain:offload", "local-codex": "codex:offload", "local-claude": "hands" });
+
+export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {}, cells = new Map(), small = false, today = null, bonsaiNeedsMac, macReason } = {}) {
+  const reasons = [];
+  const picked = givenKind ? { kind: givenKind } : kindForPaths(table, paths);
+  if (picked.gap) {
+    const none = !(picked.unmatched?.length);
+    return { gap: true, unmatched: picked.unmatched, route: table.fallback?.route ?? "capability-gap", label: none ? "needs-breakdown" : "hands",
+      reasons: [none ? "declares no paths: needs breakdown into slices with declared paths" : "no path rule matches: capability gap (a session finds or builds the agent)"] };
+  }
+  const kind = picked.kind;
+  const route = resolveRoute(table, kind, { cloudBuildAvailable: true });
+  if (route.gap) return { gap: true, kind, route: route.route, reasons: [`kind ${kind} is not routed: capability gap`] };
+  const entry = table.kinds[kind];
+  // Bonsai's answer to "does this need the Mac?" (Second's ruling on #185): true or "unknown" keeps it on the
+  // Mac; only an explicit false lets it leave, and a false never overrides a kind that needs the Mac. Absent
+  // (not asked) leaves the kind's own rule in charge.
+  const bonsaiSaysMac = bonsaiNeedsMac === true || bonsaiNeedsMac === "unknown";
+  const needsMac = entry.needsMac === true || bonsaiSaysMac;
+  let order;
+  if (needsMac) {
+    order = entry.tier === "build" ? ["local-codex", "local-claude"] : ["local-claude", "local-codex"];
+    // Second's refinement: when the ONLY reason to stay on the Mac is private data (Bonsai said so, or it is
+    // unclear), and the task is small, brain-publishable and not judgment work, the brain may build it: Bonsai
+    // runs here, so the data stays here. Xcode, simulator, hardware or signals (a needsMac kind, or any other
+    // reason) still go to a local session. Never to the cloud either way.
+    const privacyOnly = entry.needsMac !== true && (bonsaiNeedsMac === "unknown" || macReason === "privacy");
+    if (privacyOnly && small === true && entry.localPublishable !== false && route.tier !== "judgment") order = ["mac-brain", ...order];
+    reasons.push(entry.needsMac === true ? `${kind} needs the Mac: local session lanes only` : `Bonsai says ${bonsaiNeedsMac === true ? "it needs the Mac" : "it is unclear whether it needs the Mac (private data?)"}: local session lanes only`);
+  } else {
+    // The brain's own pipeline (Bonsai decides, then its publisher) takes small work it can publish; the cloud
+    // takes the rest by default; the local sessions are the fallback.
+    const brainOk = small === true && entry.localPublishable !== false && route.tier !== "judgment";
+    order = [...(brainOk ? ["mac-brain"] : []), "cloud-build", ...SESSION_LANES];
+    reasons.push(brainOk ? `${kind} is small and brain-publishable: the brain first, then cloud, then local sessions` : `${kind} does not need the Mac: cloud first, local sessions as fallback`);
+  }
+  let lane = null;
+  for (const candidate of order) {
+    const status = laneStatus[candidate];
+    // An `until` date before `today` (both YYYY-MM-DD, injected; no clock here) has lapsed: the lane is back.
+    if (status && status.available === false && today && typeof status.until === "string" && /^\d{4}-\d{2}-\d{2}$/.test(status.until) && status.until < today) reasons.push(`${candidate} was out until ${status.until}: lapsed, available again`);
+    else if (status && status.available === false) { reasons.push(`skip ${candidate}: unavailable${status.until ? ` until ${status.until}` : ""}${status.reason ? ` (${status.reason})` : ""}`); continue; }
+    const cell = cells.get(`${kind}\t${LEDGER_PROVIDER[candidate]}`);
+    if (cell && cell.trials >= 5 && cell.successes / cell.trials < 0.2) { reasons.push(`skip ${candidate}: proven bad at ${kind} (${cell.successes}/${cell.trials})`); continue; }
+    lane = candidate;
+    break;
+  }
+  if (!lane) return { kind, pending: true, needsMac, label: needsMac ? "hands" : null, reasons: [...reasons, "every candidate lane is unavailable or proven bad: pending, not degraded"] };
+  const tier = table.tiers?.[route.tier] ?? null;
+  const model = lane === "local-codex" ? { effort: tier?.effort ?? "high" } : lane === "mac-brain" ? { model: "bonsai (decision) + brain pipeline", effort: "max" } : { model: tier?.model, effort: tier?.effort };
+  reasons.push(`build on ${lane}${lane === "local-codex" ? ` (effort ${model.effort})` : ` (${model.model}, effort ${model.effort})`}`);
+  return {
+    kind, lane, label: LANE_LABEL[lane], needsMac, ...model, tier: route.tier,
+    role: route.role, skills: route.skills ?? [], agents: Array.isArray(entry.agents) ? [...entry.agents] : [], validators: route.validators ?? [],
+    ownerGated: route.ownerGated === true, decision: "local-llm (Bonsai, decision-only)", reasons,
+  };
+}

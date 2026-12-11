@@ -33,7 +33,7 @@ export const competitors: CompetitorRow[] = [
     sharedDeviceGap:
       "Okta Device Trust is designed for persistent, user-owned devices where a certificate or managed profile ties the device to an individual identity. In shared-device environments — particularly iOS shared device mode — the certificate-based trust model breaks down. Okta has limited native support for Apple Shared Device Mode scenarios, and like Conditional Access, it doesn't consume ITSM operational signals.",
     signalgridDifference:
-      "SignalGrid is purpose-built for environments where the device is not persistently tied to one user identity. It evaluates session context and operational signals that Okta's policy engine doesn't natively access, and it evaluates them at workflow execution time rather than session initiation.",
+      "SignalGrid is purpose-built for environments where the device is not persistently tied to one user identity. It is designed to weigh session context and operational signals that Okta's policy engine doesn't natively access, at workflow execution time rather than session initiation; the signal families involved (shift context, session readiness, task exceptions, ITSM) are not in the current launch scope.",
     threat: "high",
   },
   {

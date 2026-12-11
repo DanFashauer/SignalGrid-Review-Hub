@@ -34,8 +34,40 @@ public repository on every commit.
   gate-checked in public.
 - **Time**: one 45-minute setup session, one mid-point check-in, one results
   readout. No agent rollout is required for the shadow phase's core signals.
-- **Money**: the pilot is free. If it earns a yes, Limited GA pricing is
-  published ($8/$14 per device/month) with its cost basis documented.
+- **Money**: the pilot is free. Pricing after the pilot is not yet decided;
+  it is the owner's decision (DR-005, DR-069) and is published with its cost
+  basis once made.
+
+## How organizations run it
+
+Three deployment shapes are designed (`docs/DEPLOYMENT_MODELS.md`), and none
+is offered as a live service today:
+
+| Shape | Where it runs | Status |
+| --- | --- | --- |
+| **Hosted** | SignalGrid runs it for you | Planned: a design direction, not a live, certified service |
+| **Self-hosted** | In your own environment, including the hybrid split where only the decision plane is yours | Planned: the same decision core runs in every shape, but no customer deployment exists yet |
+| **Isolated** | Self-hosted with no link out, for regulated or air-gapped sites | Planned: no test yet cuts the link between a running control plane and a running decision plane |
+
+**The pilot shape** is the one on this page: shadow mode, read-only, one
+operational workflow, 25–100 shared endpoints, 30–45 days, one device-management
+source. Where the pilot runs is agreed at the scoping session. Whatever shape
+you choose, the pilot never writes to your systems.
+
+## Demo scenario: one shift, dock-out to dock-in
+
+This story comes from the original concept (the 2026-05-23 marketing site, its
+"Complete Shift Lifecycle"). It shows where the grid is heading. Read the
+status column before reading it as product: only the decisions marked
+**Runs today** are inside the pilot, and every hardware step is deferred.
+
+| Step | What happens | Status |
+| --- | --- | --- |
+| Start of shift (dock-out) | A nurse takes a shared device from a smart dock | Deferred: the dock and reader hardware are a pre-production design concept (`docs/SIGNALGRID_SMARTDOCK.md`) |
+| First sensitive action | The nurse's own app asks SignalGrid and gets allow, step_up, restrict or deny, from device compliance, how fresh that compliance is, and whether the device may act on its own authority | **Runs today** (the three launch signals); in the pilot it is computed in shadow mode and blocks nothing |
+| During the shift | The same question is asked at each workflow trigger; stale or missing evidence tightens the answer | **Runs today** for the launch signals; room and specialty-area context is deferred |
+| End of shift (dock-in) | The device goes back on the dock; sessions close and the device is cleared | Deferred: the hardware is not real; ending sessions belongs to your OS, identity or session broker and clearing to your MDM (DR-055) |
+| Device not returned | The right owner is told | Deferred: a design target, not in the pilot |
 
 ## What we will never do during the pilot
 

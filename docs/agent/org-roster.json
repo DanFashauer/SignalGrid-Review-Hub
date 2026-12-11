@@ -121,7 +121,8 @@
       "executor": "skill:signalgrid-native",
       "surface": [
         "native/ios/**",
-        "native/android/**"
+        "native/android/**",
+        "native/macos/**"
       ],
       "activated": "2026-08-24",
       "produced": "Row 78: found that CLAUDE.md's own grep for the raw-font rule returned a false clean (the literal spelling given matches zero, while Swift's implicit-member form matches 18, all in the two Assist-gate view controllers). DONE 2026-08-31 (5e3b5c32): converted all 18 sites to SG.sans/SG.mono with Dynamic Type, added scripts/check-ios-dynamic-type.mjs to preflight + CI, fixed CLAUDE.md's grep spelling, and closed row 58's nil-expiry fail-open via an ExpiryPolicy enum that makes an unknown expiry unrepresentable.",
@@ -227,8 +228,10 @@
       "surface": [
         "scripts/**",
         "artifacts/lab-collections/**",
+        "artifacts/badge-tap-demo/**",
         "fixtures/**",
         ".github/**",
+        ".gitlab-ci.yml",
         ".githooks/**",
         ".npmrc",
         ".gitignore",

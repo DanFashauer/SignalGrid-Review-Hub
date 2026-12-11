@@ -64,6 +64,7 @@ let package = Package(
                 "Services/DeviceBindingCrypto.swift",
                 "Services/AssistWire.swift",
                 "Services/ManagedAppContainment.swift",
+                "Services/CertificatePinning.swift",
                 "Models/SessionState.swift",
                 "Models/SessionData.swift"
             ]

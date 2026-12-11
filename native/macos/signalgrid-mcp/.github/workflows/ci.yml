@@ -1,0 +1,38 @@
+name: CI
+
+# The macOS signal probes only return real values on a Mac, but the smoke tests
+# exercise tool registration, read-only annotations, and the graceful-degradation
+# paths on any OS — so CI runs them on Linux to keep those invariants green.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install (with dev extras)
+        run: pip install -e ".[dev]"
+      - name: Test
+        run: pytest -q
+
+  # The live collector tests (tests/test_live_collectors.py) only run on a real Mac —
+  # they read this machine's actual XProtect/update/screen-lock state and FAIL on the
+  # modern-macOS breaks that the Linux job cannot see (they skip there). This job is why
+  # a plist key Apple moves is caught before it ships, not months later on a user's Mac.
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install (with dev extras)
+        run: pip install -e ".[dev]"
+      - name: Test (incl. live macOS collectors)
+        run: pytest -q

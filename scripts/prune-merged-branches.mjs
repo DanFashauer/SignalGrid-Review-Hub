@@ -1,103 +1,106 @@
 #!/usr/bin/env node
-// Delete remote branches whose pull request is MERGED — running where the
-// permission to do so actually exists.
+// Delete remote branches that are provably absorbed, using plain git only.
 //
 //   node scripts/prune-merged-branches.mjs          # plan only, deletes nothing
 //   APPLY=true node scripts/prune-merged-branches.mjs
 //
-// WHY THIS EXISTS, stated precisely because the previous explanation was wrong.
-// Branch deletion had been reported as blocked by "the agent proxy returning HTTP
-// 403 on delete refspecs". That was a misdiagnosis repeated three times. The proxy
-// never saw the request: its failure log was empty and its status showed no git
-// conflicts. The actual refusal came from the agent sandbox's own permission
-// classifier, which treats `git push --delete` as destructive git — a local
-// guardrail, correctly applied, and nothing to do with network policy. The GitHub
-// MCP surface has `create_branch` and no delete counterpart, so that route was
-// closed too.
+// ENVIRONMENT
+//   REMOTE            the remote to read and delete from: a name or a URL/path (default `origin`).
+//                     A name is resolved once, in the directory the script is run from.
+//   BASE              the branch "merged" is judged against (default `SignalGrid_Alpha`). It is
+//                     NOT the remote's HEAD: the forge's default branch is not the mainline.
+//   APPLY=true        delete. Anything else is a dry run, and the default is a dry run.
+//   FORCE_BRANCHES    comma-separated EXACT names whose unmerged commits may be deleted after an
+//                     `archive/<branch>` tag anchors the tip (see below).
+//   PRUNE_SUMMARY_FILE  optional file the audit record is appended to (falls back to
+//                     GITHUB_STEP_SUMMARY when that is set).
 //
-// Neither of those is worth fighting. A GitHub Actions runner already holds a
-// token with `contents: write`, which is exactly the permission a ref deletion
-// needs, and it can be triggered from a phone. So the operation moves there. That
-// is the whole fix: not more permission for the agent, but the work running where
-// the permission already is.
+// WHERE THE FACTS COME FROM. No forge API is called. Everything is read with git:
+//   · branches                          `git ls-remote --heads REMOTE`
+//   · merge-request heads               `git ls-remote REMOTE 'refs/merge-requests/*/head'`
+//   · "is this tip already in BASE?"    a fetch into a throwaway bare repo, then
+//                                       `git merge-base --is-ancestor TIP BASE`
+// Deletion is `git push --force-with-lease=refs/heads/NAME:TIP REMOTE :refs/heads/NAME`: a
+// compare-and-swap on the exact tip that was judged. If the branch moved after it was read, the
+// push is refused and the newer tip survives. There is no name-only delete and no retry.
 //
-// WHAT IT WILL NOT DO. Every one of these is a refusal, not a filter — each is
-// counted and named in the report, because a prune that silently skipped things
-// would leave you unable to tell "nothing to do" from "it did not look":
+// WHAT GIT CANNOT TELL US, stated so nobody trusts the output further than it goes:
+//   · A squash merge creates one new commit, so a squash-merged branch's tip is NOT an ancestor of
+//     the default branch and reads as "unmerged work". It is kept (or, if named in FORCE_BRANCHES,
+//     archived and then deleted). The GitHub-era rule "the PR says merged" has no git equivalent.
+//   · refs/merge-requests/N/head exists for open, merged and closed merge requests alike, so git
+//     cannot say which. A branch whose tip equals ANY merge-request head is therefore KEPT — the
+//     conservative reading is "it may be open". FORCE_BRANCHES cannot override this.
+//   · Protection is a server setting that git cannot read. Names that are long-lived by
+//     convention are refused here; a server-side protected branch that slips past is refused by the
+//     server when the delete push is attempted, and is reported as a failed deletion.
 //
-//   · the default branch
+// WHAT IT WILL NOT DO. Every one of these is a refusal, not a filter — each is counted and named
+// in the report, because a prune that silently skipped things would leave you unable to tell
+// "nothing to do" from "it did not look":
+//
+//   · the base branch, and the long-lived tier names (alpha, beta, dev, prod, main, master)
+//   · `lane/merge-hold` — an absent hold reads as OPEN, so deleting it unfreezes mainline
+//   · any `lane/*` or `brain/job-*` branch — delivery and brain branches; a human removes them
+//     deliberately, not this tool. FORCE_BRANCHES cannot override either of these.
 //   · any `dependabot/*` branch — bot-owned; deleting one makes it reopen
-//   · any branch with an OPEN pull request — deleting it closes the PR and
-//     orphans the review conversation
-//   · any branch with NO merged pull request — that is unmerged work, and
-//     deleting it destroys the work rather than tidying a pointer. The three
-//     `codex/*` orphans land here, which is the correct outcome.
-//   · any protected branch
-//   · any branch whose PR lookup ERRORED. A failed read is not an empty result.
-//     Deleting on a lookup failure would be the read-error-swallowing defect with
-//     an irreversible consequence.
-//   · any branch whose NAME is outside the ref grammar below. The API's strings
-//     reach the console and the job summary; a name carrying a control character,
-//     a quote or a markdown fragment would ride the escaping to the file. Such a
-//     name is refused UNREAD — not compared, not rendered, not deleted — and the
-//     report names it by length and tip sha instead.
+//   · any branch whose tip is a merge-request head (see above)
+//   · any branch with commits that exist nowhere else (unmerged work), unless named in
+//     FORCE_BRANCHES, and then only after the archive tag is created AND read back
+//   · any branch whose containment check ERRORED. A failed read is not "not contained", and
+//     the run exits 1 after reporting it.
+//   · every branch, when BASE is not a branch on the remote: the run stops with exit 1.
+//   · every branch, when the remote listing or the fetch fails: the run stops with exit 1.
+//   · any branch whose NAME is outside the ref grammar below. Such a name is refused UNREAD — not
+//     compared, not rendered, not deleted — and the report names it by length and tip sha.
 //
-// MERGED-NESS IS RE-DERIVED AT RUN TIME, never read from the committed snapshot.
-// `artifacts/sync/merged-branches-to-prune.txt` is a dated capture; branches move.
-// The authority is the pull request's own merge state, for the reason
-// docs/BRANCH_HYGIENE.md gives: a squash merge creates one new commit, so branch
-// commits are never ancestors of the default branch and `git branch --merged`
-// reports every squash-merged branch as UNMERGED.
-//
-// One API subtlety worth writing down, because getting it backwards inverts the
-// whole result: the pulls LIST endpoint returns `merged: false` even on merged
-// pull requests — it is `merged_at` that is populated there. This reads
-// `merged_at`.
-//
-// REVERSIBILITY IS PRINTED BEFORE ANYTHING IS DELETED. Each branch's tip SHA goes
-// into the run's job summary as a ready-to-paste restore command. A deletion whose
-// tip was never recorded is not reversible, and this is the only moment that
-// record can be made.
+// REVERSIBILITY IS PRINTED BEFORE ANYTHING IS DELETED. Each branch's tip SHA goes into the audit
+// record as a ready-to-paste restore command, written before the first mutation. A deletion whose
+// tip was never recorded is not reversible, and this is the only moment that record can be made.
+
+import { appendFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { scratchGit } from "./lib/scratch-git.mjs";
 
 const APPLY = process.env.APPLY === "true";
+// REMOTE_GIVEN is what the caller typed and what the report and restore commands show. REMOTE is
+// what git is handed: every call below runs inside a scratch repository that has no remotes, so a
+// remote NAME is resolved to its URL here, once, in the caller's directory. A value that is not a
+// configured remote name is taken to be a URL or path already (a path is made absolute, because
+// the scratch repository is somewhere else).
+const REMOTE_GIVEN = process.env.REMOTE || "origin";
+const REMOTE = (() => {
+  const r = scratchGit(process.cwd(), ["remote", "get-url", REMOTE_GIVEN]);
+  const url = r.status === 0 && r.stdout.trim() ? r.stdout.trim() : REMOTE_GIVEN;
+  return existsSync(url) ? resolve(url) : url;
+})();
+const BASE = process.env.BASE || "SignalGrid_Alpha";
+const SUMMARY_FILE = process.env.PRUNE_SUMMARY_FILE || process.env.GITHUB_STEP_SUMMARY || "";
 
 // Branches to delete even though they carry commits that exist nowhere else. This is
 // the ONE way past the "unmerged work" refusal, and it is deliberately awkward: an
 // explicit, comma-separated list of exact names, typed per run, never a pattern.
 //
-// It cannot override the other refusals. The default branch, `dependabot/*`, an open
-// pull request and branch protection stay refused even when named here — those are
-// about breaking something live, not about losing history, and naming a branch does
-// not make deleting it safe.
+// It cannot override the other refusals. The base branch, `dependabot/*`, a merge-request
+// head, the long-lived tier names, `lane/*` and `brain/job-*` stay refused even when named here.
 //
 // AND IT CANNOT DELETE UNANCHORED WORK. Before a forced branch is removed, its tip is
-// tagged `archive/<branch>`. If that tag cannot be created, the branch is NOT deleted.
-// That ordering is the whole safety property: a recorded SHA in a document only works
-// while the object stays reachable, and an unreferenced commit is eventually collected.
-// A tag is a real ref, so the commits survive the branch indefinitely and the work is
-// restorable with `git push origin archive/<branch>:refs/heads/<branch>`.
+// tagged `archive/<branch>` on the remote and the tag is read back. If that fails, the
+// branch is NOT deleted. A tag is a real ref, so the commits survive the branch
+// indefinitely and the work is restorable with
+// `git push REMOTE archive/<branch>:refs/heads/<branch>`.
 const FORCE = new Set(
   (process.env.FORCE_BRANCHES ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean),
 );
-const TOKEN = process.env.GH_TOKEN;
-const [OWNER, REPO] = (process.env.GITHUB_REPOSITORY ?? "").split("/");
 
-if (!TOKEN || !OWNER || !REPO) {
-  console.error("✗ GH_TOKEN and GITHUB_REPOSITORY must be set (this runs in Actions).");
-  process.exit(1);
-}
-
-const API = "https://api.github.com";
-const headers = {
-  authorization: `Bearer ${TOKEN}`,
-  accept: "application/vnd.github+json",
-  "x-github-api-version": "2022-11-28",
-  "content-type": "application/json",
-  "user-agent": "signalgrid-branch-prune",
-};
+const PROTECTED_NAME = /^(?:SignalGrid_Alpha|alpha|beta|dev|prod|main|master|lane\/merge-hold)$/;
+// Delivery and brain branches. A human removes these deliberately; this tool never does.
+const HUMAN_ONLY_NAME = /^(?:lane\/|brain\/job-)/;
+const SHA40 = /^[0-9a-f]{40}$/;
 
 // ── Rendering untrusted names safely ─────────────────────────────────────────
 //
@@ -150,22 +153,6 @@ const restoreSection = (commands) => [
   "```",
 ];
 
-/** Is this URL on the SAME ORIGIN as the API we hold a token for? Used to refuse a
- *  rel="next" link that would carry the Actions bearer to another host. Anything
- *  unparseable, relative, or on another scheme/host/port is not. */
-const isSameApiOrigin = (u) => {
-  try {
-    return new URL(u).origin === new URL(API).origin;
-  } catch {
-    return false; // unparseable is not this origin
-  }
-};
-
-/** Encode a ref for a URL path WITHOUT destroying its slashes — `claude/foo` is
- *  two path segments and must stay two, but a `%` inside a segment is a legal ref
- *  character that would otherwise be read as the start of a percent-escape. */
-const encodeRefPath = (ref) => ref.split("/").map(encodeURIComponent).join("/");
-
 /** The branch-name grammar this script will handle at all. git's own is wider; this
  *  is the subset every branch this repository has ever carried (85 of 85 on
  *  2026-09-18), and it excludes everything the escapers below exist to neutralise —
@@ -185,25 +172,9 @@ export const isRefName = (s) =>
     [shellQuote("it's"), `'it'\\''s'`],
     [mdCode("a`b"), "<code>a`b</code>"],
     [mdCode("<script>"), "<code>&lt;script&gt;</code>"],
-    [encodeRefPath("claude/a b"), "claude/a%20b"],
-    [encodeRefPath("claude/100%"), "claude/100%25"],
-    // The rel="next" origin pin. These are the shapes that would otherwise send the
-    // Actions token somewhere it was never issued for; an origin check that has
-    // quietly stopped checking looks exactly like one that works.
-    [isSameApiOrigin(`${API}/repositories/1/branches?page=2`), true],
-    [isSameApiOrigin("https://attacker.example/steal?p=2"), false],
-    [isSameApiOrigin("http://api.github.com/x"), false], // scheme differs
-    [isSameApiOrigin("https://api.github.com.evil.test/x"), false], // suffix, not the host
-    [isSameApiOrigin("https://api.github.com:8443/x"), false], // port differs
-    [isSameApiOrigin("/repositories/1/branches?page=2"), false], // relative is unparseable here
-    [isSameApiOrigin("not a url"), false],
-    // Line-structure collapse: a multi-line error body must not be able to forge a
-    // second block inside the audit record.
     [oneLine("a\nb"), "a b"],
     [oneLine("a\r\n### Result\r\n- deleted: 0"), "a ### Result - deleted: 0"],
     [oneLine("plain"), "plain"],
-    // The name grammar: every shape this repository's branches take is accepted, and
-    // every shape the escapers exist for is refused before they are needed.
     [isRefName("claude/check-workspace-cycles"), true],
     [isRefName("lane/cloud-mail-20260918-052636Z"), true],
     [isRefName("dependabot/npm_and_yarn/types/node-25.3.3"), true],
@@ -225,38 +196,6 @@ export const isRefName = (s) =>
   const bad = cases.filter(([got, want]) => got !== want);
   if (bad.length > 0) {
     console.error("✗ escaping self-test FAILED — refusing to render untrusted names.\n");
-    for (const [got, want] of bad) console.error(`    got ${JSON.stringify(got)} want ${JSON.stringify(want)}`);
-    process.exit(1);
-  }
-}
-
-// `protected: true` on the branches list is not "deletion is blocked". GitHub sets it for a
-// branch that ANY active ruleset targets — and this repository's Default ruleset targets
-// ~ALL with a single copilot_code_review rule, so every branch read as protected and the
-// 2026-11-07 apply runs deleted nothing (13 merged mac/* branches kept for "branch
-// protection"). Deletion is blocked only by classic protection or a `deletion` rule.
-// Unknown stays kept: a read that failed, or a rule list that was not an array.
-function deletionBlock(listedProtected, classicEnabled, ruleTypes) {
-  if (listedProtected === false) return null;
-  if (listedProtected !== true) return "protection state not reported — unknown is kept";
-  if (classicEnabled !== false) return classicEnabled === true ? "classic branch protection" : "classic protection state unreadable — unknown is kept";
-  if (!Array.isArray(ruleTypes)) return "ruleset state unreadable — unknown is kept";
-  if (ruleTypes.includes("deletion")) return "a ruleset forbids deleting it";
-  return null;
-}
-{
-  const cases = [
-    [deletionBlock(false, undefined, undefined), null],
-    [deletionBlock(undefined, false, []), "protection state not reported — unknown is kept"],
-    [deletionBlock(true, false, ["copilot_code_review"]), null], // the Default ruleset alone
-    [deletionBlock(true, false, ["deletion", "non_fast_forward"]), "a ruleset forbids deleting it"], // mainline
-    [deletionBlock(true, true, []), "classic branch protection"],
-    [deletionBlock(true, undefined, ["copilot_code_review"]), "classic protection state unreadable — unknown is kept"],
-    [deletionBlock(true, false, undefined), "ruleset state unreadable — unknown is kept"],
-  ];
-  const bad = cases.filter(([got, want]) => got !== want);
-  if (bad.length > 0) {
-    console.error("✗ deletion-protection self-test FAILED — refusing to judge protection.\n");
     for (const [got, want] of bad) console.error(`    got ${JSON.stringify(got)} want ${JSON.stringify(want)}`);
     process.exit(1);
   }
@@ -284,228 +223,131 @@ function deletionBlock(listedProtected, classicEnabled, ruleTypes) {
   }
 }
 
-async function api(path, init = {}) {
-  const res = await fetch(`${API}${path}`, { ...init, headers });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`${init.method ?? "GET"} ${path} → ${res.status} ${body.slice(0, 200)}`);
+
+// ── git transport ─────────────────────────────────────────────────────────────
+// Every git call goes through here. `scratch` is a throwaway bare repository: fetched objects
+// land there, never in the caller's checkout, and pushes run from it.
+let scratch = null;
+function git(args, { cwd } = {}) {
+  const r = scratchGit(cwd ?? scratch ?? process.cwd(), args, { timeout: 300000 });
+  if (r.error || r.signal) throw new Error(`git ${args[0]} did not complete: ${r.error?.message ?? r.signal}`);
+  if (r.status !== 0) {
+    const e = new Error(`git ${args.join(" ")} exited ${r.status}: ${String(r.stderr).trim().slice(0, 200)}`);
+    e.status = r.status;
+    throw e;
   }
-  return res.status === 204 ? null : res.json();
+  return r.stdout;
 }
 
-/** Delete only the selected tip. A name-only DELETE can erase a concurrent push. */
-async function deleteExactHeadRef(name, expectedSha) {
-  if (typeof expectedSha !== "string" || !/^[0-9a-f]{40}$/.test(expectedSha) || /^0+$/.test(expectedSha) ||
-      typeof repo.node_id !== "string" || !repo.node_id || repo.node_id.length > 512) {
-    throw new Error("Exact-tip deletion requires a full selected SHA and repository identity");
+/** Delete only the selected tip. A name-only delete can erase a concurrent push. */
+function deleteExactHeadRef(name, expectedSha) {
+  if (typeof expectedSha !== "string" || !SHA40.test(expectedSha) || /^0+$/.test(expectedSha)) {
+    throw new Error("Exact-tip deletion requires a full selected SHA");
   }
-  const clientMutationId = "branch-prune:" + name + ":" + expectedSha;
-  const result = await api("/graphql", {
-    method: "POST",
-    body: JSON.stringify({
-      query: "mutation PruneExactHeadRef($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }",
-      variables: { input: {
-        repositoryId: repo.node_id, clientMutationId,
-        refUpdates: [{ name: "refs/heads/" + name, beforeOid: expectedSha,
-          afterOid: "0000000000000000000000000000000000000000", force: false }],
-      } },
-    }),
-  });
-  if (!result || typeof result !== "object" || Array.isArray(result) ||
-      ("errors" in result && (!Array.isArray(result.errors) || result.errors.length > 0)) ||
-      result.data?.updateRefs?.clientMutationId !== clientMutationId) {
-    // No name-only fallback or retry: preserve the newer tip and report failure.
-    throw new Error("Exact-tip deletion was not confirmed; inspect the current ref before any new action");
-  }
+  // --force-with-lease=<ref>:<sha> with a delete refspec: the remote ref is removed only if it
+  // still points at <sha>. A moved branch makes the push fail; there is no fallback.
+  git(["push", `--force-with-lease=refs/heads/${name}:${expectedSha}`, REMOTE, `:refs/heads/${name}`]);
 }
 
-/** Follow Link headers rather than assuming one page holds everything. */
-async function paginate(path) {
-  const out = [];
-  let url = `${API}${path}${path.includes("?") ? "&" : "?"}per_page=100`;
-  while (url) {
-    const res = await fetch(url, { headers });
-    if (!res.ok) throw new Error(`GET ${url} → ${res.status}`);
-    out.push(...(await res.json()));
-    const next = /<([^>]+)>;\s*rel="next"/.exec(res.headers.get("link") ?? "");
-    // PIN THE NEXT PAGE TO THIS ORIGIN. `headers` carries the Actions token, and
-    // `next[1]` is a URL out of a RESPONSE HEADER — so following it unchecked sends
-    // a `contents: write` bearer to whatever host the header names. That is the same
-    // untrusted-network-data class CodeQL flags on the summary write below, with a
-    // worse sink than the file: the credential itself. Observed leaving for
-    // `https://attacker.example/steal?p=2` with the bearer attached when the header
-    // was crafted. A next-page link that is not on this API is not a next page.
-    if (next) {
-      if (!isSameApiOrigin(next[1])) {
-        throw new Error(
-          `GET ${url} returned a rel="next" link off this API (${next[1]}) — refusing to send the token there.`,
-        );
-      }
-    }
-    url = next ? next[1] : null;
-  }
-  return out;
+/** `ls-remote` lines → [{sha, ref}]. Throws when the remote cannot be listed. */
+function lsRemote(flags, patterns = []) {
+  return git(["ls-remote", ...flags, REMOTE, ...patterns])
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => { const [sha, ref] = l.split("\t"); return { sha, ref }; });
 }
 
-const repo = await api(`/repos/${OWNER}/${REPO}`);
-const defaultBranch = repo.default_branch;
+try {
+  scratch = mkdtempSync(join(tmpdir(), "sg-prune-"));
+  git(["init", "--bare", "--quiet", scratch], { cwd: tmpdir() });
+} catch (err) {
+  console.error(`✗ could not create the scratch repository: ${err.message}`);
+  process.exit(1);
+}
+process.on("exit", () => { try { if (scratch) rmSync(scratch, { recursive: true, force: true }); } catch { /* best effort */ } });
 
-const branches = await paginate(`/repos/${OWNER}/${REPO}/branches`);
-console.log(`Branch prune — ${OWNER}/${REPO}, default branch ${defaultBranch}`);
+// ── Read the remote. A failed read stops the run: it is not an empty result. ───
+// "Merged" is judged against BASE, never the remote's HEAD: the forge's default branch (`main`) is
+// not the mainline, and a branch contained only in it is not merged.
+const defaultBranch = BASE;
+let branches, mrHeads;
+try {
+  if (!isRefName(BASE)) throw new Error("BASE is not an acceptable branch name");
+  branches = lsRemote(["--heads"]).map((r) => ({ name: r.ref.replace(/^refs\/heads\//, ""), sha: r.sha }));
+  mrHeads = new Set(lsRemote([], ["refs/merge-requests/*/head"]).map((r) => r.sha));
+  if (!branches.some((b) => b.name === defaultBranch)) throw new Error(`the base branch ${defaultBranch} is not among the remote's branches`);
+  // One fetch of every head, into the scratch repo, so containment can be asked locally.
+  git(["fetch", "--quiet", "--no-tags", REMOTE, "+refs/heads/*:refs/prune/heads/*"]);
+} catch (err) {
+  console.error(`✗ could not read the remote — refusing to judge any branch (${err.message})`);
+  process.exit(1);
+}
+const defaultSha = branches.find((b) => b.name === defaultBranch).sha;
+
+console.log(`Branch prune — ${REMOTE_GIVEN}, base branch ${defaultBranch}`);
 console.log(`Mode: ${APPLY ? "APPLY (branches will be deleted)" : "DRY RUN (nothing will be deleted)"}`);
 console.log(`${branches.length} remote branches\n`);
 
 const doomed = [];
 const forced = []; // {name, sha, unique} — unmerged, named explicitly, archived then deleted
-const kept = []; // {branch, reason}
+const kept = []; // {name, reason}
+let unjudged = 0; // branches kept because a check ERRORED — the run is not clean
 
 for (const b of branches) {
   const name = b.name;
   if (!isRefName(name)) {
-    // Refused UNREAD. The name itself is never rendered or compared; its length and
-    // tip sha identify it in the report. A grammar that has quietly widened is caught
-    // by the self-test above, not here.
-    const tip = typeof b.commit?.sha === "string" ? b.commit.sha.slice(0, 12) : "unknown";
+    const tip = typeof b.sha === "string" ? b.sha.slice(0, 12) : "unknown";
     kept.push({
       name: `[name outside the ref grammar: ${String(name ?? "").length} chars, tip ${tip}]`,
       reason: "name outside the accepted ref grammar — refused unread: not compared, not rendered, not deleted",
     });
     continue;
   }
-  // NOT `?? ""`. An empty sha renders the restore line as
-  // `git push origin :refs/heads/'x'` — an empty SOURCE refspec, which git reads as
-  // DELETE. The "paste this to undo the deletion" line would have deleted the branch
-  // instead, so a missing field would have produced the MORE destructive outcome.
-  const sha = typeof b.commit?.sha === "string" ? b.commit.sha.trim() : "";
-
-  if (name === defaultBranch) {
-    kept.push({ name, reason: "default branch" });
-    continue;
-  }
-  if (name.startsWith("dependabot/")) {
-    kept.push({ name, reason: "dependabot-owned (deleting makes it reopen)" });
-    continue;
-  }
-  // `!== false`, not truthiness: an ABSENT `protected` field is unknown management
-  // state, and unknown must tighten. The old form deleted a branch whose protection
-  // the response never asserted — the server twin of the iOS `managedBool` rule in
-  // CLAUDE.md ("never derive a policy default from the ABSENCE of managed
-  // configuration"). GitHub always sends the field, so this is latent, not live.
-  if (b.protected !== false) {
-    let classicEnabled, ruleTypes;
-    if (b.protected === true) {
-      const ref = encodeRefPath(name);
-      try {
-        const detail = await api(`/repos/${OWNER}/${REPO}/branches/${ref}`);
-        classicEnabled = typeof detail?.protection?.enabled === "boolean" ? detail.protection.enabled : undefined;
-      } catch { classicEnabled = undefined; }
-      try {
-        // Every page: the endpoint defaults to 30 rules per page, and a `deletion` rule on page 2
-        // must still keep the branch (Codex review of #1916, P2).
-        const rules = await paginate(`/repos/${OWNER}/${REPO}/rules/branches/${ref}`);
-        ruleTypes = Array.isArray(rules) ? rules.map((r) => r?.type) : undefined;
-      } catch { ruleTypes = undefined; }
-    }
-    const block = deletionBlock(b.protected, classicEnabled, ruleTypes);
-    if (block) {
-      kept.push({ name, reason: block });
-      continue;
-    }
-  }
-  // Likewise a branch whose tip sha the API did not report: it cannot be restored,
-  // so it is not a deletion candidate.
-  if (!sha) {
-    kept.push({ name, reason: "no commit sha reported — unrestorable, so never deleted" });
+  const sha = typeof b.sha === "string" ? b.sha.trim() : "";
+  if (name === defaultBranch) { kept.push({ name, reason: "base branch" }); continue; }
+  if (PROTECTED_NAME.test(name)) { kept.push({ name, reason: "protected name" }); continue; }
+  if (HUMAN_ONLY_NAME.test(name)) { kept.push({ name, reason: "delivery/brain branch — removed by a human, never by this tool" }); continue; }
+  if (name.startsWith("dependabot/")) { kept.push({ name, reason: "dependabot-owned (deleting makes it reopen)" }); continue; }
+  // NOT `?? ""`. An empty sha renders the restore line as `git push origin :refs/heads/'x'` — an
+  // empty SOURCE refspec, which git reads as DELETE. A tip that is not a full sha is unrestorable.
+  if (!SHA40.test(sha)) { kept.push({ name, reason: "no full commit sha reported — unrestorable, so never deleted" }); continue; }
+  if (mrHeads.has(sha)) {
+    kept.push({ name, reason: "a merge-request head points at this tip (open or merged is not derivable from git) — kept" });
     continue;
   }
 
-  let prs;
+  // CONTAINMENT. Is this tip already in the base branch? Exit 0 yes, 1 no; anything else is an
+  // error and the branch is refused.
+  const anc = scratchGit(scratch, ["merge-base", "--is-ancestor", sha, defaultSha]);
+  if (anc.error || anc.signal || (anc.status !== 0 && anc.status !== 1)) {
+    kept.push({ name, reason: `CONTAINMENT CHECK FAILED — refusing to judge it (${String(anc.stderr ?? anc.error?.message ?? "").trim().slice(0, 120)})` });
+    unjudged += 1;
+    continue;
+  }
+  if (anc.status === 0) {
+    doomed.push({ name, sha, why: `fully contained in ${defaultBranch}` });
+    continue;
+  }
+  let ahead;
   try {
-    prs = await paginate(
-      `/repos/${OWNER}/${REPO}/pulls?state=all&head=${encodeURIComponent(`${OWNER}:${name}`)}`,
-    );
+    ahead = Number(git(["rev-list", "--count", `${defaultSha}..${sha}`]).trim());
+    if (!Number.isInteger(ahead) || ahead < 1) throw new Error("unexpected count");
   } catch (err) {
-    // A failed lookup is NOT "no pull requests". Refuse, loudly.
-    kept.push({ name, reason: `PR LOOKUP FAILED — refusing to judge it (${err.message})` });
+    kept.push({ name, reason: `COUNT FAILED — refusing to judge it (${err.message.slice(0, 120)})` });
+    unjudged += 1;
     continue;
   }
-
-  if (prs.some((p) => p.state === "open")) {
-    kept.push({ name, reason: "has an OPEN pull request" });
-    continue;
-  }
-  // `merged_at`, not `merged` — the list endpoint leaves `merged` false throughout.
-  const merged = prs.filter((p) => p.merged_at);
-  if (merged.length > 0) {
-    const newest = merged.sort((a, b2) => (a.merged_at < b2.merged_at ? 1 : -1))[0];
-    // A merged PR covers the branch only up to the head it merged. If the branch tip is
-    // any merged PR's head, every commit on it landed. Otherwise commits were added
-    // after the merge (a later closed PR, or no PR at all): on 2026-11-07 the first
-    // apply run deleted seven such branches (mac/native-ledger-2026-09-02 among them)
-    // and they had to be restored by hand. Fall through to the containment check, which
-    // releases the branch only when mainline already holds its tip.
-    if (merged.some((p) => p.head?.sha === sha)) {
-      doomed.push({ name, sha, why: `PR #${newest.number} merged ${newest.merged_at}` });
-      continue;
-    }
-  }
-
-  // SECOND SUFFICIENT CONDITION: CONTAINMENT. A branch can be fully absorbed into
-  // the default branch without ever having had a pull request — the four tier
-  // pointers `alpha`/`beta`/`dev`/`prod` here are exactly that, stale markers all
-  // sitting on one old commit that the default branch long ago passed. Judging only
-  // by PR state would refuse them forever and leave the branch list permanently
-  // untidy, while judging by name would be a hand-typed exception list going stale
-  // the moment someone adds a fifth.
-  //
-  // So ask git, through the compare endpoint: is this branch's tip already contained
-  // in the default branch? `identical` or `behind` means yes — every commit on it is
-  // reachable from the default branch, so deleting the ref discards a pointer and no
-  // work. `ahead` or `diverged` means it carries commits that exist nowhere else, and
-  // it is REFUSED with the count named. That is what keeps the two `codex/*` orphans
-  // (1 and 4 unique commits) safe while releasing the four tier pointers.
-  let cmp;
-  try {
-    cmp = await api(
-      `/repos/${OWNER}/${REPO}/compare/${encodeURIComponent(defaultBranch)}...${encodeURIComponent(name)}`,
-    );
-  } catch (err) {
-    kept.push({ name, reason: `COMPARE FAILED — refusing to judge it (${err.message})` });
-    continue;
-  }
-  if (cmp.status === "identical" || cmp.status === "behind") {
-    doomed.push({
-      name,
-      sha,
-      why: `no PR, but fully contained in ${defaultBranch} (${cmp.status})`,
-    });
-    continue;
-  }
-
-  const unmerged =
-    prs.length === 0
-      ? `no pull request, and ${cmp.ahead_by} commit(s) exist ONLY here (${cmp.status}) — this is unmerged work`
-      : merged.length > 0
-        ? `commits added after its merged PR, and ${cmp.ahead_by} commit(s) exist ONLY here (${cmp.status})`
-        : `PR(s) closed WITHOUT merging, and ${cmp.ahead_by} commit(s) exist ONLY here (${cmp.status})`;
-
-  if (FORCE.has(name)) {
-    forced.push({ name, sha, unique: cmp.ahead_by, note: unmerged });
-    continue;
-  }
+  const unmerged = `${ahead} commit(s) exist ONLY here (not in ${defaultBranch}) — this is unmerged work`;
+  if (FORCE.has(name)) { forced.push({ name, sha, unique: ahead, note: unmerged }); continue; }
   kept.push({ name, reason: unmerged });
 }
 
 // ── The recovery record, emitted BEFORE any deletion ──────────────────────────
-// One command PER branch, kept as an array so each reaches the summary as its own
-// element (see restoreSection): a joined multi-line string would be flattened to a
-// single broken line by oneLine, and every branch after the first would go unrestored.
+// One command PER branch, kept as an array so each reaches the summary as its own element.
 const restoreLines = [
-  ...doomed.map((d) => `git push origin ${d.sha}:refs/heads/${shellQuote(d.name)}`),
-  // A forced branch restores from its archive tag, which is a real ref and therefore
-  // survives indefinitely — unlike a bare SHA, which only works until the unreferenced
-  // object is collected. These are the ones that actually need a durable anchor.
-  ...forced.map((f) => `git push origin ${shellQuote(`archive/${f.name}`)}:refs/heads/${shellQuote(f.name)}`),
+  ...doomed.map((d) => `git push ${shellQuote(REMOTE_GIVEN)} ${d.sha}:refs/heads/${shellQuote(d.name)}`),
+  // A forced branch restores from its archive tag, a real ref that survives indefinitely.
+  ...forced.map((f) => `git push ${shellQuote(REMOTE_GIVEN)} ${shellQuote(`archive/${f.name}`)}:refs/heads/${shellQuote(f.name)}`),
 ];
 
 const summary = [
@@ -531,34 +373,19 @@ const summary = [
   "",
 ];
 
-/** Append to the run's job summary. Split out because the recovery record and the
- *  result are written at DIFFERENT MOMENTS, which is the whole safety property.
- *
- *  Every line is passed through `oneLine` HERE rather than at each call site: this is
- *  the one place untrusted text reaches the file, so it is the one place that cannot
- *  be forgotten by a future caller. */
+/** Append to the audit record. Every line is passed through `oneLine` HERE: this is the one place
+ *  untrusted text reaches the file, so it is the one place that cannot be forgotten. */
 async function appendSummary(lines) {
-  if (!process.env.GITHUB_STEP_SUMMARY) return;
-  const { appendFileSync } = await import("node:fs");
-  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.map(oneLine).join("\n")}\n`);
+  if (!SUMMARY_FILE) return;
+  appendFileSync(SUMMARY_FILE, `${lines.map(oneLine).join("\n")}\n`);
 }
 
-// THE RECOVERY RECORD IS WRITTEN HERE, BEFORE THE DELETE LOOP.
-//
-// The header of this file says "REVERSIBILITY IS PRINTED BEFORE ANYTHING IS DELETED
-// … this is the only moment that record can be made", and the `summary` array above
-// says "emitted BEFORE any deletion". Both were true of when the array was BUILT and
-// false of when it was WRITTEN: the single appendFileSync sat after the entire delete
-// loop, so a run interrupted mid-loop — a cancelled job, a runner eviction, a throw
-// from the forced-branch path — deleted branches and wrote no restore record at all.
-// The file's central safety claim held only when nothing went wrong, which is the one
-// case it was not written for.
+// THE RECOVERY RECORD IS WRITTEN HERE, BEFORE THE DELETE LOOP, so a run interrupted mid-loop has
+// still recorded how to undo what it did.
 await appendSummary(summary);
 
 for (const d of doomed) console.log(`  prune  ${d.name}  — ${d.why}  ${d.sha}`);
-for (const f of forced) {
-  console.log(`  FORCE  ${f.name}  — ${f.unique} unique commit(s); archive tag first, then delete  ${f.sha}`);
-}
+for (const f of forced) console.log(`  FORCE  ${f.name}  — ${f.unique} unique commit(s); archive tag first, then delete  ${f.sha}`);
 for (const k of kept) console.log(`  keep   ${k.name}  — ${k.reason}`);
 
 // ── Delete ────────────────────────────────────────────────────────────────────
@@ -567,39 +394,28 @@ const failed = [];
 if (APPLY) {
   for (const d of doomed) {
     try {
-      await deleteExactHeadRef(d.name, d.sha);
+      deleteExactHeadRef(d.name, d.sha);
       deleted += 1;
     } catch (err) {
       failed.push(`${d.name}: ${err.message}`);
     }
   }
-  // FORCED branches: anchor, verify the anchor, and only then delete.
-  //
-  // The order is the safety property, not a nicety. These branches hold the only copy
-  // of their commits; once the ref is gone the objects are unreferenced and a future
-  // garbage collection takes them. Tagging first means the work outlives the branch.
-  // A tag that fails to create leaves the branch ALONE — the alternative is deleting
-  // unmerged work having just failed to save it, which is the worst outcome available.
+  // FORCED branches: anchor, verify the anchor, and only then delete. A tag that fails to create
+  // leaves the branch ALONE — deleting unmerged work having just failed to save it is the worst
+  // outcome available.
   for (const f of forced) {
     const tag = `archive/${f.name}`;
     try {
-      await api(`/repos/${OWNER}/${REPO}/git/refs`, {
-        method: "POST",
-        body: JSON.stringify({ ref: `refs/tags/${tag}`, sha: f.sha }),
-      });
+      git(["push", REMOTE, `${f.sha}:refs/tags/${tag}`]);
     } catch (err) {
-      // Already existing is fine — the anchor is what matters, not who made it.
-      if (!/already exists/i.test(err.message)) {
-        failed.push(`${f.name}: archive tag FAILED, branch left in place (${err.message})`);
-        continue;
-      }
+      failed.push(`${f.name}: archive tag FAILED, branch left in place (${err.message})`);
+      continue;
     }
-    // Read the tag back. A POST that reported success but left no ref would mean
-    // deleting on the strength of an anchor that is not there.
+    // Read the tag back. A push that reported success but left no ref would mean deleting on the
+    // strength of an anchor that is not there.
     let anchored = false;
     try {
-      const ref = await api(`/repos/${OWNER}/${REPO}/git/ref/tags/${encodeRefPath(tag)}`);
-      anchored = ref?.object?.sha === f.sha;
+      anchored = lsRemote([], [`refs/tags/${tag}`]).some((r) => r.ref === `refs/tags/${tag}` && r.sha === f.sha);
     } catch {
       anchored = false;
     }
@@ -608,7 +424,7 @@ if (APPLY) {
       continue;
     }
     try {
-      await deleteExactHeadRef(f.name, f.sha);
+      deleteExactHeadRef(f.name, f.sha);
       deleted += 1;
       console.log(`  archived ${tag} then deleted ${f.name}`);
     } catch (err) {
@@ -621,12 +437,17 @@ if (APPLY) {
   await appendSummary(result);
   console.log(`\ndeleted=${deleted} failed=${failed.length}`);
 } else {
-  console.log(`\nDRY RUN — nothing was deleted. Re-run with apply=true to act on this plan.`);
+  console.log(`\nDRY RUN — nothing was deleted. Re-run with APPLY=true to act on this plan.`);
 }
 
 // A failed deletion is a failed run. Partial success reported as green is the
 // thing this repository keeps refusing to ship.
 if (failed.length > 0) {
   console.error(`\n✗ ${failed.length} deletion(s) failed — see above. The rest succeeded.`);
+  process.exit(1);
+}
+// So is a branch that could not be judged: it was kept, and "kept because unreadable" is not green.
+if (unjudged > 0) {
+  console.error(`\n✗ ${unjudged} branch(es) could not be judged and were kept — see above.`);
   process.exit(1);
 }

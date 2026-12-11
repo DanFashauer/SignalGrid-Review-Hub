@@ -1,0 +1,11 @@
+{
+  "number": 114,
+  "title": "routeOwnersFor: an inherited name such as toString is treated as a mapped reason code",
+  "state": "open",
+  "labels": [
+    {
+      "name": "brain:ready"
+    }
+  ],
+  "body": "## Requested change\n\n`routeOwnersFor` in the console looks a reason code up in the plain object `ROUTE_OWNER_BY_REASON_CODE` with an index read. For a code that is an inherited name, such as \"toString\" or \"constructor\", that read returns a function, so the code is not placed in `unclassified` and an owner entry with no id or label is produced instead. The file's own comment says an unmapped code must be shown, not dropped. Use an own-property check (`Object.hasOwn`) for the lookup in `ROUTE_OWNER_BY_REASON_CODE`, and the same for the lookup in `OWNER_ROLE_LABELS`, so only real entries count. Results for real reason codes stay as they are. The file has no test yet, so add one beside it, using `node:test` and `node:assert/strict` and importing from `./route-owner.ts`.\n\n## Declared paths\n\n- `artifacts/signalgrid-app/src/lib/route-owner.ts`\n- `artifacts/signalgrid-app/src/lib/route-owner.test.ts`\n\nThe first file exists today and is edited in place. The second file is new and is created by this task.\n\n## Acceptance criteria\n\n- `routeOwnersFor` of a list holding only \"toString\" returns no owners and lists \"toString\" in `unclassified`.\n- For the list \"constructor\", \"__proto__\", \"hasOwnProperty\" it returns no owners and all three in `unclassified`.\n- For \"IDENTITY_DISABLED\" given twice it returns exactly one owner, with id \"identity_platform_owner\".\n- For the list \"NOPE\", \"IDENTITY_DISABLED\", \"ALSO_NOPE\" the `unclassified` list is \"NOPE\", \"ALSO_NOPE\" in that order.\n- Every value in `ROUTE_OWNER_BY_REASON_CODE` is a key of `OWNER_ROLE_LABELS`.\n- Pass `node --test src/lib/route-owner.test.ts` from `artifacts/signalgrid-app` and `git diff --check`."
+}

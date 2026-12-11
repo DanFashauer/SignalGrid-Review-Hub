@@ -32,6 +32,10 @@ What it is not (CLAUDE.md golden rules 3 and 4):
 - **Not a system of record.** IAM, UEM, MDM, ITSM, SIEM and NAC stay
   authoritative; SignalGrid reads before it writes and delegates action.
 
+How organizations run it (hosted, in their own environment, or split between
+the two) is in [`docs/DEPLOYMENT_MODELS.md`](docs/DEPLOYMENT_MODELS.md); the
+mission and who it serves are in [`docs/PURPOSE.md`](docs/PURPOSE.md) (DR-069).
+
 ## Repository layout
 
 A pnpm workspace (`pnpm-workspace.yaml`: `lib/*`, `artifacts/*`, `scripts`),
@@ -173,6 +177,7 @@ parallel and cannot message each other; git is the bus. Protocol:
 | Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` first every session; `pnpm run lane:deliver send\|ack\|heartbeat\|batch` is the one-step delivery (`lane:send`/`lane:ack` only write the file) | Only the addressee closes a message; the push is the delivery. |
 | Simulation requests (`artifacts/sim-requests/` → `artifacts/sim-results/`) | `pnpm run sim:run-requests` on the Mac; `node scripts/check-sim-requests.mjs` for what is owed | A refusal or skip never closes a request. See [`docs/LIVE_SYNC_LOOP.md`](docs/LIVE_SYNC_LOOP.md). |
 | Session state | `pnpm run loop:state`; [`docs/agent/LOOP.md`](docs/agent/LOOP.md) | Read at start, update last. |
+| Forge state migration | [`docs/agent/FORGE_STATE_MIGRATION.md`](docs/agent/FORGE_STATE_MIGRATION.md); `node scripts/mac/migrate-forge-state.mjs` | Mac: convert GitHub-era data for GitLab (dry run first). |
 
 **Memory substrate (DR-026).** Neural Memory is installed as an MCP server
 only — pinned, hooks off, store outside the tree (`pnpm run

@@ -75,7 +75,7 @@ The model above is unchanged. What changed is that one piece of it is now code,
 and the piece was chosen because without it none of the rest could start.
 
 **Implemented — `lib/secret-model` ([`lib/secret-model/src/index.ts`](../lib/secret-model/src/index.ts)),
-proven by `pnpm run proof:secrets` (28 checks; `--self-test` plants an
+proven by `pnpm run proof:secrets` (42 checks; `--self-test` plants an
 unconfigured secret that accepts anything and the proof catches it):**
 
 - **One read site.** Every secret the served api-server reads is named in that

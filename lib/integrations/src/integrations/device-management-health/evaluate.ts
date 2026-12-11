@@ -155,7 +155,7 @@ export function evaluateDeviceManagementHealth(
     candidates.push({ posture: "stale_management", action: "step_up", reason: "MDM_CHECKIN_NEVER" });
   } else if (health.mdmCheckInFreshness === "stale") {
     candidates.push({ posture: "stale_management", action: "step_up", reason: "MDM_CHECKIN_STALE" });
-  } else if (health.mdmCheckInFreshness === "unknown") {
+  } else if (health.mdmCheckInFreshness !== "fresh") {
     unknownSignals.push("mdm_check_in_freshness");
     candidates.push({ posture: "unverified", action: "step_up", reason: "MANAGEMENT_STATE_UNKNOWN" });
   }
@@ -172,7 +172,7 @@ export function evaluateDeviceManagementHealth(
     candidates.push({ posture: "stale_agent_channel", action: "step_up", reason: "AGENT_CHECKIN_NEVER" });
   } else if (health.agentCheckInFreshness === "stale") {
     candidates.push({ posture: "stale_agent_channel", action: "step_up", reason: "AGENT_CHECKIN_STALE" });
-  } else if (health.agentCheckInFreshness === "unknown") {
+  } else if (health.agentCheckInFreshness !== "fresh" && health.agentCheckInFreshness !== "not_applicable") {
     unknownSignals.push("agent_check_in_freshness");
     candidates.push({ posture: "unverified", action: "step_up", reason: "MANAGEMENT_STATE_UNKNOWN" });
   }
@@ -194,7 +194,7 @@ export function evaluateDeviceManagementHealth(
   // `unknown` is outside the guard because it is not an agent-produced state — a bridge
   // that says "no agent channel" and "remediation state unreported" is silent, not
   // self-contradictory, and silence still denies on its own.
-  if (health.remediationHealth === "unknown") {
+  if (!(["healthy", "issues_detected", "failed", "not_applicable"] as string[]).includes(health.remediationHealth)) {
     unknownSignals.push("remediation_health");
     candidates.push({ posture: "unverified", action: "step_up", reason: "MANAGEMENT_STATE_UNKNOWN" });
   } else if (!channelReportInconsistent) {
@@ -242,7 +242,7 @@ export function evaluateDeviceManagementHealth(
         reason: "ENROLLMENT_ROOT_CAUSE_UNVERIFIED",
       });
     }
-  } else if (health.enrollmentState === "unknown") {
+  } else if (health.enrollmentState !== "enrolled") {
     unknownSignals.push("enrollment_state");
     candidates.push({ posture: "unverified", action: "step_up", reason: "MANAGEMENT_STATE_UNKNOWN" });
   }
@@ -250,7 +250,7 @@ export function evaluateDeviceManagementHealth(
   if (health.complianceCoverage === "uncovered") {
     criticalFindings.push("compliance_uncovered");
     candidates.push({ posture: "unmanaged_device", action: "restrict", reason: "COMPLIANCE_UNCOVERED" });
-  } else if (health.complianceCoverage === "unknown") {
+  } else if (health.complianceCoverage !== "covered") {
     unknownSignals.push("compliance_coverage");
     candidates.push({ posture: "unverified", action: "step_up", reason: "MANAGEMENT_STATE_UNKNOWN" });
   }
@@ -258,7 +258,7 @@ export function evaluateDeviceManagementHealth(
   // ── step_up: governed, but the configuration is drifting ──────────────────────
   if (health.policyDrift === "drifted") {
     candidates.push({ posture: "drifted_config", action: "step_up", reason: "POLICY_DRIFTED" });
-  } else if (health.policyDrift === "unknown") {
+  } else if (health.policyDrift !== "on_baseline") {
     unknownSignals.push("policy_drift");
     candidates.push({ posture: "unverified", action: "step_up", reason: "MANAGEMENT_STATE_UNKNOWN" });
   }
@@ -267,7 +267,7 @@ export function evaluateDeviceManagementHealth(
   // device. Without an explicit true the read may be stale or cached. The explicit
   // `false` was already judged above as a known-bad fact; this is the UNREPORTED case —
   // a gap, so it is raised late among the step_ups, after every named diagnosis.
-  if (health.managementReachable === null) {
+  if (health.managementReachable !== true && health.managementReachable !== false) {
     unknownSignals.push("management_reachable");
     candidates.push({ posture: "unverified", action: "step_up", reason: "MANAGEMENT_UNREACHABLE" });
   }

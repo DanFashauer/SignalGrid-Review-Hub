@@ -50,12 +50,20 @@ export interface EstateSpec {
     permissionScope: string;
     credentialRef: string;
   };
+  /**
+   * Optional badge/dock custody feed (`dockbridge-custody`). Declaring it is what lets a
+   * badge tap or removal reach the core after boot via `refreshEstateCustody`; an estate
+   * that declares none refuses that refresh. No records are applied at boot.
+   */
+  custody?: EstateSpec["connector"];
   subjects: EstateSubject[];
 }
 
 export interface EstateBuild {
   store: MemoryStore;
   connectorId: string;
+  /** Present only when the spec declared a custody connector. */
+  custodyConnectorId?: string;
   postureRecords: FixturePostureRecord[];
 }
 
@@ -98,8 +106,6 @@ export function buildEstateStore(
     tenantId,
     spec.workflows ?? [{ key: "shared-device-session", name: "Shared device session", riskTier: "standard" }],
   );
-  seedPolicy(store, tenantId, createdAt);
-
   for (const principal of spec.principals) {
     store.putUser({
       id: principal.subjectId,
@@ -140,6 +146,9 @@ export function buildEstateStore(
     lastSyncAt: null,
   };
   store.putConnector(connector);
+  // This constructor configures Microsoft posture only, so V1 remains active;
+  // seedPolicy also retains the badge-only V3 draft for later activation.
+  seedPolicy(store, tenantId, createdAt);
   const run = runPostureSync(store, clock, connector, postureRecords);
   appendAudit(store, {
     tenantId,
@@ -150,5 +159,44 @@ export function buildEstateStore(
     references: [connector.id, run.id],
     recordedAt: createdAt,
   });
-  return { store, connectorId: connector.id, postureRecords };
+  let custodyConnectorId: string | undefined;
+  if (spec.custody) {
+    const custody: Connector = {
+      id: spec.custody.id ?? `conn_${tenantId}_dockbridge`,
+      tenantId,
+      kind: "dockbridge-custody",
+      mode: spec.custody.mode,
+      permissionScope: spec.custody.permissionScope,
+      credentialRef: spec.custody.credentialRef,
+      status: "never_synced",
+      lastSyncAt: null,
+    };
+    store.putConnector(custody);
+    custodyConnectorId = custody.id;
+  }
+  return { store, connectorId: connector.id, custodyConnectorId, postureRecords };
+}
+
+/**
+ * Wrap one estate posture-refresh pass so overlapping ticks never run concurrently.
+ * A tick that fires while the previous pass is still running is SKIPPED (`onSkip`),
+ * not queued: a slow older read that landed after a newer one would overwrite fresher
+ * posture, and `putSignal` keeps whichever write came last. The guard is released in
+ * `finally`, so a pass that throws cannot stop the loop for good. No timers, no I/O —
+ * the caller owns the interval.
+ */
+export function singleFlightTick(pass: () => Promise<void>, onSkip: () => void): () => Promise<void> {
+  let running = false;
+  return async () => {
+    if (running) {
+      onSkip();
+      return;
+    }
+    running = true;
+    try {
+      await pass();
+    } finally {
+      running = false;
+    }
+  };
 }

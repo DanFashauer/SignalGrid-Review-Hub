@@ -194,8 +194,10 @@ A missing daemon is a refusal, not a skip; a red or partial run emits nothing.
 On a fully green run with `--emit-evidence` it writes
 `artifacts/live-evidence/docker-run.json` carrying the committed manifest's
 fingerprint, the Docker server version, and assertion counts — fingerprints,
-booleans and counts only, no hostnames, paths or timestamps. Committing
-`artifacts/live-evidence/` is the record that a real stack ran.
+booleans and counts only, no hostnames, paths or timestamps. The existing hosted
+Podman job also runs this producer and retains `container-evidence-<commit>` for a
+passing run. Use that run's artifact to refresh the tracked snapshot after checking
+its commit and manifest fingerprint.
 
 This lane does **not** replace the Mac/Xcode evidence in (iii): Docker proves the
 deployed server topology, not a supervised iOS device. They close different gaps.

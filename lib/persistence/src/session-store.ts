@@ -13,7 +13,7 @@
 // Time is injectable (`nowMs`) so lifecycle/expiry is tested deterministically
 // without sleeping; it defaults to Date.now() at the call site.
 
-import { durableDatabaseUrl } from "@workspace/audit";
+import { durableDatabaseUrl, assertStructuralPosture, catalogQuery, PINNED_PG_OPTIONS, pinnedConnectionString } from "@workspace/audit";
 import type { DecisionOutcome } from "@workspace/signalgrid-core";
 
 export type SessionStatus = "active" | "expired" | "ended";
@@ -27,9 +27,35 @@ export interface Session {
   status: SessionStatus;
   outcome: DecisionOutcome;
   decisionId: string;
+  /** Why the gating decision answered as it did (#156, child of #47). OPTIONAL:
+   *  a session written before these existed (a NULL column) reads back with the
+   *  field ABSENT — never "" or [] — so "not recorded" is never mistaken for
+   *  "recorded as nothing". Informational: no lifecycle rule reads them. */
+  reasonCodes?: string[];
+  /** The evidence snapshot the gating decision was made on (#156). */
+  evidenceSnapshotId?: string;
   createdAt: string;
   lastSeenAt: string;
   expiresAt: string;
+}
+
+// The store's own copy of a session: the reason list is copied (a caller that
+// mutates its array after start must not rewrite the record) and an absent or
+// undefined optional field is left OUT, not stored as a present key.
+function stored(s: Session): Session {
+  const { reasonCodes, evidenceSnapshotId, ...rest } = s;
+  return {
+    ...rest,
+    ...(reasonCodes !== undefined ? { reasonCodes: [...reasonCodes] } : {}),
+    ...(evidenceSnapshotId !== undefined ? { evidenceSnapshotId } : {}),
+  };
+}
+
+// A durable reason_codes value is used only when it is exactly a list of strings;
+// anything else (NULL, a planted object, mixed types) reads back ABSENT rather
+// than being coerced into a list nobody wrote.
+function readReasonCodes(v: unknown): string[] | undefined {
+  return Array.isArray(v) && v.every((c) => typeof c === "string") ? [...v] : undefined;
 }
 
 export interface SessionStore {
@@ -82,7 +108,7 @@ export class InMemorySessionStore implements SessionStore {
   private byId = new Map<string, Session>();
 
   async start(session: Session): Promise<void> {
-    this.byId.set(session.id, { ...session });
+    this.byId.set(session.id, stored(session));
   }
 
   async get(tenantId: string, id: string, nowMs: number): Promise<Session | null> {
@@ -175,7 +201,7 @@ export class PostgresSessionStore implements SessionStore {
   private async init(connectionString: string): Promise<void> {
     const pg = await import("pg");
     const Pool = (pg as any).default?.Pool ?? (pg as any).Pool;
-    this.pool = new Pool({ connectionString, max: 10 });
+    this.pool = new Pool({ connectionString: pinnedConnectionString(connectionString), max: 10, options: PINNED_PG_OPTIONS });
     try {
       await this.pool.query(`
         CREATE TABLE IF NOT EXISTS public.sessions (
@@ -189,9 +215,15 @@ export class PostgresSessionStore implements SessionStore {
           decision_id  TEXT NOT NULL,
           created_at   TIMESTAMPTZ NOT NULL,
           last_seen_at TIMESTAMPTZ NOT NULL,
-          expires_at   TIMESTAMPTZ NOT NULL
+          expires_at   TIMESTAMPTZ NOT NULL,
+          reason_codes         JSONB,
+          evidence_snapshot_id TEXT
         );
         CREATE INDEX IF NOT EXISTS sessions_tenant_idx ON public.sessions (tenant_id);
+        -- A table created before migration v4 (#156) gains the nullable columns;
+        -- its rows read back with both fields absent. Same statements as v4.
+        ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS reason_codes JSONB;
+        ALTER TABLE public.sessions ADD COLUMN IF NOT EXISTS evidence_snapshot_id TEXT;
       `);
     } catch (err) {
       // Under the role split the runtime credential holds NO DDL privilege, and
@@ -218,11 +250,11 @@ export class PostgresSessionStore implements SessionStore {
   /** Every column the store's statements bind. */
   private static readonly BOUND_COLUMNS = [
     "id", "tenant_id", "identity_ref", "device_ref", "workflow_key", "status", "outcome",
-    "decision_id", "created_at", "last_seen_at", "expires_at",
+    "decision_id", "created_at", "last_seen_at", "expires_at", "reason_codes", "evidence_snapshot_id",
   ];
 
   private async assertSchema(): Promise<void> {
-    const res = await this.pool.query(
+    const res = await catalogQuery(this.pool, 
       `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sessions'`,
     );
     const present = new Set(res.rows.map((r: any) => String(r.column_name)));
@@ -238,15 +270,26 @@ export class PostgresSessionStore implements SessionStore {
   /** The exact per-table privileges the store's statements need; also run on
    *  every ping() so /readyz flips when the posture regresses mid-flight. */
   private async assertPrivileges(): Promise<void> {
-    const priv = await this.pool.query(`
+    const priv = await catalogQuery(this.pool, `
       SELECT has_table_privilege('public.sessions', 'SELECT')
          AND has_table_privilege('public.sessions', 'INSERT')
-         AND has_table_privilege('public.sessions', 'UPDATE') AS ok
+         AND has_table_privilege('public.sessions', 'UPDATE') AS ok,
+             has_table_privilege('public.sessions', 'DELETE')
+          OR has_table_privilege('public.sessions', 'TRUNCATE')
+          OR has_any_column_privilege('public.sessions', 'REFERENCES')
+          OR has_table_privilege('public.sessions', 'TRIGGER') AS forbidden
     `);
     if (!priv.rows[0]?.ok) {
       throw new Error(
         "this credential is missing table privileges on sessions — re-apply the role split " +
           "with the admin credential (`pnpm run db:migrate`); refusing to report ready for work that would fail.",
+      );
+    }
+    if (priv.rows[0]?.forbidden) {
+      throw new Error(
+        "this credential holds FORBIDDEN privileges on sessions (DELETE, TRUNCATE, REFERENCES, or " +
+          "TRIGGER — directly or via PUBLIC): more than the documented posture. Re-apply the role split " +
+          "with the admin credential (`pnpm run db:migrate`); refusing to report ready.",
       );
     }
   }
@@ -256,10 +299,13 @@ export class PostgresSessionStore implements SessionStore {
     await this.pool.query("SELECT 1");
     await this.assertPrivileges();
     await this.assertSchema();
+    await assertStructuralPosture(this.pool, ["sessions"]);
   }
 
   private rowToSession(r: any): Session {
     const iso = (v: any) => (v instanceof Date ? v.toISOString() : String(v));
+    const reasonCodes = readReasonCodes(r.reason_codes);
+    const evidenceSnapshotId = typeof r.evidence_snapshot_id === "string" ? r.evidence_snapshot_id : undefined;
     return {
       id: r.id,
       tenantId: r.tenant_id,
@@ -269,6 +315,8 @@ export class PostgresSessionStore implements SessionStore {
       status: r.status as SessionStatus,
       outcome: r.outcome as DecisionOutcome,
       decisionId: r.decision_id,
+      ...(reasonCodes !== undefined ? { reasonCodes } : {}),
+      ...(evidenceSnapshotId !== undefined ? { evidenceSnapshotId } : {}),
       createdAt: iso(r.created_at),
       lastSeenAt: iso(r.last_seen_at),
       expiresAt: iso(r.expires_at),
@@ -279,24 +327,28 @@ export class PostgresSessionStore implements SessionStore {
     await this.ensureReady();
     await this.pool.query(
       `INSERT INTO public.sessions
-         (id, tenant_id, identity_ref, device_ref, workflow_key, status, outcome, decision_id, created_at, last_seen_at, expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         (id, tenant_id, identity_ref, device_ref, workflow_key, status, outcome, decision_id, created_at, last_seen_at, expires_at,
+          reason_codes, evidence_snapshot_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)
        ON CONFLICT (id) DO NOTHING`,
-      [s.id, s.tenantId, s.identityRef, s.deviceRef, s.workflowKey, s.status, s.outcome, s.decisionId, s.createdAt, s.lastSeenAt, s.expiresAt],
+      [s.id, s.tenantId, s.identityRef, s.deviceRef, s.workflowKey, s.status, s.outcome, s.decisionId, s.createdAt, s.lastSeenAt, s.expiresAt,
+        // Absent stays SQL NULL (never "" or "[]"), so it reads back absent.
+        s.reasonCodes !== undefined ? JSON.stringify(s.reasonCodes) : null,
+        s.evidenceSnapshotId ?? null],
     );
   }
 
   async get(tenantId: string, id: string, nowMs: number): Promise<Session | null> {
     await this.ensureReady();
     const res = await this.pool.query(
-      "SELECT * FROM public.sessions WHERE id = $1 AND tenant_id = $2",
+      "SELECT * FROM ONLY public.sessions WHERE id = $1 AND tenant_id = $2",
       [id, tenantId],
     );
     if (!res.rows[0]) return null;
     const s = this.rowToSession(res.rows[0]);
     const applied = withExpiry(s, nowMs);
     if (applied.status !== s.status) {
-      await this.pool.query("UPDATE public.sessions SET status = $1 WHERE id = $2 AND tenant_id = $3", [applied.status, id, tenantId]);
+      await this.pool.query("UPDATE ONLY public.sessions SET status = $1 WHERE id = $2 AND tenant_id = $3", [applied.status, id, tenantId]);
     }
     return applied;
   }
@@ -312,7 +364,7 @@ export class PostgresSessionStore implements SessionStore {
     // answers 404 and appends no session.refresh audit row) instead of echoing an
     // `active` session that is already ended.
     const res = await this.pool.query(
-      "UPDATE public.sessions SET last_seen_at = $1, expires_at = $2 WHERE id = $3 AND tenant_id = $4 AND status = 'active' RETURNING *",
+      "UPDATE ONLY public.sessions SET last_seen_at = $1, expires_at = $2 WHERE id = $3 AND tenant_id = $4 AND status = 'active' RETURNING *",
       [lastSeenAt, expiresAt, id, tenantId],
     );
     return res.rows[0] ? this.rowToSession(res.rows[0]) : null;
@@ -321,7 +373,7 @@ export class PostgresSessionStore implements SessionStore {
   async end(tenantId: string, id: string): Promise<Session | null> {
     await this.ensureReady();
     const res = await this.pool.query(
-      "UPDATE public.sessions SET status = 'ended' WHERE id = $1 AND tenant_id = $2 RETURNING *",
+      "UPDATE ONLY public.sessions SET status = 'ended' WHERE id = $1 AND tenant_id = $2 RETURNING *",
       [id, tenantId],
     );
     return res.rows[0] ? this.rowToSession(res.rows[0]) : null;

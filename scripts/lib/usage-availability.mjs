@@ -58,12 +58,17 @@ function executorSnapshot(value) {
   return Object.freeze(executor);
 }
 
+// Failover (DR-071): a decision may be re-issued on a local Claude or Codex session when Bonsai cannot run,
+// and pass 2 or pass 3 on the cloud review lane (a cloud worker, the cloud account) to keep the two passes on
+// different providers. Both are still per-unit account observations; nothing here admits anything by itself.
 function subscriptionScope({ unit, lane }, { client, provider }) {
   if (unit === "pass:1") return lane === "cloud-build";
   if (unit === "pass:4") return lane === "cloud-final";
-  if (unit !== "pass:2" && unit !== "pass:3") return false;
-  return (lane === "local-codex" && client === "codex-cli" && provider === "codex")
+  const local = (lane === "local-codex" && client === "codex-cli" && provider === "codex")
     || (lane === "local-claude" && client === "claude-code" && provider === "claude");
+  if (unit === "decision") return local;
+  if (unit !== "pass:2" && unit !== "pass:3") return false;
+  return local || (lane === "cloud-review" && client === "cloud-worker");
 }
 
 function producerSnapshot(value, observed = false) {
@@ -210,7 +215,8 @@ export function createBeforeUnit({ readObservation, expectedForUnit, nowMs, poli
     let binding = null;
     try {
       binding = requestSnapshot(request);
-      if (!binding || binding.unit === "decision" || binding.lane === "local-llm"
+      // The local decision model's admission belongs to the qualified local host, never to this account reader.
+      if (!binding || binding.lane === "local-llm"
         || typeof expectedForUnit !== "function" || typeof readObservation !== "function" || typeof nowMs !== "function") {
         return result(binding, "usage_observation_unknown");
       }

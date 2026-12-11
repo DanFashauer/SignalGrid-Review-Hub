@@ -223,7 +223,12 @@ def restage_brain(t):
 # into a marked block of #167's description (the dashboard reads it) only when it changes, and prints only NEW ones.
 BLOCKERS = HOME / 'Public/Projects/SignalGrid/second-tools/blockers.json'
 HB_DIR = HOME / 'SignalGrid-Local-AI/brain-state/heartbeats'   # every session writes <session>.json {at, doing, blocked_on}
-HEARTBEAT = HB_DIR / 'second.json'
+# This zero-token script is NOT a session: it writes its own file, marked writer=duty_watch, so its tick never
+# overwrites or stands in for Second's session heartbeat (second.json). DR-071: on 2026-12-11 every session was
+# stale while this tick kept the dashboard looking alive. scripts/mac/local-brain/coordinator-watchdog.mjs reads it.
+HEARTBEAT = HB_DIR / 'duty_watch.json'
+COORDINATOR_HB = HB_DIR / 'second.json'
+COORDINATOR_STALE_MIN = 45
 STATUS_IID = HOME / 'Public/Projects/SignalGrid/second-tools/live-status-iid.txt'
 MARK_A, MARK_B = '<!-- live-blockers:start -->', '<!-- live-blockers:end -->'
 
@@ -270,11 +275,32 @@ def blockers(t, mrs, issues):
     import datetime, time
     for hb in sorted(HB_DIR.glob('*.json')):
         a = age_min(hb)
-        if hb.stem != 'second' and a is not None and a > 120:
+        if hb.stem != 'duty_watch' and a is not None and a > 120:
             out.append((f'hb {hb.stem}', f'session {hb.stem} heartbeat {a/60:.1f} h old: check that session'))
+    c = coordinator_state()
+    if c[0] != 'live':
+        out.append(('coordinator', f'coordinator (Second) {c[0]}: {c[1]}; nothing routes while it is dark (cloud lane may take over: coordinator-watchdog.mjs)'))
     if (Q / 'STOPPED').exists():
         out.append(('STOPPED', 'merge queue STOPPED: Second reads merge-tick.log, fixes, clears'))
     return out
+
+
+def coordinator_state():
+    """('live'|'coordinator_stale'|'unknown', why) from Second's own session heartbeat. This script's tick never counts."""
+    try:
+        d = json.loads(COORDINATOR_HB.read_text())
+    except FileNotFoundError:
+        return ('coordinator_stale', 'no session heartbeat (only the status script ticks)')
+    except (OSError, ValueError):
+        return ('unknown', 'session heartbeat unreadable')
+    if not isinstance(d, dict) or d.get('writer') == 'duty_watch' or str(d.get('doing', '')).startswith('duty_watch'):
+        return ('coordinator_stale', 'no session heartbeat (only the status script ticks)')
+    a = age_min(COORDINATOR_HB)
+    if a is None:
+        return ('unknown', 'session heartbeat age unreadable')
+    if a > COORDINATOR_STALE_MIN:
+        return ('coordinator_stale', f'session heartbeat {a:.0f} min old (bound {COORDINATOR_STALE_MIN})')
+    return ('live', f'session heartbeat {a:.0f} min old')
 
 
 def publish_blockers(t, found):
@@ -282,7 +308,7 @@ def publish_blockers(t, found):
     import datetime
     now = f'{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%dT%H:%MZ}'
     HB_DIR.mkdir(parents=True, exist_ok=True)
-    HEARTBEAT.write_text(json.dumps({'at': now, 'doing': 'duty_watch: reviews, routing, blocker watch', 'blocked_on': [k for k, _ in found if k.startswith('hb ') is False][:5]}))
+    HEARTBEAT.write_text(json.dumps({'at': now, 'writer': 'duty_watch', 'doing': 'duty_watch: reviews, routing, blocker watch', 'blocked_on': [k for k, _ in found if k.startswith('hb ') is False][:5]}))
     try:
         prev = {k for k, _ in json.loads(BLOCKERS.read_text())['blockers']}
     except (OSError, ValueError, KeyError):
@@ -334,6 +360,8 @@ def live_status(t, found, now):
         rows.append('**Lanes out:** ' + (', '.join(f"{k} until {v.get('until','?')}" for k, v in json.loads((HOME / 'SignalGrid-Local-AI/brain-state/lane-status.json').read_text()).items() if not v.get('available', True)) or 'none'))
     except (OSError, ValueError):
         pass
+    c = coordinator_state()
+    rows.append(f"**Coordinator (Second):** {c[0]} ({c[1]})")
     rows.append('**Open blockers:**\n' + ('\n'.join(f'- {x}' for _, x in found) or '- none') + '\n(register: #167)')
     hb = []
     for f in sorted(HB_DIR.glob('*.json')):
@@ -416,6 +444,24 @@ def _selftest():
     assert lane_for({'description': 'no paths'}, 1)[0] == 'needs-breakdown'
     assert lane_for({'title': 'run on the simulator', 'description': D('docs/a.md')}, 1)[0] == 'hands'
     print('lane router self-test: 9/9')
+    # DR-071: the coordinator is live only on its own session heartbeat; this script's tick never counts.
+    import tempfile, os, time
+    global COORDINATOR_HB
+    keep = COORDINATOR_HB
+    with tempfile.TemporaryDirectory() as d:
+        COORDINATOR_HB = Path(d) / 'second.json'
+        assert coordinator_state()[0] == 'coordinator_stale'                      # missing
+        COORDINATOR_HB.write_text(json.dumps({'at': 'x', 'writer': 'duty_watch', 'doing': 'duty_watch: status'}))
+        assert coordinator_state()[0] == 'coordinator_stale'                      # only the status script
+        COORDINATOR_HB.write_text(json.dumps({'at': 'x', 'doing': 'routing'}))
+        assert coordinator_state()[0] == 'live'                                   # a fresh session
+        old = time.time() - 3 * 3600
+        os.utime(COORDINATOR_HB, (old, old))
+        assert coordinator_state()[0] == 'coordinator_stale'                      # an old session
+        COORDINATOR_HB.write_text('{not json')
+        assert coordinator_state()[0] == 'unknown'                                # unreadable is never live
+    COORDINATOR_HB = keep
+    print('coordinator state self-test: 5/5')
 
 
 if __name__ == '__main__':

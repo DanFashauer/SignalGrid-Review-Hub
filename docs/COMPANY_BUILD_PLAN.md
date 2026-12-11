@@ -4854,7 +4854,7 @@ TIERED READ-LIST — SignalGrid-Review-Hub (all listed files verified UNREAD aga
 Decision core (the verdict mechanism):
 1. lib/signalgrid-core/src/engine.ts (849) — SignalGridCore itself; every /v1 decision flows through it via api-server lib/core.ts.
 2. lib/signalgrid-core/src/decision.ts (216) — where allow/step_up/restrict/deny is actually computed.
-3. lib/signalgrid-core/src/policy.ts (994) — policy resolution feeding the verdict; the largest logic file in the core.
+3. lib/signalgrid-core/src/policy.ts (1097) — policy resolution feeding the verdict; the largest logic file in the core.
 4. lib/signalgrid-core/src/resolution.ts (618) — signal-to-assurance resolution; the file where 'unknown raises assurance, never lowers it' must hold.
 5. lib/signalgrid-core/src/evidence.ts (1588) — mints the WHY behind /v1/decisions/{id}/evidence; the product's entire claim is that its answers are explainable.
 6. lib/signalgrid-core/src/store.ts (636) — in-memory store semantics behind every tenant-scoped read; a cross-tenant leak would live here.
@@ -4868,7 +4868,7 @@ Auth chain (bearer token to tenant principal):
 12. lib/enterprise-auth/src/claims.ts (99) — claims-to-principal mapping; tenant derivation lives here.
 13. lib/enterprise-auth/src/jwks.ts (168) — key fetch/cache; wrong caching means accepting rotated-out keys.
 14. artifacts/api-server/src/lib/profile.ts (217) — the review-demo vs shared-device-gateway fence; a classification bug mounts demo surfaces in production.
-15. artifacts/api-server/src/lib/core.ts (350) — the seam where HTTP hands to the decision core.
+15. artifacts/api-server/src/lib/core.ts (378) — the seam where HTTP hands to the decision core.
 16. artifacts/api-server/src/middlewares/idempotency.ts (109) — durable-write dedupe on the decision path.
 
 Served surface and durable path:

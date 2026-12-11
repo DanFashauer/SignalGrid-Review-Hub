@@ -166,6 +166,53 @@ public enum DemoFixtures {
         )
     ]
 
+    private static let sharedDeviceBaselineRules: [PolicyRule] = [
+        PolicyRule(
+            id: "identity-disabled",
+            description: "Deny a disabled identity.",
+            match: [.object(["field": .string("identityEnabled"), "equals": .bool(false)])],
+            outcome: .deny,
+            reasonCode: "IDENTITY_DISABLED",
+            severity: .critical
+        ),
+        PolicyRule(
+            id: "device-noncompliant",
+            description: "Restrict a non-compliant managed device.",
+            match: [.object(["field": .string("deviceCompliance"), "in": .array([.string("non_compliant")])])],
+            outcome: .restrict,
+            reasonCode: "DEVICE_NONCOMPLIANT",
+            severity: .high
+        ),
+        PolicyRule(
+            id: "posture-stale",
+            description: "Require step-up when posture is stale.",
+            match: [.object(["field": .string("postureFreshness"), "in": .array([.string("stale")])])],
+            outcome: .stepUp,
+            reasonCode: "POSTURE_STALE",
+            severity: .medium
+        )
+    ]
+
+    public static let activeSharedDevicePolicyVersion = PolicyVersion(
+        id: "pol_tenant_northwind_shared_device_v3",
+        tenantId: tenant.id,
+        policyId: "pol_tenant_northwind_shared_device",
+        version: 3,
+        status: .active,
+        rules: sharedDeviceBaselineRules + [
+            PolicyRule(
+                id: "badge-unestablished",
+                description: "An absent or unknown badge binding requires step-up before a shared-device session.",
+                match: [.object(["field": .string("badgeState"), "in": .array([.string("absent"), .string("unknown")])])],
+                outcome: .stepUp,
+                reasonCode: "BADGE_NOT_PRESENT",
+                severity: .medium
+            )
+        ],
+        createdAt: "2026-07-13T15:00:00.000Z",
+        digest: "sha256:demo-policy-v3"
+    )
+
     public static let policies: [Policy] = [
         Policy(
             id: "pol_tenant_northwind_shared_device",
@@ -174,7 +221,7 @@ public enum DemoFixtures {
             name: "Shared-device baseline access policy",
             description: "Identity, device posture, freshness, custody, badge binding, and workflow-risk policy.",
             workflowPattern: "*",
-            activeVersionId: "pol_tenant_northwind_shared_device_v1"
+            activeVersionId: activeSharedDevicePolicyVersion.id
         )
     ]
 
@@ -184,33 +231,8 @@ public enum DemoFixtures {
             tenantId: tenant.id,
             policyId: "pol_tenant_northwind_shared_device",
             version: 1,
-            status: .active,
-            rules: [
-                PolicyRule(
-                    id: "identity-disabled",
-                    description: "Deny a disabled identity.",
-                    match: [.object(["field": .string("identityEnabled"), "equals": .bool(false)])],
-                    outcome: .deny,
-                    reasonCode: "IDENTITY_DISABLED",
-                    severity: .critical
-                ),
-                PolicyRule(
-                    id: "device-noncompliant",
-                    description: "Restrict a non-compliant managed device.",
-                    match: [.object(["field": .string("deviceCompliance"), "in": .array([.string("non_compliant")])])],
-                    outcome: .restrict,
-                    reasonCode: "DEVICE_NONCOMPLIANT",
-                    severity: .high
-                ),
-                PolicyRule(
-                    id: "posture-stale",
-                    description: "Require step-up when posture is stale.",
-                    match: [.object(["field": .string("postureFreshness"), "in": .array([.string("stale")])])],
-                    outcome: .stepUp,
-                    reasonCode: "POSTURE_STALE",
-                    severity: .medium
-                )
-            ],
+            status: .superseded,
+            rules: sharedDeviceBaselineRules,
             createdAt: "2026-07-13T15:00:00.000Z",
             digest: "sha256:demo-policy-v1"
         ),
@@ -223,7 +245,8 @@ public enum DemoFixtures {
             rules: [],
             createdAt: "2026-07-13T15:00:00.000Z",
             digest: "sha256:demo-policy-v2-draft"
-        )
+        ),
+        activeSharedDevicePolicyVersion
     ]
 
     public static let integrations: [AppIntegration] = [

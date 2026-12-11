@@ -62,13 +62,15 @@ const fail = (message) => failures.push(message);
 /**
  * Reason codes the rule set declares, with the outcome each one produces.
  *
- * TWO RULE FORMS, and the first version of this only understood one of them.
+ * Literal rules and spread overrides, with historical versions kept for replay.
  *
  *   V1 — a literal:            { id: "posture-stale", …, outcome: "step_up",
  *                                reasonCode: "POSTURE_STALE" }
  *   V2 — a spread override:    if (rule.id === "posture-stale") {
  *                                return { ...rule, outcome: "restrict",
  *                                         reasonCode: "POSTURE_STALE_STRICT" } }
+ *   V3 — additive literals:   [...SHARED_DEVICE_RULES_V1, { id: "badge-unestablished",
+ *                                outcome: "step_up", reasonCode: "BADGE_NOT_PRESENT" }]
  *
  * The trap is that a V2 override may restate `outcome` OR INHERIT IT. Three of the
  * five do restate it; two do not. A regex anchored on an adjacent `outcome`/`reasonCode`
@@ -77,7 +79,7 @@ const fail = (message) => failures.push(message);
  * by deleting two correct rows from the model. The gate caught its own parser only
  * because the bijection runs in BOTH directions; a one-way check would have passed.
  *
- * So this walks the two forms separately and resolves inheritance explicitly.
+ * So this walks the forms separately and resolves inheritance explicitly.
  */
 function readRuleCodes(source) {
   const codes = new Map();
@@ -90,14 +92,15 @@ function readRuleCodes(source) {
     codes.set(code, outcome);
   };
 
-  // ── Form 1: the V1 literals ───────────────────────────────────────────────
+  // ── Form 1: the V1 and additive V3 literals ───────────────────────────────
   // Split into rule blocks first, then read each block's own fields, so a field can
   // never be paired with a neighbouring rule's value.
-  const v1Start = source.indexOf("SHARED_DEVICE_RULES_V1: PolicyRuleSpec[] = [");
-  const v1End = source.indexOf("\n];", v1Start);
   const outcomeById = new Map();
-  if (v1Start !== -1 && v1End !== -1) {
-    const body = source.slice(v1Start, v1End);
+  for (const version of [1, 3]) {
+    const start = source.indexOf(`SHARED_DEVICE_RULES_V${version}: PolicyRuleSpec[] = [`);
+    const end = source.indexOf("\n];", start);
+    if (start === -1 || end === -1) continue;
+    const body = source.slice(start, end);
     const starts = [...body.matchAll(/\n {2}\{\n/g)].map((m) => m.index);
     for (let i = 0; i < starts.length; i += 1) {
       const block = body.slice(starts[i], starts[i + 1] ?? body.length);
@@ -105,7 +108,7 @@ function readRuleCodes(source) {
       const outcome = block.match(/\boutcome:\s*"(allow|step_up|restrict|deny)"/)?.[1];
       const code = block.match(/\breasonCode:\s*"([A-Z0-9_]+)"/)?.[1];
       if (!code || !outcome) continue;
-      if (id) outcomeById.set(id, outcome);
+      if (version === 1 && id) outcomeById.set(id, outcome);
       record(code, outcome);
     }
   }
@@ -497,6 +500,21 @@ a layer, a system of record, an evidence type and an owner.
 // below breaks one invariant in memory and requires the corresponding check to catch
 // it — the negative controls this repository asks for by name.
 function selfTest() {
+  const additiveRules = `export const SHARED_DEVICE_RULES_V1: PolicyRuleSpec[] = [
+  {
+    id: "base-rule",
+    outcome: "allow",
+    reasonCode: "TRUST_ESTABLISHED",
+  },
+];
+export const SHARED_DEVICE_RULES_V3: PolicyRuleSpec[] = [
+  ...SHARED_DEVICE_RULES_V1,
+  {
+    id: "additive-rule",
+    outcome: "step_up",
+    reasonCode: "V3_CLASSIFICATION_PROBE",
+  },
+];`;
   const controls = [
     {
       name: "an emitted reason code with no classification is caught",
@@ -574,6 +592,21 @@ function selfTest() {
         const codes = readRuleCodes(readFileSync(POLICY, "utf8"));
         // v1 posture-stale is step_up; the v2 strict override raises it to restrict.
         return codes.get("POSTURE_STALE") === "step_up" && codes.get("POSTURE_STALE_STRICT") === "restrict";
+      },
+    },
+    {
+      name: "a V3 additive literal is counted alongside its spread V1 rules",
+      run: () => {
+        const codes = readRuleCodes(additiveRules);
+        return codes.size === 2 && codes.get("TRUST_ESTABLISHED") === "allow" && codes.get("V3_CLASSIFICATION_PROBE") === "step_up";
+      },
+    },
+    {
+      name: "an unclassified V3 additive reason code is caught",
+      run: () => {
+        const emitted = readRuleCodes(additiveRules);
+        const classified = new Set(REASON_CODE_LAYERS.map((r) => r.code));
+        return [...emitted.keys()].some((code) => !classified.has(code));
       },
     },
     {

@@ -141,9 +141,30 @@ export function readGitLabToken({ env = process.env, home = homedir(), fs = { ls
   } finally { fs.closeSync(fd); }
 }
 
-/** Default transport: Node's fetch, no redirects, bounded time. */
-export async function fetchTransport({ method, url, headers, body }) {
-  const response = await fetch(url, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(60_000) });
+// The only origin a real request may go to: scheme, exact hostname and port, compared whole. A URL built
+// from file data (a branch, a number, a path) can change the path, never where the token is sent.
+export const FORGE_ORIGINS = Object.freeze([new URL(GITLAB.api).origin]);
+
+/** The parsed URL when it is on an allow-listed origin and carries no credentials; otherwise ForgeError host_refused. */
+export function allowedRequestUrl(url, origins = FORGE_ORIGINS) {
+  let parsed;
+  try { parsed = new URL(url); } catch { stop("host_refused", "request URL does not parse"); }
+  need(parsed.username === "" && parsed.password === "", "host_refused", "request URL carries credentials");
+  need(origins.includes(parsed.origin), "host_refused", `${parsed.origin} is not an allow-listed forge origin`);
+  return parsed;
+}
+
+/** A fetch transport limited to `origins` (exact). Fails closed before any network I/O on any other URL. */
+export function createFetchTransport({ origins = FORGE_ORIGINS } = {}) {
+  const allowed = Object.freeze([...origins]);
+  return async (request) => fetchFrom(allowedRequestUrl(request?.url, allowed), request);
+}
+
+/** Default transport: Node's fetch to the GitLab origin only, no redirects, bounded time. */
+export const fetchTransport = createFetchTransport();
+
+async function fetchFrom(target, { method, headers, body }) {
+  const response = await fetch(target.href, { method, headers, body, redirect: "error", signal: AbortSignal.timeout(60_000) });
   // The size cap applies while the body streams in, not after a large download has already landed.
   const chunks = [];
   let size = 0;

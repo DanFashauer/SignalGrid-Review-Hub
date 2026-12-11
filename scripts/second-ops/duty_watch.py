@@ -280,6 +280,7 @@ def blockers(t, mrs, issues):
             out.append((f'hb {hb.stem}', f'session {hb.stem} heartbeat {a/60:.1f} h old: check that session'))
     out += brain_health(brain_jobs(), lanes_out())
     out += local_brain_view(local_brain())[1]
+    out += brain_evals(brain_jobs())[1]
     c = coordinator_state()
     if c[0] != 'live':
         out.append(('coordinator', f'coordinator (Second) {c[0]}: {c[1]}; nothing routes while it is dark (cloud lane may take over: coordinator-watchdog.mjs)'))
@@ -424,6 +425,56 @@ def local_brain_view(b):
     return row, out
 
 
+# Agent evals on the dashboard (owner 2026-12-11, "9 evals every agent needs", RESOURCE_INTAKE): #1 task success
+# and #7 cost per task. Success = completed over completed + failed + interrupted among the recent finished jobs
+# (cancelled is neither). Cost = tokens per job where the job's own result records them: the brain runs Claude and
+# Codex on subscriptions, never paid credits, so tokens are the honest unit. A job without a token record is counted
+# as "not recorded", never as zero.
+SUCCESS_TARGET = 0.90
+SUCCESS_MIN_SAMPLE = 10
+
+
+def _tokens(result):
+    try:
+        r = json.loads(result) if isinstance(result, str) else result
+    except ValueError:
+        return None
+    best = None
+    stack = [r]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, dict):
+            i, o = x.get('input_tokens'), x.get('output_tokens')
+            if all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 100_000_000 for v in (i, o)):
+                best = (best or 0) + i + o
+            else:
+                stack.extend(x.values())
+        elif isinstance(x, list):
+            stack.extend(x)
+    return best
+
+
+def brain_evals(jobs):
+    """(row for #190, [(key, text)] blockers). Pure. None (unreadable) says unknown, never a rate."""
+    if jobs is None:
+        return ('**Brain evals:** unknown (job table unreadable)', [])
+    done = [j for j in jobs if j.get('status') in ('completed', 'failed', 'interrupted')]
+    ok = sum(1 for j in done if j['status'] == 'completed')
+    if not done:
+        rate = 'no finished jobs in the recent window'
+    else:
+        rate = f'{ok}/{len(done)} recent finished jobs completed ({ok / len(done):.0%}; target {SUCCESS_TARGET:.0%})'
+    toks = [t for t in (_tokens(j.get('result')) for j in done) if t is not None]
+    cost = (f'{sum(toks) // len(toks):,} tokens per job over {len(toks)} job(s) that recorded them'
+            if toks else 'not recorded by any recent job')
+    if len(toks) < len(done):
+        cost += f'; {len(done) - len(toks)} without a record'
+    out = []
+    if len(done) >= SUCCESS_MIN_SAMPLE and ok / len(done) < SUCCESS_TARGET:
+        out.append(('brain success below target', f'brain task success {ok}/{len(done)} ({ok / len(done):.0%}), under the {SUCCESS_TARGET:.0%} target: read the failed jobs\' results'))
+    return (f'**Brain evals:** task success {rate} · cost {cost}', out)
+
+
 def brain_focus(issues, n=3):
     """What the brain should work on next: open brain:next issues, highest priority (P1 before P2…) first."""
     def pri(i):
@@ -511,6 +562,7 @@ def live_status(t, found, now, issues=None):
     c = coordinator_state()
     rows.append(f"**Coordinator (Second):** {c[0]} ({c[1]})")
     rows.append(local_brain_view(local_brain())[0])
+    rows.append(brain_evals(brain_jobs())[0])
     if issues is not None:
         f = brain_focus(issues)
         rows.append('**Brain focus (next brain:next, by priority):**\n' + ('\n'.join('- ' + x for x in f) or '- none staged'))
@@ -664,6 +716,20 @@ def _selftest():
     assert 'host-reserved' in row
     assert 'brain model not ready' in k(local_brain_view({**ok, 'engine': {'model_ready': False}}))
     print('brain page self-test: 8/8')
+    J2 = lambda st, res='': {'status': st, 'result': res}
+    row, bl = brain_evals(None)
+    assert 'unknown' in row and bl == []                                                           # unreadable: no rate
+    row, bl = brain_evals([J2('completed')] * 9 + [J2('failed')] + [J2('cancelled')] * 5 + [J2('running')])
+    assert '9/10' in row and '90%' in row and bl == []                                             # cancelled/running excluded; at target
+    row, bl = brain_evals([J2('completed')] * 8 + [J2('failed'), J2('interrupted')])
+    assert 'brain success below target' in {k for k, _ in bl}                                     # 80% < 90%, sample 10
+    row, bl = brain_evals([J2('failed')] * 3)
+    assert bl == []                                                                                # too few to judge
+    row, _ = brain_evals([J2('completed', json.dumps({'usage': {'input_tokens': 300, 'output_tokens': 100}})), J2('completed', '{"x":1}')])
+    assert '400 tokens per job over 1' in row and '1 without a record' in row                       # missing is not zero
+    row, _ = brain_evals([J2('completed', 'not json')])
+    assert 'not recorded' in row
+    print('brain evals self-test: 6/6')
 
 
 if __name__ == '__main__':

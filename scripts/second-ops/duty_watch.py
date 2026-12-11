@@ -229,6 +229,7 @@ HB_DIR = HOME / 'SignalGrid-Local-AI/brain-state/heartbeats'   # every session w
 HEARTBEAT = HB_DIR / 'duty_watch.json'
 COORDINATOR_HB = HB_DIR / 'second.json'
 COORDINATOR_STALE_MIN = 45
+LIVE_STATUS = HOME / 'Public/Projects/SignalGrid/second-tools/live-status.json'   # read by the brain's Mac page
 STATUS_IID = HOME / 'Public/Projects/SignalGrid/second-tools/live-status-iid.txt'
 MARK_A, MARK_B = '<!-- live-blockers:start -->', '<!-- live-blockers:end -->'
 
@@ -524,6 +525,15 @@ def live_status(t, found, now, issues=None):
             hb.append(f'| {f.stem} | unreadable | | |')
     rows.append('**Heartbeats:**\n| session | at | doing | blocked on |\n|---|---|---|---|\n' + '\n'.join(hb))
     body = f'Rewritten in place by Second\'s duty_watch every 15 min (zero tokens). Updated {now}.\n\n' + '\n\n'.join(rows)
+    # Owner 2026-12-11: the brain's Mac page (127.0.0.1:8765) shows the shared blockers too. It reads this file and
+    # blockers.json locally; no GitLab call from the brain. Written before the GitLab update so a GitLab outage
+    # never leaves the Mac page stale.
+    try:
+        LIVE_STATUS.write_text(json.dumps({'at': now, 'markdown': body, 'blockers': [txt for _, txt in found],
+                                           'why_stuck': [txt for k, txt in found if k.startswith(('brain', 'lane', 'coordinator'))],
+                                           'focus': brain_focus(issues) if issues is not None else []}, indent=1))
+    except OSError:
+        pass
     try:
         iid = STATUS_IID.read_text().strip()
     except OSError:

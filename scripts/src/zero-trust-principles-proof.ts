@@ -73,6 +73,7 @@ function healthyEvidence(overrides: Partial<DecisionEvidence> = {}): DecisionEvi
     dockState: "empty" as DecisionEvidence["dockState"],
     baselineCompliance: "aligned" as DecisionEvidence["baselineCompliance"],
     badgeBinding: "present" as DecisionEvidence["badgeBinding"],
+    shiftContext: "confirmed" as DecisionEvidence["shiftContext"], // row 17c: the allow needs a verified labor plane
     // STATED, not omitted (review finding F2, 2026-09-02). This fixture claims
     // "everything is known and healthy" while leaving a required field of
     // `DecisionEvidence` off the object behind an `as` cast — and an omitted

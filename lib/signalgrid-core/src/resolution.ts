@@ -307,6 +307,19 @@ const DESCRIPTORS: Record<string, ResolutionDescriptor> = {
     transform: { shiftContext: "confirmed" },
     hardwareOriented: false,
   },
+  // Row 17c. An UNVERIFIED labor reading is the absence of an answer, not an accusation:
+  // the copy says the reading could not be verified and accuses no one, and the path back is
+  // establishing the labor-plane answer (connect or refresh the WFM source, or have the
+  // tenant declare it has none) — never a worker clocking in.
+  SHIFT_CONTEXT_UNVERIFIED: {
+    baseClass: "requires_approval",
+    workerAction:
+      "Your shift could not be verified right now. Ask your supervisor to confirm your shift record.",
+    operatorAction:
+      "Establish the labor-plane answer for this worker: connect or refresh the workforce-management source so it reports a current reading, or, if this organisation has no labor source, declare that explicitly in tenant configuration. Then re-evaluate.",
+    transform: { shiftContext: "confirmed" },
+    hardwareOriented: false,
+  },
   SHIFT_CONTEXT_UNESTABLISHED_STRICT: {
     baseClass: "requires_approval",
     workerAction:

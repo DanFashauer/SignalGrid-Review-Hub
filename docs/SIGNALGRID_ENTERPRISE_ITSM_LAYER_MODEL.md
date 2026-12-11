@@ -152,7 +152,7 @@ node scripts/check-it-layer-model.mjs
 
 The first run reported **four refusals with no served resolution path at all** —
 `BENCHMARK_SELECTION_MISFIT`, `BENCHMARK_SELECTION_UNESTABLISHED_STRICT`,
-`SHIFT_CONTEXT_MISFIT`, `SHIFT_CONTEXT_UNESTABLISHED_STRICT`. A worker hitting one was
+`SHIFT_CONTEXT_MISFIT`, `SHIFT_CONTEXT_UNESTABLISHED_STRICT` (and, since row 17c, `SHIFT_CONTEXT_UNVERIFIED`, which accuses no one). A worker hitting one was
 stopped with an honest human owner and nothing else: no step, no simulation, no route
 back. `buildResolutionPlan` was right to send them to a person rather than promise a fix
 it did not have — but *correct* and *useful* are different.

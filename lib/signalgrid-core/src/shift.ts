@@ -26,8 +26,9 @@ export interface ShiftContextRecord {
   deviceRef: string;
   /** "confirmed" (scheduled now + on the clock + site coherent) or "misfit" (an
    *  affirmative labor mismatch). The `unverified` default is expressed by the
-   *  ABSENCE of a record, never by a record that asserts it. */
-  state: Exclude<ShiftContextState, "unverified">;
+   *  ABSENCE of a record, never by a record that asserts it. `not_applicable` is a
+   *  tenant declaration (`declareNoLaborSource`), never something a labor source reports. */
+  state: Extract<ShiftContextState, "confirmed" | "misfit">;
   observedAt: string;
   sourceReference: string;
 }
@@ -61,7 +62,10 @@ export function runShiftSync(
 
   for (const record of records) {
     const device = store.findDeviceByRef(connector.tenantId, record.deviceRef);
-    if (!device) {
+    // A labor source may report only `confirmed` or `misfit`; anything else (a forged
+    // `not_applicable`, an `unverified`, a garbled value) is skipped and counted, so the
+    // device stays unverified and the run reads partial.
+    if (!device || (record.state !== "confirmed" && record.state !== "misfit")) {
       recordsSkipped += 1;
       continue;
     }
@@ -110,4 +114,41 @@ export function runShiftSync(
   store.putSyncRun(run);
   store.putConnector({ ...connector, status: recordsSkipped === 0 ? "healthy" : "degraded", lastSyncAt: completedAt });
   return run;
+}
+
+/**
+ * A tenant's EXPLICIT declaration that it has no labor source (row 17c): one
+ * `shift_context = not_applicable` signal per device, stamped fresh at the injected
+ * clock and sourced `declaration:`, so the audit trail says it is configuration and not
+ * a reading. This is the only way a deployment without a WFM connector keeps the old
+ * day-one-quiet outcome. Silence is NOT a declaration: a tenant that says nothing either
+ * way reads `unverified` and steps up.
+ */
+export function declareNoLaborSource(
+  store: MemoryStore,
+  clock: Clock,
+  tenantId: string,
+  deviceRefs: readonly string[],
+): void {
+  // Its own source id, NOT a posture connector's: a posture refresh retracts every signal its
+  // connector no longer reports (DR-059), and a declaration is configuration, not a posture fact.
+  const connectorId = `declaration:${tenantId}:shift-context-source`;
+  const observedAt = clock.now().toISOString();
+  for (const deviceRef of deviceRefs) {
+    const device = store.findDeviceByRef(tenantId, deviceRef);
+    if (!device) continue;
+    const signal: NormalizedSignal = {
+      id: deterministicId("sig", tenantId, connectorId, "device", device.id, "shift_context", "declared-none"),
+      tenantId,
+      connectorId,
+      subjectType: "device",
+      subjectId: device.id,
+      category: "shift_context",
+      value: "not_applicable",
+      observedAt,
+      freshness: "fresh",
+      sourceReference: "declaration:shiftContextSource=none",
+    };
+    store.putSignal(signal);
+  }
 }

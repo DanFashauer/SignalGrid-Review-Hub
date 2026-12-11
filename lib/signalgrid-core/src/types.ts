@@ -239,7 +239,9 @@ export type BenchmarkSelectionState = "confirmed" | "misfit" | "unverified";
  *                matched by the ACTIVE v1 rule either, so a fleet that does not
  *                yet emit this signal is not stepped up on day one.
  */
-export type ShiftContextState = "confirmed" | "misfit" | "unverified";
+export type ShiftContextState = "confirmed" | "misfit" | "unverified" | "not_applicable";
+/** `not_applicable` means the tenant EXPLICITLY declared it has no labor source (a tenant/estate
+ *  configuration value, emitted as a signal) — never silence, never an unreadable reading. */
 
 /**
  * Badge-binding state from the RFID/prox/NFC badge-reader case — whether the

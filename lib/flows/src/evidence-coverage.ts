@@ -209,8 +209,8 @@ export const EVIDENCE_AXES: readonly EvidenceAxis[] = [
     question: "Does the labor plane agree this is the right person, time and site?",
     answerableBy: ["workforce_management"],
     // MEASURED, row 17c. An ignorant `shiftContext` (no WFM reading, an unreadable one,
-    // or one reported `unverified`) steps up: the active `shift-context-misfit` rule
-    // matches `unverified` as well as `misfit`, so a dark labor plane is graded, not a
+    // or one reported `unverified`) steps up: the active V4/V5 `shift-context-unverified` rule
+    // (DR-075) matches `unverified` beside `shift-context-misfit`, so a dark labor plane is graded, not a
     // silent hole. (It was day-one-quiet before row 17c.)
     dayOneQuiet: false,
   },

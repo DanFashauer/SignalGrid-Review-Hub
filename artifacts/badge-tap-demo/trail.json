@@ -8,10 +8,10 @@
   },
   "entries": [
     {
-      "decisionId": "dec_f9d656cb92576e9a",
-      "evidenceSnapshotId": "evid_29c128d04ed8fc41",
+      "decisionId": "dec_1f2ad89d12347ceb",
+      "evidenceSnapshotId": "evid_a084f7a0286d5b0e",
       "outcome": "allow",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "TRUST_ESTABLISHED"
       ],
@@ -20,10 +20,10 @@
       "workflowKey": "patient-lookup"
     },
     {
-      "decisionId": "dec_15228649313cee67",
-      "evidenceSnapshotId": "evid_b1811a9f09ba8f68",
+      "decisionId": "dec_7a167c96b39a291a",
+      "evidenceSnapshotId": "evid_dfbdb681ce632888",
       "outcome": "step_up",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
         "TRUST_ESTABLISHED"
@@ -33,10 +33,10 @@
       "workflowKey": "clinical-session"
     },
     {
-      "decisionId": "dec_b54ea25018705640",
-      "evidenceSnapshotId": "evid_4aa57deb9e441bf9",
+      "decisionId": "dec_5b8f8e84efd90665",
+      "evidenceSnapshotId": "evid_a10d9f907b1b99e9",
       "outcome": "step_up",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
         "TRUST_ESTABLISHED"
@@ -46,10 +46,10 @@
       "workflowKey": "medication-step"
     },
     {
-      "decisionId": "dec_9255245606513da6",
-      "evidenceSnapshotId": "evid_9c28f2af03c683c4",
+      "decisionId": "dec_4f74d95a94637e3f",
+      "evidenceSnapshotId": "evid_984916a2442a596f",
       "outcome": "restrict",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "BADGE_REMOVED",
         "TRUST_ESTABLISHED"
@@ -59,10 +59,10 @@
       "workflowKey": "patient-lookup"
     },
     {
-      "decisionId": "dec_b252d38c34456819",
-      "evidenceSnapshotId": "evid_152fa11b632d10af",
+      "decisionId": "dec_10c9081c1b0a8750",
+      "evidenceSnapshotId": "evid_bed3c4972aa64365",
       "outcome": "restrict",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
         "BADGE_REMOVED",
@@ -73,10 +73,10 @@
       "workflowKey": "clinical-session"
     },
     {
-      "decisionId": "dec_344093998ca5efd0",
-      "evidenceSnapshotId": "evid_ed87c98512fec5c5",
+      "decisionId": "dec_28aea952e0691915",
+      "evidenceSnapshotId": "evid_ddc51a6ab32c7c61",
       "outcome": "restrict",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
         "BADGE_REMOVED",
@@ -87,10 +87,10 @@
       "workflowKey": "medication-step"
     },
     {
-      "decisionId": "dec_6fcf00f187ced579",
-      "evidenceSnapshotId": "evid_e6b07977538ca71e",
+      "decisionId": "dec_b2ff3535d07ede50",
+      "evidenceSnapshotId": "evid_541831341393771a",
       "outcome": "allow",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "TRUST_ESTABLISHED"
       ],
@@ -99,10 +99,10 @@
       "workflowKey": "patient-lookup"
     },
     {
-      "decisionId": "dec_2f7d5d7f0f6e01c8",
-      "evidenceSnapshotId": "evid_f4623ddeb6c5fb14",
+      "decisionId": "dec_18af2d3b1b47d2a5",
+      "evidenceSnapshotId": "evid_54e6af85681554ff",
       "outcome": "step_up",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
         "TRUST_ESTABLISHED"
@@ -112,10 +112,10 @@
       "workflowKey": "clinical-session"
     },
     {
-      "decisionId": "dec_6d363b1195e5193d",
-      "evidenceSnapshotId": "evid_a6c6a44740927c11",
+      "decisionId": "dec_4b2eb86924159a40",
+      "evidenceSnapshotId": "evid_9e224103b30c3c12",
       "outcome": "step_up",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
         "TRUST_ESTABLISHED"
@@ -125,10 +125,10 @@
       "workflowKey": "medication-step"
     },
     {
-      "decisionId": "dec_2935ca32cf3f6c0b",
-      "evidenceSnapshotId": "evid_4c4908190d78d7c9",
+      "decisionId": "dec_d014db748bd0e16e",
+      "evidenceSnapshotId": "evid_81de83ec27a6d46d",
       "outcome": "allow",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "TRUST_ESTABLISHED"
       ],
@@ -137,10 +137,10 @@
       "workflowKey": "patient-lookup"
     },
     {
-      "decisionId": "dec_bfc8739522a628b3",
-      "evidenceSnapshotId": "evid_e9501488b1de0f01",
+      "decisionId": "dec_d43208ee04ae5484",
+      "evidenceSnapshotId": "evid_3985a2089509ccc0",
       "outcome": "step_up",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
         "TRUST_ESTABLISHED"
@@ -150,10 +150,10 @@
       "workflowKey": "clinical-session"
     },
     {
-      "decisionId": "dec_d53281c2d445295a",
-      "evidenceSnapshotId": "evid_e83879033f9f3e14",
+      "decisionId": "dec_02d4949ab8e8d3c1",
+      "evidenceSnapshotId": "evid_70786c492ac05ab3",
       "outcome": "step_up",
-      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v4",
       "reasonCodes": [
         "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
         "TRUST_ESTABLISHED"
@@ -166,10 +166,10 @@
   "notice": "Runs on fixtures. No live badge system, dock, or tenant is contacted.",
   "schema": "signalgrid.badge-tap-trail/v1",
   "trustDrop": {
-    "decisionId": "dec_9255245606513da6",
+    "decisionId": "dec_4f74d95a94637e3f",
     "drop": "removed",
     "incident": {
-      "correlationId": "dec_9255245606513da6",
+      "correlationId": "dec_4f74d95a94637e3f",
       "open": true,
       "priority": "P1"
     },
@@ -208,7 +208,7 @@
       "TRUST_ESTABLISHED"
     ],
     "remediation": {
-      "id": "rem_58f53693e68317c2",
+      "id": "rem_a664838fb4a51be1",
       "reasonCode": "BADGE_REMOVED",
       "status": "approved_simulated"
     },

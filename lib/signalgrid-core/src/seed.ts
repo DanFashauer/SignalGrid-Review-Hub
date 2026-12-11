@@ -7,6 +7,8 @@ import {
   SHARED_DEVICE_RULES_V1,
   SHARED_DEVICE_RULES_V2,
   SHARED_DEVICE_RULES_V3,
+  SHARED_DEVICE_RULES_V4,
+  SHARED_DEVICE_RULES_V5,
 } from "./policy";
 import { MemoryStore } from "./store";
 import type { Clock } from "./util";
@@ -229,7 +231,7 @@ export function seedDemoStore(clock: Clock, storeOptions?: { maxDecisionsPerTena
   );
 
   // Select the active version from configured connectors, after installing
-  // the tenant's feed. A tenant without badge/custody hardware stays on V1.
+  // the tenant's feed. A tenant without badge/custody hardware stays on V1 + labor (V4; V5 with a badge feed, DR-075).
   seedPolicy(store, NORTHWIND, createdAt);
   seedPolicy(store, ATLAS, createdAt);
   seedPolicy(store, MERIDIAN, createdAt);
@@ -400,16 +402,22 @@ export function seedPolicy(
   const policyId = `pol_${tenantId}_shared_device`;
   const versionId = `${policyId}_v1`;
   // Configuration, not signal arrival: a silent or never-synced badge feed
-  // still requires assurance. Tenants with only posture feeds retain V1.
+  // still requires assurance. Tenants with only posture feeds retain V1's rules (as V4, plus the labor plane).
   const badgeFeedConfigured = store.listConnectors(tenantId).some((connector) => connector.kind === "dockbridge-custody");
   const badgeVersionId = `${policyId}_v3`;
-  const activeVersionId = badgeFeedConfigured ? badgeVersionId : versionId;
+  // Row 17c (DR-075): the labor-graded successors. V4 = V1 + labor plane, V5 = V3 + labor
+  // plane. One becomes active by the same badge-feed test that chose V1 or V3 before; the
+  // other is a draft. V1, V2 and V3 are stored unchanged for replay.
+  const laborVersionId = `${policyId}_v4`;
+  const badgeLaborVersionId = `${policyId}_v5`;
+  const activeVersionId = badgeFeedConfigured ? badgeLaborVersionId : laborVersionId;
+  const activeVersionNumber = badgeFeedConfigured ? 5 : 4;
   const version: PolicyVersion = {
     id: versionId,
     tenantId,
     policyId,
     version: 1,
-    status: badgeFeedConfigured ? "superseded" : "active",
+    status: "superseded",
     rules: SHARED_DEVICE_RULES_V1,
     createdAt,
     digest: ruleSetDigest(SHARED_DEVICE_RULES_V1),
@@ -448,10 +456,32 @@ export function seedPolicy(
     tenantId,
     policyId,
     version: 3,
-    status: badgeFeedConfigured ? "active" : "draft",
+    status: badgeFeedConfigured ? "superseded" : "draft",
     rules: SHARED_DEVICE_RULES_V3,
     createdAt,
     digest: ruleSetDigest(SHARED_DEVICE_RULES_V3),
+  });
+
+  // Row 17c (DR-075): an unverified labor-plane reading steps up from these versions on.
+  store.putPolicyVersion({
+    id: laborVersionId,
+    tenantId,
+    policyId,
+    version: 4,
+    status: badgeFeedConfigured ? "draft" : "active",
+    rules: SHARED_DEVICE_RULES_V4,
+    createdAt,
+    digest: ruleSetDigest(SHARED_DEVICE_RULES_V4),
+  });
+  store.putPolicyVersion({
+    id: badgeLaborVersionId,
+    tenantId,
+    policyId,
+    version: 5,
+    status: badgeFeedConfigured ? "active" : "draft",
+    rules: SHARED_DEVICE_RULES_V5,
+    createdAt,
+    digest: ruleSetDigest(SHARED_DEVICE_RULES_V5),
   });
 
   store.putPolicy(policy);
@@ -461,7 +491,7 @@ export function seedPolicy(
     type: "policy.version_activated",
     actor: "seed",
     subject: activeVersionId,
-    summary: `Policy "${policy.key}" version ${badgeFeedConfigured ? 3 : 1} activated.`,
+    summary: `Policy "${policy.key}" version ${activeVersionNumber} activated.`,
     references: [policyId, activeVersionId],
     recordedAt: createdAt,
   });

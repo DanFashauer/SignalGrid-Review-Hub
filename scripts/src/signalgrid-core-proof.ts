@@ -56,6 +56,10 @@ import {
   SignalGridCore,
   SHARED_DEVICE_RULES_V1,
   SHARED_DEVICE_RULES_V2,
+  SHARED_DEVICE_RULES_V3,
+  SHARED_DEVICE_RULES_V4,
+  SHARED_DEVICE_RULES_V5,
+  ruleSetDigest,
   validatePolicyRules,
   puckVerdict,
   type AttachState,
@@ -642,19 +646,27 @@ check(
   const active = seeded.store.getPolicyVersion(tenantId, policy.activeVersionId)!;
   const legacy = seeded.store.getPolicyVersion(tenantId, `${policyId}_v1`)!;
   const strict = seeded.store.getPolicyVersion(tenantId, `${policyId}_v2`)!;
+  const badgeOnly = seeded.store.getPolicyVersion(tenantId, `${policyId}_v3`)!;
   const evidence = (badge?: NormalizedSignal["value"]) => buildEvidence(
     identity, device, workflow,
     badge === undefined ? withoutBadge : [...withoutBadge, { ...badgeSignal, value: badge }],
   );
-  check("badge versioning: the badge-only V3 is active and V1/V2 remain resolvable",
-    active.version === 3 && legacy.version === 1 && strict.version === 2 && strict.status === "draft");
+  // DR-075: the active badge-feed version is now V5 (V3 + the labor plane); V3 is
+  // superseded, not rewritten, and V1/V2/V3 stay resolvable for replay.
+  check("badge versioning: V5 (V3 + labor plane, DR-075) is active and V1/V2/V3 remain resolvable",
+    active.version === 5 && legacy.version === 1 && strict.version === 2 && strict.status === "draft" &&
+      badgeOnly.version === 3 && badgeOnly.status === "superseded" && canonicalJson(badgeOnly.rules) === canonicalJson(SHARED_DEVICE_RULES_V3));
   check("badge versioning: V1 and the existing strict V2 retain their exact rule digests",
-    // Pinned from the unchanged definitions at #263's starting revision
-    // (V1 4e81da8d30ec4f2a, V2 57ffc29bc1a6982d), then RE-PINNED once by DR-075
-    // (row 17c, GitLab #295): the owner-approved in-place labor-plane tightening of V1
-    // (`shift-context-unverified`, the total `healthy-allow`) and its V2 mapping. That
-    // record names the re-pin; any other in-place rewrite must still trip this canary.
-    legacy.digest === "7d39a996b5e76b5a" && strict.digest === "87c2c84a04b20861");
+    // Pinned from the unchanged definitions at #263's starting revision.
+    // A future in-place rewrite must trip this canary.
+    legacy.digest === "4e81da8d30ec4f2a" && strict.digest === "57ffc29bc1a6982d");
+  check("labor versioning (DR-075): V3 keeps its DR-071 digest, and the labor successors V4 (V1 + labor) and V5 (V3 + labor) are pinned",
+    // V3 pinned from its unchanged DR-071 definition; V4/V5 from DR-075's. A later
+    // in-place rewrite of any of them must trip this canary, as for V1/V2 above.
+    badgeOnly.digest === "c6f68dbf2c06a29a" &&
+      ruleSetDigest(SHARED_DEVICE_RULES_V4) === "7d39a996b5e76b5a" &&
+      ruleSetDigest(SHARED_DEVICE_RULES_V5) === "b88fee428b39906a" &&
+      active.digest === "b88fee428b39906a");
   for (const [label, badge] of [["missing", undefined], ["unknown", "unknown"], ["absent", "absent"]] as const) {
     // An omitted reading normalizes to unknown. An emitted raw "unknown" is
     // already unreadable under DR-065; keep that existing treatment below.
@@ -670,8 +682,10 @@ check(
   const present = evidence("present");
   check("badge assurance: a present badge leaves the complete V1 evaluation unchanged",
     canonicalJson(evaluatePolicy(active, present)) === canonicalJson(evaluatePolicy(legacy, present)));
-  check("badge assurance: every present-badge policy fixture retains its full V1 evaluation",
-    seeded.store.listPolicyTests(tenantId, policyId).filter((test) => test.evidence.badgeBinding === "present")
+  // A fixture whose labor plane is not verified is DR-075's change, not the badge's.
+  check("badge assurance: every present-badge, labor-verified policy fixture retains its full V1 evaluation",
+    seeded.store.listPolicyTests(tenantId, policyId)
+      .filter((test) => test.evidence.badgeBinding === "present" && (test.evidence.shiftContext === "confirmed" || test.evidence.shiftContext === "not_applicable"))
       .every((test) => canonicalJson(evaluatePolicy(active, test.evidence)) === canonicalJson(evaluatePolicy(legacy, test.evidence))));
   check("badge assurance: an emitted unknown reading keeps its existing unreadable step-up",
     evidence("unknown").badgeBinding === "unreadable" &&
@@ -703,22 +717,25 @@ check(
     const noFeedActive = store.getPolicyVersion(noFeedTenant, noFeedPolicy.activeVersionId)!;
     const noFeedV1 = store.getPolicyVersion(noFeedTenant, `${noFeedPolicyId}_v1`)!;
     const noFeedV3 = store.getPolicyVersion(noFeedTenant, `${noFeedPolicyId}_v3`)!;
+    const noFeedV5 = store.getPolicyVersion(noFeedTenant, `${noFeedPolicyId}_v5`)!;
     const label = otherTenantFeed ? "another tenant's custody feed" : "empty connector inventory";
     check(`badge scope: ${label} leaves this tenant without configured connectors`,
       store.listConnectors(noFeedTenant).length === 0);
-    check(`badge scope: ${label} keeps V1 active`,
-      noFeedPolicy.activeVersionId === noFeedV1.id && noFeedActive.version === 1 && noFeedV1.status === "active",
+    check(`badge scope: ${label} keeps V1's rules active, as V4 (V1 + labor plane, DR-075); V1 is superseded, not rewritten`,
+      noFeedActive.version === 4 && noFeedActive.status === "active" && noFeedV1.status === "superseded" &&
+        canonicalJson(noFeedV1.rules) === canonicalJson(SHARED_DEVICE_RULES_V1) &&
+        canonicalJson(noFeedActive.rules) === canonicalJson(SHARED_DEVICE_RULES_V4),
       `got active V${noFeedActive.version}, V1 ${noFeedV1.status}`);
-    check(`badge scope: ${label} retains V3 as an inactive draft`,
-      noFeedV3.version === 3 && noFeedV3.status === "draft",
-      `got V3 ${noFeedV3.status}`);
-    check(`badge scope: ${label} policy test fixtures match active V1`,
+    check(`badge scope: ${label} retains V3 and V5 as inactive drafts`,
+      noFeedV3.version === 3 && noFeedV3.status === "draft" && noFeedV5?.version === 5 && noFeedV5?.status === "draft",
+      `got V3 ${noFeedV3.status}, V5 ${noFeedV5?.status}`);
+    check(`badge scope: ${label} policy test fixtures match active V4`,
       store.listPolicyTests(noFeedTenant, noFeedPolicyId).every((test) => {
         const result = evaluatePolicy(noFeedActive, test.evidence);
         return result.outcome === test.expectedOutcome && (test.expectedReasonCode === undefined || result.reasonCodes.includes(test.expectedReasonCode));
       }));
     const noFeedResult = evaluatePolicy(noFeedActive, evidence());
-    check(`badge scope: ${label} allows healthy missing-badge evidence exactly as V1`,
+    check(`badge scope: ${label} allows healthy (labor-confirmed) missing-badge evidence exactly as V1`,
       noFeedResult.outcome === "allow" &&
         canonicalJson(noFeedResult.reasonCodes) === canonicalJson(["TRUST_ESTABLISHED"]) &&
         canonicalJson(noFeedResult) === canonicalJson(evaluatePolicy(noFeedV1, evidence())),
@@ -739,8 +756,8 @@ check(
   const waitingPolicy = waitingStore.getPolicy(waitingTenant, waitingPolicyId)!;
   const waitingActive = waitingStore.getPolicyVersion(waitingTenant, waitingPolicy.activeVersionId)!;
   const waitingV1 = waitingStore.getPolicyVersion(waitingTenant, `${waitingPolicyId}_v1`)!;
-  check("badge scope: a configured custody feed selects active V3 before its first sync",
-    waitingActive.version === 3 && waitingActive.status === "active" &&
+  check("badge scope: a configured custody feed selects active V5 (V3 + labor plane, DR-075) before its first sync",
+    waitingActive.version === 5 && waitingActive.status === "active" &&
       waitingStore.listConnectors(waitingTenant)[0]?.status === "never_synced" &&
       waitingStore.listSyncRuns(waitingTenant, "conn_badge_scope_never_synced").length === 0 &&
       waitingStore.listSignalsForSubject(waitingTenant, "device", device.id).length === 0);
@@ -790,10 +807,11 @@ check(
   const snapshot = estate.getSnapshot(owner, result.evidenceSnapshotId);
   check("badge scope estate: the healthy constructor holds only the Microsoft posture connector",
     estate.listConnectors(owner).length === 1 && estate.listConnectors(owner)[0]?.kind === "microsoft-entra-intune");
-  check("badge scope estate: Microsoft-only construction keeps V1 active and V3 draft",
-    active.version === 1 && active.status === "active" && versions.find((v) => v.version === 3)?.status === "draft",
+  check("badge scope estate: Microsoft-only construction keeps V1's rules active as V4 (DR-075) and V3/V5 draft",
+    active.version === 4 && active.status === "active" && versions.find((v) => v.version === 3)?.status === "draft" &&
+      versions.find((v) => v.version === 5)?.status === "draft",
     `got active V${active.version}`);
-  check("badge scope estate: policy test fixtures pass against active V1",
+  check("badge scope estate: policy test fixtures pass against active V4",
     estate.runPolicyTests(owner, estatePolicy.id).every((test) => test.passed));
   check("badge scope estate: healthy missing-badge posture allows with only TRUST_ESTABLISHED",
     snapshot.evidence.badgeBinding === "unknown" && result.outcome === "allow" &&
@@ -1151,6 +1169,8 @@ if (pending) {
   });
   const v1 = version(1, SHARED_DEVICE_RULES_V1);
   const v2 = version(2, SHARED_DEVICE_RULES_V2);
+  // Row 17c (DR-075) lives in V4 (V1 + labor plane); V1 and V2 are replayed unchanged.
+  const v4 = version(4, SHARED_DEVICE_RULES_V4);
 
   const absent = buildEvidence(identity, device, workflow, healthy);
   check(
@@ -1205,10 +1225,32 @@ if (pending) {
       evaluatePolicy(v1, shiftMisfit).matchedRules.some((r) => r.reasonCode === "SHIFT_CONTEXT_MISFIT"),
   );
   check(
-    "shift-context: v1 STEPS UP on the absent default (row 17c) — silence is not a confirmation, so only a connector-verified fit or a declared-none tenant allows — with the code that accuses no one",
-    evaluatePolicy(v1, shiftAbsent).outcome === "step_up" &&
-      evaluatePolicy(v1, shiftAbsent).matchedRules.some((r) => r.reasonCode === "SHIFT_CONTEXT_UNVERIFIED") &&
-      !evaluatePolicy(v1, shiftAbsent).reasonCodes.includes("SHIFT_CONTEXT_MISFIT"),
+    "shift-context: v4 STEPS UP on the absent default (row 17c, DR-075) — silence is not a confirmation, so only a connector-verified fit or a declared-none tenant allows — with the code that accuses no one",
+    evaluatePolicy(v4, shiftAbsent).outcome === "step_up" &&
+      evaluatePolicy(v4, shiftAbsent).matchedRules.some((r) => r.reasonCode === "SHIFT_CONTEXT_UNVERIFIED") &&
+      !evaluatePolicy(v4, shiftAbsent).reasonCodes.includes("SHIFT_CONTEXT_MISFIT"),
+  );
+  // DR-075 REPLAY: an old version with no labor reading gives the SAME verdict as mainline
+  // before row 17c — V1 allows with TRUST_ESTABLISHED only (the day-one-quiet rule), V2
+  // steps up with its own strict code — so no historical decision changes on replay.
+  check(
+    "shift-context REPLAY (DR-075): V1 + no labor reading → the pre-row-17c verdict, allow [TRUST_ESTABLISHED] — the labor rule and floor do not reach an old version",
+    canonicalJson(evaluatePolicy(v1, shiftAbsent).outcome) === canonicalJson("allow") &&
+      canonicalJson(evaluatePolicy(v1, shiftAbsent).reasonCodes) === canonicalJson(["TRUST_ESTABLISHED"]),
+    `got ${evaluatePolicy(v1, shiftAbsent).outcome} [${evaluatePolicy(v1, shiftAbsent).reasonCodes.join(",")}]`,
+  );
+  check(
+    "shift-context REPLAY (DR-075): V1 + hand-built out-of-domain labor value → still the pre-row-17c allow, and no SHIFT_CONTEXT_UNVERIFIED code appears under an old version",
+    ([undefined, null, 42, "stale"] as unknown[]).every((junk) => {
+      const r = evaluatePolicy(v1, { ...shiftAbsent, shiftContext: junk as DecisionEvidence["shiftContext"] });
+      return r.outcome === "allow" && !r.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED");
+    }),
+  );
+  check(
+    "shift-context REPLAY (DR-075): V2 + no labor reading → the pre-row-17c strict verdict, step_up with SHIFT_CONTEXT_UNESTABLISHED_STRICT and no SHIFT_CONTEXT_UNVERIFIED",
+    evaluatePolicy(v2, shiftAbsent).outcome === "step_up" &&
+      evaluatePolicy(v2, shiftAbsent).reasonCodes.includes("SHIFT_CONTEXT_UNESTABLISHED_STRICT") &&
+      !evaluatePolicy(v2, shiftAbsent).reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED"),
   );
   check(
     "shift-context: the v2 STRICT draft keeps its own reason code on the same absent evidence — the v1 floor and the strict arm now agree on the outcome (step_up) and differ in reason code and severity",
@@ -3320,15 +3362,17 @@ const monotonicityTable: string[] = [];
     sig("credential_read_method", "strong"),
   ];
   const healthyEvidence = buildEvidence(identity, device, workflow, healthy);
-  // The live v1 rule set, so the verdict dimension below is measured through the
-  // REAL evaluator on the REAL shipped rules, not on a rule set written to pass.
+  // The live rule set active for a tenant without a badge feed — V4 since DR-075 (V1 + the
+  // labor plane) — so the verdict dimension below is measured through the REAL evaluator on
+  // the REAL shipped rules, not on a rule set written to pass. (V1 itself is replayed
+  // unchanged; its day-one-quiet labor rule is pinned in section 11's REPLAY checks.)
   const monoV1 = {
     id: "pv_mono",
     tenantId: "tenant_northwind",
     policyId: "pol_mono",
-    version: 1,
+    version: 4,
     status: "active" as const,
-    rules: SHARED_DEVICE_RULES_V1,
+    rules: SHARED_DEVICE_RULES_V4,
     createdAt: VALID_AT,
     digest: "test",
   };
@@ -4762,22 +4806,24 @@ const monotonicityTable: string[] = [];
     sig("os_support", true),
     sig("posture_freshness", "fresh"),
   ];
+  // Row 17c lives in V4 (DR-075): V1 + the labor plane. V1-V3 are replayed unchanged
+  // (pinned in section 11), so this table runs the version that carries the rule.
   const v1 = {
-    id: "pv_sc17c_1",
+    id: "pv_sc17c_4",
     tenantId: "tenant_northwind",
     policyId: "pol_sc17c",
-    version: 1,
+    version: 4,
     status: "active" as const,
-    rules: SHARED_DEVICE_RULES_V1,
+    rules: SHARED_DEVICE_RULES_V4,
     createdAt: "2026-07-13T13:00:00.000Z",
     digest: "test",
   };
-  const through = (signals: NormalizedSignal[], rules = SHARED_DEVICE_RULES_V1, nowIso?: string) => {
+  const through = (signals: NormalizedSignal[], rules = SHARED_DEVICE_RULES_V4, nowIso?: string, versionNumber = 4) => {
     const evidence = buildEvidence(identity, device, workflow, [...healthy, ...signals], nowIso);
-    return { evidence, evaluation: evaluatePolicy({ ...v1, rules }, evidence) };
+    return { evidence, evaluation: evaluatePolicy({ ...v1, version: versionNumber, rules }, evidence) };
   };
   // The outcome table: every reading × freshness, through the REAL pipeline
-  // (buildEvidence → evaluatePolicy under the live v1 rules). An unverified shift-context
+  // (buildEvidence → evaluatePolicy under the live v4 rules). An unverified shift-context
   // reading steps up with SHIFT_CONTEXT_UNVERIFIED — a code that accuses no one — and
   // `misfit` keeps its own accusing code. A `confirmed` reading counts only while fresh.
   type Row = { label: string; signals: NormalizedSignal[]; state: ShiftContextState; outcome: string; code: string; now?: string };
@@ -4809,7 +4855,7 @@ const monotonicityTable: string[] = [];
     { label: "misfit 90 days old still accuses (an accusation does not age into silence)", now: "2026-10-11T13:00:00.000Z", signals: fresh("misfit"), state: "misfit", outcome: "step_up", code: "SHIFT_CONTEXT_MISFIT" },
   ];
   for (const r of rows) {
-    const out = through(r.signals, SHARED_DEVICE_RULES_V1, r.now);
+    const out = through(r.signals, SHARED_DEVICE_RULES_V4, r.now);
     check(
       `23 row 17c outcome table: ${r.label} → ${r.state} / ${r.outcome} ${r.code} (got ${out.evidence.shiftContext}, ${out.evaluation.outcome} [${out.evaluation.reasonCodes.join(",")}])`,
       out.evidence.shiftContext === r.state &&
@@ -4819,7 +4865,7 @@ const monotonicityTable: string[] = [];
     );
   }
   for (const r of rows.filter((x) => x.state === "unverified")) {
-    const strict = through(r.signals, SHARED_DEVICE_RULES_V2, r.now);
+    const strict = through(r.signals, SHARED_DEVICE_RULES_V2, r.now, 2);
     check(
       `23 row 17c v2 strict draft: ${r.label} also does not allow, with its own strict code (got ${strict.evaluation.outcome} [${strict.evaluation.reasonCodes.join(",")}])`,
       strict.evaluation.outcome !== "allow" && strict.evaluation.reasonCodes.includes("SHIFT_CONTEXT_UNESTABLISHED_STRICT"),
@@ -4835,14 +4881,14 @@ const monotonicityTable: string[] = [];
     mixed.evaluation.outcome !== "allow",
   );
   // The allow rule is TOTAL at the RULE, not only through buildEvidence normalisation: a hand-built or
-  // replayed evidence object with a junk labor field cannot allow — under v1, and under a custom
+  // replayed evidence object with a junk labor field cannot allow — under v4, and under a custom
   // rule set that omits every labor rule (the composition floor).
   const goodEvidence = buildEvidence(identity, device, workflow, [...healthy, sig("shift_context", "confirmed")]);
-  const noLaborRules = SHARED_DEVICE_RULES_V1
+  const noLaborRules = SHARED_DEVICE_RULES_V4
     .filter((r) => !r.id.startsWith("shift-context"))
     .map((r) => (r.id === "healthy-allow" ? { ...r, match: r.match.filter((c) => c.field !== "shiftContextState") } : r));
   check(
-    "23 row 17c the control: a confirmed evidence object allows under v1 and under the labor-less custom rule set",
+    "23 row 17c the control: a confirmed evidence object allows under v4 and under the labor-less custom rule set",
     evaluatePolicy(v1, goodEvidence).outcome === "allow" &&
       evaluatePolicy({ ...v1, rules: noLaborRules }, goodEvidence).outcome === "allow",
   );
@@ -4850,7 +4896,7 @@ const monotonicityTable: string[] = [];
     const hand = { ...goodEvidence, shiftContext: junk } as unknown as typeof goodEvidence;
     const label = JSON.stringify(junk) ?? "absent";
     check(
-      `23 row 17c hand-built evidence with shiftContext=${label} does not allow under v1 (got ${evaluatePolicy(v1, hand).outcome})`,
+      `23 row 17c hand-built evidence with shiftContext=${label} does not allow under v4 (got ${evaluatePolicy(v1, hand).outcome})`,
       evaluatePolicy(v1, hand).outcome !== "allow",
     );
     const v1res = evaluatePolicy(v1, hand);
@@ -4915,7 +4961,7 @@ const monotonicityTable: string[] = [];
   // Every non-confirmed member of the type is handled: enumerated from the type, so a new member cannot slip in quiet.
   const ALL_SHIFT_STATES: Record<ShiftContextState, true> = { confirmed: true, misfit: true, unverified: true, not_applicable: true };
   const rulesFor = (s: string) =>
-    SHARED_DEVICE_RULES_V1.filter(
+    SHARED_DEVICE_RULES_V4.filter(
       (r) => r.id.startsWith("shift-context") && r.match.some((c) => c.field === "shiftContextState" && (c.in as readonly string[]).includes(s)),
     ).map((r) => r.id);
   check(

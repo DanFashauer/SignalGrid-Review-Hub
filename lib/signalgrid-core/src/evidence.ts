@@ -1214,7 +1214,7 @@ const BENCHMARK_SELECTION_STATES = ["confirmed", "misfit"] as const;
 // Labor plane. Readable values: the two AFFIRMATIVE readings (`confirmed`, `misfit`) and
 // `not_applicable`, which is a tenant DECLARATION that it has no labor source — never an
 // inference from silence. Absent or unrecognized falls back to "unverified", which the
-// active v1 rule steps up (row 17c). A `confirmed` reading whose stamped freshness is not
+// active V4/V5 rules step up (row 17c, DR-075). A `confirmed` reading whose stamped freshness is not
 // "fresh" is read as "unverified" too (`readShiftContext`).
 const SHIFT_CONTEXT_STATES = ["confirmed", "misfit", "not_applicable"] as const;
 const BADGE_STATES = ["present", "removed", "forced", "absent"] as const;

@@ -90,8 +90,10 @@ benchmark-selection's:
 - `DecisionEvidence.shiftContext: "confirmed" | "misfit" | "unverified"`, derived
   from a `shift_context` signal through `buildEvidence`. An absent or
   unrecognized signal derives **`unverified`, never `confirmed`**.
-- Two **active v1 rules**, two truths, two reason codes (row 17c, DR-075,
-  owner-approved 2026-12-11). `shift-context-misfit` matches the affirmative mismatch only:
+- Two **active rules**, two truths, two reason codes, in the labor-graded policy versions
+  V4 (V1 + labor plane, active without a badge feed) and V5 (V3 + labor plane, active with
+  one) (row 17c, DR-075, owner-approved 2026-12-11). V1, V2 and V3 are unchanged and replay
+  exactly as before: under V1 the `unverified` default still allows. `shift-context-misfit` matches the affirmative mismatch only:
   `misfit` → `step_up` (`SHIFT_CONTEXT_MISFIT`, which accuses). `shift-context-unverified`
   matches `unverified` → `step_up` (`SHIFT_CONTEXT_UNVERIFIED`, which accuses no one).
   `unverified` is what the evidence carries for silence (no `shift_context` signal), an
@@ -106,13 +108,14 @@ benchmark-selection's:
   that emits it reads `unverified`) keeps the old outcome: shift context does not participate. A tenant with a
   labor source configured, or with NO declaration either way, steps up on an absent,
   unverified, unreadable or stale reading. Unknown never reads as none.
-- **The allow rule is total.** `healthy-allow` requires `shiftContextState` in
+- **The allow rule is total.** In V4/V5 `healthy-allow` requires `shiftContextState` in
   `["confirmed", "not_applicable"]`, and `evaluateWorld` floors any `allow` whose
   `shiftContext` is not one of those two (absent, `null`, a wrong type, any future state) to
-  `step_up` with `SHIFT_CONTEXT_UNVERIFIED`, whatever rule set is active, so a tenant-authored
-  draft that omits the labor rules cannot allow on junk evidence.
-- The **v2 STRICT draft** keeps its own code (`SHIFT_CONTEXT_UNESTABLISHED_STRICT`) and a
-  higher severity on the unverified rule.
+  `step_up` with `SHIFT_CONTEXT_UNVERIFIED` under policy version 4 or later, whatever its
+  rules, so a tenant-authored draft (always numbered later) that omits the labor rules cannot
+  allow on junk evidence. V1–V3 are not floored, so their decisions replay unchanged.
+- The **v2 STRICT draft** is unchanged: it already matched `["misfit", "unverified"]` with
+  its own code (`SHIFT_CONTEXT_UNESTABLISHED_STRICT`).
 - The core proof pins all of it (section 23, an outcome table) and fails on the old
   `misfit`-only rule.
 - The arm **never lowers**: `confirmed` grants nothing a healthy device did not

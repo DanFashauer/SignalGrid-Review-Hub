@@ -390,17 +390,21 @@ function evaluateWorld(
     }
   }
 
+  // Row 17c (DR-075) grades the labor plane only from the policy version that introduced
+  // it onward. An older version (V1, V2, V3) evaluates exactly as it did before, so
+  // replaying a decision made under it gives the same answer.
+  const gradesLabor = gradesLaborPlane(version);
   let outcome: DecisionOutcome;
   if (matchedRules.length === 0) {
     // No rule matched: do not trust by default.
     outcome = "step_up";
     // A labor reading that is not a member of the domain at all (hand-built or replayed
     // evidence: absent, null, a wrong type) is named for what it is, not as "no rule matched".
-    reasonCodes.push(LABOR_DOMAIN.has(evidence.shiftContext as string) ? "NO_RULE_MATCHED_DEFAULT_STEP_UP" : "SHIFT_CONTEXT_UNVERIFIED");
+    reasonCodes.push(gradesLabor && !LABOR_DOMAIN.has(evidence.shiftContext as string) ? "SHIFT_CONTEXT_UNVERIFIED" : "NO_RULE_MATCHED_DEFAULT_STEP_UP");
   } else {
     outcome = mostRestrictive(matchedRules.map((rule) => rule.outcome));
   }
-  if (!LABOR_DOMAIN.has(evidence.shiftContext as string) && !reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED")) {
+  if (gradesLabor && !LABOR_DOMAIN.has(evidence.shiftContext as string) && !reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED")) {
     reasonCodes.push("SHIFT_CONTEXT_UNVERIFIED");
   }
 
@@ -410,11 +414,12 @@ function evaluateWorld(
     reasonCodes.push("ALLOW_SUPPRESSED_DEGRADED_EVIDENCE");
   }
 
-  // Composition floor (row 17c): an allow never stands on a labor plane that is not
-  // positively `confirmed` or explicitly declared `not_applicable`, whatever the rule set —
-  // a tenant-authored draft that omits the labor rules cannot allow on absent, null,
-  // wrong-typed or unknown shift-context evidence.
-  if (outcome === "allow" && !LABOR_ALLOWS.has(evidence.shiftContext as string)) {
+  // Composition floor (row 17c, DR-075): from the labor-plane version onward, an allow never
+  // stands on a labor plane that is not positively `confirmed` or explicitly declared
+  // `not_applicable`, whatever the rule set — a tenant-authored draft (always numbered after
+  // it) that omits the labor rules cannot allow on absent, null, wrong-typed or unknown
+  // shift-context evidence.
+  if (gradesLabor && outcome === "allow" && !LABOR_ALLOWS.has(evidence.shiftContext as string)) {
     outcome = "step_up";
     reasonCodes.push("SHIFT_CONTEXT_UNVERIFIED");
   }
@@ -429,6 +434,17 @@ function evaluateWorld(
 
 const LABOR_ALLOWS: ReadonlySet<string> = new Set(["confirmed", "not_applicable"]);
 const LABOR_DOMAIN: ReadonlySet<string> = new Set(["confirmed", "misfit", "unverified", "not_applicable"]);
+
+/**
+ * The first shared-device policy version that grades the labor plane (row 17c, DR-075).
+ * Versions are numbered per policy and a tenant-authored draft always takes the next
+ * number, so every version created after this one grades it too; V1–V3 never do.
+ */
+export const LABOR_PLANE_POLICY_VERSION = 4;
+
+function gradesLaborPlane(version: PolicyVersion): boolean {
+  return typeof version.version === "number" && version.version >= LABOR_PLANE_POLICY_VERSION;
+}
 
 function mostRestrictive(outcomes: DecisionOutcome[]): DecisionOutcome {
   return outcomes.reduce((worst, next) =>
@@ -816,13 +832,10 @@ export const SHARED_DEVICE_RULES_V1: PolicyRuleSpec[] = [
     reasonCode: "BENCHMARK_SELECTION_MISFIT",
     severity: "medium",
   },
-  // Fail-closed for the labor plane (row 17c, DR-075). Two rules, two
-  // truths, two reason codes: `misfit` is an AFFIRMATIVE labor mismatch (scheduled but
-  // clocked out, off-duty operation, wrong site) and says so; `unverified` is the
-  // absence of an answer — no reading, an unreadable or out-of-domain one, a confirmed
-  // reading past its freshness limit — and accuses no one. Only a positively
-  // `confirmed` fit, or an explicit tenant declaration that there is no labor source
-  // (`not_applicable`), reaches `healthy-allow`.
+  // Same day-one-quiet shape for the labor plane: the ACTIVE rule matches only the
+  // affirmative mismatch (scheduled-but-clocked-out, off-duty operation, wrong
+  // site). `unverified` — the default until a WFM connector emits the signal —
+  // stays quiet in v1 and ships as the v2 STRICT arm below.
   {
     id: "shift-context-misfit",
     description:
@@ -830,15 +843,6 @@ export const SHARED_DEVICE_RULES_V1: PolicyRuleSpec[] = [
     match: [{ field: "shiftContextState", in: ["misfit"] }],
     outcome: "step_up",
     reasonCode: "SHIFT_CONTEXT_MISFIT",
-    severity: "medium",
-  },
-  {
-    id: "shift-context-unverified",
-    description:
-      "The labor plane could not be verified for this moment (no reading, an unreadable one, or one past its freshness limit) — step up until it is established. This accuses no one.",
-    match: [{ field: "shiftContextState", in: ["unverified"] }],
-    outcome: "step_up",
-    reasonCode: "SHIFT_CONTEXT_UNVERIFIED",
     severity: "medium",
   },
   // Both launch-family rules follow the benchmark-selection day-one-quiet shape:
@@ -958,9 +962,6 @@ export const SHARED_DEVICE_RULES_V1: PolicyRuleSpec[] = [
       { field: "postureFreshness", in: ["fresh"] },
       { field: "osSupported", equals: true },
       { field: "criticalSignalsPresent", equals: true },
-      // The allow rule is TOTAL over the labor plane: absent, null, a wrong type, `unverified`,
-      // `misfit` and any future state fail this condition and fall to step_up at the rule.
-      { field: "shiftContextState", in: ["confirmed", "not_applicable"] },
     ],
     outcome: "allow",
     reasonCode: "TRUST_ESTABLISHED",
@@ -1015,16 +1016,9 @@ export const SHARED_DEVICE_RULES_V2: PolicyRuleSpec[] = SHARED_DEVICE_RULES_V1.m
       };
     }
     if (rule.id === "shift-context-misfit") {
-      // Unchanged from before row 17c: in v2 a misfit emitted the STRICT code at high severity.
       return {
         ...rule,
-        reasonCode: "SHIFT_CONTEXT_UNESTABLISHED_STRICT",
-        severity: "high",
-      };
-    }
-    if (rule.id === "shift-context-unverified") {
-      return {
-        ...rule,
+        match: [{ field: "shiftContextState", in: ["misfit", "unverified"] }],
         reasonCode: "SHIFT_CONTEXT_UNESTABLISHED_STRICT",
         severity: "high",
       };
@@ -1050,3 +1044,54 @@ export const SHARED_DEVICE_RULES_V3: PolicyRuleSpec[] = [
     severity: "medium",
   },
 ];
+
+/**
+ * Row 17c (DR-075): the labor-plane successor of a shared-device rule set. Two rules, two
+ * truths, two reason codes: the inherited `shift-context-misfit` keeps
+ * `SHIFT_CONTEXT_MISFIT` for an AFFIRMATIVE labor mismatch (scheduled but clocked out,
+ * off duty, wrong site); the added `shift-context-unverified` steps up on the absence of
+ * an answer — no reading, an unreadable or out-of-domain one, a confirmed reading past its
+ * freshness limit — and accuses no one. `healthy-allow` becomes total over the labor
+ * plane: only a positively `confirmed` fit, or an explicit tenant declaration that there
+ * is no labor source (`not_applicable`), reaches it. The source rule set is not modified,
+ * so V1, V2 and V3 keep their rules and digests (DR-071).
+ */
+function withLaborPlane(rules: readonly PolicyRuleSpec[]): PolicyRuleSpec[] {
+  return rules.flatMap((rule): PolicyRuleSpec[] => {
+    if (rule.id === "healthy-allow") {
+      return [{
+        ...rule,
+        // Absent, null, a wrong type, `unverified`, `misfit` and any future state fail this
+        // condition and fall to step_up at the rule.
+        match: [...rule.match, { field: "shiftContextState", in: ["confirmed", "not_applicable"] }],
+      }];
+    }
+    if (rule.id === "shift-context-misfit") {
+      return [
+        rule,
+        {
+          id: "shift-context-unverified",
+          description:
+            "The labor plane could not be verified for this moment (no reading, an unreadable one, or one past its freshness limit) — step up until it is established. This accuses no one.",
+          match: [{ field: "shiftContextState", in: ["unverified"] }],
+          outcome: "step_up",
+          reasonCode: "SHIFT_CONTEXT_UNVERIFIED",
+          severity: "medium",
+        },
+      ];
+    }
+    return [rule];
+  });
+}
+
+/**
+ * Labor-graded shared-device policy (row 17c, DR-075): V1 plus the labor plane. Active
+ * for tenants with no badge feed, where V1 was active before.
+ */
+export const SHARED_DEVICE_RULES_V4: PolicyRuleSpec[] = withLaborPlane(SHARED_DEVICE_RULES_V1);
+
+/**
+ * Labor-graded, badge-assured shared-device policy (row 17c, DR-075): V3 plus the labor
+ * plane. Active for tenants with a configured badge feed, where V3 was active before.
+ */
+export const SHARED_DEVICE_RULES_V5: PolicyRuleSpec[] = withLaborPlane(SHARED_DEVICE_RULES_V3);

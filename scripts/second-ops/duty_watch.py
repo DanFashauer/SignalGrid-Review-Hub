@@ -229,6 +229,7 @@ HB_DIR = HOME / 'SignalGrid-Local-AI/brain-state/heartbeats'   # every session w
 HEARTBEAT = HB_DIR / 'duty_watch.json'
 COORDINATOR_HB = HB_DIR / 'second.json'
 COORDINATOR_STALE_MIN = 45
+LIVE_STATUS = HOME / 'Public/Projects/SignalGrid/second-tools/live-status.json'   # read by the brain's Mac page
 STATUS_IID = HOME / 'Public/Projects/SignalGrid/second-tools/live-status-iid.txt'
 MARK_A, MARK_B = '<!-- live-blockers:start -->', '<!-- live-blockers:end -->'
 
@@ -278,6 +279,8 @@ def blockers(t, mrs, issues):
         if hb.stem != 'duty_watch' and a is not None and a > 120:
             out.append((f'hb {hb.stem}', f'session {hb.stem} heartbeat {a/60:.1f} h old: check that session'))
     out += brain_health(brain_jobs(), lanes_out())
+    out += local_brain_view(local_brain())[1]
+    out += brain_evals(brain_jobs())[1]
     c = coordinator_state()
     if c[0] != 'live':
         out.append(('coordinator', f'coordinator (Second) {c[0]}: {c[1]}; nothing routes while it is dark (cloud lane may take over: coordinator-watchdog.mjs)'))
@@ -355,6 +358,121 @@ def brain_health(jobs, out_lanes, now=None):
         if a is None or a > BRAIN_STUCK_MIN:
             out.append(('brain idle with queue', f"brain has queued jobs and none running; last activity {'unknown' if a is None else f'{a:.0f} min ago'}"))
     return out
+
+
+# The brain's own page on the Mac (http://127.0.0.1:8765/, JSON at /api/brain). Owner 2026-12-11: that dashboard
+# is combined into this one. Same closed vocabulary as scripts/mac/diagnose-independence.mjs: no key, text, name,
+# id or path from the reply reaches GitLab; a word prints only from the fixed list, counts only as small integers.
+LOCAL_BRAIN_URL = 'http://127.0.0.1:8765/api/brain'
+BRAIN_COUNT_NAMES = ('running', 'queued', 'review', 'review_wait', 'waiting', 'blocked', 'failed', 'interrupted', 'completed', 'cancelled')
+BLOCKED_REASONS = {'Host resources are reserved; queued work is deferred': 'host-reserved'}
+STATE_WORDS = {'ready', 'idle', 'running', 'audit', 'build', 'review', 'publication', 'starting', 'stopped', 'paused', 'failed',
+               'completed', 'succeeded', 'blocked', 'waiting', 'queued', 'deferred', 'observed', 'published', 'allowed', 'refused',
+               'enabled', 'disabled', 'state_budget', 'hold_not_released', 'idle_no_eligible', 'source_assignment_required',
+               'available', 'limited', 'unregistered', 'registered', 'none'}
+
+
+def local_brain():
+    """The brain page's JSON, or None (no answer) or 'unparseable'. Loopback only, no proxy, 3 s, 4 MB cap."""
+    import urllib.request
+    try:
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        raw = op.open(LOCAL_BRAIN_URL, timeout=3).read(4_000_001)
+    except Exception:
+        return None
+    try:
+        b = json.loads(raw[:4_000_000].decode('utf-8', 'replace'))
+    except ValueError:
+        return 'unparseable'
+    return b if isinstance(b, dict) else 'unparseable'
+
+
+def _at(o, *path):
+    for k in path:
+        o = o.get(k) if isinstance(o, dict) else None
+    return o
+
+
+def local_brain_view(b):
+    """(row for #190, [(key, text)] blockers) from the brain page. Pure. No answer or a bad answer is a blocker."""
+    if b is None:
+        return ('**Brain page (Mac, 127.0.0.1:8765):** no answer', [('brain page silent', 'the brain page on the Mac (127.0.0.1:8765) did not answer: the brain service may be down (owner Mac Local)')])
+    if b == 'unparseable' or not isinstance(_at(b, 'coordinator'), dict):
+        return ('**Brain page (Mac, 127.0.0.1:8765):** unreadable answer', [('brain page unreadable', 'the brain page answered with something unreadable: brain state unknown (owner Mac Local)')])
+    word = lambda v: v if isinstance(v, str) and v in STATE_WORDS else ('other' if isinstance(v, str) else 'unknown')
+    flag = lambda v: ('yes' if v else 'no') if isinstance(v, bool) else 'unknown'
+    raw = _at(b, 'coordinator', 'counts') or {}
+    counts = ' · '.join(f'{k} {raw[k]}' for k in BRAIN_COUNT_NAMES
+                        if isinstance(raw, dict) and isinstance(raw.get(k), int) and not isinstance(raw.get(k), bool) and 0 <= raw[k] < 1_000_000)
+    why = _at(b, 'coordinator', 'blocked_reason')
+    why = why.strip() if isinstance(why, str) else ''
+    token = 'none' if not why else BLOCKED_REASONS.get(why, 'other (open the brain page on the Mac for the text)')
+    job = _at(b, 'coordinator', 'active_job')
+    model = _at(b, 'engine', 'model_ready')
+    row = (f"**Brain page (Mac, 127.0.0.1:8765):** {counts or 'counts unreadable'}\n"
+           f"- blocked reason: {token} · active job: {'none' if job is None else 'yes' if isinstance(job, dict) else 'unknown'}"
+           f" · build: {word(_at(b, 'operations', 'build', 'state'))} ({word(_at(b, 'operations', 'build', 'result'))})"
+           f" · activity: {word(_at(b, 'operations', 'activity'))}\n"
+           f"- model ready: {flag(model)} · host reserved: {flag(_at(b, 'operations', 'host_reserved'))}"
+           f" · Claude eligible: {flag(_at(b, 'cloud', 'providers', 'claude', 'eligible'))}"
+           f" · Codex eligible: {flag(_at(b, 'cloud', 'providers', 'codex', 'eligible'))}"
+           f" · publication active: {flag(_at(b, 'background', 'publication_active'))}")
+    out = []
+    if why:
+        out.append(('brain says blocked', f'the brain page says it is blocked: {token}'))
+    if model is False:
+        out.append(('brain model not ready', 'the brain page says its local model is not loaded: planning hands off to Claude/Codex where allowed (DR-072)'))
+    return row, out
+
+
+# Agent evals on the dashboard (owner 2026-12-11, "9 evals every agent needs", RESOURCE_INTAKE): #1 task success
+# and #7 cost per task. Success = completed over completed + failed + interrupted among the recent finished jobs
+# (cancelled is neither). Cost = tokens per job where the job's own result records them: the brain runs Claude and
+# Codex on subscriptions, never paid credits, so tokens are the honest unit. A job without a token record is counted
+# as "not recorded", never as zero.
+SUCCESS_TARGET = 0.90
+SUCCESS_MIN_SAMPLE = 10
+
+
+def _tokens(result):
+    try:
+        r = json.loads(result) if isinstance(result, str) else result
+    except ValueError:
+        return None
+    best = None
+    stack = [r]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, dict):
+            i, o = x.get('input_tokens'), x.get('output_tokens')
+            if all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 100_000_000 for v in (i, o)):
+                best = (best or 0) + i + o
+            else:
+                stack.extend(x.values())
+        elif isinstance(x, list):
+            stack.extend(x)
+    return best
+
+
+def brain_evals(jobs):
+    """(row for #190, [(key, text)] blockers). Pure. None (unreadable) says unknown, never a rate."""
+    if jobs is None:
+        return ('**Brain evals:** unknown (job table unreadable)', [])
+    done = [j for j in jobs if j.get('status') in ('completed', 'failed', 'interrupted')]
+    ok = sum(1 for j in done if j['status'] == 'completed')
+    if not done:
+        rate = 'no finished jobs in the recent window'
+    else:
+        rate = f'{ok}/{len(done)} recent finished jobs completed ({ok / len(done):.0%}; target {SUCCESS_TARGET:.0%})'
+    toks = [t for t in (_tokens(j.get('result')) for j in done) if t is not None]
+    cost = (f'{sum(toks) // len(toks):,} tokens per job over {len(toks)} job(s) that recorded them'
+            if toks else 'not recorded by any recent job')
+    if len(toks) < len(done):
+        cost += f'; {len(done) - len(toks)} without a record'
+    out = []
+    if len(done) >= SUCCESS_MIN_SAMPLE and ok / len(done) < SUCCESS_TARGET:
+        out.append(('brain success below target', f'brain task success {ok}/{len(done)} ({ok / len(done):.0%}), under the {SUCCESS_TARGET:.0%} target: read the failed jobs\' results'))
+    return (f'**Brain evals:** task success {rate} · cost {cost}', out)
 
 
 def brain_focus(issues, n=3):
@@ -443,6 +561,8 @@ def live_status(t, found, now, issues=None):
         pass
     c = coordinator_state()
     rows.append(f"**Coordinator (Second):** {c[0]} ({c[1]})")
+    rows.append(local_brain_view(local_brain())[0])
+    rows.append(brain_evals(brain_jobs())[0])
     if issues is not None:
         f = brain_focus(issues)
         rows.append('**Brain focus (next brain:next, by priority):**\n' + ('\n'.join('- ' + x for x in f) or '- none staged'))
@@ -457,6 +577,15 @@ def live_status(t, found, now, issues=None):
             hb.append(f'| {f.stem} | unreadable | | |')
     rows.append('**Heartbeats:**\n| session | at | doing | blocked on |\n|---|---|---|---|\n' + '\n'.join(hb))
     body = f'Rewritten in place by Second\'s duty_watch every 15 min (zero tokens). Updated {now}.\n\n' + '\n\n'.join(rows)
+    # Owner 2026-12-11: the brain's Mac page (127.0.0.1:8765) shows the shared blockers too. It reads this file and
+    # blockers.json locally; no GitLab call from the brain. Written before the GitLab update so a GitLab outage
+    # never leaves the Mac page stale.
+    try:
+        LIVE_STATUS.write_text(json.dumps({'at': now, 'markdown': body, 'blockers': [txt for _, txt in found],
+                                           'why_stuck': [txt for k, txt in found if k.startswith(('brain', 'lane', 'coordinator'))],
+                                           'focus': brain_focus(issues) if issues is not None else []}, indent=1))
+    except OSError:
+        pass
     try:
         iid = STATUS_IID.read_text().strip()
     except OSError:
@@ -572,6 +701,35 @@ def _selftest():
                      {'iid': 2, 'title': 'c', 'labels': ['cloud:build', 'P1']}])
     assert f == ['#9 a', '#5 b'], f                                                               # priority order, brain:next only
     print('brain health + focus self-test: 9/9')
+    k = lambda v: {x for x, _ in v[1]}
+    assert 'brain page silent' in k(local_brain_view(None))                                     # no answer is a blocker
+    assert 'brain page unreadable' in k(local_brain_view('unparseable'))
+    assert 'brain page unreadable' in k(local_brain_view({'no': 'coordinator'}))
+    ok = {'coordinator': {'counts': {'running': 1, 'queued': 2, 'evil': 9}, 'blocked_reason': '', 'active_job': {'title': '/Users/x secret'}},
+          'engine': {'model_ready': True}, 'operations': {'build': {'state': 'running', 'result': 'weird free text'}}}
+    row, bl = local_brain_view(ok)
+    assert bl == [] and 'running 1 · queued 2' in row and 'evil' not in row and 'secret' not in row and '/Users' not in row
+    assert 'other' in row                                                                        # unknown words never copied
+    row, bl = local_brain_view({**ok, 'coordinator': {**ok['coordinator'], 'blocked_reason': 'Token glpat-xyz at /Users/dan'}})
+    assert 'brain says blocked' in {x for x, _ in bl} and 'glpat' not in row + str(bl) and '/Users' not in row + str(bl)
+    row, bl = local_brain_view({**ok, 'coordinator': {**ok['coordinator'], 'blocked_reason': 'Host resources are reserved; queued work is deferred'}})
+    assert 'host-reserved' in row
+    assert 'brain model not ready' in k(local_brain_view({**ok, 'engine': {'model_ready': False}}))
+    print('brain page self-test: 8/8')
+    J2 = lambda st, res='': {'status': st, 'result': res}
+    row, bl = brain_evals(None)
+    assert 'unknown' in row and bl == []                                                           # unreadable: no rate
+    row, bl = brain_evals([J2('completed')] * 9 + [J2('failed')] + [J2('cancelled')] * 5 + [J2('running')])
+    assert '9/10' in row and '90%' in row and bl == []                                             # cancelled/running excluded; at target
+    row, bl = brain_evals([J2('completed')] * 8 + [J2('failed'), J2('interrupted')])
+    assert 'brain success below target' in {k for k, _ in bl}                                     # 80% < 90%, sample 10
+    row, bl = brain_evals([J2('failed')] * 3)
+    assert bl == []                                                                                # too few to judge
+    row, _ = brain_evals([J2('completed', json.dumps({'usage': {'input_tokens': 300, 'output_tokens': 100}})), J2('completed', '{"x":1}')])
+    assert '400 tokens per job over 1' in row and '1 without a record' in row                       # missing is not zero
+    row, _ = brain_evals([J2('completed', 'not json')])
+    assert 'not recorded' in row
+    print('brain evals self-test: 6/6')
 
 
 if __name__ == '__main__':

@@ -792,6 +792,8 @@ jobs:
         run: node scripts/mac/local-brain/test/route-runner-failover.test.mjs
       - name: "Brain failover diagnosis and coordinator watchdog (DR-072): closed cause set, independence, status-script tick is not a live coordinator"
         run: node scripts/mac/local-brain/test/brain-failover.test.mjs
+      - name: "Failure custody (#273/#297): one takeover of the same work or a hold; unknown effects, live owners, refusals and changed heads always hold"
+        run: node scripts/lib/failure-custody.test.mjs
       - name: "Shared work queue self-test (claims, route continuation and read-only Cloud intake)"
         run: node scripts/work-queue.mjs --self-test
       - name: "Local worker decision workload fit: the Bonsai decision runs only when the task fits (tokens, tier, quota, host); Cloud still codes pass 1"

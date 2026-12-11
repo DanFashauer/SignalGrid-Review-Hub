@@ -195,6 +195,27 @@ test('Bonsai on a critical host fails over to a Claude decision at max effort on
   assert.deepEqual(runManaged(resume(opts, r)), r, 'the failed-over decision restores');
 });
 
+// Owner, 2026-12-11: the handoff "must follow the same brain that local is using for its work". The decision
+// Claude makes on an overloaded host is asked from the SAME request the local brain gets on a fit host: same task,
+// source, head, role, skills, validators and owner gates, the same plan and scope. Only the model/effort the pass
+// names and the failover record differ. The work lands in the same job, under the same decision slot.
+test('an overloaded-host handoff asks Claude the same thing the local brain is asked: same task, flow and job', () => {
+  const okCalls = [], hotCalls = [];
+  runManaged(controlledRoute(base(executors(okCalls), { localLlmAvailable: true, hostVerdict: 'ok' })));
+  const r = runManaged(controlledRoute(base(executors(hotCalls), { localLlmAvailable: false, hostVerdict: 'critical' })));
+  assert.equal(r.status, 'handed-to-cloud', r.why);
+  const [localLane, local] = okCalls[0], [handLane, handed] = hotCalls[0];
+  assert.deepEqual([localLane, handLane], ['local-llm', 'local-claude'], 'control: Bonsai on a fit host; Claude on a critical one');
+  const { failover, pass: hp, ...handRest } = handed;
+  const { pass: lp, ...localRest } = local;
+  assert.deepEqual(handRest, localRest, 'task, source, head, role, skills, validators and owner gates are identical');
+  assert.equal(hp.phase, lp.phase, 'same phase of the same flow (decision)');
+  for (const k of Object.keys(lp)) if (!['lane', 'model', 'claudeModel', 'effort', 'tier'].includes(k)) assert.deepEqual(hp[k], lp[k], `pass.${k} unchanged`);
+  assert.equal(failover.diagnosis.cause, 'host_unhealthy');
+  assert.deepEqual(hotCalls.slice(1).map(([l, q]) => q.pass.pass), okCalls.slice(1).map(([l, q]) => q.pass.pass), 'the rest of the flow runs the same passes');
+  assert.equal(new Set(r.job.checkpoints.map(c => c.jobId ?? r.job.id)).size, 1, 'one job carries all of it');
+});
+
 test('Bonsai unavailable without host evidence is unknown: the old HAND, nothing runs', () => {
   const calls = [];
   const r = runManaged(controlledRoute(base(executors(calls), { localLlmAvailable: false })));

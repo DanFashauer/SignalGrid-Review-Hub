@@ -11778,7 +11778,20 @@
       "name": "@tailwindcss/oxide-darwin-arm64",
       "version": "4.3.5",
       "bom-ref": "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.5",
-      "purl": "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.5"
+      "purl": "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "registry.npmjs.org manifest for @tailwindcss/oxide-darwin-arm64@4.3.5 (platform binary not installed under the workspace overrides; registry license -> MIT), recorded 2026-12-11 for the dependency bump (#294)"
+        }
+      ]
     },
     {
       "type": "library",
@@ -11813,14 +11826,40 @@
       "name": "@tailwindcss/oxide-win32-arm64-msvc",
       "version": "4.3.5",
       "bom-ref": "pkg:npm/%40tailwindcss/oxide-win32-arm64-msvc@4.3.5",
-      "purl": "pkg:npm/%40tailwindcss/oxide-win32-arm64-msvc@4.3.5"
+      "purl": "pkg:npm/%40tailwindcss/oxide-win32-arm64-msvc@4.3.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "registry.npmjs.org manifest for @tailwindcss/oxide-win32-arm64-msvc@4.3.5 (platform binary not installed under the workspace overrides; registry license -> MIT), recorded 2026-12-11 for the dependency bump (#294)"
+        }
+      ]
     },
     {
       "type": "library",
       "name": "@tailwindcss/oxide-win32-x64-msvc",
       "version": "4.3.5",
       "bom-ref": "pkg:npm/%40tailwindcss/oxide-win32-x64-msvc@4.3.5",
-      "purl": "pkg:npm/%40tailwindcss/oxide-win32-x64-msvc@4.3.5"
+      "purl": "pkg:npm/%40tailwindcss/oxide-win32-x64-msvc@4.3.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "registry.npmjs.org manifest for @tailwindcss/oxide-win32-x64-msvc@4.3.5 (platform binary not installed under the workspace overrides; registry license -> MIT), recorded 2026-12-11 for the dependency bump (#294)"
+        }
+      ]
     },
     {
       "type": "library",

@@ -95,7 +95,7 @@ test("missing, duplicate, or unexpected remote records never become verified hea
     found + `${b}\trefs/heads/${repair}\n`,
     found + `${a}\trefs/queue/claims/1\n`,
     found.replace(a, "0".repeat(40)),
-    found.replace("\t", " "),
+    found.replaceAll("\t", " "),
     "",
   ]) assert.equal(setup(() => ({ status: 0, signal: null, stdout })).reason, "incomplete_heads");
 });

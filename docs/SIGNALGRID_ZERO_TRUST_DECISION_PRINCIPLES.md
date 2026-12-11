@@ -267,7 +267,7 @@ The proof distinguishes two facts that a single "unknown" would collapse:
   tenant with no custody channel at all (it runs `SHARED_DEVICE_RULES_V1`). A tenant
   whose badge feed is configured (a `dockbridge-custody` connector) runs
   `SHARED_DEVICE_RULES_V3`, where an absent or unknown badge is `step_up`
-  `BADGE_NOT_PRESENT`, never `allow`. Both sides are pinned by the proof.
+  `BADGE_NOT_PRESENT`, never `allow`. Both sides are pinned by the proof. (The badge/custody family is deferred — Beyond Limited GA; this is policy behavior proven on fixtures, not a shipped feed.)
 - **A custody channel exists and cannot vouch** → `offline`, `faulted`,
   `sensor_unavailable`, `removed`. Here the grid was supposed to know and does not.
   `allow` is unreachable however good compliance is — **PROVEN** across all four

@@ -1039,7 +1039,14 @@ async function run() {
   const driftEvidence = await req("GET", `/v1/decisions/${driftId}/evidence`, { token: KEYS.operator });
   check("baseline state is exposed in decision evidence", driftEvidence.json?.evidence?.evidence?.baselineCompliance === "drifted");
   const driftRes = await req("GET", `/v1/decisions/${driftId}/resolution`, { token: KEYS.operator });
-  check("baseline drift is self-service (re-apply hardening profile)", driftRes.json?.resolution?.path === "self_service");
+  // Northwind runs policy V3 (#263, DR-071): this fixture carries no badge read, so
+  // BADGE_NOT_PRESENT joins the drift and has no self-service step. The drift's own
+  // step stays self-service; the missing badge escalates the plan to a person.
+  const driftSteps = driftRes.json?.resolution?.steps ?? [];
+  check("baseline drift is self-service (re-apply hardening profile)",
+    driftSteps.some((s) => s.reasonCode === "BASELINE_DRIFTED" && s.audience === "worker" && s.resolutionClass === "auto_proposed"));
+  check("baseline drift with no badge read escalates the missing badge (V3, fail-closed)",
+    driftRes.json?.resolution?.path === "escalation" && (driftRes.json?.resolution?.unresolvedCodes ?? []).includes("BADGE_NOT_PRESENT"));
 
   // ── badge-reader case: identity↔device binding as a decision dimension ────
   const badgeOut = await req("POST", "/v1/decisions/evaluate", {

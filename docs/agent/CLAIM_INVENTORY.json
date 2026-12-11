@@ -7188,7 +7188,7 @@
    "claim": "\"Landing page is live with a defined visual identity\" / \"A live landing page with defined visual identity at this stage signals seriousness\" / \"Landing page is live with defined visual identity and wordmark\"",
    "kind": "availability",
    "classification": "unsubstantiated",
-   "evidence": "\"Live\" asserts a deployment. artifacts/signalgrid-web exists in the tree but scripts/launch-profile.mjs:657, 499-501 classifies it demo_only — \"The public explanation surface. It markets the product; it is not part of it\" — and nothing in the repo records a deployed URL or a successful publish for it. Three separate rendered assertions.",
+   "evidence": "\"Live\" asserts a deployment. artifacts/signalgrid-web exists in the tree but scripts/launch-profile.mjs:668, 499-501 classifies it demo_only — \"The public explanation surface. It markets the product; it is not part of it\" — and nothing in the repo records a deployed URL or a successful publish for it. Three separate rendered assertions.",
    "action": "rewrite"
   },
   {
@@ -9921,7 +9921,7 @@
    "claim": "\"The one wire-conformance case set every client must agree on.\"",
    "kind": "count",
    "classification": "launch",
-   "evidence": "Grounded: scripts/launch-profile.mjs:750-751 (native:shared internal — \"the assist-wire conformance fixture every native port … must parse identically\"). Measured: native/shared holds THREE json files — assist-wire-conformance.json (cases: 44), posture-allow-vectors.json (cases: 52), remediation-allow-vectors.json (cases: 40). README's \"one … case set\" matches the single assist-wire file; the drift is in the ground truth's own prose — scripts/launch-profile.mjs:761 now says \"Three JSON files (it said one until 2026-09-06)\" and :333-335 says the count lives in the fixture (it read 42 while the file carried 44) — both corrected in Batch P.",
+   "evidence": "Grounded: scripts/launch-profile.mjs:770-771 (native:shared internal — \"the assist-wire conformance fixture every native port … must parse identically\"). Measured: native/shared holds THREE json files — assist-wire-conformance.json (cases: 44), posture-allow-vectors.json (cases: 52), remediation-allow-vectors.json (cases: 40). README's \"one … case set\" matches the single assist-wire file; the drift is in the ground truth's own prose — scripts/launch-profile.mjs:761 now says \"Three JSON files (it said one until 2026-09-06)\" and :333-335 says the count lives in the fixture (it read 42 while the file carried 44) — both corrected in Batch P.",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },
@@ -9931,7 +9931,7 @@
    "claim": "\"SmartDock firmware core (Rust, `no_std`): sensor readings to a custody event. A deferred surface.\"",
    "kind": "surface",
    "classification": "deferred",
-   "evidence": "Honest deferred framing: scripts/launch-profile.mjs:785 (firmware:dock deferred) and :636-640 (\"no real dock has run it\"); firmware/dock/core/src/lib.rs:17 `#![cfg_attr(not(test), no_std)]`; .github/workflows/firmware.yml exists. custody / custody_beacon are deferred signal kinds (:286-287).",
+   "evidence": "Honest deferred framing: scripts/launch-profile.mjs:800 (firmware:dock deferred) and :636-640 (\"no real dock has run it\"); firmware/dock/core/src/lib.rs:17 `#![cfg_attr(not(test), no_std)]`; .github/workflows/firmware.yml exists. custody / custody_beacon are deferred signal kinds (:286-287).",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },
@@ -11220,7 +11220,7 @@
    "claim": "\"Nothing here is a claim of current capability.\"",
    "kind": "status",
    "classification": "launch",
-   "evidence": "Page-level hedge; scripts/launch-profile.mjs:657 (signalgrid-web is the demo_only \"public explanation surface\") and the page's own footer :185 (\"illustrative catalogue ... not the catalogue the proofs check\")",
+   "evidence": "Page-level hedge; scripts/launch-profile.mjs:668 (signalgrid-web is the demo_only \"public explanation surface\") and the page's own footer :185 (\"illustrative catalogue ... not the catalogue the proofs check\")",
    "action": "keep",
    "source": "re-extraction 2026-09-06 (the 2026-08-21 rows for this surface were resolved by the anchor gate)"
   },

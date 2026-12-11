@@ -36,7 +36,7 @@ unknown badge binding and an unknown dock state all still grade `allow`, and
 being deployed — you do not block a fleet because an integration is pending.
 Under #263, tenants with a badge feed run V3: absent or unknown badges produce
 `step_up BADGE_NOT_PRESENT`. The static coverage model follows that active seeded
-policy; tenants without a custody channel retain V1's badge boundary.
+policy; tenants without a custody channel retain V1's badge boundary. (The badge/custody family is deferred — Beyond Limited GA; this is policy behavior proven on fixtures, not a shipped feed.)
 
 It is catastrophic as the engine behind a backtest. In a replay of a customer's
 existing exports those axes are absent for **every row by construction**, because the

@@ -35,7 +35,9 @@ const decisions = new Map();
 const snapshots = new Map();
 const DECISION_COLUMNS = { decisions: ["id", "tenant_id", "created_at", "outcome", "data"], evidence_snapshots: ["id", "tenant_id", "decision_id", "data"] };
 
-const norm = (sql) => sql.replace(/\s+/g, " ").trim();
+// The role split (#59, !168) reads with FROM ONLY so a child table inheriting from the
+// ledger cannot add rows to a read; the fake has no inheritance, so ONLY is the same read.
+const norm = (sql) => sql.replace(/\s+/g, " ").trim().replace(/\bFROM ONLY public\./g, "FROM public.");
 const result = (rows) => ({ rows, rowCount: rows.length });
 
 async function query(sqlIn, params = []) {
@@ -84,13 +86,35 @@ async function query(sqlIn, params = []) {
     if (tenantDelayMs > 0) await new Promise((r) => setTimeout(r, tenantDelayMs));
     return result(table.filter((r) => r.tenant_id === tenantId).slice(Number(offset), Number(offset) + Number(limit)));
   }
+  if (sql === "BEGIN ISOLATION LEVEL READ COMMITTED") return result([]);
   if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK" || sql === "SELECT pg_advisory_xact_lock($1)") return result([]);
+  // The role split (#59, !168) pins search_path inside each read transaction so an
+  // unqualified name cannot resolve to a planted object; a no-op here.
+  if (sql === "SET LOCAL search_path = pg_catalog, pg_temp") return result([]);
+  if (sql === "SET LOCAL row_security = off" || sql === "SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)") return result([]);
+  if (sql === "SELECT count(*)::text AS n FROM public.audit_ledger") return result([{ n: String(table.length) }]);
+  if (sql === "SELECT seq::text AS seq_text, hash FROM public.audit_ledger ORDER BY seq DESC LIMIT 1") {
+    const last = table[table.length - 1];
+    return result(last ? [{ seq_text: String(last.seq), hash: last.hash }] : []);
+  }
+  // The append read-back (!168): the row stored under id must equal what was appended.
+  if (sql.startsWith("SELECT (hash = $2 AND prev_hash = $3 AND event_type = $4") && sql.endsWith("AS same FROM public.audit_ledger WHERE id = $1")) {
+    const [id, hash, prev_hash, event_type, tenant_id, request_id, actor, target, meta, ts] = params;
+    const row = table.find((r) => r.id === id);
+    if (!row) return result([]);
+    const j = (v) => (v === null || v === undefined ? null : JSON.stringify(typeof v === "string" ? JSON.parse(v) : v));
+    const same = row.hash === hash && row.prev_hash === prev_hash && row.event_type === event_type
+      && (row.tenant_id ?? null) === (tenant_id ?? null) && (row.request_id ?? null) === (request_id ?? null)
+      && j(row.actor) === j(actor) && j(row.target) === j(target) && j(row.meta) === j(meta)
+      && new Date(row.ts).getTime() === new Date(ts).getTime();
+    return result([{ same }]);
+  }
   if (sql === "SELECT hash FROM public.audit_ledger ORDER BY seq DESC LIMIT 1") return result(table.length ? [{ hash: table[table.length - 1].hash }] : []);
   if (sql.startsWith("INSERT INTO public.audit_ledger")) {
     const [id, ts, request_id, actor, event_type, target, meta, tenant_id, prev_hash, hash] = params;
     const parse = (v) => (v === null ? null : JSON.parse(v));
     table.push({ seq: String(table.length + 1), id, ts, request_id, actor: parse(actor), event_type, target: parse(target), meta: parse(meta), tenant_id, prev_hash, hash });
-    return result([]);
+    return { rows: [{ seq_text: String(table.length) }], rowCount: 1 }; // one row written; RETURNING seq::text AS seq_text (!168)
   }
   throw new Error(`fake-pg: unrecognised statement: ${sql.slice(0, 120)}`);
 }

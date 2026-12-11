@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CAUSES, FAILOVER_CAUSES, causeFromObservation, causeFromRun, causeFromHost, diagnosis, validDiagnosis, validFailover,
+  CAUSES, FAILOVER_CAUSES, causeFromObservation, causeFromRun, causeFromHost, diagnosis, validDiagnosis, validFailover, failsOver,
   failoverCandidates, coordinatorWatchdog, parseHeartbeatAt, isStatusScriptTick, routeIfCoordinatorDark,
 } from '../../../lib/brain-failover.mjs';
 
@@ -24,13 +24,9 @@ test('admission observations map to a cause by reason code only; anything else i
   }
 });
 
-test('a run that did not complete: declared or relayed availability fails over; a failed check is work; the rest is unknown', () => {
+test('a run that did not complete: structured availability is diagnosed; a failed check is work; the rest is unknown', () => {
   assert.equal(causeFromRun({ result: { ok: false, unavailable: 'usage_limit', why: 'x' } }).cause, 'usage_limit');
   assert.equal(causeFromRun({ result: { ok: false, unavailable: 'host_unhealthy' } }).cause, 'host_unhealthy');
-  assert.equal(causeFromRun({ result: { ok: false, why: "You've reached your weekly usage limit" } }).cause, 'usage_limit');
-  assert.equal(causeFromRun({ result: { ok: false, why: 'HTTP 429 Too Many Requests' } }).cause, 'rate_limit');
-  assert.equal(causeFromRun({ result: { ok: false, why: 'connect ECONNREFUSED 127.0.0.1' } }).cause, 'provider_unreachable');
-  assert.equal(causeFromRun({ result: undefined, terminal: { spawnError: 'ETIMEDOUT' } }).cause, 'provider_unreachable');
   // Host trouble is never read from free text: it may describe the code under test.
   assert.equal(causeFromRun({ result: { ok: false, why: 'out of memory' } }).cause, 'unknown');
   assert.equal(causeFromRun({ result: { ok: false, unavailable: 'work_failure' } }).cause, 'unknown', 'a declared non-availability cause is not trusted as one');
@@ -38,6 +34,46 @@ test('a run that did not complete: declared or relayed availability fails over; 
   assert.equal(causeFromRun({ result: { ok: true, why: 'usage limit' }, problem: 'ran on "sonnet", route asked for opus' }).cause, 'work_failure', 'success text never launders a failed check');
   assert.equal(causeFromRun({ result: 'garbage', problem: 'answered nothing usable', terminal: { status: 0 } }).cause, 'work_failure');
   assert.equal(causeFromRun({}).cause, 'unknown');
+});
+
+test('availability words in model-written why text never establish unavailability', () => {
+  for (const why of [
+    'The test for HTTP 429 and rate limit handling failed',
+    "You've reached your weekly usage limit",
+    'overloaded; limit reached; quota exceeded; out of credits',
+    'connect ECONNREFUSED; ECONNRESET; ENOTFOUND; EAI_AGAIN; ETIMEDOUT; EHOSTUNREACH; ENETUNREACH',
+    '503 service unavailable; 502 bad gateway; network is unreachable; could not connect',
+    'admission observation rate_limit_reached',
+  ]) {
+    const found = causeFromRun({ result: { ok: false, why } });
+    assert.equal(found.cause, 'unknown', why);
+    assert.ok(!found.evidence.includes(why), 'diagnostic evidence does not copy model text');
+  }
+  assert.equal(causeFromRun({ result: { ok: false, unavailable: 'rate_limit', why: 'provider refused' } }).cause, 'rate_limit');
+});
+
+test('a spawn ETIMEDOUT is a work failure even if the answer declares unavailability', () => {
+  for (const result of [undefined, { ok: false }, { ok: false, unavailable: 'rate_limit' }]) {
+    assert.equal(causeFromRun({ result, terminal: { spawnError: 'ETIMEDOUT' } }).cause, 'work_failure');
+  }
+});
+
+test('remote executor failures never fail over; structured admission refusals and local availability still can', () => {
+  const found = causeFromRun({ result: { ok: false, unavailable: 'rate_limit' } });
+  for (const lane of ['cloud-build', 'cloud-final', 'cloud-review', 'unknown']) {
+    const d = diagnosis({ unit: 'pass:1', lane, provider: 'claude', ...found });
+    assert.equal(d.cause, 'rate_limit', 'diagnosis retains the structured availability cause');
+    assert.equal(failsOver(d), false, lane);
+  }
+  for (const lane of ['local-llm', 'local-claude', 'local-codex']) {
+    assert.equal(failsOver(diagnosis({ unit: 'pass:2', lane, ...found })), true, lane);
+  }
+  for (const [reasonCode, cause] of [['rate_limit_reached', 'rate_limit'], ['ordinary_usage_disallowed', 'usage_limit'], ['spend_control_reached', 'usage_limit']]) {
+    const d = diagnosis({ unit: 'pass:1', lane: 'cloud-build', ...causeFromObservation({ reasonCode }) });
+    assert.equal(d.cause, cause);
+    assert.equal(failsOver(d), true, 'admission refused before a remote run started');
+    assert.equal(failsOver(diagnosis({ unit: 'pass:1', lane: 'cloud-build', cause: 'host_unhealthy', evidence: d.evidence })), false, 'the observation must match its cause');
+  }
 });
 
 test('only a measured pressure or critical host verdict is host_unhealthy', () => {
@@ -87,13 +123,13 @@ test('coordinator watchdog: a fresh session heartbeat is live', () => {
   assert.equal(w.live, true); assert.equal(w.cause, null); assert.equal(w.takeover, false);
 });
 
-test('coordinator watchdog: the zero-token status script ticking alone is NOT a live coordinator', () => {
+test('coordinator watchdog: the zero-token status script alone is unknown and never authorizes takeover', () => {
   for (const tick of [{ name: 'duty_watch', at: '2026-12-11T03:00Z', writer: 'duty_watch', doing: 'status' },
     { name: 'second', at: '2026-12-11T03:00Z', doing: 'duty_watch: reviews, routing, blocker watch' }]) {
     const w = coordinatorWatchdog({ heartbeats: [tick], nowMs: T0 });
     assert.equal(w.live, false, JSON.stringify(tick));
-    assert.equal(w.cause, 'coordinator_stale');
-    assert.equal(w.takeover, true);
+    assert.equal(w.cause, 'unknown');
+    assert.equal(w.takeover, false);
     assert.match(w.evidence, /status script/);
     assert.equal(w.statusScriptAt, '2026-12-11T03:00:00.000Z');
   }
@@ -104,6 +140,7 @@ test('coordinator watchdog: the zero-token status script ticking alone is NOT a 
 
 test('coordinator watchdog: unknown evidence is unknown, never live, and is not a takeover', () => {
   for (const [label, args] of [
+    ['missing heartbeat', { heartbeats: [], nowMs: T0 }],
     ['no clock', { heartbeats: [], nowMs: undefined }],
     ['unreadable directory', { heartbeats: null, nowMs: T0 }],
     ['unreadable file', { heartbeats: [{ name: 'second', unreadable: true }], nowMs: T0 }],
@@ -127,12 +164,17 @@ test('the cloud lane routes with the same runner only on a proved stale coordina
   assert.equal(took.status, 'handed-to-cloud'); assert.equal(took.takenOverBy, 'cloud lane'); assert.equal(ran, 1);
 });
 
-test('watchdog CLI: exit 0 live, 4 stale (status script alone), 5 unknown; JSON on stdout', () => {
+test('watchdog CLI: exit 0 live, 4 proved stale, 5 unknown including a missing session; JSON on stdout', () => {
   const dir = mkdtempSync(join(tmpdir(), 'hb-'));
   try {
     const cli = (extra) => spawnSync(process.execPath, [join(ROOT, 'scripts/mac/local-brain/coordinator-watchdog.mjs'), '--dir', dir, '--now-ms', String(T0), ...extra], { encoding: 'utf8' });
-    writeFileSync(join(dir, 'duty_watch.json'), JSON.stringify({ at: '2026-12-11T03:00Z', writer: 'duty_watch', doing: 'status' }));
     let r = cli([]);
+    assert.equal(r.status, 5, r.stderr); assert.equal(JSON.parse(r.stdout).takeover, false);
+    writeFileSync(join(dir, 'duty_watch.json'), JSON.stringify({ at: '2026-12-11T03:00Z', writer: 'duty_watch', doing: 'status' }));
+    r = cli([]);
+    assert.equal(r.status, 5, r.stderr); assert.equal(JSON.parse(r.stdout).cause, 'unknown');
+    writeFileSync(join(dir, 'second.json'), JSON.stringify({ at: '2026-12-10T20:00Z', doing: 'routing' }));
+    r = cli([]);
     assert.equal(r.status, 4, r.stderr); assert.equal(JSON.parse(r.stdout).cause, 'coordinator_stale');
     writeFileSync(join(dir, 'second.json'), JSON.stringify({ at: '2026-12-11T02:55Z', doing: 'routing' }));
     r = cli([]);

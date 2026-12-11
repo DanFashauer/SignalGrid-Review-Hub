@@ -223,7 +223,12 @@ def restage_brain(t):
 # into a marked block of #167's description (the dashboard reads it) only when it changes, and prints only NEW ones.
 BLOCKERS = HOME / 'Public/Projects/SignalGrid/second-tools/blockers.json'
 HB_DIR = HOME / 'SignalGrid-Local-AI/brain-state/heartbeats'   # every session writes <session>.json {at, doing, blocked_on}
-HEARTBEAT = HB_DIR / 'second.json'
+# This zero-token script is NOT a session: it writes its own file, marked writer=duty_watch, so its tick never
+# overwrites or stands in for Second's session heartbeat (second.json). DR-072: on 2026-12-11 every session was
+# stale while this tick kept the dashboard looking alive. scripts/mac/local-brain/coordinator-watchdog.mjs reads it.
+HEARTBEAT = HB_DIR / 'duty_watch.json'
+COORDINATOR_HB = HB_DIR / 'second.json'
+COORDINATOR_STALE_MIN = 45
 STATUS_IID = HOME / 'Public/Projects/SignalGrid/second-tools/live-status-iid.txt'
 MARK_A, MARK_B = '<!-- live-blockers:start -->', '<!-- live-blockers:end -->'
 
@@ -270,19 +275,121 @@ def blockers(t, mrs, issues):
     import datetime, time
     for hb in sorted(HB_DIR.glob('*.json')):
         a = age_min(hb)
-        if hb.stem != 'second' and a is not None and a > 120:
+        if hb.stem != 'duty_watch' and a is not None and a > 120:
             out.append((f'hb {hb.stem}', f'session {hb.stem} heartbeat {a/60:.1f} h old: check that session'))
+    out += brain_health(brain_jobs(), lanes_out())
+    c = coordinator_state()
+    if c[0] != 'live':
+        out.append(('coordinator', f'coordinator (Second) {c[0]}: {c[1]}; nothing routes while it is dark (cloud lane may take over: coordinator-watchdog.mjs)'))
     if (Q / 'STOPPED').exists():
         out.append(('STOPPED', 'merge queue STOPPED: Second reads merge-tick.log, fixes, clears'))
     return out
 
 
-def publish_blockers(t, found):
+BRAIN_STUCK_MIN = 60   # a running job with no update for this long is stuck, not building
+SECRETISH = re.compile(r'(glpat-|gldt-|sk-|ghp_|github_pat_|xox[bp]-)[A-Za-z0-9_\-]+')
+
+
+def brain_jobs():
+    """Recent autonomy jobs as dicts, newest update first; None when the database cannot be read (unknown, never healthy)."""
+    import sqlite3
+    try:
+        db = sqlite3.connect(f"file:{HOME}/SignalGrid-Local-AI/brain-state/autonomy.sqlite3?mode=ro&immutable=1", uri=True)
+        cols = ('kind', 'status', 'title', 'result', 'updated_at')
+        return [dict(zip(cols, r)) for r in db.execute(
+            "select kind, status, title, result, updated_at from autonomy_jobs order by updated_at desc limit 40").fetchall()]
+    except Exception:
+        return None
+
+
+def lanes_out():
+    """{lane: until} for each provider lane marked unavailable (usage limit); None when unreadable."""
+    try:
+        d = json.loads((HOME / 'SignalGrid-Local-AI/brain-state/lane-status.json').read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+    return {k: v.get('until', '?') for k, v in d.items() if isinstance(v, dict) and not v.get('available', True)}
+
+
+def _short(x, n=90):
+    """One line, no home path, no token-shaped strings: this text is posted to GitLab."""
+    x = SECRETISH.sub('[redacted]', str(x or '').replace(str(HOME), '~'))
+    return ' '.join(x.split())[:n]
+
+
+def brain_health(jobs, out_lanes, now=None):
+    """[(key, text)]: WHY the brain is stuck or blocked, from its own job table. Pure given now (UTC datetime).
+    Unreadable state is a blocker of its own: unknown is never reported as healthy."""
+    import datetime
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    out = []
+    if jobs is None:
+        out.append(('brain unreadable', 'brain job table unreadable: brain state unknown (owner Mac Local)'))
+        jobs = []
+    if out_lanes is None:
+        out.append(('lanes unreadable', 'lane-status.json unreadable: usage-limit state unknown'))
+    for lane, until in sorted((out_lanes or {}).items()):
+        out.append((f'lane out {lane}', f'{lane} lane out until {until} (usage limit): its work hands off to the other provider, same flow (DR-072)'))
+
+    def age(j):
+        try:
+            t = datetime.datetime.fromisoformat(str(j['updated_at']).replace('Z', '+00:00'))
+            t = t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc)
+            return (now - t).total_seconds() / 60
+        except (TypeError, ValueError):
+            return None
+    for j in jobs:
+        if j['status'] == 'running':
+            a = age(j)
+            if a is None or a > BRAIN_STUCK_MIN:
+                out.append(('brain stuck', f"brain {j['kind']} job running with no progress for {'unknown' if a is None else f'{a:.0f} min'}: "
+                            f"{_short(j['title'], 60)} (Second reads its log; DR-072 hands it off)"))
+                break
+    done = [j for j in jobs if j['status'] not in ('running', 'queued', 'review')][:3]
+    if len(done) == 3 and all(j['status'] == 'failed' for j in done):
+        out.append(('brain failing', f"last 3 brain jobs failed; latest: {_short(done[0]['title'], 50)}: {_short(done[0]['result'])}"))
+    if any(j['status'] == 'queued' for j in jobs) and not any(j['status'] == 'running' for j in jobs):
+        a = min((x for x in map(age, jobs) if x is not None), default=None)
+        if a is None or a > BRAIN_STUCK_MIN:
+            out.append(('brain idle with queue', f"brain has queued jobs and none running; last activity {'unknown' if a is None else f'{a:.0f} min ago'}"))
+    return out
+
+
+def brain_focus(issues, n=3):
+    """What the brain should work on next: open brain:next issues, highest priority (P1 before P2…) first."""
+    def pri(i):
+        ps = [int(l[1:]) for l in (i.get('labels') or []) if re.fullmatch(r'P\d', l)]
+        return (min(ps) if ps else 9, i.get('iid', 0))
+    nxt = sorted((i for i in issues or [] if 'brain:next' in (i.get('labels') or [])), key=pri)
+    return [f"#{i['iid']} {_short(i.get('title'), 70)}" for i in nxt[:n]]
+
+
+def coordinator_state():
+    """('live'|'coordinator_stale'|'unknown', why) from Second's own session heartbeat. This script's tick never counts."""
+    try:
+        d = json.loads(COORDINATOR_HB.read_text())
+    except FileNotFoundError:
+        return ('coordinator_stale', 'no session heartbeat (only the status script ticks)')
+    except (OSError, ValueError):
+        return ('unknown', 'session heartbeat unreadable')
+    if not isinstance(d, dict) or d.get('writer') == 'duty_watch' or str(d.get('doing', '')).startswith('duty_watch'):
+        return ('coordinator_stale', 'no session heartbeat (only the status script ticks)')
+    a = age_min(COORDINATOR_HB)
+    if a is None:
+        return ('unknown', 'session heartbeat age unreadable')
+    if a > COORDINATOR_STALE_MIN:
+        return ('coordinator_stale', f'session heartbeat {a:.0f} min old (bound {COORDINATOR_STALE_MIN})')
+    return ('live', f'session heartbeat {a:.0f} min old')
+
+
+def publish_blockers(t, found, issues=None):
     """Write blockers.json + heartbeat; update #167's live block when the set changed. Returns the new ones."""
     import datetime
     now = f'{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%dT%H:%MZ}'
     HB_DIR.mkdir(parents=True, exist_ok=True)
-    HEARTBEAT.write_text(json.dumps({'at': now, 'doing': 'duty_watch: reviews, routing, blocker watch', 'blocked_on': [k for k, _ in found if k.startswith('hb ') is False][:5]}))
+    HEARTBEAT.write_text(json.dumps({'at': now, 'writer': 'duty_watch', 'doing': 'duty_watch: reviews, routing, blocker watch', 'blocked_on': [k for k, _ in found if k.startswith('hb ') is False][:5]}))
     try:
         prev = {k for k, _ in json.loads(BLOCKERS.read_text())['blockers']}
     except (OSError, ValueError, KeyError):
@@ -298,11 +405,11 @@ def publish_blockers(t, found):
     new = [txt for k, txt in found if k not in prev]
     if new:
         send(t, 'POST', '/issues/167/notes', {'body': 'duty_watch, new blocker(s):\n' + '\n'.join('- ' + x for x in new)})
-    live_status(t, found, now)
+    live_status(t, found, now, issues)
     return new
 
 
-def live_status(t, found, now):
+def live_status(t, found, now, issues=None):
     """Rewrite the Live status issue's description in place (no notes). No secrets, no home paths."""
     import sqlite3
     rows = []
@@ -334,6 +441,13 @@ def live_status(t, found, now):
         rows.append('**Lanes out:** ' + (', '.join(f"{k} until {v.get('until','?')}" for k, v in json.loads((HOME / 'SignalGrid-Local-AI/brain-state/lane-status.json').read_text()).items() if not v.get('available', True)) or 'none'))
     except (OSError, ValueError):
         pass
+    c = coordinator_state()
+    rows.append(f"**Coordinator (Second):** {c[0]} ({c[1]})")
+    if issues is not None:
+        f = brain_focus(issues)
+        rows.append('**Brain focus (next brain:next, by priority):**\n' + ('\n'.join('- ' + x for x in f) or '- none staged'))
+    why = [txt for k, txt in found if k.startswith(('brain', 'lane', 'coordinator'))]
+    rows.append('**Why the brain is stuck or blocked:**\n' + ('\n'.join('- ' + x for x in why) or '- nothing: it is working'))
     rows.append('**Open blockers:**\n' + ('\n'.join(f'- {x}' for _, x in found) or '- none') + '\n(register: #167)')
     hb = []
     for f in sorted(HB_DIR.glob('*.json')):
@@ -355,7 +469,13 @@ def live_status(t, found, now):
 def main():
     acts = []
     if subprocess.run([str(BUSY)], capture_output=True).returncode != 0:
-        print('QUIET (brain busy: no GitLab calls)'); return 0
+        # Status-only pass: reviews and routing wait for the brain, but the dashboard does not. A job stuck in
+        # 'running' keeps the brain "busy" forever, and that is exactly when #190 and #167 must still update.
+        t = token()
+        mrs = {str(m['iid']): m for m in get(t, '/merge_requests?state=opened&per_page=100')}
+        issues = get(t, '/issues?state=opened&per_page=100')
+        new = publish_blockers(t, blockers(t, mrs, issues), issues)
+        print('\n'.join(['brain busy: status-only pass'] + ['BLOCKER: ' + b for b in new])); return 1 if new else 0
     if (Q / 'STOPPED').exists():
         acts.append('STOPPED present: read it and merge-tick.log')
     t = token()
@@ -382,7 +502,7 @@ def main():
     acts += flag_pinned(t, mrs)
     issues = get(t, '/issues?state=opened&per_page=100')
     acts += route_new_issues(t, issues)
-    acts += ['BLOCKER: ' + b for b in publish_blockers(t, blockers(t, mrs, issues))]
+    acts += ['BLOCKER: ' + b for b in publish_blockers(t, blockers(t, mrs, issues), issues)]
     if not publisher_unblocked():
         ev = drift_evidence(t)
         acts += ev
@@ -416,6 +536,42 @@ def _selftest():
     assert lane_for({'description': 'no paths'}, 1)[0] == 'needs-breakdown'
     assert lane_for({'title': 'run on the simulator', 'description': D('docs/a.md')}, 1)[0] == 'hands'
     print('lane router self-test: 9/9')
+    # DR-072: the coordinator is live only on its own session heartbeat; this script's tick never counts.
+    import tempfile, os, time
+    global COORDINATOR_HB
+    keep = COORDINATOR_HB
+    with tempfile.TemporaryDirectory() as d:
+        COORDINATOR_HB = Path(d) / 'second.json'
+        assert coordinator_state()[0] == 'coordinator_stale'                      # missing
+        COORDINATOR_HB.write_text(json.dumps({'at': 'x', 'writer': 'duty_watch', 'doing': 'duty_watch: status'}))
+        assert coordinator_state()[0] == 'coordinator_stale'                      # only the status script
+        COORDINATOR_HB.write_text(json.dumps({'at': 'x', 'doing': 'routing'}))
+        assert coordinator_state()[0] == 'live'                                   # a fresh session
+        old = time.time() - 3 * 3600
+        os.utime(COORDINATOR_HB, (old, old))
+        assert coordinator_state()[0] == 'coordinator_stale'                      # an old session
+        COORDINATOR_HB.write_text('{not json')
+        assert coordinator_state()[0] == 'unknown'                                # unreadable is never live
+    COORDINATOR_HB = keep
+    print('coordinator state self-test: 5/5')
+    import datetime
+    now = datetime.datetime(2026, 12, 11, 12, 0, tzinfo=datetime.timezone.utc)
+    J = lambda st, mins, title='t', result='': {'kind': 'build', 'status': st, 'title': title, 'result': result,
+                                                'updated_at': (now - datetime.timedelta(minutes=mins)).isoformat()}
+    keys = lambda r: {k for k, _ in r}
+    assert brain_health([J('running', 5)], {}, now) == []                                         # healthy
+    assert 'brain stuck' in keys(brain_health([J('running', 90)], {}, now))                       # stuck run
+    assert 'brain stuck' in keys(brain_health([{**J('running', 1), 'updated_at': 'bad'}], {}, now))  # unknown age is not healthy
+    r = brain_health([J('failed', 1, 'a', 'boom glpat-abcdef123'), J('failed', 2), J('failed', 3)], {}, now)
+    assert 'brain failing' in keys(r) and 'glpat-' not in str(r)                                   # failing, token scrubbed
+    assert 'brain failing' not in keys(brain_health([J('failed', 1), J('done', 2), J('failed', 3)], {}, now))
+    assert 'brain unreadable' in keys(brain_health(None, {}, now))                                # unreadable is a blocker
+    assert 'lane out claude' in keys(brain_health([], {'claude': '10:00Z'}, now))                 # usage limit shown
+    assert 'brain idle with queue' in keys(brain_health([J('queued', 120)], {}, now))
+    f = brain_focus([{'iid': 5, 'title': 'b', 'labels': ['brain:next', 'P3']}, {'iid': 9, 'title': 'a', 'labels': ['brain:next', 'P1']},
+                     {'iid': 2, 'title': 'c', 'labels': ['cloud:build', 'P1']}])
+    assert f == ['#9 a', '#5 b'], f                                                               # priority order, brain:next only
+    print('brain health + focus self-test: 9/9')
 
 
 if __name__ == '__main__':

@@ -77,6 +77,7 @@ import { gitLabOriginalSeededClaim, gitLabSelectedSeededClaimSlot, gitLabSupport
 import { isGitLabDraftProposalSelection, observeGitLabDraftProposal } from "./lib/gitlab-merge-collector.mjs";
 import { prepareGitLabSeededMergeSettlement } from "./lib/gitlab-draft-create.mjs";
 import JobState from "./mac/local-brain/job-state.mjs";
+import { validDiagnosis, validFailover, FAILOVER_CAUSES } from "./lib/brain-failover.mjs";
 
 const REPO = process.env.SIGNALGRID_REPO ?? "DanFashauer/SignalGrid-Review-Hub";
 const BASE = "SignalGrid_Alpha";
@@ -147,7 +148,10 @@ function publicPass(details, unit) {
   const fields = unit === 2 ? ["findings"]
     : unit === 3 ? ["proof", "findingsAnswered", "openFindings"]
       : unit === 4 ? ["deliveredRef", "ownerGated", "reviewFindings", "findingsAnswered", "openFindings"] : [];
-  if (!exactKeys(details, [...PASS_FIELDS, ...fields]) || details.pass !== unit
+  // A failed-over pass (DR-072) carries one more field: the lane and provider that actually ran, and why.
+  const failover = details && Object.hasOwn(details, "failover") ? details.failover : undefined;
+  if (failover !== undefined && !validFailover(failover, ROUTE_UNITS[unit])) return false;
+  if (!exactKeys(details, [...PASS_FIELDS, ...fields, ...(failover === undefined ? [] : ["failover"])]) || details.pass !== unit
     || !["headIn", "headOut"].every((key) => typeof details[key] === "string" && SHA.test(details[key]))
     || !["tier", "provider", "model", "effort"].every((key) => details[key] === null || typeof details[key] === "string")) return false;
   if (unit === 2) return findings(details.findings);
@@ -168,8 +172,13 @@ function completedUnits(job, binding) {
   if (job.stateVersion !== checkpoints.length + 2 || decision?.type !== "decision"
     || !checkpoints.every((entry) => exactKeys(entry, ["id", "type", "timestamp", "workerId", "details"]))) return -1;
   const first = decision.details;
-  if (!exactKeys(first, ["ok", "head", "model", "effort", "source", "plan", "changedFiles"])
-    || first.ok !== true || first.head !== binding.startingCommit || first.model !== "bonsai" || first.effort !== "max"
+  // A decision that failed over from Bonsai (DR-072) ran on a local Claude or Codex session, still at max
+  // effort and still edit-free; it names its own model and carries the failover record.
+  const decided = first && Object.hasOwn(first, "failover") ? first.failover : undefined;
+  if (decided !== undefined && !validFailover(decided, "decision")) return -1;
+  if (!exactKeys(first, ["ok", "head", "model", "effort", "source", "plan", "changedFiles", ...(decided === undefined ? [] : ["failover"])])
+    || first.ok !== true || first.head !== binding.startingCommit
+    || (decided === undefined ? first.model !== "bonsai" : !textField(first.model, 80) || first.model === "bonsai") || first.effort !== "max"
     || typeof first.plan !== "string" || !Array.isArray(first.changedFiles) || first.changedFiles.length !== 0
     || !exactKeys(first.source, ["repository", "head", "taskId", "scope", "taskSha256"])
     || first.source.repository !== binding.repository || first.source.head !== binding.startingCommit
@@ -223,7 +232,8 @@ function validRoute(route, taskId) {
   const completed = completedUnits(job, binding);
   if (completed < 0) return false;
   if (attempt !== null) {
-    if (!exactKeys(attempt, ["id", "unit", "lane", "state", "disposition", "parentTerminal"])
+    if (Object.hasOwn(attempt, "failover") && !validFailover(attempt.failover, attempt.unit)) return false;
+    if (!exactKeys(attempt, ["id", "unit", "lane", "state", "disposition", "parentTerminal", ...(Object.hasOwn(attempt, "failover") ? ["failover"] : [])])
       || typeof attempt.id !== "string" || !/^[0-9a-f]{32}$/.test(attempt.id)
       || !ROUTE_UNITS.includes(attempt.unit) || !textField(attempt.lane, 80)
       || !["intent", "closed", "unknown"].includes(attempt.state)) return false;
@@ -237,7 +247,8 @@ function validRoute(route, taskId) {
     return false;
   }
   if (Object.hasOwn(route, "pending")) {
-    if (!exactKeys(pending, ["unit", "reasonCode", "observationRef", "wakeAtMs"]) || !ROUTE_UNITS.includes(pending.unit)
+    if (Object.hasOwn(pending, "diagnosis") && !validDiagnosis(pending.diagnosis)) return false;
+    if (!exactKeys(pending, ["unit", "reasonCode", "observationRef", "wakeAtMs", ...(Object.hasOwn(pending, "diagnosis") ? ["diagnosis"] : [])]) || !ROUTE_UNITS.includes(pending.unit)
       || pending.unit !== ROUTE_UNITS[completed]
       || (attempt !== null && !(attempt.state === "closed" && ["completed", "not_started"].includes(attempt.disposition)))
       || pending.reasonCode !== "provider_unavailable"
@@ -632,9 +643,18 @@ export function saveRouteClaim({ route, forge = ghForge, ...owned }) {
   const before = prior.attempt;
   const after = route.attempt;
   const ready = before === null || (before.state === "closed" && ["completed", "not_started"].includes(before.disposition));
+  // DR-072: a unit whose original closed as failed may be re-issued ONCE PER LANE on another lane, only with an
+  // availability diagnosis (validated by validRoute above) and never on the lane that failed.
+  const failedOver = before?.state === "closed" && before.disposition === "failed" && after?.failover !== undefined
+    && after.unit === before.unit && FAILOVER_CAUSES.includes(after.failover.diagnosis?.cause)
+    && after.failover.fromLane === (before.failover?.toLane ?? before.lane)
+    // the failed account is never retried, except as the cloud account on the cloud review lane
+    && (after.failover.provider !== after.failover.diagnosis.provider || after.failover.toLane === "cloud-review")
+    && (before.failover ? `${after.failover.toLane}\t${after.failover.provider}` !== `${before.failover.toLane}\t${before.failover.provider}`
+      : after.failover.toLane !== before.lane || ["cloud-build", "cloud-final"].includes(before.lane));
   const priorCompleted = completedUnits(prior.job, prior.binding);
   const nextUnit = ROUTE_UNITS[priorCompleted];
-  const begin = ready && nextUnit !== undefined && after?.state === "intent" && after.unit === nextUnit
+  const begin = (ready || failedOver) && nextUnit !== undefined && after?.state === "intent" && after.unit === nextUnit
     && after.id !== before?.id && sameJob && !Object.hasOwn(route, "pending");
   const defer = ready && nextUnit !== undefined && route.pending?.unit === nextUnit && sameJob
     && JSON.stringify(before) === JSON.stringify(after);

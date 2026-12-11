@@ -87,7 +87,7 @@ test('the failover request is the SAME request: task, source, head, decision, ro
   const ex = executors(calls);
   let first = true;
   const claude = ex['local-claude'];
-  ex['local-claude'] = (r) => { if (r.pass.pass === 2 && first) { first = false; calls.push(['local-claude', r]); return { ok: false, why: "You've reached your weekly usage limit" }; } return claude(r); };
+  ex['local-claude'] = (r) => { if (r.pass.pass === 2 && first) { first = false; calls.push(['local-claude', r]); return { ok: false, unavailable: 'usage_limit', why: "You've reached your weekly usage limit" }; } return claude(r); };
   const r = runManaged(controlledRoute(base(ex)));
   assert.equal(r.status, 'handed-to-cloud', r.why);
   const [failed, retried] = calls.filter(([, q]) => q.pass.pass === 2).map(([, q]) => q);
@@ -137,6 +137,54 @@ test('an unknown failure stops with a HAND carrying the unknown diagnosis; nothi
   assert.equal(r.diagnosis.cause, 'unknown');
   assert.match(r.why, /^pass 2 on local-claude reported failure: something odd/);
   assert.ok(!calls.some(([lane, q]) => q.pass.pass === 2 && lane !== 'local-claude'));
+});
+
+test('model-written 429 and rate limit text stops with a HAND without retrying the failed work', () => {
+  const calls = [];
+  const ex = executors(calls);
+  ex['local-claude'] = (r) => { calls.push(['local-claude', r]); return { ok: false, why: 'The 429 and rate limit regression test failed' }; };
+  const r = runManaged(controlledRoute(base(ex)));
+  assert.equal(r.status, 'hand', r.why);
+  assert.equal(r.diagnosis.cause, 'unknown');
+  assert.deepEqual(calls.map(([lane]) => lane), ['local-llm', 'cloud-build', 'local-claude']);
+});
+
+for (const [lane, pass] of [['cloud-build', 1], ['cloud-final', 4]]) {
+  test(`a submitted ${lane} run raises a HAND without failing over or running again on resume`, () => {
+    const calls = [];
+    const ex = executors(calls);
+    const original = ex[lane];
+    ex[lane] = (r) => {
+      if (r.failover?.provider === 'codex') return original(r);
+      calls.push([lane, r]);
+      return { ok: false, unavailable: 'rate_limit', why: 'admission observation rate_limit_reached' };
+    };
+    // The fixture's qualified parent reports submitted:true and a closed original terminal.
+    const opts = controlledRoute(base(ex));
+    const r = runManaged(opts);
+    assert.equal(r.status, 'hand', r.why);
+    assert.equal(r.diagnosis.cause, 'rate_limit');
+    assert.equal(calls.filter(([calledLane]) => calledLane === lane).length, 1, 'a possible branch push or MR submission is never repeated');
+    const saved = readOwned(opts).route;
+    assert.equal(saved.attempt.unit, `pass:${pass}`);
+    assert.equal(saved.attempt.state, 'closed');
+    assert.equal(saved.attempt.disposition, 'failed');
+    const count = calls.length;
+    assert.equal(runManaged(resume(opts, r)).status, 'hand');
+    assert.equal(calls.length, count, 'a held submitted attempt never runs again');
+  });
+}
+
+test('a spawn ETIMEDOUT raises a work-failure HAND without trying another provider', () => {
+  const calls = [];
+  const ex = executors(calls);
+  ex['local-claude'] = (r) => { calls.push(['local-claude', r]); return undefined; };
+  const opts = controlledRoute(base(ex), { terminal: (parent) => parent.unit === 'pass:2'
+    ? { ...parent, parentTerminal: { ...parent.parentTerminal, status: null, spawnError: 'ETIMEDOUT' } } : parent });
+  const r = runManaged(opts);
+  assert.equal(r.status, 'hand', r.why);
+  assert.equal(r.diagnosis.cause, 'work_failure');
+  assert.deepEqual(calls.map(([lane]) => lane), ['local-llm', 'cloud-build', 'local-claude']);
 });
 
 test('no independent provider available: pass 3 is logged pending with the diagnosis, never collapsed onto one reviewer, and re-issued when capacity returns', () => {

@@ -66,7 +66,7 @@ do. The agent lanes are where AI-specific governance applies.
 | --- | --- | --- |
 | Inventory of AI in use | **held**: the purity gate proves the decision path holds none. | **partial**: model routing per stage is DR-047; there is no single list of every agent, model and grant. Gap owner: AI safety, governance & provider management lead. |
 | Risk assessment and tiering | **held**: `threat_model.md`, `docs/PRODUCT_CORE_THREAT_MODEL.md`. | **held**: a diff that touches the decision path can never auto-merge (`scripts/brain-cycle-merge-decide.mjs`). |
-| Evaluations | **held**: the `proof:*` suite and preflight. | **partial**: task success rate and tokens per job on the dashboard (`scripts/second-ops/duty_watch.py`, `brain_evals`). |
+| Evaluations | **held**: the `proof:*` suite and preflight. | **partial**: task success rate and tokens per job on the dashboard (the brain dashboard in `scripts/second-ops/duty_watch.py`, extended by MR !197). |
 | Red teaming | **partial**: `threat_model.md` covers the decision API. | **gap, filed**: GitLab #282. |
 | Bias testing | **gap**: nothing checks whether a rule falls unevenly on one group of workers. A rules engine does not remove that question. Owner: AI safety, governance & provider management lead. | not applicable. |
 | Human oversight | **held**: approval modes and dual control above. | **held**: DR-037 landing conditions, owner-reserved paths, and a failed check stops with a HAND (DR-054, DR-072). |

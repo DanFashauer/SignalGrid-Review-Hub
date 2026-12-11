@@ -10394,9 +10394,9 @@
     {
       "type": "library",
       "name": "@playwright/test",
-      "version": "1.64.1",
-      "bom-ref": "pkg:npm/%40playwright/test@1.64.1",
-      "purl": "pkg:npm/%40playwright/test@1.64.1",
+      "version": "1.65.1",
+      "bom-ref": "pkg:npm/%40playwright/test@1.65.1",
+      "purl": "pkg:npm/%40playwright/test@1.65.1",
       "licenses": [
         {
           "license": {
@@ -11762,9 +11762,9 @@
     {
       "type": "library",
       "name": "@tailwindcss/node",
-      "version": "4.3.4",
-      "bom-ref": "pkg:npm/%40tailwindcss/node@4.3.4",
-      "purl": "pkg:npm/%40tailwindcss/node@4.3.4",
+      "version": "4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/node@4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/node@4.3.5",
       "licenses": [
         {
           "license": {
@@ -11776,109 +11776,58 @@
     {
       "type": "library",
       "name": "@tailwindcss/oxide-darwin-arm64",
-      "version": "4.3.4",
-      "bom-ref": "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.4",
-      "purl": "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.4",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "signalgrid:licence-basis",
-          "value": "registry.npmjs.org manifest (npm view <pkg> license -> MIT), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
-        }
-      ]
+      "version": "4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.5"
     },
     {
       "type": "library",
       "name": "@tailwindcss/oxide-linux-x64-gnu",
-      "version": "4.3.4",
-      "bom-ref": "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.4",
-      "purl": "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.4",
+      "version": "4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.5",
       "licenses": [
         {
           "license": {
             "id": "MIT"
           }
-        }
-      ],
-      "properties": [
-        {
-          "name": "signalgrid:licence-basis",
-          "value": "registry.npmjs.org manifest for @tailwindcss/oxide-linux-x64-gnu@4.3.4 (installed on linux-x64 but not on darwin; npm view license -> MIT), recorded 2026-11-07 so Linux and macOS SBOM regeneration agree (PR #1908)"
         }
       ]
     },
     {
       "type": "library",
       "name": "@tailwindcss/oxide-wasm32-wasi",
-      "version": "4.3.4",
-      "bom-ref": "pkg:npm/%40tailwindcss/oxide-wasm32-wasi@4.3.4",
-      "purl": "pkg:npm/%40tailwindcss/oxide-wasm32-wasi@4.3.4",
+      "version": "4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide-wasm32-wasi@4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/oxide-wasm32-wasi@4.3.5",
       "licenses": [
         {
           "license": {
             "id": "MIT"
           }
-        }
-      ],
-      "properties": [
-        {
-          "name": "signalgrid:licence-basis",
-          "value": "registry.npmjs.org manifest for @tailwindcss/oxide-wasm32-wasi@4.3.4 (installed on linux-x64 but not on darwin; npm view license -> MIT), recorded 2026-11-07 so Linux and macOS SBOM regeneration agree (PR #1908)"
         }
       ]
     },
     {
       "type": "library",
       "name": "@tailwindcss/oxide-win32-arm64-msvc",
-      "version": "4.3.4",
-      "bom-ref": "pkg:npm/%40tailwindcss/oxide-win32-arm64-msvc@4.3.4",
-      "purl": "pkg:npm/%40tailwindcss/oxide-win32-arm64-msvc@4.3.4",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "signalgrid:licence-basis",
-          "value": "registry.npmjs.org manifest for @tailwindcss/oxide-win32-arm64-msvc@4.3.4 (platform binary not installed under the workspace overrides; npm view license -> MIT), recorded 2026-11-07 for the minor/patch group lift (PR #1908)"
-        }
-      ]
+      "version": "4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide-win32-arm64-msvc@4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/oxide-win32-arm64-msvc@4.3.5"
     },
     {
       "type": "library",
       "name": "@tailwindcss/oxide-win32-x64-msvc",
-      "version": "4.3.4",
-      "bom-ref": "pkg:npm/%40tailwindcss/oxide-win32-x64-msvc@4.3.4",
-      "purl": "pkg:npm/%40tailwindcss/oxide-win32-x64-msvc@4.3.4",
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "signalgrid:licence-basis",
-          "value": "registry.npmjs.org manifest for @tailwindcss/oxide-win32-x64-msvc@4.3.4 (platform binary not installed under the workspace overrides; npm view license -> MIT), recorded 2026-11-07 for the minor/patch group lift (PR #1908)"
-        }
-      ]
+      "version": "4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide-win32-x64-msvc@4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/oxide-win32-x64-msvc@4.3.5"
     },
     {
       "type": "library",
       "name": "@tailwindcss/oxide",
-      "version": "4.3.4",
-      "bom-ref": "pkg:npm/%40tailwindcss/oxide@4.3.4",
-      "purl": "pkg:npm/%40tailwindcss/oxide@4.3.4",
+      "version": "4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide@4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/oxide@4.3.5",
       "licenses": [
         {
           "license": {
@@ -11904,9 +11853,9 @@
     {
       "type": "library",
       "name": "@tailwindcss/vite",
-      "version": "4.3.4",
-      "bom-ref": "pkg:npm/%40tailwindcss/vite@4.3.4",
-      "purl": "pkg:npm/%40tailwindcss/vite@4.3.4",
+      "version": "4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/vite@4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/vite@4.3.5",
       "licenses": [
         {
           "license": {
@@ -14756,9 +14705,9 @@
     {
       "type": "library",
       "name": "fast-check",
-      "version": "4.10.2",
-      "bom-ref": "pkg:npm/fast-check@4.10.2",
-      "purl": "pkg:npm/fast-check@4.10.2",
+      "version": "4.11.0",
+      "bom-ref": "pkg:npm/fast-check@4.11.0",
+      "purl": "pkg:npm/fast-check@4.11.0",
       "licenses": [
         {
           "license": {
@@ -16075,6 +16024,20 @@
     },
     {
       "type": "library",
+      "name": "jose",
+      "version": "6.3.1",
+      "bom-ref": "pkg:npm/jose@6.3.1",
+      "purl": "pkg:npm/jose@6.3.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "joycon",
       "version": "3.1.1",
       "bom-ref": "pkg:npm/joycon@3.1.1",
@@ -17269,9 +17232,9 @@
     {
       "type": "library",
       "name": "oidc-provider",
-      "version": "9.13.3",
-      "bom-ref": "pkg:npm/oidc-provider@9.13.3",
-      "purl": "pkg:npm/oidc-provider@9.13.3",
+      "version": "9.15.1",
+      "bom-ref": "pkg:npm/oidc-provider@9.15.1",
+      "purl": "pkg:npm/oidc-provider@9.15.1",
       "licenses": [
         {
           "license": {
@@ -17885,9 +17848,9 @@
     {
       "type": "library",
       "name": "playwright-core",
-      "version": "1.64.1",
-      "bom-ref": "pkg:npm/playwright-core@1.64.1",
-      "purl": "pkg:npm/playwright-core@1.64.1",
+      "version": "1.65.1",
+      "bom-ref": "pkg:npm/playwright-core@1.65.1",
+      "purl": "pkg:npm/playwright-core@1.65.1",
       "licenses": [
         {
           "license": {
@@ -17899,9 +17862,9 @@
     {
       "type": "library",
       "name": "playwright",
-      "version": "1.64.1",
-      "bom-ref": "pkg:npm/playwright@1.64.1",
-      "purl": "pkg:npm/playwright@1.64.1",
+      "version": "1.65.1",
+      "bom-ref": "pkg:npm/playwright@1.65.1",
+      "purl": "pkg:npm/playwright@1.65.1",
       "licenses": [
         {
           "license": {
@@ -18011,9 +17974,9 @@
     {
       "type": "library",
       "name": "prettier",
-      "version": "3.9.10",
-      "bom-ref": "pkg:npm/prettier@3.9.10",
-      "purl": "pkg:npm/prettier@3.9.10",
+      "version": "3.10.2",
+      "bom-ref": "pkg:npm/prettier@3.10.2",
+      "purl": "pkg:npm/prettier@3.10.2",
       "licenses": [
         {
           "license": {
@@ -19089,20 +19052,6 @@
     {
       "type": "library",
       "name": "source-map-js",
-      "version": "1.2.1",
-      "bom-ref": "pkg:npm/source-map-js@1.2.1",
-      "purl": "pkg:npm/source-map-js@1.2.1",
-      "licenses": [
-        {
-          "license": {
-            "id": "BSD-3-Clause"
-          }
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "name": "source-map-js",
       "version": "1.2.2",
       "bom-ref": "pkg:npm/source-map-js@1.2.2",
       "purl": "pkg:npm/source-map-js@1.2.2",
@@ -19453,9 +19402,9 @@
     {
       "type": "library",
       "name": "tailwindcss",
-      "version": "4.3.4",
-      "bom-ref": "pkg:npm/tailwindcss@4.3.4",
-      "purl": "pkg:npm/tailwindcss@4.3.4",
+      "version": "4.3.5",
+      "bom-ref": "pkg:npm/tailwindcss@4.3.5",
+      "purl": "pkg:npm/tailwindcss@4.3.5",
       "licenses": [
         {
           "license": {
@@ -19495,9 +19444,9 @@
     {
       "type": "library",
       "name": "thread-stream",
-      "version": "4.2.0",
-      "bom-ref": "pkg:npm/thread-stream@4.2.0",
-      "purl": "pkg:npm/thread-stream@4.2.0",
+      "version": "4.2.1",
+      "bom-ref": "pkg:npm/thread-stream@4.2.1",
+      "purl": "pkg:npm/thread-stream@4.2.1",
       "licenses": [
         {
           "license": {

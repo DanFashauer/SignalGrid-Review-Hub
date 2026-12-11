@@ -1,6 +1,7 @@
 # Merge-request jobs run on the SignalGrid Mac runner (owner, 2026-12-06): a GitLab project runner on the second
 # brain's Mac runs each job inside an amd64 Linux VM, only while the brain is idle. The tag keeps GitLab's hosted
-# runners (and their compute minutes) out of these jobs; the pipeline is still the real merge request pipeline.
+# runners (and their compute minutes) out of these jobs, except review-hub-smoke (untagged, #187); the pipeline is
+# still the real merge request pipeline.
 workflow:
   # A newer push to the same MR cancels the older pipeline, but only while every job still running in it is
   # `interruptible: true` (the three MR jobs below). On the single Mac runner a superseded head otherwise holds
@@ -20,7 +21,9 @@ workflow:
 
 review-hub-smoke:
   image: node:24-bookworm
-  tags: [mac-vm]
+  # Untagged (owner, #187): the script needs only Node from this image (no pnpm install, no Mac host path, tool or
+  # cache), so a GitLab shared runner or the Mac runner, whichever is free, may take it. Every other job keeps the
+  # mac-vm tag.
   stage: test
   # The Mac runner waits for the second brain to go idle before it starts the job, and GitLab
   # counts that wait against this limit. 10 minutes failed good changes whose tests were still passing

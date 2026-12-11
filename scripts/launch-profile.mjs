@@ -780,6 +780,14 @@ export const SURFACES = [
       "surface; owner decision 2026-12-09.",
   },
   {
+    id: "signalgrid-cli",
+    reason:
+      "A developer command line over the /v1 API (GitLab !153, #210): a skeleton for " +
+      "operators and agents driving the control plane from a terminal. Developer tooling " +
+      "like `api-collection` above, not a product surface; classified internal until a " +
+      "decision record says otherwise, so nothing about it can read as shipping.",
+  },
+  {
     id: "tools:evidence-coverage",
     reason: "Generated evidence-coverage output. Plumbing behind a proof, not a surface.",
   },

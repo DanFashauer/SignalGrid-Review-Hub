@@ -45,6 +45,14 @@ const repoRoot = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const DECISION_PATH_ROOTS = [
   "lib/signalgrid-core/src",
   "lib/signalgrid-simulator/src",
+  // DR-073 (owner-directed 2026-12-11): every tree that returns allow / step_up /
+  // restrict / deny, or approves an action, is the decision path, not only the core.
+  "lib/dual-control/src",
+  "lib/pim-activation/src",
+  "lib/posture-composition/src",
+  "lib/facility-trust-graph/src",
+  "lib/work-context/src",
+  "lib/app-workflows/src",
 ];
 
 /** A floor, not decoration: a scan that matches nothing must FAIL rather than pass

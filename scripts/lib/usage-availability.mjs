@@ -58,7 +58,7 @@ function executorSnapshot(value) {
   return Object.freeze(executor);
 }
 
-// Failover (DR-071): a decision may be re-issued on a local Claude or Codex session when Bonsai cannot run,
+// Failover (DR-072): a decision may be re-issued on a local Claude or Codex session when Bonsai cannot run,
 // and pass 2 or pass 3 on the cloud review lane (a cloud worker, the cloud account) to keep the two passes on
 // different providers. Both are still per-unit account observations; nothing here admits anything by itself.
 function subscriptionScope({ unit, lane }, { client, provider }) {

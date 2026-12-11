@@ -1,5 +1,5 @@
 // Brain failover: diagnose why an executor did not run a unit, and pick where the SAME unit may be
-// re-issued (owner-directed 2026-12-11, DR-071).
+// re-issued (owner-directed 2026-12-11, DR-072).
 //
 // Owner, 2026-12-11: "Anytime the brain fails it needs to figure out what is causing the problem, and while
 // that's happening the work should [not] stop — it should hand off the work to the same brain but using

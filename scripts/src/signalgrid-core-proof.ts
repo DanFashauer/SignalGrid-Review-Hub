@@ -45,6 +45,7 @@ import {
   mostRestrictiveOutcome,
   RESOLUTION_DESCRIPTOR_SHAPES,
   seedDemoStore,
+  seedPolicy,
   verifySnapshot,
   CORE_NORMALIZATION_VERSION,
   AUDIT_EVENT_TYPES,
@@ -213,7 +214,16 @@ for (const scenario of scenarios) {
 // Recomputed with the core's own digest()/verifySnapshot() over the unstamped body,
 // not hand-picked. Was 621410dc07677bb2.
 const LEGACY_SNAPSHOT_DIGEST = "43b8b1702ae630de";
-const freshSnapshot = core.getSnapshot(T.operator, decisions[0].evidenceSnapshotId);
+// This migration canary names the historical V1 body, regardless of which
+// version is active for new decisions (#263).
+const legacyReplayCore = SignalGridCore.demo();
+legacyReplayCore.activatePolicyVersion(T.owner, decisions[0].policyId, `${decisions[0].policyId}_v1`);
+const legacyReplay = legacyReplayCore.evaluate(T.operator, {
+  identityRef: scenarios[0].identityRef,
+  deviceRef: scenarios[0].deviceRef,
+  workflowKey: scenarios[0].workflowKey,
+});
+const freshSnapshot = legacyReplayCore.getSnapshot(T.operator, legacyReplay.evidenceSnapshotId);
 
 // The exact shape a pre-stamp row deserializes into: every field the same, no stamp.
 const { coreNormalizationVersion: _omitted, digestAlg: _alg, ...legacyFields } = freshSnapshot;
@@ -615,6 +625,176 @@ check(
   testResults.length > 0 && testResults.every((r) => r.passed),
   `${testResults.filter((r) => r.passed).length}/${testResults.length}`,
 );
+
+// #263 / DR-071: badge assurance changes in a new version, never in replay.
+// V2 already names the strict simulation draft; V3 is the badge-only successor.
+{
+  const seeded = seedDemoStore(fixedClock("2026-07-13T15:00:00.000Z"));
+  const tenantId = seeded.tenants.northwind;
+  const identity = seeded.store.findIdentityByRef(tenantId, "nurse.compliant")!;
+  const device = seeded.store.findDeviceByRef(tenantId, "ipad-ward-01")!;
+  const workflow = seeded.store.findWorkflowByKey(tenantId, "clinical-session")!;
+  const signals = seeded.store.listSignalsForSubject(tenantId, "device", device.id);
+  const withoutBadge = signals.filter((s) => s.category !== "badge_binding");
+  const badgeSignal = signals.find((s) => s.category === "badge_binding")!;
+  const policy = seeded.store.getPolicy(tenantId, policyId)!;
+  const active = seeded.store.getPolicyVersion(tenantId, policy.activeVersionId)!;
+  const legacy = seeded.store.getPolicyVersion(tenantId, `${policyId}_v1`)!;
+  const strict = seeded.store.getPolicyVersion(tenantId, `${policyId}_v2`)!;
+  const evidence = (badge?: NormalizedSignal["value"]) => buildEvidence(
+    identity, device, workflow,
+    badge === undefined ? withoutBadge : [...withoutBadge, { ...badgeSignal, value: badge }],
+  );
+  check("badge versioning: the badge-only V3 is active and V1/V2 remain resolvable",
+    active.version === 3 && legacy.version === 1 && strict.version === 2 && strict.status === "draft");
+  check("badge versioning: V1 and the existing strict V2 retain their exact rule digests",
+    // Pinned from the unchanged definitions at #263's starting revision.
+    // A future in-place rewrite must trip this canary.
+    legacy.digest === "4e81da8d30ec4f2a" && strict.digest === "57ffc29bc1a6982d");
+  for (const [label, badge] of [["missing", undefined], ["unknown", "unknown"], ["absent", "absent"]] as const) {
+    // An omitted reading normalizes to unknown. An emitted raw "unknown" is
+    // already unreadable under DR-065; keep that existing treatment below.
+    const input = badge === "unknown" ? { ...evidence(), badgeBinding: "unknown" as const } : evidence(badge);
+    const result = evaluatePolicy(active, input);
+    check(`badge assurance: ${label} under the active policy steps up, never allows`,
+      result.outcome === "step_up" && result.reasonCodes.includes("BADGE_NOT_PRESENT"),
+      `got ${result.outcome}: ${result.reasonCodes.join(",")}`);
+    check(`badge replay: ${label} under V1 still allows with its original rationale`,
+      evaluatePolicy(legacy, input).outcome === "allow" &&
+        canonicalJson(evaluatePolicy(legacy, input).reasonCodes) === canonicalJson(["TRUST_ESTABLISHED"]));
+  }
+  const present = evidence("present");
+  check("badge assurance: a present badge leaves the complete V1 evaluation unchanged",
+    canonicalJson(evaluatePolicy(active, present)) === canonicalJson(evaluatePolicy(legacy, present)));
+  check("badge assurance: every present-badge policy fixture retains its full V1 evaluation",
+    seeded.store.listPolicyTests(tenantId, policyId).filter((test) => test.evidence.badgeBinding === "present")
+      .every((test) => canonicalJson(evaluatePolicy(active, test.evidence)) === canonicalJson(evaluatePolicy(legacy, test.evidence))));
+  check("badge assurance: an emitted unknown reading keeps its existing unreadable step-up",
+    evidence("unknown").badgeBinding === "unreadable" &&
+      evaluatePolicy(active, evidence("unknown")).outcome === "step_up" &&
+      canonicalJson(evaluatePolicy(active, evidence("unknown"))) === canonicalJson(evaluatePolicy(legacy, evidence("unknown"))));
+  for (const [badge, outcome] of [["removed", "restrict"], ["forced", "deny"], ["unreadable", "step_up"]] as const) {
+    const input = evidence(badge);
+    check(`badge assurance: ${badge} retains its V1 outcome and rationale`,
+      evaluatePolicy(active, input).outcome === outcome &&
+        canonicalJson(evaluatePolicy(active, input)) === canonicalJson(evaluatePolicy(legacy, input)));
+  }
+  check("badge assurance: missing badge never weakens an existing deny or restriction",
+    evaluatePolicy(active, { ...evidence(), identityEnabled: false }).outcome === "deny" &&
+      evaluatePolicy(active, { ...evidence(), deviceCompliance: "non_compliant" }).outcome === "restrict");
+
+  // Activation follows this tenant's configured feed, not a reading that has
+  // happened to arrive. A connector belonging to another tenant is irrelevant.
+  const custodyConnector = seeded.store.listConnectors(tenantId).find((c) => c.kind === "dockbridge-custody")!;
+  const createdAt = "2026-07-13T15:00:00.000Z";
+  for (const otherTenantFeed of [false, true]) {
+    const store = new MemoryStore();
+    const noFeedTenant = otherTenantFeed ? "tenant_badge_scope_isolated" : "tenant_badge_scope_empty";
+    const noFeedPolicyId = `pol_${noFeedTenant}_shared_device`;
+    if (otherTenantFeed) {
+      store.putConnector({ ...custodyConnector, id: "conn_badge_scope_other_tenant", tenantId: "tenant_badge_scope_other" });
+    }
+    seedPolicy(store, noFeedTenant, createdAt);
+    const noFeedPolicy = store.getPolicy(noFeedTenant, noFeedPolicyId)!;
+    const noFeedActive = store.getPolicyVersion(noFeedTenant, noFeedPolicy.activeVersionId)!;
+    const noFeedV1 = store.getPolicyVersion(noFeedTenant, `${noFeedPolicyId}_v1`)!;
+    const noFeedV3 = store.getPolicyVersion(noFeedTenant, `${noFeedPolicyId}_v3`)!;
+    const label = otherTenantFeed ? "another tenant's custody feed" : "empty connector inventory";
+    check(`badge scope: ${label} leaves this tenant without configured connectors`,
+      store.listConnectors(noFeedTenant).length === 0);
+    check(`badge scope: ${label} keeps V1 active`,
+      noFeedPolicy.activeVersionId === noFeedV1.id && noFeedActive.version === 1 && noFeedV1.status === "active",
+      `got active V${noFeedActive.version}, V1 ${noFeedV1.status}`);
+    check(`badge scope: ${label} retains V3 as an inactive draft`,
+      noFeedV3.version === 3 && noFeedV3.status === "draft",
+      `got V3 ${noFeedV3.status}`);
+    check(`badge scope: ${label} policy test fixtures match active V1`,
+      store.listPolicyTests(noFeedTenant, noFeedPolicyId).every((test) => {
+        const result = evaluatePolicy(noFeedActive, test.evidence);
+        return result.outcome === test.expectedOutcome && (test.expectedReasonCode === undefined || result.reasonCodes.includes(test.expectedReasonCode));
+      }));
+    const noFeedResult = evaluatePolicy(noFeedActive, evidence());
+    check(`badge scope: ${label} allows healthy missing-badge evidence exactly as V1`,
+      noFeedResult.outcome === "allow" &&
+        canonicalJson(noFeedResult.reasonCodes) === canonicalJson(["TRUST_ESTABLISHED"]) &&
+        canonicalJson(noFeedResult) === canonicalJson(evaluatePolicy(noFeedV1, evidence())),
+      `got ${noFeedResult.outcome}: ${noFeedResult.reasonCodes.join(",")}`);
+  }
+
+  const waitingStore = new MemoryStore();
+  const waitingTenant = "tenant_badge_scope_waiting";
+  const waitingPolicyId = `pol_${waitingTenant}_shared_device`;
+  waitingStore.putConnector({
+    ...custodyConnector,
+    id: "conn_badge_scope_never_synced",
+    tenantId: waitingTenant,
+    status: "never_synced",
+    lastSyncAt: null,
+  });
+  seedPolicy(waitingStore, waitingTenant, createdAt);
+  const waitingPolicy = waitingStore.getPolicy(waitingTenant, waitingPolicyId)!;
+  const waitingActive = waitingStore.getPolicyVersion(waitingTenant, waitingPolicy.activeVersionId)!;
+  const waitingV1 = waitingStore.getPolicyVersion(waitingTenant, `${waitingPolicyId}_v1`)!;
+  check("badge scope: a configured custody feed selects active V3 before its first sync",
+    waitingActive.version === 3 && waitingActive.status === "active" &&
+      waitingStore.listConnectors(waitingTenant)[0]?.status === "never_synced" &&
+      waitingStore.listSyncRuns(waitingTenant, "conn_badge_scope_never_synced").length === 0 &&
+      waitingStore.listSignalsForSubject(waitingTenant, "device", device.id).length === 0);
+  const waitingResult = evaluatePolicy(waitingActive, evidence());
+  check("badge scope: a configured feed with no badge reading steps up with BADGE_NOT_PRESENT",
+    waitingResult.outcome === "step_up" && waitingResult.reasonCodes.includes("BADGE_NOT_PRESENT"),
+    `got ${waitingResult.outcome}: ${waitingResult.reasonCodes.join(",")}`);
+  check("badge scope: the configured-feed policy preserves the full present-badge V1 evaluation",
+    canonicalJson(evaluatePolicy(waitingActive, present)) === canonicalJson(evaluatePolicy(waitingV1, present)));
+}
+
+// The non-demo constructor currently configures only Microsoft posture. A
+// fully read healthy estate must not acquire a badge requirement from no feed.
+{
+  const owner = "badge-scope-proof-owner-0123456789";
+  const estate = SignalGridCore.fromEstate(fixedClock("2026-07-13T15:00:00.000Z"), {
+    tenant: { id: "tenant_badge_scope_estate", slug: "badge-scope-estate", name: "Synthetic badge scope estate" },
+    principals: [{ role: "owner", token: owner, subjectId: "user_badge_scope_owner" }],
+    connector: {
+      mode: "fixture",
+      sourceDescription: "synthetic healthy Microsoft-only posture",
+      permissionScope: "DeviceManagementManagedDevices.Read.All (read-only)",
+      credentialRef: "fixture:no-credential",
+    },
+    subjects: [{
+      identity: { externalRef: "badge-scope-worker", displayName: "Synthetic worker", state: "enabled", assignedRole: "unassigned" },
+      device: { externalRef: "badge-scope-device", name: "Synthetic device", osPlatform: "ios", osVersion: "18.0", ownerType: "corporate", managementAgent: "intune" },
+      posture: {
+        identityEnabled: true,
+        managed: true,
+        compliance: "compliant",
+        encrypted: true,
+        osSupported: true,
+        lastSyncAt: "2026-07-13T14:59:00.000Z",
+        sourceReference: "fixture:badge-scope-estate",
+      },
+    }],
+  });
+  const estatePolicy = estate.listPolicies(owner)[0]!;
+  const versions = estate.listPolicyVersions(owner, estatePolicy.id);
+  const active = versions.find((v) => v.id === estatePolicy.activeVersionId)!;
+  const v1 = versions.find((v) => v.version === 1)!;
+  const result = estate.evaluate(owner, { identityRef: "badge-scope-worker", deviceRef: "badge-scope-device", workflowKey: "shared-device-session" });
+  const snapshot = estate.getSnapshot(owner, result.evidenceSnapshotId);
+  check("badge scope estate: the healthy constructor holds only the Microsoft posture connector",
+    estate.listConnectors(owner).length === 1 && estate.listConnectors(owner)[0]?.kind === "microsoft-entra-intune");
+  check("badge scope estate: Microsoft-only construction keeps V1 active and V3 draft",
+    active.version === 1 && active.status === "active" && versions.find((v) => v.version === 3)?.status === "draft",
+    `got active V${active.version}`);
+  check("badge scope estate: policy test fixtures pass against active V1",
+    estate.runPolicyTests(owner, estatePolicy.id).every((test) => test.passed));
+  check("badge scope estate: healthy missing-badge posture allows with only TRUST_ESTABLISHED",
+    snapshot.evidence.badgeBinding === "unknown" && result.outcome === "allow" &&
+      canonicalJson(result.reasonCodes) === canonicalJson(["TRUST_ESTABLISHED"]),
+    `got badge=${snapshot.evidence.badgeBinding}, ${result.outcome}: ${result.reasonCodes.join(",")}`);
+  check("badge scope estate: the active evaluation is identical to V1 for missing badge evidence",
+    canonicalJson(evaluatePolicy(active, snapshot.evidence)) === canonicalJson(evaluatePolicy(v1, snapshot.evidence)));
+}
 
 // Simulate the stale-posture decision against the stricter v2 draft.
 const v2 = core
@@ -1468,8 +1648,8 @@ if (pending) {
     );
   }
 
-  // The drifted device steps up, carries the baseline state in evidence, and is
-  // self-service resolvable (re-apply the hardening profile) back to allow.
+  // The drifted fixture also has no badge reading. Re-applying the baseline
+  // fixes drift, but cannot establish the missing badge binding (#263).
   const drift = decisions.find((d) => d.reasonCodes.includes("BASELINE_DRIFTED"));
   check("baseline: a drifted device exists", Boolean(drift));
   if (drift) {
@@ -1486,14 +1666,16 @@ if (pending) {
     );
     const plan = core.getResolution(T.operator, drift.id);
     check(
-      "baseline: drift is self-service (re-apply hardening profile)",
-      plan.path === "self_service" &&
+      "baseline: drift has a repair step, while the missing badge still requires assurance",
+      plan.path === "escalation" && plan.unresolvedCodes.includes("BADGE_NOT_PRESENT") &&
         plan.steps.some((s) => s.reasonCode === "BASELINE_DRIFTED"),
     );
     const resolved = core.simulateResolution(T.operator, drift.id);
     check(
-      "baseline: re-applying the baseline resolves to allow",
-      resolved.resolved === true && resolved.projectedOutcome === "allow",
+      "baseline: re-applying the baseline cannot allow while badge assurance is missing",
+      resolved.resolved === false && resolved.projectedOutcome === "step_up" &&
+        resolved.projectedReasonCodes.includes("BADGE_NOT_PRESENT") &&
+        !resolved.projectedReasonCodes.includes("BASELINE_DRIFTED"),
     );
   }
 
@@ -3335,8 +3517,8 @@ const monotonicityTable: string[] = [];
 
   // ── DR-043 on the LIVE path: the attach matrix's rows, pinned by VERDICT ──────
   //
-  // `puckVerdict` (attach.ts) grades the matrix; SHARED_DEVICE_RULES_V1 is what /v1
-  // runs. These pins hold the live half to the same answers, and the parity rows at
+  // `puckVerdict` (attach.ts) grades the matrix; SHARED_DEVICE_RULES_V1 is the
+  // replay baseline inherited by active V3. These pins hold it to the same answers, and the parity rows at
   // the end hold the two matrices to EACH OTHER — two unconnected matrices is exactly
   // how PR #753 and #864 drifted apart.
   {
@@ -3583,7 +3765,7 @@ const monotonicityTable: string[] = [];
     }
 
     // (e) CROSS-MATRIX PARITY. For every overlapping row, attach.ts's puckVerdict and
-    // the live SHARED_DEVICE_RULES_V1 give the same verdict (and the matrix's reason
+    // the preserved SHARED_DEVICE_RULES_V1 give the same verdict (and the matrix's reason
     // code is among the live ones). The situation is otherwise fully confirmed so the
     // row under test is the only thing either matrix can see.
     const confirmed: PuckSituation = {

@@ -224,7 +224,7 @@ def restage_brain(t):
 BLOCKERS = HOME / 'Public/Projects/SignalGrid/second-tools/blockers.json'
 HB_DIR = HOME / 'SignalGrid-Local-AI/brain-state/heartbeats'   # every session writes <session>.json {at, doing, blocked_on}
 # This zero-token script is NOT a session: it writes its own file, marked writer=duty_watch, so its tick never
-# overwrites or stands in for Second's session heartbeat (second.json). DR-071: on 2026-12-11 every session was
+# overwrites or stands in for Second's session heartbeat (second.json). DR-072: on 2026-12-11 every session was
 # stale while this tick kept the dashboard looking alive. scripts/mac/local-brain/coordinator-watchdog.mjs reads it.
 HEARTBEAT = HB_DIR / 'duty_watch.json'
 COORDINATOR_HB = HB_DIR / 'second.json'
@@ -444,7 +444,7 @@ def _selftest():
     assert lane_for({'description': 'no paths'}, 1)[0] == 'needs-breakdown'
     assert lane_for({'title': 'run on the simulator', 'description': D('docs/a.md')}, 1)[0] == 'hands'
     print('lane router self-test: 9/9')
-    # DR-071: the coordinator is live only on its own session heartbeat; this script's tick never counts.
+    # DR-072: the coordinator is live only on its own session heartbeat; this script's tick never counts.
     import tempfile, os, time
     global COORDINATOR_HB
     keep = COORDINATOR_HB

@@ -168,6 +168,18 @@ async function main() {
   const rows = await admin.query("SELECT count(*)::int AS n FROM sessions WHERE tenant_id = 'tenant_northwind'");
   check(`concurrency: ${N} parallel session starts all persist`, rows.rows[0].n === N);
 
+  // ── INHERITANCE: a child row planted AFTER the ping is not part of the store ───
+  await admin.query("CREATE TABLE public.rv_schild () INHERITS (public.sessions)");
+  await admin.query(
+    `INSERT INTO public.rv_schild (id, tenant_id, identity_ref, device_ref, workflow_key, status, outcome, decision_id, created_at, last_seen_at, expires_at)
+     VALUES ('sess_planted_child','tenant_northwind','nurse.compliant','ipad-ward-01','clinical-session','active','allow','dec_test',$1,$1,$2)`,
+    [iso(T0), iso(T0 + 3_600_000)]);
+  check("PG: a session planted in an inheritance child is NOT returned by get/refresh/end (reads and writes are ONLY)",
+    (await store.get("tenant_northwind", "sess_planted_child", T0 + 1000)) === null &&
+      (await store.refresh("tenant_northwind", "sess_planted_child", 900, T0 + 2000)) === null &&
+      (await store.end("tenant_northwind", "sess_planted_child")) === null);
+  await admin.query("DROP TABLE public.rv_schild");
+
   await admin.query("DROP TABLE IF EXISTS sessions");
   await admin.end();
   await store.close?.();

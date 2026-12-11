@@ -475,7 +475,7 @@ test('a fresh claim rechecks the exact claim tip instead of dispatching from its
   const saved = readOwned(opts);
   assert.equal(saved.route.attempt, null);
   assert.equal(saved.route.job.status, 'PENDING');
-  // DR-071: the claim also says WHY it waits. A mismatched observation is evidence of nothing: unknown, no failover.
+  // DR-072: the claim also says WHY it waits. A mismatched observation is evidence of nothing: unknown, no failover.
   const { diagnosis, ...pending } = saved.route.pending;
   assert.deepEqual(pending, { unit: 'decision', reasonCode: 'provider_unavailable', observationRef: null, wakeAtMs: null });
   assert.equal(diagnosis.cause, 'unknown');

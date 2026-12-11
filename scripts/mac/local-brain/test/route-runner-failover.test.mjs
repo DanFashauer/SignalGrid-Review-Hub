@@ -1,4 +1,4 @@
-// Route-runner failover (owner-directed 2026-12-11, DR-071): an availability failure re-issues the SAME unit,
+// Route-runner failover (owner-directed 2026-12-11, DR-072): an availability failure re-issues the SAME unit,
 // with the same request, route, scope, grants and checks, on the other provider; a work failure or unknown
 // still stops with a HAND; passes 2 and 3 stay on different providers; nothing is silently collapsed.
 import test from 'node:test';

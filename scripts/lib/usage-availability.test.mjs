@@ -295,7 +295,7 @@ test("local decision and wrong-kind issuer never request commercial account evid
   assert.equal(reads, 0);
 });
 
-test("DR-071 failover scopes: a decision on a local Claude/Codex session and pass 2/3 on the cloud review lane read account evidence; nothing else widens", () => {
+test("DR-072 failover scopes: a decision on a local Claude/Codex session and pass 2/3 on the cloud review lane read account evidence; nothing else widens", () => {
   const CLAUDE = { ...SUBSCRIPTION, client: "claude-code", provider: "claude", model: "fixture-claude" };
   const CLOUD = { ...SUBSCRIPTION, client: "cloud-worker", provider: "claude", model: "fixture-claude" };
   const state = (request, ref) => reduce(read({}, request, ref), expected(request, ref)).state;

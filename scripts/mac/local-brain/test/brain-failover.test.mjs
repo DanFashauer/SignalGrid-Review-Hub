@@ -1,4 +1,4 @@
-// Pure proofs for scripts/lib/brain-failover.mjs (owner-directed 2026-12-11, DR-071): the closed diagnosis set,
+// Pure proofs for scripts/lib/brain-failover.mjs (owner-directed 2026-12-11, DR-072): the closed diagnosis set,
 // the failover candidates, the stored-record validators and the coordinator watchdog.
 import test from 'node:test';
 import assert from 'node:assert/strict';

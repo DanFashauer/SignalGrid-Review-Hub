@@ -788,9 +788,9 @@ jobs:
         run: node scripts/mac/local-brain/test/proof-policy.test.mjs
       - name: "Local worker route-runner proofs (queue -> local LLM -> local sessions -> cloud, fail-closed)"
         run: node scripts/mac/local-brain/test/route-runner.test.mjs
-      - name: "Local worker route-runner failover (DR-071): an outage re-issues the same unit on the other provider; a failed check still stops"
+      - name: "Local worker route-runner failover (DR-072): an outage re-issues the same unit on the other provider; a failed check still stops"
         run: node scripts/mac/local-brain/test/route-runner-failover.test.mjs
-      - name: "Brain failover diagnosis and coordinator watchdog (DR-071): closed cause set, independence, status-script tick is not a live coordinator"
+      - name: "Brain failover diagnosis and coordinator watchdog (DR-072): closed cause set, independence, status-script tick is not a live coordinator"
         run: node scripts/mac/local-brain/test/brain-failover.test.mjs
       - name: "Shared work queue self-test (claims, route continuation and read-only Cloud intake)"
         run: node scripts/work-queue.mjs --self-test

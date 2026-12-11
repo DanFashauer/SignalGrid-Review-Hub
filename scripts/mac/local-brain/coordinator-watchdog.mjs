@@ -1,4 +1,4 @@
-// Coordinator watchdog CLI (owner-directed 2026-12-11, DR-071). Reads the brain-state heartbeats directory and
+// Coordinator watchdog CLI (owner-directed 2026-12-11, DR-072). Reads the brain-state heartbeats directory and
 // says whether the coordinator ("Second") is alive, from its own SESSION heartbeat only. The zero-token status
 // script (duty_watch.py) ticks every 15 minutes whether or not a session is alive, so its tick never counts.
 //

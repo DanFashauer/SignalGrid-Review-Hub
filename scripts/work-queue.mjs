@@ -148,7 +148,7 @@ function publicPass(details, unit) {
   const fields = unit === 2 ? ["findings"]
     : unit === 3 ? ["proof", "findingsAnswered", "openFindings"]
       : unit === 4 ? ["deliveredRef", "ownerGated", "reviewFindings", "findingsAnswered", "openFindings"] : [];
-  // A failed-over pass (DR-071) carries one more field: the lane and provider that actually ran, and why.
+  // A failed-over pass (DR-072) carries one more field: the lane and provider that actually ran, and why.
   const failover = details && Object.hasOwn(details, "failover") ? details.failover : undefined;
   if (failover !== undefined && !validFailover(failover, ROUTE_UNITS[unit])) return false;
   if (!exactKeys(details, [...PASS_FIELDS, ...fields, ...(failover === undefined ? [] : ["failover"])]) || details.pass !== unit
@@ -172,7 +172,7 @@ function completedUnits(job, binding) {
   if (job.stateVersion !== checkpoints.length + 2 || decision?.type !== "decision"
     || !checkpoints.every((entry) => exactKeys(entry, ["id", "type", "timestamp", "workerId", "details"]))) return -1;
   const first = decision.details;
-  // A decision that failed over from Bonsai (DR-071) ran on a local Claude or Codex session, still at max
+  // A decision that failed over from Bonsai (DR-072) ran on a local Claude or Codex session, still at max
   // effort and still edit-free; it names its own model and carries the failover record.
   const decided = first && Object.hasOwn(first, "failover") ? first.failover : undefined;
   if (decided !== undefined && !validFailover(decided, "decision")) return -1;
@@ -643,7 +643,7 @@ export function saveRouteClaim({ route, forge = ghForge, ...owned }) {
   const before = prior.attempt;
   const after = route.attempt;
   const ready = before === null || (before.state === "closed" && ["completed", "not_started"].includes(before.disposition));
-  // DR-071: a unit whose original closed as failed may be re-issued ONCE PER LANE on another lane, only with an
+  // DR-072: a unit whose original closed as failed may be re-issued ONCE PER LANE on another lane, only with an
   // availability diagnosis (validated by validRoute above) and never on the lane that failed.
   const failedOver = before?.state === "closed" && before.disposition === "failed" && after?.failover !== undefined
     && after.unit === before.unit && FAILOVER_CAUSES.includes(after.failover.diagnosis?.cause)

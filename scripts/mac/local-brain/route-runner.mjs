@@ -20,7 +20,7 @@
  *   pass 3  the OTHER local session: run the real checks (must return a verification)
  *   pass 4  handed to the cloud lane for the final review and landing
  *
- * Diagnose, then fail over (owner-directed 2026-12-11, DR-071; scripts/lib/brain-failover.mjs). When a unit
+ * Diagnose, then fail over (owner-directed 2026-12-11, DR-072; scripts/lib/brain-failover.mjs). When a unit
  * cannot run, the runner first classifies WHY from evidence into a closed set: usage_limit, rate_limit,
  * provider_unreachable, host_unhealthy (availability), work_failure, or unknown. The diagnosis (cause, evidence,
  * provider, time from the injected nowMs, id) goes into the HAND text and `diagnosis` field, the claim's pending
@@ -38,7 +38,7 @@
  *    re-issued when capacity returns (DR-047 rule 5): never silently collapsed into one reviewer.
  *  - A private task never fails over to a provider its grant does not cover (only explicitly public tasks move).
  *  - A WORK failure or an UNKNOWN cause is NOT an outage: it stops with a HAND exactly as below, never retried on
- *    another model to get a green. `failover: false` restores the pre-DR-071 behaviour.
+ *    another model to get a green. `failover: false` restores the pre-DR-072 behaviour.
  *
  * Fail-closed. Each of these stops the run with a HAND (DR-054). None is skipped, guessed,
  * or folded into a later pass:
@@ -265,7 +265,7 @@ export function parseRemainingCalls(raw) {
 
 const READ_ONLY_KINDS = new Set(["log-scan"]);
 const hand = (why, need, extra = {}) => ({ status: "hand", why, need, whoCanUnblock: extra.who ?? "mac lane", ...extra });
-// A diagnosis in one line, for the HAND text and the dashboard (DR-071).
+// A diagnosis in one line, for the HAND text and the dashboard (DR-072).
 const diagnosisText = (d) => (d ? ` [diagnosis ${d.cause}: ${d.evidence}${d.provider ? `; provider ${d.provider}` : ""}]` : "");
 const isCloudLane = (lane) => lane === CLOUD_BUILD_LANE || lane === "cloud-final" || lane === CLOUD_REVIEW_LANE;
 
@@ -348,7 +348,7 @@ function checkDecisionReceipt(result, source, head, decisionPass = null) {
   const keys = ["ok", "head", "model", "effort", "source", "plan", "changedFiles"];
   if (Object.keys(result).length !== keys.length || !keys.every((k) => Object.hasOwn(result, k))) return "returned unsupported or missing decision fields";
   if (result.head !== head) return "changed the original head; Bonsai decisions must not implement edits";
-  // A decision failed over from Bonsai (DR-071) is still decision-only at max effort, on the review tier's Claude
+  // A decision failed over from Bonsai (DR-072) is still decision-only at max effort, on the review tier's Claude
   // model or a Codex session's own named model; it may never claim to be Bonsai.
   if (decisionPass && decisionPass.lane !== "local-llm") {
     if (result.effort !== "max") return "failover decision must run at max effort";
@@ -372,7 +372,7 @@ function selectRoute({ table, repo, head, executors, reviewLane = "local-claude"
   // A public label does not confer Cloud execution authority. Resuming a known
   // route can read its past checkpoints without the earlier executors installed.
   const cloudBuildAvailable = task.privacy === "public" && (restoring || typeof executors?.[CLOUD_BUILD_LANE] === "function");
-  // DR-071: when a measured unhealthy host keeps Bonsai from deciding, the decision may fail over to a local Claude
+  // DR-072: when a measured unhealthy host keeps Bonsai from deciding, the decision may fail over to a local Claude
   // or Codex session for a public task, so the route stays the normal one (and binds the same routeSha256).
   const decisionFailover = failover !== false && causeFromHost(hostVerdict).cause === "host_unhealthy" && task.privacy === "public"
     && ["local-claude", "local-codex"].some((lane) => typeof executors?.[lane] === "function");
@@ -403,7 +403,7 @@ function initialRoute({ binding, route }) {
 }
 
 /**
- * The pass as it runs after a failover (DR-071): the same pass number, tier, effort, scope and checks on the lane
+ * The pass as it runs after a failover (DR-072): the same pass number, tier, effort, scope and checks on the lane
  * the failover names. A Claude session takes the tier's own model; a Codex session picks its own model (none is
  * named); the cloud review lane names the tier's Claude model as claudeModel, like the other cloud lanes. A
  * decision runs at max effort on the review tier's Claude model or a Codex session. The tier never goes down.
@@ -440,7 +440,7 @@ function passDetails(slot, pass, result, context, failover = null) {
 
 function advancePass(pass, details, context) {
   context.current = details.headOut;
-  // Which provider actually ran each pass: pass 3 must never share pass 2's (independence, DR-071).
+  // Which provider actually ran each pass: pass 3 must never share pass 2's (independence, DR-072).
   const failover = ownFailover(details);
   context.ran[pass.pass] = { provider: failover?.provider ?? details.provider ?? LANE_PROVIDER[details.lane] ?? null, diagnosis: failover?.diagnosis ?? null };
   if (pass.pass === 2) context.reviewFindings = details.findings;
@@ -566,7 +566,7 @@ function admitted(observation, unit, wantProvider = null) {
     || ref.issuerKind !== "subscription" || !SUBSCRIPTION_CLIENTS.has(ref.client) || !CLOUD_PROVIDERS.has(ref.provider) || !isDigest(ref.policySha256)
     || ![ref.model, ref.accountScope, ref.limitId].every(value => typeof value === "string" && value.trim().length > 0)) return false;
   const { lane } = unit.pass;
-  // A failover asks for one provider; the qualified executor must be that provider (DR-071).
+  // A failover asks for one provider; the qualified executor must be that provider (DR-072).
   if (wantProvider !== null && ref.provider !== wantProvider) return false;
   if (lane === "local-codex") return ref.provider === "codex" && ref.client === "codex-cli";
   if (lane === "local-claude") return ref.provider === "claude" && ref.client === "claude-code" && ref.model === unit.pass.model;
@@ -579,7 +579,7 @@ function plan(options, selected) {
   // Selection may use the existing upward fallback once. Never apply ordinary
   // account observations to a pinned claim's route or consider them execution permission.
   // A unit whose own lane is refused for an availability cause still plans when a failover candidate is admitted
-  // (DR-071): the same tier on the other provider is tried before resolving up a tier.
+  // (DR-072): the same tier on the other provider is tried before resolving up a tier.
   const plannable = (current, unit) => {
     const start = current.binding.startingCommit;
     const observed = observe(options.beforeUnit, observationRequest(current, unit, start, null));
@@ -645,7 +645,7 @@ function runRoute({ selected, executors, localLlmAvailable, fitRefusal, restored
     const tried = [];
     let failover = null;
     let firstDenied = null;
-    // The next lane for the SAME unit after a diagnosed availability failure (DR-071), or null. Never for a work
+    // The next lane for the SAME unit after a diagnosed availability failure (DR-072), or null. Never for a work
     // failure or an unknown, never with failover switched off, never to a lane with no configured executor.
     const next = (d, failedLane, failedProvider, reason = "availability", avoidProvider = unit.id === "pass:3" ? context.ran[2]?.provider ?? null : null) => {
       tried.push({ lane: failedLane, provider: failedProvider });
@@ -831,7 +831,7 @@ function claimedLifecycle(selected, owned, tip, initial, beforeUnit) {
       }
       return { state: "closed", disposition: normal && !problem ? "completed" : "failed", problem: problem ?? (normal ? null : "did not exit normally with status 0"), parentTerminal: terminal.terminal };
     },
-    // Close a failed or not-started original before its failover is issued (DR-071). The claim keeps it in history.
+    // Close a failed or not-started original before its failover is issued (DR-072). The claim keeps it in history.
     close(outcome) {
       const { state, disposition, parentTerminal } = outcome;
       return write({ ...saved, attempt: { ...saved.attempt, state, disposition, parentTerminal }, job: saved.job });
@@ -1042,7 +1042,7 @@ export function executorsFromConfig(config) {
 }
 
 // CLI: node scripts/mac/local-brain/route-runner.mjs --tasks <queue.json> --scope <path> --repo <owner/name> --head <sha> --config <route-runner.config.json> [--review-lane local-codex] [--no-local-llm] [--remaining-calls N] [--root <checkout>] [--no-failover]
-// Failover (DR-071) is on by default; --no-failover restores the pre-DR-071 behaviour. A "cloud-review" lane in the config
+// Failover (DR-072) is on by default; --no-failover restores the pre-DR-072 behaviour. A "cloud-review" lane in the config
 // is the independent cloud provider for pass 2 or 3; without it, a provider collision waits pending instead.
 // The decision fit is OPT-IN by --remaining-calls (#2655 review item 6): the brain's caller is not in this
 // tree, and a fit built on every call would refuse every Bonsai decision for a caller that predates the flag.
@@ -1085,7 +1085,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     executors: executorsFromConfig(JSON.parse(readFileSync(arg("--config"), "utf8"))),
     reviewLane: arg("--review-lane") ?? "local-claude",
     localLlmAvailable,
-    // DR-071: failover is on unless --no-failover; the clock is read here, at the edge, for the diagnosis time only.
+    // DR-072: failover is on unless --no-failover; the clock is read here, at the edge, for the diagnosis time only.
     failover: !process.argv.includes("--no-failover"),
     hostVerdict,
     nowMs: () => Date.now(),

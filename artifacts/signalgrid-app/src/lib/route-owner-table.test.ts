@@ -37,6 +37,6 @@ test("OWNER_ROLE_LABELS role count is pinned and every role has a non-empty labe
 });
 
 test("ROUTE_OWNER_BY_REASON_CODE reason-code count and distinct-owner count are pinned", () => {
-  assert.equal(Object.keys(ROUTE_OWNER_BY_REASON_CODE).length, 38);
+  assert.equal(Object.keys(ROUTE_OWNER_BY_REASON_CODE).length, 39); // +BADGE_NOT_PRESENT (#263, DR-071)
   assert.equal(new Set(Object.values(ROUTE_OWNER_BY_REASON_CODE)).size, 6);
 });

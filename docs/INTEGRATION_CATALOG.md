@@ -181,7 +181,7 @@ Fail-safe by construction, matched to a shared frontline session's stakes:
 - a governance state **relayed from a sync older than the caller's posed age bound** → `step_up` (intake ledger row 42: the IGA plane is cadence-based, so a bridge whose upstream HR/SCIM sync silently broke keeps truthfully relaying its last evaluation — affirmative values, aged; the answer may be right, but it is old. The row-26 caller-posed shape: source-reported `observedAt` + `maxGovernanceReadAgeSeconds` + `referenceTime`, no clock in any decision path, unposed forecloses nothing — and worst-concern-wins keeps stale **bad** news outranking: a `leaver_pending` relayed stale still escalates);
 - an unrecognized value normalizes to the safe `unknown`, and any unreadable governance signal steps up; a principal **no IGA source observes** is a blind spot (`unknown`), never `authorized`.
 
-Proven fully offline by `pnpm run proof:access-governance` (84 checks, no directory access, no network — incl. the 18,000-combination brute-force of the widened input space, the 54,000-combination re-enumeration with the recency axis posed (a grant additionally requires a fresh governance read), and the intake-row-27 lifecycle axis: `lifecycleStage` gives the J and M the leaver slice never carried; a recent transfer with over-privileged or recert-due entitlements is `mover_stale_entitlement` → alert with its own queue-readable reason, a new hire already holding standing privilege is `joiner_over_provisioned` → alert, a clean transition is a visible monitor — never a grant, never a nag — and an unreported stage forecloses nothing, so pre-axis bridges keep their behavior). Live calls are gated exactly like every other connector: fixture mode unless a beta/prod tier sets `SIGNALGRID_LIVE_INTEGRATIONS=true` and a bridge token. SignalGrid changes no entitlement — every signal is read-only, and this is not a vendor partnership or certification claim.
+Proven fully offline by `pnpm run proof:access-governance` (88 checks, no directory access, no network — incl. the 18,000-combination brute-force of the widened input space, the 54,000-combination re-enumeration with the recency axis posed (a grant additionally requires a fresh governance read), and the intake-row-27 lifecycle axis: `lifecycleStage` gives the J and M the leaver slice never carried; a recent transfer with over-privileged or recert-due entitlements is `mover_stale_entitlement` → alert with its own queue-readable reason, a new hire already holding standing privilege is `joiner_over_provisioned` → alert, a clean transition is a visible monitor — never a grant, never a nag — and an unreported stage forecloses nothing, so pre-axis bridges keep their behavior). Live calls are gated exactly like every other connector: fixture mode unless a beta/prod tier sets `SIGNALGRID_LIVE_INTEGRATIONS=true` and a bridge token. SignalGrid changes no entitlement — every signal is read-only, and this is not a vendor partnership or certification claim.
 
 ## Hardware-rooted device attestation — the assurance dimension (built, fixture-backed)
 
@@ -505,7 +505,7 @@ in one place.
   emitter records what WOULD have been sent with a literal `delivered: false` on every entry —
   after the syslog family was found returning `status:'sent'` for events it silently dropped,
   the surface is shaped so that claim is unrepresentable. Routing (`response-accountability`)
-  stays a verdict; emission stays an act behind this gate. `proof:emitter-discipline` (165 checks).
+  stays a verdict; emission stays an act behind this gate. `proof:emitter-discipline` (206 checks).
 
 - **CAEP / Shared Signals session-signal emitter** — the sixth family, and the outbound half of
   continuous access evaluation (intake ledger row 17, built on the owner's keep-going): telling
@@ -784,7 +784,7 @@ proof reports — the numbers below are therefore evidence, not claims.
   deployment without `REDIS_URL` set, which is this package's documented default. The
   id rule is an **allowlist** (`/^[A-Za-z0-9._-]{1,128}$/`), so the characters nobody
   thought of are refused by default rather than enumerated by someone who tried.
-- **`proof:network-nac` (69 checks)** — 802.1X / NAC access posture, read-only. The
+- **`proof:network-nac` (98 checks)** — 802.1X / NAC access posture, read-only. The
   device's network SEGMENT is now evaluated against an operator-supplied policy rather
   than merely carried: an unexpected VLAN steps up, a segment the operator marked
   high-consequence (management / security / OT) restricts, and a policy that cannot be

@@ -754,7 +754,7 @@ export const SWEEP_EXEMPT = [
   {
     doc: "docs/agent/EVIDENCE.md",
     near: /stayed green \(auditor: 157/,
-    count: 1,
+    count: 0,
     reason:
       "a dated review record: '157/157' is the ASSERTION total one proof printed with a guard deleted, not the " +
       "number of proof:* scripts. It collides with the derived figure only while that figure is 157 " +

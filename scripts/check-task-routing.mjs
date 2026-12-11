@@ -83,7 +83,7 @@ const STAGES = [
   [4, "cloud-final", /final review/],
 ];
 
-export function problems(table, { roles, skillExists, handRoutes, measurementExists = defaultMeasurementExists, decisionRecordIds = defaultDecisionRecordIds() }) {
+export function problems(table, { roles, skillExists, handRoutes, agentExists = (a) => /^[a-z0-9][a-z0-9-]*$/.test(a) && existsSync(join(ROOT, ".claude/agents", `${a}.md`)), measurementExists = defaultMeasurementExists, decisionRecordIds = defaultDecisionRecordIds() }) {
   const out = [];
   for (const [name, tier] of Object.entries(table.tiers ?? {})) {
     if (!FAMILIES.has(tier?.model)) out.push(`tier ${name}: model must be a DR-047 family (${[...FAMILIES].join("/")}), got ${JSON.stringify(tier?.model)}`);
@@ -215,6 +215,14 @@ export function problems(table, { roles, skillExists, handRoutes, measurementExi
     const none = resolveRoute(table, kind, { unavailableTiers: Object.keys(table.tiers ?? {}) });
     if (none.pending !== true || none.passes) out.push(`${kind}: with every tier unavailable the route must be pending, not scheduled`);
   }
+  // #184: a kind's agents must exist, and needsMac is a boolean when present.
+  for (const [name, k] of Object.entries(table.kinds ?? {})) {
+    if (k.agents !== undefined) {
+      if (!Array.isArray(k.agents)) out.push(`${name}: agents must be a list`);
+      else for (const a of k.agents) if (!agentExists(a)) out.push(`${name}: agent ${JSON.stringify(a)} does not exist under .claude/agents`);
+    }
+    if (k.needsMac !== undefined && typeof k.needsMac !== "boolean") out.push(`${name}: needsMac must be true or false`);
+  }
   // #81: declared paths route to a kind. The list must exist, and every rule must name a real kind with a glob.
   const rules = table.pathKinds?.rules;
   if (!Array.isArray(rules) || rules.length === 0) out.push("pathKinds.rules is missing or empty: a task's declared paths would route to nothing (#81)");
@@ -268,6 +276,8 @@ function selfTest() {
     ["a pathKinds rule naming an unknown kind", (t) => { t.pathKinds.rules[0].kind = "no-such-kind"; }],
     ["the pathKinds list removed", (t) => { delete t.pathKinds; }],
     ["a pathKinds rule with an empty glob", (t) => { t.pathKinds.rules[0].glob = ""; }],
+    ["a kind naming an agent that does not exist", (t) => { t.kinds["web-ui"].agents = ["no-such-agent"]; }],
+    ["needsMac that is not a boolean", (t) => { t.kinds["ios-native"].needsMac = "yes"; }],
     ["a local-llm decision budget removed", (t) => { delete t.lanes["local-llm"].budget; }],
     ["gate-or-proof made locally publishable", (t) => { delete t.kinds["gate-or-proof"].localPublishable; }],
     ["ci-workflow localPublishable set to true", (t) => { t.kinds["ci-workflow"].localPublishable = true; }],

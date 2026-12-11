@@ -4567,3 +4567,32 @@ Closes-retirement-audit: nightly-build-agent
 **Not covered, named.** The restorations to POSITIONING.md, GLOSSARY.md and the pilot metrics (plan #167, P1) follow in their own merge request. Nothing is copied from the DEV repository's `startup/` folder: it states compliance SignalGrid does not have (`startup/pitch/customer_one_pager.md:120` "SOC2 Type II, HIPAA BAA available"; `startup/website/landing_page_v2.md:240` "SOC 2 Type II in progress").
 
 **Reversal.** The owner reverses any decision by saying so; the line is struck here with the date.
+
+
+## DR-070 — The one-line description is option (a) from DR-069 (owner-directed 2026-12-09)
+
+**Status: owner-directed; takes effect when the owner merges the merge request that carries it** (it edits `docs/POSITIONING.md`, an owner-reserved surface). The owner approved Second's recommendation for item O2 on #167, option (a), on 2026-12-09 ("implement any and all recommendations"), recorded on #234 and ticked on #167. His merge of this record is the confirmation.
+
+**Decision.** SignalGrid's one-line description is:
+
+> The right access for every worker on every shared device, decided at the moment of use, with a record you can replay.
+
+**What it is and is not.** It is a description, not a category name: DR-019's retirement of every coined category label stands, and nothing here revives one. Each clause names something the tree already does and the launch profile already allows to be said. "Decided at the moment of use" is the gate returning allow, step_up, restrict or deny when the worker acts, not continuous evaluation, which is not built and stays unclaimed. "A record you can replay" is the reconstructable decision record of PURPOSE's mission (DR-069), not a compliance attestation. "Every shared device" describes the scope the product is built for; it is not a claim of how many devices a deployment covers.
+
+**Applied.** `docs/POSITIONING.md`'s "pending the owner's choice" line is replaced by the ratified line. Other surfaces adopt it as they are next edited; no surface is required to carry it.
+
+**Reversal.** The owner reverses this by saying so; the line is struck here with the date, and POSITIONING returns to "pending".
+
+## DR-071 — A missing badge read requires step-up in the shared-device policy (owner-directed 2026-12-10)
+
+**Status: owner-directed; takes effect when the owner merges the merge request that carries it.** On 2026-12-10, Dan answered the missing-badge allow in [GitLab #263](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/263): "No I don't want it allowed." He also directed: "don't break what works."
+
+**Decision.** This applies where a badge feed is configured (the badge/custody feed itself is deferred hardware, not claimed as live); sites without badge readers are unchanged. For a tenant with a configured DockBridge/custody connector, a missing/unknown or absent badge binding requires `step_up`, with reason `BADGE_NOT_PRESENT`. It cannot establish trust. Existing deny/restrict outcomes retain precedence; a present badge grants nothing on its own. Unreadable, removed and forced-removal readings retain their existing treatment.
+
+**Versioning.** (Policy versioning only; the custody feed it keys on is deferred, not claimed as live.) Preserve `SHARED_DEVICE_RULES_V1` and its stored version ID and digest for historical replay. `SHARED_DEVICE_RULES_V2` already identifies a strict simulation draft that changes unrelated posture, identity, baseline, benchmark and shift rules. Preserve it too. The badge-only successor is therefore `SHARED_DEVICE_RULES_V3`, derived from V1 with one additional badge rule. It becomes the active seeded version only for tenants with a configured custody connector, even before its first sync. Tenants without that feed, including Intune+Entra-only estates, retain active V1 and store V3 as a draft for later activation. This avoids silently repurposing V2 or activating its unrelated restrictions.
+
+**Executed counterexample (DR-061).** The core proof removes the badge signal from an otherwise healthy seeded device and runs `buildEvidence` followed by policy evaluation. Before the change it returns `allow` / `TRUST_ESTABLISHED`; the active successor must return `step_up` / `BADGE_NOT_PRESENT`. A tenant without a badge feed retains active V1 and its original allow, including through `fromEstate`; a configured custody feed selects V3 without needing a badge signal or a completed sync. The proof also checks tenant isolation, normalized unknown and absent badges, full evaluation equality for present/removed/forced/unreadable badges, stricter-outcome precedence, historical V1 replay, and V1/V2 rule digests. Native mock fixtures mirror the badge-equipped demo's policy and badge outcomes; they do not model tenant feed configuration. This is fixture evidence, not hardware enforcement evidence; badge custody stays deferred.
+
+**Scope.** No live vendor calls, connector changes, launch claims or outcome types are introduced. The EnterpriseShell simulator engine has no badge-binding input and is not changed by this policy correction.
+
+**Reversal.** The owner reverses this by saying so. A later policy version records any changed behavior; historical versions remain replayable.

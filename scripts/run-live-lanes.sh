@@ -581,10 +581,12 @@ if wanted headwind; then
       # Pre-empt the upstream NPE: set an admin password on configuration 1.
       HW_JWT=$(curl -s -X POST "http://127.0.0.1:8425/rest/public/jwt/login" -H 'Content-Type: application/json' -d "{\"login\":\"$HMDM_LOGIN\",\"password\":\"$HMDM_PW\"}" | sed -n 's/.*"id_token" *: *"\([^"]*\)".*/\1/p')
       HW_CFG=$(curl -s "http://127.0.0.1:8425/rest/private/configurations/1" -H "Authorization: Bearer $HW_JWT")
-      # shellcheck disable=SC2001
-      HW_CFG_PATCHED=$(echo "$HW_CFG" | sed 's/"data" *: *{/"data":{/; s/{"status":"OK","data":{/{/; s/}}$/}/' )
+      # Patch with a JSON parser, not sed. The sed version unwrapped the envelope with `s/}}$/}/`, which stops
+      # matching once config 1 carries nested objects, so the PUT body was invalid, the 200 hid it, the password
+      # stayed null and the launcher sync NPE'd (cloud run 2026-12-09: body.status=ERROR at CryptoUtil.getMD5String).
+      HW_CFG_PATCHED=$(printf '%s' "$HW_CFG" | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d;}).on("end",()=>{const c=JSON.parse(s).data;if(c.password===null||c.password===undefined||c.password===""){c.password="lab-config-pass";}process.stdout.write(JSON.stringify(c));});')
       curl -s -X PUT "http://127.0.0.1:8425/rest/private/configurations" -H "Authorization: Bearer $HW_JWT" -H 'Content-Type: application/json' \
-        -d "$(echo "$HW_CFG_PATCHED" | sed 's/"password" *: *null/"password":"lab-config-pass"/; s/"password" *: *""/"password":"lab-config-pass"/')" >/dev/null 2>&1
+        -d "$HW_CFG_PATCHED" >/dev/null 2>&1
       LOG=$(mktemp)
       # Hand the SAME credential to the proof. The proof reads HMDM_ADMIN /
       # HMDM_PASSWORD (not HMDM_ADMIN_LOGIN / HMDM_ADMIN_PASSWORD); without this

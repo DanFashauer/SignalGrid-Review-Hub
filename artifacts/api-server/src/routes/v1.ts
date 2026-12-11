@@ -776,12 +776,15 @@ router.post("/v1/step-up/enroll/verify", async (req: Request, res: Response, nex
 //     "wrong id" from "already revoked" and turn that into an oracle.
 router.post("/v1/step-up/enroll/revoke", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    requireEnrollmentPrincipal(req);
+    const { subjectId } = requireEnrollmentPrincipal(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const identityRef = requireString(body, "identityRef");
     const credentialId = requireString(body, "credentialId");
     const userId = webauthnUserId(req, identityRef);
     const revoked = await webauthnStore.removeCredential(userId, credentialId);
+    // Audited like enrollment is. Only a revocation that HAPPENED is recorded:
+    // `revoked: false` changed nothing, and a row for it would claim otherwise.
+    if (revoked) await audit(req, "security.webauthn.revoked", subjectId, undefined, { identityRef, credentialId });
     res.json(envelope(req, { revoked, identityRef, credentialId }));
   } catch (err) {
     next(err);

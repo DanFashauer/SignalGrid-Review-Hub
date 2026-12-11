@@ -1458,7 +1458,7 @@
    "claim": "\"A hardened device carrier that physically binds badge custody to digital identity. BLE + UWB zone detection, electromagnetic badge lock, eSIM cellular keepalive, and tamper-evident post-exit recovery — in a shift-durable form factor. Custody, charge, and tamper events feed the decision engine through the DockBridge custody connector.\"",
    "kind": "capability",
    "classification": "deferred",
-   "evidence": "Present tense (\"binds\", \"feed\") for hardware that does not exist. custody deferred at scripts/launch-profile.mjs:275, location deferred at :281, pacs_access at :287. DockBridge is fixture-only — lib/signalgrid-core/src/dock.ts:147 \"DockBridge fixture sync ...: synthetic custody events only, read-only, no dock action.\" DR-005 (docs/DECISION_RECORDS.md:236-259) removes present-tense claims for deferred badge capabilities.",
+   "evidence": "Present tense (\"binds\", \"feed\") for hardware that does not exist. custody deferred at scripts/launch-profile.mjs:275, location deferred at :281, pacs_access at :287. DockBridge is fixture-only — lib/signalgrid-core/src/dock.ts:179 \"DockBridge fixture sync ...: synthetic custody events only, read-only, no dock action.\" DR-005 (docs/DECISION_RECORDS.md:236-259) removes present-tense claims for deferred badge capabilities.",
    "action": "rewrite"
   },
   {
@@ -1577,7 +1577,7 @@
    "claim": "SmartDock: \"Power + network in, nothing else required\" — \"The embedded SignalGrid agent streams normalized custody/charge/tamper/dock/badge signals — every ALLOW / STEP-UP / RESTRICT / DENY decision runs in your own deployment. The dock supplies signals and never decides.\"",
    "kind": "capability",
    "classification": "deferred",
-   "evidence": "Present tense (\"streams\") for a dock that does not exist; custody deferred at scripts/launch-profile.mjs:275, pacs_access (badge) at :287. The fixture path is lib/signalgrid-core/src/dock.ts:147 (\"synthetic custody events only, read-only, no dock action\"). The four-verdict vocabulary and the \"never decides\" split are true of the core.",
+   "evidence": "Present tense (\"streams\") for a dock that does not exist; custody deferred at scripts/launch-profile.mjs:275, pacs_access (badge) at :287. The fixture path is lib/signalgrid-core/src/dock.ts:179 (\"synthetic custody events only, read-only, no dock action\"). The four-verdict vocabulary and the \"never decides\" split are true of the core.",
    "action": "rewrite"
   },
   {
@@ -1651,7 +1651,7 @@
    "claim": "\"Modeled end-to-end in the deterministic core (connector → sync → normalized signals → decision → audit), fixture-backed and read-only.\"",
    "kind": "capability",
    "classification": "demo-only",
-   "evidence": "True of the fixture path: lib/signalgrid-core/src/dock.ts:147 runs the sync and stamps \"synthetic custody events only, read-only, no dock action\"; `pnpm run proof:rtls-custody` and `pnpm run proof:custody-beacon` exist in package.json. Accurately labeled fixture-backed and read-only.",
+   "evidence": "True of the fixture path: lib/signalgrid-core/src/dock.ts:179 runs the sync and stamps \"synthetic custody events only, read-only, no dock action\"; `pnpm run proof:rtls-custody` and `pnpm run proof:custody-beacon` exist in package.json. Accurately labeled fixture-backed and read-only.",
    "action": "keep"
   },
   {
@@ -7188,7 +7188,7 @@
    "claim": "\"Landing page is live with a defined visual identity\" / \"A live landing page with defined visual identity at this stage signals seriousness\" / \"Landing page is live with defined visual identity and wordmark\"",
    "kind": "availability",
    "classification": "unsubstantiated",
-   "evidence": "\"Live\" asserts a deployment. artifacts/signalgrid-web exists in the tree but scripts/launch-profile.mjs:657, 499-501 classifies it demo_only — \"The public explanation surface. It markets the product; it is not part of it\" — and nothing in the repo records a deployed URL or a successful publish for it. Three separate rendered assertions.",
+   "evidence": "\"Live\" asserts a deployment. artifacts/signalgrid-web exists in the tree but scripts/launch-profile.mjs:668, 499-501 classifies it demo_only — \"The public explanation surface. It markets the product; it is not part of it\" — and nothing in the repo records a deployed URL or a successful publish for it. Three separate rendered assertions.",
    "action": "rewrite"
   },
   {
@@ -7676,7 +7676,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/decisions/DecisionDetail.tsx",
-   "line": "118",
+   "line": "94",
    "claim": "Link \"View tamper-evident audit ledger →\"",
    "kind": "capability",
    "classification": "launch",
@@ -7685,7 +7685,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/decisions/DecisionDetail.tsx",
-   "line": "155",
+   "line": "131",
    "claim": "\"Evidence snapshot\" with a \"digest verified\" / \"DIGEST MISMATCH\" badge",
    "kind": "capability",
    "classification": "launch",
@@ -7694,7 +7694,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/decisions/DecisionDetail.tsx",
-   "line": "194",
+   "line": "170",
    "claim": "\"Signals used\" rows with a source-system chip and a freshness badge per signal",
    "kind": "capability",
    "classification": "launch",
@@ -7703,7 +7703,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/decisions/DecisionDetail.tsx",
-   "line": "218",
+   "line": "194",
    "claim": "\"No cached signals — evidence derived from defaults (fail-closed).\"",
    "kind": "status",
    "classification": "launch",
@@ -9921,7 +9921,7 @@
    "claim": "\"The one wire-conformance case set every client must agree on.\"",
    "kind": "count",
    "classification": "launch",
-   "evidence": "Grounded: scripts/launch-profile.mjs:750-751 (native:shared internal — \"the assist-wire conformance fixture every native port … must parse identically\"). Measured: native/shared holds THREE json files — assist-wire-conformance.json (cases: 44), posture-allow-vectors.json (cases: 52), remediation-allow-vectors.json (cases: 40). README's \"one … case set\" matches the single assist-wire file; the drift is in the ground truth's own prose — scripts/launch-profile.mjs:761 now says \"Three JSON files (it said one until 2026-09-06)\" and :333-335 says the count lives in the fixture (it read 42 while the file carried 44) — both corrected in Batch P.",
+   "evidence": "Grounded: scripts/launch-profile.mjs:770-771 (native:shared internal — \"the assist-wire conformance fixture every native port … must parse identically\"). Measured: native/shared holds THREE json files — assist-wire-conformance.json (cases: 44), posture-allow-vectors.json (cases: 52), remediation-allow-vectors.json (cases: 40). README's \"one … case set\" matches the single assist-wire file; the drift is in the ground truth's own prose — scripts/launch-profile.mjs:761 now says \"Three JSON files (it said one until 2026-09-06)\" and :333-335 says the count lives in the fixture (it read 42 while the file carried 44) — both corrected in Batch P.",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },
@@ -9931,7 +9931,7 @@
    "claim": "\"SmartDock firmware core (Rust, `no_std`): sensor readings to a custody event. A deferred surface.\"",
    "kind": "surface",
    "classification": "deferred",
-   "evidence": "Honest deferred framing: scripts/launch-profile.mjs:785 (firmware:dock deferred) and :636-640 (\"no real dock has run it\"); firmware/dock/core/src/lib.rs:17 `#![cfg_attr(not(test), no_std)]`; .github/workflows/firmware.yml exists. custody / custody_beacon are deferred signal kinds (:286-287).",
+   "evidence": "Honest deferred framing: scripts/launch-profile.mjs:800 (firmware:dock deferred) and :636-640 (\"no real dock has run it\"); firmware/dock/core/src/lib.rs:17 `#![cfg_attr(not(test), no_std)]`; .github/workflows/firmware.yml exists. custody / custody_beacon are deferred signal kinds (:286-287).",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },
@@ -10235,7 +10235,7 @@
    "claim": "\"four, each with a `closedWhen` condition the\" — declared gaps, \"verified 2026-09-02 by running the proof\"",
    "kind": "count",
    "classification": "launch",
-   "evidence": "Measured: `import('./scripts/launch-profile.mjs')` → GAPS.length = 4, every entry has a non-empty closedWhen array (ids: device-management-health, step-up-answerability, runtime-launch-status, non-demo-core-constructor — scripts/launch-profile.mjs:683-753); docs/LAUNCH_PROFILE.md:149-154 (\"4 declared gaps\", checked by check-launch-profile.mjs against GAPS.length).",
+   "evidence": "Measured: `import('./scripts/launch-profile.mjs')` → GAPS.length = 2 (re-measured 2026-12-10; step-up-answerability and runtime-launch-status were closed), every entry has a non-empty closedWhen array (ids: device-management-health, non-demo-core-constructor — scripts/launch-profile.mjs:840); docs/LAUNCH_PROFILE.md:149-154 (\"2 declared gaps\", checked by check-launch-profile.mjs against GAPS.length).",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },
@@ -11220,7 +11220,7 @@
    "claim": "\"Nothing here is a claim of current capability.\"",
    "kind": "status",
    "classification": "launch",
-   "evidence": "Page-level hedge; scripts/launch-profile.mjs:657 (signalgrid-web is the demo_only \"public explanation surface\") and the page's own footer :185 (\"illustrative catalogue ... not the catalogue the proofs check\")",
+   "evidence": "Page-level hedge; scripts/launch-profile.mjs:668 (signalgrid-web is the demo_only \"public explanation surface\") and the page's own footer :185 (\"illustrative catalogue ... not the catalogue the proofs check\")",
    "action": "keep",
    "source": "re-extraction 2026-09-06 (the 2026-08-21 rows for this surface were resolved by the anchor gate)"
   },

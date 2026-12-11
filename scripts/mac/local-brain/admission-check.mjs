@@ -31,11 +31,12 @@
 //       with a fixed token; never "nothing found". `runGit` is the injectable runner (default: real git).
 //   R7  another open issue carrying an in-flight label shares a write-set file -> defer
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../../lib/is-main.mjs";
-import { SCRATCH_GIT_SCRUB } from "../../lib/scratch-git.mjs";
+import { SCRATCH_GIT_SCRUB, scratchGit } from "../../lib/scratch-git.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO = resolve(HERE, "..", "..", "..");
@@ -186,7 +187,27 @@ export function parseScope(body) {
 
 // ── reachability: the checker's own answer ───────────────────────────────────
 /** @returns {Record<string, string|null> | null} path -> how it is reached (null = unreached); null = unanswerable */
-export function reachViaChecker(repo, paths) {
+export function reachViaChecker(repo, paths, base) {
+  // #162: with a base, answer from the tree AT that base, not whatever `repo` has checked out. A shared clone
+  // (objects borrowed, nothing written to `repo`) is checked out at base in a temp dir and the checker runs
+  // there; the installed node_modules are linked in so the checker's imports resolve. Any failure is null
+  // (unanswerable), which the caller turns into a defer.
+  if (base !== undefined) {
+    if (typeof base !== "string" || !SHA_RE.test(base)) return null;
+    const tree = mkdtempSync(join(tmpdir(), "admission-reach-"));
+    try {
+      // #222: the temp clone goes through scratchGit (scrubbed GIT_* env, no signing, no hooks, a timeout).
+      const ok = (dir, args) => { const r = scratchGit(dir, args, { timeout: 120_000 }); return r.status === 0 && !r.error; };
+      if (!ok(repo, ["clone", "--quiet", "--shared", "--no-checkout", repo, tree])) return null;
+      if (!ok(tree, ["checkout", "--quiet", "--detach", base])) return null;
+      for (const nm of ["node_modules", "scripts/node_modules"]) {
+        if (existsSync(join(repo, nm)) && !existsSync(join(tree, nm))) symlinkSync(join(repo, nm), join(tree, nm));
+      }
+      return reachViaChecker(tree, paths);
+    } finally {
+      rmSync(tree, { recursive: true, force: true });
+    }
+  }
   const checker = join(repo, "scripts", "check-test-execution.mjs");
   if (!existsSync(checker)) return null;
   const r = spawnSync(process.execPath, [checker, "--reach-json", ...paths], { cwd: repo, env: gitEnv(), shell: false, encoding: "utf8", timeout: 120_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 });
@@ -269,7 +290,7 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
   let r2Failed = false;
   if (newTests.length > 0) {
     let reached = null;
-    try { reached = reach(repo, newTests); } catch { reached = null; }
+    try { reached = reach(repo, newTests, base); } catch { reached = null; }
     if (reached === null) {
       add("R2", "defer", "reachability of the planned new test could not be determined at this base", { tests: newTests });
     } else {

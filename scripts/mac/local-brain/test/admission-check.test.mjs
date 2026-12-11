@@ -300,3 +300,31 @@ test("a Declared-paths task that only edits a test that already exists needs no 
   const r = run({ number: 9001, title: "edit an existing test", state: "open", labels: [], body });
   assert.equal(r.verdict, "admit");
 });
+
+// #162: reachability is read from the tree at the base being decided, not the working tree. A stub
+// check-test-execution.mjs answers --reach-json from reach.json, which says "unreached" at the base
+// commit and "reached" in the working tree.
+test("#162: reachViaChecker answers from the base commit, not the working tree", () => {
+  const repo = mkdtempSync(join(tmpdir(), "admission-162-"));
+  try {
+    git(repo, "init", "-q");
+    put(repo, "scripts/check-test-execution.mjs",
+      'import { readFileSync } from "node:fs";\nconst want = process.argv.slice(process.argv.indexOf("--reach-json") + 1);\nconst r = JSON.parse(readFileSync("reach.json", "utf8"));\nconsole.log(JSON.stringify(Object.fromEntries(want.map((p) => [p, r[p] ?? null]))));\n');
+    put(repo, "reach.json", JSON.stringify({ "scripts/x.test.mjs": null }));
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "base: x.test.mjs unreached");
+    const base = git(repo, "rev-parse", "HEAD");
+    put(repo, "reach.json", JSON.stringify({ "scripts/x.test.mjs": "preflight suite" })); // working tree only
+    assert.deepEqual(reachViaChecker(repo, ["scripts/x.test.mjs"]), { "scripts/x.test.mjs": "preflight suite" });
+    assert.deepEqual(reachViaChecker(repo, ["scripts/x.test.mjs"], base), { "scripts/x.test.mjs": null });
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("#162: admitIssue asks for reachability at its base", () => {
+  const seen = [];
+  admitIssue({ issue: fixture(2544), base: BASE, repo: root, reach: (r, paths, b) => { seen.push(b); return Object.fromEntries(paths.map((p) => [p, "x"])); } });
+  assert.ok(seen.length > 0, "issue 2544 plans a new test, so reachability must be asked");
+  assert.ok(seen.every((b) => b === BASE), JSON.stringify(seen));
+});

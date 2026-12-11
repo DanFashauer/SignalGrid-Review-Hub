@@ -117,11 +117,17 @@ const gitLabMap = (value) => value !== null && typeof value === "object" && !Arr
 const sourceCondition = /^\$CI_PIPELINE_SOURCE[ \t]*==[ \t]*(["'])([a-z_]+)\1$/;
 const gitLabNode = new RegExp(`^${ENV}node[ \t]+(\\S+)`);
 const gitLabPackage = new RegExp(`^${ENV}((?:(?:pnpm|npm)[ \t]+|pnpm[ \t]+(?:--filter[ \t]+\\S+[ \t]+|-r[ \t]+))run[ \t]+[a-z0-9:_-]+)(?=[ \t]|$)`, "i");
+// #167 "Trust cloud checks": cloud-built MRs with quoted gate evidence skip the heavy jobs; that evidence (same
+// commands, exact head, enforced by merge-tick) stands in for the run, so ONLY this exact rule is passed over.
+const CLOUD_EVIDENCE_IF = "$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^claude\\// && $CI_MERGE_REQUEST_DESCRIPTION =~ /Cloud gate evidence: head [0-9a-f]{40} \\| preflight exit 0 \\| verify:breadth exit 0/";
+// #194: draft MRs run no pipeline (single Mac runner); like the rule above, ONLY this exact string is passed over.
+const DRAFT_MR_IF = '$CI_MERGE_REQUEST_DRAFT == "true"';
 function gitLabRulesRun(rules, source) {
   if (rules === undefined) return true;
   if (!Array.isArray(rules)) return false;
   for (const rule of rules) {
     if (!gitLabMap(rule) || Object.keys(rule).some((key) => key !== "if" && key !== "when")) return false;
+    if ((rule.if === CLOUD_EVIDENCE_IF || rule.if === DRAFT_MR_IF) && rule.when === "never") continue;
     if (Object.hasOwn(rule, "if")) {
       // One source comparison, or several joined by `||` (review-hub-smoke's rule, #177). Every part must be a
       // source comparison: `&&`, another variable or a regex match still fails closed.
@@ -586,6 +592,18 @@ disabled:
   rules:
     - when: never
   script: node --test fixtures/gitlab/disabled.test.mjs
+cloud-evidence:
+  rules:
+    - if: '${CLOUD_EVIDENCE_IF}'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script: node --test fixtures/gitlab/cloud.test.mjs
+cloud-lookalike:
+  rules:
+    - if: '$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^claude\\//'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script: node --test fixtures/gitlab/lookalike.test.mjs
 push-only:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push"'
@@ -621,11 +639,24 @@ active:
   const gitLabReach =
     corpusReach("fixtures/gitlab/only.test.mjs", gitLabCorpus) !== null &&
     corpusReach("fixtures/gitlab/other.test.mjs", gitLabCorpus) !== null &&
+    corpusReach("fixtures/gitlab/cloud.test.mjs", gitLabCorpus) !== null &&
     corpusReach("fixtures/gitlab/or-sources.test.mjs", gitLabCorpus) !== null &&
     invocationsIn(gitLabCorpus).has("fixture:test") &&
     suiteDirsFrom({ commands: fixtureCommands }).includes("scripts/gitlab/test") &&
-    ["variable", "hidden", "disabled", "push", "and-mixed", "or-other-variable", "helper", "echo", "help", "test-help", "argument", "version", "comment", "package-argument"]
+    ["variable", "hidden", "disabled", "lookalike", "push", "and-mixed", "or-other-variable", "helper", "echo", "help", "test-help", "argument", "version", "comment", "package-argument"]
       .every((name) => corpusReach(`fixtures/gitlab/${name}.test.mjs`, gitLabCorpus) === null);
+  // #194: the exact draft-MR workflow rule is passed over (tests stay reached); a lookalike fails closed.
+  const draftWorkflow = (cond) => `workflow:
+  rules:
+    - if: '${cond}'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - when: never
+j:
+  script: node --test fixtures/gitlab/draft.test.mjs
+`;
+  const draftReach = (cond) => corpusReach("fixtures/gitlab/draft.test.mjs", gitLabTestCommands(draftWorkflow(cond)).join("\n")) !== null;
+  const draftRule = draftReach(DRAFT_MR_IF) && !draftReach('$CI_MERGE_REQUEST_DRAFT == "false"');
   // Same custody as the runner: inherited repository/index overrides change nothing.
   const overridden = trackedFilesIn(REPO_ROOT, {
     ...process.env,
@@ -671,14 +702,15 @@ active:
     !exactPositive ||
     !globPositive ||
     !globNegative ||
-    !gitLabReach
+    !gitLabReach ||
+    !draftRule
   ) {
     console.error(
       "✗ SELF-TEST FAILED — " +
         `testFiles=${testFiles.length} (floor ${FILE_FLOOR}), reachedScripts=${reachedScriptNames.size} ` +
         `(floor ${SCRIPT_FLOOR}), knownReached=${knownReached ?? "(none found)"}, positive=${positive}, ` +
         `negative=${negative}, stalePositive=${stalePositive}, staleNegative=${staleNegative}, ` +
-        `suitePositive=${suitePositive}, suiteNegative=${suiteNegative}, suiteLive=${suiteLive}, libSuiteLive=${libSuiteLive}, libReach=${libReach}, suiteCustody=${suiteCustody}, gitLabReach=${gitLabReach}, globPositive=${globPositive}, globNegative=${globNegative}. ` +
+        `suitePositive=${suitePositive}, suiteNegative=${suiteNegative}, suiteLive=${suiteLive}, libSuiteLive=${libSuiteLive}, libReach=${libReach}, suiteCustody=${suiteCustody}, gitLabReach=${gitLabReach}, draftRule=${draftRule}, globPositive=${globPositive}, globNegative=${globNegative}. ` +
         "The reachability derivation has drifted from how this repo invokes tests; " +
         "a gate that resolves nothing is green about nothing.",
     );

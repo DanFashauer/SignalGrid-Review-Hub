@@ -4,7 +4,7 @@
  * Honors VITE_API_BASE_URL like the generated client (see main.tsx).
  */
 
-const BASE = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, "") ?? "";
+const BASE = import.meta.env?.VITE_API_BASE_URL?.trim().replace(/\/+$/, "") ?? "";
 
 export type Vertical = "healthcare" | "warehouse" | "global_fleet" | "retail" | "industrial" | "data_center";
 export type EdgeStatus = "healthy" | "degraded" | "unreachable";

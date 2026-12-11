@@ -1438,6 +1438,7 @@ components:
           x-signalgrid-reason-codes:
             - ALLOW_SUPPRESSED_DEGRADED_EVIDENCE
             - BADGE_FORCED_REMOVAL
+            - BADGE_NOT_PRESENT
             - BADGE_REMOVED
             - BASELINE_DRIFTED
             - BASELINE_DRIFTED_STRICT

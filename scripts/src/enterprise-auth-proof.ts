@@ -19,6 +19,7 @@ import {
 import {
   createEnterpriseAuthenticator,
   createJwksCache,
+  loadEnterpriseAuthConfig,
   verifyJwtRs256,
   type EnterpriseAuthConfig,
   type JwksFetch,
@@ -634,6 +635,61 @@ for (const [label, header] of [
     `JWKS cache with a null element serves and misses without throwing${cacheThrew ? ` (threw ${String(cacheThrew)})` : ""}`,
     cacheThrew === undefined,
   );
+}
+
+// ── CLOCK TOLERANCE IS BOUNDED (issue #199) ─────────────────────────────────
+//
+// Skew allowance, not token lifetime. Over the 300 s cap (or non-finite / NaN
+// clock) the verifier REFUSES whatever the token is — it does not clamp — and
+// config.ts marks an over-cap OIDC_CLOCK_TOLERANCE_SEC `invalid` (boot refuses).
+{
+  const base = { jwks, issuer: ISSUER, audience: AUDIENCE, nowMs: NOW_MS, clockToleranceSec: 60 };
+  const outcome = (token: string, over: Partial<typeof base>): boolean | "threw" => {
+    try {
+      return verifyJwtRs256(token, { ...base, ...over }).ok;
+    } catch {
+      return "threw";
+    }
+  };
+  const tenMinExpired = signRs256({
+    header: validParts().header,
+    payload: { ...validParts().payload, exp: secBase - 600, nbf: secBase - 900, iat: secBase - 900 },
+  });
+  check("control: a token expired 10 minutes ago is refused at the default tolerance", outcome(tenMinExpired, {}) === false);
+  check("a token expired 10 minutes ago is refused when clockToleranceSec is 3600", outcome(tenMinExpired, { clockToleranceSec: 3600 }) === false);
+  check("a token expired 10 minutes ago is refused when clockToleranceSec is 1e9", outcome(tenMinExpired, { clockToleranceSec: 1e9 }) === false);
+  check("a token expired 10 minutes ago is refused when clockToleranceSec is Infinity", outcome(tenMinExpired, { clockToleranceSec: Infinity }) === false);
+  check("a token expired 10 minutes ago is refused when clockToleranceSec is NaN", outcome(tenMinExpired, { clockToleranceSec: NaN }) === false);
+  check("a token expired 10 minutes ago is refused when clockToleranceSec is Number.MAX_VALUE", outcome(tenMinExpired, { clockToleranceSec: Number.MAX_VALUE }) === false);
+  check("a VALID token is also refused when clockToleranceSec is 301 (over the cap refuses, never clamps)", outcome(validToken, { clockToleranceSec: 301 }) === false);
+  check("a VALID token is refused when clockToleranceSec is NaN", outcome(validToken, { clockToleranceSec: NaN }) === false);
+  check("a negative clockToleranceSec never widens validity (expired token still refused)", outcome(tenMinExpired, { clockToleranceSec: -1e9 }) === false);
+  check("a valid token is refused when nowMs is NaN", outcome(validToken, { nowMs: NaN }) === false);
+  check("an expired token is refused when nowMs is NaN", outcome(tenMinExpired, { nowMs: NaN }) === false);
+  check("a token 120 s past exp still verifies at the 300 s cap itself", outcome(signRs256({
+    header: validParts().header,
+    payload: { ...validParts().payload, exp: secBase - 120, nbf: secBase - 300, iat: secBase - 300 },
+  }), { clockToleranceSec: 300 }) === true);
+  check("a valid token verifies with clockToleranceSec 0", outcome(validToken, { clockToleranceSec: 0 }) === true);
+  check("a valid token verifies with clockToleranceSec omitted", outcome(validToken, { clockToleranceSec: undefined }) === true);
+
+  const toleranceFor = (raw?: string): number | "invalid" | "disabled" => {
+    const result = loadEnterpriseAuthConfig({
+      OIDC_ISSUER: ISSUER,
+      OIDC_AUDIENCE: AUDIENCE,
+      OIDC_JWKS_URI: config.jwksUri,
+      OIDC_TENANT_MAP: JSON.stringify({ "contoso-tenant-guid": "tenant_northwind" }),
+      OIDC_ROLE_MAP: JSON.stringify({ "SignalGrid.Operator": "operator" }),
+      ...(raw === undefined ? {} : { OIDC_CLOCK_TOLERANCE_SEC: raw }),
+    });
+    return result.status === "enabled" ? result.config.clockToleranceSec : result.status;
+  };
+  check("unset OIDC_CLOCK_TOLERANCE_SEC is 60", toleranceFor() === 60);
+  check("OIDC_CLOCK_TOLERANCE_SEC=300 (the cap) is accepted", toleranceFor("300") === 300);
+  check("OIDC_CLOCK_TOLERANCE_SEC=301 is invalid", toleranceFor("301") === "invalid");
+  check("OIDC_CLOCK_TOLERANCE_SEC=1000000000 is invalid", toleranceFor("1000000000") === "invalid");
+  check("OIDC_CLOCK_TOLERANCE_SEC=Infinity falls back to 60 (tighter, never looser)", toleranceFor("Infinity") === 60);
+  check("OIDC_CLOCK_TOLERANCE_SEC=-5 falls back to 60 (never widens)", toleranceFor("-5") === 60);
 }
 
 function check(name: string, condition: boolean): void {

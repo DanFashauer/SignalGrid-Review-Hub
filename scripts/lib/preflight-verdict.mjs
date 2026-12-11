@@ -55,6 +55,32 @@ export function expectFor(cmd, declared) {
   return (script && SELF_TEST_EXPECT_OVERRIDES.get(script)) || SELF_TEST_EXPECT;
 }
 
+// GitLab #186. pnpm-workspace.yaml strips the web-build native binaries for every triple but linux-x64 (and, by owner
+// exception, darwin-arm64), so on linux-arm64 a self-test that needs one cannot run. Such a step is SKIPPED with its
+// reason by run-preflight-self-tests.mjs, never counted as a pass. Script path -> the native package prefix it needs
+// (as platform-native-build.mjs names its blockers) and why. Each row was found by running every `--self-test` step
+// with the linux-x64 natives hidden and the tsx cache off (2026-12-11): this was the only step that failed.
+export const SELF_TEST_NATIVE_NEEDS = new Map([
+  ["scripts/check-reason-codes.mjs", {
+    blocker: "@esbuild/",
+    why: "its self-test runs scripts/src/dump-reason-truth.ts through the workspace tsx (gen-reason-codes.mjs runTruthDump), and tsx transforms with esbuild's native binary",
+  }],
+]);
+
+/** Why this `--self-test` step cannot run here, or null when it can. `exclusion` is what
+ *  platform-native-build.mjs nativeBuildExclusion() returns; the runner passes the real one and tests inject one,
+ *  so the arm64 case is exercised on any host. Only a blocker of the family the step needs buys a skip: no
+ *  exclusion, or an exclusion of another family, returns null and the step runs. */
+export function nativeSkipReason(cmd, exclusion, needs = SELF_TEST_NATIVE_NEEDS) {
+  if (!Array.isArray(cmd) || !cmd.includes("--self-test") || !exclusion?.excluded || !Array.isArray(exclusion.packages)) return null;
+  const script = cmd.find((a, i) => i > 0 && /\.(?:mjs|sh|py)$/.test(a));
+  const need = script && needs.get(script);
+  if (!need) return null;
+  const blocked = exclusion.packages.filter((p) => typeof p === "string" && p.startsWith(need.blocker));
+  if (!blocked.length) return null;
+  return `native web build unavailable on ${exclusion.target}: pnpm-workspace.yaml strips ${blocked.join(", ")} and it is not installed; ${need.why}`;
+}
+
 export function classifyStep({ status, combined, selfSkipsWithout, envSet, surface, expect }) {
   if (status !== 0) return { verdict: "failed" };
   if (selfSkipsWithout && !envSet) return { verdict: /\bSKIPPED\b/.test(combined) ? "skipped-env" : "failed" };

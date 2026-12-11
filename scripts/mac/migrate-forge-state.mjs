@@ -18,7 +18,7 @@
 // readbacks, custody, clearances, journals, the estate ledger, the brain's autonomy database). They are reported and left.
 // There are no clock reads here: the stamp is an argument. Secrets are never opened, printed, moved or copied.
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,10 +90,17 @@ function refuseSymlinks(root, p, opts) {
 }
 function readSafe(root, p, opts, maxBytes = 4 * 1024 * 1024) {
   refuseSymlinks(root, p, opts);
-  const st = lstatSync(p);
-  if (!st.isFile()) throw new Refusal(`${p} is not a regular file`);
-  if (st.size > maxBytes) throw new Refusal(`${p} exceeds ${maxBytes} bytes`);
-  return { raw: readFileSync(p), mode: st.mode & 0o777 };
+  // One descriptor for the checks and the read (no stat-then-read race): O_NOFOLLOW refuses a final symlink at open,
+  // O_NONBLOCK keeps a swapped-in FIFO from hanging the open, and the checks are made on the opened file.
+  let fd;
+  try { fd = openSync(p, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK); }
+  catch (e) { if (["ELOOP", "ENXIO", "EOPNOTSUPP"].includes(e?.code)) throw new Refusal(`${p} is not a regular file`); throw e; }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) throw new Refusal(`${p} is not a regular file`);
+    if (st.size > maxBytes) throw new Refusal(`${p} exceeds ${maxBytes} bytes`);
+    return { raw: readFileSync(fd), mode: st.mode & 0o777 };
+  } finally { closeSync(fd); }
 }
 function nearestReal(p) {
   let cur = resolve(p), tail = [];

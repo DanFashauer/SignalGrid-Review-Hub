@@ -111,6 +111,19 @@ async function main() {
   check(`concurrency: ${N} parallel saves all persist and are retrievable`,
     after.length === N && after.every((d) => ids.has(d.id)));
 
+  // ── 6b. INHERITANCE: a child row planted AFTER the ping is not part of the store ─
+  // A table inheriting from `decisions` is read as part of it by any non-ONLY
+  // statement; the store reads FROM ONLY, so a planted row is invisible to it.
+  await admin.query("CREATE TABLE public.rv_dchild () INHERITS (public.decisions)");
+  await admin.query(
+    `INSERT INTO public.rv_dchild (id, tenant_id, created_at, outcome, data)
+     VALUES ('planted-in-child', $1, now(), 'allow', '{"id":"planted-in-child"}'::jsonb)`, [tenantId]);
+  check("PG: a decision planted in an inheritance child is NOT returned by getDecision/listDecisions/countDecisions",
+    (await store.getDecision(tenantId, "planted-in-child")) === null &&
+      !(await store.listDecisions(tenantId, 100)).some((d) => d.id === "planted-in-child") &&
+      (await store.countDecisions(tenantId)) === N);
+  await admin.query("DROP TABLE public.rv_dchild");
+
   // ── 7. WRITE-ONCE: a re-mint under the same id rewrites NOTHING ────────────
   // BUILD_BACKLOG "Durable decision write is keyed on `id` alone": with
   // `ON CONFLICT (id) DO UPDATE` a second save under the same id replaced the

@@ -39,6 +39,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   evaluateDecision,
+  evaluatePolicy,
   runFixtureSync,
   seedDemoStore,
   fixedClock,
@@ -241,14 +242,29 @@ async function main(): Promise<void> {
       identityRef: s.identityRef, deviceRef: s.evidence.deviceId, workflowKey: "clinical-session",
     }).result;
 
-  const healthyResults = healthyBySource.map((_, i) => ({ label: subjects[i]!.label, r: decide(subjects[i]!) }));
+  // These healthy readings carry posture, not badge evidence. Pin the no-feed
+  // boundary to the tenant's V1 rules, as proof:zero-trust-principles does, while
+  // retaining the seeded badge-feed tenant's active decisions for the V3 guard.
+  const policy = store.findPolicyForWorkflow(tenantId, "clinical-session");
+  const noFeedVersion = policy && store.getPolicyVersion(tenantId, `${policy.id}_v1`);
+  if (!noFeedVersion) throw new Error("The no-badge-feed V1 policy version is missing");
+  const healthyActiveResults = healthyBySource.map((_, i) => ({ label: subjects[i]!.label, r: decide(subjects[i]!) }));
+  const healthyResults = healthyActiveResults.map(({ label, r }) => {
+    const snapshot = store.getSnapshot(tenantId, r.evidenceSnapshotId);
+    if (!snapshot) throw new Error(`Healthy ${label} evidence snapshot is missing`);
+    return { label, r: evaluatePolicy(noFeedVersion, snapshot.evidence) };
+  });
   const badResults = badBySource.map((_, i) => ({ label: subjects[i + 3]!.label, r: decide(subjects[i + 3]!) }));
 
   const sig = (r: { outcome: string; reasonCodes: string[] }) => `${r.outcome}:${[...r.reasonCodes].sort().join(",")}`;
   check("HEALTHY: all three sources produce the SAME outcome and reason codes",
     new Set(healthyResults.map((x) => sig(x.r))).size === 1,
     healthyResults.map((x) => `${x.label}=${sig(x.r)}`).join(" "));
-  check("HEALTHY: and that shared verdict is ALLOW", healthyResults[0]!.r.outcome === "allow", sig(healthyResults[0]!.r));
+  check("HEALTHY: without a badge feed, that shared V1 verdict is ALLOW", healthyResults[0]!.r.outcome === "allow", sig(healthyResults[0]!.r));
+  check("BADGE FEED: the same healthy evidence without a badge requires step_up carrying BADGE_NOT_PRESENT",
+    new Set(healthyActiveResults.map((x) => sig(x.r))).size === 1 &&
+      healthyActiveResults.every((x) => x.r.outcome === "step_up" && x.r.reasonCodes.includes("BADGE_NOT_PRESENT")),
+    healthyActiveResults.map((x) => `${x.label}=${sig(x.r)}`).join(" "));
   check("NONCOMPLIANT: all three sources produce the SAME outcome and reason codes",
     new Set(badResults.map((x) => sig(x.r))).size === 1,
     badResults.map((x) => `${x.label}=${sig(x.r)}`).join(" "));

@@ -63,8 +63,8 @@ The installer selects a committed detached linked source version. The tick updat
 only the separate mutable `.tick` worktree; publication, delivery and repair keep
 using that selected source. Linked versions retain the same existing common-dir
 journal and external publication state. Preparing source grants no publication
-approval. See the [runtime design](superpowers/specs/2026-11-23-immutable-tick-runtime-design.md)
-and [implementation plan](superpowers/plans/2026-11-23-immutable-tick-runtime.md).
+approval. See the [runtime design](../../superpowers/specs/2026-11-23-immutable-tick-runtime-design.md)
+and [implementation plan](../../superpowers/plans/2026-11-23-immutable-tick-runtime.md).
 
 **Rule 3 — mail asks a person for judgment, never for a build.** A cloud→Mac
 message now carries only what a person must decide or physically do (enrol a
@@ -435,7 +435,7 @@ The owner, in the cloud session at about 23:12Z: *"the full automation of local 
 
 > Placement superseded by the current owner direction: Bonsai is the only local
 > LLM, for decisions; implementation uses Cloud coding. See
-> [the current operating rule](agent/LOOP.md#which-role-and-harness-for-what).
+> [the current operating rule](../../agent/LOOP.md#which-role-and-harness-for-what).
 > The dated quote, four-pass description and evidence limits below remain the
 > historical record, not an instruction to run local model implementation.
 

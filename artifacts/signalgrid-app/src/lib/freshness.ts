@@ -21,4 +21,7 @@ export const FRESHNESS_TONE: Record<Freshness, string> = {
   stale: "bg-status-deny",
   expired: "bg-status-deny",
 };
-export const freshnessTone = (f: string): string => FRESHNESS_TONE[f as Freshness] ?? "bg-status-deny";
+// Own keys only: a plain index would hand back Object.prototype members for
+// "constructor", "toString" or "__proto__" instead of the deny tone (#193).
+export const freshnessTone = (f: string): string =>
+  Object.hasOwn(FRESHNESS_TONE, f) ? FRESHNESS_TONE[f as Freshness] : "bg-status-deny";

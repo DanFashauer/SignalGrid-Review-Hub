@@ -29,3 +29,9 @@ test("freshnessTone fails closed: an unrecognised value gets the deny tone", () 
     assert.equal(freshnessTone(value), "bg-status-deny", `freshnessTone(${JSON.stringify(value)})`);
   }
 });
+
+test("freshnessTone fails closed on inherited Object keys (#193)", () => {
+  for (const value of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+    assert.equal(freshnessTone(value), "bg-status-deny", `freshnessTone(${JSON.stringify(value)})`);
+  }
+});

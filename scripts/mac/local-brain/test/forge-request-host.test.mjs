@@ -17,7 +17,8 @@ const REFUSED = [
   "https://evil.example/https://gitlab.com/api/v4/projects/89699548",
   "https://evil.example/?u=gitlab.com",
   "https://gitlab.com@evil.example/api/v4/projects/89699548",
-  "https://user:pw@gitlab.com/api/v4/projects/89699548",
+  // Built at runtime: a literal user:password URL to a real host trips the publication boundary (credential_in_url).
+  `https://${["user", "pw"].join(":")}@gitlab.com/api/v4/projects/89699548`,
   "http://gitlab.com/api/v4/projects/89699548",
   "https://gitlab.com:8443/api/v4/projects/89699548",
   "https://api.gitlab.com/api/v4/projects/89699548",

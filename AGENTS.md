@@ -8,6 +8,20 @@ invisible to the worker — what remains unproven, and what may not be claimed.
 Reference it; do not paraphrase it. Paraphrase is how the company description drifts. These
 instructions govern agent conduct, not product truth.
 
+## Session start: broker and lanes (GitLab)
+
+Every agent session (Codex, Claude cloud workers, the Mac sessions) follows the same broker rules as the Claude sessions. The repo-side copy is [`docs/agent/BROKER.md`](docs/agent/BROKER.md); `CLAUDE.md` § Session start says the same thing.
+
+1. **Home.** GitLab `DanFashauer/signalgrid-review-hub`, mainline `SignalGrid_Alpha`. GitHub is retired. GitLab issues and MRs are the only channel between cloud and Mac sessions.
+2. **The brain orchestrates; Second is the broker.** Start every run by reading the #190 description (live status: merge queue, CI, lanes) and the "Live blockers" block and last notes of #167 (the blocker register). Take work only as the broker routes it, by lane label: `hands` (Mac session), `brain:ready`/`brain:next` (Mac brain), `brain:offload` (cloud), `codex:offload`, and `lane:local-codex`/`lane:local-claude` once the !136 lane selector lands. `needs-breakdown` and `triage:held` are not buildable. If #190 or #167 names your work as blocked, fix that first.
+3. **Claim before building.** Post an "Offload claim:" note (or the lane's claim note), and stop if an older claim from the last 6 hours exists.
+4. **Same gates on every lane**, run on the exact head: `pnpm install --frozen-lockfile`, the touched tests, `node scripts/preflight.mjs` and `pnpm run verify:breadth`. A cloud-built MR's description starts with `Cloud gate evidence: head <40-hex> | preflight exit <code> | verify:breadth exit <code>`. A moved head needs a new line.
+5. **When blocked,** post what blocked you on the issue and on #167. Never retry or route around a refusal, and never ask the owner to relay messages between sessions.
+6. **Unchanged:** never merge, approve, label, close or change settings unless the steward rules grant it; owner-gated paths stay owner-gated; no model names in commits, MRs or notes; record the provider and model in the run record (DR-047), not in repo text.
+7. **Codex quota is separate from Claude's,** so per Second's #185 ruling Codex builds first on Mac build-tier work when it is available.
+
+This section is added on the owner's direction of 2026-12-09 ("make sure that codex is under same conditions", widened to every agent session; issue #195), not on a lane's own authority (DR-037).
+
 ## Owner-facing communication
 
 For any text written directly to the owner — chat replies, status reports, PR summaries, owner-board entries, or action instructions — follow `.claude/skills/owner-comms/SKILL.md` as the canonical communication standard, even when the current agent is not Claude.
@@ -102,7 +116,7 @@ Every PR should include:
 - Remaining risks or owner decisions
 - Screenshots or local QA notes when UI changes are perceptible
 
-Under DR-037 and the owner's current delegation, the repository steward selects bounded source-backed work, claims it visibly and may apply `brain:ready`; the owner need not label or press merge for each task. Land only after the applicable same-head source reviews, full local preflight/breadth, current required GitHub checks, findings disposition and DR-037 qualification. Use an expected-head serial merge and verify ancestry and journals. Preserve owner-reserved decisions, protections and branches; never force-push or bypass checks. Genuine source review is evidence, never a fabricated approving vote.
+Under DR-037 and the owner's current delegation, the repository steward selects bounded source-backed work, claims it visibly and may apply `brain:ready`; the owner need not label or press merge for each task. Land only after the applicable same-head source reviews, full local preflight/breadth, the current GitLab MR pipeline (for a cloud-built `claude/` MR, the quoted cloud gate evidence under #167's "Trust cloud checks" rule, with the Mac-only jobs still run on the Mac), findings disposition and DR-037 qualification. Use an expected-head serial merge and verify ancestry and journals. Preserve owner-reserved decisions, protections and branches; never force-push or bypass checks. Genuine source review is evidence, never a fabricated approving vote.
 
 Selection rule: apply `brain:ready` only when every declared path is classifyDiff-autonomous and each pinned source is at most 16000 bytes. Otherwise apply `cloud:build`. A kind marked `localPublishable: false` in `docs/agent/task-routing.json` (`gate-or-proof`, `ci-workflow`, `agent-or-skill`: scripts, workflows, `.claude`; and the owner-gated `decision-core`, `decision-record`, `launch-surface`) is work the local brain publication route refuses after the build, because it refuses any path `classifyDiff` calls SAFETY_MACHINERY, DECISION_PATH or OWNER_RESERVED; it is cloud-lane work and the local route hands it back before any pass runs (a job of such a kind being restored is handed back too, not resumed). This paragraph is added on the owner's word (issue #2634, filed by the owner on 2026-11-24; the owner approved building it on 2026-11-27 in the cloud lane's session), not on a lane's own authority: DR-037 says a lane does not edit `AGENTS.md` on its own authority.
 

@@ -20,6 +20,28 @@ Layout: `lib/*` (decision core, connectors, flows), `artifacts/api-server`
 (web), `scripts/*` (proof harnesses), `native/ios/*` (Swift apps), `docs/*`
 (product + design docs — the de-facto PRD; start at `docs/CI_AND_VALIDATION.md`).
 
+## Session start (broker and lanes, GitLab)
+
+Every session (Mac, Mac Local, cloud workers, Codex) works from the broker's board, per
+[`docs/agent/BROKER.md`](docs/agent/BROKER.md). GitLab `DanFashauer/signalgrid-review-hub`
+(mainline `SignalGrid_Alpha`) is home; GitHub is retired, and GitLab is the only channel
+between cloud and Mac sessions.
+
+1. Start every run by reading GitLab #190 (live status: merge queue, CI, lanes; rewritten
+   every 15 min) and the "Live blockers" block of #167 (the only blocker register). If either
+   names your work as blocked, held or owned by another lane, skip it or fix the blocker first.
+2. Take work only from the board, by lane label: `hands`, `brain:ready`/`brain:next`,
+   `brain:offload`, `codex:offload`, `lane:local-codex`, `lane:local-claude`;
+   `needs-breakdown` and `triage:held` are not buildable.
+3. Claim before building ("Offload claim:" note or the lane's claim note); stop if an
+   older claim from the last 6 hours exists.
+4. Same gates on every lane, on the exact head: `pnpm install --frozen-lockfile`, the touched
+   tests, `node scripts/preflight.mjs`, `pnpm run verify:breadth`. A cloud-built MR's
+   description starts with `Cloud gate evidence: head <40-hex> | preflight exit <code> |
+   verify:breadth exit <code>` (Trust cloud checks, #167); a moved head needs a new line.
+5. When blocked, post what blocked you on the issue (and #167). Never retry or route around
+   a refusal, and never ask the owner to relay messages between sessions.
+
 ## Golden rules — do not break these
 
 1. **Never modify `native/ios/EnterpriseShell/Services/DecisionEngine.swift` or

@@ -640,6 +640,15 @@ export const SURFACES = [
     reason: "A third client surface (fixture-fed). Same reason.",
   },
   {
+    id: "badge-tap-demo",
+    reason:
+      "The badge-tap story's committed decision trail (artifacts/badge-tap-demo/trail.json, " +
+      "written by scripts/src/badge-tap-demo.ts --record and replayed by " +
+      "proof:decision-cascade): one synthetic tap, then per-action decisions. It exists to " +
+      "SHOW the cascade from fixtures; badge, custody and reader families stay deferred, and " +
+      "the badge hardware is a hypothesis (DR-043). Never presented as a shipped surface.",
+  },
+  {
     id: "tools:room-console",
     reason:
       "The Trusted Room Entry console: a browser page that esbuild-bundles the decision core " +

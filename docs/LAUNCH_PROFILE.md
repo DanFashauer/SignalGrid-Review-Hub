@@ -66,7 +66,7 @@ surfaces. Every item carries exactly one status:
 |---|---|---|
 | `launch` | **28 launch items** | In the Limited GA surface. |
 | `deferred` | **135 deferred items** | Real, gated, proven, staying in the repository — not Limited GA. |
-| `demo_only` | **8 demo-only items** | Exists to demonstrate or explain. Must never be presented as shipping product. |
+| `demo_only` | **9 demo-only items** | Exists to demonstrate or explain. Must never be presented as shipping product. |
 | `internal` | **17 internal items** | Harness, generator or evidence plumbing. Not a product surface at all. |
 
 `deferred` is not a demotion. It is the freeze working.

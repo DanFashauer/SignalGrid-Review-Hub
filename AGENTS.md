@@ -20,6 +20,26 @@ That skill adapts the Google developer documentation style guide to SignalGrid. 
 
 Keep one source of truth. Do not create a parallel ChatGPT-, Codex-, Gemini-, or Claude-specific owner-writing guide that can drift from `owner-comms`.
 
+### Owner attention: one place, and only when it must be the owner
+
+Resolve an item yourself, or route it to the lane that can (Second, Mac Local, the cloud lane, the brain queue), whenever it is within the agents' authority. Only four kinds of item reach the owner:
+
+1. an owner-reserved decision: the decision core, the launch profile, launch claims, the publication boundary, or anything labelled OWNER_RESERVED;
+2. a step only the owner's accounts or machine can take: a login, an account or permission setting, or a physical action at the Mac;
+3. a Merge tap on an owner-merge request;
+4. an action Claude or Codex usage policy does not allow an agent to take.
+
+Post each one as a note on GitLab issue #167 saying what the owner does, why only the owner can, the direct link and the exact steps. Second checks it and adds or removes the row in the `owner-actions` block at the top of #167, which the CEO/Founder dashboard reads. Never edit that block yourself (only Second does, per BROKER.md). Do not ask the owner in chat or in a merge request instead, and never list an item an agent could resolve.
+
+### Two homes, one source of truth (owner, 2026-12-10)
+
+The repository lives on GitLab and GitHub, so that losing one account never stops the work again. **GitLab is the source of truth:** `SignalGrid_Alpha` on GitLab, the GitLab issues and merge requests, and the 🧠 brain queue (issues labelled `brain:*`, routed by Second). **GitHub is a one-way copy** that only GitLab's push mirror updates. Every agent, Codex included, follows these rules:
+
+- Never push to, merge into, or open a pull request against GitHub's `SignalGrid_Alpha`. Never label, close or comment on GitHub issues or pull requests as a way of doing work. A change made only on GitHub breaks the mirror and is lost.
+- Deliver work as a GitLab merge request into `SignalGrid_Alpha`, from your own branch (`codex/*` for Codex, `claude/*` for Claude), through the same gates, review and merge queue as the brain. Before you start, read GitLab issue #190 (live status) and the top of #167 (blockers and owner actions), and skip anything #167 lists as held, claimed or being built.
+- The brain's machinery changes only through a brain-queue issue that names you as the builder: `scripts/mac/local-brain/**`, `scripts/second-ops/**`, `docs/agent/task-routing.json`, `.gitlab-ci.yml`, the merge queue and the `brain:*` labels. Never relabel, reroute, close or rebuild a brain job, and never edit the brain's private state on the Mac.
+- If one host is unreachable, keep working on the other and say so on #167. Never rewrite history on either host to make them match.
+
 ## Repository scope
 
 SignalGrid Review Hub is the public pre-production, review, and validation surface for SignalGrid. It may contain documentation, deterministic fixtures, proof harnesses, review apps, and public-safe automation that explain or validate the SignalGrid direction without exposing protected core implementation details.

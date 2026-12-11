@@ -1,0 +1,116 @@
+{
+  "schema": "signalgrid.badge-tap-demo/v1",
+  "notice": "Runs on fixtures. No live badge system, dock, or tenant is contacted.",
+  "tenant": {
+    "id": "tenant_badge-tap-demo",
+    "slug": "badge-tap-demo",
+    "name": "Badge-tap demo ward"
+  },
+  "principals": [
+    {
+      "role": "owner",
+      "token": "badge-tap-demo-owner-token-0123456789",
+      "subjectId": "user_badge_tap_owner"
+    },
+    {
+      "role": "operator",
+      "token": "badge-tap-demo-operator-token-0123456789",
+      "subjectId": "user_badge_tap_operator"
+    }
+  ],
+  "workflows": [
+    {
+      "key": "patient-lookup",
+      "name": "Standard lookup",
+      "riskTier": "standard"
+    },
+    {
+      "key": "clinical-session",
+      "name": "Elevated clinical session",
+      "riskTier": "elevated"
+    },
+    {
+      "key": "medication-step",
+      "name": "Critical medication step",
+      "riskTier": "critical"
+    }
+  ],
+  "holder": {
+    "externalRef": "nurse-amara",
+    "displayName": "Amara (ward nurse)",
+    "state": "enabled",
+    "assignedRole": "unassigned"
+  },
+  "device": {
+    "externalRef": "ipad-ward-07",
+    "name": "Ward iPad 07 (shared)",
+    "osPlatform": "ios",
+    "osVersion": "18.0",
+    "ownerType": "shared",
+    "managementAgent": "intune"
+  },
+  "posture": {
+    "identityEnabled": true,
+    "managed": true,
+    "compliance": "compliant",
+    "encrypted": false,
+    "osSupported": true,
+    "lastSyncAt": "2026-06-16T11:59:00.000Z",
+    "sourceReference": "fixture:badge-tap-demo:posture#ipad-ward-07"
+  },
+  "dock": {
+    "hardwareVendor": "fixture",
+    "hardwareModel": "badge-reader-case",
+    "caseSerial": "case-badge-tap-0007",
+    "dockId": "dock-fixture-ward-01",
+    "bayId": "bay-07",
+    "chargeState": "charged",
+    "dockState": "occupied",
+    "custodyState": "checked_out",
+    "tamperState": "none",
+    "sourceReference": "fixture:badge-tap-demo:dock#ipad-ward-07"
+  },
+  "steps": [
+    {
+      "id": "tap",
+      "label": "Amara taps her badge on the shared ward iPad",
+      "at": "2026-06-16T12:00:00.000Z",
+      "badge": "present",
+      "holder": "nurse-amara"
+    },
+    {
+      "id": "badge-removed",
+      "label": "The badge is withdrawn mid-session",
+      "at": "2026-06-16T12:10:00.000Z",
+      "badge": "removed",
+      "holder": "nurse-amara",
+      "drop": true
+    },
+    {
+      "id": "other-tap",
+      "label": "Ben taps his own badge on the same iPad",
+      "at": "2026-06-16T12:15:00.000Z",
+      "badge": "present",
+      "holder": "nurse-ben"
+    },
+    {
+      "id": "retap",
+      "label": "Amara taps her badge again",
+      "at": "2026-06-16T12:20:00.000Z",
+      "badge": "present",
+      "holder": "nurse-amara"
+    }
+  ],
+  "nextHolder": {
+    "externalRef": "nurse-ben",
+    "displayName": "Ben (next-shift nurse)",
+    "state": "enabled",
+    "assignedRole": "unassigned"
+  },
+  "area": {
+    "ref": "ward-east",
+    "ownerPrincipalRef": "owner.ward-east",
+    "leadPrincipalRef": "lead.ward-east"
+  },
+  "focusWorkflow": "patient-lookup"
+}

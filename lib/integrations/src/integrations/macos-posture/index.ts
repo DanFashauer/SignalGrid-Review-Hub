@@ -42,6 +42,10 @@ export function resolveMacosPostureConnector(
     accessToken,
     baseUrl: env.MACOS_POSTURE_BASE_URL?.trim() || "https://bridge.local/macos-posture",
     source: "signalgrid-mcp",
+    // The fetch-time clock (#175), supplied HERE at the process edge so `Date` stays
+    // out of the connector and every decision path — the device-management-health
+    // pattern. Proofs construct the connector directly with a fixed instant.
+    now: () => new Date(),
   };
   // Bind the configured bridge URL into the transport so MACOS_POSTURE_BASE_URL
   // is actually honored — not silently ignored in favor of a hardcoded host.

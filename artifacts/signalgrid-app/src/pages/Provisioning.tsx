@@ -68,7 +68,7 @@ export function Provisioning() {
             {(rec?.steps ?? []).map((s: RecordingStep, i: number) => (
               <div key={s.key} className="flex items-center gap-3 text-xs font-mono">
                 <span className="w-5 shrink-0 text-muted-foreground tabular-nums">{String(i + 1).padStart(2, "0")}</span>
-                <span className="w-24 shrink-0 text-muted-foreground uppercase">{KIND_LABEL[s.kind] ?? s.kind}</span>
+                <span className="w-24 shrink-0 text-muted-foreground uppercase">{Object.hasOwn(KIND_LABEL, s.kind) ? KIND_LABEL[s.kind] : s.kind}</span>
                 <span className="min-w-0 truncate">{s.label}</span>
                 <span className="ml-auto flex shrink-0 items-center gap-1.5">
                   {s.gridLifted && <span className="px-1.5 py-0.5 rounded border border-primary/30 text-primary">grid-lifted</span>}
@@ -130,7 +130,7 @@ export function Provisioning() {
                       <div key={s.key} className="flex items-center justify-between gap-3 text-xs font-mono">
                         <span className="inline-flex items-center gap-2 min-w-0">
                           <span className={`w-1.5 h-1.5 rounded-full ${d.dot}`} />
-                          <span className="w-20 shrink-0 text-muted-foreground uppercase">{KIND_LABEL[s.kind] ?? s.kind}</span>
+                          <span className="w-20 shrink-0 text-muted-foreground uppercase">{Object.hasOwn(KIND_LABEL, s.kind) ? KIND_LABEL[s.kind] : s.kind}</span>
                           <span className="truncate">{s.label}</span>
                         </span>
                         <span className={`shrink-0 uppercase ${d.text}`}>{d.label}</span>

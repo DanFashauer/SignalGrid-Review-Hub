@@ -109,21 +109,6 @@ function switchBlocks(text) {
 /**
  * @returns {{ failures: string[], exhaustiveByType: boolean, casedBlocks: number }}
  */
-// The badge may delegate its mapping to a pure module (#279 moved IntegrationStatusBadge's
-// switch into lib/integration-status.ts). Its switch is still the badge's switch, so the
-// badge source is the component PLUS every console-local module it imports through "@/".
-// Only "@/" imports resolve here; a package import is not console code.
-function localImports(text, src) {
-  const out = [];
-  for (const m of text.matchAll(/^\s*import\s[^;]*?from\s+["']@\/([^"']+)["']/gm)) {
-    for (const ext of [".ts", ".tsx"]) {
-      const p = join(src, m[1] + ext);
-      if (!out.includes(p)) out.push(p);
-    }
-  }
-  return out;
-}
-
 function analyse({ members, enumName, dashboard, badge, dashboardPath, badgePath }) {
   const failures = [];
   const code = stripComments(dashboard);
@@ -247,10 +232,6 @@ let selfTestShapes = 0;
   if (!analyse({ members: parsed.members, enumName: parsed.name, dashboard: completeDash, badge: completeBadge, dashboardPath: "d", badgePath: "b" }).exhaustiveByType) {
     failures.push("the Record<Enum, …> exhaustiveness probe no longer recognises its own fixture");
   }
-  const resolved = localImports(`import React from "react";\nimport { integrationStatus } from "@/lib/integration-status";`, "src");
-  if (!resolved.includes(join("src", "lib/integration-status.ts")) || resolved.some((r) => r.includes("react"))) {
-    failures.push(`localImports no longer resolves a "@/" import to the console module (got ${JSON.stringify(resolved)})`);
-  }
   if (failures.length > 0) {
     for (const f of failures) console.error(`  ✗ ${f}`);
     fail("SELF-TEST FAILED: the enum-coverage detector no longer flags its synthetic violations. A gate that cannot fail proves nothing.");
@@ -272,30 +253,39 @@ const dashboardPath = join(SRC, DASHBOARD_REL);
 const badgePath = join(SRC, BADGE_REL);
 for (const p of [dashboardPath, badgePath]) if (!existsSync(p)) fail(`${p} missing — the console surface moved; fix this derivation, do not silently check nothing.`);
 
+// The badge may delegate its switch to a lib module (!191 moved it to lib/integration-status.ts).
+// Read the badge plus every `@/lib/...` module it imports, so the switch is found wherever it lives;
+// an import that does not resolve fails loudly instead of checking less.
+function badgeWithImports(path) {
+  const text = readFileSync(path, "utf8");
+  const parts = [text];
+  for (const m of text.matchAll(/from\s+["']@\/(lib\/[A-Za-z0-9_./-]+)["']/g)) {
+    const base = join(SRC, m[1]);
+    const hit = [".ts", ".tsx", "/index.ts"].map((e) => base + e).find((f) => existsSync(f));
+    if (!hit) fail(`${path} imports @/${m[1]} but no .ts/.tsx/index.ts resolves under ${SRC} — fix this derivation, do not check less.`);
+    parts.push(readFileSync(hit, "utf8"));
+  }
+  return parts.join("\n");
+}
+
 const { name: enumName, members } = parseEnum(readFileSync(ENUM_FILE, "utf8"));
 if (!enumName) fail(`could not find an \`export const <Name> = { … }\` in ${ENUM_FILE} — the generated shape changed.`);
 if (members.length < FLOOR_MEMBERS) {
   fail(`parsed only ${members.length} member(s) of ${enumName} from ${ENUM_FILE} (floor ${FLOOR_MEMBERS}) — the parse has drifted; an empty member set would pass every check vacuously.`);
 }
 
-const badgeText = readFileSync(badgePath, "utf8");
-const badgeModules = localImports(badgeText, SRC).filter((p) => existsSync(p));
-const badgeSource = [badgeText, ...badgeModules.map((p) => readFileSync(p, "utf8"))].join("\n");
-
 const { failures, exhaustiveByType, casedBlocks } = analyse({
   members,
   enumName,
   dashboard: readFileSync(dashboardPath, "utf8"),
-  badge: badgeSource,
+  badge: badgeWithImports(badgePath),
   dashboardPath,
   badgePath,
 });
 
 console.log(
   `check-console-enum-coverage: ${enumName} has ${members.length} member(s) [${members.join(", ")}] derived from ${ENUM_FILE}; ` +
-    `${casedBlocks} integration switch block(s) in ${BADGE_REL}` +
-    (badgeModules.length ? ` (with ${badgeModules.length} imported console module(s))` : "") +
-    "; self-test green" +
+    `${casedBlocks} integration switch block(s) in ${BADGE_REL} and its @/lib imports; self-test green` +
     (diagnostic ? ` [DIAGNOSTIC --scan ${SRC}]` : ""),
 );
 console.log(

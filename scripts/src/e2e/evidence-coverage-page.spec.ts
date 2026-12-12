@@ -172,7 +172,7 @@ test("declaring and undeclaring planes moves the report, down to the empty estat
     await planeToggle(page, plane).click();
   }
   expect(await stat(page, "stat-answerable")).toBe(0);
-  expect(await stat(page, "stat-silent-holes")).toBe(14);
+  expect(await stat(page, "stat-silent-holes")).toBe(13); // 14 until DR-075 graded shiftContext
   expect(await stat(page, "stat-dark")).toBe(21);
   await expect(page.getByTestId("coverage-denominator")).toContainText(
     "0 + 21 + 3 = 24 evidence axes",

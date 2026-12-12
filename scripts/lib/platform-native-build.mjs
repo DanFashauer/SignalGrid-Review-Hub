@@ -114,8 +114,8 @@ function lockfileOmitsRollup(repoRoot, req) {
  *   packages  — config-excluded AND unresolvable packages (the actual blockers)
  *   reason    — human-readable explanation, or null when the build can run
  */
-export function nativeBuildExclusion(repoRoot) {
-  const target = `${process.platform}-${ARCH[process.arch] ?? process.arch}`;
+export function nativeBuildExclusion(repoRoot, { platform = process.platform, arch = process.arch } = {}) {
+  const target = `${platform}-${ARCH[arch] ?? arch}`;
 
   let workspace = "";
   try {
@@ -129,8 +129,12 @@ export function nativeBuildExclusion(repoRoot) {
   const req = createRequire(resolve(repoRoot, "package.json"));
   const blockers = [];
 
-  for (const fam of NATIVE_FAMILIES) {
-    const pkg = fam.pkg(target);
+  // Linux packages other than esbuild's carry a libc suffix in the override names
+  // (`lightningcss-linux-arm64-gnu`), so the bare triple never matches them. A
+  // glibc host is assumed; musl names are not this machine's blockers.
+  const variants = platform === "linux" ? ["", "-gnu", "-gnueabihf"] : [""];
+  for (const fam of NATIVE_FAMILIES) for (const variant of variants) {
+    const pkg = fam.pkg(target + variant);
     // Match `"parent>pkg": "-"` (or '-') with flexible quoting/spacing, exactly as
     // the committed file writes it.
     const key = `${fam.parent}>${pkg}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

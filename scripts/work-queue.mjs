@@ -66,10 +66,12 @@
 import { spawnSync } from "node:child_process";
 import { isDeepStrictEqual, types } from "node:util";
 import { createHash, randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import { GITLAB } from "./lib/forge.mjs";
 import { gitLabIssueSource } from "./lib/gitlab-issue-url.mjs";
 import { gitLabTimestampNs } from "./lib/gitlab-timestamp.mjs";
 import { gitLabOriginalSeededClaim, gitLabSelectedSeededClaimSlot, gitLabSupportsGuardedClaimUpdate,
@@ -81,7 +83,7 @@ import { gitMainline, handoffSource, MAINLINE_REF } from "./lib/cloud-handoff-so
 import JobState from "./mac/local-brain/job-state.mjs";
 import { validDiagnosis, validFailover, FAILOVER_CAUSES } from "./lib/brain-failover.mjs";
 
-const REPO = process.env.SIGNALGRID_REPO ?? "DanFashauer/SignalGrid-Review-Hub";
+const REPO = GITLAB.path;
 const BASE = "SignalGrid_Alpha";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const CLAIM_PREFIX = "queue/claims/";
@@ -448,11 +450,10 @@ function issueSignal(labels) {
  * handoff validates exactly; every other lead is listed in `notOffered` with a fixed token. No label and no text is
  * read as authority; `candidates` keeps its shape. An offer is advisory: `claimCloudIssue` re-reads and re-validates.
  */
-export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.now(), handoffs = undefined) {
+export function inspectCloudIssueIntake(snapshot, forge = null, now = Date.now(), handoffs = undefined) {
   if (snapshot?.repository !== REPO || !Array.isArray(snapshot.issues)) {
     return { ok: false, why: "expected an issue snapshot for this repository" };
   }
-  const repositoryUrl = `https://api.github.com/repos/${REPO}`.toLowerCase();
   const seen = new Set();
   const leads = [];
   const revisions = new Map();
@@ -466,26 +467,28 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
     return found.get(n);
   };
   for (const issue of snapshot.issues) {
-    if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || seen.has(issue.number)
-      || !["open", "closed"].includes(issue.state) || !Array.isArray(issue.labels)) {
+    const number = issue?.iid;
+    if (!Number.isSafeInteger(number) || number < 1 || seen.has(number)
+      || !["opened", "closed"].includes(issue.state) || !Array.isArray(issue.labels)) {
       return { ok: false, why: "invalid or duplicate issue in the snapshot" };
     }
-    if (typeof issue.repository_url !== "string" || issue.repository_url.toLowerCase() !== repositoryUrl
-      || typeof issue.url !== "string" || issue.url.toLowerCase() !== `${repositoryUrl}/issues/${issue.number}`) {
+    if (issue.project_id !== GITLAB.projectId || issue.web_url !== `${GITLAB.web}/-/issues/${number}`
+      || Object.hasOwn(issue, "repository_url")) {
       return { ok: false, why: "issue row does not match its repository and issue number" };
     }
-    if (issue.labels.some((label) => typeof label?.name !== "string" || !label.name.trim())) {
+    if (issue.labels.some((label) => typeof label !== "string" || !label.trim())) {
       return { ok: false, why: "issue snapshot contains an invalid label" };
     }
-    seen.add(issue.number);
-    if (issue.state !== "open" || Object.hasOwn(issue, "pull_request")) continue;
-    revisions.set(issue.number, issueTaskSha256(issue)); // before any handoff read: the read selects by the CURRENT revision
-    const signal = issueSignal(new Set(issue.labels.map(({ name }) => name)))
-      ?? (readFor(issue.number)?.absent !== true ? "handoff" : null);
-    if (signal) leads.push({ id: `issue:${issue.number}`, issue: issue.number, signal });
+    seen.add(number);
+    if (issue.state !== "opened" || Object.hasOwn(issue, "pull_request")) continue;
+    revisions.set(number, issueTaskSha256(issue)); // before any handoff read: the read selects by the CURRENT revision
+    const signal = issueSignal(new Set(issue.labels))
+      ?? (readFor(number)?.absent !== true ? "handoff" : null);
+    if (signal) leads.push({ id: `issue:${number}`, issue: number, signal });
   }
   leads.sort((a, b) => a.issue - b.issue);
-  const queue = readQueue(leads, forge, now);
+  // A snapshot cannot establish remote claim ownership. Without a registered claim reader, keep every lead held.
+  const queue = forge === null ? leads.map((t) => ({ ...t, claim: null, held: true, stale: false })) : readQueue(leads, forge, now);
   if (queue === null) return { ok: false, why: "could not read the existing issue claims" };
   const candidates = queue.map(({ id, issue, signal, claim: prior, held, stale }) => {
     const pr = Number.isSafeInteger(prior?.pr) && prior.pr > 0 ? prior.pr : null;
@@ -508,7 +511,7 @@ export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.no
     if (o.offered) offers.push({ id: c.id, issue: c.issue, handoffId: o.handoffId, reason: o.reason, claim: `node scripts/work-queue.mjs claim --lane cloud-claude --task ${c.id}` });
     else notOffered.push({ id: c.id, issue: c.issue, token: o.token });
   }
-  return { ok: true, repository: REPO, mainline: handoffs?.tip ?? null, candidates, offers, notOffered };
+  return { ok: true, repository: REPO, mainline: handoffs?.tip ?? null, claimStatus: forge === null ? "unverified" : "checked", candidates, offers, notOffered };
 }
 
 /** Inspect a saved GitLab.com project issue response. No forge or claim store is used. */
@@ -552,7 +555,13 @@ function settle(id, forge, ourSha) {
  * Returns { ok, task, token, claimSha } — the token is shown once; only its hash is stored.
  * A caller may require a first claim by passing the exact branded seeded slot it observed.
  */
-export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now = Date.now(), forge = ghForge, token = randomBytes(16).toString("hex"), route, expectedBase, expectedVacantSlot }) {
+export function claim(options) {
+  if (typeof options.taskId === "string" && options.taskId.startsWith("issue:")) return issueRefusal("issue-claim-requires-handoff");
+  return claimTask({ ...options, tasks: options.tasks.filter((task) => typeof task.id !== "string" || !task.id.startsWith("issue:")) });
+}
+
+// Only claimCloudIssue may pass an issue task here, after its complete claim-time verification.
+function claimTask({ tasks, lane, taskId = null, model = null, leaseMin, now = Date.now(), forge = ghForge, token = randomBytes(16).toString("hex"), route, expectedBase, expectedVacantSlot }) {
   if (!LANES.has(lane)) return { ok: false, why: `unknown lane ${lane}` };
   if (expectedVacantSlot !== undefined && !validTaskId(taskId)) {
     return { ok: false, reasonCode: "claim_vacancy_invalid", why: "a selected vacancy requires one explicit task" };
@@ -633,10 +642,9 @@ const issueRefusal = (token) => ({ ok: false, why: token, token });
  *    issue's current revision, this repository and mainline ancestry.
  * Nothing from an earlier intake is trusted. Every other case refuses with a fixed token, before any write.
  *
- * GITLAB PORT (#293). GitHub PR #2745 also wired a `claim --lane cloud-claude --task issue:N` CLI branch that read the
- * issue with `gh api repos/<repo>/issues/N`. That GitHub API call is NOT ported: there is no CLI caller here. The
- * forge is REQUIRED (no ghForge default): a missing one refuses as issue-claim-mainline-unreadable before any write,
- * so this function never falls through to the GitHub claim store by default.
+ * The CLI uses an injected fresh GitLab issue reader and registered claim forge. There is no qualified default
+ * GitLab claim transport; a missing forge refuses as issue-claim-mainline-unreadable before any write, without
+ * falling through to the GitHub claim store.
  */
 export function claimCloudIssue({ taskId, lane, issue, source, forge, leaseMin, model = null, now = Date.now(), token }) {
   const m = typeof taskId === "string" ? /^issue:([1-9][0-9]{0,8})$/.exec(taskId) : null;
@@ -648,10 +656,9 @@ export function claimCloudIssue({ taskId, lane, issue, source, forge, leaseMin, 
   let live;
   try { live = forge.mainline()?.sha; } catch { return issueRefusal("issue-claim-mainline-unreadable"); }
   if (live !== source.tip) return issueRefusal("issue-claim-mainline-stale");
-  const repositoryUrl = `https://api.github.com/repos/${REPO}`.toLowerCase();
-  if (!issue || typeof issue !== "object" || issue.number !== number || typeof issue.repository_url !== "string"
-    || issue.repository_url.toLowerCase() !== repositoryUrl) return issueRefusal("issue-claim-issue-unreadable");
-  if (issue.state !== "open" || Object.hasOwn(issue, "pull_request")) return issueRefusal("issue-claim-issue-not-open");
+  if (!issue || typeof issue !== "object" || issue.iid !== number || issue.project_id !== GITLAB.projectId
+    || issue.web_url !== `${GITLAB.web}/-/issues/${number}` || Object.hasOwn(issue, "repository_url")) return issueRefusal("issue-claim-issue-unreadable");
+  if (issue.state !== "opened" || Object.hasOwn(issue, "pull_request")) return issueRefusal("issue-claim-issue-not-open");
   let h;
   try { h = source.readFor(number, issueTaskSha256(issue) ?? undefined); } catch { h = { unreadable: true, token: "handoff-unreadable" }; }
   if (!h || h.absent === true) return issueRefusal("issue-claim-refused:no-handoff");
@@ -659,7 +666,7 @@ export function claimCloudIssue({ taskId, lane, issue, source, forge, leaseMin, 
   const v = validateHandoff(h.record, { repository: REPO, issue: { number, revisionSha256: issueTaskSha256(issue) }, mainlineHas: source.mainlineHas });
   if (!v.ok) return issueRefusal(`issue-claim-refused:${v.token}`);
   const task = { id: taskId, kind: "cloud-handoff", priority: 0, source: h.path, handoffId: v.handoff.handoffId };
-  const r = claim({ tasks: [task], lane, taskId, model, leaseMin, now, forge, ...(token === undefined ? {} : { token }) });
+  const r = claimTask({ tasks: [task], lane, taskId, model, leaseMin, now, forge, expectedBase: source.tip, ...(token === undefined ? {} : { token }) });
   return r.ok ? { ...r, handoff: { handoffId: v.handoff.handoffId, reason: v.handoff.reason, scope: v.handoff.scope, binding: v.handoff.binding, path: h.path, commit: h.commit, mainline: source.tip } } : r;
 }
 
@@ -1062,7 +1069,7 @@ export function recover({ lane, taskId, witness, now = Date.now(), forge = ghFor
 }
 
 // ── self-test: an in-memory forge with create-once, fast-forward-only and server time ──
-function selfTest() {
+async function selfTest() {
   const mk = () => {
     const commits = new Map(), refs = new Map(); let n = 0;
     const f = {
@@ -1093,21 +1100,22 @@ function selfTest() {
   const res = []; const check = (name, ok) => { res.push(ok); if (!ok) console.error(`FAIL: ${name}`); };
   {
     const f = mk();
-    const repoUrl = `https://api.github.com/repos/${REPO}`;
+    const repoUrl = GITLAB.web;
     const issue = (number, labels, fields = {}) => ({
-      number, repository_url: repoUrl, url: `${repoUrl}/issues/${number}`,
-      state: "open", labels: labels.map((name) => ({ name })), ...fields,
+      iid: number, project_id: GITLAB.projectId, web_url: `${repoUrl}/-/issues/${number}`,
+      state: "opened", labels, ...fields,
     });
-    const snapshot = { repository: REPO, issues: [
+    const snapshot = { repository: GITLAB.path, issues: [
       issue(20, ["cloud:build"]), issue(21, ["brain:ready", "brain:attempt-3"]),
       issue(22, ["brain:ready", "brain:attempt-2"]), issue(23, ["cloud:build"], { pull_request: {} }),
       issue(24, ["cloud:build"], { state: "closed" }), issue(25, ["cloud:build"]),
       issue(26, ["cloud:build"]), issue(27, ["cloud:build"]),
     ] };
-    const held = claim({ tasks: [{ id: "issue:25" }], lane: "mac-brain", leaseMin: 5, now: f.clock, forge: f });
-    const attached = claim({ tasks: [{ id: "issue:26" }], lane: "mac-brain", now: f.clock, forge: f });
+    // Seed historical claim states to exercise intake readback; public issue claiming is tested separately.
+    const held = claimTask({ tasks: [{ id: "issue:25" }], lane: "mac-brain", leaseMin: 5, now: f.clock, forge: f });
+    const attached = claimTask({ tasks: [{ id: "issue:26" }], lane: "mac-brain", now: f.clock, forge: f });
     move({ lane: "mac-brain", token: attached.token, taskId: "issue:26", state: "pr", pr: 88, headSha: H, now: f.clock, forge: f });
-    const completed = claim({ tasks: [{ id: "issue:27" }], lane: "mac-brain", now: f.clock, forge: f });
+    const completed = claimTask({ tasks: [{ id: "issue:27" }], lane: "mac-brain", now: f.clock, forge: f });
     const completedOwner = { lane: "mac-brain", token: completed.token, taskId: "issue:27", now: f.clock, forge: f };
     move({ ...completedOwner, state: "pr", pr: 89, headSha: H });
     review({ lane: "codex", taskId: "issue:27", pr: 89, headSha: H, forge: f });
@@ -1117,7 +1125,7 @@ function selfTest() {
     for (const state of ["merged", "done"]) {
       const recorded = move({ ...completedOwner, state });
       const beforeReport = writes();
-      const row = report(snapshot, f, f.clock)?.candidates.find((candidate) => candidate.id === "issue:27");
+      const row = report(snapshot, f, f.clock)?.candidates?.find((candidate) => candidate.id === "issue:27");
       check("cloud intake requires merge readback for a recorded " + state + " claim and preserves its PR",
         recorded.ok && row?.state === "held" && row.reasonCode === "merge-readback-required"
         && row.pr === 89 && writes() === beforeReport);
@@ -1130,19 +1138,19 @@ function selfTest() {
         ["issue:25", "held"], ["issue:26", "existing-pr"], ["issue:27", "held"],
       ]) && writes() === before);
     check("cloud intake preserves original ownership and sends an existing PR back to its normal queue",
-      held.ok && result?.candidates.find((row) => row.id === "issue:25")?.stale === true
-      && result?.candidates.find((row) => row.id === "issue:26")?.pr === 88
+      held.ok && result?.candidates?.find((row) => row.id === "issue:25")?.stale === true
+      && result?.candidates?.find((row) => row.id === "issue:26")?.pr === 88
       && Object.keys(result.candidates[2]).sort().join(",") === "id,issue,pr,signal,stale,state");
     const reads = f.calls.read;
     check("cloud intake rejects a foreign or duplicate snapshot before looking up claims",
       report({ ...snapshot, repository: "other/forge" }, f)?.ok === false
-      && report({ repository: REPO, issues: [snapshot.issues[0], snapshot.issues[0]] }, f)?.ok === false
+      && report({ repository: GITLAB.path, issues: [snapshot.issues[0], snapshot.issues[0]] }, f)?.ok === false
       && f.calls.read === reads);
     check("cloud intake rejects rows from a foreign repository or a different issue before reading claims",
       report({ ...snapshot, issues: [issue(20, ["cloud:build"], {
-        repository_url: "https://api.github.com/repos/other/forge", url: "https://api.github.com/repos/other/forge/issues/20",
+        project_id: GITLAB.projectId + 1, web_url: "https://gitlab.com/other/forge/-/issues/20",
       })] }, f)?.ok === false
-      && report({ ...snapshot, issues: [issue(20, ["cloud:build"], { url: `${repoUrl}/issues/21` })] }, f)?.ok === false
+      && report({ ...snapshot, issues: [issue(20, ["cloud:build"], { web_url: `${repoUrl}/-/issues/21` })] }, f)?.ok === false
       && f.calls.read === reads);
     check("cloud intake refuses a malformed label before reading claims",
       report({ ...snapshot, issues: [issue(20, [], { labels: [{ name: "cloud:build" }, null] })] }, f)?.ok === false
@@ -1150,6 +1158,47 @@ function selfTest() {
     f.unreadable = true;
     check("cloud intake refuses to infer an issue is free when claim data cannot be read",
       report(snapshot, f)?.ok === false && writes() === before);
+  }
+  {
+    const issue = { iid: 7, project_id: GITLAB.projectId, state: "opened", web_url: `${GITLAB.web}/-/issues/7`, title: "fix", description: "public fix", labels: [] };
+    const forge = mk();
+    forge.mainline = () => ({ sha: H, tree: H2 });
+    const source = { tip: H, readFor: () => ({ absent: true }) };
+    check("a native GitLab issue reaches handoff verification instead of GitHub shape refusal",
+      claimCloudIssue({ taskId: "issue:7", lane: "cloud-claude", issue, source, forge }).why === "issue-claim-refused:no-handoff"
+      && forge.calls.create === 0);
+  }
+  {
+    const forge = mk();
+    const tasks = [{ id: "issue:7", kind: "cloud-handoff", priority: 1, handoffId: "a".repeat(64) }];
+    check("generic claims cannot claim issue tasks explicitly or by queue selection, even with forged handoff metadata",
+      !claim({ tasks, taskId: "issue:7", lane: "cloud-claude", forge }).ok
+      && !claim({ tasks, lane: "cloud-claude", forge }).ok && forge.calls.create === 0);
+    let malformed;
+    try { malformed = claim({ tasks: [{ id: 7 }], lane: "cloud-claude", forge }); } catch { /* a throw is a regression */ }
+    check("the issue guard preserves structured refusal for malformed task IDs", malformed?.ok === false && forge.calls.create === 0);
+  }
+  {
+    const dir = mkdtempSync(join(tmpdir(), "sg-cloud-intake-"));
+    const path = join(dir, "issues.json");
+    const issue = { iid: 7, project_id: GITLAB.projectId, state: "opened", web_url: `${GITLAB.web}/-/issues/7`, title: "fix", description: "public fix", labels: ["cloud:build"] };
+    writeFileSync(path, JSON.stringify({ repository: GITLAB.path, issues: [issue] }));
+    const output = [], errors = [];
+    const options = { forge: mk(), readMainline: () => ({ tip: null }), out: (line) => output.push(JSON.parse(line)), err: (line) => errors.push(line) };
+    const code = await main(["cloud-intake", "--snapshot", path], options);
+    check("cloud intake works from a snapshot when the mainline ref is missing and reports the skipped check",
+      code === 0 && output[0]?.mainlineCheck === "skipped" && output[0]?.candidates.length === 1
+      && output[0]?.offers.length === 0);
+    output.length = 0;
+    const compatible = await main(["cloud-intake", "--snapshot", path, "--handoffs", join(dir, "untrusted.json")], options);
+    check("legacy --handoffs remains accepted without trusting a caller-supplied handoff file",
+      compatible === 0 && output[0]?.offers.length === 0 && output[0]?.mainlineCheck === "skipped");
+    output.length = 0;
+    const snapshotOnly = await main(["cloud-intake", "--snapshot", path], { ...options, forge: undefined });
+    check("snapshot-only intake keeps unverified claims held without a live forge",
+      snapshotOnly === 0 && output[0]?.claimStatus === "unverified"
+      && output[0]?.candidates[0]?.state === "held" && output[0]?.offers.length === 0);
+    rmSync(dir, { recursive: true, force: true });
   }
   {
     const project = { id: 101, url: "https://gitlab.com/review-fixtures/ops/hub" };
@@ -1578,20 +1627,21 @@ function selfTest() {
 function arg(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
 const num = (v) => (v === undefined ? null : Number(v));
 
-async function main(argv) {
-  if (argv.includes("--self-test")) return selfTest() ? 0 : 1;
+export async function main(argv, { forge, readIssue = () => null, readMainline = gitMainline, load = loadTasks,
+  out = console.log, err = console.error } = {}) {
+  if (argv.includes("--self-test")) return await selfTest() ? 0 : 1;
   const cmd = argv[0] ?? "list";
   const lane = arg(argv, "--lane");
   if (cmd === "cloud-intake" || cmd === "gitlab-intake") {
-    if (argv.includes("--handoffs")) { console.error("work-queue: --handoffs was removed; handoffs are read only from the committed mainline tree"); return 2; }
+    // Legacy --handoffs remains a no-op. Only committed mainline can supply a handoff.
     const path = arg(argv, "--snapshot");
     if (!path || path.startsWith("--")) {
-      console.error(`work-queue: ${cmd} needs --snapshot <open-issues.json>`);
+      err(`work-queue: ${cmd} needs --snapshot <open-issues.json>`);
       return 2;
     }
     let snapshot;
     try { snapshot = JSON.parse(readFileSync(path, "utf8")); }
-    catch { console.error("work-queue: could not read the issue snapshot as JSON"); return 2; }
+    catch { err("work-queue: could not read the issue snapshot as JSON"); return 2; }
     const projectId = arg(argv, "--project-id");
     const result = cmd === "gitlab-intake"
       ? inspectGitLabIssueIntake(snapshot, {
@@ -1599,11 +1649,12 @@ async function main(argv) {
         url: arg(argv, "--project-url"),
       })
       : (() => {
-        const reader = gitMainline();
-        if (reader.tip === null) return { ok: false, why: `cannot read ${MAINLINE_REF}; run: git fetch origin ${BASE}` };
-        return inspectCloudIssueIntake(snapshot, ghForge, Date.now(), handoffSource(reader));
+        const reader = readMainline();
+        if (reader.tip === null) return { ...inspectCloudIssueIntake(snapshot, forge ?? null), mainlineCheck: "skipped",
+          mainlineCheckReason: `${MAINLINE_REF} is missing; handoff verification was skipped` };
+        return inspectCloudIssueIntake(snapshot, forge ?? null, Date.now(), handoffSource(reader));
       })();
-    console.log(JSON.stringify(result, null, 2));
+    out(JSON.stringify(result, null, 2));
     return result.ok ? 0 : 1;
   }
   if (cmd === "move") {
@@ -1618,9 +1669,18 @@ async function main(argv) {
     const r = review({ lane, taskId: arg(argv, "--task"), pr: num(arg(argv, "--pr")), headSha: arg(argv, "--head") ?? null });
     console.log(JSON.stringify(r)); return r.ok ? 0 : 3;
   }
-  const tasks = await loadTasks();
+  const taskId = arg(argv, "--task") ?? null;
+  if (cmd === "claim" && taskId?.startsWith("issue:")) {
+    let issue = null, source;
+    try { source = handoffSource(readMainline()); } catch { source = undefined; }
+    try { issue = await readIssue(Number(taskId.slice(6))); } catch { /* unreadable issue is refused below */ }
+    const r = claimCloudIssue({ taskId, lane, issue, source, forge, model: arg(argv, "--model") ?? null, leaseMin: arg(argv, "--lease-min") });
+    out(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim, claimSha: r.claimSha, handoff: r.handoff } : r));
+    return r.ok ? 0 : 3;
+  }
+  const tasks = await load();
   if (cmd === "list") {
-    const q = readQueue(tasks, ghForge);
+    const q = readQueue(tasks, forge ?? ghForge);
     if (q === null) { console.error("work-queue: could not read the claims"); return 1; }
     if (argv.includes("--json")) { console.log(JSON.stringify(q, null, 2)); return 0; }
     for (const t of q) console.log(`${t.held ? "held(unreadable)" : t.claim ? `${t.claim.state}@${t.claim.lane}${t.stale ? " (STALE: held; only the holder's release frees it)" : ""}` : "free"}\t${t.priority}\t${t.id}\t${t.title ?? ""}`);
@@ -1628,8 +1688,8 @@ async function main(argv) {
     return 0;
   }
   if (cmd === "claim") {
-    const r = claim({ tasks, lane, taskId: arg(argv, "--task") ?? null, model: arg(argv, "--model") ?? null, leaseMin: arg(argv, "--lease-min") });
-    console.log(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim, claimSha: r.claimSha } : r));
+    const r = claim({ tasks, lane, taskId: arg(argv, "--task") ?? null, model: arg(argv, "--model") ?? null, leaseMin: arg(argv, "--lease-min"), forge: forge ?? ghForge });
+    out(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim, claimSha: r.claimSha } : r));
     return r.ok ? 0 : 3;
   }
   console.error("use: list | cloud-intake | gitlab-intake | claim | move | review | --self-test");

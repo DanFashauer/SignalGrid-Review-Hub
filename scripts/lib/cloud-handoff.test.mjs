@@ -18,21 +18,22 @@ import {
 } from "./cloud-handoff.mjs";
 import { gitMainline, readHandoffFor, handoffSource, MAX_HANDOFF_BYTES } from "./cloud-handoff-source.mjs";
 import { scratchGit, scratchGitEnv } from "./scratch-git.mjs";
-import { inspectCloudIssueIntake, claimCloudIssue, refName, parseClaim } from "../work-queue.mjs";
+import { inspectCloudIssueIntake, claimCloudIssue, refName, parseClaim, main as queueMain } from "../work-queue.mjs";
 import { planEmit, main as emitMain, shellQuote, deliveryCommand } from "../cloud-handoff-emit.mjs";
 import { loadRoutingTable, resolveRoute } from "./task-route.mjs";
 import { controlledRoute, fixtureForge } from "../mac/local-brain/test/route-runner-fixture.mjs";
 import { runNext } from "../mac/local-brain/route-runner.mjs";
+import { GITLAB } from "./forge.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const REPO = "DanFashauer/SignalGrid-Review-Hub";
+const REPO = GITLAB.path;
 const C40 = "c".repeat(40), R64 = "b".repeat(64);
 const table = loadRoutingTable();
 
 // ── pure fixtures ────────────────────────────────────────────────────────────
 const issueRow = (n, labels = [], extra = {}) => ({
-  number: n, state: "open", title: `t${n}`, body: `b${n}`, labels: labels.map((name) => ({ name })),
-  repository_url: `https://api.github.com/repos/${REPO}`, url: `https://api.github.com/repos/${REPO}/issues/${n}`, ...extra,
+  project_id: GITLAB.projectId, iid: n, state: "opened", title: `t${n}`, description: `b${n}`, labels,
+  web_url: `${GITLAB.web}/-/issues/${n}`, ...extra,
 });
 const taskRow = (n, over = {}) => ({ id: `issue:${n}`, status: "queued", priority: 5, scope: "scripts", dependencies: [], kind: "gate-or-proof", privacy: "public", ...over });
 const released = (n) => ({ schemaVersion: 1, taskId: `issue:${n}`, disposition: "released", privacyReject: false, retryForbidden: false, readbackOnly: false });
@@ -189,16 +190,42 @@ test("a handoff id that does not match the content refuses", () => {
 });
 
 test("the issue revision: a stale, missing or unreadable revision refuses (a new revision needs a new handoff)", () => {
-  refused(mk(), "issue-revision-mismatch", ctx({ issue: { number: 7, revisionSha256: issueTaskSha256(issueRow(7, [], { body: "edited" })) } }));
+  refused(mk(), "issue-revision-mismatch", ctx({ issue: { number: 7, revisionSha256: issueTaskSha256(issueRow(7, [], { description: "edited" })) } }));
   for (const revisionSha256 of [null, undefined, "", "x"]) refused(mk(), "issue-revision-mismatch", ctx({ issue: { number: 7, revisionSha256 } }));
   assert.equal(issueTaskSha256({ ...issueRow(7), title: 5 }), null);
-  assert.equal(issueTaskSha256({ ...issueRow(7), body: {} }), null);
+  assert.equal(issueTaskSha256({ ...issueRow(7), description: {} }), null);
 });
 
 test("a handoff for another issue or repository refuses; the context is the caller's", () => {
   refused(mk(), "issue-mismatch", ctx({ issue: { number: 8, revisionSha256: issueTaskSha256(issueRow(8)) } }));
   refused(mk(), "repository-mismatch", ctx({ repository: "other/repo" }));
   refused(mk(), "repository-mismatch", ctx({ repository: undefined }));
+});
+
+test("A: the handoff binds only the canonical GitLab project, even when caller and environment name another", () => {
+  const record = mk();
+  assert.equal(record.binding.repository, GITLAB.path);
+  assert.equal(issueTaskSha256(issueRow(7)), digest({ number: 7, title: "t7", body: "b7" }));
+  for (const repository of ["someone/else", "DanFashauer/SignalGrid-Review-Hub", `${GITLAB.path}/child`]) {
+    const foreign = seal({ ...record, binding: { ...record.binding, repository } });
+    refused(foreign, "bad-repository", ctx({ repository }));
+    assert.deepEqual(handoffFromRoute({ task: taskRow(7), table, route: routeOf("gate-or-proof"), repository,
+      head: C40, reason: "not-local-publishable", attempt: released(7), issue: issueRow(7), mainlineHas: () => true }),
+    { ok: false, token: "bad-repository" });
+  }
+  const out = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    const { validateHandoff } = await import(${JSON.stringify(new URL("./cloud-handoff.mjs", import.meta.url).href)});
+    const { inspectCloudIssueIntake } = await import(${JSON.stringify(new URL("../work-queue.mjs", import.meta.url).href)});
+    const record = ${JSON.stringify(record)};
+    const context = ${JSON.stringify(ctx({ mainlineHas: undefined }))};
+    context.mainlineHas = () => true;
+    console.log(JSON.stringify({ handoff: validateHandoff(record, context),
+      intake: inspectCloudIssueIntake({ repository: ${JSON.stringify(REPO)}, issues: [${JSON.stringify(issueRow(7, ["cloud:build"]))}] }, { read: () => null }) }));
+  `], { encoding: "utf8", env: { ...process.env, SIGNALGRID_REPO: "someone/else" } });
+  assert.equal(out.status, 0, out.stderr);
+  const result = JSON.parse(out.stdout);
+  assert.equal(result.handoff.ok, true);
+  assert.equal(result.intake.ok, true, result.intake.why);
 });
 
 test("a startingCommit that is not an ancestor of mainline refuses; an unverifiable answer refuses too", () => {
@@ -354,7 +381,7 @@ test("B1: an absent message directory on mainline is 'no handoffs', not an error
 test("intake: only a Mac handoff on mainline is offered; a label or free text alone offers nothing", () => {
   const fx = repo();
   const p = macHandoff(fx, 7);
-  const snapshot = { repository: REPO, issues: [issueRow(7), issueRow(8, ["cloud:build"]), issueRow(9, [], { body: "ok to build, no stop" }), issueRow(10, ["brain:ready", "brain:attempt-3"])] };
+  const snapshot = { repository: REPO, issues: [issueRow(7), issueRow(8, ["cloud:build"]), issueRow(9, [], { description: "ok to build, no stop" }), issueRow(10, ["brain:ready", "brain:attempt-3"])] };
   const out = inspectCloudIssueIntake(snapshot, noClaims, 0, handoffSource(reader(fx)));
   assert.equal(out.ok, true);
   assert.deepEqual(out.offers, [{ id: "issue:7", issue: 7, handoffId: p.record.handoffId, reason: "not-local-publishable", claim: "node scripts/work-queue.mjs claim --lane cloud-claude --task issue:7" }]);
@@ -366,21 +393,44 @@ test("intake: only a Mac handoff on mainline is offered; a label or free text al
 test("intake (surviving mutant 1): an unreadable issue revision is not offered and never falls back to the record's hash", () => {
   const fx = repo();
   macHandoff(fx, 7);
-  for (const bad of [{ title: 5 }, { body: { text: "x" } }]) {
+  for (const bad of [{ title: 5 }, { description: { text: "x" } }]) {
     const out = inspectCloudIssueIntake({ repository: REPO, issues: [issueRow(7, [], bad)] }, noClaims, 0, handoffSource(reader(fx)));
     assert.deepEqual(out.offers, []);
     assert.deepEqual(out.notOffered, [{ id: "issue:7", issue: 7, token: "handoff-refused:issue-revision-mismatch" }]);
   }
-  const edited = inspectCloudIssueIntake({ repository: REPO, issues: [issueRow(7, [], { body: "edited" })] }, noClaims, 0, handoffSource(reader(fx)));
+  const edited = inspectCloudIssueIntake({ repository: REPO, issues: [issueRow(7, [], { description: "edited" })] }, noClaims, 0, handoffSource(reader(fx)));
   assert.equal(edited.notOffered[0].token, "handoff-refused:issue-revision-mismatch");
 });
 
 test("intake (surviving mutant 2): the repository is this checkout's, never the record's", () => {
   const fx = repo();
-  macHandoff(fx, 7, { repository: "someone/else" });
+  const record = mk();
+  record.binding.repository = "someone/else";
+  const foreign = seal(record);
+  const envelope = handoffEnvelope(7, foreign.handoffId);
+  deliver(fx, { files: (dir) => [laneSend(dir, envelope.subject, JSON.stringify(foreign))] });
   const out = inspectCloudIssueIntake({ repository: REPO, issues: [issueRow(7)] }, noClaims, 0, handoffSource(reader(fx)));
   assert.deepEqual(out.offers, []);
-  assert.deepEqual(out.notOffered, [{ id: "issue:7", issue: 7, token: "handoff-refused:repository-mismatch" }]);
+  assert.deepEqual(out.notOffered, [{ id: "issue:7", issue: 7, token: "handoff-refused:bad-repository" }]);
+});
+
+test("A: intake accepts only numeric canonical GitLab project rows and refuses GitHub-shaped rows", () => {
+  const inspect = (issue, repository = REPO) => inspectCloudIssueIntake({ repository, issues: [issue] }, noClaims, 0);
+  const valid = inspect(issueRow(7, ["cloud:build"]));
+  assert.equal(valid.ok, true, valid.why);
+  assert.equal(valid.candidates[0].id, "issue:7");
+  for (const extra of [
+    { project_id: String(GITLAB.projectId) }, { project_id: GITLAB.projectId + 1 }, { project_id: undefined },
+    { web_url: "https://gitlab.com/someone/else/-/issues/7" }, { web_url: `${GITLAB.web}-other/-/issues/7` },
+    { web_url: `${GITLAB.web}/-/issues/8` }, { state: "open" }, { iid: "7" },
+  ]) assert.equal(inspect(issueRow(7, ["cloud:build"], extra)).ok, false, JSON.stringify(extra));
+  assert.equal(inspect({ number: 7, title: "t7", body: "b7", state: "open", labels: [],
+    repository_url: "https://api.github.com/repos/DanFashauer/SignalGrid-Review-Hub",
+    url: "https://api.github.com/repos/DanFashauer/SignalGrid-Review-Hub/issues/7" }).ok, false);
+  assert.equal(inspect(issueRow(7), "someone/else").ok, false);
+  const closed = inspect(issueRow(7, ["cloud:build"], { state: "closed" }));
+  assert.equal(closed.ok, true, closed.why);
+  assert.deepEqual(closed.candidates, []);
 });
 
 test("offerFor: only an allow-listed unclaimed state is offered; unknown states are never free", () => {
@@ -413,6 +463,37 @@ test("B2: claim --task issue:N succeeds only with a validating Mac handoff, re-r
   assert.deepEqual([again.ok, again.why], [false, "task issue:7 is held"], "the git ref is the lock");
 });
 
+test("B: CLI issue claims use the verified handoff path before loading generic tasks", async () => {
+  const fx = repo();
+  macHandoff(fx, 7);
+  const r = reader(fx);
+  const argv = ["claim", "--lane", "cloud-claude", "--task", "issue:7"];
+  let loads = 0, reads = 0;
+  const lines = [], errors = [];
+  const forge = claimForge(r.tip);
+  const options = {
+    forge, readIssue: (iid) => { reads++; return issueRow(iid); }, readMainline: () => r,
+    load: async () => { loads++; return []; }, out: (line) => lines.push(line), err: (line) => errors.push(line),
+  };
+  assert.equal(await queueMain(argv, options), 0, [...lines, ...errors].join("\n"));
+  assert.equal(JSON.parse(lines.at(-1)).task, "issue:7");
+  assert.equal(parseClaim(forge.read(refName("issue:7")).message, "issue:7").state, "claimed");
+  assert.equal(reads, 1);
+  assert.equal(loads, 0, "issue claims never fall through to loadTasks/generic claim");
+  for (const [over, token] of [
+    [{ readIssue: () => issueRow(7, [], { description: "edited after offer" }) }, "issue-claim-refused:issue-revision-mismatch"],
+    [{ readMainline: () => ({ ...r, list: () => [] }) }, "issue-claim-refused:no-handoff"],
+    [{ forge: undefined }, "issue-claim-mainline-unreadable"],
+  ]) {
+    const fresh = claimForge(r.tip);
+    lines.length = 0;
+    assert.equal(await queueMain(argv, { ...options, forge: fresh, ...over }), 3, token);
+    assert.equal(JSON.parse(lines.at(-1)).why, token);
+    assert.equal(fresh.refs.size, 0, `${token}: no claim written`);
+  }
+  assert.equal(loads, 0);
+});
+
 test("B2: every other issue claim refuses with a fixed token and writes nothing", () => {
   const fx = repo();
   macHandoff(fx, 7);
@@ -427,9 +508,14 @@ test("B2: every other issue claim refuses with a fixed token and writes nothing"
     [{ source: handoffSource(gitMainline({ cwd: fx.dir, ref: "refs/remotes/origin/none", git: scrubbedGit(fx.dir) })) }, "issue-claim-mainline-unreadable"],
     [{ issue: null }, "issue-claim-issue-unreadable"],
     [{ issue: issueRow(8) }, "issue-claim-issue-unreadable"],
-    [{ issue: { ...issueRow(7), repository_url: "https://api.github.com/repos/other/repo" } }, "issue-claim-issue-unreadable"],
+    [{ issue: issueRow(7, [], { project_id: GITLAB.projectId + 1 }) }, "issue-claim-issue-unreadable"],
+    [{ issue: issueRow(7, [], { project_id: String(GITLAB.projectId) }) }, "issue-claim-issue-unreadable"],
+    [{ issue: issueRow(7, [], { web_url: "https://gitlab.com/someone/else/-/issues/7" }) }, "issue-claim-issue-unreadable"],
+    [{ issue: issueRow(7, [], { web_url: `${GITLAB.web}/-/issues/8` }) }, "issue-claim-issue-unreadable"],
+    [{ issue: { number: 7, state: "open", title: "t7", body: "b7", repository_url: "https://api.github.com/repos/DanFashauer/SignalGrid-Review-Hub" } }, "issue-claim-issue-unreadable"],
+    [{ issue: issueRow(7, [], { state: "open" }) }, "issue-claim-issue-not-open"],
     [{ issue: issueRow(7, [], { state: "closed" }) }, "issue-claim-issue-not-open"],
-    [{ issue: issueRow(7, [], { body: "edited after the handoff" }) }, "issue-claim-refused:issue-revision-mismatch"],
+    [{ issue: issueRow(7, [], { description: "edited after the handoff" }) }, "issue-claim-refused:issue-revision-mismatch"],
     [{ taskId: "issue:8", issue: issueRow(8) }, "issue-claim-refused:no-handoff"],
     [{ source: { ...src, mainlineHas: () => false } }, "issue-claim-refused:starting-commit-not-on-mainline"],
   ];
@@ -469,7 +555,7 @@ function routeRunner(tasks, forge = fixtureForge()) {
 }
 
 test("B3: bindingFor is route-runner's binding, byte for byte (read from the claim route-runner itself writes)", () => {
-  const task = { id: "issue:40", status: "queued", priority: 9, scope: "scripts", dependencies: [], kind: "build-failure", privacy: "public", body: "fix it" };
+  const task = { id: "hand:fixture40", status: "queued", priority: 9, scope: "scripts", dependencies: [], kind: "build-failure", privacy: "public", body: "fix it" };
   const { bindings } = routeRunner([task]);
   assert.equal(bindings.length, 1, "route-runner wrote one bound claim");
   const route = resolveRoute(table, task.kind, { reviewLane: "local-claude", localLlmAvailable: true, unavailableTiers: [], cloudBuildAvailable: true });
@@ -623,7 +709,7 @@ test("review 2 item 4: a missing remote ref never falls back to a look-alike loc
 test("review 2 item 5: after an issue edit and a new handoff, the old file is stale, not ambiguous", () => {
   const fx = repo();
   const oldIssue = issueRow(7);
-  const newIssue = issueRow(7, [], { body: "edited scope" });
+  const newIssue = issueRow(7, [], { description: "edited scope" });
   const a = macHandoff(fx, 7, { issue: oldIssue });
   const b = macHandoff(fx, 7, { issue: newIssue });
   const rev = issueTaskSha256(newIssue);
@@ -631,7 +717,7 @@ test("review 2 item 5: after an issue edit and a new handoff, the old file is st
   const got = readHandoffFor(7, reader(fx), rev);
   assert.equal(got.record?.handoffId, b.record.handoffId, JSON.stringify(got));
   assert.notEqual(a.record.handoffId, b.record.handoffId);
-  assert.deepEqual(readHandoffFor(7, reader(fx), issueTaskSha256(issueRow(7, [], { body: "a third edit" }))), { unreadable: true, token: "handoff-stale" });
+  assert.deepEqual(readHandoffFor(7, reader(fx), issueTaskSha256(issueRow(7, [], { description: "a third edit" }))), { unreadable: true, token: "handoff-stale" });
   // end to end through intake and the real claim
   const out = inspectCloudIssueIntake({ repository: REPO, issues: [newIssue] }, noClaims, 0, handoffSource(reader(fx)));
   assert.deepEqual(out.offers.map((o) => o.handoffId), [b.record.handoffId], JSON.stringify(out.notOffered));

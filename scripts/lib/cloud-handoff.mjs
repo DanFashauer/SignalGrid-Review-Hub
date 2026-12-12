@@ -21,6 +21,7 @@
 // variation-selector and tag code points are refused in any input and escaped in any output).
 import { createHash } from "node:crypto";
 import { types } from "node:util";
+import { GITLAB } from "./forge.mjs";
 
 export const SCHEMA_VERSION = 2;
 /** The closed vocabulary for why the brain handed the task up. Nothing outside it is a reason. */
@@ -41,7 +42,6 @@ export const digest = (value) => createHash("sha256").update(JSON.stringify(valu
 
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
-const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 // Six digits at most: the lane-message id the handoff travels under is slugged to 48 characters.
 const TASK_ID = /^issue:([1-9][0-9]{0,5})$/;
 const SESSION = /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]{1,64}$/;
@@ -135,14 +135,14 @@ export function handoffIdOf({ binding, task, issueRevisionSha256, reason, origin
 }
 
 /**
- * The digest of a public issue's revision: number, title and body. A handoff whose issueRevisionSha256 differs
- * from the issue's CURRENT revision is stale and refuses. null when the issue is not readable as one (an
- * unreadable revision is never "matches").
+ * The digest of a public GitLab issue's revision: iid and description use the binding's existing number/body
+ * keys. A handoff whose issueRevisionSha256 differs from the issue's CURRENT revision is stale and refuses.
+ * null when the issue is not readable as one (an unreadable revision is never "matches").
  */
 export function issueTaskSha256(issue) {
-  if (!isPlain(issue) || !posInt(issue.number) || !isStr(issue.title)) return null;
-  if (issue.body !== null && issue.body !== undefined && !isStr(issue.body)) return null;
-  return digest({ number: issue.number, title: issue.title, body: issue.body ?? "" });
+  if (!isPlain(issue) || !posInt(issue.iid) || !isStr(issue.title)) return null;
+  if (issue.description !== null && issue.description !== undefined && !isStr(issue.description)) return null;
+  return digest({ number: issue.iid, title: issue.title, body: issue.description ?? "" });
 }
 
 const refuse = (token) => ({ ok: false, token });
@@ -185,7 +185,7 @@ function validateUnsafe(record, ctx) {
   if (aKeys.some((k) => !ATTEMPT_KEYS.includes(k))) return refuse("extra-field");
   if (!same(aKeys, ATTEMPT_KEYS)) return refuse("missing-field");
 
-  if (!isStr(binding.repository) || !REPO.test(binding.repository)) return refuse("bad-repository");
+  if (binding.repository !== GITLAB.path) return refuse("bad-repository");
   const taskMatch = isStr(binding.taskId) ? TASK_ID.exec(binding.taskId) : null;
   if (!taskMatch) return refuse("bad-task-id");
   if (!hex64(binding.taskSha256)) return refuse("bad-task-sha256");
@@ -269,7 +269,7 @@ export function handoffFromRoute({ task, table, route, repository, head, reason,
     const m = isStr(taskId) ? TASK_ID.exec(taskId) : null;
     if (!m) return refuse("bad-task-id");
     const number = Number(m[1]);
-    if (!isPlain(issue) || issue.number !== number) return refuse("issue-mismatch");
+    if (!isPlain(issue) || issue.iid !== number) return refuse("issue-mismatch");
     const issueRevisionSha256 = issueTaskSha256(issue);
     if (issueRevisionSha256 === null) return refuse("issue-unreadable");
     const binding = bindingFor({ repository, task, head, table, route });

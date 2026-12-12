@@ -48,15 +48,9 @@ const OBSERVATION_CAUSE = Object.freeze({
   spend_control_reached: "usage_limit",
 });
 
-// A failure text an executor wrapper relays from its provider CLI. Host trouble is deliberately NOT read
-// from free text: "out of memory" in a model's answer may describe the code under test, so host_unhealthy
-// comes only from the host verdict or an executor's structured `unavailable` field.
-const TEXT_PATTERNS = [
-  ["usage_limit", /\b(usage limit|weekly limit|limit reached|reached your [a-z0-9 .-]*limit|quota exceeded|out of (usage|credits))\b/i],
-  ["rate_limit", /\b(429|rate[ -]?limit(ed)?|too many requests|overloaded)\b/i],
-  ["provider_unreachable", /\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|503 service unavailable|502 bad gateway|network (is )?unreachable|could not connect)\b/i],
-];
-const UNREACHABLE_SPAWN = new Set(["ETIMEDOUT", "ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);
+// Availability comes only from structured signals, never model-written failure text: that text may
+// describe the code under test. A spawn timeout does not prove that the provider was unreachable.
+const UNREACHABLE_SPAWN = new Set(["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);
 
 /** The cause behind a refused admission observation, from its reason code alone. */
 export function causeFromObservation(observation) {
@@ -70,14 +64,13 @@ export function causeFromObservation(observation) {
  * `problem` is the runner's receipt check; a receipt problem on an answer that claimed success is a work failure.
  */
 export function causeFromRun({ result, problem, terminal } = {}) {
+  const spawn = terminal && typeof terminal === "object" ? terminal.spawnError : null;
+  if (spawn === "ETIMEDOUT") return { cause: "work_failure", evidence: "executor spawn timed out" };
   const ok = result && typeof result === "object" && !Array.isArray(result) ? result.ok : undefined;
   if (ok === false) {
     const declared = result.unavailable;
     if (typeof declared === "string" && FAILOVER_CAUSES.includes(declared)) return { cause: declared, evidence: `executor declared unavailable: ${declared}` };
-    const why = typeof result.why === "string" ? result.why : "";
-    for (const [cause, pattern] of TEXT_PATTERNS) if (pattern.test(why)) return { cause, evidence: `executor failure text matched the ${cause} pattern` };
   }
-  const spawn = terminal && typeof terminal === "object" ? terminal.spawnError : null;
   if (typeof spawn === "string" && UNREACHABLE_SPAWN.has(spawn)) return { cause: "provider_unreachable", evidence: `executor spawn error ${spawn}` };
   if (ok === true && typeof problem === "string" && problem) return { cause: "work_failure", evidence: "the answer failed a route check" };
   if (ok !== false && ok !== true && typeof problem === "string" && problem && terminal?.status === 0) return { cause: "work_failure", evidence: "malformed answer" };
@@ -107,7 +100,16 @@ export function diagnosis({ unit, lane, provider = null, cause, evidence, atMs =
   return { id: digest(body), ...body };
 }
 
-export const failsOver = (d) => Boolean(d) && FAILOVER_CAUSES.includes(d.cause);
+export function failsOver(d) {
+  if (!d || !FAILOVER_CAUSES.includes(d.cause)) return false;
+  if (Object.hasOwn(LANE_PROVIDER, d.lane)) return true;
+  // The runner does not pass submission state into a diagnosis. Only its refused admission proves a
+  // remote unit has not started here. A remote executor result may follow a branch push or MR creation,
+  // even with a closed terminal: hold it rather than re-issuing it. These exact phrases are generated
+  // from structured admission reason codes above; executor text is never used as evidence.
+  return ["cloud-build", "cloud-final", CLOUD_REVIEW_LANE].includes(d.lane)
+    && Object.entries(OBSERVATION_CAUSE).some(([code, cause]) => d.cause === cause && d.evidence === `admission observation ${code}`);
+}
 
 /** A diagnosis as stored in a claim: exact keys, a recomputable id. */
 export function validDiagnosis(d) {
@@ -217,7 +219,7 @@ export function coordinatorWatchdog({ heartbeats, nowMs, maxAgeMs = 45 * 60 * 10
   const own = heartbeats.filter((hb) => hb && hb.name === coordinator && !isStatusScriptTick(hb));
   if (own.some((hb) => hb.unreadable === true)) return out(false, "unknown", `the ${coordinator} heartbeat is unreadable`, { statusScriptAt });
   if (own.length === 0) {
-    return out(false, "coordinator_stale", `no ${coordinator} session heartbeat${statusScriptAt ? " (only the zero-token status script is ticking)" : ""}`, { statusScriptAt });
+    return out(false, "unknown", `no ${coordinator} session heartbeat${statusScriptAt ? " (only the zero-token status script is ticking)" : ""}`, { statusScriptAt });
   }
   const at = own.map((hb) => parseHeartbeatAt(hb.at));
   if (at.some((ms) => ms === null)) return out(false, "unknown", `the ${coordinator} heartbeat has no readable time`, { statusScriptAt });

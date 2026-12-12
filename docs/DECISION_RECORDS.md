@@ -4625,6 +4625,23 @@ Closes-retirement-audit: nightly-build-agent
 
 **Reversal.** The owner reverses this by saying so: set `failover: false` in the caller (or pass `--no-failover`), strike this record with the date, and the runner returns to stopping every executor failure with a HAND. The watchdog and the diagnosis text may stay, since they only report.
 
+## DR-073 — No AI model ever makes or shapes a SignalGrid decision; the whole decision path stays rules-based (owner-directed 2026-12-11)
+
+**Status: owner-directed 2026-12-11; takes effect when the owner merges the merge request that carries it.**
+
+**The owner's words (2026-12-11).** Asked "The gate stays rules-based, with no AI in its decisions. Want me to write that down as a firm rule on this page?", Dan answered: "Yes, write that rule down and build the page."
+
+**The question.** DR-029 and DR-047 rule 7 already bar a model, router or gateway from the decision path, and `scripts/check-decision-path-purity.mjs` fenced two trees (`lib/signalgrid-core/src`, `lib/signalgrid-simulator/src`). Is that a tooling boundary, or a product rule, and does it cover every tree that decides?
+
+**Decision.**
+1. **It is a product rule.** No machine-learning or generative model may produce, score, rank, explain into, or tie-break an allow / step_up / restrict / deny verdict, an approval, or a policy that produces one. The same evidence yields the same verdict on every machine (golden rule 2). Models stay welcome everywhere else: the agent lanes that build SignalGrid, research, docs and the brain.
+2. **Every deciding tree is fenced.** The purity gate now scans `lib/dual-control/src`, `lib/pim-activation/src`, `lib/posture-composition/src`, `lib/facility-trust-graph/src`, `lib/work-context/src` and `lib/app-workflows/src` as well as the core and simulator: 63 files, no network, no subprocess, no inference client (measured 2026-12-11). A new tree that returns a verdict joins `DECISION_PATH_ROOTS` in the same change that creates it.
+3. **Regulatory consequence, stated without overclaiming.** Because the verdict is rules-based, the product's own regulatory surface is privacy, sector and cyber law (GDPR-style presence data, HIPAA in hospitals, NIS2-style critical sites), not AI-specific law. The AI agents that build SignalGrid are where AI governance applies. `docs/AI_GOVERNANCE_MAP.md` holds both halves. This is a design position, not legal advice and not a compliance claim.
+
+**Evidence read.** DR-029 section 5; DR-047 rule 7; `scripts/check-decision-path-purity.mjs` and its self-test (8/8); a source search of the six added trees for `fetch(`, `child_process` and model SDK imports (none).
+
+**Reversal.** Only the owner reverses this, by a later decision record that names the model, the tree and the evidence that determinism and fail-closed still hold. Removing a root from `DECISION_PATH_ROOTS` without that record is a violation, not a reversal.
+
 ## DR-075 — An unverified labor-plane reading steps up; "no labor source" is a declaration, never silence (owner-approved 2026-12-11, GitLab #295)
 
 **This changes decision outcomes: a shift-context reading that is absent, unreadable, unverified or past its freshness limit now steps up where it used to allow. It only tightens answers. The owner approved this decision-path change on 2026-12-11 (GitLab #295); it takes effect when he merges the merge request that carries it.**

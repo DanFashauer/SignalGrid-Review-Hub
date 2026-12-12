@@ -4,26 +4,51 @@ SignalGrid Review Hub has its own repository-native CI because it is the public 
 
 ## Review Hub CI
 
-The `Review Hub CI` workflow runs on pull requests, pushes to `SignalGrid_Alpha`,
-and manual workflow dispatch. **This page deliberately does not enumerate its
-commands** — an eight-command list written here in July described 5% of the CI
-that exists by August, and read as current the whole time. The workflow file is
-the truth; what this page owes you is the shape:
+**CI is `.gitlab-ci.yml`.** It runs on merge requests (and on a manual `web`
+pipeline), and on the protected `SignalGrid_Alpha` schedule for the mutation
+sweep. Jobs run on the SignalGrid Mac project runner (tag `mac-vm`), each inside
+an amd64 Linux VM, and only while the second brain is idle. GitLab counts that
+wait against each job's `timeout`, which is why the limits are 80 and 95 minutes.
+**This page deliberately does not enumerate every command** — an eight-command
+list written here in July described 5% of the CI that exists by August, and read
+as current the whole time. The file is the truth; what this page owes you is the
+shape:
 
-- **Six jobs in `review-hub-ci.yml`**: `validation` (the full gate lane —
-  typecheck, build, every registered preflight gate and `proof:*` script),
-  `breadth` (the deferred connector families and doctrine proofs),
-  `docs-sanity`, `durable-persistence` (the Postgres-backed gates),
-  `podman-stack` and `deploy-stack` (the compose smokes).
-- **Seventeen workflow files total** — the Apple lane, Android, supply-chain
-  (SBOM + image evidence + keyless signing), CodeQL, scheduled verification,
-  raised hands (`raised-hands.yml`, hourly: the owner's one issue of everything stuck — 2026-09-23),
-  windows desktop, the self-hosted Mac runner (`mac-runner-harness.yml` on
-  demand, `mac-runner-auto.yml` on every non-draft PR and nightly — 2026-09-10; drafts do not use macOS runners, mark the PR ready to run them, and the aggregate fails a draft with "draft: Mac check not run" so it never reads Mac-green), and the rest.
+- **Four jobs in `.gitlab-ci.yml`:**
+  - `review-hub-smoke` runs the narrow self-tests and unit tests that guard the
+    GitLab queue and review code paths.
+  - `review-hub-validation` is the full lane on an MR: typecheck, build, the three
+    Review Hub proofs and `pnpm run verify:breadth`.
+  - `review-hub-preflight-self-tests` runs every `preflight --self-test` step
+    through `scripts/run-preflight-self-tests.mjs`.
+  - `Daily mutation sweep` runs `scripts/mutation-guard.mjs` in four shards. It is
+    scheduled, not an MR job.
+- **Not covered yet.** Only those four jobs exist on GitLab. The Apple, Android,
+  desktop, firmware, supply-chain and CodeQL lanes below have no GitLab job. Porting
+  them is #167 G4, and the `.github/workflows` files stay in the tree until then
+  so the coverage is not lost.
+- **`review-hub-ci.yml` (not running since the GitHub suspension; porting tracked in
+  #167 G4)** was the old `Review Hub CI` workflow. It ran on pull requests, pushes to
+  `SignalGrid_Alpha` and manual dispatch, with six jobs: `validation` (the full gate
+  lane — typecheck, build, every registered preflight gate and `proof:*` script),
+  `breadth` (the deferred connector families and doctrine proofs), `docs-sanity`,
+  `durable-persistence` (the Postgres-backed gates), `podman-stack` and `deploy-stack`
+  (the compose smokes). `mac-runner-auto.yml` ran the Mac checks on every non-draft PR
+  and nightly; `mac-runner-harness.yml` ran on demand. `raised-hands.yml` ran hourly
+  and kept the owner's one issue of everything stuck.
+- **Seventeen workflow files total** are still tracked under `.github/workflows`:
+  `review-hub-ci.yml`, the Apple lane (`ios-ci.yml`), Android, supply-chain
+  (SBOM + image evidence + keyless signing), CodeQL, scheduled verification, raised
+  hands (`raised-hands.yml`), windows desktop, firmware, the self-hosted Mac runner
+  (`mac-runner-harness.yml`, `mac-runner-auto.yml`), and the rest. **None of them
+  runs: not running since the GitHub suspension; porting tracked in #167 G4.** Read
+  their descriptions on this page as the specification the GitLab port has to meet,
+  not as current CI.
 - **The guarantee that keeps this page honest**:
-  `scripts/check-preflight-ci-parity.mjs` fails CI when any gate registered in
-  `scripts/preflight.mjs` is not wired into a workflow — so "the gate exists"
-  and "CI runs it" cannot drift apart silently. The live gate count is the
+  `scripts/check-preflight-ci-parity.mjs` is meant to fail CI when a gate registered
+  in `scripts/preflight.mjs` is not wired into CI. It still reads
+  `.github/workflows`, so until #167 G4 and #38 retarget it at `.gitlab-ci.yml`, a
+  green result does not show that GitLab runs the gate. The live gate count is the
   parity checker's own output on every run — **read it there**. A figure used to
   sit in this parenthesis; it was 48 short by 2026-09-02, in the one sentence on
   the page whose whole point is that derived numbers do not get copied.
@@ -32,7 +57,11 @@ The docs sanity job verifies that required public-review docs exist and checks f
 
 ## Apple lane — iOS, iPadOS and macOS
 
-`.github/workflows/ios-ci.yml` runs on `macos-latest` for any change under
+**Not running since the GitHub suspension; porting tracked in #167 G4.** The
+description below is what `.github/workflows/ios-ci.yml` did, and what the GitLab
+port must match.
+
+`.github/workflows/ios-ci.yml` ran on `macos-latest` for any change under
 `native/ios/**` (and for changes to the workflow itself). It carries four jobs:
 
 | Job | What it proves |
@@ -102,6 +131,8 @@ on-device enforcement. See `docs/MAC_LANE.md` for that boundary.
 
 ## Desktop lane — Windows and Linux
 
+**Not running since the GitHub suspension; porting tracked in #167 G4.**
+
 `.github/workflows/desktop.yml` builds and tests `native/desktop/core` — the Assist
 gate client for the desktop shell — on **both `ubuntu-latest` and `windows-latest`**,
 with `fail-fast: false` so a green Linux cannot hide a red Windows.
@@ -136,8 +167,8 @@ console — exactly as `docs/APP_SUITE_MATRIX.md` says.
 
 **The icons are source.** `native/desktop/app/icons/generate-icons.mjs` encodes them as
 a plain-text grid and emits deterministic PNG and ICO bytes; CI asserts the committed
-files still match. Same reasoning `.github/workflows/android.yml` gives for having no
-Gradle wrapper jar: a public repository should not carry a binary no reviewer reads and
+files still match. Same reasoning `.github/workflows/android.yml` (not running since the GitHub
+suspension; porting tracked in #167 G4) gives for having no Gradle wrapper jar: a public repository should not carry a binary no reviewer reads and
 no gate inspects.
 
 ## One set of Assist cases, three clients
@@ -291,7 +322,7 @@ by name until it lands, when `SWIFT_TWIN_REQUIRED` flips in the same change.
 
 ## Required local checks
 
-Before opening or updating a pull request, run **one command** from the repository root:
+Before opening or updating a merge request, run **one command** from the repository root:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -651,14 +682,12 @@ proof and reachable by nothing.
 
 ## Branch protection
 
-After the workflow is available on GitHub, branch protection should eventually require `Review Hub CI` before merge. Recommended settings for `SignalGrid_Alpha`:
-
-- Require status checks before merging.
-- Require `Review Hub CI`.
-- Require conversation resolution before merging.
-- Require the branch to be up to date before merging.
-
-This keeps Review Hub independent from `/DEV` and makes the public validation surface self-protecting.
+`SignalGrid_Alpha` is a protected GitLab branch. Changes reach it only through a merge
+request: open it with git push options (see "Merge requests" in `AGENTS.md`), and the
+Mac merge queue lands one MR at a time, only on a green pipeline for the reviewed head.
+Branch protection and the merge settings are the owner's account settings; a lane does
+not change them. Do not read the recommended GitHub settings from earlier versions of
+this page as current: `Review Hub CI` as a GitHub required check does not apply: GitHub is a one-way mirror of GitLab, read-only for agents.
 
 ## The two verification layers added with the zero-cost test wave
 

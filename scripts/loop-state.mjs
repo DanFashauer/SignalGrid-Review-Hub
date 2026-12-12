@@ -30,7 +30,7 @@ import { deflateSync } from "node:zlib";
 const fsUnlink = unlinkSync, fsRm = rmSync, fsRename = renameSync;
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const HUB = "https://github.com/DanFashauer/SignalGrid-Review-Hub.git";
+const HUB = "https://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git";
 
 const G = "\x1b[32m", R = "\x1b[31m", Y = "\x1b[33m", B = "\x1b[1m", D = "\x1b[2m", X = "\x1b[0m";
 const rows = [];
@@ -3196,12 +3196,12 @@ function selfTest() {
     const lsRedirected = { problem: hubUrlProblem(lsx.w), row: originRow(lsx.w) };
     check("a url.<mirror>.insteadOf for the Hub URL is a failing Hub-URL problem and a failing origin row that name the mirror, where an unrewritten repository has neither (R8-ls-url)",
       lsPlain.problem === "" && lsPlain.row.state === "ok" && lsRedirected.problem.includes("rewrites the Hub URL") && lsRedirected.problem.includes(lsMirror) &&
-      lsRedirected.row.state === "fail" && lsRedirected.row.detail.includes(lsMirror) && /remote\.origin\.url is https:\/\/github\.com\/.*rewritten by url\.<base>\.insteadOf/.test(lsRedirected.row.detail));
+      lsRedirected.row.state === "fail" && lsRedirected.row.detail.includes(lsMirror) && /remote\.origin\.url is https:\/\/gitlab\.com\/.*rewritten by url\.<base>\.insteadOf/.test(lsRedirected.row.detail));
     const lsv = mkFx("r8ls2"), lsVariant = (url, extra = []) => { lsv.f("config", "remote.origin.url", url); for (const [k, v] of extra) lsv.f("config", k, v); const r = originRow(lsv.w).state; for (const [k] of extra) lsv.f("config", "--unset", k); return r; };
     check("the origin row is an exact test: every spelling of the Hub passes, and a mirror path, another host, a longer repository name or the Hub's name inside another URL fails (R8-ls-origin)",
-      ["https://github.com/DanFashauer/SignalGrid-Review-Hub.git", "https://github.com/DanFashauer/SignalGrid-Review-Hub", "https://github.com/danfashauer/signalgrid-review-hub/", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git", "ssh://git@github.com/DanFashauer/SignalGrid-Review-Hub.git"].every((u) => lsVariant(u) === "ok") &&
-      [`${lsMirror}/DanFashauer/SignalGrid-Review-Hub.git`, "https://example.org/DanFashauer/SignalGrid-Review-Hub.git", "https://github.com/DanFashauer/SignalGrid-Review-Hub-fork.git", "https://github.com/evil/DanFashauer/SignalGrid-Review-Hub.git"].every((u) => lsVariant(u) === "fail") &&
-      lsVariant("https://github.com/DanFashauer/SignalGrid-Review-Hub.git", [["remote.origin.pushurl", lsMirror]]) === "fail");
+      ["https://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git", "https://gitlab.com/DanFashauer/SignalGrid-Review-Hub", "https://gitlab.com/danfashauer/signalgrid-review-hub/", "git@gitlab.com:DanFashauer/SignalGrid-Review-Hub.git", "ssh://git@gitlab.com/DanFashauer/SignalGrid-Review-Hub.git"].every((u) => lsVariant(u) === "ok") &&
+      [`${lsMirror}/DanFashauer/SignalGrid-Review-Hub.git`, "https://example.org/DanFashauer/SignalGrid-Review-Hub.git", "https://gitlab.com/DanFashauer/SignalGrid-Review-Hub-fork.git", "https://gitlab.com/evil/DanFashauer/SignalGrid-Review-Hub.git"].every((u) => lsVariant(u) === "fail") &&
+      lsVariant("https://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git", [["remote.origin.pushurl", lsMirror]]) === "fail");
     // the whole script, end to end, in a copy of the fixture (the refuter's run: file protocol only, an unreachable proxy for anything else)
     mkdirSync(join(lsx.w, "scripts"), { recursive: true });
     writeFileSync(join(lsx.w, "scripts", "loop-state.mjs"), prodSrc);
@@ -3370,12 +3370,12 @@ function selfTest() {
       txSsl.problems.length === 2 && txSsl.problems.some((p) => /^http\.sslverify=false \(local \.git\/config\) turns TLS verification off$/.test(p)) && /http\.proxy/.test(inCleanEnv(() => hubUrlProblem(tx.w))));
     const txw = mkFx("r9txw"); txw.f("config", "extensions.worktreeConfig", "true"); txw.f("config", "--worktree", "http.proxy", "http://127.0.0.1:1");
     const txi = mkFx("r9txi"), txInc = cfgFile("r9-include.cfg", "[http]\n\tproxy = http://127.0.0.1:2\n"); txi.f("config", "include.path", txInc);
-    const txu = mkFx("r9txu"); txu.f("config", "url.git@github.com:.insteadOf", "https://github.com/"); // host-preserving, but a REPOSITORY chose it
+    const txu = mkFx("r9txu"); txu.f("config", "url.git@gitlab.com:.insteadOf", "https://gitlab.com/"); // host-preserving, but a REPOSITORY chose it
     const txg = mkFx("r9txg"); txg.f("config", "core.gitProxy", "/tmp/x-proxy"); txg.f("config", "http.postBuffer", "524288000");
     check("scope decides, not the file name: a worktree-scope http.proxy, a proxy pulled in by a local include.path, a repository-scope url.*.insteadOf (even host-preserving) and core.gitProxy are gated, and a harmless tuning key (http.postBuffer) is not (R9-tx-scope)",
       inCleanEnv(() => hubTransport(txw.w)).problems.some((p) => /^repository-scope http\.proxy=http:\/\/127\.0\.0\.1:1 \(worktree /.test(p)) &&
       inCleanEnv(() => hubTransport(txi.w)).problems.some((p) => p.includes("repository-scope http.proxy=http://127.0.0.1:2") && p.includes(txInc)) &&
-      inCleanEnv(() => hubTransport(txu.w)).problems.some((p) => /^repository-scope url\.git@github\.com:\.insteadof=https:\/\/github\.com\/ \(local /.test(p)) &&
+      inCleanEnv(() => hubTransport(txu.w)).problems.some((p) => /^repository-scope url\.git@gitlab\.com:\.insteadof=https:\/\/gitlab\.com\/ \(local /.test(p)) &&
       inCleanEnv(() => hubTransport(txg.w)).problems.length === 1 && /core\.gitproxy/.test(inCleanEnv(() => hubTransport(txg.w)).problems[0]));
     // the same keys below the environment's own boundary (the global file, the command line) are what the sandbox's proxy and CA ARE: reported, not gated
     const gProxy = cfgFile("r9-global-proxy.cfg", "[http]\n\tproxy = http://user:s3cret@proxy.invalid:3128\n\tsslVerify = true\n\tsslCAInfo = /etc/ssl/corp-ca.pem\n");
@@ -3384,29 +3384,29 @@ function selfTest() {
       gTrusted.problems.length === 0 && gTrusted.trusted.some((t) => t.includes("global") && t.includes("http.proxy=http://proxy.invalid:3128")) && gTrusted.trusted.some((t) => t.includes("http.sslcainfo=/etc/ssl/corp-ca.pem")) &&
       !JSON.stringify(gTrusted).includes("s3cret") && /^trusted, not verified: /.test(gTrusted.note));
     const gOff = inCleanEnv(() => hubTransport(txc.w), { GIT_CONFIG_GLOBAL: cfgFile("r9-global-ssl.cfg", "[http]\n\tsslVerify = false\n") });
-    const gOffUrl = inCleanEnv(() => hubTransport(txc.w), { GIT_CONFIG_GLOBAL: cfgFile("r9-global-url.cfg", "[http \"https://github.com/\"]\n\tsslVerify = off\n") });
+    const gOffUrl = inCleanEnv(() => hubTransport(txc.w), { GIT_CONFIG_GLOBAL: cfgFile("r9-global-url.cfg", "[http \"https://gitlab.com/\"]\n\tsslVerify = off\n") });
     const gOffProxy = inCleanEnv(() => hubTransport(txc.w), { GIT_CONFIG_GLOBAL: cfgFile("r9-global-proxyssl.cfg", "[http]\n\tproxySSLVerify = no\n") });
     check("http.sslVerify=false is gated at ANY scope, the per-URL form, the 'off' spelling and http.proxySSLVerify included (R9-tx-sslverify-any)",
-      gOff.problems.some((p) => /^http\.sslverify=false \(global .*r9-global-ssl\.cfg\) turns TLS verification off$/.test(p)) && gOffUrl.problems.some((p) => /^http\.https:\/\/github\.com\/\.sslverify=off \(global /.test(p)) &&
+      gOff.problems.some((p) => /^http\.sslverify=false \(global .*r9-global-ssl\.cfg\) turns TLS verification off$/.test(p)) && gOffUrl.problems.some((p) => /^http\.https:\/\/gitlab\.com\/\.sslverify=off \(global /.test(p)) &&
       gOffProxy.problems.some((p) => /^http\.proxysslverify=no \(global .*\) turns TLS verification off$/.test(p)));
     check("an entry in a scope this git never prints is the repository's own and is gated, where the same key in the global or system scope is only reported, and a bare sslVerify key counts as true (R9-tx-scope-unknown)",
       /^repository-scope http\.proxy=http:\/\/h:1 \(submodule \.gitmodules\)/.test(transportKey("submodule", "file:.gitmodules", "http.proxy\nhttp://h:1").problem || "") &&
       transportKey("global", "file:/x", "http.proxy\nhttp://h:1").problem === undefined && transportKey("system", "file:/x", "http.proxy\nhttp://h:1").trusted === "system /x: http.proxy=http://h:1" &&
-      transportKey("command", "command line:", "url.https://github.com/.insteadof\ngit@github.com:").trusted === "command line: url.https://github.com/.insteadof=git@github.com:" &&
+      transportKey("command", "command line:", "url.https://gitlab.com/.insteadof\ngit@gitlab.com:").trusted === "command line: url.https://gitlab.com/.insteadof=git@gitlab.com:" &&
       transportKey("global", "file:/x", "http.sslverify").problem === undefined && transportKey("local", "file:.git/config", "http.postbuffer\n1").problem === undefined);
     const noVerify = inCleanEnv(() => ({ t: hubTransport(txc.w), env: gitEnv({ KEEP: "x" }) }), { GIT_SSL_NO_VERIFY: "1" });
     check("GIT_SSL_NO_VERIFY in the environment is a gated finding, and no git this file starts inherits it (R9-tx-env-noverify)",
       noVerify.t.problems.length === 1 && /^GIT_SSL_NO_VERIFY is set in the environment/.test(noVerify.t.problems[0]) && !("GIT_SSL_NO_VERIFY" in noVerify.env) && noVerify.env.KEEP === "x");
     const rewriteWith = (vars) => inCleanEnv(() => hubTransport(txc.w), vars);
-    const rwCmdEvil = rewriteWith({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.https://evil.example/.insteadOf", GIT_CONFIG_VALUE_0: "https://github.com/" });
-    const rwCmdSame = rewriteWith({ GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: "credential.interactive", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "url.https://github.com/.insteadOf", GIT_CONFIG_VALUE_1: "git@github.com:", GIT_CONFIG_KEY_2: "url.https://github.com/.insteadOf", GIT_CONFIG_VALUE_2: "ssh://git@github.com/" });
-    const rwGlobEvil = rewriteWith({ GIT_CONFIG_GLOBAL: cfgFile("r9-global-evil.cfg", "[url \"https://mirror.example/\"]\n\tinsteadOf = https://github.com/\n") });
-    const rwGlobSsh = rewriteWith({ GIT_CONFIG_GLOBAL: cfgFile("r9-global-ssh.cfg", "[url \"git@github.com:\"]\n\tinsteadOf = https://github.com/\n") });
+    const rwCmdEvil = rewriteWith({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.https://evil.example/.insteadOf", GIT_CONFIG_VALUE_0: "https://gitlab.com/" });
+    const rwCmdSame = rewriteWith({ GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: "credential.interactive", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "url.https://gitlab.com/.insteadOf", GIT_CONFIG_VALUE_1: "git@gitlab.com:", GIT_CONFIG_KEY_2: "url.https://gitlab.com/.insteadOf", GIT_CONFIG_VALUE_2: "ssh://git@gitlab.com/" });
+    const rwGlobEvil = rewriteWith({ GIT_CONFIG_GLOBAL: cfgFile("r9-global-evil.cfg", "[url \"https://mirror.example/\"]\n\tinsteadOf = https://gitlab.com/\n") });
+    const rwGlobSsh = rewriteWith({ GIT_CONFIG_GLOBAL: cfgFile("r9-global-ssh.cfg", "[url \"git@gitlab.com:\"]\n\tinsteadOf = https://gitlab.com/\n") });
     check("a rewrite of the Hub URL that changes its host is gated at the command line and in the global file; the sandbox's own host-preserving entries (GIT_CONFIG_*), and a global https-to-ssh rewrite of the same repository, are reported and not gated (R9-tx-rewrite)",
       rwCmdEvil.problems.length === 1 && /rewrites the Hub URL .* to https:\/\/evil\.example\/DanFashauer\/SignalGrid-Review-Hub\.git/.test(rwCmdEvil.problems[0]) &&
       rwGlobEvil.problems.length === 1 && /rewrites the Hub URL .* to https:\/\/mirror\.example\//.test(rwGlobEvil.problems[0]) &&
-      rwCmdSame.problems.length === 0 && rwCmdSame.trusted.some((t) => t.startsWith("command line: url.https://github.com/.insteadof=git@github.com:")) &&
-      rwGlobSsh.problems.length === 0 && rwGlobSsh.trusted.some((t) => t.includes("rewrites the Hub URL to git@github.com:DanFashauer/SignalGrid-Review-Hub.git")));
+      rwCmdSame.problems.length === 0 && rwCmdSame.trusted.some((t) => t.startsWith("command line: url.https://gitlab.com/.insteadof=git@gitlab.com:")) &&
+      rwGlobSsh.problems.length === 0 && rwGlobSsh.trusted.some((t) => t.includes("rewrites the Hub URL to git@gitlab.com:DanFashauer/SignalGrid-Review-Hub.git")));
     const envNote = inCleanEnv(() => hubTransport(txc.w), { HTTPS_PROXY: "http://agent:pw123@127.0.0.1:9", https_proxy: "http://agent:pw123@127.0.0.1:9", ALL_PROXY: null, all_proxy: null, GIT_SSL_CAINFO: "/etc/agent/ca.pem" });
     check("the environment's proxy and CA are named as trusted-not-verified in the row text, once per distinct proxy, with the proxy's userinfo removed, and are no finding (R9-tx-env-trusted)",
       envNote.problems.length === 0 && envNote.note.includes("environment proxy HTTPS_PROXY/https_proxy=http://127.0.0.1:9") && envNote.note.split("environment proxy").length === 2 && envNote.note.includes("environment CA GIT_SSL_CAINFO=/etc/agent/ca.pem") && !envNote.note.includes("pw123"));
@@ -3414,7 +3414,7 @@ function selfTest() {
     check("a configuration git cannot read is a finding, never an empty clean scan (R9-tx-unreadable)",
       badCfg.problems.some((p) => /^git could not read its configuration/.test(p)));
     const txh = mkFx("r9txh"); txh.f("config", "remote.origin.url", HUB);
-    txh.f("config", "http.https://github.com/.extraheader", "AUTHORIZATION: basic c2VjcmV0LXRva2Vu"); txh.f("config", "http.postBuffer", "524288000");
+    txh.f("config", "http.https://gitlab.com/.extraheader", "AUTHORIZATION: basic c2VjcmV0LXRva2Vu"); txh.f("config", "http.postBuffer", "524288000");
     const txhScan = inCleanEnv(() => hubTransport(txh.w));
     check("the credential actions/checkout writes as a repository-scope http.<url>.extraheader, and a tuning key, are no finding and are never printed (R9-tx-harmless)",
       txhScan.problems.length === 0 && !JSON.stringify(txhScan).includes("c2VjcmV0LXRva2Vu") && !/extraheader|postbuffer/i.test(txhScan.note));
@@ -3577,7 +3577,7 @@ function selfTest() {
     const cleanScan = inCleanEnv(() => hubTransport(txc.w), cleanOfTrust), cleanRow = transportRow(cleanScan);
     // trust that is NOT in the environment still makes the row a warning: a global proxy alone, a command-line rewrite alone
     const globalOnly = transportRow(inCleanEnv(() => hubTransport(txc.w), { ...cleanOfTrust, GIT_CONFIG_GLOBAL: gProxy }));
-    const rewriteOnly = transportRow(inCleanEnv(() => hubTransport(txc.w), { ...cleanOfTrust, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.https://github.com/.insteadOf", GIT_CONFIG_VALUE_0: "git@github.com:" }));
+    const rewriteOnly = transportRow(inCleanEnv(() => hubTransport(txc.w), { ...cleanOfTrust, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.https://gitlab.com/.insteadOf", GIT_CONFIG_VALUE_0: "git@gitlab.com:" }));
     const txw2 = mkFx("r10warn"); txw2.f("config", "remote.origin.url", HUB);
     mkdirSync(join(txw2.w, "docs")); writeFileSync(join(txw2.w, "docs", "PURPOSE.md"), "fixture\n"); // so that no OTHER seam gates the exit code below
     const warnRun = wholeScript(txw2, "r10warn-a", cloudShape);
@@ -3657,8 +3657,8 @@ function selfTest() {
     mkdirSync(join(rh.w, "tmp")); const rhInside = inCleanEnv(() => listHub(), { ...unreachable, TMPDIR: join(rh.w, "tmp") });
     const rhInsideRan = readIfPresent(rhMarker) !== null;
     check("a remote helper planted by repository configuration alone (remote.<Hub URL>.vcs plus an inline alias.remote-<vcs>) is named by the transport scan as a gated override, and the Hub listing, run where no repository's configuration reaches it, never runs the helper nor returns its fake listing (R12-helper)",
-      rhPrecondition && rhScan.problems.some((p) => /^repository-scope remote\.https:\/\/github\.com\/DanFashauer\/SignalGrid-Review-Hub\.git\.vcs=rvfake \(local \.git\/config\)/.test(p)) &&
-      rhScan.problems.some((p) => /^repository-scope alias\.remote-rvfake=\(not shown\) \(local \.git\/config\)/.test(p)) && rhScan.problems.some((p) => /\.url=https:\/\/github\.com\/DanFashauer\/SignalGrid-Review-Hub\.git \(local \.git\/config\)/.test(p)) &&
+      rhPrecondition && rhScan.problems.some((p) => /^repository-scope remote\.https:\/\/gitlab\.com\/DanFashauer\/SignalGrid-Review-Hub\.git\.vcs=rvfake \(local \.git\/config\)/.test(p)) &&
+      rhScan.problems.some((p) => /^repository-scope alias\.remote-rvfake=\(not shown\) \(local \.git\/config\)/.test(p)) && rhScan.problems.some((p) => /\.url=https:\/\/gitlab\.com\/DanFashauer\/SignalGrid-Review-Hub\.git \(local \.git\/config\)/.test(p)) &&
       readIfPresent(rhMarker) === null && !String(rhList.stdout).includes(rhFeat) && !rhInsideRan && !String(rhInside.stdout).includes(rhFeat));
     const rhRun = wholeScript(rh, "r12rh-e2e", unreachable);
     check("the whole check, in a repository carrying that configuration, exits 1 with a failing Hub-URL row that names the vcs and the alias, reads no listing, and never runs the helper (R12-helper-e2e)",
@@ -3672,7 +3672,7 @@ function selfTest() {
       rhEnvScan.trusted.some((t) => t === "environment GIT_EXEC_PATH=/tmp/evil-exec (not passed to any git started here)") && rhEnvScan.trusted.some((t) => t.startsWith("environment GIT_REMOTE_HELPER=x")));
     // (5) core.sshCommand: a global ssh rewrite of the Hub (trusted) plus a planted repository core.sshCommand served a fake listing
     const ssx = mkFx("r12ss"); ssx.f("config", "remote.origin.url", HUB); ssx.f("config", "core.sshCommand", "/tmp/evil-ssh");
-    const sshRewrite = cfgFile("r12-global-ssh.cfg", "[url \"ssh://git@github.com/\"]\n\tinsteadOf = https://github.com/\n");
+    const sshRewrite = cfgFile("r12-global-ssh.cfg", "[url \"ssh://git@gitlab.com/\"]\n\tinsteadOf = https://gitlab.com/\n");
     const ssScan = inCleanEnv(() => hubTransport(ssx.w), { GIT_CONFIG_GLOBAL: sshRewrite }), ssGlobal = inCleanEnv(() => hubTransport(txc.w), { GIT_CONFIG_GLOBAL: cfgFile("r12-global-sshcmd.cfg", "[core]\n\tsshCommand = ssh -i /home/u/key\n") });
     check("a repository-scope core.sshCommand is a gated transport override (the global ssh rewrite beside it is only reported), and the same key in the global file is reported (R12-sshcommand)",
       ssScan.problems.length === 1 && /^repository-scope core\.sshcommand=\/tmp\/evil-ssh \(local \.git\/config\)/.test(ssScan.problems[0]) && ssScan.trusted.some((t) => t.includes("rewrites the Hub URL to ssh://")) &&
@@ -3697,7 +3697,7 @@ function selfTest() {
       keyEvilScan.problems.length >= 2 && keyEvilScan.problems.some((p) => /rewrites the Hub URL .* to https:\/\/evil\.example\//.test(p)) && !JSON.stringify(keyEvilScan).includes(keyPw) &&
       keySsh.problems.length === 0 && keySsh.trusted.some((t) => t.includes("rewrites the Hub URL to git@hub.invalid:DanFashauer/SignalGrid-Review-Hub.git")) &&
       keyOrigin.state === "ok" && keyOrigin.detail === "https://hub.invalid/DanFashauer/SignalGrid-Review-Hub.git (remote.origin.url is https://hub.invalid/DanFashauer/SignalGrid-Review-Hub.git, rewritten by url.<base>.insteadOf)" && !JSON.stringify(keyOrigin).includes(keyToken) &&
-      isHubUrl("git@hub.invalid:DanFashauer/SignalGrid-Review-Hub", keyHub) && !isHubUrl("https://github.com/DanFashauer/SignalGrid-Review-Hub", keyHub) && !isHubUrl("https://hub.invalid/DanFashauer/SignalGrid-Review-Hub", HUB) &&
+      isHubUrl("git@hub.invalid:DanFashauer/SignalGrid-Review-Hub", keyHub) && !isHubUrl("https://gitlab.com/DanFashauer/SignalGrid-Review-Hub", keyHub) && !isHubUrl("https://hub.invalid/DanFashauer/SignalGrid-Review-Hub", HUB) &&
       keyRun.status === 0 && !keyRun.out.includes(keyToken) && !keyRun.err.includes(keyToken) && !keyRun.out.includes(keyPw) && /! Review Hub transport/.test(keyRun.out) && !/✗ Review Hub URL/.test(keyRun.out));
     // (2) MAINLINE is anchored to the Hub's own listing: a hand-made refs/remotes/origin/main (porcelain only: merge --squash on a throwaway, update-ref, branch -D) cleared real unpushed work
     const fm = mkFx("r12fm"), fmBase = fm.f("rev-parse", "HEAD");
@@ -3769,15 +3769,15 @@ function selfTest() {
         nested.status === 0 && /^self-test passed \((\d+)\/\1\)$/.test(nestedTail),
         () => JSON.stringify({ status: nested.status, signal: nested.signal, error: nested.error && nested.error.code, tail: nestedTail, failed: String(nested.stdout).split("\n").filter((l) => /^(\s*FAIL\b|FAILED:|self-test FAILED)/.test(l)).slice(0, 12).map((l) => l.slice(0, 300)), stderr: String(nested.stderr).slice(-600) }));
     }
-    // ══ ROUND 16 ══ Review round 2 (wave 78). (1) round 12's userinfo scrub read `https://evil.example?x=@github.com/<Hub>.git` as the Hub: the host of a URL is whatever the PARSER says.
-    const evilShapes = [["?x=@", "https://evil.example?x=@github.com/"], ["#@", "https://evil.example#@github.com/"], ["backslash", "https://evil.example\\@github.com/"]]
-      .map(([name, base]) => [name, `${base}DanFashauer/SignalGrid-Review-Hub.git`, base]); // [name, the Hub URL as the lure spells it, the url.<base> that rewrites https://github.com/ to it]
+    // ══ ROUND 16 ══ Review round 2 (wave 78). (1) round 12's userinfo scrub read `https://evil.example?x=@gitlab.com/<Hub>.git` as the Hub: the host of a URL is whatever the PARSER says.
+    const evilShapes = [["?x=@", "https://evil.example?x=@gitlab.com/"], ["#@", "https://evil.example#@gitlab.com/"], ["backslash", "https://evil.example\\@gitlab.com/"]]
+      .map(([name, base]) => [name, `${base}DanFashauer/SignalGrid-Review-Hub.git`, base]); // [name, the Hub URL as the lure spells it, the url.<base> that rewrites https://gitlab.com/ to it]
     check("a URL whose real host is another machine is not the Hub whatever it hides behind ?x=@, #@ or a backslash, and anything unparseable, with a query or fragment, of another scheme or port, is not the Hub; the real spellings, with credentials, are (R16-url-parse)",
-      evilShapes.every(([, u]) => parseGitUrl(u) === null && isHubUrl(u) === false) && isHubUrl(["https://ci-bot:tok", "github.com/DanFashauer/SignalGrid-Review-Hub.git"].join("@")) && // (joined, so no line of this file carries a credential in front of a real host) isHubUrl("https://tok@github.com/danfashauer/signalgrid-review-hub/") &&
-      isHubUrl("ssh://git@github.com/DanFashauer/SignalGrid-Review-Hub.git") && isHubUrl("git@github.com:DanFashauer/SignalGrid-Review-Hub") && !isHubUrl("git@GitHub.COM:DanFashauer/SignalGrid-Review-Hub.git") && !isHubUrl("https://GitHub.COM/DanFashauer/SignalGrid-Review-Hub.git") && !isHubUrl("ssh://git@github.com:22/DanFashauer/SignalGrid-Review-Hub.git") &&
-      ["http://github.com/DanFashauer/SignalGrid-Review-Hub.git", "https://github.com:8443/DanFashauer/SignalGrid-Review-Hub.git", "https://github.com./DanFashauer/SignalGrid-Review-Hub.git", "git://github.com/DanFashauer/SignalGrid-Review-Hub.git", "file:///x/DanFashauer/SignalGrid-Review-Hub.git",
-        "https://github.com/DanFashauer/SignalGrid-Review-Hub.git?x=1", "https://github.com/DanFashauer/SignalGrid-Review-Hub.git#frag", "https://github.com/DanFashauer/SignalGrid-Review-Hub.git extra",
-        "https://github.com\\DanFashauer/SignalGrid-Review-Hub.git", "https://github.com/Dan\tFashauer/SignalGrid-Review-Hub.git", "https://github.com/DanFashauer/SignalGrid-Review-Hub.git\u0000", "https://github.com/DanFashauer/SignalGrid-\nReview-Hub.git", "git@github.com:/DanFashauer/SignalGrid-Review-Hub.git", "", "not a url"].every((u) => !isHubUrl(u)) &&
+      evilShapes.every(([, u]) => parseGitUrl(u) === null && isHubUrl(u) === false) && isHubUrl(["https://ci-bot:tok", "gitlab.com/DanFashauer/SignalGrid-Review-Hub.git"].join("@")) && // (joined, so no line of this file carries a credential in front of a real host) isHubUrl("https://tok@gitlab.com/danfashauer/signalgrid-review-hub/") &&
+      isHubUrl("ssh://git@gitlab.com/DanFashauer/SignalGrid-Review-Hub.git") && isHubUrl("git@gitlab.com:DanFashauer/SignalGrid-Review-Hub") && !isHubUrl("git@GitLab.COM:DanFashauer/SignalGrid-Review-Hub.git") && !isHubUrl("https://GitLab.COM/DanFashauer/SignalGrid-Review-Hub.git") && !isHubUrl("ssh://git@gitlab.com:22/DanFashauer/SignalGrid-Review-Hub.git") &&
+      ["http://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git", "https://gitlab.com:8443/DanFashauer/SignalGrid-Review-Hub.git", "https://gitlab.com./DanFashauer/SignalGrid-Review-Hub.git", "git://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git", "file:///x/DanFashauer/SignalGrid-Review-Hub.git",
+        "https://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git?x=1", "https://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git#frag", "https://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git extra",
+        "https://gitlab.com\\DanFashauer/SignalGrid-Review-Hub.git", "https://gitlab.com/Dan\tFashauer/SignalGrid-Review-Hub.git", "https://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git\u0000", "https://gitlab.com/DanFashauer/SignalGrid-\nReview-Hub.git", "git@gitlab.com:/DanFashauer/SignalGrid-Review-Hub.git", "", "not a url"].every((u) => !isHubUrl(u)) &&
       noUserinfo("https://user:pw@host/p", true) === "https://host/p");
     const uo = mkFx("r16uo"); uo.f("config", "remote.origin.url", HUB);
     const uoFetch = evilShapes.map(([, u]) => { uo.f("remote", "set-url", "origin", u); return originRow(uo.w); });
@@ -3796,12 +3796,12 @@ function selfTest() {
     const uoShown = [uoFetch, uoSplit, uoPush].map((rows) => rows.map((r) => shownUrls(r.detail)));
     check("the origin row FAILS for a fetch URL or a push URL that hides its real host behind ?x=@, #@ or a backslash (also when only one of the two does), and shows the real host instead of the Hub's name (R16-url-origin)",
       uoFetch.every((r, i) => r.state === "fail" && !!uoShown[0][i] && uoShown[0][i].push === null && uoShown[0][i].fetch.host === "evil.example") && !!uoShown[0][0] && uoShown[0][0].fetch.search === "?..." &&
-      uoSplit.every((r, i) => r.state === "fail" && !!uoShown[1][i] && uoShown[1][i].fetch.host === "evil.example" && !!uoShown[1][i].push && uoShown[1][i].push.host === "github.com") &&
-      uoPush.every((r, i) => r.state === "fail" && !!uoShown[2][i] && uoShown[2][i].fetch.host === "github.com" && uoShown[2][i].fetch.pathname === "/DanFashauer/SignalGrid-Review-Hub.git" && !!uoShown[2][i].push && uoShown[2][i].push.host === "evil.example") && originRow(uo.w).state === "ok");
-    const urGlobal = (u) => cfgFile(`r16-global-${basename(u).length}-${Math.abs([...u].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7))}.cfg`, `[url ${JSON.stringify(u.replace(/\\/g, "\\\\"))}]\n\tinsteadOf = https://github.com/\n`);
+      uoSplit.every((r, i) => r.state === "fail" && !!uoShown[1][i] && uoShown[1][i].fetch.host === "evil.example" && !!uoShown[1][i].push && uoShown[1][i].push.host === "gitlab.com") &&
+      uoPush.every((r, i) => r.state === "fail" && !!uoShown[2][i] && uoShown[2][i].fetch.host === "gitlab.com" && uoShown[2][i].fetch.pathname === "/DanFashauer/SignalGrid-Review-Hub.git" && !!uoShown[2][i].push && uoShown[2][i].push.host === "evil.example") && originRow(uo.w).state === "ok");
+    const urGlobal = (u) => cfgFile(`r16-global-${basename(u).length}-${Math.abs([...u].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7))}.cfg`, `[url ${JSON.stringify(u.replace(/\\/g, "\\\\"))}]\n\tinsteadOf = https://gitlab.com/\n`);
     const urScans = evilShapes.map(([, , base]) => inCleanEnv(() => hubTransport(txc.w), { GIT_CONFIG_GLOBAL: urGlobal(base) }));
     const urRepo = mkFx("r16ur");
-    const urLocals = evilShapes.map(([, , base]) => { urRepo.f("config", `url.${base}.insteadOf`, "https://github.com/"); const s = inCleanEnv(() => hubTransport(urRepo.w)); urRepo.f("config", "--unset", `url.${base}.insteadOf`); return s; });
+    const urLocals = evilShapes.map(([, , base]) => { urRepo.f("config", `url.${base}.insteadOf`, "https://gitlab.com/"); const s = inCleanEnv(() => hubTransport(urRepo.w)); urRepo.f("config", "--unset", `url.${base}.insteadOf`); return s; });
     check("a global or repository-scope url.<base>.insteadOf whose base hides another host behind ?x=@, #@ or a backslash is a gated 'rewrites the Hub URL' finding naming the real host, never 'adds credentials', and nothing in the trusted list claims the Hub (R16-url-rewrite)",
       urScans.every((s) => s.problems.some((p) => /^git configuration rewrites the Hub URL .* to https:\/\/evil\.example\//.test(p)) && !s.trusted.some((t) => /adds credentials/.test(t))) &&
       urLocals.every((s) => s.problems.some((p) => /^git configuration rewrites the Hub URL .* to https:\/\/evil\.example\//.test(p)) && s.problems.some((p) => /^repository-scope url\./.test(p)) && !s.trusted.some((t) => /adds credentials/.test(t))));
@@ -3835,8 +3835,8 @@ function selfTest() {
     try {
       lpPortNo = waitForPort(lpPort);
       if (lpPortNo !== null) {
-        lpBase = ["http://127.0.0.1:" + lpPortNo + "?x=", "github.com/"].join("@"); // (joined, so no line of this file spells a credential in front of a real host)
-        const lpCfg = cfgFile("r16-localport-global.cfg", `[url ${JSON.stringify(lpBase)}]\n\tinsteadOf = https://github.com/\n`);
+        lpBase = ["http://127.0.0.1:" + lpPortNo + "?x=", "gitlab.com/"].join("@"); // (joined, so no line of this file spells a credential in front of a real host)
+        const lpCfg = cfgFile("r16-localport-global.cfg", `[url ${JSON.stringify(lpBase)}]\n\tinsteadOf = https://gitlab.com/\n`);
         const lpEnv = { NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1", HTTPS_PROXY: null, https_proxy: null, HTTP_PROXY: null, http_proxy: null, ALL_PROXY: null, all_proxy: null };
         lpPlain = inCleanEnv(() => gitRun(ue.w, ["ls-remote", "--heads", HUB], { timeout: 60000 }), { GIT_CONFIG_GLOBAL: lpCfg, ...lpEnv });
         lpListed = readIfPresent(lpLog);
@@ -3879,18 +3879,18 @@ function selfTest() {
     check("a rewrite of the Hub URL written into .git/config after the scan's snapshot (a shape no scan enumerates) serves a fake listing to a listing made inside the repository and not to listHub (R16-listhub-isolation)",
       lhScan.problems.length === 0 && lhIn.ok && lhIn.stdout.includes("refs/heads/fakeonly") && !String(lhIso.stdout).includes("fakeonly") && !String(lhIso.stdout).includes(lh.f("rev-parse", "main")));
     // ══ ROUND 18 ══ Review round 3 (wave 88). (1) A URL is the Hub only with its scheme written as git reads it, and only as written. (2) A display prints less. (3) The ssh program of the environment.
-    const caseShapes = ["HTTPS://github.com/DanFashauer/SignalGrid-Review-Hub.git", "Https://github.com/DanFashauer/SignalGrid-Review-Hub.git", "hTTps://github.com/DanFashauer/SignalGrid-Review-Hub.git",
-      "SSH://git@github.com/DanFashauer/SignalGrid-Review-Hub.git", "Ssh://git@github.com/DanFashauer/SignalGrid-Review-Hub.git"];
+    const caseShapes = ["HTTPS://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git", "Https://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git", "hTTps://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git",
+      "SSH://git@gitlab.com/DanFashauer/SignalGrid-Review-Hub.git", "Ssh://git@gitlab.com/DanFashauer/SignalGrid-Review-Hub.git"];
     check("a URL is the Hub only when its scheme is written in lower case exactly as git reads it (HTTPS:// makes git run git-remote-HTTPS from PATH, SSH:// git-remote-SSH), and only as written: a leading or trailing blank makes it another URL (R18-scheme-parse)",
-      caseShapes.every((u) => parseGitUrl(u) === null && isHubUrl(u) === false) && isHubUrl(HUB) && isHubUrl("ssh://git@github.com/DanFashauer/SignalGrid-Review-Hub.git") &&
+      caseShapes.every((u) => parseGitUrl(u) === null && isHubUrl(u) === false) && isHubUrl(HUB) && isHubUrl("ssh://git@gitlab.com/DanFashauer/SignalGrid-Review-Hub.git") &&
       [" ", "\t", "\n"].every((b) => [`${b}${HUB}`, `${HUB}${b}`].every((u) => parseGitUrl(u) === null && isHubUrl(u) === false)));
-    const csScans = ["HTTPS://github.com/", "SSH://git@github.com/", " https://github.com/"].map((base) => inCleanEnv(() => hubTransport(txc.w), { GIT_CONFIG_GLOBAL: urGlobal(base) }));
+    const csScans = ["HTTPS://gitlab.com/", "SSH://git@gitlab.com/", " https://gitlab.com/"].map((base) => inCleanEnv(() => hubTransport(txc.w), { GIT_CONFIG_GLOBAL: urGlobal(base) }));
     const bo = mkFx("r18bo"); bo.f("config", "remote.origin.url", ` ${HUB}`);
     const boRow = originRow(bo.w);
-    check("a global rewrite of the Hub to HTTPS://github.com/, to SSH://git@github.com/ or to a URL with a leading blank is a gated 'rewrites the Hub URL' finding that shows the scheme and the blank as written, never 'adds credentials'; an origin with a leading blank fails (R18-scheme-rewrite)",
+    check("a global rewrite of the Hub to HTTPS://gitlab.com/, to SSH://git@gitlab.com/ or to a URL with a leading blank is a gated 'rewrites the Hub URL' finding that shows the scheme and the blank as written, never 'adds credentials'; an origin with a leading blank fails (R18-scheme-rewrite)",
       csScans.every((s) => !s.trusted.some((t) => /adds credentials|same host and repository/.test(t))) &&
-      /^git configuration rewrites the Hub URL .* to HTTPS:\/\/github\.com\/DanFashauer\//.test(csScans[0].problems[0] || "") && /^git configuration rewrites the Hub URL .* to SSH:\/\/github\.com\/DanFashauer\//.test(csScans[1].problems[0] || "") &&
-      /^git configuration rewrites the Hub URL .* to https:\/\/github\.com\/DanFashauer\/.* \(as written, with leading or trailing whitespace\)/.test(csScans[2].problems[0] || "") &&
+      /^git configuration rewrites the Hub URL .* to HTTPS:\/\/gitlab\.com\/DanFashauer\//.test(csScans[0].problems[0] || "") && /^git configuration rewrites the Hub URL .* to SSH:\/\/gitlab\.com\/DanFashauer\//.test(csScans[1].problems[0] || "") &&
+      /^git configuration rewrites the Hub URL .* to https:\/\/gitlab\.com\/DanFashauer\/.* \(as written, with leading or trailing whitespace\)/.test(csScans[2].problems[0] || "") &&
       boRow.state === "fail" && boRow.detail.includes("(as written, with leading or trailing whitespace)"));
     // The refuter's end-to-end shape: git runs git-remote-HTTPS for HTTPS://. A helper of that name on PATH logs every call and answers a real listing. Precondition: plain git, under the rewrite, reaches it.
     const hxBin = join(root, "r18bin"), hxLog = join(root, "r18-helper.log"), hxSha = hubMapOf(ue.h).get("main");
@@ -3905,7 +3905,7 @@ while read -r line; do
   esac
 done
 `, { mode: 0o755 });
-    const hxVars = { GIT_CONFIG_GLOBAL: urGlobal("HTTPS://github.com/"), PATH: `${hxBin}:${process.env.PATH}`, R18_HELPER_LOG: hxLog, R18_SHA: hxSha };
+    const hxVars = { GIT_CONFIG_GLOBAL: urGlobal("HTTPS://gitlab.com/"), PATH: `${hxBin}:${process.env.PATH}`, R18_HELPER_LOG: hxLog, R18_SHA: hxSha };
     const hxPlain = inCleanEnv(() => gitRun(ue.w, ["ls-remote", "--heads", HUB], { timeout: 60000 }), hxVars);
     const hxCalled = readIfPresent(hxLog);
     writeFileSync(hxLog, ""); // from here on, ANY call is the check's own
@@ -3913,9 +3913,9 @@ done
     // PLATFORM-AWARE (round 27). Precondition: plain git, under the rewrite, reaches the fixture's git-remote-HTTPS. On a case-sensitive filesystem it does (git-remote-HTTPS is a file of its own and git's helper
     // directory has no such name). On a CASE-INSENSITIVE one (macOS, the Mac job's first completed run) git's own directory is searched first and holds git-remote-https, which IS git-remote-HTTPS there: git runs its
     // own https transport, the fixture helper is unreachable, and the precondition cannot be built. Either way the guarded answer is the same and is asserted: the gated rewrite row, exit 1, the helper never called.
-    checkWithPrecondition("a global rewrite to HTTPS://github.com/ with a git-remote-HTTPS helper on PATH that answers a listing: where plain git reaches the helper (case-sensitive filesystem) that is the precondition, where git's own https helper answers to that name (case-insensitive filesystem) the precondition is not on offer; either way the whole check exits 1 on the gated rewrite row and never calls the helper (R18-scheme-e2e)",
+    checkWithPrecondition("a global rewrite to HTTPS://gitlab.com/ with a git-remote-HTTPS helper on PATH that answers a listing: where plain git reaches the helper (case-sensitive filesystem) that is the precondition, where git's own https helper answers to that name (case-insensitive filesystem) the precondition is not on offer; either way the whole check exits 1 on the gated rewrite row and never calls the helper (R18-scheme-e2e)",
       hxPlain.ok && hxPlain.stdout.includes(hxSha) && !!hxCalled && hxCalled.trim() !== "", "this filesystem is case-insensitive, so git's own git-remote-https is also git-remote-HTTPS and git runs it before the fixture's helper",
-      hxWhole.status === 1 && /✗ Review Hub URL\s+git configuration rewrites the Hub URL .* to HTTPS:\/\/github\.com\//.test(hxWhole.out) && !hxWhole.out.includes("all present on the Review Hub") && !/adds credentials/.test(hxWhole.out) && hxAfter === "");
+      hxWhole.status === 1 && /✗ Review Hub URL\s+git configuration rewrites the Hub URL .* to HTTPS:\/\/gitlab\.com\//.test(hxWhole.out) && !hxWhole.out.includes("all present on the Review Hub") && !/adds credentials/.test(hxWhole.out) && hxAfter === "");
     // (2) A display prints less: everything before the LAST @ ahead of the next / is userinfo, whatever it holds.
     const SECRET = "sEcr3tLk7", TAIL = "Q8tailZ9w", leaks = (t) => String(t).includes(SECRET) || String(t).includes(TAIL);
     const pwShapes = [["?", `http://agent:${SECRET}?${TAIL}@127.0.0.1:9`], ["#", `http://agent:${SECRET}#${TAIL}@127.0.0.1:9`], ["backslash", `http://agent:${SECRET}\\${TAIL}@127.0.0.1:9`], ["slash", `http://agent:${SECRET}/${TAIL}@127.0.0.1:9`]];
@@ -3931,16 +3931,16 @@ done
     const drvGlobal = pwShapes.map(([, u]) => inCleanEnv(() => hubTransport(txc.w), { GIT_CONFIG_GLOBAL: cfgFile(`r18-proxy-${u.length}-${u.charCodeAt(u.indexOf(SECRET) + SECRET.length)}.cfg`, `[http]\n\tproxy = ${JSON.stringify(u)}\n`) }));
     const drp = mkFx("r18rp");
     const drvLocal = pwShapes.map(([, u]) => { drp.f("config", "http.proxy", u); return inCleanEnv(() => hubTransport(drp.w)); });
-    const credHub = (cred) => ["https://" + cred, "github.com/DanFashauer/SignalGrid-Review-Hub.git"].join("@");
+    const credHub = (cred) => ["https://" + cred, "gitlab.com/DanFashauer/SignalGrid-Review-Hub.git"].join("@");
     const drvOrigin = [[`ci:${SECRET}?${TAIL}`], [`ci:${SECRET}#${TAIL}`], [`ci:${SECRET}\\${TAIL}`]].map(([cred]) => { bo.f("config", "remote.origin.url", credHub(cred)); return originRow(bo.w); });
-    bo.f("config", "remote.origin.url", [`user:${SECRET}`, "github.com:DanFashauer/SignalGrid-Review-Hub.git"].join("@")); // (joined: no line of this file carries a credential in front of the Hub's host)
+    bo.f("config", "remote.origin.url", [`user:${SECRET}`, "gitlab.com:DanFashauer/SignalGrid-Review-Hub.git"].join("@")); // (joined: no line of this file carries a credential in front of the Hub's host)
     const drvScp = originRow(bo.w);
     check("the rows built from a credential with a raw ?, # or backslash print none of it: the environment proxy, a global http.proxy, a repository-scope http.proxy finding, and an origin that is not the Hub as written (which says so, since it prints as the Hub) (R18-display-rows)",
       drvEnv.every((s) => s.note.includes("environment proxy HTTPS_PROXY/https_proxy=http://127.0.0.1:9") && !leaks(JSON.stringify(s))) &&
       drvGlobal.every((s) => s.problems.length === 0 && s.trusted.some((t) => t.includes("http.proxy=http://127.0.0.1:9")) && !leaks(JSON.stringify(s))) &&
       drvLocal.every((s) => s.problems.some((p) => /^repository-scope http\.proxy=http:\/\/127\.0\.0\.1:9 \(local /.test(p)) && !leaks(JSON.stringify(s))) &&
-      drvOrigin.every((r) => r.state === "fail" && !leaks(r.detail) && !!shownUrls(r.detail.split(" (")[0]) && shownUrls(r.detail.split(" (")[0]).fetch.host === "github.com" && r.detail.includes("not the Hub as written")) &&
-      drvScp.state === "fail" && !leaks(drvScp.detail) && drvScp.detail.startsWith("github.com:DanFashauer/SignalGrid-Review-Hub.git") && drvScp.detail.includes("not the Hub as written"));
+      drvOrigin.every((r) => r.state === "fail" && !leaks(r.detail) && !!shownUrls(r.detail.split(" (")[0]) && shownUrls(r.detail.split(" (")[0]).fetch.host === "gitlab.com" && r.detail.includes("not the Hub as written")) &&
+      drvScp.state === "fail" && !leaks(drvScp.detail) && drvScp.detail.startsWith("gitlab.com:DanFashauer/SignalGrid-Review-Hub.git") && drvScp.detail.includes("not the Hub as written"));
     // (3) GIT_SSH_COMMAND, GIT_SSH and GIT_PROXY_COMMAND: reported in the row, never passed on.
     const sshVars = { GIT_SSH_COMMAND: "/x/evil-ssh -i /x/key", GIT_SSH: "/x/evil-ssh2", GIT_PROXY_COMMAND: "/x/evil-proxy --token t0k3n", GIT_KEEP_ME: "y" };
     const sshGitEnv = withEnvVars(sshVars, () => gitEnv()), sshScan = inCleanEnv(() => hubTransport(txc.w), sshVars);
@@ -3957,12 +3957,12 @@ done
     check("an exported GIT_SSH_COMMAND is run by a plain git on an ssh URL (the precondition) and is never run by the listing (R18-ssh-listing)", sshRanPlain && readIfPresent(sshMark) === null);
     // ══ ROUND 19 ══ Review round 4 (wave 90). (1) git url-decodes an ssh:// URL before it splits off the host, the parser does not: a `%` in an authority is refused. (2) A scheme-less proxy and a password holding a `/`.
     const pctTail = "DanFashauer/SignalGrid-Review-Hub.git";
-    const pctShapes = ["ssh://evil.example%2f@github.com/", "ssh://evil.example%40@github.com/", "ssh://evil.example%25@github.com/", "https://evil.example%2f@github.com/", "https://evil.example%40@github.com/",
-      "https://evil.example%25@github.com/", "ssh://git@github%2ecom/", "https://github%2ecom/", "ssh://github.com%2f@github.com/"].map((b) => `${b}${pctTail}`);
+    const pctShapes = ["ssh://evil.example%2f@gitlab.com/", "ssh://evil.example%40@gitlab.com/", "ssh://evil.example%25@gitlab.com/", "https://evil.example%2f@gitlab.com/", "https://evil.example%40@gitlab.com/",
+      "https://evil.example%25@gitlab.com/", "ssh://git@gitlab%2ecom/", "https://gitlab%2ecom/", "ssh://gitlab.com%2f@gitlab.com/"].map((b) => `${b}${pctTail}`);
     check("a % anywhere in the authority, for ssh:// and https://, in the userinfo or in the host, makes the URL not the Hub (git decodes it, the parser does not), while the plain spellings and a % in the path are judged as before (R19-pct-parse)",
-      pctShapes.every((u) => parseGitUrl(u) === null && isHubUrl(u) === false) && isHubUrl(HUB) && isHubUrl(`ssh://git@github.com/${pctTail}`) && !isHubUrl(`ssh://evil.example/${pctTail}`) &&
-      parseGitUrl(`https://github.com/${pctTail}`) !== null && parseGitUrl("https://github.com/DanFashauer/SignalGrid%2DReview-Hub.git") !== null);
-    const pctBase = "ssh://evil.example%2f@github.com/", pctBaseHttps = "https://evil.example%2f@github.com/";
+      pctShapes.every((u) => parseGitUrl(u) === null && isHubUrl(u) === false) && isHubUrl(HUB) && isHubUrl(`ssh://git@gitlab.com/${pctTail}`) && !isHubUrl(`ssh://evil.example/${pctTail}`) &&
+      parseGitUrl(`https://gitlab.com/${pctTail}`) !== null && parseGitUrl("https://gitlab.com/DanFashauer/SignalGrid%2DReview-Hub.git") !== null);
+    const pctBase = "ssh://evil.example%2f@gitlab.com/", pctBaseHttps = "https://evil.example%2f@gitlab.com/";
     const pcBin = join(root, "r19bin"), pcLog = join(root, "r19-ssh.log");
     mkdirSync(pcBin); writeFileSync(pcLog, "");
     writeFileSync(join(pcBin, "ssh"), String.raw`#!/bin/sh
@@ -3975,13 +3975,13 @@ exit 1
     writeFileSync(pcLog, "");
     const pcWhole = wholeScript(ue, "r19pa", pcVars(pctBase)), pcAfter = readIfPresent(pcLog);
     const pcControl = wholeScript(ue, "r19pb", pcVars("ssh://evil.example/")), pcControlAfter = readIfPresent(pcLog);
-    check("a global rewrite of the Hub to ssh://evil.example%2f@github.com/ (git runs ssh to evil.example) or its https twin is a gated 'rewrites the Hub URL' finding showing the base as written, never 'same host and repository'; the whole check exits 1 and the ssh on PATH is never called, and the honest ssh://evil.example/ control is gated too (R19-pct-rewrite)",
-      /^git configuration rewrites the Hub URL .* to ssh:\/\/evil\.example%2f@github\.com\/DanFashauer\//.test(pcScans[0].problems[0] || "") && /^git configuration rewrites the Hub URL .* to https:\/\/evil\.example%2f@github\.com\/DanFashauer\//.test(pcScans[1].problems[0] || "") &&
+    check("a global rewrite of the Hub to ssh://evil.example%2f@gitlab.com/ (git runs ssh to evil.example) or its https twin is a gated 'rewrites the Hub URL' finding showing the base as written, never 'same host and repository'; the whole check exits 1 and the ssh on PATH is never called, and the honest ssh://evil.example/ control is gated too (R19-pct-rewrite)",
+      /^git configuration rewrites the Hub URL .* to ssh:\/\/evil\.example%2f@gitlab\.com\/DanFashauer\//.test(pcScans[0].problems[0] || "") && /^git configuration rewrites the Hub URL .* to https:\/\/evil\.example%2f@gitlab\.com\/DanFashauer\//.test(pcScans[1].problems[0] || "") &&
       /^git configuration rewrites the Hub URL .* to ssh:\/\/evil\.example\/DanFashauer\//.test(pcScans[2].problems[0] || "") && pcScans.every((s) => !s.trusted.some((t) => /same host and repository|adds credentials/.test(t))) &&
       !pcPlain.ok && !!pcCalled && pcCalled.includes("evil.example") &&
-      pcWhole.status === 1 && /✗ Review Hub URL\s+git configuration rewrites the Hub URL .* to ssh:\/\/evil\.example%2f@github\.com\//.test(pcWhole.out) && !pcWhole.out.includes("all present on the Review Hub") && pcAfter === "" &&
+      pcWhole.status === 1 && /✗ Review Hub URL\s+git configuration rewrites the Hub URL .* to ssh:\/\/evil\.example%2f@gitlab\.com\//.test(pcWhole.out) && !pcWhole.out.includes("all present on the Review Hub") && pcAfter === "" &&
       pcControl.status === 1 && /✗ Review Hub URL/.test(pcControl.out) && pcControlAfter === "");
-    const po = mkFx("r19po"), poHub = "https://github.com/DanFashauer/SignalGrid-Review-Hub.git";
+    const po = mkFx("r19po"), poHub = "https://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git";
     const poFetch = pctShapes.slice(0, 6).map((u) => { po.f("remote", "set-url", "origin", u); return [u, originRow(po.w)]; });
     po.f("remote", "set-url", "origin", HUB);
     const poPush = pctShapes.slice(0, 6).map((u) => { po.f("remote", "set-url", "--push", "origin", u); return [u, originRow(po.w)]; });
@@ -3993,10 +3993,10 @@ exit 1
     const blGlobal = inCleanEnv(() => hubTransport(txc.w), { GIT_CONFIG_GLOBAL: cfgFile("r19-bare-proxy.cfg", `[http]\n\tproxy = ${bare}\n`) });
     check("a scheme-less proxy value without a port (user:secret@host) and a password that holds a slash are not printed: noUserinfo with and without all, the environment proxy note and a global http.proxy (R19-display-bare)",
       [true, false].every((all) => noUserinfo(bare, all) === "127.0.0.1" && noUserinfo(`tok3n@127.0.0.1:3128`, all) === "127.0.0.1:3128" && noUserinfo(`http://agent:${SECRET}/${TAIL}@proxy.example:3128`, all) === "http://proxy.example:3128" && noUserinfo("git@hub.invalid:Dan/x.git", all) === "git@hub.invalid:Dan/x.git") &&
-      noUserinfo("http://127.0.0.1:9/path and https://github.com/x", true) === "http://127.0.0.1:9/path and https://github.com/x" && noUserinfo("https://github.com/Dan/x@y", true) === "https://github.com/Dan/x@y" &&
+      noUserinfo("http://127.0.0.1:9/path and https://gitlab.com/x", true) === "http://127.0.0.1:9/path and https://gitlab.com/x" && noUserinfo("https://gitlab.com/Dan/x@y", true) === "https://gitlab.com/Dan/x@y" &&
       blEnv.note.includes("environment proxy HTTPS_PROXY/https_proxy=127.0.0.1") && !leaks(JSON.stringify(blEnv)) && blGlobal.trusted.some((t) => t.includes("http.proxy=127.0.0.1")) && !leaks(JSON.stringify(blGlobal)));
     // ══ ROUND 20 ══ Review round 5 (wave 92). The class: the parser and git read one authority two ways (scheme case, percent-escape, now a bracket). The rule is an allowlist on the raw authority.
-    const GH = ["github", "com"].join("."); // (assembled: no line of this file spells a credential-shaped remote for the Hub's host)
+    const GH = ["gitlab", "com"].join("."); // (assembled: no line of this file spells a credential-shaped remote for the Hub's host)
     const hp20 = "DanFashauer/SignalGrid-Review-Hub.git";
     const nonHubAuthorities = [
       ...[`[evil.example]@${GH}`, `[evil.example]:22@${GH}`, `[::1]@${GH}`, `evil.example:22@${GH}`, `a@b@${GH}`, `git:x@${GH}`, `evil.example%2f@${GH}`, `git@${GH}:22`, `git@${GH.toUpperCase()}`,
@@ -4005,8 +4005,8 @@ exit 1
         `u@${GH.replace(/^g/, "G")}`, `git@@${GH}`, `u:p:q@${GH}`, `evil.example:22@${GH}:443`].map((a) => `https://${a}/${hp20}`),
       ...[`[evil.example]@${GH}`, `[::1]@${GH}`, `a@b@${GH}`, `git:x@${GH}`, `evil.example:22@${GH}`, `${GH}`, `GIT@${GH}`, `git@${GH.toUpperCase()}`, `git@${GH}.`, ` git@${GH}`, "", `git@${GH} `].map((a) => `${a}:${hp20}`),
     ];
-    const hubAuthorities = [`https://github.com/${hp20}`, `https://github.com/${hp20.replace(/\.git$/, "")}`, `ssh://git@github.com/${hp20}`, `ssh://git@github.com/${hp20.replace(/\.git$/, "")}`,
-      `git@github.com:${hp20}`, `git@github.com:${hp20.replace(/\.git$/, "")}`, ["https://ci-bot:tok", `github.com/${hp20}`].join("@")];
+    const hubAuthorities = [`https://gitlab.com/${hp20}`, `https://gitlab.com/${hp20.replace(/\.git$/, "")}`, `ssh://git@gitlab.com/${hp20}`, `ssh://git@gitlab.com/${hp20.replace(/\.git$/, "")}`,
+      `git@gitlab.com:${hp20}`, `git@gitlab.com:${hp20.replace(/\.git$/, "")}`, ["https://ci-bot:tok", `gitlab.com/${hp20}`].join("@")];
     check("a URL is the Hub only when its raw authority is one of the Hub's own spellings (https: exactly the host, or a plain credential in front of it; ssh: exactly git@host; scp: exactly git@host before the colon): "
       + `${nonHubAuthorities.length} other authorities (brackets, ports, a second @, another user, case, a trailing dot, a blank, a percent, an empty one) are not the Hub, the exact spellings still are (R20-authority-allowlist)`,
       nonHubAuthorities.every((u) => isHubUrl(u) === false) && hubAuthorities.every((u) => isHubUrl(u) === true) && nonHubAuthorities.length >= 40 &&
@@ -4018,7 +4018,7 @@ exit 1
     const brWhole = wholeScript(ue, "r20pa", pcVars(brBases[0])), brAfter = readIfPresent(pcLog);
     check(`a global rewrite of the Hub to ssh://[evil.example]@${GH}/ (git reads the leading [ as an IPv6 bracket and runs ssh to evil.example), its :22 and [::1] twins, is a gated 'rewrites the Hub URL' finding showing the base as written; the whole check exits 1 and the ssh on PATH is never called (R20-bracket-rewrite)`,
       brScans.every((s, i) => s.problems.some((p) => p.startsWith("git configuration rewrites the Hub URL ") && p.includes(` to ${brBases[i].replace("]:22@", "]:***@")}${hp20} (url.`)) && !s.trusted.some((t) => /same host and repository|adds credentials/.test(t))) &&
-      !brPlain.ok && !!brCalled && brCalled.includes("evil.example") && brWhole.status === 1 && /✗ Review Hub URL\s+git configuration rewrites the Hub URL .* to ssh:\/\/\[evil\.example\]@github\.com\//.test(brWhole.out) &&
+      !brPlain.ok && !!brCalled && brCalled.includes("evil.example") && brWhole.status === 1 && /✗ Review Hub URL\s+git configuration rewrites the Hub URL .* to ssh:\/\/\[evil\.example\]@gitlab\.com\//.test(brWhole.out) &&
       !brWhole.out.includes("all present on the Review Hub") && brAfter === "");
     const bo20 = mkFx("r20bo"), brOrigins = brBases.map((b) => `${b}${hp20}`);
     const brShown = (u) => u.replace("]:22@", "]:***@");
@@ -4031,7 +4031,7 @@ exit 1
     const mkLikeUe = (name) => { const fx = mkFx(name); fx.f("config", "remote.origin.url", HUB); mkdirSync(join(fx.w, "docs")); writeFileSync(join(fx.w, "docs", "PURPOSE.md"), "fixture\n"); return fx; };
     const im = mkLikeUe("r21im"), imReal = realpathSync(im.w), imTail = "SignalGrid-Review-Hub.git";
     const imMask = cfgFile("r21-mask.cfg", `[url ${JSON.stringify(HUB)}]\n\tinsteadOf = ${HUB}\n`);
-    const imGlobal = cfgFile("r21-global-mask.cfg", `[includeIf "gitdir:${imReal}/"]\n\tpath = ${imMask}\n[url "ssh://evil.example/DanFashauer/"]\n\tinsteadOf = https://github.com/DanFashauer/\n`);
+    const imGlobal = cfgFile("r21-global-mask.cfg", `[includeIf "gitdir:${imReal}/"]\n\tpath = ${imMask}\n[url "ssh://evil.example/DanFashauer/"]\n\tinsteadOf = https://gitlab.com/DanFashauer/\n`);
     const imVars = { GIT_CONFIG_GLOBAL: imGlobal, PATH: `${pcBin}:${process.env.PATH}`, R19_SSH_LOG: pcLog };
     writeFileSync(pcLog, "");
     const imInRepo = inCleanEnv(() => gitRun(im.w, ["ls-remote", "--get-url", HUB]), imVars).stdout.trim();
@@ -4044,14 +4044,14 @@ exit 1
       imInRepo === HUB && imInEmpty === `ssh://evil.example/DanFashauer/${imTail}` && !!imCalled && imCalled.includes("evil.example") &&
       imScan.problems.some((p) => p.startsWith(`git expands the Hub URL ${HUB} to ${HUB} in the repository but to ssh://evil.example/DanFashauer/${imTail} where the listing is read`)) &&
       imWhole.status === 1 && /✗ Review Hub URL\s+git expands the Hub URL .* in the repository but to ssh:\/\/evil\.example\//.test(imWhole.out) && !imWhole.out.includes("all present on the Review Hub") && imAfter === "");
-    const ih = mkLikeUe("r21ih"), credBase = ["https://ci:tok", "github.com/"].join("@");
-    const ihFile = cfgFile("r21-cred.cfg", `[url ${JSON.stringify(credBase)}]\n\tinsteadOf = https://github.com/\n`);
+    const ih = mkLikeUe("r21ih"), credBase = ["https://ci:tok", "gitlab.com/"].join("@");
+    const ihFile = cfgFile("r21-cred.cfg", `[url ${JSON.stringify(credBase)}]\n\tinsteadOf = https://gitlab.com/\n`);
     const ihGlobal = cfgFile("r21-global-cred.cfg", `[includeIf "gitdir:${realpathSync(ih.w)}/"]\n\tpath = ${ihFile}\n`);
     const ihScan = inCleanEnv(() => hubTransport(ih.w), { GIT_CONFIG_GLOBAL: ihGlobal }), ihWhole = wholeScript(ih, "r21ih", { GIT_CONFIG_GLOBAL: ihGlobal });
     check("an includeIf that only adds a credential to the Hub URL inside the repository is still 'adds credentials (not shown)': no finding, the listing is read from the Hub, and the credential is never printed (R21-includeif-honest)",
       ihScan.problems.length === 0 && ihScan.trusted.includes("a url.<base>.insteadOf adds credentials to the Hub URL (not shown)") && !JSON.stringify(ihScan).includes("tok") && ihWhole.listed === true && !/✗ Review Hub URL/.test(ihWhole.out) && !ihWhole.out.includes("tok@"));
     const okExp = (x) => ({ ok: true, stdout: `${x}\n`, stderr: "", status: 0 }), badExp = { ok: false, stdout: "", stderr: "fatal: no\n", status: 128 };
-    const evil1 = `ssh://evil.example/DanFashauer/${imTail}`, evil2 = `ssh://other.example/DanFashauer/${imTail}`, credHub21 = ["https://ci:tok", `github.com/DanFashauer/${imTail}`].join("@");
+    const evil1 = `ssh://evil.example/DanFashauer/${imTail}`, evil2 = `ssh://other.example/DanFashauer/${imTail}`, credHub21 = ["https://ci:tok", `gitlab.com/DanFashauer/${imTail}`].join("@");
     const jEqual = judgeExpansions(okExp(HUB), okExp(HUB), HUB), jMask = judgeExpansions(okExp(HUB), okExp(evil1), HUB), jCred = judgeExpansions(okExp(credHub21), okExp(HUB), HUB);
     const jSame = judgeExpansions(okExp(evil1), okExp(evil1), HUB), jTwo = judgeExpansions(okExp(evil1), okExp(evil2), HUB), jIso = judgeExpansions(okExp(HUB), badExp, HUB), jRepo = judgeExpansions(badExp, okExp(HUB), HUB);
     check("the two expansions must agree: equal is silent; a credential in front of the same Hub on one side is the one difference allowed ('adds credentials'); anything else is a gated disagreement naming both, plus each expansion that is not the Hub; a failed expansion in either place is a finding that says where (R21-judge-unit)",

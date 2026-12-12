@@ -7,7 +7,7 @@
 // cloud-evidence MR pipeline runs on the single Mac runner; it fails unless the evidence names exactly this head.
 //
 //   node scripts/check-cloud-evidence-head.mjs     # reads CI_MERGE_REQUEST_DESCRIPTION, CI_MERGE_REQUEST_SOURCE_BRANCH_SHA, CI_COMMIT_SHA
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 
 const LINE = /Cloud gate evidence: head ([0-9a-f]{40}) \| preflight exit 0 \| verify:breadth exit 0/g;
 const SHA = /^[0-9a-f]{40}$/;
@@ -23,7 +23,7 @@ export function evidenceVerdict({ description = "", commitSha = "", sourceSha = 
   return { ok: true, reason: `evidence names this head ${head}` };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMainModule(process.argv[1], import.meta.url)) {
   const e = process.env;
   if (e.CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED === "true") console.log("note: description truncated by GitLab; the evidence line is its first line");
   const v = evidenceVerdict({ description: e.CI_MERGE_REQUEST_DESCRIPTION, commitSha: e.CI_COMMIT_SHA, sourceSha: e.CI_MERGE_REQUEST_SOURCE_BRANCH_SHA });

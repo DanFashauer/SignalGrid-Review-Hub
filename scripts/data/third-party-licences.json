@@ -1884,6 +1884,10 @@
     "pkg:npm/%40tailwindcss/oxide-win32-x64-msvc@4.3.5": {
       "licence": "MIT",
       "basis": "registry.npmjs.org manifest for @tailwindcss/oxide-win32-x64-msvc@4.3.5 (platform binary not installed under the workspace overrides; registry license -> MIT), recorded 2026-12-11 for the dependency bump (#294)"
+    },
+    "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.5": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @tailwindcss/oxide-linux-x64-gnu@4.3.5 (registry license -> MIT), recorded 2026-12-12: the generator reads it from node_modules only on linux-x64, so on macOS the SBOM dropped its licence and the committed-in-sync check failed (#294)"
     }
   }
 }

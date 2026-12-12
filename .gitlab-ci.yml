@@ -79,6 +79,7 @@ review-hub-cloud-evidence:
     - when: never
   script:
     - node scripts/check-cloud-evidence-head.mjs
+    - node scripts/check-cloud-evidence-head.mjs --self-test
     - node --test scripts/lib/cloud-evidence-head.test.mjs
     - node scripts/check-blocking-scope.mjs --self-test
 

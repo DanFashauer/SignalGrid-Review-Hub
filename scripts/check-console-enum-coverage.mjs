@@ -253,6 +253,21 @@ const dashboardPath = join(SRC, DASHBOARD_REL);
 const badgePath = join(SRC, BADGE_REL);
 for (const p of [dashboardPath, badgePath]) if (!existsSync(p)) fail(`${p} missing — the console surface moved; fix this derivation, do not silently check nothing.`);
 
+// The badge may delegate its switch to a lib module (!191 moved it to lib/integration-status.ts).
+// Read the badge plus every `@/lib/...` module it imports, so the switch is found wherever it lives;
+// an import that does not resolve fails loudly instead of checking less.
+function badgeWithImports(path) {
+  const text = readFileSync(path, "utf8");
+  const parts = [text];
+  for (const m of text.matchAll(/from\s+["']@\/(lib\/[A-Za-z0-9_./-]+)["']/g)) {
+    const base = join(SRC, m[1]);
+    const hit = [".ts", ".tsx", "/index.ts"].map((e) => base + e).find((f) => existsSync(f));
+    if (!hit) fail(`${path} imports @/${m[1]} but no .ts/.tsx/index.ts resolves under ${SRC} — fix this derivation, do not check less.`);
+    parts.push(readFileSync(hit, "utf8"));
+  }
+  return parts.join("\n");
+}
+
 const { name: enumName, members } = parseEnum(readFileSync(ENUM_FILE, "utf8"));
 if (!enumName) fail(`could not find an \`export const <Name> = { … }\` in ${ENUM_FILE} — the generated shape changed.`);
 if (members.length < FLOOR_MEMBERS) {
@@ -263,14 +278,14 @@ const { failures, exhaustiveByType, casedBlocks } = analyse({
   members,
   enumName,
   dashboard: readFileSync(dashboardPath, "utf8"),
-  badge: readFileSync(badgePath, "utf8"),
+  badge: badgeWithImports(badgePath),
   dashboardPath,
   badgePath,
 });
 
 console.log(
   `check-console-enum-coverage: ${enumName} has ${members.length} member(s) [${members.join(", ")}] derived from ${ENUM_FILE}; ` +
-    `${casedBlocks} integration switch block(s) in ${BADGE_REL}; self-test green` +
+    `${casedBlocks} integration switch block(s) in ${BADGE_REL} and its @/lib imports; self-test green` +
     (diagnostic ? ` [DIAGNOSTIC --scan ${SRC}]` : ""),
 );
 console.log(

@@ -82,6 +82,20 @@ review-hub-validation:
     - node scripts/check-gitlab-review-context.mjs --scheduled-registry
     - node --test native/macos/posture-bridge/bridge.test.mjs
     - pnpm install --frozen-lockfile
+    # Preflight-only gates over the web apps' src (gap 11: 3d645c34 merged green here and turned mainline red on
+    # the console unknown-render gate). Static reads, about 1 s each; first, so they fail before the long build.
+    - node scripts/check-console-unknown-render.mjs --self-test
+    - node scripts/check-console-unknown-render.mjs
+    - node scripts/check-console-enum-coverage.mjs
+    - node scripts/check-console-error-states.mjs
+    - node scripts/check-console-launch-families.mjs
+    - node scripts/check-console-routes.mjs
+    - node scripts/check-console-routes-reachable.mjs
+    - node scripts/check-dead-nav.mjs
+    - node scripts/check-decision-palette.mjs
+    - node scripts/check-pwa-fixture-labels.mjs
+    - node scripts/check-verdict-tone-source.mjs
+    - node scripts/check-screen-inventory.mjs
     - node scripts/check-local-build-regressions.mjs --changed --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "$CI_COMMIT_SHA"
     - pnpm run typecheck
     - PORT=3000 BASE_PATH=/ pnpm run build

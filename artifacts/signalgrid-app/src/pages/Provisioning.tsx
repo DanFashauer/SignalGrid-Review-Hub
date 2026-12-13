@@ -125,7 +125,7 @@ export function Provisioning() {
               {plan.matched ? (
                 <div className="space-y-1.5">
                   {plan.steps.map((s: ProvisioningStep) => {
-                    const d = DISP_STYLE[s.disposition] ?? { dot: "bg-muted", text: "text-muted-foreground", label: s.disposition };
+                    const d = Object.hasOwn(DISP_STYLE, s.disposition) ? DISP_STYLE[s.disposition] : { dot: "bg-muted", text: "text-muted-foreground", label: s.disposition };
                     return (
                       <div key={s.key} className="flex items-center justify-between gap-3 text-xs font-mono">
                         <span className="inline-flex items-center gap-2 min-w-0">

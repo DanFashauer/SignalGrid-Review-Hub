@@ -716,8 +716,16 @@ for (const [label, header] of [
   check("OIDC_CLOCK_TOLERANCE_SEC=300 (the cap) is accepted", toleranceFor("300") === 300);
   check("OIDC_CLOCK_TOLERANCE_SEC=301 is invalid", toleranceFor("301") === "invalid");
   check("OIDC_CLOCK_TOLERANCE_SEC=1000000000 is invalid", toleranceFor("1000000000") === "invalid");
-  check("OIDC_CLOCK_TOLERANCE_SEC=Infinity falls back to 60 (tighter, never looser)", toleranceFor("Infinity") === 60);
-  check("OIDC_CLOCK_TOLERANCE_SEC=-5 falls back to 60 (never widens)", toleranceFor("-5") === 60);
+  // A SET value that is not a non-negative number is refused, never replaced by
+  // the default (#227 item 2, owner approval 2026-12-13). Before the change each
+  // of these returned 60 and the server booted on a setting the operator never gave.
+  for (const raw of ["abc", "-5", "Infinity", "-Infinity", "NaN", "60s", "1e400"]) {
+    check(`OIDC_CLOCK_TOLERANCE_SEC=${raw} is invalid (refused, never the default 60)`, toleranceFor(raw) === "invalid");
+  }
+  check("blank OIDC_CLOCK_TOLERANCE_SEC is still the default 60", toleranceFor("") === 60);
+  check("whitespace-only OIDC_CLOCK_TOLERANCE_SEC is still the default 60", toleranceFor("   ") === 60);
+  check("OIDC_CLOCK_TOLERANCE_SEC=0 is accepted as zero skew", toleranceFor("0") === 0);
+  check("OIDC_CLOCK_TOLERANCE_SEC=30.9 rounds down to 30", toleranceFor("30.9") === 30);
 }
 
 function check(name: string, condition: boolean): void {

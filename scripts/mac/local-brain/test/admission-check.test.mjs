@@ -28,6 +28,13 @@ const root = mkdtempSync(join(tmpdir(), "admission-"));
 process.on("exit", () => rmSync(root, { recursive: true, force: true }));
 git(root, "init", "-q");
 for (const p of ["scripts/lib/e2e-ports.mjs", "scripts/lib/lane-identity.mjs", "scripts/lib/ci-jobs.mjs", "scripts/lib/platform-native-build.mjs", "artifacts/signalgrid-mobile-pwa/src/lib/outcome-tone.ts", "artifacts/signalgrid-app/src/lib/facilityGraphLayout.ts", "artifacts/signalgrid-app/src/lib/facilityGraphLayout.test.ts"]) put(root, p, `// ${p} v1\n`);
+put(root, "scripts/lib/previous-pull-requests.mjs", [
+  "// On PR #287 the image build fetched successfully.",
+  "// Pull request #288 documented the previous job (PR #288).",
+  "// PR #289 referenced issue #289.",
+  "// PR #290 documented the run; #290 tracked its result.",
+  "// This handles issue #291.",
+].join("\n") + "\n");
 git(root, "add", "-A");
 git(root, "commit", "-q", "-m", "initial tree");
 const FIRST = git(root, "rev-parse", "HEAD");
@@ -70,6 +77,30 @@ test("#2564 refuses as already done (R3): its superseded #2120 fix is on mainlin
   const r = run(fixture(2564));
   assert.equal(r.verdict, "refuse");
   assert.ok(r.rules.some((x) => x.id === "R3" && x.level === "refuse" && x.evidence.issue === 2120));
+});
+test("R3 distinguishes pull-request-only citations from issue citations in source", () => {
+  const template = fixture(2544);
+  for (const number of [287, 288]) {
+    const r = run({ ...template, number });
+    assert.equal(r.verdict, "admit", `#${number}: ${JSON.stringify(r.rules)}`);
+    assert.deepEqual(r.rules, []);
+  }
+  for (const number of [289, 290, 291]) {
+    const r = run({ ...template, number });
+    assert.equal(r.verdict, "refuse");
+    assert.deepEqual(ids(r), ["R3:refuse"]);
+    assert.equal(r.rules[0].evidence.issue, number);
+  }
+});
+test("R3 retains unparseable source evidence even when it looks like a pull request", () => {
+  const malformed = `unexpected git output: PR #287`;
+  const runGit = (repo, args) => args[0] === "grep" && args[4].startsWith("#287(")
+    ? { ok: true, out: malformed, status: 0 }
+    : git0(repo, args);
+  const r = run({ ...fixture(2544), number: 287 }, { runGit });
+  assert.equal(r.verdict, "refuse");
+  assert.deepEqual(ids(r), ["R3:refuse"]);
+  assert.equal(r.rules[0].evidence.firstMatch, malformed);
 });
 test("#2544 and #2547 admit, even though mainline mentions them in 'hold open (RELEASE #N)' lines", () => {
   for (const n of [2544, 2547]) {

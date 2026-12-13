@@ -1872,6 +1872,22 @@
     "pkg:npm/lightningcss-darwin-arm64@1.33.0": {
       "licence": "MPL-2.0",
       "basis": "registry.npmjs.org manifest (npm view <pkg> license -> MPL-2.0), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
+    },
+    "pkg:npm/%40tailwindcss/oxide-darwin-arm64@4.3.5": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @tailwindcss/oxide-darwin-arm64@4.3.5 (platform binary not installed under the workspace overrides; registry license -> MIT), recorded 2026-12-11 for the dependency bump (#294)"
+    },
+    "pkg:npm/%40tailwindcss/oxide-win32-arm64-msvc@4.3.5": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @tailwindcss/oxide-win32-arm64-msvc@4.3.5 (platform binary not installed under the workspace overrides; registry license -> MIT), recorded 2026-12-11 for the dependency bump (#294)"
+    },
+    "pkg:npm/%40tailwindcss/oxide-win32-x64-msvc@4.3.5": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @tailwindcss/oxide-win32-x64-msvc@4.3.5 (platform binary not installed under the workspace overrides; registry license -> MIT), recorded 2026-12-11 for the dependency bump (#294)"
+    },
+    "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.5": {
+      "licence": "MIT",
+      "basis": "registry.npmjs.org manifest for @tailwindcss/oxide-linux-x64-gnu@4.3.5 (registry license -> MIT), recorded 2026-12-12: the generator reads it from node_modules only on linux-x64, so on macOS the SBOM dropped its licence and the committed-in-sync check failed (#294)"
     }
   }
 }

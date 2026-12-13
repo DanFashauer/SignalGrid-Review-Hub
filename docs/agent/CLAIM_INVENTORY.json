@@ -8145,7 +8145,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/integrations/IntegrationDetail.tsx",
-   "line": "177",
+   "line": "193",
    "claim": "Empty state \"No signal types configured. Connect this integration to begin ingesting signals.\"",
    "kind": "availability",
    "classification": "deferred",

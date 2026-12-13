@@ -88,14 +88,14 @@ export function AppResilience() {
 }
 
 function AppRow({ app }: { app: AppResilienceRow }) {
-  const m = MODE[app.mode] ?? { dot: "bg-muted", text: "text-muted-foreground", label: app.mode };
+  const m = Object.hasOwn(MODE, app.mode) ? MODE[app.mode] : { dot: "bg-muted", text: "text-muted-foreground", label: app.mode };
   return (
     <div className="flex items-start justify-between gap-3 py-1.5 border-b border-border/30 last:border-0">
       <div className="min-w-0 space-y-0.5">
         <div className="flex items-center gap-2 text-sm font-mono">
           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${m.dot}`} />
           <span className="truncate">{app.name}</span>
-          <span className="text-muted-foreground text-xs shrink-0">· {AVAIL_LABEL[app.availability] ?? app.availability}</span>
+          <span className="text-muted-foreground text-xs shrink-0">· {Object.hasOwn(AVAIL_LABEL, app.availability) ? AVAIL_LABEL[app.availability] : app.availability}</span>
         </div>
         <div className="text-xs text-muted-foreground pl-3.5">{app.reason}</div>
         {app.requiredSafetyNets.length > 0 && (

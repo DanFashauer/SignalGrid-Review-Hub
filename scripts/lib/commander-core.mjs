@@ -41,6 +41,12 @@ export function declaredPaths(text) {
   return [...out].sort();
 }
 
+/** True when the work plausibly needs the Mac itself: native code, Mac scripts, macOS signals, Xcode/simulator. */
+export function needsMac(issue, paths) {
+  if (paths.some((p) => /^native\//.test(p) || /^scripts\/mac\//.test(p) || /\.swift$/.test(p) || /macos/i.test(p))) return true;
+  return /\b(xcode|xcodebuild|simulator|simctl|macos|launchd|on the mac|mac-only|keychain)\b/i.test(`${issue.title ?? ""} ${issue.description ?? ""}`);
+}
+
 /**
  * Outcome rows from MRs: merged = completed, closed without merge = failed. Open MRs are not outcomes.
  * The kind is the producing lane, so the ledger answers "which lane lands its work".
@@ -101,6 +107,20 @@ export function findWork(snap, classify) {
       const cats = [...new Set(cls.matched.map((m) => m.category))].join(", ");
       work.push({ source: "misrouted", ref: `#${is.iid}`, title: is.title, lane: "owner", reason: `labelled ${labels.filter((l) => LANE_LABELS.includes(l)).join(", ")} but touches ${cats} (${cls.matched[0].file})`, priority: 3 });
     }
+  }
+
+  // 3b. Owner, 2026-12-13: the Mac does one job at a time, so its slot is for work that needs the Mac.
+  //     A brain:ready / brain:next issue whose declared files are all autonomous-tier AND none needs the
+  //     Mac is proposed for a small cloud session (brain:offload). No declared paths = unknown: not proposed,
+  //     the brain keeps deciding (an unknown never moves work off the Mac on a guess).
+  for (const is of snap.openIssues ?? []) {
+    const labels = is.labels ?? [];
+    if (!labels.some((l) => l === "brain:ready" || l === "brain:next")) continue;
+    if (labels.includes("brain:offload")) continue;
+    const paths = declaredPaths(is.description);
+    if (!paths.length || needsMac(is, paths)) continue;
+    if (classify(paths).tier !== "autonomous") continue;
+    work.push({ source: "offloadable", ref: `#${is.iid}`, title: is.title, lane: "cloud-worker", reason: `holds the Mac slot (${labels.filter((l) => l.startsWith("brain:")).join(", ")}) but needs no Mac: ${paths.length} autonomous file(s), suggest brain:offload`, priority: 3 });
   }
 
   // 4. Open issues with no lane label at all: nobody will ever pick them up.

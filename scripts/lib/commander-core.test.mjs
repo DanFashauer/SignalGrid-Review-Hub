@@ -2,7 +2,7 @@
 // owner-gated item is never proposed to an autonomous lane. `node --test scripts/lib/commander-core.test.mjs`
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildState, declaredPaths, findWork, laneOfBranch, learn, parseBoard, renderMarkdown } from "./commander-core.mjs";
+import { buildState, declaredPaths, findWork, laneOfBranch, learn, needsMac, parseBoard, renderMarkdown } from "./commander-core.mjs";
 import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
 
 const NOW = Date.parse("2026-12-13T20:00:00Z");
@@ -76,4 +76,19 @@ test("helpers", () => {
   assert.deepEqual(declaredPaths("see `scripts/a.mjs:12` and `not a path` and `pnpm run x`"), ["scripts/a.mjs"]);
   const b = parseBoard("Updated 2026-12-13T19:45Z\n**Brain:** working !239\n**Open blockers:**\n- swap low\n(register: #167)");
   assert.deepEqual(b, { updated: "2026-12-13T19:45Z", brain: "working !239", blockers: ["swap low"] });
+});
+
+test("Mac slot: brain:ready work that needs no Mac is proposed for a cloud session; Mac work and unknowns stay", () => {
+  const issues = [
+    { iid: 401, title: "doc tidy", labels: ["brain:ready"], description: "edit `docs/agent/NOTES.md`" },
+    { iid: 402, title: "ios tweak", labels: ["brain:ready"], description: "edit `native/ios/EnterpriseShell/X.swift`" },
+    { iid: 403, title: "vague", labels: ["brain:next"], description: "make it better" },
+    { iid: 404, title: "run on the simulator", labels: ["brain:ready"], description: "edit `docs/a/B.md`" },
+    { iid: 405, title: "already out", labels: ["brain:ready", "brain:offload"], description: "edit `docs/a/C.md`" },
+  ];
+  const w = findWork({ now: NOW, openIssues: issues }, classifyDiff).filter((x) => x.source === "offloadable");
+  assert.deepEqual(w.map((x) => x.ref), ["#401"]);
+  assert.equal(w[0].suggestedLane, "cloud-worker");
+  assert.equal(w[0].status, "proposed");
+  assert.equal(needsMac({ title: "x" }, ["scripts/mac/lane-tick.sh"]), true);
 });

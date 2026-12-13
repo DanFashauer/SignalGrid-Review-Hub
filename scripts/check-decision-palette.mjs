@@ -21,8 +21,8 @@
 //       classes with literal colors both fail, file:line named.
 // Self-tests are anchored to the REAL evading shapes the review found, not
 // to the regexes.
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, readdirSync, statSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
 
@@ -166,7 +166,8 @@ function themeDeclarations(src) {
 function walk(dir) {
   return readdirSync(dir).flatMap((n) => {
     const p = join(dir, n);
-    return statSync(p).isDirectory() ? walk(p) : [p];
+    if (statSync(p).isDirectory()) return n === "__tests__" || n === "fixtures" ? [] : walk(p);
+    return /\.(?:test|spec)\./.test(n) ? [] : [p];
   });
 }
 
@@ -416,6 +417,30 @@ function selfTest() {
   const files = loadTree();
   const clean = audit(files);
   checks.push(["the committed tree passes", clean.problems.length === 0]);
+  // Run literal fixture maps through the same filesystem traversal as loadTree.
+  {
+    const base = join(dirname(fileURLToPath(import.meta.url)), "..", "tmp");
+    mkdirSync(base, { recursive: true });
+    for (const [path, caught] of [
+      ["Tone.test.tsx", false],
+      ["Tone.spec.ts", false],
+      ["nested/Tone.test.case.tsx", false],
+      ["__tests__/nested/Tone.tsx", false],
+      ["fixtures/nested/Tone.tsx", false],
+      ["Tone.tsx", true],
+      ["fixtures-page.tsx", true],
+    ]) {
+      const dir = mkdtempSync(join(base, "palette-source-"));
+      try {
+        mkdirSync(dirname(join(dir, path)), { recursive: true });
+        writeFileSync(join(dir, path), 'const TONE = { allow: "#22c55e", deny: "#ef4444" };');
+        const planted = Object.fromEntries(walk(dir).map((f) => [`artifacts/signalgrid-review/src/${relative(dir, f)}`, readFileSync(f, "utf8")]));
+        const r = audit({ ...files, ...planted });
+        checks.push([`source traversal: ${path} literal colour map ${caught ? "is caught" : "is ignored"}`,
+          r.problems.some((m) => m.includes(`/${path}:1`)) === caught]);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
+  }
   // Negative controls anchored to the REAL evading shapes the review executed:
   const cases = [
     ["the LiveDecisionPanel nested-map shape fails", "artifacts/signalgrid-app/src/FAKE1.tsx",

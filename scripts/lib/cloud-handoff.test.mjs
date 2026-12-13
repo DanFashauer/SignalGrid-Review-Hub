@@ -19,7 +19,8 @@ import {
 } from "./cloud-handoff.mjs";
 import { gitMainline, readHandoffFor, handoffSource, MAX_HANDOFF_BYTES } from "./cloud-handoff-source.mjs";
 import { scratchGit, scratchGitEnv } from "./scratch-git.mjs";
-import { inspectCloudIssueIntake, claimCloudIssue, refName, parseClaim, main as queueMain } from "../work-queue.mjs";
+import { inspectCloudIssueIntake, claimCloudIssue, readQueue, refName, parseClaim, main as queueMain } from "../work-queue.mjs";
+import { createGitLabQueueForge } from "./gitlab-queue-forge.mjs";
 import { planEmit, main as emitMain, shellQuote, deliveryCommand } from "../cloud-handoff-emit.mjs";
 import { loadRoutingTable, resolveRoute } from "./task-route.mjs";
 import { controlledRoute, fixtureForge } from "../mac/local-brain/test/route-runner-fixture.mjs";
@@ -34,8 +35,16 @@ const table = loadRoutingTable();
 // ── pure fixtures ────────────────────────────────────────────────────────────
 const issueRow = (n, labels = [], extra = {}) => ({
   project_id: GITLAB.projectId, iid: n, state: "opened", title: `t${n}`, description: `b${n}`, labels,
-  web_url: `${GITLAB.web}/-/issues/${n}`, ...extra,
+  web_url: `${GITLAB.web}/-/issues/${n}`, issue_type: "issue", confidential: false, ...extra,
 });
+const ineligibleIssueFields = [
+  { confidential: true },
+  { confidential: undefined },
+  { confidential: "false" },
+  { moved_to_id: 700001 },
+  { issue_type: "incident" },
+  { issue_type: undefined },
+];
 const taskRow = (n, over = {}) => ({ id: `issue:${n}`, status: "queued", priority: 5, scope: "scripts", dependencies: [], kind: "gate-or-proof", privacy: "public", ...over });
 const released = (n) => ({ schemaVersion: 1, taskId: `issue:${n}`, disposition: "released", privacyReject: false, retryForbidden: false, readbackOnly: false });
 const routeOf = (kind) => resolveRoute(table, kind, { reviewLane: "local-claude", localLlmAvailable: true, unavailableTiers: [], cloudBuildAvailable: true });
@@ -409,6 +418,98 @@ test("intake: only a Mac handoff on mainline is offered; a label or free text al
   assert.deepEqual(Object.keys(out.candidates[0]).sort(), ["id", "issue", "pr", "signal", "stale", "state"]);
 });
 
+test("intake skips newly ineligible issues with old handoffs before any lookup and still offers an ordinary sibling", () => {
+  const fx = repo();
+  macHandoff(fx, 7);
+  macHandoff(fx, 8);
+  const source = handoffSource(reader(fx));
+  for (const fields of ineligibleIssueFields) {
+    const handoffReads = [], claimReads = [];
+    const issues = [issueRow(7, ["cloud:build"], fields), issueRow(8, [], { moved_to_id: null })];
+    const out = inspectCloudIssueIntake({ repository: REPO, issues }, {
+      read: (ref) => { claimReads.push(ref); return null; },
+    }, 0, {
+      ...source, readFor: (n, revision) => { handoffReads.push(n); return source.readFor(n, revision); },
+    });
+    assert.equal(out.ok, true, out.why);
+    assert.deepEqual(out.candidates.map((x) => x.issue), [8]);
+    assert.deepEqual(out.offers.map((x) => x.issue), [8]);
+    assert.deepEqual(handoffReads, [8]);
+    assert.deepEqual(claimReads, [refName("issue:8")]);
+  }
+});
+
+function intakeClaimForge(replyOverrides = {}) {
+  const project = { id: GITLAB.projectId, url: GITLAB.web };
+  const firstRef = `refs/${refName("issue:6")}`;
+  const firstSha = "a".repeat(40);
+  const reads = [];
+  let writes = 0;
+  const unexpectedWrite = () => { writes++; throw new Error("intake must never write"); };
+  const forge = createGitLabQueueForge({ project, base: "SignalGrid_Alpha", primitives: {
+    readRef({ ref }) {
+      reads.push(ref);
+      return ref === firstRef ? { project, ref, state: "present", sha: firstSha } : { project, ref, state: "absent" };
+    },
+    readCommit({ sha }) {
+      assert.equal(sha, firstSha);
+      return { project, sha, parents: [], message: "fixture claim", tree: "invalid tree",
+        date: "2026-12-13T20:00:00Z", clock: "server", ...replyOverrides };
+    },
+    createCommit: unexpectedWrite,
+    createRef: unexpectedWrite,
+    compareAndSwapRef: unexpectedWrite,
+  } });
+  return { forge, reads, writeCount: () => writes };
+}
+
+test("intake: one bound unreadable claim tree does not hide an independently qualified sibling", () => {
+  const fx = repo();
+  const handoff = macHandoff(fx, 7);
+  macHandoff(fx, 6);
+  const snapshot = { repository: REPO, issues: [issueRow(6), issueRow(7)] };
+  const { forge, reads, writeCount } = intakeClaimForge();
+  const out = inspectCloudIssueIntake(snapshot, forge, 0, handoffSource(reader(fx)));
+  assert.equal(out.ok, true, out.why);
+  assert.equal(out.claimStatus, "partial");
+  assert.deepEqual(reads, [`refs/${refName("issue:6")}`, `refs/${refName("issue:7")}`]);
+  assert.equal(out.candidates[0].state, "claim-state-unknown");
+  assert.deepEqual(out.notOffered, [{ id: "issue:6", issue: 6, token: "claim-state-unknown" }]);
+  assert.deepEqual(out.offers.map(({ id, handoffId }) => ({ id, handoffId })), [
+    { id: "issue:7", handoffId: handoff.record.handoffId },
+  ]);
+  assert.throws(() => forge.read(refName("issue:6")), /invalid commit response/);
+  assert.equal(readQueue([{ id: "issue:6" }, { id: "issue:7" }], forge, 0), null,
+    "ordinary queue reads still require every claim to be readable");
+  assert.equal(writeCount(), 0);
+});
+
+test("intake: an unbound commit or forge read failure does not publish partial offers", () => {
+  const fx = repo();
+  macHandoff(fx, 7);
+  const snapshot = { repository: REPO, issues: [issueRow(6, ["cloud:build"]), issueRow(7)] };
+  const source = handoffSource(reader(fx));
+  for (const response of [
+    { sha: "b".repeat(40) },
+    { project: { id: GITLAB.projectId + 1, url: GITLAB.web } },
+    { clock: "client" },
+  ]) {
+    const { forge, reads, writeCount } = intakeClaimForge(response);
+    assert.deepEqual(inspectCloudIssueIntake(snapshot, forge, 0, source),
+      { ok: false, why: "could not read the existing issue claims" });
+    assert.deepEqual(reads, [`refs/${refName("issue:6")}`]);
+    assert.equal(writeCount(), 0);
+  }
+  const forge = {
+    read(ref) {
+      if (ref === refName("issue:7")) throw new Error("claim parent tree is unreadable");
+      return null;
+    },
+  };
+  assert.deepEqual(inspectCloudIssueIntake(snapshot, forge, 0, source),
+    { ok: false, why: "could not read the existing issue claims" });
+});
+
 test("intake (surviving mutant 1): an unreadable issue revision is not offered and never falls back to the record's hash", () => {
   const fx = repo();
   macHandoff(fx, 7);
@@ -511,6 +612,28 @@ test("B: CLI issue claims use the verified handoff path before loading generic t
     assert.equal(fresh.refs.size, 0, `${token}: no claim written`);
   }
   assert.equal(loads, 0);
+});
+
+test("claim rechecks native eligibility in the fresh row before reading an existing handoff or claim", async () => {
+  const fx = repo();
+  macHandoff(fx, 7);
+  const r = reader(fx);
+  const argv = ["claim", "--lane", "cloud-claude", "--task", "issue:7"];
+  for (const fields of ineligibleIssueFields) {
+    let issueReads = 0, handoffReads = 0, claimReads = 0;
+    const forge = claimForge(r.tip);
+    const lines = [];
+    const code = await queueMain(argv, {
+      forge: { ...forge, read: () => { claimReads++; return null; } },
+      readIssue(iid) { issueReads++; return issueRow(iid, [], fields); },
+      readMainline: () => ({ ...r, list() { handoffReads++; return []; } }),
+      load: async () => { assert.fail("issue claims cannot load generic tasks"); },
+      out: (line) => lines.push(JSON.parse(line)),
+    });
+    assert.equal(code, 3);
+    assert.deepEqual(lines, [{ ok: false, why: "issue-claim-issue-ineligible", token: "issue-claim-issue-ineligible" }]);
+    assert.deepEqual([issueReads, handoffReads, claimReads, forge.refs.size], [1, 0, 0, 0]);
+  }
 });
 
 test("B2: every other issue claim refuses with a fixed token and writes nothing", () => {

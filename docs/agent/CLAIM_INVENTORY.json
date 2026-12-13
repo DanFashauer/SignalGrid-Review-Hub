@@ -10013,7 +10013,7 @@
    "claim": "\"and are demo surfaces, not shipping product.\" — the in-browser consoles \"need no install at all\"",
    "kind": "capability",
    "classification": "demo-only",
-   "evidence": "Honest demo framing: docs/room-entry-console.html and docs/fabric-console.html exist; the surface class is scripts/launch-profile.mjs:644-645 (tools:room-console demo_only — \"how the product is SHOWN, never how it is sold\").",
+   "evidence": "Honest demo framing: docs/room-entry-console.html and docs/fabric-console.html exist; the surface class is scripts/launch-profile.mjs:656-657 (tools:room-console demo_only — \"how the product is SHOWN, never how it is sold\").",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },

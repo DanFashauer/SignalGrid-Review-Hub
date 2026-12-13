@@ -404,14 +404,15 @@ export function finalize(evaluation, ranked) {
  * two-hour keepalive, subject to its protected PR landing. Its result string carries the loop's
  * verdict since DR-056. A state is
  * current only when that witness is within the state's bound AND names the same verdict; anything
- * else (no heartbeat, a stale one, one naming a different verdict, an unparseable instant) reads
- * `unknown` — never the recorded verdict. Pure.
+ * else (no heartbeat, a stale or future-dated one, one naming a different verdict, an unparseable
+ * instant) reads `unknown` — never the recorded verdict. Pure.
  */
 export function readVerdict(state, { heartbeat = null, nowIso } = {}) {
   if (!state || typeof state !== "object" || !VERDICTS.includes(state.verdict)) return { verdict: "unknown", reason: "state absent or malformed" };
   if (!Number.isFinite(state.staleAfterHours) || state.staleAfterHours <= 0) return { verdict: "unknown", reason: "state carries no usable staleAfterHours" };
   if (!heartbeat || typeof heartbeat !== "object") return { verdict: "unknown", reason: "no tick heartbeat to witness the state — the Mac may not be deriving it" };
   const age = hoursBetween(heartbeat.firedAt, nowIso);
+  if (age < 0) return { verdict: "unknown", reason: "the tick heartbeat is dated in the future relative to the reader clock" };
   if (age > state.staleAfterHours) return { verdict: "unknown", reason: `the tick heartbeat is ${Number.isFinite(age) ? age.toFixed(1) + "h" : "unparseably"} old, past the ${state.staleAfterHours}h bound — treat as unknown` };
   if (typeof heartbeat.result !== "string" || !heartbeat.result.includes(`objective: ${state.verdict}`)) return { verdict: "unknown", reason: `the tick heartbeat does not name verdict "${state.verdict}" — this state is not what the Mac is deriving` };
   return { verdict: state.verdict, reason: null };
@@ -1016,6 +1017,13 @@ function selfTest() {
   const hbFresh = { firedAt: "2026-09-24T12:30:00.000Z", result: "quiet; objective: replan" };
   const T0h = "2026-09-24T13:00:00.000Z";
   t("reader: a fresh heartbeat naming the same verdict → the recorded verdict", readVerdict(st, { heartbeat: hbFresh, nowIso: T0h }).verdict === "replan");
+  t("reader: a matching heartbeat fired at the reader instant is fresh", readVerdict(st, {
+    heartbeat: { ...hbFresh, firedAt: T0h }, nowIso: T0h,
+  }).verdict === "replan");
+  const futureWitness = readVerdict(st, {
+    heartbeat: { ...hbFresh, firedAt: "2026-09-24T13:00:01.000Z" }, nowIso: T0h,
+  });
+  t("reader: a matching heartbeat from the future → unknown", futureWitness.verdict === "unknown" && /future/.test(futureWitness.reason ?? ""));
   t("reader: a heartbeat older than staleAfterHours → unknown, even though the state file is untouched", readVerdict(st, { heartbeat: hbFresh, nowIso: T1 }).verdict === "unknown");
   t("reader: NO heartbeat → unknown", readVerdict(st, { heartbeat: null, nowIso: T0h }).verdict === "unknown");
   t("reader: a fresh heartbeat naming a DIFFERENT verdict → unknown (this state is not what the Mac derives)", readVerdict(st, { heartbeat: { ...hbFresh, result: "quiet; objective: escalate" }, nowIso: T0h }).verdict === "unknown");

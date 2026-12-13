@@ -9,7 +9,7 @@
  * @property {number|string|null} issue
  * @property {string|null} workId Null means no affected work was selected.
  * @property {number} attempt Nonnegative safe integer, with room for one increment.
- * @property {string} head
+ * @property {string} head Full 40-hex commit ID; anything else holds as head-unknown.
  * @property {unknown} custody
  * @property {unknown} evidence
  */
@@ -28,6 +28,11 @@
 
 const hold = (reason) => ({ decision: "hold", reason });
 const nonempty = (value) => typeof value === "string" && value.trim().length > 0;
+// Same full commit ID shape the GitLab readers verify (gitlab-git-read, claim writer):
+// exactly 40 lowercase hex, never the all-zero ID. Abbreviated, padded, uppercase or
+// placeholder markers are unresolved identity and hold.
+const COMMIT_ID = /^(?!0{40}$)[0-9a-f]{40}$/;
+const commitId = (value) => typeof value === "string" && COMMIT_ID.test(value);
 
 /**
  * Readback, never failure text, establishes whether the work may move. Stage,
@@ -45,7 +50,7 @@ export function decideFailureCustody(failure, facts) {
   if (!["exited", "expired"].includes(facts.ownerState)) return hold("owner-unknown");
   if (["security", "policy", "publication"].includes(facts.refusal)) return hold(`${facts.refusal}-refusal`);
   if (facts.refusal !== "none") return hold("refusal-unknown");
-  if (!nonempty(failure.head) || !nonempty(facts.currentHead)) return hold("head-unknown");
+  if (!commitId(failure.head) || !commitId(facts.currentHead)) return hold("head-unknown");
   if (failure.head !== facts.currentHead) return hold("head-changed");
   if (facts.delivered === true) return hold("already-delivered");
   if (facts.delivered !== false) return hold("delivery-unknown");

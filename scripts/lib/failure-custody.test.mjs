@@ -159,6 +159,25 @@ const cases = [
   },
 ];
 
+for (const marker of ["unresolved", "HEAD", "a".repeat(12), "A".repeat(40), " " + "a".repeat(40), "a".repeat(40) + "\n", "0".repeat(40), "g".repeat(40), "a".repeat(41)]) {
+  cases.push({
+    name: `matching non-commit head identity holds (${JSON.stringify(marker)})`,
+    failure: { head: marker },
+    facts: { currentHead: marker },
+    want: { decision: "hold", reason: "head-unknown" },
+  });
+}
+cases.push({
+  name: "a malformed current head holds even when the recorded head is a full commit ID",
+  facts: { currentHead: HEAD.slice(0, 12) },
+  want: { decision: "hold", reason: "head-unknown" },
+});
+cases.push({
+  name: "a stale but well-formed observed head holds as changed",
+  facts: { currentHead: "b".repeat(40) },
+  want: { decision: "hold", reason: "head-changed" },
+});
+
 for (const { name, failure: failed, facts, want } of cases) {
   test(name, () => {
     assert.deepEqual(decideFailureCustody(failure(failed), readback(facts)), want);

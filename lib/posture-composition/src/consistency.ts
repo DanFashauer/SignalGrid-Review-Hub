@@ -61,6 +61,11 @@ export function nacAnswer(s: NormalizedNetworkSignal | null): ToolAnswer {
 
 export function compareAccess(subjects: readonly AccessSubject[]): AccessComparisonRow[] {
   const rows = (Array.isArray(subjects) ? subjects : []).map((sub): AccessComparisonRow => {
+    // A non-object row is not a subject: report it as unanswerable and deny, without taking the
+    // rest of the report down with it.
+    if (!sub || typeof sub !== "object") {
+      return { deviceId: "", userId: "", intune: "no_answer", ca: "no_answer", nac: "no_answer", disagree: false, signalgrid: "deny", reasons: ["subject is not an object"] };
+    }
     const intune = intuneAnswer(sub.intune);
     const ca = caAnswer(sub.ca?.signal ?? null);
     const nac = nacAnswer(sub.nac?.signal ?? null);

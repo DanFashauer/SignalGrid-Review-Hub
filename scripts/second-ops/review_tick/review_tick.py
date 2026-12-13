@@ -289,8 +289,9 @@ def read_ready_scopes(bodies):
 def promote_next(call, queued=()):
     """Promote the oldest local candidate with a parseable scope when the slot is free."""
     s, ready = call('GET', '/issues?state=opened&labels=brain:ready&per_page=5')
-    if s != 200:
+    if s != 200 or not isinstance(ready, list):
         return
+    consumed = {str(number) for number in queued}
     merged = None
     live = []
     for i in ready:
@@ -318,7 +319,7 @@ def promote_next(call, queued=()):
         if not job:
             # An issue whose brain MR is already queued for merge is consumed: it waits only on CI, so it must not
             # hold the brain idle (2026-12-08: #174 sat brain:ready while !133 waited, and #180 waited behind it).
-            if str(i['iid']) not in {str(n) for n in queued}:
+            if str(i['iid']) not in consumed:
                 live.append(i)
             continue
         # A built issue is consumed: the brain never rebuilds it, so leaving it brain:ready stalls the queue (#136).
@@ -367,7 +368,26 @@ def promote_next(call, queued=()):
     if not brain_idle():
         log(f"left #{n} staged: brain became busy during scope check")
         return
-    s, _ = call('PUT', f'/issues/{n}', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'})
+    issue_path = f'/issues/{n}'
+    s, current = call('GET', issue_path)
+    labels = current.get('labels') if isinstance(current, dict) else None
+    other_lanes = {'brain:ready', 'brain:offload', 'codex:offload', 'cloud:build',
+                   'triage:held', 'hands', 'needs-breakdown'}
+    if (s != 200 or not isinstance(labels, list) or not all(isinstance(label, str) for label in labels)
+            or 'brain:next' not in labels or other_lanes.intersection(labels) or labels != cand.get('labels')
+            or current.get('iid') != n or current.get('state') != 'opened'
+            or current.get('description') != cand.get('description')):
+        log(f"left #{n} staged: current issue differs from the scope-checked issue or is unavailable")
+        return
+    s, ready = call('GET', '/issues?state=opened&labels=brain:ready&per_page=20')
+    if (s != 200 or not isinstance(ready, list) or len(ready) >= 20
+            or any(not isinstance(issue, dict) or str(issue.get('iid')) not in consumed for issue in ready)):
+        log(f"left #{n} staged: ready slot is occupied or unavailable")
+        return
+    if not brain_idle():
+        log(f"left #{n} staged: brain became busy before promotion")
+        return
+    s, _ = call('PUT', issue_path, {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'})
     if s == 200:
         log(f"promoted #{n} brain:next -> brain:ready")
 

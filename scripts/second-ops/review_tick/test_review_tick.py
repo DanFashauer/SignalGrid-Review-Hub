@@ -96,13 +96,24 @@ class Promote(unittest.TestCase):
 
     def fake(self, ready, nxt):
         calls = []
+
+        def opened(issue, label):
+            return {'state': 'opened', 'labels': [label], **issue}
+
         def call(method, path, data=None):
             calls.append((method, path, data))
             if 'labels=brain:ready' in path:
-                return 200, ready
+                return 200, [opened(issue, 'brain:ready') for issue in ready]
             if 'labels=brain:next' in path:
-                return 200, nxt
+                return 200, [opened(issue, 'brain:next') for issue in nxt]
+            if method == 'GET' and path.startswith('/issues/'):
+                for issue in nxt:
+                    if path == f"/issues/{issue['iid']}":
+                        return 200, opened(issue, 'brain:next')
+            if method == 'PUT' and data.get('remove_labels') == 'brain:ready':
+                ready[:] = [issue for issue in ready if path != f"/issues/{issue['iid']}"]
             return 200, {}
+
         rt.log = lambda m: None
         return call, calls
 
@@ -136,6 +147,47 @@ class Promote(unittest.TestCase):
         rt.promote_next(call)
         self.assertFalse(any(method == 'PUT' for method, _, _ in calls))
         self.check_scopes.assert_called_once_with([WITH_PLANNED_TEST])
+
+    def test_ready_slot_filled_during_scope_check_is_preserved(self):
+        ready = []
+        call, calls = self.fake(ready, [{'iid': 288, 'description': WITH_PLANNED_TEST}])
+
+        def check_scopes(_bodies):
+            ready.append({'iid': 289})
+            return [True]
+
+        self.check_scopes.side_effect = check_scopes
+        rt.promote_next(call)
+        self.assertFalse(any(method == 'PUT' for method, _, _ in calls))
+
+    def test_candidate_changed_during_scope_check_stays_staged(self):
+        for change in ({'description': NO_PLANNED_TEST},
+                       {'state': 'closed'}, {'labels': ['brain:next', 'triage:held']}):
+            with self.subTest(change=change):
+                selected = {'iid': 288, 'description': WITH_PLANNED_TEST}
+                call, calls = self.fake([], [selected])
+
+                def check_scopes(_bodies):
+                    selected.update(change)
+                    return [True]
+
+                self.check_scopes.side_effect = check_scopes
+                rt.promote_next(call)
+                self.assertFalse(any(method == 'PUT' for method, _, _ in calls))
+
+    def test_candidate_must_still_belong_to_the_local_staging_lane(self):
+        for labels in (None, ['brain:next', 'triage:held'], ['brain:next', 'brain:offload']):
+            with self.subTest(labels=labels):
+                call, calls = self.fake([], [{'iid': 288, 'description': WITH_PLANNED_TEST,
+                                             'labels': labels}])
+                rt.promote_next(call)
+                self.assertFalse(any(method == 'PUT' for method, _, _ in calls))
+
+    def test_already_queued_review_does_not_take_the_ready_slot(self):
+        call, calls = self.fake([{'iid': 287}], [{'iid': 288, 'description': WITH_PLANNED_TEST}])
+        rt.promote_next(call, queued=['287'])
+        self.assertIn(('PUT', '/issues/288', {'add_labels': 'brain:ready',
+                                             'remove_labels': 'brain:next'}), calls)
 
     @patch.object(rt, 'brain_weak_at', side_effect=[True, False])
     def test_existing_cloud_route_does_not_claim_the_local_slot(self, _):

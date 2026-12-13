@@ -162,7 +162,7 @@ This note adds no code. A build would touch:
 
 | File or area | Purpose | Review class (`scripts/check-owner-gated-surfaces.mjs`) |
 | --- | --- | --- |
-| `lib/integrations/src/integrations/adapters/source-manifest.ts` (new) | Manifest schema, the literal-credential check, mapping and enum tables | DECISION_PATH (`lib/`): DR-061 review, owner merge |
+| A new source-manifest module beside the existing `lib/integrations/src/integrations/adapters/` files | Manifest schema, the literal-credential check, mapping and enum tables | DECISION_PATH (`lib/`): DR-061 review, owner merge |
 | `lib/integrations/src/integrations/adapters/` (existing `url-guard.ts`, `signing.ts`) | Reused, unchanged if possible | DECISION_PATH |
 | `lib/signal-radar/src/index.ts` | Add a mapped source's category to `CANDIDATE_CATEGORIES` | DECISION_PATH |
 | `lib/signalgrid-core/` and an evaluator per category | Only at the *evaluated* step | DECISION_PATH plus a decision record and owner review |

@@ -516,6 +516,10 @@ check("consistency: all three allow → agree, SignalGrid allow",
   !byId("d1", "u2").disagree && byId("d1", "u2").signalgrid === "allow");
 check("consistency: all three block → agree, SignalGrid not allow",
   byId("d2", "u1").intune === "block" && byId("d2", "u1").ca === "block" && !byId("d2", "u1").disagree && byId("d2", "u1").signalgrid !== "allow");
+check("consistency: Intune allow + NAC allow + CA failure → disagree, SignalGrid restrict (CA alone decides)",
+  (() => { const r = compareAccess([subj("d5", "u5", okDev, caFail, nacOk)])[0]; return r.intune === "allow" && r.nac === "allow" && r.ca === "block" && r.disagree && r.signalgrid === "restrict" && r.reasons[0] === "CA_FAILURE"; })());
+check("consistency: a non-object subject becomes a deny row and does not break the others",
+  (() => { const r = compareAccess([null as never, subj("d1", "u2", okDev, caOk, nacOk)]); return r.length === 2 && r.some((x) => x.signalgrid === "deny" && x.reasons[0] === "subject is not an object") && r.some((x) => x.deviceId === "d1" && x.signalgrid === "allow"); })());
 check("consistency: rows sorted by device id, then user id",
   rowsA.map((r) => `${r.deviceId}/${r.userId}`).join(",") === "d1/u1,d1/u2,d2/u1,d3/u1");
 check("consistency: same input twice → identical rows",

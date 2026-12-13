@@ -155,6 +155,7 @@
     "proof:shift-context": "tsx ./src/shift-context-proof.ts",
     "proof:signal-discovery": "tsx ./src/signal-discovery-proof.ts",
     "proof:signal-radar": "tsx ./src/signal-radar-proof.ts",
+    "proof:signal-source-adapter": "node --import tsx ./src/signal-source-adapter-proof.ts",
     "proof:signalgrid-core": "tsx ./src/signalgrid-core-proof.ts",
     "proof:signalgrid-grid": "tsx ./src/signalgrid-grid-proof.ts",
     "proof:remediation-allow": "tsx ./src/remediation-allow-proof.ts",

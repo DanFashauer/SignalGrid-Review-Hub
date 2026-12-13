@@ -219,6 +219,16 @@ export function auditRouting(routing, exists) {
 
 // ── the auto hands: stalls nobody raised ─────────────────────────────────────
 /** Pure: every input injected, so the self-test drives this exact path. */
+/** A routine's declared staleHold (docs/agent/scheduled-routines.json; check-scheduled-routines.mjs
+ *  holds it to the same shape): a stall past its hard limit is reported as HELD, not fatal, until
+ *  `expires` (YYYY-MM-DD, UTC end of day). Malformed, issue-less or expired reads as no hold. */
+export function heldUntil(hold, nowMs) {
+  if (!hold || typeof hold.reason !== "string" || !hold.reason || typeof hold.issue !== "string" || !hold.issue) return null;
+  if (typeof hold.expires !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(hold.expires)) return null;
+  const end = Date.parse(`${hold.expires}T23:59:59Z`);
+  return Number.isFinite(end) && nowMs <= end ? `until ${hold.expires} (${hold.issue})` : null;
+}
+
 export function autoHands({ messages = [], acks = [], simPending = [], routines = [], heartbeats = {}, prs = [], objective = null, macLane = null }, nowMs = Date.now()) {
   const out = [];
   const acked = new Set(acks.map((a) => a.messageId));
@@ -238,7 +248,8 @@ export function autoHands({ messages = [], acks = [], simPending = [], routines 
     let firedAt;
     try { firedAt = raw === undefined ? undefined : JSON.parse(raw).firedAt; } catch { firedAt = undefined; }
     const h = age(firedAt, nowMs);
-    if (h > r.cadenceToleranceHours) out.push({ id: `heartbeat:${r.id}`, clears: r.id.startsWith("mac-lane-tick") || r.trigger?.startsWith?.("launchd:") ? "mac" : "cloud", ageH: h, softH: r.cadenceToleranceHours, what: `routine ${r.id} silent ${fmtAge(h)} (tolerance ${r.cadenceToleranceHours}h)`, needs: raw === undefined ? "its first heartbeat" : "the routine fires again, or its lane says why it cannot" });
+    const held = heldUntil(r.staleHold, nowMs);
+    if (h > r.cadenceToleranceHours) out.push({ ...(held ? { held } : {}), id: `heartbeat:${r.id}`, clears: r.id.startsWith("mac-lane-tick") || r.trigger?.startsWith?.("launchd:") ? "mac" : "cloud", ageH: h, softH: r.cadenceToleranceHours, what: `routine ${r.id} silent ${fmtAge(h)} (tolerance ${r.cadenceToleranceHours}h)`, needs: raw === undefined ? "its first heartbeat" : "the routine fires again, or its lane says why it cannot" });
   }
   for (const pr of prs) {
     const h = age(pr.updatedAt, nowMs);
@@ -325,7 +336,7 @@ export function evaluate(records, autos, nowMs = Date.now(), route = () => ({ ki
   });
   const covered = new Set(open.flatMap((h) => h.covers ?? []));
   const auto = autos.map((a) => ({ ...a, covered: covered.has(a.id), hard: a.ageH > a.softH * HARD_MULTIPLE }));
-  const fatal = auto.filter((a) => a.hard && !a.covered).map((a) => `${a.id}: ${a.what} — ${fmtAge(a.ageH)}, past the ${a.softH * HARD_MULTIPLE}h limit and NO hand raised. Act, or: pnpm run hand:raise -- --who ${a.clears === "owner" ? "owner" : `"${a.clears} lane"`} --covers ${a.id} --doing "…" --blocked "…" --need "…"`);
+  const fatal = auto.filter((a) => a.hard && !a.covered && !a.held).map((a) => `${a.id}: ${a.what} — ${fmtAge(a.ageH)}, past the ${a.softH * HARD_MULTIPLE}h limit and NO hand raised. Act, or: pnpm run hand:raise -- --who ${a.clears === "owner" ? "owner" : `"${a.clears} lane"`} --covers ${a.id} --doing "…" --blocked "…" --need "…"`);
   const staleCovers = [...covered].filter((c) => !autos.some((a) => a.id === c)).map((c) => `a hand covers ${c}, which is no longer stuck — clear that hand`);
   const stale = staleHands(open, autos, measured);
   // THE MONITOR ON HAND-RAISING ITSELF (owner, 2026-09-23: "build something that
@@ -397,7 +408,7 @@ const WHO = { owner: "Needs you (Dan)", brain: "Owned by the brain (was: needs t
 export function render({ open, auto }, { markdown = false, prsChecked = false, macChecked = prsChecked } = {}) {
   const rows = [
     ...open.map((h) => ({ group: h.group, alsoOwner: h.alsoOwner === true, ageH: h.ageH, text: `${h.overdue ? "OVERDUE " : ""}${h.group === "role" || h.group === "tool" ? `[${h.label}] ` : ""}${h.doing} — blocked by: ${h.blockedBy} — needs: ${h.need}${h.where ? ` — ${h.where}` : ""} (raised by ${h.origin ?? "?"}${h.takenBy ? `; taken by ${h.takenBy}` : ""}; \`${h.id}\`)` })),
-    ...auto.filter((a) => !a.covered).map((a) => ({ group: autoGroup(a).group, alsoOwner: autoGroup(a).alsoOwner, ageH: a.ageH, text: `${a.hard ? "PAST LIMIT " : ""}${a.what} — needs: ${a.needs}${a.where ? ` — ${a.where}` : ""} (auto; nobody raised a hand; \`${a.id}\`)` })),
+    ...auto.filter((a) => !a.covered).map((a) => ({ group: autoGroup(a).group, alsoOwner: autoGroup(a).alsoOwner, ageH: a.ageH, text: `${a.hard ? "PAST LIMIT " : ""}${a.held ? `HELD ${a.held} ` : ""}${a.what} — needs: ${a.needs}${a.where ? ` — ${a.where}` : ""} (auto; nobody raised a hand; \`${a.id}\`)` })),
   ];
   // A malformed `physical` shows the row in the owner's group as well (flagged), so neither reader loses it.
   const MAL = "MALFORMED `physical` (must be true or false) — shown to both the brain and the owner: ";
@@ -642,6 +653,16 @@ async function selfTest() {
   checks.push(["…within tolerance is not", autoHands({ routines: [routine], heartbeats: { "hb/r.json": JSON.stringify({ firedAt: ago(1) }) } }, T).length === 0]);
   checks.push(["…a MISSING heartbeat is a hand (absent is never fresh)", autoHands({ routines: [routine], heartbeats: {} }, T).length === 1]);
   checks.push(["…a retired routine is not", autoHands({ routines: [{ ...routine, status: "retired" }], heartbeats: {} }, T).length === 0]);
+  {
+    const old = { "hb/r.json": JSON.stringify({ firedAt: ago(100) }) };
+    const hold = (expires, issue = "#167") => ({ ...routine, staleHold: { reason: "delivery port", issue, expires } });
+    const fatalOf = (r) => evaluate([], autoHands({ routines: [r], heartbeats: old }, T), T).fatal.length;
+    const day = (d) => new Date(T + d * 86_400_000).toISOString().slice(0, 10);
+    checks.push(["a stale heartbeat past its hard limit with NO hold is fatal", fatalOf(routine) === 1]);
+    checks.push(["…with an unexpired staleHold it is HELD, not fatal", fatalOf(hold(day(3))) === 0 && autoHands({ routines: [hold(day(3))], heartbeats: old }, T)[0].held?.startsWith("until ")]);
+    checks.push(["…with an EXPIRED staleHold it is fatal again", fatalOf(hold(day(-2))) === 1]);
+    checks.push(["…a hold with no issue or a malformed date is no hold", fatalOf(hold(day(3), "")) === 1 && fatalOf(hold("2026-13-99x")) === 1]);
+  }
   {
     const resolvedHand = { id: "hb-hand", status: "resolved", covers: ["heartbeat:r"] };
     const tipOpen = [{ ...resolvedHand, status: "open" }];

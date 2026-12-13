@@ -1727,6 +1727,8 @@ function analyzeSourceFile(relPath, text) {
       if (ts.isSpreadAssignment(par) && par.expression === c) return !hasNestedMap(id);
       if (ts.isBinaryExpression(par) && par.operatorToken.kind === K.InKeyword && par.right === c) return true;
       if (ts.isVariableDeclaration(par) && par.initializer === c) return ts.isObjectBindingPattern(par.name) && !hasNestedMap(id);
+      if (ts.isCallExpression(par) && par.arguments[0] === c && ts.isPropertyAccessExpression(par.expression) && // `Object.hasOwn(T, k)` answers a boolean: no entry leaves, nothing is written
+          ts.isIdentifier(par.expression.expression) && par.expression.expression.text === "Object" && par.expression.name.text === "hasOwn") return true;
       if (ts.isCallExpression(par) && par.arguments[0] === c && ts.isPropertyAccessExpression(par.expression) &&
           ts.isIdentifier(par.expression.expression) && par.expression.expression.text === "Object" &&
           ["keys", "values", "entries"].includes(par.expression.name.text)) return par.expression.name.text === "keys" || !hasNestedMap(id);
@@ -2110,9 +2112,20 @@ function analyzeSourceFile(relPath, text) {
     if (helperBind && key && ts.isIdentifier(key) && helperBind.get(key.text)) key = helperBind.get(key.text);
     let c = lookup, p = c.parent; // `(TONE[s]) ?? …`, `(TONE[s] as string) ?? …`, `TONE[s]! ?? …` are the same lookup
     while (p && (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isSatisfiesExpression(p) || ts.isNonNullExpression(p) || ts.isTypeAssertionExpression(p))) { c = p; p = c.parent; }
+    if (p && ts.isConditionalExpression(p) && p.whenTrue === c && isOwnKeyGuard(p.condition, lookup)) return keyIsPlainData(key, 0, true);
     return p && ts.isBinaryExpression(p) && p.left === c &&
       (p.operatorToken.kind === K.QuestionQuestionToken || p.operatorToken.kind === K.BarBarToken) &&
       keyIsPlainData(key, 0, true);
+  };
+  // `Object.hasOwn(M, k) ? M[k] : fb` is the own-key spelling of `M[k] ?? fb` (the brain's own-key-guard series, #327–#335):
+  // the guard must name the SAME map and the SAME key text as the lookup, or it proves nothing about this read.
+  const isOwnKeyGuard = (cond, lookup) => {
+    const g = unwrapExpr(cond);
+    if (!ts.isCallExpression(g) || g.arguments.length !== 2) return false;
+    const f = g.expression;
+    if (!ts.isPropertyAccessExpression(f) || f.name.text !== "hasOwn" || !ts.isIdentifier(f.expression) || f.expression.text !== "Object") return false;
+    const same = (a, b) => a && b && unwrapExpr(a).getText() === unwrapExpr(b).getText();
+    return same(g.arguments[0], lookup.expression) && same(g.arguments[1], lookup.argumentExpression);
   };
   const paramThroughAliases = (id) => { // `const p = props` -> the parameter `props` (a short alias chain)
     let cur = id;
@@ -2779,6 +2792,9 @@ const BUG_R3 = [
   ["useMemo result", keyFx("", `const k = useMemo(() => q.data?.s ?? "ok", [q.data]);`, FALLBACK)],
   ["child prop default", keyFx("", "", "", `function C({ s = "ok", n }) { return <b className={TONE[s] ?? TONE.default}>{n}</b>; }`, `<C s={q.data?.s} n={q.data?.n} />`)],
   ["Object.keys(T)[0]", keyFx("", "", "TONE[Object.keys(TONE)[0]] ?? TONE.default")],
+  ["own-key guard on a fixed key", keyFx("", "", "Object.hasOwn(TONE, \"ok\") ? TONE[\"ok\"] : TONE.default")],
+  ["own-key guard naming a different key", keyFx("", `const k = q.data?.s;`, "Object.hasOwn(TONE, \"ok\") ? TONE[k] : TONE.default")],
+  ["own-key guard whose fallback is the good class", keyFx("", `const k = q.data?.s;`, "Object.hasOwn(TONE, k) ? TONE[k] : \"text-emerald-400\"")],
   ["const array element", keyFx(`const ORDER = ["ok", "bad"];`, "", "TONE[ORDER[0]] ?? TONE.default")],
   ["const object member", keyFx(`const KEYS = { a: "ok" };`, "", "TONE[KEYS.a] ?? TONE.default")],
   ["template with literal text", keyFx("", `const s = q.data?.s;`, "TONE[`o${s}`] ?? TONE.default")],
@@ -2788,6 +2804,8 @@ const BUG_R3 = [
 const OK_R3 = [
   ["plain read of data", keyFx("", `const k = q.data?.s;`, FALLBACK)],
   ["plain read, inline q.data?.s", keyFx("", "", "TONE[q.data?.s] ?? TONE.default")],
+  ["own-key guard: Object.hasOwn(TONE, k) ? TONE[k] : fallback", keyFx("", `const k = q.data?.s;`, "Object.hasOwn(TONE, k) ? TONE[k] : TONE.default")],
+  ["own-key guard on a row of the data (Intelligence.tsx shape)", keyFx("", "", "", "", `<>{(q.data?.rows ?? []).map((r) => <i className={Object.hasOwn(TONE, r.s) ? TONE[r.s] : TONE.default}>{q.data?.n}</i>)}</>`)],
   ["plain read, .toLowerCase()", keyFx("", `const s = q.data?.s;`, "TONE[s?.toLowerCase()] ?? TONE.default")],
   ["plain read, String()", keyFx("", `const s = q.data?.s;`, "TONE[String(s)] ?? TONE.default")],
   ["plain read, as-cast", keyFx("", `const s = q.data?.s;`, "TONE[s as string] ?? TONE.default")],

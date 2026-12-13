@@ -1,10 +1,14 @@
 """python3 test_review_tick.py — the review tick's no-model gates and verdict parsing."""
 import sys, unittest
 from pathlib import Path
+from subprocess import CompletedProcess, TimeoutExpired
+from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_tick as rt
-import tempfile, pathlib
-rt.LEDGER = pathlib.Path(tempfile.mkdtemp()) / 'ledger.json'  # never touch the real capability ledger
+import tempfile
+FIXTURE_STATE = Path(tempfile.mkdtemp())
+rt.LEDGER = FIXTURE_STATE / 'ledger.json'
+rt.DB = (FIXTURE_STATE / 'absent-autonomy.sqlite3').as_uri() + '?mode=ro&immutable=1'
 
 ISSUE = """## Requested change
 
@@ -22,6 +26,8 @@ Add a test.
 - `native/ios/Other.swift` is mentioned here but not declared.
 """
 AUTO = {'tier': 'autonomous', 'cats': []}
+NO_PLANNED_TEST = "## Declared paths\n- `artifacts/signalgrid-app/src/pages/GridConfig.tsx`\n\nRun the app typecheck."
+WITH_PLANNED_TEST = NO_PLANNED_TEST + "\n- node-test:artifacts/signalgrid-app/src/lib/integrationCatalog.test.ts"
 
 
 class Declared(unittest.TestCase):
@@ -80,6 +86,14 @@ class ModelCall(unittest.TestCase):
 
 
 class Promote(unittest.TestCase):
+    def setUp(self):
+        probe = patch.object(rt, 'read_ready_scopes', side_effect=lambda bodies: [True] * len(bodies))
+        self.check_scopes = probe.start()
+        self.addCleanup(probe.stop)
+        idle = patch.object(rt, 'brain_idle', return_value=True)
+        self.idle = idle.start()
+        self.addCleanup(idle.stop)
+
     def fake(self, ready, nxt):
         calls = []
         def call(method, path, data=None):
@@ -96,6 +110,65 @@ class Promote(unittest.TestCase):
         call, calls = self.fake([], [{'iid': 7}, {'iid': 9}])
         rt.promote_next(call)
         self.assertEqual(calls[-1], ('PUT', '/issues/7', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'}))
+
+    @patch.object(rt, 'read_ready_scopes', return_value=[False, True], create=True)
+    def test_scope_refusal_keeps_the_slot_free_for_the_next_issue(self, check):
+        call, calls = self.fake([], [{'iid': 287, 'description': NO_PLANNED_TEST},
+                                    {'iid': 288, 'description': WITH_PLANNED_TEST}])
+        rt.promote_next(call)
+        self.assertEqual(
+            [c for c in calls if c[0] == 'PUT'],
+            [('PUT', '/issues/288', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'})],
+        )
+        check.assert_called_once_with([NO_PLANNED_TEST, WITH_PLANNED_TEST])
+
+    def test_unavailable_parser_or_all_invalid_tasks_never_claim_the_slot(self):
+        for result in (None, [False, False]):
+            self.check_scopes.side_effect = None
+            self.check_scopes.return_value = result
+            call, calls = self.fake([], [{'iid': 286}, {'iid': 287}])
+            rt.promote_next(call)
+            self.assertFalse(any(method == 'PUT' for method, _, _ in calls))
+
+    def test_brain_becoming_busy_during_the_check_defers_promotion(self):
+        self.idle.return_value = False
+        call, calls = self.fake([], [{'iid': 288, 'description': WITH_PLANNED_TEST}])
+        rt.promote_next(call)
+        self.assertFalse(any(method == 'PUT' for method, _, _ in calls))
+        self.check_scopes.assert_called_once_with([WITH_PLANNED_TEST])
+
+    @patch.object(rt, 'brain_weak_at', side_effect=[True, False])
+    def test_existing_cloud_route_does_not_claim_the_local_slot(self, _):
+        self.check_scopes.side_effect = None
+        self.check_scopes.return_value = [False, True]
+        call, calls = self.fake([], [{'iid': 287, 'description': NO_PLANNED_TEST},
+                                    {'iid': 288, 'description': WITH_PLANNED_TEST}])
+        rt.promote_next(call)
+        self.assertEqual([c for c in calls if c[0] == 'PUT'], [
+            ('PUT', '/issues/287', {'add_labels': 'cloud:build', 'remove_labels': 'brain:next'}),
+            ('PUT', '/issues/288', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'}),
+        ])
+
+    @patch.object(rt, 'brain_weak_at', side_effect=[False, True])
+    def test_scope_check_defers_later_cloud_route_if_brain_becomes_busy(self, _):
+        def check_scopes(bodies):
+            self.idle.return_value = False
+            return [False, True]
+
+        self.check_scopes.side_effect = check_scopes
+        call, calls = self.fake([], [{'iid': 287, 'description': NO_PLANNED_TEST},
+                                    {'iid': 288, 'description': WITH_PLANNED_TEST}])
+        rt.promote_next(call)
+        self.check_scopes.assert_called_once_with([NO_PLANNED_TEST, WITH_PLANNED_TEST])
+        self.assertTrue(all(method == 'GET' for method, _, _ in calls))
+
+    @patch.object(rt, 'brain_weak_at', return_value=True)
+    def test_only_cloud_routes_do_not_refresh_mainline_or_check_local_scope(self, _):
+        call, calls = self.fake([], [{'iid': 287, 'description': NO_PLANNED_TEST}])
+        rt.promote_next(call)
+        self.assertIn(('PUT', '/issues/287', {'add_labels': 'cloud:build', 'remove_labels': 'brain:next'}), calls)
+        self.check_scopes.assert_not_called()
+        self.idle.assert_not_called()
 
     def test_no_promotion_while_one_is_ready_or_nothing_staged(self):
         for ready, nxt in (([{'iid': 1}], [{'iid': 7}]), ([], [])):
@@ -124,6 +197,47 @@ class Promote(unittest.TestCase):
         finally:
             rt.failed_build = real
         self.assertFalse([c for c in calls if c[0] == 'PUT'])
+        self.check_scopes.assert_not_called()
+
+
+class ReadyScopes(unittest.TestCase):
+    def test_uses_the_admission_parser_in_the_review_checkout(self):
+        repo = Path(__file__).resolve().parents[3]
+        with patch.object(rt, 'MAINLINE', repo), patch.object(rt, 'fresh_mainline', return_value=True):
+            self.assertEqual(rt.read_ready_scopes([NO_PLANNED_TEST, WITH_PLANNED_TEST, None]),
+                             [False, True, False])
+
+    def test_rejects_a_failed_unreadable_or_incomplete_parser_reply(self):
+        with patch.object(rt, 'fresh_mainline', return_value=False):
+            self.assertIsNone(rt.read_ready_scopes([WITH_PLANNED_TEST]))
+        replies = [
+            CompletedProcess([], 1, '[true]', ''),
+            CompletedProcess([], 0, 'not JSON', ''),
+            CompletedProcess([], 0, '[]', ''),
+            CompletedProcess([], 0, '[1]', ''),
+        ]
+        with patch.object(rt, 'fresh_mainline', return_value=True):
+            for reply in replies:
+                with patch.object(rt.subprocess, 'run', return_value=reply):
+                    self.assertIsNone(rt.read_ready_scopes([WITH_PLANNED_TEST]))
+            with patch.object(rt.subprocess, 'run', side_effect=TimeoutExpired('node', 20)):
+                self.assertIsNone(rt.read_ready_scopes([WITH_PLANNED_TEST]))
+
+
+class TickIdle(unittest.TestCase):
+    def test_busy_after_the_duty_pass_leaves_review_for_a_later_tick(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(rt, Q=root, STATE=root / 'state.json'), \
+                 patch.object(rt, 'brain_idle', side_effect=[True, False]), \
+                 patch.object(rt, 'token', return_value='fixture'), \
+                 patch.object(rt, 'make_call') as make_call, \
+                 patch.object(rt, 'promote_next'), \
+                 patch.object(rt.subprocess, 'run', return_value=CompletedProcess([], 0, '', '')) as duty:
+                self.assertEqual(rt.main(), 0)
+                make_call.return_value.assert_not_called()
+                duty.assert_called_once()
+                self.assertTrue((root / 'state.json').is_file())
 
 
 class Gates(unittest.TestCase):

@@ -13,7 +13,8 @@ const STATUS_COLOR: Record<string, string> = {
 // the literal class `undefined` and the row rendered in the default foreground —
 // indistinguishable from a healthy row at a glance. Unknown reads as
 // disconnected, the restrictive arm.
-const statusColor = (status: string) => STATUS_COLOR[status] ?? STATUS_COLOR.disconnected;
+const statusColor = (status: string) =>
+  Object.hasOwn(STATUS_COLOR, status) ? STATUS_COLOR[status] : STATUS_COLOR.disconnected;
 
 export default function IntegrationsPage() {
   const { data, isLoading, isError } = useListIntegrations();

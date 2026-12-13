@@ -180,7 +180,7 @@ export function IntegrationDetail() {
                       {st}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      {SIGNAL_TYPE_DESCRIPTIONS[st] ?? "Signal data ingested from this integration source."}
+                      {Object.hasOwn(SIGNAL_TYPE_DESCRIPTIONS, st) ? SIGNAL_TYPE_DESCRIPTIONS[st] : "Signal data ingested from this integration source."}
                     </div>
                   </div>
                   <span className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono uppercase tracking-wider shrink-0 ${signalTypeColor(st) ?? "text-muted-foreground bg-muted/20 border-border"}`}>

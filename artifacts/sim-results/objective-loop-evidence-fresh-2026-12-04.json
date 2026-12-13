@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "requestId": "objective-loop-evidence-fresh-2026-12-04",
+  "completedAt": "2026-12-13T21:53:14.273Z",
+  "provenance": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "nodeVersion": "v24.18.0",
+    "macosVersion": "27.2.1",
+    "commit": "ed62e6f9f6fb79b8fc5334492177b39578ce3876",
+    "branch": "claude/evidence-remint-1213",
+    "workingTreeClean": true
+  },
+  "runs": [
+    {
+      "operation": "evidence",
+      "status": "failed",
+      "exitCode": 1,
+      "durationMs": 2747639,
+      "tail": [
+        "........................................................................ [ 56%]",
+        "........................................................                 [100%]",
+        "=============================== warnings summary ===============================",
+        ".venv/lib/python3.12/site-packages/pydantic_settings/sources/utils.py:47",
+        "  <HOME>/Public/Projects/SignalGrid/signalgrid-mcp/.venv/lib/python3.12/site-packages/pydantic_settings/sources/utils.py:47: IncompleteFieldDefinitionWarning: Field 'lifespan' has an incomplete definition: its annotation contains an unresolved forward reference, so settings sources may fail to correctly resolve its value. Call `model_rebuild()` on the model where the field is defined, once all the referenced types are defined.",
+        "    warnings.warn(",
+        "",
+        "-- Docs: <URL>",
+        "128 passed, 1 warning in 3.01s",
+        "",
+        "=== verify:all summary ===",
+        "  mcp tool count:       PASS (22 tools, derived and matching the doc)",
+        "  Review-Hub preflight: FAIL",
+        "  Review-Hub breadth:   PASS",
+        "  signalgrid-mcp:       PASS",
+        "  shared contract:      /private/tmp/claude-<REDACTED-BLOB>-posture/contract/posture-report.contract.json",
+        "",
+        "--emit-evidence: NOT emitting live evidence — the run was not fully green on both halves.",
+        "  reviewHubPass=false mcpCheckoutFound=true mcpRan=true mcpPass=true",
+        "  Evidence records a real machine running the Review-Hub gate AND the signalgrid-mcp",
+        "  pytest against the shared contract; a skip or a failure must never mint it.",
+        "",
+        "Preflight NOT PASSED — 1 step(s) INCONCLUSIVE (nothing failed; this is not a pass — rerun on a quieter host):",
+        "  · Decision-throughput saturation gate (bench)",
+        "      attempt 1: INCONCLUSIVE — host-starved (shared host, not judged): P1, P2, P3 never measured clean after 3 of 3 re-measures; no clean pair. Fatal without --host-starved=report (an isolated host).; post-run re-measure: INCONCLUSIVE — host-starved (shared host, not judged): P3 never measured clean after 3 of 3 re-measures; clean pairs: P1 4.99x, P2 3.61x. Fatal without --host-starved=report (an isolated host)."
+      ]
+    }
+  ]
+}

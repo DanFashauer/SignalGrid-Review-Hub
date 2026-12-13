@@ -673,6 +673,34 @@ for (const [label, header] of [
   check("a valid token verifies with clockToleranceSec 0", outcome(validToken, { clockToleranceSec: 0 }) === true);
   check("a valid token verifies with clockToleranceSec omitted", outcome(validToken, { clockToleranceSec: undefined }) === true);
 
+  // The refusal must come from the clock-input guard itself (issue #227 item 1):
+  // asserting only `ok === false` would stay green if the guard were deleted and a
+  // later check (expiry, signature) happened to refuse the same token for another reason.
+  const reasonOf = (token: string, over: Partial<typeof base>): string => {
+    try {
+      const r = verifyJwtRs256(token, { ...base, ...over });
+      return r.ok ? "accepted" : r.reason;
+    } catch {
+      return "threw";
+    }
+  };
+  const CLOCK_GUARD = "verifier clock inputs refused";
+  for (const [label, token, over] of [
+    ["a VALID token at clockToleranceSec 301", validToken, { clockToleranceSec: 301 }],
+    ["a VALID token at clockToleranceSec NaN", validToken, { clockToleranceSec: NaN }],
+    ["a VALID token at clockToleranceSec Infinity", validToken, { clockToleranceSec: Infinity }],
+    ["a VALID token at nowMs NaN", validToken, { nowMs: NaN }],
+    ["an expired token at clockToleranceSec 1e9", tenMinExpired, { clockToleranceSec: 1e9 }],
+  ] as const) {
+    const reason = reasonOf(token, over);
+    check(`${label} is refused BY the clock-input guard (reason: ${reason})`, reason.startsWith(CLOCK_GUARD));
+  }
+  const expiredReason = reasonOf(tenMinExpired, {});
+  check(
+    `control: an expired token at the default tolerance is refused for expiry, not by the clock guard (reason: ${expiredReason})`,
+    expiredReason !== "accepted" && expiredReason !== "threw" && !expiredReason.startsWith(CLOCK_GUARD),
+  );
+
   const toleranceFor = (raw?: string): number | "invalid" | "disabled" => {
     const result = loadEnterpriseAuthConfig({
       OIDC_ISSUER: ISSUER,

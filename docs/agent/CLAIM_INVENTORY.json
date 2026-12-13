@@ -9611,7 +9611,7 @@
    "claim": "Per-vendor status badge and colored dot rendering \"CONNECTED\", \"DEGRADED\" or \"NOT CONFIGURED\" — asserts live per-vendor connection state.",
    "kind": "status",
    "classification": "unsubstantiated",
-   "evidence": "59 fixture entries carry `status: \"connected\"` (88 `\"not-configured\"`, 2 `\"degraded\"`) in artifacts/api-server/src/routes/integrations.ts; StatusDot renders `connected` as a solid green dot (src/components/StatusDot.tsx:8-11). This is the archetypal case: fabricated vendor connectivity presented as live product fact inside a demo_only surface (scripts/launch-profile.mjs:491, 492) with NO demo label on the page. Compare scripts/launch-profile.mjs:473-477, which says presenting the connector emulator \"as a shipped integration would be the exact class of claim this repo polices.\"",
+   "evidence": "59 fixture entries carry `status: \"connected\"` (88 `\"not-configured\"`, 2 `\"degraded\"`) in artifacts/api-server/src/routes/integrations.ts; StatusDot renders `connected` as a solid green dot (src/lib/status-dot.ts:11-13). This is the archetypal case: fabricated vendor connectivity presented as live product fact inside a demo_only surface (scripts/launch-profile.mjs:491, 492) with NO demo label on the page. Compare scripts/launch-profile.mjs:473-477, which says presenting the connector emulator \"as a shipped integration would be the exact class of claim this repo polices.\"",
    "action": "rewrite"
   },
   {
@@ -9669,8 +9669,8 @@
    "action": "rewrite"
   },
   {
-   "file": "artifacts/signalgrid-mobile-pwa/src/components/StatusDot.tsx",
-   "line": "8-26",
+   "file": "artifacts/signalgrid-mobile-pwa/src/lib/status-dot.ts",
+   "line": "9-23",
    "claim": "Rendered status vocabulary and its color semantics: connected/nominal = green, degraded/anomalous = pulsing amber, critical/disconnected = pulsing red, not-configured/unknown = grey.",
    "kind": "status",
    "classification": "unsubstantiated",

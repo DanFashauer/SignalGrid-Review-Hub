@@ -6,7 +6,7 @@ Validation in this repository is whole-repo on every push. The deep independent
 reads are not: each one was chosen surface by surface. This page is the ledger of
 that choice, so an unread surface is visible rather than silent.
 
-**105 of 111 surfaces have been read. 1 are partially read. 5 have not been read at all.**
+**105 of 112 surfaces have been read. 1 are partially read. 6 have not been read at all.**
 
 Coverage of the tree is asserted, not assumed: **every in-scope tracked file belongs to a surface on this page** (a file belonging to no surface fails the gate; the declared out-of-scope trees are listed below). File counts are not printed here, for any surface: a generated page that moves when a file is added makes every other open pull request unmergeable on it. `node scripts/check-surface-review-coverage.mjs` prints them. The mailbox trees (`artifacts/lane-messages`, `artifacts/agent-heartbeats`, `artifacts/raised-hands`) are surfaces like any other.
 
@@ -66,6 +66,7 @@ any good. Source of truth: `docs/agent/SURFACE_REVIEW_COVERAGE.json`. Regenerate
 | `docs/company` | docs family | read | 4 | 2026-09-06 | cloud lane (prose by a general-purpose agent working from the findings file with every figure re-derived by command; gates by the gate engineer; firsthand spot-read of every edit site and every gate run) | docs/agent/EVIDENCE.md | 17 | 14 |
 | `docs/connectors` | docs family | read | 1 | 2026-09-06 | cloud lane (one independent fail-closed audit agent + firsthand read of every edit site) | docs/agent/EVIDENCE.md | 1 | 0 |
 | `docs/consolidation` | docs family | read | 1 | 2026-09-06 | cloud lane (one independent fail-closed audit agent + firsthand read of every edit site) | docs/agent/EVIDENCE.md | 1 | 0 |
+| `docs/design` | docs family | **NOT READ** | 0 | — | — | — | 0 | 0 |
 | `docs/env` | docs family | read | 1 | 2026-09-06 | cloud lane (one independent docs audit agent + firsthand read of every edit site) | docs/agent/EVIDENCE.md | 1 | 0 |
 | `docs/estate` | docs family | read | 1 | 2026-09-06 | cloud lane (one independent fail-closed audit agent + firsthand read of every edit site) | docs/agent/EVIDENCE.md | 1 | 0 |
 | `docs/inspiration` | docs family | read | 4 | 2026-09-06 | cloud lane (inspiration prose agent + catalog-gate engineer + coordinator) | docs/agent/EVIDENCE.md | 50 | 0 |
@@ -136,11 +137,12 @@ A named slice was read. The rest of the surface has not been.
 
 - `.claude/workflows` (tree)
 
-## Not read (5)
+## Not read (6)
 
 - `.github/agents` (tree)
 - `artifacts/badge-tap-demo` (tree)
 - `artifacts/signalgrid-cli` (package)
+- `docs/design` (docs family)
 - `docs/superpowers` (docs family)
 - `native/macos` (native)
 
@@ -157,6 +159,7 @@ Why a row reads the way it does — usually because work landed NEAR a surface
 without being a read OF it, which an empty `reads` array cannot say on its own.
 
 - `docs/*` — NOT READ. This row was seeded READ on the strength of #375 and that was wrong, in exactly the way this ledger exists to catch: #375 audited docs/INDEX.md line by line against the entries it routes to, and its squash commit touches three of the 203 top-level documents (INDEX.md, OPEN_SOURCE_LAB_REGISTRY.md, STATUS.md). An index audit is a read of the index, not of what it points at. Downgraded 2026-09-02 by independent review.
+- `docs/design` — Created 2026-12-13 by #340 with one design note (no code); written there, not read independently yet.
 - `firmware` — NOT READ. #386's summary sentence names 'the dock firmware' alongside the Android and desktop reads, but the only firmware change in that PR was firmware/.gitignore and its workflow - no source file under firmware/dock/core/ was opened.
 - `native/ios/SignalGridMobile` — Edits of 2026-09-05 are source-level and unbuilt on the cloud lane; the Mac lane's xcodebuild is the verification.
 - `tests` — NOT READ as a surface. #380 (e66da87, 2026-09-02) read and dispositioned the tests/security-reference/ SUBTREE - eight specs no runner reached - by porting seven invariants to the live surface and deleting the directory. That subtree is gone, so the read covers nothing that is here now. What remains is tests/load/, the k6 drivers that scripts/check-test-execution.mjs says in its own header are invoked by nothing and are recorded open in docs/COMPANY_BUILD_PLAN.md row 43. A read of a deleted subtree is not a read of this surface.

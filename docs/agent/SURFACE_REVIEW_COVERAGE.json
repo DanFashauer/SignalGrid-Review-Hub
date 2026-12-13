@@ -1057,6 +1057,11 @@
         }
       ]
     },
+    "docs/design": {
+      "path": "docs/design",
+      "reads": [],
+      "note": "Created 2026-12-13 by #340 with one design note (no code); written there, not read independently yet."
+    },
     "docs/env": {
       "path": "docs/env",
       "reads": [

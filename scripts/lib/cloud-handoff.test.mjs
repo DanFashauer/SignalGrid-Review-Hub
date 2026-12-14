@@ -61,6 +61,32 @@ const refused = (rec, token, c = ctx()) => { const v = validateHandoff(rec, c); 
 // re-seal: a hand-edited record with a recomputed id, so the test hits the intended check and not the id check
 const seal = (rec) => ({ ...rec, handoffId: handoffIdOf(rec) });
 
+for (const [change, fields, token] of [
+  ["closed", { state: "closed" }, "issue-ineligible"],
+  ["non-ordinary", { issue_type: "task" }, "issue-ineligible"],
+  ["confidential", { confidential: true }, "issue-ineligible"],
+  ["no visibility", { confidential: undefined }, "issue-ineligible"],
+  ["moved", { moved_to_id: 8 }, "issue-ineligible"],
+  ["different project", { project_id: 1 }, "issue-mismatch"],
+  ["different URL", { web_url: `${GITLAB.web}/-/work_items/8` }, "issue-mismatch"],
+]) {
+  test(`producer eligibility refuses unchanged issue content with ${change} metadata`, () => {
+    const issue = issueRow(7, [], fields);
+    assert.equal(issueTaskSha256(issue), issueTaskSha256(issueRow(7)));
+    const result = handoffFromRoute({
+      task: taskRow(7), table, route: routeOf("gate-or-proof"), repository: REPO, head: C40,
+      reason: "not-local-publishable", attempt: released(7), issue, mainlineHas: () => true,
+    });
+    assert.deepEqual({ ok: result.ok, token: result.token }, { ok: false, token });
+  });
+}
+
+test("producer eligibility preserves the record across native issue URL aliases", () => {
+  const standard = produce();
+  const workItem = produce(7, { issue: issueRow(7, [], { web_url: `${GITLAB.web}/-/work_items/7`, moved_to_id: null }) });
+  assert.equal(workItem.body, standard.body);
+});
+
 // ── git fixtures: a temporary repository standing in for mainline ───────────
 const git = (dir, args) => { const r = scratchGit(dir, args); assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
 const scrubbedGit = (cwd) => (args, { maxBuffer = 64 << 20 } = {}) => spawnSync("git", ["--no-replace-objects", ...args], { cwd, encoding: "buffer", maxBuffer, env: scratchGitEnv() });
@@ -774,6 +800,13 @@ test("B3: emit CLI writes only with --emit-handoff, only to that path, never ove
   assert.match(errs.at(-1), /refused \(output-exists\); nothing written/);
   assert.equal(emitMain([...argv, "--emit-handoff", join(dir, "no-such-dir", "x.json")], io), 3);
   assert.match(errs.at(-1), /refused \(output-unwritable\)/);
+  const ineligibleOutput = join(dir, "ineligible.json");
+  writeFileSync(join(dir, "issue.json"), JSON.stringify(issueRow(7, [], { confidential: true })));
+  const priorLines = lines.length;
+  assert.equal(emitMain([...argv, "--emit-handoff", ineligibleOutput], io), 3);
+  assert.match(errs.at(-1), /refused \(issue-ineligible\); nothing written/);
+  assert.equal(existsSync(ineligibleOutput), false);
+  assert.equal(lines.length, priorLines);
   writeFileSync(join(dir, "attempt.json"), "{not json");
   assert.equal(emitMain([...argv, "--emit-handoff", join(dir, "y.json")], io), 3);
   assert.match(errs.at(-1), /attempt-record-unreadable/);

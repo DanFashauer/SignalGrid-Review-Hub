@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useListDecisions } from "@workspace/api-client-react";
 import { outcomeTone } from "../lib/outcome-tone";
+import { formatClockTime } from "../lib/clock-time";
 import { LiveRegion } from "@/components/LiveRegion";
 
 const OUTCOMES = ["all", "allow", "step-up", "restrict", "deny"] as const;
@@ -98,7 +99,7 @@ export default function DecisionsPage() {
               <span className="text-muted-foreground truncate pr-2">{d.deviceId}</span>
               <span className="text-muted-foreground truncate pr-2">{d.workflowId}</span>
               <span className="text-right text-muted-foreground">{d.latencyMs}ms</span>
-              <span className="text-right text-muted-foreground">{new Date(d.evaluatedAt).toLocaleTimeString()}</span>
+              <span className="text-right text-muted-foreground">{formatClockTime(d.evaluatedAt)}</span>
             </div>
           ))}
         </div>

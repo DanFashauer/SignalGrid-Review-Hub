@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useListLatestSignals } from "@workspace/api-client-react";
+import { formatClockTime } from "../lib/clock-time";
 import { LiveRegion } from "@/components/LiveRegion";
 
 const TYPES = [
@@ -81,7 +82,7 @@ export default function SignalsPage() {
               <span className="text-foreground/70 capitalize">{s.signalType.replace(/-/g, " ")}</span>
               <span className="text-muted-foreground truncate pr-2">{s.deviceId}</span>
               <span className="text-muted-foreground">{s.platform}</span>
-              <span className="text-right text-muted-foreground">{new Date(s.receivedAt).toLocaleTimeString()}</span>
+              <span className="text-right text-muted-foreground">{formatClockTime(s.receivedAt)}</span>
             </div>
           ))}
         </div>

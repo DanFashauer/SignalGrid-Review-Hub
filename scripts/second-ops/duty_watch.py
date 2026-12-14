@@ -130,7 +130,7 @@ def drift_evidence(t):
 
 # ---- Lane router (owner 2026-12-08: Second picks the lane AND the model per task, same process everywhere) ----
 LANE_LABELS = {'brain:next', 'brain:ready', 'brain:failed', 'brain:offload', 'cloud:build', 'hands', 'triage:held',
-               'codex:offload', 'needs-breakdown', 'claimed:second', 'idea', 'mac-local'}  # idea: owner's idea lane, never the brain queue  # claimed: Second drives it (e.g. via codex exec)
+               'codex:offload', 'needs-breakdown', 'claimed:second', 'idea', 'mac-local', 'brain:split'}  # idea: owner's idea lane, never the brain queue  # claimed: Second drives it (e.g. via codex exec)
 ROUTER_SINCE = '2026-12-08T22:30:00'
 CODEX_ENABLED = False      # flip on when Codex is back (owner: 10 Dec); then routine cloud builds alternate to Codex
 BRAIN_DIRS = re.compile(r'^artifacts/signalgrid-(app|desktop|mobile-pwa)/src/')
@@ -389,15 +389,15 @@ def ask_splitter(issue):
             return []
         txt = out.get('result', '')
         parts = json.loads(txt[txt.find('['):txt.rfind(']') + 1])
-        return [x for x in parts if isinstance(x, dict) and x.get('title') and x.get('body')]
-    except (OSError, ValueError, subprocess.SubprocessError):
+        return [x for x in parts if isinstance(x, dict) and x.get('title') and x.get('body')] if isinstance(parts, list) else []
+    except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError):
         return []
 
 
 def split_parts_ok(parts, exists, parent_paths):
     """Every part must pass the same linter as any brain task, stay within SPLIT_MAX_PATHS and the read bound, and
     declare only files the parent declared (the model may not widen the scope; Mac, !264 review)."""
-    if len(parts) < 2:
+    if not 2 <= len(parts) <= 6 or not all(isinstance(x.get('title'), str) and isinstance(x.get('body'), str) for x in parts):
         return False
     allowed = set(parent_paths)
     return all(not lint_task(x['body'], exists) and 0 < len(declared(x['body'])) <= SPLIT_MAX_PATHS
@@ -405,6 +405,7 @@ def split_parts_ok(parts, exists, parent_paths):
 
 
 SPLIT_TRIED = HOME / 'Public/Projects/SignalGrid/second-tools/split-tried.json'
+SPLIT_MAX_PER_DAY = 6
 
 
 def split_oversize(t, issues):
@@ -415,6 +416,12 @@ def split_oversize(t, issues):
     out = []
     def exists(p):
         return subprocess.run(['git', '-C', str(REPO), 'cat-file', '-e', f'origin/SignalGrid_Alpha:{p}'], capture_output=True).returncode == 0
+    split_parents = {str(i['iid']) for i in issues if 'brain:split' in (i.get('labels') or [])}
+    for f in BACKLOG.glob('split-*-*.md.tmp') if BACKLOG.is_dir() else []:  # a pass that died between label and rename
+        if f.name.split('-')[1] in split_parents:
+            f.rename(f.with_suffix(''))
+        else:
+            f.unlink()
     for i in issues:
         labels = set(i.get('labels') or [])
         paths = declared(i.get('description'))
@@ -426,20 +433,31 @@ def split_oversize(t, issues):
             tried = json.loads(SPLIT_TRIED.read_text())
         except (OSError, ValueError):
             tried = {}
-        if tried.get(str(i['iid'])) == i.get('updated_at'):
+        key = hashlib.sha256(((i.get('title') or '') + '\n' + (i.get('description') or '')).encode()).hexdigest()[:16]
+        today = time.strftime('%Y-%m-%d')
+        if tried.get(str(i['iid'])) == key:
             continue
-        if out:  # at most one model call per pass (each can take minutes)
+        if out or tried.get('_calls', {}).get(today, 0) >= SPLIT_MAX_PER_DAY:  # one call per pass, capped per day
             break
-        tried[str(i['iid'])] = i.get('updated_at')
+        tried[str(i['iid'])] = key
+        tried['_calls'] = {today: tried.get('_calls', {}).get(today, 0) + 1}
         SPLIT_TRIED.write_text(json.dumps(tried))
         parts = ask_splitter(i)
         if not split_parts_ok(parts, exists, paths):
             out.append(f"split #{i['iid']}: splitter parts failed checks; left on the normal route (not retried until the issue changes)")
             continue
-        send(t, 'PUT', f"/issues/{i['iid']}", {'remove_labels': ','.join(lane), 'add_labels': 'brain:split'})  # label first: a failed write never re-splits
-        BACKLOG.mkdir(exist_ok=True)
-        for k, x in enumerate(parts, 1):
-            (BACKLOG / f"split-{i['iid']}-{k:02d}.md").write_text(f"# {x['title']} (part {k}/{len(parts)} of #{i['iid']})\n\n{x['body']}\n")
+        BACKLOG.mkdir(exist_ok=True)  # parts written as .tmp (refill ignores them), then the label, then the rename
+        tmp = [BACKLOG / f"split-{i['iid']}-{k:02d}.md.tmp" for k in range(1, len(parts) + 1)]
+        for f, (k, x) in zip(tmp, enumerate(parts, 1)):
+            f.write_text(f"# {x['title']} (part {k}/{len(parts)} of #{i['iid']})\n\n{x['body']}\n")
+        try:
+            send(t, 'PUT', f"/issues/{i['iid']}", {'remove_labels': ','.join(lane), 'add_labels': 'brain:split'})
+        except OSError as e:  # the label may still have landed: next pass keeps or drops the .tmp parts by the real label
+            tried.pop(str(i['iid']), None); SPLIT_TRIED.write_text(json.dumps(tried))
+            out.append(f"split #{i['iid']}: label write unconfirmed ({e}); next pass settles the parts by the actual label")
+            continue
+        for f in tmp:
+            f.rename(f.with_suffix(''))
         send(t, 'POST', f"/issues/{i['iid']}/notes", {'body': f'Split into {len(parts)} smaller tasks (at most {SPLIT_MAX_PATHS} files each), filed in order as they pass the task checks: '
               + '; '.join(x['title'] for x in parts) + '. Close this when all parts merge.'})
         i['labels'] = [l for l in labels if l not in lane] + ['brain:split']
@@ -710,13 +728,30 @@ def blockers(t, mrs, issues):
             out.append(('brain success below target', f"brain task success {ok}/{n} over 7 days ({ok / n:.0%}), under the 90% target: read the failed jobs' results (owner Mac Local)"))
     except Exception:
         pass
+    try:  # 2026-12-14 audit: the brain-page blockers (silent / blocked / model not ready) were computed but never raised.
+        bl = local_brain_view(local_brain())[1]  # readiness probe goes stale ~1 min between checks: need 2 passes in a row
+        flag = HOME / 'Public/Projects/SignalGrid/second-tools/.model-not-ready'
+        if any(k == 'brain model not ready' for k, _ in bl):
+            if not flag.exists():
+                flag.touch(); bl = [b for b in bl if b[0] != 'brain model not ready']
+        else:
+            flag.unlink(missing_ok=True)
+        out += bl
+    except Exception:
+        pass
     # 2026-12-14: build 780a8320 sat in 'review' 12 h and no MR ever opened; nothing flagged finished work that never published.
     try:
         db = brain_db()
         branches = {str(m.get('source_branch', '')) for m in (mrs.values() if isinstance(mrs, dict) else mrs)}
+        all_mrs = None
         for jid, title, upd in db.execute("select id, title, updated_at from autonomy_jobs where kind='build' and status='review' "
                                           "and updated_at < strftime('%Y-%m-%dT%H:%M:%S','now','-60 minutes')").fetchall():
             if not any(b.startswith('brain/job-' + jid[:16]) for b in branches):
+                if all_mrs is None:
+                    all_mrs = {str(m.get('source_branch', '')) for m in get(t, '/merge_requests?state=all&per_page=100&order_by=updated_at')}
+                if any(b.startswith('brain/job-' + jid[:16]) for b in all_mrs) or \
+                        get(t, f"/merge_requests?state=all&source_branch=brain/job-{jid[:16]}&per_page=1"):  # older than page 1
+                    continue
                 out.append((f'unpublished {jid[:8]}', f"brain build {jid[:8]} in review since {upd[:16]} with no MR: {title[:70]} (publication stalled; owner Mac Local)"))
     except Exception:
         pass
@@ -860,13 +895,26 @@ def commander_summary():
     return '\n'.join(lines)
 
 
+REPAIRED = HOME / 'Public/Projects/SignalGrid/second-tools/repaired-asides.txt'
+
+
 def repair_aside(t, iid, sha, why):
     """2026-12-14: two set-asides were mechanical, not review findings. !255: its cloud-evidence line named an older head;
     !256: the head had no pipeline at all. Both just need a full pipeline on the exact head; merge_tick still requires
     it to pass. Anything else stays for Second. Returns True when repaired."""
+    done = REPAIRED
+    attempts = done.read_text().split().count(f'{iid}-{sha}') if done.exists() else 0
+    if attempts >= 2:  # bounded: a head set aside again after two repairs is Second's
+        return False
     mr = get(t, f'/merge_requests/{iid}')
     if mr.get('sha') != sha:
         return False
+    eligible = ('cloud evidence missing or stale' in why and sha not in (mr.get('description') or '')) or \
+               ('ci_must_pass' in why and not mr.get('head_pipeline'))
+    if not eligible:
+        return False
+    with done.open('a') as fh:
+        fh.write(f'{iid}-{sha}\n')
     if 'cloud evidence missing or stale' in why:
         d = mr.get('description') or ''
         if sha in d:  # evidence names this head: not stale, so the cause is something else
@@ -888,7 +936,7 @@ def review_state(iid, sha):
     """The label for an open MR at this head, from the local queue files. None = not yet reviewed at this head."""
     if any(p.exists() for p in (Q / f'{iid}-{sha}.md', Q / 'done' / f'{iid}-{sha}.md')):
         return 'review:queued'
-    if (PENDING / 'held' / f'{iid}-{sha}.md').exists():
+    if (PENDING / 'held' / f'{iid}-{sha}.md').exists() or (Q / 'refused' / f'{iid}-{sha}.md').exists():
         return 'review:held'
     if (PENDING / f'{iid}-{sha}.md').exists():
         return 'review:stacked'
@@ -948,8 +996,11 @@ def harness_sessions():
             d = json.loads(f.read_text())
             alive = subprocess.run(['kill', '-0', str(d['pid'])], capture_output=True).returncode == 0
             mins = (time.time() * 1000 - d.get('updatedAt', 0)) / 60000
-            out[_norm(d.get('name') or d['pid'])] = {'name': d.get('name') or str(d['pid']), 'alive': alive,
-                                                      'status': d.get('status', '?'), 'mins': mins}
+            k, row = _norm(d.get('name') or d['pid']), {'name': d.get('name') or str(d['pid']), 'alive': alive,
+                                                         'status': d.get('status', '?'), 'mins': mins}
+            old = out.get(k)
+            if old is None or (alive, -mins) > (old['alive'], -old['mins']):
+                out[k] = row
         except (OSError, ValueError, KeyError):
             pass
     try:  # Codex (local app/CLI) writes ~/.codex/sessions/YYYY/MM/DD/*.jsonl on every turn: its own record
@@ -1126,7 +1177,7 @@ def publish_blockers(t, found):
     return new
 
 
-SECRETISH = re.compile(r'(glpat-|gldt-|sk-|ghp_|github_pat_|xox[bp]-)[A-Za-z0-9_\-]+')
+SECRETISH = re.compile(r'(?<![A-Za-z0-9])(glpat-|gldt-|sk-|ghp_|github_pat_|xox[bp]-)[A-Za-z0-9_\-]{8,}')
 
 
 def _short(x, n=90):
@@ -1162,11 +1213,11 @@ def local_brain():
     import urllib.request
     try:
         op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        raw = op.open(LOCAL_BRAIN_URL, timeout=3).read(4_000_001)
+        raw = op.open(LOCAL_BRAIN_URL, timeout=5).read(16_000_001)
     except Exception:
         return None
     try:
-        b = json.loads(raw[:4_000_000].decode('utf-8', 'replace'))
+        b = json.loads(raw[:16_000_000].decode('utf-8', 'replace'))
     except ValueError:
         return 'unparseable'
     return b if isinstance(b, dict) else 'unparseable'

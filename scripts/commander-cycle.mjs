@@ -69,11 +69,19 @@ state.proposalFingerprint = fp;
 const prevPath = join(OUT, "commander-state.json");
 const prevFp = existsSync(prevPath) ? JSON.parse(readFileSync(prevPath, "utf8")).proposalFingerprint : null;
 writeFileSync(prevPath, JSON.stringify(state, null, 2) + "\n");
-const md = renderMarkdown(state) + (failed.length ? `\n\n**Reads that failed (fields shown unknown):** ${failed.join("; ")}` : "");
+const md = renderMarkdown(state) + (failed.length ? `\n\n**Reads that failed (fields shown unknown):** ${failed.join("; ")}` : "") + `\n\n_proposal fingerprint ${fp}_`;
 writeFileSync(join(OUT, "commander-summary.md"), md + "\n");
 console.log(md);
 
-if (POST && fp !== prevFp && state.work.length) {
+// A fresh cloud session has no previous state file, so the board itself is the memory: the last
+// commander note on #BOARD carries its fingerprint, and an unchanged list is never posted twice.
+let boardFp = null;
+if (POST && !prevFp) {
+  const notes = await gl(`/issues/${BOARD}/notes?sort=desc&order_by=created_at&per_page=30`);
+  const last = (notes ?? []).find((n) => typeof n.body === "string" && n.body.startsWith("**Cloud lane commander"));
+  boardFp = last?.body.match(/proposal fingerprint ([0-9a-f]{16})/)?.[1] ?? null;
+}
+if (POST && fp !== (prevFp ?? boardFp) && state.work.length) {
   const r = await gl(`/issues/${BOARD}/notes`, { method: "POST", body: JSON.stringify({ body: md }) });
   console.log(r ? `posted proposals to #${BOARD} (fingerprint ${fp})` : `post to #${BOARD} failed`);
 } else if (POST) console.log(`proposals unchanged (fingerprint ${fp}); nothing posted`);

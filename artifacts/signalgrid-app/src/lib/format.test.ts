@@ -92,8 +92,8 @@ describe("formatCount", () => {
     });
   }
 
-  test('a real zero renders as "0"', () => {
-    assert.equal(formatCount(0), "0");
+  test("a real zero renders using the current locale", () => {
+    assert.equal(formatCount(0), (0).toLocaleString());
   });
 
   test("a finite number renders as its toLocaleString()", () => {

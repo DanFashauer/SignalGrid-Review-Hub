@@ -27,7 +27,8 @@ if (process.argv.includes("--self-test")) {
                 "node scripts/gen-claim-inventory-md.mjs --check"];
   const missing = must.filter((k) => !keys.includes(k));
   const selfTests = keys.filter((k) => k.includes("--self-test"));
-  const installed = keys.filter((k) => [...NEEDS_INSTALL].some((n) => k.includes(`scripts/${n}.mjs`)));
+  // Named here on their own, not read from NEEDS_INSTALL, so emptying that set fails this test.
+  const installed = keys.filter((k) => ["check-readiness-figure", "check-proof-figures"].some((x) => k.includes(`scripts/${x}.mjs`)));
   const ok = missing.length === 0 && selfTests.length === 0 && installed.length === 0 && gates.length >= 20;
   console.log(ok ? `run-doc-gates self-test: PASS (${gates.length} gates)` : `run-doc-gates self-test: FAIL missing=${missing} selfTests=${selfTests} needsInstall=${installed} n=${gates.length}`);
   process.exit(ok ? 0 : 1);

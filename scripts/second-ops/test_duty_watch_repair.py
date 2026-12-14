@@ -1,0 +1,23 @@
+"""Checks for duty_watch's mechanical set-aside repair and cloud-lane offload (2026-12-14). Run: python3 -I test_duty_watch_repair.py"""
+import importlib.util, pathlib
+sp = importlib.util.spec_from_file_location('dw', pathlib.Path(__file__).with_name('duty_watch.py'))
+dw = importlib.util.module_from_spec(sp); sp.loader.exec_module(dw)
+calls = []
+dw.send = lambda t, m, p, d: calls.append((m, p, d)) or {'id': 1}
+dw.get = lambda t, p: {'sha': 'new', 'description': 'x\nCloud gate evidence: head old | preflight exit 0\ny', 'head_pipeline': {'id': 3}}
+assert dw.repair_aside('t', '9', 'new', 'cloud evidence missing or stale')
+assert 'older head removed' in calls[0][2]['description'] and calls[1][1].endswith('/pipelines')
+calls.clear(); dw.get = lambda t, p: {'sha': 'new', 'description': 'Cloud gate evidence: head new', 'head_pipeline': None}
+assert not dw.repair_aside('t', '9', 'new', 'cloud evidence missing or stale') and not calls  # names this head: not stale
+dw.get = lambda t, p: {'sha': 'new', 'head_pipeline': None}
+assert dw.repair_aside('t', '9', 'new', 'SKIP merge status ci_must_pass') and calls[-1][1].endswith('/pipelines')
+calls.clear(); dw.get = lambda t, p: {'sha': 'new', 'head_pipeline': {'id': 4, 'status': 'failed'}}
+assert not dw.repair_aside('t', '9', 'new', 'SKIP merge status ci_must_pass') and not calls  # a failed pipeline is Second's
+assert not dw.repair_aside('t', '9', 'new', 'discussions_not_resolved')
+iss = [{'iid': 5, 'description': '## Declared paths\n- `artifacts/signalgrid-desktop/src/a.ts`\n'}]
+calls.clear(); dw.select_executor = lambda items: {5: {'label': 'brain:offload'}}
+assert dw.offload_if_routed('t', iss, '5', 'refused') and calls[0][2]['add_labels'] == 'brain:offload'
+calls.clear(); dw.select_executor = lambda items: {5: {'label': 'hands'}}
+assert not dw.offload_if_routed('t', iss, '5', 'refused') and not calls  # router says not cloud: stays a blocker
+assert not dw.offload_if_routed('t', [{'iid': 5, 'description': 'no paths'}], '5', 'x')
+print('duty_watch repair/offload: 8/8')

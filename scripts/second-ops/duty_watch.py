@@ -3,8 +3,9 @@
 scripts over model polling). Prints QUIET (exit 0) when nothing needs a model, else one line per action
 (exit 1). Mechanical step done here: a stacked review waiting in pending-queue/ whose parent MR merged moves
 to merge-queue/ when the stacked MR's head is still the reviewed sha. Never prints the token."""
-import hashlib, json, re, subprocess, sys, urllib.parse, urllib.request
+import importlib.util, hashlib, json, os, re, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
+HERE = Path(__file__).resolve().parent
 
 HOME = Path.home()
 CO = HOME / 'SignalGrid-Local-AI/brain-state/company'
@@ -12,8 +13,18 @@ Q, PENDING = CO / 'merge-queue', HOME / 'Public/Projects/SignalGrid/second-tools
 BUSY = HOME / 'Public/Projects/SignalGrid/second-tools/brain_busy.sh'
 API = 'https://gitlab.com/api/v4/projects/89699548'
 NAME = re.compile(r'(\d+)-([0-9a-f]{40})\.md$')
-DRAFTS = {'10', '11', '66', '67'}  # standing holds, untouched
+DRAFTS = {'10', '11', '66', '67', '157', '158', '170', '171'}  # owner-merge MRs (reviewed; Dan taps merge)
+CANCELLED_FOR_141 = {'134', '135', '136', '137', '138', '140'}  # standing holds, untouched
 
+
+
+def brain_db():
+    """Read the brain DB safely (#305, 2026-12-13): the brain uses WAL with short connections, so immutable=1 can read
+    stale state and plain mode=ro cannot open it without -shm. A normal connection with query_only refuses every write."""
+    import sqlite3
+    db = sqlite3.connect(f"{HOME}/SignalGrid-Local-AI/brain-state/autonomy.sqlite3", timeout=3)
+    db.execute('pragma query_only=1')
+    return db
 
 def token():
     q = b'protocol=https\nhost=gitlab.com\npath=DanFashauer/signalgrid-review-hub.git\n\n'
@@ -119,7 +130,7 @@ def drift_evidence(t):
 
 # ---- Lane router (owner 2026-12-08: Second picks the lane AND the model per task, same process everywhere) ----
 LANE_LABELS = {'brain:next', 'brain:ready', 'brain:failed', 'brain:offload', 'cloud:build', 'hands', 'triage:held',
-               'codex:offload', 'needs-breakdown'}
+               'codex:offload', 'needs-breakdown', 'claimed:second', 'idea', 'mac-local'}  # idea: owner's idea lane, never the brain queue  # claimed: Second drives it (e.g. via codex exec)
 ROUTER_SINCE = '2026-12-08T22:30:00'
 CODEX_ENABLED = False      # flip on when Codex is back (owner: 10 Dec); then routine cloud builds alternate to Codex
 BRAIN_DIRS = re.compile(r'^artifacts/signalgrid-(app|desktop|mobile-pwa)/src/')
@@ -129,38 +140,72 @@ MAC_HINT = re.compile(r'\b(xcode|simulator|iphone|ipad|swift build|swift test|li
 
 def declared(desc):
     m = re.search(r'##\s*Declared paths(.*?)(\n##\s|\Z)', desc or '', re.S | re.I)
-    return re.findall(r'`([\w./*{},-]+/[\w./*{},-]+)`', m.group(1)) if m else []
+    if not m:
+        return []
+    # Backticked paths, or a bare first token on a "- " line (Mac's #218-#220 used bare paths).
+    out = re.findall(r'`([\w./*{},-]+/[\w./*{},-]+|\.[\w./*{},-]+)`', m.group(1))
+    out += [x for x in re.findall(r'^\s*[-*]\s+([\w.][\w./*{},-]*)', m.group(1), re.M) if ('/' in x or x.startswith('.')) and x not in out]
+    return [x for x in out if not x.startswith(('./', '../'))]  # './x.ts' is an import note, not a repo path (2026-12-13)
 
 
-def lane_for(issue, brain_queue_len, weak_areas=()):
-    """(lane label, model, why). Pure: tested in __main__."""
-    desc, title = issue.get('description') or '', issue.get('title') or ''
-    paths, labels = declared(desc), set(issue.get('labels') or [])
-    if any(p.startswith('native/') for p in paths) or MAC_HINT.search(title + ' ' + desc[:1500]):
-        return ('hands', 'sonnet', 'needs the Mac itself (Xcode, the simulator, a live Mac reading or the private brain workspace)')
-    if 'needs-breakdown' in labels or not paths:
-        return ('needs-breakdown', 'sonnet', 'no declared paths yet, so it is not buildable: break it into slices first')
-    area = '/'.join(sorted(paths)[0].split('/')[:2])
-    small = len(paths) <= 3 and re.search(r'##\s*Acceptance', desc, re.I)
-    if small and all(BRAIN_DIRS.match(p) for p in paths) and area not in weak_areas and brain_queue_len < 4:
-        return ('brain:next', 'bonsai', 'small, diff-checkable task in folders the brain may edit; local, no cloud cost')
-    cloud = 'codex:offload' if CODEX_ENABLED else 'brain:offload'
-    if any(p.startswith(('lib/', 'artifacts/api-server/')) for p in paths):
-        return (cloud, 'opus', 'decision path: needs judgment and a DR-061 executed counterexample at review')
-    if any(p.startswith(('scripts/', '.gitlab-ci')) for p in paths):
-        return (cloud, 'sonnet', 'gates, scripts or CI: a build-and-test task')
-    if all(p.startswith('docs/') or p.endswith('.md') for p in paths):
-        return (cloud, 'haiku', 'docs only: mechanical')
-    return (cloud, 'sonnet', 'ordinary build outside the brain folders')
 
 
-SKILLS = {  # interim, until the Mac's task-routing.json carries skills[]/agents[] per kind
-    ('brain:offload', 'opus'): 'adversarial-tester, security-review',
-    ('brain:offload', 'sonnet'): 'temper, adversarial-tester',
-    ('brain:offload', 'haiku'): 'none',
-    ('hands', 'sonnet'): 'run (simulator/Xcode)',
-    ('brain:next', 'bonsai'): 'none',
-}
+
+
+ROUTER = HOME / 'Public/Projects/SignalGrid/second-tools/router'
+REPO = HOME / 'Public/Projects/SignalGrid/SignalGrid-Review-Hub'
+ROUTE_JS = r"""
+import { loadRoutingTable, selectExecutor } from "./scripts/lib/task-route.mjs";
+import { classifyDiff } from "./scripts/check-owner-gated-surfaces.mjs";
+import { readFileSync } from "node:fs";
+const table = loadRoutingTable();
+const { items, laneStatus, today } = JSON.parse(readFileSync(0, "utf8"));
+console.log(JSON.stringify(items.map((it) => {
+  const r = { iid: it.iid, ...selectExecutor(table, { paths: it.paths, laneStatus, today, small: it.small }) };
+  // The cloud workers' instructions still exclude owner-gated files (2026-12-09), so a gated task never goes to them.
+  const c = it.paths.length ? classifyDiff(it.paths) : { tier: "autonomous" };
+  if (c.tier !== "autonomous" && (r.label === "brain:offload" || r.label === "codex:offload")) {
+    const core = (c.matched || []).some((m) => /DECISION|OWNER_RESERVED/i.test(JSON.stringify(m)));
+    r.label = core ? "triage:held" : "hands";
+    r.reasons = [...(r.reasons || []), core ? "core product (DECISION_PATH or OWNER_RESERVED): owner approval first" : "SAFETY_MACHINERY: the cloud workers' instructions exclude it, so the Mac session builds it"];
+  }
+  return r;
+})));
+"""
+
+
+def select_executor(items):
+    """The repo's single router (!136, scripts/lib/task-route.mjs) on a fresh read-only snapshot of Alpha.
+    Returns {iid: result} or None on any failure (then nothing is routed this run; never a guessed lane)."""
+    import datetime, shutil
+    try:
+        subprocess.run(['git', '-C', str(REPO), 'fetch', '-q', 'origin', 'SignalGrid_Alpha'], check=True, timeout=60, capture_output=True)
+        shutil.rmtree(ROUTER, ignore_errors=True); ROUTER.mkdir(parents=True)
+        tar = subprocess.run(['git', '-C', str(REPO), 'archive', 'origin/SignalGrid_Alpha', 'docs/agent/task-routing.json',
+                              'scripts/check-owner-gated-surfaces.mjs', 'scripts/lib'], check=True, capture_output=True, timeout=60).stdout
+        subprocess.run(['tar', '-x', '-C', str(ROUTER)], input=tar, check=True, timeout=60)
+        (ROUTER / 'route.mjs').write_text(ROUTE_JS)
+        try:
+            lanes = json.loads((HOME / 'SignalGrid-Local-AI/brain-state/lane-status.json').read_text())
+        except (OSError, ValueError):
+            lanes = {}
+        payload = json.dumps({'items': items, 'laneStatus': lanes, 'today': f'{datetime.date.today():%Y-%m-%d}'})
+        out = subprocess.run(['node', 'route.mjs'], cwd=ROUTER, input=payload, capture_output=True, text=True, timeout=60, check=True,
+                             env={'PATH': '/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin', 'HOME': str(HOME)}).stdout
+        return {r['iid']: r for r in json.loads(out)}
+    except Exception:
+        return None
+
+
+IDEA_NOTE = ("Second: parked in the **Ideas lane** (label `idea`). It does not enter the brain queue. Second adds a research + "
+             "marketing triage note (prior art, fit with SignalGrid, buyer angle, rough size), then labels `idea:triaged`. "
+             "When it is worth building, Second removes `idea` and the lane router queues it like any task.")
+
+
+def idea_triage(issues):
+    """Ideas waiting for Second's research/marketing triage (printed every cycle until labelled idea:triaged)."""
+    return [f"idea #{i['iid']} needs research+marketing triage: {(i.get('title') or '')[:70]}" for i in issues
+            if 'idea' in (i.get('labels') or []) and 'idea:triaged' not in (i.get('labels') or [])]
 
 
 def route_new_issues(t, issues):
@@ -172,7 +217,17 @@ def route_new_issues(t, issues):
     except (OSError, ValueError):
         weak = set()
     queue = sum(1 for i in issues if {'brain:next', 'brain:ready'} & set(i.get('labels') or []))
+    pend = [i for i in issues if not (set(i.get('labels') or []) & LANE_LABELS) and i.get('iid') not in (116, 167, 130, 26, 70)
+            and 'session work' not in (i.get('title') or '').lower() and (declared(i.get('description')) or (i.get('created_at') or '') >= ROUTER_SINCE)]
+    routed = select_executor([{'iid': i['iid'], 'paths': declared(i.get('description')),
+                               'small': len(declared(i.get('description'))) <= 3} for i in pend]) if pend else {}
     out = []
+    for i in issues:  # owner 2026-12-11: "Idea: ..." / "💡 ..." titles park in the Ideas lane, not the build queue
+        if not (set(i.get('labels') or []) & LANE_LABELS) and re.match(r'(?i)\s*(idea\b|💡)', i.get('title') or ''):
+            send(t, 'PUT', f"/issues/{i['iid']}", {'add_labels': 'idea'})
+            send(t, 'POST', f"/issues/{i['iid']}/notes", {'body': IDEA_NOTE})
+            i['labels'] = (i.get('labels') or []) + ['idea']
+            out.append(f"idea #{i['iid']} parked in the Ideas lane")
     for i in issues:
         labels = set(i.get('labels') or [])
         if labels & LANE_LABELS or i.get('iid') in (116, 167, 130, 26, 70) or 'session work' in (i.get('title') or '').lower():
@@ -181,9 +236,16 @@ def route_new_issues(t, issues):
         # declare paths, or anything filed after the router went live.
         if not declared(i.get('description')) and (i.get('created_at') or '') < ROUTER_SINCE:
             continue
-        lane, model, why = lane_for(i, queue, weak)
+        r = (routed or {}).get(i['iid'])
+        if r is None:
+            out.append(f"#{i['iid']} not routed: router unavailable this run"); continue
+        lane = r.get('label') or 'needs-breakdown'
+        model = r.get('model') or ('bonsai' if lane == 'brain:next' else '-')
+        why = '; '.join(r.get('reasons') or []) or r.get('lane', '')
+        skills_override = ', '.join((r.get('skills') or []) + (r.get('agents') or [])) or 'none'
         send(t, 'PUT', f"/issues/{i['iid']}", {'add_labels': lane})
-        skills = SKILLS.get((lane, model), 'none')
+        i['labels'] = (i.get('labels') or []) + [lane]  # so reroute_oversize sees it this cycle
+        skills = skills_override
         send(t, 'POST', f"/issues/{i['iid']}/notes", {'body': f"Second (lane router): **{lane}**, model **{model}**, skills/agents **{skills}**. Why: {why}. Same checks, review and merge queue on every lane."})
         if lane == 'brain:next':
             queue += 1
@@ -193,6 +255,134 @@ def route_new_issues(t, issues):
 
 HELD_FOR_PUBLISHER = '166'      # staged task held while publishing was blocked (2026-12-08)
 REFILE_AFTER_PUBLISHER = '144'  # built once by stalled job 6073bd67; consumed, so re-filed under a new number
+
+
+BRAIN_READ_BOUND = 64000  # c122 (Mac Local, 2026-12-13): 16,001-64,000 B runs only on codex/claude (included-route); over 64 KB is the wrong lane. Was 16000 (#277, Bonsai 16K)
+
+
+def oversize(paths):
+    """Declared paths that already exist on Alpha and push the brain past its complete-read bound: [(path, bytes)], or []."""
+    sizes = []
+    for p in paths:
+        if any(c in p for c in '*{}'):
+            continue
+        r = subprocess.run(['git', '-C', str(REPO), 'cat-file', '-s', f'origin/SignalGrid_Alpha:{p}'], capture_output=True, text=True)
+        if r.returncode == 0:
+            sizes.append((p, int(r.stdout.strip())))
+    big = [x for x in sizes if x[1] > BRAIN_READ_BOUND]
+    return big or (sizes if sum(n for _, n in sizes) > BRAIN_READ_BOUND else [])
+
+
+# Brain task linter (audit gap 3, 2026-12-13). Intake and publication rules that each killed a build; see memory
+# brain-task-file-types. Pure check on (description, path->exists) so it can be tested without GitLab.
+WRITE_EXT = ('.md', '.txt', '.json', '.ts', '.tsx', '.js', '.mjs', '.css', '.html', '.py', '.rs', '.swift', '.kt')
+PUBLISHER_FIXED = ('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'scripts/preflight.mjs')
+NEW_OK = re.compile(r'^(docs|src|web|apps|packages|tests?|public|assets)/|^artifacts/signalgrid-(app|desktop|mobile-pwa)/src/')
+
+
+def lint_task(desc, exists):
+    """Problems that would stop a brain build before or at publication: [] when the task is fine."""
+    paths = declared(desc)
+    if not paths:
+        return ['no "## Declared paths" section']
+    probs = []
+    for p in paths:
+        if not p.endswith(WRITE_EXT):
+            probs.append(f'`{p}`: a worker cannot edit this file type')
+        if p.split('/')[-1] in PUBLISHER_FIXED or p in PUBLISHER_FIXED:
+            probs.append(f'`{p}`: on the publisher fixed list')
+        if not exists(p) and not NEW_OK.match(p):
+            probs.append(f'`{p}`: new file outside the directories a brain build may create in')
+    # task text goes to the public publish reviewer: internal context got #280 rejected (2026-12-11)
+    for w in re.findall(r'\b(Bonsai|Second|[Bb]rain build|[Pp]rior build|read bound|duty_watch|review_tick|OmniRoute|Mac Local)\b', desc or ''):
+        probs.append(f'internal wording "{w}": task text must be public-safe')
+    ticked = [x for x in re.findall(r'`([^`\s]+\.[A-Za-z0-9]+)`', desc or '') if ':' not in x]
+    if not any(exists(p) for p in set(paths + ticked)):
+        probs.append('names no existing file to read (intake needs at least one)')
+    return probs
+
+
+BACKLOG = HOME / 'Public/Projects/SignalGrid/second-tools/brain-backlog'
+
+
+def refill_brain_queue(t, issues):
+    """Keep 2 tasks staged without waiting for a session (queue sat empty ~3 h on 2026-12-13 after the brain
+    built all four). Files the next brain-backlog/*.md (first line '# title', rest = issue text) as brain:next;
+    a file that fails lint_task moves to rejected/ with its reasons instead."""
+    staged = sum(1 for i in issues if {'brain:next', 'brain:ready'} & set(i.get('labels') or []))
+    def exists(p):
+        return subprocess.run(['git', '-C', str(REPO), 'cat-file', '-e', f'origin/SignalGrid_Alpha:{p}'], capture_output=True).returncode == 0
+    out = []
+    # Owner 2026-12-13: the Mac does one job at a time, so it keeps only what needs the Mac; the rest runs in parallel
+    # on small sessions. The brain keeps 2 staged (it learns from building); overflow backlog tasks (public repo code,
+    # no Mac needed) go to the cloud workers and the Codex lane, alternating, up to OVERFLOW_CAP open in each.
+    OVERFLOW_CAP = 4
+    # codex:offload has no unattended worker (8 tasks idle since 12-09), so overflow goes only to the hourly cloud workers.
+    open_lane = {l: sum(1 for i in issues if l in (i.get('labels') or [])) for l in ('brain:offload',)}
+    for f in sorted(BACKLOG.glob('*.md')) if BACKLOG.is_dir() else []:
+        lane = 'brain:next'
+        if staged >= 2:
+            free = [l for l in open_lane if open_lane[l] < OVERFLOW_CAP]
+            if not free:
+                break
+            lane = min(free, key=lambda l: open_lane[l])
+        title, _, desc = f.read_text().partition('\n')
+        title, desc = title.lstrip('# ').strip(), desc.strip()
+        probs = lint_task(desc, exists)
+        if probs:
+            (BACKLOG / 'rejected').mkdir(exist_ok=True)
+            f.rename(BACKLOG / 'rejected' / f.name); (BACKLOG / 'rejected' / (f.name + '.why')).write_text('\n'.join(probs) + '\n')
+            out.append(f"backlog task {f.name} rejected by lint ({'; '.join(probs)[:90]})"); continue
+        new = send(t, 'POST', '/issues', {'title': title, 'description': desc, 'labels': f'P3,{lane}'})
+        (BACKLOG / 'filed').mkdir(exist_ok=True); f.rename(BACKLOG / 'filed' / f"{new['iid']}-{f.name}")
+        issues.append(new)
+        if lane == 'brain:next':
+            staged += 1
+        else:
+            open_lane[lane] += 1
+        out.append(f"staged #{new['iid']} from backlog to {lane} ({title[:70]})")
+    if staged < 2 and not out:
+        out.append('brain backlog empty: add brain-sized tasks to second-tools/brain-backlog (owner Second)')
+    return out
+
+
+def lint_brain_queue(t, issues):
+    """Move brain:next tasks the brain cannot build to brain:offload (cloud workers), with the reasons, before intake consumes them."""
+    out = []
+    def exists(p):
+        return subprocess.run(['git', '-C', str(REPO), 'cat-file', '-e', f'origin/SignalGrid_Alpha:{p}'], capture_output=True).returncode == 0
+    for i in issues:
+        if 'brain:next' not in (i.get('labels') or []):
+            continue
+        probs = lint_task(i.get('description'), exists)
+        if not probs:
+            continue
+        send(t, 'PUT', f"/issues/{i['iid']}", {'remove_labels': 'brain:next', 'add_labels': 'brain:offload'})
+        send(t, 'POST', f"/issues/{i['iid']}/notes", {'body': 'Second (task linter): moved to **brain:offload** (cloud workers, hourly); the brain would stop on: ' + '; '.join(probs) + '. Re-file for the brain once fixed, or build it in the cloud lane.'})
+        i['labels'] = [l for l in i.get('labels') or [] if l != 'brain:next'] + ['brain:offload']
+        out.append(f"linted #{i['iid']} brain:next -> brain:offload ({'; '.join(probs)[:100]})")
+    return out
+
+
+def reroute_oversize(t, issues):
+    """Brain-queued issues whose declared files exceed the read bound go to the cloud lane before the brain stops on them."""
+    out = []
+    for i in issues:
+        labels = set(i.get('labels') or [])
+        hit = {'brain:next', 'brain:ready'} & labels
+        if not hit:
+            continue
+        # the intake pins EVERY backticked file name, even in 'do not read X' (canary #321 stopped on package.json, 2026-12-12)
+        ticked = [x for x in re.findall(r'`([^`\s]+\.[A-Za-z0-9]+)`', i.get('description') or '') if ':' not in x]
+        big = oversize(sorted(set(declared(i.get('description')) + ticked)))
+        if not big:
+            continue
+        send(t, 'PUT', f"/issues/{i['iid']}", {'remove_labels': ','.join(hit), 'add_labels': 'brain:offload'})
+        send(t, 'POST', f"/issues/{i['iid']}/notes", {'body': 'Second (lane router): moved to **brain:offload** (cloud workers, hourly). The brain must read declared files in full and its bound is '
+              f"{BRAIN_READ_BOUND} bytes (#277); " + ', '.join(f'`{p}` {n:,} B' for p, n in big) + '. Same checks, review and merge queue.'})
+        i['labels'] = [l for l in i.get('labels') or [] if l not in hit] + ['brain:offload']
+        out.append(f"rerouted #{i['iid']} brain -> brain:offload (read bound: {', '.join(p for p, _ in big)[:80]})")
+    return out
 
 
 def restage_brain(t):
@@ -223,12 +413,9 @@ def restage_brain(t):
 # into a marked block of #167's description (the dashboard reads it) only when it changes, and prints only NEW ones.
 BLOCKERS = HOME / 'Public/Projects/SignalGrid/second-tools/blockers.json'
 HB_DIR = HOME / 'SignalGrid-Local-AI/brain-state/heartbeats'   # every session writes <session>.json {at, doing, blocked_on}
-# This zero-token script is NOT a session: it writes its own file, marked writer=duty_watch, so its tick never
-# overwrites or stands in for Second's session heartbeat (second.json). DR-072: on 2026-12-11 every session was
-# stale while this tick kept the dashboard looking alive. scripts/mac/local-brain/coordinator-watchdog.mjs reads it.
-HEARTBEAT = HB_DIR / 'duty_watch.json'
-COORDINATOR_HB = HB_DIR / 'second.json'
-COORDINATOR_STALE_MIN = 45
+# DR (2026-12-11): the zero-token tick must never stand in for the session, or a dead Second looks alive. launchd starts the
+# 15-min tick with parent PID 1; only a run from the Second session (any other parent) writes second.json.
+HEARTBEAT = HB_DIR / ('duty_watch.json' if os.getppid() == 1 else 'second.json')
 LIVE_STATUS = HOME / 'Public/Projects/SignalGrid/second-tools/live-status.json'   # read by the brain's Mac page
 STATUS_IID = HOME / 'Public/Projects/SignalGrid/second-tools/live-status-iid.txt'
 MARK_A, MARK_B = '<!-- live-blockers:start -->', '<!-- live-blockers:end -->'
@@ -242,21 +429,222 @@ def age_min(p):
         return None
 
 
+BRAIN_RETRIES = CO / 'brain-mr-retries.json'
+
+def brain_mr_failed(t, mrs, issues):
+    """2026-12-13: brain build 6212c807 completed, its MR !234's pipeline failed (preflight-self-tests), and nothing
+    reacted: review-tick only unsticks FAILED builds, so #336 held the single brain:ready slot and the brain sat idle
+    4 h. A brain MR whose head pipeline failed gets one retry (CI on this Mac fails under load); failing again on the
+    same head closes the MR and hands its issue to brain:offload, which frees the slot."""
+    acts = []
+    try:
+        done = json.loads(BRAIN_RETRIES.read_text())
+    except (OSError, ValueError):
+        done = {}
+    ready = [i for i in issues if 'brain:ready' in (i.get('labels') or [])]
+    for iid, m in mrs.items():
+        if not str(m['source_branch']).startswith('brain/job-') or m.get('draft'):
+            continue
+        hp = get(t, f'/merge_requests/{iid}').get('head_pipeline') or {}
+        if hp.get('status') != 'failed':
+            continue
+        if done.get(iid) != m['sha']:
+            send(t, 'POST', f"/pipelines/{hp['id']}/retry", {})
+            done[iid] = m['sha']
+            acts.append(f'brain !{iid} pipeline {hp["id"]} failed: retried once (same head {m["sha"][:8]})')
+            continue
+        note = (f"Second: this brain MR's pipeline failed twice on head {m['sha'][:8]} (pipeline {hp['id']}). Closing it so "
+                "the brain queue moves; the task goes to brain:offload (cloud workers, same checks and merge queue).")
+        send(t, 'POST', f'/merge_requests/{iid}/notes', {'body': note})
+        send(t, 'PUT', f'/merge_requests/{iid}', {'state_event': 'close'})
+        # review-tick now promotes the next task once a build completes, so several issues can be brain:ready:
+        # find this MR's task by its build title (branch brain/job-<16 hex of the job id>).
+        import sqlite3
+        jid = str(m['source_branch'])[len('brain/job-'):]
+        try:
+            row = brain_db().execute(
+                "select title from autonomy_jobs where id like ? limit 1", (jid + '%',)).fetchone()
+        except Exception:
+            row = None
+        for i in [x for x in ready if row and x.get('title') == row[0]]:
+            send(t, 'PUT', f"/issues/{i['iid']}", {'remove_labels': 'brain:ready', 'add_labels': 'brain:failed,brain:offload'})
+            send(t, 'POST', f"/issues/{i['iid']}/notes", {'body': f"Second: brain MR !{iid} failed CI twice; moved to brain:offload. " + note})
+            acts.append(f'brain !{iid} failed CI twice: closed, #{i["iid"]} -> brain:offload')
+        done.pop(iid, None)
+    BRAIN_RETRIES.write_text(json.dumps(done))
+    return acts
+
+def lane_mail(t, mrs):
+    """Mac lane mail on GitLab (!243): lane/<lane>-mail-* MRs carry heartbeats, lane messages and raised hands.
+    Queued after a mechanical check: every file is under those artifact folders or the surface-coverage doc."""
+    acts = []
+    for m in mrs.values():
+        if not str(m['source_branch']).startswith('lane/') or '-mail-' not in m['source_branch']:
+            continue
+        qf = Q / f"{m['iid']}-{m['sha']}.md"
+        if qf.exists() or (Q / 'refused' / qf.name).exists():
+            continue
+        files = [c['new_path'] for c in get(t, f"/merge_requests/{m['iid']}/diffs?per_page=50")]
+        ok = bool(files) and all(f.startswith(('artifacts/agent-heartbeats/', 'artifacts/lane-messages/', 'artifacts/raised-hands/'))
+                                 or f.endswith('SURFACE_REVIEW_COVERAGE.md') for f in files)
+        if ok:
+            qf.write_text(f"# !{m['iid']} {m['title']}\nhead: {m['sha']}\nclass: lane mail (generated artifacts only)\n\n"
+                          "Mechanical review by Second (duty_watch lane_mail): every file is a lane heartbeat, lane message, raised hand "
+                          "or the surface-coverage doc, written by scripts/lane-deliver.mjs. The MR pipeline must pass to merge.\n")
+            acts.append(f"queued lane mail !{m['iid']}")
+        else:
+            acts.append(f"lane mail !{m['iid']} touches {files[:5]}: not queued, check by hand")
+    return acts
+
+
+def start_company_lane():
+    """Business roles run on installed Claude skills (company_lane.py); detached, one at a time, every 30 min at most."""
+    here = Path(__file__).parent; stamp = here / 'company.last'
+    if subprocess.run(['pgrep', '-f', 'second-tools/company_lane.py'], capture_output=True).returncode == 0:
+        return []
+    if stamp.exists() and time.time() - stamp.stat().st_mtime < 1800:
+        return []
+    stamp.write_text(time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime()))
+    subprocess.Popen(['/opt/homebrew/bin/python3', '-I', str(here / 'company_lane.py')], start_new_session=True,
+                     stdout=open(here / 'company-lane.log', 'a'), stderr=subprocess.STDOUT)
+    return []
+
+
+def objective_state(t, mrs):
+    """#339: land the objective loop's state on mainline (the brain reacts to docs/agent/objective-state.json changing;
+    the Mac tick's daily branches have no GitLab landing step, G5). Every 6 h objective_tick.sh regenerates it on fresh
+    mainline and opens an objective/state-* MR. Such an MR is queued only after a mechanical check: its diff is exactly
+    that one generated file. Older open state MRs are closed (the newest supersedes them)."""
+    acts = []
+    here = Path(__file__).parent
+    st = sorted((m for m in mrs.values() if str(m['source_branch']).startswith('objective/state-')), key=lambda m: m['source_branch'])
+    for old in st[:-1]:
+        send(t, 'PUT', f"/merge_requests/{old['iid']}", {'state_event': 'close'})
+        acts.append(f"closed superseded objective-state !{old['iid']}")
+    if st:
+        m = st[-1]
+        files = [c['new_path'] for c in get(t, f"/merge_requests/{m['iid']}/diffs?per_page=20")]
+        qf = Q / f"{m['iid']}-{m['sha']}.md"
+        ok = bool(files) and all(f == 'docs/agent/objective-state.json' or f.startswith('artifacts/sim-results/')
+                                 or f == 'artifacts/live-evidence/mac-run.json' for f in files)
+        if ok and not qf.exists() and not (Q / 'refused' / qf.name).exists():
+            qf.write_text(f"# !{m['iid']} {m['title']}\nhead: {m['sha']}\nclass: autonomous (generated file only)\n\n"
+                          "Mechanical review by Second (duty_watch objective_state): the diff touches only docs/agent/objective-state.json and the Mac tick's evidence files (artifacts/sim-results, live-evidence/mac-run.json), "
+                          "regenerated by scripts/objective-loop.mjs --write on mainline (objective_tick.sh). No hand edits. "
+                          "The MR pipeline (objective-loop --check in preflight) must pass to merge.\n")
+            acts.append(f"queued objective-state !{m['iid']} (generated file only)")
+        elif not ok:
+            acts.append(f"objective-state !{m['iid']} touches {files}: not queued, check by hand")
+        return acts
+    try:
+        last = (here / 'objective.last').stat().st_mtime
+    except OSError:
+        last = 0
+    if time.time() - last > 6 * 3600:
+        (here / 'objective.last').write_text(time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime()))
+        r = subprocess.run(['/bin/zsh', str(here / 'objective_tick.sh')], capture_output=True, text=True, timeout=900)
+        line = (r.stdout.strip().splitlines() or [r.stderr.strip()[:200]])[-1]
+        if 'unchanged' not in line:
+            acts.append('objective tick: ' + line)
+    return acts
+
+
 def blockers(t, mrs, issues):
     """[(key, text)] for each live blocker. Pure over its inputs except file ages (thresholds are the ceilings)."""
+    import time
     out, queued = [], [p for p in Q.glob('*.md') if NAME.match(p.name)]
     checks = [  # (file, minutes, who owns it, what it means)
         (Q / 'merge-tick.log', 20, 'Mac Local', 'merge-tick silent'),
-        (CO / 'review-tick/state.json', 45, 'Second', 'review-tick silent'),
-        (CO / 'preflight-watch/status.json', 240, 'Mac Local', 'mainline preflight watch silent'),
+        (CO / 'review-tick/stalls.json', 45, 'Second', 'review-tick silent'),  
+        (CO / 'preflight-watch/preflight-watch.log', 300, 'Mac Local', 'mainline preflight watch silent'),  # 300 = 3h MIN_GAP (2026-12-11) + 2h slack; was 540 for 8h (480 tripped exactly at the gap); log, not status.json: skips (CI busy) write only the log
     ]
     for f, lim, who, what in checks:
+        if what == 'merge-tick silent' and not [p for p in queued if time.time() - p.stat().st_mtime > lim * 60]:  # only entries that waited past the limit
+            continue  # merge-tick logs only when the queue has work
+        if what == 'review-tick silent' and (Q / 'STOPPED').exists():
+            continue  # review-tick pauses by design while STOPPED; that blocker is already reported
+        if what == 'review-tick silent' and subprocess.run([str(BUSY)], capture_output=True).returncode != 0:
+            continue  # review-tick waits by design while the brain builds (2026-12-13 audit: alert was noise then)
         a = age_min(f)
         if a is None or a > lim:
             out.append((what, f"{what} ({'missing' if a is None else f'{a:.0f} min'}; owner {who})"))
     runner = age_min(HOME / 'SignalGrid-Local-AI/brain-state/gitlab-runner/jobs.log')
     if queued and runner is not None and runner > 100:
         out.append(('runner idle', f'CI runner has finished no job for {runner:.0f} min with {len(queued)} MRs queued (owner Mac Local)'))
+    # 2026-12-10: #193 held the single brain:ready slot 8 h after its build stopped 'blocked' (consumed, never
+    # retried), so review-tick promoted nothing. Flag a ready issue untouched > 90 min while the brain is idle.
+    import datetime
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for i in issues:
+        if 'brain:ready' in (i.get('labels') or []):
+            # updated_at is useless here: #190's 15-min refresh mentions every queued issue (2026-12-13, #336 held 4 h unseen)
+            ev = [e for e in get(t, f"/issues/{i['iid']}/resource_label_events?per_page=100") if e.get('action') == 'add' and (e.get('label') or {}).get('name') == 'brain:ready']
+            since = (ev[-1]['created_at'] if ev else i['updated_at']).replace('Z', '+00:00')
+            idle = (now - datetime.datetime.fromisoformat(since)).total_seconds() / 60
+            busy = subprocess.run([str(HOME / 'Public/Projects/SignalGrid/second-tools/brain_busy.sh')], capture_output=True).returncode
+            if idle > 90 and busy == 0:
+                out.append(('brain slot stuck', f"brain slot stuck: #{i['iid']} brain:ready {idle:.0f} min, brain idle; check its job, re-file if stopped (owner Second)"))
+    # 2026-12-13: mainline preflight sat red 8 h (03:34Z-11:45Z) before anyone claimed it. A red mainline is a blocker at once.
+    try:
+        _pf = json.loads((CO / 'preflight-watch/status.json').read_text())
+        if _pf.get('ok') is False:
+            out.append(('mainline red', f"mainline preflight RED at {str(_pf.get('sha'))[:8]}: {str(_pf.get('failed_step'))[:90]} (finished {_pf.get('finished')}); claim it on #70 (owner Second routes)"))
+    except (OSError, ValueError):
+        pass
+    # 2026-12-13 audit gap 1: brain:next sat at 0 for days (staging held, nothing flagged), so the brain built nothing.
+    staged = sum(1 for i in issues if {'brain:next', 'brain:ready'} & set(i.get('labels') or []))
+    if staged < 2:
+        out.append(('brain queue low', f"brain queue low: {staged} task(s) staged; stage 2-4 brain:next tasks verifiable from the diff (owner Second)"))
+    # 2026-12-12 canary #321: intake classification stopped ('left for the cloud lane') and nothing moved it; the slot
+    # check above never fired because the brain stayed busy. An intake error on a brain:ready issue is a blocker at once.
+    try:
+        recs = json.load(open(HOME / 'SignalGrid-Local-AI/brain-state/autonomous-intake/ledger.json')).get('records', {})
+        ready = {str(i['iid']) for i in issues if 'brain:ready' in (i.get('labels') or [])}
+        for r in recs.values():
+            m = re.search(r'/work_items/(\d+)', ((r.get('source') or {}).get('body') or '')[:300])
+            if m and m.group(1) in ready and r.get('error', '').startswith('Pinned sources exceed the 16000-byte local complete-read bound'):
+                # the intake's 'left for the cloud lane' makes no forge call (Mac Local, signalgrid_intake_actions.py:1591/1745):
+                # do the handoff here. Relabelling removes brain:ready, so this runs once per issue.
+                send(t, 'PUT', f"/issues/{m.group(1)}", {'remove_labels': 'brain:ready', 'add_labels': 'brain:offload'})
+                send(t, 'POST', f"/issues/{m.group(1)}/notes", {'body': f"Second (lane router): moved to **brain:offload** (cloud workers, hourly). The brain intake stopped: {r['error'][:200]}. Same checks, review and merge queue."})
+                ready.discard(m.group(1))
+            elif m and m.group(1) in ready and r.get('error') and offload_if_routed(t, issues, m.group(1), r['error']):
+                ready.discard(m.group(1))
+            elif m and m.group(1) in ready and r.get('error'):
+                out.append((f"intake error {m.group(1)}", f"brain intake stopped on #{m.group(1)}: {r['error'][:160]} (re-file without the cause; owner Second)"))
+    except (OSError, ValueError):
+        pass
+    # Owner-adopted eval (2026-12-11, 9-evals list): brain task success target 90%, a blocker below it once 10 jobs finished.
+    try:
+        w = dict(brain_db().execute("select status, count(*) from autonomy_jobs where kind='build' and status in ('completed','failed','blocked') "
+                                    "and updated_at > strftime('%Y-%m-%dT%H:%M:%S','now','-7 days') group by status").fetchall())
+        n, ok = sum(w.values()), w.get('completed', 0)
+        if n >= 10 and ok / n < 0.9:
+            out.append(('brain success below target', f"brain task success {ok}/{n} over 7 days ({ok / n:.0%}), under the 90% target: read the failed jobs' results (owner Mac Local)"))
+    except Exception:
+        pass
+    # 2026-12-14: build 780a8320 sat in 'review' 12 h and no MR ever opened; nothing flagged finished work that never published.
+    try:
+        db = brain_db()
+        branches = {str(m.get('source_branch', '')) for m in (mrs.values() if isinstance(mrs, dict) else mrs)}
+        for jid, title, upd in db.execute("select id, title, updated_at from autonomy_jobs where kind='build' and status='review' "
+                                          "and updated_at < strftime('%Y-%m-%dT%H:%M:%S','now','-60 minutes')").fetchall():
+            if not any(b.startswith('brain/job-' + jid[:16]) for b in branches):
+                out.append((f'unpublished {jid[:8]}', f"brain build {jid[:8]} in review since {upd[:16]} with no MR: {title[:70]} (publication stalled; owner Mac Local)"))
+    except Exception:
+        pass
+    # Owner 2026-12-11: zero brain output went unseen for ~55 h because each stop was handled one by one.
+    # Throughput check: no completed build in 24 h while the brain queue holds work = blocker.
+    try:
+        import sqlite3
+        db = brain_db()
+        last_ok = db.execute("select max(updated_at) from autonomy_jobs where kind='build' and status='completed'").fetchone()[0] or ''
+        stops = db.execute("select count(*) from autonomy_jobs where kind in ('build','goal') and status in ('failed','blocked') and updated_at > ?", (last_ok,)).fetchone()[0]
+        hrs = (now - datetime.datetime.fromisoformat(last_ok.replace('Z', '+00:00'))).total_seconds() / 3600 if last_ok else 999
+        if hrs > 24 and any({'brain:next', 'brain:ready'} & set(i.get('labels') or []) for i in issues):
+            out.append(('brain zero output', f"brain zero output: no completed build for {hrs:.0f} h ({stops} stops since); fix the causes, not the tasks (owner Mac Local, Second escalates)"))
+    except Exception as e:
+        out.append(('brain output unreadable', f'brain output check failed: {type(e).__name__}'))
     try:
         last = max(l[:20] for l in (Q / 'merge-tick.log').read_text().splitlines() if ' merged: ' in l)
         import datetime
@@ -265,55 +653,270 @@ def blockers(t, mrs, issues):
             out.append(('no merges', f'nothing merged for {h:.1f} h with {len(queued)} MRs queued: CI throughput (#186, !137, !141)'))
     except (OSError, ValueError):
         pass
+    import shutil
+    free_gb = shutil.disk_usage('/System/Volumes/Data').free / 2**30
+    if free_gb < 20:  # 2026-12-11: the disk hit 1.6 GB free, gates failed with ENOSPC and the Mac froze
+        out.append(('disk low', f'disk low: {free_gb:.1f} GB free (under 20): gates fail and apps freeze near 0; the largest are brain-state evidence, runner VM images and Docker, all owner/Mac Local calls'))
+    # CI starvation (2026-12-12: five queued MRs sat `pending` 3 h while the preflight watch and the brain held the Mac;
+    # every runner job timed out in prepare.sh's 50-min idle wait). A queued review whose head pipeline has not left
+    # pending/created for 90 min is a blocker, not a wait.
+    for f in queued:
+        m = NAME.match(f.name)
+        if not m or m.group(1) not in mrs:
+            continue
+        hp = get(t, f'/merge_requests/{m.group(1)}').get('head_pipeline') or {}  # the list view omits head_pipeline
+        if hp.get('status') in ('pending', 'created') and hp.get('created_at'):
+            age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(hp['created_at'].replace('Z', '+00:00'))).total_seconds()
+            if age > 90 * 60:
+                out.append(('ci starved', f'CI starved: !{m.group(1)} pipeline {hp.get("id")} pending {age / 3600:.1f} h (check busy.json holder, prepare.sh waits, duplicate pipelines)'))
+                break
+    try:  # sentinel.py (launchd, 10 min): progress-based findings that persisted 2 runs
+        for f in json.loads((Path(__file__).parent / 'sentinel.json').read_text()).get('findings', []):
+            if f.get('level') == 'act':
+                out.append(('sentinel', 'sentinel: ' + f['text']))
+    except (OSError, ValueError):
+        pass
+    try:  # host_health.py forecasts (launchd, 10 min): an 'act' finding is a blocker before it becomes a freeze
+        hh = json.loads((Path(__file__).parent / 'host-health.json').read_text())
+        for f in hh.get('findings', []):
+            if f.get('level') == 'act':
+                out.append(('host health', 'host health: ' + f['text']))
+    except (OSError, ValueError):
+        pass
     lab = lambda i: set(i.get('labels') or [])
     if not any('brain:next' in lab(i) for i in issues):
         out.append(('brain queue empty', 'no brain:next task staged: Second restocks 2-4'))
     offload = [i for i in issues if 'brain:offload' in lab(i)]
     cloud_mrs = [m for m in mrs.values() if str(m['source_branch']).startswith('claude/offload')]
-    if offload and not cloud_mrs:
-        newest = max((m['created_at'] for m in mrs.values()), default='')
+    # a worker claims with a note (bumps updated_at) long before its MR exists; silent = no touch in 3 h
+    touched = max((i.get('updated_at') or '' for i in offload), default='')
+    recent = touched and (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(touched.replace('Z', '+00:00'))).total_seconds() < 3 * 3600
+    if offload and not cloud_mrs and not recent:
         out.append(('cloud lane silent', f'{len(offload)} brain:offload tasks and no open cloud-worker MR (claude/offload-*): check the :07/:37 workers'))
     import datetime, time
     for hb in sorted(HB_DIR.glob('*.json')):
         a = age_min(hb)
-        if hb.stem != 'duty_watch' and a is not None and a > 120:
-            out.append((f'hb {hb.stem}', f'session {hb.stem} heartbeat {a/60:.1f} h old: check that session'))
-    out += brain_health(brain_jobs(), lanes_out())
-    out += local_brain_view(local_brain())[1]
-    out += brain_evals(brain_jobs())[1]
-    c = coordinator_state()
-    if c[0] != 'live':
-        out.append(('coordinator', f'coordinator (Second) {c[0]}: {c[1]}; nothing routes while it is dark (cloud lane may take over: coordinator-watchdog.mjs)'))
+        try:
+            _h = json.loads(hb.read_text()); parked = _h.get('parked') or _h.get('state') == 'parked'  # owner closed this session on purpose; restart with claude --resume when needed
+            parked = parked or _h.get('writer') == 'duty_watch'  # the repo copy's script file, not a session (2026-12-14)
+        except Exception:
+            parked = False
+        if not parked and a is not None and a > 120:
+            out.append((f'hb {hb.stem}', f'session {hb.stem} heartbeat {a/60:.1f} h old: check that session (archived in the Claude app? unarchive it, and ask on its issue before starting a copy)'))
+    # MR triage (Mac Local ask, 2026-12-09): idle over 48 h, or failed pipeline untouched over 12 h. Listed, not auto-closed.
+    nowu = datetime.datetime.now(datetime.timezone.utc)
+    for iid, m in mrs.items():
+        if iid in DRAFTS:
+            continue
+        idle = (nowu - datetime.datetime.fromisoformat(m['updated_at'].replace('Z', '+00:00'))).total_seconds() / 3600
+        if idle > 48:
+            out.append((f'mr idle {iid}', f'!{iid} untouched {idle:.0f} h: finish, hand off or close'))
+        elif m.get('detailed_merge_status') == 'ci_must_pass' and idle > 12 and not any(
+                f.name.startswith(f'{iid}-') for f in (PENDING / 'held').iterdir()):
+            # a held/ note already records why and when it is released (e.g. !202 waits on !216)
+            out.append((f'mr failed {iid}', f'!{iid} pipeline failed and untouched {idle:.0f} h: route to its author or offload'))
+    # Mac-only brain runtime history (owner 2026-12-09: never pushed). Commits on change; exit 1 = token-like string or a remote.
+    rh = subprocess.run(['/bin/bash', str(CO / 'runtime_history.sh')], capture_output=True, text=True, timeout=120)
+    if rh.returncode != 0:
+        out.append(('runtime history', 'brain runtime history refused: ' + (rh.stdout.strip().splitlines() or ['?'])[-1][:100] + ' (owner Mac Local)'))
     if (Q / 'STOPPED').exists():
         out.append(('STOPPED', 'merge queue STOPPED: Second reads merge-tick.log, fixes, clears'))
     return out
 
 
-BRAIN_STUCK_MIN = 60   # a running job with no update for this long is stuck, not building
-SECRETISH = re.compile(r'(glpat-|gldt-|sk-|ghp_|github_pat_|xox[bp]-)[A-Za-z0-9_\-]+')
-
-
-def brain_jobs():
-    """Recent autonomy jobs as dicts, newest update first; None when the database cannot be read (unknown, never healthy)."""
-    import sqlite3
+def commander_summary():
+    """Owner 2026-12-13: the dashboard and the brain are one commander. A few lines of what the system did and holds,
+    rebuilt every run from the brain DB, merge log, lanes, capability ledger and the GitHub backup copy."""
+    import sqlite3, datetime, glob
+    lines = []
+    day = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M')
     try:
-        db = sqlite3.connect(f"file:{HOME}/SignalGrid-Local-AI/brain-state/autonomy.sqlite3?mode=ro&immutable=1", uri=True)
-        cols = ('kind', 'status', 'title', 'result', 'updated_at')
-        return [dict(zip(cols, r)) for r in db.execute(
-            "select kind, status, title, result, updated_at from autonomy_jobs order by updated_at desc limit 40").fetchall()]
+        db = brain_db()
+        c = dict(db.execute("select status, count(*) from autonomy_jobs where kind='build' and created_at>? group by status", (day,)).fetchall())
+        act = db.execute("select substr(title,1,60) from autonomy_jobs where kind='build' and status='running' limit 1").fetchone()
+        lines.append(f"**Brain, last 24 h:** {c.get('completed', 0)} builds completed · {c.get('failed', 0)} failed"
+                     + (f" · building now: {act[0]}" if act else ' · idle'))
     except Exception:
-        return None
-
-
-def lanes_out():
-    """{lane: until} for each provider lane marked unavailable (usage limit); None when unreadable."""
+        pass
     try:
-        d = json.loads((HOME / 'SignalGrid-Local-AI/brain-state/lane-status.json').read_text())
-    except FileNotFoundError:
-        return {}
+        ml = [l for l in (Q / 'merge-tick.log').read_text().splitlines() if ' merged: ' in l and l[:16] > day]
+        lines.append(f"**Merged, last 24 h:** {len(ml)} ({sum(1 for l in ml if 'class=autonomous' in l)} brain/autonomous)")
+    except OSError:
+        pass
+    iss = ISSUES_SEEN or []
+    n = lambda l: sum(1 for i in iss if l in (i.get('labels') or []))
+    lines.append(f"**Work queued:** brain {n('brain:next') + n('brain:ready')} · cloud workers {n('brain:offload')} · Codex {n('codex:offload')}"
+                 f" · Mac {n('hands')} · needs breakdown {n('needs-breakdown')} · backlog files {len(glob.glob(str(Path(__file__).parent / 'brain-backlog/*.md')))}")
+    try:
+        led = json.loads((Path(__file__).parent / 'capability-ledger.json').read_text())
+        lines.append('**Learned (landed/failed by area):** ' + ' · '.join(f"{a.split('/')[-1] or a} {v.get('landed', 0)}/{v.get('failed', 0)}" for a, v in sorted(led.items())[:8]))
     except (OSError, ValueError):
-        return None
-    return {k: v.get('until', '?') for k, v in d.items() if isinstance(v, dict) and not v.get('available', True)}
+        pass
+    b = sorted(glob.glob(str(HOME / 'SignalGrid-Backups/*.bundle')))
+    if b:
+        lines.append(f"**Backups:** GitLab is primary; latest full copy {Path(b[-1]).stem[-8:]} (GitHub is a backup mirror)")
+    return '\n'.join(lines)
+
+
+def repair_aside(t, iid, sha, why):
+    """2026-12-14: two set-asides were mechanical, not review findings. !255: its cloud-evidence line named an older head;
+    !256: the head had no pipeline at all. Both just need a full pipeline on the exact head; merge_tick still requires
+    it to pass. Anything else stays for Second. Returns True when repaired."""
+    mr = get(t, f'/merge_requests/{iid}')
+    if mr.get('sha') != sha:
+        return False
+    if 'cloud evidence missing or stale' in why:
+        d = mr.get('description') or ''
+        if sha in d:  # evidence names this head: not stale, so the cause is something else
+            return False
+        nd = '\n'.join(l if 'Cloud gate evidence:' not in l else '(Cloud gate evidence for an older head removed by Second: '
+                       'this head runs full validation instead.)' for l in d.split('\n'))
+        send(t, 'PUT', f'/merge_requests/{iid}', {'description': nd})
+    elif 'ci_must_pass' in why and not mr.get('head_pipeline'):
+        pass
+    else:
+        return False
+    return bool(send(t, 'POST', f'/merge_requests/{iid}/pipelines', {}))
+
+
+def offload_if_routed(t, issues, iid, error):
+    """2026-12-14: #357 held the single brain slot 6.6 h after two local attempts stopped (model output failed validation;
+    a stopped build is never retried). Move such an issue to the cloud workers, but only if the repo router says its
+    declared paths may go there. Returns True when moved."""
+    i = next((x for x in issues if str(x['iid']) == str(iid)), None)
+    paths = declared((i or {}).get('description') or '')
+    if not i or not paths:
+        return False
+    r = (select_executor([{'iid': int(iid), 'paths': paths, 'small': True}]) or {}).get(int(iid)) or {}
+    if r.get('label') != 'brain:offload':
+        return False
+    send(t, 'PUT', f'/issues/{iid}', {'remove_labels': 'brain:ready', 'add_labels': 'brain:offload'})
+    send(t, 'POST', f'/issues/{iid}/notes', {'body': 'Second (lane router): moved to **brain:offload** (cloud workers). The local brain '
+         'stopped before any change and a stopped build is not retried, so this issue would hold the single ready slot. '
+         'Same checks, review and merge queue.'})
+    return True
+
+
+def ops_visual():
+    """Owner 2026-12-13: brain and dashboard show real operations, visually, to every session on any device.
+    GitLab renders mermaid in #167, so this draws live counts from the brain DB, queue, lanes and heartbeats."""
+    import sqlite3, datetime, glob
+    clean = lambda x: re.sub(r'[^A-Za-z0-9 .,:#/+-]', ' ', str(x))[:48]
+    day = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M')
+    c, act, qb = {}, None, 0
+    try:
+        db = brain_db()
+        c = dict(db.execute("select status, count(*) from autonomy_jobs where kind='build' and created_at>? group by status", (day,)).fetchall())
+        act = db.execute("select kind || ': ' || title from autonomy_jobs where status='running' order by updated_at desc limit 1").fetchone()
+        qb = db.execute("select count(*) from autonomy_jobs where kind='build' and status='queued'").fetchone()[0]
+        # 2026-12-14: a 54% week was invisible on the board; show the 7-day finish rate next to the live state
+        w = dict(db.execute("select status, count(*) from autonomy_jobs where kind='build' and status in ('completed','failed','blocked') "
+                            "and updated_at > strftime('%Y-%m-%dT%H:%M:%S','now','-7 days') group by status").fetchall())
+        rate = f"<br/>7d: {w.get('completed', 0)}/{sum(w.values())} builds finished" if w else ''
+    except Exception:
+        qb, rate = 0, ''
+    iss = ISSUES_SEEN or []
+    n = lambda l: sum(1 for i in iss if l in (i.get('labels') or []))
+    queued = len(list(Q.glob('[0-9]*-*.md')))
+    aside = len(list((Q / 'refused').glob('*.aside')))
+    try:
+        merged = sum(1 for l in (Q / 'merge-tick.log').read_text().splitlines() if ' merged: ' in l and l[:16] > day)
+    except OSError:
+        merged = 0
+    brain = (('now ' + clean(act[0])) if act else 'idle') + (f'<br/>{qb} build(s) queued' if qb else '') + rate
+    flow = ["```mermaid", "flowchart LR",
+            f"  P[Plan rows and objective<br/>{n('objective')} open] --> Q[Brain queue<br/>{n('brain:next') + n('brain:ready')} tasks]",
+            f"  Q --> B[Brain<br/>{brain}]",
+            "  B --> R[Review<br/>Claude then Codex]",
+            f"  R --> M[Merge queue<br/>{queued} waiting, {aside} set aside]",
+            f"  M --> A[Mainline<br/>{merged} merged in 24 h]",
+            f"  C[Codex lane<br/>{n('codex:offload')} tasks] --> R",
+            f"  W[Cloud workers<br/>{n('brain:offload')} tasks] --> R",
+            f"  H[Mac hands<br/>{n('hands')} tasks] --> R",
+            f"  L[Mac Local: brain runtime<br/>{n('mac-local')} tasks] --> B",
+            f"  S[Business roles<br/>{sum(1 for i in iss if any(x.startswith('role:') for x in i.get('labels') or []) and 'role:done' not in (i.get('labels') or []))} open] --> P",
+            "```"]
+    pie = ["```mermaid", "pie showData title Brain builds, last 24 h",
+           f'  "completed" : {c.get("completed", 0)}', f'  "failed" : {c.get("failed", 0)}', f'  "blocked" : {c.get("blocked", 0)}', "```"]
+    rows = ["| Session | Last heartbeat | Doing |", "|---|---|---|"]
+    for f in sorted(glob.glob(str(HB_DIR / '*.json'))):
+        try:
+            age = (time.time() - Path(f).stat().st_mtime) / 60
+            d = json.loads(Path(f).read_text())
+            rows.append(f"| {Path(f).stem} | {age:.0f} min ago{' ⚠' if age > 120 else ''} | {clean(d.get('doing') or d.get('state') or '')} |")
+        except (OSError, ValueError):
+            pass
+    try:  # cloud sessions and scheduled workers: seen through their GitLab activity in the last 2 h (2026-12-13)
+        since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        for m in get(token(), f'/merge_requests?state=opened&updated_after={since}&per_page=50'):
+            br = m.get('source_branch', '')
+            if br.startswith(('claude/', 'codex/', 'lane/', 'brain/job-')):
+                age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(m['updated_at'].replace('Z', '+00:00'))).total_seconds() / 60
+                who = {'claude/': 'cloud worker', 'codex/': 'Codex', 'lane/': 'lane mail', 'brain/job-': 'brain build'}[next(k for k in ('claude/', 'codex/', 'lane/', 'brain/job-') if br.startswith(k))]
+                rows.append(f"| {who} (!{m['iid']}) | {age:.0f} min ago | {clean(m['title'])} |")
+    except Exception:
+        pass
+    return '\n'.join(flow) + '\n\n' + '\n'.join(pie) + '\n\n**Sessions (heartbeats):**\n' + '\n'.join(rows)
+
+
+def publish_blockers(t, found):
+    """Write blockers.json + heartbeat; update #167's live block when the set changed. Returns the new ones."""
+    import datetime
+    now = f'{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%dT%H:%MZ}'
+    HB_DIR.mkdir(parents=True, exist_ok=True)
+    HEARTBEAT.write_text(json.dumps({'at': now, 'writer': 'duty_watch' if HEARTBEAT.stem == 'duty_watch' else 'second', 'doing': 'duty_watch: reviews, routing, blocker watch', 'blocked_on': [k for k, _ in found if k.startswith('hb ') is False][:5]}))
+    try:
+        prev = {k for k, _ in json.loads(BLOCKERS.read_text())['blockers']}
+    except (OSError, ValueError, KeyError):
+        prev = set()
+    keys = {k for k, _ in found}
+    BLOCKERS.write_text(json.dumps({'at': now, 'blockers': found}, indent=1))
+    cmd = commander_summary()
+    try:
+        cmd += '\n\n**Operations now** (live, every 15 min; text mirror of the brain dashboard on the Mac, for sessions and devices that cannot reach it):\n' + ops_visual()
+    except Exception:
+        pass
+    try:  # cloud sessions post "Directive: ..." notes on #167; fold new ones into the shared log once (2026-12-13)
+        sp0 = importlib.util.spec_from_file_location('sync_note', HERE / 'sync_note.py'); sn0 = importlib.util.module_from_spec(sp0); sp0.loader.exec_module(sn0)
+        seen_f = HERE / 'directives.seen'
+        seen = int(seen_f.read_text() or 0) if seen_f.exists() else 0
+        top = seen
+        for n in get(t, '/issues/167/notes?sort=desc&order_by=created_at&per_page=30'):
+            b = (n.get('body') or '').strip()
+            if n['id'] > seen and b.lower().startswith('directive:'):
+                try:
+                    sn0.add(f"{n['author']['username']} via #167", b.split(':', 1)[1])
+                except SystemExit:
+                    pass  # private topic or empty: not mirrored
+            top = max(top, n['id'])
+        seen_f.write_text(str(top))
+    except Exception:
+        pass
+    try:  # shared directive log (sync_note.py): every session's owner instructions, newest first (2026-12-13)
+        sp_ = importlib.util.spec_from_file_location('sync_note', HERE / 'sync_note.py'); sn = importlib.util.module_from_spec(sp_); sp_.loader.exec_module(sn)
+        cmd += '\n\n**Current directives** (any session adds one with second-tools/sync_note.py; read at start with --show):\n' + sn.render()
+    except Exception:
+        pass
+    cmd_file = BLOCKERS.parent / 'commander-last.txt'
+    try:
+        cmd_prev = cmd_file.read_text()
+    except OSError:
+        cmd_prev = ''
+    if keys != prev or cmd != cmd_prev:
+        cmd_file.write_text(cmd)
+        body = '\n'.join(f'- {txt}' for _, txt in found) or '- none'
+        block = f"{MARK_A}\n**Commander** (the brain's own view, every 15 min; changed {now}):\n{cmd}\n\n**Live blockers:**\n{body}\n{MARK_B}"
+        desc = get(t, '/issues/167')['description'] or ''
+        desc = re.sub(re.escape(MARK_A) + '.*?' + re.escape(MARK_B), block, desc, flags=re.S) if MARK_A in desc else block + '\n\n' + desc
+        send(t, 'PUT', '/issues/167', {'description': desc})
+    new = [txt for k, txt in found if k not in prev]
+    if new:
+        send(t, 'POST', '/issues/167/notes', {'body': 'duty_watch, new blocker(s):\n' + '\n'.join('- ' + x for x in new)})
+    live_status(t, found, now)
+    return new
+
+
+SECRETISH = re.compile(r'(glpat-|gldt-|sk-|ghp_|github_pat_|xox[bp]-)[A-Za-z0-9_\-]+')
 
 
 def _short(x, n=90):
@@ -322,42 +925,14 @@ def _short(x, n=90):
     return ' '.join(x.split())[:n]
 
 
-def brain_health(jobs, out_lanes, now=None):
-    """[(key, text)]: WHY the brain is stuck or blocked, from its own job table. Pure given now (UTC datetime).
-    Unreadable state is a blocker of its own: unknown is never reported as healthy."""
-    import datetime
-    now = now or datetime.datetime.now(datetime.timezone.utc)
-    out = []
-    if jobs is None:
-        out.append(('brain unreadable', 'brain job table unreadable: brain state unknown (owner Mac Local)'))
-        jobs = []
-    if out_lanes is None:
-        out.append(('lanes unreadable', 'lane-status.json unreadable: usage-limit state unknown'))
-    for lane, until in sorted((out_lanes or {}).items()):
-        out.append((f'lane out {lane}', f'{lane} lane out until {until} (usage limit): its work hands off to the other provider, same flow (DR-072)'))
-
-    def age(j):
-        try:
-            t = datetime.datetime.fromisoformat(str(j['updated_at']).replace('Z', '+00:00'))
-            t = t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc)
-            return (now - t).total_seconds() / 60
-        except (TypeError, ValueError):
-            return None
-    for j in jobs:
-        if j['status'] == 'running':
-            a = age(j)
-            if a is None or a > BRAIN_STUCK_MIN:
-                out.append(('brain stuck', f"brain {j['kind']} job running with no progress for {'unknown' if a is None else f'{a:.0f} min'}: "
-                            f"{_short(j['title'], 60)} (Second reads its log; DR-072 hands it off)"))
-                break
-    done = [j for j in jobs if j['status'] not in ('running', 'queued', 'review')][:3]
-    if len(done) == 3 and all(j['status'] == 'failed' for j in done):
-        out.append(('brain failing', f"last 3 brain jobs failed; latest: {_short(done[0]['title'], 50)}: {_short(done[0]['result'])}"))
-    if any(j['status'] == 'queued' for j in jobs) and not any(j['status'] == 'running' for j in jobs):
-        a = min((x for x in map(age, jobs) if x is not None), default=None)
-        if a is None or a > BRAIN_STUCK_MIN:
-            out.append(('brain idle with queue', f"brain has queued jobs and none running; last activity {'unknown' if a is None else f'{a:.0f} min ago'}"))
-    return out
+def brain_jobs():
+    """Recent autonomy jobs as dicts, newest update first; None when the database cannot be read."""
+    try:
+        cols = ('kind', 'status', 'title', 'result', 'updated_at')
+        return [dict(zip(cols, r)) for r in brain_db().execute(
+            "select kind, status, title, result, updated_at from autonomy_jobs order by updated_at desc limit 40").fetchall()]
+    except Exception:
+        return None
 
 
 # The brain's own page on the Mac (http://127.0.0.1:8765/, JSON at /api/brain). Owner 2026-12-11: that dashboard
@@ -484,50 +1059,10 @@ def brain_focus(issues, n=3):
     return [f"#{i['iid']} {_short(i.get('title'), 70)}" for i in nxt[:n]]
 
 
-def coordinator_state():
-    """('live'|'coordinator_stale'|'unknown', why) from Second's own session heartbeat. This script's tick never counts."""
-    try:
-        d = json.loads(COORDINATOR_HB.read_text())
-    except FileNotFoundError:
-        return ('coordinator_stale', 'no session heartbeat (only the status script ticks)')
-    except (OSError, ValueError):
-        return ('unknown', 'session heartbeat unreadable')
-    if not isinstance(d, dict) or d.get('writer') == 'duty_watch' or str(d.get('doing', '')).startswith('duty_watch'):
-        return ('coordinator_stale', 'no session heartbeat (only the status script ticks)')
-    a = age_min(COORDINATOR_HB)
-    if a is None:
-        return ('unknown', 'session heartbeat age unreadable')
-    if a > COORDINATOR_STALE_MIN:
-        return ('coordinator_stale', f'session heartbeat {a:.0f} min old (bound {COORDINATOR_STALE_MIN})')
-    return ('live', f'session heartbeat {a:.0f} min old')
+ISSUES_SEEN = None  # set by main so the dashboard can show the brain queue
 
 
-def publish_blockers(t, found, issues=None):
-    """Write blockers.json + heartbeat; update #167's live block when the set changed. Returns the new ones."""
-    import datetime
-    now = f'{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%dT%H:%MZ}'
-    HB_DIR.mkdir(parents=True, exist_ok=True)
-    HEARTBEAT.write_text(json.dumps({'at': now, 'writer': 'duty_watch', 'doing': 'duty_watch: reviews, routing, blocker watch', 'blocked_on': [k for k, _ in found if k.startswith('hb ') is False][:5]}))
-    try:
-        prev = {k for k, _ in json.loads(BLOCKERS.read_text())['blockers']}
-    except (OSError, ValueError, KeyError):
-        prev = set()
-    keys = {k for k, _ in found}
-    BLOCKERS.write_text(json.dumps({'at': now, 'blockers': found}, indent=1))
-    if keys != prev:
-        body = '\n'.join(f'- {txt}' for _, txt in found) or '- none'
-        block = f"{MARK_A}\n**Live blockers** (duty_watch, every 15 min; changed {now}):\n{body}\n{MARK_B}"
-        desc = get(t, '/issues/167')['description'] or ''
-        desc = re.sub(re.escape(MARK_A) + '.*?' + re.escape(MARK_B), block, desc, flags=re.S) if MARK_A in desc else block + '\n\n' + desc
-        send(t, 'PUT', '/issues/167', {'description': desc})
-    new = [txt for k, txt in found if k not in prev]
-    if new:
-        send(t, 'POST', '/issues/167/notes', {'body': 'duty_watch, new blocker(s):\n' + '\n'.join('- ' + x for x in new)})
-    live_status(t, found, now, issues)
-    return new
-
-
-def live_status(t, found, now, issues=None):
+def live_status(t, found, now):
     """Rewrite the Live status issue's description in place (no notes). No secrets, no home paths."""
     import sqlite3
     rows = []
@@ -549,25 +1084,55 @@ def live_status(t, found, now, issues=None):
     except (OSError, ValueError):
         pass
     try:
-        db = sqlite3.connect(f"file:{HOME}/SignalGrid-Local-AI/brain-state/autonomy.sqlite3?mode=ro&immutable=1", uri=True)
+        db = brain_db()
         c = dict(db.execute("select status, count(*) from autonomy_jobs where status in ('running','queued','review') group by status").fetchall())
         act = db.execute("select kind, substr(title,1,70) from autonomy_jobs where status='running' order by created_at desc limit 1").fetchone()
         rows.append(f"**Brain:** running {c.get('running',0)} · queued {c.get('queued',0)} · review {c.get('review',0)}" + (f" · active: {act[0]} {act[1]}" if act else ''))
     except Exception:
         pass
+    try:  # owner 2026-12-11: the dashboards are part of the brain's upkeep
+        iss = ISSUES_SEEN or []
+        lab = lambda l: ' '.join(f"#{i['iid']}" for i in iss if l in (i.get('labels') or [])) or 'none'
+        lo = db.execute("select max(updated_at) from autonomy_jobs where kind='build' and status='completed'").fetchone()[0] or '?'
+        rows.append(f"**Last completed brain build:** {lo[:16]}Z")
+        try:  # owner 2026-12-11: OmniRoute sign-ins expired for weeks unseen; show each connection's state
+            odb = sqlite3.connect(f"file:{HOME}/SignalGrid-Local-AI/brain-state/repository-reconciliation-20261022/autonomous-intake-execution-20261024T190114Z/extensions-install-recovery-1/omniroute-state/storage.sqlite?mode=ro", uri=True)
+            conns = odb.execute("select provider, test_status from provider_connections where is_active=1").fetchall()
+            bad = [p for p, st in conns if st != 'active']
+            rows.append(f"**OmniRoute:** {len(conns) - len(bad)}/{len(conns)} connections active" + (f" · ⚠️ needs sign-in: {', '.join(bad)} (127.0.0.1:20128/dashboard → Providers → reconnect)" if bad else ''))
+        except Exception as e:
+            rows.append(f"**OmniRoute:** check failed ({type(e).__name__})")
+        # owner 2026-12-11 ("9 evals"): #1 task success and #2 tool-call accuracy, last 7 days, zero tokens
+        import datetime as _dt
+        wk = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=7)).isoformat()
+        st = dict(db.execute("select status, count(*) from autonomy_jobs where kind='build' and created_at>? group by status", (wk,)).fetchall())
+        done_, fail_ = st.get('completed', 0), st.get('failed', 0) + st.get('blocked', 0)
+        refused = db.execute("select count(*) from autonomy_events where at>? and message like 'Tool refused%'", (wk,)).fetchone()[0]
+        rows.append(f"**Brain scorecard (7 d):** builds {done_} done / {fail_} failed · success "
+                    f"{(100 * done_ // (done_ + fail_)) if done_ + fail_ else 0}% (target 90%) · tool refusals {refused}")
+        rows.append(f"**Brain queue:** ready {lab('brain:ready')} · next {lab('brain:next')} · ideas awaiting triage "
+                    f"{sum(1 for i in iss if 'idea' in (i.get('labels') or []) and 'idea:triaged' not in (i.get('labels') or []))}")
+        st = db.execute("select id, updated_at, title, coalesce(error,''), coalesce(result,''), coalesce(evidence,'') from autonomy_jobs "
+                        "where status in ('failed','blocked') order by updated_at desc limit 1").fetchone()
+        if st:
+            import brain_fallback as bf
+            j = dict(zip(('id', 'at', 'title', 'error', 'result', 'evidence'), st))
+            if j['title'].startswith('Classify local intake'):
+                it = (json.loads(j['evidence'] or '{}').get('intake') or {}); j['title'], j['error'] = it.get('title') or j['title'], it.get('error') or j['error']
+            rows.append(f"**Last brain stop:** {j['at'][:16]}Z {j['id'][:8]} · cause **{bf.diagnose(j)[0]}** · {j['title'][:70]}")
+    except Exception:
+        pass
+    rows.append(local_brain_view(local_brain())[0])
+    rows.append(brain_evals(brain_jobs())[0])  # the success BLOCKER stays the 7-day one in blockers()
+    try:
+        pf = json.loads((CO / 'preflight-watch/status.json').read_text())
+        rows.append(f"**Mainline preflight:** {pf['sha'][:8]} {'GREEN' if pf.get('ok') else 'RED at ' + str(pf.get('failed_step'))[:60]} · {pf.get('finished','?')[:16]}Z")
+    except (OSError, ValueError, KeyError):
+        pass
     try:
         rows.append('**Lanes out:** ' + (', '.join(f"{k} until {v.get('until','?')}" for k, v in json.loads((HOME / 'SignalGrid-Local-AI/brain-state/lane-status.json').read_text()).items() if not v.get('available', True)) or 'none'))
     except (OSError, ValueError):
         pass
-    c = coordinator_state()
-    rows.append(f"**Coordinator (Second):** {c[0]} ({c[1]})")
-    rows.append(local_brain_view(local_brain())[0])
-    rows.append(brain_evals(brain_jobs())[0])
-    if issues is not None:
-        f = brain_focus(issues)
-        rows.append('**Brain focus (next brain:next, by priority):**\n' + ('\n'.join('- ' + x for x in f) or '- none staged'))
-    why = [txt for k, txt in found if k.startswith(('brain', 'lane', 'coordinator'))]
-    rows.append('**Why the brain is stuck or blocked:**\n' + ('\n'.join('- ' + x for x in why) or '- nothing: it is working'))
     rows.append('**Open blockers:**\n' + ('\n'.join(f'- {x}' for _, x in found) or '- none') + '\n(register: #167)')
     hb = []
     for f in sorted(HB_DIR.glob('*.json')):
@@ -576,39 +1141,116 @@ def live_status(t, found, now, issues=None):
         except (OSError, ValueError):
             hb.append(f'| {f.stem} | unreadable | | |')
     rows.append('**Heartbeats:**\n| session | at | doing | blocked on |\n|---|---|---|---|\n' + '\n'.join(hb))
-    body = f'Rewritten in place by Second\'s duty_watch every 15 min (zero tokens). Updated {now}.\n\n' + '\n\n'.join(rows)
-    # Owner 2026-12-11: the brain's Mac page (127.0.0.1:8765) shows the shared blockers too. It reads this file and
-    # blockers.json locally; no GitLab call from the brain. Written before the GitLab update so a GitLab outage
-    # never leaves the Mac page stale.
-    try:
+    try:  # owner 2026-12-11: keep terminal sessions on the current Claude CLI (running sessions keep the binary they started with)
+        cur = Path(HOME / '.local/bin/claude').resolve().name
+        ps = subprocess.run(['ps', '-axo', 'pid=,tty=,comm='], capture_output=True, text=True).stdout.split('\n')
+        old = []
+        for l in ps:
+            f = l.split(None, 2)
+            if len(f) == 3 and f[2].strip() == 'claude':
+                exe = subprocess.run(['lsof', '-a', '-d', 'txt', '-p', f[0], '-Fn'], capture_output=True, text=True).stdout
+                m = re.search(r'versions/([0-9.]+)', exe)
+                if m and m.group(1) != cur:
+                    old.append(f"{f[1]} on {m.group(1)}")
+        rows.append(f"**Claude CLI:** current {cur} · terminal sessions behind: {', '.join(old) or 'none'}" + (' (restart: /exit, then `claude --continue`)' if old else ''))
+    except Exception as e:
+        rows.append(f'**Claude CLI:** check failed ({type(e).__name__})')
+    body = f'Rewritten in place by Second\'s duty_watch every 15 min (zero tokens). Updated {now}.\n\n**Broker rulebook:** Second is the broker; every session takes work from this board (lane labels), and Dan is asked only for the 7 owner-gate kinds. Rulebook: brain-state/company/BROKER.md on the Mac (summary on #70). Blocker register: #167.\n\n' + '\n\n'.join(rows)
+    try:  # the brain's Mac page (127.0.0.1:8765) reads this file; written before GitLab so an outage never leaves it stale
         LIVE_STATUS.write_text(json.dumps({'at': now, 'markdown': body, 'blockers': [txt for _, txt in found],
                                            'why_stuck': [txt for k, txt in found if k.startswith(('brain', 'lane', 'coordinator'))],
-                                           'focus': brain_focus(issues) if issues is not None else []}, indent=1))
+                                           'focus': brain_focus(ISSUES_SEEN or [])}, indent=1))
     except OSError:
         pass
+    try:  # mirror into the brain's Obsidian vault (Generated/ is the tool-owned folder); never blocks the GitLab write
+        (HOME / 'SignalGrid-Local-AI/SignalGrid/Generated/Live status.md').write_text(
+            f'---\ntags: [signalgrid, status]\n---\n# Live status\n_Generated {now} by duty_watch; status only, not instructions. Same text as GitLab #190._\n\n'
+            '[Activity dashboard](https://claude.ai/artifact/6MRnFnES8K1oLRsp3Zs6ek) · [Agents dashboard](http://127.0.0.1:8765/) · [[06 Operations/How work moves|How work moves]]\n\n' + body)
+    except OSError as e:
+        print('vault mirror failed:', e)
     try:
         iid = STATUS_IID.read_text().strip()
     except OSError:
         iid = str(send(t, 'POST', '/issues', {'title': 'Live status (auto, every 15 min)', 'labels': 'triage:held', 'description': body})['iid'])
         STATUS_IID.write_text(iid)
         return
-    send(t, 'PUT', f'/issues/{iid}', {'description': body})
+    try:  # a transient GitLab 5xx on the status page must not abort the rest of the pass
+        send(t, 'PUT', f'/issues/{iid}', {'description': body})
+    except Exception as e:
+        print(f'live status not updated ({e}); retried next pass')
 
+
+RELAY = HOME / 'SignalGrid-Local-AI/brain-state/c115-ollama-port-relay-20261210/relay.py'
+
+def ensure_relay():
+    """Mac Local c115 (2026-12-10): loopback relay 127.0.0.1:11434 -> Bonsai :8081 so OmniRoute's local combos work.
+    Start it detached when nothing listens there. Read before adopting: loopback-only, no logging."""
+    import socket
+    with socket.socket() as s:
+        s.settimeout(1)
+        if s.connect_ex(('127.0.0.1', 11434)) == 0 or not RELAY.exists():
+            return []
+    subprocess.Popen(['/opt/homebrew/opt/python@3.14/bin/python3.14', '-I', str(RELAY)], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return ['started the OmniRoute :11434 relay (it was down)']
+
+BACKUP_DIR = HOME / 'SignalGrid-Backups'
+
+def daily_bundle():
+    """Owner 2026-12-10: keep a copy that survives a forge suspension. Once a day, `git bundle --all` of the GitLab repo
+    into ~/SignalGrid-Backups (Mac-local, nothing published); keeps the newest 14. Restore: git clone <bundle>."""
+    import time
+    BACKUP_DIR.mkdir(exist_ok=True)
+    old = sorted(BACKUP_DIR.glob('signalgrid-review-hub-*.bundle'))
+    if old and time.time() - old[-1].stat().st_mtime < 86400:
+        return []
+    src = HOME / 'Public/Projects/SignalGrid/second-tools/backup-src.git'
+    if not src.exists():
+        r = subprocess.run(['git', 'clone', '--mirror', '-q', 'git@gitlab.com:DanFashauer/signalgrid-review-hub.git', str(src)], capture_output=True, text=True)
+    else:
+        r = subprocess.run(['git', '-C', str(src), 'remote', 'update', '--prune'], capture_output=True, text=True)
+    if r.returncode:
+        return ['backup bundle: fetch FAILED: ' + r.stderr.strip()[-160:]]
+    out = BACKUP_DIR / f'signalgrid-review-hub-{time.strftime("%Y%m%d")}.bundle'
+    r = subprocess.run(['git', '-C', str(src), 'bundle', 'create', '-q', str(out), '--all'], capture_output=True, text=True)
+    if r.returncode or subprocess.run(['git', 'bundle', 'verify', '-q', str(out)], cwd=src, capture_output=True).returncode:
+        return ['backup bundle FAILED: ' + r.stderr.strip()[-160:]]
+    for f in sorted(BACKUP_DIR.glob('signalgrid-review-hub-*.bundle'))[:-14]:
+        f.unlink()
+    return []  # ponytail: silent on success; only failures need a model
 
 def main():
     acts = []
     if subprocess.run([str(BUSY)], capture_output=True).returncode != 0:
-        # Status-only pass: reviews and routing wait for the brain, but the dashboard does not. A job stuck in
-        # 'running' keeps the brain "busy" forever, and that is exactly when #190 and #167 must still update.
-        t = token()
-        mrs = {str(m['iid']): m for m in get(t, '/merge_requests?state=opened&per_page=100')}
-        issues = get(t, '/issues?state=opened&per_page=100')
-        new = publish_blockers(t, blockers(t, mrs, issues), issues)
-        print('\n'.join(['brain busy: status-only pass'] + ['BLOCKER: ' + b for b in new])); return 1 if new else 0
+        print('QUIET (brain busy: no GitLab calls)'); return 0
     if (Q / 'STOPPED').exists():
         acts.append('STOPPED present: read it and merge-tick.log')
     t = token()
     mrs = {str(m['iid']): m for m in get(t, '/merge_requests?state=opened&per_page=100')}
+    # 2026-12-12: clearing STOPPED left !222/!217's files in refused/, so they silently left the queue. A refused file
+    # whose MR is still open at the same head (and no STOPPED now) goes back, once the stop is cleared.
+    if not (Q / 'STOPPED').exists():
+        for f in sorted((Q / 'refused').glob('[0-9]*-*.md')):
+            iid, sha = f.stem.split('-', 1)
+            m = mrs.get(iid)
+            aside = Q / 'refused' / (f.name + '.aside')
+            if aside.exists():  # set aside by merge_tick (per-MR refusal): needs Second, never auto re-queued
+                why = aside.read_text()
+                try:
+                    fixed = bool(m and m['sha'] == sha and repair_aside(t, iid, sha, why))
+                except OSError as e:
+                    fixed = False; acts.append(f'!{iid} set-aside repair failed: {e}')
+                if fixed:
+                    aside.unlink(); f.rename(Q / f.name)
+                    acts.append(f'!{iid} {sha[:8]} re-queued after a mechanical set-aside ({why.strip()[:60]}): fresh full pipeline started')
+                    continue
+                if m and m['sha'] == sha:
+                    acts.append(f'!{iid} {sha[:8]} set aside by merge-tick: {aside.read_text().strip()[:140]} (fix, re-review, or delete the .aside to re-queue)')
+                else:
+                    aside.unlink()  # MR moved on or closed: the old refusal no longer applies
+                continue
+            if m and m['sha'] == sha and not m.get('draft') and not (Q / f.name).exists():
+                f.rename(Q / f.name); acts.append(f'restored !{iid} to the merge queue from refused/ (still open at {sha[:8]})')
     for f in sorted(PENDING.glob('*.md')):
         m = NAME.match(f.name)
         if not m:
@@ -621,17 +1263,82 @@ def main():
         elif mr['sha'] != sha:
             acts.append(f'!{iid} pending review is for an old head ({sha[:8]} vs {mr["sha"][:8]}): re-review')
         elif parent and get(t, f'/merge_requests/{parent.group(1)}')['state'] == 'merged':
+            st = (get(t, f'/merge_requests/{iid}').get('head_pipeline') or {}).get('status')
+            if st in ('failed', 'canceled', 'skipped', None):  # a dead pipeline would only trip STOPPED: hold it
+                f.rename(PENDING / 'held' / f.name)
+                acts.append(f'!{iid} parent merged but its pipeline is {st}: held until a fresh pipeline runs')
+                continue
             f.rename(Q / f.name)
             acts.append(f'moved !{iid} to merge-queue (parent !{parent.group(1)} merged)')
     for iid, mr in mrs.items():
-        if mr['draft'] or iid in DRAFTS or str(mr['source_branch']).startswith('brain/job-'):
+        if mr['draft'] or iid in DRAFTS or (str(mr['source_branch']).startswith(('brain/job-', 'second/', 'objective/state-')) or (str(mr['source_branch']).startswith('lane/') and '-mail-' in str(mr['source_branch']))):  # second/ = authored by Second: a non-author (Mac) reviews
             continue
         if not reviewed(iid, mr['sha']):
             acts.append(f'!{iid} {mr["sha"][:8]} needs review: {mr["title"][:70]}')
+    # Reviews held because their pipeline was cancelled for !141: back to the queue once a fresh pipeline exists on
+    # the same head (a new head shows up as 'needs review' instead).
+    for f in sorted((PENDING / 'held').glob('*.md')):
+        m = NAME.match(f.name)
+        # Also any review this watch held for a FAILED pipeline (marker below): on 2026-12-12 CI starvation failed
+        # !212/!214/!216; Mac Local retried them on the same head and they sat in held/ until moved by hand.
+        auto = 'HELD-FOR-FAILED-PIPELINE' in f.read_text()
+        if not m or (m.group(1) not in CANCELLED_FOR_141 and not auto) or m.group(1) not in mrs:
+            continue
+        mr = get(t, f'/merge_requests/{m.group(1)}')
+        hp = mr.get('head_pipeline') or {}
+        if mr['sha'] == m.group(2) and hp.get('status') in ('created', 'pending', 'running', 'success') and (auto or hp.get('created_at', '') > '2026-12-09T02'):
+            f.rename(Q / f.name)
+            acts.append(f'requeued !{m.group(1)} (fresh pipeline {hp.get("id")} on the reviewed head)')
+    # A queued review whose MR pipeline FAILED would make merge_tick write STOPPED and freeze every merge
+    # (13.7 h overnight 2026-12-09/10). Pull it into held/ first and say so; the author fixes and re-pushes.
+    for f in sorted(Q.glob('*.md')):
+        m = NAME.match(f.name)
+        if not m:
+            continue
+        if m.group(1) not in mrs:  # no longer open: if it merged, the file is done (a leftover file trips STOPPED)
+            if get(t, f'/merge_requests/{m.group(1)}').get('state') == 'merged':
+                (Q / 'done').mkdir(exist_ok=True); f.rename(Q / 'done' / f.name)
+                acts.append(f'tidied !{m.group(1)}: already merged, review file moved to done/')
+            continue
+        hp = mrs[m.group(1)].get('head_pipeline') or get(t, f'/merge_requests/{m.group(1)}').get('head_pipeline') or {}
+        if hp.get('status') == 'failed' and mrs[m.group(1)].get('sha') == m.group(2):
+            with f.open('a') as fh:
+                fh.write(f"\nHELD-FOR-FAILED-PIPELINE {hp.get('id')}: requeued automatically if this head's pipeline is retried or rerun\n")
+            f.rename(PENDING / 'held' / f.name)
+            acts.append(f'held !{m.group(1)}: its pipeline failed; tell the author (review file moved out of merge-queue)')
     acts += flag_pinned(t, mrs)
+    acts += objective_state(t, mrs)
+    acts += lane_mail(t, mrs)
+    acts += start_company_lane()
     issues = get(t, '/issues?state=opened&per_page=100')
+    acts += brain_mr_failed(t, mrs, issues)
+    global ISSUES_SEEN; ISSUES_SEEN = issues
     acts += route_new_issues(t, issues)
-    acts += ['BLOCKER: ' + b for b in publish_blockers(t, blockers(t, mrs, issues), issues)]
+    acts += idea_triage(issues)
+    acts += refill_brain_queue(t, issues)
+    # finder retired 2026-12-13: it produced one-line hardening filler; work now comes from the objective loop's plan rows (c125)
+    if False:
+        # #339 part B (owner 2026-12-13: the brain finds its own work): when the backlog runs low, a Codex finder writes
+        # new task files; the refill above lints and files them next run. At most once per 6 h, never two at once.
+        try:
+            here = Path(__file__).parent
+            low = len(list((here / 'brain-backlog').glob('*.md'))) < 2
+            last = (here / 'finder.last').stat().st_mtime if (here / 'finder.last').exists() else 0
+            running = subprocess.run(['pgrep', '-f', 'second-tools/finder.sh'], capture_output=True).returncode == 0
+            if low and not running and time.time() - last > 6 * 3600:
+                subprocess.Popen(['/bin/zsh', str(here / 'finder.sh')], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                acts.append('backlog low: started the Codex work finder (writes brain-backlog/f*.md; filed after lint)')
+        except OSError as e:
+            acts.append(f'finder start failed: {e}')
+    acts += lint_brain_queue(t, issues)
+    acts += reroute_oversize(t, issues)
+    _found = blockers(t, mrs, issues)
+    acts += ['BLOCKER: ' + b for b in publish_blockers(t, _found)]
+    # 2026-12-14: publish_blockers prints only NEW blockers, and the 15-min LaunchAgent run sees them first, so an
+    # interactive pass stayed QUIET while #357 froze the brain slot 6.6 h. Act-now blockers repeat every pass until cleared.
+    _now = ('brain slot stuck', 'intake error', 'mainline red')
+    acts += ['STILL: ' + msg for key, msg in _found if key.startswith(_now) and 'BLOCKER: ' + msg not in acts]
     if not publisher_unblocked():
         ev = drift_evidence(t)
         acts += ev
@@ -640,6 +1347,13 @@ def main():
                         'publisher-reapproval-20261127-v3/reapprove_publishers.py --apply ; python3 -I -B ~/SignalGrid-Local-AI/'
                         'brain-state/mac-claude-takeover-20261120-v1/controller-refreeze-20261123-v1/refreeze.py --apply"')
     acts += restage_brain(t)
+    acts += ensure_relay()
+    acts += daily_bundle()
+    try:  # owner 2026-12-10: a stopped brain build is diagnosed and handed to Codex (same flow) at once
+        sys.path.insert(0, str(Path(__file__).resolve().parent)); import brain_fallback
+        acts += brain_fallback.run()
+    except Exception as e:
+        acts.append(f'brain fallback error: {type(e).__name__}: {str(e)[:160]}')
     try:
         s = json.loads((CO / 'review-tick/stalls.json').read_text())
         if s.get('stalled'):
@@ -654,53 +1368,10 @@ def main():
 
 
 def _selftest():
-    D = lambda *p: '## Declared paths\n' + ''.join(f'- `{x}`\n' for x in p) + '\n## Acceptance criteria\n- x\n'
-    assert lane_for({'description': D('artifacts/signalgrid-app/src/lib/a.test.ts')}, 1)[0] == 'brain:next'
-    assert lane_for({'description': D('artifacts/signalgrid-app/src/lib/a.test.ts')}, 4)[0] == 'brain:offload'  # queue full
-    assert lane_for({'description': D('artifacts/signalgrid-app/src/lib/a.test.ts')}, 1, {'artifacts/signalgrid-app'})[0] == 'brain:offload'
-    assert lane_for({'description': D('native/ios/A.swift')}, 1)[0] == 'hands'
-    assert lane_for({'description': D('lib/policy/x.ts')}, 1)[:2] == ('brain:offload', 'opus')
-    assert lane_for({'description': D('scripts/check-x.mjs')}, 1)[:2] == ('brain:offload', 'sonnet')
-    assert lane_for({'description': D('docs/a.md')}, 1)[:2] == ('brain:offload', 'haiku')
-    assert lane_for({'description': 'no paths'}, 1)[0] == 'needs-breakdown'
-    assert lane_for({'title': 'run on the simulator', 'description': D('docs/a.md')}, 1)[0] == 'hands'
-    print('lane router self-test: 9/9')
-    # DR-072: the coordinator is live only on its own session heartbeat; this script's tick never counts.
-    import tempfile, os, time
-    global COORDINATOR_HB
-    keep = COORDINATOR_HB
-    with tempfile.TemporaryDirectory() as d:
-        COORDINATOR_HB = Path(d) / 'second.json'
-        assert coordinator_state()[0] == 'coordinator_stale'                      # missing
-        COORDINATOR_HB.write_text(json.dumps({'at': 'x', 'writer': 'duty_watch', 'doing': 'duty_watch: status'}))
-        assert coordinator_state()[0] == 'coordinator_stale'                      # only the status script
-        COORDINATOR_HB.write_text(json.dumps({'at': 'x', 'doing': 'routing'}))
-        assert coordinator_state()[0] == 'live'                                   # a fresh session
-        old = time.time() - 3 * 3600
-        os.utime(COORDINATOR_HB, (old, old))
-        assert coordinator_state()[0] == 'coordinator_stale'                      # an old session
-        COORDINATOR_HB.write_text('{not json')
-        assert coordinator_state()[0] == 'unknown'                                # unreadable is never live
-    COORDINATOR_HB = keep
-    print('coordinator state self-test: 5/5')
-    import datetime
-    now = datetime.datetime(2026, 12, 11, 12, 0, tzinfo=datetime.timezone.utc)
-    J = lambda st, mins, title='t', result='': {'kind': 'build', 'status': st, 'title': title, 'result': result,
-                                                'updated_at': (now - datetime.timedelta(minutes=mins)).isoformat()}
-    keys = lambda r: {k for k, _ in r}
-    assert brain_health([J('running', 5)], {}, now) == []                                         # healthy
-    assert 'brain stuck' in keys(brain_health([J('running', 90)], {}, now))                       # stuck run
-    assert 'brain stuck' in keys(brain_health([{**J('running', 1), 'updated_at': 'bad'}], {}, now))  # unknown age is not healthy
-    r = brain_health([J('failed', 1, 'a', 'boom glpat-abcdef123'), J('failed', 2), J('failed', 3)], {}, now)
-    assert 'brain failing' in keys(r) and 'glpat-' not in str(r)                                   # failing, token scrubbed
-    assert 'brain failing' not in keys(brain_health([J('failed', 1), J('done', 2), J('failed', 3)], {}, now))
-    assert 'brain unreadable' in keys(brain_health(None, {}, now))                                # unreadable is a blocker
-    assert 'lane out claude' in keys(brain_health([], {'claude': '10:00Z'}, now))                 # usage limit shown
-    assert 'brain idle with queue' in keys(brain_health([J('queued', 120)], {}, now))
     f = brain_focus([{'iid': 5, 'title': 'b', 'labels': ['brain:next', 'P3']}, {'iid': 9, 'title': 'a', 'labels': ['brain:next', 'P1']},
                      {'iid': 2, 'title': 'c', 'labels': ['cloud:build', 'P1']}])
     assert f == ['#9 a', '#5 b'], f                                                               # priority order, brain:next only
-    print('brain health + focus self-test: 9/9')
+    print('brain focus self-test: 1/1')
     k = lambda v: {x for x, _ in v[1]}
     assert 'brain page silent' in k(local_brain_view(None))                                     # no answer is a blocker
     assert 'brain page unreadable' in k(local_brain_view('unparseable'))
@@ -730,6 +1401,15 @@ def _selftest():
     row, _ = brain_evals([J2('completed', 'not json')])
     assert 'not recorded' in row
     print('brain evals self-test: 6/6')
+    # the router check below shells out to node; the pure checks above need no network or node
+    r = select_executor([{'iid': 1, 'paths': ['scripts/check-x.mjs'], 'small': True}, {'iid': 2, 'paths': ['lib/policy/x.ts'], 'small': True},
+                         {'iid': 3, 'paths': ['native/ios/A.swift'], 'small': True}, {'iid': 5, 'paths': [], 'small': True}])
+    assert r, 'router unavailable'
+    assert r[2]['label'] == 'triage:held', r[2]['label']  # lib/ decision core: owner approval first
+    assert r[3]['label'] == 'codex:offload' and r[5]['label'] == 'needs-breakdown'  # iOS needs the Mac: local Codex lane
+    # scripts/** is SAFETY_MACHINERY: until the cloud worker prompts change, it must route to hands, not brain:offload
+    assert r[1]['label'] == 'hands', r[1]['label']
+    print('router self-test (selectExecutor on Alpha): 4/4')
 
 
 if __name__ == '__main__':

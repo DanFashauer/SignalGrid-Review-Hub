@@ -71,8 +71,8 @@ export function Dashboard() {
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <MetricCard title="Total Decisions" value={metrics?.totalDecisions?.toLocaleString() || "-"} />
-        <MetricCard title="Allow Rate" value={metrics ? `${(metrics.allowRate * 100).toFixed(1)}%` : "-"} />
-        <MetricCard title="Restrict/Deny Rate" value={metrics ? `${(metrics.restrictDenyRate * 100).toFixed(1)}%` : "-"} />
+        <MetricCard title="Allow Rate" value={metrics && Number.isFinite(metrics.allowRate) ? `${(metrics.allowRate * 100).toFixed(1)}%` : "-"} />
+        <MetricCard title="Restrict/Deny Rate" value={metrics && Number.isFinite(metrics.restrictDenyRate) ? `${(metrics.restrictDenyRate * 100).toFixed(1)}%` : "-"} />
         <MetricCard title="Avg Latency" value={metrics ? `${Math.round(metrics.avgLatencyMs)}ms` : "-"} />
       </div>
 

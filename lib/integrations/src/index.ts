@@ -13,6 +13,7 @@
 // already does. `TARGETS` was an empty array with a TODO to populate it, so the code
 // was inert AND an invitation. Zero callers anywhere in the repo.
 export * as adapterTypes from "./integrations/adapters/types";
+export * as sourceManifest from "./integrations/adapters/source-manifest";
 export * as deviceResolver from "./integrations/deviceResolver";
 // Tenant scoping for the connector CONFIGURATION stores. Exported so the scoping rule
 // has one definition and one proof rather than a copy per store.

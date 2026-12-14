@@ -74,7 +74,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { auditBacklogOwnership, parseRows, rosterIds, statusText } from "./check-backlog-ownership.mjs";
-import { SIM_OPERATIONS } from "./lib/sim-operations.mjs";
+import { SIM_OPERATIONS, isExecutedSimResult } from "./lib/sim-operations.mjs";
 import { SOFT_LIMIT_H } from "./lib/raised-hand-kinds.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import { scratchGitOk, scratchGitEnv } from "./lib/scratch-git.mjs";
@@ -90,6 +90,7 @@ const ROSTER_REL = "docs/agent/org-roster.json";
 const RECORDS_REL = "docs/DECISION_RECORDS.md";
 const ROUTINES_REL = "docs/agent/scheduled-routines.json";
 const REQ_DIR_REL = "artifacts/sim-requests";
+const REQUEST_MAINLINE_REF = "refs/remotes/origin/SignalGrid_Alpha";
 const RES_DIR_REL = "artifacts/sim-results";
 const EVIDENCE_REL = "artifacts/live-evidence/mac-run.json";
 /** The tick's liveness record, submitted through a protected mail PR on a changed
@@ -433,8 +434,14 @@ function loadDir(rel) {
   const dir = join(ROOT, rel);
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => {
-    try { return { __file: f, ...JSON.parse(readFileSync(join(dir, f), "utf8")) }; } catch { return { __file: f, __bad: true }; }
+    try { return { ...JSON.parse(readFileSync(join(dir, f), "utf8")), __file: f }; } catch { return { __file: f, __bad: true }; }
   });
+}
+
+function settledResultIds(requests, results) {
+  const byFile = new Map(results.map((row) => [row.__file, row]));
+  return new Set(requests.filter((row) => isExecutedSimResult(row.__file.slice(0, -5), row, byFile.get(row.__file)))
+    .map((row) => row.id));
 }
 
 export function collect() {
@@ -459,7 +466,7 @@ export function collect() {
   }
   const decisionRecords = readText(RECORDS_REL, errors, "decision records");
   const requests = loadDir(REQ_DIR_REL), results = loadDir(RES_DIR_REL);
-  const resultIds = new Set(results.map((r) => r.requestId).filter(Boolean));
+  const resultIds = settledResultIds(requests, results);
   const pending = requests.filter((r) => !r.__bad && r.id && !resultIds.has(r.id)).map((r) => r.id);
   const routines = readJson(ROUTINES_REL, [], "routines");
   const tickRow = routines?.routines?.find?.((r) => r?.id === "mac-lane-tick");
@@ -532,37 +539,67 @@ export function findOutstandingRequest({ prefix, localRequests = [], localResult
     for (const f of r.requests) {
       if (!f.startsWith(prefix) || !f.endsWith(".json")) continue;
       const id = f.slice(0, -5);
-      if (!(localResults.has(id) || r.resultIds.has(id))) return `${r.ref} (${f})`;
+      if (!r.resultIds.has(id)) return `${r.ref} (${f})`;
     }
   }
   return null;
 }
 
+function readGitJson(oid, path) {
+  const blob = git(["show", `${oid}:${path}`]);
+  if (blob.status !== 0) return null;
+  try { return JSON.parse(blob.out); } catch { return null; }
+}
+
 /** The real git reader behind requestAlreadyQueued; the self-test injects a stub in its place. */
 const gitReader = {
   localRequests: () => (existsSync(join(ROOT, REQ_DIR_REL)) ? readdirSync(join(ROOT, REQ_DIR_REL)) : []),
-  localResults: () => new Set(loadDir(RES_DIR_REL).map((r) => r.requestId).filter(Boolean)),
-  tickRefs: () => git(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"]).out.split("\n").filter(Boolean),
-  requestFiles: (ref) => git(["ls-tree", "--name-only", ref, `${REQ_DIR_REL}/`]).out.split("\n").map((l) => l.split("/").pop()).filter(Boolean),
-  hasResult: (ref, id) => git(["cat-file", "-e", `${ref}:${RES_DIR_REL}/${id}.json`]).status === 0,
+  localResults: () => settledResultIds(loadDir(REQ_DIR_REL), loadDir(RES_DIR_REL)),
+  tickRefs: () => {
+    const refs = git(["for-each-ref", "--format=%(refname)", "refs/remotes/origin/mac/tick-*"]);
+    return refs.status === 0 ? refs.out.split("\n").filter(Boolean) : null;
+  },
+  resolveRef: (ref) => {
+    const target = git(["rev-parse", "--verify", `${ref}^{commit}`]);
+    return target.status === 0 && /^[0-9a-f]{40}$/.test(target.out) ? target.out : null;
+  },
+  requestFiles: (oid) => {
+    const files = git(["ls-tree", "--name-only", oid, `${REQ_DIR_REL}/`]);
+    return files.status === 0 ? files.out.split("\n").map((l) => l.split("/").pop()).filter(Boolean) : null;
+  },
+  hasResult: (oid, id, checkLocal) => {
+    const req = readGitJson(oid, `${REQ_DIR_REL}/${id}.json`);
+    const path = `${RES_DIR_REL}/${id}.json`;
+    return isExecutedSimResult(id, req, readGitJson(oid, path))
+      || (checkLocal && isExecutedSimResult(id, req, readJson(path, [], "result")));
+  },
   // A tip time that cannot be read is "" → unparseable → the ref stays outstanding.
   tipIso: (ref) => git(["log", "-1", "--format=%cI", ref]).out.trim(),
 };
 
 function requestAlreadyQueued(criterionId, { nowIso, maxAgeHours }, reader = gitReader) {
-  // Dedup against work that is OUTSTANDING, never against history: a request that already has a
-  // result is done, and the criterion may decay again next week. The mark must survive the tick
+  // Dedup against work that is OUTSTANDING, never against history: a request whose operations all
+  // executed is done, and the criterion may decay again next week. The mark must survive the tick
   // worktree returning to origin/SignalGrid_Alpha, so look in the working tree, on mainline, and
   // on every unmerged mac/tick-* head — except a tick head older than maxAgeHours (see
   // tickRefOutstanding). Any outstanding request for this criterion = already queued.
   const prefix = `${REQUEST_PREFIX}${criterionId}-`;
   const localResults = reader.localResults();
-  const refs = ["origin/SignalGrid_Alpha", ...reader.tickRefs()].map((ref) => {
-    // Filter by prefix BEFORE touching results: one cat-file per matching request, not per file.
-    const requests = reader.requestFiles(ref);
-    const resultIds = new Set(requests.filter((f) => f.startsWith(prefix) && f.endsWith(".json")).map((f) => f.slice(0, -5)).filter((id) => reader.hasResult(ref, id)));
-    return { ref, tipIso: ref === "origin/SignalGrid_Alpha" ? undefined : reader.tipIso(ref), requests, resultIds };
-  });
+  const ticks = reader.tickRefs();
+  if (ticks === null) return "tick request refs unreadable";
+  const refs = [];
+  for (const ref of [REQUEST_MAINLINE_REF, ...ticks]) {
+    const oid = reader.resolveRef(ref);
+    if (oid === null) return `request ref ${ref} unreadable`;
+    const tipIso = ref === REQUEST_MAINLINE_REF ? undefined : reader.tipIso(oid);
+    if (tipIso !== undefined && !tickRefOutstanding({ tipIso, nowIso, maxAgeHours })) continue;
+    const requests = reader.requestFiles(oid);
+    if (requests === null) return `request listing for ${ref} unreadable`;
+    // Only inspect matching requests, using the same immutable commit for both blobs.
+    const resultIds = new Set(requests.filter((f) => f.startsWith(prefix) && f.endsWith(".json"))
+      .map((f) => f.slice(0, -5)).filter((id) => reader.hasResult(oid, id, localResults.has(id))));
+    refs.push({ ref: ref.replace(/^refs\/remotes\//, ""), tipIso, requests, resultIds });
+  }
   return findOutstandingRequest({ prefix, localRequests: reader.localRequests(), localResults, refs, nowIso, maxAgeHours });
 }
 
@@ -577,7 +614,7 @@ export function queuedWhere(criterionId, state, reader = gitReader) {
  *  so a taken id here is a completed one. */
 function requestIdTaken(id) {
   if (existsSync(join(ROOT, REQ_DIR_REL, `${id}.json`)) || existsSync(join(ROOT, RES_DIR_REL, `${id}.json`))) return true;
-  const refs = ["origin/SignalGrid_Alpha", ...git(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"]).out.split("\n").filter(Boolean)];
+  const refs = [REQUEST_MAINLINE_REF, ...(gitReader.tickRefs() ?? [])];
   return refs.some((ref) => git(["cat-file", "-e", `${ref}:${REQ_DIR_REL}/${id}.json`]).status === 0 || git(["cat-file", "-e", `${ref}:${RES_DIR_REL}/${id}.json`]).status === 0);
 }
 
@@ -1044,9 +1081,10 @@ function selfTest() {
   const stubReader = (tips, extra = {}) => {
     const calls = { hasResult: 0 };
     const rd = {
-      localRequests: () => [], localResults: () => new Set(), tickRefs: () => Object.keys(tips),
-      requestFiles: (ref) => (ref === "origin/SignalGrid_Alpha" ? [] : [LIVE_REQ, "unrelated-request-a.json", "unrelated-request-b.json"]),
-      hasResult: () => { calls.hasResult++; return false; }, tipIso: (ref) => tips[ref], ...extra,
+      localRequests: () => [], localResults: () => new Set(), tickRefs: () => Object.keys(tips).map((ref) => `refs/remotes/${ref}`),
+      resolveRef: (ref) => ref,
+      requestFiles: (ref) => (ref === REQUEST_MAINLINE_REF ? [] : [LIVE_REQ, "unrelated-request-a.json", "unrelated-request-b.json"]),
+      hasResult: () => { calls.hasResult++; return false; }, tipIso: (ref) => tips[ref.replace(/^refs\/remotes\//, "")], ...extra,
     };
     return { rd, calls };
   };
@@ -1055,7 +1093,10 @@ function selfTest() {
   t("wiring: a tick ref 10h old (past staleAfterHours 3, inside the 48h stall bound) STILL suppresses — the bound is not staleAfterHours", queuedWhere("evidence-fresh", wst, stubReader({ [TICK]: ago(10) }).rd) === `${TICK} (${LIVE_REQ})`);
   t("wiring: a tick ref younger than the bound suppresses, and an unreadable tip suppresses (fail-closed)", queuedWhere("evidence-fresh", wst, stubReader({ [TICK]: ago(1) }).rd) !== null && queuedWhere("evidence-fresh", wst, stubReader({ [TICK]: "" }).rd) !== null);
   t("wiring: the bound follows state.derivedAt (the one sampled instant), not a fresh clock read", queuedWhere("evidence-fresh", { ...wst, derivedAt: "2026-09-30T20:00:00.000Z" }, stubReader({ [TICK]: "2026-09-30T16:45:09-04:00" }).rd) !== null);
-  t("perf: result lookups are made only for requests matching the criterion prefix — 1 cat-file for 3 request files on the tick ref, none on mainline", (() => { const { rd, calls } = stubReader({ [TICK]: ago(1) }); queuedWhere("evidence-fresh", wst, rd); return calls.hasResult === 1; })());
+  t("perf: the reader checks only matching request/result pairs — one of three tick requests and none on mainline", (() => { const { rd, calls } = stubReader({ [TICK]: ago(1) }); queuedWhere("evidence-fresh", wst, rd); return calls.hasResult === 1; })());
+  t("wiring: unknown ref identity or files holds a new request", queuedWhere("evidence-fresh", wst, stubReader({}, { resolveRef: () => null }).rd) !== null
+    && queuedWhere("evidence-fresh", wst, stubReader({}, { requestFiles: () => null }).rd) !== null
+    && queuedWhere("evidence-fresh", wst, stubReader({}, { tickRefs: () => null }).rd) !== null);
   // QUEUE IDS AND THE ADDRESS (2026-11-15, Mac tick PR #2113): emit() renamed a queued request whose day id was
   // taken (…-2026-11-15 → …-2026-11-15-2) AFTER the decision address was computed, then rewrote the state with
   // the new id and the OLD address — a state file the loop's own --check rejects as "hand-edited". The address
@@ -1096,8 +1137,11 @@ function selfTest() {
       const copied = join(fixtureRoot, "scripts/objective-loop.mjs");
       if (!/^export function emit\(/m.test(readFileSync(copied, "utf8"))) writeFileSync(copied, readFileSync(copied, "utf8") + "\nexport { emit };\n");
       scratchGitOk(fixtureRoot, ["init", "-q"]);
+      scratchGitOk(fixtureRoot, ["commit", "--allow-empty", "-qm", "empty mainline"]);
+      scratchGitOk(fixtureRoot, ["update-ref", "refs/remotes/origin/SignalGrid_Alpha", "HEAD"]);
       const driver = join(fixtureRoot, "drive-emit.mjs");
       writeFileSync(driver, `
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1110,9 +1154,20 @@ const derive = () => { const s = { schemaVersion: 1, objectiveId: "o", objective
 const put = (rel, obj) => { mkdirSync(join(root, rel, ".."), { recursive: true }); writeFileSync(join(root, rel), JSON.stringify(obj, null, 2) + "\\n"); };
 const read = (rel) => { try { return JSON.parse(readFileSync(join(root, rel), "utf8")); } catch { return null; } };
 const wipe = () => { for (const rel of [STATE, STAMP]) if (existsSync(join(root, rel))) unlinkSync(join(root, rel)); for (const d of ["artifacts/sim-requests", "artifacts/sim-results"]) { mkdirSync(join(root, d), { recursive: true }); for (const f of readdirSync(join(root, d))) unlinkSync(join(root, d, f)); } };
-const dayDone = () => { put("artifacts/sim-requests/" + DAY + ".json", { schemaVersion: 1, id: DAY, runs: ["evidence"] }); put("artifacts/sim-results/" + DAY + ".json", { requestId: DAY, status: "passed" }); };
-const view = (out) => { const st = read(STATE), sp = read(STAMP); return { wrote: out.wrote, changed: out.changed, stateQueueId: st && st.queue && st.queue[0] && st.queue[0].id, stateAddrOk: !!st && m.decisionAddress(st) === st.decisionAddress, stateAddr: st && st.decisionAddress, stampAddr: sp && sp.decisionAddress, requests: readdirSync(join(root, "artifacts/sim-requests")).sort() }; };
+const dayDone = ({ requested = ["evidence"], rows = [{ operation: "evidence", status: "passed" }], resultId = DAY } = {}) => {
+  put("artifacts/sim-requests/" + DAY + ".json", { schemaVersion: 1, id: DAY, runs: requested });
+  put("artifacts/sim-results/" + DAY + ".json", { schemaVersion: 1, requestId: resultId, runs: rows });
+};
+const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+const publishPair = (message) => {
+  git("add", "artifacts/sim-requests", "artifacts/sim-results");
+  git("commit", "-qm", message);
+  git("update-ref", "refs/remotes/origin/SignalGrid_Alpha", "HEAD");
+};
+const view = (out) => { const st = read(STATE), sp = read(STAMP); return { wrote: out.wrote, changed: out.changed, stateQueueId: st?.queue?.[0]?.id, queuedAs: st?.queue?.[0]?.queuedAs, stateAddrOk: !!st && m.decisionAddress(st) === st.decisionAddress, stateAddr: st && st.decisionAddress, stampAddr: sp && sp.decisionAddress, requests: readdirSync(join(root, "artifacts/sim-requests")).sort() }; };
 const res = {};
+// A local tag with the remote's short name must not pick the request snapshot.
+git("tag", "origin/SignalGrid_Alpha");
 // A: changed=true (no prior state, no stamp), the day id already has a result
 wipe(); dayDone();
 let d = derive(); res.A = { derived: d.decisionAddress, ...view(m.emit(d, { write: true, deliver: false })) };
@@ -1121,6 +1176,29 @@ d = derive(); res.C = { derived: d.decisionAddress, ...view(m.emit(d, { write: t
 // B: changed=false (the tracked state already carries the derived decision), the day id already has a result
 wipe(); dayDone(); put(STATE, derive());
 d = derive(); res.B = { derived: d.decisionAddress, ...view(m.emit(d, { write: true, deliver: false })) };
+// A local attempt that did not execute everything leaves the original request outstanding.
+wipe(); dayDone({ rows: [{ operation: "evidence", status: "refused_platform" }] });
+res.D = view(m.emit(derive(), { write: true, deliver: false }));
+wipe(); dayDone({ requested: ["evidence", "proofs-full"] });
+res.E = view(m.emit(derive(), { write: true, deliver: false }));
+// The expected filename cannot substitute for the exact request identity on a ref.
+wipe(); dayDone({ resultId: "another-request" });
+publishPair("unmatched result on mainline");
+wipe();
+res.F = view(m.emit(derive(), { write: true, deliver: false }));
+// An executed failed local result can settle the same request on a ref.
+wipe(); dayDone({ rows: [{ operation: "evidence", status: "failed" }] });
+res.G = view(m.emit(derive(), { write: true, deliver: false }));
+// But a locally executed result cannot settle different operations on the ref.
+wipe(); dayDone({ requested: ["evidence", "proofs-full"] });
+publishPair("ref still owes another operation");
+wipe(); dayDone();
+res.H = view(m.emit(derive(), { write: true, deliver: false }));
+// An executed failure on the exact remote ref settles its own request.
+wipe(); dayDone({ rows: [{ operation: "evidence", status: "failed" }] });
+publishPair("matching executed failure on mainline");
+wipe();
+res.I = view(m.emit(derive(), { write: true, deliver: false }));
 console.log(JSON.stringify(res));
 `);
       const r = spawnSync(process.execPath, [driver, fixtureRoot], { cwd: fixtureRoot, env: scratchGitEnv(), encoding: "utf8", timeout: 120000 });
@@ -1131,6 +1209,13 @@ console.log(JSON.stringify(res));
   t("emit (changed=true): a taken day id is written as -2, the written state passes its own address check, STATE is in wrote, and the stamp keeps the address AS DERIVED", emitRuns.ok && emitRuns.A.stateQueueId === DAY2 && emitRuns.A.stateAddrOk && emitRuns.A.wrote.includes(STATE_REL) && emitRuns.A.wrote.includes(`${REQ_DIR_REL}/${DAY2}.json`) && emitRuns.A.stampAddr === emitRuns.A.derived && emitRuns.A.stateAddr !== emitRuns.A.derived);
   t("emit (changed=false): a rename alone still rewrites the tracked state — -2 in the state, self-consistent address, STATE in wrote — while the stamp keeps the derived address", emitRuns.ok && emitRuns.B.changed === false && emitRuns.B.stateQueueId === DAY2 && emitRuns.B.stateAddrOk && emitRuns.B.wrote.includes(STATE_REL) && emitRuns.B.wrote.includes(`${REQ_DIR_REL}/${DAY2}.json`) && emitRuns.B.stampAddr === emitRuns.B.derived);
   t("emit (next tick): after a rename the re-derived day id reads unchanged — no state write, no third id, the -2 request stays the queued one", emitRuns.ok && emitRuns.C.changed === false && !emitRuns.C.wrote.includes(STATE_REL) && emitRuns.C.stateQueueId === DAY2 && emitRuns.C.stateAddrOk && !emitRuns.C.requests.some((f) => /-3\.json$/.test(f)) && emitRuns.C.requests.includes(`${DAY2}.json`));
+  t("emit: a refusal leaves only the original local request outstanding", emitRuns.ok && emitRuns.D.requests.length === 1 && !emitRuns.D.requests.includes(`${DAY2}.json`));
+  t("emit: a partial local result leaves only the original request outstanding", emitRuns.ok && emitRuns.E.requests.length === 1 && !emitRuns.E.requests.includes(`${DAY2}.json`));
+  t("emit: the exact remote ref stays outstanding with a mismatched result, even with a shadowing local tag",
+    emitRuns.ok && emitRuns.F.requests.length === 0 && emitRuns.F.queuedAs === "origin/SignalGrid_Alpha (objective-loop-evidence-fresh-2026-11-15.json)");
+  t("emit: an executed local failure settles the same request on a ref", emitRuns.ok && emitRuns.G.requests.includes(`${DAY2}.json`));
+  t("emit: a local result cannot settle a ref request for different operations", emitRuns.ok && emitRuns.H.requests.length === 1);
+  t("emit: a matching executed failure on the exact ref permits a distinct request", emitRuns.ok && emitRuns.I.requests.includes(`${DAY2}.json`));
   // floor
   t("self-test floor: at least 40 assertions ran", checks.length >= 40);
 

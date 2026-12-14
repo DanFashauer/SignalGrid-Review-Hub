@@ -2,7 +2,7 @@
 // owner-gated item is never proposed to an autonomous lane. `node --test scripts/lib/commander-core.test.mjs`
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildState, declaredPaths, findWork, laneOfBranch, learn, needsMac, parseBoard, renderMarkdown } from "./commander-core.mjs";
+import { buildState, declaredPaths, findWork, issueOfBranch, laneOfBranch, learn, needsMac, parseBoard, renderMarkdown } from "./commander-core.mjs";
 import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
 
 const NOW = Date.parse("2026-12-13T20:00:00Z");
@@ -91,4 +91,14 @@ test("Mac slot: brain:ready work that needs no Mac is proposed for a cloud sessi
   assert.equal(w[0].suggestedLane, "cloud-worker");
   assert.equal(w[0].status, "proposed");
   assert.equal(needsMac({ title: "x" }, ["scripts/mac/lane-tick.sh"]), true);
+});
+
+test("done but open: an open issue whose own branch merged is proposed for closing; others are not", () => {
+  const w = findWork({ now: NOW,
+    openIssues: [{ iid: 351, title: "a", labels: ["brain:offload"] }, { iid: 352, title: "b", labels: ["brain:offload"] }, { iid: 227, title: "c", labels: ["hands"] }],
+    recentMrs: [{ iid: 255, state: "merged", source_branch: "claude/offload-351" }, { iid: 260, state: "closed", source_branch: "claude/offload-352" }, { iid: 238, state: "merged", source_branch: "claude/227-proof-reason" }, { iid: 9, state: "merged", source_branch: "brain/job-3baa6718f8374c3a" }],
+  }, classifyDiff).filter((x) => x.source === "done-open");
+  assert.deepEqual(w.map((x) => x.ref), ["#227", "#351"]);
+  assert.equal(issueOfBranch("brain/job-3baa6718f8374c3a"), null);
+  assert.equal(issueOfBranch("codex/296-cli-validation"), 296);
 });

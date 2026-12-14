@@ -41,6 +41,13 @@ export function declaredPaths(text) {
   return [...out].sort();
 }
 
+/** The issue a lane branch was built for: claude/offload-351 -> 351, claude/227-proof-reason -> 227; else null. */
+export function issueOfBranch(branch) {
+  if (typeof branch !== "string") return null;
+  const m = branch.match(/^(?:claude|codex|brain|cloud|second)\/(?:offload-)?(\d+)(?:-|$)/);
+  return m ? Number(m[1]) : null;
+}
+
 /** True when the work plausibly needs the Mac itself: native code, Mac scripts, macOS signals, Xcode/simulator. */
 export function needsMac(issue, paths) {
   if (paths.some((p) => /^native\//.test(p) || /^scripts\/mac\//.test(p) || /\.swift$/.test(p) || /macos/i.test(p))) return true;
@@ -121,6 +128,19 @@ export function findWork(snap, classify) {
     if (!paths.length || needsMac(is, paths)) continue;
     if (classify(paths).tier !== "autonomous") continue;
     work.push({ source: "offloadable", ref: `#${is.iid}`, title: is.title, lane: "cloud-worker", reason: `holds the Mac slot (${labels.filter((l) => l.startsWith("brain:")).join(", ")}) but needs no Mac: ${paths.length} autonomous file(s), suggest brain:offload`, priority: 3 });
+  }
+
+  // 3c. Done but still open: an open issue whose own branch (claude/offload-<n>, <lane>/<n>-…) has a merged MR.
+  //     The board reads busier than it is and workers keep skipping it; the brain closes or re-opens the work.
+  const mergedFor = new Map();
+  for (const mr of snap.recentMrs ?? []) {
+    if (mr.state !== "merged") continue;
+    const n = issueOfBranch(mr.source_branch);
+    if (n !== null) mergedFor.set(n, mr.iid);
+  }
+  for (const is of snap.openIssues ?? []) {
+    if (!mergedFor.has(is.iid)) continue;
+    work.push({ source: "done-open", ref: `#${is.iid}`, title: is.title, lane: "second", reason: `its MR !${mergedFor.get(is.iid)} merged; close it or say what is left`, priority: 2 });
   }
 
   // 4. Open issues with no lane label at all: nobody will ever pick them up.

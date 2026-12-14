@@ -166,3 +166,27 @@ test("the default time formatter is the local time of the newest record", () => 
   const d = rec();
   assert.ok(decisionsSummaryMessage([d], [d]).includes(`at ${new Date(d.createdAt).toLocaleTimeString()}.`));
 });
+
+test("a missing, null or non-array reasonCodes is an empty field and does not throw (#353)", () => {
+  for (const reasonCodes of [undefined, null, "A|B", 7, { 0: "A" }]) {
+    const csv = decisionsToCsv([rec({ reasonCodes: reasonCodes as never }), rec({ id: "dec_2" })]);
+    const rows = readCsv(csv);
+    assert.equal(rows.length, 3, String(reasonCodes));
+    assert.equal(rows[1].length, 10);
+    assert.equal(rows[1][5], "", String(reasonCodes));
+    assert.equal(rows[2][5], "A|B");
+  }
+});
+
+test("a record still holding [\"A\", \"B\"] writes A|B after the #353 guard", () => {
+  assert.equal(decisionsToCsv([rec({ reasonCodes: ["A", "B"] })]).split("\n")[1].split(",")[5], "A|B");
+});
+
+test("the default time formatter says unknown time, never Invalid Date, for a missing or invalid createdAt (#353)", () => {
+  for (const createdAt of ["", "not a date", undefined as never]) {
+    const d = rec({ createdAt });
+    const message = decisionsSummaryMessage([d], [d]);
+    assert.ok(message.includes("at unknown time."), message);
+    assert.ok(!message.includes("Invalid Date"), message);
+  }
+});

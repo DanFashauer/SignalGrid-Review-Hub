@@ -2,7 +2,12 @@
 // owner-gated item is never proposed to an autonomous lane. `node --test scripts/lib/commander-core.test.mjs`
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildState, declaredPaths, findWork, laneOfBranch, learn, needsMac, parseBoard, renderMarkdown } from "./commander-core.mjs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildState, declaredPaths, findWork, laneOfBranch, learn, needsMac, outDirRefusal, parseBoard, renderMarkdown } from "./commander-core.mjs";
 import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
 
 const NOW = Date.parse("2026-12-13T20:00:00Z");
@@ -53,6 +58,40 @@ test("failed MR proposed only after 12 h untouched; board issues never 'untriage
   assert.deepEqual(w.filter((x) => x.source === "mr-failed").map((x) => x.ref), ["!1"]);
   const un = w.filter((x) => x.source === "untriaged").map((x) => x.ref);
   assert.deepEqual(un, ["#302"]);
+});
+
+test("live lane labels (mac-local, cloud:build, brain:failed, claimed:second) are not 'untriaged'", () => {
+  const extra = ["mac-local", "cloud:build", "brain:failed", "claimed:second"].map((l, i) => ({ iid: 400 + i, title: l, labels: [l], created_at: "2026-12-03T00:00:00Z" }));
+  const w = findWork(snap({ openIssues: [...snap().openIssues, ...extra] }), classifyDiff);
+  assert.deepEqual(w.filter((x) => x.source === "untriaged").map((x) => x.ref), ["#302"]);
+});
+
+test("--out: the checkout root and anything inside it are refused; outside is fine", () => {
+  const repo = "/work/sg";
+  assert.match(outDirRefusal(undefined, repo, resolve), /required/);
+  assert.match(outDirRefusal("/work/sg", repo, resolve), /outside the checkout/);
+  assert.match(outDirRefusal("/work/sg/", repo, resolve), /outside the checkout/);
+  assert.match(outDirRefusal("/work/sg/out", repo, resolve), /outside the checkout/);
+  assert.match(outDirRefusal("/work/sg/a/../b", repo, resolve), /outside the checkout/);
+  assert.equal(outDirRefusal("/work/sg-out", repo, resolve), null);
+  assert.equal(outDirRefusal("/work/sg/..", repo, resolve), null);
+});
+
+test("commander-cycle refuses --out at the checkout root, and a symlink into it, before any GitLab read", () => {
+  const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  const script = join(repo, "scripts/commander-cycle.mjs");
+  const env = { ...process.env, GITLAB_TOKEN: "unused-test-value" };
+  for (const out of [repo, "."]) {
+    const r = spawnSync(process.execPath, [script, "--out", out], { cwd: repo, env, encoding: "utf8" });
+    assert.equal(r.status, 64, r.stderr);
+    assert.match(r.stderr, /outside the checkout/);
+  }
+  const tmp = mkdtempSync(join(tmpdir(), "commander-out-"));
+  try {
+    symlinkSync(repo, join(tmp, "link"));
+    const r = spawnSync(process.execPath, [script, "--out", join(tmp, "link", "state")], { cwd: tmp, env, encoding: "utf8" });
+    assert.equal(r.status, 64, r.stderr);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 
 test("unknown stays unknown", () => {

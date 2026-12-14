@@ -16,7 +16,20 @@
 //   - A lane with too few landed outcomes is "unproven", never "trusted" (outcome-ledger's Wilson bound).
 import { ledger, wilsonLower } from "./outcome-ledger.mjs";
 
-export const LANE_LABELS = ["brain:ready", "brain:next", "brain:offload", "codex:offload", "hands", "needs-breakdown", "triage:held", "idea"];
+// Every live lane label on the board. An issue carrying only a label missing here would count as
+// untriaged and be proposed again (Second review on !249).
+export const LANE_LABELS = ["brain:ready", "brain:next", "brain:offload", "brain:failed", "codex:offload", "cloud:build", "mac-local", "claimed:second", "hands", "needs-breakdown", "triage:held", "idea"];
+
+/**
+ * Why an --out directory is refused, or null when it is fine. The state files must land OUTSIDE the
+ * checkout: the checkout root itself and anything under it are refused (paths compared after resolve).
+ */
+export function outDirRefusal(out, repoRoot, resolvePath) {
+  if (typeof out !== "string" || out === "") return "--out <dir> is required";
+  const abs = resolvePath(out), root = resolvePath(repoRoot);
+  if (abs === root || abs.startsWith(root.endsWith("/") ? root : root + "/")) return "--out must be outside the checkout";
+  return null;
+}
 const HOUR = 3600_000;
 
 /** Lane that produced an MR, from its source branch. Unknown prefixes are "other", never a trusted lane. */

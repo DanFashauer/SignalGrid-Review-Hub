@@ -8,11 +8,11 @@
 //
 // GitLab is called at most ~3 times a minute (the hub's shared rate budget). A read that fails leaves its
 // field unknown; the cycle still writes what it saw and exits 2 so the scheduler shows it as degraded.
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildState, parseBoard, renderMarkdown } from "./lib/commander-core.mjs";
+import { buildState, outDirRefusal, parseBoard, renderMarkdown } from "./lib/commander-core.mjs";
 import { classifyDiff } from "./check-owner-gated-surfaces.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -25,7 +25,10 @@ const BOARD = 190, BLOCKERS = 167, MAINLINE = "SignalGrid_Alpha";
 const API = `https://gitlab.com/api/v4/projects/${PROJECT}`;
 const GAP_MS = Number(process.env.COMMANDER_GAP_MS ?? 21000);
 
-if (!OUT || resolve(OUT).startsWith(repo + "/")) { console.error("--out <dir> is required and must be outside the checkout"); process.exit(64); }
+// Resolve symlinks for the longest existing prefix, so a link into the checkout is refused too.
+const real = (p) => { let a = resolve(p), rest = ""; while (!existsSync(a) && dirname(a) !== a) { rest = join(basename(a), rest); a = dirname(a); } try { return join(realpathSync(a), rest).replace(/\/$/, ""); } catch { return resolve(p); } };
+const outRefused = outDirRefusal(OUT, repo, real);
+if (outRefused) { console.error(`${outRefused} (state files never go beside tracked files)`); process.exit(64); }
 if (!process.env.GITLAB_TOKEN) { console.error("GITLAB_TOKEN is not set"); process.exit(64); }
 
 let calls = 0, failed = [];

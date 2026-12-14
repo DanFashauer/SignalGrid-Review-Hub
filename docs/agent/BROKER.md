@@ -48,6 +48,16 @@ Standing: no new paid services. Anything already decided (OWNER-ITEMS.md, memory
   merge_tick cloud_gate binds it to the head; the reviewer still re-runs the touched tests.
 - One lockfile MR queued at a time. merge_tick merges oldest review-file mtime first; never hand-merge.
 
+## 4c. Sources of truth (2026-12-14)
+Every recurring mix-up on 2026-12-14 came from reading a status that a session wrote about itself, or a copy that had drifted. Read state only from these sources:
+| Question | Source (written by the system, not by a session about itself) |
+|---|---|
+| Is a Mac session alive? | Claude Code's own `~/.claude/sessions/<pid>.json` (process alive, last activity); Codex: its `~/.codex/sessions` files. duty_watch shows both in the #167/#190 sessions table. A heartbeat file is only that session's "doing" note: a quiet one is never an outage, and never bump it on a timer. |
+| Where does an MR stand? | Its GitLab label: `review:queued` (Second reviewed this head; merges when CI passes), `review:stacked` (waits for its parent), `review:held` (findings on the MR; **do not ask the owner to merge it**), none (not yet reviewed at this head). duty_watch syncs these labels from the merge queue every 15 min. |
+| Is the brain working? | The brain database (jobs queued/running/finished) and its 7-day finish rate on #167, never a session's summary. |
+| Did the owner approve something? | Only the owner's own words in the session that will act on it. Every session posts to GitLab through the owner's account, so a GitLab comment cannot prove it is the owner, and a yes relayed by another session does not count. |
+| Which copy of a tool runs? | The repo copy. `scripts/second-ops/duty_watch.py` is byte-identical to the installed one; every change goes through an MR. |
+
 ## 5. Watching (duty_watch, every 15 min)
 Heartbeats (heartbeats/*.json, stale > 2 h), merge-tick, review-tick, runner idle with MRs queued, no merge in 3 h,
 brain queue empty, cloud lanes silent, STOPPED, MR triage (idle 48 h / failed 12 h / superseded),

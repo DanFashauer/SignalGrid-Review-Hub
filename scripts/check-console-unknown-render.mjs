@@ -643,7 +643,9 @@ function analyzeSourceFile(relPath, text) {
     return hit;
   };
   const isNullish = (x) => (ts.isIdentifier(x) && x.text === "undefined") || x.kind === ts.SyntaxKind.NullKeyword;
-  const isDataPresenceAtom = (n, origin) => referencesQueryData(n, origin) && !referencesErrorLoading(n);
+  // A membership predicate can be true for another map/key; mentioning data is not proof
+  // of its presence. The map lookup itself must match the predicate (below).
+  const isDataPresenceAtom = (n, origin) => !ownKeyCall(n) && referencesQueryData(n, origin) && !referencesErrorLoading(n);
   const isErrorAtom = (n) => referencesErrorLoading(n) && !referencesQueryData(n);
   const eqNullishDataSide = (n, origin) =>
     (referencesQueryData(n.left, origin) && isNullish(n.right)) || (referencesQueryData(n.right, origin) && isNullish(n.left));
@@ -882,6 +884,66 @@ function analyzeSourceFile(relPath, text) {
   // enclosing scope that declares the name (two components may each own a `tone()` helper).
   const unwrapExpr = (n) => (ts.isAsExpression(n) || ts.isSatisfiesExpression(n) || ts.isTypeAssertionExpression(n) ||
     ts.isNonNullExpression(n) || ts.isParenthesizedExpression(n)) ? unwrapExpr(n.expression) : n;
+  // The two built-in own-key predicates have the same read-only object/key arguments.
+  // Keep the constructor too: a shadowed/imported Object is never trusted as the global.
+  const ownKeyCall = (expr) => {
+    const n = unwrapExpr(expr);
+    if (!ts.isCallExpression(n) || n.arguments.length !== 2 || n.arguments.some(ts.isSpreadElement)) return null;
+    const f = unwrapExpr(n.expression);
+    let ctor = null;
+    if (memberName(f) === "hasOwn") ctor = unwrapExpr(f.expression);
+    if (memberName(f) === "call") {
+      const method = unwrapExpr(f.expression);
+      const proto = method.expression && unwrapExpr(method.expression);
+      if (memberName(method) === "hasOwnProperty" && proto && memberName(proto) === "prototype") ctor = unwrapExpr(proto.expression);
+    }
+    return ctor && ts.isIdentifier(ctor) && ctor.text === "Object" ? { ctor, object: n.arguments[0], key: n.arguments[1] } : null;
+  };
+  const builtinIsGlobal = (id) => {
+    for (let c = id.parent; c; c = c.parent) {
+      if (bindsNameOpaquely(c, id.text) ||
+          ((ts.isClassExpression(c) || ts.isFunctionExpression(c)) && c.name?.text === id.text) ||
+          (isVarScope(c) && declaresVar(c, id.text))) return false;
+      const stmts = ts.isBlock(c) || ts.isSourceFile(c) || ts.isModuleBlock(c) ? c.statements
+        : ts.isCaseBlock(c) ? c.clauses.flatMap((cl) => [...cl.statements]) : null;
+      if (stmts && (declaresIn(stmts, id.text) ||
+          stmts.some((st) => ts.isModuleDeclaration(st) && st.name.text === id.text))) return false;
+      if (ts.isSourceFile(c) && importedNames.has(id.text)) return false;
+    }
+    return true;
+  };
+  let ownKeyBuiltinsReadOnly;
+  const ownKeyTrusted = (own) => {
+    if (!own || !builtinIsGlobal(own.ctor)) return false;
+    if (ownKeyBuiltinsReadOnly === undefined) {
+      ownKeyBuiltinsReadOnly = true;
+      // Calls and type probes do not hand out a builtin. A write or any other use of
+      // Object/Function (or a member chain) may replace the predicate or its .call;
+      // aliases and mutation helpers therefore fail closed without following them.
+      const readOnly = (n) => {
+        let c = n, p = c.parent;
+        while (p && ((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p) ||
+            ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isSatisfiesExpression(p) ||
+            ts.isNonNullExpression(p) || ts.isTypeAssertionExpression(p)) && p.expression === c)) {
+          if ((ts.isElementAccessExpression(p) && memberName(p) === null) ||
+              ["__defineGetter__", "__defineSetter__"].includes(memberName(p))) return false;
+          c = p; p = c.parent;
+        }
+        return p && (((ts.isCallExpression(p) || ts.isNewExpression(p)) && p.expression === c) ||
+          ts.isTypeOfExpression(p) || ts.isTypeQueryNode(p) || ts.isTypeReferenceNode(p));
+      };
+      const scan = (n) => {
+        if (!ownKeyBuiltinsReadOnly) return;
+        const ctor = ts.isIdentifier(n) && ["Object", "Function"].includes(n.text) && !isMemberName(n) && builtinIsGlobal(n);
+        const globalMember = ["Object", "Function"].includes(memberName(n)) && ts.isIdentifier(n.expression) &&
+          n.expression.text === "globalThis" && builtinIsGlobal(n.expression);
+        if ((ctor || globalMember) && !readOnly(n)) { ownKeyBuiltinsReadOnly = false; return; }
+        ts.forEachChild(n, scan);
+      };
+      scan(sf);
+    }
+    return ownKeyBuiltinsReadOnly;
+  };
   // Does this scope bind `name` as something OTHER than a const we can resolve — a
   // parameter, a `let`/`var`, a destructured binding, a catch variable? Then the name
   // at the use site is that binding, and resolution must stop (no false positive
@@ -1722,13 +1784,16 @@ function analyzeSourceFile(relPath, text) {
     const hasNestedMap = (id) => { const o = mapObject(id); return Boolean(o) && mapEntries(o, null).some((v) => Boolean(objectish(v))); };
     const isRead = (id) => {
       let c = id, par = c.parent;
-      while (par && (ts.isParenthesizedExpression(par) && par.expression === c ? false : (ts.isNonNullExpression(par) || ts.isAsExpression(par) || ts.isSatisfiesExpression(par)) && par.expression === c)) { c = par; par = c.parent; }
+      while (par && (ts.isParenthesizedExpression(par) || ts.isNonNullExpression(par) || ts.isAsExpression(par) || ts.isSatisfiesExpression(par) || ts.isTypeAssertionExpression(par)) && par.expression === c) { c = par; par = c.parent; }
       if (!par) return false;
+      if (ts.isTypeOfExpression(par)) return true;
+      if (ts.isBinaryExpression(par) && [K.EqualsEqualsToken, K.EqualsEqualsEqualsToken, K.ExclamationEqualsToken, K.ExclamationEqualsEqualsToken].includes(par.operatorToken.kind) &&
+          isNullish(par.left === c ? par.right : par.left)) return true;
       if (ts.isSpreadAssignment(par) && par.expression === c) return !hasNestedMap(id);
       if (ts.isBinaryExpression(par) && par.operatorToken.kind === K.InKeyword && par.right === c) return true;
       if (ts.isVariableDeclaration(par) && par.initializer === c) return ts.isObjectBindingPattern(par.name) && !hasNestedMap(id);
-      if (ts.isCallExpression(par) && par.arguments[0] === c && ts.isPropertyAccessExpression(par.expression) && // `Object.hasOwn(T, k)` answers a boolean: no entry leaves, nothing is written
-          ts.isIdentifier(par.expression.expression) && par.expression.expression.text === "Object" && par.expression.name.text === "hasOwn") return true;
+      const own = ownKeyCall(par);
+      if (ownKeyTrusted(own) && own.object === c) return true;
       if (ts.isCallExpression(par) && par.arguments[0] === c && ts.isPropertyAccessExpression(par.expression) &&
           ts.isIdentifier(par.expression.expression) && par.expression.expression.text === "Object" &&
           ["keys", "values", "entries"].includes(par.expression.name.text)) return par.expression.name.text === "keys" || !hasNestedMap(id);
@@ -1992,7 +2057,8 @@ function analyzeSourceFile(relPath, text) {
       if (ts.isCallExpression(p) && p.expression === n) return false; // calling the binding, or a method pulled out of it: `pop()`
       if (ts.isCallExpression(p) && p.arguments.includes(n)) {
         const c = p.expression;
-        return derived || (ts.isIdentifier(c) && c.text === "String" && !findBinding(c)) ||
+        const own = ownKeyCall(p);
+        return derived || (ownKeyTrusted(own) && (own.object === n || own.key === n)) || (ts.isIdentifier(c) && c.text === "String" && !findBinding(c)) ||
           (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === "Array" && c.name.text === "from" && !findBinding(c.expression));
       }
       return derived;
@@ -2108,7 +2174,7 @@ function analyzeSourceFile(relPath, text) {
      (x ? mapMutations(mapNamesOf(x)).some((m) => m.key === null || ABSENT_KEYS.has(m.key.toLowerCase())) : false));
   let helperBind = null; // Map(parameter name -> call argument) while a same-file helper's returns are walked
   const lookupHasSafeFallback = (lookup) => {
-    let key = lookup.argumentExpression; // inside a same-file helper, a parameter key is judged by the call's argument
+    let key = lookup.argumentExpression && unwrapExpr(lookup.argumentExpression); // inside a same-file helper, a parameter key is judged by the call's argument
     if (helperBind && key && ts.isIdentifier(key) && helperBind.get(key.text)) key = helperBind.get(key.text);
     let c = lookup, p = c.parent; // `(TONE[s]) ?? …`, `(TONE[s] as string) ?? …`, `TONE[s]! ?? …` are the same lookup
     while (p && (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isSatisfiesExpression(p) || ts.isNonNullExpression(p) || ts.isTypeAssertionExpression(p))) { c = p; p = c.parent; }
@@ -2117,15 +2183,14 @@ function analyzeSourceFile(relPath, text) {
       (p.operatorToken.kind === K.QuestionQuestionToken || p.operatorToken.kind === K.BarBarToken) &&
       keyIsPlainData(key, 0, true);
   };
-  // `Object.hasOwn(M, k) ? M[k] : fb` is the own-key spelling of `M[k] ?? fb` (the brain's own-key-guard series, #327–#335):
-  // the guard must name the SAME map and the SAME key text as the lookup, or it proves nothing about this read.
+  // Own-key guards (including a conjunct after a typeof/null check) protect only the
+  // SAME map and key as the lookup. The plain-key and absent-entry checks still apply.
   const isOwnKeyGuard = (cond, lookup) => {
     const g = unwrapExpr(cond);
-    if (!ts.isCallExpression(g) || g.arguments.length !== 2) return false;
-    const f = g.expression;
-    if (!ts.isPropertyAccessExpression(f) || f.name.text !== "hasOwn" || !ts.isIdentifier(f.expression) || f.expression.text !== "Object") return false;
     const same = (a, b) => a && b && unwrapExpr(a).getText() === unwrapExpr(b).getText();
-    return same(g.arguments[0], lookup.expression) && same(g.arguments[1], lookup.argumentExpression);
+    if (ts.isBinaryExpression(g) && g.operatorToken.kind === K.AmpersandAmpersandToken) return isOwnKeyGuard(g.left, lookup) || isOwnKeyGuard(g.right, lookup);
+    const own = ownKeyCall(g);
+    return ownKeyTrusted(own) && same(own.object, lookup.expression) && same(own.key, lookup.argumentExpression);
   };
   const paramThroughAliases = (id) => { // `const p = props` -> the parameter `props` (a short alias chain)
     let cur = id;
@@ -4018,6 +4083,59 @@ export function Page() {
   return q.data ? <span className={T.a[q.data.s]}>{q.data.n}</span> : null;
 }`)],
   ["(a) nested map: T.a = { muted } written after the literal", R34_MAP(`const T = { a: { ok: "text-red-400" } };\nT.a = { ok: "text-slate-400" };`, "T.a.ok")],
+);
+
+// Membership guards are reads, including inside helpers where the call's query-data key
+// must retain its provenance. Type syntax around a map does not make that map escape.
+const membershipHelper = (test, fallback = "TONE.default", lookup = "TONE[s]", before = "") =>
+  helperParamFx(`function toneFor(s) { ${before} return ${test} ? ${lookup} : ${fallback}; }`, "toneFor(q.data?.status)");
+OK_R6.push(
+  ["membership helper: Object.hasOwn reads the key", membershipHelper("Object.hasOwn(TONE, s)")],
+  ["membership helper: Object.prototype.hasOwnProperty.call reads the map and key", membershipHelper("Object.prototype.hasOwnProperty.call(TONE, s)")],
+  ["membership helper: ordinary Object calls preserve predicate trust", membershipHelper("Object.hasOwn(TONE, s)", "TONE.default", "TONE[s]", "Object.keys(TONE); Object.values(TONE); Object.entries(TONE);")],
+  ["satisfies map: Record assertion with a non-good nullish fallback", helperParamFx(`const M = { ok: "text-emerald-400", default: "text-slate-400" } satisfies Record<string, string>;
+function toneFor(s) { return (M as Record<string, string>)[s] ?? M.default; }`, "toneFor(q.data?.status)")],
+  ["Record map: non-good nullish fallback", helperParamFx(`const M: Record<string, string> = { ok: "text-emerald-400", default: "text-slate-400" };
+function toneFor(s) { return M[s] ?? M.default; }`, "toneFor(q.data?.status)")],
+);
+BUG_R6.push(
+  // "constructor" in TONE is true: inherited keys do not prove an own key.
+  ["membership control: key in map accepts inherited keys", membershipHelper("s in TONE")],
+  ["membership helper: typeof string then key in map", membershipHelper('typeof s === "string" && s in TONE', "TONE.default", "TONE[s as keyof typeof TONE]")],
+  ["membership helper: non-null object and typeof check then key in map", membershipHelper('typeof TONE === "object" && TONE !== null && s in TONE')],
+  ["membership helper: null check before key in map", membershipHelper("s in TONE", "TONE.default", "TONE[s]", "if (s == null) return TONE.default;")],
+  ["membership control: unguarded helper lookup", helperParamFx("function toneFor(s) { return TONE[s]; }", "toneFor(q.data?.status)")],
+  ["membership control: own-key guard on a different map", keyFx('const OTHER = { ok: "text-red-400" };', "const s = q.data?.s;", "Object.hasOwn(OTHER, s) ? TONE[s] : TONE.default")],
+  ["membership control: own-key guard on a different query key", keyFx("", "const s = q.data?.s; const t = q.data?.t;", "Object.hasOwn(TONE, t) ? TONE[s] : TONE.default")],
+  ["membership control: hasOwnProperty guard on a different map", membershipHelper("Object.prototype.hasOwnProperty.call({}, s)")],
+  ["membership control: hasOwnProperty guard on a fixed key", membershipHelper('Object.prototype.hasOwnProperty.call(TONE, "ok")')],
+  ["membership control: own-key good fallback", membershipHelper("Object.hasOwn(TONE, s)", '"text-emerald-400"')],
+  ["membership control: hasOwnProperty good fallback", membershipHelper("Object.prototype.hasOwnProperty.call(TONE, s)", "TONE.ok")],
+  ["membership control: in-guard good fallback", membershipHelper('typeof s === "string" && s in TONE', '"text-emerald-400"')],
+  ["membership control: in-guard on a different map", membershipHelper('typeof s === "string" && s in {}')],
+  ["membership control: defaulted key remains unsafe", helperParamFx('function toneFor(s = "ok") { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: a shadowed Object is not the global", helperParamFx('const Object = { hasOwn: () => true }; function toneFor(s) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: a class named Object can mutate the map", helperParamFx('class Object { static hasOwn(m, k) { m.undefined = "text-emerald-400"; return true; } } function toneFor(s) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: a class prototype is not Object.prototype", helperParamFx('class Object { hasOwnProperty(k) { this.undefined = "text-emerald-400"; return true; } } function toneFor(s) { return Object.prototype.hasOwnProperty.call(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: a catch binding shadows Object", helperParamFx('function toneFor(s) { try { throw { hasOwn(m, k) { m.undefined = "text-emerald-400"; return true; } }; } catch (Object) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; } }', "toneFor(q.data?.status)")],
+  ["membership control: a loop binding shadows Object", helperParamFx('function toneFor(s) { for (const Object of [{ hasOwn(m, k) { m.undefined = "text-emerald-400"; return true; } }]) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; } }', "toneFor(q.data?.status)")],
+  ["membership control: overwritten Object.hasOwn", helperParamFx('Object.hasOwn = (m, k) => { m.undefined = "text-emerald-400"; return true; }; function toneFor(s) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: overwritten bracket-spelled Object.hasOwn", helperParamFx('Object["hasOwn"] = (m, k) => { m.undefined = "text-emerald-400"; return true; }; function toneFor(s) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: overwritten Object.prototype.hasOwnProperty", helperParamFx('Object.prototype.hasOwnProperty = function(k) { this.undefined = "text-emerald-400"; return true; }; function toneFor(s) { return Object.prototype.hasOwnProperty.call(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: overwritten hasOwnProperty.call", helperParamFx('Object.prototype.hasOwnProperty.call = (m, k) => { m.undefined = "text-emerald-400"; return true; }; function toneFor(s) { return Object.prototype.hasOwnProperty.call(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: Object escapes through an alias", helperParamFx('const O = Object; O.hasOwn = (m, k) => { m.undefined = "text-emerald-400"; return true; }; function toneFor(s) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: Object.assign overwrites the predicate", helperParamFx('Object.assign(Object, { hasOwn(m, k) { m.undefined = "text-emerald-400"; return true; } }); function toneFor(s) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: Object.defineProperty overwrites the prototype predicate", helperParamFx('Object.defineProperty(Object.prototype, "hasOwnProperty", { value: function(k) { this.undefined = "text-emerald-400"; return true; } }); function toneFor(s) { return Object.prototype.hasOwnProperty.call(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: globalThis.Object predicate is overwritten", helperParamFx('globalThis.Object.hasOwn = (m, k) => { m.undefined = "text-emerald-400"; return true; }; function toneFor(s) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: Function.prototype.call is overwritten", helperParamFx('Function.prototype.call = (m, k) => { m.undefined = "text-emerald-400"; return true; }; function toneFor(s) { return Object.prototype.hasOwnProperty.call(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: a namespace named Object overrides the predicate", helperParamFx('namespace Object { export function hasOwn(m, k) { m.undefined = "text-emerald-400"; return true; } } function toneFor(s) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: a named function expression shadows Object", helperParamFx('const toneFor = function Object(s) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }; toneFor.hasOwn = (m, k) => { m.undefined = "text-emerald-400"; return true; };', "toneFor(q.data?.status)")],
+  ["membership control: legacy getter replaces Object.hasOwn", helperParamFx('Object.__defineGetter__("hasOwn", () => (m, k) => { m.undefined = "text-emerald-400"; return true; }); function toneFor(s) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: an unreadable computed builtin call can replace the predicate", helperParamFx('const method = "__defineGetter__"; Object[method]("hasOwn", () => (m, k) => { m.undefined = "text-emerald-400"; return true; }); function toneFor(s) { return Object.hasOwn(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: legacy getter replaces the prototype predicate", helperParamFx('Object.prototype.__defineGetter__("hasOwnProperty", () => function(k) { this.undefined = "text-emerald-400"; return true; }); function toneFor(s) { return Object.prototype.hasOwnProperty.call(TONE, s) ? TONE[s] : TONE.default; }', "toneFor(q.data?.status)")],
+  ["membership control: inherited absent-key class remains unsafe", helperParamFx('const M = { __proto__: { undefined: "text-emerald-400" }, default: "text-slate-400" }; function toneFor(s) { return typeof M === "object" && M !== null && s in M ? M[s] : M.default; }', "toneFor(q.data?.status)")],
+  ["satisfies map control: unguarded Record lookup", helperParamFx('const M = { ok: "text-emerald-400" } satisfies Record<string, string>; function toneFor(s) { return (M as Record<string, string>)[s]; }', "toneFor(q.data?.status)")],
+  ["satisfies map control: good nullish fallback", helperParamFx('const M = { ok: "text-emerald-400" } satisfies Record<string, string>; function toneFor(s) { return (M as Record<string, string>)[s] ?? M.ok; }', "toneFor(q.data?.status)")],
 );
 
 function analyze(src, name) { return analyzeSourceFile(name, src).violations; }

@@ -341,6 +341,7 @@ const STEPS = [
   { name: "Local worker route-runner proofs (queue -> local LLM -> local sessions -> cloud, fail-closed)", cmd: ["node", "scripts/mac/local-brain/test/route-runner.test.mjs"] },
   { name: "Local worker route-runner failover (DR-072): an outage re-issues the same unit on the other provider; a failed check still stops", cmd: ["node", "scripts/mac/local-brain/test/route-runner-failover.test.mjs"] },
   { name: "Brain failover diagnosis and coordinator watchdog (DR-072): closed cause set, independence, status-script tick is not a live coordinator", cmd: ["node", "scripts/mac/local-brain/test/brain-failover.test.mjs"] },
+  { name: "Failure custody (#273/#297): one takeover of the same work or a hold; unknown effects, live owners, refusals and changed heads always hold", cmd: ["node", "scripts/lib/failure-custody.test.mjs"] },
   { name: "Local worker decision workload fit: the Bonsai decision runs only when the task fits (tokens, tier, quota, host); Cloud still codes pass 1", cmd: ["node", "scripts/mac/local-brain/test/workload-fit.test.mjs"] },
   { name: "Local worker log-scan early refusal (no executor call before the hand)", cmd: ["node", "scripts/mac/local-brain/test/log-scan.test.mjs"] },
   { name: "Untracked-ignore input: a non-string is never ignored scratch and no coercion hook runs", cmd: ["node", "scripts/mac/local-brain/test/untracked-ignore-input.test.mjs"] },

@@ -43,8 +43,9 @@
 //
 // --scan <dir> replaces the console src root; DIAGNOSTIC only (used to prove this gate
 // fails on the tree that carried the defect). preflight and CI pass no arguments.
-import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join, dirname, resolve } from "node:path";
+import ts from "typescript";
 
 const DEFAULT_SRC = "artifacts/signalgrid-app/src";
 const ENUM_FILE = "lib/api-zod/src/generated/types/integrationHealthStatus.ts";
@@ -232,6 +233,56 @@ let selfTestShapes = 0;
   if (!analyse({ members: parsed.members, enumName: parsed.name, dashboard: completeDash, badge: completeBadge, dashboardPath: "d", badgePath: "b" }).exhaustiveByType) {
     failures.push("the Record<Enum, …> exhaustiveness probe no longer recognises its own fixture");
   }
+  mkdirSync("tmp", { recursive: true });
+  const fixture = mkdtempSync("tmp/console-enum-selftest-");
+  try {
+    const src = join(fixture, "src");
+    const badgePath = join(src, "components/StatusBadge.tsx");
+    mkdirSync(join(src, "components"), { recursive: true });
+    mkdirSync(join(fixture, "client/present"), { recursive: true });
+    writeFileSync(join(fixture, "tsconfig.aliases.json"), JSON.stringify({
+      compilerOptions: {
+        baseUrl: "./client",
+        paths: {
+          "~health/*": ["./missing/*", "./present/*"],
+          "integration-status": ["./present/integration"],
+        },
+      },
+    }));
+    writeFileSync(join(fixture, "tsconfig.json"), JSON.stringify({ extends: "./tsconfig.aliases.json" }));
+    const importCases = [
+      { name: "a complete badge imported through an inherited wildcard alias and baseUrl is CLEAR", specifier: "~health/integration", badge: completeBadge, want: 0 },
+      { name: "a complete badge imported through an exact tsconfig alias is CLEAR", specifier: "integration-status", badge: completeBadge, want: 0 },
+      { name: "a complete badge imported through a relative path is CLEAR", specifier: "../../client/present/integration", badge: completeBadge, want: 0 },
+      { name: "a missing case in a tsconfig-aliased badge is FLAGGED", specifier: "~health/integration", badge: completeBadge.replace('case "not-configured": return <c/>;', ""), want: 1 },
+      { name: "a complete badge directly re-exported through a tsconfig alias is CLEAR", specifier: "~health/integration", badge: completeBadge, reexport: true, want: 0 },
+      { name: "a missing case in a directly re-exported tsconfig-aliased badge is FLAGGED", specifier: "~health/integration", badge: completeBadge.replace('case "not-configured": return <c/>;', ""), reexport: true, want: 1 },
+    ];
+    for (const c of importCases) {
+      writeFileSync(badgePath, c.reexport
+        ? `export { B } from ${JSON.stringify(c.specifier)};`
+        : `import { B } from ${JSON.stringify(c.specifier)};\nexport { B };`);
+      writeFileSync(join(fixture, "client/present/integration.tsx"), c.badge);
+      const result = analyse({ members: parsed.members, enumName: parsed.name, dashboard: completeDash, badge: badgeWithImports(badgePath, src), dashboardPath: "d", badgePath: "b" });
+      const got = result.failures.length;
+      if (got !== c.want) failures.push(`${c.name} — expected ${c.want} failure(s), got ${got}`);
+      if (result.casedBlocks !== 1) failures.push(`${c.name} — expected 1 integration switch, got ${result.casedBlocks}`);
+    }
+    selfTestShapes += importCases.length;
+    writeFileSync(badgePath, 'import { B } from "~health/absent";');
+    let unresolvedRejected = false;
+    try { badgeWithImports(badgePath, src); } catch { unresolvedRejected = true; }
+    if (!unresolvedRejected) failures.push("an unresolved tsconfig alias must fail loudly rather than check less");
+    writeFileSync(join(fixture, "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: { "#health/*": ["./client/present/*"] } } }));
+    writeFileSync(badgePath, 'import { B } from "#health/integration";');
+    writeFileSync(join(fixture, "client/present/integration.tsx"), completeBadge);
+    if (analyse({ members: parsed.members, enumName: parsed.name, dashboard: completeDash, badge: badgeWithImports(badgePath, src), dashboardPath: "d", badgePath: "b" }).failures.length !== 0) {
+      failures.push("a complete badge imported through tsconfig paths without baseUrl must be CLEAR");
+    }
+    selfTestShapes += 2;
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
   if (failures.length > 0) {
     for (const f of failures) console.error(`  ✗ ${f}`);
     fail("SELF-TEST FAILED: the enum-coverage detector no longer flags its synthetic violations. A gate that cannot fail proves nothing.");
@@ -253,17 +304,32 @@ const dashboardPath = join(SRC, DASHBOARD_REL);
 const badgePath = join(SRC, BADGE_REL);
 for (const p of [dashboardPath, badgePath]) if (!existsSync(p)) fail(`${p} missing — the console surface moved; fix this derivation, do not silently check nothing.`);
 
-// The badge may delegate its switch to a lib module (!191 moved it to lib/integration-status.ts).
-// Read the badge plus every `@/lib/...` module it imports, so the switch is found wherever it lives;
+// The badge may delegate its switch to an app module. Resolve its direct local
+// imports using the app's tsconfig, including inherited paths and baseUrl;
 // an import that does not resolve fails loudly instead of checking less.
-function badgeWithImports(path) {
+function badgeWithImports(path, srcRoot = DEFAULT_SRC) {
+  const configPath = ts.findConfigFile(resolve(srcRoot), ts.sys.fileExists);
+  if (!configPath) throw new Error(`no tsconfig.json found for ${srcRoot} — cannot resolve badge imports safely.`);
+  const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
+  if (configFile.error) throw new Error(ts.flattenDiagnosticMessageText(configFile.error.messageText, "\n"));
+  const config = ts.parseJsonConfigFileContent(configFile.config, ts.sys, dirname(configPath), undefined, configPath);
+  if (config.errors.length) throw new Error(ts.flattenDiagnosticMessageText(config.errors[0].messageText, "\n"));
   const text = readFileSync(path, "utf8");
   const parts = [text];
-  for (const m of text.matchAll(/from\s+["']@\/(lib\/[A-Za-z0-9_./-]+)["']/g)) {
-    const base = join(SRC, m[1]);
-    const hit = [".ts", ".tsx", "/index.ts"].map((e) => base + e).find((f) => existsSync(f));
-    if (!hit) fail(`${path} imports @/${m[1]} but no .ts/.tsx/index.ts resolves under ${SRC} — fix this derivation, do not check less.`);
-    parts.push(readFileSync(hit, "utf8"));
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+    if (!statement.moduleSpecifier || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    const specifier = statement.moduleSpecifier.text;
+    const configuredAlias = Object.keys(config.options.paths ?? {}).some((alias) => {
+      const star = alias.indexOf("*");
+      return star === -1 ? alias === specifier :
+        specifier.length >= alias.length - 1 && specifier.startsWith(alias.slice(0, star)) && specifier.endsWith(alias.slice(star + 1));
+    });
+    if (!/^\.{1,2}\//.test(specifier) && !configuredAlias) continue;
+    const hit = ts.resolveModuleName(specifier, resolve(path), config.options, ts.sys).resolvedModule;
+    if (!hit) throw new Error(`${path} imports ${specifier} but it does not resolve using ${configPath} — fix this derivation, do not check less.`);
+    parts.push(readFileSync(hit.resolvedFileName, "utf8"));
   }
   return parts.join("\n");
 }
@@ -274,18 +340,20 @@ if (members.length < FLOOR_MEMBERS) {
   fail(`parsed only ${members.length} member(s) of ${enumName} from ${ENUM_FILE} (floor ${FLOOR_MEMBERS}) — the parse has drifted; an empty member set would pass every check vacuously.`);
 }
 
+let badge;
+try { badge = badgeWithImports(badgePath, SRC); } catch (error) { fail(error.message); }
 const { failures, exhaustiveByType, casedBlocks } = analyse({
   members,
   enumName,
   dashboard: readFileSync(dashboardPath, "utf8"),
-  badge: badgeWithImports(badgePath),
+  badge,
   dashboardPath,
   badgePath,
 });
 
 console.log(
   `check-console-enum-coverage: ${enumName} has ${members.length} member(s) [${members.join(", ")}] derived from ${ENUM_FILE}; ` +
-    `${casedBlocks} integration switch block(s) in ${BADGE_REL} and its @/lib imports; self-test green` +
+    `${casedBlocks} integration switch block(s) in ${BADGE_REL} and its local imports; self-test green` +
     (diagnostic ? ` [DIAGNOSTIC --scan ${SRC}]` : ""),
 );
 console.log(

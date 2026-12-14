@@ -28,6 +28,6 @@ test("a numeric-looking string is not a count and is not coerced into one", () =
 });
 
 test("a finite count is formatted with toLocaleString, zero included", () => {
-  assert.equal(formatCount(0), "0");
+  assert.equal(formatCount(0), (0).toLocaleString());
   assert.equal(formatCount(1234), (1234).toLocaleString());
 });

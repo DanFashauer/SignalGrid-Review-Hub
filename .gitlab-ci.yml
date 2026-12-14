@@ -175,6 +175,8 @@ review-hub-preflight-self-tests:
     - if: '$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^claude\// && $CI_MERGE_REQUEST_DESCRIPTION =~ /Cloud gate evidence: head [0-9a-f]{40} \| preflight exit 0 \| verify:breadth exit 0/'
       when: never
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    GIT_DEPTH: "0"
   before_script:
     # The deny-list hook reads its input with jq and DENIES everything without it (by design), so the skill
     # instruction conflicts self-test needs jq; node:22-bookworm does not ship it.
@@ -184,7 +186,19 @@ review-hub-preflight-self-tests:
     - corepack enable pnpm
     - pnpm install --frozen-lockfile
   script:
-    - tini -s -- node scripts/run-preflight-self-tests.mjs
+    - node scripts/preflight.mjs --self-test
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ] && [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" ]; then
+        target_ref="refs/remotes/origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        if git show-ref --verify --quiet "$target_ref" || git fetch --no-tags origin "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:$target_ref"; then
+          tini -s -- node scripts/run-preflight-self-tests.mjs --changed-since "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        else
+          echo "WARNING: cannot fetch MR target ref; running all preflight self-tests" >&2
+          tini -s -- node scripts/run-preflight-self-tests.mjs
+        fi
+      else
+        tini -s -- node scripts/run-preflight-self-tests.mjs
+      fi
 
 # Port of the supply-chain workflow's sbom job (#204, slice 1 of #50): regenerate the CycloneDX SBOM from the
 # lockfile, run the licence policy, and fail when the tracked file is out of date. Read-only: it never commits.

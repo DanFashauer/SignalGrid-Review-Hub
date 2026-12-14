@@ -1,6 +1,7 @@
 // run-preflight-self-tests.mjs — every preflight `--self-test` step, judged exactly as preflight judges it.
 //
 //   node scripts/run-preflight-self-tests.mjs
+//   node scripts/run-preflight-self-tests.mjs --changed-since <ref>
 //
 // WHY: the GitLab merge-request pipeline runs neither preflight nor its gate self-tests, so a change
 // that breaks a text-pinned self-test merges green (it happened). This runs the self-test half of
@@ -21,12 +22,23 @@ import { classifyStep, expectFor, nativeSkipReason } from "./lib/preflight-verdi
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+if (args.length && (args.length !== 2 || args[0] !== "--changed-since"
+  || !args[1] || args[1].startsWith("-") || /[\x00-\x20\x7f]/.test(args[1]))) {
+  console.error("usage: node scripts/run-preflight-self-tests.mjs [--changed-since <ref>]");
+  process.exit(2);
+}
+const changedSince = args.length ? args[1] : null;
+const listFlag = changedSince ? "--list" : "--list-steps";
 // --list-steps may print an "ℹ native web build unavailable on <platform>" notice before the JSON line (it does on
 // linux-arm64, where the job VM now runs). The step list is the last line that starts with "[", as
 // scripts/mac/local-brain/test/support/derive-executed.mjs parseStepListing reads it.
-const listing = execFileSync(process.execPath, ["scripts/preflight.mjs", "--list-steps"], { cwd: repo, encoding: "utf8", maxBuffer: 1e8 });
+const listing = execFileSync(process.execPath,
+  ["scripts/preflight.mjs", listFlag, ...(changedSince ? ["--changed-since", changedSince] : [])],
+  { cwd: repo, encoding: "utf8", maxBuffer: 1e8, ...(changedSince ? { stdio: ["ignore", "pipe", "inherit"] } : {}) });
 const stepLine = listing.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("[")).pop();
-if (stepLine === undefined) { console.error("preflight --list-steps printed no step list"); process.exit(1); }
+if (stepLine === undefined) { console.error(`preflight ${listFlag} printed no step list`); process.exit(1); }
+if (changedSince) for (const line of listing.split("\n").filter((line) => line.trim() && line.trim() !== stepLine)) console.log(line);
 const steps = JSON.parse(stepLine)
   .filter((s) => Array.isArray(s.cmd) && s.cmd.includes("--self-test"));
 // A walker that finds nothing is broken, not clean.
@@ -50,6 +62,7 @@ let passed = 0;
 const JOBS = Math.max(1, Number(process.env.SELF_TEST_JOBS) || Math.min(4, cpus().length));
 const SLOW_FIRST = ["scripts/loop-state.mjs", "scripts/check-scratch-git-hygiene.mjs"];
 const queue = steps.filter((s) => {
+  if (changedSince && s.skipReason) { skipped.push(`${s.name} — ${s.skipReason}`); return false; }
   if (process.platform !== "darwin" && MAC_HOST_ONLY.has(s.cmd[1])) { skipped.push(`${s.name} (${MAC_HOST_ONLY.get(s.cmd[1])})`); return false; }
   const native = nativeSkipReason(s.cmd, nativeExclusion);
   if (native) { skipped.push(`${s.name} (${native})`); return false; }

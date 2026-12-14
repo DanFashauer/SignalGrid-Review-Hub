@@ -44,8 +44,11 @@ good = {'title': 'a', 'body': '## Goal\nx\n## Declared paths\n- `src/a.ts`\n- `s
 three = {'title': 'b', 'body': good['body'].replace('- `src/a.test.ts`', '- `src/a.test.ts`\n- `src/b.ts`')}
 internal = {'title': 'c', 'body': good['body'].replace('x\n', 'ask Bonsai\n')}
 dw.oversize = lambda paths: []
-assert dw.split_parts_ok([good, good], ok)
-assert not dw.split_parts_ok([good], ok)            # one part is not a split
-assert not dw.split_parts_ok([good, three], ok)     # a part over the file cap
-assert not dw.split_parts_ok([good, internal], ok)  # internal wording fails the public-safe lint
-print('splitter checks: 4/4')
+par = ['src/a.ts', 'src/a.test.ts', 'src/b.ts']
+other = {'title': 'd', 'body': good['body'].replace('src/a.test.ts', 'src/other.ts')}
+assert dw.split_parts_ok([good, good], ok, par)
+assert not dw.split_parts_ok([good], ok, par)            # one part is not a split
+assert not dw.split_parts_ok([good, three], ok, par)     # a part over the file cap
+assert not dw.split_parts_ok([good, internal], ok, par)  # internal wording fails the public-safe lint
+assert not dw.split_parts_ok([good, other], ok, par)     # a part outside the parent's declared files
+print('splitter checks: 5/5')

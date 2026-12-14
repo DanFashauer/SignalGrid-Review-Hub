@@ -394,12 +394,17 @@ def ask_splitter(issue):
         return []
 
 
-def split_parts_ok(parts, exists):
-    """Every part must pass the same linter as any brain task, stay within SPLIT_MAX_PATHS and the read bound."""
+def split_parts_ok(parts, exists, parent_paths):
+    """Every part must pass the same linter as any brain task, stay within SPLIT_MAX_PATHS and the read bound, and
+    declare only files the parent declared (the model may not widen the scope; Mac, !264 review)."""
     if len(parts) < 2:
         return False
+    allowed = set(parent_paths)
     return all(not lint_task(x['body'], exists) and 0 < len(declared(x['body'])) <= SPLIT_MAX_PATHS
-               and not oversize(declared(x['body'])) for x in parts)
+               and set(declared(x['body'])) <= allowed and not oversize(declared(x['body'])) for x in parts)
+
+
+SPLIT_TRIED = HOME / 'Public/Projects/SignalGrid/second-tools/split-tried.json'
 
 
 def split_oversize(t, issues):
@@ -417,14 +422,24 @@ def split_oversize(t, issues):
         if not lane or 'brain:split' in labels or any(l.startswith('claimed') for l in labels) \
                 or len(paths) <= SPLIT_MAX_PATHS or oversize(paths):
             continue
-        parts = ask_splitter(i)
-        if not split_parts_ok(parts, exists):
-            out.append(f"split #{i['iid']}: splitter parts failed checks; left on the normal route")
+        try:  # one model call per issue version: a failed split is not retried until the issue text changes (credits)
+            tried = json.loads(SPLIT_TRIED.read_text())
+        except (OSError, ValueError):
+            tried = {}
+        if tried.get(str(i['iid'])) == i.get('updated_at'):
             continue
+        if out:  # at most one model call per pass (each can take minutes)
+            break
+        tried[str(i['iid'])] = i.get('updated_at')
+        SPLIT_TRIED.write_text(json.dumps(tried))
+        parts = ask_splitter(i)
+        if not split_parts_ok(parts, exists, paths):
+            out.append(f"split #{i['iid']}: splitter parts failed checks; left on the normal route (not retried until the issue changes)")
+            continue
+        send(t, 'PUT', f"/issues/{i['iid']}", {'remove_labels': ','.join(lane), 'add_labels': 'brain:split'})  # label first: a failed write never re-splits
         BACKLOG.mkdir(exist_ok=True)
         for k, x in enumerate(parts, 1):
             (BACKLOG / f"split-{i['iid']}-{k:02d}.md").write_text(f"# {x['title']} (part {k}/{len(parts)} of #{i['iid']})\n\n{x['body']}\n")
-        send(t, 'PUT', f"/issues/{i['iid']}", {'remove_labels': ','.join(lane), 'add_labels': 'brain:split'})
         send(t, 'POST', f"/issues/{i['iid']}/notes", {'body': f'Split into {len(parts)} smaller tasks (at most {SPLIT_MAX_PATHS} files each), filed in order as they pass the task checks: '
               + '; '.join(x['title'] for x in parts) + '. Close this when all parts merge.'})
         i['labels'] = [l for l in labels if l not in lane] + ['brain:split']

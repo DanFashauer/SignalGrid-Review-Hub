@@ -57,7 +57,7 @@ Every recurring mix-up on 2026-12-14 came from reading a status that a session w
 | Is the brain working? | The brain database (jobs queued/running/finished) and its 7-day finish rate on #167, never a session's summary. |
 | Did the owner approve something? | Only the owner's own words in the session that will act on it. Every session posts to GitLab through the owner's account, so a GitLab comment cannot prove it is the owner, and a yes relayed by another session does not count. |
 | How big is a brain task? | At most 2 declared files (a source and its test). duty_watch's splitter agent splits bigger `brain:next` tasks, and ones offloaded only for size, into parts in `brain-backlog/`; each part passes the normal task linter or nothing changes. Parent gets `brain:split`. |
-| What is everyone doing? | The #167/#190 Sources table (GitLab, the GitHub mirror, OmniRoute, the brain database), read by the Mac every 15 min, plus the sessions table. |
+| What is everyone doing? | The #167/#190 Sources table (GitLab, the GitHub mirror read-only, OmniRoute, the brain database), read by the Mac every 15 min, plus the sessions table. |
 | Which copy of a tool runs? | The repo copy. `scripts/second-ops/duty_watch.py` is byte-identical to the installed one; every change goes through an MR. |
 
 ## 5. Watching (duty_watch, every 15 min)

@@ -3,7 +3,7 @@ import { useParams, Link } from "wouter";
 import { useGetIntegration } from "@workspace/api-client-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { IntegrationStatusBadge } from "@/components/StatusBadge";
-import { formatTimeAgo, formatDate } from "@/lib/format";
+import { formatCount, formatTimeAgo, formatDate } from "@/lib/format";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { GithubIcon } from "@/components/ui/brand-icons";
 
@@ -131,7 +131,7 @@ export function IntegrationDetail() {
           <CardContent className="space-y-5">
             <div>
               <div className="text-[10px] text-muted-foreground font-mono mb-1">SIGNALS INGESTED (24H)</div>
-              <div className="font-mono text-2xl">{integration.signalsIngested24h.toLocaleString()}</div>
+              <div className="font-mono text-2xl">{formatCount(integration.signalsIngested24h)}</div>
             </div>
             <div>
               <div className="text-[10px] text-muted-foreground font-mono mb-1">AVG LATENCY</div>

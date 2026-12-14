@@ -8,6 +8,7 @@
 //   node scripts/preflight.mjs --changed-since origin/SignalGrid_Alpha  # MR: unchanged gate tests / agent machinery skip
 //   node scripts/preflight.mjs --list [--changed-since <ref>]           # selection only; no gates run
 //   node scripts/preflight.mjs --self-test                            # selection regression controls only
+//   node scripts/preflight.mjs --audit-selection                      # manual: re-derive scripts/preflight-selection-pure.json
 //   node scripts/preflight.mjs --slice k/n --slice-record <file>   # ONE slice of the same list (a subset, never a verdict)
 //   node scripts/preflight.mjs --aggregate <dir> --slices n --jobs-result <ci result>   # judge n slice records as one run
 //   node scripts/preflight.mjs --slice-plan n                      # print who owns what, and stop
@@ -18,8 +19,9 @@ import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { ensureCloudQualificationLease } from "./lib/cloud-qualification-lease.mjs";
 import { freeE2ePorts } from "./lib/e2e-ports.mjs";
-import { appendFileSync, closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants, copyFileSync, existsSync, rmSync, symlinkSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+import { tmpdir } from "node:os";
 import { resolve, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { uncoveredLines } from "./lib/ci-jobs.mjs";
@@ -109,7 +111,7 @@ const AGENT_MACHINERY_SCRIPTS = new Set([
   "mac/local-brain/test/build-tick-forge.test.mjs", "mac/local-brain/test/role-heading-indent.test.mjs",
   "mac/local-brain/test/raise-hand-visible-clause.test.mjs",
 ].map(name => `scripts/${name}`));
-const SELECTION_SHARED_INPUTS = new Set(["scripts/preflight.mjs", "package.json", "pnpm-lock.yaml", ".gitlab-ci.yml"]);
+const SELECTION_SHARED_INPUTS = new Set(["scripts/preflight.mjs", "scripts/preflight-selection-pure.json", "package.json", "pnpm-lock.yaml", ".gitlab-ci.yml"]);
 function changedFilesSince(ref, git = spawnSync) {
   try {
     // No rename folding: moving a script away must still report its old path. NULs
@@ -172,12 +174,22 @@ function localImportClosure(script, readSource) {
     return closure;
   } catch { return null; }
 }
-function shouldRunChangedStep(step, paths, readSource = selectionSource) {
+const PURE_FILE = "scripts/preflight-selection-pure.json";
+const stepKey = step => step.cmd.join(" ");
+// A step may skip only if it is PROVEN tree-independent (`--audit-selection` writes this list).
+// Missing/unreadable/malformed file => empty set => everything runs.
+function loadPureSteps() {
+  try {
+    const list = JSON.parse(readFileSync(resolve(repo, PURE_FILE), "utf8"));
+    return new Set(Array.isArray(list) ? list.filter(k => typeof k === "string") : []);
+  } catch { return new Set(); }
+}
+const isSkippableStep = step => AGENT_MACHINERY_SCRIPTS.has(step.cmd[1])
+  || (step.cmd.includes("--self-test") && GATE_SELF_TEST_SCRIPTS.has(step.cmd[1]));
+function shouldRunChangedStep(step, paths, readSource = selectionSource, pure = loadPureSteps()) {
   if (paths === null) return true;
   const script = step.cmd[1];
-  const skippable = AGENT_MACHINERY_SCRIPTS.has(script)
-    || (step.cmd.includes("--self-test") && GATE_SELF_TEST_SCRIPTS.has(script));
-  if (!skippable || paths.has(script)
+  if (!isSkippableStep(step) || !pure.has(stepKey(step)) || paths.has(script)
     || [...paths].some(path => path.startsWith("scripts/lib/") || SELECTION_SHARED_INPUTS.has(path))) return true;
   const closure = localImportClosure(script, readSource);
   return closure === null || [...closure].some(path => paths.has(path));
@@ -1045,9 +1057,12 @@ function selectionSelfTest() {
   const gate = { cmd: ["node", "scripts/check-cited-paths.mjs", "--self-test"] };
   const machinery = { cmd: ["node", "scripts/check-lane-push.mjs"] };
   const noImports = () => "export const unchanged = true;";
-  assert.equal(shouldRunChangedStep(gate, new Set(), noImports), false, "unchanged gate is skipped");
+  const pure = new Set([stepKey(gate), stepKey(machinery)]);
+  assert.equal(shouldRunChangedStep(gate, new Set(), noImports, pure), false, "unchanged gate is skipped");
   assert.equal(shouldRunChangedStep(gate, new Set([gate.cmd[1]])), true, "changed gate runs");
-  assert.equal(shouldRunChangedStep(machinery, new Set(), noImports), false, "unchanged agent machinery is skipped");
+  assert.equal(shouldRunChangedStep(gate, new Set(), noImports, new Set()), true, "a step not in the pure list runs even when its closure is unchanged");
+  assert.equal(shouldRunChangedStep(gate, new Set(), noImports, new Set(["other"])), true, "a step missing from a non-empty pure list runs");
+  assert.equal(shouldRunChangedStep(machinery, new Set(), noImports, pure), false, "unchanged agent machinery is skipped");
   assert.equal(shouldRunChangedStep(machinery, new Set([machinery.cmd[1]])), true, "changed machinery runs");
   // Fake sources keep selection tests read-only and independent of live imports.
   const sources = new Map([
@@ -1060,12 +1075,12 @@ function selectionSelfTest() {
     assert(sources.has(path), `unreadable fake import: ${path}`);
     return sources.get(path);
   };
-  assert.equal(shouldRunChangedStep(machinery, new Set(), readSource), false, "unchanged import closure (including a cycle) is skipped");
+  assert.equal(shouldRunChangedStep(machinery, new Set(), readSource, pure), false, "unchanged import closure (including a cycle) is skipped");
   for (const path of ["scripts/mac/local-brain/runner.mjs", "scripts/mac/local-brain/test/support/shared.mjs", "scripts/mac/local-brain/test/route-runner-fixture.mjs"]) {
-    assert.equal(shouldRunChangedStep(machinery, new Set([path]), readSource), true, `${path}: transitive non-lib import runs its step`);
+    assert.equal(shouldRunChangedStep(machinery, new Set([path]), readSource, pure), true, `${path}: transitive non-lib import runs its step`);
   }
   sources.delete(resolve(repo, "scripts/mac/local-brain/test/route-runner-fixture.mjs"));
-  assert.equal(shouldRunChangedStep(machinery, new Set(), readSource), true, "unreadable transitive import runs its step");
+  assert.equal(shouldRunChangedStep(machinery, new Set(), readSource, pure), true, "unreadable transitive import runs its step");
   assert.equal(shouldRunChangedStep(machinery, new Set(), () => { throw Error("unreadable entry"); }), true, "unreadable entry runs");
   for (const source of ['import(modulePath);', 'import("./mac/" + name);', 'import(`./mac/${name}`);']) {
     assert.equal(shouldRunChangedStep(machinery, new Set(), () => source), true, "non-literal dynamic import runs its step");
@@ -1077,8 +1092,8 @@ function selectionSelfTest() {
       `await import // comment${newline} ("./mac/local-brain/runner.mjs");`,
     ]) {
       const read = path => path === resolve(repo, machinery.cmd[1]) ? source : noImports();
-      assert.equal(shouldRunChangedStep(machinery, new Set(), read), false, "resolved commented import can skip");
-      assert.equal(shouldRunChangedStep(machinery, new Set([dependency]), read), true, "every JavaScript line-comment terminator preserves import edges");
+      assert.equal(shouldRunChangedStep(machinery, new Set(), read, pure), false, "resolved commented import can skip");
+      assert.equal(shouldRunChangedStep(machinery, new Set([dependency]), read, pure), true, "every JavaScript line-comment terminator preserves import edges");
     }
   }
   for (const path of ["scripts/lib/helper.mjs", "scripts/preflight.mjs", "package.json", "pnpm-lock.yaml", ".gitlab-ci.yml"]) {
@@ -1114,6 +1129,40 @@ function selectionSelfTest() {
 }
 if (process.argv.includes("--self-test")) {
   selectionSelfTest();
+  process.exit(0);
+}
+// MANUAL maintenance (CI never runs it): a skippable self-test is PURE only if it passes both in the full
+// tree and in a scratch dir holding just its import closure + package.json + node_modules.
+if (process.argv.includes("--audit-selection")) {
+  const run = (step, cwd) => {
+    const r = spawnSync(step.cmd[0], step.cmd.slice(1), { cwd, encoding: "utf8", timeout: 120_000,
+      env: { ...process.env, ...(step.env ?? {}) }, maxBuffer: 64 * 1024 * 1024 });
+    return r.error || r.signal ? null : r.status;
+  };
+  const pureList = [], dataDependent = [];
+  for (const step of STEPS.filter(isSkippableStep)) {
+    const key = stepKey(step);
+    const closure = localImportClosure(step.cmd[1], selectionSource);
+    let pureStep = false;
+    if (closure !== null) {
+      const dir = mkdtempSync(join(tmpdir(), "preflight-audit-"));
+      try {
+        for (const rel of [...closure, "package.json"]) {
+          mkdirSync(dirname(join(dir, rel)), { recursive: true });
+          copyFileSync(join(repo, rel), join(dir, rel));
+        }
+        if (existsSync(join(repo, "node_modules"))) symlinkSync(join(repo, "node_modules"), join(dir, "node_modules"));
+        // Must PASS in both trees: equal failures (missing deps, busy ports) prove nothing. Only self-tests
+        // and test files are eligible; a plain gate run reads the real tree by design.
+        const selfTest = step.cmd.includes("--self-test") || /\.test\.mjs$/.test(step.cmd[1] ?? "");
+        pureStep = selfTest && run(step, repo) === 0 && run(step, dir) === 0;
+      } catch { pureStep = false; } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
+    (pureStep ? pureList : dataDependent).push(key);
+    console.log(`${pureStep ? "PURE          " : "DATA-DEPENDENT"} ${key}`);
+  }
+  writeFileSync(join(repo, PURE_FILE), JSON.stringify(pureList.sort(), null, 2) + "\n");
+  console.log(`audit: ${pureList.length} PURE, ${dataDependent.length} DATA-DEPENDENT -> ${PURE_FILE}`);
   process.exit(0);
 }
 // Selection annotates the same complete inventory; registration never loses rows.

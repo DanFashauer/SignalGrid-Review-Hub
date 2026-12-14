@@ -155,6 +155,64 @@ export function findWork(snap, classify) {
   return work.sort((a, b) => a.priority - b.priority || a.ref.localeCompare(b.ref, "en", { numeric: true }));
 }
 
+/** The area of the code a task touches: two segments under artifacts/, lib/, scripts/, native/, docs/; else one. */
+export function areaOf(paths) {
+  const p = [...(paths ?? [])].sort()[0];
+  if (!p) return null;
+  const seg = p.split("/");
+  if (seg.length === 1) return "(root)";
+  return ["artifacts", "lib", "scripts", "native", "docs"].includes(seg[0]) && seg.length > 2 ? `${seg[0]}/${seg[1]}` : seg[0];
+}
+
+/**
+ * Landing record per (area, lane): which lane lands which kind of work. An MR's area comes from the issue
+ * its branch was built for (issueOfBranch), read from any issue the snapshot has, open or closed. An MR
+ * with no traceable issue or no declared paths teaches nothing about areas (it still counts per lane).
+ */
+export function learnByArea(mrs, issues) {
+  const byIid = new Map((issues ?? []).map((i) => [i.iid, i]));
+  const rows = [];
+  for (const mr of mrs ?? []) {
+    const status = mr.state === "merged" ? "completed" : mr.state === "closed" ? "failed" : null;
+    if (!status) continue;
+    const is = byIid.get(issueOfBranch(mr.source_branch));
+    const area = is ? areaOf(declaredPaths(is.description)) : null;
+    if (area) rows.push({ kind: area, provider: laneOfBranch(mr.source_branch), status });
+  }
+  return ledger(rows);
+}
+
+// FNV-1a bucket of a ref, 0..99: exploration is reproducible, never random (golden rule 2).
+function bucket(id) {
+  let h = 0x811c9dc5;
+  for (const ch of String(id)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h % 100;
+}
+
+const BUILD_LANES = ["cloud-worker", "codex"]; // lanes that take work which needs no Mac (owner, 2026-12-13)
+const MIN_AREA_TRIALS = 3;
+
+/**
+ * Route one proposal by what has landed. Candidates are the lanes that may take it; each is scored by
+ * the Wilson lower bound of its landing record in this area, or, with fewer than MIN_AREA_TRIALS there,
+ * across all its work. The best wins; EXPLORE percent of refs (by stable hash) go to the runner-up so an
+ * unproven lane keeps earning a record. Equal scores keep the candidate order (cloud workers first).
+ * The answer is still a proposal: the brain decides.
+ */
+export function routeByLearning(item, area, areaCells, laneCells, { candidates = BUILD_LANES, explorePercent = 10 } = {}) {
+  const scored = candidates.map((lane, order) => {
+    const a = area ? areaCells.get(`${area}\t${lane}`) : null;
+    const useArea = a && a.trials >= MIN_AREA_TRIALS;
+    const c = useArea ? a : laneCells.get(`mr\t${lane}`);
+    const lower = c ? wilsonLower(c.successes, c.trials) : 0;
+    return { lane, order, scope: useArea ? `area ${area}` : "all work", landed: c?.successes ?? 0, trials: c?.trials ?? 0, lower: Math.round(lower * 1000) / 1000 };
+  }).sort((x, y) => y.lower - x.lower || x.order - y.order);
+  const explore = scored.length > 1 && bucket(item.ref) < explorePercent;
+  const pick = explore ? scored[1] : scored[0];
+  const why = (s) => `${s.lane} ${s.landed}/${s.trials} (${s.scope}, lower ${s.lower.toFixed(2)})`;
+  return { lane: pick.lane, explore, candidates: scored.map(({ order, ...s }) => s), reason: explore ? `exploring ${why(pick)} over ${why(scored[0])}` : `learned: ${scored.map(why).join(" vs ")}` };
+}
+
 /** The one picture. Every field the snapshot lacks is "unknown". */
 export function buildState(snap, classify) {
   const known = (v) => (v === undefined || v === null ? "unknown" : v);
@@ -162,6 +220,19 @@ export function buildState(snap, classify) {
   const byStatus = {};
   if (Array.isArray(open)) for (const mr of open) byStatus[mr.detailed_merge_status ?? "unknown"] = (byStatus[mr.detailed_merge_status ?? "unknown"] ?? 0) + 1;
   const work = findWork(snap, classify);
+  const laneCells = ledger(outcomeRows(snap.recentMrs));
+  const areaCells = learnByArea(snap.recentMrs, [...(snap.openIssues ?? []), ...(snap.closedIssues ?? [])]);
+  const byIid = new Map((snap.openIssues ?? []).map((i) => [`#${i.iid}`, i]));
+  for (const w of work) {
+    if (w.source !== "offloadable") continue;
+    const area = areaOf(declaredPaths(byIid.get(w.ref)?.description));
+    const r = routeByLearning(w, area, areaCells, laneCells);
+    w.suggestedLane = r.lane; w.routing = { area, ...r };
+    w.reason += `; ${r.reason}`;
+  }
+  const areas = [];
+  for (const c of areaCells.values()) areas.push({ area: c.kind, lane: c.provider, landed: c.successes, trials: c.trials, lowerBound: Math.round(wilsonLower(c.successes, c.trials) * 1000) / 1000 });
+  areas.sort((a, b) => a.area.localeCompare(b.area) || a.lane.localeCompare(b.lane));
   return {
     schemaVersion: 1,
     at: new Date(snap.now).toISOString(),
@@ -170,6 +241,7 @@ export function buildState(snap, classify) {
     mergeRequests: Array.isArray(open) ? { open: open.length, byStatus } : "unknown",
     board: { updated: known(snap.board?.updated), brain: known(snap.board?.brain), blockers: snap.board?.blockers ?? "unknown" },
     lanes: learn(snap.recentMrs),
+    lanesByArea: areas,
     work,
     authority: "brain",
     proposalsBySuggestedLane: work.reduce((acc, w) => ((acc[w.suggestedLane] = (acc[w.suggestedLane] ?? 0) + 1), acc), {}),
@@ -194,6 +266,10 @@ export function renderMarkdown(state) {
   if (state.mergeRequests !== "unknown") lines.push(`**Open MRs:** ${state.mergeRequests.open} (${Object.entries(state.mergeRequests.byStatus).map(([k, v]) => `${k} ${v}`).join(", ")})`);
   lines.push("", "**What lands, by lane (recent MRs):**");
   for (const l of state.lanes) lines.push(`- ${l.lane}: ${l.landed} landed / ${l.trials} (${l.verdict})`);
+  if (state.lanesByArea?.length) {
+    lines.push("", "**What lands, by area (learned from merged vs closed MRs):**");
+    for (const a of state.lanesByArea.filter((x) => x.trials >= 2).slice(0, 10)) lines.push(`- ${a.area} · ${a.lane}: ${a.landed}/${a.trials}`);
+  }
   lines.push("", `**Proposed work (${state.work.length}) — brain to accept, re-route or drop:**`);
   for (const w of state.work.slice(0, 15)) lines.push(`- [suggest ${w.suggestedLane}] ${w.ref} ${w.title} — ${w.reason}`);
   if (state.work.length > 15) lines.push(`- …and ${state.work.length - 15} more in commander-state.json`);

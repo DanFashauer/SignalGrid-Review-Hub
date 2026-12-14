@@ -2,7 +2,7 @@
 // owner-gated item is never proposed to an autonomous lane. `node --test scripts/lib/commander-core.test.mjs`
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildState, declaredPaths, findWork, issueOfBranch, laneOfBranch, learn, needsMac, parseBoard, renderMarkdown } from "./commander-core.mjs";
+import { areaOf, buildState, declaredPaths, findWork, issueOfBranch, learnByArea, routeByLearning, laneOfBranch, learn, needsMac, parseBoard, renderMarkdown } from "./commander-core.mjs";
 import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
 
 const NOW = Date.parse("2026-12-13T20:00:00Z");
@@ -101,4 +101,46 @@ test("done but open: an open issue whose own branch merged is proposed for closi
   assert.deepEqual(w.map((x) => x.ref), ["#227", "#351"]);
   assert.equal(issueOfBranch("brain/job-3baa6718f8374c3a"), null);
   assert.equal(issueOfBranch("codex/296-cli-validation"), 296);
+});
+
+test("learning routing: the lane that lands this area wins; thin areas fall back to all work; exploration is stable", () => {
+  const desk = (n) => ({ iid: n, title: `d${n}`, labels: [], description: "edit `artifacts/signalgrid-desktop/src/x.ts`" });
+  const closedIssues = [1, 2, 3, 4, 5, 6, 7, 8].map(desk);
+  // codex lands desktop work 4/4; cloud workers 1/4 there, but 20/20 elsewhere.
+  const recentMrs = [
+    ...[1, 2, 3, 4].map((n) => ({ state: "merged", source_branch: `codex/${n}-x` })),
+    { state: "merged", source_branch: "claude/offload-5" }, ...[6, 7, 8].map((n) => ({ state: "closed", source_branch: `claude/offload-${n}` })),
+    ...Array.from({ length: 20 }, (_, i) => ({ state: "merged", source_branch: `claude/offload-${100 + i}` })),
+  ];
+  const openIssues = [
+    { iid: 50, title: "desktop NaN", labels: ["brain:ready"], description: "edit `artifacts/signalgrid-desktop/src/y.ts`" },
+    { iid: 51, title: "docs tidy", labels: ["brain:ready"], description: "edit `docs/agent/NOTES.md`" },
+  ];
+  const st = buildState({ now: NOW, openIssues, closedIssues, recentMrs }, classifyDiff);
+  const desktop = st.work.find((w) => w.ref === "#50");
+  const docs = st.work.find((w) => w.ref === "#51");
+  assert.equal(areaOf(["artifacts/signalgrid-desktop/src/y.ts"]), "artifacts/signalgrid-desktop");
+  assert.equal(desktop.routing.area, "artifacts/signalgrid-desktop");
+  assert.equal(desktop.suggestedLane, desktop.routing.explore ? "cloud-worker" : "codex");
+  assert.match(desktop.reason, /codex 4\/4 \(area artifacts\/signalgrid-desktop/);
+  // docs has no area history: falls back to all work, where cloud workers (21/24) beat codex (4/4).
+  assert.equal(docs.routing.candidates[0].scope, "all work");
+  assert.equal(docs.suggestedLane, docs.routing.explore ? "codex" : "cloud-worker");
+  assert.ok(st.lanesByArea.some((a) => a.area === "artifacts/signalgrid-desktop" && a.lane === "cloud-worker" && a.trials === 4));
+  // Same input, same answer (no clock, no randomness).
+  assert.deepEqual(buildState({ now: NOW, openIssues, closedIssues, recentMrs }, classifyDiff).work, st.work);
+});
+
+test("routeByLearning: exploration sends ~10% of refs to the runner-up, by stable hash", () => {
+  const lane = new Map([["mr\tcloud-worker", { successes: 9, trials: 10 }], ["mr\tcodex", { successes: 1, trials: 10 }]]);
+  const picks = Array.from({ length: 200 }, (_, i) => routeByLearning({ ref: `#${i}` }, null, new Map(), lane));
+  const explored = picks.filter((p) => p.explore).length;
+  assert.ok(explored > 5 && explored < 40, `explored ${explored}/200`);
+  for (const p of picks) assert.equal(p.lane, p.explore ? "codex" : "cloud-worker");
+  assert.deepEqual(routeByLearning({ ref: "#7" }, null, new Map(), lane), routeByLearning({ ref: "#7" }, null, new Map(), lane));
+});
+
+test("learnByArea: an MR with no traceable issue teaches nothing about areas", () => {
+  const cells = learnByArea([{ state: "merged", source_branch: "brain/job-abc" }, { state: "merged", source_branch: "claude/offload-9" }], []);
+  assert.equal(cells.size, 0);
 });

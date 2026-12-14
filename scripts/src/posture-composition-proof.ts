@@ -22,6 +22,8 @@ import {
   fromThreat,
   fromVuln,
   fromConditionalAccess,
+  compareAccess,
+  type AccessSubject,
   type ComposableSignal,
 } from "@workspace/posture-composition";
 import { evaluateVulnPosture } from "@workspace/integrations/vuln-scan";
@@ -482,6 +484,50 @@ check("CA: required but missing → never allow",
   gO([caClean], ["device_posture", "conditional_access"]).outcome !== "allow");
 check("CA: clean device + CA satisfied, both required → allow (the positive case is reachable)",
   gO([caClean, fromConditionalAccess({ recommendedAction: "none", reasonCode: "CA_SATISFIED" })], ["device_posture", "conditional_access"]).outcome === "allow");
+
+// ── consistent access (#260): each tool's own answer beside SignalGrid's ───────────
+const caSig = (status: "success" | "failure" | "not_applied" | "unknown") => ({
+  sourceSystem: "microsoft-graph", signInId: "s", userId: "u", deviceId: "d", observedAt: "2026-12-01T00:00:00Z",
+  status, enforcedSuccessCount: status === "success" ? 1 : 0, enforcedFailureCount: status === "failure" ? 1 : 0,
+  reportOnlyCount: 0, strength: "affirmed", integrity: "intact",
+}) as unknown as NonNullable<AccessSubject["ca"]>["signal"];
+const caOk = { signal: caSig("success"), verdict: { recommendedAction: "none", reasonCode: "CA_SATISFIED" } } as NonNullable<AccessSubject["ca"]>;
+const caFail = { signal: caSig("failure"), verdict: { recommendedAction: "restrict", reasonCode: "CA_FAILURE" } } as NonNullable<AccessSubject["ca"]>;
+const nacSig = (authState: string, nacCompliant: boolean | null) => ({
+  sourceSystem: "network-nac", correlationId: "c", observedAt: "2026-12-01T00:00:00Z", deviceId: "d", authState,
+  segment: null, accessLocation: null, nacCompliant, lastAuthAt: null, freshness: "fresh",
+}) as unknown as NonNullable<AccessSubject["nac"]>["signal"];
+const nacOk = { signal: nacSig("authenticated", true), verdict: { posture: "authenticated_compliant", reasonCode: "NAC_OK", recommendedAction: "none", accessLocation: null } } as unknown as NonNullable<AccessSubject["nac"]>;
+const nacQuar = { signal: nacSig("quarantined", false), verdict: { posture: "quarantined", reasonCode: "QUARANTINED", recommendedAction: "restrict", accessLocation: null } } as unknown as NonNullable<AccessSubject["nac"]>;
+const subj = (deviceId: string, userId: string, intune: AccessSubject["intune"], ca: AccessSubject["ca"], nac: AccessSubject["nac"]): AccessSubject => ({ deviceId, userId, intune, ca, nac });
+const okDev = posture({});
+const rowsA = compareAccess([
+  subj("d3", "u1", okDev, caOk, nacQuar),
+  subj("d1", "u2", okDev, caOk, nacOk),
+  subj("d1", "u1", okDev, null, nacOk),
+  subj("d2", "u1", posture({ deviceComplianceState: "non_compliant" }), caFail, nacQuar),
+]);
+const byId = (d: string, u: string) => rowsA.find((r) => r.deviceId === d && r.userId === u)!;
+check("consistency: Intune allow + NAC block → disagree, SignalGrid takes the stricter (restrict)",
+  byId("d3", "u1").intune === "allow" && byId("d3", "u1").nac === "block" && byId("d3", "u1").disagree && byId("d3", "u1").signalgrid === "restrict");
+check("consistency: a missing CA source → no_answer, disagree, and SignalGrid never allow",
+  byId("d1", "u1").ca === "no_answer" && byId("d1", "u1").disagree && byId("d1", "u1").signalgrid !== "allow");
+check("consistency: all three allow → agree, SignalGrid allow",
+  !byId("d1", "u2").disagree && byId("d1", "u2").signalgrid === "allow");
+check("consistency: all three block → agree, SignalGrid not allow",
+  byId("d2", "u1").intune === "block" && byId("d2", "u1").ca === "block" && !byId("d2", "u1").disagree && byId("d2", "u1").signalgrid !== "allow");
+check("consistency: Intune allow + NAC allow + CA failure → disagree, SignalGrid restrict (CA alone decides)",
+  (() => { const r = compareAccess([subj("d5", "u5", okDev, caFail, nacOk)])[0]; return r.intune === "allow" && r.nac === "allow" && r.ca === "block" && r.disagree && r.signalgrid === "restrict" && r.reasons[0] === "CA_FAILURE"; })());
+check("consistency: a non-object subject becomes a deny row and does not break the others",
+  (() => { const r = compareAccess([null as never, subj("d1", "u2", okDev, caOk, nacOk)]); return r.length === 2 && r.some((x) => x.signalgrid === "deny" && x.reasons[0] === "subject is not an object") && r.some((x) => x.deviceId === "d1" && x.signalgrid === "allow"); })());
+check("consistency: rows sorted by device id, then user id",
+  rowsA.map((r) => `${r.deviceId}/${r.userId}`).join(",") === "d1/u1,d1/u2,d2/u1,d3/u1");
+check("consistency: same input twice → identical rows",
+  JSON.stringify(rowsA) === JSON.stringify(compareAccess([
+    subj("d3", "u1", okDev, caOk, nacQuar), subj("d1", "u2", okDev, caOk, nacOk),
+    subj("d1", "u1", okDev, null, nacOk), subj("d2", "u1", posture({ deviceComplianceState: "non_compliant" }), caFail, nacQuar)])));
+check("consistency: a CA 'unknown' status is no_answer and SignalGrid never allow beside clean Intune + NAC",
+  (() => { const r = compareAccess([subj("d9", "u9", okDev, { signal: caSig("unknown"), verdict: { recommendedAction: "step_up", reasonCode: "CA_UNKNOWN" } }, nacOk)])[0]; return r.ca === "no_answer" && r.disagree && r.signalgrid !== "allow"; })());
 
 const total = passed + failures.length;
 console.log(`summary=${failures.length === 0 ? "pass" : "fail"} (${passed}/${total})`);

@@ -46,7 +46,7 @@ review-hub-smoke:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_PIPELINE_SOURCE == "web"'
   script:
     # Every doc/figure gate preflight runs, read from preflight.mjs (2026-12-14: !246 and !248 passed here, then
-    # turned mainline red on a doc gate this job never ran). About 90 s.
+    # turned mainline red on a doc gate this job never ran). Plain-Node gates only (no install here). About 60 s.
     - node scripts/run-doc-gates.mjs --self-test
     - node scripts/run-doc-gates.mjs
     - node scripts/check-blocking-scope.mjs --self-test

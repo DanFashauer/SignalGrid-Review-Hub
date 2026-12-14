@@ -6,12 +6,15 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
 const DOC = /doc|figure|citation|cited|claim|banner|link|orphan|census|readiness|stamp/;
+// The MR job this runs in installs no workspace packages (node:24 image only). These two run the simulator or the
+// proof:* scripts, which need the install, so they stay in preflight and the mainline watch only.
+export const NEEDS_INSTALL = new Set(["check-readiness-figure", "check-proof-figures"]);
 
 export function docGates(src) {
   const seen = new Set(), out = [];
   const re = /cmd: \[("node", "scripts\/((?:check-[a-z-]+)|gen-claim-inventory-md)\.mjs"(?:, "--check")?)\]/g;
   for (let m; (m = re.exec(src)); ) {
-    if (DOC.test(m[2]) && !seen.has(m[1])) { seen.add(m[1]); out.push(JSON.parse(`[${m[1]}]`)); }
+    if (DOC.test(m[2]) && !NEEDS_INSTALL.has(m[2]) && !seen.has(m[1])) { seen.add(m[1]); out.push(JSON.parse(`[${m[1]}]`)); }
   }
   return out;
 }
@@ -24,8 +27,9 @@ if (process.argv.includes("--self-test")) {
                 "node scripts/gen-claim-inventory-md.mjs --check"];
   const missing = must.filter((k) => !keys.includes(k));
   const selfTests = keys.filter((k) => k.includes("--self-test"));
-  const ok = missing.length === 0 && selfTests.length === 0 && gates.length >= 20;
-  console.log(ok ? `run-doc-gates self-test: PASS (${gates.length} gates)` : `run-doc-gates self-test: FAIL missing=${missing} selfTests=${selfTests} n=${gates.length}`);
+  const installed = keys.filter((k) => [...NEEDS_INSTALL].some((n) => k.includes(`scripts/${n}.mjs`)));
+  const ok = missing.length === 0 && selfTests.length === 0 && installed.length === 0 && gates.length >= 20;
+  console.log(ok ? `run-doc-gates self-test: PASS (${gates.length} gates)` : `run-doc-gates self-test: FAIL missing=${missing} selfTests=${selfTests} needsInstall=${installed} n=${gates.length}`);
   process.exit(ok ? 0 : 1);
 }
 

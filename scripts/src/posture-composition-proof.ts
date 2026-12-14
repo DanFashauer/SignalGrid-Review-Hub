@@ -21,6 +21,7 @@ import {
   fromReachability,
   fromThreat,
   fromVuln,
+  fromConditionalAccess,
   type ComposableSignal,
 } from "@workspace/posture-composition";
 import { evaluateVulnPosture } from "@workspace/integrations/vuln-scan";
@@ -460,6 +461,27 @@ const noRec = fromVuln({ posture: "unknown", highestSeverity: "unknown", finding
 check("M2: fromVuln on a verdict without recommendedAction plus threat none => deny", gO([noRec, sig1("none", "threat")], ["vulnerability", "threat"]).outcome === "deny");
 check("drivers [null] => deny, no throw", gateOutcome({ riskTier: "ok", strongestAction: "none", signalCount: 1, drivers: [null] } as never, { requiredKinds: ["vulnerability"] }).outcome === "deny");
 check("requiredKinds [null] or [\"\"] => step_up (never satisfied)", gO([sig1("none", "vulnerability")], [null]).outcome === "step_up" && gO([sig1("none", "vulnerability")], [""]).outcome === "step_up");
+
+// ── conditional_access (#254): Entra CA results reach the composed decision ───────
+const caClean = fromDevicePosture(posture({}));
+const caRestrict = composeDeviceRisk([caClean, fromConditionalAccess({ recommendedAction: "restrict", reasonCode: "CA_FAILURE" })]);
+check("CA: clean device posture + CA restrict composes to restrict, CA driver first",
+  caRestrict.strongestAction === "restrict" && caRestrict.drivers[0].kind === "conditional_access" && caRestrict.drivers[0].reason === "CA_FAILURE");
+check("CA: satisfied (none) passes through and its kind is 'conditional_access'",
+  fromConditionalAccess({ recommendedAction: "none", reasonCode: "CA_SATISFIED" }).action === "none" && fromConditionalAccess({ recommendedAction: "none", reasonCode: "CA_SATISFIED" }).kind === "conditional_access");
+check("CA: step_up (unknown/stale/not applied) passes through",
+  fromConditionalAccess({ recommendedAction: "step_up", reasonCode: "CA_UNKNOWN" }).action === "step_up");
+const caOff = fromConditionalAccess({ recommendedAction: "allow" as never, reasonCode: "CA_SATISFIED" });
+const caNull = fromConditionalAccess(null as never);
+const caNoAction = fromConditionalAccess({ reasonCode: "CA_SATISFIED" } as never);
+check("CA: an unknown action, a null verdict or a missing action raises to step_up",
+  caOff.action === "step_up" && caNull.action === "step_up" && caNull.reason === "CA_MALFORMED" && caNoAction.action === "step_up");
+check("CA: a malformed verdict never composes to allow beside a clean device",
+  ["caOff", "caNull", "caNoAction"].every((_, i) => gO([caClean, [caOff, caNull, caNoAction][i]], ["device_posture", "conditional_access"]).outcome !== "allow"));
+check("CA: required but missing → never allow",
+  gO([caClean], ["device_posture", "conditional_access"]).outcome !== "allow");
+check("CA: clean device + CA satisfied, both required → allow (the positive case is reachable)",
+  gO([caClean, fromConditionalAccess({ recommendedAction: "none", reasonCode: "CA_SATISFIED" })], ["device_posture", "conditional_access"]).outcome === "allow");
 
 const total = passed + failures.length;
 console.log(`summary=${failures.length === 0 ? "pass" : "fail"} (${passed}/${total})`);

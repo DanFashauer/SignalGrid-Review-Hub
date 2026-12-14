@@ -326,6 +326,7 @@ export const SURFACES = [
       "bootstrap_credential",
       "break_glass",
       "challenge_capability",
+      "conditional_access",
       "change_window",
       "credential_exposure",
       "credential_rotation",

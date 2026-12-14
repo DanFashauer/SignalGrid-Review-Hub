@@ -90,6 +90,7 @@ export const SIGNAL_KINDS = [
   "observability_integrity",
   "local_authority",
   "detection",
+  "conditional_access",
 ] as const;
 
 export type SignalKind = (typeof SIGNAL_KINDS)[number];

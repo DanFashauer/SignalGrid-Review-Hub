@@ -21,3 +21,19 @@ calls.clear(); dw.select_executor = lambda items: {5: {'label': 'hands'}}
 assert not dw.offload_if_routed('t', iss, '5', 'refused') and not calls  # router says not cloud: stays a blocker
 assert not dw.offload_if_routed('t', [{'iid': 5, 'description': 'no paths'}], '5', 'x')
 print('duty_watch repair/offload: 8/8')
+
+# review-state labels (2026-12-14): every open MR's queue state is mirrored to GitLab for cloud sessions
+import tempfile
+with tempfile.TemporaryDirectory() as d:
+    d = pathlib.Path(d); dw.Q = d / 'q'; dw.PENDING = d / 'p'
+    for x in (dw.Q / 'done', dw.PENDING / 'held'):
+        x.mkdir(parents=True)
+    (dw.Q / '1-a.md').write_text(''); (dw.PENDING / '2-b.md').write_text(''); (dw.PENDING / 'held' / '3-c.md').write_text('')
+    assert [dw.review_state(*x) for x in (('1', 'a'), ('2', 'b'), ('3', 'c'), ('4', 'd'), ('1', 'old'))] == \
+        ['review:queued', 'review:stacked', 'review:held', None, None]
+    calls.clear()
+    acts = dw.sync_review_labels('t', {'1': {'sha': 'a', 'labels': []}, '3': {'sha': 'c', 'labels': ['review:held']},
+                                       '4': {'sha': 'd', 'labels': ['review:queued', 'P2']}})
+    assert calls == [('PUT', '/merge_requests/1', {'add_labels': 'review:queued'}),
+                     ('PUT', '/merge_requests/4', {'remove_labels': 'review:queued'})], calls  # !3 unchanged; P2 untouched
+print('review labels: 2/2')

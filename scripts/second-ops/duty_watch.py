@@ -582,7 +582,11 @@ def blockers(t, mrs, issues):
             since = (ev[-1]['created_at'] if ev else i['updated_at']).replace('Z', '+00:00')
             idle = (now - datetime.datetime.fromisoformat(since)).total_seconds() / 60
             busy = subprocess.run([str(HOME / 'Public/Projects/SignalGrid/second-tools/brain_busy.sh')], capture_output=True).returncode
-            if idle > 90 and busy == 0:
+            try:  # 2026-12-14: a build queued behind an ingest is waiting, not frozen; frozen = no live build job at all
+                waiting = brain_db().execute("select count(*) from autonomy_jobs where kind='build' and status in ('queued','running')").fetchone()[0]
+            except Exception:
+                waiting = 0
+            if idle > 90 and busy == 0 and not waiting:
                 out.append(('brain slot stuck', f"brain slot stuck: #{i['iid']} brain:ready {idle:.0f} min, brain idle; check its job, re-file if stopped (owner Second)"))
     # 2026-12-13: mainline preflight sat red 8 h (03:34Z-11:45Z) before anyone claimed it. A red mainline is a blocker at once.
     try:
@@ -702,11 +706,16 @@ def blockers(t, mrs, issues):
             parked = parked or _h.get('writer') == 'duty_watch'  # the repo copy's script file, not a session (2026-12-14)
             # 2026-12-14: sessions write their heartbeat only on turns they work (a timer bump would fake liveness), so
             # a quiet gap is real, but jobs they started keep running. A live 'pid N' named in 'doing' is not an outage.
-            parked = parked or any(subprocess.run(['kill', '-0', pid], capture_output=True).returncode == 0
-                                   for pid in re.findall(r'\bpid (\d+)', str(_h.get('doing', ''))))
+            parked = parked or (a is not None and a < 24 * 60 and any(  # capped: a reused pid must not keep it alive forever
+                subprocess.run(['kill', '-0', pid], capture_output=True).returncode == 0
+                for pid in re.findall(r'\bpid (\d+)', str(_h.get('doing', '')))))
         except Exception:
             parked = False
         live = HS.get(_norm(hb.stem))
+        if live is not None and _norm(hb.stem) == 'codex':
+            if live['mins'] > 120 and a is not None and a > 120:
+                out.append((f'hb {hb.stem}', f"Codex: no session activity for {live['mins'] / 60:.1f} h (usage limit, or the app is closed)"))
+            continue
         if live is not None and _norm(hb.stem) != 'dutywatch':
             if not live['alive']:
                 out.append((f'hb {hb.stem}', f"session {live['name']} has stopped (its process is gone; Claude Code record): restart it with claude --resume"))
@@ -789,6 +798,41 @@ def repair_aside(t, iid, sha, why):
     return bool(send(t, 'POST', f'/merge_requests/{iid}/pipelines', {}))
 
 
+REVIEW_LABELS = ('review:queued', 'review:stacked', 'review:held')
+
+
+def review_state(iid, sha):
+    """The label for an open MR at this head, from the local queue files. None = not yet reviewed at this head."""
+    if any(p.exists() for p in (Q / f'{iid}-{sha}.md', Q / 'done' / f'{iid}-{sha}.md')):
+        return 'review:queued'
+    if (PENDING / 'held' / f'{iid}-{sha}.md').exists():
+        return 'review:held'
+    if (PENDING / f'{iid}-{sha}.md').exists():
+        return 'review:stacked'
+    return None
+
+
+def sync_review_labels(t, mrs):
+    """2026-12-14: a cloud check-in told the owner to press Merge on !249, which Second was holding: review state lived
+    only in local files. Each open MR now carries review:queued / review:stacked / review:held (none = not yet
+    reviewed at this head), so every session reads the same state from GitLab. Returns the change lines."""
+    acts = []
+    for iid, m in mrs.items():
+        want = review_state(iid, m.get('sha', ''))
+        have = [l for l in (m.get('labels') or []) if l in REVIEW_LABELS]
+        if have == ([want] if want else []):
+            continue
+        data = {'remove_labels': ','.join(l for l in have if l != want)}
+        if want and want not in have:
+            data['add_labels'] = want
+        try:
+            send(t, 'PUT', f'/merge_requests/{iid}', {k: v for k, v in data.items() if v})
+            acts.append(f'!{iid} review label -> {want or "(none: not yet reviewed at this head)"}')
+        except OSError as e:
+            acts.append(f'!{iid} review label update failed: {e}')
+    return acts
+
+
 def offload_if_routed(t, issues, iid, error):
     """2026-12-14: #357 held the single brain slot 6.6 h after two local attempts stopped (model output failed validation;
     a stopped build is never retried). Move such an issue to the cloud workers, but only if the repo router says its
@@ -825,6 +869,13 @@ def harness_sessions():
                                                       'status': d.get('status', '?'), 'mins': mins}
         except (OSError, ValueError, KeyError):
             pass
+    try:  # Codex (local app/CLI) writes ~/.codex/sessions/YYYY/MM/DD/*.jsonl on every turn: its own record
+        newest = max((f.stat().st_mtime for f in (HOME / '.codex/sessions').rglob('*.jsonl')), default=0)
+        if newest:
+            out['codex'] = {'name': 'Codex (local)', 'alive': True, 'status': 'session files',
+                            'mins': (time.time() - newest) / 60}
+    except OSError:
+        pass
     return out
 
 
@@ -1368,6 +1419,7 @@ def main():
                 acts.append('backlog low: started the Codex work finder (writes brain-backlog/f*.md; filed after lint)')
         except OSError as e:
             acts.append(f'finder start failed: {e}')
+    acts += [a for a in sync_review_labels(t, mrs) if 'failed' in a]  # label churn is routine; only failures print
     acts += lint_brain_queue(t, issues)
     acts += reroute_oversize(t, issues)
     _found = blockers(t, mrs, issues)

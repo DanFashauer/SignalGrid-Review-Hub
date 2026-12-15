@@ -9697,6 +9697,20 @@
     },
     {
       "type": "library",
+      "name": "@esbuild/linux-arm64",
+      "version": "0.28.2",
+      "bom-ref": "pkg:npm/%40esbuild/linux-arm64@0.28.2",
+      "purl": "pkg:npm/%40esbuild/linux-arm64@0.28.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@esbuild/linux-x64",
       "version": "0.28.2",
       "bom-ref": "pkg:npm/%40esbuild/linux-x64@0.28.2",
@@ -11029,6 +11043,20 @@
     },
     {
       "type": "library",
+      "name": "@rolldown/binding-linux-arm64-gnu",
+      "version": "1.2.16",
+      "bom-ref": "pkg:npm/%40rolldown/binding-linux-arm64-gnu@1.2.16",
+      "purl": "pkg:npm/%40rolldown/binding-linux-arm64-gnu@1.2.16",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    },
+    {
+      "type": "library",
       "name": "@rolldown/binding-linux-x64-gnu",
       "version": "1.2.16",
       "bom-ref": "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.16",
@@ -11790,6 +11818,20 @@
         {
           "name": "signalgrid:licence-basis",
           "value": "registry.npmjs.org manifest for @tailwindcss/oxide-darwin-arm64@4.3.5 (platform binary not installed under the workspace overrides; registry license -> MIT), recorded 2026-12-11 for the dependency bump (#294)"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "@tailwindcss/oxide-linux-arm64-gnu",
+      "version": "4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide-linux-arm64-gnu@4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/oxide-linux-arm64-gnu@4.3.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
         }
       ]
     },
@@ -16371,6 +16413,20 @@
         {
           "name": "signalgrid:licence-basis",
           "value": "registry.npmjs.org manifest (npm view <pkg> license -> MPL-2.0), recorded 2026-12-06 because the darwin-arm64 build tools are no longer excluded by the workspace overrides, so the committed SBOM now lists them"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "lightningcss-linux-arm64-gnu",
+      "version": "1.33.0",
+      "bom-ref": "pkg:npm/lightningcss-linux-arm64-gnu@1.33.0",
+      "purl": "pkg:npm/lightningcss-linux-arm64-gnu@1.33.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
         }
       ]
     },

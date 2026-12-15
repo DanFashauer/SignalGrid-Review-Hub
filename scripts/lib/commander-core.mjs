@@ -288,3 +288,38 @@ export function renderMarkdown(state) {
   if (state.work.length > 15) lines.push(`- …and ${state.work.length - 15} more in commander-state.json`);
   return lines.join("\n");
 }
+
+// ── Self-healing CI (owner 2026-12-15: "fix it, retry a limited number of times, then escalate") ──
+// A cloud lane's own red MR gets at most SELF_HEAL_MAX fix attempts. Each attempt leaves an MR note that
+// starts with the marker below and names the head it tried on; the notes are the memory, so a fresh
+// session counts the same attempts the last one made. Another lane's red MR is never touched here: it is
+// routed back to that lane on the board. Exhausted, or red with no lane that may fix it → escalate.
+export const SELF_HEAL_MAX = 2;
+export const SELF_HEAL_MARK = /^Self-heal attempt (\d+)\/\d+ on ([0-9a-f]{40})/;
+const SELF_FIXABLE = new Set(["cloud", "cloud-worker"]);
+
+/** Pure: what to do about each red open MR. notesByIid: Map iid → array of note bodies (missing = unknown). */
+export function selfHeal(openMrs, notesByIid, max = SELF_HEAL_MAX) {
+  const out = [];
+  for (const mr of openMrs ?? []) {
+    if (mr.draft || mr.pipeline !== "failed") continue;
+    const lane = laneOfBranch(mr.source_branch);
+    const base = { ref: `!${mr.iid}`, iid: mr.iid, branch: mr.source_branch, head: mr.sha ?? null, lane };
+    if (!SELF_FIXABLE.has(lane)) { out.push({ ...base, action: "route", reason: `red; ${lane} lane owns the fix` }); continue; }
+    const notes = notesByIid?.get?.(mr.iid);
+    // Unknown attempt history never earns another try: without the notes we cannot prove the budget remains.
+    if (!Array.isArray(notes)) { out.push({ ...base, action: "escalate", reason: "red; attempt history unreadable (unknown never buys a retry)" }); continue; }
+    const tries = notes.map((b) => (typeof b === "string" ? b.match(SELF_HEAL_MARK) : null)).filter(Boolean);
+    if (tries.length >= max) { out.push({ ...base, action: "escalate", reason: `red after ${tries.length}/${max} self-heal attempts` }); continue; }
+    if (mr.sha && tries.some((m) => m[2] === mr.sha)) { out.push({ ...base, action: "wait", reason: `attempt ${tries.length}/${max} already made on this head; waiting for its pipeline` }); continue; }
+    out.push({ ...base, action: "fix", attempt: tries.length + 1, reason: `red; self-heal attempt ${tries.length + 1}/${max}` });
+  }
+  return out;
+}
+
+/** Markdown lines for the self-heal section of the commander note. */
+export function renderSelfHeal(actions) {
+  if (!actions?.length) return [];
+  return ["", `**Self-healing CI (${actions.length} red MR${actions.length > 1 ? "s" : ""}, max ${SELF_HEAL_MAX} fix attempts, then escalate):**`,
+    ...actions.map((a) => `- ${a.action.toUpperCase()} ${a.ref} \`${a.branch}\` — ${a.reason}`)];
+}

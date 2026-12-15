@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync } from
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildState, outDirRefusal, parseBoard, renderMarkdown } from "./lib/commander-core.mjs";
+import { buildState, outDirRefusal, parseBoard, renderMarkdown, renderSelfHeal, selfHeal, laneOfBranch } from "./lib/commander-core.mjs";
 import { classifyDiff } from "./check-owner-gated-surfaces.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -65,15 +65,23 @@ const state = buildState({
   openMrs: openMrs ?? undefined, openIssues: openIssues ?? [], closedIssues: closedIssues ?? [], recentMrs: recentMrs ?? [],
   board: parseBoard(board?.description),
 }, classifyDiff);
+// Self-healing CI: read the notes of each red cloud-lane MR (the attempt memory). Other lanes' red MRs
+// need no read — they are routed back to their lane, never fixed here.
+const notesByIid = new Map();
+for (const mr of (openMrs ?? []).filter((m) => m.pipeline === "failed" && !m.draft && ["cloud", "cloud-worker"].includes(laneOfBranch(m.source_branch)))) {
+  const notes = await gl(`/merge_requests/${mr.iid}/notes?sort=asc&per_page=100`);
+  if (Array.isArray(notes)) notesByIid.set(mr.iid, notes.map((n) => n.body));
+}
+state.selfHeal = selfHeal(openMrs ?? [], notesByIid);
 state.readFailures = failed;
 
 mkdirSync(OUT, { recursive: true });
-const fp = createHash("sha256").update(JSON.stringify(state.work.map((w) => [w.source, w.ref, w.suggestedLane]))).digest("hex").slice(0, 16);
+const fp = createHash("sha256").update(JSON.stringify([state.work.map((w) => [w.source, w.ref, w.suggestedLane]), state.selfHeal.map((a) => [a.ref, a.action, a.head])])).digest("hex").slice(0, 16);
 state.proposalFingerprint = fp;
 const prevPath = join(OUT, "commander-state.json");
 const prevFp = existsSync(prevPath) ? JSON.parse(readFileSync(prevPath, "utf8")).proposalFingerprint : null;
 writeFileSync(prevPath, JSON.stringify(state, null, 2) + "\n");
-const md = renderMarkdown(state) + (failed.length ? `\n\n**Reads that failed (fields shown unknown):** ${failed.join("; ")}` : "") + `\n\n_proposal fingerprint ${fp}_`;
+const md = [renderMarkdown(state), ...renderSelfHeal(state.selfHeal)].join("\n") + (failed.length ? `\n\n**Reads that failed (fields shown unknown):** ${failed.join("; ")}` : "") + `\n\n_proposal fingerprint ${fp}_`;
 writeFileSync(join(OUT, "commander-summary.md"), md + "\n");
 console.log(md);
 
@@ -85,8 +93,15 @@ if (POST && !prevFp) {
   const last = (notes ?? []).find((n) => typeof n.body === "string" && n.body.startsWith("**Cloud lane commander"));
   boardFp = last?.body.match(/proposal fingerprint ([0-9a-f]{16})/)?.[1] ?? null;
 }
-if (POST && fp !== (prevFp ?? boardFp) && state.work.length) {
+if (POST && fp !== (prevFp ?? boardFp) && (state.work.length || state.selfHeal.length)) {
   const r = await gl(`/issues/${BOARD}/notes`, { method: "POST", body: JSON.stringify({ body: md }) });
   console.log(r ? `posted proposals to #${BOARD} (fingerprint ${fp})` : `post to #${BOARD} failed`);
 } else if (POST) console.log(`proposals unchanged (fingerprint ${fp}); nothing posted`);
+// An exhausted self-heal goes to the blocker register once per MR head, never every hour.
+if (POST) for (const a of state.selfHeal.filter((x) => x.action === "escalate")) {
+  const key = `Self-heal escalation ${a.ref} on ${a.head ?? "unknown"}`;
+  const seen = await gl(`/issues/${BLOCKERS}/notes?sort=desc&per_page=50`);
+  if (Array.isArray(seen) && !seen.some((n) => typeof n.body === "string" && n.body.startsWith(key)))
+    await gl(`/issues/${BLOCKERS}/notes`, { method: "POST", body: JSON.stringify({ body: `${key} — ${a.reason}. Branch \`${a.branch}\`. Owner of the fix: the lane that opened it; the cloud lane stops retrying.` }) });
+}
 process.exit(failed.length ? 2 : 0);

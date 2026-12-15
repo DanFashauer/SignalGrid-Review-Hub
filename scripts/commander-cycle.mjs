@@ -49,6 +49,7 @@ const openMrs = await gl(`/merge_requests?state=opened&per_page=100`);
 const pipes = await gl(`/pipelines?status=failed&per_page=100`);
 const openIssues = await gl(`/issues?state=opened&per_page=100`);
 const recentMrs = await gl(`/merge_requests?state=all&order_by=updated_at&per_page=100`);
+const closedIssues = await gl(`/issues?state=closed&order_by=updated_at&per_page=100`);
 const board = await gl(`/issues/${BOARD}`);
 const main = await gl(`/repository/branches/${MAINLINE}`);
 
@@ -61,7 +62,7 @@ const state = buildState({
   now, boardIssue: BOARD, blockerIssue: BLOCKERS,
   mainlineHead: main?.commit?.id ?? null, lastMergeAt: main?.commit?.committed_date ?? null,
   objective: objective ? { verdict: objective.verdict, criteria: (objective.criteria ?? []).map((c) => ({ id: c.id, state: c.met === true || c.state === "met" ? "met" : "unmet", source: c.source })) } : null,
-  openMrs: openMrs ?? undefined, openIssues: openIssues ?? [], recentMrs: recentMrs ?? [],
+  openMrs: openMrs ?? undefined, openIssues: openIssues ?? [], closedIssues: closedIssues ?? [], recentMrs: recentMrs ?? [],
   board: parseBoard(board?.description),
 }, classifyDiff);
 state.readFailures = failed;

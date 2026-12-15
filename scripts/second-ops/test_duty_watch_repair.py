@@ -5,22 +5,29 @@ dw = importlib.util.module_from_spec(sp); sp.loader.exec_module(dw)
 calls = []
 dw.send = lambda t, m, p, d: calls.append((m, p, d)) or {'id': 1}
 dw.get = lambda t, p: {'sha': 'new', 'description': 'x\nCloud gate evidence: head old | preflight exit 0\ny', 'head_pipeline': {'id': 3}}
-assert dw.repair_aside('t', '9', 'new', 'cloud evidence missing or stale')
+import tempfile as _tf, pathlib as _pl
+_rep = _pl.Path(_tf.mkdtemp()) / 'repaired.txt'
+dw.REPAIRED = _rep
+def _fresh():
+    _rep.unlink(missing_ok=True)
+_fresh(); assert dw.repair_aside('t', '9', 'new', 'cloud evidence missing or stale')
 assert 'older head removed' in calls[0][2]['description'] and calls[1][1].endswith('/pipelines')
 calls.clear(); dw.get = lambda t, p: {'sha': 'new', 'description': 'Cloud gate evidence: head new', 'head_pipeline': None}
-assert not dw.repair_aside('t', '9', 'new', 'cloud evidence missing or stale') and not calls  # names this head: not stale
+_fresh(); assert not dw.repair_aside('t', '9', 'new', 'cloud evidence missing or stale') and not calls  # names this head: not stale
 dw.get = lambda t, p: {'sha': 'new', 'head_pipeline': None}
-assert dw.repair_aside('t', '9', 'new', 'SKIP merge status ci_must_pass') and calls[-1][1].endswith('/pipelines')
+_fresh(); assert dw.repair_aside('t', '9', 'new', 'SKIP merge status ci_must_pass') and calls[-1][1].endswith('/pipelines')
 calls.clear(); dw.get = lambda t, p: {'sha': 'new', 'head_pipeline': {'id': 4, 'status': 'failed'}}
-assert not dw.repair_aside('t', '9', 'new', 'SKIP merge status ci_must_pass') and not calls  # a failed pipeline is Second's
-assert not dw.repair_aside('t', '9', 'new', 'discussions_not_resolved')
+_fresh(); assert not dw.repair_aside('t', '9', 'new', 'SKIP merge status ci_must_pass') and not calls  # a failed pipeline is Second's
+_fresh(); assert not dw.repair_aside('t', '9', 'new', 'discussions_not_resolved')
 iss = [{'iid': 5, 'description': '## Declared paths\n- `artifacts/signalgrid-desktop/src/a.ts`\n'}]
 calls.clear(); dw.select_executor = lambda items: {5: {'label': 'brain:offload'}}
 assert dw.offload_if_routed('t', iss, '5', 'refused') and calls[0][2]['add_labels'] == 'brain:offload'
 calls.clear(); dw.select_executor = lambda items: {5: {'label': 'hands'}}
 assert not dw.offload_if_routed('t', iss, '5', 'refused') and not calls  # router says not cloud: stays a blocker
 assert not dw.offload_if_routed('t', [{'iid': 5, 'description': 'no paths'}], '5', 'x')
-print('duty_watch repair/offload: 8/8')
+_fresh(); calls.clear(); dw.repair_aside('t', '9', 'new', 'SKIP merge status ci_must_pass')
+n = len(calls); assert not dw.repair_aside('t', '9', 'new', 'SKIP merge status ci_must_pass') and len(calls) == n  # once per head
+print('duty_watch repair/offload: 9/9')
 
 # review-state labels (2026-12-14): every open MR's queue state is mirrored to GitLab for cloud sessions
 import tempfile

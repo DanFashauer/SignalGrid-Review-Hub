@@ -37,3 +37,18 @@ with tempfile.TemporaryDirectory() as d:
     assert calls == [('PUT', '/merge_requests/1', {'add_labels': 'review:queued'}),
                      ('PUT', '/merge_requests/4', {'remove_labels': 'review:queued'})], calls  # !3 unchanged; P2 untouched
 print('review labels: 2/2')
+
+# splitter (2026-12-14): parts must each pass lint, <=2 paths, and there must be at least 2
+ok = lambda p: True
+good = {'title': 'a', 'body': '## Goal\nx\n## Declared paths\n- `src/a.ts`\n- `src/a.test.ts`\n## Acceptance\nnode --test src/a.test.ts\n'}
+three = {'title': 'b', 'body': good['body'].replace('- `src/a.test.ts`', '- `src/a.test.ts`\n- `src/b.ts`')}
+internal = {'title': 'c', 'body': good['body'].replace('x\n', 'ask Bonsai\n')}
+dw.oversize = lambda paths: []
+par = ['src/a.ts', 'src/a.test.ts', 'src/b.ts']
+other = {'title': 'd', 'body': good['body'].replace('src/a.test.ts', 'src/other.ts')}
+assert dw.split_parts_ok([good, good], ok, par)
+assert not dw.split_parts_ok([good], ok, par)            # one part is not a split
+assert not dw.split_parts_ok([good, three], ok, par)     # a part over the file cap
+assert not dw.split_parts_ok([good, internal], ok, par)  # internal wording fails the public-safe lint
+assert not dw.split_parts_ok([good, other], ok, par)     # a part outside the parent's declared files
+print('splitter checks: 5/5')

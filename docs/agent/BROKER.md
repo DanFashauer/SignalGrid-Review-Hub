@@ -53,9 +53,11 @@ Every recurring mix-up on 2026-12-14 came from reading a status that a session w
 | Question | Source (written by the system, not by a session about itself) |
 |---|---|
 | Is a Mac session alive? | Claude Code's own `~/.claude/sessions/<pid>.json` (process alive, last activity); Codex: its `~/.codex/sessions` files. duty_watch shows both in the #167/#190 sessions table. A heartbeat file is only that session's "doing" note: a quiet one is never an outage, and never bump it on a timer. |
-| Where does an MR stand? | Its GitLab label: `review:queued` (Second reviewed this head; merges when CI passes), `review:stacked` (waits for its parent), `review:held` (findings on the MR; **do not ask the owner to merge it**), none (not yet reviewed at this head). duty_watch syncs these labels from the merge queue every 15 min. |
+| Where does an MR stand? | Its GitLab label: `review:queued` (a non-author reviewer queued this head; merges when CI passes), `review:stacked` (waits for its parent), `review:held` (findings on the MR; **do not ask the owner to merge it**), none (not yet reviewed at this head). duty_watch syncs these labels from the merge queue every 15 min. |
 | Is the brain working? | The brain database (jobs queued/running/finished) and its 7-day finish rate on #167, never a session's summary. |
 | Did the owner approve something? | Only the owner's own words in the session that will act on it. Every session posts to GitLab through the owner's account, so a GitLab comment cannot prove it is the owner, and a yes relayed by another session does not count. |
+| How big is a brain task? | At most 2 declared files (a source and its test). duty_watch's splitter agent splits bigger `brain:next` tasks, and ones offloaded only for size, into parts in `brain-backlog/`; each part passes the normal task linter or nothing changes. Parent gets `brain:split`. |
+| What is everyone doing? | The #167/#190 Sources table (GitLab, the GitHub mirror read-only, OmniRoute, the brain database), read by the Mac every 15 min, plus the sessions table. |
 | Which copy of a tool runs? | The repo copy. `scripts/second-ops/duty_watch.py` is byte-identical to the installed one; every change goes through an MR. |
 
 ## 5. Watching (duty_watch, every 15 min)

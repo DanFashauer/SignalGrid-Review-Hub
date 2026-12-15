@@ -364,6 +364,89 @@ def lint_brain_queue(t, issues):
     return out
 
 
+SPLIT_MAX_PATHS = 2  # a source file and its test; brain builds with twice the task text failed twice as often (2026-12-14)
+SPLIT_SYSTEM = (
+    'You split one software task into smaller independent tasks for a small local coding model that can only handle '
+    'one or two files per task. Return ONLY a JSON array of 2-6 objects {"title": str, "body": str}. Each body is '
+    'markdown with exactly these sections: "## Goal" (one or two sentences), "## Declared paths" (a "- `path`" list of at '
+    'most 2 repository files taken from the original task: one source file and optionally its test), and "## Acceptance" '
+    '(one exact shell command that passes only when that part is done). Order the parts so each one passes on its own '
+    'when applied in order. Keep the original wording style; never mention internal tooling, agents, models or people. '
+    'Every part must name, in backticks inside its Goal, at least one file that already exists in the original task, '
+    'for the model to read first. If the task cannot be split without breaking it, return [].')
+
+
+def ask_splitter(issue):
+    """The splitter agent: one cheap Sonnet call, no tools. [] on any failure (the caller then keeps today's route)."""
+    prompt = f"<task>\nTitle: {issue['title']}\n\n{issue.get('description') or ''}\n</task>\nReply with the JSON array only."
+    try:
+        r = subprocess.run([str(HOME / '.local/bin/claude'), '-p', '--model', 'sonnet', '--tools', '', '--strict-mcp-config',
+                            '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence',
+                            '--output-format', 'json', '--system-prompt', SPLIT_SYSTEM],
+                           input=prompt, capture_output=True, text=True, timeout=300)
+        out = json.loads(r.stdout)
+        if out.get('is_error') is not False:
+            return []
+        txt = out.get('result', '')
+        parts = json.loads(txt[txt.find('['):txt.rfind(']') + 1])
+        return [x for x in parts if isinstance(x, dict) and x.get('title') and x.get('body')]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
+def split_parts_ok(parts, exists, parent_paths):
+    """Every part must pass the same linter as any brain task, stay within SPLIT_MAX_PATHS and the read bound, and
+    declare only files the parent declared (the model may not widen the scope; Mac, !264 review)."""
+    if len(parts) < 2:
+        return False
+    allowed = set(parent_paths)
+    return all(not lint_task(x['body'], exists) and 0 < len(declared(x['body'])) <= SPLIT_MAX_PATHS
+               and set(declared(x['body'])) <= allowed and not oversize(declared(x['body'])) for x in parts)
+
+
+SPLIT_TRIED = HOME / 'Public/Projects/SignalGrid/second-tools/split-tried.json'
+
+
+def split_oversize(t, issues):
+    """2026-12-14, owner: everything goes through the brain; make tasks smaller and smaller so they flow. A brain:next
+    task with more than SPLIT_MAX_PATHS declared files is split by the splitter agent into one-file parts, written to
+    brain-backlog/ (the normal intake lints and stages them two at a time). The parent gets brain:split. If the split
+    fails any check, nothing changes and the existing linter/offload route applies."""
+    out = []
+    def exists(p):
+        return subprocess.run(['git', '-C', str(REPO), 'cat-file', '-e', f'origin/SignalGrid_Alpha:{p}'], capture_output=True).returncode == 0
+    for i in issues:
+        labels = set(i.get('labels') or [])
+        paths = declared(i.get('description'))
+        lane = {'brain:next', 'brain:offload'} & labels  # offload only for size: splitting brings it back to the brain
+        if not lane or 'brain:split' in labels or any(l.startswith('claimed') for l in labels) \
+                or len(paths) <= SPLIT_MAX_PATHS or oversize(paths):
+            continue
+        try:  # one model call per issue version: a failed split is not retried until the issue text changes (credits)
+            tried = json.loads(SPLIT_TRIED.read_text())
+        except (OSError, ValueError):
+            tried = {}
+        if tried.get(str(i['iid'])) == i.get('updated_at'):
+            continue
+        if out:  # at most one model call per pass (each can take minutes)
+            break
+        tried[str(i['iid'])] = i.get('updated_at')
+        SPLIT_TRIED.write_text(json.dumps(tried))
+        parts = ask_splitter(i)
+        if not split_parts_ok(parts, exists, paths):
+            out.append(f"split #{i['iid']}: splitter parts failed checks; left on the normal route (not retried until the issue changes)")
+            continue
+        send(t, 'PUT', f"/issues/{i['iid']}", {'remove_labels': ','.join(lane), 'add_labels': 'brain:split'})  # label first: a failed write never re-splits
+        BACKLOG.mkdir(exist_ok=True)
+        for k, x in enumerate(parts, 1):
+            (BACKLOG / f"split-{i['iid']}-{k:02d}.md").write_text(f"# {x['title']} (part {k}/{len(parts)} of #{i['iid']})\n\n{x['body']}\n")
+        send(t, 'POST', f"/issues/{i['iid']}/notes", {'body': f'Split into {len(parts)} smaller tasks (at most {SPLIT_MAX_PATHS} files each), filed in order as they pass the task checks: '
+              + '; '.join(x['title'] for x in parts) + '. Close this when all parts merge.'})
+        i['labels'] = [l for l in labels if l not in lane] + ['brain:split']
+        out.append(f"split #{i['iid']} into {len(parts)} brain tasks")
+    return out
+
+
 def reroute_oversize(t, issues):
     """Brain-queued issues whose declared files exceed the read bound go to the cloud lane before the brain stops on them."""
     out = []
@@ -583,7 +666,7 @@ def blockers(t, mrs, issues):
             idle = (now - datetime.datetime.fromisoformat(since)).total_seconds() / 60
             busy = subprocess.run([str(HOME / 'Public/Projects/SignalGrid/second-tools/brain_busy.sh')], capture_output=True).returncode
             try:  # 2026-12-14: a build queued behind an ingest is waiting, not frozen; frozen = no live build job at all
-                waiting = brain_db().execute("select count(*) from autonomy_jobs where kind='build' and status in ('queued','running')").fetchone()[0]
+                waiting = brain_db().execute("select count(*) from autonomy_jobs where kind='build' and status in ('queued','running') and updated_at > strftime('%Y-%m-%dT%H:%M:%S', 'now', '-2 hours')").fetchone()[0]
             except Exception:
                 waiting = 0
             if idle > 90 and busy == 0 and not waiting:
@@ -879,6 +962,40 @@ def harness_sessions():
     return out
 
 
+OMNI_DB = HOME / 'SignalGrid-Local-AI/brain-state' / 'repository-reconciliation-20261022/autonomous-intake-execution-20261024T190114Z/extensions-install-recovery-1/omniroute-state/storage.sqlite'
+
+
+def activity_sources(t):
+    """2026-12-14 (owner: the project lives on the Mac, so read every system it can see): last activity per source,
+    read-only. Rows: (source, last seen, note). A source that cannot be read says so instead of disappearing."""
+    rows = []
+    try:
+        b = get(t, '/repository/branches/SignalGrid_Alpha')['commit']
+        rows.append(('GitLab mainline', b['committed_date'][:16], b['id'][:8]))
+    except OSError as e:
+        rows.append(('GitLab mainline', '?', f'unreadable: {e}')); b = None
+    try:
+        g = json.loads(subprocess.run(['gh', 'api', 'repos/DanFashauer/SignalGrid-Review-Hub/branches/SignalGrid_Alpha'],
+                                      capture_output=True, text=True, timeout=20).stdout)['commit']
+        lag = '' if b and g['sha'] == b['id'] else ' behind GitLab'
+        rows.append(('GitHub mirror (public)', g['commit']['committer']['date'][:16], g['sha'][:8] + lag))
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+        rows.append(('GitHub mirror (public)', '?', f'unreadable: {type(e).__name__}'))
+    try:  # calls only, never keys: caller label, count, models
+        import sqlite3
+        c = sqlite3.connect(f'file:{OMNI_DB}?mode=ro', uri=True, timeout=3)
+        last, n24 = c.execute("select max(timestamp), sum(timestamp > strftime('%Y-%m-%dT%H:%M:%S', 'now', '-24 hours')) from call_logs").fetchone()
+        rows.append(('OmniRoute', (last or '?')[:16], f'{n24 or 0} calls in 24 h'))
+    except Exception as e:
+        rows.append(('OmniRoute', '?', f'unreadable: {type(e).__name__}'))
+    try:
+        r = brain_db().execute("select max(updated_at) from autonomy_jobs where kind='build' and status='completed'").fetchone()
+        rows.append(('Brain (last finished build)', (r[0] or '?')[:16], ''))
+    except Exception as e:
+        rows.append(('Brain (last finished build)', '?', f'unreadable: {type(e).__name__}'))
+    return rows
+
+
 def ops_visual():
     """Owner 2026-12-13: brain and dashboard show real operations, visually, to every session on any device.
     GitLab renders mermaid in #167, so this draws live counts from the brain DB, queue, lanes and heartbeats."""
@@ -920,7 +1037,12 @@ def ops_visual():
             "```"]
     pie = ["```mermaid", "pie showData title Brain builds, last 24 h",
            f'  "completed" : {c.get("completed", 0)}', f'  "failed" : {c.get("failed", 0)}', f'  "blocked" : {c.get("blocked", 0)}', "```"]
-    rows = ["| Session | Live (Claude Code record) | Doing (its own note) |", "|---|---|---|"]
+    rows = ["| Source | Last activity (UTC) | Note |", "|---|---|---|"]
+    try:
+        rows += [f"| {a} | {b} | {clean(c)} |" for a, b, c in activity_sources(token())]
+    except Exception:
+        pass
+    rows += ["", "| Session | Live (Claude Code record) | Doing (its own note) |", "|---|---|---|"]
     hs, doing = harness_sessions(), {}
     for f in glob.glob(str(HB_DIR / '*.json')):
         try:
@@ -1420,6 +1542,7 @@ def main():
         except OSError as e:
             acts.append(f'finder start failed: {e}')
     acts += [a for a in sync_review_labels(t, mrs) if 'failed' in a]  # label churn is routine; only failures print
+    acts += split_oversize(t, issues)
     acts += lint_brain_queue(t, issues)
     acts += reroute_oversize(t, issues)
     _found = blockers(t, mrs, issues)

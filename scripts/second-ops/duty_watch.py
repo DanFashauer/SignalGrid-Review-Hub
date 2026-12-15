@@ -694,13 +694,23 @@ def blockers(t, mrs, issues):
     if offload and not cloud_mrs and not recent:
         out.append(('cloud lane silent', f'{len(offload)} brain:offload tasks and no open cloud-worker MR (claude/offload-*): check the :07/:37 workers'))
     import datetime, time
+    HS = harness_sessions()
     for hb in sorted(HB_DIR.glob('*.json')):
         a = age_min(hb)
         try:
             _h = json.loads(hb.read_text()); parked = _h.get('parked') or _h.get('state') == 'parked'  # owner closed this session on purpose; restart with claude --resume when needed
             parked = parked or _h.get('writer') == 'duty_watch'  # the repo copy's script file, not a session (2026-12-14)
+            # 2026-12-14: sessions write their heartbeat only on turns they work (a timer bump would fake liveness), so
+            # a quiet gap is real, but jobs they started keep running. A live 'pid N' named in 'doing' is not an outage.
+            parked = parked or any(subprocess.run(['kill', '-0', pid], capture_output=True).returncode == 0
+                                   for pid in re.findall(r'\bpid (\d+)', str(_h.get('doing', ''))))
         except Exception:
             parked = False
+        live = HS.get(_norm(hb.stem))
+        if live is not None and _norm(hb.stem) != 'dutywatch':
+            if not live['alive']:
+                out.append((f'hb {hb.stem}', f"session {live['name']} has stopped (its process is gone; Claude Code record): restart it with claude --resume"))
+            continue  # alive per Claude Code's own record: a quiet heartbeat file is not an outage
         if not parked and a is not None and a > 120:
             out.append((f'hb {hb.stem}', f'session {hb.stem} heartbeat {a/60:.1f} h old: check that session (archived in the Claude app? unarchive it, and ask on its issue before starting a copy)'))
     # MR triage (Mac Local ask, 2026-12-09): idle over 48 h, or failed pipeline untouched over 12 h. Listed, not auto-closed.
@@ -797,6 +807,27 @@ def offload_if_routed(t, issues, iid, error):
     return True
 
 
+def _norm(name):
+    return re.sub(r'[^a-z0-9]', '', str(name).lower())
+
+
+def harness_sessions():
+    """2026-12-14: liveness kept coming from heartbeat files the sessions write about themselves, so a busy session
+    whose file lapsed read as dead (cloud check-in: "Mac silent 19 h") and copies drifted. Claude Code itself keeps
+    ~/.claude/sessions/<pid>.json (name, busy/idle, last activity); the model cannot fake it. {norm name: row}."""
+    out = {}
+    for f in (HOME / '.claude/sessions').glob('*.json'):
+        try:
+            d = json.loads(f.read_text())
+            alive = subprocess.run(['kill', '-0', str(d['pid'])], capture_output=True).returncode == 0
+            mins = (time.time() * 1000 - d.get('updatedAt', 0)) / 60000
+            out[_norm(d.get('name') or d['pid'])] = {'name': d.get('name') or str(d['pid']), 'alive': alive,
+                                                      'status': d.get('status', '?'), 'mins': mins}
+        except (OSError, ValueError, KeyError):
+            pass
+    return out
+
+
 def ops_visual():
     """Owner 2026-12-13: brain and dashboard show real operations, visually, to every session on any device.
     GitLab renders mermaid in #167, so this draws live counts from the brain DB, queue, lanes and heartbeats."""
@@ -838,14 +869,20 @@ def ops_visual():
             "```"]
     pie = ["```mermaid", "pie showData title Brain builds, last 24 h",
            f'  "completed" : {c.get("completed", 0)}', f'  "failed" : {c.get("failed", 0)}', f'  "blocked" : {c.get("blocked", 0)}', "```"]
-    rows = ["| Session | Last heartbeat | Doing |", "|---|---|---|"]
-    for f in sorted(glob.glob(str(HB_DIR / '*.json'))):
+    rows = ["| Session | Live (Claude Code record) | Doing (its own note) |", "|---|---|---|"]
+    hs, doing = harness_sessions(), {}
+    for f in glob.glob(str(HB_DIR / '*.json')):
         try:
-            age = (time.time() - Path(f).stat().st_mtime) / 60
-            d = json.loads(Path(f).read_text())
-            rows.append(f"| {Path(f).stem} | {age:.0f} min ago{' ⚠' if age > 120 else ''} | {clean(d.get('doing') or d.get('state') or '')} |")
+            doing[_norm(Path(f).stem)] = json.loads(Path(f).read_text()).get('doing') or ''
         except (OSError, ValueError):
             pass
+    doing.setdefault('second', doing.get('second', ''))
+    for k, h in sorted(hs.items()):
+        state = f"{h['status']}, active {h['mins']:.0f} min ago" if h['alive'] else 'STOPPED ⚠'
+        rows.append(f"| {clean(h['name'])} | {state} | {clean(doing.get(k, ''))} |")
+    for k, txt in sorted(doing.items()):  # sessions with no local record (Codex, cloud): their note only
+        if k not in hs and k != 'dutywatch':
+            rows.append(f"| {k} | no local record (note only) | {clean(txt)} |")
     try:  # cloud sessions and scheduled workers: seen through their GitLab activity in the last 2 h (2026-12-13)
         since = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
         for m in get(token(), f'/merge_requests?state=opened&updated_after={since}&per_page=50'):

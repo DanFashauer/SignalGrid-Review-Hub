@@ -1,0 +1,194 @@
+// commander-core.mjs — the cloud commander's pure core (owner direction 2026-12-13: "the brain and the
+// dashboard as one commander: it sees everything, finds its own work, learns from what lands", run in the
+// cloud; and, the same day: "No matter what the 🧠 is in control no matter the session or task/job or
+// dashboard."). So this is the brain's EYES, not a second commander: it sees and PROPOSES, the brain
+// (Second) decides and dispatches. Nothing here labels, assigns, merges or starts work; every work item
+// leaves with status "proposed" and a suggestedLane the brain is free to ignore.
+// One cycle turns a SNAPSHOT of GitLab + repo state into ONE picture, a ranked proposal list and the
+// per-lane outcome record. cycle.mjs does the reading and writing; this file has no clock, no network and
+// no randomness, so the same snapshot always yields the same answer.
+//
+// Fail-closed rules (golden rule 2):
+//   - A field the snapshot could not read is reported "unknown", never as zero or healthy.
+//   - A work item whose declared files the classifier marks owner-gated is never offered to an
+//     autonomous lane: it is routed to "owner" with the matched rules, so it stops bouncing between lanes
+//     (the #227 pattern: brain -> cloud:build -> brain:offload -> declined).
+//   - A lane with too few landed outcomes is "unproven", never "trusted" (outcome-ledger's Wilson bound).
+import { ledger, wilsonLower } from "./outcome-ledger.mjs";
+
+// Every live lane label on the board. An issue carrying only a label missing here would count as
+// untriaged and be proposed again (Second review on !249).
+export const LANE_LABELS = ["brain:ready", "brain:next", "brain:offload", "brain:failed", "codex:offload", "cloud:build", "mac-local", "claimed:second", "hands", "needs-breakdown", "triage:held", "idea"];
+
+/**
+ * Why an --out directory is refused, or null when it is fine. The state files must land OUTSIDE the
+ * checkout: the checkout root itself and anything under it are refused (paths compared after resolve).
+ */
+export function outDirRefusal(out, repoRoot, resolvePath) {
+  if (typeof out !== "string" || out === "") return "--out <dir> is required";
+  const abs = resolvePath(out), root = resolvePath(repoRoot);
+  if (abs === root || abs.startsWith(root.endsWith("/") ? root : root + "/")) return "--out must be outside the checkout";
+  return null;
+}
+const HOUR = 3600_000;
+
+/** Lane that produced an MR, from its source branch. Unknown prefixes are "other", never a trusted lane. */
+export function laneOfBranch(branch) {
+  if (typeof branch !== "string") return "other";
+  if (branch.startsWith("brain/")) return "brain";
+  if (branch.startsWith("claude/offload-")) return "cloud-worker";
+  if (branch.startsWith("claude/")) return "cloud";
+  if (branch.startsWith("codex/")) return "codex";
+  if (branch.startsWith("second/")) return "second";
+  return "other";
+}
+
+/** Repo-relative file paths an issue declares, from backticked spans that look like paths. */
+export function declaredPaths(text) {
+  if (typeof text !== "string") return [];
+  const out = new Set();
+  for (const m of text.matchAll(/`([^`\s]+)`/g)) {
+    const p = m[1].replace(/^\.\//, "").replace(/[:#].*$/, "");
+    if (/^[\w.@-]+(\/[\w.@-]+)+$/.test(p) || /^[\w-]+\.(m?[jt]s|json|md|ya?ml|swift|sh)$/.test(p)) out.add(p);
+  }
+  return [...out].sort();
+}
+
+/** True when the work plausibly needs the Mac itself: native code, Mac scripts, macOS signals, Xcode/simulator. */
+export function needsMac(issue, paths) {
+  if (paths.some((p) => /^native\//.test(p) || /^scripts\/mac\//.test(p) || /\.swift$/.test(p) || /macos/i.test(p))) return true;
+  return /\b(xcode|xcodebuild|simulator|simctl|macos|launchd|on the mac|mac-only|keychain)\b/i.test(`${issue.title ?? ""} ${issue.description ?? ""}`);
+}
+
+/**
+ * Outcome rows from MRs: merged = completed, closed without merge = failed. Open MRs are not outcomes.
+ * The kind is the producing lane, so the ledger answers "which lane lands its work".
+ */
+export function outcomeRows(mrs) {
+  const rows = [];
+  for (const mr of mrs ?? []) {
+    const status = mr.state === "merged" ? "completed" : mr.state === "closed" ? "failed" : null;
+    if (status) rows.push({ kind: "mr", provider: laneOfBranch(mr.source_branch), status });
+  }
+  return rows;
+}
+
+/** Per-lane landing record: successes, trials, Wilson lower bound, and a verdict against the bar. */
+export function learn(mrs, bar = 0.8) {
+  const cells = ledger(outcomeRows(mrs));
+  const lanes = [];
+  for (const c of cells.values()) {
+    const lower = wilsonLower(c.successes, c.trials);
+    lanes.push({ lane: c.provider, landed: c.successes, closed: c.trials - c.successes, trials: c.trials, lowerBound: Math.round(lower * 1000) / 1000, verdict: lower >= bar ? "trusted" : "unproven" });
+  }
+  return lanes.sort((a, b) => a.lane.localeCompare(b.lane));
+}
+
+/**
+ * Find work for the brain to decide on. Each item: { source, ref, title, suggestedLane, reason, priority,
+ * status: "proposed", decidedBy: "brain" }. Lower priority number = sooner.
+ * `classify` is check-owner-gated-surfaces' classifyDiff (injected so the core stays pure and testable).
+ */
+export function findWork(snap, classify) {
+  const now = snap.now;
+  const work = [];
+  const age = (t) => (now - Date.parse(t)) / HOUR;
+
+  // 1. Objective criteria the repo itself says are unmet (docs/agent/objective-state.json, DR-056).
+  for (const c of snap.objective?.criteria ?? []) {
+    if (c.state === "unmet") work.push({ source: "objective", ref: c.id, title: `Objective criterion unmet: ${c.id}`, lane: "second", reason: `objective-state verdict ${snap.objective.verdict}; source ${c.source ?? "unknown"}`, priority: 1 });
+  }
+
+  // 2. Open MRs whose pipeline failed and nobody has touched for 12 h: back to the lane that made them.
+  for (const mr of snap.openMrs ?? []) {
+    if (mr.draft) continue;
+    if (mr.pipeline === "failed" && age(mr.updated_at) >= 12) {
+      work.push({ source: "mr-failed", ref: `!${mr.iid}`, title: mr.title, lane: laneOfBranch(mr.source_branch), reason: `pipeline failed, untouched ${Math.floor(age(mr.updated_at))} h`, priority: 2 });
+    }
+  }
+
+  // 3. Lane-labelled issues routed to an autonomous lane whose declared files are owner-gated.
+  //    These are the ones that bounce; route them to the owner once, with the rule that matched.
+  for (const is of snap.openIssues ?? []) {
+    const labels = is.labels ?? [];
+    const autonomous = labels.some((l) => l === "brain:ready" || l === "brain:next" || l === "brain:offload" || l === "codex:offload");
+    if (!autonomous) continue;
+    const paths = declaredPaths(is.description);
+    if (!paths.length) continue;
+    const cls = classify(paths);
+    if (cls.tier !== "autonomous") {
+      const cats = [...new Set(cls.matched.map((m) => m.category))].join(", ");
+      work.push({ source: "misrouted", ref: `#${is.iid}`, title: is.title, lane: "owner", reason: `labelled ${labels.filter((l) => LANE_LABELS.includes(l)).join(", ")} but touches ${cats} (${cls.matched[0].file})`, priority: 3 });
+    }
+  }
+
+  // 3b. Owner, 2026-12-13: the Mac does one job at a time, so its slot is for work that needs the Mac.
+  //     A brain:ready / brain:next issue whose declared files are all autonomous-tier AND none needs the
+  //     Mac is proposed for a small cloud session (brain:offload). No declared paths = unknown: not proposed,
+  //     the brain keeps deciding (an unknown never moves work off the Mac on a guess).
+  for (const is of snap.openIssues ?? []) {
+    const labels = is.labels ?? [];
+    if (!labels.some((l) => l === "brain:ready" || l === "brain:next")) continue;
+    if (labels.includes("brain:offload")) continue;
+    const paths = declaredPaths(is.description);
+    if (!paths.length || needsMac(is, paths)) continue;
+    if (classify(paths).tier !== "autonomous") continue;
+    work.push({ source: "offloadable", ref: `#${is.iid}`, title: is.title, lane: "cloud-worker", reason: `holds the Mac slot (${labels.filter((l) => l.startsWith("brain:")).join(", ")}) but needs no Mac: ${paths.length} autonomous file(s), suggest brain:offload`, priority: 3 });
+  }
+
+  // 4. Open issues with no lane label at all: nobody will ever pick them up.
+  for (const is of snap.openIssues ?? []) {
+    const labels = is.labels ?? [];
+    if (labels.some((l) => LANE_LABELS.includes(l))) continue;
+    if (is.iid === snap.boardIssue || is.iid === snap.blockerIssue) continue;
+    work.push({ source: "untriaged", ref: `#${is.iid}`, title: is.title, lane: "second", reason: `no lane label, open ${Math.floor(age(is.created_at) / 24)} d`, priority: 4 });
+  }
+
+  for (const w of work) { w.suggestedLane = w.lane; delete w.lane; w.status = "proposed"; w.decidedBy = "brain"; }
+  return work.sort((a, b) => a.priority - b.priority || a.ref.localeCompare(b.ref, "en", { numeric: true }));
+}
+
+/** The one picture. Every field the snapshot lacks is "unknown". */
+export function buildState(snap, classify) {
+  const known = (v) => (v === undefined || v === null ? "unknown" : v);
+  const open = snap.openMrs;
+  const byStatus = {};
+  if (Array.isArray(open)) for (const mr of open) byStatus[mr.detailed_merge_status ?? "unknown"] = (byStatus[mr.detailed_merge_status ?? "unknown"] ?? 0) + 1;
+  const work = findWork(snap, classify);
+  return {
+    schemaVersion: 1,
+    at: new Date(snap.now).toISOString(),
+    mainline: { head: known(snap.mainlineHead), lastMerge: known(snap.lastMergeAt) },
+    objective: { verdict: known(snap.objective?.verdict), unmet: (snap.objective?.criteria ?? []).filter((c) => c.state === "unmet").map((c) => c.id) },
+    mergeRequests: Array.isArray(open) ? { open: open.length, byStatus } : "unknown",
+    board: { updated: known(snap.board?.updated), brain: known(snap.board?.brain), blockers: snap.board?.blockers ?? "unknown" },
+    lanes: learn(snap.recentMrs),
+    work,
+    authority: "brain",
+    proposalsBySuggestedLane: work.reduce((acc, w) => ((acc[w.suggestedLane] = (acc[w.suggestedLane] ?? 0) + 1), acc), {}),
+  };
+}
+
+/** Pull the brain line and blocker bullets out of Second's #190 description. */
+export function parseBoard(description) {
+  if (typeof description !== "string") return null;
+  const updated = description.match(/Updated (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)/)?.[1] ?? null;
+  const brain = description.match(/\*\*Brain:\*\*\s*([^\n]+)/)?.[1]?.trim() ?? null;
+  const block = description.split("**Open blockers:**")[1]?.split("(register:")[0] ?? "";
+  const blockers = block.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("- ")).map((l) => l.slice(2));
+  return { updated, brain, blockers };
+}
+
+/** Markdown for the commander's issue note / dashboard card. */
+export function renderMarkdown(state) {
+  const lines = [`**Cloud lane commander → Second (the brain decides; these are proposals only)**`];
+  lines.push(`Picture ${state.at} · mainline ${String(state.mainline.head).slice(0, 8)} · objective ${state.objective.verdict}`);
+  lines.push("", `**Brain:** ${state.board.brain} · board updated ${state.board.updated}`);
+  if (state.mergeRequests !== "unknown") lines.push(`**Open MRs:** ${state.mergeRequests.open} (${Object.entries(state.mergeRequests.byStatus).map(([k, v]) => `${k} ${v}`).join(", ")})`);
+  lines.push("", "**What lands, by lane (recent MRs):**");
+  for (const l of state.lanes) lines.push(`- ${l.lane}: ${l.landed} landed / ${l.trials} (${l.verdict})`);
+  lines.push("", `**Proposed work (${state.work.length}) — brain to accept, re-route or drop:**`);
+  for (const w of state.work.slice(0, 15)) lines.push(`- [suggest ${w.suggestedLane}] ${w.ref} ${w.title} — ${w.reason}`);
+  if (state.work.length > 15) lines.push(`- …and ${state.work.length - 15} more in commander-state.json`);
+  return lines.join("\n");
+}

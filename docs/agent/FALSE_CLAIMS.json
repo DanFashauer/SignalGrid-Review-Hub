@@ -359,6 +359,27 @@
     "exploring orchestration opportunities[^.\\n]{0,40}one-pager",
     "one-pager names[^.\\n]{0,60}MDM/UEM vendors"
    ]
+  },
+  {
+   "id": "signalgrid-has-a-moat",
+   "claimed": "SignalGrid has a three-pillar moat, its defensible ground, and every competitive conversation should anchor on it",
+   "assertedBy": "docs/research/COMPETITIVE_BATTLECARD.md section 2 (\"The three-pillar moat — always anchor here\") and docs/competitive-battlecard.html section 2 (\"The moat — always anchor here\")",
+   "assertedOn": "2026-12-13",
+   "whyItHappened": "The battlecard was written as sales copy and never re-read against docs/PURPOSE.md, whose standing prohibition says no moat is claimed before deployment creates one. The #341 competitive brief (2026-12-13) then found that Imprivata, Jamf with VAULT docks, and LocknCharge already market device custody, so even the 'no competitor fuses these' premise was unverified. The headings were renamed to 'Three hypotheses to test (none verified unique)' in !292; this entry keeps the claim from coming back.",
+   "refutation": {
+    "kind": "file_contains",
+    "file": "docs/PURPOSE.md",
+    "contains": "Standing prohibition: no moat is claimed",
+    "paths": [
+     "docs/PURPOSE.md",
+     "docs/research/COMPETITIVE_BATTLECARD.md",
+     "docs/competitive-battlecard.html"
+    ]
+   },
+   "denials": [
+    "three[- ]pillar moat",
+    "the moat\\s*[—–-]+\\s*always anchor"
+   ]
   }
  ]
 }

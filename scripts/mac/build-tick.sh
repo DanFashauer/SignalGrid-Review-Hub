@@ -438,9 +438,9 @@ reset_clone_meta() {
 # planted hook never runs. Fails (non-zero) if anything at risk could not be saved: the caller then refuses to reset,
 # because losing the work silently is the failure this exists to stop. Nothing at risk: returns 0 and saves nothing.
 salvage_leftovers() {
-  _prev="$(sgit -C "$BUILD_WT" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || _prev=""
+  _prev="$(sgit -C "$BUILD_WT" rev-parse --verify 'HEAD^{commit}')" || _prev=""
   _orphan=0
-  if [ -n "$_prev" ] && [ -z "$(sgit -C "$BUILD_WT" for-each-ref --count=1 --contains "$_prev" 2>/dev/null)" ]; then _orphan=1; fi
+  if [ -n "$_prev" ] && [ -z "$(sgit -C "$BUILD_WT" for-each-ref --count=1 --contains "$_prev")" ]; then _orphan=1; fi
   [ "$PREP_LEFT" = "0" ] && [ "$_orphan" = "0" ] && return 0
   _stamp="${STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
   sgit -C "$BUILD_WT" add -A || return 1
@@ -455,16 +455,16 @@ salvage_leftovers() {
   fi
   SALVAGE_REF="refs/salvage/$_stamp"
   sgit -C "$BUILD_WT" update-ref "$SALVAGE_REF" "$_c" || { SALVAGE_REF=""; return 1; }
-  [ "$(sgit -C "$BUILD_WT" rev-parse -q --verify "$SALVAGE_REF")" = "$_c" ] || { SALVAGE_REF=""; return 1; }
+  [ "$(sgit -C "$BUILD_WT" rev-parse --verify "$SALVAGE_REF")" = "$_c" ] || { SALVAGE_REF=""; return 1; }
   if [ -n "${SALVAGE_DIR:-}" ]; then
     mkdir -p "$SALVAGE_DIR" || return 1
     SALVAGE_PATCH="$SALVAGE_DIR/build-tick-$_stamp.patch"
     sgit -C "$BUILD_WT" log --stat -1 --format='%H%n%s' "$_c" > "$SALVAGE_PATCH" || return 1
     if [ -n "$_prev" ]; then
-      _base="$(sgit -C "$BUILD_WT" merge-base "$_prev" "refs/remotes/origin/SignalGrid_Alpha" 2>/dev/null)" || _base="$_prev"
+      _base="$(sgit -C "$BUILD_WT" merge-base "$_prev" "refs/remotes/origin/SignalGrid_Alpha")" || _base="$_prev"
       sgit -C "$BUILD_WT" diff --binary "$_base" "$_c" >> "$SALVAGE_PATCH" || return 1
     else
-      sgit -C "$BUILD_WT" diff --binary --root "$_c" >> "$SALVAGE_PATCH" 2>/dev/null || sgit -C "$BUILD_WT" show --binary --format= "$_c" >> "$SALVAGE_PATCH" || return 1
+      sgit -C "$BUILD_WT" show --binary --format= "$_c" >> "$SALVAGE_PATCH" || return 1
     fi
   fi
   return 0

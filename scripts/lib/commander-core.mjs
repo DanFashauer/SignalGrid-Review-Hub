@@ -323,3 +323,58 @@ export function renderSelfHeal(actions) {
   return ["", `**Self-healing CI (${actions.length} red MR${actions.length > 1 ? "s" : ""}, max ${SELF_HEAL_MAX} fix attempts, then escalate):**`,
     ...actions.map((a) => `- ${a.action.toUpperCase()} ${a.ref} \`${a.branch}\` — ${a.reason}`)];
 }
+
+// ── Work streams (owner 2026-12-16: "each session needs to have a work stream for each session no matter
+// what … the 🧠 run everything period") ──
+// Every lane gets a ladder of rungs. Its stream is the oldest open, unclaimed issue on the first rung that
+// has one; a lane falls through to the next rung only when the one above is empty. One issue goes to one
+// lane only (the lane listed first wins it), so two lanes never build the same thing. These are still
+// proposals: the brain dispatches. An issue with an open MR naming it is taken already; an issue whose
+// labels say held or failed is never streamed.
+export const STREAM_STALE_MS = 12 * HOUR;
+export const STREAMS = [
+  { lane: "brain", rungs: [{ label: "brain:next" }, { label: "brain:ready" }] },
+  { lane: "mac", rungs: [{ label: "hands" }] },
+  { lane: "codex", rungs: [{ label: "codex:offload" }] },
+  { lane: "cloud-worker", rungs: [{ label: "brain:offload" }, { label: "codex:offload", staleOnly: true, skip: ["product", "owner:approved"] }, { label: "needs-breakdown", mode: "breakdown" }] },
+];
+const NEVER_STREAM = new Set(["triage:held", "brain:failed", "claimed:second"]);
+
+/** Pure: each lane's next item. openIssues/openMrs may be null (unread): every lane then reads "unknown". */
+export function workStreams(openIssues, openMrs, now, streams = STREAMS) {
+  if (!Array.isArray(openIssues) || !Array.isArray(openMrs)) return streams.map((s) => ({ lane: s.lane, state: "unknown", reason: "board unread; unknown is never idle" }));
+  const taken = new Set();
+  for (const mr of openMrs) {
+    const n = issueOfBranch(mr.source_branch);
+    if (n !== null) taken.add(n);
+    for (const m of String(mr.title ?? "").matchAll(/#(\d+)/g)) taken.add(Number(m[1]));
+  }
+  const given = new Set();
+  const byAge = [...openIssues].sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")) || a.iid - b.iid);
+  const out = [];
+  // Dedicated owners first, so a fallback rung only takes what its owner is not on.
+  const order = [...streams].sort((a, b) => (a.rungs.some((r) => r.staleOnly || r.mode) ? 1 : 0) - (b.rungs.some((r) => r.staleOnly || r.mode) ? 1 : 0));
+  for (const s of order) {
+    let pick = null;
+    for (const [i, r] of s.rungs.entries()) {
+      const hit = byAge.find((iss) => {
+        const labels = iss.labels ?? [];
+        if (!labels.includes(r.label) || given.has(iss.iid) || taken.has(iss.iid)) return false;
+        if (labels.some((l) => NEVER_STREAM.has(l)) || labels.some((l) => (r.skip ?? []).includes(l))) return false;
+        if (r.staleOnly) { const t = Date.parse(iss.updated_at); if (!Number.isFinite(t) || now - t < STREAM_STALE_MS) return false; }
+        return true;
+      });
+      if (hit) { pick = { rung: i + 1, label: r.label, mode: r.mode ?? "build", issue: hit }; break; }
+    }
+    if (pick) { given.add(pick.issue.iid); out.push({ lane: s.lane, state: "next", rung: pick.rung, label: pick.label, mode: pick.mode, ref: `#${pick.issue.iid}`, title: pick.issue.title ?? "" }); }
+    else out.push({ lane: s.lane, state: "empty", reason: `no unclaimed item on ${s.rungs.map((r) => r.label).join(" → ")}` });
+  }
+  return streams.map((s) => out.find((o) => o.lane === s.lane));
+}
+
+/** Markdown lines for the work-stream section. */
+export function renderStreams(rows) {
+  if (!rows?.length) return [];
+  return ["", "**Work streams (every lane's next item; the brain dispatches):**",
+    ...rows.map((r) => r.state === "next" ? `- ${r.lane}: ${r.ref} ${r.title} (rung ${r.rung}, \`${r.label}\`${r.mode === "breakdown" ? ", break down" : ""})` : `- ${r.lane}: ${r.state.toUpperCase()} — ${r.reason}`)];
+}

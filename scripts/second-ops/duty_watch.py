@@ -650,6 +650,25 @@ def objective_state(t, mrs):
     return acts
 
 
+def mainline_tip(t):
+    """The mainline tip sha, or None when it cannot be read (then nothing is called stale: unknown never hides a red)."""
+    try:
+        return str(get(t, '/repository/branches/SignalGrid_Alpha')['commit']['id'])
+    except Exception:
+        return None
+
+
+def preflight_view(pf, tip):
+    """(board text, stale) for a preflight-watch result. Stale = it is for a sha that is no longer the tip. Pure: tested."""
+    sha = str(pf.get('sha') or '')
+    stale = bool(tip) and bool(sha) and not str(tip).startswith(sha) and not sha.startswith(str(tip))
+    if 'ok' in pf and pf['ok'] is None:
+        res = 'INCONCLUSIVE'
+    else:
+        res = 'GREEN' if pf.get('ok') else 'RED at ' + str(pf.get('failed_step'))[:60]
+    return (f"{sha[:8]} {res}" + (f" (stale: the tip is {str(tip)[:8]}, not yet re-run)" if stale else ''), stale)
+
+
 def blockers(t, mrs, issues):
     """[(key, text)] for each live blocker. Pure over its inputs except file ages (thresholds are the ceilings)."""
     import time
@@ -693,7 +712,13 @@ def blockers(t, mrs, issues):
     try:
         _pf = json.loads((CO / 'preflight-watch/status.json').read_text())
         if _pf.get('ok') is False:
-            out.append(('mainline red', f"mainline preflight RED at {str(_pf.get('sha'))[:8]}: {str(_pf.get('failed_step'))[:90]} (finished {_pf.get('finished')}); claim it on #70 (owner Second routes)"))
+            # 2026-12-16: a RED for 1d3488cc sat on the board 7 h after mainline had moved past it 5 times (the fix landed
+            # in between). A result for a sha that is no longer the tip says nothing about the tip: say so, never as current.
+            _view, _stale = preflight_view(_pf, mainline_tip(t))
+            if _stale:
+                out.append(('mainline red', f"mainline preflight result is STALE: {_view}; the tip is untested until preflight_watch re-runs it (due within 1 h of the red result; owner Second)"))
+            else:
+                out.append(('mainline red', f"mainline preflight RED at {str(_pf.get('sha'))[:8]}: {str(_pf.get('failed_step'))[:90]} (finished {_pf.get('finished')}); claim it on #70 (owner Second routes)"))
     except (OSError, ValueError):
         pass
     # 2026-12-13 audit gap 1: brain:next sat at 0 for days (staging held, nothing flagged), so the brain built nothing.
@@ -1387,7 +1412,7 @@ def live_status(t, found, now):
     rows.append(brain_evals(brain_jobs())[0])  # the success BLOCKER stays the 7-day one in blockers()
     try:
         pf = json.loads((CO / 'preflight-watch/status.json').read_text())
-        rows.append(f"**Mainline preflight:** {pf['sha'][:8]} {'GREEN' if pf.get('ok') else 'RED at ' + str(pf.get('failed_step'))[:60]} · {pf.get('finished','?')[:16]}Z")
+        rows.append(f"**Mainline preflight:** {preflight_view(pf, mainline_tip(t))[0]} · {pf.get('finished','?')[:16]}Z")
     except (OSError, ValueError, KeyError):
         pass
     try:

@@ -25,6 +25,7 @@ RERUN_AFTER = 24 * 3600
 MIN_GAP = 8 * 3600   # a quick preflight takes ~42 min here and holds the Mac; at most 3 runs a day
 TIMEOUT = 120 * 60   # 42 min alone; a CI job sharing the Mac pushed one past 75 min (2026-12-07)
 RETRY_INCONCLUSIVE = 2 * 3600
+RED_GAP = 1 * 3600   # a RED for an old head must not stand on the board for MIN_GAP after mainline moved (2026-12-16: 7 h)
 ME = 'preflight-watch'
 
 
@@ -88,6 +89,8 @@ def decide(prev, sha, t):
     age = t - prev.get('epoch', 0)
     if 'ok' in prev and prev['ok'] is None:  # inconclusive (timed out): try again sooner, it says nothing about mainline
         return age >= RETRY_INCONCLUSIVE
+    if prev.get('ok') is False and prev.get('sha') != sha:  # mainline moved past a red result: check the new tip soon
+        return age >= RED_GAP
     return age >= RERUN_AFTER or (prev.get('sha') != sha and age >= MIN_GAP)
 
 

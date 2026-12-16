@@ -2402,6 +2402,39 @@ sg_tick_guard_cleanup`);
     r = bash(`${sg}\n${fn}\nREPO_ROOT=${q(main)} BUILD_WT=${q(bw)} ORIGIN_URL=${q(origin)} MAINLINE_SHA=${q(sha2)} NOHOOKS=${q(nohooks)} NOGRAFTS=${q(nograft)} STAMP=salvage-test2 SALVAGE_DIR=${q(join(salvageDir + ".blocker", "x"))}\nprepare_clone`);
     ok("B-1 ...fails CLOSED: when the leftovers cannot be saved, prepare_clone fails and the unsaved file is left where it was",
       r.status !== 0 && readFileSync(join(bw, "a.txt"), "utf8") === "unsaved\n", `${r.status} ${readFileSync(join(bw, "a.txt"), "utf8")}`);
+    // Mac lane safety review of !294 (second round)
+    const calls2 = join(dir, "git-calls2.txt");
+    const failHead = `git() { case " $* " in *" rev-parse --verify HEAD^{commit} "*) return 128;; *" checkout "*|*" clean "*|*" add "*|*" update-ref "*) echo "$*" >> ${q(calls2)};; esac; command git "$@"; }`;
+    r = bash(`${sg}\n${fn}\n${failHead}\nREPO_ROOT=${q(main)} BUILD_WT=${q(bw)} ORIGIN_URL=${q(origin)} MAINLINE_SHA=${q(sha2)} NOHOOKS=${q(nohooks)} NOGRAFTS=${q(nograft)} STAMP=head-fail SALVAGE_DIR=${q(salvageDir)}\nprepare_clone`);
+    ok("B-1 ...fails CLOSED when the clone's HEAD cannot be read: non-zero, no checkout, clean, add or update-ref",
+      r.status !== 0 && !existsSync(calls2) && readFileSync(join(bw, "a.txt"), "utf8") === "unsaved\n", `${r.status} ${existsSync(calls2) ? readFileSync(calls2, "utf8") : "no calls"}`);
+    const refBefore = G(bw, "rev-parse", "refs/salvage/staged");
+    r = prep(sha2, bw, "staged");
+    ok("B-1 ...salvage refs are create-only: a repeated stamp fails and the earlier evidence is untouched",
+      r.status !== 0 && G(bw, "rev-parse", "refs/salvage/staged") === refBefore && readFileSync(join(bw, "a.txt"), "utf8") === "unsaved\n", `${r.status}`);
+    const legacy2 = join(dir, "legacy2.build");
+    G(main, "worktree", "add", "-q", "--detach", legacy2, sha1);
+    writeFileSync(join(legacy2, "work.txt"), "legacy work\n");
+    r = prep(sha2, legacy2, "legacy-dirty");
+    ok("B-1 ...a legacy build area that still holds uncommitted work is HELD: non-zero, not removed, still registered, the file intact",
+      r.status !== 0 && readFileSync(join(legacy2, "work.txt"), "utf8") === "legacy work\n" && G(main, "worktree", "list", "--porcelain").includes(legacy2), `${r.status} ${r.stdout}`);
+    // an ignored local file that the pinned sha starts tracking: checkout -f would overwrite it
+    const ign = join(dir, "ign.build");
+    writeFileSync(join(main, ".gitignore"), "gen.txt\n");
+    G(main, "add", ".gitignore"); G(main, "commit", "-q", "-m", "ignore gen"); G(main, "push", "-q", "origin", "SignalGrid_Alpha");
+    const sha3 = G(main, "rev-parse", "HEAD");
+    writeFileSync(join(main, ".gitignore"), "");
+    writeFileSync(join(main, "gen.txt"), "tracked\n");
+    G(main, "add", "-f", ".gitignore", "gen.txt"); G(main, "commit", "-q", "-m", "track gen"); G(main, "push", "-q", "origin", "SignalGrid_Alpha");
+    const sha4 = G(main, "rev-parse", "HEAD");
+    r = prep(sha3, ign, "ign1");
+    writeFileSync(join(ign, "gen.txt"), "local\n");
+    r = prep(sha4, ign, "ign2");
+    ok("B-1 ...holds when the pinned sha tracks a path that is an IGNORED local file here: non-zero, the local file intact",
+      r.status !== 0 && readFileSync(join(ign, "gen.txt"), "utf8") === "local\n", `${r.status} ${readFileSync(join(ign, "gen.txt"), "utf8")}`);
+    rmSync(join(ign, "gen.txt"));
+    r = prep(sha4, ign, "ign3");
+    ok("B-1 ...and proceeds once that path is gone", r.status === 0 && readFileSync(join(ign, "gen.txt"), "utf8") === "tracked\n", `${r.status} ${r.stderr}`);
   });
 
   // ── R-1: the exports neutralise a planted replace ref AND a planted graft ──

@@ -442,7 +442,8 @@ reset_clone_meta() {
 # planted hook never runs. Fails (non-zero) if anything at risk could not be saved: the caller then refuses to reset,
 # because losing the work silently is the failure this exists to stop. Nothing at risk: returns 0 and saves nothing.
 salvage_leftovers() {
-  _prev="$(sgit -C "$BUILD_WT" rev-parse --verify 'HEAD^{commit}')" || _prev=""
+  # an unreadable HEAD in an existing clone is a refusal, never "no commit to keep"
+  _prev="$(sgit -C "$BUILD_WT" rev-parse --verify 'HEAD^{commit}')" || { echo "the build clone's HEAD cannot be read; nothing reset"; return 1; }
   _orphan=0
   if [ -n "$_prev" ] && ! sgit -C "$BUILD_WT" merge-base --is-ancestor "$_prev" "$MAINLINE_SHA" \
     && [ -z "$(sgit -C "$BUILD_WT" for-each-ref --count=1 --contains "$_prev")" ]; then _orphan=1; fi
@@ -471,7 +472,8 @@ salvage_leftovers() {
   _c="$(\
     GIT_AUTHOR_NAME=build-tick GIT_AUTHOR_EMAIL=build-tick@localhost GIT_COMMITTER_NAME=build-tick GIT_COMMITTER_EMAIL=build-tick@localhost sgit -C "$BUILD_WT" commit-tree "$_tree" ${_base_c:+-p "$_base_c"} -m "$_msg")" || return 1
   SALVAGE_REF="refs/salvage/$_stamp"
-  sgit -C "$BUILD_WT" update-ref "$SALVAGE_REF" "$_c" || { SALVAGE_REF=""; return 1; }
+  # create-only (old value all zeros): a repeated stamp can never overwrite earlier evidence
+  sgit -C "$BUILD_WT" update-ref "$SALVAGE_REF" "$_c" 0000000000000000000000000000000000000000 || { SALVAGE_REF=""; return 1; }
   [ "$(sgit -C "$BUILD_WT" rev-parse --verify "$SALVAGE_REF")" = "$_c" ] || { SALVAGE_REF=""; return 1; }
   if [ -n "${SALVAGE_DIR:-}" ]; then
     mkdir -p "$SALVAGE_DIR" || return 1
@@ -500,6 +502,13 @@ salvage_leftovers() {
 prepare_clone() {
   git -C "$REPO_ROOT" worktree prune
   if [ -e "$BUILD_WT" ] && [ ! -d "$BUILD_WT/.git" ]; then
+    # a legacy linked worktree still holding a run's work is HELD for recovery, never force-removed (Mac lane, !294)
+    if [ -f "$BUILD_WT/.git" ]; then
+      _lstatus="$(sgit -C "$BUILD_WT" status --porcelain --untracked-files=all)" \
+        || { echo "the legacy build area $BUILD_WT cannot be read; held for recovery, not removed"; return 1; }
+      [ -z "$_lstatus" ] \
+        || { echo "the legacy build area $BUILD_WT holds uncommitted work; held for recovery, not removed"; return 1; }
+    fi
     git -C "$REPO_ROOT" worktree remove --force "$BUILD_WT" || return 1
   fi
   _fresh=0
@@ -519,6 +528,23 @@ prepare_clone() {
     _status="$(sgit -C "$BUILD_WT" status --porcelain --untracked-files=all)" || return 1
     PREP_LEFT="$(printf '%s' "$_status" | grep -c .)" || PREP_LEFT=0
     salvage_leftovers || return 1
+    # an IGNORED local path is not saved above, and checkout -f overwrites it when the pinned sha tracks the same path
+    # (even with --no-overwrite-ignore): hold on a collision or on an inventory that cannot be read (Mac lane, !294)
+    _ignf="$BUILD_WT/.git/salvage-ignored.$$"
+    sgit -C "$BUILD_WT" ls-files --others --ignored --exclude-standard --directory > "$_ignf" || { rm -f "$_ignf"; return 1; }
+    if [ -s "$_ignf" ]; then
+      _inc="$(sgit -C "$BUILD_WT" ls-tree -r --name-only "$MAINLINE_SHA")" || { rm -f "$_ignf"; return 1; }
+      _hit="$(printf '%s\n' "$_inc" | awk 'NR==FNR { if ($0 != "") a[++n] = $0; next }
+        { for (i = 1; i <= n; i++) { p = a[i]
+            if (substr(p, length(p)) == "/") { if (index($0, p) == 1) { print; exit } }
+            else if ($0 == p || index($0, p "/") == 1) { print; exit } } }' "$_ignf" -)" || { rm -f "$_ignf"; return 1; }
+      if [ -n "$_hit" ]; then
+        rm -f "$_ignf"
+        echo "the pinned sha tracks $_hit, an ignored local path in $BUILD_WT that checkout would overwrite; held, nothing reset"
+        return 1
+      fi
+    fi
+    rm -f "$_ignf" || return 1
   fi
   sgit -C "$BUILD_WT" checkout -q -f --detach "$MAINLINE_SHA" || return 1
   sgit -C "$BUILD_WT" clean -fdq || return 1

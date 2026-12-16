@@ -8,7 +8,7 @@
 //   node scripts/check-reviewed-tooling.mjs --base <ref> --head <ref>   # exit 0 eligible, 1 not, 64 usage
 //   node scripts/check-reviewed-tooling.mjs --self-test
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "./lib/is-main.mjs";
 import { classifyDiff } from "./check-owner-gated-surfaces.mjs";
 
 // Item 1: the only classifier rules a qualifying path may match (and only under scripts/).
@@ -130,7 +130,7 @@ function selfTest() {
   console.log("check-reviewed-tooling self-test: 19/19 cases pass");
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMainModule(process.argv[1], import.meta.url)) {
   const args = process.argv.slice(2);
   if (args.includes("--self-test")) { selfTest(); process.exit(0); }
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };

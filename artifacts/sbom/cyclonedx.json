@@ -9707,6 +9707,12 @@
             "id": "MIT"
           }
         }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "installed manifest read on linux-arm64 (the CI VM, where these binaries install since !269 kept the linux-arm64-gnu toolchain), taken from the committed artifacts/sbom/cyclonedx.json; recorded 2026-12-16 so darwin regeneration stays platform-independent (#376)"
+        }
       ]
     },
     {
@@ -11053,6 +11059,12 @@
             "id": "MIT"
           }
         }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "installed manifest read on linux-arm64 (the CI VM, where these binaries install since !269 kept the linux-arm64-gnu toolchain), taken from the committed artifacts/sbom/cyclonedx.json; recorded 2026-12-16 so darwin regeneration stays platform-independent (#376)"
+        }
       ]
     },
     {
@@ -11832,6 +11844,12 @@
           "license": {
             "id": "MIT"
           }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "installed manifest read on linux-arm64 (the CI VM, where these binaries install since !269 kept the linux-arm64-gnu toolchain), taken from the committed artifacts/sbom/cyclonedx.json; recorded 2026-12-16 so darwin regeneration stays platform-independent (#376)"
         }
       ]
     },
@@ -16427,6 +16445,12 @@
           "license": {
             "id": "MPL-2.0"
           }
+        }
+      ],
+      "properties": [
+        {
+          "name": "signalgrid:licence-basis",
+          "value": "installed manifest read on linux-arm64 (the CI VM, where these binaries install since !269 kept the linux-arm64-gnu toolchain), taken from the committed artifacts/sbom/cyclonedx.json; recorded 2026-12-16 so darwin regeneration stays platform-independent (#376)"
         }
       ]
     },

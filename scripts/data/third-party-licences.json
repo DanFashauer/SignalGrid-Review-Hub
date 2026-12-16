@@ -1888,6 +1888,22 @@
     "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.5": {
       "licence": "MIT",
       "basis": "registry.npmjs.org manifest for @tailwindcss/oxide-linux-x64-gnu@4.3.5 (registry license -> MIT), recorded 2026-12-12: the generator reads it from node_modules only on linux-x64, so on macOS the SBOM dropped its licence and the committed-in-sync check failed (#294)"
+    },
+    "pkg:npm/%40esbuild/linux-arm64@0.28.2": {
+      "licence": "MIT",
+      "basis": "installed manifest read on linux-arm64 (the CI VM, where these binaries install since !269 kept the linux-arm64-gnu toolchain), taken from the committed artifacts/sbom/cyclonedx.json; recorded 2026-12-16 so darwin regeneration stays platform-independent (#376)"
+    },
+    "pkg:npm/%40rolldown/binding-linux-arm64-gnu@1.2.16": {
+      "licence": "MIT",
+      "basis": "installed manifest read on linux-arm64 (the CI VM, where these binaries install since !269 kept the linux-arm64-gnu toolchain), taken from the committed artifacts/sbom/cyclonedx.json; recorded 2026-12-16 so darwin regeneration stays platform-independent (#376)"
+    },
+    "pkg:npm/%40tailwindcss/oxide-linux-arm64-gnu@4.3.5": {
+      "licence": "MIT",
+      "basis": "installed manifest read on linux-arm64 (the CI VM, where these binaries install since !269 kept the linux-arm64-gnu toolchain), taken from the committed artifacts/sbom/cyclonedx.json; recorded 2026-12-16 so darwin regeneration stays platform-independent (#376)"
+    },
+    "pkg:npm/lightningcss-linux-arm64-gnu@1.33.0": {
+      "licence": "MPL-2.0",
+      "basis": "installed manifest read on linux-arm64 (the CI VM, where these binaries install since !269 kept the linux-arm64-gnu toolchain), taken from the committed artifacts/sbom/cyclonedx.json; recorded 2026-12-16 so darwin regeneration stays platform-independent (#376)"
     }
   }
 }

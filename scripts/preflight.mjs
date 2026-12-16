@@ -259,7 +259,6 @@ const STEPS = [
   { name: "Stamp-citation self-test (the gate can actually fail)", cmd: ["node", "scripts/check-stamp-citations.mjs", "--self-test"] },
   { name: "Cited commands (a command a document promises must still exist)", cmd: ["node", "scripts/check-cited-commands.mjs"] },
   { name: "Cited-command self-test (the gate can actually fail)", cmd: ["node", "scripts/check-cited-commands.mjs", "--self-test"] },
-  { name: "Reviewed-tooling self-test (DR-076: the no-weakening check can actually fail)", cmd: ["node", "scripts/check-reviewed-tooling.mjs", "--self-test"] },
   // The `path (N)` line counts in the build plan's tier lists: measured once,
   // quoted forever — 20 of 29 were wrong on 2026-09-05, three by 100+ lines.
   { name: "Doc line-count self-test (a planted drift must fail; the real tree must be clean)", cmd: ["node", "scripts/check-doc-line-counts.mjs", "--self-test"] },
@@ -287,6 +286,7 @@ const STEPS = [
   // rule (a read-only brief boots no server) and, at the root, by oidc.test.mjs moving off
   // its fixed ports (docs/BUILD_BACKLOG.md, DR-060 section). Never fails.
   { name: "Reap orphaned api-servers under this tree (ppid 1 only; live runs are left)", cmd: ["bash", "scripts/mac/free-test-port.sh"], env: { GITHUB_WORKSPACE: repo, FREE_TEST_PORT_ORPHANS_ONLY: "1" } },
+  { name: "Reviewed-tooling self-test (DR-076: the no-weakening check can actually fail)", cmd: ["node", "scripts/check-reviewed-tooling.mjs", "--self-test"] },
   // Before build work: this is the first thing CI installs and the cheapest way to be told
   // this push cannot even install. It was missing, and that omission let preflight
   // print "Safe to push" over a lockfile that did not match its manifests — CI then

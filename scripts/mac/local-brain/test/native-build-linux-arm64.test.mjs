@@ -5,29 +5,25 @@ import {resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {nativeBuildExclusion} from '../../../lib/platform-native-build.mjs';
 
-// Issue #301: the committed pnpm-workspace.yaml strips linux-arm64 as
-// `lightningcss-linux-arm64-gnu`, `@rollup/rollup-linux-arm64-gnu`, ... but the
-// probe built the bare `-linux-arm64` name, so only `@esbuild/linux-arm64` matched.
+// Issue #301 matched the probe to the override names. Since 2026-12-15 (owner: "Intel (amd64) is no more it's all
+// silicon based now", !269) the linux-arm64-gnu build tools are kept so CI runs in native arm64 Linux VMs: nothing is
+// stripped for linux-arm64, and the probe must say so (a stale exclusion would skip the build there).
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const workspace = readFileSync(resolve(repo, 'pnpm-workspace.yaml'), 'utf8');
 const nowhere = resolve(repo, 'scripts/mac/local-brain/test/__no_such_root__');
+const kept = [
+  '@rolldown/binding-linux-arm64-gnu',
+  '@esbuild/linux-arm64',
+  'lightningcss-linux-arm64-gnu',
+  '@tailwindcss/oxide-linux-arm64-gnu',
+];
 
-test('linux-arm64 exclusion lists every stripped native family, matched to the override names', () => {
-  const r = nativeBuildExclusion(repo, {platform: 'linux', arch: 'arm64'});
-  assert.equal(r.excluded, true);
-  assert.equal(r.target, 'linux-arm64');
-  const expected = [
-    '@rollup/rollup-linux-arm64-gnu',
-    '@rolldown/binding-linux-arm64-gnu',
-    '@esbuild/linux-arm64',
-    'lightningcss-linux-arm64-gnu',
-    '@tailwindcss/oxide-linux-arm64-gnu',
-  ];
-  for (const name of expected) {
-    assert.match(workspace, new RegExp(`>${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}": "-"`), `override exists: ${name}`);
+test('linux-arm64 keeps its gnu build tools: no override strips them, the build is mandatory', () => {
+  for (const name of kept) {
+    assert.doesNotMatch(workspace, new RegExp(`>${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}": ['"]-['"]`), `not stripped: ${name}`);
   }
-  // rollup may be waived by a lockfile without rollup; the other four must be present.
-  for (const name of expected.slice(1)) assert.ok(r.packages.includes(name), `${name} reported`);
+  assert.deepEqual(nativeBuildExclusion(repo, {platform: 'linux', arch: 'arm64'}),
+    {excluded: false, target: 'linux-arm64', packages: [], reason: null});
 });
 
 test('linux-x64 stays unchanged: nothing is stripped, the build is mandatory', () => {

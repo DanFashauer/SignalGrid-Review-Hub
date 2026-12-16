@@ -429,39 +429,62 @@ reset_clone_meta() {
 }
 
 # A stuck or dead run's work, kept before the reset below destroys it (owner 2026-12-16: the stuck-stream handoff must
-# preserve uncommitted work). Two things are at risk: uncommitted paths (checkout -f and clean -fdq remove them) and a
-# commit the dead run made but never pushed (the detach to the new sha leaves it unreachable). Both go into ONE commit,
-# parented on the dead run's HEAD, under refs/salvage/<stamp> in this clone; refs/salvage/* is never touched by
-# reset_clone_meta, checkout or clean, and a ref keeps the objects from gc. When SALVAGE_DIR is set the same change is
-# also written there as a binary patch, so a person or another lane can carry it without this clone.
+# preserve uncommitted work). Three things are at risk: the STAGED state (bytes added to the index, possibly overwritten in
+# the tree since), uncommitted paths (checkout -f and clean -fdq remove them), and a commit the dead run made but never
+# pushed (the detach to the new sha leaves it unreachable). They go into a chain under refs/salvage/<stamp> in this clone:
+# the dead run's HEAD <- the staged tree (only when it differs from HEAD) <- the whole working tree. refs/salvage/* is never
+# touched by reset_clone_meta, checkout or clean, and a ref keeps the objects from gc. When SALVAGE_DIR is set the same work
+# is also written there as a binary patch, so a person or another lane can carry it without this clone.
+# The real index is never written: both trees are built in a throwaway index under .git. A HEAD counts as unpushed only
+# when it is neither an ancestor of the pinned mainline (already fetched by the caller) nor contained by a ref (a pushed
+# run's head is recorded under refs/tick/pushed/ by push_branch), so an ordinary clean run saves nothing.
 # Runs after reset_clone_meta, so a planted info/exclude cannot hide a path from `add -A`, and only through sgit, so a
 # planted hook never runs. Fails (non-zero) if anything at risk could not be saved: the caller then refuses to reset,
 # because losing the work silently is the failure this exists to stop. Nothing at risk: returns 0 and saves nothing.
 salvage_leftovers() {
   _prev="$(sgit -C "$BUILD_WT" rev-parse --verify 'HEAD^{commit}')" || _prev=""
   _orphan=0
-  if [ -n "$_prev" ] && [ -z "$(sgit -C "$BUILD_WT" for-each-ref --count=1 --contains "$_prev")" ]; then _orphan=1; fi
+  if [ -n "$_prev" ] && ! sgit -C "$BUILD_WT" merge-base --is-ancestor "$_prev" "$MAINLINE_SHA" \
+    && [ -z "$(sgit -C "$BUILD_WT" for-each-ref --count=1 --contains "$_prev")" ]; then _orphan=1; fi
   [ "$PREP_LEFT" = "0" ] && [ "$_orphan" = "0" ] && return 0
   _stamp="${STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
-  sgit -C "$BUILD_WT" add -A || return 1
-  _tree="$(sgit -C "$BUILD_WT" write-tree)" || return 1
-  _msg="salvage: build-tick $_stamp kept $PREP_LEFT uncommitted path(s) and the unpushed HEAD ${_prev:-none} of an earlier run"
-  if [ -n "$_prev" ]; then
-    _c="$(GIT_AUTHOR_NAME=build-tick GIT_AUTHOR_EMAIL=build-tick@localhost GIT_COMMITTER_NAME=build-tick GIT_COMMITTER_EMAIL=build-tick@localhost \
-      sgit -C "$BUILD_WT" commit-tree "$_tree" -p "$_prev" -m "$_msg")" || return 1
-  else
-    _c="$(GIT_AUTHOR_NAME=build-tick GIT_AUTHOR_EMAIL=build-tick@localhost GIT_COMMITTER_NAME=build-tick GIT_COMMITTER_EMAIL=build-tick@localhost \
-      sgit -C "$BUILD_WT" commit-tree "$_tree" -m "$_msg")" || return 1
+  _idx="$BUILD_WT/.git/salvage-index.$$"
+  rm -f "$_idx" || return 1
+  if [ -f "$BUILD_WT/.git/index" ]; then cp "$BUILD_WT/.git/index" "$_idx" || return 1; fi
+  _base_c="$_prev"
+  _staged_c=""
+  if [ -f "$_idx" ]; then
+    _staged_tree="$(GIT_INDEX_FILE="$_idx" sgit -C "$BUILD_WT" write-tree)" || { rm -f "$_idx"; return 1; }
+    _head_tree=""
+    if [ -n "$_prev" ]; then _head_tree="$(sgit -C "$BUILD_WT" rev-parse --verify "$_prev^{tree}")" || { rm -f "$_idx"; return 1; }; fi
+    if [ "$_staged_tree" != "$_head_tree" ]; then
+      _staged_c="$(GIT_INDEX_FILE="$_idx" GIT_AUTHOR_NAME=build-tick GIT_AUTHOR_EMAIL=build-tick@localhost GIT_COMMITTER_NAME=build-tick GIT_COMMITTER_EMAIL=build-tick@localhost \
+        sgit -C "$BUILD_WT" commit-tree "$_staged_tree" ${_prev:+-p "$_prev"} \
+        -m "salvage: build-tick $_stamp, the staged (index) state of an earlier run")" || { rm -f "$_idx"; return 1; }
+      _base_c="$_staged_c"
+    fi
   fi
+  GIT_INDEX_FILE="$_idx" sgit -C "$BUILD_WT" add -A || { rm -f "$_idx"; return 1; }
+  _tree="$(GIT_INDEX_FILE="$_idx" sgit -C "$BUILD_WT" write-tree)" || { rm -f "$_idx"; return 1; }
+  rm -f "$_idx" || return 1
+  _msg="salvage: build-tick $_stamp kept $PREP_LEFT uncommitted path(s), the staged state, and the unpushed HEAD ${_prev:-none} of an earlier run"
+  _c="$(\
+    GIT_AUTHOR_NAME=build-tick GIT_AUTHOR_EMAIL=build-tick@localhost GIT_COMMITTER_NAME=build-tick GIT_COMMITTER_EMAIL=build-tick@localhost sgit -C "$BUILD_WT" commit-tree "$_tree" ${_base_c:+-p "$_base_c"} -m "$_msg")" || return 1
   SALVAGE_REF="refs/salvage/$_stamp"
   sgit -C "$BUILD_WT" update-ref "$SALVAGE_REF" "$_c" || { SALVAGE_REF=""; return 1; }
   [ "$(sgit -C "$BUILD_WT" rev-parse --verify "$SALVAGE_REF")" = "$_c" ] || { SALVAGE_REF=""; return 1; }
   if [ -n "${SALVAGE_DIR:-}" ]; then
     mkdir -p "$SALVAGE_DIR" || return 1
     SALVAGE_PATCH="$SALVAGE_DIR/build-tick-$_stamp.patch"
-    sgit -C "$BUILD_WT" log --stat -1 --format='%H%n%s' "$_c" > "$SALVAGE_PATCH" || return 1
+    sgit -C "$BUILD_WT" log --stat --format='%H%n%s' "$_c" -3 > "$SALVAGE_PATCH" || return 1
+    if [ -n "$_staged_c" ]; then
+      printf '\n### the staged (index) state, against the earlier run'"'"'s HEAD\n' >> "$SALVAGE_PATCH" || return 1
+      if [ -n "$_prev" ]; then sgit -C "$BUILD_WT" diff --binary "$_prev" "$_staged_c" >> "$SALVAGE_PATCH" || return 1
+      else sgit -C "$BUILD_WT" show --binary --format= "$_staged_c" >> "$SALVAGE_PATCH" || return 1; fi
+    fi
+    printf '\n### everything (unpushed commits, staged state and working tree), against the pinned mainline\n' >> "$SALVAGE_PATCH" || return 1
     if [ -n "$_prev" ]; then
-      _base="$(sgit -C "$BUILD_WT" merge-base "$_prev" "refs/remotes/origin/SignalGrid_Alpha")" || _base="$_prev"
+      _base="$(sgit -C "$BUILD_WT" merge-base "$_prev" "$MAINLINE_SHA")" || _base="$_prev"
       sgit -C "$BUILD_WT" diff --binary "$_base" "$_c" >> "$SALVAGE_PATCH" || return 1
     else
       sgit -C "$BUILD_WT" show --binary --format= "$_c" >> "$SALVAGE_PATCH" || return 1
@@ -488,11 +511,15 @@ prepare_clone() {
   PREP_LEFT=0
   SALVAGE_REF=""
   SALVAGE_PATCH=""
+  # fetched FIRST: salvage_leftovers needs the pinned sha to tell an ordinary run's HEAD from unpushed work, and a fetch
+  # touches neither the working tree nor the index
+  sgit -C "$BUILD_WT" fetch -q "$ORIGIN_URL" "$MAINLINE_SHA" || return 1
   if [ "$_fresh" = "0" ]; then
-    PREP_LEFT="$(sgit -C "$BUILD_WT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+    # an unreadable status is a refusal, never a count of zero: zero would let the checkout and clean below run blind
+    _status="$(sgit -C "$BUILD_WT" status --porcelain --untracked-files=all)" || return 1
+    PREP_LEFT="$(printf '%s' "$_status" | grep -c .)" || PREP_LEFT=0
     salvage_leftovers || return 1
   fi
-  sgit -C "$BUILD_WT" fetch -q "$ORIGIN_URL" "$MAINLINE_SHA" || return 1
   sgit -C "$BUILD_WT" checkout -q -f --detach "$MAINLINE_SHA" || return 1
   sgit -C "$BUILD_WT" clean -fdq || return 1
 }
@@ -510,7 +537,10 @@ push_branch() {
   [ "$(sgit rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "HEAD is no longer $HEAD_SHA (it moved while the gates ran)"; return 1; }
   [ -z "$(sgit status --porcelain --untracked-files=no)" ] || { echo "the tree is dirty after the gates (a tracked file changed), so what they tested is not what would be pushed: $(sgit status --porcelain --untracked-files=no | head -5 | tr '\n' ' ')"; return 1; }
   sgit merge-base --is-ancestor "$MAINLINE_SHA" "$HEAD_SHA" || { echo "$HEAD_SHA does not descend from the pinned mainline $MAINLINE_SHA"; return 1; }
-  sgit push -q "$ORIGIN_URL" "$HEAD_SHA:refs/heads/$BRANCH"
+  sgit push -q "$ORIGIN_URL" "$HEAD_SHA:refs/heads/$BRANCH" || return 1
+  # a pushed head is safe: record it so the next run's salvage step does not mistake it for unpushed work
+  sgit update-ref "refs/tick/pushed/$BRANCH" "$HEAD_SHA" \
+    || echo "pushed, but could not record $HEAD_SHA under refs/tick/pushed/$BRANCH; the next run will save a copy of it as if unpushed"
 }
 
 # A gate is green only when it EXITED 0, printed its own full verdict line, and the sentinel this script

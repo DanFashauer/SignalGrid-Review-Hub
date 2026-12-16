@@ -2292,7 +2292,7 @@ sg_tick_guard_cleanup`);
     G(main, "add", "-A"); G(main, "commit", "-q", "-m", "one"); G(main, "push", "-q", "origin", "SignalGrid_Alpha");
     const sha1 = G(main, "rev-parse", "HEAD");
     const nograft = join(dir, "no-grafts");
-    const prep = (sha, wt = bw) => bash(`${sg}\n${fn}\nREPO_ROOT=${q(main)} BUILD_WT=${q(wt)} ORIGIN_URL=${q(origin)} MAINLINE_SHA=${q(sha)} NOHOOKS=${q(nohooks)} NOGRAFTS=${q(nograft)} STAMP=salvage-test SALVAGE_DIR=${q(salvageDir)}\nprepare_clone; _rc=$?\nprintf 'SALVAGE_REF=%s\\n' "$SALVAGE_REF"\nexit $_rc`);
+    const prep = (sha, wt = bw, stamp = "salvage-test") => bash(`${sg}\n${fn}\nREPO_ROOT=${q(main)} BUILD_WT=${q(wt)} ORIGIN_URL=${q(origin)} MAINLINE_SHA=${q(sha)} NOHOOKS=${q(nohooks)} NOGRAFTS=${q(nograft)} STAMP=${stamp} SALVAGE_DIR=${q(salvageDir)}\nprepare_clone; _rc=$?\nprintf 'SALVAGE_REF=%s\\n' "$SALVAGE_REF"\nexit $_rc`);
     const salvageDir = join(dir, "salvage");
     let r = prep(sha1);
     ok("B-1 ...a FIRST run has nothing to save: no refs/salvage, no patch", r.status === 0 && G(bw, "for-each-ref", "refs/salvage") === "" && !existsSync(salvageDir), `${r.status} ${r.stdout}`);
@@ -2362,6 +2362,40 @@ sg_tick_guard_cleanup`);
     ok("B-1 a legacy build area (a linked worktree: .git is a file) is replaced by a clone and unregistered from the person's repo",
       r.status === 0 && statSync(join(legacy, ".git")).isDirectory() && !G(main, "worktree", "list", "--porcelain").includes(legacy), `${r.status} ${r.stderr}`);
     ok("B-1 prepare_clone fails (non-zero) when the pinned sha cannot be fetched", prep("1".repeat(40), join(dir, "other.build")).status !== 0);
+    // Mac lane review of !294: an ORDINARY run must save nothing. The clone holds no ref for the sha it fetched, so a
+    // "no ref contains HEAD" test alone called every clean run's HEAD unpushed and wrote a salvage ref on every tick.
+    const salvCount = () => G(bw, "for-each-ref", "refs/salvage").split("\n").filter(Boolean).length;
+    const before = salvCount();
+    r = prep(sha2, bw, "clean-rerun");
+    ok("B-1 ...a clean run after an ordinary one (HEAD is the pinned sha, nothing changed) saves nothing: no new ref, no patch, no SALVAGE_REF",
+      r.status === 0 && salvCount() === before && !existsSync(join(salvageDir, "build-tick-clean-rerun.patch")) && /SALVAGE_REF=\n/.test(r.stdout), `${r.status} ${salvCount()} ${r.stdout}`);
+    const NH = ["-c", `core.hooksPath=${nohooks}`, "-c", "user.name=t", "-c", "user.email=t@t"];
+    writeFileSync(join(bw, "pushed.txt"), "pushed\n");
+    G(bw, ...NH, "add", "pushed.txt"); G(bw, ...NH, "commit", "-q", "-m", "a pushed run");
+    G(bw, "update-ref", "refs/tick/pushed/claude/x", G(bw, "rev-parse", "HEAD"));
+    r = prep(sha2, bw, "after-push");
+    ok("B-1 ...nor after a run whose head was PUSHED (push_branch records it under refs/tick/pushed/)",
+      r.status === 0 && salvCount() === before, `${r.status} ${salvCount()}`);
+    ok("B-1 ...and push_branch records the pushed head under refs/tick/pushed/<branch> only after the push succeeded",
+      /push -q "\$ORIGIN_URL" "\$HEAD_SHA:refs\/heads\/\$BRANCH" \|\| return 1\n\s*#[^\n]*\n\s*sgit update-ref "refs\/tick\/pushed\/\$BRANCH" "\$HEAD_SHA"/.test(sh), "push_branch shape");
+    // staged bytes that were then overwritten in the tree are a distinct state: both are kept
+    writeFileSync(join(bw, "a.txt"), "staged\n");
+    G(bw, ...NH, "add", "a.txt");
+    writeFileSync(join(bw, "a.txt"), "worktree\n");
+    r = prep(sha2, bw, "staged");
+    const showAt = (rev, path) => { try { return G(bw, "show", `${rev}:${path}`) + "\n"; } catch { return null; } };
+    ok("B-1 ...a file staged and then overwritten keeps BOTH versions: the salvage ref holds the tree, its parent the staged bytes",
+      r.status === 0 && showAt("refs/salvage/staged", "a.txt") === "worktree\n" && showAt("refs/salvage/staged^", "a.txt") === "staged\n" && G(bw, "rev-parse", "refs/salvage/staged^^") === sha2
+        && /staged/.test(readFileSync(join(salvageDir, "build-tick-staged.patch"), "utf8")), `${r.status} ${r.stdout} ${r.stderr}`);
+    ok("B-1 ...and the throwaway index is removed (the real index is never the one written)", !readdirSync(join(bw, ".git")).some((f) => f.startsWith("salvage-index")), readdirSync(join(bw, ".git")).join(" "));
+    // an unreadable status is a refusal, never a count of zero (Mac lane review of !294: status exit 73 with no output was
+    // counted as 0 paths and the checkout and clean ran). Only `git status` fails here; every mutating call is recorded.
+    writeFileSync(join(bw, "a.txt"), "unsaved-status\n");
+    const calls = join(dir, "git-calls.txt");
+    const failStatus = `git() { case " $* " in *" status "*) return 73;; *" checkout "*|*" clean "*|*" add "*|*" update-ref "*) echo "$*" >> ${q(calls)};; esac; command git "$@"; }`;
+    r = bash(`${sg}\n${fn}\n${failStatus}\nREPO_ROOT=${q(main)} BUILD_WT=${q(bw)} ORIGIN_URL=${q(origin)} MAINLINE_SHA=${q(sha2)} NOHOOKS=${q(nohooks)} NOGRAFTS=${q(nograft)} STAMP=status-fail SALVAGE_DIR=${q(salvageDir)}\nprepare_clone`);
+    ok("B-1 ...fails CLOSED when git status cannot read the clone: non-zero, no checkout, clean, add or update-ref, the dirty file left where it was",
+      r.status !== 0 && !existsSync(calls) && readFileSync(join(bw, "a.txt"), "utf8") === "unsaved-status\n", `${r.status} ${existsSync(calls) ? readFileSync(calls, "utf8") : "no calls"}`);
     // fail closed: if the work cannot be saved, nothing is reset
     writeFileSync(join(bw, "a.txt"), "unsaved\n");
     writeFileSync(salvageDir + ".blocker", "");

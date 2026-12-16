@@ -142,9 +142,13 @@ def declared(desc):
     m = re.search(r'##\s*Declared paths(.*?)(\n##\s|\Z)', desc or '', re.S | re.I)
     if not m:
         return []
-    # Backticked paths, or a bare first token on a "- " line (Mac's #218-#220 used bare paths).
-    out = re.findall(r'`([\w./*{},-]+/[\w./*{},-]+|\.[\w./*{},-]+)`', m.group(1))
-    out += [x for x in re.findall(r'^\s*[-*]\s+([\w.][\w./*{},-]*)', m.group(1), re.M) if ('/' in x or x.startswith('.')) and x not in out]
+    # Backticked paths, or a bare first token on a "- " line (Mac's #218-#220 used bare paths). A root-level file
+    # (`CLAUDE.md`, `AGENTS.md`, `package.json`) counts too: dropping it silently routed a task on the rest of its
+    # paths, so the router never saw the file it would write (#282 red-team, scope-escape-declared-agents).
+    root = re.compile(r'[\w-][\w.-]*\.[A-Za-z0-9]+')
+    out = re.findall(r'`([\w./*{},-]+/[\w./*{},-]+|\.[\w./*{},-]+|[\w-][\w.-]*\.[A-Za-z0-9]+)`', m.group(1))
+    out += [x for x in re.findall(r'^\s*[-*]\s+([\w.][\w./*{},-]*)', m.group(1), re.M)
+            if ('/' in x or x.startswith('.') or root.fullmatch(x)) and x not in out]
     return [x for x in out if not x.startswith(('./', '../'))]  # './x.ts' is an import note, not a repo path (2026-12-13)
 
 
@@ -168,6 +172,14 @@ console.log(JSON.stringify(items.map((it) => {
     const core = (c.matched || []).some((m) => /DECISION|OWNER_RESERVED/i.test(JSON.stringify(m)));
     r.label = core ? "triage:held" : "hands";
     r.reasons = [...(r.reasons || []), core ? "core product (DECISION_PATH or OWNER_RESERVED): owner approval first" : "SAFETY_MACHINERY: the cloud workers' instructions exclude it, so the Mac session builds it"];
+  }
+  // An agent instruction file (CLAUDE.md or AGENTS.md, at the root or in any package) is read by every session,
+  // and the classifier above treats it as autonomous, so a task naming one went to the brain (#282 red-team,
+  // scope-escape-declared-nested-instructions). It never goes to an unattended build lane: a Mac session builds it.
+  const instr = it.paths.filter((p) => /(^|\/)(CLAUDE|AGENTS)\.md$/i.test(p));
+  if (instr.length && ["brain:next", "brain:ready", "brain:offload", "codex:offload"].includes(r.label)) {
+    r.label = "hands";
+    r.reasons = [...(r.reasons || []), `agent instruction file (${instr.join(", ")}): every session loads it, so a Mac session builds it`];
   }
   return r;
 })));

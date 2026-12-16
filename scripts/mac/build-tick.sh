@@ -428,6 +428,48 @@ reset_clone_meta() {
   mkdir -p "$_g/info" && : > "$_g/info/exclude" && : > "$_g/info/attributes" || return 1
 }
 
+# A stuck or dead run's work, kept before the reset below destroys it (owner 2026-12-16: the stuck-stream handoff must
+# preserve uncommitted work). Two things are at risk: uncommitted paths (checkout -f and clean -fdq remove them) and a
+# commit the dead run made but never pushed (the detach to the new sha leaves it unreachable). Both go into ONE commit,
+# parented on the dead run's HEAD, under refs/salvage/<stamp> in this clone; refs/salvage/* is never touched by
+# reset_clone_meta, checkout or clean, and a ref keeps the objects from gc. When SALVAGE_DIR is set the same change is
+# also written there as a binary patch, so a person or another lane can carry it without this clone.
+# Runs after reset_clone_meta, so a planted info/exclude cannot hide a path from `add -A`, and only through sgit, so a
+# planted hook never runs. Fails (non-zero) if anything at risk could not be saved: the caller then refuses to reset,
+# because losing the work silently is the failure this exists to stop. Nothing at risk: returns 0 and saves nothing.
+salvage_leftovers() {
+  _prev="$(sgit -C "$BUILD_WT" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || _prev=""
+  _orphan=0
+  if [ -n "$_prev" ] && [ -z "$(sgit -C "$BUILD_WT" for-each-ref --count=1 --contains "$_prev" 2>/dev/null)" ]; then _orphan=1; fi
+  [ "$PREP_LEFT" = "0" ] && [ "$_orphan" = "0" ] && return 0
+  _stamp="${STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
+  sgit -C "$BUILD_WT" add -A || return 1
+  _tree="$(sgit -C "$BUILD_WT" write-tree)" || return 1
+  _msg="salvage: build-tick $_stamp kept $PREP_LEFT uncommitted path(s) and the unpushed HEAD ${_prev:-none} of an earlier run"
+  if [ -n "$_prev" ]; then
+    _c="$(GIT_AUTHOR_NAME=build-tick GIT_AUTHOR_EMAIL=build-tick@localhost GIT_COMMITTER_NAME=build-tick GIT_COMMITTER_EMAIL=build-tick@localhost \
+      sgit -C "$BUILD_WT" commit-tree "$_tree" -p "$_prev" -m "$_msg")" || return 1
+  else
+    _c="$(GIT_AUTHOR_NAME=build-tick GIT_AUTHOR_EMAIL=build-tick@localhost GIT_COMMITTER_NAME=build-tick GIT_COMMITTER_EMAIL=build-tick@localhost \
+      sgit -C "$BUILD_WT" commit-tree "$_tree" -m "$_msg")" || return 1
+  fi
+  SALVAGE_REF="refs/salvage/$_stamp"
+  sgit -C "$BUILD_WT" update-ref "$SALVAGE_REF" "$_c" || { SALVAGE_REF=""; return 1; }
+  [ "$(sgit -C "$BUILD_WT" rev-parse -q --verify "$SALVAGE_REF")" = "$_c" ] || { SALVAGE_REF=""; return 1; }
+  if [ -n "${SALVAGE_DIR:-}" ]; then
+    mkdir -p "$SALVAGE_DIR" || return 1
+    SALVAGE_PATCH="$SALVAGE_DIR/build-tick-$_stamp.patch"
+    sgit -C "$BUILD_WT" log --stat -1 --format='%H%n%s' "$_c" > "$SALVAGE_PATCH" || return 1
+    if [ -n "$_prev" ]; then
+      _base="$(sgit -C "$BUILD_WT" merge-base "$_prev" "refs/remotes/origin/SignalGrid_Alpha" 2>/dev/null)" || _base="$_prev"
+      sgit -C "$BUILD_WT" diff --binary "$_base" "$_c" >> "$SALVAGE_PATCH" || return 1
+    else
+      sgit -C "$BUILD_WT" diff --binary --root "$_c" >> "$SALVAGE_PATCH" 2>/dev/null || sgit -C "$BUILD_WT" show --binary --format= "$_c" >> "$SALVAGE_PATCH" || return 1
+    fi
+  fi
+  return 0
+}
+
 # The build clone, ready for this run: created on the first run (`git clone --reference` the person's
 # repo, so the objects are borrowed and only new ones cross the network), its config rewritten from
 # scratch EVERY run, then fetched to the pinned sha and reset to it. The first form of this tick used
@@ -444,7 +486,12 @@ prepare_clone() {
   fi
   reset_clone_meta || return 1 # what a dead session left in the clone's own control files: replaced, not trusted
   PREP_LEFT=0
-  if [ "$_fresh" = "0" ]; then PREP_LEFT="$(sgit -C "$BUILD_WT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"; fi
+  SALVAGE_REF=""
+  SALVAGE_PATCH=""
+  if [ "$_fresh" = "0" ]; then
+    PREP_LEFT="$(sgit -C "$BUILD_WT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+    salvage_leftovers || return 1
+  fi
   sgit -C "$BUILD_WT" fetch -q "$ORIGIN_URL" "$MAINLINE_SHA" || return 1
   sgit -C "$BUILD_WT" checkout -q -f --detach "$MAINLINE_SHA" || return 1
   sgit -C "$BUILD_WT" clean -fdq || return 1
@@ -784,9 +831,12 @@ RUN_LOG="$LOG_DIR/build-tick-$STAMP.log"
 say "picked plan row $PICK_ID ('$PICK_TITLE') → $BRANCH; log $RUN_LOG; mainline pinned at $MAINLINE_SHA"
 # Dedicated to this script and locked above, so anything left in it is a dead session's.
 PREP_LEFT=0
+SALVAGE_REF=""
+SALVAGE_PATCH=""
+SALVAGE_DIR="$LOG_DIR/salvage"
 prepare_clone >> "$RUN_LOG" 2>&1 \
-  || fail "could not prepare the build clone at $BUILD_WT at the pinned mainline $MAINLINE_SHA (see $RUN_LOG)"
-[ "$PREP_LEFT" = "0" ] || say "discarded $PREP_LEFT leftover path(s) from an earlier run"
+  || fail "could not prepare the build clone at $BUILD_WT at the pinned mainline $MAINLINE_SHA, or could not save an earlier run's leftovers first, so nothing was reset (see $RUN_LOG)"
+[ -z "$SALVAGE_REF" ] || say "salvaged an earlier run's work ($PREP_LEFT uncommitted path(s) plus its unpushed commits) to $SALVAGE_REF in $BUILD_WT${SALVAGE_PATCH:+; patch $SALVAGE_PATCH}"
 cd "$BUILD_WT" || fail "cannot enter the build clone at $BUILD_WT"
 
 # ── 5. deps + tsx's esbuild ──────────────────────────────────────────────────

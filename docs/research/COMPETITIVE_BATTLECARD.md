@@ -27,7 +27,7 @@
 
 ## 2. Three hypotheses to test (none verified unique)
 
-Every serious player now says "runtime access decision," "device trust," "step-up." Those words set nothing apart. Below are three things we want to test as differentiators. None is verified unique, and `docs/PURPOSE.md` forbids claiming a moat before deployment creates one. The shared clinical device access brief (GitLab #341, 2026-12-13) found that Imprivata (smart-hub check-out), Jamf + VAULT (dock workflows) and LocknCharge (locker logs) already market device custody, so treat pillar 1 as contested:
+Every serious player now says "runtime access decision," "device trust," "step-up." Those words set nothing apart. Below are three things we want to test as differentiators. None is verified unique, and `docs/PURPOSE.md` forbids claiming a moat before deployment creates one. The shared clinical device access brief (GitLab #341, 2026-12-13) found that Imprivata (smart-hub check-out), Jamf + VAULT (dock workflows) and LocknCharge (locker logs) already market device custody, so treat pillar 1 as contested. For SignalGrid, custody as a decision input is a design target on the roadmap (deferred), not a current capability:
 
 1. **Physical custody + tamper as a decision input** — is the shared device docked / charging / in-hand / **tampered**, and is the badged-in holder still the one using it? (Custody is contested: others already market check-out, dock and locker custody. Whether any of them gates a per-action verdict on it is unverified.)
 2. **CIS / security-baseline drift fused into the decision** — not just "is the device enrolled," but "has it drifted from baseline," as a weighted input.

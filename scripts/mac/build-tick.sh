@@ -537,7 +537,9 @@ push_branch() {
   [ "$(sgit rev-parse HEAD)" = "$HEAD_SHA" ] || { echo "HEAD is no longer $HEAD_SHA (it moved while the gates ran)"; return 1; }
   [ -z "$(sgit status --porcelain --untracked-files=no)" ] || { echo "the tree is dirty after the gates (a tracked file changed), so what they tested is not what would be pushed: $(sgit status --porcelain --untracked-files=no | head -5 | tr '\n' ' ')"; return 1; }
   sgit merge-base --is-ancestor "$MAINLINE_SHA" "$HEAD_SHA" || { echo "$HEAD_SHA does not descend from the pinned mainline $MAINLINE_SHA"; return 1; }
-  sgit push -q "$ORIGIN_URL" "$HEAD_SHA:refs/heads/$BRANCH" || return 1
+  sgit push -q "$ORIGIN_URL" "$HEAD_SHA:refs/heads/$BRANCH"
+  _pushed=$?
+  [ "$_pushed" = "0" ] || return "$_pushed"
   # a pushed head is safe: record it so the next run's salvage step does not mistake it for unpushed work
   sgit update-ref "refs/tick/pushed/$BRANCH" "$HEAD_SHA" \
     || echo "pushed, but could not record $HEAD_SHA under refs/tick/pushed/$BRANCH; the next run will save a copy of it as if unpushed"

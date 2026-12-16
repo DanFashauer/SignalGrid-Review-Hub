@@ -2377,7 +2377,7 @@ sg_tick_guard_cleanup`);
     ok("B-1 ...nor after a run whose head was PUSHED (push_branch records it under refs/tick/pushed/)",
       r.status === 0 && salvCount() === before, `${r.status} ${salvCount()}`);
     ok("B-1 ...and push_branch records the pushed head under refs/tick/pushed/<branch> only after the push succeeded",
-      /push -q "\$ORIGIN_URL" "\$HEAD_SHA:refs\/heads\/\$BRANCH" \|\| return 1\n\s*#[^\n]*\n\s*sgit update-ref "refs\/tick\/pushed\/\$BRANCH" "\$HEAD_SHA"/.test(sh), "push_branch shape");
+      /"\$HEAD_SHA:refs\/heads\/\$BRANCH"\n\s*_pushed=\$\?\n\s*\[ "\$_pushed" = "0" \] \|\| return "\$_pushed"\n\s*#[^\n]*\n\s*sgit update-ref "refs\/tick\/pushed\/\$BRANCH" "\$HEAD_SHA"/.test(sh), "push_branch shape");
     // staged bytes that were then overwritten in the tree are a distinct state: both are kept
     writeFileSync(join(bw, "a.txt"), "staged\n");
     G(bw, ...NH, "add", "a.txt");

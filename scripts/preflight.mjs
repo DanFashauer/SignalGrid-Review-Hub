@@ -286,6 +286,7 @@ const STEPS = [
   // rule (a read-only brief boots no server) and, at the root, by oidc.test.mjs moving off
   // its fixed ports (docs/BUILD_BACKLOG.md, DR-060 section). Never fails.
   { name: "Reap orphaned api-servers under this tree (ppid 1 only; live runs are left)", cmd: ["bash", "scripts/mac/free-test-port.sh"], env: { GITHUB_WORKSPACE: repo, FREE_TEST_PORT_ORPHANS_ONLY: "1" } },
+  { name: "Reviewed-tooling self-test (DR-076: the no-weakening check can actually fail)", cmd: ["node", "scripts/check-reviewed-tooling.mjs", "--self-test"] },
   // Before build work: this is the first thing CI installs and the cheapest way to be told
   // this push cannot even install. It was missing, and that omission let preflight
   // print "Safe to push" over a lockfile that did not match its manifests — CI then

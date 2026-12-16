@@ -325,6 +325,12 @@
       "symbol": "EXEMPT",
       "reason": "The allowlist of prose and lane-record locations (docs/**/*.md, record files under artifacts/lane-messages, raised-hands, agent-heartbeats) for which the PR Mac check reports not applicable (#2635). It narrows only that one optional macOS run; Linux CI still judges every such PR in full, and mac-scope.test.mjs cross-checks that no entry matches a file preflight executes, a native/** path or an Apple build file.",
       "date": "2026-11-27"
+    },
+    {
+      "path": "scripts/check-reviewed-tooling.mjs",
+      "symbol": "SKIP_ADDED",
+      "reason": "Not a list of things the check ignores: each pattern is a weakening (an added skip, todo or only test, a pytest skip or xfail, allow_failure, a quiet flag, a swallowed failure, --no-verify) whose presence makes a diff NOT eligible under DR-076 item 3, so the owner merges it. The one narrowing beside it is that added lines in *.md files are prose and are not matched; *.md files are still classified, owner-kept-listed and merge-API-checked like any other path, and the self-test covers a markdown file beside a script that swallows a failure.",
+      "date": "2026-12-16"
     }
   ]
 }

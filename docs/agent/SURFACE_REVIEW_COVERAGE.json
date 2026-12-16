@@ -365,6 +365,10 @@
         }
       ]
     },
+    "artifacts/consistent-access": {
+      "path": "artifacts/consistent-access",
+      "reads": []
+    },
     "artifacts/connector-emulator": {
       "path": "artifacts/connector-emulator",
       "reads": [

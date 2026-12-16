@@ -90,6 +90,9 @@ const ORDINARY_PRE_PUSH_SHA = "141576f81238aed2b3a2743182a718a3fa5d3c94d9f54446c
 const SCANNER_MANIFEST = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "auto-publish-review", "scanner.json");
 const PRIVACY_CLEARANCES = join(dirname(SCANNER_MANIFEST), "clearances");
 const MAX_PRIVACY_TTL_MS = 60 * 60 * 1000;
+// Controller source selection ceiling; matches the Python controller's MAX_CONTROLLER_SOURCES (c137). 100 stalled
+// publication on 2026-12-14 03:38Z when the controller selected 101 sources.
+const MAX_CONTROLLER_SOURCES = 200;
 const SCANNER_SHA = "af9afd0ae3a0ff6d7f08c4ec4e28686b7e4de6962fe1eadecc497d15cdf731e2";
 const CONFIG_SHA = "f8f048ee2de89e4e7932294673d66bdea4a2dafe3b6d1f6980a3df27789a9dce";
 const SCAN_CONTROL = /^(?:\.git|\.gitleaksignore|\.gitleaks\.(?:toml|ya?ml|json))$/i;
@@ -757,7 +760,7 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
   need(host?.path===hostPath,'Canonical host path differs');
   const hs=file(hostPath,{mode:0o644}).stat;
   need(host.dev===hs.dev&&host.ino===hs.ino&&host.uid===hs.uid&&host.nlink===1&&host.mode===0o644,'Canonical host identity differs');
-  need(Array.isArray(profile.source_refs)&&profile.source_refs.length<=100,'Selected contained runtime sources required');
+  need(Array.isArray(profile.source_refs)&&profile.source_refs.length<=MAX_CONTROLLER_SOURCES,'Selected contained runtime sources required');
   const names=new Set();
   for(const ref of profile.source_refs){need(!names.has(ref.path),'Repeated controller source');selected(ref);names.add(ref.path);}
   for(const p of [profile.cli,profile.publisher_ref?.path,...['signalgrid_contained_publication.py','signalgrid_providers.py',
@@ -1475,6 +1478,10 @@ refusedCase('a selected executable that group or others can write is refused',f=
   f.profile.source_refs.pop();fs.chmodSync(ref.path,0o777);selectTool(f,{...ref,mode:0o777});
 },/^Selected contained source custody differs$/);
 refusedCase('a worker-supplied v2 file is never treated as a contained receipt',f=>{f.write(f.path,f.packet.content)},/^Current contained receipt\/profile binding differs$/);
+function padSources(f,n){const dir=dirname(f.profile.profile_path);while(f.profile.source_refs.length<n)f.profile.source_refs.push(f.write(join(dir,'pad-'+f.profile.source_refs.length+'.py'),'# synthetic selected source'));f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();}
+checkCase('a controller selecting 101 sources (over the old 100 cap) is accepted',f=>{padSources(f,101);assert.deepEqual(f.read().value.request,f.request);});
+checkCase('a controller selecting exactly MAX_CONTROLLER_SOURCES sources is accepted',f=>{padSources(f,MAX_CONTROLLER_SOURCES);assert.deepEqual(f.read().value.request,f.request);});
+refusedCase('a controller selecting more than MAX_CONTROLLER_SOURCES sources is refused',f=>padSources(f,MAX_CONTROLLER_SOURCES+1),/^Selected contained runtime sources required$/);
 refusedCase('a stale controller profile cannot grant publication',f=>{f.profile.enabled=false;f.write(f.profile.profile_path,f.profile)},/^Explicit current trusted\-controller profile required$/);
 refusedCase('changed selected controller code is refused',f=>{f.write(f.profile.source_refs[0].path,'changed')},/^Selected contained source custody differs$/);
 refusedCase('a failed or missing final controller outcome is readback only',f=>{f.write(join(f.attempt,'outcome.json'),{state:'held'},0o600)},/^Original contained attempt did not finish$/);

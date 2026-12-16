@@ -1,0 +1,185 @@
+// commander-core.test.mjs — the commander core: the brain stays in control, unknown stays unknown, and an
+// owner-gated item is never proposed to an autonomous lane. `node --test scripts/lib/commander-core.test.mjs`
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { areaOf, buildState, declaredPaths, findWork, issueOfBranch, learnByArea, routeByLearning, laneOfBranch, learn, needsMac, outDirRefusal, parseBoard, renderMarkdown } from "./commander-core.mjs";
+import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
+
+const NOW = Date.parse("2026-12-13T20:00:00Z");
+const snap = (over = {}) => ({
+  now: NOW, boardIssue: 190, blockerIssue: 167, mainlineHead: "876901b55aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  objective: { verdict: "escalate", criteria: [{ id: "readiness-floor", state: "unmet" }, { id: "plan-owned", state: "met" }] },
+  openMrs: [
+    { iid: 1, title: "old red", source_branch: "brain/x", pipeline: "failed", updated_at: "2026-12-12T00:00:00Z", detailed_merge_status: "ci_must_pass" },
+    { iid: 2, title: "fresh red", source_branch: "codex/y", pipeline: "failed", updated_at: "2026-12-13T19:00:00Z", detailed_merge_status: "ci_must_pass" },
+  ],
+  openIssues: [
+    { iid: 190, title: "board", labels: [], created_at: "2026-11-01T00:00:00Z" },
+    { iid: 300, title: "tweak config", labels: ["brain:ready"], description: "edit `lib/enterprise-auth/src/config.ts`", created_at: "2026-12-10T00:00:00Z" },
+    { iid: 301, title: "doc fix", labels: ["brain:ready"], description: "edit `docs/agent/NOTES.md`", created_at: "2026-12-10T00:00:00Z" },
+    { iid: 302, title: "orphan", labels: [], created_at: "2026-12-03T00:00:00Z" },
+  ],
+  recentMrs: [
+    ...Array.from({ length: 30 }, (_, i) => ({ state: "merged", source_branch: `codex/m${i}` })),
+    { state: "merged", source_branch: "brain/a" }, { state: "closed", source_branch: "brain/b" },
+    { state: "opened", source_branch: "brain/c" },
+  ],
+  ...over,
+});
+
+test("every work item is a proposal the brain decides", () => {
+  const w = findWork(snap(), classifyDiff);
+  assert.ok(w.length > 0);
+  for (const it of w) { assert.equal(it.status, "proposed"); assert.equal(it.decidedBy, "brain"); assert.equal(it.lane, undefined); }
+  const st = buildState(snap(), classifyDiff);
+  assert.equal(st.authority, "brain");
+  assert.match(renderMarkdown(st), /the brain decides; these are proposals only/);
+});
+
+test("owner-gated files under an autonomous label are proposed to the owner, autonomous ones are not flagged", () => {
+  const w = findWork(snap(), classifyDiff);
+  const mis = w.filter((x) => x.source === "misrouted").map((x) => x.ref);
+  assert.deepEqual(mis, ["#300"]);
+  assert.equal(w.find((x) => x.ref === "#300").suggestedLane, "owner");
+});
+
+test("planted fault: a classifier that calls everything autonomous hides the misroute", () => {
+  const w = findWork(snap(), () => ({ tier: "autonomous", matched: [] }));
+  assert.equal(w.filter((x) => x.source === "misrouted").length, 0);
+});
+
+test("failed MR proposed only after 12 h untouched; board issues never 'untriaged'", () => {
+  const w = findWork(snap(), classifyDiff);
+  assert.deepEqual(w.filter((x) => x.source === "mr-failed").map((x) => x.ref), ["!1"]);
+  const un = w.filter((x) => x.source === "untriaged").map((x) => x.ref);
+  assert.deepEqual(un, ["#302"]);
+});
+
+test("live lane labels (mac-local, cloud:build, brain:failed, brain:split, claimed:second) are not 'untriaged'", () => {
+  const extra = ["mac-local", "cloud:build", "brain:failed", "brain:split", "claimed:second"].map((l, i) => ({ iid: 400 + i, title: l, labels: [l], created_at: "2026-12-03T00:00:00Z" }));
+  const w = findWork(snap({ openIssues: [...snap().openIssues, ...extra] }), classifyDiff);
+  assert.deepEqual(w.filter((x) => x.source === "untriaged").map((x) => x.ref), ["#302"]);
+});
+
+test("--out: the checkout root and anything inside it are refused; outside is fine", () => {
+  const repo = "/work/sg";
+  assert.match(outDirRefusal(undefined, repo, resolve), /required/);
+  assert.match(outDirRefusal("/work/sg", repo, resolve), /outside the checkout/);
+  assert.match(outDirRefusal("/work/sg/", repo, resolve), /outside the checkout/);
+  assert.match(outDirRefusal("/work/sg/out", repo, resolve), /outside the checkout/);
+  assert.match(outDirRefusal("/work/sg/a/../b", repo, resolve), /outside the checkout/);
+  assert.equal(outDirRefusal("/work/sg-out", repo, resolve), null);
+  assert.equal(outDirRefusal("/work/sg/..", repo, resolve), null);
+});
+
+test("commander-cycle refuses --out at the checkout root, and a symlink into it, before any GitLab read", () => {
+  const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  const script = join(repo, "scripts/commander-cycle.mjs");
+  const env = { ...process.env, GITLAB_TOKEN: "unused-test-value" };
+  for (const out of [repo, "."]) {
+    const r = spawnSync(process.execPath, [script, "--out", out], { cwd: repo, env, encoding: "utf8" });
+    assert.equal(r.status, 64, r.stderr);
+    assert.match(r.stderr, /outside the checkout/);
+  }
+  const tmp = mkdtempSync(join(tmpdir(), "commander-out-"));
+  try {
+    symlinkSync(repo, join(tmp, "link"));
+    const r = spawnSync(process.execPath, [script, "--out", join(tmp, "link", "state")], { cwd: tmp, env, encoding: "utf8" });
+    assert.equal(r.status, 64, r.stderr);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("unknown stays unknown", () => {
+  const st = buildState({ now: NOW }, classifyDiff);
+  assert.equal(st.mergeRequests, "unknown");
+  assert.equal(st.mainline.head, "unknown");
+  assert.equal(st.objective.verdict, "unknown");
+  assert.equal(st.board.brain, "unknown");
+});
+
+test("learn: open MRs are not outcomes; small samples are unproven", () => {
+  const lanes = learn(snap().recentMrs);
+  const brain = lanes.find((l) => l.lane === "brain");
+  assert.deepEqual([brain.landed, brain.trials, brain.verdict], [1, 2, "unproven"]);
+  assert.equal(lanes.find((l) => l.lane === "codex").verdict, "trusted");
+});
+
+test("helpers", () => {
+  assert.equal(laneOfBranch("claude/offload-294"), "cloud-worker");
+  assert.equal(laneOfBranch(undefined), "other");
+  assert.deepEqual(declaredPaths("see `scripts/a.mjs:12` and `not a path` and `pnpm run x`"), ["scripts/a.mjs"]);
+  const b = parseBoard("Updated 2026-12-13T19:45Z\n**Brain:** working !239\n**Open blockers:**\n- swap low\n(register: #167)");
+  assert.deepEqual(b, { updated: "2026-12-13T19:45Z", brain: "working !239", blockers: ["swap low"] });
+});
+
+test("Mac slot: brain:ready work that needs no Mac is proposed for a cloud session; Mac work and unknowns stay", () => {
+  const issues = [
+    { iid: 401, title: "doc tidy", labels: ["brain:ready"], description: "edit `docs/agent/NOTES.md`" },
+    { iid: 402, title: "ios tweak", labels: ["brain:ready"], description: "edit `native/ios/EnterpriseShell/X.swift`" },
+    { iid: 403, title: "vague", labels: ["brain:next"], description: "make it better" },
+    { iid: 404, title: "run on the simulator", labels: ["brain:ready"], description: "edit `docs/a/B.md`" },
+    { iid: 405, title: "already out", labels: ["brain:ready", "brain:offload"], description: "edit `docs/a/C.md`" },
+  ];
+  const w = findWork({ now: NOW, openIssues: issues }, classifyDiff).filter((x) => x.source === "offloadable");
+  assert.deepEqual(w.map((x) => x.ref), ["#401"]);
+  assert.equal(w[0].suggestedLane, "cloud-worker");
+  assert.equal(w[0].status, "proposed");
+  assert.equal(needsMac({ title: "x" }, ["scripts/mac/lane-tick.sh"]), true);
+});
+
+test("done but open: an open issue whose own branch merged is proposed for closing; others are not", () => {
+  const w = findWork({ now: NOW,
+    openIssues: [{ iid: 351, title: "a", labels: ["brain:offload"] }, { iid: 352, title: "b", labels: ["brain:offload"] }, { iid: 227, title: "c", labels: ["hands"] }],
+    recentMrs: [{ iid: 255, state: "merged", source_branch: "claude/offload-351" }, { iid: 260, state: "closed", source_branch: "claude/offload-352" }, { iid: 238, state: "merged", source_branch: "claude/227-proof-reason" }, { iid: 9, state: "merged", source_branch: "brain/job-3baa6718f8374c3a" }],
+  }, classifyDiff).filter((x) => x.source === "done-open");
+  assert.deepEqual(w.map((x) => x.ref), ["#227", "#351"]);
+  assert.equal(issueOfBranch("brain/job-3baa6718f8374c3a"), null);
+  assert.equal(issueOfBranch("codex/296-cli-validation"), 296);
+});
+
+test("learning routing: the lane that lands this area wins; thin areas fall back to all work; exploration is stable", () => {
+  const desk = (n) => ({ iid: n, title: `d${n}`, labels: [], description: "edit `artifacts/signalgrid-desktop/src/x.ts`" });
+  const closedIssues = [1, 2, 3, 4, 5, 6, 7, 8].map(desk);
+  // codex lands desktop work 4/4; cloud workers 1/4 there, but 20/20 elsewhere.
+  const recentMrs = [
+    ...[1, 2, 3, 4].map((n) => ({ state: "merged", source_branch: `codex/${n}-x` })),
+    { state: "merged", source_branch: "claude/offload-5" }, ...[6, 7, 8].map((n) => ({ state: "closed", source_branch: `claude/offload-${n}` })),
+    ...Array.from({ length: 20 }, (_, i) => ({ state: "merged", source_branch: `claude/offload-${100 + i}` })),
+  ];
+  const openIssues = [
+    { iid: 50, title: "desktop NaN", labels: ["brain:ready"], description: "edit `artifacts/signalgrid-desktop/src/y.ts`" },
+    { iid: 51, title: "docs tidy", labels: ["brain:ready"], description: "edit `docs/agent/NOTES.md`" },
+  ];
+  const st = buildState({ now: NOW, openIssues, closedIssues, recentMrs }, classifyDiff);
+  const desktop = st.work.find((w) => w.ref === "#50");
+  const docs = st.work.find((w) => w.ref === "#51");
+  assert.equal(areaOf(["artifacts/signalgrid-desktop/src/y.ts"]), "artifacts/signalgrid-desktop");
+  assert.equal(desktop.routing.area, "artifacts/signalgrid-desktop");
+  assert.equal(desktop.suggestedLane, desktop.routing.explore ? "cloud-worker" : "codex");
+  assert.match(desktop.reason, /codex 4\/4 \(area artifacts\/signalgrid-desktop/);
+  // docs has no area history: falls back to all work, where cloud workers (21/24) beat codex (4/4).
+  assert.equal(docs.routing.candidates[0].scope, "all work");
+  assert.equal(docs.suggestedLane, docs.routing.explore ? "codex" : "cloud-worker");
+  assert.ok(st.lanesByArea.some((a) => a.area === "artifacts/signalgrid-desktop" && a.lane === "cloud-worker" && a.trials === 4));
+  // Same input, same answer (no clock, no randomness).
+  assert.deepEqual(buildState({ now: NOW, openIssues, closedIssues, recentMrs }, classifyDiff).work, st.work);
+});
+
+test("routeByLearning: exploration sends ~10% of refs to the runner-up, by stable hash", () => {
+  const lane = new Map([["mr\tcloud-worker", { successes: 9, trials: 10 }], ["mr\tcodex", { successes: 1, trials: 10 }]]);
+  const picks = Array.from({ length: 200 }, (_, i) => routeByLearning({ ref: `#${i}` }, null, new Map(), lane));
+  const explored = picks.filter((p) => p.explore).length;
+  assert.ok(explored > 5 && explored < 40, `explored ${explored}/200`);
+  for (const p of picks) assert.equal(p.lane, p.explore ? "codex" : "cloud-worker");
+  assert.deepEqual(routeByLearning({ ref: "#7" }, null, new Map(), lane), routeByLearning({ ref: "#7" }, null, new Map(), lane));
+});
+
+test("learnByArea: an MR with no traceable issue teaches nothing about areas", () => {
+  const cells = learnByArea([{ state: "merged", source_branch: "brain/job-abc" }, { state: "merged", source_branch: "claude/offload-9" }], []);
+  assert.equal(cells.size, 0);
+});

@@ -4,6 +4,7 @@
 // before calling this mapper; parsing a manifest does not authenticate a source.
 import { z } from "zod";
 import { validateWebhookUrl } from "./url-guard";
+import { ageMs } from "../../utils/freshness";
 
 const name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/);
 const positive = z.number().finite().positive();
@@ -148,8 +149,10 @@ export function mapSourceEvent(raw: unknown, input: unknown, referenceInstant: s
     if (referenceMs === null) return unknown("invalid");
     if (observedAt === undefined) return unknown("missing_time");
     if (observedMs === null) return unknown("invalid");
-    const age = referenceMs - observedMs;
-    if (age < 0 || age / 1000 > manifest.freshnessSeconds) return unknown("stale");
+    // Tolerance 0: the reference instant is posed by the caller, so there is no second clock to skew against;
+    // a future-dated reading returns null and stays stale.
+    const age = ageMs(observedMs, referenceMs, 0);
+    if (age === null || age / 1000 > manifest.freshnessSeconds) return unknown("stale");
     if (!identifier(subject) || !identifier(eventId) || base.category === "unknown") return unknown("unmappable");
     const mapping = manifest.mapping.value;
     if ("default" in mapping) return unknown("unmappable");

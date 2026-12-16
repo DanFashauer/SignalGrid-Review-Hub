@@ -39,6 +39,7 @@ import type { LocalAuthorityVerdict } from "@workspace/integrations/local-author
 import type { LocationCertaintyVerdict } from "@workspace/facility-trust-graph";
 import type { DeviceManagementHealthVerdict } from "@workspace/integrations/device-management-health";
 import type { LinkUsabilityVerdict } from "@workspace/integrations/link-usability";
+import type { ConditionalAccessVerdict } from "@workspace/integrations/graph";
 // Type-only, via the "./task-exception" subpath export (wired in the same change
 // that adds this adapter). Erased at compile time.
 import type * as taskException from "@workspace/integrations/task-exception";
@@ -673,4 +674,18 @@ export function fromDevicePosture(raw: GraphPostureSignal): ComposableSignal {
           ? "non_compliant"
           : "degraded";
   return { kind: "device_posture", posture, action: winner.action, reason: winner.reason };
+}
+
+const CONDITIONAL_ACCESS_ACTIONS: ReadonlySet<string> = new Set(["none", "step_up", "restrict"]);
+
+export function fromConditionalAccess(v: ConditionalAccessVerdict): ComposableSignal {
+  // Entra Conditional Access — what the sign-in's enforced CA policies said (#253's
+  // evaluateConditionalAccess). Its ladder (none / step_up / restrict) is a subset of the
+  // unified one and passes through. An action outside that set, or a verdict that is not
+  // an object, is not an answer: it raises to step_up and never composes to allow.
+  const action = v && typeof v === "object" && CONDITIONAL_ACCESS_ACTIONS.has(v.recommendedAction as string)
+    ? (v.recommendedAction as UnifiedAction)
+    : "step_up";
+  const reason = v && typeof v === "object" && typeof v.reasonCode === "string" ? v.reasonCode : "CA_MALFORMED";
+  return { kind: "conditional_access", posture: reason, action, reason };
 }

@@ -3,7 +3,7 @@ import { Link, useLocation } from "wouter";
 import { useListIntegrations } from "@workspace/api-client-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { IntegrationStatusBadge } from "@/components/StatusBadge";
-import { formatTimeAgo } from "@/lib/format";
+import { formatCount, formatTimeAgo } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Search, ExternalLink } from "lucide-react";
@@ -187,7 +187,7 @@ export function IntegrationList() {
                       <div className="grid grid-cols-2 gap-3 pt-2 border-t border-border/50">
                         <div>
                           <div className="text-[10px] text-muted-foreground font-mono">SIGNALS/24H</div>
-                          <div className="font-mono text-sm">{integration.signalsIngested24h.toLocaleString()}</div>
+                          <div className="font-mono text-sm">{formatCount(integration.signalsIngested24h)}</div>
                         </div>
                         <div>
                           <div className="text-[10px] text-muted-foreground font-mono">LATENCY</div>

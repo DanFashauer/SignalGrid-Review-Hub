@@ -55,3 +55,12 @@ export function formatTimeAgo(dateStr: string | undefined | null) {
   if (!namesRealDay(dateStr)) return "unparseable timestamp";
   return formatDistanceToNow(d, { addSuffix: true });
 }
+
+// A count from the API (such as an integration's signalsIngested24h) can arrive missing, null or
+// not a number at all; calling .toLocaleString() on it directly crashed the page into the error
+// boundary (#351). Only a finite number renders; anything else reads as "-", the placeholder the
+// dashboard already uses for an absent figure. A real zero still renders as "0".
+export function formatCount(n: unknown): string {
+  if (typeof n !== "number" || !Number.isFinite(n)) return "-";
+  return n.toLocaleString();
+}

@@ -185,7 +185,8 @@
     "sync:manifest": "node ../scripts/generate-sync-manifest.mjs",
     "test:e2e": "playwright test --config playwright.config.ts --tsconfig ../tsconfig.base.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.page.json --noEmit",
-    "proof:live-glpi": "tsx ./src/live-glpi-proof.ts"
+    "proof:live-glpi": "tsx ./src/live-glpi-proof.ts",
+    "report:consistent-access": "tsx ./src/consistent-access-report.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

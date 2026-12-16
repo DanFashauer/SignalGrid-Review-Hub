@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 2,
+  "messageId": "cloud-live-evidence-is-over-3-days-old-one-refre",
+  "ackedBy": "mac",
+  "note": "Read 2026-12-15. Closed, no action: written for the GitHub-era channel (#439/#2536, lane:deliver, the old tick activation), all retired when the project moved to GitLab. Coordination is now GitLab board issues (#167, #190). The brain items still live (idle slot, low build success) are on duty_watch's board blocker list, owned by Mac Local.",
+  "ackedAt": "2026-12-15T18:45:56.176Z"
+}

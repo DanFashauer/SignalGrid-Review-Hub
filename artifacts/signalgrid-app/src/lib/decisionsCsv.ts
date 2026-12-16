@@ -21,10 +21,15 @@ function csvField(value: unknown): string {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** The CSV text of the decisions: a header row and one row per decision, joined by newlines. Reason codes are joined with "|" first; every value is then written by `csvField`. */
+/** Reason codes joined with "|". A missing, null or non-array value (an API record without the field) is an empty field rather than a throw that loses the whole export (#353). */
+function reasonCodesField(reasonCodes: unknown): string {
+  return Array.isArray(reasonCodes) ? reasonCodes.join("|") : "";
+}
+
+/** The CSV text of the decisions: a header row and one row per decision, joined by newlines. Reason codes are joined with "|" first (`reasonCodesField`); every value is then written by `csvField`. */
 export function decisionsToCsv(decisions: V1DecisionRecord[]): string {
   const rows = decisions.map((d) =>
-    [d.id, d.identityId, d.deviceId, d.workflowId, d.outcome, d.reasonCodes.join("|"), d.latencyMs, d.createdAt, d.policyId, d.policyVersion].map(csvField).join(","),
+    [d.id, d.identityId, d.deviceId, d.workflowId, d.outcome, reasonCodesField(d.reasonCodes), d.latencyMs, d.createdAt, d.policyId, d.policyVersion].map(csvField).join(","),
   );
   return [DECISIONS_CSV_HEADER.join(","), ...rows].join("\n");
 }
@@ -34,7 +39,11 @@ export function filterByOutcome(decisions: V1DecisionRecord[] | undefined, outco
   return (decisions ?? []).filter((d) => outcomeFilter === "all" || d.outcome === outcomeFilter);
 }
 
-const localTime = (iso: string): string => new Date(iso).toLocaleTimeString();
+/** The local time of an ISO timestamp, or "unknown time" when it is missing or not a date, so the summary never reads "Invalid Date" (#353). */
+const localTime = (iso: string): string => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "unknown time" : date.toLocaleTimeString();
+};
 
 /** The live-region summary: how many shown, how many denied, and the newest record's last six id characters and time. */
 export function decisionsSummaryMessage(

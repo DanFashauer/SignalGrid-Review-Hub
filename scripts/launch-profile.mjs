@@ -326,6 +326,7 @@ export const SURFACES = [
       "bootstrap_credential",
       "break_glass",
       "challenge_capability",
+      "conditional_access",
       "change_window",
       "credential_exposure",
       "credential_rotation",
@@ -685,6 +686,14 @@ export const SURFACES = [
   {
     id: "live-evidence",
     reason: "Evidence artifacts written by verification lanes. Not a product surface.",
+  },
+  {
+    id: "consistent-access",
+    reason:
+      "The consistent-access report (#260, !253): artifacts/consistent-access/report.md, regenerated " +
+      "by scripts/src/consistent-access-report.ts from the synthetic estate fixture in " +
+      "scripts/fixtures/consistent-access (no tenant, no real device). Evidence output, sibling to " +
+      "live-evidence. Not a product surface.",
   },
   {
     id: "live-captures",

@@ -9,6 +9,8 @@ partner-alliances-analyst (see [`docs/agent/org-roster.json`](../agent/org-roste
   [`docs/POSITIONING.md`](../POSITIONING.md).
 - Every factual claim traces to something the repository measured or a `launch`-class item; never restate
   a number you cannot cite.
+- Buyer-facing site, positioning, pricing and outreach stay owner-merged (DR-061 rule 2); the department
+  drafts, the owner lands.
 - Agents prepare; the owner sends. Nothing is posted, emailed or published outside the repository without
   the owner's yes for that item.
 

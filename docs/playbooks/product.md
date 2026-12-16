@@ -9,6 +9,11 @@ pricing-packaging-analyst (see [`docs/agent/org-roster.json`](../agent/org-roste
 - What ships: the `launch` class in `scripts/launch-profile.mjs`; [`docs/LAUNCH_PLAN_30D.md`](../LAUNCH_PLAN_30D.md)
   and [`docs/PRODUCT_COMPLETION_PLAN.md`](../PRODUCT_COMPLETION_PLAN.md) for sequence.
 
+## What stays the owner's
+
+Pricing and packaging, the launch profile and the launch-claims gate stay owner-merged (DR-061 rule 2); the
+department drafts, the owner lands.
+
 ## Turning a goal into tickets
 
 - One ticket = one outcome an agent can finish in a day, with named files and one concrete acceptance check.

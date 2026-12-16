@@ -18,7 +18,8 @@ Every agent session (Codex, Claude cloud workers, the Mac sessions) follows the 
 4. **Same gates on every lane**, run on the exact head: `pnpm install --frozen-lockfile`, the touched tests, `node scripts/preflight.mjs` and `pnpm run verify:breadth`. A cloud-built MR's description starts with `Cloud gate evidence: head <40-hex> | preflight exit <code> | verify:breadth exit <code>`. A moved head needs a new line.
 5. **When blocked,** post what blocked you on the issue and on #167. Never retry or route around a refusal, and never ask the owner to relay messages between sessions.
 6. **Unchanged:** never merge, approve, label, close or change settings unless the steward rules grant it; owner-gated paths stay owner-gated; no model names in commits, MRs or notes; record the provider and model in the run record (DR-047), not in repo text.
-7. **Codex quota is separate from Claude's,** so per Second's #185 ruling Codex builds first on Mac build-tier work when it is available.
+7. **Read the playbooks before the first edit (owner, 2026-12-16).** [`docs/playbooks/README.md`](docs/playbooks/README.md), the playbook for the task's `dept:` label ([`docs/agent/DEPARTMENTS.md`](docs/agent/DEPARTMENTS.md)), and for anything user-facing [`docs/brand/BRAND_STYLE.md`](docs/brand/BRAND_STYLE.md). When a stream merges or a circuit breaker stops it, propose the lesson for that playbook.
+8. **Codex quota is separate from Claude's,** so per Second's #185 ruling Codex builds first on Mac build-tier work when it is available.
 
 This section is added on the owner's direction of 2026-12-09 ("make sure that codex is under same conditions", widened to every agent session; issue #195), not on a lane's own authority (DR-037).
 

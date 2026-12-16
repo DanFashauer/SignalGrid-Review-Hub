@@ -6,7 +6,7 @@ Validation in this repository is whole-repo on every push. The deep independent
 reads are not: each one was chosen surface by surface. This page is the ledger of
 that choice, so an unread surface is visible rather than silent.
 
-**105 of 113 surfaces have been read. 1 are partially read. 7 have not been read at all.**
+**105 of 115 surfaces have been read. 1 are partially read. 9 have not been read at all.**
 
 Coverage of the tree is asserted, not assumed: **every in-scope tracked file belongs to a surface on this page** (a file belonging to no surface fails the gate; the declared out-of-scope trees are listed below). File counts are not printed here, for any surface: a generated page that moves when a file is added makes every other open pull request unmergeable on it. `node scripts/check-surface-review-coverage.mjs` prints them. The mailbox trees (`artifacts/lane-messages`, `artifacts/agent-heartbeats`, `artifacts/raised-hands`) are surfaces like any other.
 
@@ -64,6 +64,7 @@ any good. Source of truth: `docs/agent/SURFACE_REVIEW_COVERAGE.json`. Regenerate
 | `docs/agent` | docs family | read | 8 | 2026-09-20 | mac lane (author + four-perspective confirm) | docs/agent/resource-scans/2026-09-19-two-videos.json | 28 | 11 |
 | `docs/archive` | docs family | read | 1 | 2026-09-30 | cloud lane (build worker, firsthand read of the file and every edit site) | docs/BUILD_BACKLOG.md | 1 | 0 |
 | `docs/assets` | docs family | read | 2 | 2026-09-06 | cloud lane (one independent fail-closed audit agent, every finding reproduced by running something; firsthand read of every edit site) | docs/agent/EVIDENCE.md | 4 | 0 |
+| `docs/brand` | docs family | **NOT READ** | 0 | — | — | — | 0 | 0 |
 | `docs/company` | docs family | read | 4 | 2026-09-06 | cloud lane (prose by a general-purpose agent working from the findings file with every figure re-derived by command; gates by the gate engineer; firsthand spot-read of every edit site and every gate run) | docs/agent/EVIDENCE.md | 17 | 14 |
 | `docs/connectors` | docs family | read | 1 | 2026-09-06 | cloud lane (one independent fail-closed audit agent + firsthand read of every edit site) | docs/agent/EVIDENCE.md | 1 | 0 |
 | `docs/consolidation` | docs family | read | 1 | 2026-09-06 | cloud lane (one independent fail-closed audit agent + firsthand read of every edit site) | docs/agent/EVIDENCE.md | 1 | 0 |
@@ -73,6 +74,7 @@ any good. Source of truth: `docs/agent/SURFACE_REVIEW_COVERAGE.json`. Regenerate
 | `docs/inspiration` | docs family | read | 4 | 2026-09-06 | cloud lane (inspiration prose agent + catalog-gate engineer + coordinator) | docs/agent/EVIDENCE.md | 50 | 0 |
 | `docs/lab` | docs family | read | 2 | 2026-09-06 | cloud lane (one independent fail-closed audit agent, every finding reproduced by running something; firsthand read of every edit site) | docs/agent/EVIDENCE.md | 5 | 1 |
 | `docs/outreach` | docs family | read | 1 | 2026-09-06 | cloud lane (one independent fail-closed audit agent + firsthand read of every edit site) | docs/agent/EVIDENCE.md | 2 | 0 |
+| `docs/playbooks` | docs family | **NOT READ** | 0 | — | — | — | 0 | 0 |
 | `docs/postman` | docs family | read | 2 | 2026-09-06 | cloud lane (two independent fail-closed audit agents + firsthand read of every edit site) | docs/agent/EVIDENCE.md | 1 | 0 |
 | `docs/preview` | docs family | read | 2 | 2026-09-06 | cloud lane (one independent fail-closed audit agent, every finding reproduced by running something; firsthand read of every edit site) | docs/agent/EVIDENCE.md | 3 | 0 |
 | `docs/reference` | docs family | read | 1 | 2026-09-07 | cloud | docs/DECISION_RECORDS.md | 0 | 0 |
@@ -138,13 +140,15 @@ A named slice was read. The rest of the surface has not been.
 
 - `.claude/workflows` (tree)
 
-## Not read (7)
+## Not read (9)
 
 - `.github/agents` (tree)
 - `artifacts/badge-tap-demo` (tree)
 - `artifacts/consistent-access` (tree)
 - `artifacts/signalgrid-cli` (package)
+- `docs/brand` (docs family)
 - `docs/design` (docs family)
+- `docs/playbooks` (docs family)
 - `docs/superpowers` (docs family)
 - `native/macos` (native)
 

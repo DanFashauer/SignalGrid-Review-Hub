@@ -149,6 +149,13 @@ export class PostgresAuditBackend implements AuditBackend {
     const pg = await import("pg");
     const Pool = (pg as any).default?.Pool ?? (pg as any).Pool;
     this.pool = new Pool({ connectionString: pinnedConnectionString(connectionString), max: 10, options: PINNED_PG_OPTIONS });
+    // pg removes failed idle clients and replaces them as needed. Handle the
+    // pool event so an idle disconnect does not become an uncaught exception.
+    this.pool.on("error", (err: { code?: unknown } | null | undefined) => {
+      // Log only a bounded SQLSTATE; error messages can contain private values.
+      const code = typeof err?.code === "string" && /^[0-9A-Z]{5}$/.test(err.code) ? err.code : "unknown";
+      console.error("[audit] Idle Postgres client error", { code });
+    });
     try {
       await this.pool.query(`
         CREATE TABLE IF NOT EXISTS public.audit_ledger (

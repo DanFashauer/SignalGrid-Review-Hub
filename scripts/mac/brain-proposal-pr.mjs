@@ -89,7 +89,7 @@ const NEW_PUBLIC_DIRECTORY = /^(?:(?:docs|src|web|apps|packages|tests?|public|as
 const ORDINARY_PRE_PUSH_SHA = "141576f81238aed2b3a2743182a718a3fa5d3c94d9f54446c03f00a9e4c7a369";
 const SCANNER_MANIFEST = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "auto-publish-review", "scanner.json");
 const PRIVACY_CLEARANCES = join(dirname(SCANNER_MANIFEST), "clearances");
-const MAX_PRIVACY_TTL_MS = 60 * 60 * 1000;
+const MAX_PRIVACY_TTL_MS = 6 * 60 * 60 * 1000;
 // Controller source selection ceiling; matches the Python controller's MAX_CONTROLLER_SOURCES (c137). 100 stalled
 // publication on 2026-12-14 03:38Z when the controller selected 101 sources.
 const MAX_CONTROLLER_SOURCES = 200;
@@ -1892,8 +1892,8 @@ process.exit(finding ? 2 : 0);
       scannerFixture.privacyReviewerFixture = false;
       check("(privacy) publisher-account receipt is refused by the actual principal guard", probeRefused("self-written", "independent reviewer"));
       scannerFixture.privacyReviewerFixture = true;
-      grantFixturePrivacy("overlong", probeRequest("overlong"), { expires_at: new Date(Date.now() + 7200000).toISOString() }, privacyProbeRoot);
-      check("(privacy) a clearance cannot outlive the one-hour review window", probeRefused("overlong"));
+      grantFixturePrivacy("overlong", probeRequest("overlong"), { expires_at: new Date(Date.now() + MAX_PRIVACY_TTL_MS + 3600000).toISOString() }, privacyProbeRoot);
+      check("(privacy) a clearance cannot outlive the six-hour review window", probeRefused("overlong"));
       grantFixturePrivacy("shared-evidence", probeRequest("shared-evidence"), {}, privacyProbeRoot);
       mutateProbe("shared-evidence", (value) => { value.artifact_review.evidence_ref = value.source_review.evidence_ref; });
       check("(privacy) source and artifact reviews need distinct evidence files", probeRefused("shared-evidence"));

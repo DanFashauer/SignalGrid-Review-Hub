@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { areaOf, buildState, declaredPaths, findWork, issueOfBranch, learnByArea, routeByLearning, laneOfBranch, learn, needsMac, outDirRefusal, parseBoard, renderMarkdown } from "./commander-core.mjs";
+import { workStreams, renderStreams, STREAM_STALE_MS } from "./commander-core.mjs";
 import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
 
 const NOW = Date.parse("2026-12-13T20:00:00Z");
@@ -216,4 +217,39 @@ test("self-heal: an attempt already on this head waits for its pipeline", () => 
   assert.equal(a.action, "wait");
   assert.deepEqual(selfHeal([{ ...red(5, "claude/x"), pipeline: "success" }], new Map([[5, []]])), []);
   assert.match(renderSelfHeal([a]).join("\n"), /WAIT !5/);
+});
+
+// ── work streams (owner 2026-12-16) ──
+const WS_NOW = Date.parse("2026-12-16T00:00:00Z");
+const old = new Date(WS_NOW - STREAM_STALE_MS - 1).toISOString(), fresh = new Date(WS_NOW - 1000).toISOString();
+const iss = (iid, labels, updated = old, created = `2026-12-${String(iid % 28 + 1).padStart(2, "0")}T00:00:00Z`) => ({ iid, labels, updated_at: updated, created_at: created, title: `t${iid}` });
+const lane = (rows, l) => rows.find((r) => r.lane === l);
+
+test("work streams: every lane gets its own next item and the cloud falls through to a stale Codex item", () => {
+  const rows = workStreams([iss(1, ["brain:ready"]), iss(2, ["hands"]), iss(3, ["codex:offload"]), iss(4, ["codex:offload"])], [], WS_NOW);
+  assert.equal(lane(rows, "brain").ref, "#1");
+  assert.equal(lane(rows, "mac").ref, "#2");
+  assert.equal(lane(rows, "codex").ref, "#3");
+  assert.equal(lane(rows, "cloud-worker").ref, "#4");
+  assert.equal(lane(rows, "cloud-worker").rung, 2);
+});
+
+test("work streams: one issue never goes to two lanes, and an issue with an open MR is taken", () => {
+  const rows = workStreams([iss(5, ["codex:offload"]), iss(6, ["brain:offload"])], [{ source_branch: "claude/offload-6", title: "Offload #6: x" }], WS_NOW);
+  assert.equal(lane(rows, "codex").ref, "#5");
+  assert.equal(lane(rows, "cloud-worker").state, "empty");
+});
+
+test("work streams: a fresh or product Codex item stays with Codex; held and failed never stream", () => {
+  const rows = workStreams([iss(7, ["codex:offload"], fresh), iss(8, ["codex:offload", "product"]), iss(9, ["brain:offload", "brain:failed"]), iss(10, ["needs-breakdown"])], [], WS_NOW);
+  assert.equal(lane(rows, "codex").ref, "#7");
+  assert.equal(lane(rows, "cloud-worker").ref, "#10");
+  assert.equal(lane(rows, "cloud-worker").mode, "breakdown");
+});
+
+test("work streams: an unread board is unknown for every lane, never idle", () => {
+  for (const r of workStreams(null, [], WS_NOW)) assert.equal(r.state, "unknown");
+  for (const r of workStreams([], null, WS_NOW)) assert.equal(r.state, "unknown");
+  const md = renderStreams(workStreams([], [], WS_NOW)).join("\n");
+  assert.match(md, /cloud-worker: EMPTY — no unclaimed item on brain:offload → codex:offload → needs-breakdown/);
 });

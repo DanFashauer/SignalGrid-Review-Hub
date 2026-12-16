@@ -24,7 +24,7 @@ Layout: `lib/*` (decision core, connectors, flows), `artifacts/api-server`
 
 Every session (Mac, Mac Local, cloud workers, Codex) works from the broker's board, per
 [`docs/agent/BROKER.md`](docs/agent/BROKER.md). GitLab `DanFashauer/signalgrid-review-hub`
-(mainline `SignalGrid_Alpha`) is home; GitHub is retired, and GitLab is the only channel
+(mainline `SignalGrid_Alpha`) is home; GitHub is a read-only backup mirror, and GitLab is the only channel
 between cloud and Mac sessions.
 
 1. Start every run by reading GitLab #190 (live status: merge queue, CI, lanes; rewritten

@@ -183,3 +183,37 @@ test("learnByArea: an MR with no traceable issue teaches nothing about areas", (
   const cells = learnByArea([{ state: "merged", source_branch: "brain/job-abc" }, { state: "merged", source_branch: "claude/offload-9" }], []);
   assert.equal(cells.size, 0);
 });
+
+import { selfHeal, renderSelfHeal, SELF_HEAL_MAX } from "./commander-core.mjs";
+const H1 = "a".repeat(40), H2 = "b".repeat(40);
+const red = (iid, branch, sha = H1) => ({ iid, source_branch: branch, pipeline: "failed", sha, title: "t" });
+
+test("self-heal: own red MR gets a fix attempt, numbered from the notes", () => {
+  const [a] = selfHeal([red(5, "claude/x")], new Map([[5, []]]));
+  assert.equal(a.action, "fix"); assert.equal(a.attempt, 1);
+  const [b] = selfHeal([red(5, "claude/x", H2)], new Map([[5, [`Self-heal attempt 1/2 on ${H1} — reproduced`]]]));
+  assert.equal(b.action, "fix"); assert.equal(b.attempt, 2);
+});
+
+test("self-heal: budget exhausted escalates; never a third try", () => {
+  const notes = [`Self-heal attempt 1/2 on ${H1}`, `Self-heal attempt 2/2 on ${H2}`];
+  const [a] = selfHeal([red(5, "claude/offload-9-x", "c".repeat(40))], new Map([[5, notes]]));
+  assert.equal(a.action, "escalate"); assert.equal(SELF_HEAL_MAX, 2);
+});
+
+test("self-heal: unknown history escalates, never retries (fail-closed)", () => {
+  const [a] = selfHeal([red(5, "claude/x")], new Map());
+  assert.equal(a.action, "escalate"); assert.match(a.reason, /unknown/);
+});
+
+test("self-heal: another lane's red MR is routed back, never fixed by the cloud", () => {
+  const acts = selfHeal([red(6, "brain/y"), red(7, "codex/z"), red(8, "second/w")], new Map([[6, []], [7, []], [8, []]]));
+  assert.deepEqual(acts.map((a) => a.action), ["route", "route", "route"]);
+});
+
+test("self-heal: an attempt already on this head waits for its pipeline", () => {
+  const [a] = selfHeal([red(5, "claude/x", H1)], new Map([[5, [`Self-heal attempt 1/2 on ${H1}`]]]));
+  assert.equal(a.action, "wait");
+  assert.deepEqual(selfHeal([{ ...red(5, "claude/x"), pipeline: "success" }], new Map([[5, []]])), []);
+  assert.match(renderSelfHeal([a]).join("\n"), /WAIT !5/);
+});

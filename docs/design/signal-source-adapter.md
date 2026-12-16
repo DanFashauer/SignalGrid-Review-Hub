@@ -156,6 +156,118 @@ Reference instant `2026-12-13T09:01:00Z`, `freshnessSeconds` 120.
 A later build adds these three cases as fixtures with a proof harness before any manifest is
 loaded in a real tenant.
 
+## Candidate source: Iru device parameter audit
+
+Status: **draft only.** Nothing is built, connected or sent. Researched on 2026-12-16 from
+public vendor documentation only (#345).
+
+**Why this source.** The shared clinical device access decision asks whether the device is
+healthy. Iru (the endpoint management product formerly named Kandji; `api-docs.kandji.io`
+now redirects to `api-docs.iru.com`, and the API hosts are still `*.api.kandji.io`) audits
+each managed Mac against a set of security **parameters** (for example "Disable the root
+user") and reports a status per parameter. Kandji is listed as a future candidate in the
+Device Trust / MDM row of `SIGNAL_SOURCE_CATALOG.md`. It has no section in
+`API_SIGNAL_DISCOVERY.md`; its other mentions are catalogue rows (the api-server
+integrations list and `docs/inspiration/ENDPOINT_MANAGEMENT_API_CATALOG.md`), none of which
+maps its fields. This is its first manifest.
+
+Sources, all public:
+- [Get Device Parameters](https://api-docs.iru.com/api/v1/tag/device-information/get/api/v1/devices/device_id/parameters):
+  `GET /api/v1/devices/{device_id}/parameters`, Mac only, HTTP bearer auth.
+- [Get Device Status](https://api-docs.iru.com/api/v1/tag/device-information/get/api/v1/devices/device_id/status):
+  the same parameter list plus library items.
+- [API overview](https://api-docs.iru.com/api/v1) (the OpenAPI description's introduction):
+  "an API rate limit of 10,000 requests per hour per customer"; US and EU hosts.
+- [Throttled problem type](https://api-docs.iru.com/problems/throttled): HTTP 429 with an
+  optional `Retry-After` header. This page belongs to the v2 (Preview) problem catalogue.
+
+### What the vendor documents, and what it does not
+
+The documented response is one object per device, holding a list of parameters:
+
+```text
+{ "device_id": "<uuid>",
+  "parameters": [ { "item_id": "<uuid>", "name": "...", "category": "...",
+                    "subcategory": "...", "status": "PASS" } ] }
+```
+
+| Field | Basis |
+| --- | --- |
+| Auth | HTTP bearer (`bearerAuth` in the OpenAPI description). The token's scopes and lifetime are **UNVERIFIED**, so `tokenLifetimeSeconds` is left out. |
+| Rate limit | 10,000 requests per hour **per customer**, so the budget is org-wide and shared with the customer's other clients. |
+| 429 behaviour | Documented for the v2 (Preview) API only. That v1 returns 429 with `Retry-After` is **UNVERIFIED**. |
+| Status values | The description has a heading "Possible parameter status values", but the list under it is empty in the published description. Only `PASS` appears, in the example. **Every other value is UNVERIFIED** and is left out of the enum table, so it maps to `unknown`. |
+| Observed time | **None documented.** A parameter has no time field. Library items in the status response carry `reported_at`, and the device record carries `last_check_in`, but neither is the time a parameter was audited. Using either in its place would be receive time under another name, which the mapping rules forbid. |
+| Audit cadence | **UNVERIFIED.** No public page found states how often parameters are re-audited. |
+| Platform | Mac only, per the vendor. iPhone and iPad devices return no parameter audit. |
+
+### Manifest
+
+```json
+{
+  "id": "iru-device-parameter-audit",
+  "endpoint": "https://example-tenant.api.kandji.io/api/v1/devices",
+  "auth": { "kind": "bearer", "secretRef": "tenant/example/iru-api-reader" },
+  "delivery": { "mode": "poll", "intervalSeconds": 900 },
+  "rateLimit": { "requestsPerMinute": 40, "scope": "org", "cooldownSeconds": 60 },
+  "mapping": {
+    "category": "device_parameter_audit",
+    "subject": "device_id",
+    "value": {
+      "path": "status",
+      "enum": { "PASS": "pass" }
+    },
+    "observedAt": { "default": "unknown" },
+    "sourceReference": "item_id"
+  },
+  "freshnessSeconds": 3600,
+  "schemaFingerprint": "sha256:<recorded at approval>"
+}
+```
+
+Notes on each choice:
+- **`rateLimit`:** 10,000 an hour is about 166 a minute for the whole customer. The adapter
+  takes 40 a minute (about a quarter) because the budget is shared. The cooldown of 60 s is
+  our own value until `Retry-After` is verified for v1.
+- **`delivery`:** one device's parameters are polled every 900 s. The call is per device, so
+  40 requests a minute covers at most 600 devices per 15-minute cycle. A larger fleet needs a
+  longer interval or a bigger share of the budget.
+- **`observedAt`:** explicitly defaulted to `unknown`, because no documented field holds the
+  audit time. Every reading therefore maps to `unknown (missing_time)` today. That is the
+  honest result, not a bug in the manifest.
+- **`freshnessSeconds`:** 3600 is a placeholder until the audit cadence is verified. It has
+  no effect while `observedAt` is unknown.
+- **`category`:** a new candidate category, `device_parameter_audit`. The closest evaluated
+  category is `security_baseline`, but feeding an evaluated category from a new source
+  changes what the core decides on, so it would need a decision record first.
+
+### Three proof cases
+
+Reference instant `2026-12-13T09:01:00Z`, `freshnessSeconds` 3600. Each case is one
+parameter entry with the response's `device_id` copied onto it (see the schema gaps below).
+
+| Case | Input | Mapped value | Outcome |
+| --- | --- | --- | --- |
+| **Fresh** | `status: "PASS"`, with an audit time 60 s old, **if the vendor ever documents one** | `pass` | Counted as current while the category is candidate, and reported, not decided on. With today's documented response there is no audit time, so this case gives `unknown (missing_time)`. |
+| **Stale** | `status: "PASS"`, with an audit time 2 h old | `unknown` (stale) | A pass from an old audit is not a current pass. |
+| **Unmappable** | `status` outside the table (any value other than `PASS`, all **UNVERIFIED**), or no `device_id` | `unknown` (unmappable) | Never read as a pass. The raw shape is logged, and a new status value changes the fingerprint, which raises the drift alert. |
+
+### Schema gaps this source shows
+
+- **No array fan-out.** One response holds many parameters. The manifest maps one raw event
+  to one signal and has no field to split a list or to copy `device_id` onto each entry.
+- **`sourceReference` is not an event id.** `item_id` names the parameter, not one audit, so
+  two audits of the same parameter share a reference. A real event id is **UNVERIFIED**.
+- **Path parameters.** The endpoint needs `{device_id}` per call. The manifest's `endpoint`
+  holds one URL and the poll has no device list.
+- **Observed time.** Without a documented audit time, this source can never be fresh. If a
+  later API version adds one, the manifest only needs its path.
+
+### Owner decides:
+
+Nothing. Reading the Iru API needs only the customer's own API token from their existing
+Iru subscription; there is no new account or contract.
+
 ## Files a later build would touch
 
 This note adds no code. A build would touch:

@@ -1,4 +1,4 @@
-Docs touch-up for the app package.
+Docs touch-up for the MCP package.
 
 ## Declared paths
-- `artifacts/signalgrid-app/CLAUDE.md`
+- `native/macos/signalgrid-mcp/CLAUDE.md`

@@ -259,6 +259,7 @@ const STEPS = [
   { name: "Stamp-citation self-test (the gate can actually fail)", cmd: ["node", "scripts/check-stamp-citations.mjs", "--self-test"] },
   { name: "Cited commands (a command a document promises must still exist)", cmd: ["node", "scripts/check-cited-commands.mjs"] },
   { name: "Cited-command self-test (the gate can actually fail)", cmd: ["node", "scripts/check-cited-commands.mjs", "--self-test"] },
+  { name: "Reviewed-tooling self-test (DR-076: the no-weakening check can actually fail)", cmd: ["node", "scripts/check-reviewed-tooling.mjs", "--self-test"] },
   // The `path (N)` line counts in the build plan's tier lists: measured once,
   // quoted forever — 20 of 29 were wrong on 2026-09-05, three by 100+ lines.
   { name: "Doc line-count self-test (a planted drift must fail; the real tree must be clean)", cmd: ["node", "scripts/check-doc-line-counts.mjs", "--self-test"] },

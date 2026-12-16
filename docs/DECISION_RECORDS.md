@@ -4644,7 +4644,7 @@ Closes-retirement-audit: nightly-build-agent
 
 ## DR-076 — Green, independently reviewed tooling changes merge through Second's queue without the owner (cloud lane — proposal, 2026-12-14; PROPOSED)
 
-**Status: PROPOSED 2026-12-14, drafted at the owner's request.** It takes effect only when the owner merges the merge request that carries it, and its mechanical check (decision item 3) is live in preflight. Until both hold, every `scripts/**` change stays owner-gated exactly as today.
+**Status: PROPOSED 2026-12-14, drafted at the owner's request.** **2026-12-16: the item 3 check is built as `scripts/check-reviewed-tooling.mjs` (its self-test runs in preflight and CI), in the same merge request that the owner merges to accept this record.** Owner, 2026-12-16: "Can you do this without me near the Mac I cannot do this and I need this working like 6 months ago." It takes effect only when the owner merges the merge request that carries it, and its mechanical check (decision item 3) is live in preflight. Until both hold, every `scripts/**` change stays owner-gated exactly as today.
 
 **The owner's words (2026-12-14).** Asked what it would take for the project to run on its own around the clock, and offered a record that lets reviewed tooling changes merge without him, Dan answered: "Yes draft the decision record and build the learning routing". The standing directives on #167 say the same: "fix every blocker and gap now", "Never park work on Dan", and "No matter what the 🧠 is in control".
 

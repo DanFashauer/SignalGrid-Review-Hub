@@ -694,6 +694,8 @@ jobs:
         run: node scripts/check-cited-commands.mjs
       - name: Cited-command self-test (the gate can fail)
         run: node scripts/check-cited-commands.mjs --self-test
+      - name: Reviewed-tooling self-test (DR-076 no-weakening check can fail)
+        run: node scripts/check-reviewed-tooling.mjs --self-test
       - name: Review coverage (printed beside every green suite)
         run: node scripts/check-review-coverage.mjs
       - name: Review-coverage self-test (the gate can fail)

@@ -24,7 +24,7 @@ Layout: `lib/*` (decision core, connectors, flows), `artifacts/api-server`
 
 Every session (Mac, Mac Local, cloud workers, Codex) works from the broker's board, per
 [`docs/agent/BROKER.md`](docs/agent/BROKER.md). GitLab `DanFashauer/signalgrid-review-hub`
-(mainline `SignalGrid_Alpha`) is home; GitHub is retired, and GitLab is the only channel
+(mainline `SignalGrid_Alpha`) is home; GitHub is a read-only backup mirror, and GitLab is the only channel
 between cloud and Mac sessions.
 
 1. Start every run by reading GitLab #190 (live status: merge queue, CI, lanes; rewritten
@@ -39,7 +39,10 @@ between cloud and Mac sessions.
    tests, `node scripts/preflight.mjs`, `pnpm run verify:breadth`. A cloud-built MR's
    description starts with `Cloud gate evidence: head <40-hex> | preflight exit <code> |
    verify:breadth exit <code>` (Trust cloud checks, #167); a moved head needs a new line.
-5. When blocked, post what blocked you on the issue (and #167). Never retry or route around
+5. Before the first edit, read [`docs/playbooks/README.md`](docs/playbooks/README.md), your department's
+   playbook ([`docs/agent/DEPARTMENTS.md`](docs/agent/DEPARTMENTS.md)) and, for anything user-facing,
+   [`docs/brand/BRAND_STYLE.md`](docs/brand/BRAND_STYLE.md) (owner, 2026-12-16).
+6. When blocked, post what blocked you on the issue (and #167). Never retry or route around
    a refusal, and never ask the owner to relay messages between sessions.
 
 ## Golden rules — do not break these

@@ -1885,13 +1885,17 @@ function branchesInAgentWorktrees(cwd = repo) {
 // script produces (listLocalBranches), with tags, same-named refs and broken refs in the fixture. Every
 // branch is a SHORT name here (the string after refs/heads/, the same key the Hub map uses) and is
 // qualified with headRef() at each git call below and in the functions it calls.
-function branchSeamRows({ listing, hubBranches, hubShaMap, ephemeral, scratchExcluded, mainline = MAINLINE, cwd = repo, anchor = null }) {
+function branchSeamRows({ listing, hubBranches, hubShaMap, ephemeral, scratchExcluded, streams = [], mainline = MAINLINE, cwd = repo, anchor = null }) {
   if (!listing.ok) return [branchListRow(listing)];
   const localBranches = listing.names;
   const git = gitIn(cwd);
   const rows = [];
   const row = (state, what, detail, gated = true) => rows.push({ state, what, detail, gated });
-  const noRemote = unpushedCandidates(localBranches, hubBranches, ephemeral, scratchExcluded);
+  // STREAMS IN FLIGHT (owner 2026-12-16, #391): second-tools/stream.py keeps each live work stream Mac-local on
+  // stream/<iid>-<lane> (and a stuck stream's preserved work on stream/<iid>-<lane>-handover-<sha>); a stream reaches the
+  // Hub as its MR. Not counted as unpushed, but never silent: a non-gated row names every one.
+  const noRemote = unpushedCandidates(localBranches, hubBranches, [...ephemeral, ...streams], scratchExcluded);
+  if (streams.length) row("ok", "Streams in flight (Mac-local, stream.py)", `${streams.length}: ${streams.join(", ")} — each reaches the Hub as its MR`, false);
   // THE SQUASH-MERGE HOLE, and it is the same shape as the one above. A branch merged
   // with squash has no remote afterwards (GitHub deletes it) and is NOT an ancestor of
   // mainline, because the squash makes a new commit. So this seam reported "local work
@@ -1958,7 +1962,7 @@ function branchSeamRows({ listing, hubBranches, hubShaMap, ephemeral, scratchExc
     const groups = remedyGroups(unpushed.map((b) => [b, remedyOf(b)]), "push, or confirm the remote");
     row("fail", "Local work not on the Review Hub", `${groups}${ephemeralNote}${onHubNote}${landedNote}${graftsNote}${anchorNote}${shallowNote}${warnNote}`);
   } else {
-    row("ok", "Local branches all present on the Review Hub", `${localBranches.length - ephemeral.length} branch(es)${ephemeralNote}${onHubNote}${landedNote}${graftsNote}${warnNote}`);
+    row("ok", "Local branches all present on the Review Hub", `${localBranches.length - ephemeral.length - streams.length} branch(es)${ephemeralNote}${onHubNote}${landedNote}${graftsNote}${warnNote}`);
   }
 
   // A branch whose NAME is on the Hub is not thereby ON the Hub: the local tip may be ahead.
@@ -2029,7 +2033,8 @@ if (hubBranches.length && listing.ok) {
       add(scratch.reopened.length ? "warn" : "ok", "Declared scratch branches", bits.join("; "), false);
     }
   }
-  for (const r of branchSeamRows({ listing, hubBranches, hubShaMap: hubSha, ephemeral, scratchExcluded: scratch.excluded, anchor: ms.anchor })) {
+  const streams = localBranches.filter((b) => b.startsWith("stream/") && !ephemeral.includes(b) && !hubBranches.includes(b));
+  for (const r of branchSeamRows({ listing, hubBranches, hubShaMap: hubSha, ephemeral, scratchExcluded: scratch.excluded, streams, anchor: ms.anchor })) {
     add(r.state, r.what, r.detail, r.gated);
   }
 }
@@ -2665,6 +2670,16 @@ function selfTest() {
     const ecarRow = rowOf(ecar.rows({ ephemeral: ["eph"] }), "Agent-worktree branches carrying commits");
     check("an agent-worktree branch carrying a commit no origin ref holds is named with its count although a tag shares its name (E-carry)",
       !!ecarRow && ecarRow.state === "warn" && ecarRow.gated === false && ecarRow.detail.startsWith("eph (+1)"));
+    // (S-stream) a Mac-local stream branch (and its -handover-<sha> snapshot) carrying unpushed work is reported on its own
+    // non-gated row, not as "Local work not on the Review Hub"; a non-stream branch beside it is still a gated failure
+    const sst = mkFx("streams");
+    for (const b of ["stream/9-a", "stream/9-a-handover-abc123", "plain"]) { sst.f("checkout", "-q", "-b", b, "main"); sst.c(`${b.replace(/\//g, "_")}.txt`, "work\n"); }
+    sst.f("checkout", "-q", "main");
+    const sstRows = sst.rows({ streams: ["stream/9-a", "stream/9-a-handover-abc123"] });
+    const sstIn = rowOf(sstRows, "Streams in flight (Mac-local, stream.py)"), sstOut = rowOf(sstRows, "Local work not on the Review Hub");
+    check("stream branches are listed on a non-gated 'Streams in flight' row and leave the unpushed seam; other branches still fail it (S-stream)",
+      !!sstIn && sstIn.gated === false && /stream\/9-a-handover-abc123/.test(sstIn.detail) && !!sstOut && sstOut.gated === true &&
+      /plain/.test(sstOut.detail) && !/stream\//.test(sstOut.detail.split(" (")[0]));
     // (R1-HEAD) a REAL branch refs/heads/HEAD (git update-ref makes one; for-each-ref refs/heads/ yields it as the bare name HEAD)
     // with unpushed work. Round 4 filtered the name out of the unpushed list, so this read "all present on the Review Hub", exit 0.
     const hh = mkFx("headhead");

@@ -16,7 +16,7 @@ import { OutcomeBadge, IntegrationStatusBadge, SignalStatusBadge } from "@/compo
 import { LiveDecisionPanel } from "@/components/LiveDecisionPanel";
 import { LiveRegion } from "@/components/LiveRegion";
 import { usePrefersReducedMotion } from "@/hooks/use-reduced-motion";
-import { formatTimeAgo, formatDate } from "@/lib/format";
+import { formatCount, formatTimeAgo, formatDate } from "@/lib/format";
 import {
   HEALTH_BUCKET,
   type HealthBucket,
@@ -191,7 +191,7 @@ export function Dashboard() {
                             <span className="text-xs text-muted-foreground font-mono hidden lg:block truncate">{i.product}</span>
                           </div>
                           <div className="flex items-center gap-3 text-xs font-mono text-muted-foreground shrink-0">
-                            <span>{i.signalsIngested24h.toLocaleString()} sigs</span>
+                            <span>{formatCount(i.signalsIngested24h)} sigs</span>
                             <span>{Math.round(i.latencyMs)}ms</span>
                           </div>
                         </div>

@@ -111,6 +111,7 @@ export const SCHEMAS = {
     type: "object", additionalProperties: false, required: ["verdict", "summary", "findings"],
     properties: {
       verdict: { type: "string", enum: ["ship", "fix", "reject"] }, summary: str,
+      constraint: { type: "string", enum: ["SCRIPTS_CHANGE_PROHIBITED", "OUT_OF_DECLARED_PATHS", "MISSING_TEST", "WEAKENS_GATE", "FAIL_OPEN", "OTHER_NAMED"] },
       findings: {
         type: "array",
         items: { type: "object", additionalProperties: false, required: ["severity", "file", "note"],
@@ -132,7 +133,7 @@ function violation(schema, v, at = "$") {
   if (!v || typeof v !== "object" || Array.isArray(v)) return `${at} is not an object`;
   for (const k of schema.required) if (!(k in v)) return `${at}.${k} is missing`;
   for (const k of Object.keys(v)) if (!(k in schema.properties)) return `${at}.${k} is not allowed`;
-  for (const [k, sub] of Object.entries(schema.properties)) { const bad = violation(sub, v[k], `${at}.${k}`); if (bad) return bad; }
+  for (const [k, sub] of Object.entries(schema.properties)) { if (!(k in v)) continue; const bad = violation(sub, v[k], `${at}.${k}`); if (bad) return bad; }
   return null;
 }
 
@@ -347,12 +348,19 @@ export function parseTriage(env, exit, today, terminal) {
 /** -> {act: "pause", reason} | {act: "review", verdict, summary, findings}. Capped or unparseable is a reject. */
 export function parseReview(env, exit, capped, terminal) {
   if (sessionBroken(env, exit, terminal)) return { act: "pause", reason: `the review session is broken (${brokenWhy(env, exit, terminal)})` };
-  const bad = capped || stageCapped(env, exit) ? "the review hit its time, turn or budget cap" : violation(SCHEMAS.review, env?.structured_output);
+  const r = env?.structured_output;
+  const cappedReview = capped || stageCapped(env, exit);
+  if (!cappedReview && r?.verdict === "reject" && !SCHEMAS.review.properties.constraint.enum.includes(r.constraint)) {
+    const summary = typeof r.summary === "string" ? r.summary : "missing or invalid summary";
+    return { act: "review", verdict: "reject", summary: `invalid verdict: rejection names no constraint code (${summary})`, findings: [] };
+  }
+  const bad = cappedReview ? "the review hit its time, turn or budget cap" : violation(SCHEMAS.review, r);
   if (bad) return { act: "review", verdict: "reject", summary: `unparseable or capped review: ${bad}`, findings: [] };
-  const r = env.structured_output;
   const blocking = r.findings.some((f) => f.severity !== "minor");
-  return { act: "review", verdict: r.verdict === "ship" && blocking ? "fix" : r.verdict, summary: r.summary, findings: r.findings };
+  return { act: "review", verdict: r.verdict === "ship" && blocking ? "fix" : r.verdict, summary: r.summary, findings: r.findings,
+    ...(r.constraint === undefined ? {} : { constraint: r.constraint }) };
 }
+const reviewConstraint = (r) => r.constraint ? ` [${r.constraint}]` : "";
 
 // ── the marker writer ────────────────────────────────────────────────────────
 /**
@@ -590,9 +598,10 @@ function review(ctx, n) {
   const r = runStage(ctx, "review", null, `review-${n}`, { REVIEW_N: n });
   const p = parseReview(r.env, r.exit, r.capped, r.terminal);
   if (p.act === "pause") return p;
-  writeFileSync(join(ctx.runDir, `review-${n}.json`), `${JSON.stringify({ verdict: p.verdict, summary: p.summary, findings: p.findings }, null, 1)}\n`);
+  writeFileSync(join(ctx.runDir, `review-${n}.json`), `${JSON.stringify({ verdict: p.verdict, summary: p.summary, findings: p.findings,
+    ...(p.constraint === undefined ? {} : { constraint: p.constraint }) }, null, 1)}\n`);
   ctx.reviews.push(p);
-  console.log(`review ${n}: ${p.verdict} — ${oneLine(p.summary)}`);
+  console.log(`review ${n}: ${p.verdict}${reviewConstraint(p)} — ${oneLine(p.summary)}`);
   return p;
 }
 
@@ -613,7 +622,7 @@ function markerPath(ctx, commits) {
   const rv = review(ctx, 1); // there is no fix stage on the marker path
   if (rv.act === "pause") return { outcome: "pause", reason: rv.reason };
   return rv.verdict === "ship" ? { outcome: "land", reason: "the marker was reviewed ship" }
-    : { outcome: "hand", reason: `review ${rv.verdict} the marker: ${oneLine(rv.summary)}` };
+    : { outcome: "hand", reason: `review ${rv.verdict}${reviewConstraint(rv)} the marker: ${oneLine(rv.summary)}` };
 }
 
 /** hand.txt, if the session left one. Read after EVERY stage that can write (build and fix), before anything is committed. */
@@ -709,7 +718,7 @@ function buildPath(ctx, kind, commits) {
   const r1 = review(ctx, 1);
   if (r1.act === "pause") return { outcome: "pause", reason: r1.reason };
   if (r1.verdict === "ship") return { outcome: "land", reason: "review 1 shipped" };
-  if (r1.verdict === "reject") return { outcome: "hand", reason: `review 1 rejected: ${oneLine(r1.summary)}` };
+  if (r1.verdict === "reject") return { outcome: "hand", reason: `review 1 rejected${reviewConstraint(r1)}: ${oneLine(r1.summary)}` };
   const fixModel = stageSpec("fix", kind).model;
   const f = runStage(ctx, "fix", kind, "fix", { FINDINGS: findingsText(r1.findings) });
   const stop2 = stoppedEarly("fix", f); // a fix that edited and then capped or broke is not committed and re-reviewed as if it finished
@@ -725,12 +734,12 @@ function buildPath(ctx, kind, commits) {
   const r2 = review(ctx, 2);
   if (r2.act === "pause") return { outcome: "pause", reason: r2.reason };
   return r2.verdict === "ship" ? { outcome: "land", reason: "review 2 shipped after one fix" }
-    : { outcome: "hand", reason: `review 2 said ${r2.verdict} after the one fix the pipeline allows: ${oneLine(r2.summary)}` };
+    : { outcome: "hand", reason: `review 2 said ${r2.verdict}${reviewConstraint(r2)} after the one fix the pipeline allows: ${oneLine(r2.summary)}` };
 }
 
 /** On land: the reviews and the cost table, appended to the PR body between the session's body and the gates. */
 function writeStages(ctx) {
-  const reviews = ctx.reviews.map((r, i) => [`### Review ${i + 1}: ${r.verdict}`, r.summary, ...r.findings.map((f) => `- **${f.severity}** \`${f.file}\`: ${oneLine(f.note)}`)].join("\n"));
+  const reviews = ctx.reviews.map((r, i) => [`### Review ${i + 1}: ${r.verdict}${reviewConstraint(r)}`, r.summary, ...r.findings.map((f) => `- **${f.severity}** \`${f.file}\`: ${oneLine(f.note)}`)].join("\n"));
   writeFileSync(join(ctx.runDir, "pr-body-stages.md"), `## Review (opus)\n\n${reviews.join("\n\n")}\n\n${costTable(ctx.ledger)}\n`);
 }
 

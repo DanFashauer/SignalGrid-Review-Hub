@@ -21,6 +21,7 @@ const parsers = section("// ── verdict parsers (pure)", "// ── the marke
 const stageBody = section("function runStage(", "// ── triage");
 const triageBody = section("export function triageCmd(", "// ── the post-claim pipeline");
 const reviewBody = section("function review(", "const findingsText =");
+const markerBody = section("function markerPath(", "/** hand.txt,");
 const writingBody = section("function stoppedEarly(", "/** On land: the reviews and the cost table");
 const requestBody = section("export function stageRequest(", "let LOADED =");
 const num = section("const num =", "/**\n * Every git call");
@@ -29,13 +30,13 @@ const compile = new Function("own", `
     render, stageRunner, scrubbedEnv, spawnCapped, claudeArgv,
     resetCloneMeta, loadBriefs, requireBase, rmSync, writeFileSync,
     writeDiff, dirty, handFrom, scopeHand, writeMechanicalCommitMsg,
-    existsSync, statSync, commit, console, join, resolve } = own;
+    existsSync, statSync, commit, console, join, resolve, readFileSync, applyMarker } = own;
   const STAGE_RUNNER_PROTOCOL = 1;
   const oneLine = (s) => String(s).replace(/\\s+/g, " ").trim();
   const findingsText = () => "OWN findings";
   ${bootstrap}\n${schemas}\n${parsers}\n${requestBody}\n${num}
-  ${stageBody}\n${triageBody}\n${reviewBody}\n${writingBody}
-  return { runStage, triageCmd, review, buildPath, stoppedEarly,
+  ${stageBody}\n${triageBody}\n${reviewBody}\n${markerBody}\n${writingBody}
+  return { runStage, triageCmd, review, markerPath, buildPath, stoppedEarly,
     parseTriage, parseReview, stageSpec };
 `);
 const TODAY = "2026-11-24";
@@ -49,6 +50,7 @@ const envelope = (stage, extra = {}) => ({
   ...extra,
 });
 const normal = { status: 0, signal: null };
+const successfulTerminal = { status: 0, signal: null, spawnError: null };
 function harness({ results = {}, envelopes = {}, transport = false } = {}) {
   const files = new Map(), appends = [], calls = [], commits = [];
   let stage = "triage", fd = 10;
@@ -58,7 +60,7 @@ function harness({ results = {}, envelopes = {}, transport = false } = {}) {
   const api = compile({
     mkdirSync() {}, openSync() { return ++fd; }, closeSync() {},
     appendFileSync(path, text) { appends.push({ path, text }); },
-    readEnvelope() { return envelopes[stage] ?? envelope(stage); },
+    readEnvelope() { const value = envelopes[stage]; return (Array.isArray(value) ? value.shift() : value) ?? envelope(stage); },
     render(file) { const name = file.match(/build-tick-(\w+)\.md/)[1]; stage = name === "brief" ? "build" : name; return `OWN ${stage}`; },
     stageRunner() { return transport ? { path: "/OWN/pinned-runner" } : null; },
     scrubbedEnv() { return {}; },
@@ -66,6 +68,8 @@ function harness({ results = {}, envelopes = {}, transport = false } = {}) {
     claudeArgv() { return ["OWN-only"]; }, resetCloneMeta() {},
     loadBriefs() {}, requireBase() {}, rmSync(path) { files.delete(path); },
     writeFileSync(path, text) { files.set(path, text); }, writeDiff() {}, dirty() { return true; },
+    readFileSync(path) { assert.ok(files.has(path), `fixture file ${path}`); return files.get(path); },
+    applyMarker() { return "OWN marked plan"; },
     handFrom() { return null; }, scopeHand() { return null; }, writeMechanicalCommitMsg() {},
     existsSync() { return true; }, statSync() { return { size: 1 }; },
     commit() { commits.push(stage); return "b".repeat(40); },
@@ -123,6 +127,87 @@ test("normal exit zero retains real successful triage, review and writing behavi
   assert.equal(h.files.get("/OWN/run/next"), "build code\n");
   assert.equal(h.api.review(h.ctx, 1).verdict, "ship");
   assert.equal(h.api.buildPath(h.ctx, "code", []).outcome, "land");
+});
+
+for (const constraint of [undefined, "", "UNRECOGNIZED", null, 7, {}, ["FAIL_OPEN"]]) {
+  test(`reject with ${JSON.stringify(constraint) ?? "missing"} constraint remains an invalid rejection`, () => {
+    const h = harness();
+    const rejected = { verdict: "reject", summary: "bounded change", findings: [],
+      ...(constraint === undefined ? {} : { constraint }) };
+    const r = h.api.parseReview(envelope("review", { structured_output: rejected }), 0, false, successfulTerminal);
+    assert.equal(r.verdict, "reject", "an invalid verdict never grants ship or fix");
+    assert.match(r.summary, /^invalid verdict: rejection names no constraint code \(bounded change\)$/);
+    assert.equal(r.constraint ?? null, null, "invalid codes must not become trusted metadata");
+  });
+}
+
+test("malformed summaries cannot throw while an uncoded rejection is diagnosed", () => {
+  const h = harness();
+  for (const summary of [undefined, null, 7, { toString: null }]) {
+    const value = { verdict: "reject", summary, findings: [] };
+    const r = h.api.parseReview(envelope("review", { structured_output: value }), 0, false, successfulTerminal);
+    assert.equal(r.verdict, "reject");
+    assert.match(r.summary, /^invalid verdict:/);
+    assert.equal(r.constraint, undefined);
+  }
+});
+
+for (const constraint of ["SCRIPTS_CHANGE_PROHIBITED", "OUT_OF_DECLARED_PATHS", "MISSING_TEST", "WEAKENS_GATE", "FAIL_OPEN", "OTHER_NAMED"]) {
+  test(`coded rejection ${constraint} survives parsing, receipt and first build handoff`, () => {
+    const rejected = { verdict: "reject", constraint, summary: "edits scripts/**", findings: [] };
+    const h = harness({ envelopes: { review: envelope("review", { structured_output: rejected }) } });
+    const r = h.api.parseReview(envelope("review", { structured_output: rejected }), 0, false, successfulTerminal);
+    assert.equal(r.verdict, "reject");
+    assert.equal(r.constraint, constraint);
+    assert.equal(r.summary, "edits scripts/**");
+    const outcome = h.api.buildPath(h.ctx, "code", []);
+    assert.equal(outcome.outcome, "hand");
+    assert.equal(outcome.reason, `review 1 rejected [${constraint}]: edits scripts/**`);
+    assert.deepEqual(h.calls.map(c => c.stage), ["build", "review"], "rejections never start a fix");
+    assert.deepEqual(JSON.parse(h.files.get("/OWN/run/review-1.json")), rejected);
+  });
+}
+
+test("coded rejection after a fix retains its code in the second handoff and receipt", () => {
+  const fixing = { verdict: "fix", summary: "OWN finding", findings: [{ severity: "major", file: "OWN", note: "OWN" }] };
+  const rejected = { verdict: "reject", constraint: "FAIL_OPEN", summary: "unsafe default", findings: [] };
+  const h = harness({ envelopes: { review: [envelope("review", { structured_output: fixing }), envelope("review", { structured_output: rejected })] } });
+  const outcome = h.api.buildPath(h.ctx, "code", []);
+  assert.equal(outcome.outcome, "hand");
+  assert.match(outcome.reason, /review 2 said reject \[FAIL_OPEN\]/);
+  assert.deepEqual(JSON.parse(h.files.get("/OWN/run/review-2.json")), rejected);
+});
+
+test("marker rejection retains its constraint in the handoff", () => {
+  const rejected = { verdict: "reject", constraint: "MISSING_TEST", summary: "no evidence", findings: [] };
+  const h = harness({ envelopes: { review: envelope("review", { structured_output: rejected }) } });
+  h.files.set("/OWN/run/triage.json", JSON.stringify(triage("done")));
+  h.files.set("/OWN/clone/docs/COMPANY_BUILD_PLAN.md", "OWN plan");
+  const outcome = h.api.markerPath(h.ctx, []);
+  assert.equal(outcome.outcome, "hand");
+  assert.match(outcome.reason, /review reject \[MISSING_TEST\] the marker/);
+});
+
+for (const verdict of ["ship", "fix"]) test(`uncoded ${verdict} verdict remains valid`, () => {
+  const h = harness(), value = { verdict, summary: "OWN review", findings: [] };
+  const r = h.api.parseReview(envelope("review", { structured_output: value }), 0, false, successfulTerminal);
+  assert.equal(r.verdict, verdict);
+  assert.equal(r.summary, value.summary);
+  assert.equal(r.constraint, undefined);
+});
+
+test("uncoded ship with blocking findings still requests a fix", () => {
+  const h = harness(), value = { verdict: "ship", summary: "OWN finding", findings: [{ severity: "major", file: "OWN", note: "OWN" }] };
+  assert.equal(h.api.parseReview(envelope("review", { structured_output: value }), 0, false, successfulTerminal).verdict, "fix");
+});
+
+test("caps and abnormal terminals take precedence over coded output", () => {
+  const h = harness(), e = envelope("review", { structured_output: { verdict: "reject", constraint: "FAIL_OPEN", summary: "OWN rejection", findings: [] } });
+  const capped = h.api.parseReview(e, 0, true, successfulTerminal);
+  assert.equal(capped.verdict, "reject");
+  assert.match(capped.summary, /^unparseable or capped review:/);
+  assert.equal(capped.constraint, undefined);
+  assert.equal(h.api.parseReview(e, 0, false, { status: 0, signal: "SIGTERM" }).act, "pause");
 });
 
 for (const [label, status, capped] of [["wall-clock", 142, false], ["turn cap exit one", 1, true], ["turn cap exit zero", 0, true]]) {

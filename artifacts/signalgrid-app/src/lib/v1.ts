@@ -74,13 +74,16 @@ function bearerFor(role: V1Role): string {
     // The audit read uses the AUDITOR key and the sync trigger the OWNER key,
     // because the operator role deliberately lacks `audit:read` and
     // `connector:sync` (RBAC demonstrated, not weakened).
+    const DEMO_OPERATOR_TOKEN = "sgk_demo_northwind_operator";
+    const DEMO_AUDITOR_TOKEN = "sgk_demo_northwind_auditor";
+    const DEMO_OWNER_TOKEN = "sgk_demo_northwind_owner";
     switch (role) {
       case "auditor":
-        return "sgk_demo_northwind_auditor";
+        return DEMO_AUDITOR_TOKEN;
       case "owner":
-        return "sgk_demo_northwind_owner";
+        return DEMO_OWNER_TOKEN;
       case "operator":
-        return "sgk_demo_northwind_operator";
+        return DEMO_OPERATOR_TOKEN;
       default:
         throw new V1NotSignedInError();
     }

@@ -13,6 +13,7 @@ already ratified elsewhere; when this page and its source disagree, the source w
 - Claims stay inside the `launch` class of `scripts/launch-profile.mjs`; deferred capabilities are not
   mentioned in outward copy (see [`docs/POSITIONING.md`](../POSITIONING.md)).
 - Plain, specific, measured. Prefer a number the repository proved over an adjective.
+- Words to use, words to avoid and before/after examples: [`VOICE.md`](VOICE.md).
 
 ## Palette
 

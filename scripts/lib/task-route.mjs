@@ -186,11 +186,16 @@ export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {},
   const route = resolveRoute(table, kind, { cloudBuildAvailable: true });
   if (route.gap) return { gap: true, kind, route: route.route, reasons: [`kind ${kind} is not routed: capability gap`] };
   const entry = table.kinds[kind];
+  // The highest-tier kind controls review and effort, but every declared path keeps its Mac constraint.
+  // Reuse first-match path classification so a lower-tier native kind cannot disappear in a mixed task.
+  const pathKinds = Array.isArray(paths) ? paths.map((path) => kindForPaths(table, [path]).kind) : [];
+  const macKind = [kind, ...pathKinds].find((candidate) => table.kinds[candidate]?.needsMac === true);
+  const kindNeedsMac = macKind !== undefined;
   // Bonsai's answer to "does this need the Mac?" (Second's ruling on #185): true or "unknown" keeps it on the
   // Mac; only an explicit false lets it leave, and a false never overrides a kind that needs the Mac. Absent
   // (not asked) leaves the kind's own rule in charge.
   const bonsaiSaysMac = bonsaiNeedsMac === true || bonsaiNeedsMac === "unknown";
-  const needsMac = entry.needsMac === true || bonsaiSaysMac;
+  const needsMac = kindNeedsMac || bonsaiSaysMac;
   let order;
   if (needsMac) {
     order = entry.tier === "build" ? ["local-codex", "local-claude"] : ["local-claude", "local-codex"];
@@ -198,9 +203,9 @@ export function selectExecutor(table, { paths, kind: givenKind, laneStatus = {},
     // unclear), and the task is small, brain-publishable and not judgment work, the brain may build it: Bonsai
     // runs here, so the data stays here. Xcode, simulator, hardware or signals (a needsMac kind, or any other
     // reason) still go to a local session. Never to the cloud either way.
-    const privacyOnly = entry.needsMac !== true && (bonsaiNeedsMac === "unknown" || macReason === "privacy");
+    const privacyOnly = !kindNeedsMac && (bonsaiNeedsMac === "unknown" || macReason === "privacy");
     if (privacyOnly && small === true && entry.localPublishable !== false && route.tier !== "judgment") order = ["mac-brain", ...order];
-    reasons.push(entry.needsMac === true ? `${kind} needs the Mac: local session lanes only` : `Bonsai says ${bonsaiNeedsMac === true ? "it needs the Mac" : "it is unclear whether it needs the Mac (private data?)"}: local session lanes only`);
+    reasons.push(kindNeedsMac ? `${macKind} needs the Mac: local session lanes only` : `Bonsai says ${bonsaiNeedsMac === true ? "it needs the Mac" : "it is unclear whether it needs the Mac (private data?)"}: local session lanes only`);
   } else {
     // The brain's own pipeline (Bonsai decides, then its publisher) takes small work it can publish; the cloud
     // takes the rest by default; the local sessions are the fallback.

@@ -415,7 +415,7 @@ export function runTarget(opts) {
   if (r.status === SUP_EXIT.unverified) return bad(`process cleanup could not be verified (${tag("UNVERIFIED")})`);
   // An ordinary failed child: its group is verified closed above, so its TAP is complete. Name the failed
   // top-level case ordinals and target-file lines it reports (numbers only), else the old phrase alone.
-  if (r.status !== 0) return bad(`exit status ${r.status}${tapFailureSuffix(failedTapCases(r.stdout, resolve(root, rel)))}`);
+  if (r.status !== 0) return bad(`exit status ${r.status}${tapFailureSuffix(failedTapCases(r.stdout, (() => { const p = resolve(root, rel); try { return realpathSync(p); } catch { return p; } })()))}`);
 
   const after = hashTarget(root, rel);
   if (after.refusal) return bad(`after run: ${after.refusal}`);

@@ -3,7 +3,7 @@
 scripts over model polling). Prints QUIET (exit 0) when nothing needs a model, else one line per action
 (exit 1). Mechanical step done here: a stacked review waiting in pending-queue/ whose parent MR merged moves
 to merge-queue/ when the stacked MR's head is still the reviewed sha. Never prints the token."""
-import importlib.util, hashlib, json, os, re, subprocess, sys, time, urllib.parse, urllib.request
+import importlib.util, hashlib, json, os, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
@@ -12,6 +12,9 @@ CO = HOME / 'SignalGrid-Local-AI/brain-state/company'
 Q, PENDING = CO / 'merge-queue', HOME / 'Public/Projects/SignalGrid/second-tools/pending-queue'
 BUSY = HOME / 'Public/Projects/SignalGrid/second-tools/brain_busy.sh'
 API = 'https://gitlab.com/api/v4/projects/89699548'
+REVIEW_SCAN_LIMIT = 10
+REVIEW_SCAN_SECONDS = 15 * 60
+REVIEW_EVIDENCE_SECONDS = 3 * 60 * 60
 NAME = re.compile(r'(\d+)-([0-9a-f]{40})\.md$')
 DRAFTS = {'10', '11', '66', '67', '157', '158', '170', '171'}  # owner-merge MRs (reviewed; Dan taps merge)
 CANCELLED_FOR_141 = {'134', '135', '136', '137', '138', '140'}  # standing holds, untouched
@@ -681,7 +684,7 @@ def preflight_view(pf, tip):
     return (f"{sha[:8]} {res}" + (f" (stale: the tip is {str(tip)[:8]}, not yet re-run)" if stale else ''), stale)
 
 
-def blockers(t, mrs, issues):
+def blockers(t, mrs, issues, unreviewed):
     """[(key, text)] for each live blocker. Pure over its inputs except file ages (thresholds are the ceilings)."""
     import time
     out, queued = [], [p for p in Q.glob('*.md') if NAME.match(p.name)]
@@ -879,6 +882,10 @@ def blockers(t, mrs, issues):
             out.append((f'hb {hb.stem}', f'session {hb.stem} heartbeat {a/60:.1f} h old: check that session (archived in the Claude app? unarchive it, and ask on its issue before starting a copy)'))
     # MR triage (Mac Local ask, 2026-12-09): idle over 48 h, or failed pipeline untouched over 12 h. Listed, not auto-closed.
     nowu = datetime.datetime.now(datetime.timezone.utc)
+    for iid, (sha, hours, checked) in unreviewed.items():
+        out.append((f'mr unreviewed {iid} {sha}',
+                    f'!{iid} unreviewed, last updated {hours:.1f} h ago. CI last verified green {checked} on {sha[:12]}. '
+                    'Second reviews it or hands it to a cloud reviewer (#167 done-means: 2 h).'))
     for iid, m in mrs.items():
         if iid in DRAFTS:
             continue
@@ -978,6 +985,107 @@ def review_state(iid, sha):
     if (PENDING / f'{iid}-{sha}.md').exists():
         return 'review:stacked'
     return None
+
+
+def review_pipelines(t, iids):
+    """Read one bounded CI batch. None means no authoritative response."""
+    if not 0 < len(iids) <= REVIEW_SCAN_LIMIT:
+        return None
+    if subprocess.run([str(BUSY)], capture_output=True).returncode != 0:
+        return None
+    query = """query ReviewPipelines($iids: [String!]!) {
+      project(fullPath: "DanFashauer/signalgrid-review-hub") {
+        mergeRequests(iids: $iids, first: 10) {
+          nodes { iid draft state diffHeadSha headPipeline { sha status } }
+        }
+      }
+    }"""
+    data = json.dumps({'query': query, 'variables': {'iids': list(iids)}}).encode()
+    req = urllib.request.Request('https://gitlab.com/api/graphql', data=data,
+                                 headers={'PRIVATE-TOKEN': t, 'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=20) as response:
+        payload = json.load(response)
+    if not isinstance(payload, dict) or payload.get('errors'):
+        return None
+    try:
+        nodes = payload['data']['project']['mergeRequests']['nodes']
+    except (KeyError, TypeError):
+        return None
+    if not isinstance(nodes, list):
+        return None
+    by_iid = {}
+    for node in nodes:
+        iid = node.get('iid') if isinstance(node, dict) else None
+        if not isinstance(iid, str) or iid not in iids or iid in by_iid:
+            return None
+        by_iid[iid] = node
+    return by_iid
+
+
+def previous_review_scan():
+    try:
+        snapshot = json.loads(BLOCKERS.read_text())
+    except (OSError, ValueError):
+        return None, None, {}
+    if not isinstance(snapshot, dict):
+        return None, None, {}
+    evidence = snapshot.get('unreviewed_ci')
+    observed = snapshot.get('mr_list_observed_ns')
+    return (snapshot.get('review_ci_slot'), observed if type(observed) is int else None,
+            evidence if isinstance(evidence, dict) else {})
+
+
+def unreviewed_green(mrs, now, state=None, read_pipelines=None, previous=None):
+    """Overdue unreviewed heads with timestamped, exact-head successful CI evidence."""
+    import datetime
+    state = reviewed if state is None else state
+    candidates = {}
+    for iid, m in mrs.items():
+        iid = str(iid)
+        status, sha = m.get('detailed_merge_status'), m.get('sha')
+        if m.get('draft') or iid in DRAFTS or not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+            continue
+        if m.get('state', 'opened') != 'opened' or not status or status in ('ci_must_pass', 'ci_still_running', 'checking'):
+            continue
+        try:
+            hours = (now - datetime.datetime.fromisoformat(m['updated_at'].replace('Z', '+00:00'))).total_seconds() / 3600
+        except (KeyError, AttributeError, TypeError, ValueError):
+            continue
+        if hours > 2 and not state(iid, sha):
+            candidates[iid] = (sha, hours)
+
+    if not candidates:
+        return {}
+    iids = sorted(candidates)
+    limit = REVIEW_SCAN_LIMIT
+    start = (int(now.timestamp() // REVIEW_SCAN_SECONDS) % ((len(iids) + limit - 1) // limit)) * limit
+    selected = tuple(iids[start:start + limit])
+    try:
+        current = read_pipelines(selected) if read_pipelines is not None else None
+    except (OSError, ValueError, TypeError):
+        current = None
+    previous = previous or {}
+    checked_now = now.strftime('%Y-%m-%dT%H:%M:%SZ')
+    result = {}
+    for iid, (sha, hours) in candidates.items():
+        if isinstance(current, dict) and iid in selected:
+            mr = current.get(iid)
+            if not isinstance(mr, dict) or mr.get('state') != 'opened' or mr.get('draft') is not False or mr.get('diffHeadSha') != sha:
+                continue
+            pipeline = mr.get('headPipeline')
+            if isinstance(pipeline, dict) and pipeline.get('sha') == sha and pipeline.get('status') == 'SUCCESS':
+                result[iid] = (sha, hours, checked_now)
+            continue  # fresh missing, moved or non-green evidence invalidates the old observation
+        old = previous.get(iid)
+        if not isinstance(old, (tuple, list)) or len(old) != 2 or old[0] != sha or not isinstance(old[1], str):
+            continue
+        try:
+            age = (now - datetime.datetime.strptime(old[1], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)).total_seconds()
+        except ValueError:
+            continue
+        if 0 <= age < REVIEW_EVIDENCE_SECONDS:
+            result[iid] = (sha, hours, old[1])  # an unscanned head retains its last verified timestamp
+    return result
 
 
 def sync_review_labels(t, mrs):
@@ -1157,7 +1265,7 @@ def ops_visual():
     return '\n'.join(flow) + '\n\n' + '\n'.join(pie) + '\n\n**Sessions (heartbeats):**\n' + '\n'.join(rows)
 
 
-def publish_blockers(t, found):
+def publish_blockers(t, found, unreviewed, review_slot, mr_list_observed_ns):
     """Write blockers.json + heartbeat; update #167's live block when the set changed. Returns the new ones."""
     import datetime
     now = f'{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%dT%H:%MZ}'
@@ -1168,7 +1276,15 @@ def publish_blockers(t, found):
     except (OSError, ValueError, KeyError):
         prev = set()
     keys = {k for k, _ in found}
-    BLOCKERS.write_text(json.dumps({'at': now, 'blockers': found}, indent=1))
+    evidence = {iid: [sha, checked] for iid, (sha, _, checked) in unreviewed.items()}
+    with tempfile.NamedTemporaryFile(mode='w', dir=BLOCKERS.parent, prefix='.blockers-', delete=False) as staged:
+        try:
+            json.dump({'at': now, 'blockers': found, 'unreviewed_ci': evidence, 'review_ci_slot': review_slot,
+                       'mr_list_observed_ns': mr_list_observed_ns}, staged, indent=1)
+            staged.close()
+            os.replace(staged.name, BLOCKERS)
+        finally:
+            Path(staged.name).unlink(missing_ok=True)
     cmd = commander_summary()
     try:
         cmd += '\n\n**Operations now** (live, every 15 min; text mirror of the brain dashboard on the Mac, for sessions and devices that cannot reach it):\n' + ops_visual()
@@ -1212,6 +1328,31 @@ def publish_blockers(t, found):
         send(t, 'POST', '/issues/167/notes', {'body': 'duty_watch, new blocker(s):\n' + '\n'.join('- ' + x for x in new)})
     live_status(t, found, now)
     return new
+
+
+def publish_live_blockers(t, mrs, issues, mr_list_observed_ns):
+    """Serialize the periodic watch and review-tick callback around the shared snapshot."""
+    import datetime
+    import fcntl
+    with BLOCKERS.with_name('duty-watch-blockers.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return []
+        now = datetime.datetime.now(datetime.timezone.utc)
+        slot = int(now.timestamp()) // REVIEW_SCAN_SECONDS
+        prior_slot, prior_observed_ns, previous = previous_review_scan()
+        # The MR list is fetched before this lock. A delayed caller cannot supersede a fresher observation.
+        if prior_observed_ns is not None and mr_list_observed_ns < prior_observed_ns:
+            return []
+        fetch = (lambda iids: review_pipelines(t, iids)) if prior_slot != slot else None
+        pending = unreviewed_green(mrs, now, read_pipelines=fetch, previous=previous)
+        found = blockers(t, mrs, issues, pending)
+        new = publish_blockers(t, found, pending, slot, mr_list_observed_ns)
+        # Repeat urgent blockers even when the scheduled tick reported them first.
+        urgent = ('brain slot stuck', 'intake error', 'mainline red')
+        return ['BLOCKER: ' + msg for msg in new] + [
+            'STILL: ' + msg for key, msg in found if key.startswith(urgent) and msg not in new]
 
 
 SECRETISH = re.compile(r'(?<![A-Za-z0-9])(glpat-|gldt-|sk-|ghp_|github_pat_|xox[bp]-)[A-Za-z0-9_\-]{8,}')
@@ -1524,6 +1665,7 @@ def main():
     if (Q / 'STOPPED').exists():
         acts.append('STOPPED present: read it and merge-tick.log')
     t = token()
+    mr_list_observed_ns = time.time_ns()
     mrs = {str(m['iid']): m for m in get(t, '/merge_requests?state=opened&per_page=100')}
     # 2026-12-12: clearing STOPPED left !222/!217's files in refused/, so they silently left the queue. A refused file
     # whose MR is still open at the same head (and no STOPPED now) goes back, once the stop is cleared.
@@ -1633,12 +1775,7 @@ def main():
     acts += split_oversize(t, issues)
     acts += lint_brain_queue(t, issues)
     acts += reroute_oversize(t, issues)
-    _found = blockers(t, mrs, issues)
-    acts += ['BLOCKER: ' + b for b in publish_blockers(t, _found)]
-    # 2026-12-14: publish_blockers prints only NEW blockers, and the 15-min LaunchAgent run sees them first, so an
-    # interactive pass stayed QUIET while #357 froze the brain slot 6.6 h. Act-now blockers repeat every pass until cleared.
-    _now = ('brain slot stuck', 'intake error', 'mainline red')
-    acts += ['STILL: ' + msg for key, msg in _found if key.startswith(_now) and 'BLOCKER: ' + msg not in acts]
+    acts += publish_live_blockers(t, mrs, issues, mr_list_observed_ns)
     if not publisher_unblocked():
         ev = drift_evidence(t)
         acts += ev

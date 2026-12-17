@@ -135,6 +135,59 @@ export function parseTap(text) {
   return { counters, okLines, allOk, notOk, okNames };
 }
 
+/** At most this many failed case ordinals are named in one reason; the rest are counted (#316). */
+export const MAX_TAP_FAILED_CASES = 5;
+
+/**
+ * Pure (#316): the top-level `not ok` ordinals of a failed run's TAP, each with the source line of its
+ * `location:` when that location is the admitted target itself (`targetPath`, absolute), else null.
+ * Numbers only: no case name, message, value, stack or other path is ever returned. Returns null when
+ * the TAP is absent or malformed (no single `1..N` plan, an ordinal outside 1..N or repeated, or no
+ * top-level `not ok` line), so the caller keeps its old diagnostic. Nested (indented) results are not
+ * counted; their failure already fails the top-level case that holds them.
+ */
+export function failedTapCases(text, targetPath) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const plans = lines.map((l) => /^1\.\.(\d+)$/.exec(l)).filter(Boolean);
+  if (plans.length !== 1) return null;
+  const planned = Number(plans[0][1]);
+  if (!Number.isSafeInteger(planned) || planned < 1) return null;
+  const cases = [];
+  const seen = new Set();
+  let current = null;
+  for (const line of lines) {
+    const top = /^(not ok|ok) (\d+)\b/.exec(line);
+    if (top) {
+      current = null;
+      if (top[1] === "not ok") {
+        const ordinal = Number(top[2]);
+        if (!Number.isSafeInteger(ordinal) || ordinal < 1 || ordinal > planned || seen.has(ordinal)) return null;
+        seen.add(ordinal);
+        current = { ordinal, line: null };
+        cases.push(current);
+      }
+      continue;
+    }
+    if (current === null || current.line !== null) continue;
+    if (line !== "" && !line.startsWith(" ")) { current = null; continue; }
+    const loc = /^ {2}location: '(.*):(\d+):(\d+)'$/.exec(line);
+    if (loc && typeof targetPath === "string" && loc[1] === targetPath) {
+      const n = Number(loc[2]);
+      if (Number.isSafeInteger(n) && n >= 1) current.line = n;
+    }
+  }
+  if (cases.length === 0) return null;
+  return { total: cases.length, cases: cases.slice(0, MAX_TAP_FAILED_CASES) };
+}
+
+/** The bounded, numeric-only suffix for a failed run's reason, or "" when the TAP gives nothing usable. */
+export function tapFailureSuffix(failed) {
+  if (!failed || !Array.isArray(failed.cases) || failed.cases.length === 0) return "";
+  const named = failed.cases.map((c) => (c.line === null ? `case ${c.ordinal}` : `case ${c.ordinal} (line ${c.line})`));
+  const more = failed.total > failed.cases.length ? `, +${failed.total - failed.cases.length} more` : "";
+  return `; reported TAP diagnostics: failed ${named.join(", ")}${more}`;
+}
+
 /** Validate parsed TAP. expectedCases === undefined means discovery mode (tests > 0). */
 function judge(parsed, expectedCases, rel) {
   if (parsed.reason) return parsed.reason;
@@ -360,7 +413,9 @@ export function runTarget(opts) {
   if (r.status === SUP_EXIT.spawn) return bad(`spawn error: ${tag("SPAWN")}`);
   if (r.status === SUP_EXIT.survivor) return bad(`left a process running after the test finished (${tag("SURVIVOR")})`);
   if (r.status === SUP_EXIT.unverified) return bad(`process cleanup could not be verified (${tag("UNVERIFIED")})`);
-  if (r.status !== 0) return bad(`exit status ${r.status}`);
+  // An ordinary failed child: its group is verified closed above, so its TAP is complete. Name the failed
+  // top-level case ordinals and target-file lines it reports (numbers only), else the old phrase alone.
+  if (r.status !== 0) return bad(`exit status ${r.status}${tapFailureSuffix(failedTapCases(r.stdout, resolve(root, rel)))}`);
 
   const after = hashTarget(root, rel);
   if (after.refusal) return bad(`after run: ${after.refusal}`);
@@ -653,6 +708,29 @@ function selfTest({ minAllowlisted }) {
     const shaF = mk(root, "scripts/fail.test.mjs", `${HEAD}test("a",()=>{});test("b",()=>assert.equal(1,2));\n`);
     r = run({ rel: "scripts/fail.test.mjs", sha256: shaF, cases: 2 });
     check("failing test fails", !r.ok && /exit status 1/.test(r.reason), r.reason);
+    // #316: the real failing child's reason names its failed case ordinal and target line, numbers only.
+    check("failing test: reason names the failed case and its target line", !r.ok && /: exit status 1; reported TAP diagnostics: failed case 2 \(line 3\)$/.test(r.reason ?? ""), r.reason);
+    check("failing test: reason carries no case name, value or stack", !/assert|Expected|1 !== 2|- b\b|at |node:/.test(r.reason ?? ""), r.reason);
+    {
+      const T = "/r/scripts/x.test.mjs";
+      const yaml = (n, path, line) => `not ok ${n} - secret-name\n  ---\n  duration_ms: 1\n  location: '${path}:${line}:1'\n  failureType: 'testCodeFailure'\n  error: 'leaked-value'\n  ...\n`;
+      const plan = (n) => `1..${n}\n# tests ${n}\n`;
+      const f = failedTapCases(`ok 1 - a\n${yaml(2, T, 7)}${plan(2)}`, T);
+      check("tap diag: one failed case with its line", f && f.total === 1 && f.cases.length === 1 && f.cases[0].ordinal === 2 && f.cases[0].line === 7, JSON.stringify(f));
+      check("tap diag: suffix is numeric only", tapFailureSuffix(f) === "; reported TAP diagnostics: failed case 2 (line 7)", tapFailureSuffix(f));
+      const other = failedTapCases(`${yaml(1, "/elsewhere/helper.mjs", 9)}${plan(1)}`, T);
+      check("tap diag: a location in another file gives no line", other && other.cases[0].line === null && tapFailureSuffix(other) === "; reported TAP diagnostics: failed case 1", JSON.stringify(other));
+      const many = failedTapCases(Array.from({ length: 8 }, (_, i) => yaml(i + 1, T, i + 10)).join("") + plan(8), T);
+      check("tap diag: bounded to MAX_TAP_FAILED_CASES with the rest counted", many && many.total === 8 && many.cases.length === MAX_TAP_FAILED_CASES && /case 5 \(line 14\), \+3 more$/.test(tapFailureSuffix(many)), tapFailureSuffix(many));
+      const nested = failedTapCases(`    not ok 1 - inner\n      ---\n      location: '${T}:4:3'\n      ...\n${yaml(1, T, 3)}${plan(1)}`, T);
+      check("tap diag: nested not ok lines are not counted", nested && nested.total === 1 && nested.cases[0].line === 3, JSON.stringify(nested));
+      check("tap diag: absent TAP falls back (null)", failedTapCases("", T) === null && failedTapCases("boom\n", T) === null && tapFailureSuffix(null) === "");
+      check("tap diag: no plan line falls back (null)", failedTapCases(yaml(1, T, 3), T) === null);
+      check("tap diag: two plan lines fall back (null)", failedTapCases(`${yaml(1, T, 3)}${plan(1)}1..1\n`, T) === null);
+      check("tap diag: an ordinal beyond the plan falls back (null)", failedTapCases(`${yaml(3, T, 3)}${plan(2)}`, T) === null);
+      check("tap diag: a repeated ordinal falls back (null)", failedTapCases(`${yaml(1, T, 3)}${yaml(1, T, 4)}${plan(2)}`, T) === null);
+      check("tap diag: all-ok TAP has no failed case (null)", failedTapCases(`ok 1 - a\n${plan(1)}`, T) === null);
+    }
     const shaE = mk(root, "scripts/empty.test.mjs", `${HEAD}\n`);
     r = run({ rel: "scripts/empty.test.mjs", sha256: shaE });
     check("empty run (no tests) fails", !r.ok, r.reason);

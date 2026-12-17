@@ -6,22 +6,94 @@
  * real, core-computed decision — evidence-backed, reason-coded — so the console
  * can show the engine actually deciding, not just fixture telemetry.
  *
- * The demo operator token is a public-safe fixture surfaced by `GET /api/v1/keys`
- * (see DEMO_KEYS in the api-server); it is not a real credential.
+ * Every call takes its bearer from ONE place, `bearerFor` below (#413). A token
+ * source registered with `setV1TokenSource` wins on every call. The public-safe
+ * demo keys (surfaced by `GET /api/v1/keys`, DEMO_KEYS in the api-server; not real
+ * credentials) are sent only on the review-demo branch, and the api-server answers
+ * 401 to them on any other profile. With neither, a call fails closed with
+ * `V1NotSignedInError` before any request is sent.
  */
-import { normalizeChain, type ChainVerdict } from "./auditChain";
+import { normalizeChain, type ChainVerdict } from "./auditChain.ts";
 
-const DEMO_OPERATOR_TOKEN = "sgk_demo_northwind_operator";
+/** The product profiles the api-server knows (`artifacts/api-server/src/lib/profile.ts`). */
+export type V1Profile = "review-demo" | "shared-device-gateway";
 
-// Injectable token: defaults to the public-safe demo operator key. `setV1Token`
-// (a setter for a future login flow to swap it without touching call sites) was
-// removed as dead code — no caller exists yet; reintroduce it alongside the
-// login flow that needs it.
-const activeToken = DEMO_OPERATOR_TOKEN;
+/**
+ * Resolve the console's profile from its build setting
+ * (`VITE_SIGNALGRID_PRODUCT_PROFILE`). Unset or empty is `review-demo`, the same
+ * default the api-server's `resolveProfile` uses, so an existing build changes
+ * nothing. Any other value that is not exactly a known profile after trimming
+ * never selects the demo keys: the server refuses to boot on it, and the
+ * client's fail-closed answer is the profile without demo surfaces.
+ */
+export function resolveV1Profile(raw: string | undefined): V1Profile {
+  if (raw === undefined || raw === "") return "review-demo";
+  return raw.trim().toLowerCase() === "review-demo" ? "review-demo" : "shared-device-gateway";
+}
+
+// Plain Node (the unit tests) has no `import.meta.env`, hence the optional chaining.
+let profile: V1Profile = resolveV1Profile(import.meta.env?.VITE_SIGNALGRID_PRODUCT_PROFILE);
+
+/** Set the profile explicitly (a deployment shell, or a test). */
+export function setV1Profile(next: V1Profile): void {
+  profile = next;
+}
+
+/** Returns the signed-in session's bearer, or null when nobody is signed in. */
+export type V1TokenSource = () => string | null;
+
+let tokenSource: V1TokenSource | null = null;
+
+/** Register the sign-in flow's token source; `null` unregisters it. Read on every call. */
+export function setV1TokenSource(source: V1TokenSource | null): void {
+  tokenSource = source;
+}
+
+/** A `/v1` call was refused locally: no token source and no review-demo branch. */
+export class V1NotSignedInError extends Error {
+  readonly code = "not_signed_in";
+  constructor() {
+    super("/v1 call refused — not signed in (no token source registered, and this is not the review-demo profile)");
+    this.name = "V1NotSignedInError";
+  }
+}
+
+/** Which demo role a call would use on review-demo (separation of duties, see below). */
+type V1Role = "operator" | "auditor" | "owner";
+
+function bearerFor(role: V1Role): string {
+  if (tokenSource) {
+    // A registered source owns sign-in: no token means not signed in, on every
+    // profile. It never falls back to a demo key.
+    const token = tokenSource();
+    if (token) return token;
+    throw new V1NotSignedInError();
+  }
+  if (profile === "review-demo") {
+    // The review-demo branch, the only place the public-safe demo keys appear.
+    // The audit read uses the AUDITOR key and the sync trigger the OWNER key,
+    // because the operator role deliberately lacks `audit:read` and
+    // `connector:sync` (RBAC demonstrated, not weakened).
+    const DEMO_OPERATOR_TOKEN = "sgk_demo_northwind_operator";
+    const DEMO_AUDITOR_TOKEN = "sgk_demo_northwind_auditor";
+    const DEMO_OWNER_TOKEN = "sgk_demo_northwind_owner";
+    switch (role) {
+      case "auditor":
+        return DEMO_AUDITOR_TOKEN;
+      case "owner":
+        return DEMO_OWNER_TOKEN;
+      case "operator":
+        return DEMO_OPERATOR_TOKEN;
+      default:
+        throw new V1NotSignedInError();
+    }
+  }
+  throw new V1NotSignedInError();
+}
 
 // Mirror main.tsx: relative in dev (Vite proxies /api) and same-origin deploys;
 // prefixed when a hosted build points at a remote api-server.
-const BASE = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, "") ?? "";
+const BASE = import.meta.env?.VITE_API_BASE_URL?.trim().replace(/\/+$/, "") ?? "";
 
 export interface V1MatchedRule {
   ruleId: string;
@@ -55,11 +127,12 @@ export interface V1EvaluateRequest {
 
 /** Evaluate one decision against the live `/v1` core. */
 export async function evaluateV1(req: V1EvaluateRequest): Promise<V1Decision> {
+  const token = bearerFor("operator");
   const res = await fetch(`${BASE}/api/v1/decisions/evaluate`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization: `Bearer ${activeToken}`,
+      authorization: `Bearer ${token}`,
     },
     body: JSON.stringify(req),
   });
@@ -166,7 +239,7 @@ export interface V1Assurance {
 }
 
 export async function listDecisionsV1(): Promise<V1DecisionRecord[]> {
-  const json = await v1<{ decisions: V1DecisionRecord[] }>(`/api/v1/decisions`, { method: "GET" }, activeToken);
+  const json = await v1<{ decisions: V1DecisionRecord[] }>(`/api/v1/decisions`, { method: "GET" }, "operator");
   return json.decisions;
 }
 
@@ -174,7 +247,7 @@ export async function getDecisionV1(id: string): Promise<V1DecisionRecord> {
   const json = await v1<{ decision: V1DecisionRecord }>(
     `/api/v1/decisions/${encodeURIComponent(id)}`,
     { method: "GET" },
-    activeToken,
+    "operator",
   );
   return json.decision;
 }
@@ -183,22 +256,20 @@ export async function getEvidenceV1(id: string): Promise<{ evidence: V1EvidenceS
   return v1<{ evidence: V1EvidenceSnapshot; verified: boolean }>(
     `/api/v1/decisions/${encodeURIComponent(id)}/evidence`,
     { method: "GET" },
-    activeToken,
+    "operator",
   );
 }
 
 // The audit ledger requires `audit:read`, which the operator role DELIBERATELY
 // lacks (separation of duties: the person acting is not the person attesting).
-// The console reads it with the public-safe demo AUDITOR key instead of
-// widening the operator role — RBAC demonstrated, not weakened.
-const DEMO_AUDITOR_TOKEN = "sgk_demo_northwind_auditor";
+// On review-demo the console reads it with the demo AUDITOR key (bearerFor).
 
 export async function getAuditV1(): Promise<{ events: V1AuditEvent[]; chain: ChainVerdict }> {
-  const r = await v1<{ events: V1AuditEvent[]; chain: unknown }>(`/api/v1/audit`, { method: "GET" }, DEMO_AUDITOR_TOKEN); return { ...r, chain: normalizeChain(r.chain) };
+  const r = await v1<{ events: V1AuditEvent[]; chain: unknown }>(`/api/v1/audit`, { method: "GET" }, "auditor"); return { ...r, chain: normalizeChain(r.chain) };
 }
 
 export async function getContextV1(): Promise<{ assurance: V1Assurance }> {
-  return v1<{ assurance: V1Assurance }>(`/api/v1/context`, { method: "GET" }, activeToken);
+  return v1<{ assurance: V1Assurance }>(`/api/v1/context`, { method: "GET" }, "operator");
 }
 
 export interface V1Metrics {
@@ -214,7 +285,7 @@ export interface V1Metrics {
 }
 
 export async function getMetricsV1(): Promise<V1Metrics> {
-  const json = await v1<{ metrics: V1Metrics }>(`/api/v1/metrics`, { method: "GET" }, activeToken);
+  const json = await v1<{ metrics: V1Metrics }>(`/api/v1/metrics`, { method: "GET" }, "operator");
   return json.metrics;
 }
 
@@ -245,7 +316,7 @@ export interface V1SyncRun {
 }
 
 export async function listConnectorsV1(): Promise<V1Connector[]> {
-  const json = await v1<{ connectors: V1Connector[] }>(`/api/v1/connectors`, { method: "GET" }, activeToken);
+  const json = await v1<{ connectors: V1Connector[] }>(`/api/v1/connectors`, { method: "GET" }, "operator");
   return json.connectors;
 }
 
@@ -253,23 +324,22 @@ export async function listSyncRunsV1(connectorId: string): Promise<V1SyncRun[]> 
   const json = await v1<{ syncRuns: V1SyncRun[] }>(
     `/api/v1/connectors/${encodeURIComponent(connectorId)}/sync-runs`,
     { method: "GET" },
-    activeToken,
+    "operator",
   );
   return json.syncRuns;
 }
 
 // Triggering a sync requires `connector:sync`, which the operator role
 // DELIBERATELY lacks (owner/admin and the connector service role hold it).
-// The demo uses the public-safe owner key for this one action and says so in
-// the UI. The core refuses non-fixture connectors inside runFixtureSync, so
-// this route can never touch a source system.
-const DEMO_OWNER_TOKEN = "sgk_demo_northwind_owner";
+// On review-demo the demo OWNER key is used for this one action (bearerFor), and
+// the UI says so. The core refuses non-fixture connectors inside runFixtureSync,
+// so this route can never touch a source system.
 
 export async function triggerSyncV1(connectorId: string): Promise<V1SyncRun> {
   const json = await v1<{ syncRun: V1SyncRun }>(
     `/api/v1/connectors/${encodeURIComponent(connectorId)}/sync`,
     { method: "POST" },
-    DEMO_OWNER_TOKEN,
+    "owner",
   );
   return json.syncRun;
 }
@@ -317,7 +387,7 @@ export interface V1PolicyTestResult {
 }
 
 export async function listPoliciesV1(): Promise<V1Policy[]> {
-  const json = await v1<{ policies: V1Policy[] }>(`/api/v1/policies`, { method: "GET" }, activeToken);
+  const json = await v1<{ policies: V1Policy[] }>(`/api/v1/policies`, { method: "GET" }, "operator");
   return json.policies;
 }
 
@@ -325,7 +395,7 @@ export async function listPolicyVersionsV1(policyId: string): Promise<V1PolicyVe
   const json = await v1<{ versions: V1PolicyVersion[] }>(
     `/api/v1/policies/${encodeURIComponent(policyId)}/versions`,
     { method: "GET" },
-    activeToken,
+    "operator",
   );
   return json.versions;
 }
@@ -338,7 +408,7 @@ export async function runPolicyTestsV1(
   return v1<{ results: V1PolicyTestResult[]; passed: boolean }>(
     `/api/v1/policies/${encodeURIComponent(policyId)}/tests${qs}`,
     { method: "GET" },
-    activeToken,
+    "operator",
   );
 }
 
@@ -379,7 +449,10 @@ export interface V1AppSessionPlan {
   actions: V1AppActionPlan[];
 }
 
-async function v1<T>(path: string, init: RequestInit, token: string): Promise<T> {
+// `auth` is a role (resolved through bearerFor before any request is sent) or,
+// for evaluateAppWorkflow, the explicit token its caller passes.
+async function v1<T>(path: string, init: RequestInit, auth: V1Role | { token: string }): Promise<T> {
+  const token = typeof auth === "string" ? bearerFor(auth) : auth.token;
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: { ...(init.headers ?? {}), authorization: `Bearer ${token}` },
@@ -396,7 +469,7 @@ export async function listAppWorkflowIntegrations(): Promise<V1AppIntegration[]>
   const json = await v1<{ integrations: V1AppIntegration[] }>(
     `/api/v1/app-workflows/integrations`,
     { method: "GET" },
-    activeToken,
+    "operator",
   );
   return json.integrations;
 }
@@ -414,6 +487,6 @@ export async function evaluateAppWorkflow(req: {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ integrationId: req.integrationId, identityRef: req.identityRef, deviceRef: req.deviceRef }),
     },
-    req.token,
+    { token: req.token },
   );
 }

@@ -60,17 +60,17 @@ Three short rewrites to the rules above. The "after" lines are quoted from, or b
 sources cited.
 
 **Headline.**
-- Before: "The production-ready, HIPAA compliant platform that replaces MDM."
+- Before (avoid): "The production-ready, HIPAA compliant platform that replaces MDM."
 - After: "SignalGrid, an access-decision service embedded in the apps your staff already use."
   (the cold-reader example, quoted from `docs/POSITIONING.md`, "The label question")
 
 **One-line product description.**
-- Before: "A certified decision gate, customer-proven and partnered with the identity vendors you know."
+- Before (avoid): "A certified decision gate, customer-proven and partnered with the identity vendors you know."
 - After: "The right access for every worker on every shared device, decided at the moment of use, with a
   record you can replay." (DR-070)
 
 **Outreach opener.**
-- Before: "We have a live Microsoft Graph integration and autonomous production remediation; can we book a
+- Before (avoid): "We have a live Microsoft Graph integration and autonomous production remediation; can we book a
   demo of the rollout?"
 - After: "We are building SignalGrid, an access-decision service, in pre-announcement with fixture-backed
   proof. Your systems remain the systems of record. Would you share comparison notes or have a

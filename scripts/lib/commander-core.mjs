@@ -171,7 +171,8 @@ export function findWork(snap, classify) {
   // 4. Open issues with no lane label at all: nobody will ever pick them up.
   for (const is of snap.openIssues ?? []) {
     const labels = is.labels ?? [];
-    if (labels.some((l) => LANE_LABELS.includes(l))) continue;
+    // Board lane/state labels triage an issue too; kept out of LANE_LABELS so they do not feed "misrouted".
+    if (labels.some((l) => LANE_LABELS.includes(l) || l.startsWith("lane:") || l === "doing" || l === "blocked-on-dan")) continue;
     if (is.iid === snap.boardIssue || is.iid === snap.blockerIssue) continue;
     work.push({ source: "untriaged", ref: `#${is.iid}`, title: is.title, lane: "second", reason: `no lane label, open ${Math.floor(age(is.created_at) / 24)} d`, priority: 4 });
   }

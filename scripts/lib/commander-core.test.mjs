@@ -67,6 +67,13 @@ test("live lane labels (mac-local, cloud:build, brain:failed, brain:split, claim
   assert.deepEqual(w.filter((x) => x.source === "untriaged").map((x) => x.ref), ["#302"]);
 });
 
+test("lane:* and state labels count as triaged; a plain label does not", () => {
+  const sets = [["lane:second"], ["doing", "lane:local-codex"], ["doing"], ["blocked-on-dan"], ["bug"]];
+  const extra = sets.map((labels, i) => ({ iid: 500 + i, title: labels.join(), labels, created_at: "2026-12-03T00:00:00Z" }));
+  const w = findWork(snap({ openIssues: [...snap().openIssues, ...extra] }), classifyDiff);
+  assert.deepEqual(w.filter((x) => x.source === "untriaged").map((x) => x.ref), ["#302", "#504"]);
+});
+
 test("--out: the checkout root and anything inside it are refused; outside is fine", () => {
   const repo = "/work/sg";
   assert.match(outDirRefusal(undefined, repo, resolve), /required/);

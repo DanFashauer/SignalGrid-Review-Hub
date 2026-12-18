@@ -96,6 +96,18 @@ class Report(unittest.TestCase):
         pw.report(inc, self.cur(True))  # verified green: the steward hears it
         self.assertIn(('POST', '/issues/70/notes'), self.calls)
 
+    def test_green_with_no_remembered_verdict_closes_an_open_incident(self):
+        def api(method, path, data=None):
+            self.calls.append((method, path))
+            return [{'iid': 141, 'title': pw.TITLE + ': s'}] if method == 'GET' else {}
+        pw.api = api
+        pw.report(dict(self.cur(False), ok=None, exit=3), self.cur(True))
+        self.assertIn(('PUT', '/issues/141'), self.calls)
+
+    def test_green_with_no_remembered_verdict_and_no_incident_posts_nothing(self):
+        pw.report(None, self.cur(True))
+        self.assertEqual([m for m, _ in self.calls], ['GET'])
+
     def test_inconclusive_retries_after_two_hours(self):
         prev = {'sha': 'a', 'epoch': 100, 'ok': None}
         self.assertFalse(pw.decide(prev, 'a', 100 + pw.RETRY_INCONCLUSIVE - 1))

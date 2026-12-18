@@ -294,3 +294,19 @@ test("work streams: an unread board is unknown for every lane, never idle", () =
   const md = renderStreams(workStreams([], [], WS_NOW)).join("\n");
   assert.match(md, /cloud-worker: EMPTY — no unclaimed item on brain:offload → codex:offload → needs-breakdown/);
 });
+
+test("laneOfBranch routes stream/<n>-<lane> branches to their lane (#485)", () => {
+  assert.equal(laneOfBranch("stream/382-local-codex"), "codex");
+  assert.equal(laneOfBranch("stream/256-mac"), "mac");
+  assert.equal(laneOfBranch("stream/277-mac-local"), "mac");
+  // Any other stream/ suffix, or a malformed stream branch, is never a trusted lane.
+  assert.equal(laneOfBranch("stream/9-unknown"), "other");
+  assert.equal(laneOfBranch("stream/303-cloud"), "other");
+  assert.equal(laneOfBranch("stream/x-mac"), "other");
+  assert.equal(laneOfBranch("stream/12-mac-local-extra"), "other");
+  assert.equal(laneOfBranch("stream/12-local-codex/sub"), "other");
+  assert.equal(laneOfBranch("stream/-mac"), "other");
+  // The existing prefixes are unchanged.
+  assert.equal(laneOfBranch("codex/296-cli-validation"), "codex");
+  assert.equal(laneOfBranch("claude/offload-485"), "cloud-worker");
+});

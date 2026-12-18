@@ -40,6 +40,35 @@ Decision states — only for allow / step-up / deny communication:
 WCAG AA is the floor for decision-state colours (DR-005); colour is never the only signal. Check changes
 with `pnpm run proof:decision-palette`.
 
+### Light appearance
+
+The tables above are the dark set. The web console is dark only: `index.css` forces it
+(`artifacts/signalgrid-web/src/index.css:119-121`, `color-scheme: dark`). The iOS shell follows the device's
+Light/Dark setting, and its light values below are the starting tokens for light-ground work (print, email, the
+`wordmark.svg#light` variant). Every hex is copied from `native/ios/EnterpriseShell/Services/DesignSystem.swift`
+at the line named. Ratios are WCAG 2.x, measured as in [`palette.html`](palette.html), on Background `#F3F1EC` /
+Card `#FFFFFF`. This records tokens; it changes none.
+
+| Token (`SG.`) | Light hex | Dark hex | Source | On `#F3F1EC` | On `#FFFFFF` |
+| --- | --- | --- | --- | --- | --- |
+| `background` | `#F3F1EC` | `#15181B` | DesignSystem.swift:25 | ground | 1.13:1 |
+| `card` | `#FFFFFF` | `#1D2226` | DesignSystem.swift:26 | ground | ground |
+| `foreground` | `#15181B` | `#F3F1EC` | DesignSystem.swift:27 | 15.79:1 | 17.82:1 |
+| `mutedFg` | `#55606B` | `#D8D4CC` | DesignSystem.swift:28 | 5.69:1 | 6.42:1 |
+| `border` | `#DDD8D0` | `#2A3136` | DesignSystem.swift:29 | 1.26:1, dividers only | 1.42:1, dividers only |
+| `primary` | `#3A6E6A` | `#4F8C87` | DesignSystem.swift:30 | 5.14:1 | 5.80:1 |
+| `accent` | `#2F5C58` | `#6FA7A1` | DesignSystem.swift:31 | 6.66:1 | 7.52:1 |
+| `allow` | `#3F6B52` | `#639779` | DesignSystem.swift:69 (DR-006) | 5.41:1 | 6.11:1 |
+| `review` | `#7A5B2E` | `#B08B57` | DesignSystem.swift:70 | 5.53:1 | 6.24:1 |
+| `deny` | `#8A3F3F` | `#C67070` | DesignSystem.swift:71 (DR-005) | 6.50:1 | 7.33:1 |
+| `onDeny` | `#FFFFFF` | `#15181B` | DesignSystem.swift:79 | on light deny fill: 7.33:1 | |
+| `onAllow` | `#FFFFFF` | `#15181B` | DesignSystem.swift:84 | on light allow fill: 6.11:1 | |
+
+Every light text token clears 4.5:1 on both light grounds. On the light `border` fill (`#DDD8D0`) `primary`
+(4.09:1), `allow` (4.31:1) and `review` (4.40:1) are large text or graphics only. The light `wordmark.svg`
+variant still uses the dark teal `#4F8C87` (3.42:1 on `#F3F1EC`, non-text only) where the light `primary`
+`#3A6E6A` measures 5.14:1; re-toning it is a separate change.
+
 ## Type
 
 - Sans: Inter. Mono: IBM Plex Mono (`--app-font-sans`, `--app-font-mono`).

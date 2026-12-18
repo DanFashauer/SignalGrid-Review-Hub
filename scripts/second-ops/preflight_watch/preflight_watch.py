@@ -158,12 +158,14 @@ def report(prev, cur):
         return
     prev = conclusive(prev)
     was_red, red = bool(prev) and prev.get('ok') is False, cur['ok'] is False
-    if not red and not was_red:
+    if not red and prev and not was_red:  # no remembered verdict: an incident may still be open, so look
         return
     if red and was_red and prev.get('failed_step') == cur['failed_step']:
         return
     open_ = [i for i in api('GET', '/issues?state=opened&search=' + urllib.parse.quote(TITLE) + '&in=title')
              if i['title'].startswith(TITLE)]
+    if not red and not was_red and not open_:
+        return
     tail = '\n'.join(cur['tail'].splitlines()[-30:])
     if red:
         body = (f"Quick preflight on SignalGrid_Alpha `{cur['sha']}` stopped at **{cur['failed_step'] or 'exit ' + str(cur['exit'])}** "

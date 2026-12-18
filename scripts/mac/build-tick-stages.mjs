@@ -617,12 +617,15 @@ function markerPath(ctx, commits) {
 }
 
 /** hand.txt, if the session left one. Read after EVERY stage that can write (build and fix), before anything is committed. */
-function handFrom(ctx, who) {
+export function handFrom(ctx, who) {
   const f = join(ctx.runDir, "hand.txt");
   // Read directly (no exists-then-read race); absent, or empty, is no hand.
   let text;
-  try { text = readFileSync(f, "utf8"); }
-  catch (e) { if (["ENOENT", "ENOTDIR", "ELOOP"].includes(e?.code)) return null; throw e; }
+  try {
+    // O_NONBLOCK and the size check on the same descriptor: a FIFO (size 0) is never read, so it cannot hang the tick (#452).
+    const fd = openSync(f, constants.O_RDONLY | constants.O_NONBLOCK);
+    try { text = fstatSync(fd).size > 0 ? readFileSync(fd, "utf8") : ""; } finally { closeSync(fd); }
+  } catch (e) { if (["ENOENT", "ENOTDIR", "ELOOP", "ENXIO", "EOPNOTSUPP"].includes(e?.code)) return null; throw e; }
   return text.length > 0 ? { outcome: "hand", reason: `the ${who} session stopped and asked for a hand: ${oneLine(text).slice(0, 600)}` } : null;
 }
 

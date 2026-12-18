@@ -8,8 +8,7 @@
  * is an error with a non-zero exit and a message that says which of those it
  * was. None of them is ever rendered as an empty-but-successful result.
  *
- * Skeleton slice (#210): configuration, exit codes and the error type only. The
- * request path arrives with the read-only commands (#211).
+ * Read commands are GET-only and never follow redirects.
  */
 
 /** Exit codes. Stable: an agent branches on them. */
@@ -85,4 +84,76 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   }
   const display = `${url.protocol}//${url.host}${url.pathname}`.replace(/\/+$/, "");
   return { baseUrl: baseUrl.replace(/\/+$/, ""), tenant, token, display };
+}
+
+const ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+export const isSafeId = (raw: unknown): raw is string => typeof raw === "string" && ID_SHAPE.test(raw);
+
+export function safeId(raw: string | undefined, label: string): string {
+  if (!isSafeId(raw)) {
+    throw new CliError("id_invalid", `${label} requires an id with 1–128 letters, digits, underscores or hyphens.`, EXIT.usage);
+  }
+  return raw;
+}
+
+export const isObj = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Keep server-provided control characters out of terminal output. */
+export function displayValue(value: unknown): string {
+  const text = typeof value === "string" ? value : JSON.stringify(value ?? "unknown");
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (char) =>
+    `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+export async function call(cfg: Config, path: `/v1/${string}`): Promise<Record<string, unknown>> {
+  if (/[?#]/.test(cfg.baseUrl)) {
+    throw new CliError("config_invalid", "SIGNALGRID_BASE_URL cannot include a query or fragment. No request was sent.", EXIT.usage);
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${cfg.baseUrl}${path}`, {
+      method: "GET",
+      headers: { authorization: `Bearer ${cfg.token}`, accept: "application/json" },
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new CliError("unreachable", `Could not reach ${displayValue(cfg.display)}.`, EXIT.unreachable);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel();
+    throw new CliError("redirect_refused", `GET ${path} answered with HTTP ${response.status}. The CLI refuses redirects.`, EXIT.refused);
+  }
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    throw new CliError("unreachable", `GET ${path} did not return a complete answer.`, EXIT.unreachable);
+  }
+  if (!response.ok) {
+    // Keep request, status and error stable without printing server strings that may echo input.
+    throw new CliError("http_error", `GET ${path} returned HTTP ${response.status}.`, EXIT.refused);
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new CliError("malformed_answer", `GET ${path} returned invalid JSON.`, EXIT.refused);
+  }
+  if (!isObj(body)) {
+    throw new CliError("malformed_answer", `GET ${path} returned JSON without an object.`, EXIT.refused);
+  }
+  return body;
+}
+
+export async function confirmTenant(cfg: Config): Promise<string> {
+  const { tenant } = await call(cfg, "/v1/context");
+  if (!isObj(tenant) || typeof tenant["id"] !== "string" || !tenant["id"]) {
+    throw new CliError("malformed_answer", "GET /v1/context did not identify a tenant.", EXIT.refused);
+  }
+  if (cfg.tenant !== tenant["id"] && cfg.tenant !== tenant["slug"]) {
+    throw new CliError("tenant_mismatch", "SIGNALGRID_TENANT disagrees with the tenant returned by /v1/context.", EXIT.usage);
+  }
+  return tenant["id"];
 }

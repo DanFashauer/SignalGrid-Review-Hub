@@ -239,6 +239,24 @@ export function routeByLearning(item, area, areaCells, laneCells, { candidates =
   return { lane: pick.lane, explore, candidates: scored.map(({ order, ...s }) => s), reason: explore ? `exploring ${why(pick)} over ${why(scored[0])}` : `learned: ${scored.map(why).join(" vs ")}` };
 }
 
+// Board rows (#365): a lane label says who holds an issue, a state label says where it stands.
+const LANE_ROW = /^(lane:|brain:)|^(codex:offload|hands|mac-local)$/;
+const STATE_ROW = /^(doing|blocked-on-dan|needs-breakdown)$/;
+
+/** Open issues per lane and state label; an issue with no lane label also counts under "none". Unread is "unknown", never zeros. */
+export function boardByLabel(openIssues) {
+  if (!Array.isArray(openIssues)) return "unknown";
+  const refs = new Map();
+  for (const is of openIssues) {
+    const labels = is.labels ?? [];
+    const keys = labels.filter((l) => LANE_ROW.test(l) || STATE_ROW.test(l));
+    if (!labels.some((l) => LANE_ROW.test(l))) keys.push("none");
+    for (const k of keys) refs.set(k, [...(refs.get(k) ?? []), `#${is.iid}`]);
+  }
+  const rows = Object.fromEntries([...refs].sort(([a], [b]) => a.localeCompare(b, "en")).map(([k, v]) => [k, { count: v.length, refs: v }]));
+  return { read: openIssues.length, rows };
+}
+
 /** The one picture. Every field the snapshot lacks is "unknown". */
 export function buildState(snap, classify) {
   const known = (v) => (v === undefined || v === null ? "unknown" : v);
@@ -265,7 +283,7 @@ export function buildState(snap, classify) {
     mainline: { head: known(snap.mainlineHead), lastMerge: known(snap.lastMergeAt) },
     objective: { verdict: known(snap.objective?.verdict), unmet: (snap.objective?.criteria ?? []).filter((c) => c.state === "unmet").map((c) => c.id) },
     mergeRequests: Array.isArray(open) ? { open: open.length, byStatus } : "unknown",
-    board: { updated: known(snap.board?.updated), brain: known(snap.board?.brain), blockers: snap.board?.blockers ?? "unknown" },
+    board: { updated: known(snap.board?.updated), brain: known(snap.board?.brain), blockers: snap.board?.blockers ?? "unknown", byLabel: boardByLabel(snap.openIssues) },
     lanes: learn(snap.recentMrs),
     lanesByArea: areas,
     work,
@@ -290,6 +308,12 @@ export function renderMarkdown(state) {
   lines.push(`Picture ${state.at} · mainline ${String(state.mainline.head).slice(0, 8)} · objective ${state.objective.verdict}`);
   lines.push("", `**Brain:** ${state.board.brain} · board updated ${state.board.updated}`);
   if (state.mergeRequests !== "unknown") lines.push(`**Open MRs:** ${state.mergeRequests.open} (${Object.entries(state.mergeRequests.byStatus).map(([k, v]) => `${k} ${v}`).join(", ")})`);
+  const by = state.board.byLabel;
+  if (by === "unknown") lines.push("", "**Board by lane and state:** unknown");
+  else {
+    lines.push("", `**Board by lane and state (${by.read} open issues read):**`);
+    for (const [label, row] of Object.entries(by.rows)) lines.push(`- ${label}: ${row.count} (${row.refs.slice(0, 8).join(", ")}${row.count > 8 ? ", …" : ""})`);
+  }
   lines.push("", "**What lands, by lane (recent MRs):**");
   for (const l of state.lanes) lines.push(`- ${l.lane}: ${l.landed} landed / ${l.trials} (${l.verdict})`);
   if (state.lanesByArea?.length) {

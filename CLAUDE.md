@@ -47,8 +47,9 @@ step per #433.
    a refusal, and never ask the owner to relay messages between sessions.
 7. The owner talks to whichever session is in front of him, on any device; every session relays his words
    so the brain and all lanes act on them (owner, 2026-12-18). When he gives an instruction or decision,
-   log his own words the same turn: on the Mac, `~/Public/Projects/SignalGrid/second-tools/sync_note.py
-   --owner "<your session>" "<his words>"`; in the cloud, a #167 note starting `Owner said:`. Session
+   log his own words the same turn. On the Mac:
+   `~/Public/Projects/SignalGrid/second-tools/sync_note.py --owner "<your session>" "<his words>"`
+   In the cloud, a #167 note starting `Owner said:`. Session
    decisions use plain `sync_note.py` or `Directive:`. Read the log at start (`sync_note.py --show`, or the
    "Current directives" block of #167). Private topics stay out of both (the tool refuses them).
 8. Every MR description carries `Closes #<issue>` for the issue it builds, so the issue closes on merge.

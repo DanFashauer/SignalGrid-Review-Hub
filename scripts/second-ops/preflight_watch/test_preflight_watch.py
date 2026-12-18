@@ -23,11 +23,39 @@ class Step(unittest.TestCase):
         self.assertIsNone(pw.failed_step('▶ x … NOT VERIFIED — no input\n'))
 
 
+    def test_failed_at_line_names_the_step_when_no_step_line_does(self):
+        self.assertEqual(pw.failed_step('\nPreflight FAILED at: the 4-slice aggregate (2 problem(s)). No slice set short of every step run exactly once is a pass.\n'), 'the 4-slice aggregate (2 problem(s))')
+        self.assertEqual(pw.failed_step('\nPreflight FAILED at: Gate X. Fix before pushing.\n'), 'Gate X')
+        self.assertEqual(pw.failed_step('\nPreflight slice 2/4 FAILED at: Gate Y.\n'), 'Gate Y')
+
+
+class Verdict(unittest.TestCase):
+    def test_exit_three_is_inconclusive_not_red(self):
+        self.assertEqual(pw.verdict(3, 'Preflight NOT PASSED — 1 step(s) INCONCLUSIVE'), (None, None))
+        self.assertEqual(pw.verdict(124, ''), (None, None))
+
+    def test_green_only_on_zero(self):
+        self.assertEqual(pw.verdict(0, ''), (True, None))
+
+    def test_red_always_names_something(self):
+        self.assertEqual(pw.verdict(1, OUT)[0], False)
+        self.assertEqual(pw.verdict(1, OUT)[1], 'Scheduled routines (every always-on lane declared, authorized, scoped, evidenced)')
+        ok, step = pw.verdict(137, 'Killed')
+        self.assertIs(ok, False)
+        self.assertEqual(step, 'exit 137, no step named (see the tail)')
+
+
 class Decide(unittest.TestCase):
     def test_new_head_runs_after_the_gap(self):
         self.assertTrue(pw.decide(None, 'a', 0))
         self.assertFalse(pw.decide({'sha': 'b', 'epoch': 100}, 'a', 100 + pw.MIN_GAP - 1))
         self.assertTrue(pw.decide({'sha': 'b', 'epoch': 100}, 'a', 100 + pw.MIN_GAP))
+
+    def test_red_on_an_old_head_reruns_within_an_hour(self):
+        self.assertFalse(pw.decide({'sha': 'b', 'ok': False, 'epoch': 100}, 'a', 100 + pw.RED_GAP - 1))
+        self.assertTrue(pw.decide({'sha': 'b', 'ok': False, 'epoch': 100}, 'a', 100 + pw.RED_GAP))
+        self.assertFalse(pw.decide({'sha': 'b', 'ok': True, 'epoch': 100}, 'a', 100 + pw.RED_GAP))  # green keeps MIN_GAP
+        self.assertFalse(pw.decide({'sha': 'a', 'ok': False, 'epoch': 100}, 'a', 100 + pw.RED_GAP))  # same head: a day
 
     def test_same_head_waits_a_day(self):
         self.assertFalse(pw.decide({'sha': 'a', 'epoch': 100}, 'a', 100 + pw.RERUN_AFTER - 1))

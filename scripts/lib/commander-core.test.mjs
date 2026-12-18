@@ -143,6 +143,24 @@ test("done but open: an open issue whose own branch merged is proposed for closi
   assert.equal(issueOfBranch("codex/296-cli-validation"), 296);
 });
 
+test("closes-missing: an open lane MR whose branch names an issue but whose description lacks Closes #N is flagged", () => {
+  const w = findWork({ now: NOW,
+    openMrs: [
+      { iid: 316, title: "Offload #416", source_branch: "claude/offload-416", description: "Offload #416 lane-delivery fixture\nBuilt by the cloud offload worker (#182)." },
+      { iid: 317, title: "Offload #403", source_branch: "claude/offload-403", description: "Cloud gate evidence: ...\nCloses #403" },
+      { iid: 206, title: "CLI", source_branch: "codex/296-cli-validation", description: "Run the CLI tests; fixes #296" },
+      { iid: 400, title: "wrong number", source_branch: "claude/offload-500", description: "Closes #5000" },
+      { iid: 9, title: "brain job", source_branch: "brain/job-3baa6718f8374c3a" },
+      { iid: 401, title: "no description", source_branch: "claude/offload-501", description: null },
+    ],
+  }, classifyDiff).filter((x) => x.source === "closes-missing");
+  assert.deepEqual(w.map((x) => x.ref), ["!316", "!400", "!401"]);
+  assert.equal(w.find((x) => x.ref === "!316").suggestedLane, "cloud-worker");
+  assert.match(w.find((x) => x.ref === "!316").reason, /Closes #416/);
+  assert.match(w.find((x) => x.ref === "!400").reason, /#500\b/);
+  for (const x of w) { assert.equal(x.priority, 2); assert.equal(x.status, "proposed"); }
+});
+
 test("learning routing: the lane that lands this area wins; thin areas fall back to all work; exploration is stable", () => {
   const desk = (n) => ({ iid: n, title: `d${n}`, labels: [], description: "edit `artifacts/signalgrid-desktop/src/x.ts`" });
   const closedIssues = [1, 2, 3, 4, 5, 6, 7, 8].map(desk);

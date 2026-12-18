@@ -5,6 +5,7 @@ import { BottomSheet } from "@/components/BottomSheet";
 import { StatusDot } from "@/components/StatusDot";
 import { FixtureLabel } from "@/components/FixtureLabel";
 import { formatTimeAgo, formatLatency } from "@/lib/format";
+import { formatDateTime } from "@/lib/date-time";
 
 export default function Decisions() {
   const [filter, setFilter] = useState<ListDecisionsOutcome | "all">("all");
@@ -142,7 +143,7 @@ export default function Decisions() {
                 <MetaRow label="Device" value={detailData.deviceId} />
                 <MetaRow label="Workflow" value={detailData.workflowId} />
                 <MetaRow label="Latency" value={formatLatency(detailData.latencyMs)} />
-                <MetaRow label="Time" value={new Date(detailData.evaluatedAt).toLocaleString()} />
+                <MetaRow label="Time" value={formatDateTime(detailData.evaluatedAt)} />
               </div>
             </div>
           </div>

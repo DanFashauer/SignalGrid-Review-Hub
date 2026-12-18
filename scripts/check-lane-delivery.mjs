@@ -33,9 +33,19 @@ function fixture({ lane = "mac", reject = false, loseResponse = false, failBefor
   const repo = join(root, "repo"), remote = join(root, "remote.git"), bin = join(root, "bin");
   const ghLog = join(root, "gh.jsonl"), originEffects = join(root, "origin-effects.jsonl"), pushLog = join(root, "push.jsonl"), mergeOID = join(root,"merge.oid"), handOps = join(root,"hand-ops.json");
   mkdirSync(repo); mkdirSync(bin);
-  // GitLab omits gh, while the real gates still launch node through PATH.
-  if (ghMissing) symlinkSync(process.execPath, join(bin, "node"));
-  const env = { PATH: ghMissing ? `${bin}:/usr/bin:/bin` : `${bin}:${dirname(process.execPath)}:${dirname(GIT)}:/usr/bin:/bin`, HOME: process.env.HOME,
+  // GitLab omits gh, while the real gates still launch node through PATH. A hosted runner installs
+  // gh at /usr/bin/gh, and where /bin links to usr/bin (usrmerge) /bin finds it too, so the no-gh
+  // PATH holds no system directory: only bin (node, and the git wrapper once written) and a tools
+  // directory linking the real git, which the fixture's own setup runs before the wrapper exists,
+  // and sh. The wrapper shadows the real git there exactly as it shadowed /usr/bin/git before.
+  const tools = join(root, "tools");
+  if (ghMissing) {
+    mkdirSync(tools);
+    symlinkSync(process.execPath, join(bin, "node"));
+    symlinkSync(GIT, join(tools, "git"));
+    symlinkSync("/bin/sh", join(tools, "sh"));
+  }
+  const env = { PATH: ghMissing ? `${bin}:${tools}` : `${bin}:${dirname(process.execPath)}:${dirname(GIT)}:/usr/bin:/bin`, HOME: process.env.HOME,
     TMPDIR: root, LANG: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TERMINAL_PROMPT: "0", SIGNALGRID_LANE: lane,
     // Read by the fake gh at run time, never pasted into its source.

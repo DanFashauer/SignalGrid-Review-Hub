@@ -112,7 +112,7 @@ test("migration readSafe: a readable ledger is read; a symlinked, FIFO or direct
     /NOT-COVERED \| estate-attempts\.jsonl present but header unreadable/);
 });
 
-test("hand.txt: a FIFO is no hand and does not hang (#452); a written one is still read", () => {
+test("hand.txt: a FIFO stops the tick and does not hang (#452); a written one is still read", () => {
   const dir = scratch("hand");
   try {
     const url = new URL("../../build-tick-stages.mjs", import.meta.url).href;
@@ -122,7 +122,7 @@ test("hand.txt: a FIFO is no hand and does not hang (#452); a written one is sti
     assert.equal(spawnSync("mkfifo", [join(dir, "hand.txt")]).status, 0);
     const fifo = hand();
     assert.equal(fifo.status, 0, `timed out or failed: ${fifo.signal} ${fifo.stderr}`);
-    assert.equal(fifo.stdout.trim(), "null");
+    assert.match(fifo.stdout, /"outcome":"hand".*not a regular file/);
     rmSync(join(dir, "hand.txt")); writeFileSync(join(dir, "hand.txt"), "need a lab");
     assert.match(hand().stdout, /asked for a hand: need a lab/);
   } finally { rmSync(dir, { recursive: true, force: true }); }

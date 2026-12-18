@@ -621,11 +621,19 @@ export function handFrom(ctx, who) {
   const f = join(ctx.runDir, "hand.txt");
   // Read directly (no exists-then-read race); absent, or empty, is no hand.
   let text;
+  const unreadable = { outcome: "hand", reason: `the ${who} session left a hand.txt that is not a regular file` };
   try {
-    // O_NONBLOCK and the size check on the same descriptor: a FIFO (size 0) is never read, so it cannot hang the tick (#452).
+    // O_NONBLOCK and the type check on the same descriptor: a FIFO is never read, so it cannot hang the tick (#452).
     const fd = openSync(f, constants.O_RDONLY | constants.O_NONBLOCK);
-    try { text = fstatSync(fd).size > 0 ? readFileSync(fd, "utf8") : ""; } finally { closeSync(fd); }
-  } catch (e) { if (["ENOENT", "ENOTDIR", "ELOOP", "ENXIO", "EOPNOTSUPP"].includes(e?.code)) return null; throw e; }
+    try {
+      if (!fstatSync(fd).isFile()) return unreadable; // a stop signal we cannot read stops the tick
+      text = readFileSync(fd, "utf8");
+    } finally { closeSync(fd); }
+  } catch (e) {
+    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(e?.code)) return null;
+    if (["ENXIO", "EOPNOTSUPP"].includes(e?.code)) return unreadable; // a socket cannot be opened
+    throw e;
+  }
   return text.length > 0 ? { outcome: "hand", reason: `the ${who} session stopped and asked for a hand: ${oneLine(text).slice(0, 600)}` } : null;
 }
 

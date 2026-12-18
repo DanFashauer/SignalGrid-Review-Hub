@@ -29,7 +29,7 @@
 // --publish uses ordinary Git hooks/network and the account's existing SSH key. GitLab is the forge: one
 // push publishes the branch and opens its merge request, and the request is read back from Git refs.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { accessSync, copyFileSync, existsSync, symlinkSync, linkSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync, chmodSync, fchmodSync, mkdirSync, lstatSync, readdirSync, openSync, closeSync, fstatSync, fsyncSync, constants, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
@@ -199,12 +199,16 @@ function gitOk(dir, args, env) {
   return r.out;
 }
 
+// The running brain shares this DB. Publication preparation is once-only, so without a busy
+// wait a momentary lock becomes a permanent failure (#277, "database is locked").
+const READ_DB = { readOnly: true, timeout: 5000 };
+
 async function readJob(db, id) {
   if (!existsSync(db)) refuse(`brain DB not found: ${db}`);
   const sql = "SELECT * FROM autonomy_jobs WHERE id = ?";
   if (isBuiltin("node:sqlite")) {
     const { DatabaseSync } = await import("node:sqlite");
-    const d = new DatabaseSync(db, { readOnly: true });
+    const d = new DatabaseSync(db, READ_DB);
     try { return d.prepare(sql).get(id) ?? null; } finally { d.close(); }
   }
   // ponytail: CLI fallback only for a Node without node:sqlite; id is already [A-Za-z0-9_-].
@@ -228,7 +232,7 @@ async function reviewRows(db) {
   const sql = "SELECT id, created_at, updated_at, cancel_requested, worktree FROM autonomy_jobs WHERE kind = 'build' AND status = 'review' AND repo = 'SignalGrid-Review-Hub' AND worktree IS NOT NULL ORDER BY updated_at, id";
   if (isBuiltin("node:sqlite")) {
     const { DatabaseSync } = await import("node:sqlite");
-    const d = new DatabaseSync(db, { readOnly: true });
+    const d = new DatabaseSync(db, READ_DB);
     try { return d.prepare(sql).all(); } finally { d.close(); }
   }
   const r = spawnSync("/usr/bin/sqlite3", ["-readonly", "-json", `file:${db}?mode=ro`, sql], { encoding: "utf8" });
@@ -1771,6 +1775,21 @@ async function selfTest() {
   };
   try {
     await selfTestContainedReader(check);
+    if (isBuiltin("node:sqlite")) {
+      const { DatabaseSync } = await import("node:sqlite");
+      const busyDb = join(root, "busy.sqlite3");
+      const seed = new DatabaseSync(busyDb);
+      seed.exec("CREATE TABLE autonomy_jobs (id TEXT, created_at TEXT, updated_at TEXT, cancel_requested INT, worktree TEXT, kind TEXT, status TEXT, repo TEXT); INSERT INTO autonomy_jobs (id) VALUES ('held')");
+      seed.close();
+      const hold = 'const { DatabaseSync } = require("node:sqlite"); const d = new DatabaseSync(process.argv[1]); d.exec("BEGIN EXCLUSIVE"); process.stdout.write("locked"); setTimeout(() => d.close(), 800);';
+      for (const [name, read] of [["job", () => readJob(busyDb, "held")], ["review list", () => reviewRows(busyDb)]]) {
+        const holder = spawn(process.execPath, ["-e", hold, busyDb], { stdio: ["ignore", "pipe", "inherit"] });
+        const gone = new Promise((ok) => holder.once("exit", ok));
+        await new Promise((ok, no) => { holder.stdout.once("data", ok); holder.once("error", no); holder.once("exit", no); });
+        check(`(busy) ${name} read waits out a brief exclusive lock`, await read().then(() => true, () => false));
+        await gone;
+      }
+    }
     // Portable boundary fixture only: it runs a separate synthetic executable,
     // with the real export/argv/config transport. Upstream compatibility has its
     // own actual pinned-binary qualification; this never claims that proof.

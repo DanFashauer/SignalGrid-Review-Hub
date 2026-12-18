@@ -71,6 +71,12 @@ export function evaluateMacosPosture(
   // rule 5 shape). Unreadable ≠ zero.
   const residualUnreadable = posture.sysextResidual !== null && !Number.isFinite(posture.sysextResidual);
   if (posture.sysextUnreliable || residualUnreadable) controlsUnknown.push("system_extensions");
+  // When the Mac was read (#175). A timestamp that names no instant, one dated
+  // after the fetch, or one that could not be checked against any fetch time is not
+  // fresh evidence — the posture reads as unverified, the same as any other unknown.
+  // Only `ok` (a time was established) and `absent` (no time either way, nothing
+  // claimed) pass; ANY other value, including one outside the union, raises.
+  if (posture.observedAtState !== "ok" && posture.observedAtState !== "absent") controlsUnknown.push("observed_at");
 
   const base = {
     controlsOff,
@@ -79,6 +85,10 @@ export function evaluateMacosPosture(
     osVersion: posture.osVersion,
     sysextResidual: posture.sysextResidual,
     sysextConflict: posture.sysextConflict,
+    // Evidence provenance, carried into the verdict the Decision Envelope reads.
+    observedAt: posture.observedAt,
+    observedAtSource: posture.observedAtSource,
+    observedAtState: posture.observedAtState,
   };
 
   // No report at all → unknown (blind spot). Fail-safe: this RAISES the bar to

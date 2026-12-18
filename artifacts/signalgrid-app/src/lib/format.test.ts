@@ -1,6 +1,6 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { formatDate, formatTimeAgo } from "./format.ts";
+import { formatCount, formatDate, formatTimeAgo } from "./format.ts";
 
 // Pins the current behaviour of formatDate and formatTimeAgo (work items 98, 102, 106 and #2190).
 // The expected formatDate strings are UTC wall-clock renderings, and format.ts renders in the
@@ -81,5 +81,22 @@ describe("format.ts timestamp guards (TZ=UTC)", () => {
       const result = formatTimeAgo("2020-01-01T00:00:00Z");
       assert.ok(result.endsWith(" ago"), `expected a " ago" suffix, got ${label(result)}`);
     });
+  });
+});
+
+// formatCount (#351): a missing, null or non-numeric count renders "-" instead of crashing the page.
+describe("formatCount", () => {
+  for (const input of [undefined, null, NaN, Infinity, -Infinity, "12"]) {
+    test(`returns "-" for ${label(input)}`, () => {
+      assert.equal(formatCount(input), "-");
+    });
+  }
+
+  test("a real zero renders using the current locale", () => {
+    assert.equal(formatCount(0), (0).toLocaleString());
+  });
+
+  test("a finite number renders as its toLocaleString()", () => {
+    assert.equal(formatCount(1234), (1234).toLocaleString());
   });
 });

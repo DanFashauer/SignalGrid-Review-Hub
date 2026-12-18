@@ -99,6 +99,11 @@ is guarded at compile time: if the core's signal set changes, the radar (and CI)
 notices. This is how the grid *detects, alerts on, and monitors* new signal
 sources rather than silently ignoring them.
 
+The candidate-stage [source manifest module](../lib/integrations/src/integrations/adapters/source-manifest.ts)
+validates manifests and maps supplied events, with a fixture proof at
+`pnpm --filter ./scripts run proof:signal-source-adapter`. Nothing loads a real
+manifest yet; this module does not collect signals or make a category evaluated.
+
 ## "Is there something better than the API — direct connectors or plugins?"
 
 Short answer: the API is the integration point, and there are three higher-level

@@ -140,6 +140,9 @@ export const AWAITING_FATAL_DAYS = 30;
 export const TOLERANCE_MULTIPLE = 3;
 export const TOLERANCE_FLOOR_HOURS = 3;
 
+/** An ACTIVE routine whose heartbeat is older than this many tolerances is FATAL unless staleHold covers it. */
+export const STALE_FATAL_MULTIPLE = 3;
+
 /** The statuses this registry knows. `active` is a declaration, never an escape from rule 1. */
 export const KNOWN_STATUSES = ["active", "retired", "awaiting-activation"];
 
@@ -451,6 +454,21 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
             if (ageH > r.cadenceToleranceHours) {
               reported.push(`${name}: heartbeat is ${ageH.toFixed(1)}h old, beyond its ${r.cadenceToleranceHours}h tolerance — the lane may be asleep (REPORTED, never silent)`);
             }
+            // Past STALE_FATAL_MULTIPLE x tolerance an ACTIVE lane is not "asleep", it is dead and still
+            // declared always-on: FATAL, unless a dated, expiring staleHold names the blocker.
+            if (ageH > STALE_FATAL_MULTIPLE * r.cadenceToleranceHours) {
+              const h = r.staleHold;
+              const day = Date.parse(h?.expires ?? "");
+              const held = h && h.reason && h.issue && Number.isFinite(day) && utcDay(day) === h.expires && h.expires >= utcDay(Date.now());
+              if (held) reported.push(`${name}: stale ${ageH.toFixed(1)}h, HELD until ${h.expires} (${h.issue}): ${h.reason}`);
+              else {
+                clockFatal.push(
+                  `${name}: ACTIVE but heartbeat is ${ageH.toFixed(1)}h old, past ${STALE_FATAL_MULTIPLE}x its ${r.cadenceToleranceHours}h tolerance — retire the row (status "retired" with retiredAt/retiredBy/retiredReason), ` +
+                    `re-bind it to a runner that writes the heartbeat, or declare staleHold {reason, issue, expires: YYYY-MM-DD}${h ? " (the one declared is expired or malformed)" : ""}`,
+                );
+                fatal.push(clockFatal[clockFatal.length - 1]);
+              }
+            }
           }
         }
       }
@@ -605,15 +623,31 @@ function selfTest() {
   const staleHb400 = { "artifacts/agent-heartbeats/a.json": JSON.stringify({ firedAt: new Date(Date.now() - 400 * 3_600_000).toISOString(), result: "quiet" }) };
   r = auditScheduledRoutines({ ...good, routines: [{ ...good.routines[0], cadenceToleranceHours: undefined }, good.routines[1]] }, staleHb400, "");
   checks.push(["an active routine with NO cadence tolerance is FATAL — it was silently exempt from the staleness clock", r.fatal.some((x) => x.includes("no positive cadenceToleranceHours"))]);
-  r = auditScheduledRoutines(good, staleHb400, "");
-  checks.push(["with a tolerance, staleness is REPORTED, not fatal (the control that keeps the gate honest)", r.fatal.length === 0 && r.reported.some((x) => x.includes("beyond its"))]);
+  const hbAge = (h) => ({ "artifacts/agent-heartbeats/a.json": JSON.stringify({ firedAt: new Date(Date.now() - h * 3_600_000).toISOString(), result: "quiet" }) });
+  r = auditScheduledRoutines(good, hbAge(100), "");
+  checks.push(["between 1x and 3x its tolerance, staleness is REPORTED, not fatal (the control that keeps the gate honest)", r.fatal.length === 0 && r.reported.some((x) => x.includes("beyond its"))]);
+  // staleHold: a dated, expiring, issue-citing exception to the 3x-tolerance fatal; the day arithmetic is UTC.
+  const dayFromNow = (d) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10);
+  const hold = (over = {}) => ({ reason: "blocked by a port in progress", issue: "GitLab #167 G5", expires: dayFromNow(3), ...over });
+  const withHold = (h) => ({ ...good, routines: [{ ...good.routines[0], staleHold: h }, good.routines[1]] });
+  r = auditScheduledRoutines(good, hbAge(400), "");
+  checks.push(["an ACTIVE routine past 3x its tolerance is FATAL (and a clock finding)", r.fatal.some((x) => x.includes("ACTIVE but heartbeat") && r.clockFatal.includes(x))]);
+  r = auditScheduledRoutines(withHold(hold()), hbAge(400), "");
+  checks.push(["…an unexpired staleHold turns it into a REPORTED hold, exit 0", r.fatal.length === 0 && r.reported.some((x) => x.includes("HELD until"))]);
+  r = auditScheduledRoutines(withHold(hold({ expires: dayFromNow(-1) })), hbAge(400), "");
+  checks.push(["…an EXPIRED staleHold is FATAL again", r.fatal.some((x) => x.includes("expired or malformed"))]);
+  r = auditScheduledRoutines(withHold(hold({ expires: "next week" })), hbAge(400), "");
+  checks.push(["…a malformed staleHold date is FATAL", r.fatal.some((x) => x.includes("expired or malformed"))]);
+  r = auditScheduledRoutines(withHold(hold({ issue: "" })), hbAge(400), "");
+  checks.push(["…a staleHold that cites no issue is FATAL", r.fatal.some((x) => x.includes("ACTIVE but heartbeat"))]);
+  r = auditScheduledRoutines(withHold(hold()), hbAge(100), "");
+  checks.push(["…a staleHold on a lane inside 3x is inert (no hold report, no fatal)", r.fatal.length === 0 && !r.reported.some((x) => x.includes("HELD"))]);
+  r = auditScheduledRoutines({ ...good, routines: [{ ...good.routines[0], status: "retired", retiredAt: "2026-12-13T00:00Z", retiredBy: "Owner", retiredReason: "GitHub suspended; GitLab has no twin; retired 2026-12-13" }, good.routines[1]] }, hbAge(400), "");
+  checks.push(["a RETIRED routine with a long-dead heartbeat passes (retired means silent by design)", r.fatal.length === 0]);
   r = auditScheduledRoutines(good, { ...freshHb, "artifacts/agent-heartbeats/ghost.json": JSON.stringify({ firedAt: new Date().toISOString() }) }, "");
   checks.push(["a heartbeat with no registry entry is FATAL — an undeclared lane is running", r.fatal.some((x) => x.includes("ghost"))]);
   r = auditScheduledRoutines(good, freshHb, '{"producedByRoutine": "unknown-routine"}');
   checks.push(["a roster attribution to an unknown routine id is FATAL", r.fatal.some((x) => x.includes("unknown-routine"))]);
-  const staleHb = { "artifacts/agent-heartbeats/a.json": JSON.stringify({ firedAt: "2026-08-01T00:00:00Z" }) };
-  r = auditScheduledRoutines(good, staleHb, "");
-  checks.push(["a stale heartbeat is REPORTED and exits 0", r.fatal.length === 0 && r.reported.some((x) => x.includes("beyond its"))]);
   r = auditScheduledRoutines({ transcribedFrom: "x", routines: [] }, {}, "");
   checks.push(["an empty registry with no heartbeats is clean", r.fatal.length === 0 && r.reported.length === 0]);
   // Never fired: the routine's authorization instant is its clock.

@@ -18,6 +18,7 @@
 //   SIGNALGRID_FAKE_PG_FAIL_DECISION_WRITE=1  the decision INSERT THROWS (an unwritable decision store)
 //   SIGNALGRID_FAKE_PG_TENANT_DELAY_MS the tenant-scoped read answers after this many ms (the window
 //                                      BEFORE the route reaches the walk)
+import { EventEmitter } from "node:events";
 import { appendFileSync, readFileSync } from "node:fs";
 
 const seedPath = process.env.SIGNALGRID_FAKE_PG_SEED;
@@ -119,8 +120,9 @@ async function query(sqlIn, params = []) {
   throw new Error(`fake-pg: unrecognised statement: ${sql.slice(0, 120)}`);
 }
 
-export class Pool {
-  constructor() {}
+// Like the real pg.Pool, an EventEmitter: the stores attach a pool 'error' listener (#385–#387).
+export class Pool extends EventEmitter {
+  constructor() { super(); }
   async query(sql, params) { return query(sql, params); }
   async connect() { return { query: async (sql, params) => query(sql, params), release() {} }; }
   async end() {}

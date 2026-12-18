@@ -7,6 +7,7 @@ import {
   type EdgeNode,
   type Tenant,
 } from "@/lib/control-plane";
+import { formatCount } from "@/lib/format";
 import {
   indexBundleByTenant,
   indexSiteById,
@@ -56,8 +57,8 @@ export function Fleet() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <Metric label="Tenants" value={h ? String(h.tenants) : "-"} sub={h ? `${h.sites} sites` : ""} />
         <Metric label="Edge nodes" value={h ? `${h.edgeHealthy}/${h.edgeNodes}` : "-"} sub="healthy / total" />
-        <Metric label="Devices online" value={h ? `${pct(h.devicesOnline, h.devices)}%` : "-"} sub={h ? `${h.devicesOnline.toLocaleString()} / ${h.devices.toLocaleString()}` : ""} />
-        <Metric label="Decisions · 24h" value={h ? h.decisions.toLocaleString() : "-"} sub="across all sites" />
+        <Metric label="Devices online" value={h ? `${pct(h.devicesOnline, h.devices)}%` : "-"} sub={h ? `${formatCount(h.devicesOnline)} / ${formatCount(h.devices)}` : ""} />
+        <Metric label="Decisions · 24h" value={h ? formatCount(h.decisions) : "-"} sub="across all sites" />
       </div>
 
       {/* Per-vertical */}
@@ -267,7 +268,7 @@ function Metric({ label, value, sub }: { label: string; value: string; sub?: str
 function Stat({ n, label }: { n: number; label: string }) {
   return (
     <div>
-      <div className="text-lg font-mono font-bold">{n.toLocaleString()}</div>
+      <div className="text-lg font-mono font-bold">{formatCount(n)}</div>
       <div className="text-[0.6rem] font-mono uppercase tracking-wider text-muted-foreground">{label}</div>
     </div>
   );

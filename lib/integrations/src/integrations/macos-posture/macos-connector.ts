@@ -10,10 +10,13 @@ import {
   MacosPostureConnectorError,
   type MacosControl,
   type MacosDefsState,
+  type MacosObservedAtSource,
+  type MacosObservedAtState,
   type MacosPostureReportRaw,
   type NormalizedMacosPosture,
 } from "./types";
 import { createReadOnlyGuard } from "../../utils/guardReadOnly";
+import { ageMs, parseSightingInstant } from "../../utils/freshness";
 
 /** A GET-only guard, mirroring the other connectors — a non-GET is a bug. */
 export const guardReadOnly = createReadOnlyGuard(
@@ -131,15 +134,55 @@ function normalizeSysext(sxRaw: unknown): {
 }
 
 /**
+ * When was this Mac read? (#175) Deterministic on its two inputs — no clock here.
+ *
+ *  - The report's own `observed_at`, when present and readable, wins: it is the
+ *    time the device was actually probed. It is read with the core's strict parser
+ *    (`parseSightingInstant`: a zone is required, impossible calendar values are
+ *    illegible) and re-emitted as ISO-8601 UTC.
+ *  - No report timestamp → the fetch time, marked `source: "fetch"`. No fetch time
+ *    either → `absent`: nothing is invented.
+ *  - A present-but-unreadable timestamp, a timestamp AFTER the fetch time, or a
+ *    timestamp we cannot check against any fetch time is never fresh: observedAt
+ *    is null and the state raises the bar in evaluate (unverified / step_up).
+ *
+ * Only an `undefined` key is absent; `null` or any non-string is a degraded read
+ * (same rule as the system_extensions section). The future check uses the shared
+ * default skew tolerance: the report's stamp and the fetch time come from two
+ * different clocks (the Mac's and the bridge host's), which is exactly the case
+ * `FUTURE_SKEW_TOLERANCE_MS` exists for.
+ */
+function observation(
+  stamp: unknown,
+  fetchedAt: string | undefined,
+): { observedAt: string | null; observedAtSource: MacosObservedAtSource | null; observedAtState: MacosObservedAtState } {
+  const none = (state: MacosObservedAtState) => ({ observedAt: null, observedAtSource: null, observedAtState: state });
+  const fetchMs = typeof fetchedAt === "string" ? parseSightingInstant(fetchedAt.trim()) : Number.NaN;
+  if (stamp === undefined) {
+    if (fetchedAt === undefined) return none("absent");
+    if (!Number.isFinite(fetchMs)) return none("unparseable");
+    return { observedAt: new Date(fetchMs).toISOString(), observedAtSource: "fetch", observedAtState: "ok" };
+  }
+  const t = typeof stamp === "string" ? parseSightingInstant(stamp.trim()) : Number.NaN;
+  if (!Number.isFinite(t)) return none("unparseable");
+  if (!Number.isFinite(fetchMs)) return none("unverifiable");
+  if (ageMs(t, fetchMs) === null) return none("future");
+  return { observedAt: new Date(t).toISOString(), observedAtSource: "report", observedAtState: "ok" };
+}
+
+/**
  * Normalize a raw signalgrid-mcp posture report into the fabric's shape.
  * `deviceId` is supplied by the collector context (the report itself is about
  * "this Mac"); `source` labels the bridge/collector. Defensive throughout: a
  * missing or errored section yields `unknown`, never a fabricated "on".
+ * `fetchedAt` is the caller's reading of its injected clock when the report
+ * arrived (ISO-8601 with a zone); see `observation` for how it is used.
  */
 export function normalizeReport(
   deviceId: string,
   report: MacosPostureReportRaw,
   source = "signalgrid-mcp",
+  fetchedAt?: string,
 ): NormalizedMacosPosture {
   const sec = report.security ?? {};
   const mdm = report.mdm ?? {};
@@ -159,6 +202,7 @@ export function normalizeReport(
     sysextResidual: sysext.residual,
     sysextConflict: sysext.conflict,
     sysextUnreliable: sysext.unreliable,
+    ...observation(report.observed_at, fetchedAt),
     source,
   };
 }
@@ -178,6 +222,14 @@ export interface MacosPostureConnectorConfig {
   accessToken: string;
   baseUrl: string;
   source?: string;
+  /**
+   * REQUIRED, and deliberately has no default (the device-management-health
+   * pattern). The fetch time a report with no timestamp of its own is stamped
+   * with; a hidden `Date.now()` here would make the connector non-deterministic
+   * and unprovable. The process edge (`resolveMacosPostureConnector`) supplies the
+   * wall clock; proofs pass a fixed instant.
+   */
+  now: () => Date;
 }
 
 /** Live connector: pulls a raw report from a bridge (read-only) and normalizes it.
@@ -217,6 +269,10 @@ export class MacosPostureConnector {
   async fetchPosture(deviceId: string): Promise<NormalizedMacosPosture> {
     guardReadOnly("GET");
     const raw = await this.transport({ deviceId, token: this.config.accessToken });
-    return normalizeReport(deviceId, raw, this.config.source);
+    // Read the injected clock AFTER the report arrives: that is the fetch time. An
+    // invalid Date becomes "", which names no instant — never a substituted time.
+    const fetched = this.config.now();
+    const fetchedAt = fetched instanceof Date && Number.isFinite(fetched.getTime()) ? fetched.toISOString() : "";
+    return normalizeReport(deviceId, raw, this.config.source, fetchedAt);
   }
 }

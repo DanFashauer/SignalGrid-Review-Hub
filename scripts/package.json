@@ -155,6 +155,7 @@
     "proof:shift-context": "tsx ./src/shift-context-proof.ts",
     "proof:signal-discovery": "tsx ./src/signal-discovery-proof.ts",
     "proof:signal-radar": "tsx ./src/signal-radar-proof.ts",
+    "proof:signal-source-adapter": "node --import tsx ./src/signal-source-adapter-proof.ts",
     "proof:signalgrid-core": "tsx ./src/signalgrid-core-proof.ts",
     "proof:signalgrid-grid": "tsx ./src/signalgrid-grid-proof.ts",
     "proof:remediation-allow": "tsx ./src/remediation-allow-proof.ts",
@@ -184,7 +185,8 @@
     "sync:manifest": "node ../scripts/generate-sync-manifest.mjs",
     "test:e2e": "playwright test --config playwright.config.ts --tsconfig ../tsconfig.base.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.page.json --noEmit",
-    "proof:live-glpi": "tsx ./src/live-glpi-proof.ts"
+    "proof:live-glpi": "tsx ./src/live-glpi-proof.ts",
+    "report:consistent-access": "tsx ./src/consistent-access-report.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -226,15 +228,15 @@
     "@workspace/secrets": "workspace:*"
   },
   "devDependencies": {
-    "@playwright/test": "1.64.1",
+    "@playwright/test": "1.65.1",
     "@seriousme/openapi-schema-validator": "^2.11.0",
     "@types/node": "catalog:",
     "@types/pg": "^8.23.1",
     "@usebruno/cli": "^4.3.0",
     "esbuild": "0.28.2",
-    "fast-check": "^4.10.2",
+    "fast-check": "^4.11.0",
     "markdown-it": "14.3.0",
-    "oidc-provider": "9.13.3",
+    "oidc-provider": "9.15.1",
     "parse5": "7.3.0",
     "tsx": "catalog:",
     "yaml": "2.9.1"

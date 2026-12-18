@@ -80,11 +80,11 @@ test("an unknown option is a usage error, in JSON mode too", async () => {
   assert.equal(body.error.exit, EXIT.usage);
 });
 
-test("a known but unbuilt command refuses and sends nothing", async () => {
+test("unbuilt write operations refuse and send nothing", async () => {
   const env = { SIGNALGRID_BASE_URL: "http://127.0.0.1:8080/api", SIGNALGRID_TENANT: "t", SIGNALGRID_TOKEN: "x" };
-  for (const c of ["decide", "explain", "signals", "audit", "connectors"]) {
-    const { result: r, calls } = await withFetchCounter(() => main([c], env));
-    assert.notEqual(r.exit, EXIT.ok, `${c} must not exit 0`);
+  for (const args of [["decide"], ["connectors", "sync", "conn_fixture"]]) {
+    const { result: r, calls } = await withFetchCounter(() => main(args, env));
+    assert.notEqual(r.exit, EXIT.ok, `${args.join(" ")} must not exit 0`);
     assert.match(r.stderr, /nothing was sent/);
     assert.equal(calls, 0);
   }

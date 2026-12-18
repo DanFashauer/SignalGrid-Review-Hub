@@ -16,7 +16,7 @@ import { OutcomeBadge, IntegrationStatusBadge, SignalStatusBadge } from "@/compo
 import { LiveDecisionPanel } from "@/components/LiveDecisionPanel";
 import { LiveRegion } from "@/components/LiveRegion";
 import { usePrefersReducedMotion } from "@/hooks/use-reduced-motion";
-import { formatTimeAgo, formatDate } from "@/lib/format";
+import { formatCount, formatTimeAgo, formatDate } from "@/lib/format";
 import {
   HEALTH_BUCKET,
   type HealthBucket,
@@ -71,8 +71,8 @@ export function Dashboard() {
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <MetricCard title="Total Decisions" value={metrics?.totalDecisions?.toLocaleString() || "-"} />
-        <MetricCard title="Allow Rate" value={metrics ? `${(metrics.allowRate * 100).toFixed(1)}%` : "-"} />
-        <MetricCard title="Restrict/Deny Rate" value={metrics ? `${(metrics.restrictDenyRate * 100).toFixed(1)}%` : "-"} />
+        <MetricCard title="Allow Rate" value={metrics && Number.isFinite(metrics.allowRate) ? `${(metrics.allowRate * 100).toFixed(1)}%` : "-"} />
+        <MetricCard title="Restrict/Deny Rate" value={metrics && Number.isFinite(metrics.restrictDenyRate) ? `${(metrics.restrictDenyRate * 100).toFixed(1)}%` : "-"} />
         <MetricCard title="Avg Latency" value={metrics ? `${Math.round(metrics.avgLatencyMs)}ms` : "-"} />
       </div>
 
@@ -191,7 +191,7 @@ export function Dashboard() {
                             <span className="text-xs text-muted-foreground font-mono hidden lg:block truncate">{i.product}</span>
                           </div>
                           <div className="flex items-center gap-3 text-xs font-mono text-muted-foreground shrink-0">
-                            <span>{i.signalsIngested24h.toLocaleString()} sigs</span>
+                            <span>{formatCount(i.signalsIngested24h)} sigs</span>
                             <span>{Math.round(i.latencyMs)}ms</span>
                           </div>
                         </div>

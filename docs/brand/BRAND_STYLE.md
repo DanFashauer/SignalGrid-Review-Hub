@@ -67,8 +67,8 @@ Card `#FFFFFF`. This records tokens; it changes none.
 
 Every light text token clears 4.5:1 on both light grounds. On the light `border` fill (`#DDD8D0`) `primary`
 (4.09:1), `allow` (4.31:1) and `review` (4.40:1) are large text or graphics only. The light `wordmark.svg`
-variant still uses the dark teal `#4F8C87` (3.42:1 on `#F3F1EC`, non-text only) where the light `primary`
-`#3A6E6A` measures 5.14:1; re-toning it is a separate change.
+variant's mark (grid lines and the three unlit nodes) uses the light `primary` `#3A6E6A`, measured at 5.14:1
+on `#F3F1EC` (up from 3.42:1 for the dark teal `#4F8C87` it replaced); the dark variant is unchanged.
 
 ## Type
 

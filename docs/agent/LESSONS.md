@@ -697,3 +697,50 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** [!317](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/317): `scripts/check-readiness-figure.mjs:260` `scenarioFailureReason` skips the banner, stack frames and caret lines, takes the first error line and adds "run pnpm install" for a missing tsx; its self-test plants the banner-last case.
 - **landing:** rule — any gate that reports a child process's failure takes the first error line from its stderr and names the fix when it is known; landed in 31293a0ad0.
 - **status:** landed
+
+## 2026-12-18 — what landed and what failed
+
+### L77 — A watcher's verdict has three states, and "inconclusive" never overwrites the last real one
+- **date:** 2026-12-18
+- **lane:** both
+- **dept:** operations
+- **incident:** preflight-watch treated any non-zero exit as red. On a starved Mac, preflight's own exit 3 ("not passed, nothing failed") made the board read "RED at None". Fixing that exposed two more gaps in the same day: an inconclusive run then erased the remembered red, and a green run with no remembered verdict skipped the check for an incident issue that was still open (#302).
+- **evidence:** [!323](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/323) `scripts/second-ops/preflight_watch/preflight_watch.py:90` (`INCONCLUSIVE_EXITS = (3, 124)`) and `:93` (`verdict` returns True, False or None, and a red always names a step or the bare exit code); [!334](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/334) `:148` (`conclusive` carries the last real verdict through inconclusive runs); [!340](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/340) `:161` (with no remembered verdict, a green run still looks for an open incident and closes it).
+- **landing:** rule for every monitor, gate wrapper and board reader — model the result as pass / fail / inconclusive; report only on a change between real verdicts; an inconclusive run keeps the previous real verdict; a red names its cause; and "no memory" means look, not assume green. Landed in fc4b4b3dc, baa325b00 and d2b426a96.
+- **status:** landed
+
+### L78 — A parser of issue structure is tested on label lines copied from real issues, and every reader shares it
+- **date:** 2026-12-18
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** The open-issue router only read a bare `## Declared paths` heading. The departments write `**Declared paths (2)**:`, `## Declared paths (max 2)` and `**Declared paths (2).**`, so their proposals were reported as declaring nothing and were never routed (#457).
+- **evidence:** [!336](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/336) `scripts/route-open-issues.mjs:25` (`LABEL_LINE`: heading or bold, optional count and punctuation, and a sentence that only mentions the words is not a label) and `:39` (`declaredPaths`), and its self-test copies the label lines verbatim from #401, #409, #419, #426, #430, #438 and #449. The same strict heading regex is still in `scripts/second-ops/review_tick/review_tick.py:83` and `scripts/second-ops/duty_watch.py:142`, and brain admission is tracked on #458.
+- **landing:** pending — the remaining readers need the same grammar. Rule now: when a script reads a section that people or agents write by hand, its self-test uses label lines copied from at least three real issues, and one grammar serves every reader (port `LABEL_LINE` to the remaining readers rather than fixing one script per issue). The router landed in 312a9d095.
+- **status:** pending
+
+### L79 — Catch a missing `Closes #N` before the merge, not after
+- **date:** 2026-12-18
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** MRs whose branch named issue N but whose description said only "(#N)" merged and left N open, so lanes picked the finished work up again. The commander only noticed after the merge (#436).
+- **evidence:** [!324](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/324) `scripts/lib/commander-core.mjs:159`: every open MR whose branch names issue N and whose description lacks `close[sd]`/`fix(e[sd])`/`resolve[sd]` `#N` goes back to its lane as `closes-missing`, and a missing or non-string description counts as missing.
+- **landing:** rule for every build lane — the MR description carries a `Closes #N` line for the issue it builds, checked while the MR is open. Landed in 1e2542c71.
+- **status:** landed
+
+### L80 — Type a collected value at the collector boundary, and map only the exact forms you know
+- **date:** 2026-12-18
+- **lane:** cloud
+- **dept:** product
+- **incident:** `defaults read` prints booleans as "1" or "0". The MCP update-settings collector passed the raw string, `compute_verdict` trusts only a real boolean, and so a Mac with automatic updates on read "updates unknown" (#443).
+- **evidence:** [!331](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/331) `native/macos/signalgrid-mcp/src/signalgrid_mcp/tools/software.py:55` (`_pref_bool` maps exactly "1" to True and "0" to False, and anything else to None) and `:72` (`_SU_BOOL_KEYS`), with parser tests in `native/macos/signalgrid-mcp/tests/test_parsers.py`.
+- **landing:** rule for every collector or connector — convert to the type the posture contract declares where the value is read; any form you do not recognise becomes unknown, never a guess. Landed in e112a96ef.
+- **status:** landed
+
+### L81 — Compare a path from a child process with the realpath of the target
+- **date:** 2026-12-18
+- **lane:** mac
+- **dept:** engineering
+- **incident:** On macOS, `/var` and the tmp directories are symlinks into `/private`. The regression runner compared TAP failure locations with the unresolved target path, so a failed case on the Mac never matched and the report lost its file:line (#428).
+- **evidence:** [!322](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/322) `scripts/check-local-build-regressions.mjs:418` resolves the target with `realpathSync` (falling back to the plain path if that fails) before it matches the TAP locations.
+- **landing:** rule — any comparison between a path you built and a path a tool reported resolves both with realpath first; a test that passes only on Linux tmp paths is not proof for the Mac. Landed in c50674d2a.
+- **status:** landed

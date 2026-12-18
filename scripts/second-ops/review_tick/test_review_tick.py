@@ -191,6 +191,21 @@ class Untriaged(unittest.TestCase):
                             self.iss(165, '2026-12-07T14:00:00Z', ['triage:held'])], now)
         self.assertEqual([o['iid'] for o in out], ['160'])
 
+    def test_lane_routed_issues_are_already_triaged(self):
+        import datetime
+        now = datetime.datetime(2026, 12, 7, 16, tzinfo=datetime.timezone.utc).timestamp()
+        for lane in ('lane:local-codex', 'lane:local-claude', 'lane:mac', 'lane:second', 'lane:future-worker'):
+            with self.subTest(lane=lane):
+                issue = self.iss(166, '2026-12-07T14:00:00Z', [lane])
+                self.assertEqual(rt.untriaged([issue], now), [])
+
+    def test_unrelated_labels_do_not_hide_untriaged_issues(self):
+        import datetime
+        now = datetime.datetime(2026, 12, 7, 16, tzinfo=datetime.timezone.utc).timestamp()
+        issues = [self.iss(167, '2026-12-07T14:00:00Z', ['dept:engineering', 'P2', 'lane-local-codex']),
+                  self.iss(168, '2026-12-07T14:00:00Z', ['dept:engineering', 'lane:local-codex'])]
+        self.assertEqual([o['iid'] for o in rt.untriaged(issues, now)], ['167'])
+
 
 class MergedCover(unittest.TestCase):
     ISS = {'created_at': '2026-12-07T10:00:00Z', 'description': '## Declared paths\n\n- `a/b.test.ts`\n'}

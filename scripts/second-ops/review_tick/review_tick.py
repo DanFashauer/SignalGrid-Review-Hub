@@ -396,12 +396,13 @@ def has_review(iid, sha):
 
 
 def untriaged(issues, now):
-    """Open issues filed since TRIAGE_SINCE, older than STALL_AFTER, with no staging label and no 'session work' marker:
+    """Open issues filed since TRIAGE_SINCE, older than STALL_AFTER, with no staging/lane label or 'session work' marker:
     nobody decided who builds them (2026-12-07: #151-#165 sat unlabelled and the brain's queue ran down). Pure: tested."""
     out = []
     for i in issues or []:
         created = i.get('created_at') or ''
-        if created < TRIAGE_SINCE or TRIAGED_LABELS & set(i.get('labels') or []):
+        labels = set(i.get('labels') or [])
+        if created < TRIAGE_SINCE or TRIAGED_LABELS & labels or any(label.startswith('lane:') for label in labels):
             continue
         if 'session work' in ((i.get('title') or '') + ' ' + (i.get('description') or '')).lower():
             continue

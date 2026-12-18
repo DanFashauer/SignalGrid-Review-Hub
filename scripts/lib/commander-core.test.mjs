@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { areaOf, buildState, declaredPaths, findWork, issueOfBranch, learnByArea, routeByLearning, laneOfBranch, learn, needsMac, outDirRefusal, parseBoard, renderMarkdown } from "./commander-core.mjs";
+import { boardByLabel } from "./commander-core.mjs";
 import { workStreams, renderStreams, STREAM_STALE_MS } from "./commander-core.mjs";
 import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
 
@@ -72,6 +73,21 @@ test("lane:* and state labels count as triaged; a plain label does not", () => {
   const extra = sets.map((labels, i) => ({ iid: 500 + i, title: labels.join(), labels, created_at: "2026-12-03T00:00:00Z" }));
   const w = findWork(snap({ openIssues: [...snap().openIssues, ...extra] }), classifyDiff);
   assert.deepEqual(w.filter((x) => x.source === "untriaged").map((x) => x.ref), ["#302", "#504"]);
+});
+
+test("board by lane and state: exact counts and refs; no lane label goes to none; unread is unknown", () => {
+  const openIssues = [["lane:second"], ["lane:mac-local", "doing"], ["blocked-on-dan"], [], ["bug"]].map((labels, i) => ({ iid: 600 + i, title: "t", labels, created_at: "2026-12-03T00:00:00Z" }));
+  const row = (...n) => ({ count: n.length, refs: n.map((x) => `#${x}`) });
+  assert.deepEqual(boardByLabel(openIssues), {
+    read: 5,
+    rows: { "blocked-on-dan": row(602), doing: row(601), "lane:mac-local": row(601), "lane:second": row(600), none: row(602, 603, 604) },
+  });
+  assert.equal(boardByLabel(undefined), "unknown");
+  assert.equal(buildState(snap({ openIssues: undefined }), classifyDiff).board.byLabel, "unknown");
+  const md = renderMarkdown(buildState(snap({ openIssues }), classifyDiff));
+  assert.match(md, /\*\*Board by lane and state \(5 open issues read\):\*\*/);
+  assert.match(md, /- lane:second: 1 \(#600\)/);
+  assert.match(renderMarkdown(buildState(snap({ openIssues: undefined }), classifyDiff)), /Board by lane and state:\*\* unknown/);
 });
 
 test("--out: the checkout root and anything inside it are refused; outside is fine", () => {

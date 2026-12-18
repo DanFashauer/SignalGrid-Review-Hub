@@ -156,6 +156,18 @@ export function findWork(snap, classify) {
     work.push({ source: "done-open", ref: `#${is.iid}`, title: is.title, lane: "second", reason: `its MR !${mergedFor.get(is.iid)} merged; close it or say what is left`, priority: 2 });
   }
 
+  // 3d. Before the merge, not after it: an open MR whose branch names issue N but whose description has no
+  //     `Closes #N` line would merge and leave N open (3c then only catches it afterwards). Back to the lane
+  //     that made it. A missing or non-string description counts as missing (fail closed); branches with no
+  //     issue number (brain/job-*) are skipped, exactly as 3c does.
+  for (const mr of snap.openMrs ?? []) {
+    const n = issueOfBranch(mr.source_branch);
+    if (n === null) continue;
+    const closes = new RegExp(`\\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\\s+#${n}\\b`, "i");
+    if (typeof mr.description === "string" && closes.test(mr.description)) continue;
+    work.push({ source: "closes-missing", ref: `!${mr.iid}`, title: mr.title, lane: laneOfBranch(mr.source_branch), reason: `branch names #${n} but the description has no \`Closes #${n}\` line; add it or GitLab leaves #${n} open after merge`, priority: 2 });
+  }
+
   // 4. Open issues with no lane label at all: nobody will ever pick them up.
   for (const is of snap.openIssues ?? []) {
     const labels = is.labels ?? [];

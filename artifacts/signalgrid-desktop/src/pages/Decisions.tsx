@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useListDecisions } from "@workspace/api-client-react";
 import { outcomeTone } from "../lib/outcome-tone";
 import { formatClockTime } from "../lib/clock-time";
+import { formatCount } from "../lib/count";
 import { LiveRegion } from "@/components/LiveRegion";
 
 const OUTCOMES = ["all", "allow", "step-up", "restrict", "deny"] as const;
@@ -105,7 +106,7 @@ export default function DecisionsPage() {
         </div>
       </div>
       <div className="text-xs font-mono text-muted-foreground">
-        {data ? `${data.total.toLocaleString()} total decisions · ${data.decisions.length} shown` : "– total decisions · – shown"}
+        {data ? `${formatCount(data.total)} total decisions · ${data.decisions.length} shown` : "– total decisions · – shown"}
       </div>
     </div>
   );

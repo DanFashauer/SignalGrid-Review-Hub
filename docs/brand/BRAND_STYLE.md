@@ -49,4 +49,5 @@ with `pnpm run proof:decision-palette`.
 ## Assets
 
 - Commit assets with what made them (the SVG/HTML source, or the script and prompt for a generated image).
+- Square icon: [`icon.svg`](icon.svg) is the favicon, app-icon and avatar source (the grid-node mark on Warm Charcoal 950).
 - No logos, marks or likenesses of other companies beyond factual integration references.

@@ -586,9 +586,65 @@ block; a stage run on the wrong tier is a lesson here.
 - **landing:** recorded only — verify the tracking ref separately after a branch-only fetch, or use the explicit normal tracking refspec before relying on that name. Source and qualified branch 7c19399f remained unchanged; no original outcome was reclassified.
 - **status:** landed
 
+## 2026-12-16 — what landed and what failed
+
+### L65 — Clear a generated-file mainline red with the repo's own generator, in its own MR
+- **date:** 2026-12-16
+- **lane:** both
+- **dept:** engineering
+- **incident:** Mainline preflight went red at c91bd17b on two generated files (proof:sim-requests read a stale `docs/STATUS.md`; the Org roster gate read a stale devex agent profile). The fix first rode inside the owner-gated !273, so mainline stayed red while !273 waited.
+- **evidence:** [!274](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/274) split the two regenerated files out of !273 (`check-proof-figures.mjs` exit 1 → 0, `check-org-roster.mjs` exit 1 → 0) and merged as b2698c0f41; [!276](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/276) did the same from the Mac lane with `scripts/status-summary.mjs --write`.
+- **landing:** rule for every stream — regenerate with the generator (`scripts/status-summary.mjs`, `scripts/gen-github-agent-profiles.mjs`), never by hand, and ship a mainline-red fix as its own small MR, not inside a gated feature MR; landed in b2698c0f41.
+- **status:** landed
+
+### L66 — A platform-toolchain change must carry its paired test and licence-registry update
+- **date:** 2026-12-16
+- **lane:** both
+- **dept:** engineering
+- **incident:** !269 kept the linux-arm64 gnu build tools but left the #301 test expecting them stripped and the licence registry without their entries. That caused two separate mainline reds in a row: the regression suite, then CycloneDX SBOM sync.
+- **evidence:** [!275](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/275) fixed the test (3/3; re-adding the esbuild override fails it), merge 3d98884f37. [!283](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/283) added 4 registry entries and the 24 resulting basis lines, so darwin regeneration reproduces the committed SBOM byte for byte, merge 82c43bbd5b.
+- **landing:** `scripts/data/third-party-licences.json` holds the entries; rule — any change to which platform packages ship updates the platform test and the registry, then regenerates the SBOM in the same MR (82c43bbd5b).
+- **status:** landed
+
+### L67 — When a limit is raised, derive its over-limit probe from the constant
+- **date:** 2026-12-16
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** Raising the publisher privacy clearance TTL from 1 h to 6 h (#271) would have quietly broken the overlong self-probe: its fixed +2 h grant is valid under a 6 h limit, so the probe would stop proving that an over-limit clearance is refused.
+- **evidence:** [!289](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/289): `scripts/mac/brain-proposal-pr.mjs:92` sets `MAX_PRIVACY_TTL_MS` to 6 h; the probe at `scripts/mac/brain-proposal-pr.mjs:1895` now grants `MAX_PRIVACY_TTL_MS + 3600000`; self-test 471/471. Merge 59e12affa4.
+- **landing:** `scripts/mac/brain-proposal-pr.mjs` probe is relative to the constant; rule — a negative probe for a bound is always written as bound + margin, never as a literal (59e12affa4).
+- **status:** landed
+
+### L68 — Run the reviewed-tooling check before routing a scripts/ change to the owner
+- **date:** 2026-12-16
+- **lane:** cloud
+- **dept:** operations
+- **incident:** About a third of the open queue on 2026-12-14 waited on the owner only because it touched `scripts/` (!210, !249 and the issues the workers skipped).
+- **evidence:** [!268](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/268) proposed DR-076 and [!282](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/282) built `scripts/check-reviewed-tooling.mjs` (self-test 19/19, registered in preflight and CI): it prints `reviewed-tooling: eligible` or the exact reasons not, and fails closed on an empty diff. Merge e7bfc2e1dd.
+- **landing:** DR-076 and `scripts/check-reviewed-tooling.mjs`; rule — a stream that touches `scripts/` runs `node scripts/check-reviewed-tooling.mjs --base SignalGrid_Alpha --head HEAD` and puts the verdict in its MR, so an eligible change goes to Second's queue instead of the owner.
+- **status:** landed
+
+### L69 — A red cloud MR gets two fix attempts per head, then escalates
+- **date:** 2026-12-16
+- **lane:** cloud
+- **dept:** operations
+- **incident:** Red cloud-lane MRs had no retry budget: a run could retry the same failure without limit or leave it with no escalation.
+- **evidence:** [!273](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/273): `scripts/lib/commander-core.mjs:297` sets `SELF_HEAL_MAX = 2`; `scripts/lib/commander-core.mjs:309` escalates when the attempt history is unreadable ("unknown never buys a retry"); tests 20/20, and a planted third try fails 1. Merge d5e55730a5.
+- **landing:** `docs/agent/SELF_HEAL.md` is the procedure; rule — post `Self-heal attempt N/2 on <sha>` before each fix, and stop at 2 (d5e55730a5).
+- **status:** landed
+
+### L70 — One issue, one open MR: check before opening a mainline-red fix
+- **date:** 2026-12-16
+- **lane:** both
+- **dept:** operations
+- **incident:** Two lanes opened fixes for the same SBOM red (#376): !280 and !283. !283 landed; !280 is now left in conflict and needs closing by its lane.
+- **evidence:** [!280](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/280) "CI fix: record four linux-arm64-gnu licences … (#376)" shows conflict; [!283](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/283) merged as 82c43bbd5b with the same fix.
+- **landing:** `scripts/lib/commander-core.mjs:344` (`workStreams`, !279, merge 1d3488ccbb) treats an open MR naming an issue as taken; rule — before opening a fix MR for a mainline red, search open MRs for the issue number and review that one instead.
+- **status:** landed
+
 ## 2026-12-17 — what landed and what failed
 
-### L65 — Render every API count through formatCount, never a bare toLocaleString
+### L71 — Render every API count through formatCount, never a bare toLocaleString
 - **date:** 2026-12-17
 - **lane:** cloud
 - **dept:** product
@@ -597,7 +653,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **landing:** rule for every UI stream — format a count from the API with `formatCount`, and fix the remaining sites in the same class rather than one page per issue; landed in d00d60858d, 88d41ed4a5 and 7a7eac731d.
 - **status:** landed
 
-### L66 — Every pg Pool gets an 'error' listener that logs only the SQLSTATE
+### L72 — Every pg Pool gets an 'error' listener that logs only the SQLSTATE
 - **date:** 2026-12-17
 - **lane:** cloud
 - **dept:** engineering
@@ -606,7 +662,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **landing:** rule — any new Pool or long-lived client attaches an error listener in its constructor and logs a bounded code only; landed in 51b87f9c6c.
 - **status:** landed
 
-### L67 — A destructive reset must stop on any unreadable Git read, and a reviewer's open finding blocks the merge
+### L73 — A destructive reset must stop on any unreadable Git read, and a reviewer's open finding blocks the merge
 - **date:** 2026-12-17
 - **lane:** both
 - **dept:** operations
@@ -615,7 +671,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **landing:** pending — the clean-gap fix belongs in `scripts/mac/build-tick.sh` (compare `clean -n -d` with the salvage tree and hold on any difference); the fail-closed reads are in e2a8a4fab6. Rule now: read a Git value into a variable and check its exit before you count it (never `| wc`), and never queue an MR whose exact head has an unanswered "changes requested" verdict.
 - **status:** pending
 
-### L68 — A "tool is missing" fixture's PATH holds no system directory
+### L74 — A "tool is missing" fixture's PATH holds no system directory
 - **date:** 2026-12-17
 - **lane:** cloud
 - **dept:** engineering
@@ -624,7 +680,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **landing:** rule — a fixture that simulates an absent binary links in exactly the binaries it needs and puts no `/usr/bin`, `/bin` or other system directory on PATH; landed in dbfc38a16a.
 - **status:** landed
 
-### L69 — When copy makes a claim the purpose forbids, register it as known-false
+### L75 — When copy makes a claim the purpose forbids, register it as known-false
 - **date:** 2026-12-17
 - **lane:** cloud
 - **dept:** marketing
@@ -633,7 +689,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **landing:** rule for marketing and brand streams — a differentiator is written as a hypothesis to test, and a refuted claim is added to `docs/agent/FALSE_CLAIMS.json` in the same stream so it cannot come back; landed in b67a5d65c2 and f6d5e9f6b9.
 - **status:** landed
 
-### L70 — A failure message names the first error line, not the last line of stderr
+### L76 — A failure message names the first error line, not the last line of stderr
 - **date:** 2026-12-17
 - **lane:** cloud
 - **dept:** engineering

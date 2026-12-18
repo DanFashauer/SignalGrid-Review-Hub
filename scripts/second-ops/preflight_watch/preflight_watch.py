@@ -25,6 +25,7 @@ RERUN_AFTER = 24 * 3600
 MIN_GAP = 8 * 3600   # a quick preflight takes ~42 min here and holds the Mac; at most 3 runs a day
 TIMEOUT = 120 * 60   # 42 min alone; a CI job sharing the Mac pushed one past 75 min (2026-12-07)
 RETRY_INCONCLUSIVE = 2 * 3600
+RED_GAP = 1 * 3600   # a RED for an old head must not stand on the board for MIN_GAP after mainline moved (2026-12-16: 7 h)
 ME = 'preflight-watch'
 
 
@@ -72,13 +73,32 @@ def brain_idle():
 
 
 def failed_step(out):
-    """The step preflight stopped on: the last '▶ name … FAILED' line, else None."""
+    """The step preflight stopped on: the last '▶ name … FAILED' line, else its 'Preflight FAILED at: name.' line, else None."""
     hit = None
     for line in out.splitlines():
         m = re.match(r'^▶ (.+?) … FAILED', line)  # NOT VERIFIED / INCONCLUSIVE do not fail preflight
         if m:
             hit = m.group(1)
+    if hit is None:
+        for line in out.splitlines():
+            m = re.match(r'^Preflight (?:slice \S+ )?FAILED at: (.+?)\.(?:\s|$)', line.strip())
+            if m:
+                hit = m.group(1)
     return hit
+
+
+INCONCLUSIVE_EXITS = (3, 124)  # 3: preflight's own "NOT PASSED, nothing failed" (a starved host); 124: our timeout
+
+
+def verdict(code, out):
+    """(ok, failed_step). ok is True only on exit 0, None when the run proved nothing either way, False otherwise.
+    A red always names something: the step, or the bare exit code (2026-12-17: the board read "RED at None"
+    for an exit-3 inconclusive run on a starved Mac, a false red that no step could explain)."""
+    if code == 0:
+        return True, None
+    if code in INCONCLUSIVE_EXITS:
+        return None, None
+    return False, failed_step(out) or f'exit {code}, no step named (see the tail)'
 
 
 def decide(prev, sha, t):
@@ -88,6 +108,8 @@ def decide(prev, sha, t):
     age = t - prev.get('epoch', 0)
     if 'ok' in prev and prev['ok'] is None:  # inconclusive (timed out): try again sooner, it says nothing about mainline
         return age >= RETRY_INCONCLUSIVE
+    if prev.get('ok') is False and prev.get('sha') != sha:  # mainline moved past a red result: check the new tip soon
+        return age >= RED_GAP
     return age >= RERUN_AFTER or (prev.get('sha') != sha and age >= MIN_GAP)
 
 
@@ -125,7 +147,7 @@ def run_preflight():
 
 def report(prev, cur):
     """GitLab only on a change of state (green->red, red->green, or a different failing step)."""
-    if cur['ok'] is None:  # a timeout is not a verdict; never report it
+    if cur['ok'] is None:  # a timeout or an inconclusive run is not a verdict; never report it
         return
     was_red, red = bool(prev) and prev.get('ok') is False, cur['ok'] is False
     if not red and not was_red:
@@ -181,8 +203,8 @@ def main():
     if inst.returncode:
         return log(f'pnpm install failed: {(inst.stderr or inst.stdout).strip()[-300:]}')
     code, out, secs = run_preflight()
-    ok = None if code == 124 else code == 0
-    cur = {'sha': sha, 'ok': ok, 'exit': code, 'failed_step': None if code == 0 else failed_step(out),
+    ok, step = verdict(code, out)
+    cur = {'sha': sha, 'ok': ok, 'exit': code, 'failed_step': step,
            'seconds': secs, 'finished': now(), 'epoch': int(time.time()), 'tail': '\n'.join(out.splitlines()[-40:])}
     STATUS.write_text(json.dumps(cur, indent=1) + '\n')
     log(f"{sha[:8]} {({True: 'GREEN', False: 'RED', None: 'INCONCLUSIVE'})[ok]} exit={code} step={cur['failed_step']} {secs}s")

@@ -27,7 +27,14 @@ assert not dw.offload_if_routed('t', iss, '5', 'refused') and not calls  # route
 assert not dw.offload_if_routed('t', [{'iid': 5, 'description': 'no paths'}], '5', 'x')
 _fresh(); calls.clear(); dw.repair_aside('t', '9', 'new', 'SKIP merge status ci_must_pass')
 n = len(calls); assert not dw.repair_aside('t', '9', 'new', 'SKIP merge status ci_must_pass') and len(calls) == n  # once per head
-print('duty_watch repair/offload: 9/9')
+# 2026-12-16: a red result for an old sha is shown as stale, never as the current mainline state
+v, st = dw.preflight_view({'sha': '1d3488cc9', 'ok': False, 'failed_step': 'SBOM'}, 'f6d5e9f6a')
+assert st and 'stale' in v and 'f6d5e9f6' in v
+v, st = dw.preflight_view({'sha': 'f6d5e9f6a', 'ok': False, 'failed_step': 'SBOM'}, 'f6d5e9f6a')
+assert not st and 'stale' not in v and 'RED at SBOM' in v
+v, st = dw.preflight_view({'sha': '1d3488cc9', 'ok': False, 'failed_step': 'SBOM'}, None)
+assert not st and 'RED' in v  # tip unknown: never hide a red
+print('duty_watch repair/offload/preflight view: 12/12')
 
 # review-state labels (2026-12-14): every open MR's queue state is mirrored to GitLab for cloud sessions
 import tempfile

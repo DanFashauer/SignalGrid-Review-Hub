@@ -4,8 +4,8 @@
 //   node scripts/route-open-issues.mjs              report (reads GitLab; read-only)
 //   node scripts/route-open-issues.mjs --self-test  prove the path parser and the routing can fail
 //
-// Each open issue labelled brain:backlog, brain:ready or brain:next is routed by the `## Declared paths`
-// section of its body through docs/agent/task-routing.json's pathKinds (scripts/lib/task-route.mjs
+// Each open issue labelled brain:backlog, brain:ready or brain:next is routed by the "Declared paths" label
+// (a heading or bold label, #457) in its body through docs/agent/task-routing.json's pathKinds (scripts/lib/task-route.mjs
 // kindForPaths), then resolveRoute gives its role, skills and validators. An issue whose paths match no
 // rule, or that declares none, is REPORTED as unrouted, never given a default route. It is a report, not a
 // preflight gate: it needs the network, so the review tick runs it, not CI. Exit 1 only on a read failure.
@@ -18,16 +18,42 @@ import { loadRoutingTable, selectExecutor } from "./lib/task-route.mjs";
 
 const LABELS = ["brain:backlog", "brain:ready", "brain:next"];
 
-/** Pure: the repository paths in an issue body's `## Declared paths` section (backticked, first token). */
+// A "Declared paths" label line (#457): a Markdown heading (`#`–`######`) or a bold label, with an optional
+// parenthetical such as `(2)`, `(max 2)` or `(1 file)` and an optional `:` or `.`, inside or outside the bold.
+// Whatever follows on the line must be empty or start with a backticked path, so a heading or sentence that merely
+// starts with the words is not a label. Group 1 is the rest of the line (inline paths).
+const LABEL_LINE = /^\s*(?:#{1,6}\s+Declared paths(?:\s*\([^)\n]*\))?\s*[:.]?|\*\*Declared paths(?:\s*\([^)\n]*\))?\s*[:.]?\s*\*\*\s*[:.]?)\s*((?:`.*)?)$/;
+const PATH_SHAPE = /^[A-Za-z0-9_.][\w./*-]*$/;
+
+function safePath(raw) {
+  const path = raw.replace(/^\.\//, "");
+  return PATH_SHAPE.test(path) && !path.includes("..") ? path : null;
+}
+
+/**
+ * Pure: the repository paths an issue body declares under its first "Declared paths" label (heading or bold,
+ * see LABEL_LINE). Paths are every backticked token on the label line itself, plus the first backticked token of
+ * each bullet line that follows, until the next heading, the next bold label line, or a blank line after a bullet
+ * run. A path with `..`, a leading `/` or characters outside the path class is refused. No label declares nothing.
+ */
 export function declaredPaths(body) {
-  const m = /^##\s+Declared paths\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(body ?? "");
-  if (!m) return [];
+  const lines = String(body ?? "").split(/\r?\n/);
+  const at = lines.findIndex((line) => LABEL_LINE.test(line));
+  if (at < 0) return [];
   const out = [];
-  for (const line of m[1].split("\n")) {
+  for (const [, raw] of LABEL_LINE.exec(lines[at])[1].matchAll(/`([^`\s]+)`/g)) {
+    const path = safePath(raw);
+    if (path) out.push(path);
+  }
+  let inRun = false;
+  for (const line of lines.slice(at + 1)) {
+    if (/^\s*#{1,6}\s/.test(line) || /^\s*\*\*/.test(line)) break;
+    if (!line.trim()) { if (inRun) break; continue; }
     if (!/^\s*[-*]\s/.test(line)) continue;
+    inRun = true;
     for (const [, raw] of line.matchAll(/`([^`\s]+)`/g)) {
-      const path = raw.replace(/^\.\//, "");
-      if (/^[A-Za-z0-9_.][\w./*-]*$/.test(path) && !path.includes("..")) { out.push(path); break; }
+      const path = safePath(raw);
+      if (path) { out.push(path); break; }
     }
   }
   return out;
@@ -49,11 +75,23 @@ function readLaneStatus() {
 
 function selfTest() {
   const table = loadRoutingTable();
+  const same = (got, want) => JSON.stringify(got) === JSON.stringify(want);
   const body = (lines) => `## Requested change\n\nx\n\n## Declared paths\n\n${lines}\n\n## Acceptance criteria\n\n- \`scripts/not-this.mjs\`\n`;
   const cases = [
     ["paths are read from the Declared paths section only", JSON.stringify(declaredPaths(body("- `scripts/a.mjs` (new)\n- `docs/b.md`"))) === '["scripts/a.mjs","docs/b.md"]'],
     ["no Declared paths section declares nothing", declaredPaths("## Requested change\n\n- `scripts/a.mjs`\n").length === 0],
     ["a parent-directory path is not a path", declaredPaths(body("- `../escape.mjs`")).length === 0],
+    // #457: the label shapes the departments, Second and the scout actually file. Label lines copied from #426, #430, #438, #449.
+    ["#426 shape: `## Declared paths (2)` heading, blank line, then bullets", same(declaredPaths("x.\n\n## Declared paths (2)\n\n- `docs/outreach/SECURITY_ONE_PAGER.md` (new; the `ONE_PAGER` token puts it in the launch-claims gate's audience scope automatically)\n- `docs/PILOT_PACKAGE.md` (one link line)\n\n## Check that proves it\n\n- `node scripts/check-launch-claims.mjs` passes\n"), ["docs/outreach/SECURITY_ONE_PAGER.md", "docs/PILOT_PACKAGE.md"])],
+    ["#430 shape: `**Declared paths (2)**:` bold label with both paths inline", same(declaredPaths("e SVG.\n\n**Declared paths (2)**: `docs/brand/social-card.svg`, `artifacts/signalgrid-web/public/opengraph.jpg`\n\nOut of scope, for a follow-up: `index.html`.\n\n**Check that proves it**\n- `scripts/not-this.mjs`\n"), ["docs/brand/social-card.svg", "artifacts/signalgrid-web/public/opengraph.jpg"])],
+    ["#438 shape: `**Declared paths (at most 2)**` bold label, blank line, then bullets", same(declaredPaths("tus\").\n\n**Declared paths (at most 2)**\n\n- `docs/outreach/WAREHOUSE_ONE_PAGER.md` (new)\n- `docs/outreach/TEMPLATES.md`: optional, one line in T3 that points warehouse replies to the page\n\n**Check that proves it**\n\n- `node scripts/check-launch-claims.mjs` passes, with the new file in scope (it is in `docs/outreach/`).\n"), ["docs/outreach/WAREHOUSE_ONE_PAGER.md", "docs/outreach/TEMPLATES.md"])],
+    ["#449 shape: `**Declared paths (2).**` bold label with both paths inline", same(declaredPaths("ow-up.\n\n**Declared paths (2).** `docs/brand/BRAND_STYLE.md`, `docs/brand/palette.html`\n\n**Check that proves it.**\n- Every hex added appears verbatim in `DesignSystem.swift` (grep each value).\n"), ["docs/brand/BRAND_STYLE.md", "docs/brand/palette.html"])],
+    ["#401 shape: colon inside the bold, path inline", same(declaredPaths("**Declared paths (2):** `scripts/src/a-proof.ts`, `scripts/package.json`\n"), ["scripts/src/a-proof.ts", "scripts/package.json"])],
+    ["#419 shape: `## Declared paths (max 2)` heading; a bullet run ends at a blank line", same(declaredPaths("## Declared paths (max 2)\n- `docs/outreach/A.md` (new)\n- `docs/outreach/B.md`\n\n- `scripts/not-this.mjs`\n"), ["docs/outreach/A.md", "docs/outreach/B.md"])],
+    ["#409 shape: `**Declared paths (1 file)**` then a bullet", same(declaredPaths("**Declared paths (1 file)**\n- `docs/company/X.md` (new)\n"), ["docs/company/X.md"])],
+    ["a \"Declared paths\" phrase inside a sentence is not a label", declaredPaths("The Declared paths for this are `scripts/a.mjs` and `scripts/b.mjs`.\nSee **Declared paths (2)** `scripts/c.mjs` in the text.\n").length === 0],
+    ["a heading that only starts with the words is not a label", declaredPaths("## Declared paths are listed elsewhere\n- `scripts/a.mjs`\n").length === 0],
+    ["a parent-directory path on an inline label is still refused", same(declaredPaths("**Declared paths (2):** `../escape.mjs`, `scripts/ok.mjs`\n"), ["scripts/ok.mjs"])],
     ["an issue with routable paths gets a lane, label, model, role and skills", (() => { const r = routeIssue(table, { iid: 1, title: "t", description: body("- `scripts/a.mjs`") }); return r.routed && r.kind === "gate-or-proof" && r.lane === "cloud-build" && r.label === "brain:offload" && r.model && r.role && r.skills.length > 0; })()],
     ["an unmatched path leaves the issue unrouted (hands), never defaulted", (() => { const r = routeIssue(table, { iid: 2, title: "t", description: body("- `native/android/x.kt`") }); return !r.routed && r.label === "hands" && r.unmatched[0] === "native/android/x.kt"; })()],
     ["an issue with no declared paths is needs-breakdown", (() => { const r = routeIssue(table, { iid: 3, title: "t", description: "no sections" }); return !r.routed && r.label === "needs-breakdown"; })()],

@@ -11,10 +11,11 @@
  * They fail in different directions, and one substituting for the other is how a
  * session survives its holder walking away with the badge in their pocket.
  *
- * FAIL-CLOSED, and deliberately STRICTER than its siblings. `badgeBinding` and
- * `dockState` pin `unknown` to `allow` in `seed.ts` (lines 480 and 484) under the
- * day-one-quiet pattern — a new signal that shouts on day one gets switched off. This
- * domain does NOT inherit that: an unknown attach state is at least `step_up` and is
+ * FAIL-CLOSED. Historical shared-device V1 treats unknown badge/dock state as
+ * day-one-quiet. Where a badge feed is configured, DR-071 / #263 makes missing/
+ * unknown badge state step up in active V3; dock silence stays quiet. This domain
+ * independently requires
+ * an unknown attach state to be at least `step_up` and it is
  * never a grant. The divergence is deliberate and is pinned by the proof rather than
  * left to be discovered, because inheriting the sibling rule is the silent, plausible
  * mistake here.

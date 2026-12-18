@@ -17,8 +17,12 @@ Canonical role `devex-tooling-engineer` (engineering) in `docs/agent/org-roster.
 **Surface.**
 - `scripts/**`
 - `artifacts/lab-collections/**`
+- `artifacts/consistent-access/**`
+- `artifacts/badge-tap-demo/**`
+- `artifacts/signalgrid-cli/**`
 - `fixtures/**`
 - `.github/**`
+- `.gitlab-ci.yml`
 - `.githooks/**`
 - `.npmrc`
 - `.gitignore`

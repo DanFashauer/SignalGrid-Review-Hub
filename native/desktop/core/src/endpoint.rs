@@ -103,8 +103,21 @@ pub fn validate(raw: Option<&str>) -> Endpoint {
 /// Strip a port, and the brackets around an IPv6 literal, to get the bare host.
 fn host_of(authority: &str) -> String {
     if let Some(rest) = authority.strip_prefix('[') {
+        // After the closing bracket an authority may only end or continue with `:` and a port.
+        // Anything else is a malformed authority, refused like an unclosed bracket, so text
+        // such as `.evil.example.com` can never borrow the loopback exception.
         return match rest.find(']') {
-            Some(i) => authority[..i + 2].to_string(),
+            Some(i) => {
+                let after = &authority[i + 2..];
+                let port_ok = after
+                    .strip_prefix(':')
+                    .is_some_and(|p| p.chars().all(|c| c.is_ascii_digit()));
+                if after.is_empty() || port_ok {
+                    authority[..i + 2].to_string()
+                } else {
+                    String::new()
+                }
+            }
             None => String::new(),
         };
     }
@@ -127,6 +140,30 @@ mod tests {
             Endpoint::Refused(r) => r,
             other => panic!("expected refusal for {raw:?}, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn text_after_a_bracketed_host_is_a_malformed_authority() {
+        // `host_of` read a bracketed literal up to `]` and ignored the rest, so these were taken
+        // to be loopback and allowed over plaintext. After `]` an authority may only end or
+        // continue with `:` and a port; anything else is refused, for http and https.
+        for raw in [
+            "http://[::1].evil.example.com:3000",
+            "http://[::1]evil.example.com",
+            "http://[::1]]",
+            "https://[::1].evil.example.com",
+            "https://[::1]evil.example.com",
+            "http://[::1]:3000evil",
+            "http://[::1]:evil.example.com",
+        ] {
+            assert!(
+                matches!(validate(Some(raw)), Endpoint::Refused(_)),
+                "expected refusal for {raw}"
+            );
+        }
+        assert_eq!(usable("http://[::1]:3000"), "http://[::1]:3000");
+        assert_eq!(usable("http://[::1]"), "http://[::1]");
+        assert_eq!(usable("http://[::1]/api"), "http://[::1]/api");
     }
 
     #[test]

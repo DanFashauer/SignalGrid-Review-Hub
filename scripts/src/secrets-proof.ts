@@ -44,6 +44,7 @@ import {
   secretStatus,
   successorName,
 } from "@workspace/secrets";
+import * as secretModel from "@workspace/secrets";
 
 const SELF_TEST = process.argv.includes("--self-test");
 let checks = 0;
@@ -82,6 +83,20 @@ const CURRENT = "current-value-not-a-real-secret";
 const SUCCESSOR = "successor-value-not-a-real-secret";
 
 function main(): void {
+  // The caller's optional-auth policy must agree with the credentials the
+  // shared comparison accepts, including the supported mid-promotion state.
+  const required = (secretModel as { inboundSecretRequired?:
+    (name: string, env?: NodeJS.ProcessEnv) => boolean }).inboundSecretRequired;
+  for (const name of ["METRICS_TOKEN", "SIGNALGRID_ENROLLMENT_SECRET"]) {
+    const next = successorName(name);
+    ok(`${name}: fully unconfigured remains optional`, required?.(name, {}) === false);
+    ok(`${name}: current credential requires authorization`, required?.(name, { [name]: CURRENT }) === true);
+    ok(`${name}: rotation requires authorization`, required?.(name, { [name]: CURRENT, [next]: SUCCESSOR }) === true);
+    ok(`${name}: successor-only promotion still requires authorization`, required?.(name, { [next]: SUCCESSOR }) === true);
+    for (const env of [{ [name]: "" }, { [name]: "   " }, { [name]: CURRENT, [next]: " " }]) {
+      ok(`${name}: a configured blank is refused`, refuses(() => required?.(name, env)));
+    }
+  }
   // ── 1. ONE DOOR ────────────────────────────────────────────────────────────
   // A registered name read straight off process.env anywhere in the served source is
   // a second door, and a second door is a place rotation does not reach. Comments are

@@ -28,12 +28,15 @@ existing exports, run them through the decision engine, and show what SignalGrid
 would have decided. An adversarial review killed it before it was built, and the
 reason is worth keeping written down.
 
-The active v1 rule set is deliberately **day-one quiet** on several evidence axes. An
+The v1 rule set is deliberately **day-one quiet** on several evidence axes. An
 unknown baseline, an unverified benchmark selection, an unverified shift context, an
 unknown badge binding and an unknown dock state all still grade `allow`, and
 `lib/signalgrid-core/src/seed.ts` pins each of those as expected with the comment
 "no fabricated block". That is *right* for a live tenant whose connectors are still
 being deployed — you do not block a fleet because an integration is pending.
+Under #263, tenants with a badge feed run V3: absent or unknown badges produce
+`step_up BADGE_NOT_PRESENT`. The static coverage model follows that active seeded
+policy; tenants without a custody channel retain V1's badge boundary. (The badge/custody family is deferred — Beyond Limited GA; this is policy behavior proven on fixtures, not a shipped feed.)
 
 It is catastrophic as the engine behind a backtest. In a replay of a customer's
 existing exports those axes are absent for **every row by construction**, because the

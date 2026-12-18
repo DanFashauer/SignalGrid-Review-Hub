@@ -15,7 +15,7 @@ import { isMainModule } from "./is-main.mjs";
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-export const E2E_PORT_VARS = ["E2E_REVIEW_PORT", "E2E_WEB_PORT", "E2E_API_PORT", "E2E_ADMIN_PORT", "E2E_DESKTOP_PORT", "E2E_PWA_PORT"];
+export const E2E_PORT_VARS = Object.freeze(["E2E_REVIEW_PORT", "E2E_WEB_PORT", "E2E_API_PORT", "E2E_ADMIN_PORT", "E2E_DESKTOP_PORT", "E2E_PWA_PORT"]);
 
 function listenOnFreePort() {
   return new Promise((resolve, reject) => {

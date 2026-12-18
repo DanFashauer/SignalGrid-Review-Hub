@@ -20,10 +20,26 @@ export interface WorkspaceState {
   lastUpdated: string;
 }
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A stored value of the wrong shape is refused (null), so the hook falls back to the defaults
+ *  instead of the dashboard indexing into undefined and rendering blank. */
 function loadState(): WorkspaceState | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (
+      !isPlainObject(parsed) ||
+      !isPlainObject(parsed.integrationStatuses) ||
+      !isPlainObject(parsed.integrationNotes) ||
+      !isPlainObject(parsed.milestoneStatuses) ||
+      !isPlainObject(parsed.outreachBatches) ||
+      typeof parsed.lastUpdated !== "string"
+    ) {
+      return null;
+    }
+    return parsed as unknown as WorkspaceState;
   } catch {
     return null;
   }

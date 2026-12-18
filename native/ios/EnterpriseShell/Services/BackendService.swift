@@ -184,6 +184,7 @@ final class BackendService {
     // MARK: - Properties
 
     private let session: URLSession
+    private let pinning: PinningConfig
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
 
@@ -194,27 +195,22 @@ final class BackendService {
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 60
 
-        // SECURITY: Configure TLS certificate pinning
-        // In production, add your server's certificate SHA256 hash
-        let pinnedHashes = Self.getPinnedCertificateHashes()
-        if !pinnedHashes.isEmpty {
+        // SECURITY: TLS certificate pinning (#49). The decision is the pure
+        // `CertificatePinning`; the delegate below only feeds it the chain.
+        self.pinning = CertificatePinning.config(environment: ProcessInfo.processInfo.environment)
+        if case .enforced = pinning {
             config.urlCache = nil
             config.requestCachePolicy = .reloadIgnoringLocalCacheData
         }
 
-        self.session = URLSession(configuration: config)
+        self.session = URLSession(configuration: config,
+                                  delegate: PinningSessionDelegate(pinning: pinning),
+                                  delegateQueue: nil)
 
         self.decoder = JSONDecoder()
 
         self.encoder = JSONEncoder()
         self.encoder.dateEncodingStrategy = .iso8601
-    }
-
-    /// Get certificate hashes for pinning (override in production)
-    private static func getPinnedCertificateHashes() -> [String] {
-        return ProcessInfo.processInfo.environment["CERT_PINNING_ENABLED"] == "true"
-            ? (ProcessInfo.processInfo.environment["CERT_HASHES"] ?? "").split(separator: ",").map { String($0) }
-            : []
     }
 
     // MARK: - Session Start  (POST /api/v1/sessions/start)
@@ -532,6 +528,15 @@ final class BackendService {
     }
 
     private func send(_ request: URLRequest) async throws -> Data {
+        // SECURITY (#49): pinning switched on with no valid pin refuses every request
+        // before it is sent, and a pinned client never speaks plain http (there is no
+        // certificate to check, so it would be an unpinned connection).
+        switch pinning {
+        case .misconfigured(let why): throw BackendError.pinningRefused(why)
+        case .enforced where request.url?.scheme != "https":
+            throw BackendError.pinningRefused("pinning is on but the backend URL is not https")
+        default: break
+        }
         var signed = request
         // SECURITY: request signing for API integrity (headers only; the server
         // ignores unknown headers, so this is additive).
@@ -563,6 +568,8 @@ enum BackendError: LocalizedError {
     case notSupported(String)
     /// The served surface requires a bearer and none is configured.
     case missingBearerToken
+    /// Certificate pinning is on but cannot be honoured; nothing is sent (#49).
+    case pinningRefused(String)
 
     var errorDescription: String? {
         switch self {
@@ -584,6 +591,47 @@ enum BackendError: LocalizedError {
             return "This backend does not support \(what)"
         case .missingBearerToken:
             return "No bearer token configured for the backend (BackendBearerToken / BACKEND_BEARER_TOKEN / -DemoBackendToken)"
+        case .pinningRefused(let why):
+            return "Certificate pinning refused the connection: \(why). "
+                + "Fix CERT_HASHES or turn CERT_PINNING_ENABLED off."
+        }
+    }
+}
+
+// MARK: - Certificate pinning delegate (#49)
+
+/// Answers server-trust challenges with `CertificatePinning`. The system trust
+/// evaluation still has to pass first: a pin narrows trust, it never replaces it.
+final class PinningSessionDelegate: NSObject, URLSessionDelegate {
+    private let pinning: PinningConfig
+
+    init(pinning: PinningConfig) {
+        self.pinning = pinning
+    }
+
+    func urlSession(_ session: URLSession,
+                    didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition,
+                                                  URLCredential?) -> Void) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        if case .disabled = pinning {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard let trust = challenge.protectionSpace.serverTrust,
+              SecTrustEvaluateWithError(trust, nil),
+              let certificates = SecTrustCopyCertificateChain(trust) as? [SecCertificate] else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let chain = certificates.map { SecCertificateCopyData($0) as Data }
+        if CertificatePinning.allows(pinning, chain: chain) {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
         }
     }
 }

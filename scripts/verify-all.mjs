@@ -1,12 +1,14 @@
 // verify:all — ONE command to run the Review-Hub gate AND the signalgrid-mcp
 // pytest, tied together by the shared posture-report contract.
 //
-// The two repos stay SEPARATE (signalgrid-mcp is the public open-source piece; the
-// private-core boundary stays intact). This wrapper just removes the friction of
+// signalgrid-mcp now lives IN this repository at native/macos/signalgrid-mcp (owner, 2026-12-09:
+// "everything in one repo"; GitLab #189). It keeps its own MIT LICENSE inside that directory, so it
+// can still be published on its own later with `git subtree split --prefix=native/macos/signalgrid-mcp`.
+// A sibling or /workspace checkout is still accepted. This wrapper just removes the friction of
 // running them by hand:
 //   1. runs the Review-Hub preflight (the full local gate);
-//   2. locates a signalgrid-mcp checkout (SIGNALGRID_MCP_PATH, a sibling clone, or
-//      /workspace/signalgrid-mcp), points its contract test at THIS repo's
+//   2. locates a signalgrid-mcp checkout (SIGNALGRID_MCP_PATH, the in-tree native/macos/signalgrid-mcp,
+//      a sibling clone, or /workspace/signalgrid-mcp), points its contract test at THIS repo's
 //      canonical contract file, and runs its pytest;
 //   3. prints one unified pass/fail.
 //
@@ -187,6 +189,7 @@ const breadthOk = run("Review-Hub breadth lane (deferred families + doctrine doc
 const isMcpCheckout = (p) => Boolean(p) && existsSync(resolve(p, "pyproject.toml"));
 const explicitMcp = process.env.SIGNALGRID_MCP_PATH?.trim();
 const siblingCandidates = [
+  resolve(repoRoot, "native/macos/signalgrid-mcp"),
   resolve(repoRoot, "../signalgrid-mcp"),
   resolve(repoRoot, "signalgrid-mcp"),
   "/workspace/signalgrid-mcp",

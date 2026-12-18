@@ -357,6 +357,9 @@ test('local LLM is available only on a fit host with no operator opt-out: pressu
 // so the run stops with a hand for public and private work alike. It is never a reason to implement locally,
 // and never a reason to skip the decision and code in the cloud. The control run proves the same queue DOES
 // proceed on an "ok" host, so the hand below is caused by the host verdict and nothing else.
+// Amended by DR-072 (owner, 2026-12-11: "Yes, hand off to Claude or Codex when overloaded"): with failover on and a
+// local Claude/Codex executor installed, a measured pressure/critical host moves a PUBLIC task's decision to that
+// session (route-runner-failover.test.mjs). This test keeps the no-failover-executor case: still a hand.
 test('a starved host gives no Bonsai decision: public and private tasks both stop with a hand, nothing executes (owner rule)', () => {
   const ctlCalls = [];
   const ctl = runNext(base(withCloudBuild(ctlCalls), { tasks: queue({ privacy: 'public' }), localLlmAvailable: localLlmAvailableFor({ hostVerdict: 'ok' }) }));
@@ -475,7 +478,11 @@ test('a fresh claim rechecks the exact claim tip instead of dispatching from its
   const saved = readOwned(opts);
   assert.equal(saved.route.attempt, null);
   assert.equal(saved.route.job.status, 'PENDING');
-  assert.deepEqual(saved.route.pending, { unit: 'decision', reasonCode: 'provider_unavailable', observationRef: null, wakeAtMs: null });
+  // DR-072: the claim also says WHY it waits. A mismatched observation is evidence of nothing: unknown, no failover.
+  const { diagnosis, ...pending } = saved.route.pending;
+  assert.deepEqual(pending, { unit: 'decision', reasonCode: 'provider_unavailable', observationRef: null, wakeAtMs: null });
+  assert.equal(diagnosis.cause, 'unknown');
+  assert.equal(diagnosis.evidence, 'no qualified admission observation');
 });
 
 test('a denied review preserves the completed prefix, then resumes the pinned task and hands off once', () => {

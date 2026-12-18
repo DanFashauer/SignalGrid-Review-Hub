@@ -32,7 +32,14 @@
 // list, so it is applicable. A path with an empty, `.` or `..` segment, a leading `/`, a backslash,
 // whitespace or a control character is not on the list either.
 //
-// Usage (workflow): node scripts/mac/mac-scope.mjs --repo OWNER/NAME --pr N --changed-files K
+// FILE LIST FROM LOCAL GIT. With a base and a head sha (--base/--head, else the GitLab CI variables
+// CI_MERGE_REQUEST_DIFF_BASE_SHA and CI_COMMIT_SHA) the list is `git diff --name-status -z -M base head`,
+// read from the checkout. No forge API is called. A missing or unresolvable sha, a failing git, or output
+// that cannot be parsed throws, and decide() turns that into the restrictive answer (sensitive=true).
+// The legacy `--repo/--pr` GitHub path stays only when no base/head is given at all.
+//
+// Usage (GitLab): node scripts/mac/mac-scope.mjs [--base SHA] [--head SHA] [--changed-files K]
+// Usage (legacy workflow): node scripts/mac/mac-scope.mjs --repo OWNER/NAME --pr N --changed-files K
 //   prints `sensitive=true|false` and `reason=...` lines for $GITHUB_OUTPUT; always exits 0
 //   (an error is printed as sensitive=true). Tests: scripts/mac/local-brain/test/mac-scope.test.mjs
 import { execFileSync } from "node:child_process";
@@ -149,13 +156,54 @@ export function outputLines(verdict) {
   return `sensitive=${verdict.sensitive ? "true" : "false"}\nreason=${String(verdict.reason).replace(/[\r\n]+/g, " ")}\n`;
 }
 
+const SHA = /^[0-9a-f]{40}$/;
+const GIT_STATUS = { A: "added", M: "modified", D: "removed", R: "renamed", C: "copied", T: "changed" };
+
+/**
+ * Pure. Parses `git diff --name-status -z -M` output into listing entries. Throws on anything it cannot
+ * read (an unknown status letter, a truncated record), so the caller fails closed.
+ */
+export function parseNameStatus(out) {
+  const parts = String(out).split("\0");
+  if (parts[parts.length - 1] === "") parts.pop();
+  const files = [];
+  for (let i = 0; i < parts.length;) {
+    const code = parts[i++];
+    const status = GIT_STATUS[code?.[0]];
+    if (!status) throw new Error(`unknown git status ${JSON.stringify(code)}`);
+    if (status === "renamed" || status === "copied") {
+      const previous = parts[i++], filename = parts[i++];
+      if (!previous || !filename) throw new Error("truncated rename record");
+      files.push({ filename, status, previous_filename: previous });
+    } else {
+      const filename = parts[i++];
+      if (!filename) throw new Error("truncated record");
+      files.push({ filename, status });
+    }
+  }
+  return files;
+}
+
+/** The changed files between two shas from the local checkout. Throws when git cannot say. */
+export function gitChangedFiles(base, head, cwd = process.cwd()) {
+  if (!SHA.test(base ?? "") || !SHA.test(head ?? "")) throw new Error("base and head must be full 40-hex shas");
+  const out = execFileSync("git", ["diff", "--name-status", "-z", "-M", "--no-ext-diff", base, head, "--"], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60000, stdio: ["ignore", "pipe", "ignore"] });
+  return parseNameStatus(out);
+}
+
 function main(argv) {
   const arg = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
   const repo = arg("--repo"), pr = arg("--pr");
+  const base = arg("--base") ?? process.env.CI_MERGE_REQUEST_DIFF_BASE_SHA, head = arg("--head") ?? process.env.CI_COMMIT_SHA;
+  const local = base !== undefined || head !== undefined || (repo === undefined && pr === undefined);
+  // Local git: the count is the list's own length, unless the caller passes one to cross-check.
+  let localFiles = null;
+  const fetchLocal = () => (localFiles ??= gitChangedFiles(base, head));
   const verdict = decide({
-    changedFiles: arg("--changed-files"),
+    changedFiles: arg("--changed-files") ?? (local ? (() => { try { return String(fetchLocal().length); } catch { return undefined; } })() : undefined),
     listTracked: () => execFileSync("git", ["ls-files", "-z"], { cwd: process.cwd(), encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60000 }).split("\0").filter(Boolean),
     fetchFiles: () => {
+      if (local) return fetchLocal();
       if (!/^[\w.-]+\/[\w.-]+$/.test(repo ?? "") || !/^\d+$/.test(pr ?? "")) throw new Error("bad --repo/--pr");
       return JSON.parse(execFileSync("gh", ["api", "-X", "GET", `repos/${repo}/pulls/${pr}/files`, "-f", `per_page=${PAGE_SIZE}`, "-f", "page=1"], { encoding: "utf8", timeout: 60000, stdio: ["ignore", "pipe", "ignore"] }));
     },

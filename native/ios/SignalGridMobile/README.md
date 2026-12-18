@@ -70,9 +70,14 @@ Choose either scheme:
 
 The verification script:
 
-1. runs all pure-Swift core tests;
+1. runs all pure-Swift core tests, plus the actual operator model's fixture-only connection lifecycle tests on macOS;
 2. parses every SwiftUI source file for syntax errors;
 3. when running on macOS with XcodeGen and Xcode available, generates the project and builds both app targets for the iOS Simulator.
+
+The macOS state-test target compiles the actual `AppModel.swift` and Keychain adapter.
+Its fixtures replace credential storage and API transport, so delayed-connection,
+cached-evidence and successful-session preservation checks make no network or Keychain calls.
+Run that target alone with `swift test --package-path . --jobs 1`.
 
 The core's test file holds 14 deterministic `func test` cases (count them with
 `grep -c "func test" SignalGridMobileCore/Tests/SignalGridMobileCoreTests/SignalGridMobileCoreTests.swift`;

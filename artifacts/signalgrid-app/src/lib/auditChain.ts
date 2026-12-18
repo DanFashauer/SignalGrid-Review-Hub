@@ -45,12 +45,14 @@ export function normalizeChain(raw: unknown): ChainVerdict {
   // Only a complete, unambiguous verifier shape is believed: a verdict missing its
   // length/count or its truncated flag, or carrying both shapes' verdicts at once
   // (`valid` AND `ok`), is unverified — never "intact" by default. So is a success
-  // that names a break location (`valid: true` with a numeric `brokenAtSeq`, or
-  // `ok: true` with a numeric `brokenAtIndex`): one of the two fields is wrong.
+  // that names a break location in EITHER verifier's shape (`valid: true` or `ok: true`
+  // with a non-null `brokenAtSeq` or `brokenAtIndex`): one of the two fields is wrong,
+  // whichever shape the location is in. An absent or null break field names no break.
   const memory = typeof c.valid === "boolean" && count(c.length) !== null && typeof c.truncated === "boolean" && !("ok" in c);
   const durable = typeof c.ok === "boolean" && count(c.count) !== null && typeof c.truncated === "boolean" && !("valid" in c);
+  const namesBreak = c.brokenAtSeq != null || c.brokenAtIndex != null;
   if (memory && typeof c.valid === "boolean") {
-    if (c.valid && c.brokenAtSeq != null) return unverifiedVerdict;
+    if (c.valid && namesBreak) return unverifiedVerdict;
     // `evictedCount` > 0 means older events were discarded: it contradicts
     // `truncated: false`, and a count that is not a non-negative integer is malformed.
     if ("evictedCount" in c) {
@@ -69,7 +71,7 @@ export function normalizeChain(raw: unknown): ChainVerdict {
     return { valid: c.valid, partial, unverified: partial ? (c.truncated === true ? "earlier" : "unknown") : null, brokenAtSeq: c.valid ? null : count(c.brokenAtSeq), brokenAtLedgerIndex: null, scope: "tenant", length: count(c.length) ?? 0 };
   }
   if (durable && typeof c.ok === "boolean") {
-    if (c.ok && c.brokenAtIndex != null) return unverifiedVerdict;
+    if (c.ok && namesBreak) return unverifiedVerdict;
     // A zero-based ledger index must fall inside what the verifier read.
     if (!c.ok && c.brokenAtIndex != null) {
       const idx = count(c.brokenAtIndex);

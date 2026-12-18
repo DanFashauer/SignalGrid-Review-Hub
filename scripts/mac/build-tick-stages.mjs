@@ -152,7 +152,8 @@ const BUILD_ALLOW = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(git status*)
 // clone's .git after every writing stage, and git() reads real objects (GIT_NO_REPLACE_OBJECTS, no graft file).
 const BUILD_DENY = ["Bash(git push*)", "Bash(git commit*)", "Bash(git update-ref*)", "Bash(git symbolic-ref*)", "Bash(git replace*)", "Bash(git fetch*)",
   "Bash(git reset*)", "Bash(git stash*)", "Bash(git merge*)", "Bash(git -c *)", "Bash(git -C *)", "Bash(git --*)", "Bash(git remote*)",
-  "Bash(git config*)", "Bash(gh *)", "Bash(ssh*)", "Bash(curl*)", "Bash(wget*)", "Bash(node scripts/lane-deliver*)", "Bash(node scripts/mac/gh-pr*)",
+  "Bash(git config*)", "Bash(gh *)", "Bash(ssh*)", "Bash(curl*)", "Bash(wget*)", "Bash(node scripts/lane-deliver*)", "Bash(node scripts/mac/gh-pr*)", "Bash(*forge.mjs*)", "Bash(*forge *)", "Bash(*gitlab-token*)", "Bash(*signalgrid/gitlab*)",
+  "Read(~/.config/signalgrid/**)", "Edit(~/.config/signalgrid/**)",
   "Bash(pnpm run lane:*)", "Bash(pnpm run hand:*)"];
 
 // The build and fix stages' tool SET. --allowedTools and --disallowedTools govern permission, not what exists:
@@ -184,11 +185,12 @@ export function claudeArgv(stage, kind, brief, runDir) {
 /** The claude CHILD's environment, never this process's: no ssh agent or token, no git config, an empty gh config. */
 export function scrubbedEnv(cache, base = process.env) {
   const env = { ...base };
-  for (const k of ["SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+  for (const k of ["SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITLAB_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
     "OPENAI_API_KEY", "OPENAI_ACCESS_TOKEN", "AZURE_OPENAI_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OPENAI_API_BASE", "AZURE_OPENAI_ENDPOINT"]) delete env[k];
   const gh = join(cache, "empty-gh-config");
   mkdirSync(gh, { recursive: true });
-  return { ...env, GIT_SSH_COMMAND: "false", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GH_CONFIG_DIR: gh };
+  // SIGNALGRID_NO_FORGE_TOKEN: scripts/lib/forge.mjs loads no token at all (env or file) in a model session.
+  return { ...env, GIT_SSH_COMMAND: "false", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GH_CONFIG_DIR: gh, SIGNALGRID_NO_FORGE_TOKEN: "1" };
 }
 
 // SG_STAGE_RUNNER is an explicit host-side transport, not a shell command or a provider implementation.
@@ -1480,8 +1482,9 @@ process.stdout.write(JSON.stringify(result)); process.stderr.write(r.stderr || '
       claimBody.includes("load_inflight") && claimBody.indexOf("load_inflight") < claimBody.indexOf("in_flight \"$PICK_ID\"") && claimBody.indexOf("in_flight \"$PICK_ID\"") < claimBody.indexOf("git switch"), claimBody.slice(0, 200));
     ok("nit: the dry-run only says it would run the refresh when mainline's pinned sha has pr-refresh.mjs (the cat-file test comes first)",
       /if \[ -n "\$MAINLINE_SHA" \] && git cat-file -e "\$MAINLINE_SHA:scripts\/mac\/pr-refresh\.mjs"[^\n]*; then\n\s*say "dry-run: would run mainline's/.test(sh));
-    ok("S4 preflight and breadth run under capped (a group kill), and no bare `alarm shift` + exec launcher is left anywhere",
-      /^capped "\$PREFLIGHT_SECONDS" node scripts\/preflight\.mjs > /m.test(sh) && /^\s*capped "\$BREADTH_SECONDS" pnpm run verify:breadth > /m.test(sh) && !/alarm shift/.test(sh));
+    ok("S4 preflight and breadth run under capped (a group kill) with no forge credential, and no bare `alarm shift` + exec launcher is left anywhere",
+      /^capped "\$PREFLIGHT_SECONDS" \$\{NOFORGE\+"\$\{NOFORGE\[@\]\}"\} node scripts\/preflight\.mjs > /m.test(sh) && /^\s*capped "\$BREADTH_SECONDS" \$\{NOFORGE\+"\$\{NOFORGE\[@\]\}"\} pnpm run verify:breadth > /m.test(sh) && !/alarm shift/.test(sh)
+      && /^NOFORGE=\(env -u GITLAB_TOKEN SIGNALGRID_NO_FORGE_TOKEN=1\)$/m.test(sh));
     // The pinned objective reader is IMPORTED from a cache dir holding only the files `git show` put there, so
     // a helper that one of them imports and the list leaves out is ERR_MODULE_NOT_FOUND on every Mac tick (the
     // symlink-entry-guard PR added lib/is-main.mjs to two of them). Linux runs this: the darwin-only N-7 cases
@@ -2137,8 +2140,10 @@ git() {
 
     // ── the runner's source: a slice leaves before the verdict line, and the listing block is untouched
     const source = readFileSync(preflight, "utf8");
-    const sliceExit = source.indexOf("if (slice) {\n  // A SLICE IS A SUBSET."), plainVerdict = source.indexOf("console.log(`\\nPreflight PASSED${quick");
-    const sliceBody = source.slice(sliceExit, source.indexOf("\n}\n", sliceExit));
+    // Located by shape, not by a fixed indentation: the block's closing brace is the first one at its own indent.
+    const sliceHead = /^( *)if \(slice\) \{\n *\/\/ A SLICE IS A SUBSET\./m.exec(source);
+    const sliceExit = sliceHead ? sliceHead.index : -1, plainVerdict = source.indexOf("console.log(`\\nPreflight PASSED${quick");
+    const sliceBody = sliceHead ? source.slice(sliceExit, source.indexOf(`\n${sliceHead[1]}}\n`, sliceExit)) : "";
     ok("slices: in the runner, slice mode exits on both paths before the plain verdict line and never prints it",
       sliceExit > 0 && plainVerdict > sliceExit && /process\.exit\(1\);[\s\S]*process\.exit\(0\);\s*$/.test(sliceBody) && !/Preflight PASSED/.test(sliceBody)
       && (source.match(/Preflight PASSED/g) ?? []).length === 2);
@@ -2275,7 +2280,7 @@ sg_tick_guard_cleanup`);
 
   // ── B-1(b): the build area is its own clone; hooks and config a session planted do not survive or run ──
   guard2(ok, "B-1 prepare_clone", () => {
-    const fn = `${shFn(sh, "reset_clone_meta")}\n${shFn(sh, "prepare_clone")}`, sg = shFn(sh, "sgit");
+    const fn = `${shFn(sh, "reset_clone_meta")}\n${shFn(sh, "salvage_leftovers")}\n${shFn(sh, "prepare_clone")}`, sg = shFn(sh, "sgit");
     const dir = join(root, "sh-clone");
     mkdirSync(dir, { recursive: true });
     const origin = join(dir, "origin.git"), main = join(dir, "main"), bw = join(dir, "main.build"), nohooks = join(dir, "no-hooks"), marker = join(dir, "HOOK-RAN");
@@ -2287,8 +2292,10 @@ sg_tick_guard_cleanup`);
     G(main, "add", "-A"); G(main, "commit", "-q", "-m", "one"); G(main, "push", "-q", "origin", "SignalGrid_Alpha");
     const sha1 = G(main, "rev-parse", "HEAD");
     const nograft = join(dir, "no-grafts");
-    const prep = (sha, wt = bw) => bash(`${sg}\n${fn}\nREPO_ROOT=${q(main)} BUILD_WT=${q(wt)} ORIGIN_URL=${q(origin)} MAINLINE_SHA=${q(sha)} NOHOOKS=${q(nohooks)} NOGRAFTS=${q(nograft)}\nprepare_clone`);
+    const prep = (sha, wt = bw, stamp = "salvage-test") => bash(`${sg}\n${fn}\nREPO_ROOT=${q(main)} BUILD_WT=${q(wt)} ORIGIN_URL=${q(origin)} MAINLINE_SHA=${q(sha)} NOHOOKS=${q(nohooks)} NOGRAFTS=${q(nograft)} STAMP=${stamp} SALVAGE_DIR=${q(salvageDir)}\nprepare_clone; _rc=$?\nprintf 'SALVAGE_REF=%s\\n' "$SALVAGE_REF"\nexit $_rc`);
+    const salvageDir = join(dir, "salvage");
     let r = prep(sha1);
+    ok("B-1 ...a FIRST run has nothing to save: no refs/salvage, no patch", r.status === 0 && G(bw, "for-each-ref", "refs/salvage") === "" && !existsSync(salvageDir), `${r.status} ${r.stdout}`);
     const head = () => G(bw, "rev-parse", "HEAD");
     ok("B-1 prepare_clone, first run: a CLONE (its own .git directory, not a worktree file) detached at the pinned sha, objects borrowed from the person's repo",
       r.status === 0 && statSync(join(bw, ".git")).isDirectory() && head() === sha1 && readFileSync(join(bw, "a.txt"), "utf8") === "one\n"
@@ -2305,6 +2312,10 @@ sg_tick_guard_cleanup`);
     writeFileSync(join(bw, ".git/info/grafts"), `${sha1}\n`);
     writeFileSync(nograft, "planted\n");
     const plantedReplace = G(bw, "for-each-ref", "refs/replace").split("\n").filter(Boolean).length;
+    // the dead session also COMMITTED work it never pushed: a detached commit no ref contains (made before the hooks below exist)
+    writeFileSync(join(bw, "stray.txt"), "stray\n");
+    G(bw, "add", "stray.txt"); G(bw, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "unpushed work");
+    const stray = G(bw, "rev-parse", "HEAD");
     // a hostile session: a hook, a hooksPath at hooks it wrote, a repointed remote, a dirty file, junk, a stray commit, an exclude file
     mkdirSync(join(bw, ".git/hooks"), { recursive: true });
     const hook = `#!/bin/sh\ntouch ${marker}\n`;
@@ -2320,6 +2331,16 @@ sg_tick_guard_cleanup`);
     const sha2 = G(main, "rev-parse", "HEAD");
     r = prep(sha2);
     const cfg = readFileSync(join(bw, ".git/config"), "utf8");
+    // the stuck-stream handoff (owner 2026-12-16): what the dead run left is SAVED before the reset, not discarded
+    const salv = G(bw, "for-each-ref", "--format=%(refname)", "refs/salvage");
+    const show = (path) => { try { return G(bw, "show", `refs/salvage/salvage-test:${path}`) + "\n"; } catch { return null; } };
+    ok("B-1 ...an earlier run's uncommitted work is SAVED to refs/salvage/<stamp> before the reset: the tampered a.txt and the untracked junk.txt, even under a planted exclude of *",
+      r.status === 0 && salv === "refs/salvage/salvage-test" && show("a.txt") === "tampered\n" && show("junk.txt") === "junk\n" && /SALVAGE_REF=refs\/salvage\/salvage-test/.test(r.stdout), `${r.status} [${salv}] ${r.stdout} ${r.stderr}`);
+    ok("B-1 ...and its unpushed commit is kept too: the salvage commit's parent is the dead run's detached HEAD, which carries stray.txt",
+      salv !== "" && G(bw, "rev-parse", "refs/salvage/salvage-test^") === stray && show("stray.txt") === "stray\n", `${salv}`);
+    const patchFile = join(salvageDir, "build-tick-salvage-test.patch");
+    ok("B-1 ...and a patch of the same work is written to SALVAGE_DIR, so another lane can carry it without this clone",
+      existsSync(patchFile) && /tampered/.test(readFileSync(patchFile, "utf8")) && /junk/.test(readFileSync(patchFile, "utf8")) && /stray/.test(readFileSync(patchFile, "utf8")), existsSync(patchFile) ? readFileSync(patchFile, "utf8").slice(0, 400) : "no patch");
     ok("B-1 prepare_clone, next run: reset to the NEW pinned sha, a.txt restored, junk gone, b.txt present",
       r.status === 0 && head() === sha2 && readFileSync(join(bw, "a.txt"), "utf8") === "one\n" && !existsSync(join(bw, "junk.txt")) && existsSync(join(bw, "b.txt")), `${r.status} ${r.stderr} ${head()}`);
     ok("B-1 ...no hook a session planted ran during the reset (hooksPath is overridden to an empty directory)", !existsSync(marker), "a planted hook ran");
@@ -2341,6 +2362,79 @@ sg_tick_guard_cleanup`);
     ok("B-1 a legacy build area (a linked worktree: .git is a file) is replaced by a clone and unregistered from the person's repo",
       r.status === 0 && statSync(join(legacy, ".git")).isDirectory() && !G(main, "worktree", "list", "--porcelain").includes(legacy), `${r.status} ${r.stderr}`);
     ok("B-1 prepare_clone fails (non-zero) when the pinned sha cannot be fetched", prep("1".repeat(40), join(dir, "other.build")).status !== 0);
+    // Mac lane review of !294: an ORDINARY run must save nothing. The clone holds no ref for the sha it fetched, so a
+    // "no ref contains HEAD" test alone called every clean run's HEAD unpushed and wrote a salvage ref on every tick.
+    const salvCount = () => G(bw, "for-each-ref", "refs/salvage").split("\n").filter(Boolean).length;
+    const before = salvCount();
+    r = prep(sha2, bw, "clean-rerun");
+    ok("B-1 ...a clean run after an ordinary one (HEAD is the pinned sha, nothing changed) saves nothing: no new ref, no patch, no SALVAGE_REF",
+      r.status === 0 && salvCount() === before && !existsSync(join(salvageDir, "build-tick-clean-rerun.patch")) && /SALVAGE_REF=\n/.test(r.stdout), `${r.status} ${salvCount()} ${r.stdout}`);
+    const NH = ["-c", `core.hooksPath=${nohooks}`, "-c", "user.name=t", "-c", "user.email=t@t"];
+    writeFileSync(join(bw, "pushed.txt"), "pushed\n");
+    G(bw, ...NH, "add", "pushed.txt"); G(bw, ...NH, "commit", "-q", "-m", "a pushed run");
+    G(bw, "update-ref", "refs/tick/pushed/claude/x", G(bw, "rev-parse", "HEAD"));
+    r = prep(sha2, bw, "after-push");
+    ok("B-1 ...nor after a run whose head was PUSHED (push_branch records it under refs/tick/pushed/)",
+      r.status === 0 && salvCount() === before, `${r.status} ${salvCount()}`);
+    ok("B-1 ...and push_branch records the pushed head under refs/tick/pushed/<branch> only after the push succeeded",
+      /"\$HEAD_SHA:refs\/heads\/\$BRANCH"\n\s*_pushed=\$\?\n\s*\[ "\$_pushed" = "0" \] \|\| return "\$_pushed"\n\s*#[^\n]*\n\s*sgit update-ref "refs\/tick\/pushed\/\$BRANCH" "\$HEAD_SHA"/.test(sh), "push_branch shape");
+    // staged bytes that were then overwritten in the tree are a distinct state: both are kept
+    writeFileSync(join(bw, "a.txt"), "staged\n");
+    G(bw, ...NH, "add", "a.txt");
+    writeFileSync(join(bw, "a.txt"), "worktree\n");
+    r = prep(sha2, bw, "staged");
+    const showAt = (rev, path) => { try { return G(bw, "show", `${rev}:${path}`) + "\n"; } catch { return null; } };
+    ok("B-1 ...a file staged and then overwritten keeps BOTH versions: the salvage ref holds the tree, its parent the staged bytes",
+      r.status === 0 && showAt("refs/salvage/staged", "a.txt") === "worktree\n" && showAt("refs/salvage/staged^", "a.txt") === "staged\n" && G(bw, "rev-parse", "refs/salvage/staged^^") === sha2
+        && /staged/.test(readFileSync(join(salvageDir, "build-tick-staged.patch"), "utf8")), `${r.status} ${r.stdout} ${r.stderr}`);
+    ok("B-1 ...and the throwaway index is removed (the real index is never the one written)", !readdirSync(join(bw, ".git")).some((f) => f.startsWith("salvage-index")), readdirSync(join(bw, ".git")).join(" "));
+    // an unreadable status is a refusal, never a count of zero (Mac lane review of !294: status exit 73 with no output was
+    // counted as 0 paths and the checkout and clean ran). Only `git status` fails here; every mutating call is recorded.
+    writeFileSync(join(bw, "a.txt"), "unsaved-status\n");
+    const calls = join(dir, "git-calls.txt");
+    const failStatus = `git() { case " $* " in *" status "*) return 73;; *" checkout "*|*" clean "*|*" add "*|*" update-ref "*) echo "$*" >> ${q(calls)};; esac; command git "$@"; }`;
+    r = bash(`${sg}\n${fn}\n${failStatus}\nREPO_ROOT=${q(main)} BUILD_WT=${q(bw)} ORIGIN_URL=${q(origin)} MAINLINE_SHA=${q(sha2)} NOHOOKS=${q(nohooks)} NOGRAFTS=${q(nograft)} STAMP=status-fail SALVAGE_DIR=${q(salvageDir)}\nprepare_clone`);
+    ok("B-1 ...fails CLOSED when git status cannot read the clone: non-zero, no checkout, clean, add or update-ref, the dirty file left where it was",
+      r.status !== 0 && !existsSync(calls) && readFileSync(join(bw, "a.txt"), "utf8") === "unsaved-status\n", `${r.status} ${existsSync(calls) ? readFileSync(calls, "utf8") : "no calls"}`);
+    // fail closed: if the work cannot be saved, nothing is reset
+    writeFileSync(join(bw, "a.txt"), "unsaved\n");
+    writeFileSync(salvageDir + ".blocker", "");
+    r = bash(`${sg}\n${fn}\nREPO_ROOT=${q(main)} BUILD_WT=${q(bw)} ORIGIN_URL=${q(origin)} MAINLINE_SHA=${q(sha2)} NOHOOKS=${q(nohooks)} NOGRAFTS=${q(nograft)} STAMP=salvage-test2 SALVAGE_DIR=${q(join(salvageDir + ".blocker", "x"))}\nprepare_clone`);
+    ok("B-1 ...fails CLOSED: when the leftovers cannot be saved, prepare_clone fails and the unsaved file is left where it was",
+      r.status !== 0 && readFileSync(join(bw, "a.txt"), "utf8") === "unsaved\n", `${r.status} ${readFileSync(join(bw, "a.txt"), "utf8")}`);
+    // Mac lane safety review of !294 (second round)
+    const calls2 = join(dir, "git-calls2.txt");
+    const failHead = `git() { case " $* " in *" rev-parse --verify HEAD^{commit} "*) return 128;; *" checkout "*|*" clean "*|*" add "*|*" update-ref "*) echo "$*" >> ${q(calls2)};; esac; command git "$@"; }`;
+    r = bash(`${sg}\n${fn}\n${failHead}\nREPO_ROOT=${q(main)} BUILD_WT=${q(bw)} ORIGIN_URL=${q(origin)} MAINLINE_SHA=${q(sha2)} NOHOOKS=${q(nohooks)} NOGRAFTS=${q(nograft)} STAMP=head-fail SALVAGE_DIR=${q(salvageDir)}\nprepare_clone`);
+    ok("B-1 ...fails CLOSED when the clone's HEAD cannot be read: non-zero, no checkout, clean, add or update-ref",
+      r.status !== 0 && !existsSync(calls2) && readFileSync(join(bw, "a.txt"), "utf8") === "unsaved\n", `${r.status} ${existsSync(calls2) ? readFileSync(calls2, "utf8") : "no calls"}`);
+    const refBefore = G(bw, "rev-parse", "refs/salvage/staged");
+    r = prep(sha2, bw, "staged");
+    ok("B-1 ...salvage refs are create-only: a repeated stamp fails and the earlier evidence is untouched",
+      r.status !== 0 && G(bw, "rev-parse", "refs/salvage/staged") === refBefore && readFileSync(join(bw, "a.txt"), "utf8") === "unsaved\n", `${r.status}`);
+    const legacy2 = join(dir, "legacy2.build");
+    G(main, "worktree", "add", "-q", "--detach", legacy2, sha1);
+    writeFileSync(join(legacy2, "work.txt"), "legacy work\n");
+    r = prep(sha2, legacy2, "legacy-dirty");
+    ok("B-1 ...a legacy build area that still holds uncommitted work is HELD: non-zero, not removed, still registered, the file intact",
+      r.status !== 0 && readFileSync(join(legacy2, "work.txt"), "utf8") === "legacy work\n" && G(main, "worktree", "list", "--porcelain").includes(legacy2), `${r.status} ${r.stdout}`);
+    // an ignored local file that the pinned sha starts tracking: checkout -f would overwrite it
+    const ign = join(dir, "ign.build");
+    writeFileSync(join(main, ".gitignore"), "gen.txt\n");
+    G(main, "add", ".gitignore"); G(main, "commit", "-q", "-m", "ignore gen"); G(main, "push", "-q", "origin", "SignalGrid_Alpha");
+    const sha3 = G(main, "rev-parse", "HEAD");
+    writeFileSync(join(main, ".gitignore"), "");
+    writeFileSync(join(main, "gen.txt"), "tracked\n");
+    G(main, "add", "-f", ".gitignore", "gen.txt"); G(main, "commit", "-q", "-m", "track gen"); G(main, "push", "-q", "origin", "SignalGrid_Alpha");
+    const sha4 = G(main, "rev-parse", "HEAD");
+    r = prep(sha3, ign, "ign1");
+    writeFileSync(join(ign, "gen.txt"), "local\n");
+    r = prep(sha4, ign, "ign2");
+    ok("B-1 ...holds when the pinned sha tracks a path that is an IGNORED local file here: non-zero, the local file intact",
+      r.status !== 0 && readFileSync(join(ign, "gen.txt"), "utf8") === "local\n", `${r.status} ${readFileSync(join(ign, "gen.txt"), "utf8")}`);
+    rmSync(join(ign, "gen.txt"));
+    r = prep(sha4, ign, "ign3");
+    ok("B-1 ...and proceeds once that path is gone", r.status === 0 && readFileSync(join(ign, "gen.txt"), "utf8") === "tracked\n", `${r.status} ${r.stderr}`);
   });
 
   // ── R-1: the exports neutralise a planted replace ref AND a planted graft ──
@@ -2459,6 +2553,14 @@ sg_tick_guard_cleanup`);
 
   // ── B-1(d) + N-1: the deny list ──
   const mustDeny = ["git push*", "git commit*", "git update-ref*", "git symbolic-ref*", "git replace*", "git fetch*", "git reset*", "git stash*", "git merge*", "git -c *", "git -C *", "git config*", "git remote*", "git --*"];
+  {
+    const env = scrubbedEnv(mkdtempSync(join(tmpdir(), "scrub-")), { GITLAB_TOKEN: "planted-token", PATH: "/usr/bin" });
+    ok("F-1 model sessions get no GitLab token and the forge credential-off marker", env.GITLAB_TOKEN === undefined && env.SIGNALGRID_NO_FORGE_TOKEN === "1");
+    ok("F-2 BUILD_DENY covers every path-spelling of forge.mjs and reads/edits of the token directory",
+      ["Bash(*forge.mjs*)", "Bash(*gitlab-token*)", "Read(~/.config/signalgrid/**)", "Edit(~/.config/signalgrid/**)"].every((d) => BUILD_DENY.includes(d)));
+    const forged = spawnSync(process.execPath, [join(HERE, "..", "lib", "forge.mjs"), "list-open"], { encoding: "utf8", env: { ...env, GITLAB_TOKEN: "planted-token-planted-token" } });
+    ok("F-3 forge.mjs run inside a scrubbed session refuses before any request (token_disabled)", forged.status === 1 && /token_disabled/.test(forged.stderr), forged.stderr);
+  }
   ok("B-1 BUILD_DENY carries update-ref, symbolic-ref, replace, fetch, reset, stash, merge, `-c`, `-C`, config, and git --git-dir style options", mustDeny.every((d) => BUILD_DENY.includes(`Bash(${d})`)), mustDeny.filter((d) => !BUILD_DENY.includes(`Bash(${d})`)).join(", "));
   const header = sh.split("\n").slice(0, 45).filter((l) => /^#/.test(l)).join("\n");
   const verbs = [...new Set(BUILD_DENY.map((d) => /^Bash\(git ([a-z][a-z-]*)\*\)$/.exec(d)?.[1]).filter(Boolean))];

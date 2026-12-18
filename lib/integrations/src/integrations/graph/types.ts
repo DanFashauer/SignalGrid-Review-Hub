@@ -40,6 +40,12 @@ export interface GraphManagedDeviceRaw {
   lastSyncDateTime?: string;
   operatingSystem?: string;
   osVersion?: string;
+  /** Graph v1.0 managedDevice (Microsoft Learn): `unknown` | `company` | `personal`. */
+  managedDeviceOwnerType?: string;
+  /** Graph v1.0 managedDevice: e.g. `windowsAutoEnrollment`, `userEnrollment`, `appleBulkWithoutUser`. */
+  deviceEnrollmentType?: string;
+  /** Graph v1.0 managedDevice: empty string means no enrollment profile is assigned. */
+  enrollmentProfileName?: string;
 }
 
 /** A Graph collection response (`{ value: [...], "@odata.nextLink"?: "..." }`). */
@@ -58,6 +64,8 @@ export type DeviceComplianceState =
   | "unknown";
 export type DeviceManagementState = "managed" | "unmanaged" | "retire_pending" | "unknown";
 export type DeviceRegistrationState = "registered" | "not_registered" | "unknown";
+/** Who owns the device. Only the exact Graph value `company` reads `corporate`; anything else is `unknown`. */
+export type DeviceOwnership = "corporate" | "personal" | "unknown";
 
 /**
  * The normalized posture signal the connector emits — a vendor-neutral shape the
@@ -81,6 +89,15 @@ export interface GraphPostureSignal {
   deviceManagementState: DeviceManagementState;
   deviceRegistrationState: DeviceRegistrationState;
   deviceLastSeenAt: string | null;
+  /**
+   * Optional so existing literals of this type still compile; the connector ALWAYS sets all three, and a consumer
+   * reading `undefined` must treat it as `unknown` / null.
+   */
+  ownership?: DeviceOwnership;
+  /** `deviceEnrollmentType` verbatim, or null when absent / not a non-empty string. */
+  enrollmentType?: string | null;
+  /** `enrollmentProfileName` verbatim, or null (Graph documents an empty string as "none assigned"). */
+  enrollmentProfileName?: string | null;
 }
 
 export type GraphConnectorErrorCode =

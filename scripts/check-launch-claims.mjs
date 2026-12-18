@@ -36,11 +36,12 @@
 // SELF-TEST FIRST: each rule must flag a synthetic violation, or the gate
 // refuses to conclude anything.
 import { execFileSync, execSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitHasHistory, isShallowRepo, readRatchetFile, refusalLines } from "./lib/ratchet-read.mjs";
+import { ScanReadError, readScanned } from "./lib/scan-read.mjs";
 
 // The published surface is not just the marketing site, and it is not just the WEB
 // image. Every `Dockerfile.*` that COPYs a package's BUILT OUTPUT ships that
@@ -295,12 +296,8 @@ const walkDocs = (d) => {
     if (!entry.isFile()) continue;
     if (!/\.(md|html)$/.test(p)) continue;
     if (files.includes(p)) continue;
-    let body;
-    try {
-      body = readFileSync(p, "utf8");
-    } catch {
-      continue;
-    }
+    const body = readScanned(p);
+    if (body === null) continue;
     if (!CONTACT_LINE.test(body)) continue;
     files.push(p);
     contactScanned += 1;
@@ -393,12 +390,8 @@ const audienceDocs = [];
     process.exit(1);
   }
   for (const f of md) {
-    let body;
-    try {
-      body = readFileSync(f, "utf8");
-    } catch {
-      continue;
-    }
+    const body = readScanned(f);
+    if (body === null) continue;
     const tokens = externalAudienceOf(f, body);
     if (tokens.length === 0) continue;
     audienceDocs.push({ file: f, tokens });
@@ -1404,6 +1397,39 @@ function ceilingMentions(name, body, exempt = ENGINEERING_DOCS_EXEMPT) {
       const failed = cases.filter(([, pass]) => !pass).map(([label]) => label);
       for (const label of failed) console.error(`  ✗ ceiling-read self-test: ${label}`);
       return failed.length === 0;
+    })() &&
+    // SCANNED-FILE READS: only ENOENT skips a scanned file; an unreadable one must fail the gate (issue #64).
+    (() => {
+      const tmp = mkdtempSync(join(tmpdir(), "launch-claims-scan-"));
+      const eacces = Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      let threw = null;
+      try { readScanned("/x/unreadable.md", "utf8", () => { throw eacces; }); } catch (e) { threw = e; }
+      let realThrew = null;
+      let realChecked = false;
+      const locked = join(tmp, "locked.md");
+      writeFileSync(locked, "text\n");
+      chmodSync(locked, 0);
+      // A superuser reads a mode-000 file, so the real-file case is only meaningful off root.
+      if (typeof process.getuid === "function" && process.getuid() !== 0) {
+        realChecked = true;
+        try { readScanned(locked); } catch (e) { realThrew = e; }
+      }
+      chmodSync(locked, 0o600);
+      rmSync(tmp, { recursive: true, force: true });
+      const src = readFileSync(fileURLToPath(import.meta.url), "utf8");
+      // The old shape, assembled from pieces so this line is not itself a match.
+      const bare = new RegExp(["try\\s*\\{[^}]*readFile", "Sync[^}]*\\}\\s*catch\\s*\\{\\s*continue;?\\s*\\}"].join(""));
+      const planted = "try { zz = readFile" + "Sync(f, \"utf8\"); } catch { continue; }";
+      const cases = [
+        ["a missing scanned file is skipped (null)", readScanned(join(tmpdir(), "__no-such-scanned-file__.md")) === null],
+        ["an EACCES read throws ScanReadError naming the code", threw instanceof ScanReadError && threw.code === "EACCES" && /EACCES/.test(threw.message)],
+        [realChecked ? "a real mode-000 file throws ScanReadError" : "a real mode-000 file (SKIPPED: running as root can read it)", !realChecked || realThrew instanceof ScanReadError],
+        ["the old swallow-everything shape is detectable (planted)", bare.test(planted)],
+        ["no scanned read in this gate still swallows every error", !bare.test(src)],
+      ];
+      const failed = cases.filter(([, pass]) => !pass).map(([label]) => label);
+      for (const label of failed) console.error(`  ✗ scanned-read self-test: ${label}`);
+      return failed.length === 0;
     })();
   if (!st) {
     console.error("✗ SELF-TEST FAILED: a rule no longer flags its synthetic violation. A gate that cannot fail proves nothing.");
@@ -1545,8 +1571,8 @@ const RETIRED_CEILING_FILE = "docs/agent/launch-claims-retired-labels-ceiling.js
   const quotedLines = [];
   const worst = [];
   for (const f of docMd) {
-    let body;
-    try { body = readFileSync(f, "utf8"); } catch { continue; }
+    const body = readScanned(f);
+    if (body === null) continue;
     if (bannerLineIndex(body) >= 0 && RETIRED_LABELS.test(body)) bannered += 1;
     const r = retiredProseScan(f, body);
     quotedLines.push(...r.quotedLines);

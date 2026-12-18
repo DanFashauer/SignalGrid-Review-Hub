@@ -30,10 +30,13 @@ const policySchema = z.object({
   ).min(1, "At least one rule is required")
 });
 
+type PolicyFormInput = z.input<typeof policySchema>;
+type PolicyFormOutput = z.output<typeof policySchema>;
+
 export function PolicyCreate() {
   const [, setLocation] = useLocation();
 
-  const form = useForm<z.infer<typeof policySchema>>({
+  const form = useForm<PolicyFormInput, unknown, PolicyFormOutput>({
     resolver: zodResolver(policySchema),
     defaultValues: {
       name: "",

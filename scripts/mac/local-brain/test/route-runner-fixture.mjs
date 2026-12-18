@@ -40,15 +40,18 @@ export function fixtureForge() {
 export function controlledRoute(args, {
   forge = fixtureForge(), beforeUnit, observation, terminal, provider = args.fixtureProviders ?? {}, client = {}, model = {},
 } = {}) {
-  const executorRefs = ({ binding, lane }) => {
+  // `prefer` is the runner's failover selection ({ provider }): the host answers for that provider's account.
+  const executorRefs = ({ binding, lane, unit }, prefer) => {
     if (lane === 'local-llm') return { issuerKind: 'local-decision', provider: 'bonsai', policySha256: POLICY.policySha256,
       sourceSha256: '3'.repeat(64), model: 'bonsai', requestClass: 'decision-only' };
     const task = args.tasks.find(row => row.id === binding.taskId);
     const route = resolveRoute(args.table, task.kind, { reviewLane: args.reviewLane, unavailableTiers: args.unavailableTiers, cloudBuildAvailable: true });
-    const pass = route.passes?.find(entry => entry.lane === lane);
-    const upstream = provider[lane] ?? (lane === 'local-codex' ? 'codex' : 'claude');
+    const pass = unit === 'decision' ? null : route.passes?.[Number(unit.slice(5)) - 1];
+    // Same tier on every lane: a decision fails over at the review tier; a pass keeps its own tier.
+    const claudeModel = unit === 'decision' ? route.passes?.[3]?.claudeModel : args.table.tiers?.[pass?.tier]?.model;
+    const upstream = prefer?.provider ?? provider[lane] ?? (lane === 'local-codex' ? 'codex' : 'claude');
     const clientId = client[lane] ?? (lane === 'local-codex' ? 'codex-cli' : lane === 'local-claude' ? 'claude-code' : 'cloud-worker');
-    const modelId = model[lane] ?? (upstream === 'codex' ? 'codex-own-choice' : pass?.model ?? pass?.claudeModel);
+    const modelId = model[lane] ?? (upstream === 'codex' ? 'codex-own-choice' : claudeModel);
     return { issuerKind: 'subscription', client: clientId, provider: upstream, model: modelId, accountScope: `fixture.${lane}`,
       limitId: `fixture.${lane}.ordinary`, policySha256: POLICY.policySha256 };
   };
@@ -60,12 +63,12 @@ export function controlledRoute(args, {
         limitId: executorRef.limitId, normalModelSlug: null, fullReadAtMs: NOW, observedAtMs: NOW, ordinaryUsageAllowed: true,
         spendControlReached: false, rateLimitReachedType: null, primary: null, secondary: null,
         credits: { hasCredits: false, unlimited: false, balance: 0 } };
-      return { binding, executorRef, observation: observation ? observation(binding, full) : full };
+      return { binding, executorRef, observation: observation ? observation(binding, full, executorRef) : full };
     },
     nowMs: () => NOW,
     policy: POLICY,
   });
-  const observed = (binding, executorRef) => binding.unit === 'decision'
+  const observed = (binding, executorRef) => binding.unit === 'decision' && binding.lane === 'local-llm'
     ? { state: 'available', reasonCode: 'local_admission_available', observationRef: { sha256: toDigest(binding), producerSha256: '3'.repeat(64) },
       wakeAtMs: null, binding, executorRef }
     : accountBeforeUnit(binding, executorRef);
@@ -86,9 +89,9 @@ export function controlledRoute(args, {
     return result;
   }]));
   return { ...args, executors,
-    beforeUnit: (request) => {
-      const result = observed(request, executorRefs(request));
-      return beforeUnit ? beforeUnit(request, result) : result;
+    beforeUnit: (request, prefer) => {
+      const result = observed(request, executorRefs(request, prefer));
+      return beforeUnit ? beforeUnit(request, result, prefer) : result;
     },
     continuation: { lane: 'mac-brain', token: 'fixture-holder-token', forge } };
 }

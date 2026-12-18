@@ -14,15 +14,37 @@
  *           one is recorded as unknown. The verdict is recomputed every call and never persisted (runNext).
  *   pass 1  configured cloud-build: implementation at the task tier, only for an explicitly
  *           public task within existing source/privacy/sharing grants. The label is not a
- *           new grant. Missing Cloud capacity or permission never falls back to local coding.
+ *           new grant. Missing Cloud capacity or permission never falls back to local coding
+ *           (a failover swaps the Cloud provider on the same lane; it never codes locally).
  *   pass 2  a local session, Claude or Codex: review the first artifact
  *   pass 3  the OTHER local session: run the real checks (must return a verification)
  *   pass 4  handed to the cloud lane for the final review and landing
  *
+ * Diagnose, then fail over (owner-directed 2026-12-11, DR-072; scripts/lib/brain-failover.mjs). When a unit
+ * cannot run, the runner first classifies WHY from evidence into a closed set: usage_limit, rate_limit,
+ * provider_unreachable, host_unhealthy (availability), work_failure, or unknown. The diagnosis (cause, evidence,
+ * provider, time from the injected nowMs, id) goes into the HAND text and `diagnosis` field, the claim's pending
+ * record, and the failover record on the completed unit, so the dashboard says why the work is stuck.
+ *  - An AVAILABILITY cause re-issues the SAME unit, with the same request, route, scope, grants and checks, on the
+ *    other provider: local Claude <-> local Codex for passes 2 and 3, the other Cloud provider on the same lane for
+ *    passes 1 and 4, and a local Claude or Codex session for the Bonsai decision (only with a measured unhealthy
+ *    host verdict as evidence). The tier never goes down (DR-047 rule 3). A pre-dispatch refusal fails over before
+ *    any attempt is written; a run that failed fails over only once its original is CLOSED (proved terminal, owned
+ *    children joined), never while it may still be running. The route slot keeps its lane as the JobState worker;
+ *    the receipt's `failover` names the lane and provider that actually ran, the reason and the diagnosis.
+ *  - Independence: pass 3 never runs on the provider pass 2 actually used. When a pass 2 failover would put them
+ *    on one provider, pass 3 moves to the other local session, then the cloud review lane (cloud-review, a cloud
+ *    worker on the cloud account). With no independent provider the unit is logged pending with its diagnosis and
+ *    re-issued when capacity returns (DR-047 rule 5): never silently collapsed into one reviewer.
+ *  - A private task never fails over to a provider its grant does not cover (only explicitly public tasks move).
+ *  - A WORK failure or an UNKNOWN cause is NOT an outage: it stops with a HAND exactly as below, never retried on
+ *    another model to get a green. `failover: false` restores the pre-DR-072 behaviour.
+ *
  * Fail-closed. Each of these stops the run with a HAND (DR-054). None is skipped, guessed,
  * or folded into a later pass:
  *  - no route, a pending tier, a refused lane, or a missing pass 1;
- *  - no executor for a lane, or an executor that throws or answers malformed;
+ *  - no executor for a lane, or an executor that throws or answers malformed (unless the diagnosis is an
+ *    availability cause with a failover candidate, above);
  *  - a pass that reports a different model or effort than its route asked for (no silent downgrade);
  *  - a review (pass 2) that returns no findings list (an empty list is allowed; a missing one is not);
  *  - a pass 3 whose proof the brain's own policy (proof-policy.mjs assessProof) does not pass:
@@ -55,11 +77,15 @@ import { selectEligible } from "./task-selector.mjs";
 import JobState from "./job-state.mjs";
 import { assessProof } from "./proof-policy.mjs";
 import { resolveRoute, loadRoutingTable, CLOUD_BUILD_LANE } from "../../lib/task-route.mjs";
-import { claim, readRouteClaim, saveRouteClaim } from "../../work-queue.mjs";
+import { claim, inspectGitLabIssueIntake, readRouteClaim, saveRouteClaim } from "../../work-queue.mjs";
+import { isGitLabQueueForge } from "../../lib/gitlab-queue-forge.mjs";
+import { isGitLabTimestamp } from "../../lib/gitlab-timestamp.mjs";
 import { isMainModule } from "../../lib/is-main.mjs";
-import { estimateTokens, budgetProblems, DEFAULT_SAFETY, DEFAULT_TIERS } from "../../lib/workload-estimate.mjs";
+import { estimateTokens, budgetProblems, isPlainRelativePath, DEFAULT_SAFETY, DEFAULT_TIERS } from "../../lib/workload-estimate.mjs";
 import { selectLocalModel, nextLane, hostMemoryFrom } from "../../lib/local-model-select.mjs";
 import { measure as measureHost, judge as judgeHost, tickSummary as hostSummary } from "../host-health.mjs";
+import { causeFromObservation, causeFromRun, causeFromHost, diagnosis as makeDiagnosis, failsOver, failoverCandidates, validFailover,
+  LANE_PROVIDER, CLOUD_REVIEW_LANE } from "../../lib/brain-failover.mjs";
 
 /** Only a known-ok host admits the Bonsai decision prerequisite. No fit or coding claim. */
 export function localLlmAvailableFor({ operatorDisabled = false, hostVerdict } = {}) {
@@ -239,6 +265,9 @@ export function parseRemainingCalls(raw) {
 
 const READ_ONLY_KINDS = new Set(["log-scan"]);
 const hand = (why, need, extra = {}) => ({ status: "hand", why, need, whoCanUnblock: extra.who ?? "mac lane", ...extra });
+// A diagnosis in one line, for the HAND text and the dashboard (DR-072).
+const diagnosisText = (d) => (d ? ` [diagnosis ${d.cause}: ${d.evidence}${d.provider ? `; provider ${d.provider}` : ""}]` : "");
+const isCloudLane = (lane) => lane === CLOUD_BUILD_LANE || lane === "cloud-final" || lane === CLOUD_REVIEW_LANE;
 
 const CLOUD_PROVIDERS = new Set(["claude", "codex"]);
 const SUBSCRIPTION_CLIENTS = new Set(["codex-cli", "claude-code", "cloud-worker"]);
@@ -270,7 +299,7 @@ function passVerification(proof) {
  * choice, and a missing or unknown provider is refused, never read as a waiver.
  */
 function expectation(pass, result) {
-  if (pass.pass === 4 || pass.lane === CLOUD_BUILD_LANE) return { effort: pass.effort, model: result?.provider === "claude" ? pass.claudeModel ?? null : null };
+  if (pass.pass === 4 || isCloudLane(pass.lane)) return { effort: pass.effort, model: result?.provider === "claude" ? pass.claudeModel ?? null : null };
   return { effort: pass.effort ?? null, model: pass.model ?? null };
 }
 
@@ -283,10 +312,10 @@ function checkReceipt(pass, result, task, findings, headIn) {
   if ((pass.pass === 3 || pass.pass === 4) && result.head !== headIn) {
     return `reported head ${result.head}, but was given ${headIn} (pass ${pass.pass} must not change the artifact it was handed)`;
   }
-  const cloudPass = pass.pass === 4 || pass.lane === CLOUD_BUILD_LANE;
+  const cloudPass = pass.pass === 4 || isCloudLane(pass.lane);
   if (cloudPass && !CLOUD_PROVIDERS.has(result.provider)) return `named no known cloud provider (got ${JSON.stringify(result.provider)}; claude or codex)`;
   if (cloudPass && result.provider === "claude" && !pass.claudeModel) return "has a claude provider but the route names no claudeModel";
-  if (pass.lane === CLOUD_BUILD_LANE && (typeof result.model !== "string" || result.model.trim().length === 0)) return `offloaded pass named no model (got ${JSON.stringify(result.model)}); a cloud worker may choose its own model but must name it`;
+  if ((pass.lane === CLOUD_BUILD_LANE || pass.lane === CLOUD_REVIEW_LANE) && (typeof result.model !== "string" || result.model.trim().length === 0)) return `offloaded pass named no model (got ${JSON.stringify(result.model)}); a cloud worker may choose its own model but must name it`;
   const want = expectation(pass, result);
   if (want.effort && result.effort !== want.effort) return `ran at effort ${JSON.stringify(result.effort)}, route asked for ${want.effort}`;
   if (want.model && result.model !== want.model) return `ran on ${JSON.stringify(result.model)}, route asked for ${want.model}`;
@@ -313,13 +342,20 @@ function checkReceipt(pass, result, task, findings, headIn) {
 }
 
 /** Decision receipts never authorize edits, grant sharing, or substitute for a numbered pass. */
-function checkDecisionReceipt(result, source, head) {
+function checkDecisionReceipt(result, source, head, decisionPass = null) {
   if (!result || typeof result !== "object" || Array.isArray(result)) return "did not return a usable decision";
   if (result.ok !== true) return `reported failure: ${typeof result.why === "string" ? result.why : "no reason given"}`;
   const keys = ["ok", "head", "model", "effort", "source", "plan", "changedFiles"];
   if (Object.keys(result).length !== keys.length || !keys.every((k) => Object.hasOwn(result, k))) return "returned unsupported or missing decision fields";
   if (result.head !== head) return "changed the original head; Bonsai decisions must not implement edits";
-  if (result.model !== "bonsai" || result.effort !== "max") return "must identify Bonsai at max effort";
+  // A decision failed over from Bonsai (DR-072) is still decision-only at max effort, on the review tier's Claude
+  // model or a Codex session's own named model; it may never claim to be Bonsai.
+  if (decisionPass && decisionPass.lane !== "local-llm") {
+    if (result.effort !== "max") return "failover decision must run at max effort";
+    if (decisionPass.model ? result.model !== decisionPass.model : (typeof result.model !== "string" || !result.model.trim() || result.model === "bonsai")) {
+      return `failover decision ran on ${JSON.stringify(result.model)}, route asked for ${decisionPass.model ?? "a named Codex model"}`;
+    }
+  } else if (result.model !== "bonsai" || result.effort !== "max") return "must identify Bonsai at max effort";
   if (typeof result.plan !== "string" || !result.plan.trim()) return "returned no scoped plan";
   if (!Array.isArray(result.changedFiles) || result.changedFiles.length !== 0) return "reported edits; the local model is decision-only";
   if (!result.source || typeof result.source !== "object" || Array.isArray(result.source) || Object.keys(result.source).length !== Object.keys(source).length || !Object.entries(source).every(([key, value]) => Object.hasOwn(result.source, key) && result.source[key] === value)) return "did not bind the original task, repository, scope and head";
@@ -331,12 +367,16 @@ function selectTask(tasks, scope, taskId) {
   return taskId === undefined ? eligible[0] : eligible.find(t => t.id === taskId);
 }
 
-function selectRoute({ table, repo, head, executors, reviewLane = "local-claude", localLlmAvailable = true, unavailableTiers = [] }, task, { restoring = false } = {}) {
+function selectRoute({ table, repo, head, executors, reviewLane = "local-claude", localLlmAvailable = true, unavailableTiers = [], failover = true, hostVerdict }, task, { restoring = false } = {}) {
   if (!isSha(head)) return hand("no full starting head", "the 40-character commit the task starts from", { task: task.id });
   // A public label does not confer Cloud execution authority. Resuming a known
   // route can read its past checkpoints without the earlier executors installed.
   const cloudBuildAvailable = task.privacy === "public" && (restoring || typeof executors?.[CLOUD_BUILD_LANE] === "function");
-  const route = resolveRoute(table, task.kind, { reviewLane, localLlmAvailable: restoring || localLlmAvailable === true, unavailableTiers, cloudBuildAvailable });
+  // DR-072: when a measured unhealthy host keeps Bonsai from deciding, the decision may fail over to a local Claude
+  // or Codex session for a public task, so the route stays the normal one (and binds the same routeSha256).
+  const decisionFailover = failover !== false && causeFromHost(hostVerdict).cause === "host_unhealthy" && task.privacy === "public"
+    && ["local-claude", "local-codex"].some((lane) => typeof executors?.[lane] === "function");
+  const route = resolveRoute(table, task.kind, { reviewLane, localLlmAvailable: restoring || localLlmAvailable === true || decisionFailover, unavailableTiers, cloudBuildAvailable });
   if (route.gap) return hand(`no route for kind ${JSON.stringify(task.kind)}`, `the capability-gap route: ${route.route ?? "fallback"}`, { task: task.id, route, who: "cloud lane" });
   if (route.pending) return hand(`route pending: ${route.why ?? "tier unavailable"}`, "the tier to come back; work waits, never runs lower", { task: task.id, route, pending: true });
   if (route.refused) return hand(`route refused: ${route.why}`, "a supported lane configuration", { task: task.id, route });
@@ -350,7 +390,7 @@ function selectRoute({ table, repo, head, executors, reviewLane = "local-claude"
   if (!restoring && typeof executors?.[route.decision.lane] !== "function") return hand("Bonsai decision executor is missing", "the configured decision-only local executor", { task: task.id, route });
   const source = { repository: repo, head, taskId: task.id, scope: task.scope, taskSha256: digest(task) };
   const binding = { repository: repo, taskId: task.id, taskSha256: source.taskSha256, startingCommit: head, routeSha256: digest({ table, route }) };
-  return { task, route, source, binding };
+  return { task, route, source, binding, table };
 }
 
 function routeUnits(route) {
@@ -362,9 +402,31 @@ function initialRoute({ binding, route }) {
   return { v: 1, binding, job: job.snapshot(), attempt: null };
 }
 
-function passDetails(pass, result, context) {
-  const details = { pass: pass.pass, lane: pass.lane, tier: pass.tier ?? null,
-    provider: pass.pass === 4 || pass.lane === CLOUD_BUILD_LANE ? result.provider : null,
+/**
+ * The pass as it runs after a failover (DR-072): the same pass number, tier, effort, scope and checks on the lane
+ * the failover names. A Claude session takes the tier's own model; a Codex session picks its own model (none is
+ * named); the cloud review lane names the tier's Claude model as claudeModel, like the other cloud lanes. A
+ * decision runs at max effort on the review tier's Claude model or a Codex session. The tier never goes down.
+ */
+function effectivePass(pass, failover, route, table) {
+  if (!failover) return pass;
+  const lane = failover.toLane;
+  if (pass.phase === "decision") return { ...pass, lane, model: lane === "local-claude" ? route.passes.find((p) => p.pass === 4)?.claudeModel ?? null : null };
+  if (lane === pass.lane) return pass;
+  const tierModel = table?.tiers?.[pass.tier]?.model ?? null;
+  if (lane === CLOUD_REVIEW_LANE) {
+    const { model: _model, ...rest } = pass;
+    return { ...rest, lane, claudeModel: tierModel };
+  }
+  return { ...pass, lane, model: lane === "local-claude" ? tierModel : null };
+}
+
+const ownFailover = (record) => (record && typeof record === "object" && Object.hasOwn(record, "failover") ? record.failover : null);
+
+// The route slot keeps its lane and tier in the receipt; a failover adds which lane and provider actually ran.
+function passDetails(slot, pass, result, context, failover = null) {
+  const details = { pass: slot.pass, lane: slot.lane, tier: slot.tier ?? null,
+    provider: pass.pass === 4 || isCloudLane(pass.lane) ? result.provider : null,
     model: result.model ?? null, effort: result.effort ?? null, headIn: context.current, headOut: result.head };
   if (pass.pass === 2) details.findings = result.findings.map(f => ({ ...f }));
   if (pass.pass === 3) Object.assign(details, { proof: result.proof,
@@ -372,11 +434,15 @@ function passDetails(pass, result, context) {
     openFindings: (result.openFindings ?? []).map(f => ({ ...f })) });
   if (pass.pass === 4) Object.assign(details, { deliveredRef: result.deliveredRef, ownerGated: context.ownerGated,
     reviewFindings: context.reviewFindings, findingsAnswered: context.answered, openFindings: context.openFindings });
+  if (failover) details.failover = jsonCopy(failover);
   return details;
 }
 
 function advancePass(pass, details, context) {
   context.current = details.headOut;
+  // Which provider actually ran each pass: pass 3 must never share pass 2's (independence, DR-072).
+  const failover = ownFailover(details);
+  context.ran[pass.pass] = { provider: failover?.provider ?? details.provider ?? LANE_PROVIDER[details.lane] ?? null, diagnosis: failover?.diagnosis ?? null };
   if (pass.pass === 2) context.reviewFindings = details.findings;
   if (pass.pass === 3) {
     context.answered = details.findingsAnswered;
@@ -385,7 +451,7 @@ function advancePass(pass, details, context) {
 }
 
 /** JobState checks individual records. The runner also owns the exact route grammar. */
-function restorePrefix(record, { task, route, source, binding }) {
+function restorePrefix(record, { task, route, source, binding, table }) {
   if (record?.v !== 1 || !isDeepStrictEqual(record.binding, binding)) throw new Error("saved route binding changed");
   const job = JobState.restore(record.job);
   const checkpoints = job.checkpoints;
@@ -404,11 +470,19 @@ function restorePrefix(record, { task, route, source, binding }) {
     }
     return c.details;
   };
-  const context = { current: binding.startingCommit, reviewFindings: [], answered: [], openFindings: [], ownerGated: route.ownerGated === true };
+  const context = { current: binding.startingCommit, reviewFindings: [], answered: [], openFindings: [], ownerGated: route.ownerGated === true, ran: {} };
+  // A saved failover must be a valid availability failover for its unit, and only a public task ever moves.
+  const savedFailover = (details, unitId) => {
+    const failover = ownFailover(details);
+    if (failover !== null && (!validFailover(failover, unitId) || task.privacy !== "public")) throw new Error(`saved ${unitId} failover is not a valid availability failover`);
+    return failover;
+  };
   let decision;
   if (!pending) {
     decision = take("decision", worker);
-    const problem = checkDecisionReceipt(decision, source, binding.startingCommit);
+    const failover = savedFailover(decision, "decision");
+    const { failover: _f, ...bare } = decision ?? {};
+    const problem = checkDecisionReceipt(failover ? bare : decision, source, binding.startingCommit, effectivePass(route.decision, failover, route, table));
     if (problem) throw new Error(`saved decision ${problem}`);
     completed++;
   }
@@ -419,9 +493,13 @@ function restorePrefix(record, { task, route, source, binding }) {
       worker = pass.lane;
     }
     const details = take(pass.pass === 4 ? "cloud-handoff" : "pass", worker);
+    const failover = savedFailover(details, `pass:${pass.pass}`);
+    const ran = effectivePass(pass, failover, route, table);
     const result = { ...details, ok: true, head: details?.headOut };
-    const problem = checkReceipt(pass, result, task, context.reviewFindings, context.current);
-    if (problem || !isDeepStrictEqual(details, passDetails(pass, result, context))) throw new Error(`saved pass ${pass.pass} ${problem ?? "does not bind its assigned route and preceding evidence"}`);
+    const problem = checkReceipt(ran, result, task, context.reviewFindings, context.current);
+    if (problem || !isDeepStrictEqual(details, passDetails(pass, ran, result, context, failover))) throw new Error(`saved pass ${pass.pass} ${problem ?? "does not bind its assigned route and preceding evidence"}`);
+    if (failover && isCloudLane(ran.lane) && details.provider !== failover.provider) throw new Error(`saved pass ${pass.pass} failover names a different provider from its receipt`);
+    if (pass.pass === 3 && (failover?.provider ?? LANE_PROVIDER[ran.lane] ?? details.provider) === context.ran[2]?.provider) throw new Error("saved pass 3 ran on the provider pass 2 used");
     if (pass.pass === 3 && !isDeepStrictEqual(take("verification", worker), passVerification(result.proof))) throw new Error("saved verification differs from pass 3 evidence");
     advancePass(pass, details, context);
     completed++;
@@ -439,7 +517,7 @@ function restorePrefix(record, { task, route, source, binding }) {
 }
 
 function pendingHand(selected, extra = {}) {
-  return hand("route pending: qualified usage and claim evidence unavailable", "a fresh qualified observation for the selected unit and claim tip", {
+  return hand(`route pending: qualified usage and claim evidence unavailable${diagnosisText(extra.diagnosis)}`, "a fresh qualified observation for the selected unit and claim tip", {
     pending: true, reasonCode: "provider_unavailable", task: selected.task.id, route: selected.route, ...extra,
   });
 }
@@ -448,9 +526,14 @@ function observationRequest(selected, unit, head, claimSha) {
   return { binding: jsonCopy(selected.binding), unit: unit.id, lane: unit.pass.lane, head, claimSha, planning: claimSha === null };
 }
 
-function observe(beforeUnit, request) {
+// `prefer` ({ provider }) is passed ONLY for a failover unit on a CLOUD lane, where the lane alone does not name the
+// provider: it asks the host for that provider's account. A local lane names its provider, so nothing extra is
+// passed there. A host that does not understand `prefer` answers with a mismatch, which is unknown, so that failover
+// does not happen (fail-closed).
+const preferFor = (lane, provider) => (isCloudLane(lane) && provider ? { provider } : undefined);
+function observe(beforeUnit, request, prefer) {
   let result;
-  try { result = beforeUnit(jsonCopy(request)); } catch { return null; }
+  try { result = prefer === undefined ? beforeUnit(jsonCopy(request)) : beforeUnit(jsonCopy(request), { ...prefer }); } catch { return null; }
   if (!exactKeys(result, ["state", "reasonCode", "observationRef", "wakeAtMs", "binding", "executorRef"])
     || !exactKeys(result.binding, Object.keys(request)) || !exactKeys(result.binding.binding, Object.keys(request.binding))
     || !Object.entries(request).every(([key, value]) => key === "binding"
@@ -466,12 +549,12 @@ function observationRef(value) {
     ? { sha256: value.sha256, producerSha256: value.producerSha256 } : null;
 }
 
-function admitted(observation, unit) {
+function admitted(observation, unit, wantProvider = null) {
   if (observation?.state !== "available" || observation.wakeAtMs !== null) return false;
   const ref = observation.executorRef;
   const evidence = observationRef(observation.observationRef);
   if (!evidence) return false;
-  if (unit.id === "decision") {
+  if (unit.id === "decision" && unit.pass.lane === "local-llm") {
     return observation.reasonCode === "local_admission_available"
       && exactKeys(ref, ["issuerKind", "provider", "policySha256", "sourceSha256", "model", "requestClass"])
       && ref.issuerKind === "local-decision" && ref.provider === "bonsai" && isDigest(ref.policySha256)
@@ -483,18 +566,36 @@ function admitted(observation, unit) {
     || ref.issuerKind !== "subscription" || !SUBSCRIPTION_CLIENTS.has(ref.client) || !CLOUD_PROVIDERS.has(ref.provider) || !isDigest(ref.policySha256)
     || ![ref.model, ref.accountScope, ref.limitId].every(value => typeof value === "string" && value.trim().length > 0)) return false;
   const { lane } = unit.pass;
+  // A failover asks for one provider; the qualified executor must be that provider (DR-072).
+  if (wantProvider !== null && ref.provider !== wantProvider) return false;
   if (lane === "local-codex") return ref.provider === "codex" && ref.client === "codex-cli";
   if (lane === "local-claude") return ref.provider === "claude" && ref.client === "claude-code" && ref.model === unit.pass.model;
-  return (lane === CLOUD_BUILD_LANE || lane === "cloud-final") && (ref.provider !== "claude" || ref.model === unit.pass.claudeModel);
+  if (lane === CLOUD_REVIEW_LANE) return unit.id !== "decision" && ref.client === "cloud-worker" && (ref.provider !== "claude" || ref.model === unit.pass.claudeModel);
+  return unit.id !== "decision" && (lane === CLOUD_BUILD_LANE || lane === "cloud-final") && (ref.provider !== "claude" || ref.model === unit.pass.claudeModel);
 }
 
 function plan(options, selected) {
   let unavailableTiers = [...(options.unavailableTiers ?? [])];
   // Selection may use the existing upward fallback once. Never apply ordinary
   // account observations to a pinned claim's route or consider them execution permission.
+  // A unit whose own lane is refused for an availability cause still plans when a failover candidate is admitted
+  // (DR-072): the same tier on the other provider is tried before resolving up a tier.
+  const plannable = (current, unit) => {
+    const start = current.binding.startingCommit;
+    const observed = observe(options.beforeUnit, observationRequest(current, unit, start, null));
+    if (admitted(observed, unit)) return true;
+    if (options.failover === false) return false;
+    // A starved host's local admission may refuse the decision; the measured host verdict is the evidence then.
+    const { cause } = unit.id === "decision" && options.localLlmAvailable === false ? causeFromHost(options.hostVerdict) : causeFromObservation(observed);
+    return failoverCandidates({ unitId: unit.id, slotLane: unit.pass.lane, failedLane: unit.pass.lane, failedProvider: LANE_PROVIDER[unit.pass.lane] ?? null,
+      cause, isPublic: current.task.privacy === "public" }).some((candidate) => {
+      if (typeof options.executors?.[candidate.lane] !== "function") return false;
+      const ran = { id: unit.id, pass: effectivePass(unit.pass, { toLane: candidate.lane, provider: candidate.provider }, current.route, current.table) };
+      return admitted(observe(options.beforeUnit, observationRequest(current, ran, start, null), preferFor(ran.pass.lane, candidate.provider)), ran, candidate.provider);
+    });
+  };
   for (let choice = 0; choice < 2; choice++) {
-    const denied = routeUnits(selected.route).filter(unit => !admitted(observe(options.beforeUnit,
-      observationRequest(selected, unit, selected.binding.startingCommit, null)), unit));
+    const denied = routeUnits(selected.route).filter(unit => !plannable(selected, unit));
     if (denied.length === 0) return selected;
     if (denied.some(unit => !unit.pass.tier)) return pendingHand(selected);
     unavailableTiers = [...new Set([...unavailableTiers, ...denied.map(unit => unit.pass.tier)])];
@@ -529,71 +630,139 @@ function terminalFor(value, attempt) {
   return { submitted: value.submitted, resultSha256: value.resultSha256, terminal: jsonCopy(terminal) };
 }
 
-function runRoute({ selected, executors, localLlmAvailable, fitRefusal, restored, lifecycle }) {
-  const { task, route, source } = selected;
+function runRoute({ selected, executors, localLlmAvailable, fitRefusal, restored, lifecycle, failover: failoverOn = true, nowMs, hostVerdict }) {
+  const { task, route, source, table } = selected;
   const { job, context, completed } = restored;
   let { decision } = restored;
   const units = routeUnits(route);
+  // The diagnosis time comes from an injected clock only; with none it is recorded as null, never invented.
+  const clock = () => { try { const t = typeof nowMs === "function" ? nowMs() : null; return Number.isSafeInteger(t) && t >= 0 ? t : null; } catch { return null; } };
+  const diagnose = (unit, lane, provider, found) => makeDiagnosis({ unit: unit.id, lane, provider, cause: found.cause, evidence: found.evidence, atMs: clock() });
   for (const unit of units.slice(completed)) {
-    const { pass } = unit;
-    const lane = pass.lane;
+    const slot = unit.pass;
     const deciding = unit.id === "decision";
-    const stop = (why) => lifecycle.stop({ unit, why });
-    const run = executors?.[lane];
-    if (typeof run !== "function") return stop("has no executor configured");
-    if (deciding && localLlmAvailable !== true) return stop("is unavailable on this host");
-    // A restored route whose decision has not completed is refused here by a negative LIVE fit
-    // verdict, before any admission write or executor. A completed decision is never re-judged:
-    // the fit sizes the Bonsai decision only, and is not part of the saved evidence.
-    if (deciding && fitRefusal) return stop(`does not fit Bonsai budget: ${fitRefusal}`);
-    const permit = lifecycle.begin(unit, context.current);
-    if (permit.hand) return permit.hand;
-    const req = { task, repo: source.repository, source, pass, head: context.current, role: route.role,
-      skills: route.skills, validators: route.validators, ownerGated: route.ownerGated };
-    if (!deciding) Object.assign(req, { decision, reviewFindings: pass.pass >= 3 ? context.reviewFindings : undefined,
-      findingsAnswered: pass.pass === 4 ? context.answered : undefined, openFindings: pass.pass === 4 ? context.openFindings : undefined });
-    let result;
-    let problem;
-    try {
-      result = run(jsonCopy(req), permit.control);
-      if (typeof result?.then === "function") throw new Error("asynchronous executor outcome");
-      if (result && typeof result === "object") result = jsonCopy(result);
-      problem = deciding ? checkDecisionReceipt(result, source, context.current) : checkReceipt(pass, result, task, context.reviewFindings, context.current);
-      if (result && Object.hasOwn(result, "provider") && result.provider !== permit.executorRef.provider) {
-        problem ??= "reported a different provider from the qualified executor";
+    const stop = (why, diagnosis = null) => lifecycle.stop({ unit, why, diagnosis });
+    const tried = [];
+    let failover = null;
+    let firstDenied = null;
+    // The next lane for the SAME unit after a diagnosed availability failure (DR-072), or null. Never for a work
+    // failure or an unknown, never with failover switched off, never to a lane with no configured executor.
+    const next = (d, failedLane, failedProvider, reason = "availability", avoidProvider = unit.id === "pass:3" ? context.ran[2]?.provider ?? null : null) => {
+      tried.push({ lane: failedLane, provider: failedProvider });
+      if (failoverOn === false || !failsOver(d)) return null;
+      for (const candidate of failoverCandidates({ unitId: unit.id, slotLane: slot.lane, failedLane, failedProvider, cause: d.cause, avoidProvider, tried,
+        isPublic: task.privacy === "public" })) {
+        tried.push(candidate);
+        if (typeof executors?.[candidate.lane] !== "function") continue;
+        return { fromLane: failedLane, toLane: candidate.lane, provider: candidate.provider, reason, diagnosis: d };
       }
-      if (result && Object.hasOwn(result, "model") && result.model !== permit.executorRef.model) {
-        problem ??= "reported a different model from the qualified executor";
-      }
-    } catch {
-      problem = "executor threw; original terminal must be read back";
-    }
-    const outcome = lifecycle.outcome(permit, result, problem);
-    if (outcome.disposition === "completed") {
-      if (job.status === "PENDING") job.claim(lane, job.getVersion());
-      if (job.assignedWorkerId !== lane) job.handoff(lane, job.getVersion(), job.assignedWorkerId);
-      if (deciding) {
-        decision = jsonCopy(result);
-        job.checkpoint({ type: "decision", details: decision }, job.getVersion(), lane);
-      } else {
-        const details = passDetails(pass, result, context);
-        job.checkpoint({ type: pass.pass === 4 ? "cloud-handoff" : "pass", details }, job.getVersion(), lane);
-        if (pass.pass === 3) job.checkpoint({ type: "verification", details: passVerification(result.proof) }, job.getVersion(), lane);
-        advancePass(pass, details, context);
+      return null;
+    };
+    // Independence: pass 3 never runs on the provider pass 2 actually used. When a pass 2 failover put pass 3's own
+    // lane on that provider, pass 3 moves (the other local session, then the cloud lane); with none, it waits.
+    if (unit.id === "pass:3" && failoverOn !== false) {
+      const p2 = context.ran[2];
+      if (p2?.provider && p2.provider === (LANE_PROVIDER[slot.lane] ?? null)) {
+        failover = p2.diagnosis ? next(p2.diagnosis, slot.lane, null, "independence", p2.provider) : null;
+        if (!failover) return lifecycle.defer(unit, null, p2.diagnosis);
       }
     }
-    const held = lifecycle.finish(outcome, job, stop);
-    if (held) return held;
+    for (;;) {
+      const pass = effectivePass(slot, failover, route, table);
+      const lane = pass.lane;
+      const run = executors?.[lane];
+      if (typeof run !== "function") return stop("has no executor configured");
+      if (deciding && lane === "local-llm" && localLlmAvailable !== true) {
+        const d = diagnose(unit, lane, "bonsai", causeFromHost(hostVerdict));
+        const again = next(d, lane, "bonsai");
+        if (again) { failover = again; continue; }
+        return stop("is unavailable on this host", d);
+      }
+      // A restored route whose decision has not completed is refused here by a negative LIVE fit
+      // verdict, before any admission write or executor. A completed decision is never re-judged:
+      // the fit sizes the Bonsai decision only, and is not part of the saved evidence.
+      if (deciding && lane === "local-llm" && fitRefusal) return stop(`does not fit Bonsai budget: ${fitRefusal}`);
+      const asked = failover?.provider ?? LANE_PROVIDER[lane] ?? null;
+      const permit = lifecycle.begin({ id: unit.id, pass }, context.current, failover, slot.lane);
+      if (permit.denied) {
+        const d = diagnose(unit, lane, asked, causeFromObservation(permit.observed));
+        firstDenied ??= { observed: permit.observed, diagnosis: d };
+        const again = next(d, lane, asked);
+        if (again) { failover = again; continue; }
+        // Logged pending with the first availability diagnosis and re-issued when capacity returns (DR-047 rule 5).
+        return lifecycle.defer(unit, firstDenied.observed, failsOver(firstDenied.diagnosis) ? firstDenied.diagnosis : d);
+      }
+      if (permit.hand) return permit.hand;
+      const req = { task, repo: source.repository, source, pass, head: context.current, role: route.role,
+        skills: route.skills, validators: route.validators, ownerGated: route.ownerGated };
+      if (failover) req.failover = jsonCopy(failover);
+      if (!deciding) Object.assign(req, { decision, reviewFindings: pass.pass >= 3 ? context.reviewFindings : undefined,
+        findingsAnswered: pass.pass === 4 ? context.answered : undefined, openFindings: pass.pass === 4 ? context.openFindings : undefined });
+      let result;
+      let problem;
+      try {
+        result = run(jsonCopy(req), permit.control);
+        if (typeof result?.then === "function") throw new Error("asynchronous executor outcome");
+        if (result && typeof result === "object") result = jsonCopy(result);
+        problem = deciding ? checkDecisionReceipt(result, source, context.current, pass) : checkReceipt(pass, result, task, context.reviewFindings, context.current);
+        if (result && Object.hasOwn(result, "provider") && result.provider !== permit.executorRef.provider) {
+          problem ??= "reported a different provider from the qualified executor";
+        }
+        if (result && Object.hasOwn(result, "model") && result.model !== permit.executorRef.model) {
+          problem ??= "reported a different model from the qualified executor";
+        }
+      } catch {
+        problem = "executor threw; original terminal must be read back";
+      }
+      const outcome = lifecycle.outcome(permit, result, problem);
+      if (outcome.disposition === "completed") {
+        // The route slot owns the JobState; a failover is recorded on the receipt, never as a different worker.
+        if (job.status === "PENDING") job.claim(slot.lane, job.getVersion());
+        if (job.assignedWorkerId !== slot.lane) job.handoff(slot.lane, job.getVersion(), job.assignedWorkerId);
+        if (deciding) {
+          decision = jsonCopy(result);
+          if (failover) decision.failover = jsonCopy(failover);
+          job.checkpoint({ type: "decision", details: decision }, job.getVersion(), slot.lane);
+        } else {
+          const details = passDetails(slot, pass, result, context, failover);
+          job.checkpoint({ type: pass.pass === 4 ? "cloud-handoff" : "pass", details }, job.getVersion(), slot.lane);
+          if (pass.pass === 3) job.checkpoint({ type: "verification", details: passVerification(result.proof) }, job.getVersion(), slot.lane);
+          advancePass(slot, details, context);
+        }
+        const held = lifecycle.finish(outcome, job, stop);
+        if (held) return held;
+        break;
+      }
+      const ranOn = permit.executorRef?.provider ?? asked;
+      const d = diagnose(unit, lane, ranOn, causeFromRun({ result, problem, terminal: outcome.parentTerminal }));
+      // Only a CLOSED original (proved terminal, owned children joined) may be re-issued: an unknown one may still be running.
+      if (outcome.state === "closed" && (outcome.disposition === "failed" || outcome.disposition === "not_started")) {
+        const again = next(d, lane, ranOn);
+        if (again) {
+          if (!lifecycle.close(outcome)) return stop("could not reconcile the original attempt closure; held", d);
+          failover = again;
+          continue;
+        }
+      }
+      return lifecycle.finish(outcome, job, stop, d);
+    }
   }
   // The cloud still owns its final review and landing after the handoff.
   return { status: "handed-to-cloud", task: task.id, route, job: job.snapshot(), ...lifecycle.identity() };
 }
 
+// Two pending records say the same thing when only the diagnosis id and time differ: no claim rewrite per tick.
+const samePending = (a, b) => {
+  if (!a || !b) return false;
+  const strip = ({ diagnosis, ...rest }) => ({ ...rest, diagnosis: diagnosis ? { ...diagnosis, id: null, atMs: null } : null });
+  return isDeepStrictEqual(strip(a), strip(b));
+};
+
 function claimedLifecycle(selected, owned, tip, initial, beforeUnit) {
   let claimSha = tip;
   let saved = initial;
   const identity = () => ({ claimSha });
-  const pending = () => pendingHand(selected, { ...identity(), job: saved.job });
+  const pending = (diagnosis = null) => pendingHand(selected, { ...identity(), job: saved.job, ...(diagnosis ? { diagnosis } : {}) });
   const write = (route) => {
     let report;
     try { report = saveRouteClaim({ ...owned, expectedClaimSha: claimSha, route }); } catch { return false; }
@@ -602,20 +771,16 @@ function claimedLifecycle(selected, owned, tip, initial, beforeUnit) {
     saved = report.route;
     return true;
   };
-  return {
+  const lifecycle = {
     identity,
-    begin(unit, head) {
+    begin(unit, head, failover = null, slotLane = unit.pass.lane) {
       const request = observationRequest(selected, unit, head, claimSha);
-      const observed = observe(beforeUnit, request);
-      if (!admitted(observed, unit)) {
-        const snapshot = { unit: unit.id, reasonCode: "provider_unavailable", observationRef: observationRef(observed?.observationRef),
-          wakeAtMs: Number.isSafeInteger(observed?.wakeAtMs) && observed.wakeAtMs > 0 ? observed.wakeAtMs : null };
-        if (!isDeepStrictEqual(saved.pending, snapshot)) write({ ...saved, pending: snapshot });
-        return { hand: pending() };
-      }
+      const observed = observe(beforeUnit, request, preferFor(unit.pass.lane, failover?.provider));
+      if (!admitted(observed, unit, failover?.provider ?? null)) return { denied: true, observed };
       const executorRef = jsonCopy(observed.executorRef);
       const admission = { request, observationRef: observationRef(observed.observationRef) };
-      const attempt = { id: randomBytes(16).toString("hex"), unit: unit.id, lane: request.lane, state: "intent", disposition: null, parentTerminal: null };
+      const attempt = { id: randomBytes(16).toString("hex"), unit: unit.id, lane: slotLane, state: "intent", disposition: null, parentTerminal: null,
+        ...(failover ? { failover: jsonCopy(failover) } : {}) };
       if (!write({ v: saved.v, binding: saved.binding, job: saved.job, attempt })) return { hand: pending() };
       let observations = 0;
       let terminal = null;
@@ -625,15 +790,28 @@ function claimedLifecycle(selected, owned, tip, initial, beforeUnit) {
         terminal = observations === 1 ? terminalFor(value, invocation) : null;
       } } };
     },
-    stop({ unit, why }) {
-      const reason = unit.id === "decision" ? `pass 1 decision on ${unit.pass.lane} ${why}` : `pass ${unit.pass.pass} on ${unit.pass.lane} ${why}`;
+    // No lane can run the unit now: record WHY in the claim and wait for capacity. A failed original cannot be
+    // deferred (the claim holds it), so that is a held HAND with the same diagnosis.
+    defer(unit, observed, diagnosis = null) {
+      const attempt = saved.attempt;
+      if (attempt !== null && !(attempt.state === "closed" && ["completed", "not_started"].includes(attempt.disposition))) {
+        return lifecycle.stop({ unit, why: "has no available failover after a failed original; held", diagnosis });
+      }
+      const snapshot = { unit: unit.id, reasonCode: "provider_unavailable", observationRef: observationRef(observed?.observationRef),
+        wakeAtMs: Number.isSafeInteger(observed?.wakeAtMs) && observed.wakeAtMs > 0 ? observed.wakeAtMs : null, ...(diagnosis ? { diagnosis } : {}) };
+      if (!samePending(saved.pending, snapshot)) write({ ...saved, pending: snapshot });
+      return pending(diagnosis);
+    },
+    stop({ unit, why, diagnosis = null }) {
+      const reason = `${unit.id === "decision" ? `pass 1 decision on ${unit.pass.lane}` : `pass ${unit.pass.pass} on ${unit.pass.lane}`} ${why}${diagnosisText(diagnosis)}`;
       // The caller still gets the existing INTERRUPTED job display. The claim
       // retains the exact old checkpoint prefix, and cannot use this display to resume.
       const display = JobState.restore(saved.job);
       if (display.status === "PENDING") display.claim(unit.pass.lane, display.getVersion());
       if (display.assignedWorkerId !== unit.pass.lane) display.handoff(unit.pass.lane, display.getVersion(), display.assignedWorkerId);
       display.interrupt(reason, display.getVersion(), unit.pass.lane);
-      return hand(reason, "the qualified original receipt or unchanged held claim", { task: selected.task.id, route: selected.route, job: display.snapshot(), ...identity() });
+      return hand(reason, "the qualified original receipt or unchanged held claim", { task: selected.task.id, route: selected.route, job: display.snapshot(),
+        ...(diagnosis ? { diagnosis } : {}), ...identity() });
     },
     outcome(permit, result, problem) {
       const terminal = permit.readTerminal();
@@ -653,15 +831,21 @@ function claimedLifecycle(selected, owned, tip, initial, beforeUnit) {
       }
       return { state: "closed", disposition: normal && !problem ? "completed" : "failed", problem: problem ?? (normal ? null : "did not exit normally with status 0"), parentTerminal: terminal.terminal };
     },
-    finish(outcome, job, stop) {
+    // Close a failed or not-started original before its failover is issued (DR-072). The claim keeps it in history.
+    close(outcome) {
+      const { state, disposition, parentTerminal } = outcome;
+      return write({ ...saved, attempt: { ...saved.attempt, state, disposition, parentTerminal }, job: saved.job });
+    },
+    finish(outcome, job, stop, diagnosis = null) {
       const { state, disposition, problem, parentTerminal } = outcome;
       const attempt = { ...saved.attempt, state, disposition, parentTerminal };
-      if (!write({ ...saved, attempt, job: disposition === "completed" ? job.snapshot() : saved.job })) return stop("could not reconcile the original attempt closure; held");
-      if (disposition === "not_started") return pending();
-      if (disposition !== "completed") return stop(problem);
+      if (!write({ ...saved, attempt, job: disposition === "completed" ? job.snapshot() : saved.job })) return stop("could not reconcile the original attempt closure; held", diagnosis);
+      if (disposition === "not_started") return pending(diagnosis);
+      if (disposition !== "completed") return stop(problem, diagnosis);
       return null;
     },
   };
+  return lifecycle;
 }
 
 /**
@@ -692,8 +876,102 @@ export function runNext(options) {
   return { ...runOwned(options, task, resuming, fitRefusal, fitResult), fit: fitResult };
 }
 
+/** Identify a fresh GitLab issue eligible for the normal Mac assignment flow. */
+export function gitLabIssueOrigin(project, issue) {
+  if (!inspectGitLabIssueIntake([issue], project).ok || issue.state !== "opened" || issue.issue_type !== "issue"
+    || issue.confidential || issue.moved_to_id != null || !issue.labels.includes("brain:ready")
+    || issue.labels.includes("cloud:build") || issue.labels.includes("brain:attempt-3")
+    || issue.labels.some(label => ["brain:hold", "owner:hold", "owner:reserved"].includes(label))
+    || !Number.isSafeInteger(issue.id) || issue.id < 1 || typeof issue.title !== "string" || !issue.title.trim()
+    || typeof issue.description !== "string" || !issue.description.trim()
+    || !isGitLabTimestamp(issue.updated_at)) return null;
+  return {
+    projectId: project.id, projectUrl: project.url, iid: issue.iid, issueId: issue.id, updatedAt: issue.updated_at,
+    issueSha256: digest([issue.title, issue.description, [...new Set(issue.labels)].sort()]),
+  };
+}
+
+/**
+ * Observe one explicit managed assignment and make the exact task consumed by
+ * runGitLabNext. No claim or executor is called during preparation.
+ */
+export function prepareGitLabIssueAssignment({ project, base, head, scope, assignment, readProject, readIssue, readBase } = {}) {
+  if (!exactKeys(project, ["id", "url"]) || !inspectGitLabIssueIntake([], project).ok || !isSha(head)
+    || typeof base !== "string" || !base || typeof readProject !== "function"
+    || typeof readIssue !== "function" || typeof readBase !== "function"
+    || !exactKeys(assignment, ["iid", "kind", "scope", "privacy", "priority", "dependencies", "files", "tests"])) return null;
+  try {
+    const { iid, kind, scope: taskScope, privacy, priority, dependencies, files, tests } = jsonCopy(assignment);
+    if (!Number.isSafeInteger(iid) || iid < 1 || typeof kind !== "string" || !kind.trim() || privacy !== "public"
+      || ![files, tests].every(paths => Array.isArray(paths) && paths.every(isPlainRelativePath))) return null;
+    const task = { id: `gitlab-issue:${project.id}:${iid}`, kind, scope: taskScope, privacy, priority,
+      status: "queued", dependencies, files, tests };
+    if (selectEligible([task], scope).length !== 1) return null;
+    const currentBase = () => {
+      const branch = readBase({ projectId: project.id, branch: base });
+      return branch?.name === base && branch.protected === true && branch.commit?.id === head;
+    };
+    if (!publicGitLabProject(project, readProject) || !currentBase()) return null;
+    const issue = readIssue({ projectId: project.id, iid });
+    const origin = gitLabIssueOrigin(project, issue);
+    if (origin?.iid !== iid || !currentBase()) return null;
+    return { ...task, title: issue.title, body: issue.description, gitLabOrigin: origin };
+  } catch { return null; }
+}
+
+function publicGitLabProject(project, readProject) {
+  const observed = readProject({ projectId: project.id });
+  return observed?.id === project.id && observed.web_url === project.url && observed.visibility === "public";
+}
+
+/**
+ * The managed caller supplies the registered task, project-bound issue reader,
+ * claim transport and ordinary per-unit observations. An issue label or snapshot
+ * never assigns a task, grants sharing, or replaces the existing runner admission.
+ */
+export function runGitLabNext({ project, base, task, readProject, readIssue, readBase, beforeUnit, head, scope, continuation, fit,
+  localLlmAvailable, table, executors, reviewLane, unavailableTiers, failover, nowMs, hostVerdict } = {}) {
+  const refused = () => hand("GitLab route pending: assignment or admission evidence unavailable",
+    "the original assigned issue, exact protected base and registered Mac coordinator", { pending: true });
+  const forge = continuation?.forge;
+  if (!isGitLabQueueForge(forge, { id: project?.id, url: project?.url, base }) || continuation.lane !== "mac-brain"
+    || typeof continuation.token !== "string" || !continuation.token.trim() || typeof readProject !== "function"
+    || typeof readIssue !== "function" || typeof readBase !== "function"
+    || typeof beforeUnit !== "function" || typeof fit !== "function" || typeof localLlmAvailable !== "boolean"
+    || !table || typeof table !== "object" || Array.isArray(table) || !isSha(head)) return refused();
+  const expectedProject = Object.freeze({ id: project.id, url: project.url });
+  let selected;
+  try {
+    selected = jsonCopy(task);
+    if (selectEligible([selected], scope).length !== 1) return refused();
+  } catch { return refused(); }
+  const iid = selected.gitLabOrigin?.iid;
+  if (!Number.isSafeInteger(iid) || iid < 1 || selected.id !== `gitlab-issue:${expectedProject.id}:${iid}`
+    || (continuation.taskId !== undefined && continuation.taskId !== selected.id)) return refused();
+  const current = () => {
+    try {
+      if (!publicGitLabProject(expectedProject, readProject)) return false;
+      const issue = readIssue({ projectId: expectedProject.id, iid });
+      const origin = gitLabIssueOrigin(expectedProject, issue);
+      if (origin?.iid !== iid || !isDeepStrictEqual(origin, selected.gitLabOrigin)) return false;
+      if (selected.body !== issue.description || selected.title !== issue.title) return false;
+      const branch = readBase({ projectId: expectedProject.id, branch: base });
+      return branch?.name === base && branch.protected === true && branch.commit?.id === head && forge.mainline().sha === head;
+    } catch { return false; }
+  };
+  if (!current()) return refused();
+  return runNext({ tasks: [selected], scope, repo: expectedProject.url, head, table, executors, reviewLane,
+    unavailableTiers, fit, localLlmAvailable, continuation, expectedClaimBase: head, failover, nowMs, hostVerdict,
+    beforeUnit: (request, ...prefer) => {
+      if (!current()) return null;
+      const observation = beforeUnit(request, ...prefer);
+      return observation && current() ? observation : null;
+    },
+  });
+}
+
 function runOwned(options, task, resuming, fitRefusal, fitResult) {
-  const { executors, beforeUnit, continuation, localLlmAvailable = true } = options;
+  const { executors, beforeUnit, continuation, expectedClaimBase, localLlmAvailable = true } = options;
   const { lane, token, taskId, expectedClaimSha, forge } = continuation ?? {};
   const owned = { lane, token, taskId: task.id, forge };
   let selected = selectRoute(options, task, { restoring: resuming });
@@ -722,7 +1000,11 @@ function runOwned(options, task, resuming, fitRefusal, fitResult) {
     if (selected.status) return selected;
     saved = initialRoute(selected);
     let created;
-    try { created = claim({ ...owned, tasks: [task], route: saved }); } catch { return pendingHand(selected); }
+    try { created = claim({ ...owned, tasks: [task], route: saved, expectedBase: expectedClaimBase }); } catch { return pendingHand(selected); }
+    if (created.reasonCode === "route_base_changed") {
+      return hand("the protected base changed before claim creation", "reselect the issue and plan from the current protected base",
+        { pending: true, reasonCode: created.reasonCode, task: task.id, route: selected.route });
+    }
     if (!created.ok || !isSha(created.claimSha) || !isDeepStrictEqual(created.claim?.route, saved)) return pendingHand(selected);
     tip = created.claimSha;
   }
@@ -734,7 +1016,8 @@ function runOwned(options, task, resuming, fitRefusal, fitResult) {
   if (attempt !== null && (attempt.state !== "closed" || attempt.disposition === "failed")) {
     return hand("original route attempt is held", "the existing qualified disposition for that original", { task: task.id, pending: true, claimSha: tip, job: saved.job });
   }
-  return runRoute({ selected, executors, localLlmAvailable, fitRefusal, restored, lifecycle: claimedLifecycle(selected, owned, tip, saved, beforeUnit) });
+  return runRoute({ selected, executors, localLlmAvailable, fitRefusal, restored, lifecycle: claimedLifecycle(selected, owned, tip, saved, beforeUnit),
+    failover: options.failover !== false, nowMs: options.nowMs, hostVerdict: options.hostVerdict });
 }
 
 /** An executor that runs `argv` with the request as JSON on stdin and parses its JSON stdout. */
@@ -758,7 +1041,9 @@ export function executorsFromConfig(config) {
   return out;
 }
 
-// CLI: node scripts/mac/local-brain/route-runner.mjs --tasks <queue.json> --scope <path> --repo <owner/name> --head <sha> --config <route-runner.config.json> [--review-lane local-codex] [--no-local-llm] [--remaining-calls N] [--root <checkout>]
+// CLI: node scripts/mac/local-brain/route-runner.mjs --tasks <queue.json> --scope <path> --repo <owner/name> --head <sha> --config <route-runner.config.json> [--review-lane local-codex] [--no-local-llm] [--remaining-calls N] [--root <checkout>] [--no-failover]
+// Failover (DR-072) is on by default; --no-failover restores the pre-DR-072 behaviour. A "cloud-review" lane in the config
+// is the independent cloud provider for pass 2 or 3; without it, a provider collision waits pending instead.
 // The decision fit is OPT-IN by --remaining-calls (#2655 review item 6): the brain's caller is not in this
 // tree, and a fit built on every call would refuse every Bonsai decision for a caller that predates the flag.
 //  - flag absent: no verdict is supplied. The result records the fit as unknown (fits: null, never a pass),
@@ -800,6 +1085,10 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     executors: executorsFromConfig(JSON.parse(readFileSync(arg("--config"), "utf8"))),
     reviewLane: arg("--review-lane") ?? "local-claude",
     localLlmAvailable,
+    // DR-072: failover is on unless --no-failover; the clock is read here, at the edge, for the diagnosis time only.
+    failover: !process.argv.includes("--no-failover"),
+    hostVerdict,
+    nowMs: () => Date.now(),
   });
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.status === "hand" ? 3 : 0);

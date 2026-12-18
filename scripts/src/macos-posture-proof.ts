@@ -45,6 +45,9 @@ interface Fixture {
 const fixturePath = resolve(dirname(fileURLToPath(import.meta.url)), "../fixtures/macos-posture/devices.json");
 const fixture = JSON.parse(await readFile(fixturePath, "utf8")) as Fixture;
 const BASE_URL = "https://bridge.local/macos-posture";
+// The injected fetch clock (#175) — a fixed instant, so every run reads the same.
+const FETCHED_AT = "2026-12-11T12:00:00.000Z";
+const NOW = (): Date => new Date(FETCHED_AT);
 
 let passed = 0;
 const failures: string[] = [];
@@ -62,7 +65,7 @@ console.log(`devices=${names.length}`);
 const reports: Record<string, MacosPostureReportRaw> = {};
 for (const n of names) reports[fixture.devices[n].deviceId] = fixture.devices[n].report;
 const transport = createMockMacosTransport({ reports, expectedToken: fixture.accessToken });
-const connector = new MacosPostureConnector({ accessToken: fixture.accessToken, baseUrl: BASE_URL }, transport);
+const connector = new MacosPostureConnector({ accessToken: fixture.accessToken, baseUrl: BASE_URL, now: NOW }, transport);
 
 // Per-device posture against the fixture expectations.
 for (const name of names) {
@@ -193,6 +196,73 @@ check("a negative/sentinel residual_count → unverified/step_up (not clean)", s
 const d = await connector.fetchPosture(fixture.devices["filevault-off"].deviceId);
 check("evaluator is deterministic", JSON.stringify(evaluateMacosPosture(d)) === JSON.stringify(evaluateMacosPosture(d)));
 
+// ── observedAt: when the Mac was read (#175) ─────────────────────────────────
+// The report's own timestamp is carried through normalizeReport into the verdict
+// (the evidence the Decision Envelope reads), as ISO-8601 UTC. No timestamp → the
+// injected fetch time, marked "fetch". An unparseable or future-dated timestamp is
+// never fresh: the posture reads unverified / step_up, never allow ("none").
+{
+  const withStamp = (stamp: unknown) => ({ ...HARDENED, observed_at: stamp }) as MacosPostureReportRaw;
+
+  const valid = normalizeReport("mac-ts", withStamp("2026-12-11T11:58:30Z"), "signalgrid-mcp", FETCHED_AT);
+  const validV = evaluateMacosPosture(valid);
+  check("observedAt: a valid report timestamp → that observedAt (ISO-8601 UTC), source 'report'",
+    valid.observedAt === "2026-12-11T11:58:30.000Z" && valid.observedAtSource === "report" && valid.observedAtState === "ok");
+  check("observedAt: ...carried into the verdict's evidence, and a hardened Mac stays hardened",
+    validV.observedAt === "2026-12-11T11:58:30.000Z" && validV.observedAtSource === "report" &&
+    validV.posture === "hardened" && validV.recommendedAction === "none");
+  const offset = normalizeReport("mac-ts-off", withStamp("2026-12-11T12:58:30+01:00"), "signalgrid-mcp", FETCHED_AT);
+  check("observedAt: an offset timestamp is re-emitted as the same instant in UTC",
+    offset.observedAt === "2026-12-11T11:58:30.000Z" && offset.observedAtSource === "report");
+
+  const none = normalizeReport("mac-nots", HARDENED, "signalgrid-mcp", FETCHED_AT);
+  const noneV = evaluateMacosPosture(none);
+  check("observedAt: no report timestamp → the fetch time, observedAtSource 'fetch'",
+    none.observedAt === FETCHED_AT && none.observedAtSource === "fetch" && none.observedAtState === "ok" &&
+    noneV.observedAt === FETCHED_AT && noneV.observedAtSource === "fetch" && noneV.recommendedAction === "none");
+  const viaConnector = await connector.fetchPosture(fixture.devices["hardened-managed"].deviceId);
+  check("observedAt: the connector stamps a timestamp-less report with its injected clock, marked 'fetch'",
+    viaConnector.observedAt === FETCHED_AT && viaConnector.observedAtSource === "fetch");
+  const bare = normalizeReport("mac-noclock", HARDENED);
+  check("observedAt: no timestamp and no fetch time → null, never an invented time",
+    bare.observedAt === null && bare.observedAtSource === null && bare.observedAtState === "absent");
+
+  for (const [label, stamp] of [
+    ["a garbled string", "yesterday-ish"],
+    ["an offset-less date-time (names no instant)", "2026-12-11T11:58:30"],
+    ["an impossible calendar date", "2026-02-30T10:00:00Z"],
+    ["a number", 1765454310000],
+    ["null", null],
+  ] as const) {
+    const n = normalizeReport("mac-bad", withStamp(stamp), "signalgrid-mcp", FETCHED_AT);
+    const v = evaluateMacosPosture(n);
+    check(`observedAt: an unparseable timestamp (${label}) → observedAt null, unverified/step_up, never allow`,
+      n.observedAt === null && n.observedAtState === "unparseable" &&
+      v.posture === "unverified" && v.recommendedAction === "step_up" && v.controlsUnknown.includes("observed_at"));
+  }
+
+  const future = normalizeReport("mac-future", withStamp("2026-12-11T13:00:00Z"), "signalgrid-mcp", FETCHED_AT);
+  const futureV = evaluateMacosPosture(future);
+  check("observedAt: a FUTURE timestamp (1h after fetch) is never fresh → unverified/step_up, never allow",
+    future.observedAt === null && future.observedAtState === "future" &&
+    futureV.posture === "unverified" && futureV.recommendedAction === "step_up" && futureV.controlsUnknown.includes("observed_at"));
+  const futureComposed = composeDeviceRisk([fromMacosPosture(futureV)]);
+  check("observedAt: ...and a future-dated Mac never composes to the 'ok' tier",
+    futureComposed.riskTier !== "ok" && futureComposed.strongestAction === "step_up");
+
+  const unchecked = normalizeReport("mac-unchecked", withStamp("2026-12-11T11:58:30Z"));
+  check("observedAt: a report timestamp with NO fetch time to check it against → unverifiable, step_up",
+    unchecked.observedAt === null && unchecked.observedAtState === "unverifiable" &&
+    evaluateMacosPosture(unchecked).recommendedAction === "step_up");
+
+  const brokenClock = new MacosPostureConnector(
+    { accessToken: fixture.accessToken, baseUrl: BASE_URL, now: () => new Date(Number.NaN) }, transport);
+  const broken = await brokenClock.fetchPosture(fixture.devices["hardened-managed"].deviceId);
+  check("observedAt: an injected clock returning an invalid Date stamps nothing and raises (step_up)",
+    broken.observedAt === null && broken.observedAtState === "unparseable" &&
+    evaluateMacosPosture(broken).recommendedAction === "step_up");
+}
+
 // ── GRANT SAFETY, QUANTIFIED — the whole input space, not chosen fixtures ─────
 //
 // Owner-sequenced shift 1: a grant must be UNREACHABLE by any unknown, missing,
@@ -213,6 +283,7 @@ check("evaluator is deterministic", JSON.stringify(evaluateMacosPosture(d)) === 
     sysextResidual: [0, 2, null],
     sysextConflict: [true, false, null],
     sysextUnreliable: [true, false],
+    observedAtState: ["ok", "absent", "unparseable", "future", "unverifiable"],
   } as const;
 
   type Enum = { p: Parameters<typeof evaluateMacosPosture>[0]; covered: boolean };
@@ -225,6 +296,9 @@ check("evaluator is deterministic", JSON.stringify(evaluateMacosPosture(d)) === 
       mdmEnrolled: c.mdmEnrolled, autoUpdate: c.autoUpdate, malwareDefs: c.malwareDefs,
       sysextResidual: c.sysextResidual, sysextConflict: c.sysextConflict,
       sysextUnreliable: c.sysextUnreliable,
+      observedAt: c.observedAtState === "ok" ? FETCHED_AT : null,
+      observedAtSource: c.observedAtState === "ok" ? "fetch" : null,
+      observedAtState: c.observedAtState,
       source: "enum",
     } as Parameters<typeof evaluateMacosPosture>[0],
     covered: c.covered as boolean,
@@ -246,15 +320,16 @@ check("evaluator is deterministic", JSON.stringify(evaluateMacosPosture(d)) === 
       c.covered === true &&
       c.sip === "on" && c.fileVault === "on" && c.gatekeeper === "on" && c.firewall === "on" &&
       c.mdmEnrolled === true && c.autoUpdate === "on" && c.malwareDefs === "present" &&
-      c.sysextResidual !== 2 && c.sysextConflict !== true && c.sysextUnreliable === false,
+      c.sysextResidual !== 2 && c.sysextConflict !== true && c.sysextUnreliable === false &&
+      (c.observedAtState === "ok" || c.observedAtState === "absent"),
     confirmedWhenNone: (v) => v.reasonCode === "FULLY_HARDENED" && v.posture === "hardened",
   });
   check(`ENUMERATION: all ${swept.combos} combinations swept (= product of domains)`,
-    swept.combos === productOf(domains) && swept.combos === 2 * 3 * 3 * 3 * 3 * 3 * 3 * 2 * 3 * 3 * 2);
+    swept.combos === productOf(domains) && swept.combos === 2 * 3 * 3 * 3 * 3 * 3 * 3 * 2 * 3 * 3 * 2 * 5);
   check("ENUMERATION: a grant is reachable ONLY by the fully-verified state — zero mismatches",
     swept.mismatches === 0);
-  check("ENUMERATION: the granting set is residual{0,null} × conflict{false,null} = 4 states (non-vacuous)",
-    swept.noneCount === 4);
+  check("ENUMERATION: the granting set is residual{0,null} × conflict{false,null} × observedAtState{ok,absent} = 8 states (non-vacuous)",
+    swept.noneCount === 8);
 
   // NEGATIVE CONTROL — the enumeration can fail: declare unknown MDM enrollment
   // clean and the harness must object, because the evaluator (correctly) counts
@@ -268,7 +343,8 @@ check("evaluator is deterministic", JSON.stringify(evaluateMacosPosture(d)) === 
       c.covered === true &&
       c.sip === "on" && c.fileVault === "on" && c.gatekeeper === "on" && c.firewall === "on" &&
       c.mdmEnrolled !== false && c.autoUpdate === "on" && c.malwareDefs === "present" &&
-      c.sysextResidual !== 2 && c.sysextConflict !== true && c.sysextUnreliable === false,
+      c.sysextResidual !== 2 && c.sysextConflict !== true && c.sysextUnreliable === false &&
+      (c.observedAtState === "ok" || c.observedAtState === "absent"),
   });
   check("NEGATIVE CONTROL: declaring undetermined MDM enrollment clean is CAUGHT (mismatches > 0)",
     wrongPredicate.mismatches > 0 && typeof wrongPredicate.firstMismatch === "string");
@@ -296,7 +372,7 @@ try { guardReadOnly("POST"); } catch (err) { readOnly = err instanceof MacosPost
 check("a non-GET request is refused by the read-only guard", readOnly);
 
 // auth failure
-const bad = new MacosPostureConnector({ accessToken: "nope", baseUrl: BASE_URL }, transport);
+const bad = new MacosPostureConnector({ accessToken: "nope", baseUrl: BASE_URL, now: NOW }, transport);
 const badHealth = await bad.healthCheck(fixture.devices["hardened-managed"].deviceId);
 check("health check reports unhealthy on a bad token", badHealth.healthy === false && badHealth.status === 401);
 let authErr: MacosPostureConnectorError | null = null;

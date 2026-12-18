@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useListIntegrations } from "@workspace/api-client-react";
 import { LiveRegion } from "@/components/LiveRegion";
+import { formatCount } from "@/lib/count";
 
 const STATUS_COLOR: Record<string, string> = {
   connected: "text-green-400",
@@ -13,7 +14,8 @@ const STATUS_COLOR: Record<string, string> = {
 // the literal class `undefined` and the row rendered in the default foreground —
 // indistinguishable from a healthy row at a glance. Unknown reads as
 // disconnected, the restrictive arm.
-const statusColor = (status: string) => STATUS_COLOR[status] ?? STATUS_COLOR.disconnected;
+const statusColor = (status: string) =>
+  Object.hasOwn(STATUS_COLOR, status) ? STATUS_COLOR[status] : STATUS_COLOR.disconnected;
 
 export default function IntegrationsPage() {
   const { data, isLoading, isError } = useListIntegrations();
@@ -86,7 +88,7 @@ export default function IntegrationsPage() {
               <span className="font-semibold text-foreground truncate pr-2">{i.vendor}</span>
               <span className="text-muted-foreground truncate pr-2">{i.product}</span>
               <span className="text-muted-foreground/70 truncate pr-2">{i.category}</span>
-              <span className="text-right text-muted-foreground">{i.signalsIngested24h.toLocaleString()}</span>
+              <span className="text-right text-muted-foreground">{formatCount(i.signalsIngested24h)}</span>
               <span className="text-right text-muted-foreground">{i.latencyMs > 0 ? `${i.latencyMs}ms` : "–"}</span>
               <span className={`text-right font-semibold ${statusColor(i.status)}`}>{i.status.replace("-", " ").toUpperCase()}</span>
             </div>

@@ -1,5 +1,6 @@
 import type { Role } from "@workspace/signalgrid-core";
 import type { ClaimMapping } from "./claims";
+import { MAX_CLOCK_TOLERANCE_SEC } from "./jwt";
 
 /**
  * Enterprise (OIDC) auth is GATED OFF by default. It turns on only when the
@@ -120,8 +121,24 @@ export function loadEnterpriseAuthConfig(env: NodeJS.ProcessEnv = process.env): 
   // unset on the host injects "" here, and Number("") is 0 — a silent zero
   // tolerance rejects valid tokens for ordinary clock skew.
   const toleranceTrimmed = env.OIDC_CLOCK_TOLERANCE_SEC?.trim();
-  const toleranceRaw = toleranceTrimmed ? Number(toleranceTrimmed) : NaN;
-  const clockToleranceSec = Number.isFinite(toleranceRaw) && toleranceRaw >= 0 ? Math.floor(toleranceRaw) : 60;
+  const toleranceRaw = toleranceTrimmed ? Number(toleranceTrimmed) : 60;
+  // A value that is SET but not a non-negative finite number ("abc", "-5",
+  // "Infinity") is a misconfiguration, never the default (issue #227, owner
+  // approval 2026-12-13): silently substituting 60 left the operator believing
+  // their setting was in force. Refuse it, like an over-cap value.
+  if (!Number.isFinite(toleranceRaw) || toleranceRaw < 0) {
+    return {
+      status: "invalid",
+      reason: "OIDC_CLOCK_TOLERANCE_SEC must be a non-negative number of seconds, or blank for the default of 60.",
+    };
+  }
+  const clockToleranceSec = Math.floor(toleranceRaw);
+  if (clockToleranceSec > MAX_CLOCK_TOLERANCE_SEC) {
+    return {
+      status: "invalid",
+      reason: `OIDC_CLOCK_TOLERANCE_SEC must be at most ${MAX_CLOCK_TOLERANCE_SEC} seconds (got ${clockToleranceSec}); it allows for clock skew, it does not extend a token's lifetime.`,
+    };
+  }
 
   return {
     status: "enabled",

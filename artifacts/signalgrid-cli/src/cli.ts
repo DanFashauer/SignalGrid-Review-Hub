@@ -1,0 +1,345 @@
+/**
+ * `signalgrid` — an agent-native command line over SignalGrid's own /v1 API
+ * (DR-040; the CLI-Anything method as adapted by `.claude/skills/cli-anything/SKILL.md`).
+ *
+ * Reads and verifies recorded answers from the loopback /v1 API. Each successful
+ * read has a human view and a machine-readable JSON view. Write commands are
+ * reserved for #212.
+ */
+import { parseArgs } from "node:util";
+import { call, CliError, confirmTenant, displayValue, EXIT, isObj, isSafeId, readConfig, safeId, type Config } from "./client.js";
+
+interface CommandSpec {
+  usage: string;
+  summary: string;
+  /** The /v1 requests it will make. A non-GET entry is a write. */
+  requests: string[];
+  writes: boolean;
+}
+
+/** Drives `--help`, so the help text and the command table cannot drift apart. */
+export const COMMANDS: Record<string, CommandSpec> = {
+  decide: {
+    usage: "signalgrid decide --identity <ref> --device <ref> --workflow <key> [--allow-write [--idempotency-key <key>]] [--json]",
+    summary:
+      "Ask /v1 for a decision. WRITES (a decision record and an audit event), so without --allow-write it prints the request it would send and exits 4.",
+    requests: ["GET /v1/context", "POST /v1/decisions/evaluate", "GET /v1/decisions/:id/evidence", "GET /v1/decisions/:id"],
+    writes: true,
+  },
+  explain: {
+    usage: "signalgrid explain <decisionId> [--json]",
+    summary:
+      "Show a recorded decision: outcome, reason codes, matched rules, the server's explanation, and whether its evidence snapshot verifies.",
+    requests: ["GET /v1/context", "GET /v1/decisions/:id", "GET /v1/decisions/:id/evidence"],
+    writes: false,
+  },
+  signals: {
+    usage: "signalgrid signals <decisionId> [--json]",
+    summary: "List the normalized signals a decision's evidence snapshot used, with freshness and source reference.",
+    requests: ["GET /v1/context", "GET /v1/decisions/:id", "GET /v1/decisions/:id/evidence"],
+    writes: false,
+  },
+  audit: {
+    usage: "signalgrid audit [--limit <n>] [--json]",
+    summary:
+      "Show the tenant's audit events (newest last; --limit keeps the newest n) and the ledger's chain verdict. A broken or inconclusive chain exits 1.",
+    requests: ["GET /v1/context", "GET /v1/audit"],
+    writes: false,
+  },
+  connectors: {
+    usage: "signalgrid connectors [runs <connectorId> | sync <connectorId> [--allow-write [--idempotency-key <key>]]] [--json]",
+    summary:
+      "List the tenant's connectors, or one connector's sync runs. `sync` starts a sync run (a WRITE) and needs --allow-write.",
+    requests: ["GET /v1/context", "GET /v1/connectors", "GET /v1/connectors/:id/sync-runs", "POST /v1/connectors/:id/sync"],
+    writes: true,
+  },
+};
+
+export function help(): string {
+  return [
+    "signalgrid — the SignalGrid /v1 control plane from the command line (read-only by default)",
+    "",
+    ...Object.values(COMMANDS).map((c) => `  ${c.usage}\n      ${c.summary}`),
+    "",
+    "Environment: SIGNALGRID_BASE_URL, SIGNALGRID_TENANT, SIGNALGRID_TOKEN (required).",
+    `Exit: ${EXIT.ok} ok · ${EXIT.refused} refused · ${EXIT.usage} usage · ${EXIT.unreachable} unreachable · ${EXIT.writeNotAllowed} write not allowed`,
+  ].join("\n");
+}
+
+type Row = Record<string, unknown>;
+
+interface ReadOutput {
+  json: Row;
+  human: string;
+  exit?: number;
+}
+
+function invalidOperands(command: string): CliError {
+  return new CliError("usage", `Invalid operands. Usage: ${COMMANDS[command]!.usage}`, EXIT.usage);
+}
+
+function malformed(message: string): CliError {
+  return new CliError("malformed_answer", message, EXIT.refused);
+}
+
+function table(headers: string[], rows: string[][]): string {
+  const widths = headers.map((header, index) =>
+    rows.reduce((width, row) => Math.max(width, row[index]?.length ?? 0), header.length));
+  return [headers, widths.map((width) => "-".repeat(width)), ...rows]
+    .map((cells) => cells.map((cell, index) => cell.padEnd(widths[index]!)).join("  ").trimEnd())
+    .join("\n");
+}
+
+const OUTCOMES = new Set(["allow", "step_up", "restrict", "deny"]);
+
+function stepUpLabel(answer: unknown, decision: Row, id: string, tenant: string): string {
+  if (answer === null || answer === undefined) {
+    return decision["outcome"] === "step_up" ? "unanswered" : "none";
+  }
+  if (!isObj(answer) || decision["outcome"] !== "step_up" || !isSafeId(answer["id"]) ||
+      typeof decision["identityId"] !== "string" || !decision["identityId"] || answer["identityId"] !== decision["identityId"] ||
+      answer["decisionId"] !== id || answer["tenantId"] !== tenant || answer["method"] !== "webauthn" ||
+      typeof answer["answeredAt"] !== "string" || !Number.isFinite(Date.parse(answer["answeredAt"])) ||
+      typeof answer["credentialReference"] !== "string" || !answer["credentialReference"]) {
+    throw malformed(`The step-up answer does not belong to the recorded challenge for ${id}.`);
+  }
+  return `answered by webauthn at ${displayValue(answer["answeredAt"])}`;
+}
+
+async function decisionRead(cfg: Config, command: "explain" | "signals", id: string): Promise<ReadOutput> {
+  const tenant = await confirmTenant(cfg);
+  const path = `/v1/decisions/${encodeURIComponent(id)}` as const;
+  const { decision, stepUp } = await call(cfg, path);
+  if (!isObj(decision) || decision["tenantId"] !== tenant || (decision["id"] ?? decision["decisionId"]) !== id ||
+      typeof decision["outcome"] !== "string" || !OUTCOMES.has(decision["outcome"])) {
+    throw malformed(`GET ${path} did not return the requested decision for the confirmed tenant.`);
+  }
+  const { evidence, verified } = await call(cfg, `${path}/evidence`);
+  if (!isObj(evidence) || !isSafeId(decision["evidenceSnapshotId"]) ||
+      evidence["id"] !== decision["evidenceSnapshotId"] || evidence["decisionId"] !== id || evidence["tenantId"] !== tenant) {
+    throw malformed(`GET ${path}/evidence did not return the snapshot bound to the decision.`);
+  }
+  const signals = evidence["signalsUsed"];
+  if (!Array.isArray(signals) || !signals.every((signal) => isObj(signal) && signal["tenantId"] === tenant)) {
+    throw malformed("The snapshot did not contain a signal list bound to the confirmed tenant.");
+  }
+  if (verified !== true) throw new CliError("evidence_unverified", `Evidence verification failed for ${id}.`, EXIT.refused);
+
+  const json = { ok: true, command, tenant, evidenceVerified: true };
+  if (command === "signals") {
+    const columns = ["category", "subjectType", "value", "freshness", "observedAt", "sourceReference"];
+    return {
+      json: { ...json, decisionId: id, signals },
+      human: `${signals.length} signals for ${id}\n${table(columns, signals.map((signal: Row) => columns.map((key) => displayValue(signal[key]))))}`,
+    };
+  }
+  const rules = Array.isArray(decision["matchedRules"]) ? decision["matchedRules"].filter(isObj) : [];
+  const reasonCodes = Array.isArray(decision["reasonCodes"]) ? decision["reasonCodes"].map(displayValue).join(", ") : "unknown";
+  const stepUpState = stepUpLabel(stepUp, decision, id, tenant);
+  return {
+    json: { ...json, decision, stepUp: stepUp ?? null },
+    human: [
+      `decision    ${id}`,
+      `outcome     ${decision["outcome"]}`,
+      `reasons     ${reasonCodes}`,
+      `policy      ${displayValue(decision["policyVersionId"])}`,
+      `explanation ${displayValue(decision["explanation"])}`,
+      `step-up     ${stepUpState}`,
+      `evidence    digest verifies (${signals.length} signals)`,
+      "",
+      table(["rule", "reason", "outcome", "severity"],
+        rules.map((rule) => ["ruleId", "reasonCode", "outcome", "severity"].map((key) => displayValue(rule[key])))),
+    ].join("\n"),
+  };
+}
+
+const CONNECTOR_KINDS = new Set(["microsoft-entra-intune", "dockbridge-custody", "wfm-shift"]);
+const CONNECTOR_MODES = new Set(["fixture", "live"]);
+const CONNECTOR_STATUSES = new Set(["healthy", "degraded", "never_synced"]);
+const SYNC_STATUSES = new Set(["success", "partial", "failed"]);
+
+function inVocabulary(value: unknown, vocabulary: Set<string>): boolean {
+  return typeof value === "string" && vocabulary.has(value);
+}
+
+async function connectors(cfg: Config, id: string | undefined): Promise<ReadOutput> {
+  const tenant = await confirmTenant(cfg);
+  if (id !== undefined) {
+    const { syncRuns } = await call(cfg, `/v1/connectors/${encodeURIComponent(id)}/sync-runs`);
+    if (!Array.isArray(syncRuns) || !syncRuns.every((run) => isObj(run) && isSafeId(run["id"]) &&
+          run["connectorId"] === id && run["tenantId"] === tenant && inVocabulary(run["status"], SYNC_STATUSES))) {
+      throw malformed(`The API did not return a valid sync-run list for connector ${id} and the confirmed tenant.`);
+    }
+    const columns = ["id", "status", "startedAt", "recordsProcessed", "signalsNormalized"];
+    return {
+      json: { ok: true, command: "connectors runs", tenant, connectorId: id, syncRuns },
+      human: table(columns, syncRuns.map((run: Row) => columns.map((key) => displayValue(run[key])))),
+    };
+  }
+  const { connectors: list } = await call(cfg, "/v1/connectors");
+  if (!Array.isArray(list) || !list.every((connector) => isObj(connector) && isSafeId(connector["id"]) &&
+        connector["tenantId"] === tenant && inVocabulary(connector["kind"], CONNECTOR_KINDS) &&
+        inVocabulary(connector["mode"], CONNECTOR_MODES) && inVocabulary(connector["status"], CONNECTOR_STATUSES))) {
+    throw malformed("The API did not return a valid connector list for the confirmed tenant.");
+  }
+  const columns = ["id", "kind", "mode", "status", "lastSyncAt"];
+  return {
+    json: { ok: true, command: "connectors", tenant, connectors: list },
+    human: table(columns, list.map((connector: Row) => columns.map((key) => displayValue(connector[key])))),
+  };
+}
+
+const AUDIT_PAGE_SIZE = 1000;
+const AUDIT_MAX_PAGES = 100;
+
+function auditVerdict(chain: Row, source: "memory" | "durable", received: number): string | undefined {
+  if (typeof chain["ok"] === "boolean" && typeof chain["valid"] === "boolean" && chain["ok"] !== chain["valid"]) {
+    return "contradictory verdict";
+  }
+  if (source === "memory") {
+    if (chain["valid"] === false) return `broken at sequence ${displayValue(chain["brokenAtSeq"])}`;
+    if (chain["valid"] !== true || chain["length"] !== received) return "verdict does not cover the returned events";
+    return undefined;
+  }
+  if (chain["ok"] === false) return `broken at index ${displayValue(chain["brokenAtIndex"])}`;
+  if (chain["truncated"] === true) return "inconclusive because the verifier stopped at its read limit";
+  const count = chain["count"];
+  const head = chain["headHash"];
+  if (chain["ok"] !== true || chain["truncated"] !== false || chain["scope"] !== "global-ledger" ||
+      typeof count !== "number" || !Number.isSafeInteger(count) || count < received ||
+      typeof head !== "string" || (count > 0 && !head)) {
+    return "verdict does not identify a complete ledger covering the returned events";
+  }
+  return undefined;
+}
+
+async function audit(cfg: Config, limit: number | undefined): Promise<ReadOutput> {
+  const tenant = await confirmTenant(cfg);
+  const seen = new Set<string>();
+  let shown: Row[] = [];
+  let received = 0;
+  let firstChain: Row | undefined;
+  let firstSource: unknown;
+  for (let page = 0; page < AUDIT_MAX_PAGES; page++) {
+    const offset = page * AUDIT_PAGE_SIZE;
+    const { events, chain, source, offset: returnedOffset, limit: returnedLimit } =
+      await call(cfg, `/v1/audit?limit=${AUDIT_PAGE_SIZE}&offset=${offset}`);
+    if (!Array.isArray(events) || !events.every((event) => isObj(event) && event["tenantId"] === tenant) ||
+        !isObj(chain) || (source !== "memory" && source !== "durable")) {
+      throw malformed("GET /v1/audit did not return a tenant-bound event list and chain verdict.");
+    }
+    if (firstChain && (firstSource !== source || JSON.stringify(firstChain) !== JSON.stringify(chain))) {
+      throw malformed("The audit backend or chain changed during pagination.");
+    }
+    firstSource = source;
+    firstChain = chain;
+    if (source === "durable") {
+      if (returnedOffset !== offset || returnedLimit !== AUDIT_PAGE_SIZE || events.length > AUDIT_PAGE_SIZE) {
+        throw malformed("The durable ledger returned a different audit page than requested.");
+      }
+      for (const event of events) {
+        const id: unknown = event.id;
+        if (!isSafeId(id) || seen.has(id)) throw malformed("The durable ledger returned an invalid or repeated event id.");
+        seen.add(id);
+      }
+    }
+    received += events.length;
+    shown.push(...events);
+    if (limit !== undefined) shown = shown.slice(-limit);
+    const problem = auditVerdict(chain, source, received);
+    if (problem || source === "memory" || events.length < AUDIT_PAGE_SIZE) {
+      const retained = source === "memory" && chain["truncated"] === true ? " (retained window only)" : "";
+      const rows = shown.map((event) => [event["seq"] ?? event["id"], event["recordedAt"] ?? event["ts"],
+        event["type"] ?? event["eventType"], event["actor"], event["subject"] ?? event["target"]].map(displayValue));
+      return {
+        exit: problem ? EXIT.refused : EXIT.ok,
+        json: { ok: problem === undefined, command: "audit", tenant, source, chain, events: shown },
+        human: [`chain ${problem ?? `valid${retained}`} · source ${source} · showing ${shown.length}`,
+          table(["event", "at", "type", "actor", "subject"], rows)].join("\n"),
+      };
+    }
+  }
+  throw new CliError("too_large", "The final audit page is beyond the CLI's read limit.", EXIT.refused);
+}
+
+export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ stdout: string; stderr: string; exit: number }> {
+  // `pnpm run start -- <command>` forwards the `--` itself, and parseArgs would read every
+  // flag after it as a positional (silently dropping --json). No command begins with `--`,
+  // so one leading `--` is only ever that separator.
+  if (argv[0] === "--") argv = argv.slice(1);
+  let json = argv.includes("--json");
+  try {
+    const { values, positionals } = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      strict: true,
+      options: {
+        json: { type: "boolean" },
+        "allow-write": { type: "boolean" },
+        identity: { type: "string" },
+        device: { type: "string" },
+        workflow: { type: "string" },
+        limit: { type: "string" },
+        "idempotency-key": { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+    });
+    json = values.json === true;
+    const [command, ...args] = positionals;
+    if (values.help || !command) {
+      if (!values.help) throw new CliError("usage", `no command given. ${help()}`, EXIT.usage);
+      if (json) {
+        const commands = Object.entries(COMMANDS).map(([name, c]) => ({ name, usage: c.usage, summary: c.summary, writes: c.writes, requests: c.requests }));
+        return { stdout: `${JSON.stringify({ ok: true, command: "help", commands, exit: EXIT }, null, 2)}\n`, stderr: "", exit: EXIT.ok };
+      }
+      return { stdout: `${help()}\n`, stderr: "", exit: EXIT.ok };
+    }
+    // An own-property check: `in` would accept inherited keys such as "constructor".
+    if (!Object.hasOwn(COMMANDS, command)) throw new CliError("usage", `unknown command "${command}". Run signalgrid --help.`, EXIT.usage);
+    if (command === "decide" || (command === "connectors" && args[0] === "sync")) {
+      throw new CliError("not_built", `"${command}" writes are scheduled in #212; nothing was sent.`, EXIT.usage);
+    }
+    const flags = Object.keys(values).filter((key) => key !== "json" && !(command === "audit" && key === "limit"));
+    if (flags.length) {
+      throw new CliError("usage", `${command} does not accept ${flags.map((key) => `--${key}`).join(", ")}.`, EXIT.usage);
+    }
+    let result: ReadOutput;
+    switch (command) {
+      case "explain":
+      case "signals": {
+        if (args.length > 1) throw invalidOperands(command);
+        const id = safeId(args[0], command);
+        result = await decisionRead(readConfig(env), command, id);
+        break;
+      }
+      case "audit": {
+        if (args.length) throw invalidOperands(command);
+        const rawLimit = values.limit;
+        const limit = rawLimit === undefined ? undefined : Number(rawLimit);
+        if (rawLimit !== undefined && (!/^[0-9]+$/.test(rawLimit) || !Number.isSafeInteger(limit) || limit! < 1)) {
+          throw new CliError("usage", "--limit must be a positive integer.", EXIT.usage);
+        }
+        result = await audit(readConfig(env), limit);
+        break;
+      }
+      default: {
+        if (args.length && (args.length !== 2 || args[0] !== "runs")) throw invalidOperands(command);
+        const id = args.length ? safeId(args[1], "connectors runs") : undefined;
+        result = await connectors(readConfig(env), id);
+      }
+    }
+    return { stdout: `${json ? JSON.stringify(result.json, null, 2) : result.human}\n`, stderr: "", exit: result.exit ?? EXIT.ok };
+  } catch (err) {
+    // An argument-parser error is a usage error; anything else unexpected is still a
+    // non-zero exit, but labelled as what it is rather than as the operator's mistake.
+    const parseError = String((err as { code?: unknown }).code ?? "").startsWith("ERR_PARSE_ARGS");
+    const e = err instanceof CliError
+      ? err
+      : parseError
+        ? new CliError("usage", (err as Error).message, EXIT.usage)
+        : new CliError("unexpected", `unexpected error (${(err as Error).name}); nothing is reported.`, EXIT.refused);
+    return json
+      ? { stdout: `${JSON.stringify({ ok: false, error: { code: e.code, message: e.message, exit: e.exit, ...e.extra } }, null, 2)}\n`, stderr: "", exit: e.exit }
+      : { stdout: "", stderr: `signalgrid: ${e.message}\n`, exit: e.exit };
+  }
+}

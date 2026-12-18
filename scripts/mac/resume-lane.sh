@@ -133,17 +133,16 @@ else
   warn "no container engine — live fleet/wazuh lanes unavailable (proofs and sim are unaffected)"
 fi
 
-# ── 4. gh auth (the one blocker that has bitten this lane before) ────────────
-say "GitHub auth"
-if command -v gh >/dev/null 2>&1; then
-  if gh auth status >/dev/null 2>&1; then
-    ok "gh reports an authenticated account (push rights are proven by the first push, not by this check)"
-  else
-    warn "gh NOT authenticated. Run:  gh auth login   (this blocked local commits from delivering once already)"
-  fi
-else
-  warn "gh CLI not installed — 'brew install gh' then 'gh auth login' so lane mail and results can push"
-fi
+# ── 4. GitLab SSH reachability (the one blocker that has bitten this lane before) ──
+say "GitLab SSH"
+# Exit 0 = GitLab greeted an authenticated user; 1 = key refused; 2 = could not be verified.
+# Only 0 says ok. An unverified result is reported as exactly that, never as ok.
+GL_VERDICT="$(bash "$REPO_ROOT/scripts/mac/gitlab-ssh-check.sh")"; GL_RC=$?
+case "$GL_RC" in
+  0) ok "gitlab.com accepted this machine's SSH key (${GL_VERDICT#ok: }); push rights are proven by the first push, not by this check" ;;
+  1) warn "gitlab.com REFUSED this machine's SSH key (${GL_VERDICT#denied: }). Add the key under GitLab → Preferences → SSH Keys (this blocked local commits from delivering once already)" ;;
+  *) echo "   NOT VERIFIED: ${GL_VERDICT#unverified: } — GitLab SSH reachability could not be checked from here (offline, DNS, timeout or no ssh). This is not an ok." ;;
+esac
 
 # ── 5. what the other lane needs you to know ─────────────────────────────────
 say "lane mail (cloud ↔ mac)"

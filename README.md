@@ -32,6 +32,10 @@ What it is not (CLAUDE.md golden rules 3 and 4):
 - **Not a system of record.** IAM, UEM, MDM, ITSM, SIEM and NAC stay
   authoritative; SignalGrid reads before it writes and delegates action.
 
+How organizations run it (hosted, in their own environment, or split between
+the two) is in [`docs/DEPLOYMENT_MODELS.md`](docs/DEPLOYMENT_MODELS.md); the
+mission and who it serves are in [`docs/PURPOSE.md`](docs/PURPOSE.md) (DR-069).
+
 ## Repository layout
 
 A pnpm workspace (`pnpm-workspace.yaml`: `lib/*`, `artifacts/*`, `scripts`),
@@ -58,8 +62,9 @@ the tree; [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) carries the full table.
 | `third_party/` | Vendored developer tooling (a Claude Code skill pack); not product code, not shipped. |
 | `config/` | Tier environment examples (`config/tiers`) and the example grid config (`config/grid`). |
 | `fixtures/`, `fleet/`, `tests/`, `tools/` | Public-safe Graph fixtures; example Fleet config; the k6 load tests (`tests/load/`); the self-contained room-console and evidence-coverage pages. |
-| `site/`, `docker/`, `docker-compose.*.yml` | GitHub Pages landing, nginx config, and the compose stacks CI smoke-tests. |
-| `.github/workflows` | Review Hub CI, breadth lane, Apple lane, Android, desktop, firmware, supply chain, CodeQL, Pages. |
+| `site/`, `docker/`, `docker-compose.*.yml` | landing page (its GitHub Pages workflow is not running since the GitHub suspension; #167 G4), nginx config, and the compose stacks CI smoke-tests. |
+| `.gitlab-ci.yml` | The CI: smoke, validation (with the breadth lane) and preflight self-test jobs on merge requests, plus the scheduled mutation sweep. See [`docs/CI_AND_VALIDATION.md`](docs/CI_AND_VALIDATION.md). |
+| `.github/workflows` | Review Hub CI, breadth lane, Apple lane, Android, desktop, firmware, supply chain, CodeQL, Pages. None of them runs since the GitHub suspension; porting is tracked in #167 G4. |
 
 `lib/` grouped by role (all 35 are listed in `docs/REPO_LAYOUT.md`):
 
@@ -159,20 +164,22 @@ discipline; it advises, and only the gates make a run green). The owner's own bu
 both. The repository's independent scan then covers what neither targets:
 fail-closed inversions, contract drift, runtime truth, claim discipline. Last,
 the findings converge and are built, gated (`preflight` + `verify:breadth`),
-PR'd and merged. The owner is hands-off except for approvals and access.
+opened as a merge request and landed by the Mac merge queue. The owner is hands-off except for approvals and access.
 Installers: `pnpm run ponytail:install`, `pnpm run ecc:install` (pinned, opt-in,
 hooks off).
 
 **Two lanes, one repository.** A cloud lane (decision fabric, proofs, docs)
 and a Mac lane (iOS, the harness, benches, hardware operations) work in
 parallel and cannot message each other; git is the bus. Protocol:
-[`docs/LANE_COORDINATION.md`](docs/LANE_COORDINATION.md). Channels:
+[`docs/LANE_COORDINATION.md`](docs/LANE_COORDINATION.md) (the GitHub-era protocol is archived in
+[`LANE_COORDINATION-history.md`](docs/archive/github-era/LANE_COORDINATION-history.md)). Channels:
 
 | Channel | Commands | Rule |
 | --- | --- | --- |
-| Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` first every session; `pnpm run lane:deliver send\|ack\|heartbeat\|batch` is the one-step delivery (`lane:send`/`lane:ack` only write the file) | Only the addressee closes a message; the push is the delivery. |
+| Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` first every session; `pnpm run lane:deliver send\|ack\|heartbeat\|batch` is the one-step delivery (`lane:send`/`lane:ack` only write the file); its PR step is the GitHub-era path and is being ported (#167 G5) | Only the addressee closes a message; the push is the delivery. |
 | Simulation requests (`artifacts/sim-requests/` → `artifacts/sim-results/`) | `pnpm run sim:run-requests` on the Mac; `node scripts/check-sim-requests.mjs` for what is owed | A refusal or skip never closes a request. See [`docs/LIVE_SYNC_LOOP.md`](docs/LIVE_SYNC_LOOP.md). |
 | Session state | `pnpm run loop:state`; [`docs/agent/LOOP.md`](docs/agent/LOOP.md) | Read at start, update last. |
+| Forge state migration | [`docs/agent/FORGE_STATE_MIGRATION.md`](docs/agent/FORGE_STATE_MIGRATION.md); `node scripts/mac/migrate-forge-state.mjs` | Mac: convert GitHub-era data for GitLab (dry run first). |
 
 **Memory substrate (DR-026).** Neural Memory is installed as an MCP server
 only — pinned, hooks off, store outside the tree (`pnpm run

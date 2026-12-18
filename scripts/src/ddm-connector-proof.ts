@@ -45,6 +45,27 @@ let passed = 0;
 const failures: string[] = [];
 const check = (name: string, ok: boolean) => { ok ? (passed += 1) : failures.push(name); };
 
+// Use the same clock contract as the other read-only posture normalizers.
+const timestampDevice: DdmDeviceReport = {
+  deviceRef: "clock-contract", platform: "macOS", enrolled: true, health: "healthy",
+  binaryControl: "enforced", privacy: "declared", osMajor: 27,
+  updateEnforcement: "declarative", enrollmentType: "supervised",
+  lastCheckInAt: "2026-03-02T10:00:00Z",
+};
+const clockReference = "2026-03-02T12:00:00Z";
+for (const seenAt of ["2026-03-02T10:00:00", "2026-03-02", "2026-02-30T10:00:00Z"]) {
+  const result = normalizeDdmReport({ ...timestampDevice, lastCheckInAt: seenAt }, clockReference);
+  check(`unreadable sighting ${seenAt} is unknown`, result.postureFreshness === "unknown");
+  check(`unreadable sighting ${seenAt} raises assurance`, result.assurance === "raise_step_up");
+}
+for (const seenAt of ["2026-03-02T10:00:00Z", "2026-03-02T12:00:00+02:00"]) {
+  const result = normalizeDdmReport({ ...timestampDevice, lastCheckInAt: seenAt }, clockReference);
+  check(`zoned sighting ${seenAt} remains fresh`, result.postureFreshness === "fresh");
+  check(`zoned sighting ${seenAt} preserves ordinary assurance`, result.assurance === "standard");
+}
+check("an offset-less reference does not establish freshness",
+  normalizeDdmReport(timestampDevice, "2026-03-02T12:00:00").postureFreshness === "unknown");
+
 const signals = normalizeDdmReports(DEMO_DDM_REPORTS, DDM_OBSERVED_AT);
 const byRef = (ref: string) => signals.find((s) => s.deviceRef === ref)!;
 

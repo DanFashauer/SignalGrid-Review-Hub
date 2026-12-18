@@ -35,3 +35,13 @@ test('ordinary spaces and Unicode letters stay valid scopes',()=>{
  const t=c1Task(s+'/näme');
  assert.deepEqual(selectEligible([t],s),[t]);
 });
+test('whitespace-only task id is rejected (#40)',()=>{
+ for(const id of [' ','\t','  \n'])assert.throws(()=>selectEligible([{id,status:'queued',priority:1,scope,dependencies:[]}],scope),TypeError);
+});
+test('whitespace-only dependency id is rejected (#40)',()=>{
+ for(const d of [' ','\t'])assert.throws(()=>selectEligible([{id:'a',status:'queued',priority:1,scope,dependencies:[d]}],scope),TypeError);
+});
+test('sparse dependency list is rejected (#41)',()=>{
+ const sparse=new Array(2);sparse[1]='a';
+ for(const dependencies of [new Array(1),sparse,[,]])assert.throws(()=>selectEligible([{id:'b',status:'queued',priority:1,scope,dependencies}],scope),TypeError);
+});

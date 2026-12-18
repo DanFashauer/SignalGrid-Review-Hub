@@ -252,6 +252,21 @@ export function assertBindingsComplete(surfaces) {
   }
 }
 
+// Why the scenario spawn failed, from its stderr (#416). Node prints its version banner LAST, so
+// the last line names nothing; take the first error line instead. Node's echo of the throwing
+// source line, the caret under it and stack frames are skipped, so a module-resolution failure
+// reads "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'tsx' ...", not the banner or the echo.
+// No figure, threshold or verdict depends on this text; the derivation still throws Broken.
+export function scenarioFailureReason(stderr) {
+  const text = typeof stderr === "string" ? stderr : "";
+  const lines = text.split("\n").map((l) => l.trim()).filter((l) =>
+    l && !/^Node\.js v\d/.test(l) && !/^at\s/.test(l) && !/^\^+$/.test(l) && !/^throw\b/.test(l));
+  const reason = lines.find((l) => /Error|Cannot find|ERR_/.test(l)) ?? lines.at(-1) ?? "no output";
+  return /ERR_MODULE_NOT_FOUND|Cannot find package 'tsx'/.test(text)
+    ? `${reason}: workspace dependencies are not installed; run pnpm install`
+    : reason;
+}
+
 async function derive() {
   // (a)
   if (!existsSync(join(repo, GT))) throw new Broken(`${GT} missing`);
@@ -300,7 +315,7 @@ async function derive() {
   // sandboxed Claude session cannot bind (EPERM listen), so the gate read BROKEN in every such
   // session while the same TypeScript ran fine through the loader hook (self-evaluation 2026-09-12).
   const sc = spawnSync(process.execPath, ["--import", "tsx", "src/readiness-scenarios.ts"], { cwd: join(repo, "scripts"), encoding: "utf8" });
-  if (sc.status !== 0) throw new Broken(`simulator scenarios could not be run: ${(sc.stderr || "").trim().split("\n").pop()}`);
+  if (sc.status !== 0) throw new Broken(`simulator scenarios could not be run: ${scenarioFailureReason(sc.stderr)}`);
   const scen = JSON.parse(sc.stdout.trim().split("\n").pop());
   if (!(scen.declared > 0)) throw new Broken("the engine declares zero scenarios");
   // (c) live operations
@@ -421,6 +436,14 @@ function selfTest() {
   checks.push(["live: only PASSED counts — 1 of 3 proven, refused is not proven", lv.proven === 1 && lv.pct === 33 && lv.missing.join() === "live-b,live-c"]);
   checks.push(["headline is the LOWEST dimension, never an average", headline([100, 79, 100]) === 79]);
   checks.push(["verdict: 79 closes outreach; 80 opens at the floor; 93 meets target", /CLOSED/.test(verdict(79)) && /OPEN at the floor/.test(verdict(80)) && /meets/.test(verdict(93))]);
+  // #416: a scenario spawn that dies on module resolution must name the real cause. Node puts
+  // its version banner LAST, so the reason used to be just "Node.js v22.23.5" (LESSONS L25).
+  const BANNER = "Node.js v22.23.5";
+  const noTsx = scenarioFailureReason(`node:internal/modules/esm/resolve:873\n  throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);\n        ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find package 'tsx' imported from /repo/scripts/\n    at packageResolve (node:internal/modules/esm/resolve:873:9) {\n  code: 'ERR_MODULE_NOT_FOUND'\n}\n\n${BANNER}\n`);
+  checks.push(["scenario failure: a missing tsx names ERR_MODULE_NOT_FOUND and 'run pnpm install', never the Node banner", noTsx.includes("ERR_MODULE_NOT_FOUND") && noTsx.includes("Cannot find package 'tsx'") && noTsx.includes("pnpm install") && noTsx !== BANNER]);
+  const typeErr = scenarioFailureReason(`/repo/scripts/src/readiness-scenarios.ts:12\nTypeError: x is not a function\n    at main (/repo/scripts/src/readiness-scenarios.ts:12:3)\n\n${BANNER}\n`);
+  checks.push(["scenario failure: a plain TypeError is named, with no pnpm install hint", typeErr.includes("TypeError") && !typeErr.includes("pnpm install")]);
+  checks.push(["scenario failure: empty or absent stderr reads 'no output', never an empty reason", scenarioFailureReason("") === "no output" && scenarioFailureReason(undefined) === "no output" && scenarioFailureReason("  \n") === "no output"]);
   const failed = checks.filter(([, ok]) => !ok);
   for (const [n, ok] of checks) console.log(`  ${ok ? "ok" : "FAIL"} — self-test: ${n}`);
   console.log(`\nself-test ${failed.length ? "FAILED" : "passed"} (${checks.length - failed.length}/${checks.length})`);

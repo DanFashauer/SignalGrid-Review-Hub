@@ -50,11 +50,10 @@
 // ways, the CORE_ONLY_CATEGORIES pattern; an undeclared field difference fails.
 //
 // SCOPE OF THE "DECLARED" SET (section 4). The core's reason codes are read from
-// the SHARED_DEVICE_RULES_V1 array only — the ACTIVE shared-device policy. Draft
-// rule sets in the same file (SHARED_DEVICE_RULES_V2 and any successor) are OUT
-// OF SCOPE: their `*_STRICT` codes are a versioned draft nothing seeds by
-// default, and counting them would let the demo mock emit a draft-only code and
-// pass. If a draft is promoted, point CORE_RULES_ARRAY at the array that ships.
+// SHARED_DEVICE_RULES_V3 and its explicit V1 inheritance — the ACTIVE shared-device
+// policy. The separate strict V2 draft remains OUT OF SCOPE: counting its
+// `*_STRICT` codes would let the demo mock emit a draft-only code and pass.
+// If another version is promoted, point CORE_RULES_ARRAY at the array that ships.
 //
 //   node scripts/check-decision-port-parity.mjs
 //   node scripts/check-decision-port-parity.mjs --self-test   # self-tests ONLY
@@ -574,12 +573,10 @@ const MOCK_MODELS_PATH = "native/ios/SignalGridMobile/SignalGridMobileCore/Sourc
 // resolution.ts and remediation.ts merely key off them, and v1-openapi.yaml only
 // documents them, so neither is the definition.
 const CORE_RULES_PATH = "lib/signalgrid-core/src/policy.ts";
-// …and it defines them TWICE: once in the active shared-device policy and again
-// in the strict v2 DRAFT, which re-issues five rules under `*_STRICT` codes. The
-// declared set is scoped to the active array so a draft-only code cannot be used
-// to justify a mock emission. Point this at whichever array ships if v2 is
-// promoted; the scoping, not the name, is the rule.
-const CORE_RULES_ARRAY = "SHARED_DEVICE_RULES_V1";
+// The active V3 array inherits V1 and adds badge assurance. The separate strict V2
+// draft re-issues five rules under `*_STRICT` codes; those remain out of scope.
+// The declared set follows only the active array's explicit named spreads.
+const CORE_RULES_ARRAY = "SHARED_DEVICE_RULES_V3";
 
 /** The body of `verdict(for:)` — everything up to the first dedented `}`. */
 function verdictBody(src) {
@@ -613,17 +610,31 @@ function swiftRawValues(src, name) {
 }
 
 /**
- * The text of `export const NAME: PolicyRuleSpec[] = [ … ];`, or null.
+ * The text of `export const NAME: PolicyRuleSpec[] = [ … ];` plus its explicit
+ * named-array inheritance, or null. Unresolved/cyclic spreads fail closed.
  *
  * The array is bounded by its own closing `];` at column 0 — nested arrays inside
  * a rule spec are indented, so the first line-initial `];` after the declaration
  * is the end of the array and nothing else.
  */
-function ruleArraySlice(src, name) {
+function ruleArraySlice(src, name, ancestors = new Set()) {
+  if (ancestors.has(name)) return null;
   const decl = new RegExp(`export const ${name}\\s*:[^=]*=\\s*\\[`).exec(src);
   if (!decl) return null;
   const end = src.indexOf("\n];", decl.index);
-  return end < 0 ? null : src.slice(decl.index, end + 3);
+  if (end < 0) return null;
+  const slice = src.slice(decl.index, end + 3);
+  const inherited = [];
+  const chain = new Set([...ancestors, name]);
+  for (const line of slice.split("\n")) {
+    if (!line.includes("...")) continue;
+    const spread = /^\s*\.\.\.([A-Za-z_][A-Za-z0-9_]*)\s*,?\s*(?:\/\/.*)?$/.exec(line);
+    if (!spread) return null;
+    const parent = ruleArraySlice(src, spread[1], chain);
+    if (!parent) return null;
+    inherited.push(parent);
+  }
+  return [...inherited, slice].join("\n");
 }
 
 /**
@@ -687,15 +698,15 @@ const mockRules = mockBody ? mockVerdicts(mockBody) : [];
 const mockCodeSet = new Set(mockRules.map((r) => r.code));
 
 // ── Floors: a gate that parsed nothing is green about nothing ────────────────
-// The mock declares TEN distinct reason codes today (nine substring rules plus the
+// The mock declares ELEVEN distinct reason codes today (ten substring rules plus the
 // trusted fall-through). The floor is the MEASURED number, not a slack one: at 8
 // it tolerated two rules being routed through a constant (`Codes.identityDisabled`)
 // rather than a string literal — invisible to this parse — and the gate would have
 // gone on reporting green over eight checked rules and two unchecked ones. BUMP IT
 // DELIBERATELY when a rule is added, the same discipline the proof counts use.
-const MIN_MOCK_CODES = 10;
-// The active array declares 26 codes today. This floor stays well under that on
-// purpose: it exists to catch the parse breaking, not to pin the policy's size,
+const MIN_MOCK_CODES = 11;
+// The core-code floor stays below the policy's size on purpose: it exists to
+// catch the parse breaking, not to pin the policy's size,
 // and a rule legitimately retired must not turn into a red gate.
 const MIN_CORE_CODES = 10;
 
@@ -777,6 +788,37 @@ function runSelfTests() {
     !trailing.has("GHOST_INLINE") &&
     trailing.size === 2;
   t("trailing `// … reasonCode: \"X\"` does NOT declare X", trailingOk, `extracted {${[...trailing].join(", ")}}`);
+
+  const composedRules = [
+    "export const BASE: PolicyRuleSpec[] = [",
+    "  {",
+    '    reasonCode: "BASE_CODE",',
+    "  },",
+    "];",
+    "export const DRAFT: PolicyRuleSpec[] = [",
+    "  {",
+    '    reasonCode: "DRAFT_ONLY",',
+    "  },",
+    "];",
+    "export const ACTIVE: PolicyRuleSpec[] = [",
+    "  ...BASE,",
+    "  {",
+    '    reasonCode: "ACTIVE_CODE",',
+    "  },",
+    "];",
+  ].join("\n");
+  const composedCodes = coreDeclaredCodes(ruleArraySlice(composedRules, "ACTIVE") ?? "");
+  t("composed active policy includes inherited codes and excludes an unrelated draft",
+    composedCodes.size === 2 && composedCodes.has("BASE_CODE") && composedCodes.has("ACTIVE_CODE") && !composedCodes.has("DRAFT_ONLY"),
+    `extracted {${[...composedCodes].join(", ")}}`);
+  const missingBase = composedRules.replace("...BASE,", "...MISSING,");
+  t("composed policy with an unresolved inherited array fails closed",
+    ruleArraySlice(missingBase, "ACTIVE") === null,
+    "an unknown spread cannot leave a partial declared-code set");
+  const cyclicBase = composedRules.replace('  {\n    reasonCode: "BASE_CODE",\n  },', "  ...ACTIVE,");
+  t("composed policy with cyclic inheritance fails closed",
+    ruleArraySlice(cyclicBase, "ACTIVE") === null,
+    "a cycle cannot recurse or produce a partial declared-code set");
 
   // F2 — two rules routed through constants must trip the mock floor. Real mock
   // source, two literals swapped for the constant form this parse cannot see.

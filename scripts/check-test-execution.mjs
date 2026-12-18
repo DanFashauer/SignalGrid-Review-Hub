@@ -58,6 +58,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { parseDocument } from "yaml";
 import { allowlistRefusal } from "./check-local-build-regressions.mjs";
 import { SCRATCH_GIT_SCRUB } from "./lib/scratch-git.mjs";
 import { SEP, ENV, maskQuoted, runCommands, stripYamlComments } from "./lib/workflow-invocation.mjs";
@@ -65,7 +66,9 @@ import { runnerShapeOk } from "./check-gate-self-tests-run.mjs";
 
 const ENTRY_FILES = ["scripts/preflight.mjs", "validate-sim-macos.sh"];
 const WORKFLOW_DIR = ".github/workflows";
+const GITLAB_WORKFLOW = ".gitlab-ci.yml";
 const TEST_FILE = /\.(test|spec)\.(ts|mts|mjs|js|tsx)$/;
+const SUITE_RUNNER = "scripts/check-local-build-regressions.mjs";
 // .claude/worktrees holds agent checkouts that git excludes (.git/info/exclude);
 // a spec found there belongs to another commit and reached this walk only
 // because the walk reads the filesystem, not the index.
@@ -104,6 +107,76 @@ function readIfExists(p) {
   }
 }
 
+// Count only commands of a top-level job with a known executable pipeline
+// source. Includes, inheritance and arbitrary rule expressions need the
+// resolved CI configuration before they can supply reachability evidence.
+const gitLabSources = ["api", "merge_request_event", "parent_pipeline", "pipeline", "push", "schedule", "trigger", "web"];
+const gitLabGlobalKeys = new Set(["after_script", "before_script", "cache", "default", "image",
+  "include", "services", "spec", "stages", "types", "variables", "workflow"]);
+const gitLabMap = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const sourceCondition = /^\$CI_PIPELINE_SOURCE[ \t]*==[ \t]*(["'])([a-z_]+)\1$/;
+const gitLabNode = new RegExp(`^${ENV}node[ \t]+(\\S+)`);
+const gitLabPackage = new RegExp(`^${ENV}((?:(?:pnpm|npm)[ \t]+|pnpm[ \t]+(?:--filter[ \t]+\\S+[ \t]+|-r[ \t]+))run[ \t]+[a-z0-9:_-]+)(?=[ \t]|$)`, "i");
+// #167 "Trust cloud checks": cloud-built MRs with quoted gate evidence skip the heavy jobs; that evidence (same
+// commands, exact head, enforced by merge-tick) stands in for the run, so ONLY this exact rule is passed over.
+const CLOUD_EVIDENCE_IF = "$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^claude\\// && $CI_MERGE_REQUEST_DESCRIPTION =~ /Cloud gate evidence: head [0-9a-f]{40} \\| preflight exit 0 \\| verify:breadth exit 0/";
+// #194: draft MRs run no pipeline (single Mac runner); like the rule above, ONLY this exact string is passed over.
+const DRAFT_MR_IF = '$CI_MERGE_REQUEST_DRAFT == "true"';
+function gitLabRulesRun(rules, source) {
+  if (rules === undefined) return true;
+  if (!Array.isArray(rules)) return false;
+  for (const rule of rules) {
+    if (!gitLabMap(rule) || Object.keys(rule).some((key) => key !== "if" && key !== "when")) return false;
+    if ((rule.if === CLOUD_EVIDENCE_IF || rule.if === DRAFT_MR_IF) && rule.when === "never") continue;
+    if (Object.hasOwn(rule, "if")) {
+      // One source comparison, or several joined by `||` (review-hub-smoke's rule, #177). Every part must be a
+      // source comparison: `&&`, another variable or a regex match still fails closed.
+      const parts = typeof rule.if === "string" ? rule.if.split("||").map((part) => sourceCondition.exec(part.trim())) : [null];
+      if (parts.some((part) => !part)) return false;
+      if (!parts.some((part) => part[2] === source)) continue;
+    }
+    return rule.when === undefined || rule.when === "on_success" || rule.when === "always";
+  }
+  return false;
+}
+
+function gitLabTestCommands(text) {
+  let config;
+  try {
+    const document = parseDocument(text);
+    if (document.errors.length || document.warnings.length) return [];
+    config = document.toJS({ maxAliasCount: 0 });
+  } catch { return []; }
+  if (!gitLabMap(config) || Object.hasOwn(config, "include")
+    || (config.workflow !== undefined && !gitLabMap(config.workflow))) return [];
+  const sources = gitLabSources.filter((source) => gitLabRulesRun(config.workflow?.rules, source));
+  const commands = [];
+  for (const [name, job] of Object.entries(config)) {
+    if (name.startsWith(".") || gitLabGlobalKeys.has(name) || !gitLabMap(job)
+      || ["extends", "only", "except", "trigger"].some((key) => Object.hasOwn(job, key))
+      || (job.when !== undefined && job.when !== "on_success" && job.when !== "always")
+      || (job.allow_failure !== undefined && job.allow_failure !== false)
+      || !sources.some((source) => gitLabRulesRun(job.rules, source))) continue;
+    const script = Array.isArray(job.script) ? job.script : [job.script];
+    for (const entry of script) {
+      if (typeof entry !== "string") continue;
+      const command = stripYamlComments(maskQuoted(entry)).trim();
+      if (/[\r\n;&|<>()$`]/.test(command)) continue;
+      const node = gitLabNode.exec(command);
+      if (node?.[1] === "--test") {
+        const files = command.slice(node[0].length).trim().split(/[ \t]+/);
+        if (files.every((file) => !file.startsWith("-") && TEST_FILE.test(file))) commands.push(command);
+      } else if (node?.[1] === SUITE_RUNNER) commands.push(command);
+      else if (node && TEST_FILE.test(node[1])) commands.push(node[0]);
+      else {
+        const pkg = gitLabPackage.exec(command);
+        if (pkg) commands.push(pkg[1]);
+      }
+    }
+  }
+  return commands;
+}
+
 const packageJsons = [];
 const walkPkgs = (d) => {
   for (const e of readdirSync(d)) {
@@ -115,6 +188,25 @@ const walkPkgs = (d) => {
 };
 walkPkgs(".");
 
+// A package `test` script of the form `node --test "src/**/*.test.ts"` reaches every file under that package
+// the quoted glob matches, so a NEW test file there needs no package.json edit. Only a literal, quoted,
+// repo-relative glob made of [A-Za-z0-9_./*-] counts; `**` is any depth (incl. none), `*` stays in one segment.
+// Matching is pure path logic, so a test a task only PLANS to create is answered the same way.
+export const globToRe = (g) =>
+  new RegExp(`^${g.split("**/").map((p) => p.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")).join("(?:.*/)?")}$`);
+export const scriptGlobs = (dir, body) =>
+  [...body.matchAll(/(?:^|[\s&;])node\s+--test\s+"([A-Za-z0-9_./*-]+)"/g)]
+    .map((m) => m[1])
+    .filter((g) => /[*]/.test(g) && !g.startsWith("/") && !g.split("/").includes(".."))
+    .map((g) => ({ dir, pattern: g, re: globToRe(g) }));
+export const globReach = (file, rules) => {
+  for (const { dir, pattern, re } of rules) {
+    const prefix = dir ? `${dir}/` : "";
+    if (file.startsWith(prefix) && re.test(file.slice(prefix.length))) return `package test glob (${dir ? `${dir}: ` : ""}${pattern})`;
+  }
+  return null;
+};
+const globsByName = new Map(); // script name -> [{dir, pattern, re}]
 const scriptsByName = new Map(); // "name" -> [body, …] across all packages
 for (const pj of packageJsons) {
   let parsed;
@@ -126,11 +218,17 @@ for (const pj of packageJsons) {
   for (const [name, body] of Object.entries(parsed.scripts ?? {})) {
     if (!scriptsByName.has(name)) scriptsByName.set(name, []);
     scriptsByName.get(name).push(String(body));
+    for (const g of scriptGlobs(dirname(pj).replace(/^\.$/, ""), String(body))) {
+      if (!globsByName.has(name)) globsByName.set(name, []);
+      globsByName.get(name).push(g);
+    }
   }
 }
 
 const seedTexts = [];
 for (const f of ENTRY_FILES) seedTexts.push(readIfExists(f));
+const gitLabCommands = gitLabTestCommands(readIfExists(GITLAB_WORKFLOW));
+seedTexts.push(...gitLabCommands);
 if (existsSync(WORKFLOW_DIR)) {
   for (const e of readdirSync(WORKFLOW_DIR)) {
     if (/\.ya?ml$/.test(e)) seedTexts.push(readIfExists(join(WORKFLOW_DIR, e)));
@@ -168,6 +266,7 @@ while (frontier.size > 0) {
   frontier = next;
 }
 const CORPUS = corpusParts.join("\n");
+const globRules = [...reachedScriptNames].flatMap((n) => globsByName.get(n) ?? []);
 
 // Playwright contributes a whole directory rather than named files.
 let playwrightDirs = [];
@@ -193,14 +292,13 @@ for (const cfg of ["playwright.config.ts", "scripts/playwright.config.ts"]) {
 //     A runner that fails that guard, does not answer, or prints anything but a non-empty JSON array
 //     of { cmd: string[] } steps credits nothing (fail-closed). A heavy or needsNativeBuild step is
 //     skippable by preflight and credits nothing;
-//   * a workflow `run:` command, judged by the SAME matcher the parity gates use
+//   * a GitHub workflow `run:` or active GitLab `script:` command, judged by the SAME matcher the parity gates use
 //     (lib/workflow-invocation.mjs: comments stripped, quotes masked, command position only, so a
 //     `# comment`, an `echo node …`, a `name:` label or a continue-on-error step credits nothing),
 //     whose argument list is exactly `--suite <dir>`.
 // The operand must be one well-formed directory under scripts/ or lib/; a missing, extra, quoted or
 // malformed operand credits nothing. Only files the runner would execute count: its own allowlist
 // decides, imported rather than restated.
-const SUITE_RUNNER = "scripts/check-local-build-regressions.mjs";
 const SUITE_DIR_RE = /^(?:scripts|lib)(?:\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
 const suiteDirsFromListing = (stdout) => {
   const dirs = new Set();
@@ -225,18 +323,19 @@ const listRunner = (runnerPath, cwd) => {
   const r = spawnSync(process.execPath, [runnerPath, "--list-steps"], { cwd, encoding: "utf8", timeout: 60_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 });
   return r.status === 0 && !r.error ? r.stdout ?? "" : "";
 };
-const suiteDirsFromWorkflow = (rawText) => {
+const suiteDirsFromCommands = (commands) => {
   const dirs = new Set();
-  const commands = runCommands(stripYamlComments(rawText)).map(maskQuoted).join("\n");
   const re = new RegExp(`${SEP}${ENV}node[ \\t]+${SUITE_RUNNER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}((?:[ \\t]+[^\\s;&|()]+)*)`, "gm");
-  for (const m of commands.matchAll(re)) {
+  for (const m of commands.join("\n").matchAll(re)) {
     const args = m[1].split(/\s+/).filter(Boolean);
     if (args.length === 2 && args[0] === "--suite" && SUITE_DIR_RE.test(args[1])) dirs.add(args[1]);
   }
   return [...dirs];
 };
-const suiteDirsFrom = ({ listing = "", workflows = [] }) =>
-  [...new Set([...suiteDirsFromListing(listing), ...workflows.flatMap(suiteDirsFromWorkflow)])];
+const suiteDirsFromWorkflow = (rawText) =>
+  suiteDirsFromCommands(runCommands(stripYamlComments(rawText)).map(maskQuoted));
+const suiteDirsFrom = ({ listing = "", workflows = [], commands = [] }) =>
+  [...new Set([...suiteDirsFromListing(listing), ...workflows.flatMap(suiteDirsFromWorkflow), ...suiteDirsFromCommands(commands)])];
 // The suite runs TRACKED files only, enumerated by the runner's own git(root, args): cwd = the repo
 // root, every SCRATCH_GIT_SCRUB key removed. This checker enumerates under the SAME custody, so an
 // inherited GIT_DIR / GIT_INDEX_FILE / GIT_WORK_TREE cannot credit a file from another repository or
@@ -256,7 +355,7 @@ const workflowTexts = existsSync(WORKFLOW_DIR)
   ? readdirSync(WORKFLOW_DIR).filter((e) => /\.ya?ml$/.test(e)).map((e) => readIfExists(join(WORKFLOW_DIR, e)))
   : [];
 const preflightListing = listRunner(join(REPO_ROOT, "scripts/preflight.mjs"), REPO_ROOT);
-const suiteDirs = suiteDirsFrom({ listing: preflightListing, workflows: workflowTexts });
+const suiteDirs = suiteDirsFrom({ listing: preflightListing, workflows: workflowTexts, commands: gitLabCommands });
 
 // ── enumerate test-shaped files ──────────────────────────────────────────────
 const testFiles = [];
@@ -294,7 +393,7 @@ export function corpusReach(file, corpus) {
 }
 
 function reaches(file) {
-  const named = corpusReach(file, CORPUS);
+  const named = corpusReach(file, CORPUS) ?? globReach(file, globRules);
   if (named) return named;
   for (const dir of playwrightDirs) if (file.startsWith(dir.replace(/^\.\//, ""))) return "playwright testDir";
   if (suiteReaches(file, suiteDirs)) return "shared runner --suite directory";
@@ -466,6 +565,98 @@ const staleKeys = (files, decls) => {
     corpusReach("artifacts/x/src/lib/latency-format.test.ts", NAMED) === "package-relative path (src/lib/latency-format.test.ts)" &&
     corpusReach("artifacts/x/test/api.test.mjs", NAMED) === "package-relative path (test/api.test.mjs)" &&
     corpusReach("src/lib/latency-format.test.ts", NAMED) === "path named by a runner";
+  const GB = scriptGlobs("artifacts/p", 'node --test "src/**/*.test.ts"');
+  const globPositive =
+    GB.length === 1 &&
+    globReach("artifacts/p/src/lib/zz.test.ts", GB) !== null &&
+    globReach("artifacts/p/src/zz.test.ts", GB) !== null &&
+    globReach("artifacts/p/src/a/b/c/zz.test.ts", GB) !== null;
+  const globNegative =
+    globReach("artifacts/p/test/zz.test.ts", GB) === null &&
+    globReach("artifacts/p/zz.test.ts", GB) === null &&
+    globReach("artifacts/p/src/lib/zz.test.mjs", GB) === null &&
+    globReach("artifacts/q/src/lib/zz.test.ts", GB) === null &&
+    globReach("artifacts/pp/src/lib/zz.test.ts", GB) === null &&
+    scriptGlobs("a", "node --test src/lib/a.test.ts").length === 0 &&
+    scriptGlobs("a", 'node --test "../x/*.test.ts"').length === 0;
+  const gitLabFixture = `
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - when: never
+variables:
+  script: node --test fixtures/gitlab/variable.test.mjs
+.hidden:
+  script: node --test fixtures/gitlab/hidden.test.mjs
+disabled:
+  rules:
+    - when: never
+  script: node --test fixtures/gitlab/disabled.test.mjs
+cloud-evidence:
+  rules:
+    - if: '${CLOUD_EVIDENCE_IF}'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script: node --test fixtures/gitlab/cloud.test.mjs
+cloud-lookalike:
+  rules:
+    - if: '$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^claude\\//'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script: node --test fixtures/gitlab/lookalike.test.mjs
+push-only:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+  script: node --test fixtures/gitlab/push.test.mjs
+or-sources:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "merge_request_event"'
+  script: node --test fixtures/gitlab/or-sources.test.mjs
+and-mixed:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_COMMIT_BRANCH == "main"'
+  script: node --test fixtures/gitlab/and-mixed.test.mjs
+or-other-variable:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $FORCE == "1"'
+  script: node --test fixtures/gitlab/or-other-variable.test.mjs
+active:
+  before_script:
+    - node --test fixtures/gitlab/helper.test.mjs
+  script:
+    - node --test fixtures/gitlab/only.test.mjs
+    - echo node --test fixtures/gitlab/echo.test.mjs
+    - node --help fixtures/gitlab/help.test.mjs
+    - node --test --help fixtures/gitlab/test-help.test.mjs
+    - node helper.mjs fixtures/gitlab/argument.test.mjs
+    - pnpm --version fixtures/gitlab/version.test.mjs
+    - 'node --test fixtures/gitlab/other.test.mjs # fixtures/gitlab/comment.test.mjs'
+    - pnpm run fixture:test fixtures/gitlab/package-argument.test.mjs
+    - node scripts/check-local-build-regressions.mjs --suite scripts/gitlab/test
+`;
+  const fixtureCommands = gitLabTestCommands(gitLabFixture);
+  const gitLabCorpus = fixtureCommands.join("\n");
+  const gitLabReach =
+    corpusReach("fixtures/gitlab/only.test.mjs", gitLabCorpus) !== null &&
+    corpusReach("fixtures/gitlab/other.test.mjs", gitLabCorpus) !== null &&
+    corpusReach("fixtures/gitlab/cloud.test.mjs", gitLabCorpus) !== null &&
+    corpusReach("fixtures/gitlab/or-sources.test.mjs", gitLabCorpus) !== null &&
+    invocationsIn(gitLabCorpus).has("fixture:test") &&
+    suiteDirsFrom({ commands: fixtureCommands }).includes("scripts/gitlab/test") &&
+    ["variable", "hidden", "disabled", "lookalike", "push", "and-mixed", "or-other-variable", "helper", "echo", "help", "test-help", "argument", "version", "comment", "package-argument"]
+      .every((name) => corpusReach(`fixtures/gitlab/${name}.test.mjs`, gitLabCorpus) === null);
+  // #194: the exact draft-MR workflow rule is passed over (tests stay reached); a lookalike fails closed.
+  const draftWorkflow = (cond) => `workflow:
+  rules:
+    - if: '${cond}'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - when: never
+j:
+  script: node --test fixtures/gitlab/draft.test.mjs
+`;
+  const draftReach = (cond) => corpusReach("fixtures/gitlab/draft.test.mjs", gitLabTestCommands(draftWorkflow(cond)).join("\n")) !== null;
+  const draftRule = draftReach(DRAFT_MR_IF) && !draftReach('$CI_MERGE_REQUEST_DRAFT == "false"');
   // Same custody as the runner: inherited repository/index overrides change nothing.
   const overridden = trackedFilesIn(REPO_ROOT, {
     ...process.env,
@@ -508,14 +699,18 @@ const staleKeys = (files, decls) => {
     !libReach ||
     !suiteCustody ||
     !exactNegative ||
-    !exactPositive
+    !exactPositive ||
+    !globPositive ||
+    !globNegative ||
+    !gitLabReach ||
+    !draftRule
   ) {
     console.error(
       "✗ SELF-TEST FAILED — " +
         `testFiles=${testFiles.length} (floor ${FILE_FLOOR}), reachedScripts=${reachedScriptNames.size} ` +
         `(floor ${SCRIPT_FLOOR}), knownReached=${knownReached ?? "(none found)"}, positive=${positive}, ` +
         `negative=${negative}, stalePositive=${stalePositive}, staleNegative=${staleNegative}, ` +
-        `suitePositive=${suitePositive}, suiteNegative=${suiteNegative}, suiteLive=${suiteLive}, libSuiteLive=${libSuiteLive}, libReach=${libReach}, suiteCustody=${suiteCustody}. ` +
+        `suitePositive=${suitePositive}, suiteNegative=${suiteNegative}, suiteLive=${suiteLive}, libSuiteLive=${libSuiteLive}, libReach=${libReach}, suiteCustody=${suiteCustody}, gitLabReach=${gitLabReach}, draftRule=${draftRule}, globPositive=${globPositive}, globNegative=${globNegative}. ` +
         "The reachability derivation has drifted from how this repo invokes tests; " +
         "a gate that resolves nothing is green about nothing.",
     );
@@ -533,7 +728,7 @@ if (process.argv.includes("--reach-json")) {
   const named = process.argv.slice(process.argv.indexOf("--reach-json") + 1).filter((a) => !a.startsWith("--"));
   const answer = {};
   for (const f of named.length > 0 ? named : testFiles.slice().sort()) {
-    const how = corpusReach(f, CORPUS) ??
+    const how = corpusReach(f, CORPUS) ?? globReach(f, globRules) ??
       (playwrightDirs.some((d) => f.startsWith(d.replace(/^\.\//, ""))) ? "playwright testDir" : null) ??
       (suiteReaches(f, suiteDirs, new Set([f])) ? "shared runner --suite directory" : null);
     answer[f] = how;

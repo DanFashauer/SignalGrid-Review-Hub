@@ -62,7 +62,7 @@ const state = buildState({
   now, boardIssue: BOARD, blockerIssue: BLOCKERS,
   mainlineHead: main?.commit?.id ?? null, lastMergeAt: main?.commit?.committed_date ?? null,
   objective: objective ? { verdict: objective.verdict, criteria: (objective.criteria ?? []).map((c) => ({ id: c.id, state: c.met === true || c.state === "met" ? "met" : "unmet", source: c.source })) } : null,
-  openMrs: openMrs ?? undefined, openIssues: openIssues ?? [], closedIssues: closedIssues ?? [], recentMrs: recentMrs ?? [],
+  openMrs: openMrs ?? undefined, openIssues: openIssues ?? undefined, closedIssues: closedIssues ?? [], recentMrs: recentMrs ?? [],
   board: parseBoard(board?.description),
 }, classifyDiff);
 // Self-healing CI: read the notes of each red cloud-lane MR (the attempt memory). Other lanes' red MRs

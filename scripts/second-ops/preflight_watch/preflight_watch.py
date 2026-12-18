@@ -145,10 +145,18 @@ def run_preflight():
     return code, out, int(time.time() - t0)
 
 
+def conclusive(prev):
+    """The last real verdict: an inconclusive record carries the one before it, so it never erases a RED."""
+    if not prev or prev.get('ok') is not None:
+        return prev
+    return prev.get('last')
+
+
 def report(prev, cur):
     """GitLab only on a change of state (green->red, red->green, or a different failing step)."""
     if cur['ok'] is None:  # a timeout or an inconclusive run is not a verdict; never report it
         return
+    prev = conclusive(prev)
     was_red, red = bool(prev) and prev.get('ok') is False, cur['ok'] is False
     if not red and not was_red:
         return
@@ -206,6 +214,9 @@ def main():
     ok, step = verdict(code, out)
     cur = {'sha': sha, 'ok': ok, 'exit': code, 'failed_step': step,
            'seconds': secs, 'finished': now(), 'epoch': int(time.time()), 'tail': '\n'.join(out.splitlines()[-40:])}
+    last = conclusive(prev)
+    if ok is None and last:
+        cur['last'] = {k: last.get(k) for k in ('sha', 'ok', 'failed_step')}
     STATUS.write_text(json.dumps(cur, indent=1) + '\n')
     log(f"{sha[:8]} {({True: 'GREEN', False: 'RED', None: 'INCONCLUSIVE'})[ok]} exit={code} step={cur['failed_step']} {secs}s")
     try:

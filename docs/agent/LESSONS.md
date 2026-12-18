@@ -641,3 +641,59 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** [!280](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/280) "CI fix: record four linux-arm64-gnu licences … (#376)" shows conflict; [!283](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/283) merged as 82c43bbd5b with the same fix.
 - **landing:** `scripts/lib/commander-core.mjs:344` (`workStreams`, !279, merge 1d3488ccbb) treats an open MR naming an issue as taken; rule — before opening a fix MR for a mainline red, search open MRs for the issue number and review that one instead.
 - **status:** landed
+
+## 2026-12-17 — what landed and what failed
+
+### L71 — Render every API count through formatCount, never a bare toLocaleString
+- **date:** 2026-12-17
+- **lane:** cloud
+- **dept:** product
+- **incident:** Three console pages crashed the same way in one day: a count missing from the API response reached `.toLocaleString()` and threw (#370 dashboard integrations, #403 fleet, #406 desktop decisions total).
+- **evidence:** [!277](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/277) (`artifacts/signalgrid-app/src/pages/Dashboard.tsx:194`), [!305](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/305) (`artifacts/signalgrid-app/src/pages/Fleet.tsx:60`) and [!309](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/309) (`artifacts/signalgrid-desktop/src/pages/Decisions.tsx:109`) all switched to `formatCount` (`artifacts/signalgrid-app/src/lib/format.ts:63`, `artifacts/signalgrid-desktop/src/lib/count.ts:11`), which renders a dash for a missing value. The same unguarded call is still at `artifacts/signalgrid-desktop/src/pages/Dashboard.tsx:23`, `:39` and `artifacts/signalgrid-desktop/src/components/DesktopLayout.tsx:222`.
+- **landing:** rule for every UI stream — format a count from the API with `formatCount`, and fix the remaining sites in the same class rather than one page per issue; landed in d00d60858d, 88d41ed4a5 and 7a7eac731d.
+- **status:** landed
+
+### L72 — Every pg Pool gets an 'error' listener that logs only the SQLSTATE
+- **date:** 2026-12-17
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** The audit, decision and session stores created a `pg.Pool` with no `error` listener, so an idle client disconnect became an uncaught exception that could take the api-server down (#385, #386, #387).
+- **evidence:** [!288](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/288): `lib/audit/src/backend.ts:154`, `lib/persistence/src/decision-store.ts:101` and `lib/persistence/src/session-store.ts:207` attach `pool.on("error")` and log a code that matches `/^[0-9A-Z]{5}$/` or `unknown`, never the message, which can carry private values. The fake pool in `artifacts/api-server/test/fixtures/fake-pg/fake-pg.mjs` became an EventEmitter so tests exercise the listener.
+- **landing:** rule — any new Pool or long-lived client attaches an error listener in its constructor and logs a bounded code only; landed in 51b87f9c6c.
+- **status:** landed
+
+### L73 — A destructive reset must stop on any unreadable Git read, and a reviewer's open finding blocks the merge
+- **date:** 2026-12-17
+- **lane:** both
+- **dept:** operations
+- **incident:** The first head of !294 (47e5a954) piped `git status` through `wc`/`tr`, so a failed read counted as zero changed files and the forced checkout and clean still ran. Three independent reviews caught it before merge. !294 then merged at e0dc5f5a, the same head the cloud review marked "changes requested". Its finding is still open: `add -A` runs under the dead run's `.gitignore`, then `clean -fdq` runs under mainline's, so a newly ignored file is neither saved nor kept.
+- **evidence:** [!294](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/294): `scripts/mac/build-tick.sh:528` now refuses on an unreadable status, `:446` on an unreadable HEAD, and `:476` writes `refs/salvage/<stamp>` create-only. The open gap is `scripts/mac/build-tick.sh:468` (salvage `add -A`) against `:550` (`clean -fdq`).
+- **landing:** pending — the clean-gap fix belongs in `scripts/mac/build-tick.sh` (compare `clean -n -d` with the salvage tree and hold on any difference); the fail-closed reads are in e2a8a4fab6. Rule now: read a Git value into a variable and check its exit before you count it (never `| wc`), and never queue an MR whose exact head has an unanswered "changes requested" verdict.
+- **status:** pending
+
+### L74 — A "tool is missing" fixture's PATH holds no system directory
+- **date:** 2026-12-17
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** The lane-delivery no-gh fixture put `/usr/bin:/bin` on PATH. Hosted runners install gh at `/usr/bin/gh`, and with usrmerge `/bin` reaches it too, so the "gh is missing" case found gh (#415).
+- **evidence:** [!316](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/316): `scripts/check-lane-delivery.mjs:41` builds a private `tools` directory that links only node, git and sh, and the no-gh PATH is `${bin}:${tools}`.
+- **landing:** rule — a fixture that simulates an absent binary links in exactly the binaries it needs and puts no `/usr/bin`, `/bin` or other system directory on PATH; landed in dbfc38a16a.
+- **status:** landed
+
+### L75 — When copy makes a claim the purpose forbids, register it as known-false
+- **date:** 2026-12-17
+- **lane:** cloud
+- **dept:** marketing
+- **incident:** The battlecard told sellers to anchor every conversation on a claimed moat, but `docs/PURPOSE.md` forbids claiming a moat before deployment creates one, and the #341 brief found one of the three pillars already marketed by a competitor.
+- **evidence:** [!292](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/292) rewrote `docs/research/COMPETITIVE_BATTLECARD.md:28` as "Three hypotheses to test (none verified unique)"; [!302](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/302) added `signalgrid-has-a-moat` at `docs/agent/FALSE_CLAIMS.json:364`, whose denials make `scripts/check-known-false-claims.mjs` fail if the wording returns.
+- **landing:** rule for marketing and brand streams — a differentiator is written as a hypothesis to test, and a refuted claim is added to `docs/agent/FALSE_CLAIMS.json` in the same stream so it cannot come back; landed in b67a5d65c2 and f6d5e9f6b9.
+- **status:** landed
+
+### L76 — A failure message names the first error line, not the last line of stderr
+- **date:** 2026-12-17
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** When the simulator scenarios failed to start, the readiness gate reported only "Node.js v22…": Node prints its version banner last, and the gate took the last stderr line (#416, the same symptom as L25).
+- **evidence:** [!317](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/317): `scripts/check-readiness-figure.mjs:260` `scenarioFailureReason` skips the banner, stack frames and caret lines, takes the first error line and adds "run pnpm install" for a missing tsx; its self-test plants the banner-last case.
+- **landing:** rule — any gate that reports a child process's failure takes the first error line from its stderr and names the fix when it is known; landed in 31293a0ad0.
+- **status:** landed

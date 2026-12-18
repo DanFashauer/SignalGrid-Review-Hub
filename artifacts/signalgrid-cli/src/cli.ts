@@ -3,11 +3,12 @@
  * (DR-040; the CLI-Anything method as adapted by `.claude/skills/cli-anything/SKILL.md`).
  *
  * Reads and verifies recorded answers from the loopback /v1 API. Each successful
- * read has a human view and a machine-readable JSON view. Write commands are
- * reserved for #212.
+ * read has a human view and a machine-readable JSON view. The two write commands,
+ * `decide` and `connectors sync` (#212), send nothing unless `--allow-write` is given:
+ * without it they print the request they would send and exit 4.
  */
 import { parseArgs } from "node:util";
-import { call, CliError, confirmTenant, displayValue, EXIT, isObj, isSafeId, readConfig, safeId, type Config } from "./client.js";
+import { call, CliError, confirmTenant, displayValue, EXIT, idempotencyKey, isObj, isSafeId, readConfig, safeId, writeRecovery, type Config } from "./client.js";
 
 interface CommandSpec {
   usage: string;
@@ -72,6 +73,8 @@ interface ReadOutput {
   json: Row;
   human: string;
   exit?: number;
+  /** A refusal's human text is an error message, so it goes to stderr like every other. */
+  toStderr?: boolean;
 }
 
 function invalidOperands(command: string): CliError {
@@ -189,6 +192,120 @@ async function connectors(cfg: Config, id: string | undefined): Promise<ReadOutp
   };
 }
 
+/**
+ * A write asked for without `--allow-write`: nothing is sent, no configuration is read,
+ * and the request it would have sent is printed so the operator can see what it does.
+ */
+function writeRefused(command: string, path: string, body: Row | undefined): ReadOutput {
+  const wouldSend = { method: "POST", path, body: body ?? null };
+  return {
+    exit: EXIT.writeNotAllowed,
+    toStderr: true,
+    json: {
+      ok: false,
+      command,
+      sent: false,
+      error: { code: "write_not_allowed", message: `${command} writes; pass --allow-write to send it.`, exit: EXIT.writeNotAllowed },
+      wouldSend,
+    },
+    human: [
+      `NOT SENT — \`${command}\` makes the server write, and --allow-write was not given.`,
+      `It would send: POST ${path}${body === undefined ? "" : ` ${JSON.stringify(body)}`}`,
+      "No request was made: nothing was sent and nothing was recorded.",
+    ].join("\n"),
+  };
+}
+
+function required(value: string | undefined, flag: string): string {
+  if (value === undefined || !value.trim()) throw new CliError("usage", `${flag} is required; nothing was sent. Usage: ${COMMANDS["decide"]!.usage}`, EXIT.usage);
+  return value;
+}
+
+interface WriteFlags {
+  allowWrite: boolean;
+  key: string | undefined;
+}
+
+async function decide(env: NodeJS.ProcessEnv, request: Row, flags: WriteFlags): Promise<ReadOutput> {
+  const path = "/v1/decisions/evaluate";
+  if (!flags.allowWrite) return writeRefused("decide", path, request);
+  const cfg = readConfig(env);
+  const key = idempotencyKey(flags.key);
+  const tenant = await confirmTenant(cfg);
+  // TODO(#212): the archive also checked that the answer echoes the requested subject id.
+  // That needs the gated api-server change; it waits for the lane-message ack.
+  const { decision } = await call(cfg, path, { body: request, key });
+  const recovery = writeRecovery(key);
+  if (!isObj(decision) || !isSafeId(decision["decisionId"]) || !isSafeId(decision["evidenceSnapshotId"]) ||
+      typeof decision["outcome"] !== "string" || !OUTCOMES.has(decision["outcome"])) {
+    throw new CliError("malformed_answer",
+      `POST ${path} answered without a recognisable outcome, decision id and evidence snapshot id; nothing is reported as decided.${recovery.suffix}`,
+      EXIT.refused, recovery.extra);
+  }
+  const id = decision["decisionId"];
+  const snapshotId = decision["evidenceSnapshotId"];
+  const extra = { decisionId: id, ...recovery.extra };
+  // From here the decision exists on the server; every failure names it and the key.
+  const recorded = (code: string, problem: string) =>
+    new CliError(code, `decision ${id} was recorded, but ${problem}; nothing is reported as decided.${recovery.suffix}`, EXIT.refused, extra);
+  const decisionPath = `/v1/decisions/${encodeURIComponent(id)}` as const;
+  let evidenceAnswer: Row;
+  let storedAnswer: Row;
+  try {
+    evidenceAnswer = await call(cfg, `${decisionPath}/evidence`);
+    storedAnswer = await call(cfg, decisionPath);
+  } catch (err) {
+    const e = err instanceof CliError ? err : new CliError("unexpected", (err as Error).name, EXIT.refused);
+    throw new CliError(e.code, `decision ${id} was recorded, but it could not be read back (${e.message}); nothing is reported as decided.${recovery.suffix}`, e.exit, extra);
+  }
+  const { evidence, verified } = evidenceAnswer;
+  if (!isObj(evidence) || evidence["id"] !== snapshotId || evidence["decisionId"] !== id || evidence["tenantId"] !== tenant ||
+      !Array.isArray(evidence["signalsUsed"]) || !evidence["signalsUsed"].every((signal) => isObj(signal) && signal["tenantId"] === tenant) ||
+      verified !== true) {
+    throw recorded("evidence_unverified", `its evidence snapshot ${snapshotId} does not verify against it`);
+  }
+  // The snapshot digest covers the evidence, not the outcome: the recorded decision must
+  // carry the same outcome and snapshot, in this tenant, before the verdict is reported.
+  const stored = storedAnswer["decision"];
+  if (!isObj(stored) || (stored["id"] ?? stored["decisionId"]) !== id || stored["outcome"] !== decision["outcome"] ||
+      stored["evidenceSnapshotId"] !== snapshotId || stored["tenantId"] !== tenant) {
+    throw recorded("decision_mismatch", "the recorded decision does not match the evaluate answer (outcome, snapshot or tenant)");
+  }
+  const reasons = Array.isArray(decision["reasonCodes"]) ? decision["reasonCodes"].map(displayValue).join(", ") : "unknown";
+  return {
+    json: { ok: true, command: "decide", tenant, sent: true, idempotencyKey: key, decision, evidenceVerified: true },
+    human: [
+      `outcome     ${decision["outcome"]}`,
+      `decision    ${id}`,
+      `reasons     ${reasons || "none"}`,
+      `policy      ${displayValue(decision["policyVersionId"])}`,
+      `explanation ${displayValue(decision["explanation"])}`,
+      `evidence    digest verifies (${snapshotId})`,
+      `key         ${key}`,
+    ].join("\n"),
+  };
+}
+
+async function connectorSync(env: NodeJS.ProcessEnv, id: string, flags: WriteFlags): Promise<ReadOutput> {
+  const path = `/v1/connectors/${encodeURIComponent(id)}/sync` as const;
+  if (!flags.allowWrite) return writeRefused("connectors sync", path, undefined);
+  const cfg = readConfig(env);
+  const key = idempotencyKey(flags.key);
+  const tenant = await confirmTenant(cfg);
+  const { syncRun } = await call(cfg, path, { key });
+  if (!isObj(syncRun) || !isSafeId(syncRun["id"]) || syncRun["connectorId"] !== id || syncRun["tenantId"] !== tenant ||
+      !inVocabulary(syncRun["status"], SYNC_STATUSES)) {
+    const recovery = writeRecovery(key);
+    throw new CliError("malformed_answer",
+      `POST ${path} did not return a sync run of ${id} in the confirmed tenant with a recognised status; nothing is reported.${recovery.suffix}`,
+      EXIT.refused, recovery.extra);
+  }
+  return {
+    json: { ok: true, command: "connectors sync", tenant, sent: true, idempotencyKey: key, syncRun },
+    human: `sync run ${syncRun["id"]} · status ${syncRun["status"]} · key ${key}`,
+  };
+}
+
 const AUDIT_PAGE_SIZE = 1000;
 const AUDIT_MAX_PAGES = 100;
 
@@ -296,15 +413,33 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
     }
     // An own-property check: `in` would accept inherited keys such as "constructor".
     if (!Object.hasOwn(COMMANDS, command)) throw new CliError("usage", `unknown command "${command}". Run signalgrid --help.`, EXIT.usage);
-    if (command === "decide" || (command === "connectors" && args[0] === "sync")) {
-      throw new CliError("not_built", `"${command}" writes are scheduled in #212; nothing was sent.`, EXIT.usage);
-    }
-    const flags = Object.keys(values).filter((key) => key !== "json" && !(command === "audit" && key === "limit"));
+    // Each command accepts only its own flags: --allow-write and --idempotency-key belong to
+    // the two writes alone, so on a read command they are refused before any request.
+    const isSync = command === "connectors" && args[0] === "sync";
+    const accepted = new Set(["json",
+      ...(command === "audit" ? ["limit"] : []),
+      ...(command === "decide" ? ["identity", "device", "workflow"] : []),
+      ...(command === "decide" || isSync ? ["allow-write", "idempotency-key"] : [])]);
+    const flags = Object.keys(values).filter((key) => !accepted.has(key));
     if (flags.length) {
       throw new CliError("usage", `${command} does not accept ${flags.map((key) => `--${key}`).join(", ")}.`, EXIT.usage);
     }
+    if (values["idempotency-key"] !== undefined && values["allow-write"] !== true) {
+      throw new CliError("usage", "--idempotency-key is used only with --allow-write; nothing was sent.", EXIT.usage);
+    }
+    const writeFlags: WriteFlags = { allowWrite: values["allow-write"] === true, key: values["idempotency-key"] };
     let result: ReadOutput;
     switch (command) {
+      case "decide": {
+        if (args.length) throw invalidOperands(command);
+        const request = {
+          identityRef: required(values.identity, "--identity"),
+          deviceRef: required(values.device, "--device"),
+          workflowKey: required(values.workflow, "--workflow"),
+        };
+        result = await decide(env, request, writeFlags);
+        break;
+      }
       case "explain":
       case "signals": {
         if (args.length > 1) throw invalidOperands(command);
@@ -323,11 +458,17 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
         break;
       }
       default: {
+        if (isSync) {
+          if (args.length !== 2) throw invalidOperands(command);
+          result = await connectorSync(env, safeId(args[1], "connectors sync"), writeFlags);
+          break;
+        }
         if (args.length && (args.length !== 2 || args[0] !== "runs")) throw invalidOperands(command);
         const id = args.length ? safeId(args[1], "connectors runs") : undefined;
         result = await connectors(readConfig(env), id);
       }
     }
+    if (!json && result.toStderr) return { stdout: "", stderr: `signalgrid: ${result.human}\n`, exit: result.exit ?? EXIT.ok };
     return { stdout: `${json ? JSON.stringify(result.json, null, 2) : result.human}\n`, stderr: "", exit: result.exit ?? EXIT.ok };
   } catch (err) {
     // An argument-parser error is a usage error; anything else unexpected is still a

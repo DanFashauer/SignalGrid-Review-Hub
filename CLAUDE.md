@@ -24,8 +24,9 @@ Layout: `lib/*` (decision core, connectors, flows), `artifacts/api-server`
 
 Every session (Mac, Mac Local, cloud workers, Codex) works from the broker's board, per
 [`docs/agent/BROKER.md`](docs/agent/BROKER.md). GitLab `DanFashauer/signalgrid-review-hub`
-(mainline `SignalGrid_Alpha`) is home; GitHub is a read-only backup mirror, and GitLab is the only channel
-between cloud and Mac sessions.
+(mainline `SignalGrid_Alpha`) is home and the only channel between cloud and Mac sessions until the
+switch-over: the owner made GitHub primary and GitLab the backup on 2026-12-16, and the move happens step by
+step per #433.
 
 1. Start every run by reading GitLab #190 (live status: merge queue, CI, lanes; rewritten
    every 15 min) and the "Live blockers" block of #167 (the only blocker register). If either
@@ -44,6 +45,13 @@ between cloud and Mac sessions.
    [`docs/brand/BRAND_STYLE.md`](docs/brand/BRAND_STYLE.md) (owner, 2026-12-16).
 6. When blocked, post what blocked you on the issue (and #167). Never retry or route around
    a refusal, and never ask the owner to relay messages between sessions.
+7. The owner talks to whichever session is in front of him, on any device; every session relays his words
+   so the brain and all lanes act on them (owner, 2026-12-18). When he gives an instruction or decision,
+   log his own words the same turn: on the Mac, `~/Public/Projects/SignalGrid/second-tools/sync_note.py
+   --owner "<your session>" "<his words>"`; in the cloud, a #167 note starting `Owner said:`. Session
+   decisions use plain `sync_note.py` or `Directive:`. Read the log at start (`sync_note.py --show`, or the
+   "Current directives" block of #167). Private topics stay out of both (the tool refuses them).
+8. Every MR description carries `Closes #<issue>` for the issue it builds, so the issue closes on merge.
 
 ## Golden rules — do not break these
 

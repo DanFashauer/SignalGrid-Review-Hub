@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useListLatestSignals } from "@workspace/api-client-react";
+import { formatClockTime } from "../lib/clock-time";
 import { LiveRegion } from "@/components/LiveRegion";
 
 const TYPES = [
@@ -75,13 +76,13 @@ export default function SignalsPage() {
             ))
           ) : data?.signals.map(s => (
             <div key={s.id} className="grid grid-cols-[100px_160px_1fr_180px_120px] px-3 py-2 hover:bg-muted/20 transition-colors text-xs font-mono">
-              <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold ${STATUS_COLOR[s.status] ?? ""}`}>
+              <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold ${Object.hasOwn(STATUS_COLOR, s.status) ? STATUS_COLOR[s.status] : ""}`}>
                 {s.status.toUpperCase()}
               </span>
               <span className="text-foreground/70 capitalize">{s.signalType.replace(/-/g, " ")}</span>
               <span className="text-muted-foreground truncate pr-2">{s.deviceId}</span>
               <span className="text-muted-foreground">{s.platform}</span>
-              <span className="text-right text-muted-foreground">{new Date(s.receivedAt).toLocaleTimeString()}</span>
+              <span className="text-right text-muted-foreground">{formatClockTime(s.receivedAt)}</span>
             </div>
           ))}
         </div>

@@ -26,6 +26,21 @@ evidence → review (genuine note, never fabricated) → merge queue (merge_tick
   Private or unclear stays on the Mac. Cheapest capable model per task; escalate up on failure.
 - Heavy runs only when the coordinator is idle (no running/review jobs).
 
+## 3b. Work streams (owner direction 2026-12-16)
+Dan: "each session needs to have a work stream for each session no matter what … the 🧠 run everything period."
+Every lane has a ladder, and takes from the next rung only when the rung above is empty. One issue goes to one lane.
+| Lane | Rungs, in order |
+|---|---|
+| brain (Mac Local) | `brain:next` → `brain:ready` |
+| mac (Mac session) | `hands` |
+| codex | `codex:offload` |
+| cloud workers (:07, :37) | `brain:offload` → `codex:offload` idle 12 h (not `product`/`owner:approved`) → `needs-breakdown` (post a "Breakdown:" note, no code) |
+Held, failed and Second-claimed issues never stream, and an issue with an open MR naming it is already taken.
+The commander's hourly #190 note lists each lane's next item (`workStreams` in `scripts/lib/commander-core.mjs`);
+an unread board shows every lane as unknown, never idle. The broker still dispatches.
+Model choice: OmniRoute picks the model for a call once `lanes.omniroute.enabled` is true in `task-routing.json`;
+the broker picks the client (Claude or Codex session), skills and agents from that same file.
+
 ## 4. Owner gates (owner rule 2026-12-09, verbatim: "you should only ask for approval if it's changing anything in core of the product every thing else is approved or any security risks that cannot be avoided and or resolved.")
 **(A) Approval from Dan only for:**
 1. Core product changes: product behaviour, decision paths (lib/, api-server decision path), launch claims or
@@ -47,6 +62,21 @@ Standing: no new paid services. Anything already decided (OWNER-ITEMS.md, memory
   `Cloud gate evidence: head <40hex> | preflight exit 0 | verify:breadth exit 0` skips the heavy Mac jobs;
   merge_tick cloud_gate binds it to the head; the reviewer still re-runs the touched tests.
 - One lockfile MR queued at a time. merge_tick merges oldest review-file mtime first; never hand-merge.
+
+## 4c. Sources of truth (2026-12-14)
+Every recurring mix-up on 2026-12-14 came from reading a status that a session wrote about itself, or a copy that had drifted. Read state only from these sources:
+| Question | Source (written by the system, not by a session about itself) |
+|---|---|
+| Is a Mac session alive? | Claude Code's own `~/.claude/sessions/<pid>.json` (process alive, last activity); Codex: its `~/.codex/sessions` files. duty_watch shows both in the #167/#190 sessions table. A heartbeat file is only that session's "doing" note: a quiet one is never an outage, and never bump it on a timer. |
+| Where does an MR stand? | Its GitLab label: `review:queued` (a non-author reviewer queued this head; merges when CI passes), `review:stacked` (waits for its parent), `review:held` (findings on the MR; **do not ask the owner to merge it**), none (not yet reviewed at this head). duty_watch syncs these labels from the merge queue every 15 min. |
+| Is the brain working? | The brain database (jobs queued/running/finished) and its 7-day finish rate on #167, never a session's summary. |
+| Did the owner approve something? | Only the owner's own words in the session that will act on it. Every session posts to GitLab through the owner's account, so a GitLab comment cannot prove it is the owner, and a yes relayed by another session does not count. |
+| How big is a brain task? | At most 2 declared files (a source and its test). duty_watch's splitter agent splits bigger `brain:next` tasks, and ones offloaded only for size, into parts in `brain-backlog/`; each part passes the normal task linter or nothing changes. Parent gets `brain:split`. |
+| What is everyone doing? | The #167/#190 Sources table (GitLab, the GitHub mirror read-only, OmniRoute, the brain database), read by the Mac every 15 min, plus the sessions table. |
+| Is a tooling change safe to install? | `scripts/second-ops/ops_audit.py <changed> <baseline> ...` first: one review pass against every defect class found on 2026-12-14 (repeat cost, unenforced model bounds, write order, format mismatch, label taxonomy drift, over-broad matching, tests that cannot fail, self-reported status, copy drift, dashboard markup). Fix everything it reports in one batch, re-run until clean or only deliberate fail-closed items remain, then install. |
+| Which copy of a tool runs? | The repo copy. `scripts/second-ops/duty_watch.py` is byte-identical to the installed one; every change goes through an MR. |
+
+Owner rule 2026-12-14 (supersedes the narrower 2026-12-09 list where they differ): only critical-impact or legal matters go to the owner as decisions; everything else is decided by the brain and the sessions. Things only he can physically do (his accounts, his password, purchases, making work public) go on #167 with steps.
 
 ## 5. Watching (duty_watch, every 15 min)
 Heartbeats (heartbeats/*.json, stale > 2 h), merge-tick, review-tick, runner idle with MRs queued, no merge in 3 h,

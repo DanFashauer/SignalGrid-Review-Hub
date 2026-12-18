@@ -31,7 +31,7 @@ test("MR URLs are only the canonical project's", () => {
 
 test("the default transport stops reading a body past the cap while it streams", async () => {
   const { createServer } = await import("node:http");
-  const { fetchTransport } = await import("../../../lib/forge.mjs");
+  const { createFetchTransport } = await import("../../../lib/forge.mjs");
   let sent = 0;
   const server = createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
@@ -41,7 +41,8 @@ test("the default transport stops reading a body past the cap while it streams",
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   try {
-    await assert.rejects(fetchTransport({ method: "GET", url: `http://127.0.0.1:${server.address().port}/x`, headers: {} }),
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    await assert.rejects(createFetchTransport({ origins: [origin] })({ method: "GET", url: `${origin}/x`, headers: {} }),
       (e) => e instanceof ForgeError && e.code === "bad_body");
     assert.ok(sent < 64 * (1 << 20), "the transport hung up before the whole body was sent");
   } finally { server.closeAllConnections?.(); server.close(); }

@@ -3,7 +3,7 @@ import { useParams, Link } from "wouter";
 import { useGetIntegration } from "@workspace/api-client-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { IntegrationStatusBadge } from "@/components/StatusBadge";
-import { formatTimeAgo, formatDate } from "@/lib/format";
+import { formatCount, formatTimeAgo, formatDate } from "@/lib/format";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { GithubIcon } from "@/components/ui/brand-icons";
 
@@ -31,6 +31,12 @@ const SIGNAL_TYPE_COLORS: Record<string, string> = {
   "network-posture": "text-teal-400 bg-teal-400/10 border-teal-400/20",
   "physical-access": "text-orange-400 bg-orange-400/10 border-orange-400/20",
 };
+
+// Own-key lookup: a plain index read also reaches Object.prototype ("constructor", "toString"),
+// which would return a function instead of falling back to the default style.
+function signalTypeColor(key: string): string | undefined {
+  return Object.hasOwn(SIGNAL_TYPE_COLORS, key) ? SIGNAL_TYPE_COLORS[key] : undefined;
+}
 
 // Describes each signal CATEGORY, including sub-attributes that are on the roadmap /
 // deferred (e.g. shift window, access zone) — not a claim that each is evaluated today.
@@ -125,7 +131,7 @@ export function IntegrationDetail() {
           <CardContent className="space-y-5">
             <div>
               <div className="text-[10px] text-muted-foreground font-mono mb-1">SIGNALS INGESTED (24H)</div>
-              <div className="font-mono text-2xl">{integration.signalsIngested24h.toLocaleString()}</div>
+              <div className="font-mono text-2xl">{formatCount(integration.signalsIngested24h)}</div>
             </div>
             <div>
               <div className="text-[10px] text-muted-foreground font-mono mb-1">AVG LATENCY</div>
@@ -167,17 +173,17 @@ export function IntegrationDetail() {
               {integration.signalTypes.map((st) => (
                 <div
                   key={st}
-                  className={`p-4 border rounded flex items-start gap-4 ${SIGNAL_TYPE_COLORS[st] ? `border-${SIGNAL_TYPE_COLORS[st].split(" ")[2].replace("border-", "")}` : "border-border"} bg-card/50`}
+                  className={`p-4 border rounded flex items-start gap-4 ${signalTypeColor(st) ? `border-${signalTypeColor(st)!.split(" ")[2].replace("border-", "")}` : "border-border"} bg-card/50`}
                 >
                   <div className="flex-1">
-                    <div className={`font-mono text-xs font-bold uppercase tracking-wider mb-1 ${SIGNAL_TYPE_COLORS[st]?.split(" ")[0] ?? "text-foreground"}`}>
+                    <div className={`font-mono text-xs font-bold uppercase tracking-wider mb-1 ${signalTypeColor(st)?.split(" ")[0] ?? "text-foreground"}`}>
                       {st}
                     </div>
                     <div className="text-xs text-muted-foreground">
-                      {SIGNAL_TYPE_DESCRIPTIONS[st] ?? "Signal data ingested from this integration source."}
+                      {Object.hasOwn(SIGNAL_TYPE_DESCRIPTIONS, st) ? SIGNAL_TYPE_DESCRIPTIONS[st] : "Signal data ingested from this integration source."}
                     </div>
                   </div>
-                  <span className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono uppercase tracking-wider shrink-0 ${SIGNAL_TYPE_COLORS[st] ?? "text-muted-foreground bg-muted/20 border-border"}`}>
+                  <span className={`inline-block px-2 py-0.5 rounded border text-[10px] font-mono uppercase tracking-wider shrink-0 ${signalTypeColor(st) ?? "text-muted-foreground bg-muted/20 border-border"}`}>
                     {st}
                   </span>
                 </div>

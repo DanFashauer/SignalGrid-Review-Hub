@@ -56,7 +56,7 @@ test('canonical authenticated GET collection is bounded and gives observation au
   assert.equal(s.requests,4);
   for (const c of f.calls) {
     assert.ok(c.url.startsWith('https://gitlab.com/api/v4/'));
-    assert.equal(c.url.includes(TOKEN),false); assert.equal(c.url.includes('github.com'),false);
+    assert.equal(c.url.includes(TOKEN),false); assert.equal(new URL(c.url).hostname,'gitlab.com');
     assert.equal(c.options.method,'GET'); assert.equal(c.options.redirect,'error');
     assert.equal(c.options.headers['PRIVATE-TOKEN'],TOKEN);
     assert.ok(c.options.signal instanceof AbortSignal);

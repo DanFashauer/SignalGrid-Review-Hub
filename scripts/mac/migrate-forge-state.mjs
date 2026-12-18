@@ -107,6 +107,17 @@ function nearestReal(p) {
   while (!existsSync(cur)) { tail.unshift(basename(cur)); const up = dirname(cur); if (up === cur) break; cur = up; }
   return join(realpathSync(cur), ...tail);
 }
+// The hosts of every URL in a text, parsed (never matched as a substring): scheme URLs through `new URL`, and the
+// scp form `user@host:path` git uses. Lower-cased; an unparsable candidate contributes nothing.
+export function urlHosts(text) {
+  const hosts = [];
+  for (const m of String(text).matchAll(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>\\]+/gi)) {
+    try { hosts.push(new URL(m[0]).hostname.toLowerCase()); } catch { /* not a URL */ }
+  }
+  for (const m of String(text).matchAll(/(?:^|[\s"'=])[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):(?!\/\/)/g)) hosts.push(m[1].toLowerCase());
+  return hosts;
+}
+export const namesGitHubHost = (text) => urlHosts(text).includes("github.com");
 // git is asked, never .git parsed by hand: in a worktree `.git` is a file and the configuration lives in the common directory.
 function git(dir, args) {
   const env = { ...process.env };
@@ -223,7 +234,7 @@ export function planStateDir(dir, opts) {
     let gh = 0;
     for (const a of attempts) {
       const f = join(pub, "attempts", a, "readback.json");
-      try { const { raw } = readSafe(pub, f, opts, 1024 * 1024); if (raw.includes("github.com")) gh++; } catch { /* absent or refused: not counted */ }
+      try { const { raw } = readSafe(pub, f, opts, 1024 * 1024); if (namesGitHubHost(raw.toString("utf8"))) gh++; } catch { /* absent or refused: not counted */ }
     }
     notes.push(`LEAVE | brain-publications: ${attempts.length} attempt dir(s), ${gh} readback(s) naming github.com; the custody anchor pins their dev/ino and the tick reads them as CONSUMED; activation.json is owner-reissued (print, write, re-seal)`);
   }
@@ -544,7 +555,7 @@ function scenarios(mutant) {
   let man = null; try { man = JSON.parse(readText(mpath)); } catch { /* no manifest */ }
   check("restore manifest written", man && man.entries.length >= 3);
   check("every touched file has a byte-identical backup", man && man.entries.every((e) => e.backup && sha(readFileSync(join(dirname(mpath), e.backup))) === e.beforeSha256));
-  check("git origin converted to the canonical SSH URL, GitHub pushurl removed", /url = git@gitlab\.com:DanFashauer\/signalgrid-review-hub\.git/.test(readText(f.cfg)) && !/github\.com/.test(readText(f.cfg)) && /\[branch "main"\]/.test(readText(f.cfg)));
+  check("git origin converted to the canonical SSH URL, GitHub pushurl removed", /url = git@gitlab\.com:DanFashauer\/signalgrid-review-hub\.git/.test(readText(f.cfg)) && !namesGitHubHost(readText(f.cfg)) && /\[branch "main"\]/.test(readText(f.cfg)));
   const c1 = JSON.parse(readText(join(f.brain, "intake", "1-observed.json")));
   check("mapped issue number and marker converted through the map", c1.number === 3 && c1.repository === GITLAB_SLUG);
   check("unmapped record untouched", JSON.parse(readText(join(f.brain, "intake", "2-observed.json"))).number === 9999);

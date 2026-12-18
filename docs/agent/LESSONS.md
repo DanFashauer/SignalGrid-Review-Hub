@@ -585,3 +585,59 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** after #2624 merged, primary remote read returned 0d608ac52a728f0128d815d8d288675ee0d9adbe; the tracking ref still returned 4d50e6f6615743fdf7c68c78e9d0af693c409e3b. A normal explicit refs/heads/SignalGrid_Alpha:refs/remotes/origin/SignalGrid_Alpha fetch exited 0 and synchronized it to the actual remote.
 - **landing:** recorded only — verify the tracking ref separately after a branch-only fetch, or use the explicit normal tracking refspec before relying on that name. Source and qualified branch 7c19399f remained unchanged; no original outcome was reclassified.
 - **status:** landed
+
+## 2026-12-16 — what landed and what failed
+
+### L65 — Clear a generated-file mainline red with the repo's own generator, in its own MR
+- **date:** 2026-12-16
+- **lane:** both
+- **dept:** engineering
+- **incident:** Mainline preflight went red at c91bd17b on two generated files (proof:sim-requests read a stale `docs/STATUS.md`; the Org roster gate read a stale devex agent profile). The fix first rode inside the owner-gated !273, so mainline stayed red while !273 waited.
+- **evidence:** [!274](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/274) split the two regenerated files out of !273 (`check-proof-figures.mjs` exit 1 → 0, `check-org-roster.mjs` exit 1 → 0) and merged as b2698c0f41; [!276](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/276) did the same from the Mac lane with `scripts/status-summary.mjs --write`.
+- **landing:** rule for every stream — regenerate with the generator (`scripts/status-summary.mjs`, `scripts/gen-github-agent-profiles.mjs`), never by hand, and ship a mainline-red fix as its own small MR, not inside a gated feature MR; landed in b2698c0f41.
+- **status:** landed
+
+### L66 — A platform-toolchain change must carry its paired test and licence-registry update
+- **date:** 2026-12-16
+- **lane:** both
+- **dept:** engineering
+- **incident:** !269 kept the linux-arm64 gnu build tools but left the #301 test expecting them stripped and the licence registry without their entries. That caused two separate mainline reds in a row: the regression suite, then CycloneDX SBOM sync.
+- **evidence:** [!275](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/275) fixed the test (3/3; re-adding the esbuild override fails it), merge 3d98884f37. [!283](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/283) added 4 registry entries and the 24 resulting basis lines, so darwin regeneration reproduces the committed SBOM byte for byte, merge 82c43bbd5b.
+- **landing:** `scripts/data/third-party-licences.json` holds the entries; rule — any change to which platform packages ship updates the platform test and the registry, then regenerates the SBOM in the same MR (82c43bbd5b).
+- **status:** landed
+
+### L67 — When a limit is raised, derive its over-limit probe from the constant
+- **date:** 2026-12-16
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** Raising the publisher privacy clearance TTL from 1 h to 6 h (#271) would have quietly broken the overlong self-probe: its fixed +2 h grant is valid under a 6 h limit, so the probe would stop proving that an over-limit clearance is refused.
+- **evidence:** [!289](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/289): `scripts/mac/brain-proposal-pr.mjs:92` sets `MAX_PRIVACY_TTL_MS` to 6 h; the probe at `scripts/mac/brain-proposal-pr.mjs:1895` now grants `MAX_PRIVACY_TTL_MS + 3600000`; self-test 471/471. Merge 59e12affa4.
+- **landing:** `scripts/mac/brain-proposal-pr.mjs` probe is relative to the constant; rule — a negative probe for a bound is always written as bound + margin, never as a literal (59e12affa4).
+- **status:** landed
+
+### L68 — Run the reviewed-tooling check before routing a scripts/ change to the owner
+- **date:** 2026-12-16
+- **lane:** cloud
+- **dept:** operations
+- **incident:** About a third of the open queue on 2026-12-14 waited on the owner only because it touched `scripts/` (!210, !249 and the issues the workers skipped).
+- **evidence:** [!268](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/268) proposed DR-076 and [!282](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/282) built `scripts/check-reviewed-tooling.mjs` (self-test 19/19, registered in preflight and CI): it prints `reviewed-tooling: eligible` or the exact reasons not, and fails closed on an empty diff. Merge e7bfc2e1dd.
+- **landing:** DR-076 and `scripts/check-reviewed-tooling.mjs`; rule — a stream that touches `scripts/` runs `node scripts/check-reviewed-tooling.mjs --base SignalGrid_Alpha --head HEAD` and puts the verdict in its MR, so an eligible change goes to Second's queue instead of the owner.
+- **status:** landed
+
+### L69 — A red cloud MR gets two fix attempts per head, then escalates
+- **date:** 2026-12-16
+- **lane:** cloud
+- **dept:** operations
+- **incident:** Red cloud-lane MRs had no retry budget: a run could retry the same failure without limit or leave it with no escalation.
+- **evidence:** [!273](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/273): `scripts/lib/commander-core.mjs:297` sets `SELF_HEAL_MAX = 2`; `scripts/lib/commander-core.mjs:309` escalates when the attempt history is unreadable ("unknown never buys a retry"); tests 20/20, and a planted third try fails 1. Merge d5e55730a5.
+- **landing:** `docs/agent/SELF_HEAL.md` is the procedure; rule — post `Self-heal attempt N/2 on <sha>` before each fix, and stop at 2 (d5e55730a5).
+- **status:** landed
+
+### L70 — One issue, one open MR: check before opening a mainline-red fix
+- **date:** 2026-12-16
+- **lane:** both
+- **dept:** operations
+- **incident:** Two lanes opened fixes for the same SBOM red (#376): !280 and !283. !283 landed; !280 is now left in conflict and needs closing by its lane.
+- **evidence:** [!280](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/280) "CI fix: record four linux-arm64-gnu licences … (#376)" shows conflict; [!283](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/283) merged as 82c43bbd5b with the same fix.
+- **landing:** `scripts/lib/commander-core.mjs:344` (`workStreams`, !279, merge 1d3488ccbb) treats an open MR naming an issue as taken; rule — before opening a fix MR for a mainline red, search open MRs for the issue number and review that one instead.
+- **status:** landed

@@ -71,7 +71,12 @@ const listJson = (dir) =>
  *  injected. Fail-safe direction: unreadable refs or an unparseable branch result mark
  *  nothing awaiting, so the request runs as before — a re-run wastes a machine; a false
  *  "awaiting" hides work. Returns Map<id, ref>. */
-export function awaitingOnBranches({ requestFiles, settledIds, listRefs, showResult, readRequest }) {
+/*  A FAILED result stops counting after FAILED_AWAIT_DAYS (gap found 2026-12-13): on GitLab
+ *  nothing lands mac/tick-* branches, so a failed evidence run from 12-04 held its request
+ *  "awaiting" for nine days and readiness read 0. A missing or unparseable completedAt on a
+ *  failed result reads as stale, so the request runs (the fail-safe direction above). */
+export const FAILED_AWAIT_DAYS = 3;
+export function awaitingOnBranches({ requestFiles, settledIds, listRefs, showResult, readRequest, nowMs = Date.now() }) {
   const awaiting = new Map();
   let refs = [];
   try { refs = listRefs().filter(Boolean); } catch { return awaiting; }
@@ -84,6 +89,9 @@ export function awaitingOnBranches({ requestFiles, settledIds, listRefs, showRes
       if (!res || !req) continue;
       const answered = (req.runs ?? []).length > 0 && (req.runs ?? []).every((k) =>
         (res.runs ?? []).some((r) => r.operation === k && EXECUTED_STATUSES.includes(r.status)));
+      const failed = (res.runs ?? []).some((r) => (req.runs ?? []).includes(r.operation) && r.status === "failed");
+      const ageMs = nowMs - Date.parse(res.completedAt);
+      if (failed && !(ageMs <= FAILED_AWAIT_DAYS * 86_400_000)) continue;
       if (answered) awaiting.set(id, ref);
     }
   }
@@ -570,8 +578,16 @@ function selfTest() {
   const base = { requestFiles: files, settledIds: new Set(), listRefs: () => ["origin/mac/tick-A"], readRequest: req };
   t("a passing result on an unlanded tick branch is AWAITING, not pending",
     awaitingOnBranches({ ...base, showResult: (ref, f) => (f === "r1.json" ? passed : null) }).get("r1") === "origin/mac/tick-A");
-  t("…a failed result counts too (executed is executed; the cloud reads it)",
-    awaitingOnBranches({ ...base, showResult: () => JSON.stringify({ runs: [{ operation: "evidence", status: "failed" }] }) }).size === 3);
+  const NOW = Date.parse("2026-12-13T12:00:00Z");
+  const failedAt = (iso) => () => JSON.stringify({ completedAt: iso, runs: [{ operation: "evidence", status: "failed" }] });
+  t("…a failed result counts too while it is fresh (executed is executed; the cloud reads it)",
+    awaitingOnBranches({ ...base, nowMs: NOW, showResult: failedAt("2026-12-11T12:00:00Z") }).size === 3);
+  t("a failed result older than FAILED_AWAIT_DAYS stops counting — the request runs again (12-04 evidence, 2026-12-13)",
+    awaitingOnBranches({ ...base, nowMs: NOW, showResult: failedAt("2026-12-04T18:23:29Z") }).size === 0);
+  t("a failed result with no completedAt reads as stale (fail-safe: the request runs)",
+    awaitingOnBranches({ ...base, nowMs: NOW, showResult: () => JSON.stringify({ runs: [{ operation: "evidence", status: "failed" }] }) }).size === 0);
+  t("a PASSED result keeps counting however old it is",
+    awaitingOnBranches({ ...base, nowMs: NOW, showResult: () => JSON.stringify({ completedAt: "2026-11-01T00:00:00Z", runs: [{ operation: "evidence", status: "passed" }] }) }).size === 3);
   t("a REFUSED result on a branch does not close the request — it stays pending",
     awaitingOnBranches({ ...base, showResult: () => refused }).size === 0);
   t("a request already settled locally is not reported awaiting",

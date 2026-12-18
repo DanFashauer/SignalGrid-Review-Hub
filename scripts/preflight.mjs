@@ -5,6 +5,10 @@
 //
 //   node scripts/preflight.mjs          # full suite (what CI runs)
 //   node scripts/preflight.mjs --quick  # skip the heavy web/app builds
+//   node scripts/preflight.mjs --changed-since origin/SignalGrid_Alpha  # MR: unchanged gate tests / agent machinery skip
+//   node scripts/preflight.mjs --list [--changed-since <ref>]           # selection only; no gates run
+//   node scripts/preflight.mjs --self-test                            # selection regression controls only
+//   node scripts/preflight.mjs --audit-selection                      # manual: re-derive scripts/preflight-selection-pure.json
 //   node scripts/preflight.mjs --slice k/n --slice-record <file>   # ONE slice of the same list (a subset, never a verdict)
 //   node scripts/preflight.mjs --aggregate <dir> --slices n --jobs-result <ci result>   # judge n slice records as one run
 //   node scripts/preflight.mjs --slice-plan n                      # print who owns what, and stop
@@ -12,11 +16,13 @@
 // Exits non-zero on the first failing gate and prints a compact report, so
 // "green preflight" means "CI will be green".
 import { spawnSync } from "node:child_process";
+import assert from "node:assert/strict";
 import { ensureCloudQualificationLease } from "./lib/cloud-qualification-lease.mjs";
 import { freeE2ePorts } from "./lib/e2e-ports.mjs";
-import { appendFileSync, closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, constants, copyFileSync, existsSync, rmSync, symlinkSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
-import { resolve, dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { resolve, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { uncoveredLines } from "./lib/ci-jobs.mjs";
 import { usesGitHubCi } from "./lib/clock-gate-scope.mjs";
@@ -35,6 +41,164 @@ const quick = process.argv.includes("--quick");
 // machines and one aggregate judges their union. Plain `node scripts/preflight.mjs` is unchanged.
 const argAfter = (flag) => { const i = process.argv.indexOf(flag); return i === -1 ? null : process.argv[i + 1] ?? ""; };
 const slice = process.argv.includes("--slice") ? parseSlice(argAfter("--slice")) : null;
+const changedSince = argAfter("--changed-since");
+if (changedSince !== null && (!changedSince || changedSince.startsWith("-"))) {
+  console.error("preflight: --changed-since needs <git-ref>.");
+  process.exit(2);
+}
+// Native qualification and slices certify the COMPLETE plan. They cannot inherit a subset or a metadata exit.
+if (gitLabNative && (changedSince !== null || process.argv.includes("--list") || process.argv.includes("--self-test"))) {
+  throw new Error("Native qualification requires full preflight, without change selection or metadata modes");
+}
+if (changedSince !== null && (slice || process.argv.includes("--aggregate") || process.argv.includes("--slice-plan"))) {
+  console.error("preflight: --changed-since cannot be combined with slices or aggregation (those require the full plan).");
+  process.exit(2);
+}
+
+// Exact allowlists: unknown steps run. A self-test entry exercises ONLY its gate, not the
+// product. Product/security/claim gates (including their self-tests) and proof/test suites
+// are deliberately absent. Do not infer machinery from a directory: local-brain/test also
+// contains product auth and shared-parser regressions.
+const GATE_SELF_TEST_SCRIPTS = new Set([
+  "preflight.mjs", "gen-claim-inventory-md.mjs", "check-claim-inventory-anchors.mjs",
+  "check-cited-paths.mjs", "check-stamp-citations.mjs", "check-cited-commands.mjs",
+  "check-doc-line-counts.mjs", "check-status-figures.mjs", "check-gate-census.mjs",
+  "capability-index.mjs", "loop-state.mjs", "check-doc-orphans.mjs", "check-lessons.mjs",
+  "lib/land-branch-gate.mjs", "mac/build-tick-stages.mjs", "scan-estate-citations.mjs",
+  "check-wire-truth-ledger.mjs", "check-index-banner-parity.mjs", "check-cross-doc-banner-parity.mjs",
+  "check-published-page-scope-banner.mjs", "check-readiness-figure.mjs", "classify-failure.mjs",
+  "scan-gaps.mjs", "check-doc-html-figures.mjs", "check-derived-doc-figures.mjs",
+  "check-performance-figures.mjs", "check-sim-result-provenance.mjs", "check-discovery-log.mjs",
+  "check-documented-branches.mjs", "check-env-doc-readers.mjs", "check-markdown-links.mjs",
+  "check-role-heading-status.mjs", "agent/absence-check.mjs", "check-untracked-ignore.mjs",
+  "check-brain-freshness.mjs", "brain-cycle-decide.mjs", "brain-cycle.mjs",
+  "check-package-reachability.mjs", "check-cited-symbols.mjs", "check-inspiration-catalog-structure.mjs",
+  "check-entry-guards.mjs", "check-shipped-imports.mjs", "check-plugin-manifest.mjs",
+  "check-rendered-assets.mjs", "check-skill-instruction-conflicts.mjs", "check-gitignore-producers.mjs",
+  "check-cost-figures.mjs", "check-override-parity.mjs", "check-ci-host-observer-lock.mjs",
+  "mac/run-requests.mjs", "mac/migrate-forge-state.mjs", "lib/forge.mjs", "mac/brain-proposal-pr.mjs",
+  "mac/local-brain/repairs/guards.py", "mac/statusline.sh", "check-scratch-git-hygiene.mjs",
+  "check-row-citations.mjs", "check-preflight-ci-parity.mjs", "check-repo-links.mjs",
+  "check-site-figures.mjs", "check-skill-plane-conformance.mjs", "check-agent-raise-hand.mjs",
+  "check-gitlab-review-context.mjs", "check-gate-self-tests-run.mjs", "check-walker-floors.mjs",
+  "lib/native-build-attestation.mjs", "check-workspace-cycles.mjs", "check-scheduled-workflow-liveness.mjs",
+  "check-scheduled-verification-scope.mjs", "ensure-lib-build.mjs", "lib/e2e-ports.mjs",
+  "check-sim-requests.mjs", "check-resource-scan-binding.mjs", "check-memory-freshness.mjs",
+  "check-scheduled-routines.mjs", "check-lab-registry.mjs", "check-org-roster.mjs",
+  "check-task-routing.mjs", "route-open-issues.mjs", "check-backlog-ownership.mjs",
+  "check-raised-hands.mjs", "check-backlog-evidence.mjs", "check-row-status-drift.mjs",
+  "check-surface-ownership.mjs", "check-role-coverage.mjs", "check-pr-gate-falsification.mjs",
+  "brain-cycle-merge-decide.mjs", "check-review-coverage.mjs", "check-surface-review-coverage.mjs",
+  "check-lane-messages.mjs", "raised-hands.mjs", "mac/host-health.mjs",
+  "check-build-tick-host-gate.mjs", "check-keep-awake-installer.mjs", "objective-loop.mjs",
+  "check-vendor-doc-drift.mjs", "check-mainline-workflow-streaks.mjs", "check-local-build-regressions.mjs",
+  "work-queue.mjs",
+].map(name => `scripts/${name}`));
+const AGENT_MACHINERY_SCRIPTS = new Set([
+  "check-pruner-exact-ref.mjs", "check-lane-push.mjs", "check-lane-mismatch.mjs", "check-lane-readback.mjs",
+  "check-lane-delivery.mjs", "check-lane-lease-tree.mjs", "check-lane-heartbeat-refresh.mjs",
+  "check-lane-repair.mjs", "check-lane-repair-callers.mjs", "check-lane-repair-bounds.mjs",
+  "check-lane-messages.mjs", "check-scratch-git-hygiene.mjs", "check-skill-instruction-conflicts.mjs",
+  "check-agent-roster.mjs", "check-skill-plane-conformance.mjs", "check-agent-raise-hand.mjs",
+  "check-plugin-manifest.mjs", "check-task-routing.mjs", "check-org-roster.mjs",
+  "check-backlog-ownership.mjs", "check-backlog-evidence.mjs", "check-row-status-drift.mjs",
+  "check-role-heading-status.mjs", "objective-loop.mjs", "raised-hands.mjs", "check-raised-hands.mjs",
+  "mac/local-brain/test/job-state.test.mjs", "mac/local-brain/test/task-selector.test.mjs",
+  "mac/local-brain/test/task-selector-control-scope.test.mjs", "mac/local-brain/test/mac-scope.test.mjs",
+  "mac/local-brain/test/route-runner.test.mjs", "mac/local-brain/test/route-runner-failover.test.mjs",
+  "mac/local-brain/test/brain-failover.test.mjs", "mac/local-brain/test/workload-fit.test.mjs",
+  "mac/local-brain/test/log-scan.test.mjs", "mac/local-brain/test/forge.test.mjs",
+  "mac/local-brain/test/build-tick-forge.test.mjs", "mac/local-brain/test/role-heading-indent.test.mjs",
+  "mac/local-brain/test/raise-hand-visible-clause.test.mjs",
+].map(name => `scripts/${name}`));
+const SELECTION_SHARED_INPUTS = new Set(["scripts/preflight.mjs", "scripts/preflight-selection-pure.json", "package.json", "pnpm-lock.yaml", ".gitlab-ci.yml"]);
+function changedFilesSince(ref, git = spawnSync) {
+  try {
+    // No rename folding: moving a script away must still report its old path. NULs
+    // preserve spaces/newlines. Missing refs/merge bases, truncated output and errors
+    // all select MORE checks. Never fetch implicitly (including partial-clone blobs).
+    const result = git("git", ["diff", "--name-only", "-z", "--no-renames", `${ref}...HEAD`, "--"], {
+      cwd: repo, encoding: "utf8", timeout: 10_000, maxBuffer: 16 * 1024 * 1024,
+      env: { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: "" },
+    });
+    if (result.status !== 0 || result.error || result.signal || typeof result.stdout !== "string"
+      || (result.stdout !== "" && !result.stdout.endsWith("\0"))) return null;
+    return new Set(result.stdout.split("\0").filter(Boolean));
+  } catch { return null; }
+}
+function selectionSource(path) {
+  // Node resolves symlinks before loading relative imports. An alias whose target
+  // we have not modelled cannot establish an unchanged closure.
+  if (realpathSync(path) !== path) throw Error("symlinked selection input");
+  return readFileSync(path, "utf8");
+}
+function localImportClosure(script, readSource) {
+  const closure = new Set();
+  const pending = [resolve(repo, script)];
+  // Scan raw text conservatively: import-looking examples/comments can select
+  // extra checks, but cannot hide a real import behind string/regex masking.
+  const gap = String.raw`(?:\s|/\*[\s\S]*?\*/|//[^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029]|$))*`;
+  const literal = String.raw`(["'])((?:\\[\s\S]|(?!\1)[^\\\r\n])*)\1`;
+  const specifier = new RegExp(`^(?:${gap})${literal}`);
+  const dynamicLiteral = new RegExp(`^\\(${gap}${literal}${gap}(?=[,)])`);
+  try {
+    while (pending.length > 0) {
+      const file = pending.pop();
+      const path = relative(repo, file);
+      if (path.startsWith("../") || !/\.(?:mjs|cjs|js|json)$/.test(path)) return null;
+      if (closure.has(path)) continue;
+      closure.add(path);
+      const source = readSource(file);
+      if (typeof source !== "string") return null;
+      // require() and escaped syntax need a resolver outside this import model.
+      if (/\brequire\s*\(|\\u(?:\{|[0-9a-f]{4})/i.test(source)) return null;
+      for (const match of source.matchAll(/\b(?:import|from)\b/g)) {
+        const tail = source.slice(match.index + match[0].length).replace(new RegExp(`^${gap}`), "");
+        let found;
+        if (match[0] === "import" && tail.startsWith("(")) {
+          found = dynamicLiteral.exec(tail);
+          if (!found) return null;
+        } else {
+          // import.meta and declarations without a module specifier add no edge;
+          // the separate `from` match reads static imports and re-exports.
+          if (!/^["']/.test(tail)) continue;
+          found = specifier.exec(tail);
+          if (!found) return null;
+        }
+        const spec = found[2];
+        // URL spelling, escapes and aliases cannot be compared as plain Git paths.
+        if (/[\\%?#\x00]/.test(spec) || /^(?:\/|file:)/.test(spec)) return null;
+        if (/^\.{1,2}\//.test(spec)) pending.push(resolve(dirname(file), spec));
+      }
+    }
+    return closure;
+  } catch { return null; }
+}
+const PURE_FILE = "scripts/preflight-selection-pure.json";
+const stepKey = step => step.cmd.join(" ");
+// A step may skip only if it is PROVEN tree-independent (`--audit-selection` writes this list).
+// Missing/unreadable/malformed file => empty set => everything runs.
+function loadPureSteps() {
+  try {
+    const list = JSON.parse(readFileSync(resolve(repo, PURE_FILE), "utf8"));
+    return new Set(Array.isArray(list) ? list.filter(k => typeof k === "string") : []);
+  } catch { return new Set(); }
+}
+const isSkippableStep = step => AGENT_MACHINERY_SCRIPTS.has(step.cmd[1])
+  || (step.cmd.includes("--self-test") && GATE_SELF_TEST_SCRIPTS.has(step.cmd[1]));
+function shouldRunChangedStep(step, paths, readSource = selectionSource, pure = loadPureSteps()) {
+  if (paths === null) return true;
+  const script = step.cmd[1];
+  if (!isSkippableStep(step) || !pure.has(stepKey(step)) || paths.has(script)
+    || [...paths].some(path => path.startsWith("scripts/lib/") || SELECTION_SHARED_INPUTS.has(path))) return true;
+  const closure = localImportClosure(script, readSource);
+  return closure === null || [...closure].some(path => paths.has(path));
+}
+const changedFiles = changedSince === null ? null : changedFilesSince(changedSince);
+if (changedSince !== null && changedFiles === null) {
+  console.warn(`preflight: cannot compute diff since ${changedSince}; running all steps.`);
+}
+const changeSkipReason = step => shouldRunChangedStep(step, changedFiles) ? null : `SKIPPED (unchanged since ${changedSince})`;
 
 // Ordered gates — a complete mirror of the CI jobs that need NOTHING BUT NODE
 // (one honest exception: `proof:mobile-app-catalog` shells to python3, which is
@@ -122,6 +286,7 @@ const STEPS = [
   // rule (a read-only brief boots no server) and, at the root, by oidc.test.mjs moving off
   // its fixed ports (docs/BUILD_BACKLOG.md, DR-060 section). Never fails.
   { name: "Reap orphaned api-servers under this tree (ppid 1 only; live runs are left)", cmd: ["bash", "scripts/mac/free-test-port.sh"], env: { GITHUB_WORKSPACE: repo, FREE_TEST_PORT_ORPHANS_ONLY: "1" } },
+  { name: "Reviewed-tooling self-test (DR-076: the no-weakening check can actually fail)", cmd: ["node", "scripts/check-reviewed-tooling.mjs", "--self-test"] },
   // Before build work: this is the first thing CI installs and the cheapest way to be told
   // this push cannot even install. It was missing, and that omission let preflight
   // print "Safe to push" over a lockfile that did not match its manifests — CI then
@@ -189,6 +354,7 @@ const STEPS = [
   { name: "Local worker route-runner proofs (queue -> local LLM -> local sessions -> cloud, fail-closed)", cmd: ["node", "scripts/mac/local-brain/test/route-runner.test.mjs"] },
   { name: "Local worker route-runner failover (DR-072): an outage re-issues the same unit on the other provider; a failed check still stops", cmd: ["node", "scripts/mac/local-brain/test/route-runner-failover.test.mjs"] },
   { name: "Brain failover diagnosis and coordinator watchdog (DR-072): closed cause set, independence, status-script tick is not a live coordinator", cmd: ["node", "scripts/mac/local-brain/test/brain-failover.test.mjs"] },
+  { name: "Failure custody (#273/#297): one takeover of the same work or a hold; unknown effects, live owners, refusals and changed heads always hold", cmd: ["node", "scripts/lib/failure-custody.test.mjs"] },
   { name: "Local worker decision workload fit: the Bonsai decision runs only when the task fits (tokens, tier, quota, host); Cloud still codes pass 1", cmd: ["node", "scripts/mac/local-brain/test/workload-fit.test.mjs"] },
   { name: "Local worker log-scan early refusal (no executor call before the hand)", cmd: ["node", "scripts/mac/local-brain/test/log-scan.test.mjs"] },
   { name: "Untracked-ignore input: a non-string is never ignored scratch and no coercion hook runs", cmd: ["node", "scripts/mac/local-brain/test/untracked-ignore-input.test.mjs"] },
@@ -888,6 +1054,121 @@ const STEPS = [
   { name: "Work queue self-test (claims and route continuation)", cmd: ["node", "scripts/work-queue.mjs", "--self-test"] },
 ];
 
+function selectionSelfTest() {
+  const gate = { cmd: ["node", "scripts/check-cited-paths.mjs", "--self-test"] };
+  const machinery = { cmd: ["node", "scripts/check-lane-push.mjs"] };
+  const noImports = () => "export const unchanged = true;";
+  const pure = new Set([stepKey(gate), stepKey(machinery)]);
+  assert.equal(shouldRunChangedStep(gate, new Set(), noImports, pure), false, "unchanged gate is skipped");
+  assert.equal(shouldRunChangedStep(gate, new Set([gate.cmd[1]])), true, "changed gate runs");
+  assert.equal(shouldRunChangedStep(gate, new Set(), noImports, new Set()), true, "a step not in the pure list runs even when its closure is unchanged");
+  assert.equal(shouldRunChangedStep(gate, new Set(), noImports, new Set(["other"])), true, "a step missing from a non-empty pure list runs");
+  assert.equal(shouldRunChangedStep(machinery, new Set(), noImports, pure), false, "unchanged agent machinery is skipped");
+  assert.equal(shouldRunChangedStep(machinery, new Set([machinery.cmd[1]])), true, "changed machinery runs");
+  // Fake sources keep selection tests read-only and independent of live imports.
+  const sources = new Map([
+    [machinery.cmd[1], 'import { run } from "./mac/local-brain/runner.mjs";'],
+    ["scripts/mac/local-brain/runner.mjs", 'export { run } from "./test/support/shared.mjs";'],
+    ["scripts/mac/local-brain/test/support/shared.mjs", 'export const run = () => import("../route-runner-fixture.mjs");'],
+    ["scripts/mac/local-brain/test/route-runner-fixture.mjs", 'import "../runner.mjs";'],
+  ].map(([path, source]) => [resolve(repo, path), source]));
+  const readSource = path => {
+    assert(sources.has(path), `unreadable fake import: ${path}`);
+    return sources.get(path);
+  };
+  assert.equal(shouldRunChangedStep(machinery, new Set(), readSource, pure), false, "unchanged import closure (including a cycle) is skipped");
+  for (const path of ["scripts/mac/local-brain/runner.mjs", "scripts/mac/local-brain/test/support/shared.mjs", "scripts/mac/local-brain/test/route-runner-fixture.mjs"]) {
+    assert.equal(shouldRunChangedStep(machinery, new Set([path]), readSource, pure), true, `${path}: transitive non-lib import runs its step`);
+  }
+  sources.delete(resolve(repo, "scripts/mac/local-brain/test/route-runner-fixture.mjs"));
+  assert.equal(shouldRunChangedStep(machinery, new Set(), readSource, pure), true, "unreadable transitive import runs its step");
+  assert.equal(shouldRunChangedStep(machinery, new Set(), () => { throw Error("unreadable entry"); }), true, "unreadable entry runs");
+  for (const source of ['import(modulePath);', 'import("./mac/" + name);', 'import(`./mac/${name}`);']) {
+    assert.equal(shouldRunChangedStep(machinery, new Set(), () => source), true, "non-literal dynamic import runs its step");
+  }
+  const dependency = "scripts/mac/local-brain/runner.mjs";
+  for (const newline of ["\n", "\r\n", "\r", "\u2028", "\u2029"]) {
+    for (const source of [
+      `import { run } from // comment${newline} "./mac/local-brain/runner.mjs";`,
+      `await import // comment${newline} ("./mac/local-brain/runner.mjs");`,
+    ]) {
+      const read = path => path === resolve(repo, machinery.cmd[1]) ? source : noImports();
+      assert.equal(shouldRunChangedStep(machinery, new Set(), read, pure), false, "resolved commented import can skip");
+      assert.equal(shouldRunChangedStep(machinery, new Set([dependency]), read, pure), true, "every JavaScript line-comment terminator preserves import edges");
+    }
+  }
+  for (const path of ["scripts/lib/helper.mjs", "scripts/preflight.mjs", "package.json", "pnpm-lock.yaml", ".gitlab-ci.yml"]) {
+    assert(STEPS.every(step => shouldRunChangedStep(step, new Set([path]))), `${path} runs all steps`);
+  }
+  assert(STEPS.every(step => shouldRunChangedStep(step, null)), "no option / failed diff runs everything");
+  for (const cmd of [
+    ["pnpm", "run", "proof:signalgrid-core"],
+    ["node", "scripts/check-cited-paths.mjs"],
+    ["node", "scripts/check-console-error-states.mjs"],
+    ["node", "scripts/check-console-error-states.mjs", "--self-test"],
+    ["node", "scripts/check-decision-path-purity.mjs", "--self-test"],
+    ["node", "scripts/check-hook-denylist.mjs", "--self-test"],
+    ["node", "scripts/check-security-controls-matrix.mjs"],
+    ["node", "scripts/check-licence-policy.mjs", "--self-test"],
+    ["node", "scripts/check-launch-claims.mjs", "--self-test"],
+    ["node", "scripts/check-test-execution.mjs", "--self-test"],
+    ["node", "scripts/mac/local-brain/test/webauthn-admin-step-up-retired.test.mjs"],
+    ["node", "scripts/check-local-build-regressions.mjs", "--suite", "scripts/mac/local-brain/test"],
+    ["node", "scripts/future-unknown-gate.mjs", "--self-test"],
+  ]) assert.equal(shouldRunChangedStep({ cmd }, new Set()), true, `${cmd.join(" ")} always runs`);
+  assert.equal(changedFilesSince("missing-ref", () => ({ status: 128, stdout: "" })), null);
+  assert.equal(changedFilesSince("ref", () => ({ status: 0, stdout: "truncated" })), null);
+  assert.equal(changedFilesSince("ref", () => { throw new Error("git unavailable"); }), null);
+  assert.equal(changedFilesSince("ref", () => ({ status: 0, stdout: "", error: new Error("timeout") })), null);
+  assert.deepEqual(changedFilesSince("ref", () => ({ status: 0, stdout: "" })), new Set());
+  assert.deepEqual(changedFilesSince("ref", (_bin, args) => {
+    assert(args.includes("--no-renames"), "renaming a script away still reports its old path");
+    assert(args.includes("ref...HEAD"), "compare the MR against its merge base");
+    return { status: 0, stdout: "scripts/lib/space and\nnewline.mjs\0" };
+  }), new Set(["scripts/lib/space and\nnewline.mjs"]));
+  console.log("preflight selection self-test: PASS (unchanged, own script, transitive imports, fixtures/support, unreadable imports, non-literal imports, comment gaps, shared inputs, diff failure, mandatory product/proof checks)");
+}
+if (process.argv.includes("--self-test")) {
+  selectionSelfTest();
+  process.exit(0);
+}
+// MANUAL maintenance (CI never runs it): a skippable self-test is PURE only if it passes both in the full
+// tree and in a scratch dir holding just its import closure + package.json + node_modules.
+if (process.argv.includes("--audit-selection")) {
+  const run = (step, cwd) => {
+    const r = spawnSync(step.cmd[0], step.cmd.slice(1), { cwd, encoding: "utf8", timeout: 120_000,
+      env: { ...process.env, ...(step.env ?? {}) }, maxBuffer: 64 * 1024 * 1024 });
+    return r.error || r.signal ? null : r.status;
+  };
+  const pureList = [], dataDependent = [];
+  for (const step of STEPS.filter(isSkippableStep)) {
+    const key = stepKey(step);
+    const closure = localImportClosure(step.cmd[1], selectionSource);
+    let pureStep = false;
+    if (closure !== null) {
+      const dir = mkdtempSync(join(tmpdir(), "preflight-audit-"));
+      try {
+        for (const rel of [...closure, "package.json"]) {
+          mkdirSync(dirname(join(dir, rel)), { recursive: true });
+          copyFileSync(join(repo, rel), join(dir, rel));
+        }
+        if (existsSync(join(repo, "node_modules"))) symlinkSync(join(repo, "node_modules"), join(dir, "node_modules"));
+        // Must PASS in both trees: equal failures (missing deps, busy ports) prove nothing. Only self-tests
+        // and test files are eligible; a plain gate run reads the real tree by design.
+        const selfTest = step.cmd.includes("--self-test") || /\.test\.mjs$/.test(step.cmd[1] ?? "");
+        pureStep = selfTest && run(step, repo) === 0 && run(step, dir) === 0;
+      } catch { pureStep = false; } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
+    (pureStep ? pureList : dataDependent).push(key);
+    console.log(`${pureStep ? "PURE          " : "DATA-DEPENDENT"} ${key}`);
+  }
+  writeFileSync(join(repo, PURE_FILE), JSON.stringify(pureList.sort(), null, 2) + "\n");
+  console.log(`audit: ${pureList.length} PURE, ${dataDependent.length} DATA-DEPENDENT -> ${PURE_FILE}`);
+  process.exit(0);
+}
+// Selection annotates the same complete inventory; registration never loses rows.
+if (changedSince !== null) STEPS.forEach(step => { step.skipReason = changeSkipReason(step); });
+
 const gitLabRegistrySteps = gitLabNative
   ? STEPS.filter(step => step.cmd.join("\0") === "node\0scripts/check-scheduled-routines.mjs") : [];
 if (gitLabNative && gitLabRegistrySteps.length !== 1) {
@@ -980,6 +1261,18 @@ if (process.argv.includes("--aggregate")) {
   console.log("\n  Each slice's own log carries the per-step lines and reasons. This aggregate ran no gate itself.");
   console.log("\n  NOT covered by this harness (CI runs these; a green preflight says nothing about them):");
   for (const j of uncoveredLines()) console.log(`    · ${j}`);
+  process.exit(0);
+}
+
+// Selection view only. Keep the registration view unconditional: its consumers
+// audit the complete inventory, even when an MR will not execute unchanged machinery.
+if (process.argv.includes("--list")) {
+  const listing = STEPS.map(s => ({ name: s.name, cmd: s.cmd, heavy: s.heavy === true,
+    needsNativeBuild: s.needsNativeBuild === true, reportOnly: s.surface !== undefined,
+    selfSkipsWithout: s.selfSkipsWithout ?? null, skipReason: s.skipReason ?? null }));
+  const skipped = listing.filter(s => s.skipReason !== null).length;
+  console.log(`preflight selection: ${listing.length} total, ${listing.length - skipped} run, ${skipped} skipped${changedSince === null ? " (full run)" : ` (since ${changedSince})`}`);
+  await new Promise(done => process.stdout.write(JSON.stringify(listing) + "\n", done));
   process.exit(0);
 }
 
@@ -1099,6 +1392,12 @@ for (const step of STEPS) {
   // Wall seconds of THIS step, recorded in the slice record (timing only: reported, never gated, not a decision path).
   const t0 = performance.now();
   const took = () => Math.round((performance.now() - t0) / 100) / 10;
+  const skipReason = step.skipReason ?? null;
+  if (skipReason !== null) {
+    console.log(`▶ ${step.name} … ${skipReason}`);
+    results.push({ name: step.name, status: "skipped-unchanged", line: skipReason, seconds: took() });
+    continue;
+  }
   if (role === "prelude" && step.needsNativeBuild && nativeExclusion.excluded) {
     // A prerequisite this platform cannot run leaves later steps without what it sets up.
     console.log(`▶ ${step.name} … FAILED (a prerequisite for this slice that this platform cannot run)`);
@@ -1237,7 +1536,8 @@ console.log("\n── preflight summary ──");
 for (const r of results) {
   const mark = r.status === "ok" || r.status === "reported" ? "✓" : "–";
   const note =
-    r.status === "skipped" ? " (skipped)"
+    r.status === "skipped-unchanged" ? ` ${r.line}`
+    : r.status === "skipped" ? " (skipped)"
     : r.status === "unavailable" ? " (UNAVAILABLE on this platform — not run, not passed)"
     : r.status === "skipped-db" ? ` (SELF-SKIPPED — ${r.env} unset; not run, not passed)`
     : r.status === "unverified" ? ` (NOT VERIFIED — ${r.line})`
@@ -1246,6 +1546,10 @@ for (const r of results) {
     : r.remeasure ? ` (${r.line})`
     : "";
   console.log(`  ${mark} ${r.name}${note}`);
+}
+if (changedSince !== null) {
+  const skipped = results.filter(r => r.status === "skipped-unchanged").length;
+  console.log(`  ${skipped} step(s) SKIPPED (unchanged since ${changedSince}); never counted as passed.`);
 }
 
 if (gitLabNative) {

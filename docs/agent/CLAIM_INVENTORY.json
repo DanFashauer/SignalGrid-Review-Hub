@@ -8145,7 +8145,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/integrations/IntegrationDetail.tsx",
-   "line": "177",
+   "line": "193",
    "claim": "Empty state \"No signal types configured. Connect this integration to begin ingesting signals.\"",
    "kind": "availability",
    "classification": "deferred",
@@ -9611,7 +9611,7 @@
    "claim": "Per-vendor status badge and colored dot rendering \"CONNECTED\", \"DEGRADED\" or \"NOT CONFIGURED\" — asserts live per-vendor connection state.",
    "kind": "status",
    "classification": "unsubstantiated",
-   "evidence": "59 fixture entries carry `status: \"connected\"` (88 `\"not-configured\"`, 2 `\"degraded\"`) in artifacts/api-server/src/routes/integrations.ts; StatusDot renders `connected` as a solid green dot (src/components/StatusDot.tsx:8-11). This is the archetypal case: fabricated vendor connectivity presented as live product fact inside a demo_only surface (scripts/launch-profile.mjs:491, 492) with NO demo label on the page. Compare scripts/launch-profile.mjs:473-477, which says presenting the connector emulator \"as a shipped integration would be the exact class of claim this repo polices.\"",
+   "evidence": "59 fixture entries carry `status: \"connected\"` (88 `\"not-configured\"`, 2 `\"degraded\"`) in artifacts/api-server/src/routes/integrations.ts; StatusDot renders `connected` as a solid green dot (src/lib/status-dot.ts:11-13). This is the archetypal case: fabricated vendor connectivity presented as live product fact inside a demo_only surface (scripts/launch-profile.mjs:491, 492) with NO demo label on the page. Compare scripts/launch-profile.mjs:473-477, which says presenting the connector emulator \"as a shipped integration would be the exact class of claim this repo polices.\"",
    "action": "rewrite"
   },
   {
@@ -9669,8 +9669,8 @@
    "action": "rewrite"
   },
   {
-   "file": "artifacts/signalgrid-mobile-pwa/src/components/StatusDot.tsx",
-   "line": "8-26",
+   "file": "artifacts/signalgrid-mobile-pwa/src/lib/status-dot.ts",
+   "line": "9-23",
    "claim": "Rendered status vocabulary and its color semantics: connected/nominal = green, degraded/anomalous = pulsing amber, critical/disconnected = pulsing red, not-configured/unknown = grey.",
    "kind": "status",
    "classification": "unsubstantiated",
@@ -9921,7 +9921,7 @@
    "claim": "\"The one wire-conformance case set every client must agree on.\"",
    "kind": "count",
    "classification": "launch",
-   "evidence": "Grounded: scripts/launch-profile.mjs:770-771 (native:shared internal — \"the assist-wire conformance fixture every native port … must parse identically\"). Measured: native/shared holds THREE json files — assist-wire-conformance.json (cases: 44), posture-allow-vectors.json (cases: 52), remediation-allow-vectors.json (cases: 40). README's \"one … case set\" matches the single assist-wire file; the drift is in the ground truth's own prose — scripts/launch-profile.mjs:761 now says \"Three JSON files (it said one until 2026-09-06)\" and :333-335 says the count lives in the fixture (it read 42 while the file carried 44) — both corrected in Batch P.",
+   "evidence": "Grounded: scripts/launch-profile.mjs:770-771 (native:shared internal — \"the assist-wire conformance fixture every native port … must parse identically\"). Measured: native/shared holds THREE json files — assist-wire-conformance.json (cases: 44), posture-allow-vectors.json (cases: 52), remediation-allow-vectors.json (cases: 40). README's \"one … case set\" matches the single assist-wire file; the drift is in the ground truth's own prose — scripts/launch-profile.mjs:779 now says \"Three JSON files (it said one until 2026-09-06)\" and :333-335 says the count lives in the fixture (it read 42 while the file carried 44) — both corrected in Batch P.",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },
@@ -9931,7 +9931,7 @@
    "claim": "\"SmartDock firmware core (Rust, `no_std`): sensor readings to a custody event. A deferred surface.\"",
    "kind": "surface",
    "classification": "deferred",
-   "evidence": "Honest deferred framing: scripts/launch-profile.mjs:800 (firmware:dock deferred) and :636-640 (\"no real dock has run it\"); firmware/dock/core/src/lib.rs:17 `#![cfg_attr(not(test), no_std)]`; .github/workflows/firmware.yml exists. custody / custody_beacon are deferred signal kinds (:286-287).",
+   "evidence": "Honest deferred framing: scripts/launch-profile.mjs:817 (firmware:dock deferred) and :636-640 (\"no real dock has run it\"); firmware/dock/core/src/lib.rs:17 `#![cfg_attr(not(test), no_std)]`; .github/workflows/firmware.yml exists. custody / custody_beacon are deferred signal kinds (:286-287).",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },
@@ -10013,7 +10013,7 @@
    "claim": "\"and are demo surfaces, not shipping product.\" — the in-browser consoles \"need no install at all\"",
    "kind": "capability",
    "classification": "demo-only",
-   "evidence": "Honest demo framing: docs/room-entry-console.html and docs/fabric-console.html exist; the surface class is scripts/launch-profile.mjs:644-645 (tools:room-console demo_only — \"how the product is SHOWN, never how it is sold\").",
+   "evidence": "Honest demo framing: docs/room-entry-console.html and docs/fabric-console.html exist; the surface class is scripts/launch-profile.mjs:656-657 (tools:room-console demo_only — \"how the product is SHOWN, never how it is sold\").",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },
@@ -10114,7 +10114,7 @@
    "claim": "\"`scripts/check-review-coverage.mjs` prints review\" — \"coverage beside every green preflight\"; \"nothing skips silently.\"",
    "kind": "availability",
    "classification": "launch",
-   "evidence": "Grounded: scripts/check-review-coverage.mjs exists and preflight runs it beside its self-test at scripts/preflight.mjs:670 (\"a green gate suite is not a reviewed codebase\"). \"A proof that refuses … exits 1 by name; nothing skips silently\": scripts/src/lib/db-guard.ts:19-25 (named REFUSING, exit 1); validate-sim-macos.sh:302 prints the skipped count and names the skipped gates above it.",
+   "evidence": "Grounded: scripts/check-review-coverage.mjs exists and preflight runs it beside its self-test at scripts/preflight.mjs:844 (\"a green gate suite is not a reviewed codebase\"). \"A proof that refuses … exits 1 by name; nothing skips silently\": scripts/src/lib/db-guard.ts:19-25 (named REFUSING, exit 1); validate-sim-macos.sh:302 prints the skipped count and names the skipped gates above it.",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },

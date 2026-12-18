@@ -4624,3 +4624,46 @@ Closes-retirement-audit: nightly-build-agent
 **Consequences.** A usage-limited provider no longer stops the route while another provider can run the same unit, and the dashboard says why work waits. The host's per-unit admission reader must answer for the decision unit on a local Claude/Codex lane and, for a Cloud-lane failover, honour the `{ provider }` preference; until it does, those failovers read as unknown and do not happen (fail-closed). `failover: false` (CLI `--no-failover`) restores the earlier behaviour.
 
 **Reversal.** The owner reverses this by saying so: set `failover: false` in the caller (or pass `--no-failover`), strike this record with the date, and the runner returns to stopping every executor failure with a HAND. The watchdog and the diagnosis text may stay, since they only report.
+
+## DR-073 — No AI model ever makes or shapes a SignalGrid decision; the whole decision path stays rules-based (owner-directed 2026-12-11)
+
+**Status: owner-directed 2026-12-11; takes effect when the owner merges the merge request that carries it.**
+
+**The owner's words (2026-12-11).** Asked "The gate stays rules-based, with no AI in its decisions. Want me to write that down as a firm rule on this page?", Dan answered: "Yes, write that rule down and build the page."
+
+**The question.** DR-029 and DR-047 rule 7 already bar a model, router or gateway from the decision path, and `scripts/check-decision-path-purity.mjs` fenced two trees (`lib/signalgrid-core/src`, `lib/signalgrid-simulator/src`). Is that a tooling boundary, or a product rule, and does it cover every tree that decides?
+
+**Decision.**
+1. **It is a product rule.** No machine-learning or generative model may produce, score, rank, explain into, or tie-break an allow / step_up / restrict / deny verdict, an approval, or a policy that produces one. The same evidence yields the same verdict on every machine (golden rule 2). Models stay welcome everywhere else: the agent lanes that build SignalGrid, research, docs and the brain.
+2. **Every deciding tree is fenced.** The purity gate now scans `lib/dual-control/src`, `lib/pim-activation/src`, `lib/posture-composition/src`, `lib/facility-trust-graph/src`, `lib/work-context/src` and `lib/app-workflows/src` as well as the core and simulator: 63 files, no network, no subprocess, no inference client (measured 2026-12-11). A new tree that returns a verdict joins `DECISION_PATH_ROOTS` in the same change that creates it.
+3. **Regulatory consequence, stated without overclaiming.** Because the verdict is rules-based, the product's own regulatory surface is privacy, sector and cyber law (GDPR-style presence data, HIPAA in hospitals, NIS2-style critical sites), not AI-specific law. The AI agents that build SignalGrid are where AI governance applies. `docs/AI_GOVERNANCE_MAP.md` holds both halves. This is a design position, not legal advice and not a compliance claim.
+
+**Evidence read.** DR-029 section 5; DR-047 rule 7; `scripts/check-decision-path-purity.mjs` and its self-test (8/8); a source search of the six added trees for `fetch(`, `child_process` and model SDK imports (none).
+
+**Reversal.** Only the owner reverses this, by a later decision record that names the model, the tree and the evidence that determinism and fail-closed still hold. Removing a root from `DECISION_PATH_ROOTS` without that record is a violation, not a reversal.
+
+## DR-076 — Green, independently reviewed tooling changes merge through Second's queue without the owner (cloud lane — proposal, 2026-12-14; PROPOSED)
+
+**Status: PROPOSED 2026-12-14, drafted at the owner's request.** **2026-12-16: the item 3 check is built as `scripts/check-reviewed-tooling.mjs` (its self-test runs in preflight and CI), in the same merge request that the owner merges to accept this record.** Owner, 2026-12-16: "Can you do this without me near the Mac I cannot do this and I need this working like 6 months ago." It takes effect only when the owner merges the merge request that carries it, and its mechanical check (decision item 3) is live in preflight. Until both hold, every `scripts/**` change stays owner-gated exactly as today.
+
+**The owner's words (2026-12-14).** Asked what it would take for the project to run on its own around the clock, and offered a record that lets reviewed tooling changes merge without him, Dan answered: "Yes draft the decision record and build the learning routing". The standing directives on #167 say the same: "fix every blocker and gap now", "Never park work on Dan", and "No matter what the 🧠 is in control".
+
+**Context.** `scripts/check-owner-gated-surfaces.mjs` sends every diff that touches `scripts/**` to the owner as SAFETY_MACHINERY. That rule was written when a gate could be quietly weakened by an unattended merge, and it is still right for the gates themselves. But on 2026-12-14 it also held ordinary tooling: the cloud commander (!249), the build-tick file-race fix (!210, #290), and the issues the offload workers skip because their declared files are under `scripts/` (#282, #290, #303, #307, #308, #316). About a third of the open queue waited on one person. Most of those changes add a check or fix a bug; none touches a verdict.
+
+**The question.** Which tooling changes may land with no owner click, and what must be true so that this can never be used to weaken a gate?
+
+**Decision.**
+1. **Scope: plain tooling under `scripts/` only.** A diff qualifies when `classifyDiff` matches nothing but the `scripts/**` rule (with the `any proof harness` and `any fixtures dir` rules allowed only for paths under `scripts/`). Any DECISION_PATH or OWNER_RESERVED match, or any other SAFETY_MACHINERY rule (`.gitlab-ci.yml`, `.github/workflows/**`, lockfile and workspace, `.claude/**`, `.githooks/**`, `.mcp.json`, `artifacts/mcp-server/**`, root tsconfig, `docs/DECISION_RECORDS.md`, the objective and brain-cycle config), stays the owner's.
+2. **These files stay the owner's, wherever they live:** the classifier itself (`scripts/check-owner-gated-surfaces.mjs`); the gate and guard registries (`scripts/mutation-guard.mjs`, `scripts/check-guard-registries.mjs`, `scripts/check-mutation-sharding.mjs`); the two lane runners (`scripts/preflight.mjs`, `scripts/verify-breadth.mjs`); the test-execution gate (`scripts/check-test-execution.mjs`); every launch-profile, launch-claims and publication-boundary script; the merge and landing tooling (`scripts/lib/land-branch-gate.mjs`, the merge queue and anything that calls the merge API); and the decision-path purity gate (`scripts/check-decision-path-purity.mjs`).
+3. **No weakening, checked by machine before review.** The diff deletes no test file, removes no entry from a preflight, breadth or CI step list, adds no skip, `allow_failure` or quiet flag, and lowers no threshold that a gate compares against. A new gate, the reviewed-tooling check (to be built under `scripts/` once the owner accepts this record), decides 1–3 from the diff alone and prints `reviewed-tooling: eligible` or the exact reason it is not. That gate is itself on the item 2 list, so only the owner changes it.
+4. **Evidence on the exact head.** The first line of the description is the cloud gate evidence line with `preflight exit 0 | verify:breadth exit 0` for the current 40-character head; the GitLab pipeline passed on that head; the touched tests are named with their results.
+5. **Independent review.** A review from a different lane than the author (Codex reviews Claude's work and Claude reviews Codex's or the brain's) names the exact head, and every finding is fixed or answered. A new push voids the review.
+6. **Second's queue lands it.** Second merges serially with the full expected head, never by hand, never two at once. The merge note says "merged under DR-076" with the check output from item 3.
+7. **Watched after landing.** The next mainline preflight runs on the merge. If it is red and the merge is the cause, Second opens a revert MR at once (a revert of a DR-076 merge is itself eligible), and the owner is told. Two reverts within seven days suspend DR-076 until the owner says to resume.
+8. **The owner sees everything.** Each day Second lists on #167 what merged under DR-076, with links. The owner can veto any item by saying so; it is reverted.
+
+**What this does not change.** DR-073 (no AI in any decision), DR-037's conditions, the fail-closed golden rule, the launch-claims gate, the publication boundary and the owner's reserved decisions are untouched. Product code under `lib/`, the API server and the apps still go to the owner unless another record says otherwise.
+
+**Consequences.** Tooling fixes and new checks from the cloud workers, Codex and the brain land within the hour instead of waiting for the owner. The workers may take `scripts/` tasks that item 3 would pass. The owner's queue holds only product core, decision-path, CI and launch changes.
+
+**Reversal.** The owner reverses this by saying so. Second stops merging under DR-076 at once, this record is struck with the date, and `scripts/**` returns to owner-gated with no code change, because the classifier itself was never altered.

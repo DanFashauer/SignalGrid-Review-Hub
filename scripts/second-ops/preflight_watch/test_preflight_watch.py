@@ -88,6 +88,14 @@ class Report(unittest.TestCase):
         pw.report(None, dict(self.cur(False, None), ok=None, exit=124))
         self.assertEqual(self.calls, [])
 
+    def test_red_survives_inconclusive_runs(self):
+        inc = dict(self.cur(False), ok=None, exit=3)
+        inc['last'] = pw.conclusive({'ok': None, 'last': {'ok': False, 'failed_step': 's'}})
+        pw.report(inc, self.cur(False, 's'))  # same red again: quiet
+        self.assertEqual(self.calls, [])
+        pw.report(inc, self.cur(True))  # verified green: the steward hears it
+        self.assertIn(('POST', '/issues/70/notes'), self.calls)
+
     def test_inconclusive_retries_after_two_hours(self):
         prev = {'sha': 'a', 'epoch': 100, 'ok': None}
         self.assertFalse(pw.decide(prev, 'a', 100 + pw.RETRY_INCONCLUSIVE - 1))

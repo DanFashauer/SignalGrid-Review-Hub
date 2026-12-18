@@ -1,15 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="128" viewBox="0 0 256 128" role="img" aria-labelledby="sg-wordmark-title sg-wordmark-desc">
   <title id="sg-wordmark-title">SignalGrid</title>
-  <desc id="sg-wordmark-desc">SignalGrid wordmark with a grid-node mark. Top: dark-ground version. Bottom: light-ground variant. Hand-written SVG using only the tokens in docs/brand/BRAND_STYLE.md, Palette. Contrast (WCAG 2.x): wordmark text 15.79:1 on both grounds; mark lines and nodes at least 3:1 against their ground (non-text graphics). See docs/brand/palette.html.</desc>
+  <desc id="sg-wordmark-desc">SignalGrid wordmark with a grid-node mark. Top: dark-ground version. Bottom: light-ground variant. Hand-written SVG using only the tokens in docs/brand/BRAND_STYLE.md, Palette. Contrast (WCAG 2.x): wordmark text 15.79:1 on both grounds; mark lines and nodes at least 3:1 against their ground (non-text graphics); light-ground mark in the light primary token at 5.14:1. See docs/brand/palette.html.</desc>
 
   <!--
     Source of record for the mark (BRAND_STYLE.md, Assets: commit assets with what made them).
     Every colour is a BRAND_STYLE.md token:
       #15181B Warm Charcoal 950 (background token)   #F3F1EC Off-White 100 (foreground token)
       #4F8C87 Muted Teal 500 (primary token)         #6FA7A1 Muted Teal 400 (accent token)
+      #3A6E6A light primary token (BRAND_STYLE.md, Light appearance; DesignSystem.swift:30)
     Pairs used and their measured ratios:
       dark ground  #15181B: text #F3F1EC 15.79; lines #4F8C87 4.61; nodes #6FA7A1 6.55; lit node #F3F1EC 15.79
-      light ground #F3F1EC: text #15181B 15.79; lines and nodes #4F8C87 3.42 (non-text, >= 3:1); lit node #15181B 15.79
+      light ground #F3F1EC: text #15181B 15.79; lines and nodes #3A6E6A 5.14 (light primary token); lit node #15181B 15.79
     Muted Teal 400 is not used on the light ground: it is under 3:1 there.
     Views: wordmark.svg#dark and wordmark.svg#light show one variant each.
     Symbols: #sg-wordmark-dark and #sg-wordmark-light (256 x 64) for reuse with <use>.
@@ -33,10 +34,10 @@
     </symbol>
 
     <symbol id="sg-mark-light" viewBox="0 0 48 48">
-      <g fill="none" stroke="#4F8C87" stroke-width="2.5" stroke-linecap="round">
+      <g fill="none" stroke="#3A6E6A" stroke-width="2.5" stroke-linecap="round">
         <path d="M16 8V40M32 8V40M8 16H40M8 32H40"/>
       </g>
-      <g fill="#4F8C87">
+      <g fill="#3A6E6A">
         <circle cx="16" cy="16" r="4"/>
         <circle cx="16" cy="32" r="4"/>
         <circle cx="32" cy="32" r="4"/>

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { areaOf, buildState, declaredPaths, findWork, issueOfBranch, learnByArea, routeByLearning, laneOfBranch, learn, needsMac, outDirRefusal, parseBoard, renderMarkdown } from "./commander-core.mjs";
+import { boardByLabel } from "./commander-core.mjs";
 import { workStreams, renderStreams, STREAM_STALE_MS } from "./commander-core.mjs";
 import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
 
@@ -65,6 +66,28 @@ test("live lane labels (mac-local, cloud:build, brain:failed, brain:split, claim
   const extra = ["mac-local", "cloud:build", "brain:failed", "brain:split", "claimed:second"].map((l, i) => ({ iid: 400 + i, title: l, labels: [l], created_at: "2026-12-03T00:00:00Z" }));
   const w = findWork(snap({ openIssues: [...snap().openIssues, ...extra] }), classifyDiff);
   assert.deepEqual(w.filter((x) => x.source === "untriaged").map((x) => x.ref), ["#302"]);
+});
+
+test("lane:* and state labels count as triaged; a plain label does not", () => {
+  const sets = [["lane:second"], ["doing", "lane:local-codex"], ["doing"], ["blocked-on-dan"], ["bug"]];
+  const extra = sets.map((labels, i) => ({ iid: 500 + i, title: labels.join(), labels, created_at: "2026-12-03T00:00:00Z" }));
+  const w = findWork(snap({ openIssues: [...snap().openIssues, ...extra] }), classifyDiff);
+  assert.deepEqual(w.filter((x) => x.source === "untriaged").map((x) => x.ref), ["#302", "#504"]);
+});
+
+test("board by lane and state: exact counts and refs; no lane label goes to none; unread is unknown", () => {
+  const openIssues = [["lane:second"], ["lane:mac-local", "doing"], ["blocked-on-dan"], [], ["bug"]].map((labels, i) => ({ iid: 600 + i, title: "t", labels, created_at: "2026-12-03T00:00:00Z" }));
+  const row = (...n) => ({ count: n.length, refs: n.map((x) => `#${x}`) });
+  assert.deepEqual(boardByLabel(openIssues), {
+    read: 5,
+    rows: { "blocked-on-dan": row(602), doing: row(601), "lane:mac-local": row(601), "lane:second": row(600), none: row(602, 603, 604) },
+  });
+  assert.equal(boardByLabel(undefined), "unknown");
+  assert.equal(buildState(snap({ openIssues: undefined }), classifyDiff).board.byLabel, "unknown");
+  const md = renderMarkdown(buildState(snap({ openIssues }), classifyDiff));
+  assert.match(md, /\*\*Board by lane and state \(5 open issues read\):\*\*/);
+  assert.match(md, /- lane:second: 1 \(#600\)/);
+  assert.match(renderMarkdown(buildState(snap({ openIssues: undefined }), classifyDiff)), /Board by lane and state:\*\* unknown/);
 });
 
 test("--out: the checkout root and anything inside it are refused; outside is fine", () => {
@@ -141,6 +164,24 @@ test("done but open: an open issue whose own branch merged is proposed for closi
   assert.deepEqual(w.map((x) => x.ref), ["#227", "#351"]);
   assert.equal(issueOfBranch("brain/job-3baa6718f8374c3a"), null);
   assert.equal(issueOfBranch("codex/296-cli-validation"), 296);
+});
+
+test("closes-missing: an open lane MR whose branch names an issue but whose description lacks Closes #N is flagged", () => {
+  const w = findWork({ now: NOW,
+    openMrs: [
+      { iid: 316, title: "Offload #416", source_branch: "claude/offload-416", description: "Offload #416 lane-delivery fixture\nBuilt by the cloud offload worker (#182)." },
+      { iid: 317, title: "Offload #403", source_branch: "claude/offload-403", description: "Cloud gate evidence: ...\nCloses #403" },
+      { iid: 206, title: "CLI", source_branch: "codex/296-cli-validation", description: "Run the CLI tests; fixes #296" },
+      { iid: 400, title: "wrong number", source_branch: "claude/offload-500", description: "Closes #5000" },
+      { iid: 9, title: "brain job", source_branch: "brain/job-3baa6718f8374c3a" },
+      { iid: 401, title: "no description", source_branch: "claude/offload-501", description: null },
+    ],
+  }, classifyDiff).filter((x) => x.source === "closes-missing");
+  assert.deepEqual(w.map((x) => x.ref), ["!316", "!400", "!401"]);
+  assert.equal(w.find((x) => x.ref === "!316").suggestedLane, "cloud-worker");
+  assert.match(w.find((x) => x.ref === "!316").reason, /Closes #416/);
+  assert.match(w.find((x) => x.ref === "!400").reason, /#500\b/);
+  for (const x of w) { assert.equal(x.priority, 2); assert.equal(x.status, "proposed"); }
 });
 
 test("learning routing: the lane that lands this area wins; thin areas fall back to all work; exploration is stable", () => {

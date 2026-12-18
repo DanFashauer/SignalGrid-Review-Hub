@@ -51,7 +51,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -218,11 +218,15 @@ function canonicalScope(path) {
   return join(realpathSync(at), ...missing);
 }
 function runnerIdentity(path) {
-  const st = statSync(path);
-  if (!st.isFile()) throw new HelperFault("SG_STAGE_RUNNER must name a regular executable file");
-  accessSync(path, constants.R_OK | constants.X_OK);
-  return { dev: st.dev, ino: st.ino, mode: st.mode, size: st.size,
-    sha256: createHash("sha256").update(readFileSync(path)).digest("hex") };
+  // One descriptor for the identity and the hash (no stat-then-read race): what is hashed is the file that was stat'ed.
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) throw new HelperFault("SG_STAGE_RUNNER must name a regular executable file");
+    accessSync(path, constants.R_OK | constants.X_OK);
+    return { dev: st.dev, ino: st.ino, mode: st.mode, size: st.size,
+      sha256: createHash("sha256").update(readFileSync(fd)).digest("hex") };
+  } finally { closeSync(fd); }
 }
 export function stageRunner(ctx, baseEnv = process.env) {
   if (!Object.hasOwn(ctx, "pinnedStageRunner")) {
@@ -613,9 +617,24 @@ function markerPath(ctx, commits) {
 }
 
 /** hand.txt, if the session left one. Read after EVERY stage that can write (build and fix), before anything is committed. */
-function handFrom(ctx, who) {
+export function handFrom(ctx, who) {
   const f = join(ctx.runDir, "hand.txt");
-  return existsSync(f) && statSync(f).size > 0 ? { outcome: "hand", reason: `the ${who} session stopped and asked for a hand: ${oneLine(readFileSync(f, "utf8")).slice(0, 600)}` } : null;
+  // Read directly (no exists-then-read race); absent, or empty, is no hand.
+  let text;
+  const unreadable = { outcome: "hand", reason: `the ${who} session left a hand.txt that is not a regular file` };
+  try {
+    // O_NONBLOCK and the type check on the same descriptor: a FIFO is never read, so it cannot hang the tick (#452).
+    const fd = openSync(f, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      if (!fstatSync(fd).isFile()) return unreadable; // a stop signal we cannot read stops the tick
+      text = readFileSync(fd, "utf8");
+    } finally { closeSync(fd); }
+  } catch (e) {
+    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(e?.code)) return null;
+    if (["ENXIO", "EOPNOTSUPP"].includes(e?.code)) return unreadable; // a socket cannot be opened
+    throw e;
+  }
+  return text.length > 0 ? { outcome: "hand", reason: `the ${who} session stopped and asked for a hand: ${oneLine(text).slice(0, 600)}` } : null;
 }
 
 // ── mechanical (Haiku): narrow reach, helper-written commit and PR text (S3) ─

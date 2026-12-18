@@ -6,7 +6,7 @@
   "bin": { "signalgrid": "./bin/signalgrid.mjs" },
   "scripts": {
     "start": "tsx src/bin.ts",
-    "test": "tsx --test test/cli.test.ts",
+    "test": "tsx --test test/cli.test.ts test/readonly.test.ts test/writeguard.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

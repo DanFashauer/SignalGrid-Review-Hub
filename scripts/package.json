@@ -42,6 +42,7 @@
     "proof:carrier-reachability": "tsx ./src/carrier-reachability-proof.ts",
     "proof:challenge-capability": "tsx ./src/challenge-capability-proof.ts",
     "proof:affected-audience": "tsx ./src/affected-audience-proof.ts",
+    "proof:puck-attach-rebind": "tsx ./src/puck-attach-rebind-proof.ts",
     "proof:remediation-verification": "tsx ./src/remediation-verification-proof.ts",
     "proof:change-draft": "tsx ./src/change-draft-proof.ts",
     "proof:app-protection": "tsx ./src/app-protection-proof.ts",

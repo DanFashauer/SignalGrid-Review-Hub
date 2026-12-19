@@ -1,5 +1,6 @@
 import React from "react";
 import { Badge } from "@/components/ui/badge";
+import { integrationStatus } from "@/lib/integration-status";
 
 export function OutcomeBadge({ outcome }: { outcome: string }) {
   switch (outcome) {
@@ -32,19 +33,10 @@ export function SignalStatusBadge({ status }: { status: string }) {
 }
 
 export function IntegrationStatusBadge({ status }: { status: string }) {
-  switch (status) {
-    case "connected":
-      return <Badge variant="outline" className="bg-signal-nominal border-transparent font-mono uppercase">Connected</Badge>;
-    case "degraded":
-      return <Badge variant="outline" className="bg-signal-anomalous border-transparent font-mono uppercase">Degraded</Badge>;
-    // `disconnected` is a configured integration that is DOWN — its own label in
-    // the danger tone. It used to share "Not Configured", so an outage read as
-    // never-set-up.
-    case "disconnected":
-      return <Badge variant="outline" className="bg-signal-critical border-transparent font-mono uppercase">Disconnected</Badge>;
-    case "not-configured":
-      return <Badge variant="outline" className="bg-signal-unknown border-transparent font-mono uppercase">Not Configured</Badge>;
-    default:
-      return <Badge variant="outline" className="font-mono uppercase">{status}</Badge>;
-  }
+  const { label, tone } = integrationStatus(status);
+  const className = tone
+    ? `${tone} border-transparent font-mono uppercase`
+    : "font-mono uppercase";
+
+  return <Badge variant="outline" className={className}>{label}</Badge>;
 }

@@ -4,7 +4,8 @@
 Run from any working directory:
   python3 scripts/mac/test_tick_auto_publish.py
 The target is a test copy, never the installed tick. This harness executes only
-the actual d3 source region, with fixture-only node/gh/git/host boundaries.
+the actual d3 source region, with fixture-only node/git/host boundaries. GitLab is the
+forge and Git is its only client: the gh fixture is a tripwire that must never run.
 No models, live brain DB, public origin, mail, or full tick are invoked.
 """
 import json
@@ -35,10 +36,13 @@ a = sys.argv[1:]
 root = Path(os.environ["SG_TEST_ROOT"])
 cfg = json.loads((root/"fixture.json").read_text())
 with (root/"client-context.jsonl").open("a") as f:
-    keys=["GIT_SSH_COMMAND","BASH_ENV","ENV","SHELLOPTS","BASHOPTS"]+[k for k in os.environ if k.startswith("BASH_FUNC_")]
+    keys=["GIT_SSH_COMMAND","GH_HOST","GH_REPO","GH_CONFIG_DIR","BASH_ENV","ENV","SHELLOPTS","BASHOPTS"]+[k for k in os.environ if k.startswith("BASH_FUNC_")]
     f.write(json.dumps({"client":"node","argv":a,"env":{k:os.environ.get(k) for k in keys}})+"\n")
 if "--list-review" in a or "--list-prepare" in a:
     if "--list-prepare" in a:
+        if cfg.get("prepare_list_error"):
+            print("PRIVATE_SYNTHETIC /Users/fixture/private-source", file=sys.stderr)
+            sys.exit(42)
         print("\n".join(cfg.get("prepare_jobs", [])))
         sys.exit(0)
     counter=root/"listing-count"
@@ -50,7 +54,14 @@ if "--list-review" in a or "--list-prepare" in a:
     if cfg.get("list_error"):
         print("PRIVATE_SYNTHETIC /Users/fixture/private-db", file=sys.stderr)
         sys.exit(42)
-    print("\n".join([] if cfg.get("stale_on_preflight") and count>1 else cfg.get("jobs", ["freshA"])))
+    jobs = [] if cfg.get("stale_on_preflight") and count>1 else cfg.get("jobs", ["freshA"])
+    if cfg.get("list_noise"):
+        print("PRIVATE_SYNTHETIC /Users/fixture/private-source", file=sys.stderr)
+    if "--list-status-json" in a:
+        print(json.dumps(cfg.get("listing_reply", {"format":"signalgrid-brain-job-list/v1", "jobs":jobs,
+                                                   "withheldCount":cfg.get("withheld_count", 0)})))
+    else:
+        print("\n".join(jobs))
     sys.exit(0)
 if "--job" in a and "--publish" not in a:
     import hashlib
@@ -126,7 +137,7 @@ if cfg.get("branch_only"):
     print("brain/job-"+job+" already exists on origin — nothing pushed (idempotent)")
 else:
     (root/"published.json").write_text(json.dumps({"job":job}))
-    url="https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/999999"
+    url="https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/999999"
     print(url)
     if not cfg.get("no_facts"):
         print("SIGNALGRID_PUBLICATION_FACTS "+json.dumps({"format":"signalgrid-publication-facts/v1",
@@ -134,61 +145,18 @@ else:
           "replayBase":"3333333333333333333333333333333333333333",
           "publishedHead":"1234567890abcdef1234567890abcdef12345678",
           "publishedTree":"2222222222222222222222222222222222222222",
-          "files":["docs/x.md"],"pushed":True,"prUrl":url}))
+          "files":["docs/x.md"],"pushed":True,
+          "prUrl":url.replace("999999","999998") if cfg.get("fact_other_request") else url}))
 '''
 MOCK_GH = r'''#!/usr/bin/env python3
-import json, os, sys
+# GitLab is the forge and Git is its only client. This fixture exists only because the tick still
+# asks whether a gh executable is installed; it records and refuses every invocation.
+import json, sys
 from pathlib import Path
-r=Path(os.environ["SG_TEST_ROOT"])
-cfg=json.loads((r/"fixture.json").read_text())
-a=sys.argv[1:]
-with (r/"get-calls.jsonl").open("a") as f: f.write(json.dumps(a)+"\n")
-with (r/"client-context.jsonl").open("a") as f:
-    keys=["GIT_SSH_COMMAND","GH_HOST","GH_REPO","GH_CONFIG_DIR","BASH_ENV","ENV","SHELLOPTS","BASHOPTS"]+[k for k in os.environ if k.startswith("BASH_FUNC_")]
-    f.write(json.dumps({"client":"gh","argv":a,"env":{k:os.environ.get(k) for k in keys}})+"\n")
-with (r/"host-events").open("a") as f: f.write("metadata\n")
-if a[:3]==["api","--hostname","github.com"]: a=["api"]+a[3:]
-if len(a)!=4 or a[:3]!=["api","--method","GET"]:
-    print("fixture refuses mutating/unknown GitHub action",file=sys.stderr); sys.exit(98)
-endpoint=a[3]
-prefix="repos/DanFashauer/SignalGrid-Review-Hub/"
-if not endpoint.startswith(prefix): sys.exit(98)
-path=endpoint[len(prefix):]
-if cfg.get("branch_only") or not (r/"published.json").exists():
-    if not path.startswith("pulls?state=all&head=DanFashauer:brain/job-"): sys.exit(98)
-    print("[]");sys.exit(0)
-job=json.loads((r/"published.json").read_text())["job"]
-branch="brain/job-"+job
-head="1234567890abcdef1234567890abcdef12345678"
-tree="2222222222222222222222222222222222222222"
-url="https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/999999"
-if cfg.get("tamper_raw") and not (r/"tampered").exists():
-    raw=Path(os.environ["SIGNALGRID_BRAIN_PUBLICATION_STATE"])/"attempts"/job/"stdout.raw"
-    raw.chmod(0o600)
-    fact={"format":"signalgrid-publication-facts/v1","job":job,"branch":branch,"base":"SignalGrid_Alpha",
-          "replayBase":"3333333333333333333333333333333333333333","publishedHead":head,
-          "publishedTree":tree,"files":["docs/x.md"],"pushed":True,"prUrl":url}
-    raw.write_text(url+"\nSIGNALGRID_PUBLICATION_FACTS "+json.dumps(fact)+"\n")
-    raw.chmod(0o400)
-    (r/"tampered").write_text("1")
-if cfg.get("tamper_stderr") and not (r/"tampered").exists():
-    raw=Path(os.environ["SIGNALGRID_BRAIN_PUBLICATION_STATE"])/"attempts"/job/"stderr.raw"
-    raw.chmod(0o600);raw.write_text("Synthetic changed completed raw\n");raw.chmod(0o400)
-    (r/"tampered").write_text("1")
-pr={"number":999999,"html_url":url,"state":"open","merged":False,
-    "head":{"ref":branch,"sha":head,"repo":{"full_name":"DanFashauer/SignalGrid-Review-Hub"}},
-    "base":{"ref":"SignalGrid_Alpha","repo":{"full_name":"DanFashauer/SignalGrid-Review-Hub"}}}
-if path.startswith("pulls?state=all&head=DanFashauer:"):
-    print(json.dumps([pr] if "head=DanFashauer:"+branch+"&" in path else []))
-elif path=="pulls/999999": print(json.dumps(pr))
-elif path=="pulls/999999/files?per_page=100&page=1": print(json.dumps([{"filename":"docs/x.md"}]))
-elif path=="git/commits/"+head:
-    print(json.dumps({"sha":head,"tree":{"sha":"4444444444444444444444444444444444444444" if cfg.get("wrong_tree") else tree},
-                      "parents":[{"sha":"3333333333333333333333333333333333333333"}]}))
-elif path=="git/ref/heads/"+branch:
-    print(json.dumps({"ref":"refs/heads/"+branch,"object":{"type":"commit","sha":head}}))
-else:
-    print("fixture refuses unexpected GitHub read",file=sys.stderr);sys.exit(98)
+r=Path(__file__).resolve().parent.parent
+with (r/"get-calls.jsonl").open("a") as f: f.write(json.dumps(sys.argv[1:])+"\n")
+with (r/"client-context.jsonl").open("a") as f: f.write(json.dumps({"client":"gh","argv":sys.argv[1:],"env":{}})+"\n")
+print("fixture refuses every gh invocation",file=sys.stderr); sys.exit(98)
 '''
 MOCK_GIT = r'''#!/usr/bin/env python3
 import os,sys
@@ -197,15 +165,26 @@ r=Path(os.environ["SG_TEST_ROOT"])
 with (r/"git-calls.log").open("a") as f: f.write(repr(sys.argv[1:])+"\n")
 with (r/"client-context.jsonl").open("a") as f:
     import json
-    keys=["GIT_SSH_COMMAND","GIT_CONFIG_GLOBAL","HOME","BASH_ENV","ENV","SHELLOPTS","BASHOPTS"]+[k for k in os.environ if k.startswith("BASH_FUNC_")]
+    keys=["GIT_SSH_COMMAND","GIT_CONFIG_GLOBAL","GH_HOST","GH_REPO","GH_CONFIG_DIR","HOME","BASH_ENV","ENV","SHELLOPTS","BASHOPTS"]+[k for k in os.environ if k.startswith("BASH_FUNC_")]
     f.write(json.dumps({"client":"git","argv":sys.argv[1:],"env":{k:os.environ.get(k) for k in keys}})+"\n")
 import json,subprocess
 cfg=json.loads((r/"fixture.json").read_text())
 if cfg.get("probe_shell_startup"):
     subprocess.run(["/bin/bash","-c","exit 0"],check=True)
 a=sys.argv[1:]
-if any(x in a for x in ["push","fetch","commit","checkout","worktree","add","reset","clean"]):
+# The forge role: after the publisher fixture pushed, origin holds the branch, one merge-request
+# ref at its commit, and the commit itself (one parent, one tree, one changed path).
+HEAD="1234567890abcdef1234567890abcdef12345678"
+BASE_OID="3333333333333333333333333333333333333333"
+TREE="2222222222222222222222222222222222222222"
+job=json.loads((r/"published.json").read_text())["job"] if (r/"published.json").exists() and not cfg.get("branch_only") else None
+tracking="refs/remotes/origin/brain/job-"+str(job)
+exact_fetch=["fetch","-q","--no-tags","--no-recurse-submodules","--no-auto-maintenance","--no-write-fetch-head","origin","+refs/heads/brain/job-"+str(job)+":"+tracking]
+# The one fetch the readback may make is the exact published branch; any other fetch, and any push, is refused.
+if any(x in a for x in ["push","commit","checkout","worktree","add","reset","clean"]) or ("fetch" in a and (job is None or a[-8:]!=exact_fetch)):
     print("fixture refuses unexpected Git mutation",file=sys.stderr);sys.exit(98)
+if "ls-remote" in a or "fetch" in a:
+    with (r/"host-events").open("a") as f: f.write("metadata\n")
 if "config" in a:
     import json
     cfg=json.loads((r/"fixture.json").read_text())
@@ -215,22 +194,57 @@ if "config" in a:
         real=subprocess.run(["/usr/bin/git"]+a,env={"PATH":"/usr/bin:/bin","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","HOME":"/nonexistent"},stdin=subprocess.DEVNULL,capture_output=True)
         sys.stdout.buffer.write(real.stdout); sys.exit(real.returncode)
     elif "--list" in a:
-        print("remote.origin.url\ngit@github.com:DanFashauer/SignalGrid-Review-Hub.git\0"+("core.sshcommand\nsynthetic-worker-command\0" if cfg.get("unsafe_local_config") else "")+("extensions.worktreeconfig\ntrue\0" if cfg.get("worktree_config_extension") else ""),end="")
-    elif "remote.origin.url" in a: print("git@github.com:DanFashauer/SignalGrid-Review-Hub.git")
+        print("remote.origin.url\ngit@gitlab.com:DanFashauer/signalgrid-review-hub.git\0"+("core.sshcommand\nsynthetic-worker-command\0" if cfg.get("unsafe_local_config") else "")+("extensions.worktreeconfig\ntrue\0" if cfg.get("worktree_config_extension") else ""),end="")
+    elif "remote.origin.url" in a: print("git@gitlab.com:DanFashauer/signalgrid-review-hub.git")
     else: sys.exit(98)
 elif "remote" in a and "get-url" in a:
-    print("git@github.com:DanFashauer/SignalGrid-Review-Hub.git")
+    print("git@gitlab.com:DanFashauer/signalgrid-review-hub.git")
     if cfg.get("extra_effective_pushurl") and "--push" in a:
         print("ssh://synthetic.invalid/other/project.git")
 elif "ls-remote" in a:
     import json
     cfg=json.loads((r/"fixture.json").read_text())
     ref=a[-1]
-    job=json.loads((r/"published.json").read_text())["job"] if (r/"published.json").exists() else None
-    if (cfg.get("branch_only") and ref=="refs/heads/brain/job-freshA") or (job and ref=="refs/heads/brain/job-"+job):
-        print("1234567890abcdef1234567890abcdef12345678\t"+ref)
+    if ref=="refs/merge-requests/*/head":
+        # First readback of the request after publication: where the completed raw output is tampered with.
+        if job and cfg.get("tamper_raw") and not (r/"tampered").exists():
+            url="https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/999999"
+            raw=Path(os.environ["SIGNALGRID_BRAIN_PUBLICATION_STATE"])/"attempts"/job/"stdout.raw"
+            raw.chmod(0o600)
+            fact={"format":"signalgrid-publication-facts/v1","job":job,"branch":"brain/job-"+job,"base":"SignalGrid_Alpha",
+                  "replayBase":BASE_OID,"publishedHead":HEAD,"publishedTree":TREE,"files":["docs/x.md"],"pushed":True,"prUrl":url}
+            raw.write_text(url+"\nSIGNALGRID_PUBLICATION_FACTS "+json.dumps(fact)+"\n")
+            raw.chmod(0o400)
+            (r/"tampered").write_text("1")
+        if job and cfg.get("tamper_stderr") and not (r/"tampered").exists():
+            raw=Path(os.environ["SIGNALGRID_BRAIN_PUBLICATION_STATE"])/"attempts"/job/"stderr.raw"
+            raw.chmod(0o600);raw.write_text("Synthetic changed completed raw\n");raw.chmod(0o400)
+            (r/"tampered").write_text("1")
+        if job:
+            # Another request at another commit is always present: it is never this job's.
+            print("5555555555555555555555555555555555555555\trefs/merge-requests/7/head")
+            print(("6666666666666666666666666666666666666666" if cfg.get("mr_other_sha") else HEAD)+"\trefs/merge-requests/999999/head")
+            if cfg.get("mr_two_at_head"): print(HEAD+"\trefs/merge-requests/999998/head")
+            # ls-remote patterns match a tail, so a branch can appear in this listing; it is not a request.
+            print(HEAD+"\trefs/heads/refs/merge-requests/1/head")
+    elif (cfg.get("branch_only") and ref=="refs/heads/brain/job-freshA") or (job and ref=="refs/heads/brain/job-"+job):
+        print(HEAD+"\t"+ref)
+elif "fetch" in a:
+    (r/"fetched").write_text(job)
+elif "rev-parse" in a and "--verify" in a:
+    if job and a[-1]==tracking+"^{commit}" and (r/"fetched").exists():
+        print("7777777777777777777777777777777777777777" if cfg.get("fetched_other_commit") else HEAD)
+    elif job and a[-1]==HEAD+"^{tree}":
+        print("4444444444444444444444444444444444444444" if cfg.get("wrong_tree") else TREE)
+    else:
+        print("fixture refuses unexpected Git read",file=sys.stderr);sys.exit(98)
 elif "rev-parse" in a:
-    print("1234567890abcdef1234567890abcdef12345678")
+    print(HEAD)
+elif job and a[-5:]==["rev-list","--parents","-n","1",HEAD]:
+    print(HEAD+" "+BASE_OID+(" 8888888888888888888888888888888888888888" if cfg.get("second_parent") else ""))
+elif job and a[-7:]==["diff-tree","-r","--no-renames","--name-only","-z",BASE_OID,HEAD]:
+    paths=([] if cfg.get("missing_changed_path") else ["docs/x.md"])+(["docs/y.md"] if cfg.get("extra_changed_path") else [])
+    print("".join(x+"\0" for x in paths),end="")
 else:
     print("fixture refuses unexpected Git read",file=sys.stderr);sys.exit(98)
 '''
@@ -299,6 +313,153 @@ class TickAutoPublishRegression(unittest.TestCase):
         events=(self.root/"host-events").read_text().splitlines()
         self.assertEqual(events.count("acquire"),1)
         self.assertEqual(events.count("release"),1)
+
+    def test_preparation_inspection_failure_is_visible_without_private_errors(self):
+        self.enable_preparation()
+        (self.state/"preparations").rmdir()
+        out, err = self.run_step()
+        self.assertIn("privacy request preparation unavailable", out)
+        self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.host_events(), [])
+        self.assertEqual(self.jsonlines("prepare-calls.jsonl"), [])
+
+    def test_preparation_listing_error_does_not_emit_a_partial_job_list(self):
+        self.enable_preparation()
+        self.cfg["prepare_list_error"] = True
+        out, err = self.run_step()
+        self.assertIn("privacy request preparation unavailable", out)
+        listings = [x for x in self.jsonlines("client-context.jsonl")
+                    if "--list-prepare" in x["argv"]]
+        self.assertEqual(len(listings), 1, "UNAVAILABLE must never become a selected job")
+        self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.host_events(), [])
+
+    def test_withheld_publication_count_is_visible_without_exporting_stderr(self):
+        self.cfg = {"jobs":[], "withheld_count":3, "list_noise":True}
+        out, err = self.run_step()
+        self.assertIn("brain publication withheld: 3 job(s)", out)
+        self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+        self.assertNotIn("/Users/fixture", out + err)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.host_events(), [])
+        self.assertEqual(self.state_files(), [])
+
+    def test_actual_publisher_listing_keeps_legacy_output_and_emits_count_only_status(self):
+        # Execute the actual listing and CLI branch with inert OWN row/clearance
+        # dependencies. No database, controller, worktree or network is opened.
+        source = (REPO/"scripts/mac/brain-proposal-pr.mjs").read_text()
+        start = source.index("export async function listReview(")
+        end = source.index("\n/** Private preparation", start)
+        listing = source[start:end].replace("export async function", "async function", 1)
+        start = source.index('    else if (a.includes("--list-review")) {')
+        end = source.index('    else if (a.includes("--not-before"))', start)
+        cli = source[start:end]
+        reasons = "\n".join(line for line in source.splitlines()
+                            if line.startswith(("const WITHHELD_UNNAMED =", "const withheldReason =")))
+        dependencies = r'''
+class Refusal extends Error {}
+class FixedRefusal extends Refusal {}
+const refuse = (message) => { throw new Refusal(message); };
+const DEFAULT_DB = '/OWN/unused';
+const timestamp = Date.parse;
+const reviewRows = async () => [{id:'heldA',cancel_requested:0},{id:'freshA',cancel_requested:0}];
+const freshSince = () => true;
+const readJob = async (db, id) => ({id,worktree:'/OWN/unused'});
+const valueDigest = (job) => job.id;
+const publisherDigest = () => 'OWN-publisher';
+const readPrivacyClearance = (id) => {
+  if (id === 'heldA') refuse('PRIVATE_SYNTHETIC /Users/fixture/private');
+  return {value:{request:{job_sha256:id,publisher_sha256:'OWN-publisher',worker_uid:501,
+    worker_head:'a'.repeat(40),patch_sha256:'OWN-patch'}}};
+};
+const existsSync = () => true;
+const worktreeOwner = () => 501;
+const worktreePatch = () => ({patch:'OWN-patch'});
+const sourceGitBytes = () => Buffer.from('a'.repeat(40));
+const full40 = (value) => /^[0-9a-f]{40}$/.test(value);
+const digest = () => 'OWN-patch';
+const requireHookDependencies = () => {};
+const opt = (flag) => flag === '--not-before' ? '2026-11-06T16:40:00Z' : undefined;
+'''
+        for status in (False, True):
+            with self.subTest(status=status):
+                flags = ['--list-review'] + (['--list-status-json'] if status else [])
+                program = dependencies + reasons + '\n' + listing
+                program += '\nconst a = ' + json.dumps(flags) + ';\nif (false) {}\n' + cli
+                result = subprocess.run(['node', '--input-type=module', '-'], input=program,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn('PRIVATE_SYNTHETIC', result.stdout + result.stderr)
+                if status:
+                    try:
+                        actual = json.loads(result.stdout)
+                    except json.JSONDecodeError:
+                        actual = None
+                    self.assertEqual(actual, {'format':'signalgrid-brain-job-list/v1',
+                                              'jobs':['freshA'], 'withheldCount':1})
+                    self.assertEqual(result.stderr, '')
+                    self.assertNotIn('heldA', result.stdout)
+                else:
+                    self.assertEqual(result.stdout, 'freshA\n')
+                    self.assertIn('withheld heldA: privacy or source check refused', result.stderr)
+
+    def test_withheld_report_does_not_change_eligible_publication(self):
+        self.cfg.update(withheld_count=2, list_noise=True)
+        out, err = self.run_step()
+        self.assertIn("brain publication withheld: 2 job(s)", out)
+        self.assertIn("verified brain publication:", out)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.calls()[0]["job"], "freshA")
+        self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+
+    def test_malformed_listing_status_never_selects_or_claims_jobs(self):
+        good = {"format":"signalgrid-brain-job-list/v1", "jobs":["freshA"], "withheldCount":0}
+        for change in ({"withheldCount":True}, {"withheldCount":-1}, {"format":"unknown"},
+                       {"jobs":["not a job"]}, {"extra":"PRIVATE_SYNTHETIC"}):
+            with self.subTest(change=change):
+                self.cfg = {"listing_reply":{**good, **change}}
+                out, err = self.run_step()
+                self.assertIn("brain publication disabled or unavailable", out)
+                self.assertEqual(self.calls(), [])
+                self.assertEqual(self.host_events(), [])
+                self.assertEqual(self.state_files(), [])
+                self.assertNotIn("PRIVATE_SYNTHETIC", out + err)
+
+    def test_listing_status_flag_cannot_dispatch_other_actions(self):
+        source = (REPO/"scripts/mac/brain-proposal-pr.mjs").read_text()
+        start = source.rindex('\n  try {') + len('\n  try {')
+        end = source.index('\n  } catch (e)', start)
+        dispatch = source[start:end]
+        for flags in (
+            ['--list-status-json', '--job', 'OWN', '--publish'],
+            ['--list-status-json', '--list-prepare', '--not-before', NOT_BEFORE],
+            ['--list-status-json', '--list-review', '--self-test', '--not-before', NOT_BEFORE],
+            ['--list-status-json', '--list-review', '--qualify-scanner', '--not-before', NOT_BEFORE],
+            ['--list-status-json', '--list-review'],
+        ):
+            with self.subTest(flags=flags):
+                program = r'''
+class Refusal extends Error {}
+const refuse = (message) => { throw new Refusal(message); };
+const calls = [];
+const DEFAULT_DB = '/OWN/unused';
+const qualifyScanner = () => calls.push('scanner');
+const selfTest = async () => calls.push('self-test');
+const listPreparation = async () => { calls.push('prepare'); return []; };
+const listReview = async () => { calls.push('review'); return []; };
+const run = async () => calls.push('run');
+'''
+                program += '\nconst a = ' + json.dumps(flags) + ';\n'
+                program += 'const opt = (name) => { const at = a.indexOf(name); return at < 0 ? undefined : a[at + 1]; };\n'
+                program += 'let refused = false;\ntry {\n' + dispatch
+                program += '\n} catch (error) { refused = error instanceof Refusal; }\n'
+                program += 'console.log(JSON.stringify({refused,calls}));\n'
+                result = subprocess.run(['node', '--input-type=module', '-'], input=program,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {'refused':True, 'calls':[]})
 
 
     def test_preparation_failed_started_receipt_never_creates_review_handoff(self):
@@ -744,8 +905,12 @@ sg_host_verify_acquire_bounded() {
         out,_=self.run_step()
         result=out.split("__RESULT__")[-1].strip()
         self.assertNotIn("published brain job",result)
-        self.assertNotIn("verified publication",result)
-        self.assertTrue(self.jsonlines("get-calls.jsonl"),"Read-only exact PR lookup is required")
+        self.assertNotIn("verified brain publication",result)
+        self.assertIn("brain publication requires readback only",result)
+        self.assertEqual(self.calls(),[],"An existing branch is never published over")
+        self.assertIn("refs/merge-requests/*/head",[a[-1] for a in self.git_argvs()],"Read-only merge-request ref lookup at the branch head is required")
+        self.assertEqual(self.readback_commands(),[],"Nothing is fetched or inspected without a publication of this tick")
+        self.assertEqual(self.jsonlines("get-calls.jsonl"),[],"No gh client")
     def test_raw_private_error_never_enters_public_heartbeat_result(self):
         self.cfg["publish_error"]=True
         out,_=self.run_step()
@@ -798,22 +963,100 @@ sg_host_verify_acquire_bounded() {
     def test_exact_public_facts_and_tree_readback_can_verify_publication(self):
         out,_=self.run_step()
         self.assertIn("verified brain publication:",out.split("__RESULT__")[-1])
-        endpoints=[c[-1] for c in self.jsonlines("get-calls.jsonl")]
-        self.assertTrue(any("/files?" in x for x in endpoints))
-        self.assertTrue(any("/git/commits/" in x for x in endpoints))
+        self.assertIn("verified brain publication: "+self.MR_URL,out.split("__RESULT__")[-1])
+        head,base,branch="1234567890abcdef1234567890abcdef12345678","3"*40,"brain/job-freshA"
+        self.assertEqual(self.readback_commands(),[
+            ["fetch","-q","--no-tags","--no-recurse-submodules","--no-auto-maintenance","--no-write-fetch-head","origin","+refs/heads/"+branch+":refs/remotes/origin/"+branch],
+            ["rev-parse","--verify","refs/remotes/origin/"+branch+"^{commit}"],
+            ["rev-list","--parents","-n","1",head],
+            ["rev-parse","--verify",head+"^{tree}"],
+            ["diff-tree","-r","--no-renames","--name-only","-z",base,head]],"Head, single parent, tree and changed paths are each read once, after the one exact fetch")
+        readback=self.readback()
+        self.assertEqual((readback["outcome"],readback["public_url"]),("verified-publication",self.MR_URL))
+        self.assertEqual(self.jsonlines("get-calls.jsonl"),[],"No gh client")
         events=(self.root/"host-events").read_text().splitlines()
         release=events.index("release")
-        self.assertIn("metadata",events[release+1:],"Exact metadata readback follows host release")
+        # Remote reads after release: branch ls-remote, merge-request ls-remote, exact fetch.
+        self.assertEqual(events[release+1:].count("metadata"),3,"Exact metadata readback follows host release")
+        self.assertEqual(events[:events.index("bounded 90")].count("metadata"),1,"Preflight reads only the absent branch; no merge-request listing without a head")
     def test_url_and_exit_zero_without_fact_marker_remain_unverified(self):
         self.cfg["no_facts"]=True
         out,_=self.run_step()
-        self.assertNotIn("verified publication",out.split("__RESULT__")[-1])
-        self.assertEqual(len(self.calls()),1)
+        self.assert_unverified(out)
+        self.assertEqual(self.readback_commands(),[],"Without the fact marker nothing is fetched")
     def test_mismatched_public_tree_remains_readback_only(self):
         self.cfg["wrong_tree"]=True
         out,_=self.run_step()
-        self.assertNotIn("verified publication",out.split("__RESULT__")[-1])
-        self.assertEqual(len(self.calls()),1)
+        self.assert_unverified(out)
+        self.assertEqual(self.readback_commands()[-1][:2],["rev-parse","--verify"],"Refused at the tree; changed paths are not read after it")
+    # ── GitLab readback: the request is a Git ref at the published commit, the commit is the evidence ──
+    MR_URL="https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/999999"
+    READBACK=("fetch","rev-list","diff-tree")
+    def readback_commands(self):
+        # The post-publication Git reads, without the wrapper's fixed safety prefix.
+        found=[]
+        for a in self.git_argvs():
+            at=[i for i,x in enumerate(a) if x in self.READBACK or (x=="rev-parse" and "--verify" in a)]
+            if at: found.append(a[at[0]:])
+        return found
+    def readback(self):
+        return json.loads((self.state/"attempts/freshA/readback.json").read_text())
+    def assert_unverified(self,out):
+        result=out.split("__RESULT__")[-1]
+        self.assertNotIn("verified brain publication",result)
+        self.assertNotIn("gitlab.com",result)
+        self.assertIn("brain publication attempted once; readback required",result)
+        readback=self.readback()
+        self.assertEqual((readback["outcome"],readback["public_url"]),("unknown-readback-only",None))
+        self.assertEqual(len(self.calls()),1,"The one original attempt is never replayed")
+        self.assertEqual(self.jsonlines("get-calls.jsonl"),[],"No gh client")
+    def test_no_gh_client_is_ever_invoked_and_git_talks_only_to_the_gitlab_origin(self):
+        out,_=self.run_step()
+        self.assertIn("verified brain publication: "+self.MR_URL,out.split("__RESULT__")[-1])
+        self.assertEqual(self.jsonlines("get-calls.jsonl"),[])
+        self.assertEqual({x["client"] for x in self.jsonlines("client-context.jsonl")},{"node","git"})
+        remote=[a for a in self.git_argvs() if "ls-remote" in a or "fetch" in a]
+        self.assertTrue(remote)
+        for a in remote:
+            self.assertEqual(a[a.index("ls-remote" if "ls-remote" in a else "--no-write-fetch-head")+1],"origin",a)
+        self.assertFalse([a for a in self.git_argvs() if "push" in a],"The tick itself never pushes")
+        intent=json.loads((self.state/"attempts/freshA/intent.json").read_text())
+        self.assertEqual(intent["repo"],"DanFashauer/signalgrid-review-hub")
+    def test_merge_request_ref_at_a_different_commit_is_not_this_jobs(self):
+        self.cfg["mr_other_sha"]=True
+        out,_=self.run_step()
+        self.assert_unverified(out)
+        self.assertEqual(self.readback_commands(),[],"No request at the published commit: nothing is fetched")
+    def test_two_merge_request_refs_at_the_published_commit_are_unknown(self):
+        self.cfg["mr_two_at_head"]=True
+        out,_=self.run_step()
+        self.assert_unverified(out)
+        self.assertEqual(self.readback_commands(),[])
+    def test_publisher_fact_naming_another_request_is_unverified(self):
+        self.cfg["fact_other_request"]=True
+        out,_=self.run_step()
+        self.assert_unverified(out)
+        self.assertEqual(self.readback_commands(),[],"Refused before the fetch")
+    def test_fetched_branch_at_another_commit_is_unverified(self):
+        self.cfg["fetched_other_commit"]=True
+        out,_=self.run_step()
+        self.assert_unverified(out)
+        self.assertEqual([a[0] for a in self.readback_commands()],["fetch","rev-parse"],"Refused at the fetched head")
+    def test_second_parent_on_the_published_commit_is_unverified(self):
+        self.cfg["second_parent"]=True
+        out,_=self.run_step()
+        self.assert_unverified(out)
+        self.assertEqual([a[0] for a in self.readback_commands()],["fetch","rev-parse","rev-list"],"Refused at the parents")
+    def test_extra_changed_path_is_unverified(self):
+        self.cfg["extra_changed_path"]=True
+        out,_=self.run_step()
+        self.assert_unverified(out)
+        self.assertEqual(self.readback_commands()[-1][0],"diff-tree")
+    def test_missing_changed_path_is_unverified(self):
+        self.cfg["missing_changed_path"]=True
+        out,_=self.run_step()
+        self.assert_unverified(out)
+        self.assertEqual(self.readback_commands()[-1][0],"diff-tree")
     def test_each_job_releases_host_before_next_admission(self):
         self.cfg["jobs"]=["freshA","freshB"]
         self.cap="2"
@@ -852,14 +1095,14 @@ sg_host_verify_acquire_bounded() {
         self.cfg["tamper_raw"]=True
         out,_=self.run_step()
         self.assertTrue((self.root/"tampered").exists())
-        self.assertNotIn("verified publication",out.split("__RESULT__")[-1])
-        self.assertEqual(len(self.calls()),1)
+        self.assert_unverified(out)
+        self.assertEqual(self.readback_commands(),[])
     def test_changed_completed_stderr_invalidates_publication_proof(self):
         self.cfg["tamper_stderr"]=True
         out,_=self.run_step()
         self.assertTrue((self.root/"tampered").exists())
-        self.assertNotIn("verified publication",out.split("__RESULT__")[-1])
-        self.assertEqual(len(self.calls()),1)
+        self.assert_unverified(out)
+        self.assertEqual(self.readback_commands(),[])
 
     def test_activation_must_bind_the_runtime_root_resolver(self):
         self.activation["dependency_sha256"].pop("scripts/lib/tick-runtime.mjs")
@@ -909,7 +1152,7 @@ sg_host_verify_acquire_bounded() {
         self.assertIsNone(terminal["started_receipt_error"])
         self.assertEqual(terminal["interruptions"],[])
         self.assertIn("release",(self.root/"host-events").read_text())
-        self.assertNotIn("verified publication",out.split("__RESULT__")[-1])
+        self.assertNotIn("verified brain publication",out.split("__RESULT__")[-1])
         self.run_step()
         self.assertEqual(len(self.calls()),1)
 
@@ -929,10 +1172,10 @@ sg_host_verify_acquire_bounded() {
         self.cfg["stale_on_preflight"]=True
         self.run_step()
         self.assertEqual(self.calls(),[],"a no-longer-eligible source must not start publication")
-        self.assertEqual(self.jsonlines("get-calls.jsonl"),[],"no GitHub query before current clearance")
+        self.assertEqual(self.jsonlines("get-calls.jsonl"),[],"no gh client, before or after current clearance")
         self.assertFalse((self.root/"git-calls.log").exists(),"no Git query before current clearance")
 
-    def test_caller_git_and_gh_routing_does_not_cross_client_boundary(self):
+    def test_caller_git_and_forge_routing_does_not_cross_client_boundary(self):
         self.extra_env={"GIT_SSH_COMMAND":"synthetic-attacker-command","GIT_CONFIG_GLOBAL":"synthetic-attacker-config",
                         "GH_HOST":"synthetic.invalid","GH_REPO":"synthetic.invalid/other/project","GH_CONFIG_DIR":"synthetic-attacker-gh"}
         out,_=self.run_step()
@@ -940,12 +1183,14 @@ sg_host_verify_acquire_bounded() {
         contexts=self.jsonlines("client-context.jsonl")
         self.assertTrue(contexts)
         for row in contexts:
-            self.assertIsNone(row["env"].get("GIT_SSH_COMMAND"),row)
-            if row["client"]=="gh":
-                self.assertEqual(row["env"]["GH_HOST"],"github.com")
-                self.assertEqual(row["env"]["GH_REPO"],"github.com/DanFashauer/SignalGrid-Review-Hub")
-                self.assertEqual(row["env"]["GH_CONFIG_DIR"],str(self.home/".config/gh"))
-                self.assertEqual(row["argv"][:3],["api","--hostname","github.com"])
+            self.assertIn(row["client"],("node","git"),"No gh client exists on the GitLab route")
+            # Nothing sets forge-client routing any more, and the caller's values never cross either.
+            for key in ("GIT_SSH_COMMAND","GH_HOST","GH_REPO","GH_CONFIG_DIR"):
+                self.assertIsNone(row["env"].get(key),row)
+            if row["client"]=="git":
+                self.assertEqual(row["env"]["HOME"],str(self.home))
+                self.assertIn(row["env"].get("GIT_CONFIG_GLOBAL"),(None,"/dev/null"),row)
+        self.assertEqual({x["client"] for x in contexts},{"node","git"})
 
     def test_caller_path_cannot_replace_publication_git(self):
         poisoned=self.root/"poisoned-bin";poisoned.mkdir()
@@ -963,13 +1208,14 @@ sg_host_verify_acquire_bounded() {
         self.run_step()
         self.assertEqual(self.calls(),[])
         self.assertEqual(self.jsonlines("get-calls.jsonl"),[])
+        self.assertFalse([a for a in self.git_argvs() if "ls-remote" in a or "fetch" in a],"Refused before any remote read")
 
     def test_shell_startup_and_function_imports_do_not_reach_clients(self):
         self.cfg["client_shell_env"]={"BASH_ENV":"synthetic-startup","ENV":"synthetic-startup",
                                       "SHELLOPTS":"xtrace","BASHOPTS":"extdebug","BASH_FUNC_pnpm%%":"() { return 0; }"}
         self.run_step()
         contexts=self.jsonlines("client-context.jsonl")
-        self.assertEqual({x["client"] for x in contexts},{"node","git","gh"})
+        self.assertEqual({x["client"] for x in contexts},{"node","git"})
         for row in contexts:
             self.assertFalse(any(v for k,v in row["env"].items() if k in ("BASH_ENV","ENV","SHELLOPTS","BASHOPTS") or k.startswith("BASH_FUNC_")),row)
 
@@ -987,6 +1233,7 @@ sg_host_verify_acquire_bounded() {
         self.run_step()
         self.assertEqual(self.calls(),[],"an inherited second push URL must not receive an artifact")
         self.assertEqual(self.jsonlines("get-calls.jsonl"),[])
+        self.assertFalse([a for a in self.git_argvs() if "ls-remote" in a or "fetch" in a],"Refused before any remote read")
 
     # ── a consumed claim from an earlier activation epoch: skipped as readback-only, never current ──
     # After a real attempt, a source-only activation refresh leaves the old claim bound to the earlier

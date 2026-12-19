@@ -624,7 +624,7 @@ const PLANTED_DENIED = "rm -" + "rf x";
  *  it lacks are asked now, so the proof costs the planted step's own hook call(s) and
  *  never re-judges the tree. Nothing is read from disk or from another invocation.
  *  @returns {Promise<{ok: boolean, before: number, after: number, asked: number}>} */
-export async function plantProof(hookPath, files, verdict, plantedCommand = PLANTED_DENIED) {
+export async function plantProof(hookPath, files, verdict, plantedCommand = PLANTED_DENIED, judge = judgeAll) {
   const victim = files.find((f) => f.path.endsWith("/SKILL.md"));
   if (!victim) return { ok: false, before: 0, after: 0, asked: 0 };
   const plantedFiles = files.map((f) =>
@@ -633,10 +633,21 @@ export async function plantProof(hookPath, files, verdict, plantedCommand = PLAN
   const needed = [...files, ...plantedFiles].flatMap((f) => extractCandidates(f.text)).filter((c) => !c.mention).map((c) => c.command);
   const missing = [...new Set(needed)].filter((c) => !verdict.has(c));
   const all = new Map(verdict);
-  for (const [command, denied] of await judgeAll(hookPath, missing)) all.set(command, denied);
+  if (missing.length > 0) for (const [command, denied] of await judge(hookPath, missing)) all.set(command, denied);
   const before = collect(files, all, []).findings.length;
   const after = collect(plantedFiles, all, []).findings.length;
   return { ok: after === before + 1, before, after, asked: missing.length };
+}
+
+/** The live gate's judging: the real tree's commands (mentions included) AND the planted
+ *  control's command go to the hook in ONE judge call, so the control is judged exactly
+ *  like the real set (same pool, same batch) and the hook is spawned once per unique
+ *  command instead of in two rounds. plantProof then finds nothing missing.
+ *  @returns {Promise<{verdict: Map<string, boolean>, plant: object}>} */
+export async function judgeTreeWithPlant(hookPath, files, plantedCommand = PLANTED_DENIED, judge = judgeAll) {
+  const commands = files.flatMap((f) => extractCandidates(f.text)).map((c) => c.command);
+  const verdict = await judge(hookPath, [...commands, plantedCommand]);
+  return { verdict, plant: await plantProof(hookPath, files, verdict, plantedCommand, judge) };
 }
 
 async function run() {
@@ -668,7 +679,7 @@ async function run() {
 
   // Mentions are judged too — not to gate them, but so the cost of the exemption
   // is a printed number instead of an invisible one.
-  const verdict = await judgeAll(hookPath, allCandidates.map((c) => c.command));
+  const { verdict, plant } = await judgeTreeWithPlant(hookPath, files);
   const { findings, overriddenHits, mentionsDenied, judged, mentions } = collect(files, verdict, overrides.entries);
 
   console.log(
@@ -681,7 +692,6 @@ async function run() {
   // The plant proof against the REAL tree runs here, in the process that just judged the
   // real tree with this hook. It used to live in --self-test, which re-judged all ~10k
   // unique commands for it: a second full scan per preflight (240 s on a hosted macOS VM).
-  const plant = await plantProof(hookPath, files, verdict);
   console.log(`  ${plant.ok ? "✓" : "✗"} planting one denied step into a real skill adds exactly one finding (${plant.before} → ${plant.after})`);
   if (!plant.ok) {
     console.error("✗ the real-tree plant proof failed — a denied step planted into a real skill was not reported as exactly one new finding; this scan cannot be trusted to see one.");
@@ -1310,6 +1320,19 @@ async function selfTest() {
     "answers already held for this hook are not asked again — only the planted step is",
     reuse.ok && reuse.asked === 1,
     `asked=${reuse.asked}`,
+  );
+  // 8b. #216: real and planted commands reach the hook in ONE judge call, so the planted
+  //     control is judged exactly like the real set. A stub judge counts calls and batches.
+  const judgeCalls = [];
+  const stubJudge = async (_hook, cmds) => {
+    judgeCalls.push([...cmds]);
+    return new Map(cmds.map((c) => [c, c === PLANTED_DENIED]));
+  };
+  const oneCall = await judgeTreeWithPlant(hookPath, fixtureTree, PLANTED_DENIED, stubJudge);
+  check(
+    "real and planted commands are judged in exactly ONE judge call, planted step included in that batch",
+    judgeCalls.length === 1 && judgeCalls[0].includes(PLANTED_DENIED) && judgeCalls[0].includes("ls -la") && oneCall.plant.ok,
+    `judge calls=${judgeCalls.length} batches=${JSON.stringify(judgeCalls)} plant=${JSON.stringify(oneCall.plant)}`,
   );
   check(
     "a tree with no SKILL.md to plant into fails the proof instead of passing it",

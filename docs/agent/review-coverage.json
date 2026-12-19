@@ -629,7 +629,7 @@
       "reviewedBy": "security-engineer",
       "date": "2026-08-25",
       "depth": "audited",
-      "note": "Full file. Types and DEFAULT_WEBAUTHN_CONFIG env fallbacks; requireStepUpForAdmin defaults false via an explicit === \"true\" comparison rather than a truthy env-string test."
+      "note": "Full file. Types and DEFAULT_WEBAUTHN_CONFIG env fallbacks."
     },
     {
       "path": "lib/webauthn/src/index.ts",

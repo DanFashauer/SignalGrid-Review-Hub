@@ -20,6 +20,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   evaluateDecision,
+  evaluatePolicy,
   runFixtureSync,
   seedDemoStore,
   fixedClock,
@@ -262,8 +263,18 @@ async function main(): Promise<void> {
   check("seam: the fixture sync normalized signals for all three scenarios", run.status === "success" && run.recordsProcessed === 3 && run.signalsNormalized > 0, `signals=${run.signalsNormalized}`);
 
   const healthyOut = evaluateDecision(store, clock, tenantId, "proof:launch-seam", { identityRef: "launch.nurse.healthy", deviceRef: "launch-ipad-01", workflowKey: "clinical-session" });
-  check("seam: healthy across all three families → ALLOW", healthyOut.result.outcome === "allow", healthyOut.result.reasonCodes.join(","));
   const healthySnap = store.getSnapshot(tenantId, healthyOut.result.evidenceSnapshotId);
+  // These Entra/Intune fixtures have no custody channel or badge binding. The
+  // seeded tenant also has a dockbridge-custody feed and activates V3, so use
+  // the shipped V1 rules for the no-feed boundary with the same synced evidence.
+  const policy = store.findPolicyForWorkflow(tenantId, "clinical-session");
+  const noFeedVersion = policy ? store.getPolicyVersion(tenantId, `${policy.id}_v1`) : undefined;
+  if (!noFeedVersion || !healthySnap) {
+    throw new Error("Launch seam requires the seeded V1 policy and healthy evidence snapshot.");
+  }
+  const noFeedHealthy = evaluatePolicy(noFeedVersion, healthySnap.evidence);
+  check("seam: no badge feed, healthy across all three families → ALLOW (V1)", noFeedHealthy.outcome === "allow", noFeedHealthy.reasonCodes.join(","));
+  check("seam: badge feed configured, the same healthy evidence without a badge → STEP_UP with BADGE_NOT_PRESENT", healthyOut.result.outcome === "step_up" && healthyOut.result.reasonCodes.includes("BADGE_NOT_PRESENT"), `${healthyOut.result.outcome}:${healthyOut.result.reasonCodes.join(",")}`);
   check(
     "seam: the evidence snapshot carries both launch-family facts, sourced from the sync",
     healthySnap?.evidence.managementHealthState === "healthy" && healthySnap?.evidence.localAuthorityState === "verified",

@@ -137,7 +137,7 @@ export class ServiceNowAdapter implements ITSMAdapter {
     }
     await this.ensureAuthenticated();
 
-    const incident = this.buildIncidentPayload(request);
+    const incident = ServiceNowAdapter.buildIncidentPayload(request);
     const url = `${this.config.instanceUrl}/api/now/table/${this.config.table}`;
 
     const response = await fetch(url, {
@@ -219,7 +219,7 @@ export class ServiceNowAdapter implements ITSMAdapter {
     // which resource this PATCH addresses. `this.config.table` is operator
     // configuration rather than vendor data and is interpolated as configured.
     const url = `${this.config.instanceUrl}/api/now/table/${this.config.table}/${encodeURIComponent(sysId)}`;
-    const incident = this.buildIncidentPayload(updates as ITSMTicketRequest);
+    const incident = ServiceNowAdapter.buildIncidentPayload(updates as ITSMTicketRequest);
 
     const response = await fetch(url, {
       method: 'PATCH',
@@ -451,7 +451,7 @@ export class ServiceNowAdapter implements ITSMAdapter {
   /**
    * Map severity to ServiceNow impact/urgency values
    */
-  private mapSeverity(severity: string): { impact: number; urgency: number } {
+  private static mapSeverity(severity: string): { impact: number; urgency: number } {
     const severityMap: Record<string, { impact: number; urgency: number }> = {
       critical: { impact: 1, urgency: 1 },
       high: { impact: 2, urgency: 2 },
@@ -465,7 +465,7 @@ export class ServiceNowAdapter implements ITSMAdapter {
   /**
    * Map category to ServiceNow category/subcategory
    */
-  private mapCategory(category: string): { category: string; subcategory: string } {
+  private static mapCategory(category: string): { category: string; subcategory: string } {
     const categoryMap: Record<string, { category: string; subcategory: string }> = {
       access_issue: { category: 'Access', subcategory: 'Password' },
       authentication_failure: { category: 'Authentication', subcategory: 'Login' },
@@ -485,9 +485,9 @@ export class ServiceNowAdapter implements ITSMAdapter {
   /**
    * Build incident payload from request
    */
-  private buildIncidentPayload(request: ITSMTicketRequest): Record<string, unknown> {
-    const severity = this.mapSeverity(request.severity);
-    const category = this.mapCategory(request.category);
+  static buildIncidentPayload(request: ITSMTicketRequest): Record<string, unknown> {
+    const severity = ServiceNowAdapter.mapSeverity(request.severity);
+    const category = ServiceNowAdapter.mapCategory(request.category);
 
     const incident: Record<string, unknown> = {
       short_description: request.title,
@@ -532,3 +532,6 @@ export class ServiceNowAdapter implements ITSMAdapter {
     return stateMap[state] || `State ${state}`;
   }
 }
+
+/** The adapter's own incident body, exported: pure and deterministic, unchanged for existing callers. */
+export const serviceNowIncidentBody = ServiceNowAdapter.buildIncidentPayload;

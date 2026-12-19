@@ -1039,7 +1039,14 @@ async function run() {
   const driftEvidence = await req("GET", `/v1/decisions/${driftId}/evidence`, { token: KEYS.operator });
   check("baseline state is exposed in decision evidence", driftEvidence.json?.evidence?.evidence?.baselineCompliance === "drifted");
   const driftRes = await req("GET", `/v1/decisions/${driftId}/resolution`, { token: KEYS.operator });
-  check("baseline drift is self-service (re-apply hardening profile)", driftRes.json?.resolution?.path === "self_service");
+  // Northwind runs policy V3 (#263, DR-071): this fixture carries no badge read, so
+  // BADGE_NOT_PRESENT joins the drift and has no self-service step. The drift's own
+  // step stays self-service; the missing badge escalates the plan to a person.
+  const driftSteps = driftRes.json?.resolution?.steps ?? [];
+  check("baseline drift is self-service (re-apply hardening profile)",
+    driftSteps.some((s) => s.reasonCode === "BASELINE_DRIFTED" && s.audience === "worker" && s.resolutionClass === "auto_proposed"));
+  check("baseline drift with no badge read escalates the missing badge (V3, fail-closed)",
+    driftRes.json?.resolution?.path === "escalation" && (driftRes.json?.resolution?.unresolvedCodes ?? []).includes("BADGE_NOT_PRESENT"));
 
   // ── badge-reader case: identity↔device binding as a decision dimension ────
   const badgeOut = await req("POST", "/v1/decisions/evaluate", {
@@ -1190,8 +1197,8 @@ async function run() {
   // criticalSignalsPresent) have no source plane at all, so `answerable` can never
   // reach 18 for ANY input; the assertion could not fail even if silentHoles were
   // hardcoded to zero. Pin the real numbers against the engine instead.
-  check("evidence-coverage wedge pins the measured counts (13 answerable, 7 silent holes — 24 axes since the DR-043 attach/enrollment/read-method axes joined on 2026-09-23; 8 → 7 when owner call 4 made a silent read method beside a strong enrollment step up)", covWedge.json?.report?.answerable === 13 && covWedge.json?.report?.silentHoles === 7);
-  check("evidence-coverage empty estate pins the measured hole count (15 of 24 axes)", covEmpty.json?.report?.silentHoles === 15);
+  check("evidence-coverage wedge pins the measured counts (13 answerable, 6 silent holes — #263 grades absent badges under the active seeded V3 policy; 24 axes)", covWedge.json?.report?.answerable === 13 && covWedge.json?.report?.silentHoles === 6);
+  check("evidence-coverage empty estate pins the measured hole count (14 of 24 axes)", covEmpty.json?.report?.silentHoles === 14);
   // The `note` is prose the CLIENT receives, so a stale number in it is a published
   // contradiction, not an internal comment. It said "18" as a literal beside a
   // `totalAxes` that computes the same thing; a nineteenth axis would have shipped a
@@ -1349,6 +1356,14 @@ async function run() {
     });
     const credentialId = rVerify.json?.credentialId;
     check("revoke fixture enrolled a credential to revoke", rVerify.status === 200 && typeof credentialId === "string");
+    // Revocation is audited like enrollment is; /v1/audit here is the core's in-memory
+    // chain, so the row is witnessed by the counter beside the route's appendAuditRecord.
+    const revokedAudited = async () => {
+      const text = await (await fetch(`${BASE.replace(/\/api$/, "")}/metrics`)).text();
+      const m = text.match(/signalgrid_audit_events_total\{event_type="security\.webauthn\.revoked"\} (\d+)/);
+      return m ? Number(m[1]) : 0;
+    };
+    const revokedBefore = await revokedAudited();
 
     // NEGATIVE CONTROL (revocation RBAC): same privilege as enrolling — an auditor
     // key must be refused before any store work happens.
@@ -1368,12 +1383,14 @@ async function run() {
       token: KEYS.operator, body: { identityRef: revokeIdentity, credentialId: "cred-never-enrolled" },
     });
     check("revoking an unknown credential id → 200 with revoked:false (fail-closed, not a 404 oracle)", unknownCred.status === 200 && unknownCred.json?.revoked === false);
+    check("...and a revocation that did not happen writes no security.webauthn.revoked row", (await revokedAudited()) === revokedBefore);
 
     // The real revoke.
     const revoke = await req("POST", "/v1/step-up/enroll/revoke", {
       token: KEYS.operator, body: { identityRef: revokeIdentity, credentialId },
     });
     check("revoking the enrolled credential → 200 with revoked:true", revoke.status === 200 && revoke.json?.revoked === true);
+    check("the real revocation writes exactly one security.webauthn.revoked audit row", (await revokedAudited()) === revokedBefore + 1);
 
     // Effect proven end to end: a step-up challenge for this identity now fails
     // closed exactly like an identity that was never enrolled at all.
@@ -2267,6 +2284,8 @@ async function run() {
     let server7c;
     let server7d;
     let server7e;
+    let server7f;
+    let server7g;
     try {
       // Mint the seed with the ONE implementation of the chain (@workspace/audit's
       // appendAuditRecord over its in-memory backend), bundled on the fly so this
@@ -2347,6 +2366,18 @@ async function run() {
       check("durable audit: the tenant view is still a READ slice of the one chain (northwind's rows only)",
         Array.isArray(durableBody?.events) && durableBody.events.length === TENANT_ROWS &&
         durableBody.events.every((e) => e.tenantId === "tenant_northwind"));
+      const seedRows = new Map((await readFile(seed, "utf8")).trim().split("\n").map((line) => {
+        const row = JSON.parse(line); return [row.id, row];
+      }));
+      check("durable audit: display fields decode in web/iOS while original hashes keep their global-ledger provenance",
+        durableBody?.events?.length > 0 && durableBody.events.every((event) => {
+          const original = seedRows.get(event.id);
+          return original && event.seq === null && typeof event.actor === "string" &&
+            typeof event.type === "string" && typeof event.summary === "string" && Array.isArray(event.references) &&
+            event.recordedAt === original.ts && event.digest === original.hash &&
+            event.prevDigest === original.prev_hash && event.digestScope === "global-ledger" &&
+            event.ledgerRecord?.hash === original.hash && event.ledgerRecord?.eventType === original.event_type;
+        }));
       server7a.kill("SIGTERM");
       server7a = undefined;
 
@@ -2454,12 +2485,82 @@ async function run() {
       const earlyReads = (await readFile(earlyLogFile, "utf8")).split("\n").filter(Boolean).length;
       check("durable audit: a client gone BEFORE the walk starts no walk (0 page reads)",
         bootedE.up === true && earlyReads === 0);
+
+      // SESSION START RECORDS WHY (#47, #154): the session.start ledger row carried only
+      // workflowKey, deviceRef and outcome, so the audit trail said a session was gated
+      // "allow" without the reason codes or the evidence snapshot behind it. The ledger
+      // has no HTTP route of its own, but the fake-pg server serves it through the real
+      // GET /v1/audit durable branch (ledgerRecord is the row as hashed), so the row's meta
+      // is readable here.
+      const PORT7F = await freePort();
+      const bootedF = await bootFakePg(PORT7F, seed);
+      server7f = bootedF.child;
+      const startedF = await fetch(`http://localhost:${PORT7F}/api/v1/sessions/start`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+        body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session", ttlSeconds: 600 }),
+      });
+      const startedFBody = await startedF.json().catch(() => null);
+      const auditF = await getAudit(PORT7F);
+      const auditFBody = await auditF.json().catch(() => null);
+      const startRow = (auditFBody?.events ?? []).find((e) => e.type === "session.start" && e.subject === startedFBody?.session?.id);
+      check("session start audit: the durable server starts a session and serves its session.start row",
+        bootedF.up === true && startedF.status === 200 && typeof startedFBody?.session?.id === "string" && startRow !== undefined);
+      // workflowKey is not asserted: the ledger's redactor matches any meta key containing
+      // "key", so the row stores it as "[REDACTED]" (reported on #154, not changed here).
+      check("session start audit: the row keeps deviceRef and outcome",
+        startRow?.ledgerRecord?.meta?.deviceRef === "ipad-ward-01" &&
+        startRow?.ledgerRecord?.meta?.outcome === startedFBody?.decision?.outcome);
+      check("session start audit: the row records the gating decision's reason codes and evidence snapshot id",
+        Array.isArray(startedFBody?.decision?.reasonCodes) &&
+        JSON.stringify(startRow?.ledgerRecord?.meta?.reasonCodes) === JSON.stringify(startedFBody.decision.reasonCodes) &&
+        typeof startedFBody?.decision?.evidenceSnapshotId === "string" &&
+        startRow?.ledgerRecord?.meta?.evidenceSnapshotId === startedFBody.decision.evidenceSnapshotId);
+      // SESSION START SAVES ITS GATING DECISION (#155): on the durable server the
+      // session's decisionId must resolve at GET /v1/decisions/:id and /evidence in its
+      // own tenant (the real-Postgres twin lives in proof:decision-store-pg).
+      const decF = await fetch(`http://localhost:${PORT7F}/api/v1/decisions/${startedFBody?.session?.decisionId}`, {
+        headers: { authorization: `Bearer ${KEYS.operator}` },
+      });
+      const decFBody = await decF.json().catch(() => null);
+      const evF = await fetch(`http://localhost:${PORT7F}/api/v1/decisions/${startedFBody?.session?.decisionId}/evidence`, {
+        headers: { authorization: `Bearer ${KEYS.operator}` },
+      });
+      const evFBody = await evF.json().catch(() => null);
+      check("session start (durable): the gating decision and its evidence are saved and readable (#155)",
+        decF.status === 200 && decFBody?.decision?.id === startedFBody?.session?.decisionId &&
+        evF.status === 200 && evFBody?.verified === true);
+      server7f.kill("SIGTERM");
+      server7f = undefined;
+
+      // FAIL-CLOSED (#155): when the durable decision store cannot be written, the
+      // session start FAILS — no session is handed out and no session.start row is
+      // appended for a gate whose decision was never recorded.
+      const PORT7G = await freePort();
+      const bootedG = await bootFakePg(PORT7G, seed, { SIGNALGRID_FAKE_PG_FAIL_DECISION_WRITE: "1" });
+      server7g = bootedG.child;
+      const startedG = await fetch(`http://localhost:${PORT7G}/api/v1/sessions/start`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+        body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session", ttlSeconds: 600 }),
+      });
+      const startedGBody = await startedG.json().catch(() => null);
+      const auditG = await getAudit(PORT7G);
+      const auditGBody = await auditG.json().catch(() => null);
+      check("session start (durable, unwritable decision store): the start FAILS and hands out no session (#155)",
+        bootedG.up === true && startedG.status >= 500 && startedGBody?.session === undefined);
+      check("session start (durable, unwritable decision store): no session.start audit row is appended (#155)",
+        auditG.status === 200 && !(auditGBody?.events ?? []).some((e) => e.type === "session.start"));
+      server7g.kill("SIGTERM");
+      server7g = undefined;
     } finally {
       server7a?.kill("SIGTERM");
       server7b?.kill("SIGTERM");
       server7c?.kill("SIGTERM");
       server7d?.kill("SIGTERM");
       server7e?.kill("SIGTERM");
+      server7f?.kill("SIGTERM");
+      server7g?.kill("SIGTERM");
       await rm(work, { recursive: true, force: true });
     }
   }
@@ -2543,9 +2644,20 @@ async function run() {
   check("session start returns a session and the decision that opened it", typeof started.json?.session?.id === "string" && started.json?.decision?.decisionId !== undefined);
   check("a started session is active with an expiry", started.json?.session?.status === "active" && typeof started.json?.session?.expiresAt === "string");
   const sessionId = started.json?.session?.id ?? "";
+  // WHY the session was gated rides on the session record itself (#156, child of
+  // #47): the reason codes and evidence snapshot id the gating decision returned,
+  // on the start response and on a later read of the same session.
+  check("a started session carries the gating decision's reasonCodes and evidenceSnapshotId (#156)",
+    Array.isArray(started.json?.decision?.reasonCodes) &&
+    JSON.stringify(started.json?.session?.reasonCodes) === JSON.stringify(started.json.decision.reasonCodes) &&
+    typeof started.json?.decision?.evidenceSnapshotId === "string" &&
+    started.json?.session?.evidenceSnapshotId === started.json.decision.evidenceSnapshotId);
 
   const fetched = await req("GET", `/v1/sessions/${sessionId}`, { token: KEYS.operator });
   check("session read → 200 for the tenant that started it", fetched.status === 200 && fetched.json?.session?.id === sessionId);
+  check("a session read back keeps the gating reasonCodes and evidenceSnapshotId (#156)",
+    JSON.stringify(fetched.json?.session?.reasonCodes) === JSON.stringify(started.json?.decision?.reasonCodes) &&
+    fetched.json?.session?.evidenceSnapshotId === started.json?.decision?.evidenceSnapshotId);
 
   // Cross-tenant isolation is the property that matters most here: a session id is
   // a bearer-ish handle, and another tenant holding it must still get nothing.
@@ -3328,6 +3440,44 @@ async function run() {
     const demoRefreshExit = await exitOf(demoRefresh);
     check("estate refresh: the knob set while SIGNALGRID_CORE is not estate refuses at boot (never a silent no-op loop)",
       demoRefreshExit !== "still-running" && demoRefreshExit !== 0);
+
+    // Overlapping ticks must not run concurrently (a slow older read landing after a
+    // newer one overwrites fresher posture). Pinned by source text: importing core.ts
+    // from a proof fails typecheck (TS6059).
+    const coreSrc = await readFile(new URL("../src/lib/core.ts", import.meta.url), "utf8");
+    check("estate refresh: the served loop builds its tick from singleFlightTick and the timer calls it (an unguarded loop lets an older read land last)",
+      /const tick = singleFlightTick\(/.test(coreSrc) && /setInterval\(\(\) => \{\s*void tick\(\);/.test(coreSrc));
+  }
+
+  // ── A WHITESPACE-ONLY SIGNALGRID_PRODUCT_PROFILE must refuse to boot ──────────
+  // `resolveProfile` trimmed before its "unset" test, so "   " took the unset branch and
+  // served review-demo (published demo bearers, open simulator) past compose's
+  // `${VAR:-shared-device-gateway}` default, which only fires on unset-or-empty.
+  {
+    const PORT_P = await freePort();
+    const startProfile = (port, value) => spawn("node", [serverEntry], {
+      env: { ...process.env, PORT: String(port), NODE_ENV: "production", LOG_LEVEL: "silent", SIGNALGRID_PRODUCT_PROFILE: value },
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    const exitOfP = (child) => new Promise((resolveExit) => {
+      const timer = setTimeout(() => { child.kill("SIGKILL"); resolveExit("still-running"); }, 8000);
+      child.on("exit", (code) => { clearTimeout(timer); resolveExit(code); });
+    });
+    const whitespaceProfileExit = await exitOfP(startProfile(PORT_P, "   "));
+    check("SIGNALGRID_PRODUCT_PROFILE=\"   \" refuses at boot (never silently the review-demo profile)",
+      whitespaceProfileExit !== "still-running" && whitespaceProfileExit !== 0);
+    const misspeltProfileExit = await exitOfP(startProfile(PORT_P, "gatewy"));
+    check("control: a misspelt SIGNALGRID_PRODUCT_PROFILE refuses at boot too",
+      misspeltProfileExit !== "still-running" && misspeltProfileExit !== 0);
+    // POSITIVE CONTROL: a padded REAL profile still boots (refusal is about blankness).
+    const PORT_P2 = await freePort();
+    const padded = startProfile(PORT_P2, " shared-device-gateway ");
+    try {
+      check("...and a padded \" shared-device-gateway \" boots (the value is still trimmed)", await waitReady(PORT_P2));
+    } finally {
+      padded.kill("SIGTERM");
+      await exitOfP(padded);
+    }
   }
 
   // ── every spawned server binds its OWN port ──────────────────────────────

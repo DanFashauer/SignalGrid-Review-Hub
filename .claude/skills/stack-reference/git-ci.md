@@ -1,4 +1,4 @@
-# Git, GitHub Actions, gh — the commands the hooks refuse and the names that differ
+# Git, GitLab merge requests and CI — the commands the hooks refuse and the names that differ
 
 The default branch is `SignalGrid_Alpha`, not `main`. `.claude/hooks/block-dangerous.sh`
 denies `git reset --hard`, `git stash`, `--force`/`-f` pushes and `--no-verify` at
@@ -6,7 +6,7 @@ PreToolUse (quoted spans are stripped first, so only an INVOCATION trips it — 
 message that mentions the command does not). `.claude/settings.json` adds
 `Bash(git stash *)`. CLAUDE.md: destructive git is ask-first; done means the commit is
 visible via `git ls-remote`. `docs/LANE_COORDINATION.md` governs how two lanes share a
-branch. Verified 2026-09-04.
+branch. Forge sections rewritten for GitLab 2026-12-07 (flow: #70, #116).
 
 ## Local git
 
@@ -48,8 +48,9 @@ branch. Verified 2026-09-04.
    **BREAKS** CLAUDE.md "Ask before: destructive git (force-push, history rewrite, branch
    deletion)"; `git push --force`/`-f` is hook-denied.
    **DO** fix with a follow-up commit. Amend only a commit that `git log origin/<branch>..HEAD`
-   PROVES is still local. Delete branches only through the Actions "Branch prune" workflow
-   (dry run, read the plan, then `apply`) or with the owner's explicit yes.
+   PROVES is still local. Never delete a branch (a landed `brain/job-*` or `lane/*` branch is kept for the
+   brain's bookkeeping); ask the owner, or use the reviewed prune script's dry run and
+   read its plan first.
 7. **SAYS** "Apply commits of the current branch ahead of the specified one: `git rebase
    <branch>`."
    **BREAKS** LANE_COORDINATION rule 3: base movement is absorbed by MERGE into the lane branch
@@ -66,73 +67,55 @@ branch. Verified 2026-09-04.
    The sheet's trailer rules do apply: one blank line after the body, `-` for whitespace in
    the token, `Token: value`.
 
-## GitHub Actions
+## GitLab merge requests and CI
 
-9. **SAYS** `run: npm install`, `npm install -g bats`, `npm test`.
-   **BREAKS** ALWAYS `pnpm install --frozen-lockfile` on Node 22; npm ignores the
-   `pnpm-workspace.yaml` overrides that strip every native binary except linux-x64-gnu.
-   **DO** copy the `review-hub-ci.yml` preamble as-is: SHA-pinned `pnpm/action-setup` (v6,
-   `version: 10.28.1`, `run_install: false`) → `actions/setup-node@v7` (node 22, `cache:
-   pnpm`) → `pnpm install --frozen-lockfile`.
-10. **SAYS** `node-version: '14'`, `actions/setup-node@v1`/`v2`/`v3`, `actions/checkout@v2`,
-    `actions/cache@v2` with a `hashFiles('**/lockfile')` key.
-    **BREAKS** Node 22 is pinned; `checkout@v7`, `setup-node@v7`, `upload-artifact@v7` are in
-    use; third-party actions are pinned to a commit SHA with a `# vN` comment
-    (`supply-chain.yml` convention).
-    **DO** take action versions from an existing workflow, never from a sheet; pin
-    non-GitHub actions by SHA; rely on `cache: pnpm`, not `actions/cache`.
-11. **SAYS** `concurrency: group: ${{ github.head_ref }}  cancel-in-progress: true`.
-    **BREAKS** `github.head_ref` is EMPTY on `push` events — every push run shares one nameless
-    group, and a push to `SignalGrid_Alpha` cancels an unrelated in-flight run.
-    **DO** `group: ${{ github.workflow }}-${{ github.ref }}` for push/PR workflows
-    (`review-hub-ci.yml`); `group: mac-lane-${{ github.sha }}` for dispatched/scheduled long
-    suites; `cancel-in-progress: false` where a cancelled run would lose evidence.
-12. **SAYS** `if: github.ref == 'refs/heads/main'`.
-    **BREAKS** the default branch is `SignalGrid_Alpha`. A copied `main` condition NEVER fires
-    and the step silently never runs — a fail-OPEN gate, the exact shape the repo forbids.
-    **DO** `if: github.event_name == 'push'` (`supply-chain.yml` — push triggers only on
-    `SignalGrid_Alpha`) or spell it out: `github.ref == 'refs/heads/SignalGrid_Alpha'`. Add a
-    step that PROVES the guarded step ran.
-13. **SAYS** `run: echo "The secret is ${{ secrets.MY_SECRET }}"`, and `${{ … }}` interpolated
-    inside `run:` generally.
-    **BREAKS** prints a secret into the run log (`supply-chain.yml` carries a `secret-scan`
-    job that will find it), and inline expression interpolation into `run:` is the
-    script-injection vector.
-    **DO** pass values through `env:` and consume them from a script — `env: GH_TOKEN: ${{
-    github.token }}` → `run: node scripts/prune-merged-branches.mjs` (`branch-prune.yml`).
-    Never echo a secret.
-14. **SAYS** every workflow skeleton in the sheet — no `permissions:` block.
-    **BREAKS** repo workflows declare least privilege at the top (`permissions: contents:
-    read`, plus `actions: read` where `check-ci-liveness.mjs` must read runs). A missing
-    block means the default token scope, which is wider.
-    **DO** every new workflow starts with an explicit `permissions:` block; a write scope
-    lives on the JOB that needs it, with a comment naming the step and why.
-15. **SAYS** cron examples `15 2 * * 1L` (last Monday), `15 0 * * 4#2`, `?`, `@daily`, `@reboot`.
-    **BREAKS** Actions `schedule:` is POSIX 5-field only; `L`, `W`, `#`, `?` and `@` strings
-    are Quartz/Vixie extensions that make the workflow INVALID.
-    **DO** plain 5-field UTC (`17 7 * * *`, `0 6 * * 1`). For "last Monday" logic, schedule
-    weekly and test the date inside the job. (On the Mac, cron itself is the wrong tool —
-    see `mac-host.md`.)
-
-## gh
-
-16. **SAYS** `gh auth --with-token < token.txt`; `gh auth token` ("print the token gh uses").
-    **BREAKS** credential-shaped commands — the Bash classifier blocks them, and `gh auth
-    token` prints a LIVE token into the transcript. On this Mac the keyring token is
-    currently INVALID, so empty `gh` output means nothing.
-    **DO** `gh auth status` (read-only) before trusting ANY gh output; hand `gh auth refresh -h
-    github.com` (browser flow) to the owner; never print or paste the token.
-17. **SAYS** `gh repo delete`, `gh release delete`, `gh run delete`, `gh workflow disable` as
-    plain one-liners.
-    **BREAKS** ask-first, external effect — and `gh workflow disable` silently switches off a
-    gate.
-    **DO** ask. Prefer the reversible verbs: `gh run cancel`, `gh run rerun --failed`, `gh
-    workflow view`, `gh run view <id> --log-failed`, `gh run watch`. To stop a scheduled
-    workflow, edit its `on:` in a reviewed commit so the change is visible in history.
+9. **SAYS** "Open a pull request: `gh pr create`" or the web button.
+   **BREAKS** `gh` is gone from the flow (the GitHub repo is suspended) and no cloud session
+   gets a curl or API rule for GitLab merge requests: such a rule would also allow merging.
+   **DO** open the MR with the push itself:
+   `git push -o merge_request.create -o merge_request.target=SignalGrid_Alpha
+   -o merge_request.title="<narrative subject>" origin <branch>`; add `-o merge_request.draft`
+   for a draft. Check the output for `View merge request` — without it no MR was opened (a
+   multi-line `-o merge_request.description` fails silently). A one-commit branch takes the MR
+   text from its commit message.
+10. **SAYS** "Merge when the pipeline is green" / "enable auto-merge".
+    **BREAKS** the cloud never merges, labels or approves. The Mac merge queue (`merge-tick`)
+    lands a non-draft MR once its pipeline on the current head is green and no finding is
+    unresolved; Second decides the merge after the local and cloud reviews (#70).
+    **DO** post your review as a note on the MR naming the **head sha** you read (findings, or
+    "no findings", with the commands run and exit codes). A review of an earlier head does not
+    count. A merge passes the full 40-character head sha so it fails if the head moved.
+11. **SAYS** "Push your fix now."
+    **BREAKS** `lane/merge-hold` freezes mainline while the brain works. A tip subject starting
+    `HOLD` means frozen, `RELEASE` open; unreadable or neither counts as held. A push starts an
+    MR pipeline on the Mac runner and collides with the brain's window.
+    **DO** `git fetch origin lane/merge-hold && git log -1 --format=%s origin/lane/merge-hold`
+    first. While it reads HOLD, do not push and start no pipeline; if a push cannot wait, add
+    `-o ci.skip`. Review (read-only) may continue during a hold. Never delete or write the hold
+    branch — only the brain pushes HOLD and RELEASE, and a deleted hold reads as OPEN.
+12. **SAYS** every GitHub Actions skeleton (`on: pull_request`, `actions/checkout`,
+    `concurrency: ${{ github.head_ref }}`, `secrets.X`, `permissions:`).
+    **BREAKS** nothing runs `.github/workflows` now; the live pipeline is `.gitlab-ci.yml`
+    (jobs `review-hub-smoke`, `review-hub-validation`, tagged `mac-vm`, MR pipelines only).
+    Only a subset of the old coverage is ported (#167 G4), and about 30 preflight gates still
+    read `.github/workflows` until #38 retargets them — do not edit either side casually.
+    **DO** read `.gitlab-ci.yml` before changing CI; keep `pnpm install --frozen-lockfile` on
+    Node 22; never echo a token; remember the Mac runner waits for the brain to go idle and
+    that wait counts against the job `timeout`.
+13. **SAYS** "Call the GitLab API for status or notes."
+    **BREAKS** the API limit is 3 calls a minute, and the token must never be printed, echoed or
+    written. A token-shaped command (`env`, `echo $GITLAB_TOKEN`, a URL with credentials) puts a
+    live token into the transcript.
+    **DO** pass the token through a credential helper or header from the environment, space the
+    calls, read once and reuse the result.
+14. **SAYS** "Branch names: whatever you like."
+    **BREAKS** `lane/*` and `brain/job-*` are protected names the prune scripts and the hold
+    logic key on.
+    **DO** cloud work uses `cloud/<topic>`; never reuse a `lane/*` or `brain/job-*` name.
 
 ## Found while landing this skill (2026-09-04) — not from the sheets
 
-18. **SAYS** `git switch <branch>` / `git checkout <branch>` — a plain, safe command.
+15. **SAYS** `git switch <branch>` / `git checkout <branch>` — a plain, safe command.
     **BREAKS** inside the Claude Code Bash sandbox, writes under `.claude/skills` and
     `.claude/hooks` are DENIED. A switch that must rewrite a file there aborts AFTER
     updating the index and part of the working tree and BEFORE moving HEAD. Verified:
@@ -158,6 +141,5 @@ branch. Verified 2026-09-04.
 - `git worktree list` / `prune` / `remove <path>` (refuses a LOCKED tree). The worktree
   guard in this repo refuses compound git chains (`a && b`), `export PATH=` and `curl | sh`
   — run plain, single git commands.
-- Actions step conditions: `if: failure()`, `if: always()`, `if: github.event_name ==
-  'push'`; `workflow_dispatch:` with typed `inputs:`; `echo "NAME=value" >> "$GITHUB_ENV"`
-  to pass a computed value between steps.
+- `git ls-remote origin refs/heads/lane/merge-hold` and `git log -1 --format=%s origin/lane/merge-hold`
+  — the hold check before any push.

@@ -17,6 +17,7 @@ import {
   type NormalizedAccessGovernancePosture,
 } from "./types";
 import { createReadOnlyGuard } from "../../utils/guardReadOnly";
+import { parseSightingInstant } from "../../utils/freshness";
 
 /** GET-only guard, mirroring the other connectors. */
 export const guardReadOnly = createReadOnlyGuard(
@@ -37,7 +38,7 @@ function instantStringOf(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const s = v.trim();
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(s)) return null;
-  return Number.isFinite(Date.parse(s)) ? s : null;
+  return Number.isFinite(parseSightingInstant(s)) ? s : null;
 }
 
 /** Normalize an IGA/PAM-bridge report. Defensive throughout: a missing/errored

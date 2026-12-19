@@ -585,3 +585,162 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** after #2624 merged, primary remote read returned 0d608ac52a728f0128d815d8d288675ee0d9adbe; the tracking ref still returned 4d50e6f6615743fdf7c68c78e9d0af693c409e3b. A normal explicit refs/heads/SignalGrid_Alpha:refs/remotes/origin/SignalGrid_Alpha fetch exited 0 and synchronized it to the actual remote.
 - **landing:** recorded only — verify the tracking ref separately after a branch-only fetch, or use the explicit normal tracking refspec before relying on that name. Source and qualified branch 7c19399f remained unchanged; no original outcome was reclassified.
 - **status:** landed
+
+## 2026-12-16 — what landed and what failed
+
+### L65 — Clear a generated-file mainline red with the repo's own generator, in its own MR
+- **date:** 2026-12-16
+- **lane:** both
+- **dept:** engineering
+- **incident:** Mainline preflight went red at c91bd17b on two generated files (proof:sim-requests read a stale `docs/STATUS.md`; the Org roster gate read a stale devex agent profile). The fix first rode inside the owner-gated !273, so mainline stayed red while !273 waited.
+- **evidence:** [!274](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/274) split the two regenerated files out of !273 (`check-proof-figures.mjs` exit 1 → 0, `check-org-roster.mjs` exit 1 → 0) and merged as b2698c0f41; [!276](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/276) did the same from the Mac lane with `scripts/status-summary.mjs --write`.
+- **landing:** rule for every stream — regenerate with the generator (`scripts/status-summary.mjs`, `scripts/gen-github-agent-profiles.mjs`), never by hand, and ship a mainline-red fix as its own small MR, not inside a gated feature MR; landed in b2698c0f41.
+- **status:** landed
+
+### L66 — A platform-toolchain change must carry its paired test and licence-registry update
+- **date:** 2026-12-16
+- **lane:** both
+- **dept:** engineering
+- **incident:** !269 kept the linux-arm64 gnu build tools but left the #301 test expecting them stripped and the licence registry without their entries. That caused two separate mainline reds in a row: the regression suite, then CycloneDX SBOM sync.
+- **evidence:** [!275](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/275) fixed the test (3/3; re-adding the esbuild override fails it), merge 3d98884f37. [!283](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/283) added 4 registry entries and the 24 resulting basis lines, so darwin regeneration reproduces the committed SBOM byte for byte, merge 82c43bbd5b.
+- **landing:** `scripts/data/third-party-licences.json` holds the entries; rule — any change to which platform packages ship updates the platform test and the registry, then regenerates the SBOM in the same MR (82c43bbd5b).
+- **status:** landed
+
+### L67 — When a limit is raised, derive its over-limit probe from the constant
+- **date:** 2026-12-16
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** Raising the publisher privacy clearance TTL from 1 h to 6 h (#271) would have quietly broken the overlong self-probe: its fixed +2 h grant is valid under a 6 h limit, so the probe would stop proving that an over-limit clearance is refused.
+- **evidence:** [!289](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/289): `scripts/mac/brain-proposal-pr.mjs:92` sets `MAX_PRIVACY_TTL_MS` to 6 h; the probe at `scripts/mac/brain-proposal-pr.mjs:1895` now grants `MAX_PRIVACY_TTL_MS + 3600000`; self-test 471/471. Merge 59e12affa4.
+- **landing:** `scripts/mac/brain-proposal-pr.mjs` probe is relative to the constant; rule — a negative probe for a bound is always written as bound + margin, never as a literal (59e12affa4).
+- **status:** landed
+
+### L68 — Run the reviewed-tooling check before routing a scripts/ change to the owner
+- **date:** 2026-12-16
+- **lane:** cloud
+- **dept:** operations
+- **incident:** About a third of the open queue on 2026-12-14 waited on the owner only because it touched `scripts/` (!210, !249 and the issues the workers skipped).
+- **evidence:** [!268](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/268) proposed DR-076 and [!282](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/282) built `scripts/check-reviewed-tooling.mjs` (self-test 19/19, registered in preflight and CI): it prints `reviewed-tooling: eligible` or the exact reasons not, and fails closed on an empty diff. Merge e7bfc2e1dd.
+- **landing:** DR-076 and `scripts/check-reviewed-tooling.mjs`; rule — a stream that touches `scripts/` runs `node scripts/check-reviewed-tooling.mjs --base SignalGrid_Alpha --head HEAD` and puts the verdict in its MR, so an eligible change goes to Second's queue instead of the owner.
+- **status:** landed
+
+### L69 — A red cloud MR gets two fix attempts per head, then escalates
+- **date:** 2026-12-16
+- **lane:** cloud
+- **dept:** operations
+- **incident:** Red cloud-lane MRs had no retry budget: a run could retry the same failure without limit or leave it with no escalation.
+- **evidence:** [!273](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/273): `scripts/lib/commander-core.mjs:297` sets `SELF_HEAL_MAX = 2`; `scripts/lib/commander-core.mjs:309` escalates when the attempt history is unreadable ("unknown never buys a retry"); tests 20/20, and a planted third try fails 1. Merge d5e55730a5.
+- **landing:** `docs/agent/SELF_HEAL.md` is the procedure; rule — post `Self-heal attempt N/2 on <sha>` before each fix, and stop at 2 (d5e55730a5).
+- **status:** landed
+
+### L70 — One issue, one open MR: check before opening a mainline-red fix
+- **date:** 2026-12-16
+- **lane:** both
+- **dept:** operations
+- **incident:** Two lanes opened fixes for the same SBOM red (#376): !280 and !283. !283 landed; !280 is now left in conflict and needs closing by its lane.
+- **evidence:** [!280](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/280) "CI fix: record four linux-arm64-gnu licences … (#376)" shows conflict; [!283](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/283) merged as 82c43bbd5b with the same fix.
+- **landing:** `scripts/lib/commander-core.mjs:344` (`workStreams`, !279, merge 1d3488ccbb) treats an open MR naming an issue as taken; rule — before opening a fix MR for a mainline red, search open MRs for the issue number and review that one instead.
+- **status:** landed
+
+## 2026-12-17 — what landed and what failed
+
+### L71 — Render every API count through formatCount, never a bare toLocaleString
+- **date:** 2026-12-17
+- **lane:** cloud
+- **dept:** product
+- **incident:** Three console pages crashed the same way in one day: a count missing from the API response reached `.toLocaleString()` and threw (#370 dashboard integrations, #403 fleet, #406 desktop decisions total).
+- **evidence:** [!277](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/277) (`artifacts/signalgrid-app/src/pages/Dashboard.tsx:194`), [!305](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/305) (`artifacts/signalgrid-app/src/pages/Fleet.tsx:60`) and [!309](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/309) (`artifacts/signalgrid-desktop/src/pages/Decisions.tsx:109`) all switched to `formatCount` (`artifacts/signalgrid-app/src/lib/format.ts:63`, `artifacts/signalgrid-desktop/src/lib/count.ts:11`), which renders a dash for a missing value. The same unguarded call is still at `artifacts/signalgrid-desktop/src/pages/Dashboard.tsx:23`, `:39` and `artifacts/signalgrid-desktop/src/components/DesktopLayout.tsx:222`.
+- **landing:** rule for every UI stream — format a count from the API with `formatCount`, and fix the remaining sites in the same class rather than one page per issue; landed in d00d60858d, 88d41ed4a5 and 7a7eac731d.
+- **status:** landed
+
+### L72 — Every pg Pool gets an 'error' listener that logs only the SQLSTATE
+- **date:** 2026-12-17
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** The audit, decision and session stores created a `pg.Pool` with no `error` listener, so an idle client disconnect became an uncaught exception that could take the api-server down (#385, #386, #387).
+- **evidence:** [!288](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/288): `lib/audit/src/backend.ts:154`, `lib/persistence/src/decision-store.ts:101` and `lib/persistence/src/session-store.ts:207` attach `pool.on("error")` and log a code that matches `/^[0-9A-Z]{5}$/` or `unknown`, never the message, which can carry private values. The fake pool in `artifacts/api-server/test/fixtures/fake-pg/fake-pg.mjs` became an EventEmitter so tests exercise the listener.
+- **landing:** rule — any new Pool or long-lived client attaches an error listener in its constructor and logs a bounded code only; landed in 51b87f9c6c.
+- **status:** landed
+
+### L73 — A destructive reset must stop on any unreadable Git read, and a reviewer's open finding blocks the merge
+- **date:** 2026-12-17
+- **lane:** both
+- **dept:** operations
+- **incident:** The first head of !294 (47e5a954) piped `git status` through `wc`/`tr`, so a failed read counted as zero changed files and the forced checkout and clean still ran. Three independent reviews caught it before merge. !294 then merged at e0dc5f5a, the same head the cloud review marked "changes requested". Its finding is still open: `add -A` runs under the dead run's `.gitignore`, then `clean -fdq` runs under mainline's, so a newly ignored file is neither saved nor kept.
+- **evidence:** [!294](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/294): `scripts/mac/build-tick.sh:528` now refuses on an unreadable status, `:446` on an unreadable HEAD, and `:476` writes `refs/salvage/<stamp>` create-only. The open gap is `scripts/mac/build-tick.sh:468` (salvage `add -A`) against `:550` (`clean -fdq`).
+- **landing:** pending — the clean-gap fix belongs in `scripts/mac/build-tick.sh` (compare `clean -n -d` with the salvage tree and hold on any difference); the fail-closed reads are in e2a8a4fab6. Rule now: read a Git value into a variable and check its exit before you count it (never `| wc`), and never queue an MR whose exact head has an unanswered "changes requested" verdict.
+- **status:** pending
+
+### L74 — A "tool is missing" fixture's PATH holds no system directory
+- **date:** 2026-12-17
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** The lane-delivery no-gh fixture put `/usr/bin:/bin` on PATH. Hosted runners install gh at `/usr/bin/gh`, and with usrmerge `/bin` reaches it too, so the "gh is missing" case found gh (#415).
+- **evidence:** [!316](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/316): `scripts/check-lane-delivery.mjs:41` builds a private `tools` directory that links only node, git and sh, and the no-gh PATH is `${bin}:${tools}`.
+- **landing:** rule — a fixture that simulates an absent binary links in exactly the binaries it needs and puts no `/usr/bin`, `/bin` or other system directory on PATH; landed in dbfc38a16a.
+- **status:** landed
+
+### L75 — When copy makes a claim the purpose forbids, register it as known-false
+- **date:** 2026-12-17
+- **lane:** cloud
+- **dept:** marketing
+- **incident:** The battlecard told sellers to anchor every conversation on a claimed moat, but `docs/PURPOSE.md` forbids claiming a moat before deployment creates one, and the #341 brief found one of the three pillars already marketed by a competitor.
+- **evidence:** [!292](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/292) rewrote `docs/research/COMPETITIVE_BATTLECARD.md:28` as "Three hypotheses to test (none verified unique)"; [!302](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/302) added `signalgrid-has-a-moat` at `docs/agent/FALSE_CLAIMS.json:364`, whose denials make `scripts/check-known-false-claims.mjs` fail if the wording returns.
+- **landing:** rule for marketing and brand streams — a differentiator is written as a hypothesis to test, and a refuted claim is added to `docs/agent/FALSE_CLAIMS.json` in the same stream so it cannot come back; landed in b67a5d65c2 and f6d5e9f6b9.
+- **status:** landed
+
+### L76 — A failure message names the first error line, not the last line of stderr
+- **date:** 2026-12-17
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** When the simulator scenarios failed to start, the readiness gate reported only "Node.js v22…": Node prints its version banner last, and the gate took the last stderr line (#416, the same symptom as L25).
+- **evidence:** [!317](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/317): `scripts/check-readiness-figure.mjs:260` `scenarioFailureReason` skips the banner, stack frames and caret lines, takes the first error line and adds "run pnpm install" for a missing tsx; its self-test plants the banner-last case.
+- **landing:** rule — any gate that reports a child process's failure takes the first error line from its stderr and names the fix when it is known; landed in 31293a0ad0.
+- **status:** landed
+
+## 2026-12-18 — what landed and what failed
+
+### L77 — A watcher's verdict has three states, and "inconclusive" never overwrites the last real one
+- **date:** 2026-12-18
+- **lane:** both
+- **dept:** operations
+- **incident:** preflight-watch treated any non-zero exit as red. On a starved Mac, preflight's own exit 3 ("not passed, nothing failed") made the board read "RED at None". Fixing that exposed two more gaps in the same day: an inconclusive run then erased the remembered red, and a green run with no remembered verdict skipped the check for an incident issue that was still open (#302).
+- **evidence:** [!323](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/323) `scripts/second-ops/preflight_watch/preflight_watch.py:90` (`INCONCLUSIVE_EXITS = (3, 124)`) and `:93` (`verdict` returns True, False or None, and a red always names a step or the bare exit code); [!334](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/334) `:148` (`conclusive` carries the last real verdict through inconclusive runs); [!340](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/340) `:161` (with no remembered verdict, a green run still looks for an open incident and closes it).
+- **landing:** rule for every monitor, gate wrapper and board reader — model the result as pass / fail / inconclusive; report only on a change between real verdicts; an inconclusive run keeps the previous real verdict; a red names its cause; and "no memory" means look, not assume green. Landed in fc4b4b3dc, baa325b00 and d2b426a96.
+- **status:** landed
+
+### L78 — A parser of issue structure is tested on label lines copied from real issues, and every reader shares it
+- **date:** 2026-12-18
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** The open-issue router only read a bare `## Declared paths` heading. The departments write `**Declared paths (2)**:`, `## Declared paths (max 2)` and `**Declared paths (2).**`, so their proposals were reported as declaring nothing and were never routed (#457).
+- **evidence:** [!336](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/336) `scripts/route-open-issues.mjs:25` (`LABEL_LINE`: heading or bold, optional count and punctuation, and a sentence that only mentions the words is not a label) and `:39` (`declaredPaths`), and its self-test copies the label lines verbatim from #401, #409, #419, #426, #430, #438 and #449. The same strict heading regex is still in `scripts/second-ops/review_tick/review_tick.py:83` and `scripts/second-ops/duty_watch.py:142`, and brain admission is tracked on #458.
+- **landing:** pending — the remaining readers need the same grammar. Rule now: when a script reads a section that people or agents write by hand, its self-test uses label lines copied from at least three real issues, and one grammar serves every reader (port `LABEL_LINE` to the remaining readers rather than fixing one script per issue). The router landed in 312a9d095.
+- **status:** pending
+
+### L79 — Catch a missing `Closes #N` before the merge, not after
+- **date:** 2026-12-18
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** MRs whose branch named issue N but whose description said only "(#N)" merged and left N open, so lanes picked the finished work up again. The commander only noticed after the merge (#436).
+- **evidence:** [!324](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/324) `scripts/lib/commander-core.mjs:159`: every open MR whose branch names issue N and whose description lacks `close[sd]`/`fix(e[sd])`/`resolve[sd]` `#N` goes back to its lane as `closes-missing`, and a missing or non-string description counts as missing.
+- **landing:** rule for every build lane — the MR description carries a `Closes #N` line for the issue it builds, checked while the MR is open. Landed in 1e2542c71.
+- **status:** landed
+
+### L80 — Type a collected value at the collector boundary, and map only the exact forms you know
+- **date:** 2026-12-18
+- **lane:** cloud
+- **dept:** product
+- **incident:** `defaults read` prints booleans as "1" or "0". The MCP update-settings collector passed the raw string, `compute_verdict` trusts only a real boolean, and so a Mac with automatic updates on read "updates unknown" (#443).
+- **evidence:** [!331](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/331) `native/macos/signalgrid-mcp/src/signalgrid_mcp/tools/software.py:55` (`_pref_bool` maps exactly "1" to True and "0" to False, and anything else to None) and `:72` (`_SU_BOOL_KEYS`), with parser tests in `native/macos/signalgrid-mcp/tests/test_parsers.py`.
+- **landing:** rule for every collector or connector — convert to the type the posture contract declares where the value is read; any form you do not recognise becomes unknown, never a guess. Landed in e112a96ef.
+- **status:** landed
+
+### L81 — Compare a path from a child process with the realpath of the target
+- **date:** 2026-12-18
+- **lane:** mac
+- **dept:** engineering
+- **incident:** On macOS, `/var` and the tmp directories are symlinks into `/private`. The regression runner compared TAP failure locations with the unresolved target path, so a failed case on the Mac never matched and the report lost its file:line (#428).
+- **evidence:** [!322](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/322) `scripts/check-local-build-regressions.mjs:418` resolves the target with `realpathSync` (falling back to the plain path if that fails) before it matches the TAP locations.
+- **landing:** rule — any comparison between a path you built and a path a tool reported resolves both with realpath first; a test that passes only on Linux tmp paths is not proof for the Mac. Landed in c50674d2a.
+- **status:** landed

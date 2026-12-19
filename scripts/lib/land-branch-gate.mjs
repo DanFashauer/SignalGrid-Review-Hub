@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isMainModule } from "./is-main.mjs";
+import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
 
 // Pure push-gate for the land-branch saved workflow (docs/agent/LESSONS.md L2,
 // docs/BUILD_BACKLOG.md row "The plan-row measurement tranche is a scripted
@@ -282,9 +283,120 @@ function selfTest() {
   if (pass !== total) process.exit(1);
 }
 
+// --classify-branch: derive the owner-decision class of a merge request from its DIFF, not from anyone's
+// say-so. The GitLab form of the land-branch classifier: the changed paths of an MR (old and new, so a rename OUT
+// of a gated path still counts) go through check-owner-gated-surfaces' own classifyDiff, so the class here and the
+// class the owner-gated gate computes cannot differ. Fail-closed: anything that is not a complete, well-formed diff
+// listing (no entries, a malformed entry, a truncated page walk) is "owner-gated", never "autonomous".
+//
+//   node scripts/lib/land-branch-gate.mjs --classify-branch --mr <iid> [--project <id>]
+//     reads GITLAB_TOKEN from the environment (never printed); exit 0 autonomous, 3 owner-gated, 1 error.
+export function classifyMrDiffs(diffs, { complete = true } = {}) {
+  const closed = (reason) => ({ tier: "owner-gated", matched: [], files: [], reasons: [reason] });
+  if (complete !== true) return closed("the diff listing is incomplete (page limit reached); an unseen file could be gated");
+  if (!Array.isArray(diffs) || diffs.length === 0) return closed("no diff entries; an empty or unreadable diff is not proof of an autonomous change");
+  const files = new Set();
+  for (const d of diffs) {
+    if (!d || typeof d !== "object") return closed("a diff entry is not an object");
+    const paths = [d.new_path, d.old_path].filter((x) => x !== undefined && x !== null);
+    if (paths.length === 0 || paths.some((x) => typeof x !== "string" || x.length === 0)) return closed("a diff entry has no readable path");
+    for (const x of paths) files.add(x);
+  }
+  const list = [...files];
+  const { tier, matched } = classifyDiff(list);
+  return { tier, matched, files: list, reasons: [] };
+}
+
+// Walks every page of GET /projects/:id/merge_requests/:iid/diffs. `fetchImpl` is injectable so the self-test never
+// touches a network. A walk that hits `maxPages` is reported incomplete (and so classifies owner-gated).
+export async function fetchMrDiffs({ apiBase, project, iid, token, fetchImpl = fetch, maxPages = 40 }) {
+  const diffs = [];
+  let page = 1;
+  for (let n = 0; n < maxPages; n++) {
+    const url = `${apiBase}/projects/${encodeURIComponent(project)}/merge_requests/${encodeURIComponent(iid)}/diffs?per_page=100&page=${page}`;
+    const res = await fetchImpl(url, { headers: { "PRIVATE-TOKEN": token } });
+    if (!res.ok) throw new Error(`GitLab answered HTTP ${res.status} for the diff listing`);
+    const body = await res.json();
+    if (!Array.isArray(body)) throw new Error("GitLab diff listing is not an array");
+    diffs.push(...body);
+    const next = res.headers.get("x-next-page");
+    if (!next) return { diffs, complete: true };
+    page = Number(next);
+    if (!Number.isInteger(page) || page < 1) throw new Error("GitLab returned an unreadable next-page header");
+  }
+  return { diffs, complete: false };
+}
+
+async function runClassifyBranchCli(argv) {
+  const args = {};
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i].startsWith("--") && argv[i] !== "--classify-branch") { args[argv[i].slice(2)] = argv[i + 1]; i++; }
+  }
+  const token = process.env.GITLAB_TOKEN;
+  const project = args.project ?? process.env.CI_PROJECT_ID;
+  if (!/^[0-9]+$/.test(args.mr ?? "") || !project || !token) {
+    console.error("land-branch-gate --classify-branch requires --mr <iid>, a project (--project or CI_PROJECT_ID) and GITLAB_TOKEN in the environment");
+    process.exit(1);
+  }
+  try {
+    const apiBase = process.env.CI_API_V4_URL ?? "https://gitlab.com/api/v4";
+    const { diffs, complete } = await fetchMrDiffs({ apiBase, project, iid: args.mr, token });
+    const result = classifyMrDiffs(diffs, { complete });
+    console.log(JSON.stringify({ mr: Number(args.mr), tier: result.tier, matched: result.matched, files: result.files, reasons: result.reasons }, null, 2));
+    process.exit(result.tier === "autonomous" ? 0 : 3);
+  } catch (err) {
+    console.error(`land-branch-gate --classify-branch failed: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
+
+async function classifyBranchSelfTest() {
+  const results = [];
+  const check = (name, ok) => { results.push(ok); console.log(`${ok ? "PASS" : "FAIL"}: ${name}`); };
+  const d = (new_path, old_path = new_path) => ({ new_path, old_path });
+  const sets = [
+    ["a plain doc is autonomous", ["docs/guide.md"]],
+    ["a decision-path file is owner-gated", ["lib/signalgrid-core/src/decision.ts"]],
+    ["safety machinery is owner-gated", ["scripts/mac/lane-tick.sh"]],
+    ["an owner-reserved file is owner-gated", ["README.md"]],
+    ["one gated file among plain ones gates the whole MR", ["docs/guide.md", "lib/signalgrid-core/src/decision.ts"]],
+  ];
+  for (const [name, files] of sets) {
+    const got = classifyMrDiffs(files.map((f) => d(f)));
+    const want = classifyDiff(files);
+    check(`class from the MR diff matches classifyDiff: ${name}`, got.tier === want.tier && JSON.stringify(got.matched) === JSON.stringify(want.matched));
+  }
+  check("a rename OUT of a gated path is still owner-gated", classifyMrDiffs([d("docs/moved.md", "lib/signalgrid-core/src/decision.ts")]).tier === "owner-gated");
+  check("a rename INTO a gated path is owner-gated", classifyMrDiffs([d("lib/signalgrid-core/src/decision.ts", "docs/old.md")]).tier === "owner-gated");
+  check("an empty diff fails closed to owner-gated", classifyMrDiffs([]).tier === "owner-gated");
+  check("a non-array diff fails closed to owner-gated", classifyMrDiffs(undefined).tier === "owner-gated");
+  check("a malformed entry fails closed to owner-gated", classifyMrDiffs([d("docs/guide.md"), { new_path: 7 }]).tier === "owner-gated");
+  check("an incomplete page walk fails closed even when every seen file is plain", classifyMrDiffs([d("docs/guide.md")], { complete: false }).tier === "owner-gated");
+  const pages = [
+    { body: [d("docs/a.md")], next: "2" },
+    { body: [d("docs/b.md")], next: "" },
+  ];
+  let calls = 0;
+  const stub = async () => { const p = pages[calls++]; return { ok: true, status: 200, json: async () => p.body, headers: { get: () => p.next } }; };
+  const walked = await fetchMrDiffs({ apiBase: "https://example.invalid/api/v4", project: "1", iid: "2", token: "t", fetchImpl: stub });
+  check("the page walk reads every page and reports complete", walked.complete === true && walked.diffs.length === 2 && calls === 2);
+  const endless = async () => ({ ok: true, status: 200, json: async () => [d("docs/a.md")], headers: { get: () => "9" } });
+  const capped = await fetchMrDiffs({ apiBase: "https://example.invalid/api/v4", project: "1", iid: "2", token: "t", fetchImpl: endless, maxPages: 3 });
+  check("a walk that hits the page cap is incomplete and so owner-gated", capped.complete === false && classifyMrDiffs(capped.diffs, { complete: capped.complete }).tier === "owner-gated");
+  let threw = false;
+  try { await fetchMrDiffs({ apiBase: "x", project: "1", iid: "2", token: "t", fetchImpl: async () => ({ ok: false, status: 403 }) }); } catch { threw = true; }
+  check("an HTTP error throws instead of classifying", threw);
+  const pass = results.filter(Boolean).length;
+  console.log(`classify-branch: ${pass}/${results.length} passed`);
+  if (pass !== results.length) process.exit(1);
+}
+
 const invokedDirectly = isMainModule(process.argv[1], import.meta.url);
 if (invokedDirectly && process.argv.includes("--verify")) {
   runVerifyCli(process.argv.slice(2));
+} else if (invokedDirectly && process.argv.includes("--classify-branch")) {
+  await runClassifyBranchCli(process.argv.slice(2));
 } else if (invokedDirectly && process.argv.includes("--self-test")) {
   selfTest();
+  await classifyBranchSelfTest();
 }

@@ -1,5 +1,5 @@
 import type { MemoryStore } from "./store";
-import { classifyFreshness, deterministicId } from "./util";
+import { classifyFreshness, deterministicId, parseObservedInstant } from "./util";
 import type { Clock } from "./util";
 import type { AttachState } from "./attach";
 import {
@@ -18,6 +18,10 @@ import {
 
 export const CUSTODY_FRESH_WINDOW_HOURS = 6;
 export const CUSTODY_STALE_WINDOW_HOURS = 24;
+
+// The validated instant uses milliseconds; retain any finer precision for ties.
+const subMillisecondDigits = (stamp: string): string =>
+  (/\.(\d+)/.exec(stamp)?.[1] ?? "").slice(3).replace(/0+$/, "");
 
 /**
  * A fixture dock/custody event. This is the shape a DockBridge connector would
@@ -118,28 +122,46 @@ export function runDockSync(
     if (record.attachState !== undefined) {
       pairs.push({ category: "attach_state", value: record.attachState });
     }
-    for (const pair of pairs) {
-      store.putSignal({
-        // connector.id is in the key so a second dock feed cannot overwrite this
-        // row; see the note in connector.ts buildSignal.
-        id: deterministicId(
-          "sig",
-          connector.tenantId,
-          connector.id,
-          "device",
-          device.id,
-          pair.category,
-        ),
-        tenantId: connector.tenantId,
-        connectorId: connector.id,
-        subjectType: "device",
-        subjectId: device.id,
-        category: pair.category,
-        value: pair.value,
-        observedAt: record.observedAt,
-        freshness,
-        sourceReference: record.sourceReference,
-      });
+    const signals: NormalizedSignal[] = pairs.map((pair) => ({
+      // connector.id is in the key so a second dock feed cannot overwrite this
+      // row; see the note in connector.ts buildSignal.
+      id: deterministicId(
+        "sig",
+        connector.tenantId,
+        connector.id,
+        "device",
+        device.id,
+        pair.category,
+      ),
+      tenantId: connector.tenantId,
+      connectorId: connector.id,
+      subjectType: "device",
+      subjectId: device.id,
+      category: pair.category,
+      value: pair.value,
+      observedAt: record.observedAt,
+      freshness,
+      sourceReference: record.sourceReference,
+    }));
+    const observedAt = parseObservedInstant(record.observedAt);
+    const storedSignals = store.listSignalsForSubject(connector.tenantId, "device", device.id);
+    // Check the whole record before writing any category: a replay must not
+    // replace newer custody, or add only part of an older observation.
+    const outOfOrder = signals.some((signal) => {
+      const stored = storedSignals.find((previous) => previous.id === signal.id);
+      if (!stored) return false;
+      const storedAt = parseObservedInstant(stored.observedAt);
+      return Number.isFinite(storedAt) && (
+        !Number.isFinite(observedAt) || observedAt < storedAt ||
+        (observedAt === storedAt && subMillisecondDigits(record.observedAt) < subMillisecondDigits(stored.observedAt))
+      );
+    });
+    if (outOfOrder) {
+      recordsSkipped += 1;
+      continue;
+    }
+    for (const signal of signals) {
+      store.putSignal(signal);
       signalsNormalized += 1;
     }
   }
@@ -154,7 +176,7 @@ export function runDockSync(
     status: recordsSkipped === 0 ? "success" : "partial",
     recordsProcessed: records.length - recordsSkipped,
     signalsNormalized,
-    note: `DockBridge fixture sync (${connector.ingestionMode ?? "app_in_dock"}): synthetic custody events only, read-only, no dock action.${recordsSkipped === 0 ? "" : ` ${recordsSkipped} of ${records.length} record(s) named a device this tenant does not hold and were skipped.`}`,
+    note: `DockBridge fixture sync (${connector.ingestionMode ?? "app_in_dock"}): synthetic custody events only, read-only, no dock action.${recordsSkipped === 0 ? "" : ` ${recordsSkipped} of ${records.length} record(s) were skipped: device unknown to this tenant, or observation older than or unparseable against stored evidence.`}`,
   };
   store.putSyncRun(run);
   store.putConnector({ ...connector, status: recordsSkipped === 0 ? "healthy" : "degraded", lastSyncAt: completedAt });

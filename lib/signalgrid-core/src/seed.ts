@@ -6,6 +6,7 @@ import {
   ruleSetDigest,
   SHARED_DEVICE_RULES_V1,
   SHARED_DEVICE_RULES_V2,
+  SHARED_DEVICE_RULES_V3,
 } from "./policy";
 import { MemoryStore } from "./store";
 import type { Clock } from "./util";
@@ -179,14 +180,6 @@ export function seedDemoStore(clock: Clock, storeOptions?: { maxDecisionsPerTena
     { key: "gov-facility-access", name: "Secure facility access", riskTier: "critical" },
   ]);
 
-  seedPolicy(store, NORTHWIND, createdAt);
-  seedPolicy(store, ATLAS, createdAt);
-  seedPolicy(store, MERIDIAN, createdAt);
-  seedPolicy(store, VERO, createdAt);
-  seedPolicy(store, FORGE, createdAt);
-  seedPolicy(store, ORION, createdAt);
-  seedPolicy(store, CIVIC, createdAt);
-
   // Northwind subjects: a deliberate spread of posture outcomes.
   const northwindRecords = seedNorthwindSubjects(store);
   // Atlas (warehouse) subjects: a spread across allow / step-up / restrict / deny.
@@ -234,6 +227,16 @@ export function seedDemoStore(clock: Clock, storeOptions?: { maxDecisionsPerTena
     northwindSmartDockRecords,
     "smartdock",
   );
+
+  // Select the active version from configured connectors, after installing
+  // the tenant's feed. A tenant without badge/custody hardware stays on V1.
+  seedPolicy(store, NORTHWIND, createdAt);
+  seedPolicy(store, ATLAS, createdAt);
+  seedPolicy(store, MERIDIAN, createdAt);
+  seedPolicy(store, VERO, createdAt);
+  seedPolicy(store, FORGE, createdAt);
+  seedPolicy(store, ORION, createdAt);
+  seedPolicy(store, CIVIC, createdAt);
 
   // WFM shift-context connector (labor plane), Northwind only for now: two
   // summaries — the compliant ward iPad's holder is confirmed on shift and on
@@ -381,12 +384,17 @@ export function seedPolicy(
 ): void {
   const policyId = `pol_${tenantId}_shared_device`;
   const versionId = `${policyId}_v1`;
+  // Configuration, not signal arrival: a silent or never-synced badge feed
+  // still requires assurance. Tenants with only posture feeds retain V1.
+  const badgeFeedConfigured = store.listConnectors(tenantId).some((connector) => connector.kind === "dockbridge-custody");
+  const badgeVersionId = `${policyId}_v3`;
+  const activeVersionId = badgeFeedConfigured ? badgeVersionId : versionId;
   const version: PolicyVersion = {
     id: versionId,
     tenantId,
     policyId,
     version: 1,
-    status: "active",
+    status: badgeFeedConfigured ? "superseded" : "active",
     rules: SHARED_DEVICE_RULES_V1,
     createdAt,
     digest: ruleSetDigest(SHARED_DEVICE_RULES_V1),
@@ -399,7 +407,7 @@ export function seedPolicy(
     description:
       "Baseline trust policy for shared managed-device sessions: identity, device compliance, posture freshness, and workflow risk.",
     workflowPattern: "*",
-    activeVersionId: versionId,
+    activeVersionId,
   };
   store.putPolicyVersion(version);
 
@@ -418,15 +426,28 @@ export function seedPolicy(
   };
   store.putPolicyVersion(draft);
 
+  // V2 already identifies the strict draft. The badge-only successor is V3;
+  // neither historical rule set nor its identifier/digest is overwritten.
+  store.putPolicyVersion({
+    id: badgeVersionId,
+    tenantId,
+    policyId,
+    version: 3,
+    status: badgeFeedConfigured ? "active" : "draft",
+    rules: SHARED_DEVICE_RULES_V3,
+    createdAt,
+    digest: ruleSetDigest(SHARED_DEVICE_RULES_V3),
+  });
+
   store.putPolicy(policy);
-  seedPolicyTests(store, tenantId, policyId);
+  seedPolicyTests(store, tenantId, policyId, badgeFeedConfigured);
   appendAudit(store, {
     tenantId,
     type: "policy.version_activated",
     actor: "seed",
-    subject: versionId,
-    summary: `Policy "${policy.key}" version 1 activated.`,
-    references: [policyId, versionId],
+    subject: activeVersionId,
+    summary: `Policy "${policy.key}" version ${badgeFeedConfigured ? 3 : 1} activated.`,
+    references: [policyId, activeVersionId],
     recordedAt: createdAt,
   });
 }
@@ -440,6 +461,7 @@ function seedPolicyTests(
   store: MemoryStore,
   tenantId: string,
   policyId: string,
+  badgeFeedConfigured: boolean,
 ): void {
   const base: DecisionEvidence = {
     identityEnabled: true,
@@ -485,7 +507,8 @@ function seedPolicyTests(
     { name: "local authority withheld → restrict (the control plane revoked this device's authority to act locally)", evidence: { ...base, localAuthorityState: "withheld" }, expectedOutcome: "restrict", expectedReasonCode: "LOCAL_AUTHORITY_WITHHELD" },
     { name: "local authority unverified → still allow (day-one-quiet: only the affirmative withhold fires)", evidence: { ...base, localAuthorityState: "unverified" }, expectedOutcome: "allow", expectedReasonCode: "TRUST_ESTABLISHED" },
     { name: "badge forced removal → deny", evidence: { ...base, badgeBinding: "forced" }, expectedOutcome: "deny", expectedReasonCode: "BADGE_FORCED_REMOVAL" },
-    { name: "badge absent/unknown → no fabricated block (allow)", evidence: { ...base, badgeBinding: "unknown" }, expectedOutcome: "allow", expectedReasonCode: "TRUST_ESTABLISHED" },
+    { name: `badge missing/unknown → ${badgeFeedConfigured ? "step-up" : "allow without a badge feed"} (#263, DR-071)`, evidence: { ...base, badgeBinding: "unknown" }, expectedOutcome: badgeFeedConfigured ? "step_up" : "allow", expectedReasonCode: badgeFeedConfigured ? "BADGE_NOT_PRESENT" : "TRUST_ESTABLISHED" },
+    { name: `badge absent → ${badgeFeedConfigured ? "step-up" : "allow without a badge feed"} (#263, DR-071)`, evidence: { ...base, badgeBinding: "absent" }, expectedOutcome: badgeFeedConfigured ? "step_up" : "allow", expectedReasonCode: badgeFeedConfigured ? "BADGE_NOT_PRESENT" : "TRUST_ESTABLISHED" },
     { name: "custody maintenance → restrict", evidence: { ...base, custodyState: "maintenance" }, expectedOutcome: "restrict", expectedReasonCode: "CUSTODY_MAINTENANCE" },
     { name: "SmartDock faulted → restrict", evidence: { ...base, dockState: "faulted" }, expectedOutcome: "restrict", expectedReasonCode: "DOCK_FAULTED" },
     { name: "SmartDock offline → step-up", evidence: { ...base, dockState: "offline" }, expectedOutcome: "step_up", expectedReasonCode: "DOCK_OFFLINE" },

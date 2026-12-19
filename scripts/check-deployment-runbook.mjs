@@ -190,7 +190,7 @@ export function extractApiEnvironment(compose) {
 }
 
 /** Pure over file CONTENTS so the self-test can drive the same code path. */
-export function auditRunbook({ envVars, runbook, compose }) {
+export function auditRunbook({ envVars, runbook, compose, secrets = new Set() }) {
   const problems = [];
   if (envVars.size === 0) {
     problems.push("vacuity: zero boot-read env vars collected — the scanner, not the server, is broken");
@@ -225,6 +225,13 @@ export function auditRunbook({ envVars, runbook, compose }) {
         problems.push(`the server boot-reads ${v}; the api service's environment never passes it into the container — exporting it on the host is silently ignored`);
       } else if (!PINNED.has(v) && line[1].trim() !== "" && !line[1].includes("${" + v)) {
         problems.push(`the api service sets ${v} to a fixed value (${line[1].trim()}) instead of interpolating \${${v}…} — the documented knob is dead`);
+      } else if (secrets.has(v) && /^\$\{[A-Z0-9_]+:?-\}$/.test(line[1].trim())) {
+        // Direction 5: a REGISTERED secret interpolated with an empty default hands the
+        // server a blank string whenever the host leaves it unset, and a blank secret
+        // refuses to boot (lib/secret-model inboundSecretRequired, 2026-11-28). The
+        // compose smoke died on exactly this for SIGNALGRID_ENROLLMENT_SECRET while
+        // this gate stayed green. Key-only is the pass-through form.
+        problems.push(`the api service passes secret ${v} as ${line[1].trim()} — unset on the host becomes a BLANK value, which the server refuses; use the key-only form \`${v}:\``);
       }
     }
   }
@@ -303,6 +310,23 @@ function selfTest() {
     "a KEY-ONLY entry (Compose pass-through) PASSES, and the next line is not read as its value",
     !p.some((x) => x.includes("METRICS_TOKEN")),
   ]);
+  p = auditRunbook({
+    envVars: new Set(["PORT", "METRICS_TOKEN"]),
+    secrets: new Set(["METRICS_TOKEN"]),
+    runbook: goodBook,
+    compose: goodCompose,
+  });
+  checks.push([
+    "a registered SECRET interpolated with an empty default FAILS (unset becomes blank, and blank refuses boot)",
+    p.some((x) => x.includes("METRICS_TOKEN") && x.includes("BLANK")),
+  ]);
+  p = auditRunbook({
+    envVars: new Set(["PORT", "METRICS_TOKEN"]),
+    secrets: new Set(["METRICS_TOKEN"]),
+    runbook: goodBook,
+    compose: composeWith("      SIGNALGRID_PRODUCT_PROFILE: ${SIGNALGRID_PRODUCT_PROFILE:-shared-device-gateway}\n      PORT: 8080\n      METRICS_TOKEN:\n"),
+  });
+  checks.push(["a registered secret in KEY-ONLY form passes", !p.some((x) => x.includes("METRICS_TOKEN"))]);
   p = auditRunbook({ envVars: new Set(["PORT"]), runbook: goodBook, compose: "environment: {}" });
   checks.push(["a compose file without the profile default FAILS", p.some((x) => x.includes("PRODUCT_PROFILE"))]);
   p = auditRunbook({ envVars: new Set(["PORT"]), runbook: "`PORT` signalgrid_runtime", compose: goodCompose });
@@ -376,6 +400,7 @@ const problems = [
     envVars,
     runbook: readFileSync("docs/DEPLOYMENT.md", "utf8"),
     compose: readFileSync("docker-compose.prod.yml", "utf8"),
+    secrets: registeredSecrets,
   }),
   ...auditMigrationBanners(Object.fromEntries(SQL_REFS.map((f) => [f, readFileSync(f, "utf8")]))),
 ];

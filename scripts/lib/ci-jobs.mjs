@@ -43,6 +43,9 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const workflowDir = join(repoRoot, ".github", "workflows");
+// The CI that actually runs (#38). `.github/workflows` above is read only by the legacy reader below, which
+// its own tests and the parity self-test still exercise; the classification is of GitLab jobs.
+const gitlabFile = join(repoRoot, ".gitlab-ci.yml");
 
 // `scheduled-verification.yml:mutation-sweep` (added 2026-08-21) is likewise
 // deliberately NOT classified: preflight does not run the 40-minute sweep and
@@ -59,54 +62,16 @@ const workflowDir = join(repoRoot, ".github", "workflows");
 /** Preflight runs these gates locally. Reason = what makes the local run equivalent. */
 export const MIRRORED = new Map([
   [
-    "review-hub-ci.yml:validation",
-    "preflight runs the same typecheck, proofs and safety gates this job runs",
-  ],
-  // The proof scaffold runs as three parallel shards since 2026-11-13; preflight still
-  // runs every one of their steps serially, so each shard is mirrored for the same reason
-  // the single job was. `validation-gate` runs no gate of its own: it fails unless every
-  // shard result is `success` (scripts/check-ci-shard-aggregate.mjs), which preflight
-  // mirrors by stopping red on the first failing step.
-  [
-    "review-hub-ci.yml:validation-heavy-a",
-    "preflight runs the tz, device-management, lane and staged-worker proofs this shard runs",
-  ],
-  [
-    "review-hub-ci.yml:validation-heavy-b",
-    "preflight runs the loop-state, skill-conflict, hygiene, figure, proof-count and browser E2E gates this shard runs",
-  ],
-  [
-    "review-hub-ci.yml:validation-gate",
-    "aggregates the three shards above into the required check; preflight fails on the same step failures",
-  ],
-  [
-    "review-hub-ci.yml:docs-sanity",
-    "preflight runs the doc-orphan, figure, proof-count and unsafe-claim checks directly",
-  ],
-  [
-    "supply-chain.yml:sbom",
-    "preflight asserts the committed CycloneDX SBOM is in sync, which is what this job regenerates",
+    "gitlab-ci.yml:review-hub-preflight-self-tests",
+    "runs preflight's own --self-test steps (scripts/run-preflight-self-tests.mjs), judged by the same classifyStep + expectFor",
   ],
 ]);
+// review-hub-smoke, review-hub-validation (build, breadth, proofs) and the scheduled mutation sweep are
+// deliberately NOT classified: preflight does not run what they run, so a green preflight says nothing
+// about them and they must stay on the "not covered" list.
 
-/** Cannot fail a PR on its own merits — deploys, bots, release plumbing. */
-export const NOT_A_GATE = new Map([
-  ["pages.yml:build", "builds the GitHub Pages site; a publish step, not a correctness gate"],
-  ["pages.yml:deploy", "publishes to GitHub Pages"],
-  ["pr-triage.yml:triage", "labels and summarises the PR; advisory, never blocking"],
-  [
-    "supply-chain.yml:sbom-sync",
-    "commits a regenerated SBOM back to a dependabot branch; bot plumbing, and the drift it fixes is gated by supply-chain.yml:sbom",
-  ],
-  [
-    // Exempt because it is report-only: it opens or updates a tracking issue and never
-    // blocks a pull request. Since plan row 171 (2026-09-30) it runs preflight whole
-    // plus the breadth lane — no longer a hand-picked selection, which this reason said
-    // until then; scripts/check-scheduled-verification-scope.mjs holds that shape.
-    "scheduled-verification.yml:verify",
-    "report-only daily rot detection running full preflight + the breadth lane (see the workflow header); opens a tracking issue, never blocks a PR",
-  ],
-]);
+/** Cannot fail a PR on its own merits — deploys, bots, release plumbing. None in .gitlab-ci.yml today. */
+export const NOT_A_GATE = new Map([]);
 
 /** Every job defined in `.github/workflows/`, as `file.yml:job-id`. */
 export function enumerateCiJobs(dir = workflowDir) {
@@ -141,7 +106,7 @@ export function readCiWorkflows(dir) {
     const firstNl = rest.indexOf("\n");
     const stop = firstNl < 0 ? -1 : rest.slice(firstNl).search(/\n[^\s#]/);
     const body = stop < 0 ? rest : rest.slice(0, firstNl + stop + 1);
-    const keys = [...body.matchAll(/^ {2}([a-zA-Z0-9_-]+):$/gm)];
+    const keys = [...body.matchAll(/^ {2}([a-zA-Z0-9_-]+):[ \t]*(?:#.*)?$/gm)];
     keys.forEach((m, i) => {
       // The job's own block ends where the next job key starts; only a DIRECT
       // (4-space) `name:` inside it is the job's display name. Nested step names
@@ -158,14 +123,45 @@ export function readCiWorkflows(dir) {
   return { files, parsed, jobs: jobs.sort((a, b) => a.id.localeCompare(b.id)) };
 }
 
+// Top-level keys that configure the pipeline rather than define a job (GitLab CI reference).
+const GITLAB_GLOBAL_KEYS = new Set(["after_script", "before_script", "cache", "default", "image", "include",
+  "services", "spec", "stages", "types", "variables", "workflow"]);
+
+/**
+ * Every job in a GitLab CI file, as `gitlab-ci.yml:<job>`. A job is a top-level key, not hidden (a leading
+ * `.`) and not a global keyword, whose block has a direct `script:` or `stage:` child. A key line may carry a
+ * trailing comment (`review-hub-smoke:   # note`), which the GitHub reader's `^  key:$` would drop. Job names
+ * may contain spaces ("Daily mutation sweep"). Bounded support for this repository's file, not a YAML parser.
+ */
+export function readGitLabJobs(text) {
+  const keys = [...text.matchAll(/^([^\s#'"][^:#]*?):[ \t]*(?:#.*)?$/gm)];
+  const jobs = [];
+  keys.forEach((m, i) => {
+    const name = m[1].trim();
+    if (name.startsWith(".") || GITLAB_GLOBAL_KEYS.has(name)) return;
+    const rest = text.slice(m.index + m[0].length);
+    const stop = rest.search(/\n[^\s#]/);
+    const block = stop < 0 ? rest : rest.slice(0, stop + 1);
+    if (/^ {2}(script|stage):/m.test(block)) jobs.push({ id: `gitlab-ci.yml:${name}`, label: name });
+  });
+  return jobs.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** The jobs of the repository's `.gitlab-ci.yml`. Fails closed: a file this reader finds no job in throws. */
+export function enumerateGitLabJobs(file = gitlabFile) {
+  const jobs = readGitLabJobs(readFileSync(file, "utf8"));
+  if (!jobs.length) throw new Error(`ci-jobs: ${file} has no job this parser can find — refusing to enumerate an empty CI job list`);
+  return jobs;
+}
+
 /**
  * Split the derived job list three ways, and report classifications that have gone stale.
  *
- * `stale` is the self-invalidating half: an id in MIRRORED or NOT_A_GATE that no workflow
- * defines any more. Callers are expected to FAIL on it rather than log it.
+ * `stale` is the self-invalidating half: an id in MIRRORED or NOT_A_GATE that `.gitlab-ci.yml`
+ * no longer defines. Callers are expected to FAIL on it rather than log it.
  */
 export function classifyCiJobs() {
-  const jobs = enumerateCiJobs();
+  const jobs = enumerateGitLabJobs();
   const ids = new Set(jobs.map((j) => j.id));
   const uncovered = jobs.filter((j) => !MIRRORED.has(j.id) && !NOT_A_GATE.has(j.id));
   const stale = [...MIRRORED.keys(), ...NOT_A_GATE.keys()].filter((id) => !ids.has(id));

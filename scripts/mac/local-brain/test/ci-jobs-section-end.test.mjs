@@ -35,3 +35,8 @@ test('two jobs keep their own name: labels and a later section does not leak in'
   assert.deepEqual(read({'a.yml': `jobs:\n  one:\n    name: First\n    runs-on: u\n  two:\n    name: "Second"\n    runs-on: u\ndefaults:\n  run:\n    name: Leak\n`}),
     [['a.yml:one', 'First'], ['a.yml:two', 'Second']]);
 });
+
+test('a job key line with a trailing comment or whitespace is still a job; a key with a value is not', () => {
+  assert.deepEqual(read({'ci.yml': `jobs:\n  a:  # note\n    runs-on: x\n  b:\n    runs-on: x\n  c:  \n    runs-on: x\n  d: x\n`}),
+    [['ci.yml:a', 'a'], ['ci.yml:b', 'b'], ['ci.yml:c', 'c']]);
+});

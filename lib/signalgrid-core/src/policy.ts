@@ -992,3 +992,21 @@ export const SHARED_DEVICE_RULES_V2: PolicyRuleSpec[] = SHARED_DEVICE_RULES_V1.m
     return rule;
   },
 );
+
+/**
+ * Badge-assured shared-device policy (#263, DR-071). V2 is already the strict
+ * simulation draft above; retain both historical versions for replay. V3 changes
+ * only badge absence relative to V1, without opting into the strict draft.
+ */
+export const SHARED_DEVICE_RULES_V3: PolicyRuleSpec[] = [
+  ...SHARED_DEVICE_RULES_V1,
+  {
+    id: "badge-unestablished",
+    description:
+      "A missing or absent badge cannot establish the worker's binding to the shared device; require additional assurance.",
+    match: [{ field: "badgeState", in: ["absent", "unknown"] }],
+    outcome: "step_up",
+    reasonCode: "BADGE_NOT_PRESENT",
+    severity: "medium",
+  },
+];

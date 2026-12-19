@@ -109,7 +109,7 @@ export default function HandoffPage() {
             // An unrecognised status is rendered as OVERDUE, the restrictive arm —
             // never thrown on (`meta.icon` of undefined blanked the page; the
             // desktop has no error boundary) and never shown as docked.
-            const meta = STATUS_META[h.status] ?? STATUS_META["overdue"];
+            const meta = Object.hasOwn(STATUS_META, h.status) ? STATUS_META[h.status] : STATUS_META["overdue"];
             const Icon = meta.icon;
             return (
               <div key={h.deviceId} className="grid grid-cols-[100px_80px_120px_120px_100px_100px] px-3 py-2 hover:bg-muted/20 transition-colors text-xs font-mono">

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SIGNAL_BADGE_TONE, UNKNOWN_SIGNAL_TONE, signalBadge } from "./signal-tone.ts";
+import { outcomeBadgeTone } from "./outcome-tone.ts";
 
 // Spelled out rather than imported: the generated enum is not loadable under
 // plain node, and a list typed here is the assertion that the map covers it.
@@ -59,4 +60,17 @@ test("the exported palette is frozen: a caller cannot replace or delete a known 
   const u = signalBadge("badge-reader");
   assert.equal(u.known, false);
   assert.equal(u.tone, UNKNOWN_SIGNAL_TONE);
+});
+
+test("the outcome badge tones the four verdicts; inherited names and unknowns get the restrictive tone", () => {
+  // A plain index read let Object.prototype answer: "constructor", "toString" and
+  // "hasOwnProperty" came back as functions and "__proto__" as an object. None of
+  // them is nullish, so the `??` restrictive fallback never ran.
+  assert.equal(outcomeBadgeTone("allow"), "bg-status-allow");
+  assert.equal(outcomeBadgeTone("step-up"), "bg-status-step-up");
+  assert.equal(outcomeBadgeTone("restrict"), "bg-status-restrict");
+  assert.equal(outcomeBadgeTone("deny"), "bg-status-deny");
+  for (const v of ["constructor", "toString", "hasOwnProperty", "__proto__", "", "escalate"]) {
+    assert.equal(outcomeBadgeTone(v), "bg-status-restrict", JSON.stringify(v));
+  }
 });

@@ -570,7 +570,8 @@ public struct PolicyVersion: Codable, Hashable, Identifiable, Sendable {
 public struct AuditEvent: Codable, Hashable, Identifiable, Sendable {
     public let id: String
     public let tenantId: String
-    public let sequence: Int
+    /// A durable global-ledger record has no tenant-local sequence.
+    public let sequence: Int?
     public let type: String
     public let actor: String
     public let subject: String
@@ -579,6 +580,8 @@ public struct AuditEvent: Codable, Hashable, Identifiable, Sendable {
     public let recordedAt: String
     public let previousDigest: String
     public let digest: String
+    public var digestScope: String? = nil
+    public var ledgerRecord: JSONValue? = nil
 
     // The /v1/audit API sends `seq` and `prevDigest`; map them to the model names.
     enum CodingKeys: String, CodingKey {
@@ -586,7 +589,7 @@ public struct AuditEvent: Codable, Hashable, Identifiable, Sendable {
         case sequence = "seq"
         case type, actor, subject, summary, references, recordedAt
         case previousDigest = "prevDigest"
-        case digest
+        case digest, digestScope, ledgerRecord
     }
 }
 
@@ -594,12 +597,94 @@ public struct AuditChain: Codable, Hashable, Sendable {
     public let valid: Bool
     public let eventCount: Int
     public let firstInvalidSequence: Int?
+    public let firstInvalidLedgerIndex: Int?
+    public let scope: String
+    public let truncated: Bool?
+    public let evictedCount: Int?
 
-    // The /v1/audit API sends `length` and `brokenAtSeq`; map to the model names.
+    public var isFullyVerified: Bool { valid && truncated == false }
+
+    public var verificationLabel: String {
+        if isFullyVerified { return "Chain verified" }
+        if valid { return "Partially verified" }
+        return firstInvalidSequence != nil || firstInvalidLedgerIndex != nil ? "Chain invalid" : "Chain unverified"
+    }
+
+    public var coverageDescription: String {
+        let count = scope == "global-ledger"
+            ? "\(eventCount) records in the global ledger (all tenants)"
+            : "\(eventCount) events in this tenant's chain"
+        if truncated == nil { return count + "; history coverage unreported" }
+        if truncated == true {
+            return count + (scope == "global-ledger"
+                ? "; later records are not verified" : "; earlier events are not verified")
+        }
+        return count
+    }
+
+    // Used by the deterministic mock; its complete in-process fixture is known.
+    init(valid: Bool, eventCount: Int, firstInvalidSequence: Int?) {
+        self.valid = valid
+        self.eventCount = eventCount
+        self.firstInvalidSequence = firstInvalidSequence
+        self.firstInvalidLedgerIndex = nil
+        self.scope = "tenant"
+        self.truncated = false
+        self.evictedCount = 0
+    }
+
     enum CodingKeys: String, CodingKey {
-        case valid
+        case valid, ok, scope, truncated, evictedCount, count, brokenAtIndex
         case eventCount = "length"
         case firstInvalidSequence = "brokenAtSeq"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        func invalid() -> DecodingError {
+            .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Ambiguous or malformed audit verification"))
+        }
+        let memory = values.contains(.valid)
+        guard memory != values.contains(.ok) else { throw invalid() }
+        valid = try values.decode(Bool.self, forKey: memory ? .valid : .ok)
+        eventCount = try values.decode(Int.self, forKey: memory ? .eventCount : .count)
+        guard eventCount >= 0 && eventCount <= 9_007_199_254_740_991 else { throw invalid() }
+        truncated = try values.decodeIfPresent(Bool.self, forKey: .truncated)
+        evictedCount = try values.decodeIfPresent(Int.self, forKey: .evictedCount)
+        let statedScope = try values.decodeIfPresent(String.self, forKey: .scope)
+        scope = memory ? "tenant" : "global-ledger"
+        guard statedScope == nil || statedScope == scope else { throw invalid() }
+        firstInvalidSequence = try values.decodeIfPresent(Int.self, forKey: .firstInvalidSequence)
+        firstInvalidLedgerIndex = try values.decodeIfPresent(Int.self, forKey: .brokenAtIndex)
+        if let evictedCount {
+            guard evictedCount >= 0 && evictedCount <= 9_007_199_254_740_991,
+                  evictedCount == 0 || truncated == true else { throw invalid() }
+        }
+        guard memory ? firstInvalidLedgerIndex == nil : firstInvalidSequence == nil else { throw invalid() }
+        if valid && (firstInvalidSequence != nil || firstInvalidLedgerIndex != nil) { throw invalid() }
+        if let sequence = firstInvalidSequence {
+            let evicted = evictedCount ?? 0
+            guard sequence > evicted && sequence - evicted <= eventCount else { throw invalid() }
+        }
+        if let index = firstInvalidLedgerIndex {
+            guard index >= 0 && index < eventCount else { throw invalid() }
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        if scope == "global-ledger" {
+            try values.encode(valid, forKey: .ok)
+            try values.encode(eventCount, forKey: .count)
+            try values.encodeIfPresent(firstInvalidLedgerIndex, forKey: .brokenAtIndex)
+        } else {
+            try values.encode(valid, forKey: .valid)
+            try values.encode(eventCount, forKey: .eventCount)
+            try values.encodeIfPresent(firstInvalidSequence, forKey: .firstInvalidSequence)
+            try values.encodeIfPresent(evictedCount, forKey: .evictedCount)
+        }
+        try values.encode(scope, forKey: .scope)
+        try values.encodeIfPresent(truncated, forKey: .truncated)
     }
 }
 

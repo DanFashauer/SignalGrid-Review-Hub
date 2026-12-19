@@ -2,6 +2,87 @@ import XCTest
 @testable import SignalGridMobileCore
 
 final class SignalGridMobileCoreTests: XCTestCase {
+    func testMissingAndUnknownBadgeBindingRequireStepUp() async throws {
+        let api = MockSignalGridAPI()
+
+        for (marker, state) in [("absent", "absent"), ("unknown", "unknown"), ("missing", "unknown")] {
+            let result = try await api.evaluate(EvaluateRequest(
+                identityRef: "nurse.badge_\(marker)",
+                deviceRef: "ipad-ward-01",
+                workflowKey: "clinical-session"
+            ))
+            XCTAssertEqual(result.outcome, .stepUp, marker)
+            XCTAssertEqual(result.reasonCodes, ["BADGE_NOT_PRESENT"], marker)
+
+            let evidence = try await api.fetchEvidence(decisionId: result.decisionId)
+            XCTAssertEqual(evidence.snapshot.evidence.badgeBinding, state)
+            XCTAssertEqual(evidence.snapshot.policyVersionId, result.policyVersionId)
+            let badgeSignals = evidence.snapshot.signalsUsed.filter { $0.category == "badge_binding" }
+            if state == "absent" {
+                XCTAssertEqual(badgeSignals.count, 1)
+                XCTAssertEqual(badgeSignals.first?.value, .string("absent"))
+            } else {
+                XCTAssertTrue(badgeSignals.isEmpty, "\(marker) represents no badge reading, not an emitted unknown value")
+            }
+        }
+    }
+
+    func testBadgeStepUpKeepsMoreRestrictiveOutcomes() async throws {
+        let api = MockSignalGridAPI()
+        for (identity, expected, badge) in [
+            ("nurse.badge_absent.disabled", DecisionOutcome.deny, "absent"),
+            ("nurse.badge_unknown.badge_forced", .deny, "forced"),
+            ("nurse.badge_missing.badge_forced", .deny, "forced"),
+            ("nurse.badge_absent.badge_removed", .restrict, "removed"),
+            ("nurse.badge_missing.badge_removed", .restrict, "removed"),
+            ("nurse.badge_unknown.noncompliant", .restrict, "unknown"),
+            ("nurse.badge_missing.noncompliant", .restrict, "unknown")
+        ] {
+            let result = try await api.evaluate(EvaluateRequest(
+                identityRef: identity,
+                deviceRef: "ipad-ward-01",
+                workflowKey: "clinical-session"
+            ))
+            XCTAssertEqual(result.outcome, expected, identity)
+            let evidence = try await api.fetchEvidence(decisionId: result.decisionId)
+            XCTAssertEqual(evidence.snapshot.evidence.badgeBinding, badge, identity)
+            let badgeSignals = evidence.snapshot.signalsUsed.filter { $0.category == "badge_binding" }
+            if badge == "unknown" {
+                XCTAssertTrue(badgeSignals.isEmpty, identity)
+            } else {
+                XCTAssertEqual(badgeSignals.count, 1, identity)
+                XCTAssertEqual(badgeSignals.first?.value, .string(badge), identity)
+            }
+        }
+    }
+
+    func testDecisionUsesActiveBadgePolicyVersion() async throws {
+        let api = MockSignalGridAPI()
+        let policies = try await api.fetchPolicies()
+        let policy = try XCTUnwrap(policies.first)
+        let versions = try await api.fetchPolicyVersions(policyId: policy.id)
+        let active = try XCTUnwrap(versions.first { $0.id == policy.activeVersionId })
+        XCTAssertEqual(active.version, 3)
+        XCTAssertEqual(active.status, .active)
+        XCTAssertTrue(active.rules.contains {
+            $0.reasonCode == "BADGE_NOT_PRESENT" && $0.outcome == .stepUp
+        })
+        XCTAssertEqual(versions.first { $0.version == 1 }?.status, .superseded)
+        XCTAssertEqual(versions.first { $0.version == 2 }?.status, .draft)
+
+        let result = try await api.evaluate(EvaluateRequest(
+            identityRef: "nurse.badge_absent",
+            deviceRef: "ipad-ward-01",
+            workflowKey: "clinical-session"
+        ))
+        XCTAssertEqual(result.policyVersionId, active.id)
+        XCTAssertEqual(result.policyVersion, active.version)
+        let decisions = try await api.fetchDecisions()
+        XCTAssertTrue(decisions.allSatisfy {
+            $0.policyVersionId == active.id && $0.policyVersion == active.version
+        })
+    }
+
     func testDeterministicScenarioOutcomes() async throws {
         let api = MockSignalGridAPI()
 

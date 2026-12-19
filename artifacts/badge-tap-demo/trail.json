@@ -1,0 +1,238 @@
+{
+  "audit": {
+    "brokenAtSeq": null,
+    "evictedCount": 0,
+    "length": 42,
+    "truncated": false,
+    "valid": true
+  },
+  "entries": [
+    {
+      "decisionId": "dec_f9d656cb92576e9a",
+      "evidenceSnapshotId": "evid_29c128d04ed8fc41",
+      "outcome": "allow",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "tap",
+      "storyTime": "2026-06-16T12:00:00.000Z",
+      "workflowKey": "patient-lookup"
+    },
+    {
+      "decisionId": "dec_15228649313cee67",
+      "evidenceSnapshotId": "evid_b1811a9f09ba8f68",
+      "outcome": "step_up",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "tap",
+      "storyTime": "2026-06-16T12:00:00.000Z",
+      "workflowKey": "clinical-session"
+    },
+    {
+      "decisionId": "dec_b54ea25018705640",
+      "evidenceSnapshotId": "evid_4aa57deb9e441bf9",
+      "outcome": "step_up",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "tap",
+      "storyTime": "2026-06-16T12:00:00.000Z",
+      "workflowKey": "medication-step"
+    },
+    {
+      "decisionId": "dec_9255245606513da6",
+      "evidenceSnapshotId": "evid_9c28f2af03c683c4",
+      "outcome": "restrict",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "BADGE_REMOVED",
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "badge-removed",
+      "storyTime": "2026-06-16T12:10:00.000Z",
+      "workflowKey": "patient-lookup"
+    },
+    {
+      "decisionId": "dec_b252d38c34456819",
+      "evidenceSnapshotId": "evid_152fa11b632d10af",
+      "outcome": "restrict",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
+        "BADGE_REMOVED",
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "badge-removed",
+      "storyTime": "2026-06-16T12:10:00.000Z",
+      "workflowKey": "clinical-session"
+    },
+    {
+      "decisionId": "dec_344093998ca5efd0",
+      "evidenceSnapshotId": "evid_ed87c98512fec5c5",
+      "outcome": "restrict",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
+        "BADGE_REMOVED",
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "badge-removed",
+      "storyTime": "2026-06-16T12:10:00.000Z",
+      "workflowKey": "medication-step"
+    },
+    {
+      "decisionId": "dec_6fcf00f187ced579",
+      "evidenceSnapshotId": "evid_e6b07977538ca71e",
+      "outcome": "allow",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "other-tap",
+      "storyTime": "2026-06-16T12:15:00.000Z",
+      "workflowKey": "patient-lookup"
+    },
+    {
+      "decisionId": "dec_2f7d5d7f0f6e01c8",
+      "evidenceSnapshotId": "evid_f4623ddeb6c5fb14",
+      "outcome": "step_up",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "other-tap",
+      "storyTime": "2026-06-16T12:15:00.000Z",
+      "workflowKey": "clinical-session"
+    },
+    {
+      "decisionId": "dec_6d363b1195e5193d",
+      "evidenceSnapshotId": "evid_a6c6a44740927c11",
+      "outcome": "step_up",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "other-tap",
+      "storyTime": "2026-06-16T12:15:00.000Z",
+      "workflowKey": "medication-step"
+    },
+    {
+      "decisionId": "dec_2935ca32cf3f6c0b",
+      "evidenceSnapshotId": "evid_4c4908190d78d7c9",
+      "outcome": "allow",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "retap",
+      "storyTime": "2026-06-16T12:20:00.000Z",
+      "workflowKey": "patient-lookup"
+    },
+    {
+      "decisionId": "dec_bfc8739522a628b3",
+      "evidenceSnapshotId": "evid_e9501488b1de0f01",
+      "outcome": "step_up",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "retap",
+      "storyTime": "2026-06-16T12:20:00.000Z",
+      "workflowKey": "clinical-session"
+    },
+    {
+      "decisionId": "dec_d53281c2d445295a",
+      "evidenceSnapshotId": "evid_e83879033f9f3e14",
+      "outcome": "step_up",
+      "policyVersionId": "pol_tenant_badge-tap-demo_shared_device_v1",
+      "reasonCodes": [
+        "ENCRYPTION_REQUIRED_FOR_WORKFLOW",
+        "TRUST_ESTABLISHED"
+      ],
+      "stepId": "retap",
+      "storyTime": "2026-06-16T12:20:00.000Z",
+      "workflowKey": "medication-step"
+    }
+  ],
+  "notice": "Runs on fixtures. No live badge system, dock, or tenant is contacted.",
+  "schema": "signalgrid.badge-tap-trail/v1",
+  "trustDrop": {
+    "decisionId": "dec_9255245606513da6",
+    "drop": "removed",
+    "incident": {
+      "correlationId": "dec_9255245606513da6",
+      "open": true,
+      "priority": "P1"
+    },
+    "notices": [
+      {
+        "backstop": false,
+        "channel": "device_prompt",
+        "delivery": "undelivered",
+        "principalRef": "nurse-amara",
+        "reason": "scope_device_affected",
+        "role": "worker"
+      },
+      {
+        "backstop": false,
+        "channel": "device_prompt",
+        "delivery": "undelivered",
+        "principalRef": "nurse-ben",
+        "reason": "scope_device_affected",
+        "role": "worker"
+      },
+      {
+        "backstop": false,
+        "channel": "operator_console",
+        "delivery": "undelivered",
+        "principalRef": "lead.ward-east",
+        "reason": "scope_restricted",
+        "role": "operator"
+      }
+    ],
+    "plan": {
+      "steps": 1,
+      "unresolvedCodes": []
+    },
+    "reasonCodes": [
+      "BADGE_REMOVED",
+      "TRUST_ESTABLISHED"
+    ],
+    "remediation": {
+      "id": "rem_58f53693e68317c2",
+      "reasonCode": "BADGE_REMOVED",
+      "status": "approved_simulated"
+    },
+    "restore": [
+      {
+        "note": "no evidence read for this target between the request and the reference instant",
+        "observationCounted": false,
+        "restrictionHolds": true,
+        "state": "unobserved",
+        "stepId": "other-tap"
+      },
+      {
+        "note": "BADGE_REMOVED absent at the first read after the request",
+        "observationCounted": true,
+        "restrictionHolds": false,
+        "state": "cleared",
+        "stepId": "retap"
+      }
+    ],
+    "ticket": {
+      "opened": false,
+      "reason": "ITSM dispatch refused: tier \"dev\" never emits to live systems"
+    },
+    "workflowKey": "patient-lookup"
+  },
+  "variant": "tap"
+}

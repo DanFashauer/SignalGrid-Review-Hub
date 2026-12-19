@@ -10,6 +10,9 @@
 // `seed.ts` pins each of those as expected with the comment "no fabricated block".
 // That is right for a live tenant whose connectors are still being deployed — you do
 // not block a fleet because an integration is pending.
+// Since #263, badge-feed tenants run V3: an absent/unknown badge steps up with
+// BADGE_NOT_PRESENT. This static model follows that active seeded policy; tenants
+// with no custody channel retain V1's badge boundary.
 //
 // It is catastrophic as the engine behind a backtest. In a replay of a customer's
 // existing exports those axes are absent for EVERY row by construction, because the
@@ -80,7 +83,7 @@ export interface EvidenceAxis {
    */
   readonly answerableBy: readonly SourcePlane[];
   /**
-   * TRUE when the ACTIVE v1 rule set still grants on this axis's ignorance member.
+   * TRUE when the active seeded policy still grants on this axis's ignorance member.
    *
    * This is the field that makes the report honest rather than merely informative.
    * An axis that is BOTH unanswerable by the deployment AND day-one quiet is a
@@ -92,7 +95,7 @@ export interface EvidenceAxis {
 }
 
 /**
- * The map, grounded in `DecisionEvidence` and in the v1 rule set as it actually is.
+ * The map, grounded in `DecisionEvidence` and the active seeded policy.
  *
  * `dayOneQuiet` is not an opinion — each `true` below corresponds to a policy test
  * pinned in `lib/signalgrid-core/src/seed.ts` asserting that the axis's ignorance
@@ -211,7 +214,9 @@ export const EVIDENCE_AXES: readonly EvidenceAxis[] = [
     id: "badgeBinding",
     question: "Is the badge that started this session still present?",
     answerableBy: ["badge_custody", "physical_access"],
-    dayOneQuiet: true,
+    // #263: V3 grades absent/unknown badges for badge-feed tenants. This model has
+    // no per-tenant policy selection; the live-engine proof checks the seeded V3.
+    dayOneQuiet: false,
   },
   {
     id: "managementHealthState",

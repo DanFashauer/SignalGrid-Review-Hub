@@ -60,8 +60,32 @@ export interface MacosPostureReportRaw {
     extensions?: Array<{ category?: unknown; status?: unknown; enabled?: unknown }>;
     [k: string]: unknown;
   };
+  /** OPTIONAL: when the Mac was read, as the report's own ISO-8601 instant
+   *  (with `Z` or an explicit offset). NOT in the canonical contract
+   *  (contract/posture-report.contract.json) and NOT emitted by signalgrid-mcp
+   *  today — it is read if present and never required. When absent, the
+   *  connector carries its own fetch time instead, marked `observedAtSource:
+   *  "fetch"`. A present-but-unreadable or future-dated value is never fresh. */
+  observed_at?: unknown;
   [k: string]: unknown;
 }
+
+/** Where `observedAt` came from: the report's own timestamp, or the connector's
+ *  injected clock at the moment the report arrived (the report carried none). */
+export type MacosObservedAtSource = "report" | "fetch";
+
+/** Whether the observation time could be established, and if not, why.
+ *  - `ok`           — observedAt is set (from the report or the fetch time).
+ *  - `absent`       — no report timestamp and no fetch time was supplied (a direct
+ *                     normalizeReport call with no clock). Not assessed; no time is invented.
+ *  - `unparseable`  — the report's timestamp is present but names no instant, or the
+ *                     injected fetch clock returned no readable instant.
+ *  - `future`       — the report's timestamp is after the fetch time (beyond the shared
+ *                     skew tolerance): a contradiction, never "very fresh".
+ *  - `unverifiable` — the report carries a timestamp but no fetch time was supplied, so
+ *                     whether it is in the future cannot be checked.
+ *  Every state other than `ok`/`absent` RAISES the bar (unverified / step_up). */
+export type MacosObservedAtState = "ok" | "absent" | "unparseable" | "future" | "unverifiable";
 
 /** The normalized, vendor-neutral endpoint posture — one shape the fabric reads. */
 export interface NormalizedMacosPosture {
@@ -84,6 +108,12 @@ export interface NormalizedMacosPosture {
   /** True when a system_extensions section WAS provided but could not be trusted
    *  (available/reliable false, or counts unreadable) — raises the bar, fail-safe. */
   sysextUnreliable: boolean;
+  /** When the Mac was read, ISO-8601 UTC (`…Z`). null when it could not be
+   *  established — see observedAtState. Never invented. */
+  observedAt: string | null;
+  /** null exactly when observedAt is null. */
+  observedAtSource: MacosObservedAtSource | null;
+  observedAtState: MacosObservedAtState;
   source: string;
 }
 
@@ -112,7 +142,15 @@ export type NormalizedMacosPostureField = (typeof NORMALIZED_MACOS_POSTURE_FIELD
 
 /** Meta fields on NormalizedMacosPosture that carry no device-security fact (so
  *  they are deliberately NOT in NORMALIZED_MACOS_POSTURE_FIELDS / the Apple map). */
-type MacosPostureMetaField = "sourceSystem" | "deviceId" | "source" | "sysextUnreliable";
+type MacosPostureMetaField =
+  | "sourceSystem"
+  | "deviceId"
+  | "source"
+  | "sysextUnreliable"
+  // When the device was read, not what was read — provenance, not an Apple posture fact.
+  | "observedAt"
+  | "observedAtSource"
+  | "observedAtState";
 
 // Compile-time bridges giving the hand-maintained field list real teeth against the
 // interface: (1) every listed field is a genuine key of NormalizedMacosPosture, and
@@ -160,6 +198,11 @@ export interface MacosPostureVerdict {
   sysextResidual: number | null;
   /** Conflicting endpoint-security extensions (null = not assessed/unreadable). */
   sysextConflict: boolean | null;
+  /** Evidence provenance for the Decision Envelope: when the Mac was read
+   *  (ISO-8601 UTC) and whether that time is the report's own or the fetch time. */
+  observedAt: string | null;
+  observedAtSource: MacosObservedAtSource | null;
+  observedAtState: MacosObservedAtState;
 }
 
 export type MacosPostureConnectorErrorCode =

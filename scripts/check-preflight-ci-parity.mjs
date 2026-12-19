@@ -54,7 +54,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MIRRORED, NOT_A_GATE, classifyCiJobs, enumerateCiJobs, readCiWorkflows } from "./lib/ci-jobs.mjs";
-import { classifyStep } from "./lib/preflight-verdict.mjs";
+import { classifyStep, expectFor } from "./lib/preflight-verdict.mjs";
 import { ENV, SEP, gateWiredIn, maskQuoted, runCommands, runSteps, stripYamlComments } from "./lib/workflow-invocation.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -504,6 +504,16 @@ function selfTest() {
     gateWiredIn("scripts/mac/x.sh --self-test", "  - run: bash scripts/mac/x.sh --self-test\n") === true &&
       gateWiredIn("scripts/mac/x.sh", "  - run: bash scripts/mac/x.sh --self-test\n") === false,
   ]);
+  // ── per-step `expect` (#132): a `--self-test` step that exits 0 without its pass line is not a pass ──
+  const stCmd = ["node", "scripts/check-x.mjs", "--self-test"];
+  const stExpect = expectFor(stCmd);
+  checks.push(["a `--self-test` step has a default expect; a plain gate has none", stExpect instanceof RegExp && expectFor(["node", "scripts/check-x.mjs"]) === null]);
+  checks.push(["SYNTHETIC VIOLATION: a self-test step exiting 0 with NO output classifies 'failed' (missing-expect)", (() => { const v = classifyStep({ status: 0, combined: "", envSet: false, expect: stExpect }); return v.verdict === "failed" && v.reason === "missing-expect"; })()]);
+  checks.push(["a self-test step exiting 0 that only names itself in a banner classifies 'failed'", classifyStep({ status: 0, combined: "check-x --self-test: running\n", envSet: false, expect: stExpect }).verdict === "failed"]);
+  checks.push(["a self-test step exiting 0 and printing `self-test passed (3/3)` classifies 'ok'", classifyStep({ status: 0, combined: "x self-test passed (3/3)\n", envSet: false, expect: stExpect }).verdict === "ok"]);
+  checks.push(["every self-test pass-line shape in use classifies 'ok' (PASS / N/N passed / OK: N/N self-test cases)", ["PASS  self-test — fine", "19/19 passed", "OK: 7/7 self-test cases behaved as declared.", "x self-test: 5/5"].every((c) => classifyStep({ status: 0, combined: c, envSet: false, expect: stExpect }).verdict === "ok")]);
+  checks.push(["a non-zero exit is still 'failed' with the pass line printed", classifyStep({ status: 1, combined: "self-test passed (1/1)", envSet: false, expect: stExpect }).verdict === "failed"]);
+  checks.push(["MUTANT: classifyStep with its expect check deleted is caught by the synthetic violation above", (() => { const src = readFileSync(join(repo, "scripts/lib/preflight-verdict.mjs"), "utf8"); const mutated = src.replace(/  if \(expect && combined\.search\(expect\) === -1\) return [^\n]*\n/, ""); if (mutated === src) return false; const mod = new Function(`${mutated.replace(/^export /gm, "")}\nreturn classifyStep;`)(); return mod({ status: 0, combined: "", envSet: false, expect: stExpect }).verdict !== "failed"; })()]);
   // ── command position (Codex on PR #1450, 2026-10-08): a path that is merely NAMED in a
   // step is not a step that RUNS it. Each case marked [old: true] returned true under the
   // anywhere-after-whitespace matcher and must now be false.
@@ -699,7 +709,7 @@ for (const name of [...namedScripts].sort()) {
 const { jobs: ciJobs, uncovered: ciUncovered, stale: ciStale } = classifyCiJobs();
 for (const id of ciStale) {
   console.error(
-    `  ✗ ${id}: classified in scripts/lib/ci-jobs.mjs but NO workflow defines it any more — ` +
+    `  ✗ ${id}: classified in scripts/lib/ci-jobs.mjs but .gitlab-ci.yml no longer defines it — ` +
       `delete the entry. Leaving it silently shortens preflight's "not covered" list.`,
   );
   problems += 1;
@@ -712,9 +722,10 @@ console.log(
 // FLOOR (DR-054): this count feeds preflight's load-bearing "not covered" disclaimer,
 // but classifyCiJobs()/ci-jobs.mjs had no non-vacuity floor — its two siblings (gates,
 // self-skipping proofs) do. A workflow-YAML format drift that shrinks the enumeration
-// would silently shorten the disclaimer, re-permitting a gap as "intentional". 35 jobs
-// today; a floor the tree provably exceeds turns the shrink loud.
-const CI_JOB_FLOOR = 25;
+// would silently shorten the disclaimer, re-permitting a gap as "intentional". Since #38 the
+// count is of .gitlab-ci.yml's jobs (4 on 2026-12-08; GitHub's 35 no longer run anything), so the
+// floor is the three merge-request jobs every pipeline has; a reader that loses one of them is loud.
+const CI_JOB_FLOOR = 3;
 if (ciJobs.length < CI_JOB_FLOOR) {
   console.error(
     `  ✗ only ${ciJobs.length} CI job(s) enumerated (floor ${CI_JOB_FLOOR}) — scripts/lib/ci-jobs.mjs drifted, ` +

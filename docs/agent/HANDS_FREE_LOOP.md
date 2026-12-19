@@ -85,7 +85,8 @@ Cloud DR-037 landing.
 With `--publish`, an existing branch means no push or PR creation. Read back an
 uncertain publish; never retry it. If the push succeeded but PR creation
 failed, a rerun does nothing: open the PR by hand with
-`gh pr create --base SignalGrid_Alpha --head brain/job-<id>`.
+GitLab's New merge request page (source `brain/job-<id>`, target
+`SignalGrid_Alpha`); a re-push of an unchanged branch creates nothing.
 
 ## Never
 

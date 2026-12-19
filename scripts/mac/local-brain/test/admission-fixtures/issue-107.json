@@ -1,0 +1,11 @@
+{
+  "number": 107,
+  "title": "Mobile outcome-tone: add a test file for the verdict tone and chart mark helpers",
+  "state": "open",
+  "labels": [
+    {
+      "name": "brain:ready"
+    }
+  ],
+  "body": "## Requested change\n\n`outcome-tone.ts` in the mobile app decides which colour class and chart mark each verdict gets, and it has no test file. Add one test file beside it that pins the current behaviour. The source file is correct as it stands and is not edited; this task only adds the test file. The test imports from `./outcome-tone.ts` and uses `node:test` and `node:assert/strict`, the same way `signal-tone.test.ts` in the same folder does.\n\n## Declared paths\n\n- `artifacts/signalgrid-mobile-pwa/src/lib/outcome-tone.test.ts`\n\nThis task creates the one new file above. The file `artifacts/signalgrid-mobile-pwa/src/lib/outcome-tone.ts` exists today and is read, not edited.\n\n## Acceptance criteria\n\n- `outcomeBadgeTone` of \"deny\" returns \"bg-status-deny\" and of \"step-up\" returns \"bg-status-step-up\".\n- `outcomeBadgeTone` of \"step_up\", of the empty string and of \"toString\" each return \"bg-status-restrict\".\n- `chartFill` of \"restrict\" returns \"url(#sg-hatch-chart-restrict)\" and `chartFill` of \"deny\" returns \"hsl(var(--decision-deny))\".\n- `hatchPatternId` of \"deny\" and \"legend\" returns \"sg-hatch-legend-deny\".\n- `HATCH_PATTERN.stripeWidth` is less than `HATCH_PATTERN.size`, and `OUTCOME_ORDER` is \"allow\", \"step-up\", \"restrict\", \"deny\" in that order.\n- Pass `node --test src/lib/outcome-tone.test.ts` from `artifacts/signalgrid-mobile-pwa` and `git diff --check`."
+}

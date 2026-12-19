@@ -97,10 +97,17 @@ impl AssistDecision {
     /// shown to a worker with no explanation is indistinguishable from a bug in the
     /// UI, and saying "no reason given" at least tells them which of the two it is.
     pub fn explanation(&self) -> String {
-        if self.reasons.is_empty() {
+        // Blank and whitespace-only reasons say nothing, so they are left out; the stored `reasons` are untouched.
+        let spoken: Vec<&str> = self
+            .reasons
+            .iter()
+            .map(|r| r.trim())
+            .filter(|r| !r.is_empty())
+            .collect();
+        if spoken.is_empty() {
             format!("{} (no reason given)", self.assist)
         } else {
-            format!("{}: {}", self.assist, self.reasons.join("; "))
+            format!("{}: {}", self.assist, spoken.join("; "))
         }
     }
 }
@@ -162,5 +169,21 @@ mod tests {
             "{}",
             d.explanation()
         );
+    }
+    #[test]
+    fn blank_reasons_are_left_out_of_the_explanation() {
+        let deny = |reasons: &[&str]| AssistDecision {
+            assist: Assist::Deny,
+            reasons: reasons.iter().map(|r| r.to_string()).collect(),
+            obligations: Vec::new(),
+            decision_id: None,
+        };
+        assert_eq!(
+            AssistDecision::denied("").explanation(),
+            "deny (no reason given)"
+        );
+        assert_eq!(deny(&["", "  "]).explanation(), "deny (no reason given)");
+        assert_eq!(deny(&["a", ""]).explanation(), "deny: a");
+        assert_eq!(deny(&["a", "b"]).explanation(), "deny: a; b");
     }
 }

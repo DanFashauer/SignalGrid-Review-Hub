@@ -15,6 +15,13 @@ const SIGNAL_TYPE_COLORS: Record<string, string> = {
   "physical-access": "text-orange-400 bg-orange-400/10 border-orange-400/20",
 };
 
+// Own keys only: a plain index read also reaches Object.prototype, so a signal
+// type named "constructor" or "toString" would get a function, not a class string.
+function signalTypeColorClass(signalType: string): string {
+  const own = Object.hasOwn(SIGNAL_TYPE_COLORS, signalType) ? SIGNAL_TYPE_COLORS[signalType] : undefined;
+  return own ?? "text-muted-foreground bg-muted/20 border-border";
+}
+
 const TABS = [
   { value: "all", label: "ALL SIGNALS" },
   { value: "identity", label: "IDENTITY" },
@@ -91,7 +98,7 @@ export function SignalList() {
               </TableRow>
             ) : (
               (signalsData?.signals ?? []).map((signal) => {
-                const typeColor = SIGNAL_TYPE_COLORS[signal.signalType] ?? "text-muted-foreground bg-muted/20 border-border";
+                const typeColor = signalTypeColorClass(signal.signalType);
                 return (
                   <TableRow key={signal.id} className="border-border hover:bg-muted/30">
                     <TableCell>

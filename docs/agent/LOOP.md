@@ -52,7 +52,7 @@ conversation context alone is not a repository or execution proof.
 
 ---
 
-## STATE - update these four lines every session
+## STATE - update the lines above the first landing entry every session
 
 ```
 PHASE:        Build / execution (past Customer Discovery, DR-033 2026-09-10).
@@ -60,6 +60,11 @@ PHASE:        Build / execution (past Customer Discovery, DR-033 2026-09-10).
               resources, the repo absorbs them. Discovery is an input, not the
               gate. Claim discipline unchanged. Near-term: a working core product
               that does what it claims, real in hand for partners before GTM.
+              The project moved to GitLab; the independence plan is #167.
+LAST TOUCHED: 2026-12-07 (cloud lane) - the agent docs now describe the GitLab flow (#167 G3). Only this STATE header changed; every entry below it is unedited history.
+GITLAB FLOW:  MRs are opened with git push options (see AGENTS.md "Merge request guidance"). The Mac merge queue lands one MR at a time. Second's review names the head sha. lane/merge-hold holds mainline in HOLD windows and opens it in RELEASE windows: read its tip subject before you push, and add -o ci.skip to a push made during HOLD. Issue labels: brain:ready, brain:next, [session work]. Review board #116, coordination #70, Mac state report #130. Protocol: docs/LANE_COORDINATION.md.
+CI:           .gitlab-ci.yml is the CI (docs/CI_AND_VALIDATION.md). The .github/workflows files do not run; porting is #167 G4.
+GITHUB-ERA LOG: the LANDING UPDATE, LANDING, TOUCHED and PREVIOUSLY entries below were written under GitHub. Their PR numbers, run ids and GitHub checks are history, not current state. Read current landings from #130 and the git log of origin/SignalGrid_Alpha.
 CURRENT EVIDENCE: 2026-10-21 — immutable artifact f3b55f7173ed5d5365a102ebadadef2e0e1dfcea records mint 22:14:07.453Z and request completion 22:14:10.153Z, passed/exit 0 in 1196548 ms, on clean source a70c36b3e0e897d8a80a863e7228417f729e487f.
               reviewHubPass=true; mcpPass=true; MCP commit 343339c436dea47818fa17cf3be486782e62d912 is clean; manifest v97 aa9ce381438ecb26874cdbe60b82a9339821d6b540f176e122291202a6b3885b; 141 passed proof records. The two native web steps are Linux-VM attested on that exact source, so stepsNotRun=[]; two proof names remain notRecorded and three steps remain stepsExcluded. The separate fresh-evidence EVIDENCE entry names those ceilings and the contract hash. No new readiness figure or owner-real-in-hand attestation is asserted.
 EVIDENCE PUBLICATION: #1577 carried artifact f3b55f7173ed5d5365a102ebadadef2e0e1dfcea onto canonical mainline at 24eff86a940099e0725d474d1d5520bfbc71d368; the mint and its Linux attestation remain measurements of clean a70c36b3e0e897d8a80a863e7228417f729e487f, not new measurements of the later redaction head or merge.
@@ -2339,7 +2344,7 @@ PREVIOUSLY:   owner: merge #1246 #1322 #1357, #1416 #1417 #1422 #1424, signalgri
    frozen" until 2026-09-02 — two days after this file's own STATE section
    recorded DR-021 — which is the contradiction a doc can hold against itself
    when no gate reads English.*
-3. **Nobody has used the product.** 157 proof gates and four native surfaces do
+3. **Nobody has used the product.** 158 proof gates and four native surfaces do
    not change that number. Only a conversation does.
 
 ---

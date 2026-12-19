@@ -2,6 +2,14 @@
   "$comment": "SURFACE-level read ledger. Sibling of docs/agent/review-coverage.json, and NOT the same thing: that one is FILE-level (which individual files a role opened, at what depth); this one is SURFACE-level (which package, directory or docs family has ever had a deep independent read run against it). The owner's worry on 2026-09-02, verbatim: 'only a select portion of the repo vs the full repo'. Validation is whole-repo on every push; the deep reads are chosen surface by surface, and nothing showed which surfaces had been chosen and which had never been looked at. A surface with an empty `reads` array has NOT BEEN READ, and that is the state this file exists to make visible rather than silent. GATED by scripts/check-surface-review-coverage.mjs: every tracked file must belong to a surface, every derived surface must have a row, every row's path must exist, and every read must carry a date (not in the future), a reviewer, a record and a scope. REPORTED, never fatal: how many surfaces are unread or partial, the oldest read, and staleness. SCOPE is required on every read and is the field that stops a slice counting as the whole: 'surface' means the whole surface was read; 'partial: <what>' names the slice and counts as PARTIAL; 'executed' means the surface was BUILT or RUN rather than read, and counts towards nothing. `open` and `closed` are the counts of findings the RECORD ITSELF names as left open / closed - transcribed from the record, not judged here. A row may also carry an optional `note`: one sentence for what an empty `reads` array cannot say on its own, usually that work landed NEAR a surface without being a read OF it. Optional, but never blank. A row says a read HAPPENED; the record is the only thing that proves it was any good.",
   "version": 1,
   "surfaces": {
+    "docs/brand": {
+      "path": "docs/brand",
+      "reads": []
+    },
+    "docs/playbooks": {
+      "path": "docs/playbooks",
+      "reads": []
+    },
     "docs/superpowers": {
       "path": "docs/superpowers",
       "reads": []
@@ -347,6 +355,10 @@
         }
       ]
     },
+    "artifacts/badge-tap-demo": {
+      "path": "artifacts/badge-tap-demo",
+      "reads": []
+    },
     "artifacts/build-loop": {
       "path": "artifacts/build-loop",
       "reads": [
@@ -360,6 +372,10 @@
           "closed": 0
         }
       ]
+    },
+    "artifacts/consistent-access": {
+      "path": "artifacts/consistent-access",
+      "reads": []
     },
     "artifacts/connector-emulator": {
       "path": "artifacts/connector-emulator",
@@ -544,6 +560,10 @@
           "closed": 14
         }
       ]
+    },
+    "artifacts/signalgrid-cli": {
+      "path": "artifacts/signalgrid-cli",
+      "reads": []
     },
     "artifacts/signalgrid-desktop": {
       "path": "artifacts/signalgrid-desktop",
@@ -934,7 +954,7 @@
         },
         {
           "date": "2026-09-20",
-          "read": "docs/agent/resource-scans/2026-09-19-two-videos.json \u2014 the first machine-written scan record under the 2026-09-19 intake rule (tool-evaluation-by-use \u00a75b): proposals, one confirm per roster perspective, the coordinator decision. Authored and cross-confirmed this session by the four perspectives plus the coordinator, reviewed here for shape and honesty; the docs/agent whole-read of 2026-09-06 predates the file, so it is covered explicitly here.",
+          "read": "docs/agent/resource-scans/2026-09-19-two-videos.json — the first machine-written scan record under the 2026-09-19 intake rule (tool-evaluation-by-use §5b): proposals, one confirm per roster perspective, the coordinator decision. Authored and cross-confirmed this session by the four perspectives plus the coordinator, reviewed here for shape and honesty; the docs/agent whole-read of 2026-09-06 predates the file, so it is covered explicitly here.",
           "reviewer": "mac lane (author + four-perspective confirm)",
           "record": "docs/agent/resource-scans/2026-09-19-two-videos.json",
           "scope": "partial: docs/agent/resource-scans/2026-09-19-two-videos.json (the new machine-written scan record)",
@@ -1048,6 +1068,11 @@
           "closed": 1
         }
       ]
+    },
+    "docs/design": {
+      "path": "docs/design",
+      "reads": [],
+      "note": "Created 2026-12-13 by #340 with one design note (no code); written there, not read independently yet."
     },
     "docs/env": {
       "path": "docs/env",
@@ -2010,6 +2035,10 @@
         }
       ]
     },
+    "native/macos": {
+      "path": "native/macos",
+      "reads": []
+    },
     "native/shared": {
       "path": "native/shared",
       "reads": [
@@ -2110,7 +2139,7 @@
         },
         {
           "date": "2026-09-21",
-          "read": "scripts/check-console-unknown-render.mjs (new, added to the surface after the twenty-fourth round's 2026-09-06 whole-surface read): the unknown-as-good-state gate for the admin console. Read firsthand by its author across three Codex adversarial review rounds this session \u2014 the per-branch boolean guard model (dataPresentWhen/dataAbsentWhen/flagFalseWhen; !isError is not proof of data while pending; loading?_:error?_:content \u21d2 present), import-alias resolution, useQueries array-destructure registration, JSX-fragment and user-facing-attribute (aria-label/title) scanning, negation-aware phrase matching, rendered-text detection (a comparison operand like s.status !== 'nominal' is not rendered), member-name and function-parameter exclusion (a child's {data} prop is not the parent's query data), and trivia-based // unknown-ok:<reason> exemptions requiring a reason. Every fixed shape has a self-test that fails against the pre-fix code; the live tree reports zero.",
+          "read": "scripts/check-console-unknown-render.mjs (new, added to the surface after the twenty-fourth round's 2026-09-06 whole-surface read): the unknown-as-good-state gate for the admin console. Read firsthand by its author across three Codex adversarial review rounds this session — the per-branch boolean guard model (dataPresentWhen/dataAbsentWhen/flagFalseWhen; !isError is not proof of data while pending; loading?_:error?_:content ⇒ present), import-alias resolution, useQueries array-destructure registration, JSX-fragment and user-facing-attribute (aria-label/title) scanning, negation-aware phrase matching, rendered-text detection (a comparison operand like s.status !== 'nominal' is not rendered), member-name and function-parameter exclusion (a child's {data} prop is not the parent's query data), and trivia-based // unknown-ok:<reason> exemptions requiring a reason. Every fixed shape has a self-test that fails against the pre-fix code; the live tree reports zero.",
           "reviewer": "cloud lane (firsthand author; PR #953 reviewed by Codex across three rounds, every finding re-run firsthand and self-tested)",
           "record": "docs/agent/EVIDENCE.md",
           "scope": "partial: scripts/check-console-unknown-render.mjs only, one file added to the surface after the 2026-09-06 whole-surface read.",

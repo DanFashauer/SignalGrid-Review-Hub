@@ -184,6 +184,48 @@ test("closes-missing: an open lane MR whose branch names an issue but whose desc
   for (const x of w) { assert.equal(x.priority, 2); assert.equal(x.status, "proposed"); }
 });
 
+// Issue #500's criteria section, in the bold-label form #502 names; the item texts are copied from #187 and #314.
+const C1 = "Only the jobs named above lose their tag; every other job keeps `tags: [mac-vm]` (diff-checkable).";
+const C2 = "A report inside the bound is unchanged (the existing 93 proof cases stay green).";
+const ISSUE_500 = { iid: 500, title: "retone", labels: ["brain:offload"], description: `**Deliverable.** A CSS-only retone.\n\n**Acceptance criteria.**\n1. ${C1}\n2. ${C2}\n\n**Check that proves it.**\n- \`node --test x.test.mjs\` passes.` };
+
+test("criteria-missing: an open lane MR that does not quote its issue's acceptance criteria is flagged", () => {
+  const w = findWork({ now: NOW,
+    openIssues: [ISSUE_500, { iid: 503, title: "no criteria", labels: ["brain:offload"], description: "**Deliverable.** A note.\n\n**Check that proves it.**\n- it exists." }],
+    openMrs: [
+      { iid: 359, title: "Offload #500", source_branch: "claude/offload-500", description: `Closes #500\n\n> 1. ${C1}\n> 2. ${C2.replace("unchanged (the", "unchanged\n> (the")}` },
+      { iid: 360, title: "Offload #500 partial", source_branch: "codex/500-retone", description: `Closes #500\n- ${C1}\n- ${C2.slice(0, 40)}` },
+      { iid: 361, title: "Offload #500 empty", source_branch: "claude/offload-500", description: null },
+      { iid: 362, title: "Offload #503", source_branch: "claude/offload-503", description: "Closes #503" },
+      { iid: 363, title: "brain job", source_branch: "brain/job-3baa6718f8374c3a", description: "nothing quoted" },
+      { iid: 364, title: "issue not in snapshot", source_branch: "claude/offload-999", description: "Closes #999" },
+    ],
+  }, classifyDiff).filter((x) => x.source === "criteria-missing");
+  assert.deepEqual(w.map((x) => x.ref), ["!360", "!361"]);
+  const partial = w.find((x) => x.ref === "!360");
+  assert.match(partial.reason, /criterion 2 of #500\b/);
+  assert.doesNotMatch(partial.reason, /criteri\w* 1\b/);
+  assert.equal(partial.suggestedLane, "codex");
+  assert.match(w.find((x) => x.ref === "!361").reason, /criteria 1, 2 of #500 verbatim \(LESSONS L84\)/);
+  for (const x of w) { assert.equal(x.priority, 2); assert.equal(x.status, "proposed"); assert.equal(x.decidedBy, "brain"); }
+});
+
+test("acceptanceCriteria reads the section as real issues write it (label lines copied from #357, #350, #314)", async () => {
+  const { acceptanceCriteria } = await import("./commander-core.mjs");
+  // #357: "## Acceptance criteria" then "- " items, ending at the next heading.
+  assert.deepEqual(acceptanceCriteria("## Declared paths\n- `a.ts`\n## Acceptance criteria\n- No other behaviour changes.\n- `cd artifacts/signalgrid-desktop && node --test src/lib/percentage.test.ts` passes.\n## After merge\n- not a criterion"),
+    ["No other behaviour changes.", "`cd artifacts/signalgrid-desktop && node --test src/lib/percentage.test.ts` passes."]);
+  // #350: a blank line after the heading, and an item wrapped onto a second line.
+  assert.deepEqual(acceptanceCriteria("## Acceptance criteria\n\n- The objective and normal runner use one exact\n  request/result settlement predicate.\n- Local tests pass."),
+    ["The objective and normal runner use one exact request/result settlement predicate.", "Local tests pass."]);
+  // #314: prose after a blank line is not an item.
+  assert.deepEqual(acceptanceCriteria(`## Acceptance criteria\n- ${C2}\n\nNo clock read is added (the fetch time is already injected).`), [C2]);
+  // The bold-label form, with a count, ends at the next bold label.
+  assert.deepEqual(acceptanceCriteria(`**Acceptance criteria (2):**\n* ${C1}\n* [x] ${C2}\n**Check that proves it.**\n- x`), [C1, C2]);
+  // No section, no description, or a sentence that only mentions the words: nothing to quote.
+  for (const t of [undefined, null, "", "**Bottleneck.** MRs lack the issue's acceptance criteria.\n- an item", "## Declared paths\n- `a.ts`"]) assert.deepEqual(acceptanceCriteria(t), []);
+});
+
 test("learning routing: the lane that lands this area wins; thin areas fall back to all work; exploration is stable", () => {
   const desk = (n) => ({ iid: n, title: `d${n}`, labels: [], description: "edit `artifacts/signalgrid-desktop/src/x.ts`" });
   const closedIssues = [1, 2, 3, 4, 5, 6, 7, 8].map(desk);

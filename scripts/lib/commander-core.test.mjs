@@ -302,6 +302,47 @@ test("self-heal: an attempt already on this head waits for its pipeline", () => 
   assert.match(renderSelfHeal([a]).join("\n"), /WAIT !5/);
 });
 
+// #472: a pipeline created a few seconds before the evidence line was rewritten reads the previous head's line and
+// fails "stale evidence". If the CURRENT description now names this head, start one fresh pipeline; spend no attempt.
+const evid = (h) => `Cloud gate evidence: head ${h} | preflight exit 0 | verify:breadth exit 0\n\nCloses #1`;
+
+test("self-heal: evidence that now names this head buys one rerun, not a fix attempt (#472)", () => {
+  const [a] = selfHeal([{ ...red(5, "claude/x", H1), description: evid(H1) }], new Map([[5, []]]));
+  assert.equal(a.action, "rerun");
+  assert.equal(a.attempt, undefined);
+  assert.match(a.reason, /evidence now names this head; start a fresh pipeline, no re-gate, no attempt spent/);
+  assert.match(renderSelfHeal([a]).join("\n"), /RERUN !5/);
+});
+
+test("self-heal: one rerun per head; after it the normal fix path runs with no attempt spent (#472)", () => {
+  const [a] = selfHeal([{ ...red(5, "claude/x", H1), description: evid(H1) }], new Map([[5, [`Evidence rerun on ${H1}`]]]));
+  assert.equal(a.action, "fix"); assert.equal(a.attempt, 1);
+  // A marker for an older head does not use up this head's rerun.
+  const [b] = selfHeal([{ ...red(5, "claude/x", H2), description: evid(H2) }], new Map([[5, [`Evidence rerun on ${H1}`]]]));
+  assert.equal(b.action, "rerun");
+});
+
+test("self-heal: really stale or unreadable evidence never buys a rerun (#472)", () => {
+  const [stale] = selfHeal([{ ...red(5, "claude/x", H2), description: evid(H1) }], new Map([[5, []]]));
+  assert.equal(stale.action, "fix"); assert.equal(stale.attempt, 1);
+  for (const description of [undefined, null, 42, { text: evid(H1) }]) {
+    const [u] = selfHeal([{ ...red(5, "claude/x", H1), description }], new Map([[5, []]]));
+    assert.equal(u.action, "fix", `description ${JSON.stringify(description)}`); assert.equal(u.attempt, 1);
+  }
+  const [noSha] = selfHeal([{ ...red(5, "claude/x", H1), sha: undefined, description: evid(H1) }], new Map([[5, []]]));
+  assert.equal(noSha.action, "fix");
+  const [noNotes] = selfHeal([{ ...red(5, "claude/x", H1), description: evid(H1) }], new Map());
+  assert.equal(noNotes.action, "escalate");
+});
+
+test("self-heal: a rerun marker never counts toward the attempt budget (#472)", () => {
+  const notes = [`Evidence rerun on ${H2}`, `Self-heal attempt 1/2 on ${H2}`];
+  const [a] = selfHeal([{ ...red(5, "claude/x", H1), description: evid(H1) }], new Map([[5, notes]]));
+  assert.equal(a.action, "rerun");
+  const [b] = selfHeal([{ ...red(5, "claude/x", H1), description: evid(H1) }], new Map([[5, [...notes, `Evidence rerun on ${H1}`]]]));
+  assert.equal(b.action, "fix"); assert.equal(b.attempt, 2, "one real attempt counted; the two rerun markers count none");
+});
+
 // ── work streams (owner 2026-12-16) ──
 const WS_NOW = Date.parse("2026-12-16T00:00:00Z");
 const old = new Date(WS_NOW - STREAM_STALE_MS - 1).toISOString(), fresh = new Date(WS_NOW - 1000).toISOString();

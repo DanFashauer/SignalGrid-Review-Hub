@@ -15,6 +15,7 @@
 //     (the #227 pattern: brain -> cloud:build -> brain:offload -> declined).
 //   - A lane with too few landed outcomes is "unproven", never "trusted" (outcome-ledger's Wilson bound).
 import { ledger, wilsonLower } from "./outcome-ledger.mjs";
+import { evidenceVerdict } from "../check-cloud-evidence-head.mjs";
 
 // Every live lane label on the board. An issue carrying only a label missing here would count as
 // untriaged and be proposed again (Second review on !249).
@@ -384,6 +385,10 @@ export function renderMarkdown(state) {
 // routed back to that lane on the board. Exhausted, or red with no lane that may fix it → escalate.
 export const SELF_HEAL_MAX = 2;
 export const SELF_HEAL_MARK = /^Self-heal attempt (\d+)\/\d+ on ([0-9a-f]{40})/;
+// #472: the evidence job reads the description as it was when the pipeline was created, so a push followed seconds
+// later by the evidence rewrite fails "stale evidence" on a correct MR. When the CURRENT description names this head,
+// one fresh pipeline per head is the answer, not a fix attempt. The marker note is the memory, like SELF_HEAL_MARK.
+export const RERUN_MARK = /^Evidence rerun on ([0-9a-f]{40})/;
 const SELF_FIXABLE = new Set(["cloud", "cloud-worker"]);
 
 /** Pure: what to do about each red open MR. notesByIid: Map iid → array of note bodies (missing = unknown). */
@@ -400,6 +405,12 @@ export function selfHeal(openMrs, notesByIid, max = SELF_HEAL_MAX) {
     const tries = notes.map((b) => (typeof b === "string" ? b.match(SELF_HEAL_MARK) : null)).filter(Boolean);
     if (tries.length >= max) { out.push({ ...base, action: "escalate", reason: `red after ${tries.length}/${max} self-heal attempts` }); continue; }
     if (mr.sha && tries.some((m) => m[2] === mr.sha)) { out.push({ ...base, action: "wait", reason: `attempt ${tries.length}/${max} already made on this head; waiting for its pipeline` }); continue; }
+    // Rerun only on positive proof: a string description whose evidence names exactly mr.sha, and no rerun on it yet.
+    // A missing description or sha takes the existing path; unknown never buys a rerun.
+    if (mr.sha && typeof mr.description === "string" && evidenceVerdict({ description: mr.description, commitSha: mr.sha }).ok
+      && !notes.some((b) => typeof b === "string" && b.match(RERUN_MARK)?.[1] === mr.sha)) {
+      out.push({ ...base, action: "rerun", reason: "evidence now names this head; start a fresh pipeline, no re-gate, no attempt spent" }); continue;
+    }
     out.push({ ...base, action: "fix", attempt: tries.length + 1, reason: `red; self-heal attempt ${tries.length + 1}/${max}` });
   }
   return out;

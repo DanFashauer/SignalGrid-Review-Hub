@@ -26,6 +26,27 @@ test("non-Mac work goes to the cloud on the kind's tier model, with its agents a
   assert.ok(gate.skills.length > 0 && gate.agents.includes("gate-and-proof-engineer"));
 });
 
+const mcpCollector = "native/macos/signalgrid-mcp/src/signalgrid_mcp/tools/security.py";
+const postureContract = "lib/integrations/src/integrations/macos-posture/contract/posture-report.contract.json";
+for (const paths of [[mcpCollector, postureContract], [postureContract, mcpCollector]]) {
+  test(`mixed MCP and posture changes retain the Mac constraint (${paths[0] === mcpCollector ? "collector" : "contract"} first)`, () => {
+    const r = selectExecutor(t, { paths, bonsaiNeedsMac: false });
+    assert.deepEqual([r.kind, r.tier, r.ownerGated], ["decision-core", "judgment", true]);
+    assert.equal(r.needsMac, true);
+    assert.equal(r.lane, "local-claude");
+    const pending = selectExecutor(t, { paths, laneStatus: { "local-claude": { available: false }, "local-codex": { available: false } } });
+    assert.equal(pending.pending, true);
+    assert.equal(pending.needsMac, true);
+    assert.equal(pending.lane, undefined);
+  });
+}
+
+test("an explicit kind cannot turn a collector's hardware constraint into privacy-only work", () => {
+  const r = selectExecutor(t, { kind: "web-ui", paths: [mcpCollector], bonsaiNeedsMac: "unknown", macReason: "privacy", small: true });
+  assert.equal(r.needsMac, true);
+  assert.equal(r.lane, "local-codex");
+});
+
 test("small brain-publishable work goes to the brain first; judgment work never does", () => {
   assert.equal(selectExecutor(t, { paths: ["artifacts/signalgrid-app/src/lib/x.ts"], small: true }).label, "brain:next");
   assert.equal(selectExecutor(t, { paths: ["lib/integrations/src/x.ts"], small: true }).lane, "cloud-build");

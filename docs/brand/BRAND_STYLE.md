@@ -79,4 +79,6 @@ on `#F3F1EC` (up from 3.42:1 for the dark teal `#4F8C87` it replaced); the dark 
 
 - Commit assets with what made them (the SVG/HTML source, or the script and prompt for a generated image).
 - Square icon: [`icon.svg`](icon.svg) is the favicon, app-icon and avatar source (the grid-node mark on Warm Charcoal 950).
+- Print one-pager: [`one-pager-print.html`](one-pager-print.html) is the light-ground template for a one-page
+  A4 or Letter handout (light tokens only, placeholder slots, a cited-sources footer; its contrast pairs are listed at the top).
 - No logos, marks or likenesses of other companies beyond factual integration references.

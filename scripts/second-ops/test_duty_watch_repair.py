@@ -68,7 +68,7 @@ assert not dw.split_parts_ok([good, other], ok, par)     # a part outside the pa
 print('splitter checks: 5/5')
 
 # #410: exercise the real dashboard/blocker functions with disposable state only.
-import datetime, unittest
+import datetime, json, unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -82,6 +82,7 @@ class MergeActivityTests(unittest.TestCase):
         (root / 'p' / 'held').mkdir(parents=True)
         (root / 'Public/Projects/SignalGrid/second-tools').mkdir(parents=True)
         (root / 'SignalGrid-Local-AI/SignalGrid/Generated').mkdir(parents=True)
+        (root / 'status-issue-id').write_text('190')
         self.log('2026-12-16T20:25:53Z !8 abc merged: 8 MERGED def class=autonomous')
         self.remote = [self.mr(9, '2026-12-16T22:59:14.000Z')]
         self.reads = []
@@ -96,7 +97,8 @@ class MergeActivityTests(unittest.TestCase):
 
         mocks = [patch.object(datetime, 'datetime', Clock),
                  patch.multiple(dw, HOME=root, CO=root / 'company', Q=self.q, PENDING=root / 'p',
-                                HB_DIR=root / 'heartbeats', LIVE_STATUS=root / 'live-status.json', ISSUES_SEEN=[]),
+                                HB_DIR=root / 'heartbeats', LIVE_STATUS=root / 'live-status.json',
+                                STATUS_IID=root / 'status-issue-id', ISSUES_SEEN=[]),
                  patch.object(dw, 'get', side_effect=self.get),
                  patch.object(dw, 'send', side_effect=lambda t, m, p, d: self.sent.append(d)),
                  patch.object(dw, 'token', return_value='fixture'),
@@ -128,7 +130,7 @@ class MergeActivityTests(unittest.TestCase):
     def live_row(self):
         dw.live_status('fixture', [], 'fixture')
         self.assertEqual(dw.LIVE_STATUS.parent, pathlib.Path(self.tmp.name))
-        self.assertEqual(__import__('json').loads(dw.LIVE_STATUS.read_text())['at'], 'fixture')
+        self.assertEqual(json.loads(dw.LIVE_STATUS.read_text())['at'], 'fixture')
         return self.sent[-1]['description']
 
     def test_live_status_uses_gitlab_merge(self):

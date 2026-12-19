@@ -65,6 +65,36 @@ export function issueOfBranch(branch) {
   return m ? Number(m[1]) : null;
 }
 
+// The acceptance-criteria label: a heading or a bold label, as issues write it by hand ("## Acceptance criteria",
+// "**Acceptance criteria.**", "**Acceptance criteria (3):**"). The section runs to the next heading or bold label.
+const CRITERIA_LABEL = /^\s*(?:#{1,6}\s*|\*\*\s*)acceptance criteria\b/i;
+const SECTION_END = /^\s*(?:#{1,6}\s|\*\*)/;
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*\S)\s*$/;
+const collapse = (s) => s.replace(/\s+/g, " ").trim();
+/** An MR description as one whitespace-collapsed string, with blockquote markers removed so a quoted item still matches. */
+const unquote = (s) => collapse(s.split("\n").map((l) => l.replace(/^\s*(?:>\s?)+/, "")).join("\n"));
+
+/**
+ * The list items of an issue's acceptance-criteria section, in order; [] when there is no such section or
+ * no description. A wrapped item's continuation lines (no blank line between) belong to that item.
+ */
+export function acceptanceCriteria(text) {
+  if (typeof text !== "string") return [];
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => CRITERIA_LABEL.test(l));
+  if (at < 0) return [];
+  const items = [];
+  let open = false; // the previous line was part of an item, so a plain line continues it
+  for (const line of lines.slice(at + 1)) {
+    if (SECTION_END.test(line)) break;
+    const m = LIST_ITEM.exec(line);
+    if (m) { items.push(m[1]); open = true; }
+    else if (!line.trim()) open = false;
+    else if (open) items[items.length - 1] += ` ${line.trim()}`;
+  }
+  return items.map(collapse).filter(Boolean);
+}
+
 /** True when the work plausibly needs the Mac itself: native code, Mac scripts, macOS signals, Xcode/simulator. */
 export function needsMac(issue, paths) {
   if (paths.some((p) => /^native\//.test(p) || /^scripts\/mac\//.test(p) || /\.swift$/.test(p) || /macos/i.test(p))) return true;
@@ -170,6 +200,23 @@ export function findWork(snap, classify) {
     const closes = new RegExp(`\\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\\s+#${n}\\b`, "i");
     if (typeof mr.description === "string" && closes.test(mr.description)) continue;
     work.push({ source: "closes-missing", ref: `!${mr.iid}`, title: mr.title, lane: laneOfBranch(mr.source_branch), reason: `branch names #${n} but the description has no \`Closes #${n}\` line; add it or GitLab leaves #${n} open after merge`, priority: 2 });
+  }
+
+  // 3e. Next to 3d (#502, LESSONS L84): an open MR whose branch names issue N must quote every item of N's
+  //     acceptance-criteria section verbatim, or the review tick cannot check the diff against what was
+  //     asked and holds it for a hand review. Back to the lane that made it, before the review. A missing
+  //     or non-string description counts as missing (fail closed, as 3d). An issue with no criteria
+  //     section, or one not in the snapshot, is skipped: there is nothing to quote.
+  const openById = new Map((snap.openIssues ?? []).map((is) => [is.iid, is]));
+  for (const mr of snap.openMrs ?? []) {
+    const n = issueOfBranch(mr.source_branch);
+    if (n === null || !openById.has(n)) continue;
+    const criteria = acceptanceCriteria(openById.get(n).description);
+    if (!criteria.length) continue;
+    const quoted = typeof mr.description === "string" ? unquote(mr.description) : null;
+    const missing = criteria.map((c, i) => (quoted !== null && quoted.includes(collapse(c)) ? null : i + 1)).filter((k) => k !== null);
+    if (!missing.length) continue;
+    work.push({ source: "criteria-missing", ref: `!${mr.iid}`, title: mr.title, lane: laneOfBranch(mr.source_branch), reason: `description does not quote acceptance ${missing.length === 1 ? "criterion" : "criteria"} ${missing.join(", ")} of #${n} verbatim (LESSONS L84)`, priority: 2 });
   }
 
   // 4. Open issues with no lane label at all: nobody will ever pick them up.

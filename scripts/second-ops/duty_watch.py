@@ -687,8 +687,9 @@ _MERGE_SNAPSHOT = None
 def last_merges(since, t=None):
     """Merge records plus a local-only suffix. One bounded GitLab read per pass, shared by all views.
 
-    Keep older local history for the last-merge field. A full page is incomplete evidence: fall back
-    instead of making unbounded API calls or publishing a partial count. main() resets the snapshot.
+    Keep older local history for the last-merge field. Read newest merges first: a full page is
+    sufficient only if it reaches the daily cutoff. Otherwise report local-only, never a partial
+    count or an unbounded API scan. main() resets the snapshot.
     """
     import datetime
     global _MERGE_SNAPSHOT
@@ -726,25 +727,28 @@ def last_merges(since, t=None):
         remote = None
         try:
             query = urllib.parse.urlencode({'state': 'merged', 'target_branch': 'SignalGrid_Alpha',
-                                            'updated_after': lower, 'order_by': 'updated_at',
-                                            'sort': 'asc', 'per_page': 100})
+                                            'updated_after': lower, 'order_by': 'merged_at',
+                                            'sort': 'desc', 'per_page': 100})
             page = get(t if t is not None else token(), '/merge_requests?' + query)
-            if not isinstance(page, list) or len(page) >= 100:
+            if not isinstance(page, list) or len(page) > 100:
                 raise ValueError('merge listing is malformed or incomplete')
-            parsed = []
+            parsed, times = [], []
             for mr in page:
                 if (not isinstance(mr, dict) or type(mr.get('iid')) is not int or mr['iid'] <= 0
                         or mr.get('state') != 'merged' or mr.get('target_branch') != 'SignalGrid_Alpha'):
                     raise ValueError('invalid merge record')
                 at = stamp(mr['merged_at'])
+                times.append(at)
                 if at >= lower:
                     parsed.append((str(mr['iid']), at))
+            if len(page) == 100 and (times != sorted(times, reverse=True) or times[-1] > cutoff):
+                raise ValueError('merge page does not cover the daily window')
             remote = parsed
         except Exception:
             pass  # An unreadable snapshot stays unreadable for this pass; no repeated calls.
-        _MERGE_SNAPSHOT = (lower, remote)
+        _MERGE_SNAPSHOT = (cutoff, remote)
     bound, remote = _MERGE_SNAPSHOT
-    local_only = remote is None or lower < bound
+    local_only = remote is None or cutoff < bound
     if not local_only:
         for iid, at in remote:
             add(iid, at)

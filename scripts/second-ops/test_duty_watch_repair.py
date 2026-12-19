@@ -198,6 +198,17 @@ class MergeActivityTests(unittest.TestCase):
         self.assertIn('updated_after=2026-12-10T20%3A25%3A53Z', self.reads[0])
         self.assertIn('**Merged, last 24 h:** 0', dw.commander_summary())
 
+    def test_stale_log_full_page_still_counts_complete_daily_window(self):
+        self.log('2026-12-10T20:25:53Z !8 abc merged: 8 MERGED def')
+        self.remote += [self.mr(i, '2026-12-14T22:59:14Z') for i in range(10, 109)]
+        self.assertIn('last merge 2026-12-16T22:59:14Z', self.live_row())
+        summary = dw.commander_summary()
+        self.assertIn('**Merged, last 24 h:** 1 (0 brain/autonomous)', summary)
+        self.assertNotIn('(local log only)', summary)
+        self.assertEqual(len(self.reads), 1)
+        self.assertIn('order_by=merged_at', self.reads[0])
+        self.assertIn('sort=desc', self.reads[0])
+
 
 if __name__ == '__main__':
     unittest.main()

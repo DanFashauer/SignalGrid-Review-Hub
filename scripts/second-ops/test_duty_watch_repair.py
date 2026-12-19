@@ -96,7 +96,7 @@ class MergeActivityTests(unittest.TestCase):
 
         mocks = [patch.object(datetime, 'datetime', Clock),
                  patch.multiple(dw, HOME=root, CO=root / 'company', Q=self.q, PENDING=root / 'p',
-                                HB_DIR=root / 'heartbeats', ISSUES_SEEN=[]),
+                                HB_DIR=root / 'heartbeats', LIVE_STATUS=root / 'live-status.json', ISSUES_SEEN=[]),
                  patch.object(dw, 'get', side_effect=self.get),
                  patch.object(dw, 'send', side_effect=lambda t, m, p, d: self.sent.append(d)),
                  patch.object(dw, 'token', return_value='fixture'),
@@ -127,6 +127,8 @@ class MergeActivityTests(unittest.TestCase):
 
     def live_row(self):
         dw.live_status('fixture', [], 'fixture')
+        self.assertEqual(dw.LIVE_STATUS.parent, pathlib.Path(self.tmp.name))
+        self.assertEqual(__import__('json').loads(dw.LIVE_STATUS.read_text())['at'], 'fixture')
         return self.sent[-1]['description']
 
     def test_live_status_uses_gitlab_merge(self):

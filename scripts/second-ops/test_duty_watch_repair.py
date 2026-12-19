@@ -147,7 +147,7 @@ class MergeActivityTests(unittest.TestCase):
     def test_all_four_views_share_one_read_and_deduplicate_by_iid(self):
         self.remote += [self.mr(8, '2026-12-16T20:25:50Z'), self.mr(10, '2026-12-16T22:59:14Z')]
         dw.blockers('fixture', {}, [])
-        self.assertIn('**Merged, last 24 h:** 3 (1 brain/autonomous)', dw.commander_summary())
+        self.assertIn('**Merged, last 24 h:** 3 (1 brain/autonomous, 2 class unknown)', dw.commander_summary())
         self.assertIn('3 merged in 24 h', dw.ops_visual())
         self.assertIn('last merge 2026-12-16T22:59:14Z', self.live_row())
         self.assertEqual(len(self.reads), 1)
@@ -203,7 +203,7 @@ class MergeActivityTests(unittest.TestCase):
         self.remote += [self.mr(i, '2026-12-14T22:59:14Z') for i in range(10, 109)]
         self.assertIn('last merge 2026-12-16T22:59:14Z', self.live_row())
         summary = dw.commander_summary()
-        self.assertIn('**Merged, last 24 h:** 1 (0 brain/autonomous)', summary)
+        self.assertIn('**Merged, last 24 h:** 1 (0 brain/autonomous, 1 class unknown)', summary)
         self.assertNotIn('(local log only)', summary)
         self.assertEqual(len(self.reads), 1)
         self.assertIn('order_by=merged_at', self.reads[0])

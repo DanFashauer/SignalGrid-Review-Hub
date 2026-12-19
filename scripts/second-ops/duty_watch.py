@@ -703,10 +703,12 @@ def last_merges(since, t=None):
     cutoff = stamp(since + 'Z' if len(since) == 16 else since)
     records = {}
 
-    def add(key, at, autonomous=False):
+    def add(key, at, autonomous=None):
         old = records.get(key)
+        if old and old['autonomous'] is not None:
+            autonomous = old['autonomous'] if autonomous is None else old['autonomous'] or autonomous
         records[key] = {'at': max(at, old['at']) if old else at,
-                        'autonomous': autonomous or bool(old and old['autonomous'])}
+                        'autonomous': autonomous}
 
     try:
         log = (Q / 'merge-tick.log').read_text().splitlines()
@@ -720,7 +722,8 @@ def last_merges(since, t=None):
         except (ValueError, IndexError):
             continue
         iid = re.search(r' merged: (\d+)\b', line)
-        add(iid.group(1) if iid else f'log:{n}', at, 'class=autonomous' in line)
+        classification = ('class=autonomous' in line) if re.search(r'\bclass=\w+', line) else None
+        add(iid.group(1) if iid else f'log:{n}', at, classification)
     # Include older remote merges when the local log itself is stale.
     lower = min(cutoff, max((r['at'] for r in records.values()), default=cutoff))
     if _MERGE_SNAPSHOT is None:
@@ -991,7 +994,11 @@ def commander_summary():
     try:
         merges, qualifier = last_merges(day)
         ml = [r for r in merges if r['at'] > day + ':00Z']
-        lines.append(f"**Merged, last 24 h:** {len(ml)} ({sum(r['autonomous'] for r in ml)} brain/autonomous){qualifier}")
+        classes = f"{sum(r['autonomous'] is True for r in ml)} brain/autonomous"
+        unknown = sum(r['autonomous'] is None for r in ml)
+        if unknown:
+            classes += f', {unknown} class unknown'
+        lines.append(f"**Merged, last 24 h:** {len(ml)} ({classes}){qualifier}")
     except OSError:
         pass
     iss = ISSUES_SEEN or []

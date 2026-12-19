@@ -32,7 +32,7 @@ export function outDirRefusal(out, repoRoot, resolvePath) {
 }
 const HOUR = 3600_000;
 
-/** Lane that produced an MR, from its source branch. Unknown prefixes are "other", never a trusted lane. */
+/** Lane that produced an MR, from its source branch. Unknown prefixes and stream/ suffixes are "other", never a trusted lane. */
 export function laneOfBranch(branch) {
   if (typeof branch !== "string") return "other";
   if (branch.startsWith("brain/")) return "brain";
@@ -40,6 +40,10 @@ export function laneOfBranch(branch) {
   if (branch.startsWith("claude/")) return "cloud";
   if (branch.startsWith("codex/")) return "codex";
   if (branch.startsWith("second/")) return "second";
+  // Session work-stream branches (#485): stream/<n>-local-codex is Codex, stream/<n>-mac and
+  // stream/<n>-mac-local are the Mac. Any other stream/ suffix stays "other".
+  const stream = branch.match(/^stream\/\d+-(local-codex|mac|mac-local)$/);
+  if (stream) return stream[1] === "local-codex" ? "codex" : "mac";
   return "other";
 }
 

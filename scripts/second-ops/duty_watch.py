@@ -681,6 +681,76 @@ def preflight_view(pf, tip):
     return (f"{sha[:8]} {res}" + (f" (stale: the tip is {str(tip)[:8]}, not yet re-run)" if stale else ''), stale)
 
 
+_MERGE_SNAPSHOT = None
+
+
+def last_merges(since, t=None):
+    """Merge records plus a local-only suffix. One bounded GitLab read per pass, shared by all views.
+
+    Keep older local history for the last-merge field. A full page is incomplete evidence: fall back
+    instead of making unbounded API calls or publishing a partial count. main() resets the snapshot.
+    """
+    import datetime
+    global _MERGE_SNAPSHOT
+
+    def stamp(value):
+        dt = datetime.datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if dt.tzinfo is None:
+            raise ValueError('merge timestamp has no timezone')
+        return dt.astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    cutoff = stamp(since + 'Z' if len(since) == 16 else since)
+    records = {}
+
+    def add(key, at, autonomous=False):
+        old = records.get(key)
+        records[key] = {'at': max(at, old['at']) if old else at,
+                        'autonomous': autonomous or bool(old and old['autonomous'])}
+
+    try:
+        log = (Q / 'merge-tick.log').read_text().splitlines()
+    except OSError:
+        log = []
+    for n, line in enumerate(log):
+        if ' merged: ' not in line:
+            continue
+        try:
+            at = stamp(line.split()[0])
+        except (ValueError, IndexError):
+            continue
+        iid = re.search(r' merged: (\d+)\b', line)
+        add(iid.group(1) if iid else f'log:{n}', at, 'class=autonomous' in line)
+    # Include older remote merges when the local log itself is stale.
+    lower = min(cutoff, max((r['at'] for r in records.values()), default=cutoff))
+    if _MERGE_SNAPSHOT is None:
+        remote = None
+        try:
+            query = urllib.parse.urlencode({'state': 'merged', 'target_branch': 'SignalGrid_Alpha',
+                                            'updated_after': lower, 'order_by': 'updated_at',
+                                            'sort': 'asc', 'per_page': 100})
+            page = get(t if t is not None else token(), '/merge_requests?' + query)
+            if not isinstance(page, list) or len(page) >= 100:
+                raise ValueError('merge listing is malformed or incomplete')
+            parsed = []
+            for mr in page:
+                if (not isinstance(mr, dict) or type(mr.get('iid')) is not int or mr['iid'] <= 0
+                        or mr.get('state') != 'merged' or mr.get('target_branch') != 'SignalGrid_Alpha'):
+                    raise ValueError('invalid merge record')
+                at = stamp(mr['merged_at'])
+                if at >= lower:
+                    parsed.append((str(mr['iid']), at))
+            remote = parsed
+        except Exception:
+            pass  # An unreadable snapshot stays unreadable for this pass; no repeated calls.
+        _MERGE_SNAPSHOT = (lower, remote)
+    bound, remote = _MERGE_SNAPSHOT
+    local_only = remote is None or lower < bound
+    if not local_only:
+        for iid, at in remote:
+            add(iid, at)
+    return sorted(records.values(), key=lambda r: r['at']), ' (local log only)' if local_only else ''
+
+
 def blockers(t, mrs, issues):
     """[(key, text)] for each live blocker. Pure over its inputs except file ages (thresholds are the ceilings)."""
     import time
@@ -805,11 +875,13 @@ def blockers(t, mrs, issues):
     except Exception as e:
         out.append(('brain output unreadable', f'brain output check failed: {type(e).__name__}'))
     try:
-        last = max(l[:20] for l in (Q / 'merge-tick.log').read_text().splitlines() if ' merged: ' in l)
+        day = (now - datetime.timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M')
+        merges, qualifier = last_merges(day, t)
+        last = max(r['at'] for r in merges)
         import datetime
         h = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(last.replace('Z', '+00:00'))).total_seconds() / 3600
         if queued and h > 3:
-            out.append(('no merges', f'nothing merged for {h:.1f} h with {len(queued)} MRs queued: CI throughput (#186, !137, !141)'))
+            out.append(('no merges', f'nothing merged for {h:.1f} h with {len(queued)} MRs queued: CI throughput (#186, !137, !141){qualifier}'))
     except (OSError, ValueError):
         pass
     import shutil
@@ -913,8 +985,9 @@ def commander_summary():
     except Exception:
         pass
     try:
-        ml = [l for l in (Q / 'merge-tick.log').read_text().splitlines() if ' merged: ' in l and l[:16] > day]
-        lines.append(f"**Merged, last 24 h:** {len(ml)} ({sum(1 for l in ml if 'class=autonomous' in l)} brain/autonomous)")
+        merges, qualifier = last_merges(day)
+        ml = [r for r in merges if r['at'] > day + ':00Z']
+        lines.append(f"**Merged, last 24 h:** {len(ml)} ({sum(r['autonomous'] for r in ml)} brain/autonomous){qualifier}")
     except OSError:
         pass
     iss = ISSUES_SEEN or []
@@ -1107,16 +1180,17 @@ def ops_visual():
     queued = len(list(Q.glob('[0-9]*-*.md')))
     aside = len(list((Q / 'refused').glob('*.aside')))
     try:
-        merged = sum(1 for l in (Q / 'merge-tick.log').read_text().splitlines() if ' merged: ' in l and l[:16] > day)
+        merges, qualifier = last_merges(day)
+        merged = sum(1 for r in merges if r['at'] > day + ':00Z')
     except OSError:
-        merged = 0
+        merged, qualifier = 0, ' (local log only)'
     brain = (('now ' + clean(act[0])) if act else 'idle') + (f'<br/>{qb} build(s) queued' if qb else '') + rate
     flow = ["```mermaid", "flowchart LR",
             f"  P[Plan rows and objective<br/>{n('objective')} open] --> Q[Brain queue<br/>{n('brain:next') + n('brain:ready')} tasks]",
             f"  Q --> B[Brain<br/>{brain}]",
             "  B --> R[Review<br/>Claude then Codex]",
             f"  R --> M[Merge queue<br/>{queued} waiting, {aside} set aside]",
-            f"  M --> A[Mainline<br/>{merged} merged in 24 h]",
+            f'  M --> A["Mainline<br/>{merged} merged in 24 h{qualifier}"]',
             f"  C[Codex lane<br/>{n('codex:offload')} tasks] --> R",
             f"  W[Cloud workers<br/>{n('brain:offload')} tasks] --> R",
             f"  H[Mac hands<br/>{n('hands')} tasks] --> R",
@@ -1366,7 +1440,10 @@ def live_status(t, found, now):
     rows = []
     q = sorted(p.name.split('-')[0] for p in Q.glob('*.md') if NAME.match(p.name))
     try:
-        last = max(l[:20] for l in (Q / 'merge-tick.log').read_text().splitlines() if ' merged: ' in l)
+        import datetime
+        day = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M')
+        merges, qualifier = last_merges(day, t)
+        last = max((r['at'] for r in merges), default='?') + qualifier
     except (OSError, ValueError):
         last = '?'
     stop = (Q / 'STOPPED').read_text().splitlines()[0][:120] if (Q / 'STOPPED').exists() else 'no'
@@ -1518,6 +1595,8 @@ def daily_bundle():
     return []  # ponytail: silent on success; only failures need a model
 
 def main():
+    global _MERGE_SNAPSHOT
+    _MERGE_SNAPSHOT = None
     acts = []
     if subprocess.run([str(BUSY)], capture_output=True).returncode != 0:
         print('QUIET (brain busy: no GitLab calls)'); return 0

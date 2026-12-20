@@ -704,7 +704,9 @@ function selected(ref) {
 function referenced(ref,path,mode) {
   need(ref?.path===path&&ref.mode===mode&&ref.uid===process.getuid()&&hex(ref.sha256),'Bound private review reference required');
   const actual=file(path,{mode});need(actual.sha256===ref.sha256,'Private review bytes changed');
-  for (const [key,value] of [['bytes',actual.stat.size],['dev',actual.stat.dev],['ino',actual.stat.ino]])
+  // A restart renumbers st_dev; a SAVED reference keeps its inode, size and hash. The device must only be a number.
+  need(Number.isSafeInteger(ref.dev)&&ref.dev>=0,'Private review identity changed');
+  for (const [key,value] of [['bytes',actual.stat.size],['ino',actual.stat.ino]])
     need(ref[key]===value,'Private review identity changed');
   return actual.raw;
 }
@@ -763,7 +765,7 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
   const host=profile.host,hostPath=join(home,'Library/Caches/signalgrid/host-verification.lock');
   need(host?.path===hostPath,'Canonical host path differs');
   const hs=file(hostPath,{mode:0o644}).stat;
-  need(host.dev===hs.dev&&host.ino===hs.ino&&host.uid===hs.uid&&host.nlink===1&&host.mode===0o644,'Canonical host identity differs');
+  need(Number.isSafeInteger(host.dev)&&host.dev>=0&&host.ino===hs.ino&&host.uid===hs.uid&&host.nlink===1&&host.mode===0o644,'Canonical host identity differs');
   need(Array.isArray(profile.source_refs)&&profile.source_refs.length<=MAX_CONTROLLER_SOURCES,'Selected contained runtime sources required');
   const names=new Set();
   for(const ref of profile.source_refs){need(!names.has(ref.path),'Repeated controller source');selected(ref);names.add(ref.path);}
@@ -816,7 +818,8 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
          terminal.child_wait_closed===true&&terminal.timed_out===false&&terminal.error_type===null&&
          terminal.stdout_sha256===stdout.sha256&&terminal.stderr_sha256===stderr.sha256&&
          invocation.once_only===true&&invocation.stdin_sha256===stdin.sha256&&(system!=='codex'||admission.prompt_sha256===stdin.sha256)&&
-         equal(invocation.inherited_host,{device:host.dev,inode:host.ino}), 'Actual Native execution is incomplete or changed');
+         equal(Object.keys(invocation.inherited_host??{}).sort(),['device','inode'])&&Number.isSafeInteger(invocation.inherited_host.device)&&invocation.inherited_host.device>=0&&
+         invocation.inherited_host.inode===hs.ino, 'Actual Native execution is incomplete or changed');
     const argv=invocation.argv;let data;
     if(system==='codex'){
     need(Array.isArray(argv)&&argv.every(x=>typeof x==='string')&&realpathSync(argv[0])===realpathSync(profile.cli)&&argv[1]==='exec','Selected Native executable differs');
@@ -1642,6 +1645,16 @@ checkCase('a runtime copy whose pinned publisher differs from the checked source
   f.profile.publisher_ref={...copy,path:pinPath,dev:real.dev,ino:real.ino};f.profile.source_refs.push(real);
   f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();f.options.publisherRef=copy;
   assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
+checkCase('a controller host recorded before a restart (only st_dev differs) is still accepted',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  f.profile.host={...f.profile.host,dev:f.profile.host.dev+4};f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();
+  assert.deepEqual(f.read().value.request,f.request);});
+checkCase('a controller host whose inode differs, or whose device is not a number, is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  const original=f.profile.host;
+  for(const host of [{...original,ino:original.ino+1},{...original,dev:String(original.dev)},{...original,dev:null},{...original,dev:-1}]){
+    f.profile.host=host;f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();
+    assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Canonical host identity differs$/);return true;});}});
 checkCase('a reader failure that names a path is never named in the withheld reason',f=>{
   assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
   fs.unlinkSync(join(f.attempt,'outcome.json'));let err;try{f.read();}catch(e){err=e;}

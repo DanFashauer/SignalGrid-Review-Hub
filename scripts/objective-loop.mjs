@@ -66,6 +66,7 @@
 // not a model (no LLM is called; a model may propose by editing the prose the ranker reads), not
 // a second Mac routine (it is a step inside the pulse that already fires), not a merger (its output
 // rides the tick PR; DR-037 decides), and not the decision core (lib/*, /v1, native ports untouched).
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { deliveryRecordDirectory, retryHead, setAsideRefusedAttempt } from "./lib/lane-attempt-store.mjs";
@@ -552,6 +553,11 @@ function readGitJson(oid, path) {
   try { return JSON.parse(blob.out); } catch { return null; }
 }
 
+function listGitFiles(oid, dir) {
+  const files = git(["ls-tree", "--name-only", oid, `${dir}/`]);
+  return files.status === 0 ? files.out.split("\n").map((l) => l.split("/").pop()).filter(Boolean) : null;
+}
+
 /** The real git reader behind requestAlreadyQueued; the self-test injects a stub in its place. */
 const gitReader = {
   localRequests: () => (existsSync(join(ROOT, REQ_DIR_REL)) ? readdirSync(join(ROOT, REQ_DIR_REL)) : []),
@@ -564,10 +570,8 @@ const gitReader = {
     const target = git(["rev-parse", "--verify", `${ref}^{commit}`]);
     return target.status === 0 && /^[0-9a-f]{40}$/.test(target.out) ? target.out : null;
   },
-  requestFiles: (oid) => {
-    const files = git(["ls-tree", "--name-only", oid, `${REQ_DIR_REL}/`]);
-    return files.status === 0 ? files.out.split("\n").map((l) => l.split("/").pop()).filter(Boolean) : null;
-  },
+  requestFiles: (oid) => listGitFiles(oid, REQ_DIR_REL),
+  resultFiles: (oid) => listGitFiles(oid, RES_DIR_REL),
   hasResult: (oid, id, checkLocal) => {
     const req = readGitJson(oid, `${REQ_DIR_REL}/${id}.json`);
     const path = `${RES_DIR_REL}/${id}.json`;
@@ -615,8 +619,16 @@ export function queuedWhere(criterionId, state, reader = gitReader) {
  *  so a taken id here is a completed one. */
 function requestIdTaken(id) {
   if (existsSync(join(ROOT, REQ_DIR_REL, `${id}.json`)) || existsSync(join(ROOT, RES_DIR_REL, `${id}.json`))) return true;
-  const refs = [REQUEST_MAINLINE_REF, ...(gitReader.tickRefs() ?? [])];
-  return refs.some((ref) => git(["cat-file", "-e", `${ref}:${REQ_DIR_REL}/${id}.json`]).status === 0 || git(["cat-file", "-e", `${ref}:${RES_DIR_REL}/${id}.json`]).status === 0);
+  const ticks = gitReader.tickRefs();
+  if (ticks === null) throw new Error("Cannot reserve request ID: tick request refs unreadable");
+  for (const ref of [REQUEST_MAINLINE_REF, ...ticks]) {
+    const oid = gitReader.resolveRef(ref);
+    if (oid === null) throw new Error(`Cannot reserve request ID: request ref ${ref} unreadable`);
+    const requests = gitReader.requestFiles(oid), results = gitReader.resultFiles(oid);
+    if (requests === null || results === null) throw new Error(`Cannot reserve request ID: listing for ${ref} unreadable`);
+    if (requests.includes(`${id}.json`) || results.includes(`${id}.json`)) return true;
+  }
+  return false;
 }
 
 /** Gives each request this tick queues its first free id (nextFreeRequestId) and marks one already queued
@@ -1113,6 +1125,33 @@ function selfTest() {
   const assign = typeof assignFreeRequestIds === "function" ? assignFreeRequestIds : null;
   const DAY_ID = "objective-loop-evidence-fresh-2026-11-15";
   const qState = (id = DAY_ID) => { const s = mk({ queue: [{ criterionId: "evidence-fresh", op: "evidence", clears: EVIDENCE_REL, id }] }); s.decisionAddress = decisionAddress(s); return s; };
+  const withGitReader = (reader, run) => {
+    const original = { ...gitReader };
+    Object.assign(gitReader, reader);
+    try { run(); return true; } finally { Object.assign(gitReader, original); }
+  };
+  t("queue ids: a listing failure after a completed branch result cannot release its request id", (() => {
+    let listings = 0;
+    const { rd } = stubReader({ [TICK]: ago(1) }, {
+      hasResult: () => true,
+      tickRefs: () => ++listings === 1 ? [`refs/remotes/${TICK}`] : null,
+    });
+    try {
+      return withGitReader(rd, () => assert.throws(() => assign(qState(), {
+        where: (criterion) => queuedWhere(criterion, wst), taken: requestIdTaken,
+      }), /Cannot reserve request ID/));
+    } catch { return false; }
+  })());
+  t("queue ids: an unresolved reservation ref cannot authorize a free id", (() => {
+    try { return withGitReader({ tickRefs: () => [], resolveRef: () => null },
+      () => assert.throws(() => nextFreeRequestId(DAY_ID, requestIdTaken), /Cannot reserve request ID/)); }
+    catch { return false; }
+  })());
+  t("queue ids: an unreadable reservation listing cannot authorize a free id", (() => {
+    try { return withGitReader({ tickRefs: () => [], resolveRef: () => "a".repeat(40), requestFiles: () => null },
+      () => assert.throws(() => nextFreeRequestId(DAY_ID, requestIdTaken), /Cannot reserve request ID/)); }
+    catch { return false; }
+  })());
   t("queue ids: a request renamed to its first free id re-addresses the state, so the written file passes its own address check", (() => {
     if (!assign) return false;
     const s = qState(), before = s.decisionAddress;

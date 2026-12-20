@@ -210,6 +210,23 @@ test("criteria-missing: an open lane MR that does not quote its issue's acceptan
   for (const x of w) { assert.equal(x.priority, 2); assert.equal(x.status, "proposed"); assert.equal(x.decidedBy, "brain"); }
 });
 
+test("unquotedCriteria: a builder can check its MR body against the issue's criteria before opening it (#504, L84)", async () => {
+  const { unquotedCriteria } = await import("./commander-core.mjs");
+  assert.equal(typeof unquotedCriteria, "function");
+  const issue = `## Declared paths\n- \`a.ts\`\n## Acceptance criteria\n- ${C1}\n- ${C2}\n## Check that proves it\n- x`;
+  // 1. Both quoted, one as a "> " blockquote wrapped over two lines: nothing missing.
+  assert.deepEqual(unquotedCriteria(issue, `Closes #500\n\n- ${C1}\n> ${C2.replace("unchanged (the", "unchanged\n> (the")}`), []);
+  // 2. Only the builder's own summary (the !352/!355 shape): both items, in order.
+  assert.deepEqual(unquotedCriteria(issue, "Closes #500\n\nRetoned the deck; preflight exit 0, verify:breadth exit 0."), [C1, C2]);
+  // 3. One item quoted: the other one only.
+  assert.deepEqual(unquotedCriteria(issue, `Closes #500\n> ${C2}`), [C1]);
+  assert.deepEqual(unquotedCriteria(issue, `Closes #500\n> ${C1}\n> ${C2.slice(0, 40)}`), [C2]);
+  // 4. Fail closed: a missing or non-string MR body misses every criterion; an issue with no section has nothing to quote.
+  for (const mr of [null, undefined, 42]) assert.deepEqual(unquotedCriteria(issue, mr), [C1, C2]);
+  assert.deepEqual(unquotedCriteria("**Deliverable.** A note.\n\n**Check that proves it.**\n- it exists.", null), []);
+  assert.deepEqual(unquotedCriteria(null, "anything"), []);
+});
+
 test("acceptanceCriteria reads the section as real issues write it (label lines copied from #357, #350, #314)", async () => {
   const { acceptanceCriteria } = await import("./commander-core.mjs");
   // #357: "## Acceptance criteria" then "- " items, ending at the next heading.

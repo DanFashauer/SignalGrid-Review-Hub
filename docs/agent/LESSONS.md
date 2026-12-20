@@ -744,3 +744,50 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** [!322](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/322) `scripts/check-local-build-regressions.mjs:418` resolves the target with `realpathSync` (falling back to the plain path if that fails) before it matches the TAP locations.
 - **landing:** rule — any comparison between a path you built and a path a tool reported resolves both with realpath first; a test that passes only on Linux tmp paths is not proof for the Mac. Landed in c50674d2a.
 - **status:** landed
+
+## 2026-12-19 — what landed and what failed
+
+### L82 — Open a signal file non-blocking and check its type on the same descriptor
+- **date:** 2026-12-19
+- **lane:** mac
+- **dept:** engineering
+- **incident:** The build tick read `hand.txt` with a blocking open. A FIFO left at that path made `handFrom` wait forever, so the whole tick hung until it was killed (#452).
+- **evidence:** [!335](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/335) `scripts/mac/build-tick-stages.mjs:626` opens with `O_NONBLOCK`, and `:629` returns "unreadable" (which stops the tick) when `fstatSync(fd).isFile()` is false. Its test `scripts/mac/local-brain/test/descriptor-reads.test.mjs:115` is killed at the 20 s timeout against the old `handFrom` and passes on the fix. The cloud review passed the head with preflight 0 and verify:breadth 0.
+- **landing:** rule for every script that reads a stop, hand or marker file — open it non-blocking, check that it is a regular file on the same descriptor (never `stat` the path and then open it), and treat anything else as a stop signal you cannot read, so the script stops instead of going on. Landed in e81422556.
+- **status:** landed
+
+### L83 — Read the live brain DB through a query_only connection, never `immutable=1`
+- **date:** 2026-12-19
+- **lane:** mac
+- **dept:** engineering
+- **incident:** The brain job table runs in WAL mode. `immutable=1` makes SQLite ignore the WAL, so a reader sees only the rows that were checkpointed. Second ran !345's `gap_watch` on the merge result: with 4 committed rows it saw 1 and reported "no gaps", exit 0. The newest failures are the ones a reader like this misses. Second held !345 (changes requested). The same fix was made on 2026-12-13 for #305 in one reader only.
+- **evidence:** [!345](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/345) (`scripts/second-ops/gap_watch/gap_watch.py:201` on its branch) is held. The pattern that works is `scripts/second-ops/duty_watch.py:21` (`brain_db`): a normal connection with `pragma query_only=1`, whose docstring records that plain `mode=ro` cannot open the DB without `-shm`. Mainline still opens the DB with `immutable=1` at `scripts/second-ops/review_tick/review_tick.py:37` and `scripts/second-ops/brain_busy.sh:6`.
+- **landing:** pending. The fix for !345 belongs on its branch, and the two mainline readers need the same change. Rule now: every reader of a live SQLite DB uses one shared helper (a normal connection plus `query_only`) and a test with a live WAL writer. When one reader is fixed, `git grep` for the same pattern and fix every match in that stream.
+- **status:** pending
+
+### L84 — An offload MR quotes its issue's requested change and acceptance criteria word for word
+- **date:** 2026-12-19
+- **lane:** cloud
+- **dept:** operations
+- **incident:** The unattended review tick held both brand offloads, !352 (#488) and !355 (#493), for the same reason: the MR carried only the builder's own summary and gate report. The reviewer could not check that the diff did what the issue asked and nothing more. Both MRs then waited for a session to review them by hand before they could merge.
+- **evidence:** [!352](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/352) was held at 03:27Z and Second merged it at 03:47Z. [!355](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/355) was held at 11:24Z and Second merged it at 11:30Z. Both hold notes said the same thing: supply the issue text with its acceptance criteria. [!354](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/354) declared its two files and added a test, and Second reviewed it cleanly.
+- **landing:** recorded only — no gate checks this yet. Rule for every offload and build lane: the MR description quotes the issue's "requested change" and "acceptance criteria" sections verbatim, maps each criterion to the file:line or check that meets it, and adds a test or check script for any criterion that can be executed. A claim backed only by the author's own reported run does not count as evidence.
+- **status:** landed
+
+### L85 — Compute every contrast figure in a brand asset, including the non-text pairs, and recompute them all in review
+- **date:** 2026-12-19
+- **lane:** cloud
+- **dept:** brand
+- **incident:** !352 merged with a wrong non-text ratio. Its comment gives border `#DDD8D0` as 1.13:1 on `#F3F1EC`, but the WCAG formula the same comment cites gives 1.26:1 (1.13:1 is `#F3F1EC` against `#FFFFFF`). The unattended review tick caught it. The session review then recomputed only the text pairs and merged.
+- **evidence:** [!352](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/352), merge 8aaf58eef: `docs/brand/one-pager-print.html:31` still says "1.13:1 / 1.42:1". Recomputed here: `#DDD8D0`/`#F3F1EC` 1.256, `#DDD8D0`/`#FFFFFF` 1.418, `#F3F1EC`/`#FFFFFF` 1.129. [!355](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/355) `docs/brand/email-signature.html:34` gives 1.42:1 on white, which is correct.
+- **landing:** pending. `docs/brand/one-pager-print.html:31` needs to read 1.26:1, and brand proposal #478 (a token and AA-contrast gate) is the place to check this mechanically. Rule now: generate contrast figures with a script and paste its output, never type them by hand. A review recomputes every pair listed, including non-text pairs, before its verdict says "matches".
+- **status:** pending
+
+### L86 — A routing constraint applies if any declared path needs it
+- **date:** 2026-12-19
+- **lane:** both
+- **dept:** engineering
+- **incident:** The task router checked whether a task needed the Mac only for the chosen kind. A task whose declared paths mixed a Mac-only kind with an ordinary one could therefore lose the Mac constraint and reach a lane that cannot build it (#424). The same day, `laneOfBranch` returned "other" for every `stream/<n>-<lane>` branch, so the commander could not tell which lane owned a stream (#485).
+- **evidence:** [!350](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/350): `scripts/lib/task-route.mjs:192` finds the Mac-needing kind across `[kind, ...pathKinds]`, and `privacyOnly` uses the same value. `task-route*.test.mjs` passes 12/12, merge 780334de7. [!349](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/349) uses a strict anchored regex that maps `-local-codex` to codex and `-mac`/`-mac-local` to mac, and leaves other suffixes as "other". `commander-core.test.mjs` passes 28/28, merge 9da8d7488.
+- **landing:** rule for every router and classifier — compute a constraint over every input (each declared path, not only the primary kind), so adding a path can only tighten the route. Map names with anchored patterns for the exact forms you know, and leave unknown forms as "other" rather than guessing. Landed in 780334de7 and 9da8d7488.
+- **status:** landed

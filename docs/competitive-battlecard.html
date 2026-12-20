@@ -6,22 +6,49 @@
 <meta name="description" content="SignalGrid competitive battlecard — threat ratings, per-competitor plays, objection handling, and where-we-win/walk.">
 <title>SignalGrid — Competitive Battlecard</title>
 <style>
-  /* ── Tokens: light is the base; dark via media query; both overridden by data-theme ── */
+  /* ── Tokens: light is the base; dark via media query; both overridden by data-theme ──
+     Palette: design tokens only (docs/brand/BRAND_STYLE.md, GitLab issue 522). Light = § Light appearance
+     (native/ios/EnterpriseShell/Services/DesignSystem.swift:25-31, 69-71); dark = § Palette
+     (artifacts/signalgrid-web/src/index.css). Mapping: --bg background, --panel and --card card,
+     --ink foreground, --ink-soft and --ink-faint mutedFg (no dimmer neutral token clears 4.5:1),
+     --line and --line-strong border (dividers and outlines only, never a text ground),
+     --accent primary (light) / accent (dark), --accent-soft accent (light) / primary (dark),
+     used only in the decorative glyph gradient, --allow allow, --stepup review, --deny deny.
+     The light shadow tint is foreground #15181B written as rgba(21,24,27). Chip and tag fills tint the
+     card with their state colour in light (--chip-tint 9%, --tag-tint 14%); in dark any tint drops the
+     deny and allow text under 4.5:1, so the dark fills are 0% and the chips keep their outline only.
+     Text and ground pairs, WCAG 2.x contrast measured as in docs/brand/palette.html
+     ((L1 + 0.05) / (L2 + 0.05) on linearised sRGB, two decimals), computed from this file's blocks.
+     Every text pair is at least 4.5:1 (AA); the lowest is dark deny on card, 4.55:1.
+     light:
+       on --bg #F3F1EC: ink #15181B 15.79 | ink-soft #55606B 5.69 | ink-faint #55606B 5.69 | accent #3A6E6A 5.14 | allow #3F6B52 5.41 | stepup #7A5B2E 5.53 | deny #8A3F3F 6.50
+       on --card #FFFFFF: ink #15181B 17.82 | ink-soft #55606B 6.42 | ink-faint #55606B 6.42 | accent #3A6E6A 5.80 | allow #3F6B52 6.11 | stepup #7A5B2E 6.24 | deny #8A3F3F 7.33
+       tinted chips on --card: .lex--use .chip #3F6B52 on its 9% tint 5.41 | .lex--avoid .chip #8A3F3F on its 9% tint 6.39 | .comp--high .threat #8A3F3F on its 14% tint 5.90
+         .comp--med .threat #7A5B2E on its 14% tint 5.12 | .comp--low .threat #3F6B52 on its 14% tint 5.01 | .comp--flat .threat #3A6E6A on its 14% tint 4.79
+       non-text: --line #DDD8D0 on --bg 1.26, on --card 1.42 (dividers only)
+     dark:
+       on --bg #15181B: ink #F3F1EC 15.79 | ink-soft #D8D4CC 12.06 | ink-faint #D8D4CC 12.06 | accent #6FA7A1 6.55 | allow #639779 5.29 | stepup #B08B57 5.67 | deny #C67070 5.05
+       on --card #1D2226: ink #F3F1EC 14.21 | ink-soft #D8D4CC 10.85 | ink-faint #D8D4CC 10.85 | accent #6FA7A1 5.90 | allow #639779 4.76 | stepup #B08B57 5.10 | deny #C67070 4.55
+       tinted chips on --card: .lex--use .chip #639779 on --card (0% fill) 4.76 | .lex--avoid .chip #C67070 on --card (0% fill) 4.55 | .comp--high .threat #C67070 on --card (0% fill) 4.55
+         .comp--med .threat #B08B57 on --card (0% fill) 5.10 | .comp--low .threat #639779 on --card (0% fill) 4.76 | .comp--flat .threat #6FA7A1 on --card (0% fill) 5.90
+       non-text: --line #2A3136 on --bg 1.35, on --card 1.22 (dividers only)
+  */
   :root {
-    --bg: #F1EEE7;            /* warm off-white */
-    --panel: #FAF8F3;
-    --card: #FFFFFF;
-    --ink: #1B1F21;          /* warm near-black */
-    --ink-soft: #4C534E;
-    --ink-faint: #767c77;
-    --line: #E4DFD3;
-    --line-strong: #d3cdbe;
-    --accent: #38726D;       /* muted teal, darkened for light ground */
-    --accent-soft: #4F8C87;
-    --allow: #4E7B5E;        /* decision: allow  → threat LOW */
-    --stepup: #96703B;       /* decision: step-up → threat MEDIUM */
-    --deny: #8C4B4B;         /* decision: deny   → threat HIGH */
-    --shadow: 0 1px 2px rgba(27,31,33,.05), 0 8px 24px -12px rgba(27,31,33,.18);
+    --bg: #F3F1EC;            /* SG.background */
+    --panel: #FFFFFF;         /* SG.card */
+    --card: #FFFFFF;          /* SG.card */
+    --ink: #15181B;           /* SG.foreground */
+    --ink-soft: #55606B;      /* SG.mutedFg */
+    --ink-faint: #55606B;     /* SG.mutedFg */
+    --line: #DDD8D0;          /* SG.border */
+    --line-strong: #DDD8D0;   /* SG.border */
+    --accent: #3A6E6A;        /* SG.primary */
+    --accent-soft: #2F5C58;   /* SG.accent */
+    --allow: #3F6B52;         /* decision: allow  → threat LOW */
+    --stepup: #7A5B2E;        /* decision: review → threat MEDIUM */
+    --deny: #8A3F3F;          /* decision: deny   → threat HIGH */
+    --shadow: 0 1px 2px rgba(21,24,27,.05), 0 8px 24px -12px rgba(21,24,27,.18);
+    --chip-tint: 9%; --tag-tint: 14%;
     --radius: 9px;
     --maxw: 1120px;
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
@@ -29,33 +56,26 @@
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #14171A;         /* warm charcoal, slight teal bias */
-      --panel: #191E22;
-      --card: #1E2429;
-      --ink: #F2F0EA;
-      --ink-soft: #AEB4AF;
-      --ink-faint: #7f8781;
-      --line: #2A3137;
-      --line-strong: #333c43;
-      --accent: #74ABA5;
-      --accent-soft: #5F938D;
-      --allow: #6FA88C;
-      --stepup: #C29A66;
-      --deny: #C07474;
+      --bg: #15181B; --panel: #1D2226; --card: #1D2226; --ink: #F3F1EC;
+      --ink-soft: #D8D4CC; --ink-faint: #D8D4CC; --line: #2A3136; --line-strong: #2A3136;
+      --accent: #6FA7A1; --accent-soft: #4F8C87; --allow: #639779; --stepup: #B08B57; --deny: #C67070;
       --shadow: 0 1px 2px rgba(0,0,0,.3), 0 12px 30px -14px rgba(0,0,0,.55);
+      --chip-tint: 0%; --tag-tint: 0%;
     }
   }
   :root[data-theme="light"] {
-    --bg: #F1EEE7; --panel: #FAF8F3; --card: #FFFFFF; --ink: #1B1F21;
-    --ink-soft: #4C534E; --ink-faint: #767c77; --line: #E4DFD3; --line-strong: #d3cdbe;
-    --accent: #38726D; --accent-soft: #4F8C87; --allow: #4E7B5E; --stepup: #96703B; --deny: #8C4B4B;
-    --shadow: 0 1px 2px rgba(27,31,33,.05), 0 8px 24px -12px rgba(27,31,33,.18);
+    --bg: #F3F1EC; --panel: #FFFFFF; --card: #FFFFFF; --ink: #15181B;
+    --ink-soft: #55606B; --ink-faint: #55606B; --line: #DDD8D0; --line-strong: #DDD8D0;
+    --accent: #3A6E6A; --accent-soft: #2F5C58; --allow: #3F6B52; --stepup: #7A5B2E; --deny: #8A3F3F;
+    --shadow: 0 1px 2px rgba(21,24,27,.05), 0 8px 24px -12px rgba(21,24,27,.18);
+    --chip-tint: 9%; --tag-tint: 14%;
   }
   :root[data-theme="dark"] {
-    --bg: #14171A; --panel: #191E22; --card: #1E2429; --ink: #F2F0EA;
-    --ink-soft: #AEB4AF; --ink-faint: #7f8781; --line: #2A3137; --line-strong: #333c43;
-    --accent: #74ABA5; --accent-soft: #5F938D; --allow: #6FA88C; --stepup: #C29A66; --deny: #C07474;
+    --bg: #15181B; --panel: #1D2226; --card: #1D2226; --ink: #F3F1EC;
+    --ink-soft: #D8D4CC; --ink-faint: #D8D4CC; --line: #2A3136; --line-strong: #2A3136;
+    --accent: #6FA7A1; --accent-soft: #4F8C87; --allow: #639779; --stepup: #B08B57; --deny: #C67070;
     --shadow: 0 1px 2px rgba(0,0,0,.3), 0 12px 30px -14px rgba(0,0,0,.55);
+    --chip-tint: 0%; --tag-tint: 0%;
   }
 
   * { box-sizing: border-box; }
@@ -145,7 +165,7 @@
   .chip {
     font-size: .8rem; padding: .32rem .62rem; border-radius: 7px; line-height: 1.2;
     border: 1px solid var(--edge); color: var(--fg);
-    background: color-mix(in srgb, var(--fg) 9%, transparent);
+    background: color-mix(in srgb, var(--fg) var(--chip-tint), transparent);
   }
   .lex--use .chip { --fg: var(--allow); --edge: color-mix(in srgb, var(--allow) 30%, transparent); }
   .lex--avoid .chip { --fg: var(--deny); --edge: color-mix(in srgb, var(--deny) 30%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--deny) 55%, transparent); }
@@ -167,7 +187,7 @@
   .threat {
     margin-left: auto; font-family: var(--mono); font-size: .64rem; font-weight: 600;
     letter-spacing: .09em; text-transform: uppercase; padding: .26rem .5rem; border-radius: 99px;
-    color: var(--tone); background: color-mix(in srgb, var(--tone) 14%, transparent);
+    color: var(--tone); background: color-mix(in srgb, var(--tone) var(--tag-tint), transparent);
     border: 1px solid color-mix(in srgb, var(--tone) 32%, transparent); white-space: nowrap;
   }
   .comp__sub { font-size: .8rem; color: var(--ink-faint); margin: 0 0 .85rem; font-style: italic; }

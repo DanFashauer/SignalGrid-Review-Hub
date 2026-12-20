@@ -445,3 +445,40 @@ test("findWork: a stream MR without Closes #N is closes-missing for its lane; wi
   assert.deepEqual(done.map((x) => x.ref), ["#365"]);
   assert.match(done[0].reason, /!371 merged/);
 });
+
+test("duplicate-mr: of two open MRs naming the same issue, the older one is flagged for Second", () => {
+  const w = findWork({ now: NOW, openMrs: [
+    { iid: 206, title: "CLI", draft: true, source_branch: "codex/296-cli-validation", updated_at: "2026-12-11T23:47:00Z", description: "Closes #296" },
+    { iid: 364, title: "CLI", source_branch: "stream/296-mac", updated_at: "2026-12-20T11:48:00Z", description: "Closes #296" },
+    { iid: 347, title: "mcp", source_branch: "stream/425-mac", description: "Closes #425" },
+    { iid: 348, title: "mcp", source_branch: "stream/425-mac-local", updated_at: "2026-12-19T19:10:00Z", description: "Closes #425" },
+    { iid: 383, title: "lat", source_branch: "claude/offload-527", updated_at: "2026-12-20T11:24:00Z", description: "Closes #527" },
+    { iid: 9, title: "job", source_branch: "brain/job-3baa6718f8374c3a" },
+  ] }, classifyDiff).filter((x) => x.source === "duplicate-mr");
+  assert.deepEqual(w.map((x) => x.ref), ["!206", "!347"]);
+  assert.match(w[0].reason, /#296\b.*!364/);
+  for (const x of w) { assert.equal(x.suggestedLane, "second"); assert.equal(x.priority, 2); }
+});
+
+test("duplicate-mr: an unparseable updated_at counts as older; a tie flags the lower iid; three MRs flag two", () => {
+  const dup = (openMrs) => findWork({ now: NOW, openMrs }, classifyDiff).filter((x) => x.source === "duplicate-mr").map((x) => x.ref);
+  assert.deepEqual(dup([
+    { iid: 10, source_branch: "codex/50-a", updated_at: "not a date" },
+    { iid: 5, source_branch: "stream/50-mac", updated_at: "2026-12-01T00:00:00Z" },
+  ]), ["!10"]);
+  assert.deepEqual(dup([
+    { iid: 21, source_branch: "codex/60-a", updated_at: "2026-12-10T00:00:00Z" },
+    { iid: 20, source_branch: "stream/60-mac", updated_at: "2026-12-10T00:00:00Z" },
+  ]), ["!20"]);
+  assert.deepEqual(dup([
+    { iid: 31, source_branch: "codex/70-a", updated_at: "2026-12-01T00:00:00Z" },
+    { iid: 32, source_branch: "stream/70-mac", updated_at: "2026-12-12T00:00:00Z" },
+    { iid: 33, source_branch: "claude/offload-70", updated_at: "2026-12-05T00:00:00Z" },
+  ]), ["!31", "!33"]);
+  // One MR per issue, and branches that name no issue, are never duplicates.
+  assert.deepEqual(dup([
+    { iid: 40, source_branch: "codex/80-a", updated_at: "2026-12-01T00:00:00Z" },
+    { iid: 41, source_branch: "brain/job-aaaa", updated_at: "2026-12-01T00:00:00Z" },
+    { iid: 42, source_branch: "brain/job-bbbb", updated_at: "2026-12-02T00:00:00Z" },
+  ]), []);
+});

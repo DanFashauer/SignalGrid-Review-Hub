@@ -237,6 +237,28 @@ export function findWork(snap, classify) {
     work.push({ source: "criteria-missing", ref: `!${mr.iid}`, title: mr.title, lane: laneOfBranch(mr.source_branch), reason: `description does not quote acceptance ${missing.length === 1 ? "criterion" : "criteria"} ${missing.join(", ")} of #${n} verbatim (LESSONS L84)`, priority: 2 });
   }
 
+  // 3f. Two open MRs whose branches name the same issue N build the same work twice (#529: !206 and !364 for
+  //     #296). Keep the most recently updated one and propose each other one to Second to close or hand off.
+  //     A missing or unparseable updated_at counts as older (fail closed: the MR that shows it is alive is the
+  //     one kept); on a tie the lower iid is the duplicate. Nothing is closed or relabelled; like 3c-3e, it
+  //     only proposes. Branches that name no issue (brain/job-*) are skipped.
+  const byIssue = new Map();
+  for (const mr of snap.openMrs ?? []) {
+    const n = issueOfBranch(mr.source_branch);
+    if (n === null) continue;
+    if (!byIssue.has(n)) byIssue.set(n, []);
+    byIssue.get(n).push(mr);
+  }
+  const updatedMs = (mr) => { const t = typeof mr.updated_at === "string" ? Date.parse(mr.updated_at) : NaN; return Number.isFinite(t) ? t : -Infinity; };
+  for (const [n, mrs] of byIssue) {
+    if (mrs.length < 2) continue;
+    const ranked = [...mrs].sort((a, b) => updatedMs(b) - updatedMs(a) || b.iid - a.iid);
+    const keep = ranked[0];
+    for (const mr of ranked.slice(1)) {
+      work.push({ source: "duplicate-mr", ref: `!${mr.iid}`, title: mr.title, lane: "second", reason: `also builds #${n}, as !${keep.iid} (updated later); keep one, close or hand off the other`, priority: 2 });
+    }
+  }
+
   // 4. Open issues with no lane label at all: nobody will ever pick them up.
   for (const is of snap.openIssues ?? []) {
     const labels = is.labels ?? [];

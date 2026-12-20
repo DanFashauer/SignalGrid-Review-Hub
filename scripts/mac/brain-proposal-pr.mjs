@@ -688,7 +688,8 @@ function selected(ref) {
   const shape=fileShape;
   try {
     const s=fstatSync(fd),exact=Number.isSafeInteger(ref.bytes)&&ref.bytes===s.size;
-    const sizeOK=s.size<=100*1024*1024||((s.mode&0o111)!==0&&exact&&s.size<=256*1024*1024);
+    // 512 MiB matches the runtime's bound (signalgrid_contained_publication.py); Codex 0.179.0 is 285 MiB.
+    const sizeOK=s.size<=100*1024*1024||((s.mode&0o111)!==0&&exact&&s.size<=512*1024*1024);
     need(s.isFile()&&s.nlink===1&&s.uid===ref.uid&&(s.mode&0o777)===ref.mode&&!(s.mode&0o022)&&
          sizeOK&&(ref.bytes===undefined||exact),'Selected contained source custody differs');
     const hash=createHash('sha256'),buffer=Buffer.alloc(1024*1024);let total=0,n;
@@ -773,7 +774,9 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
                  'signalgrid_publication_review.py','signalgrid_agent_runtime.py','signalgrid_brain.py'].map(n=>join(base,n))])
     need(names.has(p),'Incomplete controller/runtime/publisher source selection');
   const pinned=profile.source_refs.find(r=>r.path===profile.publisher_ref?.path);
-  need(equal(profile.publisher_ref,publisherRef)||(approvedRuntimeCopy(profile.publisher_ref,publisherRef)&&pinned!==undefined&&equal(pinned,profile.publisher_ref)),
+  // A saved device number changes at every restart: it must be a non-negative integer, and only its value is ignored.
+  const samePublisher=(saved,live)=>Number.isSafeInteger(saved?.dev)&&saved.dev>=0&&live&&typeof live==='object'&&equal({...saved,dev:0},{...live,dev:0});
+  need(samePublisher(profile.publisher_ref,publisherRef)||(approvedRuntimeCopy(profile.publisher_ref,publisherRef)&&pinned!==undefined&&equal(pinned,profile.publisher_ref)),
        'Current publisher is not selected');selected(publisherRef);
   const path=join(profile.clearances_root,job+'.json'),clearance=json(path,0o400),packet=clearance.value;
   need(packet.format==='signalgrid-contained-publication-clearance/v1'&&packet.execution_mode===MODE&&
@@ -1472,6 +1475,15 @@ function privateToolRef(f) {
 checkCase('the actual pinned Node executable qualifies without a whole-binary buffer',f=>{
   selectTool(f,privateToolRef(f));assert.deepEqual(f.read().value.request,f.request);
 });
+function sparseToolRef(f,bytes) {  // a sparse file: the size and custody are real, the disk cost is not
+  const path=resolve(dirname(f.profile.profile_path),'..','..','..','sparse-tool-'+bytes);
+  fs.writeFileSync(path,'',{flag:'wx',mode:0o700});fs.truncateSync(path,bytes);fs.chmodSync(path,0o500);
+  return actualToolRef(path);
+}
+checkCase('an exact-size executable between 256 and 512 MiB (the installed Codex client is 285 MiB) qualifies',f=>{
+  selectTool(f,sparseToolRef(f,300*1024*1024));assert.deepEqual(f.read().value.request,f.request);
+});
+refusedCase('an executable over 512 MiB is refused',f=>selectTool(f,sparseToolRef(f,512*1024*1024+1)),/^Selected contained source custody differs$/);
 refusedCase('a selected executable with the wrong exact size is refused',f=>{
   const ref=privateToolRef(f);selectTool(f,ref);assert.deepEqual(f.read().value.request,f.request);
   f.profile.source_refs.pop();selectTool(f,{...ref,bytes:ref.bytes-1});
@@ -1673,6 +1685,11 @@ for(const [label,mutate,dev,ino,expected] of [['clearance reference',savedOutcom
 const rawHost=(f,inherited_host)=>f.write(join(f.attempt,'source_review','native','execution','invocation.json'),{...f.invocations.source_review,inherited_host},0o600);
 refusedCase('a saved inherited host without a device is refused',f=>rawHost(f,{inode:f.invocations.source_review.inherited_host.inode}),/^Actual Native execution is incomplete or changed$/);
 refusedCase('a saved inherited host with an extra key is refused',f=>rawHost(f,{...f.invocations.source_review.inherited_host,path:'/x'}),/^Actual Native execution is incomplete or changed$/);
+checkCase('the selected publisher read after a restart (only st_dev differs) is still the selected publisher',f=>{
+  f.options.publisherRef={...f.options.publisherRef,dev:f.options.publisherRef.dev+4};assert.deepEqual(f.read().value.request,f.request);});
+refusedCase('a publisher with a different inode is not the selected publisher',f=>{f.options.publisherRef={...f.options.publisherRef,ino:f.options.publisherRef.ino+1};},/^Current publisher is not selected$/);
+for(const bad of ['16777230',null,-1])refusedCase(`a selected publisher whose saved device is ${JSON.stringify(bad)} is refused`,f=>{
+  f.profile.publisher_ref={...f.profile.publisher_ref,dev:bad};f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();},/^Current publisher is not selected$/);
 checkCase('a reader failure that names a path is never named in the withheld reason',f=>{
   assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
   fs.unlinkSync(join(f.attempt,'outcome.json'));let err;try{f.read();}catch(e){err=e;}

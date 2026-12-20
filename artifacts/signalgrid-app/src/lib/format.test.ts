@@ -1,6 +1,6 @@
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { formatCount, formatDate, formatTimeAgo } from "./format.ts";
+import { formatCount, formatDate, formatLatency, formatTimeAgo } from "./format.ts";
 
 // Pins the current behaviour of formatDate and formatTimeAgo (work items 98, 102, 106 and #2190).
 // The expected formatDate strings are UTC wall-clock renderings, and format.ts renders in the
@@ -98,5 +98,21 @@ describe("formatCount", () => {
 
   test("a finite number renders as its toLocaleString()", () => {
     assert.equal(formatCount(1234), (1234).toLocaleString());
+  });
+});
+
+describe("formatLatency", () => {
+  for (const input of [undefined, null, NaN, Infinity, "12"]) {
+    test(`returns "-" for ${label(input)}`, () => {
+      assert.equal(formatLatency(input), "-");
+    });
+  }
+
+  test("a real zero renders as 0ms", () => {
+    assert.equal(formatLatency(0), "0ms");
+  });
+
+  test("a finite latency rounds to the nearest millisecond", () => {
+    assert.equal(formatLatency(41.6), "42ms");
   });
 });

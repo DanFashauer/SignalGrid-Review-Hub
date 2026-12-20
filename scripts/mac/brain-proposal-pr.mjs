@@ -1662,6 +1662,14 @@ checkCase('a saved clearance reference recorded before a restart (only st_dev di
   put({...ref,dev:ref.dev+4});assert.deepEqual(f.read().value.request,f.request);
   for(const bad of [{...ref,ino:ref.ino+1},{...ref,dev:String(ref.dev)},{...ref,dev:-1},(({dev,...rest})=>rest)(ref)]){
     put(bad);assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Private review identity changed$/);return true;});}});
+const savedOutcome=(f,change)=>{const p=join(f.attempt,'outcome.json'),o=JSON.parse(fs.readFileSync(p,'utf8'));f.write(p,{...o,clearance_ref:{...o.clearance_ref,...change(o.clearance_ref)}},0o600);};
+const savedEvidence=(f,change)=>{const e=f.packet.content.source_review;e.evidence_ref={...e.evidence_ref,...change(e.evidence_ref)};f.save();};
+const savedHost=(f,change)=>{const v=f.invocations.source_review;f.write(join(f.attempt,'source_review','native','execution','invocation.json'),{...v,inherited_host:{...v.inherited_host,...change({dev:v.inherited_host.device,ino:v.inherited_host.inode})}},0o600);};
+for(const [label,mutate,dev,ino,expected] of [['clearance reference',savedOutcome,'dev','ino',/^Private review identity changed$/],['evidence reference',savedEvidence,'dev','ino',/^Private review identity changed$/],['inherited host',savedHost,'device','inode',/^Actual Native execution is incomplete or changed$/]]){
+  checkCase(`a saved ${label} from before a restart (only st_dev differs) is still accepted`,f=>{mutate(f,r=>({[dev]:r.dev+4}));assert.deepEqual(f.read().value.request,f.request);});
+  refusedCase(`a saved ${label} with a different inode is refused`,f=>mutate(f,r=>({[dev]:r.dev+4,[ino]:r.ino+1})),expected);
+  for(const bad of ['16777230',null,-1])refusedCase(`a saved ${label} whose device is ${JSON.stringify(bad)} is refused`,f=>mutate(f,()=>({[dev]:bad})),expected);
+}
 checkCase('a reader failure that names a path is never named in the withheld reason',f=>{
   assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
   fs.unlinkSync(join(f.attempt,'outcome.json'));let err;try{f.read();}catch(e){err=e;}

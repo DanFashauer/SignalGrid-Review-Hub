@@ -726,10 +726,12 @@ function approvedRuntimeCopy(pin,actual) {
 }
 // The Claude stand-in runs only as a recorded substitute for the Codex reviewer. Its executable is the owner's own
 // installed Claude Code version file; like the Codex CLI it is never run here, only identified.
+// Claude Code up to 2.1.350 installs versions/<x.y.z>; later versions install an app bundle under versions/bundles/.
+const STAND_IN_VERSION_PATH=/^(?:\d+\.\d+\.\d+|bundles\/\d+\.\d+\.\d+@[0-9a-f]{12}\.[0-9a-f]{8}\/claude\.app\/Contents\/MacOS\/claude)$/;
 function standInExecutable(path,home) {
   try {
     const real=realpathSync(path),st=lstatSync(real),root=join(home,'.local','share','claude','versions')+sep;
-    return real.startsWith(root)&&/^\d+\.\d+\.\d+$/.test(real.slice(root.length))&&st.isFile()&&st.uid===process.getuid()&&
+    return real.startsWith(root)&&STAND_IN_VERSION_PATH.test(real.slice(root.length))&&st.isFile()&&st.uid===process.getuid()&&
       st.nlink===1&&(st.mode&0o022)===0;
   } catch { return false; }
 }
@@ -1549,6 +1551,17 @@ refusedCase('a stand-in run with tools enabled is refused',f=>{
 refusedCase('a stand-in executable outside the installed version directory is refused',f=>{
   const other=f.write(join(f.home,'claude'),'elsewhere',0o500);f.invocations.source_review.argv[0]=other.path;reinvoke(f,'source_review');
 },/^Selected stand-in executable differs$/,'claude');
+const standInAt=(f,...parts)=>{const at=join(f.home,'.local','share','claude','versions',...parts);fs.mkdirSync(dirname(at),{recursive:true,mode:0o700});const exe=f.write(at,'synthetic stand-in CLI; never executed',0o500);
+  for(const kind of ['source_review','artifact_review']){f.invocations[kind].argv[0]=exe.path;reinvoke(f,kind);}};
+const BUNDLE='9.9.9@0123456789ab.cdef0123';
+checkCase('a stand-in executable in the app-bundle layout (Claude Code 2.1.351 and later) is accepted',f=>{
+  standInAt(f,'bundles',BUNDLE,'claude.app','Contents','MacOS','claude');assert.deepEqual(f.read().value.request,f.request);},'claude');
+for(const [label,parts] of [['a wrong file name',['bundles',BUNDLE,'claude.app','Contents','MacOS','claude-helper']],
+    ['a wrong bundle folder name',['bundles','9.9.9','claude.app','Contents','MacOS','claude']],
+    ['a wrong top folder',['bundle',BUNDLE,'claude.app','Contents','MacOS','claude']],
+    ['an extra path part',['bundles',BUNDLE,'claude.app','Contents','MacOS','claude','claude']],
+    ['a version file in a subfolder',['other','9.9.8']]])
+  refusedCase(`a stand-in executable with ${label} is refused`,f=>standInAt(f,...parts),/^Selected stand-in executable differs$/,'claude');
 refusedCase('a stand-in system prompt that is not the admitted framing is refused',f=>{
   const argv=f.invocations.source_review.argv;argv[argv.indexOf('--system-prompt')+1]='Other instructions'+WRAPPER.trimEnd();reinvoke(f,'source_review');
 },/^Stand-in input framing differs$/,'claude');

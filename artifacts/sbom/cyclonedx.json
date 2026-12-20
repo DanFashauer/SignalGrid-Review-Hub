@@ -13520,9 +13520,9 @@
     {
       "type": "library",
       "name": "cross-spawn",
-      "version": "7.0.6",
-      "bom-ref": "pkg:npm/cross-spawn@7.0.6",
-      "purl": "pkg:npm/cross-spawn@7.0.6",
+      "version": "7.1.1",
+      "bom-ref": "pkg:npm/cross-spawn@7.1.1",
+      "purl": "pkg:npm/cross-spawn@7.1.1",
       "licenses": [
         {
           "license": {

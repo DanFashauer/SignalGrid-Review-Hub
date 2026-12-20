@@ -159,6 +159,8 @@ overrides:
   qs: ">=6.15.2"
   body-parser: ">=2.3.0"
   proxy-addr: "2.0.8"
+  # The image vulnerability gate found fixable advisories in cross-spawn 7.0.6.
+  "cross-spawn@7": "7.1.1"
 
 # @hookform/resolvers 3.x imports `zod` without declaring it, so pnpm resolved it through
 # the hidden hoist (node_modules/.pnpm/node_modules/zod), whose pick between zod 3 and 4 is

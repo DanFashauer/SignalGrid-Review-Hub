@@ -66,3 +66,169 @@ assert not dw.split_parts_ok([good, three], ok, par)     # a part over the file 
 assert not dw.split_parts_ok([good, internal], ok, par)  # internal wording fails the public-safe lint
 assert not dw.split_parts_ok([good, other], ok, par)     # a part outside the parent's declared files
 print('splitter checks: 5/5')
+
+# #410: exercise the real dashboard/blocker functions with disposable state only.
+import datetime, json, unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+
+class MergeActivityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = pathlib.Path(self.tmp.name)
+        self.q = root / 'q'; self.q.mkdir()
+        (root / 'p' / 'held').mkdir(parents=True)
+        (root / 'Public/Projects/SignalGrid/second-tools').mkdir(parents=True)
+        (root / 'SignalGrid-Local-AI/SignalGrid/Generated').mkdir(parents=True)
+        (root / 'status-issue-id').write_text('190')
+        self.log('2026-12-16T20:25:53Z !8 abc merged: 8 MERGED def class=autonomous')
+        self.remote = [self.mr(9, '2026-12-16T22:59:14.000Z')]
+        self.reads = []
+        self.sent = []
+        dw._MERGE_SNAPSHOT = None
+        fixed = datetime.datetime(2026, 12, 16, 23, 30, tzinfo=datetime.timezone.utc)
+
+        class Clock(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed if tz else fixed.replace(tzinfo=None)
+
+        mocks = [patch.object(datetime, 'datetime', Clock),
+                 patch.multiple(dw, HOME=root, CO=root / 'company', Q=self.q, PENDING=root / 'p',
+                                HB_DIR=root / 'heartbeats', LIVE_STATUS=root / 'live-status.json',
+                                STATUS_IID=root / 'status-issue-id', ISSUES_SEEN=[]),
+                 patch.object(dw, 'get', side_effect=self.get),
+                 patch.object(dw, 'send', side_effect=lambda t, m, p, d: self.sent.append(d)),
+                 patch.object(dw, 'token', return_value='fixture'),
+                 patch.object(dw, 'brain_db', side_effect=OSError('fixture has no DB')),
+                 patch.object(dw, 'harness_sessions', return_value={}),
+                 patch.object(dw, 'local_brain', return_value=None),
+                 patch.object(dw, 'local_brain_view', return_value=('fixture', [])),
+                 patch.object(dw, 'activity_sources', return_value=[]),
+                 patch.object(dw.subprocess, 'run', return_value=SimpleNamespace(returncode=0)),
+                 patch('shutil.disk_usage', return_value=SimpleNamespace(free=100 * 2**30))]
+        for mock in mocks:
+            mock.start(); self.addCleanup(mock.stop)
+
+    @staticmethod
+    def mr(iid, at):
+        return {'iid': iid, 'state': 'merged', 'target_branch': 'SignalGrid_Alpha', 'merged_at': at}
+
+    def log(self, text):
+        (self.q / 'merge-tick.log').write_text(text + '\n')
+
+    def get(self, t, path):
+        if 'state=merged' not in path:
+            return []
+        self.reads.append(path)
+        if isinstance(self.remote, Exception):
+            raise self.remote
+        return self.remote
+
+    def live_row(self):
+        dw.live_status('fixture', [], 'fixture')
+        self.assertEqual(dw.LIVE_STATUS.parent, pathlib.Path(self.tmp.name))
+        self.assertEqual(json.loads(dw.LIVE_STATUS.read_text())['at'], 'fixture')
+        return self.sent[-1]['description']
+
+    def test_live_status_uses_gitlab_merge(self):
+        self.assertIn('last merge 2026-12-16T22:59:14Z', self.live_row())
+
+    def test_recent_gitlab_merge_prevents_false_no_merges_blocker(self):
+        (self.q / ('9-' + 'a' * 40 + '.md')).write_text('fixture')
+        self.assertNotIn('no merges', dict(dw.blockers('fixture', {}, [])))
+
+    def test_unreadable_gitlab_marks_local_fallback(self):
+        self.remote = OSError('fixture offline')
+        self.assertIn('last merge 2026-12-16T20:25:53Z (local log only)', self.live_row())
+
+    def test_all_four_views_share_one_read_and_deduplicate_by_iid(self):
+        self.remote += [self.mr(8, '2026-12-16T20:25:50Z'), self.mr(10, '2026-12-16T22:59:14Z')]
+        dw.blockers('fixture', {}, [])
+        self.assertIn('**Merged, last 24 h:** 3 (1 brain/autonomous, 2 class unknown)', dw.commander_summary())
+        self.assertIn('3 merged in 24 h', dw.ops_visual())
+        self.assertIn('last merge 2026-12-16T22:59:14Z', self.live_row())
+        self.assertEqual(len(self.reads), 1)
+        self.assertIn('target_branch=SignalGrid_Alpha', self.reads[0])
+        self.assertIn('updated_after=', self.reads[0])
+
+    def test_log_newer_than_gitlab_is_preserved(self):
+        self.remote = [self.mr(8, '2026-12-16T19:00:00Z')]
+        self.assertIn('last merge 2026-12-16T20:25:53Z', self.live_row())
+
+    def test_old_merges_updated_recently_are_not_counted(self):
+        self.remote = [self.mr(9, '2026-12-14T22:59:14Z')]
+        self.assertIn('**Merged, last 24 h:** 1 (1 brain/autonomous)', dw.commander_summary())
+
+    def test_offsets_are_normalized_before_comparison(self):
+        self.remote = [self.mr(9, '2026-12-16T18:59:14-04:00')]
+        self.assertIn('last merge 2026-12-16T22:59:14Z', self.live_row())
+
+    def test_full_page_is_incomplete_and_not_retried_by_other_views(self):
+        self.remote *= 100
+        self.assertIn('(local log only)', self.live_row())
+        self.assertIn('**Merged, last 24 h:** 1 (1 brain/autonomous) (local log only)', dw.commander_summary())
+        self.assertIn('1 merged in 24 h (local log only)', dw.ops_visual())
+        self.assertEqual(len(self.reads), 1)
+
+    def test_malformed_reply_discards_partial_remote_evidence(self):
+        for reply in ({}, [self.mr(9, None)], [self.mr(9, '2026-12-16T22:59:14')],
+                      [self.mr(9, '2026-12-16T22:59:14Z'), {'iid': 10}]):
+            with self.subTest(reply=reply):
+                dw._MERGE_SNAPSHOT = None
+                self.remote = reply
+                self.assertIn('last merge 2026-12-16T20:25:53Z (local log only)', self.live_row())
+
+    def test_no_merges_blocker_discloses_fallback(self):
+        self.remote = OSError('fixture offline')
+        self.log('2026-12-16T19:00:00Z !8 abc merged: 8 MERGED def')
+        (self.q / ('9-' + 'a' * 40 + '.md')).write_text('fixture')
+        self.assertIn('(local log only)', dict(dw.blockers('fixture', {}, []))['no merges'])
+
+    def test_gitlab_works_without_local_log(self):
+        (self.q / 'merge-tick.log').unlink()
+        self.assertIn('last merge 2026-12-16T22:59:14Z', self.live_row())
+
+    def test_older_latest_merge_survives_missing_or_empty_log(self):
+        self.remote = [self.mr(9, '2026-12-15T20:25:53Z')]
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                dw._MERGE_SNAPSHOT = None
+                self.log('')
+                if missing:
+                    (self.q / 'merge-tick.log').unlink()
+                self.assertIn('last merge 2026-12-15T20:25:53Z', self.live_row())
+                self.assertNotIn('updated_after=', self.reads[-1])
+                self.assertIn('**Merged, last 24 h:** 0', dw.commander_summary())
+
+    def test_older_remote_merge_without_log_keeps_inactivity_visible(self):
+        (self.q / 'merge-tick.log').unlink()
+        self.remote = [self.mr(9, '2026-12-15T20:25:53Z')]
+        (self.q / ('9-' + 'a' * 40 + '.md')).write_text('fixture')
+        self.assertIn('no merges', dict(dw.blockers('fixture', {}, [])))
+        self.assertIn('last merge 2026-12-15T20:25:53Z', self.live_row())
+        self.assertEqual(len(self.reads), 1)
+
+    def test_stale_log_extends_read_window_without_inflating_daily_count(self):
+        self.log('2026-12-10T20:25:53Z !8 abc merged: 8 MERGED def')
+        self.remote = [self.mr(9, '2026-12-15T22:59:14Z')]
+        self.assertIn('last merge 2026-12-15T22:59:14Z', self.live_row())
+        self.assertIn('updated_after=2026-12-10T20%3A25%3A53Z', self.reads[0])
+        self.assertIn('**Merged, last 24 h:** 0', dw.commander_summary())
+
+    def test_stale_log_full_page_still_counts_complete_daily_window(self):
+        self.log('2026-12-10T20:25:53Z !8 abc merged: 8 MERGED def')
+        self.remote += [self.mr(i, '2026-12-14T22:59:14Z') for i in range(10, 109)]
+        self.assertIn('last merge 2026-12-16T22:59:14Z', self.live_row())
+        summary = dw.commander_summary()
+        self.assertIn('**Merged, last 24 h:** 1 (0 brain/autonomous, 1 class unknown)', summary)
+        self.assertNotIn('(local log only)', summary)
+        self.assertEqual(len(self.reads), 1)
+        self.assertIn('order_by=merged_at', self.reads[0])
+        self.assertIn('sort=desc', self.reads[0])
+
+
+if __name__ == '__main__':
+    unittest.main()

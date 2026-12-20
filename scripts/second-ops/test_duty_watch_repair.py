@@ -206,6 +206,7 @@ with patch.object(dw.subprocess, 'run', return_value=Mock(returncode=0)), \
 # excludes other writers, including callbacks in the current scan slot.
 from contextlib import ExitStack, redirect_stdout
 import fcntl
+import http.client
 
 class _FixedClock(_dt.datetime):
     @classmethod
@@ -230,7 +231,7 @@ with tempfile.TemporaryDirectory() as d:
 
     def fixture_blockers(t, mrs, issues, pending):
         return [('brain slot stuck fixture', 'Urgent fixture')] + [
-            ('review pending ' + iid, 'Review !' + iid) for iid in pending]
+            ('mr unreviewed ' + iid + ' ' + _sha, 'Review !' + iid) for iid in pending]
 
     with ExitStack() as stack:
         for name, value in {'BLOCKERS': path, 'Q': root / 'q', 'PENDING': root / 'pending', 'CO': root,
@@ -261,14 +262,47 @@ with tempfile.TemporaryDirectory() as d:
         assert not list(root.glob('.blockers-*'))
         fetch.assert_called_once_with('fixture', ('900',))
         older = {**mr, 'sha': 'b' * 40}
-        assert dw.publish_live_blockers('fixture', {'900': older}, [], 19) == []
+        assert dw.publish_live_blockers('fixture', {'900': older}, [], 19) == ['STILL: Urgent fixture']
         assert path.read_bytes() == first
         with path.with_name('duty-watch-blockers.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            assert dw.publish_live_blockers('fixture', {'900': mr}, [], 21) == []
+            assert dw.publish_live_blockers('fixture', {'900': mr}, [], 21) == ['STILL: Urgent fixture']
         assert path.read_bytes() == first
         assert dw.publish_live_blockers('fixture', {'900': mr}, [], 21) == ['STILL: Urgent fixture']
         assert json.loads(path.read_text())['unreviewed_ci'] == {'900': [_sha, _stamp]}
         assert [args[1:3] for args, _ in calls.call_args_list].count(('POST', '/issues/167/notes')) == 1
         fetch.assert_called_once()
+        # Transient merge checks and board comments must not re-announce the same head.
+        transient = {**mr, 'detailed_merge_status': 'checking'}
+        dw.publish_live_blockers('fixture', {'900': transient}, [], 22)
+        assert json.loads(path.read_text())['unreviewed_ci'] == {'900': [_sha, _stamp]}
+        dw.publish_live_blockers('fixture', {'900': mr}, [], 23)
+        commented = {**mr, 'updated_at': _now.isoformat()}
+        dw.publish_live_blockers('fixture', {'900': commented}, [], 24)
+        assert any('Review !900' in text for text in dw.publish_live_blockers('fixture', {'900': mr}, [], 25)) is False
+        assert [args[1:3] for args, _ in calls.call_args_list].count(('POST', '/issues/167/notes')) == 1
+        assert json.loads(path.read_text())['unreviewed_ci'] == {'900': [_sha, _stamp]}
+        # Publication failure keeps the pending announcement, but not another CI read.
+        path.unlink()
+        fetch.reset_mock()
+        for operation in ('PUT', 'POST'):
+            calls.reset_mock()
+            def rejected(t, method, endpoint, body):
+                if method == operation:
+                    raise OSError('fixture: board unavailable')
+            with patch.object(dw, 'send', side_effect=rejected):
+                try:
+                    dw.publish_live_blockers('fixture', {'900': mr}, [], 30)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError('publication failure was hidden')
+            result = dw.publish_live_blockers('fixture', {'900': mr}, [], 31)
+            assert 'BLOCKER: Review !900' in result, result
+            assert [args[1:3] for args, _ in calls.call_args_list].count(('POST', '/issues/167/notes')) == 1
+            path.unlink()
+        # Interrupted HTTP bodies are unavailable evidence, never a crashed watch.
+        with patch.object(dw.urllib.request, 'urlopen', side_effect=http.client.IncompleteRead(b'fixture', 1)):
+            assert dw.unreviewed_green(_mrs, _now, state=_state,
+                read_pipelines=lambda ids: dw.review_pipelines('fixture', ids)) == {}
 print('unreviewed green MRs: same-head, batch limit, retention, transport and tick concurrency passed')

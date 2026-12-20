@@ -27,7 +27,7 @@
 // Publication screening is separate from full final-head validation and landing.
 // --publish uses ordinary Git hooks/network and the existing authenticated gh.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { accessSync, copyFileSync, existsSync, symlinkSync, linkSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync, chmodSync, fchmodSync, mkdirSync, lstatSync, readdirSync, openSync, closeSync, fstatSync, fsyncSync, constants, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
@@ -182,16 +182,26 @@ function gitOk(dir, args, env) {
   return r.out;
 }
 
+// The live brain shares this DB. An exclusive lock should only delay these
+// read-only queries for a bounded time. The connection-local PRAGMA also
+// works on Node 22 releases without the DatabaseSync timeout option.
+const READ_DB_BUSY_MS = 5000;
+const READ_DB_BUSY_PRAGMA = `PRAGMA busy_timeout = ${READ_DB_BUSY_MS}`;
+const READ_DB_CLI_ARGS = ["-batch", "-init", "/dev/null", "-readonly", "-json", "-cmd", `.timeout ${READ_DB_BUSY_MS}`];
+
 async function readJob(db, id) {
   if (!existsSync(db)) refuse(`brain DB not found: ${db}`);
   const sql = "SELECT * FROM autonomy_jobs WHERE id = ?";
   if (isBuiltin("node:sqlite")) {
     const { DatabaseSync } = await import("node:sqlite");
     const d = new DatabaseSync(db, { readOnly: true });
-    try { return d.prepare(sql).get(id) ?? null; } finally { d.close(); }
+    try {
+      d.exec(READ_DB_BUSY_PRAGMA);
+      return d.prepare(sql).get(id) ?? null;
+    } finally { d.close(); }
   }
   // ponytail: CLI fallback only for a Node without node:sqlite; id is already [A-Za-z0-9_-].
-  const r = spawnSync("/usr/bin/sqlite3", ["-readonly", "-json", `file:${db}?mode=ro`, sql.replace("?", `'${id}'`)], { encoding: "utf8" });
+  const r = spawnSync("/usr/bin/sqlite3", [...READ_DB_CLI_ARGS, `file:${db}?mode=ro`, sql.replace("?", `'${id}'`)], { encoding: "utf8" });
   if (r.status !== 0) refuse(`sqlite3 could not read ${db}: ${r.stderr.trim()}`);
   return JSON.parse(r.stdout || "[]")[0] ?? null;
 }
@@ -212,9 +222,12 @@ async function reviewRows(db) {
   if (isBuiltin("node:sqlite")) {
     const { DatabaseSync } = await import("node:sqlite");
     const d = new DatabaseSync(db, { readOnly: true });
-    try { return d.prepare(sql).all(); } finally { d.close(); }
+    try {
+      d.exec(READ_DB_BUSY_PRAGMA);
+      return d.prepare(sql).all();
+    } finally { d.close(); }
   }
-  const r = spawnSync("/usr/bin/sqlite3", ["-readonly", "-json", `file:${db}?mode=ro`, sql], { encoding: "utf8" });
+  const r = spawnSync("/usr/bin/sqlite3", [...READ_DB_CLI_ARGS, `file:${db}?mode=ro`, sql], { encoding: "utf8" });
   if (r.status !== 0) refuse(`sqlite3 could not read ${db}: ${r.stderr.trim()}`);
   return JSON.parse(r.stdout || "[]");
 }
@@ -667,7 +680,7 @@ function selected(ref) {
   const shape=fileShape;
   try {
     const s=fstatSync(fd),exact=Number.isSafeInteger(ref.bytes)&&ref.bytes===s.size;
-    const sizeOK=s.size<=100*1024*1024||((s.mode&0o111)!==0&&exact&&s.size<=256*1024*1024);
+    const sizeOK=s.size<=100*1024*1024||((s.mode&0o111)!==0&&exact&&s.size<=512*1024*1024);
     need(s.isFile()&&s.nlink===1&&s.uid===ref.uid&&(s.mode&0o777)===ref.mode&&!(s.mode&0o022)&&
          sizeOK&&(ref.bytes===undefined||exact),'Selected contained source custody differs');
     const hash=createHash('sha256'),buffer=Buffer.alloc(1024*1024);let total=0,n;
@@ -1438,9 +1451,30 @@ function privateToolRef(f) {
   fs.copyFileSync(process.execPath,path,fs.constants.COPYFILE_EXCL);fs.chmodSync(path,0o500);
   return actualToolRef(path);
 }
+function sparseToolRef(f, sizeMiB, mode = 0o500) {
+  const path = join(f.home, 'large-tool');
+  const fd = fs.openSync(path, 'wx', mode);
+  try { fs.ftruncateSync(fd, sizeMiB * 1024 * 1024); } finally { fs.closeSync(fd); }
+  return actualToolRef(path);
+}
 checkCase('the actual pinned Node executable qualifies without a whole-binary buffer',f=>{
   selectTool(f,privateToolRef(f));assert.deepEqual(f.read().value.request,f.request);
 });
+checkCase('an exactly pinned executable over 256 MiB qualifies', f => {
+  selectTool(f, sparseToolRef(f, 257));
+  assert.deepEqual(f.read().value.request, f.request);
+});
+refusedCase('an executable over 256 MiB without a size pin is refused', f => {
+  const ref = sparseToolRef(f, 257);
+  delete ref.bytes;
+  selectTool(f, ref);
+}, /^Selected contained source custody differs$/);
+refusedCase('an exactly pinned executable over 512 MiB is refused', f => {
+  selectTool(f, sparseToolRef(f, 513));
+}, /^Selected contained source custody differs$/);
+refusedCase('an exactly pinned non-executable over 100 MiB is refused', f => {
+  selectTool(f, sparseToolRef(f, 101, 0o400));
+}, /^Selected contained source custody differs$/);
 refusedCase('a selected executable with the wrong exact size is refused',f=>{
   const ref=privateToolRef(f);selectTool(f,ref);assert.deepEqual(f.read().value.request,f.request);
   f.profile.source_refs.pop();selectTool(f,{...ref,bytes:ref.bytes-1});
@@ -1730,6 +1764,55 @@ checkCase('a runtime copy under a symlinked version directory is refused',f=>{
 
 }
 
+async function selfTestBusyReads(check, root) {
+  if (!isBuiltin("node:sqlite")) return;
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = join(root, "busy.sqlite3");
+  const seed = new DatabaseSync(db);
+  try {
+    seed.exec(`
+      PRAGMA journal_mode = DELETE;
+      CREATE TABLE autonomy_jobs (id TEXT, created_at TEXT, updated_at TEXT,
+        cancel_requested INT, worktree TEXT, kind TEXT, status TEXT, repo TEXT);
+      INSERT INTO autonomy_jobs (id, worktree, kind, status, repo)
+        VALUES ('held', 'scratch', 'build', 'review', 'SignalGrid-Review-Hub');
+    `);
+  } finally { seed.close(); }
+
+  const holdLock = `
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1]);
+    db.exec("BEGIN EXCLUSIVE");
+    process.stdin.once("data", () => setTimeout(() => db.close(), 750));
+    process.stdout.write("1");
+  `;
+  const reads = [
+    ["job lookup", async () => (await readJob(db, "held"))?.id === "held"],
+    ["review list", async () => {
+      const rows = await reviewRows(db);
+      return rows.length === 1 && rows[0].id === "held";
+    }],
+  ];
+  for (const [label, read] of reads) {
+    const holder = spawn(process.execPath, ["-e", holdLock, db], {
+      stdio: ["pipe", "pipe", "inherit"], timeout: 10000, killSignal: "SIGKILL",
+    });
+    const stopped = new Promise((resolve) => holder.once("close", resolve));
+    try {
+      await new Promise((resolve, reject) => {
+        holder.once("error", reject);
+        holder.once("exit", () => reject(new Error("SQLite lock holder exited before acquiring the lock")));
+        holder.stdout.once("data", resolve);
+      });
+      holder.stdin.end("read");
+      check(`SQLite ${label} waits out a brief exclusive lock`, await read().catch(() => false));
+    } finally {
+      holder.kill();
+      await stopped;
+    }
+  }
+}
+
 async function selfTest() {
   scrubProcessGitEnv();
   const root = realpathSync(mkdtempSync(join(tmpdir(), "brain-pr-st-")));
@@ -1747,6 +1830,7 @@ async function selfTest() {
   };
   try {
     await selfTestContainedReader(check);
+    await selfTestBusyReads(check, root);
     // Portable boundary fixture only: it runs a separate synthetic executable,
     // with the real export/argv/config transport. Upstream compatibility has its
     // own actual pinned-binary qualification; this never claims that proof.

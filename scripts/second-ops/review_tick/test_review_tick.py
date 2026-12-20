@@ -232,7 +232,7 @@ class BrainDb(unittest.TestCase):
         w.execute('pragma wal_checkpoint(truncate)')
         w.execute("insert into autonomy_jobs values ('j1','build','T','failed','boom',2)"); w.commit()
         self.assertGreater(pathlib.Path(d, 'a.sqlite3-wal').stat().st_size, 0)
-        with mock.patch.object(rt, 'DB', f'file:{d}/a.sqlite3?mode=rw'):
+        with mock.patch.object(rt, 'DB', f'file:{d}/a.sqlite3?' + rt.DB.split('?', 1)[1]):
             self.assertEqual(rt.failed_build('T'), ('j1', 'boom'))
             self.assertEqual(rt.failed_since(1), ('j1', 'boom'))
             with self.assertRaises(sqlite3.OperationalError):
@@ -240,7 +240,7 @@ class BrainDb(unittest.TestCase):
 
     def test_missing_db_reads_none_and_is_not_created(self):
         d = tempfile.mkdtemp()
-        with mock.patch.object(rt, 'DB', f'file:{d}/a.sqlite3?mode=rw'):
+        with mock.patch.object(rt, 'DB', f'file:{d}/a.sqlite3?' + rt.DB.split('?', 1)[1]):
             self.assertIsNone(rt.failed_build('T'))
         self.assertFalse(pathlib.Path(d, 'a.sqlite3').exists())
 

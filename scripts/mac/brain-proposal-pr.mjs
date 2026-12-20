@@ -1655,6 +1655,13 @@ checkCase('a controller host whose inode differs, or whose device is not a numbe
   for(const host of [{...original,ino:original.ino+1},{...original,dev:String(original.dev)},{...original,dev:null},{...original,dev:-1}]){
     f.profile.host=host;f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();
     assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Canonical host identity differs$/);return true;});}});
+checkCase('a saved clearance reference recorded before a restart (only st_dev differs) is accepted; a different inode or a malformed device is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  const path=join(f.attempt,'outcome.json'),outcome=JSON.parse(fs.readFileSync(path,'utf8')),ref=outcome.clearance_ref;
+  const put=(clearance_ref)=>{fs.chmodSync(path,0o600);f.write(path,{...outcome,clearance_ref},0o600);};
+  put({...ref,dev:ref.dev+4});assert.deepEqual(f.read().value.request,f.request);
+  for(const bad of [{...ref,ino:ref.ino+1},{...ref,dev:String(ref.dev)},{...ref,dev:-1},(({dev,...rest})=>rest)(ref)]){
+    put(bad);assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Private review identity changed$/);return true;});}});
 checkCase('a reader failure that names a path is never named in the withheld reason',f=>{
   assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
   fs.unlinkSync(join(f.attempt,'outcome.json'));let err;try{f.read();}catch(e){err=e;}

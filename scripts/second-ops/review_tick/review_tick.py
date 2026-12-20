@@ -34,7 +34,7 @@ STATE = COMPANY / 'review-tick' / 'state.json'
 LOG = COMPANY / 'review-tick' / 'review-tick.log'
 REPO = '/Users/danfashauer/Public/Projects/SignalGrid/SignalGrid-Review-Hub'  # object store only (fetch)
 MAINLINE = COMPANY / 'review-tick' / 'mainline'  # own detached worktree, moved to origin/SignalGrid_Alpha each tick
-DB = 'file:/Users/danfashauer/SignalGrid-Local-AI/brain-state/autonomy.sqlite3?mode=ro&immutable=1'
+DB = 'file:/Users/danfashauer/SignalGrid-Local-AI/brain-state/autonomy.sqlite3?mode=rw'
 API = 'https://gitlab.com/api/v4/projects/89699548'
 CLAUDE = '/Users/danfashauer/.local/bin/claude'
 MAX_DIFF = 40_000
@@ -117,6 +117,14 @@ def pick_by_paths(issues, paths):
     return hits[0] if len(hits) == 1 else None
 
 
+def brain_db():
+    """WAL database: an immutable open hides rows not yet checkpointed (L83). mode=rw never creates a missing file."""
+    import sqlite3
+    db = sqlite3.connect(DB, uri=True, timeout=3)
+    db.execute('pragma query_only=1')
+    return db
+
+
 def job_issue(call, branch, paths=()):
     """The open issue the brain job was built from: job id from the branch, job title from the brain's database.
     The brain may retitle a job (!97: #137 built as 'Add regression tests for cn helper function'), so when the
@@ -124,9 +132,8 @@ def job_issue(call, branch, paths=()):
     m = re.fullmatch(r'brain/job-([0-9a-f]{16})', branch or '')
     if not m:
         return None
-    import sqlite3
     try:
-        row = sqlite3.connect(DB, uri=True).execute('select title from autonomy_jobs where id=?', (m.group(1),)).fetchone()
+        row = brain_db().execute('select title from autonomy_jobs where id=?', (m.group(1),)).fetchone()
     except Exception:
         return None
     if not row:
@@ -195,9 +202,8 @@ def swift_check(iid, sha):
 def failed_build(title):
     """(job id, error) when the newest brain build with exactly this title failed; else None (also if unreadable).
     A running or in-review build is not failed, so it never unblocks the queue early."""
-    import sqlite3
     try:
-        row = sqlite3.connect(DB, uri=True).execute(
+        row = brain_db().execute(
             "select id, error, status from autonomy_jobs where kind='build' and title=? order by created_at desc limit 1",
             (title,)).fetchone()
     except Exception:
@@ -253,9 +259,8 @@ def brain_weak_at(area, ledger=None):
 def failed_since(ready_at):
     """(job id, error) for the newest brain build created after ready_at when it failed. The brain builds one ready
     issue at a time and rewords titles, so this catches failures the exact-title match misses."""
-    import sqlite3
     try:
-        row = sqlite3.connect(DB, uri=True).execute(
+        row = brain_db().execute(
             "select id, error, status from autonomy_jobs where kind='build' and created_at>? order by created_at desc limit 1",
             (ready_at,)).fetchone()
     except Exception:

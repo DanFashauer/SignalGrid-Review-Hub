@@ -1,5 +1,6 @@
 """python3 test_review_tick.py — the review tick's no-model gates and verdict parsing."""
-import sys, unittest
+import sqlite3, sys, unittest
+from unittest import mock
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_tick as rt
@@ -219,6 +220,29 @@ class Capability(unittest.TestCase):
         self.assertTrue(rt.brain_weak_at('native/ios', {'native/ios': {'failed': 2, 'landed': 0}}))
         self.assertFalse(rt.brain_weak_at('native/ios', {'native/ios': {'failed': 3, 'landed': 1}}))
         self.assertFalse(rt.brain_weak_at('x', {}))
+
+
+class BrainDb(unittest.TestCase):
+    def test_reads_the_wal_and_refuses_writes(self):
+        d = tempfile.mkdtemp()
+        w = sqlite3.connect(d + '/a.sqlite3')
+        self.addCleanup(w.close)  # stays open: closing would checkpoint the WAL and hide the bug
+        w.execute('pragma journal_mode=wal'); w.execute('pragma wal_autocheckpoint=0')
+        w.execute('create table autonomy_jobs (id, kind, title, status, error, created_at)'); w.commit()
+        w.execute('pragma wal_checkpoint(truncate)')
+        w.execute("insert into autonomy_jobs values ('j1','build','T','failed','boom',2)"); w.commit()
+        self.assertGreater(pathlib.Path(d, 'a.sqlite3-wal').stat().st_size, 0)
+        with mock.patch.object(rt, 'DB', f'file:{d}/a.sqlite3?mode=rw'):
+            self.assertEqual(rt.failed_build('T'), ('j1', 'boom'))
+            self.assertEqual(rt.failed_since(1), ('j1', 'boom'))
+            with self.assertRaises(sqlite3.OperationalError):
+                rt.brain_db().execute('delete from autonomy_jobs')
+
+    def test_missing_db_reads_none_and_is_not_created(self):
+        d = tempfile.mkdtemp()
+        with mock.patch.object(rt, 'DB', f'file:{d}/a.sqlite3?mode=rw'):
+            self.assertIsNone(rt.failed_build('T'))
+        self.assertFalse(pathlib.Path(d, 'a.sqlite3').exists())
 
 
 if __name__ == '__main__':

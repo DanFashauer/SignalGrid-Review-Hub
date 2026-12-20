@@ -2,6 +2,7 @@ import React from "react";
 import { useGetDashboardMetrics, useGetDecisionSeries, useListDecisions, useListLatestSignals } from "@workspace/api-client-react";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { outcomeTone } from "../lib/outcome-tone";
+import { formatCount } from "../lib/count";
 import { LiveRegion } from "@/components/LiveRegion";
 import { usePrefersReducedMotion } from "@/hooks/use-reduced-motion";
 
@@ -20,7 +21,7 @@ export default function DashboardPage() {
   const shellMetrics = useGetDashboardMetrics({ window: "1h" });
 
   const METRICS = [
-    { label: "TOTAL DECISIONS", value: metrics?.totalDecisions.toLocaleString() ?? "–" },
+    { label: "TOTAL DECISIONS", value: formatCount(metrics?.totalDecisions) },
     { label: "ALLOW RATE", value: metrics ? `${(metrics.allowRate * 100).toFixed(1)}%` : "–", color: "text-green-400" },
     { label: "DENY / RESTRICT", value: metrics ? `${(metrics.restrictDenyRate * 100).toFixed(1)}%` : "–", color: "text-red-400" },
     { label: "AVG LATENCY", value: metrics ? `${Math.round(metrics.avgLatencyMs)}ms` : "–", color: "text-primary" },
@@ -36,7 +37,7 @@ export default function DashboardPage() {
           // The metric tiles and the volume chart poll too: a refresh that changes only
           // them must change this text.
           metrics && !metricsError
-            ? `24 hours: ${metrics.totalDecisions.toLocaleString()} decisions, ${(metrics.allowRate * 100).toFixed(1)}% allow, ${(metrics.restrictDenyRate * 100).toFixed(1)}% deny or restrict, ${Math.round(metrics.avgLatencyMs)}ms average latency.`
+            ? `24 hours: ${formatCount(metrics.totalDecisions)} decisions, ${(metrics.allowRate * 100).toFixed(1)}% allow, ${(metrics.restrictDenyRate * 100).toFixed(1)}% deny or restrict, ${Math.round(metrics.avgLatencyMs)}ms average latency.`
             : "",
           series?.series?.length && !seriesError
             ? `Latest hour (${new Date(series.series[series.series.length - 1].timestamp).toLocaleTimeString()}): ${series.series[series.series.length - 1].allow} allow, ${series.series[series.series.length - 1].stepUp} step-up, ${series.series[series.series.length - 1].restrict} restrict, ${series.series[series.series.length - 1].deny} deny.`

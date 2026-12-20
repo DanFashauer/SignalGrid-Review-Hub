@@ -1670,6 +1670,9 @@ for(const [label,mutate,dev,ino,expected] of [['clearance reference',savedOutcom
   refusedCase(`a saved ${label} with a different inode is refused`,f=>mutate(f,r=>({[dev]:r.dev+4,[ino]:r.ino+1})),expected);
   for(const bad of ['16777230',null,-1])refusedCase(`a saved ${label} whose device is ${JSON.stringify(bad)} is refused`,f=>mutate(f,()=>({[dev]:bad})),expected);
 }
+const rawHost=(f,inherited_host)=>f.write(join(f.attempt,'source_review','native','execution','invocation.json'),{...f.invocations.source_review,inherited_host},0o600);
+refusedCase('a saved inherited host without a device is refused',f=>rawHost(f,{inode:f.invocations.source_review.inherited_host.inode}),/^Actual Native execution is incomplete or changed$/);
+refusedCase('a saved inherited host with an extra key is refused',f=>rawHost(f,{...f.invocations.source_review.inherited_host,path:'/x'}),/^Actual Native execution is incomplete or changed$/);
 checkCase('a reader failure that names a path is never named in the withheld reason',f=>{
   assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
   fs.unlinkSync(join(f.attempt,'outcome.json'));let err;try{f.read();}catch(e){err=e;}

@@ -393,3 +393,38 @@ test("laneOfBranch routes stream/<n>-<lane> branches to their lane (#485)", () =
   assert.equal(laneOfBranch("codex/296-cli-validation"), "codex");
   assert.equal(laneOfBranch("claude/offload-485"), "cloud-worker");
 });
+
+test("issueOfBranch reads stream/<n>-<lane> branches, so 3c and 3d stop skipping stream MRs (#484)", () => {
+  assert.equal(issueOfBranch("stream/382-local-codex"), 382);
+  assert.equal(issueOfBranch("stream/277-mac-local"), 277);
+  assert.equal(issueOfBranch("stream/256-mac"), 256);
+  assert.equal(issueOfBranch("stream/x-mac"), null);
+  // Malformed stream names name no issue (fail closed): no lane, no number, a sub-path, a bare number.
+  for (const b of ["stream/-mac", "stream/382", "stream/382-", "stream/382-local-codex/sub", "stream/382-Mac", "streams/382-mac", "stream/382_mac"]) {
+    assert.equal(issueOfBranch(b), null, b);
+  }
+  // The lane forms already read are unchanged.
+  assert.equal(issueOfBranch("claude/offload-351"), 351);
+  assert.equal(issueOfBranch("claude/227-proof-reason"), 227);
+  assert.equal(issueOfBranch("codex/296-cli-validation"), 296);
+  assert.equal(issueOfBranch("brain/job-3baa6718f8374c3a"), null);
+});
+
+test("findWork: a stream MR without Closes #N is closes-missing for its lane; with it, nothing; a merged stream MR is done-open (#484)", () => {
+  const w = findWork({ now: NOW,
+    openIssues: [{ iid: 365, title: "board counts", labels: ["lane:local-codex"] }],
+    openMrs: [
+      { iid: 297, title: "Draft: Desktop: add percentage formatter (#382)", source_branch: "stream/382-local-codex", description: "Draft (#382)" },
+      { iid: 363, title: "Draft: board counts (#365)", source_branch: "stream/365-mac", description: "Board counts.\n\nCloses #365" },
+      { iid: 370, title: "malformed", source_branch: "stream/x-mac", description: "nothing" },
+    ],
+    recentMrs: [{ iid: 371, state: "merged", source_branch: "stream/365-mac" }, { iid: 372, state: "merged", source_branch: "stream/x-mac" }],
+  }, classifyDiff);
+  const missing = w.filter((x) => x.source === "closes-missing");
+  assert.deepEqual(missing.map((x) => x.ref), ["!297"]);
+  assert.equal(missing[0].suggestedLane, "codex");
+  assert.match(missing[0].reason, /Closes #382/);
+  const done = w.filter((x) => x.source === "done-open");
+  assert.deepEqual(done.map((x) => x.ref), ["#365"]);
+  assert.match(done[0].reason, /!371 merged/);
+});

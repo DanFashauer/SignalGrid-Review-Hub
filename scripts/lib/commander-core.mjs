@@ -59,10 +59,15 @@ export function declaredPaths(text) {
   return [...out].sort();
 }
 
-/** The issue a lane branch was built for: claude/offload-351 -> 351, claude/227-proof-reason -> 227; else null. */
+/**
+ * The issue a lane branch was built for: claude/offload-351 -> 351, claude/227-proof-reason -> 227,
+ * and session work streams stream/<n>-<lane> (#484): stream/382-local-codex -> 382, stream/256-mac -> 256.
+ * A stream name without a number and a lane suffix (stream/x-mac, stream/382, a sub-path) names no issue: null.
+ */
 export function issueOfBranch(branch) {
   if (typeof branch !== "string") return null;
-  const m = branch.match(/^(?:claude|codex|brain|cloud|second)\/(?:offload-)?(\d+)(?:-|$)/);
+  const m = branch.match(/^(?:claude|codex|brain|cloud|second)\/(?:offload-)?(\d+)(?:-|$)/)
+    ?? branch.match(/^stream\/(\d+)-[a-z0-9]+(?:-[a-z0-9]+)*$/);
   return m ? Number(m[1]) : null;
 }
 

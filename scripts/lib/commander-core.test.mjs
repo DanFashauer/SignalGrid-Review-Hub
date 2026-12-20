@@ -184,6 +184,65 @@ test("closes-missing: an open lane MR whose branch names an issue but whose desc
   for (const x of w) { assert.equal(x.priority, 2); assert.equal(x.status, "proposed"); }
 });
 
+// Issue #500's criteria section, in the bold-label form #502 names; the item texts are copied from #187 and #314.
+const C1 = "Only the jobs named above lose their tag; every other job keeps `tags: [mac-vm]` (diff-checkable).";
+const C2 = "A report inside the bound is unchanged (the existing 93 proof cases stay green).";
+const ISSUE_500 = { iid: 500, title: "retone", labels: ["brain:offload"], description: `**Deliverable.** A CSS-only retone.\n\n**Acceptance criteria.**\n1. ${C1}\n2. ${C2}\n\n**Check that proves it.**\n- \`node --test x.test.mjs\` passes.` };
+
+test("criteria-missing: an open lane MR that does not quote its issue's acceptance criteria is flagged", () => {
+  const w = findWork({ now: NOW,
+    openIssues: [ISSUE_500, { iid: 503, title: "no criteria", labels: ["brain:offload"], description: "**Deliverable.** A note.\n\n**Check that proves it.**\n- it exists." }],
+    openMrs: [
+      { iid: 359, title: "Offload #500", source_branch: "claude/offload-500", description: `Closes #500\n\n> 1. ${C1}\n> 2. ${C2.replace("unchanged (the", "unchanged\n> (the")}` },
+      { iid: 360, title: "Offload #500 partial", source_branch: "codex/500-retone", description: `Closes #500\n- ${C1}\n- ${C2.slice(0, 40)}` },
+      { iid: 361, title: "Offload #500 empty", source_branch: "claude/offload-500", description: null },
+      { iid: 362, title: "Offload #503", source_branch: "claude/offload-503", description: "Closes #503" },
+      { iid: 363, title: "brain job", source_branch: "brain/job-3baa6718f8374c3a", description: "nothing quoted" },
+      { iid: 364, title: "issue not in snapshot", source_branch: "claude/offload-999", description: "Closes #999" },
+    ],
+  }, classifyDiff).filter((x) => x.source === "criteria-missing");
+  assert.deepEqual(w.map((x) => x.ref), ["!360", "!361"]);
+  const partial = w.find((x) => x.ref === "!360");
+  assert.match(partial.reason, /criterion 2 of #500\b/);
+  assert.doesNotMatch(partial.reason, /criteri\w* 1\b/);
+  assert.equal(partial.suggestedLane, "codex");
+  assert.match(w.find((x) => x.ref === "!361").reason, /criteria 1, 2 of #500 verbatim \(LESSONS L84\)/);
+  for (const x of w) { assert.equal(x.priority, 2); assert.equal(x.status, "proposed"); assert.equal(x.decidedBy, "brain"); }
+});
+
+test("unquotedCriteria: a builder can check its MR body against the issue's criteria before opening it (#504, L84)", async () => {
+  const { unquotedCriteria } = await import("./commander-core.mjs");
+  assert.equal(typeof unquotedCriteria, "function");
+  const issue = `## Declared paths\n- \`a.ts\`\n## Acceptance criteria\n- ${C1}\n- ${C2}\n## Check that proves it\n- x`;
+  // 1. Both quoted, one as a "> " blockquote wrapped over two lines: nothing missing.
+  assert.deepEqual(unquotedCriteria(issue, `Closes #500\n\n- ${C1}\n> ${C2.replace("unchanged (the", "unchanged\n> (the")}`), []);
+  // 2. Only the builder's own summary (the !352/!355 shape): both items, in order.
+  assert.deepEqual(unquotedCriteria(issue, "Closes #500\n\nRetoned the deck; preflight exit 0, verify:breadth exit 0."), [C1, C2]);
+  // 3. One item quoted: the other one only.
+  assert.deepEqual(unquotedCriteria(issue, `Closes #500\n> ${C2}`), [C1]);
+  assert.deepEqual(unquotedCriteria(issue, `Closes #500\n> ${C1}\n> ${C2.slice(0, 40)}`), [C2]);
+  // 4. Fail closed: a missing or non-string MR body misses every criterion; an issue with no section has nothing to quote.
+  for (const mr of [null, undefined, 42]) assert.deepEqual(unquotedCriteria(issue, mr), [C1, C2]);
+  assert.deepEqual(unquotedCriteria("**Deliverable.** A note.\n\n**Check that proves it.**\n- it exists.", null), []);
+  assert.deepEqual(unquotedCriteria(null, "anything"), []);
+});
+
+test("acceptanceCriteria reads the section as real issues write it (label lines copied from #357, #350, #314)", async () => {
+  const { acceptanceCriteria } = await import("./commander-core.mjs");
+  // #357: "## Acceptance criteria" then "- " items, ending at the next heading.
+  assert.deepEqual(acceptanceCriteria("## Declared paths\n- `a.ts`\n## Acceptance criteria\n- No other behaviour changes.\n- `cd artifacts/signalgrid-desktop && node --test src/lib/percentage.test.ts` passes.\n## After merge\n- not a criterion"),
+    ["No other behaviour changes.", "`cd artifacts/signalgrid-desktop && node --test src/lib/percentage.test.ts` passes."]);
+  // #350: a blank line after the heading, and an item wrapped onto a second line.
+  assert.deepEqual(acceptanceCriteria("## Acceptance criteria\n\n- The objective and normal runner use one exact\n  request/result settlement predicate.\n- Local tests pass."),
+    ["The objective and normal runner use one exact request/result settlement predicate.", "Local tests pass."]);
+  // #314: prose after a blank line is not an item.
+  assert.deepEqual(acceptanceCriteria(`## Acceptance criteria\n- ${C2}\n\nNo clock read is added (the fetch time is already injected).`), [C2]);
+  // The bold-label form, with a count, ends at the next bold label.
+  assert.deepEqual(acceptanceCriteria(`**Acceptance criteria (2):**\n* ${C1}\n* [x] ${C2}\n**Check that proves it.**\n- x`), [C1, C2]);
+  // No section, no description, or a sentence that only mentions the words: nothing to quote.
+  for (const t of [undefined, null, "", "**Bottleneck.** MRs lack the issue's acceptance criteria.\n- an item", "## Declared paths\n- `a.ts`"]) assert.deepEqual(acceptanceCriteria(t), []);
+});
+
 test("learning routing: the lane that lands this area wins; thin areas fall back to all work; exploration is stable", () => {
   const desk = (n) => ({ iid: n, title: `d${n}`, labels: [], description: "edit `artifacts/signalgrid-desktop/src/x.ts`" });
   const closedIssues = [1, 2, 3, 4, 5, 6, 7, 8].map(desk);
@@ -260,6 +319,47 @@ test("self-heal: an attempt already on this head waits for its pipeline", () => 
   assert.match(renderSelfHeal([a]).join("\n"), /WAIT !5/);
 });
 
+// #472: a pipeline created a few seconds before the evidence line was rewritten reads the previous head's line and
+// fails "stale evidence". If the CURRENT description now names this head, start one fresh pipeline; spend no attempt.
+const evid = (h) => `Cloud gate evidence: head ${h} | preflight exit 0 | verify:breadth exit 0\n\nCloses #1`;
+
+test("self-heal: evidence that now names this head buys one rerun, not a fix attempt (#472)", () => {
+  const [a] = selfHeal([{ ...red(5, "claude/x", H1), description: evid(H1) }], new Map([[5, []]]));
+  assert.equal(a.action, "rerun");
+  assert.equal(a.attempt, undefined);
+  assert.match(a.reason, /evidence now names this head; start a fresh pipeline, no re-gate, no attempt spent/);
+  assert.match(renderSelfHeal([a]).join("\n"), /RERUN !5/);
+});
+
+test("self-heal: one rerun per head; after it the normal fix path runs with no attempt spent (#472)", () => {
+  const [a] = selfHeal([{ ...red(5, "claude/x", H1), description: evid(H1) }], new Map([[5, [`Evidence rerun on ${H1}`]]]));
+  assert.equal(a.action, "fix"); assert.equal(a.attempt, 1);
+  // A marker for an older head does not use up this head's rerun.
+  const [b] = selfHeal([{ ...red(5, "claude/x", H2), description: evid(H2) }], new Map([[5, [`Evidence rerun on ${H1}`]]]));
+  assert.equal(b.action, "rerun");
+});
+
+test("self-heal: really stale or unreadable evidence never buys a rerun (#472)", () => {
+  const [stale] = selfHeal([{ ...red(5, "claude/x", H2), description: evid(H1) }], new Map([[5, []]]));
+  assert.equal(stale.action, "fix"); assert.equal(stale.attempt, 1);
+  for (const description of [undefined, null, 42, { text: evid(H1) }]) {
+    const [u] = selfHeal([{ ...red(5, "claude/x", H1), description }], new Map([[5, []]]));
+    assert.equal(u.action, "fix", `description ${JSON.stringify(description)}`); assert.equal(u.attempt, 1);
+  }
+  const [noSha] = selfHeal([{ ...red(5, "claude/x", H1), sha: undefined, description: evid(H1) }], new Map([[5, []]]));
+  assert.equal(noSha.action, "fix");
+  const [noNotes] = selfHeal([{ ...red(5, "claude/x", H1), description: evid(H1) }], new Map());
+  assert.equal(noNotes.action, "escalate");
+});
+
+test("self-heal: a rerun marker never counts toward the attempt budget (#472)", () => {
+  const notes = [`Evidence rerun on ${H2}`, `Self-heal attempt 1/2 on ${H2}`];
+  const [a] = selfHeal([{ ...red(5, "claude/x", H1), description: evid(H1) }], new Map([[5, notes]]));
+  assert.equal(a.action, "rerun");
+  const [b] = selfHeal([{ ...red(5, "claude/x", H1), description: evid(H1) }], new Map([[5, [...notes, `Evidence rerun on ${H1}`]]]));
+  assert.equal(b.action, "fix"); assert.equal(b.attempt, 2, "one real attempt counted; the two rerun markers count none");
+});
+
 // ── work streams (owner 2026-12-16) ──
 const WS_NOW = Date.parse("2026-12-16T00:00:00Z");
 const old = new Date(WS_NOW - STREAM_STALE_MS - 1).toISOString(), fresh = new Date(WS_NOW - 1000).toISOString();
@@ -309,4 +409,39 @@ test("laneOfBranch routes stream/<n>-<lane> branches to their lane (#485)", () =
   // The existing prefixes are unchanged.
   assert.equal(laneOfBranch("codex/296-cli-validation"), "codex");
   assert.equal(laneOfBranch("claude/offload-485"), "cloud-worker");
+});
+
+test("issueOfBranch reads stream/<n>-<lane> branches, so 3c and 3d stop skipping stream MRs (#484)", () => {
+  assert.equal(issueOfBranch("stream/382-local-codex"), 382);
+  assert.equal(issueOfBranch("stream/277-mac-local"), 277);
+  assert.equal(issueOfBranch("stream/256-mac"), 256);
+  assert.equal(issueOfBranch("stream/x-mac"), null);
+  // Malformed stream names name no issue (fail closed): no lane, no number, a sub-path, a bare number.
+  for (const b of ["stream/-mac", "stream/382", "stream/382-", "stream/382-local-codex/sub", "stream/382-Mac", "streams/382-mac", "stream/382_mac"]) {
+    assert.equal(issueOfBranch(b), null, b);
+  }
+  // The lane forms already read are unchanged.
+  assert.equal(issueOfBranch("claude/offload-351"), 351);
+  assert.equal(issueOfBranch("claude/227-proof-reason"), 227);
+  assert.equal(issueOfBranch("codex/296-cli-validation"), 296);
+  assert.equal(issueOfBranch("brain/job-3baa6718f8374c3a"), null);
+});
+
+test("findWork: a stream MR without Closes #N is closes-missing for its lane; with it, nothing; a merged stream MR is done-open (#484)", () => {
+  const w = findWork({ now: NOW,
+    openIssues: [{ iid: 365, title: "board counts", labels: ["lane:local-codex"] }],
+    openMrs: [
+      { iid: 297, title: "Draft: Desktop: add percentage formatter (#382)", source_branch: "stream/382-local-codex", description: "Draft (#382)" },
+      { iid: 363, title: "Draft: board counts (#365)", source_branch: "stream/365-mac", description: "Board counts.\n\nCloses #365" },
+      { iid: 370, title: "malformed", source_branch: "stream/x-mac", description: "nothing" },
+    ],
+    recentMrs: [{ iid: 371, state: "merged", source_branch: "stream/365-mac" }, { iid: 372, state: "merged", source_branch: "stream/x-mac" }],
+  }, classifyDiff);
+  const missing = w.filter((x) => x.source === "closes-missing");
+  assert.deepEqual(missing.map((x) => x.ref), ["!297"]);
+  assert.equal(missing[0].suggestedLane, "codex");
+  assert.match(missing[0].reason, /Closes #382/);
+  const done = w.filter((x) => x.source === "done-open");
+  assert.deepEqual(done.map((x) => x.ref), ["#365"]);
+  assert.match(done[0].reason, /!371 merged/);
 });

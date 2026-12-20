@@ -15,6 +15,7 @@
 //     (the #227 pattern: brain -> cloud:build -> brain:offload -> declined).
 //   - A lane with too few landed outcomes is "unproven", never "trusted" (outcome-ledger's Wilson bound).
 import { ledger, wilsonLower } from "./outcome-ledger.mjs";
+import { evidenceVerdict } from "../check-cloud-evidence-head.mjs";
 
 // Every live lane label on the board. An issue carrying only a label missing here would count as
 // untriaged and be proposed again (Second review on !249).
@@ -58,11 +59,59 @@ export function declaredPaths(text) {
   return [...out].sort();
 }
 
-/** The issue a lane branch was built for: claude/offload-351 -> 351, claude/227-proof-reason -> 227; else null. */
+/**
+ * The issue a lane branch was built for: claude/offload-351 -> 351, claude/227-proof-reason -> 227,
+ * and session work streams stream/<n>-<lane> (#484): stream/382-local-codex -> 382, stream/256-mac -> 256.
+ * A stream name without a number and a lane suffix (stream/x-mac, stream/382, a sub-path) names no issue: null.
+ */
 export function issueOfBranch(branch) {
   if (typeof branch !== "string") return null;
-  const m = branch.match(/^(?:claude|codex|brain|cloud|second)\/(?:offload-)?(\d+)(?:-|$)/);
+  const m = branch.match(/^(?:claude|codex|brain|cloud|second)\/(?:offload-)?(\d+)(?:-|$)/)
+    ?? branch.match(/^stream\/(\d+)-[a-z0-9]+(?:-[a-z0-9]+)*$/);
   return m ? Number(m[1]) : null;
+}
+
+// The acceptance-criteria label: a heading or a bold label, as issues write it by hand ("## Acceptance criteria",
+// "**Acceptance criteria.**", "**Acceptance criteria (3):**"). The section runs to the next heading or bold label.
+const CRITERIA_LABEL = /^\s*(?:#{1,6}\s*|\*\*\s*)acceptance criteria\b/i;
+const SECTION_END = /^\s*(?:#{1,6}\s|\*\*)/;
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*\S)\s*$/;
+const collapse = (s) => s.replace(/\s+/g, " ").trim();
+/** An MR description as one whitespace-collapsed string, with blockquote markers removed so a quoted item still matches. */
+const unquote = (s) => collapse(s.split("\n").map((l) => l.replace(/^\s*(?:>\s?)+/, "")).join("\n"));
+
+/**
+ * The list items of an issue's acceptance-criteria section, in order; [] when there is no such section or
+ * no description. A wrapped item's continuation lines (no blank line between) belong to that item.
+ */
+export function acceptanceCriteria(text) {
+  if (typeof text !== "string") return [];
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => CRITERIA_LABEL.test(l));
+  if (at < 0) return [];
+  const items = [];
+  let open = false; // the previous line was part of an item, so a plain line continues it
+  for (const line of lines.slice(at + 1)) {
+    if (SECTION_END.test(line)) break;
+    const m = LIST_ITEM.exec(line);
+    if (m) { items.push(m[1]); open = true; }
+    else if (!line.trim()) open = false;
+    else if (open) items[items.length - 1] += ` ${line.trim()}`;
+  }
+  return items.map(collapse).filter(Boolean);
+}
+
+/**
+ * The acceptance criteria of an issue that an MR description does not quote verbatim, in order (#504, L84).
+ * Matching is whitespace-collapsed with blockquote markers removed, so a "> " quote wrapped over lines counts.
+ * Fail closed: a missing or non-string MR description quotes nothing, so every criterion is returned; an
+ * issue with no criteria section returns [] (nothing to quote). Pure: a builder can run it on its MR body
+ * before opening the MR, and findWork's criteria-missing check (3e) uses the same answer.
+ */
+export function unquotedCriteria(issueDescription, mrDescription) {
+  const criteria = acceptanceCriteria(issueDescription);
+  const quoted = typeof mrDescription === "string" ? unquote(mrDescription) : null;
+  return criteria.filter((c) => quoted === null || !quoted.includes(collapse(c)));
 }
 
 /** True when the work plausibly needs the Mac itself: native code, Mac scripts, macOS signals, Xcode/simulator. */
@@ -170,6 +219,22 @@ export function findWork(snap, classify) {
     const closes = new RegExp(`\\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\\s+#${n}\\b`, "i");
     if (typeof mr.description === "string" && closes.test(mr.description)) continue;
     work.push({ source: "closes-missing", ref: `!${mr.iid}`, title: mr.title, lane: laneOfBranch(mr.source_branch), reason: `branch names #${n} but the description has no \`Closes #${n}\` line; add it or GitLab leaves #${n} open after merge`, priority: 2 });
+  }
+
+  // 3e. Next to 3d (#502, LESSONS L84): an open MR whose branch names issue N must quote every item of N's
+  //     acceptance-criteria section verbatim, or the review tick cannot check the diff against what was
+  //     asked and holds it for a hand review. Back to the lane that made it, before the review. A missing
+  //     or non-string description counts as missing (fail closed, as 3d). An issue with no criteria
+  //     section, or one not in the snapshot, is skipped: there is nothing to quote.
+  const openById = new Map((snap.openIssues ?? []).map((is) => [is.iid, is]));
+  for (const mr of snap.openMrs ?? []) {
+    const n = issueOfBranch(mr.source_branch);
+    if (n === null || !openById.has(n)) continue;
+    const criteria = acceptanceCriteria(openById.get(n).description);
+    const unquoted = new Set(unquotedCriteria(openById.get(n).description, mr.description));
+    const missing = criteria.map((c, i) => (unquoted.has(c) ? i + 1 : null)).filter((k) => k !== null);
+    if (!missing.length) continue;
+    work.push({ source: "criteria-missing", ref: `!${mr.iid}`, title: mr.title, lane: laneOfBranch(mr.source_branch), reason: `description does not quote acceptance ${missing.length === 1 ? "criterion" : "criteria"} ${missing.join(", ")} of #${n} verbatim (LESSONS L84)`, priority: 2 });
   }
 
   // 4. Open issues with no lane label at all: nobody will ever pick them up.
@@ -337,6 +402,10 @@ export function renderMarkdown(state) {
 // routed back to that lane on the board. Exhausted, or red with no lane that may fix it → escalate.
 export const SELF_HEAL_MAX = 2;
 export const SELF_HEAL_MARK = /^Self-heal attempt (\d+)\/\d+ on ([0-9a-f]{40})/;
+// #472: the evidence job reads the description as it was when the pipeline was created, so a push followed seconds
+// later by the evidence rewrite fails "stale evidence" on a correct MR. When the CURRENT description names this head,
+// one fresh pipeline per head is the answer, not a fix attempt. The marker note is the memory, like SELF_HEAL_MARK.
+export const RERUN_MARK = /^Evidence rerun on ([0-9a-f]{40})/;
 const SELF_FIXABLE = new Set(["cloud", "cloud-worker"]);
 
 /** Pure: what to do about each red open MR. notesByIid: Map iid → array of note bodies (missing = unknown). */
@@ -353,6 +422,12 @@ export function selfHeal(openMrs, notesByIid, max = SELF_HEAL_MAX) {
     const tries = notes.map((b) => (typeof b === "string" ? b.match(SELF_HEAL_MARK) : null)).filter(Boolean);
     if (tries.length >= max) { out.push({ ...base, action: "escalate", reason: `red after ${tries.length}/${max} self-heal attempts` }); continue; }
     if (mr.sha && tries.some((m) => m[2] === mr.sha)) { out.push({ ...base, action: "wait", reason: `attempt ${tries.length}/${max} already made on this head; waiting for its pipeline` }); continue; }
+    // Rerun only on positive proof: a string description whose evidence names exactly mr.sha, and no rerun on it yet.
+    // A missing description or sha takes the existing path; unknown never buys a rerun.
+    if (mr.sha && typeof mr.description === "string" && evidenceVerdict({ description: mr.description, commitSha: mr.sha }).ok
+      && !notes.some((b) => typeof b === "string" && b.match(RERUN_MARK)?.[1] === mr.sha)) {
+      out.push({ ...base, action: "rerun", reason: "evidence now names this head; start a fresh pipeline, no re-gate, no attempt spent" }); continue;
+    }
     out.push({ ...base, action: "fix", attempt: tries.length + 1, reason: `red; self-heal attempt ${tries.length + 1}/${max}` });
   }
   return out;

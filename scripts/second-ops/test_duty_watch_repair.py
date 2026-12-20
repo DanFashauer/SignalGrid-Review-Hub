@@ -191,6 +191,26 @@ class MergeActivityTests(unittest.TestCase):
         (self.q / 'merge-tick.log').unlink()
         self.assertIn('last merge 2026-12-16T22:59:14Z', self.live_row())
 
+    def test_older_latest_merge_survives_missing_or_empty_log(self):
+        self.remote = [self.mr(9, '2026-12-15T20:25:53Z')]
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                dw._MERGE_SNAPSHOT = None
+                self.log('')
+                if missing:
+                    (self.q / 'merge-tick.log').unlink()
+                self.assertIn('last merge 2026-12-15T20:25:53Z', self.live_row())
+                self.assertNotIn('updated_after=', self.reads[-1])
+                self.assertIn('**Merged, last 24 h:** 0', dw.commander_summary())
+
+    def test_older_remote_merge_without_log_keeps_inactivity_visible(self):
+        (self.q / 'merge-tick.log').unlink()
+        self.remote = [self.mr(9, '2026-12-15T20:25:53Z')]
+        (self.q / ('9-' + 'a' * 40 + '.md')).write_text('fixture')
+        self.assertIn('no merges', dict(dw.blockers('fixture', {}, [])))
+        self.assertIn('last merge 2026-12-15T20:25:53Z', self.live_row())
+        self.assertEqual(len(self.reads), 1)
+
     def test_stale_log_extends_read_window_without_inflating_daily_count(self):
         self.log('2026-12-10T20:25:53Z !8 abc merged: 8 MERGED def')
         self.remote = [self.mr(9, '2026-12-15T22:59:14Z')]

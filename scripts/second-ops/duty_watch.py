@@ -729,9 +729,13 @@ def last_merges(since, t=None):
     if _MERGE_SNAPSHOT is None:
         remote = None
         try:
-            query = urllib.parse.urlencode({'state': 'merged', 'target_branch': 'SignalGrid_Alpha',
-                                            'updated_after': lower, 'order_by': 'merged_at',
-                                            'sort': 'desc', 'per_page': 100})
+            filters = {'state': 'merged', 'target_branch': 'SignalGrid_Alpha',
+                       'order_by': 'merged_at', 'sort': 'desc', 'per_page': 100}
+            # Without local history, the latest merge may predate the daily window.
+            # Keep the same one-page bound; daily counts filter the retained records.
+            if records:
+                filters['updated_after'] = lower
+            query = urllib.parse.urlencode(filters)
             page = get(t if t is not None else token(), '/merge_requests?' + query)
             if not isinstance(page, list) or len(page) > 100:
                 raise ValueError('merge listing is malformed or incomplete')
@@ -742,8 +746,7 @@ def last_merges(since, t=None):
                     raise ValueError('invalid merge record')
                 at = stamp(mr['merged_at'])
                 times.append(at)
-                if at >= lower:
-                    parsed.append((str(mr['iid']), at))
+                parsed.append((str(mr['iid']), at))
             if len(page) == 100 and (times != sorted(times, reverse=True) or times[-1] > cutoff):
                 raise ValueError('merge page does not cover the daily window')
             remote = parsed

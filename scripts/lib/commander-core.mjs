@@ -96,6 +96,19 @@ export function acceptanceCriteria(text) {
   return items.map(collapse).filter(Boolean);
 }
 
+/**
+ * The acceptance criteria of an issue that an MR description does not quote verbatim, in order (#504, L84).
+ * Matching is whitespace-collapsed with blockquote markers removed, so a "> " quote wrapped over lines counts.
+ * Fail closed: a missing or non-string MR description quotes nothing, so every criterion is returned; an
+ * issue with no criteria section returns [] (nothing to quote). Pure: a builder can run it on its MR body
+ * before opening the MR, and findWork's criteria-missing check (3e) uses the same answer.
+ */
+export function unquotedCriteria(issueDescription, mrDescription) {
+  const criteria = acceptanceCriteria(issueDescription);
+  const quoted = typeof mrDescription === "string" ? unquote(mrDescription) : null;
+  return criteria.filter((c) => quoted === null || !quoted.includes(collapse(c)));
+}
+
 /** True when the work plausibly needs the Mac itself: native code, Mac scripts, macOS signals, Xcode/simulator. */
 export function needsMac(issue, paths) {
   if (paths.some((p) => /^native\//.test(p) || /^scripts\/mac\//.test(p) || /\.swift$/.test(p) || /macos/i.test(p))) return true;
@@ -213,9 +226,8 @@ export function findWork(snap, classify) {
     const n = issueOfBranch(mr.source_branch);
     if (n === null || !openById.has(n)) continue;
     const criteria = acceptanceCriteria(openById.get(n).description);
-    if (!criteria.length) continue;
-    const quoted = typeof mr.description === "string" ? unquote(mr.description) : null;
-    const missing = criteria.map((c, i) => (quoted !== null && quoted.includes(collapse(c)) ? null : i + 1)).filter((k) => k !== null);
+    const unquoted = new Set(unquotedCriteria(openById.get(n).description, mr.description));
+    const missing = criteria.map((c, i) => (unquoted.has(c) ? i + 1 : null)).filter((k) => k !== null);
     if (!missing.length) continue;
     work.push({ source: "criteria-missing", ref: `!${mr.iid}`, title: mr.title, lane: laneOfBranch(mr.source_branch), reason: `description does not quote acceptance ${missing.length === 1 ? "criterion" : "criteria"} ${missing.join(", ")} of #${n} verbatim (LESSONS L84)`, priority: 2 });
   }

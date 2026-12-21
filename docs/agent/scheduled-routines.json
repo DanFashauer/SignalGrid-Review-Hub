@@ -42,7 +42,8 @@
    "retiredEvidence": {
     "command": "git log --all --oneline -- artifacts/agent-heartbeats/live-sync-loop-keeper.json | wc -l",
     "result": "0 on 2026-09-06 — no commit in the repository's whole history has ever touched the declared heartbeat path; git ls-files artifacts/sync/last-evidence-notice.json is likewise empty",
-    "triggerLastRun": "2026-09-05T13:07Z, SUCCEEDED, per the account scheduler (list_triggers), which this tree cannot read"
+    "triggerLastRun": "2026-09-05T13:07Z, SUCCEEDED, per the account scheduler (list_triggers), which this tree cannot read",
+    "neverFiredNote": "2026-12-21: re-checked on GitLab SignalGrid_Alpha 9cf6f491 (#586): git log --all -- artifacts/agent-heartbeats/live-sync-loop-keeper.json still lists 0 commits, so the retired routine never fired; acknowledged here so the check stops reporting it"
    }
   },
   {

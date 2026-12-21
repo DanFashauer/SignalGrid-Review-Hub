@@ -207,20 +207,27 @@ function gitOk(dir, args, env) {
   return r.out;
 }
 
-// The running brain shares this DB. Publication preparation is once-only, so without a busy
-// wait a momentary lock becomes a permanent failure (#277, "database is locked").
-const READ_DB = { readOnly: true, timeout: 5000 };
+// A brief lock on the live brain DB should delay read-only publication checks.
+// The connection-local PRAGMA also works on Node 22 without a constructor timeout.
+const READ_DB_BUSY_MS = 5000;
+const READ_DB_BUSY_PRAGMA = `PRAGMA busy_timeout = ${READ_DB_BUSY_MS}`;
+const SYSTEM_SQLITE3 = "/usr/bin/sqlite3";
+const DEFAULT_READ_DB_CLI = isBuiltin("node:sqlite") ? null : SYSTEM_SQLITE3;
+const READ_DB_CLI_ARGS = ["-batch", "-init", "/dev/null", "-readonly", "-json", "-cmd", `.timeout ${READ_DB_BUSY_MS}`];
 
-async function readJob(db, id) {
+async function readJob(db, id, sqliteCli = DEFAULT_READ_DB_CLI) {
   if (!existsSync(db)) refuse(`brain DB not found: ${db}`);
   const sql = "SELECT * FROM autonomy_jobs WHERE id = ?";
-  if (isBuiltin("node:sqlite")) {
+  if (sqliteCli === null) {
     const { DatabaseSync } = await import("node:sqlite");
-    const d = new DatabaseSync(db, READ_DB);
-    try { return d.prepare(sql).get(id) ?? null; } finally { d.close(); }
+    const d = new DatabaseSync(db, { readOnly: true });
+    try {
+      d.exec(READ_DB_BUSY_PRAGMA);
+      return d.prepare(sql).get(id) ?? null;
+    } finally { d.close(); }
   }
   // ponytail: CLI fallback only for a Node without node:sqlite; id is already [A-Za-z0-9_-].
-  const r = spawnSync("/usr/bin/sqlite3", ["-readonly", "-json", `file:${db}?mode=ro`, sql.replace("?", `'${id}'`)], { encoding: "utf8" });
+  const r = spawnSync(sqliteCli, [...READ_DB_CLI_ARGS, `file:${db}?mode=ro`, sql.replace("?", `'${id}'`)], { encoding: "utf8" });
   if (r.status !== 0) refuse(`sqlite3 could not read ${db}: ${r.stderr.trim()}`);
   return JSON.parse(r.stdout || "[]")[0] ?? null;
 }
@@ -235,15 +242,18 @@ function timestamp(value) {
 }
 
 /** One read-only read of the review-shaped build rows, oldest first. Both listings select from it. */
-async function reviewRows(db) {
+async function reviewRows(db, sqliteCli = DEFAULT_READ_DB_CLI) {
   if (!existsSync(db)) refuse(`brain DB not found: ${db}`);
   const sql = "SELECT id, created_at, updated_at, cancel_requested, worktree FROM autonomy_jobs WHERE kind = 'build' AND status = 'review' AND repo = 'SignalGrid-Review-Hub' AND worktree IS NOT NULL ORDER BY updated_at, id";
-  if (isBuiltin("node:sqlite")) {
+  if (sqliteCli === null) {
     const { DatabaseSync } = await import("node:sqlite");
-    const d = new DatabaseSync(db, READ_DB);
-    try { return d.prepare(sql).all(); } finally { d.close(); }
+    const d = new DatabaseSync(db, { readOnly: true });
+    try {
+      d.exec(READ_DB_BUSY_PRAGMA);
+      return d.prepare(sql).all();
+    } finally { d.close(); }
   }
-  const r = spawnSync("/usr/bin/sqlite3", ["-readonly", "-json", `file:${db}?mode=ro`, sql], { encoding: "utf8" });
+  const r = spawnSync(sqliteCli, [...READ_DB_CLI_ARGS, `file:${db}?mode=ro`, sql], { encoding: "utf8" });
   if (r.status !== 0) refuse(`sqlite3 could not read ${db}: ${r.stderr.trim()}`);
   return JSON.parse(r.stdout || "[]");
 }
@@ -2011,15 +2021,46 @@ async function selfTest() {
       const { DatabaseSync } = await import("node:sqlite");
       const busyDb = join(root, "busy.sqlite3");
       const seed = new DatabaseSync(busyDb);
-      seed.exec("CREATE TABLE autonomy_jobs (id TEXT, created_at TEXT, updated_at TEXT, cancel_requested INT, worktree TEXT, kind TEXT, status TEXT, repo TEXT); INSERT INTO autonomy_jobs (id) VALUES ('held')");
+      seed.exec("CREATE TABLE autonomy_jobs (id TEXT, created_at TEXT, updated_at TEXT, cancel_requested INT, worktree TEXT, kind TEXT, status TEXT, repo TEXT); INSERT INTO autonomy_jobs (id, worktree, kind, status, repo) VALUES ('held', 'fixture', 'build', 'review', 'SignalGrid-Review-Hub')");
       seed.close();
-      const hold = 'const { DatabaseSync } = require("node:sqlite"); const d = new DatabaseSync(process.argv[1]); d.exec("BEGIN EXCLUSIVE"); process.stdout.write("locked"); setTimeout(() => d.close(), 800);';
-      for (const [name, read] of [["job", () => readJob(busyDb, "held")], ["review list", () => reviewRows(busyDb)]]) {
-        const holder = spawn(process.execPath, ["-e", hold, busyDb], { stdio: ["ignore", "pipe", "inherit"] });
-        const gone = new Promise((ok) => holder.once("exit", ok));
-        await new Promise((ok, no) => { holder.stdout.once("data", ok); holder.once("error", no); holder.once("exit", no); });
-        check(`(busy) ${name} read waits out a brief exclusive lock`, await read().then(() => true, () => false));
-        await gone;
+      const hold = `
+        const { DatabaseSync } = require("node:sqlite");
+        const d = new DatabaseSync(process.argv[1]);
+        d.exec("BEGIN EXCLUSIVE");
+        process.stdin.once("data", () => setTimeout(() => d.close(), 750));
+        process.stdout.write("locked");
+      `;
+      const fixtureCli = existsSync(SYSTEM_SQLITE3) ? SYSTEM_SQLITE3 : "sqlite3";
+      const backends = [["Node", null]];
+      if (spawnSync(fixtureCli, ["-version"]).status === 0) backends.push(["sqlite3 CLI", fixtureCli]);
+      else if (process.platform === "darwin") check("(busy) system sqlite3 is available", false);
+      else console.log("(busy) sqlite3 CLI lock controls skipped: no sqlite3 executable on this host");
+      for (const [backend, cli] of backends) {
+        const reads = [
+          ["job", async () => (await readJob(busyDb, "held", cli))?.id === "held"],
+          ["review list", async () => {
+            const rows = await reviewRows(busyDb, cli);
+            return rows.length === 1 && rows[0].id === "held";
+          }],
+        ];
+        for (const [name, read] of reads) {
+          const holder = spawn(process.execPath, ["-e", hold, busyDb], {
+            stdio: ["pipe", "pipe", "inherit"], timeout: 10000, killSignal: "SIGKILL",
+          });
+          const gone = new Promise((ok) => holder.once("close", ok));
+          try {
+            await new Promise((ok, no) => {
+              holder.stdout.once("data", ok);
+              holder.once("error", no);
+              holder.once("exit", () => no(new Error("SQLite fixture exited before acquiring its lock")));
+            });
+            holder.stdin.end("read");
+            check(`(busy) ${backend} ${name} read waits out a brief exclusive lock`, await read().catch(() => false));
+          } finally {
+            holder.kill();
+            await gone;
+          }
+        }
       }
     }
     // Portable boundary fixture only: it runs a separate synthetic executable,

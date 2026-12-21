@@ -20,6 +20,32 @@ evidence → review (genuine note, never fabricated) → merge queue (merge_tick
   routes it, and answers with the number. (Messages reach only the broker's session, so this is the broker's
   standing rule, not a duty_watch check; duty_watch routes whatever lands on the board.)
 
+## 2b. Owner prompts (owner direction 2026-12-21)
+Dan: "anytime I prompt a session with anything it gets put into 🧠 and processed and operates independently 24/7."
+- Any session that receives an owner prompt asking for work files it first: an issue titled `Owner: …` with his
+  exact words, labelled `owner:intake`, or a `Directive:` note on the issue it concerns (AGENTS.md, Session start, 9).
+- The broker routes every open `owner:intake` issue on its next pass: it adds the lane label by § 3, splits it when
+  it is bigger than one task, and removes `owner:intake` once a lane has it. An `owner:intake` issue with no lane
+  label after 1 hour is a #167 blocker owned by Second.
+- The receiving session does its own lane's part and reports the issue number in chat. Nothing waits for the owner
+  to tell a second session.
+
+## 2c. Who does what (2026-12-21)
+| Session | Job | Takes work from |
+|---|---|---|
+| Second 🧠 | Broker: routes, reviews, runs the merge queue, keeps #190 and the #167 owner block | every label; `lane:second` |
+| Bonsai (local brain) | Plans tasks and builds the ones it can publish itself | `brain:next` → `brain:ready` |
+| Mac Local | Owns the brain runtime, the runner and installs on the Mac | `mac-local`, `lane:mac-local` |
+| Mac session | Mac-only build work: Xcode, simulator, live Mac readings | `hands`, `lane:mac` |
+| Codex (local and cloud) | Builds and independent review | `codex:offload`, `lane:local-codex` |
+| Cloud workers A–D (hourly) | Default build lane | `brain:offload`, then the § 3b ladder |
+| Cloud review and merge fallbacks | Review and merge only while Second is silent | open MRs |
+| R&D Scout (4 h) | Keeps the brain and cloud queues fed; files bottlenecks | the repo and #190 |
+| Strategist (4 h) | Files product, brand and marketing gaps | the goals in `docs/` |
+| Chief of Staff (daily) | Lessons and the Boardroom summary | the last 24 hours |
+| Gap Team (6 h) | Keeps the gap register (#539) and chases each gap until evidence shows it fixed | #539, #190, #167 |
+| Cloud Claude (the owner's chat session) | Talks with the owner; files what he asks; fixes the cloud side | his prompts |
+
 ## 3. Routing (broker decides, not the session that found the work)
 - Order: task-routing.json tier → !136 selectExecutor → outcome ledger (c108) → lane-status.json (lanes out).
 - Default lane is cloud. Mac only for Mac-host work (runner, LaunchAgents, local installs, private data).

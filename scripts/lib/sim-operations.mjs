@@ -262,3 +262,22 @@ export const GREEN_STATUSES = Object.freeze(["passed"]);
  *  still-owed, which is what stops a machine that cannot do the work from
  *  answering the request by declining it. */
 export const EXECUTED_STATUSES = Object.freeze(["passed", "failed"]);
+
+/** True only when one result answers the exact requested operations at this request's filename. */
+export function isExecutedSimResult(id, request, result) {
+  if (typeof id !== "string" || !id || request?.id !== id || result?.requestId !== id
+    || !Array.isArray(request.runs) || request.runs.length === 0
+    || !Array.isArray(result.runs) || result.runs.length !== request.runs.length) return false;
+  const remaining = new Map();
+  for (const operation of request.runs) {
+    if (typeof operation !== "string" || !Object.hasOwn(SIM_OPERATIONS, operation)) return false;
+    remaining.set(operation, (remaining.get(operation) ?? 0) + 1);
+  }
+  for (const row of result.runs) {
+    const count = remaining.get(row?.operation);
+    if (!count || !EXECUTED_STATUSES.includes(row.status)) return false;
+    if (count === 1) remaining.delete(row.operation);
+    else remaining.set(row.operation, count - 1);
+  }
+  return remaining.size === 0;
+}

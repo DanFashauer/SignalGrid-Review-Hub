@@ -113,6 +113,7 @@ export const SIM_UNREADABLE = "UNREADABLE-check-sim-requests-printed-nothing";
 export { SOFT_LIMIT_H, AUTO_KINDS } from "./lib/raised-hand-kinds.mjs"; // leaf policy avoids a cycle with the hand schema
 import { SOFT_LIMIT_H, AUTO_KINDS } from "./lib/raised-hand-kinds.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
+import { collectCompanyOperations, selfTestCompanyOperations } from "./lib/company-operations.mjs";
 export const HARD_MULTIPLE = 3;
 /** Every auto-hand kind, plus the two routes every explicit hand falls into. Each needs a responder. */
 export const REQUIRED_ROUTES = [...AUTO_KINDS, "owner", "capability-gap"];
@@ -518,6 +519,7 @@ async function loadPrs(api) {
 
 // ── self-test ────────────────────────────────────────────────────────────────
 async function selfTest() {
+  await selfTestCompanyOperations();
   scrubProcessGitEnv(); // inherited GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE would aim openTip's plain git at the real repo
   const T = Date.parse("2026-09-23T12:00:00Z");
   const ago = (h) => new Date(T - h * H).toISOString();
@@ -955,7 +957,9 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   if (!argv.includes("--markdown")) console.log(`Stalls measured at ${tip.ref} @ ${tip.sha.slice(0, 8)}, committed ${tip.date || "(date unknown)"} (the local ref: only as fresh as its last fetch; this branch's own tree is not read for stalls)\n`);
   if (argv.includes("--markdown")) {
     console.log(render(view, { markdown: true, prsChecked: github }));
-    const ids = [...view.open.map((h) => h.id), ...view.auto.filter((a) => !a.covered).map((a) => a.id)].sort();
+    const company = github ? await collectCompanyOperations() : null;
+    if (company) console.log(`\n${company.markdown}`);
+    const ids = [...view.open.map((h) => h.id), ...view.auto.filter((a) => !a.covered).map((a) => a.id), ...(company?.ids ?? [])].sort();
     console.log(`\n<!-- hand-ids: ${ids.join(",")} -->`);
     process.exit(0);
   }

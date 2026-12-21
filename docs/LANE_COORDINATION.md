@@ -392,6 +392,34 @@ out of the line instead of shown as a number. To turn it off, delete the
 settings file. `bash scripts/mac/statusline.sh --self-test` proves the counts on a
 fixture tree; preflight and CI run it.
 
+### Operations review across repositories
+
+The Raised Hands workflow publishes an operations review on its configured hourly
+schedule, on primary pushes and on demand. It links to the CI result, the oldest
+stalled run and a bounded list of inactive pull requests. A failed read or
+incomplete sample is visible as unknown. The issue refreshes on every run and its
+existing hand IDs limit notifications to new findings.
+
+| Role | Owns |
+| --- | --- |
+| SRE | Failed or stalled GitHub CI and missing workflow evidence |
+| Program manager | Inactive pull requests and making sure each finding has one responder |
+| Mac lane steward | Mac runner, scheduler, queue, resource pressure and publication receipts |
+| DevEx tooling engineer | Broken checks, misleading status reports and recurring failure patterns |
+
+The public review covers the active public repositories in the selected
+company workspace. Review Hub and MCP supply CI evidence. MCP, the portfolio and
+the Fleet fork supply pull request evidence alongside Review Hub's existing
+pull request check. Private repositories, GitLab standby, and the
+Mac's runtime stay with the existing private operations lane. Archived
+repositories remain inventory. The Mac lane steward verifies publishing with a
+timestamped receipt from GitHub primary. A stale heartbeat or a missing receipt
+leaves publishing unverified.
+
+Responders claim work through the existing lane channels and use separate
+worktrees. The report provides the evidence for a handoff. The existing review
+and release process controls changes and merges.
+
 ### Operating notes, 2026-10-16 (cloud lane)
 
 - The lane takes an artifact's own freshness — the live evidence's `mintedAt`, a tick's or a routine's last `firedAt` — from the artifact's field, never from the commit that carried it, while the keepalive's "age at delivery" runs from the prior heartbeat's `firedAt` to the instant the new heartbeat is delivered (the #1523 correction above), so a heartbeat committed after its own `firedAt` is classified by when it was delivered.

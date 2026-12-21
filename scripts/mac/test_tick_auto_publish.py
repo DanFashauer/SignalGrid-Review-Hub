@@ -4,8 +4,8 @@
 Run from any working directory:
   python3 scripts/mac/test_tick_auto_publish.py
 The target is a test copy, never the installed tick. This harness executes only
-the actual d3 source region, with fixture-only node/git/host boundaries. GitLab is the
-forge and Git is its only client: the gh fixture is a tripwire that must never run.
+the actual d3 source region, with fixture-only node/git/gh/host boundaries. GitLab
+is the default fixture and any gh call in that fixture trips a refusal.
 No models, live brain DB, public origin, mail, or full tick are invoked.
 """
 import json
@@ -35,6 +35,13 @@ from pathlib import Path
 a = sys.argv[1:]
 root = Path(os.environ["SG_TEST_ROOT"])
 cfg = json.loads((root/"fixture.json").read_text())
+if "--job" in a:
+    import hashlib
+    activation=Path(os.environ["SIGNALGRID_BRAIN_PUBLICATION_STATE"])/"activation.json"
+    pin=hashlib.sha256(activation.read_bytes()).hexdigest()
+    pin_arg=a[a.index("--activation-sha256")+1:][:1] if "--activation-sha256" in a else []
+    if a.count("--activation-sha256") != 1 or pin_arg != [pin] or "--forge" in a:
+        print("fixture refuses a job without its exact activation pin",file=sys.stderr); sys.exit(98)
 with (root/"client-context.jsonl").open("a") as f:
     keys=["GIT_SSH_COMMAND","GH_HOST","GH_REPO","GH_CONFIG_DIR","BASH_ENV","ENV","SHELLOPTS","BASHOPTS"]+[k for k in os.environ if k.startswith("BASH_FUNC_")]
     f.write(json.dumps({"client":"node","argv":a,"env":{k:os.environ.get(k) for k in keys}})+"\n")
@@ -137,7 +144,10 @@ if cfg.get("branch_only"):
     print("brain/job-"+job+" already exists on origin — nothing pushed (idempotent)")
 else:
     (root/"published.json").write_text(json.dumps({"job":job}))
-    url="https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/999999"
+    if cfg.get("fixture_provider") == "github":
+        url="https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/999999"
+    else:
+        url="https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/999999"
     print(url)
     if not cfg.get("no_facts"):
         print("SIGNALGRID_PUBLICATION_FACTS "+json.dumps({"format":"signalgrid-publication-facts/v1",
@@ -149,14 +159,73 @@ else:
           "prUrl":url.replace("999999","999998") if cfg.get("fact_other_request") else url}))
 '''
 MOCK_GH = r'''#!/usr/bin/env python3
-# GitLab is the forge and Git is its only client. This fixture exists only because the tick still
-# asks whether a gh executable is installed; it records and refuses every invocation.
-import json, sys
+# GitLab has no gh client. GitHub reads only the exact fake repository's API.
+import json, os, sys
 from pathlib import Path
 r=Path(__file__).resolve().parent.parent
-with (r/"get-calls.jsonl").open("a") as f: f.write(json.dumps(sys.argv[1:])+"\n")
-with (r/"client-context.jsonl").open("a") as f: f.write(json.dumps({"client":"gh","argv":sys.argv[1:],"env":{}})+"\n")
-print("fixture refuses every gh invocation",file=sys.stderr); sys.exit(98)
+cfg=json.loads((r/"fixture.json").read_text())
+a=sys.argv[1:]
+with (r/"get-calls.jsonl").open("a") as f: f.write(json.dumps(a)+"\n")
+with (r/"client-context.jsonl").open("a") as f:
+    keys=["GIT_SSH_COMMAND","GH_HOST","GH_REPO","GH_CONFIG_DIR","BASH_ENV","ENV","SHELLOPTS","BASHOPTS"]+[k for k in os.environ if k.startswith("BASH_FUNC_")]
+    credential_names=[k for k in ("GH_TOKEN","GITHUB_TOKEN") if k in os.environ]
+    f.write(json.dumps({"client":"gh","argv":a,"env":{k:os.environ.get(k) for k in keys},
+                        "credential_names":credential_names})+"\n")
+if cfg.get("fixture_provider") != "github":
+    print("fixture refuses every gh invocation",file=sys.stderr); sys.exit(98)
+with (r/"host-events").open("a") as f: f.write("metadata\n")
+if a[:3]==["api","--hostname","github.com"]: a=["api"]+a[3:]
+if len(a)!=4 or a[:3]!=["api","--method","GET"]:
+    print("fixture refuses mutating/unknown GitHub action",file=sys.stderr); sys.exit(98)
+endpoint=a[3]
+prefix="repos/DanFashauer/SignalGrid-Review-Hub/"
+if not endpoint.startswith(prefix): sys.exit(98)
+path=endpoint[len(prefix):]
+if cfg.get("branch_only") or not (r/"published.json").exists():
+    if not path.startswith("pulls?state=all&head=DanFashauer:brain/job-"): sys.exit(98)
+    rows=[{"number":999999,"base":{"ref":"other-base"}}] if cfg.get("github_retargeted_pull") and "&base=" not in path else []
+    print(json.dumps(rows));sys.exit(0)
+job=json.loads((r/"published.json").read_text())["job"]
+branch="brain/job-"+job
+head="1234567890abcdef1234567890abcdef12345678"
+tree="2222222222222222222222222222222222222222"
+url="https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/999999"
+if cfg.get("tamper_raw") and not (r/"tampered").exists():
+    raw=Path(os.environ["SIGNALGRID_BRAIN_PUBLICATION_STATE"])/"attempts"/job/"stdout.raw"
+    raw.chmod(0o600)
+    fact={"format":"signalgrid-publication-facts/v1","job":job,"branch":branch,"base":"SignalGrid_Alpha",
+          "replayBase":"3333333333333333333333333333333333333333","publishedHead":head,
+          "publishedTree":tree,"files":["docs/x.md"],"pushed":True,"prUrl":url}
+    raw.write_text(url+"\nSIGNALGRID_PUBLICATION_FACTS "+json.dumps(fact)+"\n")
+    raw.chmod(0o400)
+    (r/"tampered").write_text("1")
+if cfg.get("tamper_stderr") and not (r/"tampered").exists():
+    raw=Path(os.environ["SIGNALGRID_BRAIN_PUBLICATION_STATE"])/"attempts"/job/"stderr.raw"
+    raw.chmod(0o600);raw.write_text("Synthetic changed completed raw\n");raw.chmod(0o400)
+    (r/"tampered").write_text("1")
+files=[{"filename":"docs/x.md","status":"modified"}]
+if cfg.get("extra_changed_path"): files.append({"filename":"docs/y.md","status":"added"})
+if cfg.get("github_rename_source"): files[0].update(status="renamed",previous_filename="docs/old.md")
+# The extra path fault is in the returned page after a one-file PR row was read.
+pr={"number":999999,"html_url":url,"state":"open","merged":False,"changed_files":1,
+    "head":{"ref":branch,"sha":head,"repo":{"full_name":"DanFashauer/SignalGrid-Review-Hub"}},
+    "base":{"ref":"SignalGrid_Alpha","sha":"9999999999999999999999999999999999999999",
+            "repo":{"full_name":"DanFashauer/SignalGrid-Review-Hub"}}}
+if path.startswith("pulls?state=all&head=DanFashauer:"):
+    print(json.dumps([pr] if "head=DanFashauer:"+branch+"&" in path else []))
+elif path=="pulls/999999":
+    if cfg.get("github_other_head") or (cfg.get("github_head_moves_after_readback") and (r/"github-final-ref").exists()):
+        pr["head"]["sha"]="6666666666666666666666666666666666666666"
+    print(json.dumps(pr))
+elif path=="pulls/999999/files?per_page=100&page=1": print(json.dumps(files))
+elif path=="git/commits/"+head:
+    print(json.dumps({"sha":head,"tree":{"sha":"4444444444444444444444444444444444444444" if cfg.get("wrong_tree") else tree},
+                      "parents":[{"sha":"3333333333333333333333333333333333333333"}]}))
+elif path=="git/ref/heads/"+branch:
+    if cfg.get("github_head_moves_after_readback"): (r/"github-final-ref").write_text("read")
+    print(json.dumps({"ref":"refs/heads/"+branch,"object":{"type":"commit","sha":head}}))
+else:
+    print("fixture refuses unexpected GitHub read",file=sys.stderr);sys.exit(98)
 '''
 MOCK_GIT = r'''#!/usr/bin/env python3
 import os,sys
@@ -169,6 +238,8 @@ with (r/"client-context.jsonl").open("a") as f:
     f.write(json.dumps({"client":"git","argv":sys.argv[1:],"env":{k:os.environ.get(k) for k in keys}})+"\n")
 import json,subprocess
 cfg=json.loads((r/"fixture.json").read_text())
+github=cfg.get("fixture_provider") == "github"
+origin="git@github.com:DanFashauer/SignalGrid-Review-Hub.git" if github else "git@gitlab.com:DanFashauer/signalgrid-review-hub.git"
 if cfg.get("probe_shell_startup"):
     subprocess.run(["/bin/bash","-c","exit 0"],check=True)
 a=sys.argv[1:]
@@ -181,7 +252,7 @@ job=json.loads((r/"published.json").read_text())["job"] if (r/"published.json").
 tracking="refs/remotes/origin/brain/job-"+str(job)
 exact_fetch=["fetch","-q","--no-tags","--no-recurse-submodules","--no-auto-maintenance","--no-write-fetch-head","origin","+refs/heads/brain/job-"+str(job)+":"+tracking]
 # The one fetch the readback may make is the exact published branch; any other fetch, and any push, is refused.
-if any(x in a for x in ["push","commit","checkout","worktree","add","reset","clean"]) or ("fetch" in a and (job is None or a[-8:]!=exact_fetch)):
+if any(x in a for x in ["push","commit","checkout","worktree","add","reset","clean"]) or ("fetch" in a and (github or job is None or a[-8:]!=exact_fetch)):
     print("fixture refuses unexpected Git mutation",file=sys.stderr);sys.exit(98)
 if "ls-remote" in a or "fetch" in a:
     with (r/"host-events").open("a") as f: f.write("metadata\n")
@@ -194,11 +265,11 @@ if "config" in a:
         real=subprocess.run(["/usr/bin/git"]+a,env={"PATH":"/usr/bin:/bin","GIT_CONFIG_GLOBAL":"/dev/null","GIT_CONFIG_NOSYSTEM":"1","HOME":"/nonexistent"},stdin=subprocess.DEVNULL,capture_output=True)
         sys.stdout.buffer.write(real.stdout); sys.exit(real.returncode)
     elif "--list" in a:
-        print("remote.origin.url\ngit@gitlab.com:DanFashauer/signalgrid-review-hub.git\0"+("core.sshcommand\nsynthetic-worker-command\0" if cfg.get("unsafe_local_config") else "")+("extensions.worktreeconfig\ntrue\0" if cfg.get("worktree_config_extension") else ""),end="")
-    elif "remote.origin.url" in a: print("git@gitlab.com:DanFashauer/signalgrid-review-hub.git")
+        print("remote.origin.url\n"+origin+"\0"+("core.sshcommand\nsynthetic-worker-command\0" if cfg.get("unsafe_local_config") else "")+("extensions.worktreeconfig\ntrue\0" if cfg.get("worktree_config_extension") else ""),end="")
+    elif "remote.origin.url" in a: print(origin)
     else: sys.exit(98)
 elif "remote" in a and "get-url" in a:
-    print("git@gitlab.com:DanFashauer/signalgrid-review-hub.git")
+    print(origin)
     if cfg.get("extra_effective_pushurl") and "--push" in a:
         print("ssh://synthetic.invalid/other/project.git")
 elif "ls-remote" in a:
@@ -206,6 +277,8 @@ elif "ls-remote" in a:
     cfg=json.loads((r/"fixture.json").read_text())
     ref=a[-1]
     if ref=="refs/merge-requests/*/head":
+        if github:
+            print("fixture refuses GitLab merge-request refs in GitHub mode",file=sys.stderr);sys.exit(98)
         # First readback of the request after publication: where the completed raw output is tampered with.
         if job and cfg.get("tamper_raw") and not (r/"tampered").exists():
             url="https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/999999"
@@ -250,6 +323,8 @@ else:
 '''
 
 class TickAutoPublishRegression(unittest.TestCase):
+    fixture_provider = "gitlab"
+
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(prefix="tick-auto-publish-st-")
         self.root=Path(self.tmp.name)
@@ -267,7 +342,7 @@ class TickAutoPublishRegression(unittest.TestCase):
             p.write_text(text)
             p.chmod(0o700)
         self.activation={"format":"signalgrid-brain-publication-activation/v1",
-                         "enabled":True,"not_before":NOT_BEFORE,
+                         "enabled":True,"not_before":NOT_BEFORE,"forge":self.fixture_provider,
                          "activation_id":"synthetic-autopublish-test"}
         self.activation["publisher_sha256"]=hashlib.sha256((REPO/"scripts/mac/brain-proposal-pr.mjs").read_bytes()).hexdigest()
         self.activation["tick_sha256"]=hashlib.sha256((REPO/"scripts/mac/lane-tick.sh").read_bytes()).hexdigest()
@@ -606,6 +681,18 @@ const run = async () => calls.push('run');
         p=self.state/"activation.json"
         p.write_text(json.dumps(self.activation)+"\n")
         p.chmod(0o600)
+    def activation_pin(self):
+        return hashlib.sha256((self.state/"activation.json").read_bytes()).hexdigest()
+    def assert_activation_bound_argv(self, argv, expected):
+        self.assertEqual(argv.count("--activation-sha256"),1)
+        at=argv.index("--activation-sha256")
+        self.assertEqual(argv[at+1:at+2],[self.activation_pin()])
+        self.assertEqual(argv[:at]+argv[at+2:],expected)
+    def select_fixture_provider(self, provider):
+        self.fixture_provider = provider
+        self.activation["forge"] = provider
+        self.write_activation()
+        self.bootstrap_custody_again()
     def bootstrap_custody(self):
         # Disposable fixture counterpart of separately selected Root activation.
         # The production tick must never synthesize these control identities.
@@ -633,7 +720,7 @@ const run = async () => calls.push('run');
         b=source.find(END,a)
         self.assertGreaterEqual(a,0,"The selected existing PR1890 d3 source marker must be present")
         self.assertGreater(b,a,"The actual d3 block must end before heartbeat")
-        (self.root/"fixture.json").write_text(json.dumps(self.cfg))
+        (self.root/"fixture.json").write_text(json.dumps({**self.cfg, "fixture_provider": self.fixture_provider}))
         wrapper = """set -u
 DRY=0
 RESULT=quiet
@@ -654,6 +741,31 @@ sg_host_verify_acquire_bounded() {
  sg_host_verify_acquire "$1"
 }
 """
+        if self.cfg.get("switch_forge_after_preflight"):
+            # The only writer here is this fixture's host-admission stub. It
+            # re-seals the test activation after the tick already saw absence.
+            wrapper=wrapper.replace(' sg_host_verify_acquire "$1"\n}', r''' sg_host_verify_acquire "$1" || return $?
+ /usr/bin/python3 -I - "$SIGNALGRID_BRAIN_PUBLICATION_STATE" "$SG_TEST_TRUSTED_HOME" "$SG_TEST_ROOT" <<'PY_FIXTURE_FORGE_SWITCH'
+import hashlib, json, sys
+from pathlib import Path
+state, home, root = map(Path, sys.argv[1:])
+activation = state / 'activation.json'
+anchor = home / '.local/state/signalgrid/brain-publication-custody.json'
+fixture = root / 'fixture.json'
+selected = json.loads(activation.read_bytes())
+selected['forge'] = 'github'
+active_bytes = json.dumps(selected).encode() + b'\n'
+activation.write_bytes(active_bytes)
+binding = json.loads(anchor.read_bytes())
+binding['activation_sha256'] = hashlib.sha256(active_bytes).hexdigest()
+anchor.chmod(0o600)
+anchor.write_text(json.dumps(binding) + '\n')
+anchor.chmod(0o400)
+mock = json.loads(fixture.read_bytes())
+mock['fixture_provider'] = 'github'
+fixture.write_text(json.dumps(mock))
+PY_FIXTURE_FORGE_SWITCH
+}''',1)
         wrapper += source[a:b] + '\nprintf "__RESULT__%s\\n" "$RESULT"\n'
         # Only the extracted test copy substitutes account/tool transport seams.
         # Production has no environment override for these trusted functions.
@@ -669,6 +781,14 @@ sg_host_verify_acquire_bounded() {
                 "def write_new(path, value):\n"
                 "    if path.name == 'started.json':\n"
                 "        raise OSError('synthetic start receipt failure')\n"
+                "    return _fixture_write_new(path, value)\n"
+                "try:\n    need(MODE in")
+        if self.cfg.get("swap_intent_forge"):
+            wrapper = wrapper.replace("try:\n    need(MODE in",
+                "_fixture_write_new = write_new\n"
+                "def write_new(path, value):\n"
+                "    if value.get('format') in ('signalgrid-brain-publication-intent/v1', 'signalgrid-brain-privacy-preparation-intent/v1'):\n"
+                "        value = {**value, 'forge': 'gitlab' if value['forge'] == 'github' else 'github'}\n"
                 "    return _fixture_write_new(path, value)\n"
                 "try:\n    need(MODE in")
         if self.cfg.get("remove_started_receipt_result") or self.cfg.get("incomplete_preparation_wait"):
@@ -708,7 +828,7 @@ sg_host_verify_acquire_bounded() {
     def bootstrap_custody_again(self):
         # Reseal only this disposable fixture anchor after its activation fixture was rewritten.
         anchor=json.loads(self.anchor.read_text()); self.anchor.chmod(0o600)
-        anchor["activation_sha256"]=hashlib.sha256((self.state/"activation.json").read_bytes()).hexdigest()
+        anchor["activation_sha256"]=self.activation_pin()
         self.anchor.write_text(json.dumps(anchor,sort_keys=True)+"\n"); self.anchor.chmod(0o400)
     def host_events(self):
         # Host admission events only; the fixture's unrelated heartbeat "metadata" marker shares the file.
@@ -880,7 +1000,8 @@ sg_host_verify_acquire_bounded() {
     def test_private_intent_precedes_the_ordinary_cli(self):
         self.run_step()
         self.assertEqual(len(self.calls()),1)
-        self.assertEqual(self.calls()[0]["argv"],["scripts/mac/brain-proposal-pr.mjs","--job","freshA","--publish"])
+        self.assert_activation_bound_argv(self.calls()[0]["argv"],
+                                          ["scripts/mac/brain-proposal-pr.mjs","--job","freshA","--publish"])
         seen=self.jsonlines("seen-intents.jsonl")
         self.assertTrue(seen[0]["intents"],"Claim must already exist outside Git before the real publication child")
         self.assertFalse(list((self.work/"node_modules").glob(".sg-brain-published-*")))
@@ -999,8 +1120,8 @@ sg_host_verify_acquire_bounded() {
             at=[i for i,x in enumerate(a) if x in self.READBACK or (x=="rev-parse" and "--verify" in a)]
             if at: found.append(a[at[0]:])
         return found
-    def readback(self):
-        return json.loads((self.state/"attempts/freshA/readback.json").read_text())
+    def readback(self, job="freshA"):
+        return json.loads((self.state/"attempts"/job/"readback.json").read_text())
     def assert_unverified(self,out):
         result=out.split("__RESULT__")[-1]
         self.assertNotIn("verified brain publication",result)
@@ -1057,6 +1178,141 @@ sg_host_verify_acquire_bounded() {
         out,_=self.run_step()
         self.assert_unverified(out)
         self.assertEqual(self.readback_commands()[-1][0],"diff-tree")
+
+    GITHUB_REPO="DanFashauer/SignalGrid-Review-Hub"
+    GITHUB_URL="https://github.com/"+GITHUB_REPO+"/pull/999999"
+
+    def github_pull_list(self, job):
+        return "repos/"+self.GITHUB_REPO+"/pulls?state=all&head=DanFashauer:brain/job-"+job+"&per_page=100"
+
+    def test_github_reads_exact_pr_head_and_paths_with_bound_activation(self):
+        self.select_fixture_provider("github")
+        self.extra_env={"GH_HOST":"synthetic.invalid","GH_REPO":"synthetic.invalid/other/project",
+                        "GH_CONFIG_DIR":"synthetic-attacker-gh","GIT_SSH_COMMAND":"synthetic-attacker-command",
+                        "GH_TOKEN":"synthetic-unowned-gh","GITHUB_TOKEN":"synthetic-unowned-github"}
+        out,_=self.run_step()
+        self.assertIn("verified brain publication: "+self.GITHUB_URL,self.result_line(out))
+        self.assertEqual(self.readback()["public_url"],self.GITHUB_URL)
+        self.assertEqual(self.readback()["outcome"],"verified-publication")
+        prefix="repos/"+self.GITHUB_REPO+"/"
+        gets=self.jsonlines("get-calls.jsonl")
+        self.assertEqual([call[-1] for call in gets],[
+            self.github_pull_list("freshA"),self.github_pull_list("freshA"),
+            prefix+"pulls/999999",prefix+"pulls/999999/files?per_page=100&page=1",
+            prefix+"git/commits/"+BOUNDARY_HEAD,prefix+"git/ref/heads/brain/job-freshA",prefix+"pulls/999999"])
+        self.assertTrue(all(call[:5]==["api","--hostname","github.com","--method","GET"] for call in gets))
+        self.assertEqual(self.readback_commands(),[],"GitHub reads PR data through its pinned GET client")
+        for context in self.jsonlines("client-context.jsonl"):
+            self.assertIsNone(context["env"].get("GIT_SSH_COMMAND"))
+            if context["client"]=="gh":
+                self.assertEqual(context["env"]["GH_HOST"],"github.com")
+                self.assertEqual(context["env"]["GH_REPO"],"github.com/"+self.GITHUB_REPO)
+                self.assertEqual(context["env"]["GH_CONFIG_DIR"],str(self.home/".config/gh"))
+                self.assertEqual(context["credential_names"],[],"Caller tokens do not cross the provider boundary")
+        attempt=self.state/"attempts/freshA"
+        intent=json.loads((attempt/"intent.json").read_text())
+        self.assertEqual(json.loads((self.mirror/"freshA.json").read_text()),intent)
+        self.assertEqual(intent["forge"],"github")
+        self.assert_activation_bound_argv(self.calls()[0]["argv"],
+                                          ["scripts/mac/brain-proposal-pr.mjs","--job","freshA","--publish"])
+
+    def test_github_preparation_uses_the_same_forge_and_activation_pin(self):
+        self.select_fixture_provider("github")
+        self.enable_preparation()
+        out,_=self.run_step()
+        attempt=self.state/"preparations/freshA"
+        self.assertTrue((attempt/"request.json").exists(),out)
+        intent=json.loads((attempt/"intent.json").read_text())
+        self.assertEqual(json.loads((self.mirror/"preparations/freshA.json").read_text()),intent)
+        self.assertEqual(intent["forge"],"github")
+        self.assert_activation_bound_argv(self.jsonlines("prepare-calls.jsonl")[0]["argv"],
+                                          ["scripts/mac/brain-proposal-pr.mjs","--job","freshA"])
+        self.assertEqual(self.calls(),[])
+
+    def assert_github_readback_refuses_at(self, endpoint):
+        out,_=self.run_step()
+        self.assertNotIn("verified brain publication",self.result_line(out))
+        self.assertEqual(self.readback()["outcome"],"unknown-readback-only")
+        self.assertIsNone(self.readback()["public_url"])
+        self.assertTrue(self.readback()["no_cli_replay"])
+        self.assertEqual(len(self.calls()),1)
+        self.assertEqual(self.jsonlines("get-calls.jsonl")[-1][-1],"repos/"+self.GITHUB_REPO+"/"+endpoint)
+
+    def test_github_changed_pr_head_is_readback_only(self):
+        self.select_fixture_provider("github")
+        self.cfg["github_other_head"]=True
+        self.assert_github_readback_refuses_at("pulls/999999")
+
+    def test_github_extra_changed_path_is_readback_only(self):
+        self.select_fixture_provider("github")
+        self.cfg["extra_changed_path"]=True
+        self.assert_github_readback_refuses_at("pulls/999999/files?per_page=100&page=1")
+
+    def test_github_unreported_rename_source_is_readback_only(self):
+        self.select_fixture_provider("github")
+        self.cfg["github_rename_source"]=True
+        self.assert_github_readback_refuses_at("pulls/999999/files?per_page=100&page=1")
+
+    def test_github_pr_moves_during_readback_before_final_confirmation(self):
+        self.select_fixture_provider("github")
+        self.cfg["github_head_moves_after_readback"]=True
+        self.assert_github_readback_refuses_at("pulls/999999")
+        self.assertTrue((self.root/"github-final-ref").exists(),"The first PR detail and ref were both read")
+
+    def test_github_retargeted_pr_blocks_claim_even_without_branch(self):
+        self.select_fixture_provider("github")
+        self.cfg["github_retargeted_pull"]=True
+        out,_=self.run_step()
+        self.assertIn("requires readback only",self.result_line(out))
+        self.assertEqual(self.calls(),[])
+        self.assertFalse((self.state/"attempts/freshA").exists())
+        self.assertEqual([call[-1] for call in self.jsonlines("get-calls.jsonl")],
+                         [self.github_pull_list("freshA")])
+
+    def test_github_swapped_intent_forge_cannot_start_or_verify_publication(self):
+        self.select_fixture_provider("github")
+        self.cfg["swap_intent_forge"]=True
+        out,_=self.run_step()
+        attempt=self.state/"attempts/freshA"
+        intent=json.loads((attempt/"intent.json").read_text())
+        self.assertEqual(intent["forge"],"gitlab")
+        self.assertEqual(json.loads((self.mirror/"freshA.json").read_text()),intent)
+        self.assertEqual(self.calls(),[])
+        self.assertFalse((attempt/"readback.json").exists())
+        self.assertNotIn("verified brain publication",self.result_line(out))
+        self.assertEqual([call[-1] for call in self.jsonlines("get-calls.jsonl")],
+                         [self.github_pull_list("freshA")],"Only preflight used the provider")
+
+    def test_switch_to_github_leaves_prior_gitlab_claim_consumed(self):
+        self.run_step()
+        old=(self.state/"attempts/freshA",self.mirror/"freshA.json")
+        before=self.custody_snapshot(*old)
+        self.assertEqual(json.loads((old[0]/"intent.json").read_text())["forge"],"gitlab")
+        self.select_fixture_provider("github")
+        self.cfg={"jobs":["freshA","freshB"]}
+        out,_=self.run_step()
+        self.assertEqual(self.jobs_called("calls.jsonl"),["freshA","freshB"])
+        self.assertEqual(self.custody_snapshot(*old),before)
+        self.assertIn("verified brain publication: "+self.GITHUB_URL,self.result_line(out))
+        self.assertEqual(self.readback("freshB")["public_url"],self.GITHUB_URL)
+        self.assertFalse(any("brain/job-freshA" in call[-1] for call in self.jsonlines("get-calls.jsonl")),
+                         "The older provider's consumed job must never reach a new forge")
+
+    def assert_forge_switch_cannot_claim(self, attempt_kind):
+        self.cfg["switch_forge_after_preflight"]=True
+        self.run_step()
+        self.assertEqual(json.loads((self.state/"activation.json").read_text())["forge"],"github")
+        self.assertFalse((self.state/attempt_kind/"freshA").exists(),"Preflight was for the old activation")
+        self.assertEqual(self.calls(),[])
+        self.assertEqual(self.jsonlines("prepare-calls.jsonl"),[])
+        self.assertEqual(self.jsonlines("get-calls.jsonl"),[],"The new provider must not be consulted")
+
+    def test_forge_switch_after_preflight_cannot_claim_publication(self):
+        self.assert_forge_switch_cannot_claim("attempts")
+
+    def test_forge_switch_after_preflight_cannot_claim_preparation(self):
+        self.enable_preparation()
+        self.assert_forge_switch_cannot_claim("preparations")
     def test_each_job_releases_host_before_next_admission(self):
         self.cfg["jobs"]=["freshA","freshB"]
         self.cap="2"

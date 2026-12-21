@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// brain-proposal-pr.mjs — publish ONE finished local-brain build as a GitHub PR (owner order,
-// Dan, 2026-11-02: "Build the Mac route").
+// Publish one reviewed local-brain build on the forge selected by current activation custody.
 //
 //   node scripts/mac/brain-proposal-pr.mjs --job <id> [--db <sqlite>]           # dry run (default)
-//   node scripts/mac/brain-proposal-pr.mjs --job <id> --publish                  # push brain/job-<id> + open PR
+//   node scripts/mac/brain-proposal-pr.mjs --job <id> --publish --activation-sha256 <sha256>
 //   node scripts/mac/brain-proposal-pr.mjs --list-review [--not-before <ISO>] [--db <sqlite>]
 //     --list-status-json adds count-only status and requires --not-before.
 //   node scripts/mac/brain-proposal-pr.mjs --list-prepare --not-before <ISO> [--db <sqlite>] # private requests only
@@ -16,7 +15,7 @@
 // via a TEMP index — the brain worktree is never mutated), refuses anything governance- or
 // decision-shaped, replays the patch onto a fresh origin/SignalGrid_Alpha in a scratch worktree
 // with `git apply --3way --index`, and — only with --publish — pushes brain/job-<id> and opens a
-// PR. Codex and Claude review on the PR; the lane lands it under DR-037. No auto-merge.
+// review request. Codex and Claude review the request. The lane lands it under DR-037.
 //
 // REFUSES (exit 1): a job that is not kind=build, status=review, repo=SignalGrid-Review-Hub with
 // a worktree; an empty diff; a changed path that classifyDiff calls OWNER_RESERVED or
@@ -26,8 +25,8 @@
 // never changes the gates that judge it through this route.
 //
 // Publication screening is separate from full final-head validation and landing.
-// --publish uses ordinary Git hooks/network and the account's existing SSH key. GitLab is the forge: one
-// push publishes the branch and opens its merge request, and the request is read back from Git refs.
+// --publish uses ordinary Git hooks and the account's existing credentials. A GitLab push opens
+// its merge request. GitHub creates the PR only after reading back the exact pushed branch.
 
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, copyFileSync, existsSync, symlinkSync, linkSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync, chmodSync, fchmodSync, mkdirSync, lstatSync, readdirSync, openSync, closeSync, fstatSync, fsyncSync, constants, realpathSync } from "node:fs";
@@ -107,6 +106,9 @@ const refuse = (m) => { throw new Refusal(m); };
 // The one publication destination and the only merge-request address this publisher will report.
 export const CANONICAL_REMOTE = "git@gitlab.com:DanFashauer/signalgrid-review-hub.git";
 export const MERGE_REQUEST_BASE = "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/";
+const GITHUB_REPOSITORY = "github.com/DanFashauer/SignalGrid-Review-Hub";
+const GITHUB_PULL_BASE = `https://${GITHUB_REPOSITORY}/pull/`;
+const GITHUB_REMOTE = "git@github.com:DanFashauer/SignalGrid-Review-Hub.git";
 // GitLab opens the merge request from push options. A value cannot hold a line break, so each one is
 // written with the \n escape GitLab documents; text that already holds a backslash is refused, not guessed.
 export function pushOptionValue(text) {
@@ -174,6 +176,12 @@ function gitEnv(extra = {}) {
   return { ...env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, ".config"),
     PATH: SELF_TEST_SCANNER?.toolPath ?? TOOL_PATH, ...extra,
     SSH_ASKPASS_REQUIRE: "never", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" };
+}
+function githubEnv() {
+  const env = gitEnv();
+  // Auth comes from the service account's existing configuration only.
+  return { ...env, GH_HOST: "github.com", GH_REPO: GITHUB_REPOSITORY,
+    GH_CONFIG_DIR: join(env.HOME, ".config", "gh"), GH_PROMPT_DISABLED: "1" };
 }
 function requireHookDependencies() {
   // The approved hook exits zero when pnpm is missing. Presence of the hook
@@ -585,6 +593,126 @@ function darwinAclAbsent(path) {
 }
 /** What must not change between open, read and the final no-follow stat of one file. */
 const fileShape = (st) => [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs, st.mode, st.uid, st.nlink].join(":");
+
+const ACTIVATION_REFUSAL = "publication activation custody is unavailable or stale";
+function needActivation(ok) {
+  if (!ok) refuse(ACTIVATION_REFUSAL);
+}
+
+function publicationDirectory(raw, privateDir, repo) {
+  needActivation(typeof raw === "string" && isAbsolute(raw) && resolve(raw) === raw);
+  let part = sep;
+  for (const component of raw.split(sep).filter(Boolean)) {
+    part = join(part, component);
+    if (!lstatSync(part).isSymbolicLink()) continue;
+    const stockAlias = process.platform === "darwin" && ["/var", "/tmp"].includes(part);
+    needActivation(stockAlias && realpathSync(part) === "/private" + part);
+  }
+  const path = realpathSync(raw);
+  needActivation(path === raw || (process.platform === "darwin" && /^\/(var|tmp)(\/|$)/.test(raw) && path === "/private" + raw));
+  const st = lstatSync(path);
+  const overlaps = [repo, REPO].some((checkout) =>
+    path === checkout || path.startsWith(checkout + sep) || checkout.startsWith(path + sep));
+  needActivation(!overlaps && !path.split(sep).some((component) => [".git", "node_modules"].includes(component)));
+  needActivation(st.isDirectory() && st.uid === process.getuid() &&
+    (privateDir ? (st.mode & 0o7777) === 0o700 : !(st.mode & 0o022)));
+  needActivation(Number.isSafeInteger(st.dev) && st.dev >= 0 && Number.isSafeInteger(st.ino));
+  return { path, dev: st.dev, ino: st.ino };
+}
+
+function readActivationFile(path, privateFile = true) {
+  const before = lstatSync(path), mode = before.mode & 0o7777;
+  needActivation(before.isFile() && before.uid === process.getuid() && before.nlink === 1 && before.size <= (1 << 20) &&
+    (privateFile ? [0o400, 0o600].includes(mode) : !(mode & 0o022)));
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const opened = fstatSync(fd);
+    needActivation(fileShape(before) === fileShape(opened));
+    const raw = Buffer.alloc(opened.size);
+    let offset = 0;
+    while (offset < raw.length) {
+      const count = readSync(fd, raw, offset, raw.length - offset, null);
+      needActivation(count > 0);
+      offset += count;
+    }
+    needActivation(readSync(fd, Buffer.alloc(1), 0, 1, null) === 0 &&
+      [fstatSync(fd), lstatSync(path)].every((st) => fileShape(opened) === fileShape(st)));
+    return { raw, shape: fileShape(opened), sha256: digest(raw) };
+  } finally { closeSync(fd); }
+}
+
+function readPublicationSource(relativePath) {
+  const path = join(REPO, relativePath);
+  needActivation(realpathSync(path) === path);
+  const file = readActivationFile(path, false);
+  needActivation(realpathSync(path) === path);
+  return file;
+}
+
+function publicationDependencies(tickBytes) {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(tickBytes);
+  const literals = [...text.matchAll(/^DEPENDENCIES = \(([^)]*)\)$/gm)];
+  needActivation(literals.length === 1);
+  const fields = literals[0][1].trim().replace(/,$/, "").split(",").map((field) => field.trim());
+  needActivation(fields.every((field) => /^'[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*'$/.test(field)));
+  const names = fields.map((field) => field.slice(1, -1));
+  needActivation(new Set(names).size === names.length &&
+    names.every((name) => name.split("/").every((component) => component !== "." && component !== "..")));
+  return names;
+}
+
+function activationRecord(file) {
+  const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.raw));
+  needActivation(value && typeof value === "object" && !Array.isArray(value));
+  return value;
+}
+
+function matchSavedDirectory(saved, live) {
+  // macOS may renumber a mounted volume at reboot. Live comparisons below
+  // still require exact dev and inode for the lifetime of this invocation.
+  return saved && Object.keys(saved).sort().join(":") === "dev:ino:path" &&
+    Number.isSafeInteger(saved.dev) && saved.dev >= 0 && saved.ino === live.ino && saved.path === live.path;
+}
+
+function publicationActivation(expectedSha, repo) {
+  needActivation(typeof expectedSha === "string" && /^[0-9a-f]{64}$/.test(expectedSha));
+  try {
+    const checkout = realpathSync(repo), home = SELF_TEST_SCANNER?.publicationHome ?? ACCOUNT_HOME;
+    const parent = publicationDirectory(join(home, ".local", "state", "signalgrid"), false, checkout);
+    const anchorPath = join(parent.path, "brain-publication-custody.json");
+    const anchorFile = readActivationFile(anchorPath), anchor = activationRecord(anchorFile);
+    needActivation(anchor.format === "signalgrid-brain-publication-custody/v1" && anchor.activation_sha256 === expectedSha);
+    const state = publicationDirectory(anchor.state?.path, true, checkout);
+    const mirror = publicationDirectory(join(parent.path, "brain-publication-custody"), true, checkout);
+    const attempts = publicationDirectory(join(state.path, "attempts"), true, checkout);
+    needActivation(matchSavedDirectory(anchor.state, state) && matchSavedDirectory(anchor.mirror, mirror) &&
+      matchSavedDirectory(anchor.attempts, attempts));
+    const activePath = join(state.path, "activation.json");
+    const activeFile = readActivationFile(activePath), active = activationRecord(activeFile);
+    const publisher = readPublicationSource("scripts/mac/brain-proposal-pr.mjs");
+    needActivation(activeFile.sha256 === expectedSha && active.format === "signalgrid-brain-publication-activation/v1" &&
+      active.enabled === true && ["gitlab", "github"].includes(active.forge) &&
+      typeof active.activation_id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(active.activation_id) &&
+      typeof active.not_before === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(active.not_before) &&
+      timestamp(active.not_before) <= Date.now() && active.publisher_sha256 === publisher.sha256);
+    const tick = readPublicationSource("scripts/mac/lane-tick.sh");
+    needActivation(active.tick_sha256 === tick.sha256);
+    const names = publicationDependencies(tick.raw), pinned = active.dependency_sha256;
+    needActivation(pinned && typeof pinned === "object" && !Array.isArray(pinned) && Object.keys(pinned).length === names.length);
+    const dependencies = names.map((name) => {
+      needActivation(Object.hasOwn(pinned, name) && typeof pinned[name] === "string" && /^[0-9a-f]{64}$/.test(pinned[name]));
+      const file = readPublicationSource(name);
+      needActivation(file.sha256 === pinned[name]);
+      return file.shape;
+    });
+    needActivation([parent, state, mirror, attempts].every((identity) => {
+      const st = lstatSync(identity.path);
+      return st.isDirectory() && st.dev === identity.dev && st.ino === identity.ino;
+    }) && [[anchorPath, anchorFile], [activePath, activeFile]].every(([path, ref]) => fileShape(lstatSync(path)) === ref.shape));
+    return { forge: active.forge, anchor: anchorFile.shape, activation: activeFile.shape,
+      parent, state, mirror, attempts, publisher: publisher.shape, tick: tick.shape, dependencies };
+  } catch { refuse(ACTIVATION_REFUSAL); }
+}
 
 function requireReviewerReadOnly(path, fixture = false) {
   if (process.platform === "darwin" && !darwinAclAbsent(path)) refuse("reviewer custody ACL is present or unavailable");
@@ -1030,14 +1158,16 @@ function safePath(file) {
   return [file, privacyText(file)].every((name) => !name.startsWith("/") && !/[\x00-\x1f\x7f\\`]/.test(name) && !name.split("/").some((p) => p === "" || p === ".." || p === "." || SCAN_CONTROL.test(p) || PRIVATE_DIRECTORY.test(p) || EXECUTION_CONTROL.test(p)) && !PRIVATE.test(name) && !PRIVATE_MARKUP.test(name));
 }
 
-function ordinaryHooks(wt, repo) {
+function ordinaryHooks(wt, repo, forge = "gitlab") {
+  needActivation(forge === "gitlab" || forge === "github");
   requireHookDependencies();
   if (SELF_TEST_SCANNER && !SELF_TEST_SCANNER.enforceOrdinaryHookChecks) return []; // Only the unexported synthetic fixture sets this.
   rejectExecutableLocalConfig(repo);
   // --all includes inherited pushurls and the fallback URL list. Requiring one
   // exact destination also avoids publishing the same attempt multiple times.
+  const canonicalRemote = forge === "github" ? GITHUB_REMOTE : CANONICAL_REMOTE;
   for (const args of [["remote", "get-url", "--all", "origin"], ["remote", "get-url", "--push", "--all", "origin"]]) {
-    if (gitOk(repo, args).trim() !== CANONICAL_REMOTE) refuse("publication remote is not the existing canonical SSH repository");
+    if (gitOk(repo, args) !== canonicalRemote + "\n") refuse("publication remote is not the selected canonical SSH repository");
   }
   const hook = gitOk(wt, ["config", "--get", "core.hooksPath"]).trim();
   const common = gitOk(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
@@ -1200,8 +1330,55 @@ function scanPublication(artifact) {
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, log = console.log }) {
+// The qualified caller supplies the screened artifact and the approved ordinary hook.
+// A failure after the push leaves the original attempt for exact readback.
+function publishGitHub({ repo, wt, scratch, branch, publishedHead, title, body, hookArgs, revalidate }) {
+  const ref = `refs/heads/${branch}`;
+  const bodyFile = join(scratch, "body.md");
+  writeFileSync(bodyFile, body, { flag: "wx", mode: 0o600 });
+  gitOk(wt, [...hookArgs, "push", "-q", "origin", `${publishedHead}:${ref}`]);
+  const remote = gitOk(repo, ["ls-remote", "origin", ref]).trim().split(/\s+/);
+  if (remote.length !== 2 || remote[0] !== publishedHead || remote[1] !== ref) {
+    refuse("pushed branch identity is unknown; exact readback required, no replay");
+  }
+  revalidate();
+  const result = spawnSync("gh", ["pr", "create", "--repo", GITHUB_REPOSITORY, "--base", BASE,
+    "--head", branch, "--title", title, "--body-file", bodyFile],
+    { cwd: repo, encoding: "utf8", env: githubEnv(), timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1 << 20 });
+  if (result.status !== 0 || result.error) refuse("pushed branch has no verified GitHub PR; exact readback required, no replay");
+  const url = result.stdout.trim();
+  if (!url.startsWith(GITHUB_PULL_BASE) || !/^[1-9][0-9]*$/.test(url.slice(GITHUB_PULL_BASE.length))) {
+    refuse("created PR URL is outside the canonical repository; exact readback required, no replay");
+  }
+  return url;
+}
+
+function publishGitLab({ repo, wt, branch, publishedHead, title, body, hookArgs }) {
+  const ref = `refs/heads/${branch}`;
+  gitOk(wt, [...hookArgs, "push", "-q",
+    "-o", "merge_request.create", "-o", `merge_request.target=${BASE}`,
+    "-o", `merge_request.title=${pushOptionValue(title)}`, "-o", `merge_request.description=${pushOptionValue(body)}`,
+    "origin", `${publishedHead}:${ref}`]);
+  const remote = gitOk(repo, ["ls-remote", "origin", ref]).trim().split(/\s+/);
+  if (remote.length !== 2 || remote[0] !== publishedHead || remote[1] !== ref) {
+    refuse("pushed branch identity is unknown; exact readback required, no replay");
+  }
+  // The request ref may trail the push. Read for about a minute. Never push again.
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (attempt) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+    const listing = git(repo, ["ls-remote", "origin", "refs/merge-requests/*/head"]);
+    const prUrl = listing.ok ? mergeRequestFor(listing.out, publishedHead) : null;
+    if (prUrl) return prUrl;
+  }
+  refuse("pushed branch has no single merge request; exact readback required, no replay");
+}
+
+export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, activationSha256, log = console.log }) {
   if (!/^[A-Za-z0-9_-]+$/.test(job ?? "")) refuse("--job <id> is required (letters, digits, - and _ only); there is no auto-selection");
+  const activation = publish || activationSha256 !== undefined ? publicationActivation(activationSha256, repo) : null;
+  // Legacy nonpublishing preview uses GitLab. A publication always selects the
+  // forge from the current independent activation and its custody anchor.
+  const forge = activation?.forge ?? "gitlab";
   const j = await readJob(db, job);
   if (!j) refuse(`job ${job} not found in the brain DB`);
   const originalJobProjection = JSON.stringify(j);
@@ -1239,7 +1416,7 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
     if (wanted.job_sha256 !== valueDigest(j) || wanted.publisher_sha256 !== publisherDigest() ||
         wanted.worker_head !== workerHead || wanted.worker_uid !== worktreeOwner(j.worktree) || wanted.patch_sha256 !== digest(Buffer.from(patch))) refuse("privacy clearance does not match the current job and source patch");
   }
-  ordinaryHooks(repo, repo);
+  ordinaryHooks(repo, repo, forge);
   if (publish) {
     const remote = gitOk(repo, ["ls-remote", "origin", `refs/heads/${branch}`]).trim();
     if (remote) { log(`${branch} already exists on origin — nothing pushed (idempotent)`); return { branch, files, pushed: false }; }
@@ -1272,12 +1449,16 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
       // reviewed object so author/time/body bytes cannot change after approval.
       gitOk(wt, ["reset", "--hard", approved.head]);
     } else {
-      gitOk(wt, [...ordinaryHooks(wt, repo), "commit", "-q", "-m", publicationCommitMessage(prTitle)]);
+      gitOk(wt, [...ordinaryHooks(wt, repo, forge), "commit", "-q", "-m", publicationCommitMessage(prTitle)]);
     }
     const publishedHead = gitOk(wt, ["rev-parse", "HEAD"]).trim();
     const publishedTree = gitOk(wt, ["rev-parse", "HEAD^{tree}"]).trim();
     const body = publicationBody(files);
-    pushOptionValue(prTitle); pushOptionValue(body); // Refuse unpublishable text now, before a review is prepared.
+    if (forge === "gitlab") {
+      // Refuse metadata the selected GitLab transport cannot carry before review.
+      pushOptionValue(prTitle);
+      pushOptionValue(body);
+    }
     const artifact = committedExport(wt, replayBase, files, prTitle, body);
     if (artifact.head !== publishedHead || artifact.tree !== publishedTree) refuse("committed publication identity changed before screening");
     scanPublication(artifact);
@@ -1296,21 +1477,11 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
     }
 
     if (requirePrivacyClearance(privacyRequest).sha256 !== privacy.sha256) refuse("privacy clearance changed before push");
-    gitOk(wt, [...ordinaryHooks(wt, repo), "push", "-q",
-      "-o", "merge_request.create", "-o", `merge_request.target=${BASE}`,
-      "-o", `merge_request.title=${pushOptionValue(prTitle)}`, "-o", `merge_request.description=${pushOptionValue(body)}`,
-      "origin", `${publishedHead}:refs/heads/${branch}`]);
-    const actualRemote = gitOk(repo, ["ls-remote", "origin", `refs/heads/${branch}`]).trim().split(/\s+/);
-    if (actualRemote.length !== 2 || actualRemote[0] !== publishedHead || actualRemote[1] !== `refs/heads/${branch}`) refuse("pushed branch identity is unknown; exact readback required, no replay");
-    // The request ref can trail the push, and one read can fail in transit. Read for about a minute;
-    // a failed read counts as "not yet". Never push again.
-    let prUrl = null;
-    for (let attempt = 0; attempt < 20 && !prUrl; attempt++) {
-      if (attempt) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
-      const listing = git(repo, ["ls-remote", "origin", "refs/merge-requests/*/head"]);
-      if (listing.ok) prUrl = mergeRequestFor(listing.out, publishedHead);
-    }
-    if (!prUrl) refuse("pushed branch has no single merge request; exact readback required, no replay");
+    const hookArgs = ordinaryHooks(wt, repo, forge);
+    const revalidate = () => needActivation(JSON.stringify(activation) === JSON.stringify(publicationActivation(activationSha256, repo)));
+    revalidate();
+    const egress = forge === "github" ? publishGitHub : publishGitLab;
+    const prUrl = egress({ repo, wt, scratch, branch, publishedHead, title: prTitle, body, hookArgs, revalidate });
     const facts = { format: "signalgrid-publication-facts/v1", job, branch, base: BASE, replayBase, publishedHead, publishedTree, files: artifact.files, pushed: true, prUrl };
     log(prUrl);
     log(FACTS_MARKER + JSON.stringify(facts));
@@ -1907,6 +2078,50 @@ process.exit(finding ? 2 : 0);
     mkdirSync(trustedGitHome, { mode: 0o700 });
     writeFileSync(join(trustedGitHome, ".gitconfig"), "", { mode: 0o400 });
     scannerFixture.gitHome = trustedGitHome;
+    const fixtureTick = readPublicationSource("scripts/mac/lane-tick.sh");
+    const dependencyPins = Object.fromEntries(publicationDependencies(fixtureTick.raw).map((name) => [name, readPublicationSource(name).sha256]));
+    const makeActivation = (name, forge, change = () => {}) => {
+      const home = join(root, name), parent = join(home, ".local", "state", "signalgrid");
+      const state = join(parent, "publication-state"), mirror = join(parent, "brain-publication-custody");
+      const attempts = join(state, "attempts"), path = join(state, "activation.json");
+      for (const dir of [attempts, mirror]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const stored = (path) => {
+        const st = lstatSync(path);
+        return { path, dev: st.dev, ino: st.ino };
+      };
+      const active = { format: "signalgrid-brain-publication-activation/v1", enabled: true,
+        activation_id: "fixture", not_before: "2026-11-06T16:40:00Z", publisher_sha256: publisherDigest(), forge,
+        tick_sha256: fixtureTick.sha256, dependency_sha256: { ...dependencyPins } };
+      const anchor = { format: "signalgrid-brain-publication-custody/v1", state: stored(state),
+        mirror: stored(mirror), attempts: stored(attempts) };
+      change(active, anchor);
+      const raw = Buffer.from(JSON.stringify(active)), sha = digest(raw);
+      writeFileSync(path, raw, { mode: 0o600 });
+      writeFileSync(join(parent, "brain-publication-custody.json"), JSON.stringify({ activation_sha256: sha, ...anchor }), { mode: 0o600 });
+      return { home, path, raw, sha };
+    };
+    const gitlabActivation = makeActivation("gitlab-activation", "gitlab", (_, anchor) => { anchor.state.dev += 1; });
+    const githubActivation = makeActivation("github-activation", "github");
+    const badForge = makeActivation("bad-forge", "other");
+    const wrongInode = makeActivation("wrong-state-inode", "github", (_, anchor) => { anchor.state.ino += 1; });
+    const wrongPublisher = makeActivation("wrong-publisher", "github", (active) => { active.publisher_sha256 = "0".repeat(64); });
+    const wrongTick = makeActivation("wrong-tick", "github", (active) => { active.tick_sha256 = "0".repeat(64); });
+    const wrongDependency = makeActivation("wrong-dependency", "github", (active) => {
+      active.dependency_sha256[Object.keys(dependencyPins)[0]] = "0".repeat(64);
+    });
+    const controlRefused = (sha) => {
+      try { publicationActivation(sha, REPO); return false; }
+      catch (e) { return e instanceof Refusal && e.message === ACTIVATION_REFUSAL; }
+    };
+    for (const [name, activation] of [["unknown forge", badForge], ["mismatched state inode", wrongInode],
+      ["unapproved publisher bytes", wrongPublisher], ["unapproved tick bytes", wrongTick], ["unapproved dependency bytes", wrongDependency]]) {
+      scannerFixture.publicationHome = activation.home;
+      check(`(activation) ${name} is refused`, controlRefused(activation.sha));
+    }
+    scannerFixture.publicationHome = gitlabActivation.home;
+    const activationSha256 = gitlabActivation.sha;
+    check("(activation) valid saved device renumbering still selects GitLab", publicationActivation(activationSha256, REPO).forge === "gitlab");
+    check("(activation) absent or wrong caller digest is refused", controlRefused(undefined) && controlRefused(githubActivation.sha));
     const trustedHookBin = join(realpathSync(root), "trusted-hook-bin");
     mkdirSync(trustedHookBin, { mode: 0o700 });
     writeFileSync(join(trustedHookBin, "pnpm"), `#!${process.execPath}\nprocess.exit(0);\n`, { mode: 0o500 });
@@ -2450,7 +2665,7 @@ process.exit(finding ? 2 : 0);
       ["jstaleprivacy", "build", "review", wStalePrivacy],
       ["jmetadata", "build", "review", wDocs],
       ["jcallerhome", "build", "review", wDocs],
-      ["jforeignurl", "build", "review", wDocs],
+      ["jforeignurl", "build", "review", wDocs], ["jgithub", "build", "review", wDocs], ["jghstale", "build", "review", wDocs],
     ];
     if (isBuiltin("node:sqlite")) {
       const { DatabaseSync } = await import("node:sqlite");
@@ -2555,10 +2770,15 @@ process.exit(finding ? 2 : 0);
       scannerFixture.toolPath = trustedHookBin; // No ambient pnpm installation.
       GIT_EXTRA = [];
       ordinaryHooks(canonical, canonical); // Valid canonical positive control.
-      const refusedOrigin = () => {
-        try { ordinaryHooks(canonical, canonical); return false; }
+      const refusedOrigin = (forge) => {
+        try { ordinaryHooks(canonical, canonical, forge); return false; }
         catch (e) { if (!(e instanceof Refusal)) throw e; return true; }
       };
+      check("(activation) selected GitHub refuses the canonical GitLab remote", refusedOrigin("github"));
+      scratchGitOk(canonical, ["remote", "set-url", "origin", GITHUB_REMOTE]);
+      ordinaryHooks(canonical, canonical, "github");
+      check("(activation) selected GitLab refuses the canonical GitHub remote", refusedOrigin("gitlab"));
+      scratchGitOk(canonical, ["remote", "set-url", "origin", CANONICAL_REMOTE]);
       scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", CANONICAL_REMOTE]);
       scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", "ssh://synthetic.invalid/other/project.git"]);
       check("(security) every configured push URL must be canonical", refusedOrigin());
@@ -2717,6 +2937,7 @@ const opts = []; for (let i = 0; i < Number(process.env.GIT_PUSH_OPTION_COUNT ||
 const lines = fs.readFileSync(0, "utf8").trim().split("\\n").filter(Boolean);
 const seen = fs.existsSync(${JSON.stringify(forgeLog)}) ? fs.readFileSync(${JSON.stringify(forgeLog)}, "utf8").trim().split("\\n").filter(Boolean).length : 0;
 fs.appendFileSync(${JSON.stringify(forgeLog)}, JSON.stringify({ opts, lines }) + "\\n");
+if (lines.some((line) => line.endsWith(" refs/heads/brain/job-jghstale"))) fs.appendFileSync(${JSON.stringify(githubActivation.path)}, "\\n");
 if (!opts.includes("merge_request.create")) process.exit(0);
 for (const line of lines) { const [, sha, ref] = line.split(" "); if (ref.startsWith("refs/heads/brain/job-")) cp.execFileSync(${JSON.stringify(GIT_BINARY)}, ["update-ref", "refs/merge-requests/" + (901 + seen) + "/head", sha]); }
 `;
@@ -2735,10 +2956,10 @@ for (const line of lines) { const [, sha, ref] = line.split(" "); if (ref.starts
     const fixtureHookGit = GIT_EXTRA;
     GIT_EXTRA = [...GIT_EXTRA, "-c", `core.hooksPath=${publishHooks}`];
     process.env.SYNTHETIC_CONFIG_MARKER = configMarker;
-    await refused("(security) worker package configuration refused before ordinary hook", { job: "jconfig", db, repo, publish: true }, "unsafe publication path");
+    await refused("(security) worker package configuration refused before ordinary hook", { job: "jconfig", db, repo, publish: true, activationSha256 }, "unsafe publication path");
     check("(security) worker configuration never executed", !existsSync(configMarker));
     check("(security) refused package configuration has no remote branch", scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jconfig"]) === "");
-    const r6 = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
+    const r6 = await run({ job: "jdocs", db, repo, publish: true, activationSha256, log: quiet });
     const sent = forgeCalls()[0]?.opts ?? [];
     check("(security) the one push opens the merge request against the base and nothing else", forgeCalls().length === 1 && sent.includes("merge_request.create") && sent.includes(`merge_request.target=${BASE}`) && sent.length === 4 && forgeCalls()[0].lines.length === 1 && forgeCalls()[0].lines[0].endsWith(" refs/heads/brain/job-jdocs"));
     check("(6) the reported merge request is the one the remote opened for the published head", r6.prUrl === MERGE_REQUEST_BASE + "901" && scratchGitOk(repo, ["ls-remote", "origin", "refs/merge-requests/901/head"]).split(/\s+/)[0] === r6.publishedHead);
@@ -2753,11 +2974,66 @@ for (const line of lines) { const [, sha, ref] = line.split(" "); if (ref.starts
     const publishedCommit = scratchGitOk(origin, ["show", "-s", "--format=%B", "refs/heads/brain/job-jdocs"]);
     check("(auto) raw unverified finish is not public evidence", !publishedBody.includes(unverifiedFinish) && !publishedCommit.includes(unverifiedFinish));
     check("(auto) no invented Claude attribution", !/Generated with.*Claude Code|claude[.]com[/]claude-code/i.test(publishedBody) && !/^Co-Authored-By: Claude /mi.test(publishedCommit));
-    const r6b = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
+    const r6b = await run({ job: "jdocs", db, repo, publish: true, activationSha256, log: quiet });
     check("(6) existing remote branch: exit clean, nothing pushed, no second merge request", !r6b.pushed && forgeCalls().length === 1);
+    const ghLog = join(root, "github-egress.jsonl"), githubUrl = GITHUB_PULL_BASE + "999999";
+    writeFileSync(join(bin, "gh"), `#!${process.execPath}\n` + String.raw`
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const body = fs.readFileSync(args[args.indexOf("--body-file") + 1], "utf8");
+const env = Object.fromEntries(["GH_HOST", "GH_REPO", "GH_CONFIG_DIR", "GH_PROMPT_DISABLED"].map((key) => [key, process.env[key]]));
+const inheritedToken = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"].some((key) => Object.hasOwn(process.env, key));
+fs.appendFileSync(` + JSON.stringify(ghLog) + String.raw`, JSON.stringify({ args, env, body, inheritedToken }) + "\n");
+console.log(` + JSON.stringify(githubUrl) + ");\n", { mode: 0o500 });
+    const githubJob = { job: "jgithub", db, repo, activationSha256: githubActivation.sha, log: quiet };
+    const callerGithub = { GH_HOST: "synthetic.invalid", GH_REPO: "synthetic.invalid/other/repo", GH_CONFIG_DIR: join(root, "caller-gh-config"),
+      GH_TOKEN: "fixture-only", GITHUB_TOKEN: "fixture-only", GH_ENTERPRISE_TOKEN: "fixture-only" };
+    const previousGithub = Object.fromEntries(Object.keys(callerGithub).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, callerGithub);
+    scannerFixture.publicationHome = githubActivation.home;
+    try {
+      const draft = await run(githubJob);
+      grantFixturePrivacy(githubJob.job, draft.privacyRequest);
+      await refused("(activation) missing digest refuses publish", { ...githubJob, publish: true, activationSha256: undefined }, ACTIVATION_REFUSAL);
+      scannerFixture.afterInvoke = () => writeFileSync(githubActivation.path, "\n", { flag: "a" });
+      try {
+        await refused("(activation) changed activation during screening refuses publish", { ...githubJob, publish: true }, ACTIVATION_REFUSAL);
+      } finally {
+        scannerFixture.afterInvoke = null;
+        writeFileSync(githubActivation.path, githubActivation.raw);
+      }
+      check("(activation) neither refusal pushes nor calls gh", forgeCalls().length === 1 && !existsSync(ghLog));
+      const published = await run({ ...githubJob, publish: true });
+      const githubCall = JSON.parse(readFileSync(ghLog, "utf8").trim());
+      const expectedArgs = ["pr", "create", "--repo", GITHUB_REPOSITORY, "--base", BASE, "--head", draft.branch,
+        "--title", draft.publicationMetadata.title, "--body-file"];
+      check("(github) one reviewed head push without GitLab options, then one exact PR call",
+        forgeCalls().length === 2 && forgeCalls()[1]?.opts.length === 0 && forgeCalls()[1]?.lines.length === 1 &&
+        published.publishedHead === draft.publishedHead && published.prUrl === githubUrl &&
+        scratchGitOk(repo, ["ls-remote", "origin", `refs/heads/${draft.branch}`]).split(/\s+/)[0] === draft.publishedHead &&
+        JSON.stringify(githubCall.args.slice(0, -1)) === JSON.stringify(expectedArgs) && githubCall.body === draft.publicationMetadata.body &&
+        githubCall.env.GH_HOST === "github.com" && githubCall.env.GH_REPO === GITHUB_REPOSITORY &&
+        githubCall.env.GH_CONFIG_DIR === join(trustedGitHome, ".config", "gh") && githubCall.env.GH_PROMPT_DISABLED === "1" && !githubCall.inheritedToken);
+      const duplicate = await run({ ...githubJob, publish: true });
+      check("(github) an existing branch never retries the push or PR call", !duplicate.pushed && forgeCalls().length === 2 &&
+        readFileSync(ghLog, "utf8").trim().split("\n").length === 1);
+      const staleJob = { ...githubJob, job: "jghstale" };
+      const staleDraft = await run(staleJob);
+      grantFixturePrivacy(staleJob.job, staleDraft.privacyRequest);
+      try {
+        await refused("(github) changed activation after push requires readback", { ...staleJob, publish: true }, ACTIVATION_REFUSAL);
+      } finally { writeFileSync(githubActivation.path, githubActivation.raw); }
+      check("(github) activation changed at push permits no PR creation", forgeCalls().length === 3 &&
+        readFileSync(ghLog, "utf8").trim().split("\n").length === 1);
+    } finally {
+      scannerFixture.publicationHome = gitlabActivation.home;
+      for (const [key, value] of Object.entries(previousGithub)) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
     for (const id of ["junreviewed", "jprivateorigin"]) {
       let blocked = false;
-      try { await run({ job: id, db, repo, publish: true, log: quiet }); }
+      try { await run({ job: id, db, repo, publish: true, activationSha256, log: quiet }); }
       catch (e) { blocked = e instanceof Refusal; }
       check(`(privacy) ${id} cannot publish without an external exact-artifact clearance`, blocked && scratchGitOk(repo, ["ls-remote", "origin", `refs/heads/brain/job-${id}`]) === "");
     }
@@ -2765,7 +3041,7 @@ for (const line of lines) { const [, sha, ref] = line.split(" "); if (ref.starts
     grantFixturePrivacy("jstaleprivacy", stale.privacyRequest);
     writeFileSync(join(wStalePrivacy, "docs/notes.md"), "Different synthetic narrative after privacy review.\n");
     let staleBlocked = false;
-    try { await run({ job: "jstaleprivacy", db, repo, publish: true, log: quiet }); }
+    try { await run({ job: "jstaleprivacy", db, repo, publish: true, activationSha256, log: quiet }); }
     catch (e) { staleBlocked = e instanceof Refusal; }
     check("(privacy) changed artifact invalidates prior privacy clearance before push", staleBlocked && scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jstaleprivacy"]) === "");
     check("(privacy) automatic selection checks current worker patch before remote preflight", !(await listReview(db, { notBefore: "2026-11-06T16:40:00Z" })).includes("jstaleprivacy"));
@@ -2852,14 +3128,14 @@ for (const line of lines) { const [, sha, ref] = line.split(" "); if (ref.starts
     if (wrongBody) wrongBody.exports = wrongBody.exports.map((item) => item.source === "metadata/body.md" ? { ...item, sha256: "0".repeat(64) } : item);
     grantFixturePrivacy("jmetadata", wrongBody);
     let metadataBlocked = false;
-    try { await run({ job: "jmetadata", db, repo, publish: true, log: quiet }); }
+    try { await run({ job: "jmetadata", db, repo, publish: true, activationSha256, log: quiet }); }
     catch (e) { metadataBlocked = e instanceof Refusal; }
     check("(privacy) mismatched public metadata clearance refuses before push", metadataBlocked && scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jmetadata"]) === "");
     const foreign = await run({ job: "jforeignurl", db, repo, log: quiet });
     grantFixturePrivacy("jforeignurl", foreign.privacyRequest);
     rmSync(join(origin, "hooks", "post-receive")); // This push opens no merge request: unknown, never guessed.
     let foreignRefused = false;
-    try { await run({ job: "jforeignurl", db, repo, publish: true, log: quiet }); }
+    try { await run({ job: "jforeignurl", db, repo, publish: true, activationSha256, log: quiet }); }
     catch (e) { foreignRefused = e instanceof Refusal; }
     check("(security) a push that opened no merge request is refused, not reported", foreignRefused);
     const H = "a".repeat(40), other = "b".repeat(40);
@@ -2884,6 +3160,14 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const a = process.argv.slice(2);
   const opt = (n) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
   try {
+    const activationOption = a.filter((flag) => flag === "--activation-sha256").length;
+    const activationSha256 = opt("--activation-sha256");
+    if (a.some((flag) => flag === "--forge" || flag.startsWith("--forge="))) refuse("publication forge must come from activation custody");
+    if (activationOption && (activationOption !== 1 || !a.includes("--job") ||
+        !/^[0-9a-f]{64}$/.test(activationSha256 ?? "") ||
+        ["--list-review", "--list-prepare", "--self-test", "--qualify-scanner"].some((flag) => a.includes(flag)))) {
+      refuse("--activation-sha256 requires one publication job and a sha256 digest");
+    }
     if (a.includes("--list-status-json") && (!a.includes("--list-review") || !opt("--not-before")
         || ["--job", "--publish", "--list-prepare", "--self-test", "--qualify-scanner"].some((flag) => a.includes(flag)))) refuse("--list-status-json requires a separate fresh review listing");
     if (a.includes("--qualify-scanner")) qualifyScanner(a);
@@ -2916,7 +3200,7 @@ if (isMainModule(process.argv[1], import.meta.url)) {
       }
     }
     else if (a.includes("--not-before")) refuse("--not-before applies only to the read-only listing actions");
-    else await run({ job: opt("--job"), db: opt("--db") ?? DEFAULT_DB, publish: a.includes("--publish") });
+    else await run({ job: opt("--job"), db: opt("--db") ?? DEFAULT_DB, publish: a.includes("--publish"), activationSha256 });
   } catch (e) {
     console.error(e instanceof Refusal ? `REFUSED: ${e.message}` : `ERROR: ${e.message}`);
     process.exit(1);

@@ -93,6 +93,25 @@ const HISTORICAL_GITHUB_REPOSITORY = /^(?:https:\/\/github\.com\/|git@github\.co
 const CLOSURE_KEYS = ["reason", "decisionRecord", "closedOn"];
 const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
+/** Pure: why a retired row's `retiredEvidence.neverFiredNote` cannot stand ([] = it stands). The note is a
+ *  dated line ("YYYY-MM-DD: <40+ characters>") a reviewer wrote after checking that the row never fired. It
+ *  only quiets the "retired, no heartbeat" report; a heartbeat at the declared path still overrules it, and
+ *  a heartbeat after retiredAt is still FATAL through the retired-heartbeat rule. #586 */
+export function neverFiredNoteProblems(name, r, retiredAt, heartbeats, now = Date.now()) {
+  const note = r.retiredEvidence?.neverFiredNote;
+  if (note === undefined) return [];
+  const why = (text) => `${name}: retiredEvidence.neverFiredNote refused — ${text}`;
+  if (r.status !== "retired") return [why("only a retired routine can be acknowledged as never having fired")];
+  if (typeof r.heartbeatPath !== "string" || !r.heartbeatPath) return [why("the row declares no heartbeat path, so there is nothing for \"never fired\" to be checked against")];
+  if (heartbeats[r.heartbeatPath] !== undefined) return [why(`a heartbeat exists at ${r.heartbeatPath}, so the routine did fire`)];
+  const m = typeof note === "string" ? /^(\d{4}-\d{2}-\d{2}): (.+)$/.exec(note) : null;
+  if (!m || Number.isNaN(Date.parse(`${m[1]}T00:00:00Z`)) || utcDay(Date.parse(`${m[1]}T00:00:00Z`)) !== m[1]) return [why('it must read "YYYY-MM-DD: <what was checked>" with a real date')];
+  if (m[2].trim().length < 40) return [why("its text is too short for a reviewer to weigh (40+ characters)")];
+  if (!Number.isFinite(retiredAt) || m[1] < utcDay(retiredAt)) return [why(`its date ${m[1]} must be on or after the row's retiredAt — a note cannot predate the retirement it records`)];
+  if (m[1] > utcDay(now)) return [why(`its date ${m[1]} is in the future`)];
+  return [];
+}
+
 /** Findings that stop `retiredEvidence.auditClosure` from being accepted; empty means it stands.
  *  The closure cites a decision record stating that the evidence repository could not be reached, so the audit
  *  it replaces cannot be performed. The record is a proposal that takes effect only by the owner's merge; this
@@ -205,8 +224,10 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
   const clockFatal = [];
   // Retirement audits closed by a decision record (original repository unreachable), never verified silent.
   const closedAudits = [];
+  // Retired rows with no heartbeat whose dated neverFiredNote stands: printed by name, not REPORTED (#586).
+  const acknowledgedNeverFired = [];
   const routines = registry?.routines;
-  if (!Array.isArray(routines)) return { fatal: [`${REGISTRY} carries no routines array`], reported, clockFatal, closedAudits };
+  if (!Array.isArray(routines)) return { fatal: [`${REGISTRY} carries no routines array`], reported, clockFatal, closedAudits, acknowledgedNeverFired };
   if (!registry.transcribedFrom) {
     fatal.push("the registry does not record when it was transcribed from the live scheduler — an undated transcription is a guess");
   }
@@ -288,6 +309,7 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
         }
       }
     }
+    fatal.push(...neverFiredNoteProblems(name, r, retiredAt, heartbeats));
     if (r.retiredEvidence?.auditClosure !== undefined && (!retired || r.heartbeatPath !== null)) {
       fatal.push(`${name}: retiredEvidence.auditClosure refused — only a retired routine with a null heartbeat can close its branch-evidence retirement audit (a routine that wrote heartbeats is audited through them)`);
     }
@@ -383,7 +405,9 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
         // for a routine with no heartbeat is its authorization instant — the
         // same skip-on-absent shape the sibling at the tolerance check already
         // names. Staleness stays REPORTED; an unreadable baseline is FATAL.
-        if (retired) {
+        if (retired && r.retiredEvidence?.neverFiredNote !== undefined && neverFiredNoteProblems(name, r, retiredAt, heartbeats).length === 0) {
+          acknowledgedNeverFired.push(name);
+        } else if (retired) {
           reported.push(`${name}: retired, no heartbeat at ${r.heartbeatPath} — consistent with never having fired`);
         } else if (awaiting) {
           reported.push(`${name}: awaiting activation, no heartbeat at ${r.heartbeatPath} — consistent with a trigger that is not installed yet`);
@@ -487,7 +511,7 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
       if (!ids.has(m[1])) fatal.push(`org-roster attributes output to routine "${m[1]}", which the registry does not declare`);
     }
   }
-  return { fatal, reported, clockFatal, closedAudits };
+  return { fatal, reported, clockFatal, closedAudits, acknowledgedNeverFired };
 }
 
 /** Registry review for the current GitLab candidate. The original GitHub audit runs separately. */
@@ -515,7 +539,7 @@ export function auditGitLabScheduledRegistry(registry, heartbeats, rosterText, r
   const verdict = scopeClockFindings(audited, env);
   if (outstandingAudits.length + closedAudits.length !== 1) verdict.fatal.push("expected one separately tracked GitHub retirement audit");
   const reported = [...verdict.reported, ...outstandingAudits.map(name => `${name}: original GitHub retirement remains outside GitLab review`), ...unlistedForgeGlobs];
-  return { ...verdict, outstandingAudits, closedAudits, reported };
+  return { ...verdict, outstandingAudits, closedAudits, reported, acknowledgedNeverFired: audited.acknowledgedNeverFired };
 }
 
 /** Pure. On a pull_request event (clockVerdictsBlock false) the clock-only fatal findings move to
@@ -670,6 +694,31 @@ function selfTest() {
   checks.push(["a retired routine whose heartbeat fired AFTER retirement is FATAL — the trigger is still running", r.fatal.some((x) => x.includes("still running"))]);
   r = auditScheduledRoutines({ ...good, routines: [...good.routines, retiredGood] }, { ...freshHb, "artifacts/agent-heartbeats/c.json": JSON.stringify({ firedAt: "2026-09-01T12:00:01Z", result: "acted" }) }, "", noHeads);
   checks.push(["…and one that fired ONE SECOND after the retirement instant is FATAL too — there is no slack for a later fire to hide in", r.fatal.some((x) => x.includes("still running"))]);
+  {
+    // #586: a dated neverFiredNote quiets only the "retired, no heartbeat" report, and only while it stands.
+    const note = "2026-12-21: git log --all -- the heartbeat path lists no commit; the trigger never wrote one";
+    const acked = (row, hb = freshHb) => auditScheduledRoutines({ ...good, routines: [...good.routines, row] }, hb, "", noHeads);
+    const plain = acked(retiredGood);
+    checks.push(["NEVER-FIRED: a retired row with no heartbeat and no note is still REPORTED", plain.fatal.length === 0 && plain.reported.some((x) => x.startsWith("c: retired, no heartbeat"))]);
+    r = acked({ ...retiredGood, retiredEvidence: { neverFiredNote: note } });
+    checks.push(["NEVER-FIRED: …with a dated note it is clean, not REPORTED, and named as acknowledged", r.fatal.length === 0 && !r.reported.some((x) => x.startsWith("c:")) && r.acknowledgedNeverFired.length === 1 && r.acknowledgedNeverFired[0] === "c"]);
+    r = acked({ ...retiredGood, retiredEvidence: { neverFiredNote: note } }, { ...freshHb, ...oldHb });
+    checks.push(["NEVER-FIRED: a note on a row whose heartbeat EXISTS is FATAL — it did fire", r.fatal.some((x) => x.includes("neverFiredNote refused") && x.includes("did fire")) && r.acknowledgedNeverFired.length === 0]);
+    r = acked({ ...retiredGood, retiredEvidence: { neverFiredNote: note } }, { ...freshHb, "artifacts/agent-heartbeats/c.json": JSON.stringify({ firedAt: new Date().toISOString(), result: "acted" }) });
+    checks.push(["NEVER-FIRED: …and a heartbeat after retirement is still FATAL as still running, note or not", r.fatal.some((x) => x.includes("still running")) && r.acknowledgedNeverFired.length === 0]);
+    r = acked({ ...good.routines[0], id: "c", heartbeatPath: "artifacts/agent-heartbeats/c.json", retiredEvidence: { neverFiredNote: note } });
+    checks.push(["NEVER-FIRED: a note on an ACTIVE row is FATAL", r.fatal.some((x) => x.includes("neverFiredNote refused") && x.includes("only a retired routine")) && r.acknowledgedNeverFired.length === 0]);
+    for (const [bad, label, needle] of [
+      ["no date at all, just a long enough sentence about the heartbeat path", "an undated note", "YYYY-MM-DD"],
+      ["2026-02-30: git log --all -- the heartbeat path lists no commit at all", "an impossible date", "YYYY-MM-DD"],
+      ["2026-12-21: checked", "a note too short to weigh", "too short"],
+      ["2026-08-01: git log --all -- the heartbeat path lists no commit at all", "a note dated before retiredAt", "predate"],
+      ["2999-01-01: git log --all -- the heartbeat path lists no commit at all", "a future-dated note", "future"],
+    ]) {
+      r = acked({ ...retiredGood, retiredEvidence: { neverFiredNote: bad } });
+      checks.push([`NEVER-FIRED: ${label} is FATAL and the row stays REPORTED`, r.fatal.some((x) => x.includes("neverFiredNote refused") && x.includes(needle)) && r.reported.some((x) => x.startsWith("c: retired, no heartbeat")) && r.acknowledgedNeverFired.length === 0]);
+    }
+  }
   r = auditScheduledRoutines({ ...good, routines: [...good.routines, retiredGood] }, { ...freshHb, "artifacts/agent-heartbeats/c.json": JSON.stringify({ firedAt: "2026-09-01T11:59:59Z", result: "quiet" }) }, "", noHeads);
   checks.push(["…while one that fired one second BEFORE it is clean — the comparison is the instant itself", !r.fatal.some((x) => x.includes("still running"))]);
   r = auditScheduledRoutines({ ...good, routines: [...good.routines, { ...retiredGood, retiredAt: undefined }] }, { ...freshHb, ...oldHb }, "", noHeads);
@@ -1073,11 +1122,13 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   if (process.argv.includes("--self-test")) process.exit(selfTest());
   const root = process.env.SIGNALGRID_LANE_REPO ? resolve(process.env.SIGNALGRID_LANE_REPO) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const { registry, heartbeats, rosterText } = load(root);
+  let acknowledgedNeverFired = [];
   const { fatal, reported } = originIsGitLab(root)
-    ? auditGitLabScheduledRegistry(registry, heartbeats, rosterText, defaultReadInstaller, process.env)
-    : scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText), process.env);
+    ? (({ acknowledgedNeverFired: a = [], ...v }) => (acknowledgedNeverFired = a, v))(auditGitLabScheduledRegistry(registry, heartbeats, rosterText, defaultReadInstaller, process.env))
+    : (() => { const audited = auditScheduledRoutines(registry, heartbeats, rosterText); acknowledgedNeverFired = audited.acknowledgedNeverFired ?? []; return scopeClockFindings(audited, process.env); })();
   console.log(`Scheduled-routine registry — ${registry.routines?.length ?? 0} declared lane(s), ${Object.keys(heartbeats).length} heartbeat(s)`);
   for (const r of reported) console.log(`  · REPORTED: ${r}`);
+  if (acknowledgedNeverFired.length > 0) console.log(`  · retired and never fired, per each row's dated retiredEvidence.neverFiredNote: ${acknowledgedNeverFired.join(", ")}`);
   if (fatal.length > 0) {
     console.error(`Scheduled-routine check FAILED: ${fatal.length} incoherence(s).`);
     for (const f of fatal) console.error(`  ✗ ${f}`);

@@ -14,6 +14,8 @@ import {
   createMockNetworkTransport,
   evaluateNetwork,
   guardReadOnly,
+  normalizeIseSession,
+  normalizeNetwork,
   resolveNetworkNacConnector,
   type NetworkPostureRaw,
   type NetworkAuthState,
@@ -400,6 +402,33 @@ await checkCollectionRefusals({
   check("mock transport: a bad token is refused 401", bad.status === 401);
   const good = await transport({ method: "GET", url: mockUrl("/sessions"), headers: auth });
   check("mock transport: a valid GET on the served path is 200", good.status === 200 && good.ok === true);
+}
+
+// CISCO ISE SESSION -> NetworkPostureRaw (#252, fixture only). Only the exact documented `Compliant` is true,
+// `NonCompliant` is false, everything else is left out (null downstream, never the `none` action); no endpoint id
+// is a refusal; no timestamp is invented. The grant is then earned by evaluateNetwork exactly as for any record.
+{
+  interface IseCase { name: string; session: Record<string, unknown>; expect: Record<string, unknown> | null; action?: string; reasonCode?: string; }
+  const iseFx = JSON.parse(await readFile(resolve(dirname(fixturePath), "ise-sessions.json"), "utf8")) as { observedAt: string; sessions: IseCase[] };
+  const iseNow = Date.parse(iseFx.observedAt);
+  for (const c of iseFx.sessions) {
+    const raw = normalizeIseSession(c.session);
+    if (c.expect === null) { check(`ISE ${c.name}: refused (null), never normalized`, raw === null); continue; }
+    const fieldsOk = raw !== null && Object.entries(c.expect).every(([k, v]) => (raw as unknown as Record<string, unknown>)[k] === v);
+    check(`ISE ${c.name}: normalized fields ${JSON.stringify(c.expect)}`, fieldsOk);
+    if (raw === null || c.action === undefined) continue;
+    const sig = normalizeNetwork(raw, iseFx.observedAt);
+    const v = evaluateNetwork(sig, iseNow);
+    check(`ISE ${c.name}: evaluateNetwork -> ${c.action}${c.reasonCode ? ` / ${c.reasonCode}` : ""}`,
+      v.recommendedAction === c.action && (c.reasonCode === undefined || v.reasonCode === c.reasonCode));
+    if (!("nacCompliant" in c.expect)) check(`ISE ${c.name}: nacCompliant is null, never the none action`, sig.nacCompliant === null && v.recommendedAction !== "none");
+  }
+  // Equally verified generic record grants identically (no segment policy -> AUTHENTICATED_SEGMENT_UNVERIFIED / none).
+  const generic = evaluateNetwork(normalizeNetwork({ deviceId: "g", authState: "authenticated", nacCompliant: true, lastAuthAt: "2026-07-20T11:55:00Z" }, iseFx.observedAt), iseNow);
+  const viaIse = evaluateNetwork(normalizeNetwork(normalizeIseSession(iseFx.sessions[0]!.session)!, iseFx.observedAt), iseNow);
+  check("ISE compliant+fresh grants only as an equally verified generic record does",
+    generic.recommendedAction === "none" && viaIse.recommendedAction === generic.recommendedAction && viaIse.reasonCode === generic.reasonCode);
+  check("ISE non-object input is refused", normalizeIseSession(null) === null && normalizeIseSession("x") === null && normalizeIseSession([]) === null);
 }
 
 const total = passed + failures.length;

@@ -1,6 +1,6 @@
 {
-  "manifestVersion": 104,
-  "fingerprint": "3a771f1fd51c8d1f160136b3ed8f3c5fbf2b9d6b03304bc28888150c1ecf8193",
+  "manifestVersion": 109,
+  "fingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
   "body": {
     "schema": "signalgrid-live-sync-manifest/v1",
     "contract": {
@@ -49,7 +49,8 @@
       "credential_rotation",
       "observability_integrity",
       "local_authority",
-      "detection"
+      "detection",
+      "conditional_access"
     ],
     "signalCategories": [
       "identity_state",
@@ -105,7 +106,7 @@
       "unknown_step_kind"
     ],
     "proofCounts": {
-      "access-governance": 84,
+      "access-governance": 88,
       "adaptive-proposals": 48,
       "agent-behavior": 56,
       "agent-identity": 152,
@@ -122,10 +123,10 @@
       "data-lifecycle": 31,
       "decision-continuity": 76,
       "device-attestation": 157,
-      "device-management-health": 211,
+      "device-management-health": 226,
       "device-resolver": 17,
       "dual-control": 78,
-      "emitter-discipline": 165,
+      "emitter-discipline": 206,
       "entitlement-binding": 63,
       "estate-core": 13,
       "evidence-coverage": 30,
@@ -139,7 +140,7 @@
       "mcp-server": 11,
       "mobile-app-catalog": 19,
       "nac": 59,
-      "network-nac": 69,
+      "network-nac": 98,
       "oauth-consent": 74,
       "ot-posture": 47,
       "pacs-access": 109,
@@ -154,7 +155,7 @@
       "remediation-allow": 115,
       "response-accountability": 82,
       "rtls-custody": 227,
-      "secrets": 28,
+      "secrets": 42,
       "self-audit": 61,
       "service-lifecycle": 86,
       "session-readiness": 64,

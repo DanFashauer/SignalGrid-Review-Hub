@@ -5,7 +5,7 @@
 // from both sides so neither the loop (fatal on every PR) nor the silence (fatal nowhere) returns:
 //
 //   1. raised hands: preflight runs `--check --warn` (stalls REPORTED via its `surface`) AND
-//      raised-hands.yml runs the strict `--check` (no --warn) on its schedule and mainline push.
+//      raised-hands.yml runs the strict `--check --github` (no --warn) on its schedule and mainline push.
 //   2. CI liveness and scheduled routines: both route their clock verdicts through
 //      scripts/lib/clock-gate-scope.mjs (false on pull_request, true on push/schedule/unknown;
 //      their own --self-tests drive that; this gate requires the calls).
@@ -40,9 +40,9 @@ export function auditWiring({ preflight, rhYml, live, ci, routines, bench }) {
     "preflight's raised-hands --check step must carry \"--warn\" and a `surface` (a stall is another lane's clock)");
   const rh = stripComments(rhYml);
   const strict = [...rh.matchAll(/node scripts\/raised-hands\.mjs --check([^\n]*)/g)].filter((m) => !/--warn/.test(m[1]));
-  check(strict.length > 0 && /schedule:/.test(rh) && /branches:\s*\[SignalGrid_Alpha\]/.test(rh),
-    "raised-hands.yml runs the strict --check (fatal) on its schedule and mainline push",
-    "raised-hands.yml must run `node scripts/raised-hands.mjs --check` WITHOUT --warn, on schedule and on push to SignalGrid_Alpha — otherwise a stall blocks nothing");
+  check(strict.some((m) => /(?:^|\s)--github(?:\s|$)/.test(m[1])) && /schedule:/.test(rh) && /branches:\s*\[SignalGrid_Alpha\]/.test(rh),
+    "raised-hands.yml runs the strict --check --github (fatal) on its schedule and mainline push",
+    "raised-hands.yml must run `node scripts/raised-hands.mjs --check --github` WITHOUT --warn, on schedule and on push to SignalGrid_Alpha — otherwise a stall blocks nothing");
   check(/export function darkSweepBlocks\(/.test(live) && /darkSweepBlocks\(process\.env\)/.test(live),
     "check-ci-liveness.mjs scopes its clock verdicts with darkSweepBlocks(process.env)",
     "check-ci-liveness.mjs must export darkSweepBlocks and apply it to process.env");
@@ -88,8 +88,9 @@ if (process.argv.includes("--self-test")) {
   const cases = [
     ["control: the real tree has no finding", bad(real) === 0],
     ["planted: preflight raised-hands without --warn fails", bad({ ...real, preflight: real.preflight.replace('"--check", "--warn"]', '"--check"]') }) === 1],
-    ["planted: raised-hands.yml strict --check turned --warn fails (fatal nowhere)", bad({ ...real, rhYml: real.rhYml.replace(/(run: node scripts\/raised-hands\.mjs --check)\s*$/m, "$1 --warn") }) === 1],
-    ["planted: raised-hands.yml strict --check only in a comment fails", bad({ ...real, rhYml: real.rhYml.replace(/(run: node scripts\/raised-hands\.mjs --check)\s*$/m, "# $1") }) === 1],
+    ["planted: raised-hands.yml strict --check turned --warn fails (fatal nowhere)", bad({ ...real, rhYml: real.rhYml.replace(/(run: node scripts\/raised-hands\.mjs --check --github)\s*$/m, "$1 --warn") }) === 1],
+    ["planted: raised-hands.yml strict --check only in a comment fails", bad({ ...real, rhYml: real.rhYml.replace(/(run: node scripts\/raised-hands\.mjs --check --github)\s*$/m, "# $1") }) === 1],
+    ["planted: strict gate excluding GitHub checks fails", bad({ ...real, rhYml: real.rhYml.replace("--check --github", "--check") }) === 1],
     ["planted: ci-liveness without darkSweepBlocks(process.env) fails", bad({ ...real, live: real.live.replaceAll("darkSweepBlocks(process.env)", "false") }) === 1],
     ["planted: scheduled-routines main path without scopeClockFindings fails", bad({ ...real, routines: real.routines.replace("scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText), process.env)", "auditScheduledRoutines(registry, heartbeats, rosterText)") }) === 1],
     ["planted: bench deciding host-starved by a raw string compare (bypassing starvedDisposition) fails", bad({ ...real, bench: real.bench.replace('starvedDisposition(verdict.reason, hostStarvedMode) === "report"', 'verdict.reason === "host-starved"') }) === 1],

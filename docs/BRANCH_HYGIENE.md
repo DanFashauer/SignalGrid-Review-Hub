@@ -48,30 +48,51 @@ reversible**: a deleted branch is restored with
 git push origin <tip-sha>:refs/heads/<branch>
 ```
 
-**To prune: Actions → "Branch prune" → Run workflow.** Leave `apply` unchecked for a
-dry run that writes the full plan and a restore command per branch to the run
-summary; read it, then run again with `apply` checked. It works from the GitHub
-mobile app, so this needs no laptop.
+**To prune, run the script locally against the remote** (plain git, no forge API):
 
-The workflow (`.github/workflows/branch-prune.yml`,
-`scripts/prune-merged-branches.mjs`) **re-derives everything at run time and never
-reads the snapshot below.** Two independent sufficient conditions, either of which
-releases a branch:
+```bash
+node scripts/prune-merged-branches.mjs                 # dry run: writes the plan, deletes nothing
+REMOTE=origin APPLY=true node scripts/prune-merged-branches.mjs   # opt-in delete
+```
 
-1. it has a **merged** pull request, or
-2. its tip is **already contained** in the default branch (compare status
-   `identical` or `behind`) — every commit on it is reachable from the default
-   branch, so the ref is a pointer and nothing else.
+`REMOTE` is a remote name (resolved in the directory you run from) or a URL/path; it
+defaults to `origin`. `BASE` is the branch "merged" is judged against and defaults to
+`SignalGrid_Alpha`. It is **not** the remote's HEAD: the GitLab project's default branch
+is `main`, and a branch contained only in `main` is not merged. If `BASE` is not a branch
+on the remote the run stops with exit 1.
 
-Condition 2 exists because the four tier pointers `alpha`/`beta`/`dev`/`prod` were
-absorbed by direct push and never had a pull request. Judging on PR state alone
-would strand them forever; judging by name would be a hand-typed exception list
-that goes stale the moment someone adds a fifth.
+The dry run prints the full plan and a restore command per branch (and appends it to
+`PRUNE_SUMMARY_FILE` when set). Deletion is
+`git push --force-with-lease=refs/heads/<branch>:<tip> <remote> :refs/heads/<branch>`, a
+compare-and-swap on the exact tip that was judged. The older Actions workflow
+(`.github/workflows/branch-prune.yml`) targets the retired GitHub environment and no longer
+matches this script's environment. `scripts/cleanup-merged-branches.sh` is the quick
+containment-only variant, also git-only.
 
-Everything else is **refused and named in the summary**: the default branch,
-`dependabot/*`, any open PR, any protected branch, any branch carrying commits that
-exist nowhere else, and — importantly — any branch whose API lookup *errored*. A
+`scripts/prune-merged-branches.mjs` **re-derives everything at run time and never
+reads the snapshot below.** One sufficient condition releases a branch: its tip is
+**already contained** in the base branch (`git merge-base --is-ancestor`), so every
+commit on it is reachable from the base branch and the ref is a pointer and nothing
+else.
+
+What git cannot tell us: a **squash merge** leaves the branch tip outside the base
+branch, so a squash-merged branch reads as unmerged work and is kept (or archived and
+deleted through `FORCE_BRANCHES`). `refs/merge-requests/N/head` exists for open, merged
+and closed merge requests alike, so a branch whose tip equals any merge-request head is
+**kept**, and `FORCE_BRANCHES` cannot override that. Server-side protection is not
+readable with git; a protected branch that slips past is refused by the server at delete
+time and shows up as a failed deletion.
+
+Everything else is **refused and named in the summary**: the base branch,
+`dependabot/*`, any branch at a merge-request head, the long-lived tier names,
+`lane/merge-hold` (an absent hold reads as open, so deleting it unfreezes mainline), every
+other `lane/*` branch and every `brain/job-*` branch (delivery and brain branches: a human
+removes them deliberately), any branch carrying commits that exist nowhere else, and —
+importantly — a remote that could not be read or a branch whose containment check
+*errored* (the branch is kept and the run exits 1). A
 failed read is not an empty result, and the consequence here is irreversible.
+`scripts/cleanup-merged-branches.sh` refuses the same names, and exits non-zero when the
+remote cannot be fetched, the base is absent, or any delete is refused.
 
 ### Deleting a branch that holds unmerged work
 
@@ -79,7 +100,8 @@ The `force_branches` input takes a comma-separated list of **exact** branch name
 releases them despite the unmerged-work refusal. It is deliberately awkward — exact
 names typed per run, never a pattern — and it is narrow:
 
-- **It cannot override the other refusals.** The default branch, `dependabot/*`, an
+- **It cannot override the other refusals.** The base branch, `dependabot/*`,
+  `lane/merge-hold`, `lane/*`, `brain/job-*`, an
   open pull request and branch protection stay refused even when named. Those are
   about breaking something live, not about losing history, and naming a branch does
   not make deleting it safe. (Verified: naming all three of those changed nothing.)

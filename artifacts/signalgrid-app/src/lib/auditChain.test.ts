@@ -72,6 +72,20 @@ test("a success that also names a break location is unverified, never 'intact'",
   }
 });
 
+test("a success that names the OTHER verifier's break location is unverified, never 'intact'", () => {
+  for (const raw of [
+    { valid: true, length: 3, truncated: false, brokenAtIndex: 1 }, // memory verdict, durable break field
+    { ok: true, count: 3, truncated: false, brokenAtSeq: 2 },       // durable verdict, memory break field
+  ]) {
+    const c = normalizeChain(raw);
+    assert.deepEqual(c, { valid: false, partial: true, unverified: "unknown", brokenAtSeq: null, brokenAtLedgerIndex: null, scope: "unknown", length: 0 });
+    assert.equal(chainAlert(c), "Hash chain could not be verified.");
+  }
+  // An absent or null break field of either shape is still accepted.
+  assert.equal(normalizeChain({ valid: true, length: 3, truncated: false, brokenAtIndex: null }).valid, true);
+  assert.equal(normalizeChain({ ok: true, count: 3, truncated: false, brokenAtSeq: null }).valid, true);
+});
+
 test("an eviction count that contradicts truncation, or is malformed, is unverified", () => {
   for (const raw of [
     { valid: true, brokenAtSeq: null, length: 500, truncated: false, evictedCount: 40 },

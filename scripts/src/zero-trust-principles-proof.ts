@@ -242,21 +242,35 @@ function main() {
   // — and it is asserted here in the affirmative so the documented boundary and the
   // engine cannot drift apart silently. If someone later makes absent custody fail
   // closed, this goes red and the doctrine document has to be changed on purpose.
-  const noCustodyChannel = decide(
-    healthyEvidence({
-      workflowRiskTier: "critical",
-      custodyState: "unknown",
-      dockState: "unknown",
-      tamperState: "unknown",
-      badgeBinding: "unknown",
-      batteryHealth: "unknown",
-      dockChargeState: "unknown",
-    }),
-  );
+  // Since #263 (owner, 2026-12-10: a missing badge must not allow) the boundary is
+  // per-tenant. A tenant with NO custody channel runs SHARED_DEVICE_RULES_V1 (the core
+  // proof pins that no-feed tenants activate V1), and there device trust alone still
+  // allows. A tenant that HAS a badge feed (the seeded tenant: dockbridge-custody) runs
+  // V3, where an absent/unknown badge steps up with BADGE_NOT_PRESENT. Both are pinned.
+  const blindAll: Partial<DecisionEvidence> = {
+    workflowRiskTier: "critical",
+    custodyState: "unknown",
+    dockState: "unknown",
+    tamperState: "unknown",
+    badgeBinding: "unknown",
+    batteryHealth: "unknown",
+    dockChargeState: "unknown",
+  };
+  const noFeedVersion = demo.store.getPolicyVersion(tenantId, `${policy!.id}_v1`) as PolicyVersion | undefined;
+  if (!noFeedVersion) {
+    console.error(`FAIL: ${policy!.id}_v1 (the rules a tenant without a custody channel runs) is missing.`);
+    process.exit(1);
+  }
+  const noCustodyChannel = evaluatePolicy(noFeedVersion, healthyEvidence(blindAll));
   check(
     "BOUNDARY: with no custody channel at all, device trust alone allows — the decision " +
       "does not claim local authority, and the doctrine says so",
     noCustodyChannel.outcome === "allow",
+  );
+  const badgeFeedNoBadge = decide(healthyEvidence(blindAll));
+  check(
+    "BOUNDARY (#263): with a badge feed configured, an absent badge never allows — step_up BADGE_NOT_PRESENT",
+    badgeFeedNoBadge.outcome === "step_up" && badgeFeedNoBadge.reasonCodes.includes("BADGE_NOT_PRESENT"),
   );
 
   // ── 9. Microsegmentation ────────────────────────────────────────────────────

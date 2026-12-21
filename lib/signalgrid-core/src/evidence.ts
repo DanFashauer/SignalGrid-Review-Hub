@@ -977,6 +977,15 @@ function groupLatest(signals: NormalizedSignal[], preStrictInstant?: (observedAt
   // and the readers then fold exactly as mainline's did.
   if (preStrictInstant !== undefined) map.preStrict = { instantOf: preStrictInstant };
   const at = new Map<NormalizedSignal["category"], number>();
+  // A NOT-FRESH reading cannot supersede a fresh one by being newer (issue #60). It cannot vouch for its own
+  // currency, so letting it become "latest" let a stale "compliant"/"none" erase a fresh accusation, which
+  // lowered assurance on a reading nobody could trust to be current. Per category, `ordered` is therefore
+  // the latest FRESH reading when one exists; a not-fresh reading at or after it is kept in `tied`, so every
+  // reader folds it worst-wins (a good one changes nothing, an accusing or less-fresh one stands). With no
+  // fresh reading the latest reading of any freshness is the answer, as before. Order-independent: it is
+  // decided after the whole list is grouped, never by arrival.
+  const orderedFresh = new Map<NormalizedSignal["category"], boolean>();
+  const notFreshAt = new Map<NormalizedSignal["category"], { signal: NormalizedSignal; at: number }[]>();
   for (const signal of signals) {
     let reading = map.get(signal.category);
     if (!reading) {
@@ -993,16 +1002,39 @@ function groupLatest(signals: NormalizedSignal[], preStrictInstant?: (observedAt
       reading.illegible.push(signal);
       continue;
     }
+    const fresh = signal.freshness === "fresh";
     const currentAt = at.get(signal.category);
-    if (currentAt === undefined || observed > currentAt) {
+    const currentFresh = orderedFresh.get(signal.category) === true;
+    // A fresh reading outranks any not-fresh one for `ordered`; within the same class the later instant wins.
+    const outranks = currentAt === undefined || (fresh && !currentFresh) || (fresh === currentFresh && observed > currentAt);
+    if (outranks) {
+      if (reading.ordered !== undefined && !currentFresh) {
+        // The displaced not-fresh reading is parked, so it can still be folded if a fresh one displaces it.
+        const parked = notFreshAt.get(signal.category) ?? [];
+        parked.push({ signal: reading.ordered, at: currentAt! });
+        for (const twin of reading.tied) parked.push({ signal: twin, at: currentAt! });
+        notFreshAt.set(signal.category, parked);
+      }
       reading.ordered = signal;
       reading.tied = [];
       at.set(signal.category, observed);
-    } else if (observed === currentAt) {
+      orderedFresh.set(signal.category, fresh);
+    } else if (observed === currentAt && fresh === currentFresh) {
       // Same instant, equal claim. Kept, never dropped; folded worst-wins by
       // every reader, so arrival order cannot pick the answer.
       reading.tied.push(signal);
+    } else if (!fresh) {
+      const parked = notFreshAt.get(signal.category) ?? [];
+      parked.push({ signal, at: observed });
+      notFreshAt.set(signal.category, parked);
     }
+  }
+  // A fresh reading was chosen: every not-fresh reading at or after its instant is folded beside it.
+  for (const [category, parked] of notFreshAt) {
+    const reading = map.get(category)!;
+    if (orderedFresh.get(category) !== true) continue;
+    const freshAt = at.get(category)!;
+    for (const { signal, at: when } of parked) if (when >= freshAt) reading.tied.push(signal);
   }
   return map;
 }

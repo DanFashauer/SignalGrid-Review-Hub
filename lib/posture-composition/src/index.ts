@@ -6,3 +6,5 @@
 export * from "./types";
 export * from "./compose";
 export * from "./adapters";
+export * from "./gate-outcome";
+export * from "./consistency";

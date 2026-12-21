@@ -2,7 +2,6 @@
 // that has already landed. REPORTED, never fatal.
 //
 //   node scripts/check-row-status-drift.mjs              # report over the real tree (exit 0)
-//   node scripts/check-row-status-drift.mjs --rest       # also check each landing PR's head.ref via `gh api`
 //   node scripts/check-row-status-drift.mjs --self-test  # prove the detector can fire (exit 1 if not)
 //   node scripts/check-row-status-drift.mjs --ping       # print one line and exit; the self-test uses it to prove the CLI entry runs
 //
@@ -87,8 +86,7 @@
 //     a GitHub default subject ("Merge pull request #N from o/Y") or a sync
 //     merge inside the PR ("… into Y") that names a different branch makes it
 //     LANDED-UNCORROBORATED. The rewritten subjects here carry no branch, so
-//     the rest is unverified offline and the line says so; `--rest` checks
-//     head.ref against the annotation and demotes a mismatch.
+//     the rest is unverified offline and the line says so.
 //   - the row was closed but kept its annotation: a plan row whose status
 //     (the sibling gate's own classifier) reads closed, or a ticked backlog
 //     box, is CLOSED-RESIDUE, not STALE.
@@ -472,7 +470,6 @@ export function classify(cwd, a, opts = {}) {
   const cited = citedAt(cwd, a, l.land);
   const hit = cited.filter((p) => changed.has(p));
   let branch = branchEvidence(cwd, a, l);
-  if (branch === "unknown" && opts.rest) branch = opts.rest(l.pr, a.branch);
   const ok = hit.length > 0 && branch !== "mismatch";
   const status = a.closed ? "CLOSED-RESIDUE" : ok ? "STALE" : "LANDED-UNCORROBORATED";
   return { ...a, cited, status, intro, land: l.land, pr: l.pr, hit, branchEvidence: branch };
@@ -584,19 +581,6 @@ export function uncommittedLedgers(where, ledgers = LEDGERS) {
       return git(cwd, ["status", "--porcelain", "--", f]) !== "";
     } catch { return true; }
   });
-}
-
-/** --rest: compare the PR's head.ref with the annotation's branch. Unreachable = still unknown. */
-function restBranch(cwd) {
-  let repo = "";
-  try { repo = git(cwd, ["remote", "get-url", "origin"]).match(/github\.com[:/]([^/]+\/[^/.]+)/)?.[1] ?? ""; } catch { /* no origin */ }
-  return (pr, branch) => {
-    if (!repo) return "unknown";
-    try {
-      const ref = execFileSync("gh", ["api", `repos/${repo}/pulls/${pr}`, "--jq", ".head.ref"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-      return ref === branch ? "match" : "mismatch";
-    } catch { return "unknown"; }
-  };
 }
 
 function report(results, dirty = []) {
@@ -1328,7 +1312,7 @@ if (isMain) {
     process.exit(0);
   }
   try {
-    report(measure(cwd, LEDGERS, process.argv.includes("--rest") ? { rest: restBranch(cwd) } : {}), uncommittedLedgers(cwd));
+    report(measure(cwd, LEDGERS), uncommittedLedgers(cwd));
   } catch (e) {
     console.log(`REPORTED: NOT MEASURED — ${String(e.message).split("\n")[0]} (plan row 170).`);
   }

@@ -35,6 +35,43 @@ test("a door's connects target becomes a door edge, distinct from parent edges",
   );
 });
 
+// A target listed twice in one node's `connects` still gets one door edge, kept where that
+// target is first listed; everything else about the layout stays as before.
+test("a connects target listed twice yields one door edge, at its first listing", () => {
+  const repeated: GraphNodeInput[] = [
+    { spaceId: "a", kind: "room", name: "A", parentId: null },
+    { spaceId: "d", kind: "door", name: "D", parentId: "a", connects: ["a", "a"] },
+  ];
+  const layout = layoutFacilityGraph(repeated);
+  assert.deepEqual(layout.edges, [
+    { from: "a", to: "d", kind: "parent" },
+    { from: "d", to: "a", kind: "door" },
+  ]);
+  // Listing the target once gives the identical layout: nodes, positions, edges and bounds.
+  const once: GraphNodeInput[] = [
+    { spaceId: "a", kind: "room", name: "A", parentId: null },
+    { spaceId: "d", kind: "door", name: "D", parentId: "a", connects: ["a"] },
+  ];
+  assert.deepEqual(layout, layoutFacilityGraph(once));
+  // Two different targets keep one edge each, in list order: "r2" is listed first and stays
+  // first though it is listed again last (keeping the last listing would put "r1" first).
+  // A target outside the node set is still skipped, another door's edge to the same target
+  // is kept, and the parent edges keep their places.
+  const mixed: GraphNodeInput[] = [
+    { spaceId: "r1", kind: "room", name: "R1", parentId: null },
+    { spaceId: "r2", kind: "room", name: "R2", parentId: null },
+    { spaceId: "door-1", kind: "door", name: "Door 1", parentId: "r1", connects: ["r2", "r1", "elsewhere", "r2"] },
+    { spaceId: "door-2", kind: "door", name: "Door 2", parentId: "r2", connects: ["r2", "r2"] },
+  ];
+  assert.deepEqual(layoutFacilityGraph(mixed).edges, [
+    { from: "r1", to: "door-1", kind: "parent" },
+    { from: "door-1", to: "r2", kind: "door" },
+    { from: "door-1", to: "r1", kind: "door" },
+    { from: "r2", to: "door-2", kind: "parent" },
+    { from: "door-2", to: "r2", kind: "door" },
+  ]);
+});
+
 test("siblings never share a column, and a parent centers over its children", () => {
   const forked: GraphNodeInput[] = [
     { spaceId: "root", kind: "room", name: "Root", parentId: null },

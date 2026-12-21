@@ -21,6 +21,7 @@
 //          --receipt <file> required for Mac mutation entry; persist exact
 //                           submission binding before the push
 //   lane:deliver readback <receipt> verifies canonical landing without mutations
+//   lane:deliver check-transport [<receipt>] checks the local origin before recovery
 //   add --resolved-hand <id> to require that exact hand is now resolved in canonical
 //   --pending-cadence <tick-token> <Bash-PID> is only for the actual owned tick:
 //   fixed 120-minute read cadence, exit 6 means deferred and never canonical success.
@@ -35,19 +36,20 @@
 // until the task finished. So this script does the whole delivery itself, from a
 // throwaway worktree at origin/SignalGrid_Alpha:
 //
-//   Both lanes → push lane/<lane>-mail-<stamp> and open a PR when gh is
-//                available. The PR never arms its own auto-merge: the serial
-//                Cloud steward lands it outside a Mac window. Canonical branch rules apply equally to
+//   Both lanes → push lane/<lane>-mail-<stamp>; GitLab push options open its MR.
+//                The MR never arms its own auto-merge: the serial merge queue
+//                lands it outside a Mac window. Canonical branch rules apply equally to
 //                Mac and cloud credentials. A published branch is still pending
 //                until its PR passes the required checks and actually merges.
 //
 // The caller's checkout is never modified: no branch switch, no stash, no
 // commit on the branch the caller is working on.
 //
-// Exit 0 means the PR was opened, steward-pending, still pending canonical
-// merge. Exit 3 requires readback of an unconfirmed mutation. A cloud
-// session without gh can publish the topic and receives exit 4 for its PR-tool
-// handoff. An unattended Mac requires gh before it pushes anything.
+// Exit 0 means accepted submission, still pending canonical merge. Exit 3
+// requires readback of an unconfirmed mutation; exit 4 means pending landing.
+// GitLab uses Git only, without gh or an API token. Retained GitHub receipts
+// keep their legacy gh recovery path and its PR-tool handoff semantics.
+// Exit 7 retains the original attempt when GitLab delivery/readback is unavailable.
 //
 // FAIL CLOSED. Every artifact is gated inside the worktree by the same checks CI
 // runs (`check-lane-messages.mjs`; `check-scheduled-routines.mjs` for a
@@ -64,6 +66,7 @@ import { fileURLToPath } from "node:url";
 import { currentLane } from "./lib/lane-identity.mjs";
 import { checkTickOwner } from "./lib/lane-attempt-store.mjs";
 import { ReadbackEvidence } from "./lib/lane-readback.mjs";
+import { GITLAB, GITLAB_MR_URL } from "./lib/forge.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MAINLINE = "SignalGrid_Alpha";
@@ -72,6 +75,20 @@ const COVERAGE_SCRIPT = "scripts/check-surface-review-coverage.mjs";
 const COVERAGE_PAGE = "docs/agent/SURFACE_REVIEW_COVERAGE.md";
 const MAILBOX_FILE = "docs/agent/lane-mailbox.json";
 const ROUTINES_FILE = "docs/agent/scheduled-routines.json";
+const GITLAB_DELIVERY_HOLD = 7;
+const LEGACY_REPOSITORY = "danfashauer/signalgrid-review-hub";
+const LEGACY_GITHUB_ORIGINS = new Set([
+  `https://github.com/${LEGACY_REPOSITORY}`,
+  `https://github.com/${LEGACY_REPOSITORY}.git`,
+  `git@github.com:${LEGACY_REPOSITORY}.git`,
+  `ssh://git@github.com/${LEGACY_REPOSITORY}.git`,
+]);
+const MIGRATED_GITLAB_ORIGINS = new Set([
+  "https://gitlab.com/DanFashauer/signalgrid-review-hub",
+  "https://gitlab.com/DanFashauer/signalgrid-review-hub.git",
+  "git@gitlab.com:DanFashauer/signalgrid-review-hub.git",
+  "ssh://git@gitlab.com/DanFashauer/signalgrid-review-hub.git",
+]);
 
 let publicationAttempted = false;
 process.on("uncaughtException", (error) => {
@@ -215,6 +232,7 @@ for (let i = 0; i < argv.length; i += 1) {
 const [cmd, ...rest] = positional;
 if (flags.resolvedHand && cmd !== "readback") die("--resolved-hand is readback-only");
 if (flags.pendingCadence && cmd !== "readback") die("--pending-cadence is readback-only");
+if (cmd === "check-transport" && rest.length > 1) die("usage: lane:deliver check-transport [<original-receipt>]");
 const ALLOW_UNGATED = flags.allowUngated;
 
 /** @returns {Array<{op:string,[k:string]:string}>} */
@@ -281,10 +299,92 @@ if (mutationLane === "mac") {
   }
 }
 
-// Resolve repository identity once; unknown identity never grants a fallback.
-const remoteUrl = git(["remote", "get-url", "origin"]);
+// These local Git queries honor effective URL rewriting without opening a
+// transport. A change, duplicate, or foreign push destination cannot select
+// the GitLab route.
+function localOrigin(args) {
+  const env = { ...process.env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete env[key];
+  return run("git", args, { cwd: repo, env, timeout: 3000, maxBuffer: 16384 });
+}
+function exactOriginUrl(result) {
+  return result.code === 0 && result.out.endsWith("\n") ? result.out.slice(0, -1) : "";
+}
+function singleEffectiveOrigin(selected, matches) {
+  const fetch = exactOriginUrl(localOrigin(["remote", "get-url", "--all", "origin"]));
+  const push = exactOriginUrl(localOrigin(["remote", "get-url", "--push", "--all", "origin"]));
+  return fetch === selected && matches(push) &&
+    [fetch, push].every(url => exactOriginUrl(localOrigin(["ls-remote", "--get-url", url])) === url);
+}
+
+// Unknown identity never grants access to another forge's retained history.
+const originArgs = ["remote", "get-url", "origin"];
+const remoteUrl = cmd === "check-transport" ? localOrigin(originArgs) : git(originArgs);
+const selectedOrigin = exactOriginUrl(remoteUrl);
+const gitlab = MIGRATED_GITLAB_ORIGINS.has(selectedOrigin);
+if ((mutationLane !== null || cmd === "readback" || cmd === "check-transport") &&
+    gitlab && !singleEffectiveOrigin(selectedOrigin, url => MIGRATED_GITLAB_ORIGINS.has(url))) {
+  die("GitLab lane origin is ambiguous or rewritten; original evidence retained, no publication attempted", GITLAB_DELIVERY_HOLD);
+}
 const slugMatch = /github\.com[:/]([^/]+)\/([^/.]+)(?:\.git)?$/.exec(remoteUrl.out.trim());
-const repoSlug = remoteUrl.code === 0 && slugMatch ? `${slugMatch[1]}/${slugMatch[2]}` : null;
+const repoSlug = gitlab ? GITLAB.path : remoteUrl.code === 0 && slugMatch ? `${slugMatch[1]}/${slugMatch[2]}` : null;
+if (cmd === "check-transport") {
+  const matchesLegacy = url => LEGACY_GITHUB_ORIGINS.has(url.toLowerCase());
+  if (!gitlab && (!matchesLegacy(selectedOrigin) || !singleEffectiveOrigin(selectedOrigin, matchesLegacy))) {
+    die("lane delivery origin is not registered; original evidence retained, no publication attempted");
+  }
+  if (rest.length === 1) {
+    const held = "original receipt repository is unverified; original evidence retained, no publication attempted";
+    try {
+      const { value } = receiptRead(resolve(rest[0]));
+      if (gitlab ? value?.forge !== "gitlab" || value.repository !== GITLAB.path
+        : value?.forge !== undefined || typeof value?.repository !== "string" || value.repository.toLowerCase() !== LEGACY_REPOSITORY) die(held, gitlab ? GITLAB_DELIVERY_HOLD : 2);
+    } catch (error) {
+      if (error.code !== "ENOENT") die(held, gitlab ? GITLAB_DELIVERY_HOLD : 2);
+    }
+  }
+  process.exit(0);
+}
+
+// One command shape for publication and its immutable raw receipt binding.
+// Push options request an MR only; the merge queue owns landing.
+function pushArgs(target, title, forge) {
+  const options = [];
+  if (forge === "gitlab") {
+    if (typeof title !== "string" || !title || title.length > 120 || /[\x00-\x1f\x7f]/.test(title)) throw Error("invalid GitLab merge request title");
+    options.push("-o", "merge_request.create", "-o", `merge_request.target=${MAINLINE}`, "-o", `merge_request.title=${title}`);
+  } else if (forge !== undefined) throw Error("unregistered receipt transport");
+  return ["push", ...options, "origin", `HEAD:refs/heads/${target}`];
+}
+const receiptPushCommand = r => ["git", ...pushArgs(r.target, r.title, r.forge)];
+const truthGit = args => run("git", ["--no-replace-objects", "-c", "core.fsmonitor=false", ...args],
+  { cwd: repo, env: { ...process.env, GIT_GRAFT_FILE: "/dev/null" } });
+
+function gitlabMrUrl(output) {
+  const urls = new Set((output.match(/https:\/\/gitlab\.com\/[^\s<>]+/g) ?? []).filter(url => GITLAB_MR_URL.test(url)));
+  if (urls.size !== 1) return null;
+  const [url] = urls, number = Number(url.split("/").at(-1));
+  return Number.isSafeInteger(number) && number > 0 ? url : null;
+}
+
+// The pinned tick still constructs GitHub-shaped links for its own generated
+// notification. Translate its location at this forge boundary; never rewrite
+// the saved operation/attempt or unrelated hand and message content.
+function handLocation(o) {
+  if (!gitlab || o.op !== "raise" || !/^pending-heartbeat-[a-f0-9]{64}$/.test(o.id ?? "") ||
+      o.who !== "cloud lane" || o.domain !== "lane" || o.doing !== "canonical delivery of a Mac heartbeat" || typeof o.where !== "string") return o.where;
+  const prefix = `https://github.com/${GITLAB.path}/`;
+  if (!o.where.toLowerCase().startsWith(prefix.toLowerCase())) return o.where;
+  const suffix = o.where.slice(prefix.length), mr = /^pull\/([1-9][0-9]*)$/.exec(suffix);
+  if (mr && Number.isSafeInteger(Number(mr[1]))) return `${GITLAB.web}/-/merge_requests/${mr[1]}`;
+  const compare = `compare/${MAINLINE}...`;
+  if (suffix.startsWith(compare)) {
+    let topic;
+    try { topic = decodeURIComponent(suffix.slice(compare.length)); } catch { return o.where; }
+    if (/^lane\/(mac|cloud)-mail-\d{8}-\d{6}Z-[a-f0-9]{12}$/.test(topic)) return `${GITLAB.web}/-/tree/${encodeURIComponent(topic)}`;
+  }
+  return o.where;
+}
 
 // Immutable private receipts bind a caller's one attempt to its exact Git data.
 // Readback uses GET/fetch only; it never repeats a publication mutation.
@@ -292,7 +392,7 @@ function receiptWrite(path, value) {
   writeFileSync(path, JSON.stringify(value) + "\n", { flag: "wx", mode: 0o600, flush: true });
 }
 function receiptRead(path, canonical = false) {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const st = fstatSync(fd);
     if (!st.isFile() || st.nlink !== 1 || st.size > 1024 * 1024) throw Error("owned regular receipt required");
@@ -347,7 +447,7 @@ function originalPushRefusal(path, receipt) {
   if (p.version !== 1 || p.kind !== "original-lane-push-terminal" || p.receipt_sha256 !== receipt.sha256 || !/^[a-f0-9]{40}$/.test(r.base ?? "") ||
       ["repository", "base", "head", "target", "producer_head", "producer_source_sha256"].some(key => p[key] !== r[key]) ||
       !/^[a-f0-9]{40}$/.test(p.producer_head ?? "") || !/^[a-f0-9]{64}$/.test(p.producer_source_sha256 ?? "") ||
-      JSON.stringify(p.command) !== JSON.stringify(["git", "push", "origin", `HEAD:refs/heads/${r.target}`])) throw Error("original push terminal belongs to different source/receipt/ref");
+      JSON.stringify(p.command) !== JSON.stringify(receiptPushCommand(r))) throw Error("original push terminal belongs to different source/receipt/ref");
   const source = gitCapture(["--no-replace-objects", "-c", "core.fsmonitor=false", "show", `${p.producer_head}:scripts/lane-deliver.mjs`]);
   if (source.status !== 0 || source.signal || source.error || digest(source.stdout) !== p.producer_source_sha256) throw Error("original producing source unavailable or changed");
   if (!Number.isInteger(p.status) || p.status <= 0 || p.status > 255 || p.signal !== null || p.error !== null ||
@@ -390,10 +490,89 @@ function stewardEvidence(path, receipt) {
   try { p = captureRead(path + ".push").value; } catch { return false; }
   if (p.version !== 1 || p.kind !== "original-lane-push-terminal" || p.receipt_sha256 !== receipt.sha256 ||
       ["repository", "base", "head", "target", "producer_head", "producer_source_sha256"].some(key => p[key] !== r[key]) ||
-      JSON.stringify(p.command) !== JSON.stringify(["git", "push", "origin", `HEAD:refs/heads/${r.target}`]) ||
+      JSON.stringify(p.command) !== JSON.stringify(receiptPushCommand(r)) ||
       p.status !== 0 || p.signal !== null || p.error !== null) return false;
   const source = gitCapture(["--no-replace-objects", "-c", "core.fsmonitor=false", "show", `${p.producer_head}:scripts/lane-deliver.mjs`]);
   return source.status === 0 && !source.signal && !source.error && digest(source.stdout) === p.producer_source_sha256;
+}
+
+function gitlabReadback(path, receipt, evidence) {
+  const r = receipt.value;
+  const unavailable = message => { throw Object.assign(Error(message), { deliveryUnavailable: true }); };
+  const named = evidence.capture(["git", "ls-remote", "origin", `refs/heads/${MAINLINE}`], repo);
+  const observation = named.prefix;
+  if (named.status !== 0 || named.signal !== null || named.error !== null) unavailable("GitLab canonical readback unavailable; original attempt stays held");
+  const row = exactText(named.stdout).trim().split(/\s+/);
+  if (row.length !== 2 || !/^[a-f0-9]{40}$/.test(row[0]) || row[1] !== `refs/heads/${MAINLINE}`) unavailable("exact current GitLab canonical OID unavailable");
+  const canonical = row[0]; // Never authorize landing from a mutable FETCH_HEAD.
+  const fetched = git(["fetch", "--no-tags", "origin", canonical]);
+  receiptWrite(`${observation}.fetch.json`, { exit: fetched.code, stdout: fetched.out, stderr: fetched.err });
+  if (fetched.code) unavailable("GitLab canonical fetch unavailable; original attempt stays held");
+  const ancestry = truthGit(["merge-base", "--is-ancestor", r.head, canonical]);
+  if (ancestry.code !== 0) {
+    if (ancestry.code !== 1 && truthGit(["cat-file", "-e", `${r.head}^{commit}`]).code === 0) throw Error("original canonical ancestry is unverified");
+    if (!stewardEvidence(path, receipt)) throw Error("original GitLab submission is unconfirmed; preserve it for readback");
+    const push = captureRead(path + ".push").value;
+    const mr = gitlabMrUrl(push.stdout + "\n" + push.stderr);
+    if (!mr) throw Error("original GitLab merge request identity is unconfirmed");
+    const topic = git(["ls-remote", "origin", `refs/heads/${r.target}`]);
+    receiptWrite(`${observation}.topic.json`, { exit: topic.code, stdout: topic.out, stderr: topic.err });
+    if (topic.code) unavailable("GitLab original topic readback unavailable");
+    const head = topic.out.trim().split(/\s+/);
+    if (head.length !== 2 || !/^[a-f0-9]{40}$/.test(head[0]) || head[1] !== `refs/heads/${r.target}`) throw Error("original GitLab topic is absent or unconfirmed");
+    const observed = new Date(), created = typeof r.at === "string" ? Date.parse(r.at) : NaN;
+    if (!Number.isFinite(created) || created > observed.getTime()) throw Error("original GitLab attempt time is unconfirmed");
+    console.log(`original GitLab topic ${r.target} @ ${r.head} is still pending protected merge; no new submission`);
+    // Compatibility scalar names consumed by the pinned tick. On this Git-only
+    // route created_at is the ORIGINAL ATTEMPT time; pr_head is the advertised
+    // TOPIC head. The MR URL is from the bound original push, not a fresh API
+    // observation. False records that this producer never requested auto-merge;
+    // it does not establish today's MR setting, state, or CI outcome.
+    console.log("GitLab pending metadata: original attempt age and advertised topic head; current MR settings and checks unverified");
+    console.log("pending delivery observation " + JSON.stringify({ version: 1, repository: r.repository,
+      target: r.target, original_head: r.head, receipt_sha256: receipt.sha256,
+      pr_number: Number(mr.split("/").at(-1)), base: MAINLINE, pr_head: head[0],
+      created_at: r.at, observed_at: observed.toISOString(), age_seconds: Math.floor((observed.getTime() - created) / 1000),
+      merge_state: "UNKNOWN", check_state: "unknown", auto_merge_requested: false, steward_pending: true }));
+    return 4;
+  }
+  // The first canonical first-parent commit containing the original topic is
+  // its landing snapshot, including a steward refresh. Later heartbeats may
+  // lawfully replace these blobs, so compare at landing, not at today's tip.
+  if (!/^[a-f0-9]{40}$/.test(r.base ?? "") || truthGit(["merge-base", "--is-ancestor", r.base, r.head]).code) throw Error("original GitLab base differs");
+  const history = truthGit(["rev-list", "--first-parent", "--reverse", `${r.base}..${canonical}`]);
+  if (history.code) throw Error("canonical landing history unavailable");
+  const chain = history.out.trim().split("\n");
+  // A fast-forward has no separate merge snapshot. Choosing r.head would miss
+  // payload edits in a refresh that was fast-forwarded with it. Require the
+  // current canonical payload in that case; a later replacement stays held.
+  const landing = chain.includes(r.head) ? canonical
+    : chain.find(oid => /^[a-f0-9]{40}$/.test(oid) && truthGit(["merge-base", "--is-ancestor", r.head, oid]).code === 0);
+  if (!landing) throw Error("original topic has no canonical landing snapshot");
+  for (const b of r.blobs) {
+    const actual = truthGit(["rev-parse", `${landing}:${b.path}`]);
+    if (actual.code || actual.out.trim() !== b.oid) throw Error(`canonical blob differs: ${b.path}`);
+  }
+  verifyResolvedHand(r, canonical, observation);
+  console.log(`canonical merge verified: GitLab @ ${landing}; original topic ${r.target} @ ${r.head}`);
+  return 0;
+}
+
+function verifyResolvedHand(r, canonical, observation) {
+  if (!flags.resolvedHand) return;
+  const path = `artifacts/raised-hands/${flags.resolvedHand}.json`;
+  const hands = r.blobs.filter(b => b.path.startsWith("artifacts/raised-hands/"));
+  if (hands.length !== 1 || hands[0].path !== path) throw Error("original hand identity differs");
+  const object = truthGit(["rev-parse", `${canonical}:${path}`]);
+  receiptWrite(`${observation}.resolved-oid.json`, { canonical, path, exit: object.code, stdout: object.out, stderr: object.err });
+  const oid = object.out.trim();
+  if (object.code || !/^[a-f0-9]{40}$/.test(oid)) throw Error("current hand object unavailable");
+  const body = truthGit(["cat-file", "blob", oid]);
+  receiptWrite(`${observation}.resolved-hand.json`, { canonical, path, oid, exit: body.code, stdout: body.out, stderr: body.err });
+  if (body.code) throw Error("current hand body unavailable");
+  const hand = JSON.parse(body.out);
+  if (hand.id !== flags.resolvedHand || hand.status !== "resolved" || typeof hand.resolution !== "string" || !hand.resolution.trim() || typeof hand.resolvedAt !== "string" || !Number.isFinite(Date.parse(hand.resolvedAt))) throw Error("current canonical hand is not resolved with evidence");
+  console.log(`resolved hand ${oid}`);
 }
 function readback(path) {
   try {
@@ -404,6 +583,8 @@ function readback(path) {
       || r.blobs.some(b => typeof b.path !== "string" || b.path.includes("..") || !/^[a-f0-9]{40}$/.test(b.oid)
         || (b.path !== ROUTINES_FILE && ![...MAIL_DIRS, COVERAGE_PAGE].some(p => b.path === p || b.path.startsWith(p + "/"))))) throw Error("invalid submission binding");
     if (!repoSlug || repoSlug !== r.repository) throw Error("receipt repository differs");
+    if (gitlab ? r.forge !== "gitlab" : r.forge !== undefined) throw Object.assign(Error("receipt transport differs; original attempt stays held"), { deliveryUnavailable: gitlab });
+    receiptPushCommand(r); // Refuse unregistered transport/title before any read.
     const evidence = new ReadbackEvidence(path, receipt.sha256, {
       pendingCadence: Boolean(flags.pendingCadence), resolvedHand: flags.resolvedHand ?? null,
       checkOwner: flags.pendingCadence ? () => checkTickOwner(repo, flags.pendingCadence.token, flags.pendingCadence.shellPid) : null,
@@ -416,6 +597,7 @@ function readback(path) {
       console.log("refused delivery observation " + JSON.stringify(refusal));
       return 5;
     }
+    if (gitlab) return gitlabReadback(path, receipt, evidence);
     const query = evidence.capture(["gh", "pr", "view", r.target, "--repo", r.repository, "--json", "number,state,baseRefName,headRefName,headRefOid,mergeCommit,autoMergeRequest,createdAt,mergeStateStatus,statusCheckRollup"], repo);
     const observation = query.prefix;
     if (query.status !== 0 || query.signal !== null || query.error !== null) throw Error("PR readback unavailable; original attempt stays held");
@@ -460,8 +642,6 @@ function readback(path) {
     const row = named.out.trim().split(/\s+/);
     if (named.code || row.length !== 2 || !/^[a-f0-9]{40}$/.test(row[0]) || row[1] !== `refs/heads/${MAINLINE}`) throw Error("exact current canonical OID unavailable");
     const canonical = row[0]; // immutable; another fetch may change FETCH_HEAD
-    const truthGit = (args) => run("git", ["--no-replace-objects", "-c", "core.fsmonitor=false", ...args],
-      { cwd: repo, env: { ...process.env, GIT_GRAFT_FILE: "/dev/null" } });
     const fetched = git(["fetch", "--no-tags", "origin", canonical]);
     receiptWrite(`${observation}.fetch.json`, { exit: fetched.code, stdout: fetched.out, stderr: fetched.err });
     if (fetched.code || truthGit(["merge-base", "--is-ancestor", pr.mergeCommit.oid, canonical]).code || truthGit(["merge-base", "--is-ancestor", r.head, pr.mergeCommit.oid]).code) throw Error("merge is not verified in freshly fetched canonical ancestry");
@@ -469,24 +649,10 @@ function readback(path) {
       const actual = truthGit(["rev-parse", `${pr.mergeCommit.oid}:${b.path}`]);
       if (actual.code || actual.out.trim() !== b.oid) throw Error(`canonical blob differs: ${b.path}`);
     }
-    if (flags.resolvedHand) {
-      const path = `artifacts/raised-hands/${flags.resolvedHand}.json`;
-      const hands = r.blobs.filter(b => b.path.startsWith("artifacts/raised-hands/"));
-      if (hands.length !== 1 || hands[0].path !== path) throw Error("original hand identity differs");
-      const object = truthGit(["rev-parse", `${canonical}:${path}`]);
-      receiptWrite(`${observation}.resolved-oid.json`, { canonical, path, exit: object.code, stdout: object.out, stderr: object.err });
-      const oid = object.out.trim();
-      if (object.code || !/^[a-f0-9]{40}$/.test(oid)) throw Error("current hand object unavailable");
-      const body = truthGit(["cat-file", "blob", oid]);
-      receiptWrite(`${observation}.resolved-hand.json`, { canonical, path, oid, exit: body.code, stdout: body.out, stderr: body.err });
-      if (body.code) throw Error("current hand body unavailable");
-      const hand = JSON.parse(body.out);
-      if (hand.id !== flags.resolvedHand || hand.status !== "resolved" || typeof hand.resolution !== "string" || !hand.resolution.trim() || typeof hand.resolvedAt !== "string" || !Number.isFinite(Date.parse(hand.resolvedAt))) throw Error("current canonical hand is not resolved with evidence");
-      console.log(`resolved hand ${oid}`);
-    }
+    verifyResolvedHand(r, canonical, observation);
     console.log(`canonical merge verified: PR ${pr.number} @ ${pr.mergeCommit.oid}; original topic ${r.target} @ ${r.head}`);
     return 0;
-  } catch (e) { console.error(`RAISED HAND: ${e.message}; READBACK ONLY, no mutation`); return 3; }
+  } catch (e) { console.error(`RAISED HAND: ${e.message}; READBACK ONLY, no mutation`); return e.deliveryUnavailable ? GITLAB_DELIVERY_HOLD : 3; }
 }
 if (cmd === "readback") {
   if (rest.length !== 1) die("usage: lane:deliver readback <original-submission-receipt>");
@@ -585,7 +751,7 @@ console.log(`  worktree    ${wt} @ ${base} (origin/${MAINLINE})`);
       // say so without a code branch, a PR of its own, or a person to relay it.
       const args = [join(repo, "scripts/raise-hand.mjs")];
       if (o.op === "raise") {
-        for (const [flag, v] of [["--doing", o.doing], ["--blocked", o.blocked], ["--need", o.need], ["--who", o.who], ["--domain", o.domain], ["--where", o.where], ["--id", o.id], ["--origin", lane]]) if (v !== undefined) args.push(flag, String(v));
+        for (const [flag, v] of [["--doing", o.doing], ["--blocked", o.blocked], ["--need", o.need], ["--who", o.who], ["--domain", o.domain], ["--where", handLocation(o)], ["--id", o.id], ["--origin", lane]]) if (v !== undefined) args.push(flag, String(v));
         for (const c of o.covers ?? []) args.push("--covers", String(c));
         // DR-067: `physical` is the owner's alone (what stays with him, per the record). Only the boolean true is passed through
         // as the bare `--physical` flag; any other value is REFUSED, never dropped (a dropped one would route a physical hand to the brain).
@@ -675,16 +841,19 @@ console.log(`  worktree    ${wt} @ ${base} (origin/${MAINLINE})`);
   const sha = mustGit(["rev-parse", "HEAD"], wt, "reading the commit");
   console.log(`  commit      ${sha} — ${title}`);
   for (const f of staged) console.log(`              ${f}`);
+  const target = `lane/${lane}-mail-${stamp}-${randomBytes(6).toString("hex")}`;
+  const args = pushArgs(target, title, gitlab ? "gitlab" : undefined);
 
   if (flags.dryRun) {
+    const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+    console.log(`  command     git ${args.map(quote).join(" ")}`);
     console.log("  dry-run     pushed nothing; the worktree is removed and the commit discarded.");
     process.exit(0);
   }
 
   // ── 5. one topic push; canonical changes go through the protected PR ────────
-  const ghAuthenticated = run("gh", ["auth", "status", "--hostname", "github.com"]).code === 0;
-  if (lane === "mac" && (!ghAuthenticated || !repoSlug)) die("unattended Mac delivery requires authenticated gh and a GitHub origin; no push was attempted", 1);
-  const target = `lane/${lane}-mail-${stamp}-${randomBytes(6).toString("hex")}`;
+  const ghAuthenticated = !gitlab && run("gh", ["auth", "status", "--hostname", "github.com"]).code === 0;
+  if (!gitlab && lane === "mac" && (!ghAuthenticated || !repoSlug)) die("unattended Mac delivery requires authenticated gh and a GitHub origin; no push was attempted", 1);
   let producer = {};
   if (flags.receipt) {
     const head = mustGit(["--no-replace-objects", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"], repo, "binding producing source");
@@ -696,10 +865,11 @@ console.log(`  worktree    ${wt} @ ${base} (origin/${MAINLINE})`);
   // (see step 6), so its readback must treat the unarmed OPEN PR as pending, not
   // lost. Receipts written before this rule carry no field and keep the old rule.
   if (flags.receipt) receiptWrite(flags.receipt, { version: 1, at: now.toISOString(), repository: repoSlug,
+    ...(gitlab ? { forge: "gitlab", title } : {}),
     base, head: sha, target, ...producer, steward_pending: true, blobs: staged.map(path => ({ path, oid: mustGit(["rev-parse", `${sha}:${path}`], wt, "binding the submission blob") })) });
   const receiptSha = flags.receipt ? receiptRead(flags.receipt).sha256 : null;
   publicationAttempted = true;
-  const args = ["push", "origin", `HEAD:refs/heads/${target}`], actualPush = gitCapture(args, wt);
+  const actualPush = gitCapture(args, wt);
   if (flags.receipt) captureWrite(flags.receipt + ".push", { version: 1, kind: "original-lane-push-terminal",
     receipt_sha256: receiptSha, repository: repoSlug, base, head: sha, target, ...producer }, ["git", ...args], actualPush);
   let pushed;
@@ -718,6 +888,18 @@ console.log(`  worktree    ${wt} @ ${base} (origin/${MAINLINE})`);
   if (pushed.code !== 0) console.log(`  push        response failed; exact remote ${sha} confirms the original push`);
   console.log(`  published   origin/${target} @ ${sha} (confirmed with git ls-remote; pending protected PR merge)`);
 
+  if (gitlab) {
+    // A topic ref alone cannot prove the push options opened its MR. Preserve
+    // an uncertain response for readback instead of making a second request.
+    const mr = gitlabMrUrl(pushResponse);
+    if (pushed.code !== 0 || !mr) die(`GitLab MR submission for ${target} @ ${sha} is unconfirmed; readback only, never repost`, 3);
+    console.log(`  mr          ${mr}`);
+    console.log("  auto-merge  not armed — the GitLab merge queue owns landing");
+    if (!flags.noWake) console.log("  wake        the other lane sees this GitLab mail MR on its next fetch");
+    console.log(`lane-deliver: submitted — ${target} @ ${sha}; canonical merge pending`);
+    process.exit(0);
+  }
+
   const compare = repoSlug ? `https://github.com/${repoSlug}/compare/${MAINLINE}...${encodeURIComponent(target)}?expand=1` : `(compare ${MAINLINE}...${target})`;
   console.log(`  next        PR ${target} → ${MAINLINE}: ${compare}`);
   if (!ghAuthenticated || !repoSlug) die(`published cloud topic ${target} @ ${sha}; explicit PR-tool handoff required — do not push it again`, 4);
@@ -734,7 +916,7 @@ console.log(`  worktree    ${wt} @ ${base} (origin/${MAINLINE})`);
   // steward_pending, and the one serial Cloud steward lands it outside a window.
   // The hold is still read, for the operator's line only; it decides nothing.
   const hold = mergeHold(wt);
-  console.log(`  auto-merge  not armed — the Cloud steward lands this PR outside a Mac window (merge hold now: ${hold.stale ? "HELD (STALE HOLD, no `until`, never expires; waiting for RELEASE or the owner)" : hold.held ? "HELD" : hold.expired ? "open (EXPIRED HOLD, no RELEASE)" : "open"} — ${hold.why})`);
+  console.log(`  auto-merge  not armed — the Cloud steward lands this PR outside a Mac window (merge hold now: ${hold.held ? "HELD" : hold.expired ? "open (EXPIRED HOLD, no RELEASE)" : "open"} — ${hold.why})`);
   if (hold.raiseHand) console.log(`  raise-hand  pnpm run hand:raise -- --doing ${JSON.stringify(hold.raiseHand.doing)} --blocked ${JSON.stringify(hold.raiseHand.blocked)} --need ${JSON.stringify(hold.raiseHand.need)} --who "mac lane"`);
 
   // ── 7. wake the other lane: a comment on the standing mailbox PR ────────────

@@ -8,6 +8,7 @@
     "./action-ladder": "./src/integrations/action-ladder.ts",
     "./access-governance": "./src/integrations/access-governance/index.ts",
     "./adapters/types": "./src/integrations/adapters/types.ts",
+    "./adapters/source-manifest": "./src/integrations/adapters/source-manifest.ts",
     "./agent-behavior": "./src/integrations/agent-behavior/index.ts",
     "./agent-identity": "./src/integrations/agent-identity/index.ts",
     "./app-protection": "./src/integrations/app-protection/index.ts",
@@ -78,7 +79,7 @@
   "dependencies": {
     "@workspace/audit": "workspace:*",
     "@workspace/signalgrid-core": "workspace:*",
-    "ioredis": "^5.4.1",
+    "ioredis": "^6.0.0",
     "zod": "catalog:"
   },
   "devDependencies": {

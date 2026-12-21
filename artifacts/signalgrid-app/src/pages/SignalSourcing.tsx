@@ -73,13 +73,13 @@ export function SignalSourcing() {
               </thead>
               <tbody className="divide-y divide-border/40">
                 {signals.map((r: SignalSourceRow) => {
-                  const m = METHOD[r.method] ?? { label: r.method, text: "text-muted-foreground", who: "—" };
+                  const m = Object.hasOwn(METHOD, r.method) ? METHOD[r.method] : { label: r.method, text: "text-muted-foreground", who: "—" };
                   return (
                     <tr key={r.id} className="hover:bg-muted/20">
                       <td className="py-1.5">{r.name}</td>
                       <td className="py-1.5 text-muted-foreground">{r.system}</td>
                       <td className={`py-1.5 uppercase ${m.text}`}>{m.label}</td>
-                      <td className={`py-1.5 uppercase ${FIDELITY[r.fidelity] ?? "text-muted-foreground"}`}>{r.fidelity}</td>
+                      <td className={`py-1.5 uppercase ${Object.hasOwn(FIDELITY, r.fidelity) ? FIDELITY[r.fidelity] : "text-muted-foreground"}`}>{r.fidelity}</td>
                       <td className="py-1.5 text-muted-foreground">{m.who}</td>
                     </tr>
                   );

@@ -23,13 +23,19 @@
 //   5. Deterministic: the core reads no wall time. Two cores stepped through the
 //      same clock and the same refreshes mint the same sync-run ids and the same
 //      verdicts.
+//   6. Custody (badge/dock) events reach an estate core after boot through
+//      `refreshEstateCustody`: a removed badge restricts, a forced removal denies,
+//      a stale read never allows, an estate with no custody connector (and a demo
+//      core) refuses (403), and two runs on one clock mint the same decision ids.
 //
 // --self-test plants the loosening claim 3 exists to catch: a refresh that reads an
 // unknown compliance state as compliant.
 import {
   CoreError,
+  SHARED_DEVICE_RULES_V1,
   SignalGridCore,
   type Clock,
+  type DockCustodyRecord,
   type EstateSpec,
   type EstateSubject,
   type FixturePostureRecord,
@@ -247,6 +253,127 @@ function main(): void {
   ok("two cores stepped through the same clock mint the same sync-run ids",
     first.ids.length === 4 && first.ids.every((id, i) => id === second.ids[i]), first.ids.join(","));
   ok("…and the same verdicts", first.verdicts.every((v, i) => v === second.verdicts[i]), first.verdicts.join(","));
+
+  // 6. custody events after boot (#248). Reason codes are READ from the policy, never re-encoded.
+  const codeOf = (ruleId: string): string => SHARED_DEVICE_RULES_V1.find((r) => r.id === ruleId)!.reasonCode;
+  const custodySpec = (): EstateSpec => ({
+    ...spec([healthy]),
+    workflows: [{ key: "clinical-session", name: "Clinical session", riskTier: "elevated" }],
+    custody: {
+      mode: "fixture",
+      sourceDescription: "the proof's synthetic badge reader",
+      permissionScope: "Read-only dock/custody events (fixture)",
+      credentialRef: "fixture:no-credential",
+    },
+  });
+  const dockRecord = (badge: DockCustodyRecord["badgeBinding"], observedAt: string): DockCustodyRecord => ({
+    deviceRef: healthy.device.externalRef,
+    hardwareVendor: "fixture",
+    hardwareModel: "reader-case",
+    caseSerial: "case-proof-0001",
+    dockId: "dock-proof-01",
+    bayId: "bay-01",
+    chargeState: "charged",
+    dockState: "occupied",
+    custodyState: "checked_out",
+    tamperState: "none",
+    badgeBinding: badge,
+    observedAt,
+    sourceReference: "fixture:dockbridge:events#proof",
+  });
+  const custodyRun = (): { ids: string[]; outcomes: string[]; codes: string[][] } => {
+    const c = steppingClock();
+    const k = SignalGridCore.fromEstate(c, custodySpec());
+    const ids: string[] = [];
+    const outcomes: string[] = [];
+    const codes: string[][] = [];
+    for (const badge of ["present", "removed", "forced"] as const) {
+      c.advanceMinutes(5);
+      k.refreshEstateCustody([dockRecord(badge, c.now().toISOString())]);
+      const d = k.evaluate(OPERATOR, {
+        identityRef: healthy.identity.externalRef,
+        deviceRef: healthy.device.externalRef,
+        workflowKey: "clinical-session",
+      });
+      ids.push(d.decisionId);
+      outcomes.push(d.outcome);
+      codes.push(d.reasonCodes);
+    }
+    return { ids, outcomes, codes };
+  };
+  const tap = custodyRun();
+  ok("badge present: the elevated workflow is allowed (control: the removal below is the badge, not a broken pipeline)",
+    tap.outcomes[0] === "allow", tap.outcomes[0]);
+  ok("badge removed: the elevated workflow is no longer allow and names the policy's badge code",
+    tap.outcomes[1] !== "allow" && tap.codes[1]!.includes(codeOf("badge-removed")), `${tap.outcomes[1]} ${tap.codes[1]}`);
+  ok("badge forced: the policy's forced-removal outcome (deny) and code",
+    tap.outcomes[2] === "deny" && tap.codes[2]!.includes(codeOf("badge-forced-removal")), `${tap.outcomes[2]} ${tap.codes[2]}`);
+  const again = custodyRun();
+  ok("two runs on the same clock mint the same decision ids", tap.ids.length === 3 && tap.ids.every((id, i) => id !== undefined && id === again.ids[i]), tap.ids.join(","));
+
+  // DR-061: an older or illegible read cannot replace a known forced removal,
+  // even when the replay is still inside the custody freshness window.
+  const orderedClock = steppingClock();
+  const orderedCore = SignalGridCore.fromEstate(orderedClock, custodySpec());
+  const custodyDecision = () => orderedCore.evaluate(OPERATOR, {
+    identityRef: healthy.identity.externalRef,
+    deviceRef: healthy.device.externalRef,
+    workflowKey: "clinical-session",
+  });
+  const forcedAt = "2026-06-16T12:00:00.0009Z";
+  orderedCore.refreshEstateCustody([dockRecord("forced", forcedAt)]);
+  const forced = custodyDecision();
+  ok("control: forced removal at T denies before any replay",
+    forced.outcome === "deny" && forced.reasonCodes.includes(codeOf("badge-forced-removal")));
+  for (const [name, observedAt] of [
+    ["badge-present replay at T-60min", new Date(START_MS - 60 * 60_000).toISOString()],
+    ["older badge-present read inside the same millisecond", "2026-06-16T12:00:00.0008Z"],
+    ["older badge-present read with an equivalent zone offset", "2026-06-16T13:00:00.0008+01:00"],
+    ["badge-present read with an invalid timestamp", "not-a-time"],
+    ["badge-present read without a time zone", "2026-06-16T12:01:00"],
+  ] as const) {
+    const run = orderedCore.refreshEstateCustody([dockRecord("present", observedAt)]);
+    const decision = custodyDecision();
+    ok(`${name} preserves the forced-removal deny and policy code`,
+      decision.outcome === "deny" && decision.reasonCodes.includes(codeOf("badge-forced-removal")),
+      `${decision.outcome} ${decision.reasonCodes}`);
+    ok(`${name} is counted as skipped and reports partial`,
+      run.status === "partial" && run.recordsProcessed === 0 && run.signalsNormalized === 0,
+      `${run.status} processed=${run.recordsProcessed} normalized=${run.signalsNormalized}`);
+  }
+  const equalTime = orderedCore.refreshEstateCustody([dockRecord("present", "2026-06-16T12:00:00.00090Z")]);
+  ok("equal-time badge-present records retain the existing allow behavior",
+    equalTime.status === "success" && custodyDecision().outcome === "allow");
+  orderedClock.advanceMinutes(1);
+  const newerRemoval = orderedCore.refreshEstateCustody([dockRecord("forced", orderedClock.now().toISOString())]);
+  const afterNewerRemoval = custodyDecision();
+  ok("badge present at T then forced removal at T+1min applies the newer deny",
+    newerRemoval.status === "success" && afterNewerRemoval.outcome === "deny" &&
+      afterNewerRemoval.reasonCodes.includes(codeOf("badge-forced-removal")),
+    `${newerRemoval.status} ${afterNewerRemoval.outcome} ${afterNewerRemoval.reasonCodes}`);
+
+  // a stale badge read never yields allow, whatever it says
+  const staleCore = SignalGridCore.fromEstate(steppingClock(), custodySpec());
+  staleCore.refreshEstateCustody([dockRecord("present", new Date(START_MS - 30 * 3_600_000).toISOString())]);
+  const stale = staleCore.evaluate(OPERATOR, {
+    identityRef: healthy.identity.externalRef,
+    deviceRef: healthy.device.externalRef,
+    workflowKey: "clinical-session",
+  });
+  ok("a stale badge-present read never yields allow", stale.outcome !== "allow", stale.outcome);
+
+  // refusals are loud (403), never a silent no-op
+  const refusal = (fn: () => unknown): boolean => {
+    try {
+      fn();
+    } catch (err) {
+      return err instanceof CoreError && err.status === 403;
+    }
+    return false;
+  };
+  ok("an estate built without a custody connector refuses refreshEstateCustody (403)",
+    refusal(() => SignalGridCore.fromEstate(steppingClock(), spec([healthy])).refreshEstateCustody([])));
+  ok("a demo core refuses refreshEstateCustody (403)", refusal(() => SignalGridCore.demo().refreshEstateCustody([])));
 
   console.log(`\nestate-refresh proof: ${checks - failed}/${checks} checks passed`);
   console.log(`summary=${failed === 0 ? "pass" : "fail"} (${checks - failed}/${checks})`);

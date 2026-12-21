@@ -1,30 +1,8 @@
 import React from "react";
+import { statusDot } from "@/lib/status-dot";
 
 export function StatusDot({ status }: { status: string }) {
-  let color = "bg-zinc-500";
-  let pulse = false;
-
-  switch (status) {
-    case "connected":
-    case "nominal":
-      color = "bg-green-400";
-      break;
-    case "degraded":
-    case "anomalous":
-      color = "bg-amber-400";
-      pulse = true;
-      break;
-    case "critical":
-    case "disconnected":
-      color = "bg-red-400";
-      pulse = true;
-      break;
-    case "not-configured":
-    case "unknown":
-    default:
-      color = "bg-zinc-500";
-      break;
-  }
+  const { color, pulse } = statusDot(status);
 
   return (
     <span className="relative flex h-2.5 w-2.5">

@@ -18,6 +18,7 @@ Canonical role `mobile-native-engineer` (engineering) in `docs/agent/org-roster.
 **Surface.**
 - `native/ios/**`
 - `native/android/**`
+- `native/macos/**`
 
 **Executor.** `skill:signalgrid-native` — this role runs as the local skill `.claude/skills/signalgrid-native`, which Copilot cannot load. This profile describes the role only: no tools, never chosen automatically.
 

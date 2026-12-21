@@ -5,19 +5,16 @@ import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { OutcomeBadge } from "@/components/StatusBadge";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatLatency } from "@/lib/format";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { listDecisionsV1, type V1DecisionRecord, type V1Outcome } from "@/lib/v1";
 import { LiveRegion } from "@/components/LiveRegion";
+import { decisionsToCsv, decisionsSummaryMessage, filterByOutcome } from "@/lib/decisionsCsv";
 
 function exportCSV(decisions: V1DecisionRecord[]) {
   if (!decisions.length) return;
-  const header = ["id", "identityId", "deviceId", "workflowId", "outcome", "reasonCodes", "latencyMs", "createdAt", "policyId", "policyVersion"];
-  const rows = decisions.map((d) =>
-    [d.id, d.identityId, d.deviceId, d.workflowId, d.outcome, d.reasonCodes.join("|"), d.latencyMs, d.createdAt, d.policyId, d.policyVersion].join(","),
-  );
-  const csv = [header.join(","), ...rows].join("\n");
+  const csv = decisionsToCsv(decisions);
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -39,14 +36,12 @@ export function DecisionList() {
     refetchInterval: 15_000,
   });
 
-  const filtered = (decisions ?? []).filter((d) => outcomeFilter === "all" || d.outcome === outcomeFilter);
+  const filtered = filterByOutcome(decisions, outcomeFilter);
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-6">
       <LiveRegion
-        message={
-          decisions ? `${filtered.length} decisions shown, ${filtered.filter((d) => d.outcome === "deny").length} denied${filtered[0] ? `, newest record ${filtered[0].id.slice(-6)} at ${new Date(filtered[0].createdAt).toLocaleTimeString()}` : ""}.` : ""
-        }
+        message={decisionsSummaryMessage(decisions, filtered)}
         alert={error ? "Decision ledger could not be read." : ""}
       />
       <div className="flex items-center justify-between">
@@ -128,7 +123,7 @@ export function DecisionList() {
                   <TableCell className="font-mono text-xs truncate max-w-[220px]" title={d.reasonCodes.join(", ")}>
                     {d.reasonCodes[0] ?? "—"}
                   </TableCell>
-                  <TableCell className="font-mono text-sm text-right text-muted-foreground">{Math.round(d.latencyMs)}ms</TableCell>
+                  <TableCell className="font-mono text-sm text-right text-muted-foreground">{formatLatency(d.latencyMs)}</TableCell>
                   <TableCell className="font-mono text-sm text-right text-muted-foreground">{formatDate(d.createdAt)}</TableCell>
                 </TableRow>
               ))

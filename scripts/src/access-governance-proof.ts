@@ -234,6 +234,37 @@ check("AFFIRMATIVE-ONLY: an unposed axis forecloses nothing — every caller and
 
 check("a garbled bridge timestamp normalizes to null (unknown), never an invented recency", cleanAt("last tuesday-ish").observedAt === null && cleanAt("2026-08-02T11:00:00+02:00").observedAt === null && cleanAt("2026-08-02T11:00:00Z").observedAt === "2026-08-02T11:00:00Z");
 
+// Calendar validity is checked before a read can count as evidence.
+const invalidCalendarRead = "2026-02-29T11:00:00Z";
+const marchReference = "2026-03-01T12:00:00Z";
+const calendarOpts = { maxGovernanceReadAgeSeconds: DAY_SECONDS, referenceTime: marchReference };
+check(
+  "an impossible observed calendar date is missing evidence at normalization",
+  cleanAt(invalidCalendarRead).observedAt === null,
+);
+check(
+  "an impossible observed or caller reference date gives unknown freshness to direct callers",
+  deriveGovernanceReadFreshness(invalidCalendarRead, DAY_SECONDS, marchReference) === "unknown" &&
+    deriveGovernanceReadFreshness("2026-02-28T11:00:00Z", DAY_SECONDS, invalidCalendarRead) === "unknown",
+);
+const malformedCalendarPosture = evaluateAccessGovernancePosture(cleanAt(invalidCalendarRead), calendarOpts);
+check(
+  "an impossible calendar date cannot authorize an otherwise clean principal",
+  malformedCalendarPosture.recommendedAction === "step_up" &&
+    malformedCalendarPosture.reasonCode === "GOVERNANCE_READ_TIME_UNKNOWN",
+);
+const leapCalendarRead = "2024-02-29T11:00:00.25Z";
+const leapCalendarPosture = evaluateAccessGovernancePosture(cleanAt(leapCalendarRead), {
+  maxGovernanceReadAgeSeconds: DAY_SECONDS,
+  referenceTime: "2024-02-29T12:00:00Z",
+});
+check(
+  "a valid leap-day UTC sighting retains its exact spelling and qualifies",
+  cleanAt(leapCalendarRead).observedAt === leapCalendarRead &&
+    leapCalendarPosture.posture === "authorized" &&
+    leapCalendarPosture.recommendedAction === "none",
+);
+
 // ── exhaustive allow-path safety ────────────────────────────────────────────────
 //
 // Brute-force the ENTIRE normalized input space (not fixture-bound), so the proof

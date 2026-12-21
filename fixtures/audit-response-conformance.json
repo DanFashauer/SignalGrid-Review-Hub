@@ -1,0 +1,17 @@
+{
+  "record": {
+    "id": "audit_fixture_1", "tenantId": "tenant_fixture", "ts": "2026-11-28T00:00:00.000Z",
+    "actor": { "type": "user", "id": "fixture_operator" }, "eventType": "decision.evaluated",
+    "target": { "type": "decision", "id": "decision_fixture" }, "requestId": "req_fixture",
+    "meta": { "outcome": "deny" }, "prevHash": "previous-record-hash", "hash": "exact-record-hash"
+  },
+  "event": {
+    "id": "audit_fixture_1", "tenantId": "tenant_fixture", "seq": null,
+    "type": "decision.evaluated", "actor": "user:fixture_operator", "subject": "decision_fixture",
+    "summary": "decision.evaluated", "references": ["req_fixture", "decision_fixture"],
+    "recordedAt": "2026-11-28T00:00:00.000Z", "prevDigest": "previous-record-hash",
+    "digest": "exact-record-hash", "digestScope": "global-ledger"
+  },
+  "durableChain": { "ok": true, "count": 3, "truncated": false, "headHash": "exact-record-hash", "scope": "global-ledger" },
+  "partialMemoryChain": { "valid": true, "length": 2, "brokenAtSeq": null, "truncated": true, "evictedCount": 6 }
+}

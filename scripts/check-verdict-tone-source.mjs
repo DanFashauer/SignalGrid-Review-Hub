@@ -1778,14 +1778,42 @@ function walk(dir, re = /\.tsx?$/, out = [], errs = [], fsx = { readdir: readdir
     const full = join(dir, name);
     let st;
     try { st = fsx.stat(full); } catch (e) { errs.push(`${full}: ${e.code ?? e.message}`); continue; }
-    if (st.isDirectory()) walk(full, re, out, errs, fsx);
-    else if (re.test(full)) out.push(full);
+    if (st.isDirectory()) {
+      if (name !== "__tests__" && name !== "fixtures") walk(full, re, out, errs, fsx);
+    } else if (!/\.(?:test|spec)\./.test(name) && re.test(full)) out.push(full);
   }
   return { files: out, errs };
 }
 
 async function selfTest() {
   const checks = [];
+
+  // Literal colour maps in test inputs are not rendered verdict decisions.
+  // Exercise the real traversal, and keep neighbouring source files as controls.
+  {
+    const base = join(repo, "tmp");
+    mkdirSync(base, { recursive: true });
+    const literalMap = 'const TONE = { allow: "text-status-allow", deny: "text-status-deny" };';
+    for (const [path, code] of [
+      ["Tone.test.tsx", 0],
+      ["Tone.spec.ts", 0],
+      ["nested/Tone.test.case.tsx", 0],
+      ["__tests__/nested/Tone.tsx", 0],
+      ["fixtures/nested/Tone.tsx", 0],
+      ["Tone.tsx", 1],
+      ["fixtures-page.tsx", 1],
+    ]) {
+      const dir = mkdtempSync(join(base, "tone-source-"));
+      try {
+        mkdirSync(dirname(join(dir, "src", path)), { recursive: true });
+        writeFileSync(join(dir, "src", "main.ts"), "export const clean = true;\n");
+        writeFileSync(join(dir, "src", path), literalMap);
+        const r = await runGate({ root: dir, trees: ["src"], toneModules: {}, cssRoots: [], chartMapRequired: new Set() });
+        checks.push([`source traversal: ${path} literal colour map ${code === 0 ? "is ignored" : "is caught"}`,
+          r.code === code && (code === 0 || r.err.some((m) => m.includes(`src/${path}:1`)))]);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
+  }
 
   // The real defect, byte-for-byte as it stood in Dashboard.tsx.
   const real = `<span className={\`text-xs font-mono \${
@@ -2485,7 +2513,9 @@ async function selfTest() {
   {
     const DESK = "artifacts/signalgrid-desktop/src/lib/outcome-tone.ts";
     const realDesk = readFileSync(join(repo, DESK), "utf8");
-    const FN = /export function outcomeTone\(outcome: string\): string \{\n  return OUTCOME_TONE\[outcome as Outcome\] \?\? "text-status-restrict";\n\}/;
+    // The real body is the own-key form since brain job ef9bbb39 (fcb649c8d, the Object.prototype names fix); the
+    // plants replace whichever body is there, so this matches that form exactly.
+    const FN = /export function outcomeTone\(outcome: string\): string \{\n  return Object\.hasOwn\(OUTCOME_TONE, outcome\)\n    \? OUTCOME_TONE\[outcome as Outcome\]\n    : "text-status-restrict";\n\}/;
     checks.push(["round 8: the real desktop outcomeTone() has the shape the plants replace", FN.test(realDesk)]);
     const onDesk = async (label, expectCode, expectInErr, fnText, prelude = "") => {
       const planted = realDesk.replace(FN, () => `${prelude}${fnText}`);

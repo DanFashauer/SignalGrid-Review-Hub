@@ -22,8 +22,8 @@
 //       (scripts/** : scripts/preflight.mjs AND .github/workflows/review-hub-ci.yml; artifacts|lib/<pkg>:
 //       that package's package.json; anywhere else: nothing can register it)                -> refuse
 //       Reachability is answered by `scripts/check-test-execution.mjs --reach-json` (ONE rule, not two).
-//   R3  already done: (a) a commit or source line at base cites this issue, or one it supersedes, as
-//       fixed (`fix(#N)`, `Closes #N`, ...); (b) a test the task says to CREATE already exists at base -> refuse.
+//   R3  already done: (a) a commit or source line at base cites this issue, or one it supersedes (a
+//       `brain:supersedes-<N>` label or a legacy first-line "Supersedes #N"), as fixed (`fix(#N)`, `Closes #N`, ...); (b) a test the task says to CREATE already exists at base -> refuse.
 //       (c) a pinned blob URL whose file at base differs from the pinned one -> WARN only.
 //   R5  contradiction: a write-set path sits inside a prohibition clause, or R2 fails and the body
 //       forbids gate/workflow/registration edits                           -> refuse
@@ -31,11 +31,12 @@
 //       with a fixed token; never "nothing found". `runGit` is the injectable runner (default: real git).
 //   R7  another open issue carrying an in-flight label shares a write-set file -> defer
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../../lib/is-main.mjs";
-import { SCRATCH_GIT_SCRUB } from "../../lib/scratch-git.mjs";
+import { SCRATCH_GIT_SCRUB, scratchGit } from "../../lib/scratch-git.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO = resolve(HERE, "..", "..", "..");
@@ -51,6 +52,9 @@ const FORBIDS_REGISTRATION = /\b(?:do not|don't|never|must not|may not|no)\b[^.]
 const CREATION_CONTEXT = /\b(?:create|creates|created|add|adds|new)\b/i;
 const PATH_TOKEN = /^(?:[A-Za-z0-9_.@-]+\/)+[A-Za-z0-9_.@-]+\.[A-Za-z0-9]+$/;
 const TEST_PATH = /\.(?:test|spec)\.[A-Za-z0-9]+$/;
+// The shape the task issues use now: a "## Declared paths" heading followed by the paths the task may touch.
+const DECLARED_HEADING = /^\s{0,3}#{1,6}\s*declared paths?\s*:?\s*$/i;
+const ANY_HEADING = /^\s{0,3}#{1,6}\s+\S/;
 // "#N not followed by a word character", spelled without `\\b`: git's -E is the platform's POSIX ERE, and on macOS
 // (where the brain runs) `\\b` is not a word boundary there, so `#2120\\b` matched nothing and an already-done task
 // looked new. A bracket expression and an end anchor mean the same on every platform.
@@ -133,6 +137,18 @@ export function parseScope(body) {
     }
   }
 
+  // A "Declared paths" section lists the write set directly (the issue shape that has no "Change only ..." sentence).
+  // Without this an issue in that shape parsed as "unparseable scope", so nothing here ever reached R2 for it.
+  const declared = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!DECLARED_HEADING.test(lines[i])) continue;
+    for (let j = i + 1; j < lines.length && !ANY_HEADING.test(lines[j]); j += 1) {
+      for (const p of pathsIn(lines[j])) if (!declared.includes(p)) declared.push(p);
+    }
+  }
+  if (declared.length > 0) triggerSeen = true;
+  for (const p of declared) writeSet.add(p);
+
   // A test path the task says to CREATE (a created `*.test.*` path).
   const createdTests = new Set();
   const plannedTests = new Set();
@@ -147,6 +163,11 @@ export function parseScope(body) {
   }
 
   for (const t of createdTests) writeSet.add(t);
+  // A declared test path is a planned test: R2 asks whether a runner reaches it when it is new at base. An
+  // acceptance line such as `node --test src/lib/x.test.ts` names the same file relative to its package, which is
+  // not a repository path and has no registrar, so it is dropped when a declared path says where the file lives.
+  for (const p of declared) if (TEST_PATH.test(p)) plannedTests.add(p);
+  for (const t of [...plannedTests]) if (declared.some((p) => p !== t && p.endsWith(`/${t}`))) plannedTests.delete(t);
 
   // "change only these two existing files": the files are named by the pinned source links.
   const pinned = [];
@@ -164,9 +185,45 @@ export function parseScope(body) {
   return { writeSet: [...writeSet], plannedTests: [...plannedTests], createdTests: [...createdTests], prohibited, forbidsRegistration, supersedes, pinned };
 }
 
+// Only the exact form `brain:supersedes-<digits>` names a superseded issue; any other spelling is ignored (L80).
+const SUPERSEDES_LABEL = /^brain:supersedes-([0-9]+)$/;
+
+/** Superseded issue numbers from the issue's labels (GitLab strings or GitHub `{ name }` objects), in label order. */
+export function supersedesFromLabels(labels) {
+  const out = [];
+  for (const l of Array.isArray(labels) ? labels : []) {
+    const name = typeof l === "string" ? l : l?.name;
+    if (typeof name !== "string") continue;
+    const m = SUPERSEDES_LABEL.exec(name);
+    const n = m ? Number(m[1]) : 0;
+    if (n > 0 && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
 // ── reachability: the checker's own answer ───────────────────────────────────
 /** @returns {Record<string, string|null> | null} path -> how it is reached (null = unreached); null = unanswerable */
-export function reachViaChecker(repo, paths) {
+export function reachViaChecker(repo, paths, base) {
+  // #162: with a base, answer from the tree AT that base, not whatever `repo` has checked out. A shared clone
+  // (objects borrowed, nothing written to `repo`) is checked out at base in a temp dir and the checker runs
+  // there; the installed node_modules are linked in so the checker's imports resolve. Any failure is null
+  // (unanswerable), which the caller turns into a defer.
+  if (base !== undefined) {
+    if (typeof base !== "string" || !SHA_RE.test(base)) return null;
+    const tree = mkdtempSync(join(tmpdir(), "admission-reach-"));
+    try {
+      // #222: the temp clone goes through scratchGit (scrubbed GIT_* env, no signing, no hooks, a timeout).
+      const ok = (dir, args) => { const r = scratchGit(dir, args, { timeout: 120_000 }); return r.status === 0 && !r.error; };
+      if (!ok(repo, ["clone", "--quiet", "--shared", "--no-checkout", repo, tree])) return null;
+      if (!ok(tree, ["checkout", "--quiet", "--detach", base])) return null;
+      for (const nm of ["node_modules", "scripts/node_modules"]) {
+        if (existsSync(join(repo, nm)) && !existsSync(join(tree, nm))) symlinkSync(join(repo, nm), join(tree, nm));
+      }
+      return reachViaChecker(tree, paths);
+    } finally {
+      rmSync(tree, { recursive: true, force: true });
+    }
+  }
   const checker = join(repo, "scripts", "check-test-execution.mjs");
   if (!existsSync(checker)) return null;
   const r = spawnSync(process.execPath, [checker, "--reach-json", ...paths], { cwd: repo, env: gitEnv(), shell: false, encoding: "utf8", timeout: 120_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 });
@@ -249,7 +306,7 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
   let r2Failed = false;
   if (newTests.length > 0) {
     let reached = null;
-    try { reached = reach(repo, newTests); } catch { reached = null; }
+    try { reached = reach(repo, newTests, base); } catch { reached = null; }
     if (reached === null) {
       add("R2", "defer", "reachability of the planned new test could not be determined at this base", { tests: newTests });
     } else {
@@ -269,7 +326,9 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
   }
 
   // R3
-  const numbers = [issue.number, ...scope.supersedes];
+  // A re-filed issue names its original either by a `brain:supersedes-<N>` label (the form after c169, #594/#597)
+  // or by the legacy first body line "Supersedes #N"; both are read, and a number named twice is checked once.
+  const numbers = [...new Set([issue.number, ...scope.supersedes, ...supersedesFromLabels(issue.labels)])];
   for (const n of numbers) {
     const log = runGit(repo, ["log", base, "-E", `--grep=${issueRefPattern(n)}`, "--format=%H%x1f%s%x1f%b%x1e"]);
     if (log.ok) {

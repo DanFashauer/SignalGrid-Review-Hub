@@ -28,7 +28,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SIM_OPERATIONS, OPERATION_KEYS, EXECUTED_STATUSES } from "../lib/sim-operations.mjs";
+import { SIM_OPERATIONS, OPERATION_KEYS, EXECUTED_STATUSES, isExecutedSimResult } from "../lib/sim-operations.mjs";
 import { measure as measureHost, judge as judgeHost, tickSummary } from "./host-health.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -58,7 +58,13 @@ if (idFlag >= 0 && (onlyId === undefined || onlyId.startsWith("--"))) {
   process.exit(2);
 }
 
-const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
+function readJson(path, expectedRequestId) {
+  const value = JSON.parse(readFileSync(path, "utf8"));
+  if (expectedRequestId !== undefined && value?.id !== expectedRequestId) {
+    throw new Error("request id does not match its filename");
+  }
+  return value;
+}
 const listJson = (dir) =>
   existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")).sort() : [];
 
@@ -71,7 +77,12 @@ const listJson = (dir) =>
  *  injected. Fail-safe direction: unreadable refs or an unparseable branch result mark
  *  nothing awaiting, so the request runs as before — a re-run wastes a machine; a false
  *  "awaiting" hides work. Returns Map<id, ref>. */
-export function awaitingOnBranches({ requestFiles, settledIds, listRefs, showResult, readRequest }) {
+/*  A FAILED result stops counting after FAILED_AWAIT_DAYS (gap found 2026-12-13): on GitLab
+ *  nothing lands mac/tick-* branches, so a failed evidence run from 12-04 held its request
+ *  "awaiting" for nine days and readiness read 0. A missing or unparseable completedAt on a
+ *  failed result reads as stale, so the request runs (the fail-safe direction above). */
+export const FAILED_AWAIT_DAYS = 3;
+export function awaitingOnBranches({ requestFiles, settledIds, listRefs, showResult, readRequest, nowMs = Date.now() }) {
   const awaiting = new Map();
   let refs = [];
   try { refs = listRefs().filter(Boolean); } catch { return awaiting; }
@@ -81,10 +92,11 @@ export function awaitingOnBranches({ requestFiles, settledIds, listRefs, showRes
       if (settledIds.has(id) || awaiting.has(id)) continue;
       let res, req;
       try { res = JSON.parse(showResult(ref, file)); req = readRequest(file); } catch { continue; }
-      if (!res || !req) continue;
-      const answered = (req.runs ?? []).length > 0 && (req.runs ?? []).every((k) =>
-        (res.runs ?? []).some((r) => r.operation === k && EXECUTED_STATUSES.includes(r.status)));
-      if (answered) awaiting.set(id, ref);
+      if (!isExecutedSimResult(id, req, res)) continue;
+      const failed = res.runs.some((row) => row.status === "failed");
+      const ageMs = nowMs - Date.parse(res.completedAt);
+      if (failed && !(ageMs <= FAILED_AWAIT_DAYS * 86_400_000)) continue;
+      awaiting.set(id, ref);
     }
   }
   return awaiting;
@@ -245,9 +257,7 @@ export function settledIdsIn(reqDir, resDir) {
     try {
       const res = readJson(join(resDir, f));
       const req = readJson(join(reqDir, f));
-      const answered = (req.runs ?? []).every((k) =>
-        (res.runs ?? []).some((r) => r.operation === k && EXECUTED_STATUSES.includes(r.status)));
-      if (answered) settledIds.add(id);
+      if (isExecutedSimResult(id, req, res)) settledIds.add(id);
     } catch {
       // An unreadable or orphaned result is not evidence of anything; the gate
       // reports it separately. Treat it as unsettled so the work can be redone.
@@ -358,7 +368,7 @@ export function collectCooldownResults(nowIso) {
   const cooldownResults = listJson(RES_DIR).map((f) => {
     try { return { source: f, json: JSON.parse(readFileSync(join(RES_DIR, f), "utf8")) }; } catch { return { source: f, json: null }; }
   });
-  const refs = spawnSync("git", ["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"], { cwd: repo, encoding: "utf8" });
+  const refs = spawnSync("git", ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/mac/tick-*"], { cwd: repo, encoding: "utf8" });
   if (refs.status !== 0) { cooldownResults.push({ source: "refs/remotes/origin/mac/tick-*", json: null }); return cooldownResults; }
   // A branch is named for its tick's START; its result completes later (an evidence run alone is ~35 min).
   // tickBranchInCooldownWindow reads every branch that began within the cooldown plus a run allowance, and
@@ -408,7 +418,7 @@ function main() {
     requestFiles,
     settledIds,
     listRefs: () => {
-      const r = spawnSync("git", ["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"], { cwd: repo, encoding: "utf8" });
+      const r = spawnSync("git", ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/mac/tick-*"], { cwd: repo, encoding: "utf8" });
       return r.status === 0 ? r.stdout.split("\n") : [];
     },
     showResult: (ref, file) => {
@@ -441,14 +451,14 @@ function main() {
 
     let req;
     try {
-      req = readJson(join(REQ_DIR, file));
+      req = readJson(join(REQ_DIR, file), id);
     } catch (e) {
       // DR-054: a single malformed request file must not throw out of the loop and
       // silently drop every sibling request queued after it — in the unattended tick
       // the trace is discarded, so the cloud lane's other work just never ran with
       // nothing naming the culprit. Name it, keep it PENDING (write NO result), and
       // fail the run so the exit code and the launchd log both show it.
-      console.error(`\n== request ${id} == does not parse: ${e.message} — skipped, still PENDING`);
+      console.error(`\n== request ${id} == invalid: ${e.message} — skipped, still PENDING`);
       anyFailed = true;
       considered += 1;
       outcomes.push({ deferred: null, runs: [], anyFailed: true });
@@ -519,7 +529,10 @@ function main() {
     console.log(`--plan: ${pendingRoster.length} request(s) PENDING of ${requestFiles.length} on disk; no result written.`);
   }
   // Not anchored `^  PENDING`, deliberately: the tick counts PENDING and must not count these.
-  for (const a of awaitingRoster) console.log(`  AWAITING ${a.id} — result already on ${a.ref}, not yet landed; not re-run (the cloud lands it)`);
+  for (const a of awaitingRoster) {
+    const branch = a.ref.replace(/^refs\/remotes\//, "");
+    console.log(`  AWAITING ${a.id} — result already on ${branch}, not yet landed; not re-run (the cloud lands it)`);
+  }
 
   if (considered === 0) {
     // Never exit silently. The first version printed nothing at all when every
@@ -564,24 +577,49 @@ function selfTest() {
   const ok = [];
   const t = (name, pass) => { ok.push(pass); console.log(`  ${pass ? "ok" : "FAIL"} — self-test: ${name}`); };
   const files = ["r1.json", "r2.json", "r3.json"];
-  const req = () => ({ runs: ["evidence"] });
-  const passed = JSON.stringify({ runs: [{ operation: "evidence", status: "passed" }] });
-  const refused = JSON.stringify({ runs: [{ operation: "evidence", status: "refused_platform" }] });
+  const req = (file) => ({ id: file.slice(0, -5), runs: ["evidence"] });
+  const receipt = (file, status, completedAt) => JSON.stringify({
+    requestId: file.slice(0, -5), completedAt, runs: [{ operation: "evidence", status }],
+  });
+  const passed = (_ref, file) => receipt(file, "passed");
+  const refused = (_ref, file) => receipt(file, "refused_platform");
   const base = { requestFiles: files, settledIds: new Set(), listRefs: () => ["origin/mac/tick-A"], readRequest: req };
   t("a passing result on an unlanded tick branch is AWAITING, not pending",
-    awaitingOnBranches({ ...base, showResult: (ref, f) => (f === "r1.json" ? passed : null) }).get("r1") === "origin/mac/tick-A");
-  t("…a failed result counts too (executed is executed; the cloud reads it)",
-    awaitingOnBranches({ ...base, showResult: () => JSON.stringify({ runs: [{ operation: "evidence", status: "failed" }] }) }).size === 3);
+    awaitingOnBranches({ ...base, showResult: (ref, f) => (f === "r1.json" ? passed(ref, f) : null) }).get("r1") === "origin/mac/tick-A");
+  const NOW = Date.parse("2026-12-13T12:00:00Z");
+  const failedAt = (iso) => (_ref, file) => receipt(file, "failed", iso);
+  t("…a failed result counts too while it is fresh (executed is executed; the cloud reads it)",
+    awaitingOnBranches({ ...base, nowMs: NOW, showResult: failedAt("2026-12-11T12:00:00Z") }).size === 3);
+  t("a failed result older than FAILED_AWAIT_DAYS stops counting — the request runs again (12-04 evidence, 2026-12-13)",
+    awaitingOnBranches({ ...base, nowMs: NOW, showResult: failedAt("2026-12-04T18:23:29Z") }).size === 0);
+  t("a failed result with no completedAt reads as stale (fail-safe: the request runs)",
+    awaitingOnBranches({ ...base, nowMs: NOW, showResult: failedAt(undefined) }).size === 0);
+  t("a PASSED result keeps counting however old it is",
+    awaitingOnBranches({ ...base, nowMs: NOW, showResult: (_ref, file) => receipt(file, "passed", "2026-11-01T00:00:00Z") }).size === 3);
   t("a REFUSED result on a branch does not close the request — it stays pending",
-    awaitingOnBranches({ ...base, showResult: () => refused }).size === 0);
+    awaitingOnBranches({ ...base, showResult: refused }).size === 0);
   t("a request already settled locally is not reported awaiting",
-    !awaitingOnBranches({ ...base, settledIds: new Set(["r1"]), showResult: () => passed }).has("r1"));
+    !awaitingOnBranches({ ...base, settledIds: new Set(["r1"]), showResult: passed }).has("r1"));
   t("an unparseable branch result marks nothing (fail-safe: the request runs)",
     awaitingOnBranches({ ...base, showResult: () => "{not json" }).size === 0);
   t("unreadable refs mark nothing (fail-safe: the request runs)",
-    awaitingOnBranches({ ...base, listRefs: () => { throw new Error("no remote"); }, showResult: () => passed }).size === 0);
+    awaitingOnBranches({ ...base, listRefs: () => { throw new Error("no remote"); }, showResult: passed }).size === 0);
   t("a result answering only SOME of the request's runs is not awaiting",
-    awaitingOnBranches({ ...base, readRequest: () => ({ runs: ["evidence", "proofs-full"] }), showResult: () => passed }).size === 0);
+    awaitingOnBranches({ ...base, readRequest: (file) => ({ ...req(file), runs: ["evidence", "proofs-full"] }), showResult: passed }).size === 0);
+  t("a result for a different request cannot mark a branch result awaiting",
+    awaitingOnBranches({ ...base, showResult: () => receipt("unrelated.json", "passed") }).size === 0);
+  const repeatedRequest = { ...base, nowMs: NOW, readRequest: (file) => ({ ...req(file), runs: ["evidence", "evidence"] }) };
+  t("one result cannot settle two occurrences of the same operation",
+    awaitingOnBranches({ ...repeatedRequest, showResult: passed }).size === 0);
+  t("matching executed results for both occurrences settle the request",
+    awaitingOnBranches({
+      ...repeatedRequest,
+      showResult: (_ref, file) => JSON.stringify({
+        requestId: req(file).id,
+        completedAt: "2026-12-13T11:00:00Z",
+        runs: [{ operation: "evidence", status: "passed" }, { operation: "evidence", status: "failed" }],
+      }),
+    }).size === 3);
 
   // HOST DEFERRAL (2026-11-23). Driven through executeRequest — the exact path main()
   // takes — with a stub operation runner (never the real verify-all) and results written

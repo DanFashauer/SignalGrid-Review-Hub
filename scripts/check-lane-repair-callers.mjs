@@ -102,7 +102,7 @@ function fixture() {
  f.calls=()=>jsonLines(cliLog).map(JSON.parse);
  f.clean=()=>rmSync(parent,{recursive:true,force:true});return f;
 }
-function original(f,producer,{exit=3,legacy=false,secret='',receipt=true}={}) {
+function original(f,producer,{exit=3,legacy=false,secret='',receipt=true,gitlab=false,title='Lane mail (mac): heartbeat mac-lane-tick',repository,pushExtra=[],pushExit=0}={}) {
  const attempt=producer==='heartbeat'?'20261031T010000Z-456':sha(producer+'-same-original');
  const prefix=join(f.store,producer==='heartbeat'?'.sg-heartbeat-'+attempt:producer==='build'?'hand-'+attempt:'objective-'+attempt);
  const intent=producer==='heartbeat'?{attempt,result:'unknown original '+secret}:
@@ -114,19 +114,20 @@ function original(f,producer,{exit=3,legacy=false,secret='',receipt=true}={}) {
  if(producer==='objective')put(prefix+'.terminal.json',enc({status:exit,error:null,stdout:'original escalation unconfirmed '+secret,stderr:''}));
  else put(prefix+'.exit',String(exit)+'\n');
  if(receipt) {
-  const r={version:1,at:'2026-10-31T01:00:00Z',repository:'fixture/route',base:f.head,head:f.head,
+  const r={version:1,at:'2026-10-31T01:00:00Z',repository:repository??(gitlab?'DanFashauer/signalgrid-review-hub':'fixture/route'),base:f.head,head:f.head,
    target:'lane/mac-mail-20261031-010000Z-0123456789ab',
+   ...(gitlab?{forge:'gitlab',title}:{}),
    ...(legacy?{}:{producer_head:f.head,producer_source_sha256:sha(f.transport)}),
    blobs:[{path:'artifacts/agent-heartbeats/mac-lane-tick.json',oid:f.git(['rev-parse',f.head+':artifacts/agent-heartbeats/mac-lane-tick.json'])}]};
   put(prefix+'.submission.json',enc(r));
   if(!legacy) {
    const binding={version:1,kind:'original-lane-push-terminal',receipt_sha256:sha(enc(r)),repository:r.repository,
     base:r.base,head:r.head,target:r.target,producer_head:r.producer_head,producer_source_sha256:r.producer_source_sha256};
-   const command=['git','push','origin','HEAD:refs/heads/'+r.target],stdout=Buffer.from('original topic accepted\n'),stderr=Buffer.alloc(0);
-   const b={...binding,kind:binding.kind+'-raw',command,status:0,signal:null,error:null,
+   const command=['git','push',...(gitlab?['-o','merge_request.create','-o','merge_request.target=SignalGrid_Alpha','-o','merge_request.title='+title]:[]),...pushExtra,'origin','HEAD:refs/heads/'+r.target],stdout=Buffer.from('original topic accepted\n'),stderr=Buffer.alloc(0);
+   const b={...binding,kind:binding.kind+'-raw',command,status:pushExit,signal:null,error:null,
     stdout_base64:stdout.toString('base64'),stderr_base64:stderr.toString('base64'),stdout_sha256:sha(stdout),stderr_sha256:sha(stderr)};
    put(prefix+'.submission.json.push.raw.json',enc(b));
-   put(prefix+'.submission.json.push.json',enc({...binding,command,status:0,signal:null,error:null,stdout:stdout.toString(),stderr:'',
+   put(prefix+'.submission.json.push.json',enc({...binding,command,status:pushExit,signal:null,error:null,stdout:stdout.toString(),stderr:'',
     stdout_sha256:sha(stdout),stderr_sha256:sha(stderr),raw_capture_sha256:sha(enc(b)),utf8_valid:true}));
   }
  }
@@ -177,6 +178,27 @@ function oneRepair(f,count=1) {
 }
 function frozen(id,name,body) { control(id+' '+name,{concurrency:false},()=>{let f;try{f=fixture();body(f);}finally{if(f)f.clean();}}); }
 
+for(const [name,options] of [['pending',{}],['refused',{exit:1,pushExit:1}]]) frozen('GLR01','GitLab source-bound '+name+' heartbeat fallback includes its canonical topic link',f=>{
+ const o=original(f,'heartbeat',{gitlab:true,...options}),r=request(f,o);
+ assert.equal(r.data.provenance,'SOURCE_BOUND','the exact GitLab option-bearing push is source-bound');
+ acceptOwned(owned(f,notifyCommand(f,r)));
+ const op=oneRepair(f)[0].ops[0];
+ assert.equal(op.where,'https://gitlab.com/DanFashauer/signalgrid-review-hub/-/tree/lane%2Fmac-mail-20261031-010000Z-0123456789ab');
+ assert.match(op.need,/no execution, landing or retry authority/);preserved(o.prefix,o.initial);
+});
+for(const [name,options] of [
+ ['control title',{title:'bad\ncontrol'}],['oversized title',{title:'x'.repeat(121)}],
+ ['foreign repository',{repository:'someone/else'}],['extra push option',{pushExtra:['-o','merge_request.merge_when_pipeline_succeeds']}],
+]) frozen('GLR02','GitLab '+name+' remains unverified without a fallback link',f=>{
+ const o=original(f,'heartbeat',{gitlab:true,...options}),r=request(f,o);
+ assert.equal(r.data.provenance,'UNVERIFIED');acceptOwned(owned(f,notifyCommand(f,r)));
+ assert.equal(oneRepair(f)[0].ops[0].where,undefined);preserved(o.prefix,o.initial);
+});
+frozen('GLR03','legacy source-bound fallback keeps its existing link behavior',f=>{
+ const o=original(f,'heartbeat'),r=request(f,o);assert.equal(r.data.provenance,'SOURCE_BOUND');
+ acceptOwned(owned(f,notifyCommand(f,r)));assert.equal(oneRepair(f)[0].ops[0].where,undefined);preserved(o.prefix,o.initial);
+});
+
 
 // Only external delivery is doubled. CLI entry logging observes the actual
 // original producer terminal at the instant the real repair module is invoked.
@@ -187,7 +209,7 @@ function callerFixture() {
   const path=join(f.root,rel);mkdirSync(dirname(path),{recursive:true});copyFileSync(join(SOURCE,rel),path);
  }
  f.env.FIXTURE_ORIGINAL_HAND='build-'+sha(BLOCKER);
- const transport=`import fs from 'node:fs';\nconst a=process.argv.slice(2),ops=a[0]==='batch'?JSON.parse(fs.readFileSync(a[1],'utf8')):null;\nfs.appendFileSync(process.env.FIXTURE_CLI_LOG,JSON.stringify({args:a,ops})+'\\n');\nif(a[0]==='readback'){console.error('original canonical readback is unverified');process.exit(Number(process.env.FIXTURE_ORIGINAL_READBACK_EXIT||3));}\nconst original=a[0]==='send'||a[0]==='heartbeat'||a[0]==='batch'&&ops[0]?.id===process.env.FIXTURE_ORIGINAL_HAND;\nconst receipt=a[a.indexOf('--receipt')+1];\nif(receipt&&!process.env.FIXTURE_NO_RECEIPT)fs.writeFileSync(receipt,JSON.stringify({version:1,at:'2026-10-31T01:00:00Z',repository:'fixture/route',base:process.env.FIXTURE_HEAD,head:process.env.FIXTURE_HEAD,target:'lane/mac-mail-20261031-010000Z-0123456789ab',blobs:[{path:'artifacts/agent-heartbeats/mac-lane-tick.json',oid:process.env.FIXTURE_PAYLOAD_OID}]})+'\\n',{flag:'wx',mode:0o600,flush:true});\nif(original){console.error('original publication fixture unconfirmed');process.exit(Number(process.env.FIXTURE_ORIGINAL_EXIT||0));}\nif(a[0]!=='batch'){console.error('forbidden publication operation');process.exit(99);}\nconsole.log('one distinct fixture repair submitted; canonical merge unverified');\n`;
+ const transport=`import fs from 'node:fs';\nconst a=process.argv.slice(2),ops=a[0]==='batch'?JSON.parse(fs.readFileSync(a[1],'utf8')):null;\nif(a[0]==='check-transport')process.exit(0);\nfs.appendFileSync(process.env.FIXTURE_CLI_LOG,JSON.stringify({args:a,ops})+'\\n');\nif(a[0]==='readback'){console.error('original canonical readback is unverified');process.exit(Number(process.env.FIXTURE_ORIGINAL_READBACK_EXIT||3));}\nconst original=a[0]==='send'||a[0]==='heartbeat'||a[0]==='batch'&&ops[0]?.id===process.env.FIXTURE_ORIGINAL_HAND;\nconst receipt=a[a.indexOf('--receipt')+1];\nif(receipt&&!process.env.FIXTURE_NO_RECEIPT)fs.writeFileSync(receipt,JSON.stringify({version:1,at:'2026-10-31T01:00:00Z',repository:'fixture/route',base:process.env.FIXTURE_HEAD,head:process.env.FIXTURE_HEAD,target:'lane/mac-mail-20261031-010000Z-0123456789ab',blobs:[{path:'artifacts/agent-heartbeats/mac-lane-tick.json',oid:process.env.FIXTURE_PAYLOAD_OID}]})+'\\n',{flag:'wx',mode:0o600,flush:true});\nif(original){console.error('original publication fixture unconfirmed');process.exit(Number(process.env.FIXTURE_ORIGINAL_EXIT||0));}\nif(a[0]!=='batch'){console.error('forbidden publication operation');process.exit(99);}\nconsole.log('one distinct fixture repair submitted; canonical merge unverified');\n`;
  writeFileSync(join(f.root,'scripts/lane-deliver.mjs'),transport,{mode:0o600});
  f.git(['add','scripts']);f.git(['commit','-qm','exact caller source and publication fixture']);
  f.head=f.git(['rev-parse','HEAD']);f.transport=transport;f.env.FIXTURE_HEAD=f.head;

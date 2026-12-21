@@ -18,6 +18,7 @@
 //     restricted / made non-removable, so that is surfaced as `enforceable`.
 
 import type { BaselineState, ComplianceState, Freshness } from "@workspace/signalgrid-core";
+import { parseObservedInstant } from "@workspace/signalgrid-core";
 import type { AccessOutcome } from "./client";
 
 export type DiskEncryption = "on" | "off" | "unknown";
@@ -67,8 +68,8 @@ const MISSING_AFTER_MS = 72 * 60 * 60 * 1000; // 72h
 
 function freshnessOf(lastSeenAt: string | null, nowMs: number): Freshness {
   if (!lastSeenAt) return "missing";
-  const ts = Date.parse(lastSeenAt);
-  if (Number.isNaN(ts)) return "unknown";
+  const ts = parseObservedInstant(lastSeenAt);
+  if (!Number.isFinite(ts) || !Number.isFinite(nowMs)) return "unknown";
   // freshness: local-by-design — same rule, but this package cannot import @workspace/integrations without a new workspace dependency and a lockfile regeneration; folded copy pending that change (tolerance 0; future sighting already reads `unknown`)
   const age = nowMs - ts;
   if (age < 0) return "unknown"; // report from the future → don't trust it
@@ -91,7 +92,7 @@ function freshnessOf(lastSeenAt: string | null, nowMs: number): Freshness {
  *   • assurance         → raise_step_up on any weak-posture condition.
  */
 export function normalizeFleetReport(report: FleetHostReport, nowIso: string): FleetSignal {
-  const nowMs = Date.parse(nowIso);
+  const nowMs = parseObservedInstant(nowIso);
   const deviceManaged = report.mdmEnrolled === true;
 
   // `Number.isFinite`, not `typeof === "number"`: `typeof NaN === "number"`, so a

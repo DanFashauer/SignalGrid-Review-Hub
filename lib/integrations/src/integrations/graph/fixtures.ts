@@ -58,6 +58,9 @@ export const FIXTURE_GRAPH_DEVICES: readonly GraphManagedDeviceRaw[] = [
     managementState: "managed",
     deviceRegistrationState: "registered",
     lastSyncDateTime: "2026-06-15T11:45:00.000Z",
+    managedDeviceOwnerType: "company",
+    deviceEnrollmentType: "windowsAutoEnrollment",
+    enrollmentProfileName: "Shared ward profile",
   },
   {
     id: "synthetic-device-002",
@@ -67,6 +70,9 @@ export const FIXTURE_GRAPH_DEVICES: readonly GraphManagedDeviceRaw[] = [
     managementState: "managed",
     deviceRegistrationState: "registered",
     lastSyncDateTime: "2026-06-15T11:40:00.000Z",
+    managedDeviceOwnerType: "company",
+    deviceEnrollmentType: "windowsAutoEnrollment",
+    enrollmentProfileName: "Shared ward profile",
   },
   {
     id: "synthetic-device-003",
@@ -76,6 +82,9 @@ export const FIXTURE_GRAPH_DEVICES: readonly GraphManagedDeviceRaw[] = [
     managementState: "managed",
     deviceRegistrationState: "registered",
     lastSyncDateTime: "2026-06-15T11:30:00.000Z",
+    managedDeviceOwnerType: "personal",
+    deviceEnrollmentType: "userEnrollment",
+    enrollmentProfileName: "",
   },
   {
     id: "synthetic-device-004",
@@ -85,6 +94,9 @@ export const FIXTURE_GRAPH_DEVICES: readonly GraphManagedDeviceRaw[] = [
     managementState: "managed",
     deviceRegistrationState: "registered",
     lastSyncDateTime: "2026-05-01T08:00:00.000Z",
+    managedDeviceOwnerType: "company",
+    deviceEnrollmentType: "appleBulkWithoutUser",
+    enrollmentProfileName: "Shared iPad profile",
   },
   {
     id: "synthetic-device-005",
@@ -94,6 +106,9 @@ export const FIXTURE_GRAPH_DEVICES: readonly GraphManagedDeviceRaw[] = [
     managementState: "unmanaged",
     deviceRegistrationState: "registered",
     lastSyncDateTime: "2026-06-15T10:30:00.000Z",
+    managedDeviceOwnerType: "unknown",
+    deviceEnrollmentType: "unknown",
+    enrollmentProfileName: "",
   },
   {
     id: "synthetic-device-006",
@@ -105,6 +120,9 @@ export const FIXTURE_GRAPH_DEVICES: readonly GraphManagedDeviceRaw[] = [
     managementState: "managed",
     deviceRegistrationState: "registered",
     lastSyncDateTime: "2026-06-15T09:30:00.000Z",
+    managedDeviceOwnerType: "company",
+    deviceEnrollmentType: "windowsAzureADJoin",
+    enrollmentProfileName: "",
   },
   {
     id: "synthetic-device-007",
@@ -114,6 +132,9 @@ export const FIXTURE_GRAPH_DEVICES: readonly GraphManagedDeviceRaw[] = [
     managementState: "managed",
     deviceRegistrationState: "registered",
     lastSyncDateTime: "2026-06-15T11:00:00.000Z",
+    managedDeviceOwnerType: "personal",
+    deviceEnrollmentType: "appleUserEnrollment",
+    enrollmentProfileName: "",
   },
 ];
 

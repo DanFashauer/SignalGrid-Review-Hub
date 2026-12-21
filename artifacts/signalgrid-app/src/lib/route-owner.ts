@@ -60,6 +60,7 @@ export const ROUTE_OWNER_BY_REASON_CODE: Record<string, string> = {
   DOCK_OFFLINE: "facilities_operations_owner",
   DOCK_EVIDENCE_UNREADABLE: "facilities_operations_owner",
   BADGE_REMOVED: "facilities_operations_owner",
+  BADGE_NOT_PRESENT: "facilities_operations_owner",
   BADGE_FORCED_REMOVAL: "security_operations_owner",
   CUSTODY_REMOVED: "facilities_operations_owner",
   CUSTODY_UNKNOWN: "facilities_operations_owner",
@@ -85,14 +86,15 @@ export function routeOwnersFor(reasonCodes: string[]): {
   const owners: Array<{ id: string; label: string; covers: string }> = [];
   const unclassified: string[] = [];
   for (const code of reasonCodes) {
-    const ownerId = ROUTE_OWNER_BY_REASON_CODE[code];
+    // Own keys only: `constructor`, `toString` and `__proto__` are inherited, not classified.
+    const ownerId = Object.hasOwn(ROUTE_OWNER_BY_REASON_CODE, code) ? ROUTE_OWNER_BY_REASON_CODE[code] : undefined;
     if (!ownerId) {
       unclassified.push(code);
       continue;
     }
     if (seen.has(ownerId)) continue;
     seen.add(ownerId);
-    const role = OWNER_ROLE_LABELS[ownerId];
+    const role = Object.hasOwn(OWNER_ROLE_LABELS, ownerId) ? OWNER_ROLE_LABELS[ownerId] : undefined;
     owners.push({ id: ownerId, label: role?.label ?? ownerId, covers: role?.covers ?? "" });
   }
   return { owners, unclassified };

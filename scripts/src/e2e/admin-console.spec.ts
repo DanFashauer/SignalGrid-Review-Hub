@@ -88,7 +88,10 @@ test("live decision panel evaluates a RESTRICT through the real /v1 core", async
   // evidence snapshot id, and the versioned policy that decided.
   await expect(page.getByText(/decision dec_[0-9a-f]+/)).toBeVisible();
   await expect(page.getByText(/evidence evid_[0-9a-f]+/)).toBeVisible();
-  await expect(page.getByText(/policy pol_tenant_northwind_shared_device v1/)).toBeVisible();
+  // Northwind has a badge feed configured, so under #263 (DR-071) it runs the
+  // badge-assured successor, SHARED_DEVICE_RULES_V3 — v1 stays only for tenants
+  // with no custody channel.
+  await expect(page.getByText(/policy pol_tenant_northwind_shared_device v3/)).toBeVisible();
 });
 
 test("decisions page lists the REAL /v1 decision ledger", async ({ page }) => {

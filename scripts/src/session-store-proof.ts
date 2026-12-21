@@ -102,6 +102,26 @@ async function main() {
   check("race: the losing refresh did not move expiresAt",
     !!raced && Date.parse(raced.expiresAt) === T0 + 900 * 1000);
 
+  // ── WHY the session was gated rides on the session record (#156, child of #47) ─
+  // reasonCodes and evidenceSnapshotId are carried as given; a session started
+  // without them (an older record) reads back with the fields ABSENT, never as
+  // empty strings or an empty list. The stored list is the store's own copy: a
+  // caller that mutates its array after start must not rewrite the record.
+  const codes = ["DEVICE_COMPLIANT", "BADGE_PRESENT"];
+  await store.start({ ...mk("sess_why", "tenant_northwind", 900), reasonCodes: codes, evidenceSnapshotId: "snap_why" });
+  codes.push("PLANTED_AFTER_START");
+  const why = await store.get("tenant_northwind", "sess_why", T0 + 1000);
+  check("reasonCodes read back exactly as started (#156)",
+    JSON.stringify(why?.reasonCodes) === JSON.stringify(["DEVICE_COMPLIANT", "BADGE_PRESENT"]));
+  check("evidenceSnapshotId reads back as started (#156)", why?.evidenceSnapshotId === "snap_why");
+  const older = await store.get("tenant_northwind", "sess_b", T0 + 1000);
+  check("a session started without them reads back with both fields ABSENT, not empty (#156)",
+    !!older && !("reasonCodes" in older) && !("evidenceSnapshotId" in older));
+  await store.start({ ...mk("sess_undef", "tenant_northwind", 900), reasonCodes: undefined, evidenceSnapshotId: undefined });
+  const undef = await store.get("tenant_northwind", "sess_undef", T0 + 1000);
+  check("explicitly-undefined fields are not stored as present keys (#156)",
+    !!undef && !("reasonCodes" in undef) && !("evidenceSnapshotId" in undef));
+
   // ── end (sign-out) ──────────────────────────────────────────────────────────
   const ended = await store.end("tenant_northwind", "sess_a");
   check("end marks the session ended", ended?.status === "ended");

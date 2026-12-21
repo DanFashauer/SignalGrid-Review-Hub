@@ -326,6 +326,7 @@ export const SURFACES = [
       "bootstrap_credential",
       "break_glass",
       "challenge_capability",
+      "conditional_access",
       "change_window",
       "credential_exposure",
       "credential_rotation",
@@ -640,6 +641,15 @@ export const SURFACES = [
     reason: "A third client surface (fixture-fed). Same reason.",
   },
   {
+    id: "badge-tap-demo",
+    reason:
+      "The badge-tap story's committed decision trail (artifacts/badge-tap-demo/trail.json, " +
+      "written by scripts/src/badge-tap-demo.ts --record and replayed by " +
+      "proof:decision-cascade): one synthetic tap, then per-action decisions. It exists to " +
+      "SHOW the cascade from fixtures; badge, custody and reader families stay deferred, and " +
+      "the badge hardware is a hypothesis (DR-043). Never presented as a shipped surface.",
+  },
+  {
     id: "tools:room-console",
     reason:
       "The Trusted Room Entry console: a browser page that esbuild-bundles the decision core " +
@@ -676,6 +686,14 @@ export const SURFACES = [
   {
     id: "live-evidence",
     reason: "Evidence artifacts written by verification lanes. Not a product surface.",
+  },
+  {
+    id: "consistent-access",
+    reason:
+      "The consistent-access report (#260, !253): artifacts/consistent-access/report.md, regenerated " +
+      "by scripts/src/consistent-access-report.ts from the synthetic estate fixture in " +
+      "scripts/fixtures/consistent-access (no tenant, no real device). Evidence output, sibling to " +
+      "live-evidence. Not a product surface.",
   },
   {
     id: "live-captures",
@@ -763,6 +781,20 @@ export const SURFACES = [
       "posture-allow and remediation-allow vector sets the Swift twins are pinned to, so the " +
       "ports cannot drift apart on the wire. Contract fixtures between surfaces, not a " +
       "surface — no person opens them.",
+  },
+  {
+    id: "native:macos",
+    reason:
+      "internal macOS posture tool (signalgrid-mcp, posture-bridge); not a shipped app " +
+      "surface; owner decision 2026-12-09.",
+  },
+  {
+    id: "signalgrid-cli",
+    reason:
+      "A developer command line over the /v1 API (GitLab !153, #210): a skeleton for " +
+      "operators and agents driving the control plane from a terminal. Developer tooling " +
+      "like `api-collection` above, not a product surface; classified internal until a " +
+      "decision record says otherwise, so nothing about it can read as shipping.",
   },
   {
     id: "tools:evidence-coverage",

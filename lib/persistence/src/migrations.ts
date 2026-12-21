@@ -102,6 +102,19 @@ export const MIGRATIONS: readonly Migration[] = [
         ON audit_ledger (tenant_id, seq);
     `,
   },
+  {
+    version: 4,
+    name: "session-decision-reasons-2026-12-07",
+    // #156 (child of #47): the session record carries WHY its gating decision
+    // answered as it did. Both columns are NULLABLE with no default, so every
+    // existing row reads back with the fields absent — never "" or []. The
+    // runtime role's grants are table-level (role-split.ts: SELECT, INSERT,
+    // UPDATE on sessions), so they cover the new columns without a change.
+    statements: `
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS reason_codes JSONB;
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS evidence_snapshot_id TEXT;
+    `,
+  },
 ];
 
 export interface MigrationResult {
@@ -119,7 +132,12 @@ export async function runMigrations(connectionString: string): Promise<Migration
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock($1)", [MIGRATION_LOCK_KEY]);
+      // The lock by its qualified name FIRST: a shadowing public.pg_advisory_xact_lock under a
+      // role/database search_path would make it a no-op. Then the baseline DDL, which is
+      // unqualified, is pinned to public so a caller's search_path cannot build tables elsewhere
+      // (transaction-scoped; never leaks past COMMIT).
+      await client.query("SELECT pg_catalog.pg_advisory_xact_lock($1::bigint)", [MIGRATION_LOCK_KEY]);
+      await client.query("SET LOCAL search_path = public, pg_temp");
       await client.query(`
         CREATE TABLE IF NOT EXISTS schema_version (
           version    INTEGER PRIMARY KEY,

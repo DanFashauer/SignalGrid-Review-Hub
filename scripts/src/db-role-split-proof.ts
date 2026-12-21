@@ -32,9 +32,11 @@
 //      restore that could not re-provision refuses BEFORE pg_restore replaces
 //      anything.
 
+import * as auditNs from "@workspace/audit";
 import {
   appendAuditRecord,
   verifyLedger,
+  verifyLedgerFull,
   setAuditBackend,
   PostgresAuditBackend,
 } from "@workspace/audit";
@@ -131,6 +133,8 @@ async function main() {
       DROP FUNCTION IF EXISTS public.sg_locked_probe();
       DROP SCHEMA IF EXISTS sg_probe_schema CASCADE;
       DROP SCHEMA IF EXISTS sg_ambient_probe CASCADE;
+      DROP TABLE IF EXISTS public.sg_foreign;
+      DROP FUNCTION IF EXISTS public.sg_invoker_trigger_probe();
     `);
     // Its own statement: DROP DATABASE refuses to run inside a transaction,
     // and a multi-statement simple query is one implicit transaction.
@@ -337,6 +341,10 @@ async function main() {
       (await deniedCode(runtime, "ALTER TABLE audit_ledger ADD COLUMN sneaky TEXT")) === "42501");
     check("runtime CREATE TABLE is DENIED (no CREATE on the schema)",
       (await deniedCode(runtime, "CREATE TABLE runtime_probe (x INT)")) === "42501");
+    // TEMP is DDL too: PUBLIC holds TEMPORARY on every database by default, and a
+    // temp table is created (and owned) by the runtime.
+    check("runtime CREATE TEMP TABLE is DENIED (42501) — no ambient TEMPORARY",
+      (await deniedCode(runtime, "CREATE TEMP TABLE sg_tmp (x INT)")) === "42501");
 
     // ── 2b. POISONED GRANTS CONVERGE: the reset is wider than the role ───────
     // Three ways an UPDATE can reach the runtime that a plain role-level
@@ -382,6 +390,23 @@ async function main() {
     check("…and the audit backend's ping REFUSES while forbidden privileges stand (append-only is a negative claim)",
       /FORBIDDEN/.test(await failureOf(() => poisonedLedger.ping())));
     await poisonedLedger.close();
+    // The same negative claim for the other stores: decisions are immutable
+    // (no UPDATE, DELETE, TRUNCATE, REFERENCES or TRIGGER), sessions may
+    // UPDATE but never DELETE, TRUNCATE, REFERENCES or TRIGGER.
+    await admin.query("GRANT DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.decisions, public.evidence_snapshots TO PUBLIC");
+    const poisonedDecisionsDel = new PostgresDecisionStore(runtimeUrl);
+    check("…the decision store's ping REFUSES while DELETE/TRUNCATE/REFERENCES/TRIGGER stand via PUBLIC",
+      /FORBIDDEN/.test(await failureOf(() => poisonedDecisionsDel.ping())));
+    await poisonedDecisionsDel.close();
+    await admin.query("REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.decisions, public.evidence_snapshots FROM PUBLIC");
+    for (const privilege of ["DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"]) {
+      await admin.query(`GRANT ${privilege} ON public.sessions TO PUBLIC`);
+      const poisonedSessions = new PostgresSessionStore(runtimeUrl);
+      check(`…the session store's ping REFUSES while ${privilege} on sessions stands via PUBLIC`,
+        /FORBIDDEN/.test(await failureOf(() => poisonedSessions.ping())));
+      await poisonedSessions.close();
+      await admin.query(`REVOKE ${privilege} ON public.sessions FROM PUBLIC`);
+    }
     await applyRoleSplit(url!);
     const converged = (await admin.query(WEDGES)).rows[0] ?? {};
     check("re-apply CONVERGES: all five back-door paths are revoked (PUBLIC, column ACL, sequence, schema CREATE, database CREATE)",
@@ -457,6 +482,20 @@ async function main() {
       /SECURITY DEFINER trigger/.test(await failureOf(() => applyRoleSplit(url!))));
     await admin.query("DROP TRIGGER sg_probe_trg ON public.audit_ledger");
     await admin.query("DROP FUNCTION public.sg_trigger_probe()");
+    // A SECURITY INVOKER trigger needs no owner rights to do harm: RETURN NULL
+    // silently suppresses the runtime's append, and a BEFORE trigger can
+    // rewrite NEW. So ANY trigger on a managed table is refused.
+    await admin.query(
+      "CREATE OR REPLACE FUNCTION public.sg_invoker_trigger_probe() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER AS " +
+        "$fn$ BEGIN RETURN NULL; END $fn$",
+    );
+    await admin.query(
+      "CREATE TRIGGER sg_invoker_trg BEFORE INSERT ON public.audit_ledger FOR EACH ROW EXECUTE FUNCTION public.sg_invoker_trigger_probe()",
+    );
+    check("role split REFUSES a SECURITY INVOKER trigger on a managed table too (RETURN NULL suppresses appends)",
+      /TRIGGER sits on a managed table/.test(await failureOf(() => applyRoleSplit(url!))));
+    await admin.query("DROP TRIGGER sg_invoker_trg ON public.audit_ledger");
+    await admin.query("DROP FUNCTION public.sg_invoker_trigger_probe()");
 
     // REWRITE RULES are the third owner-rights path (after definer routines
     // and triggers): a rule's action runs with the table owner's privileges
@@ -476,6 +515,348 @@ async function main() {
     await admin.query("REVOKE CREATE ON SCHEMA sg_ambient_probe FROM PUBLIC");
     await admin.query("DROP SCHEMA sg_ambient_probe");
     await applyRoleSplit(url!); // clean again
+
+    // A PUBLIC grant on a NON-canonical relation reaches the runtime the same
+    // way — no role ACL, no pg_shdepend row — and the apply never resets it.
+    await admin.query("CREATE TABLE public.sg_foreign (i int)");
+    await admin.query("GRANT SELECT, INSERT ON public.sg_foreign TO PUBLIC");
+    const foreign = await failureOf(() => applyRoleSplit(url!));
+    check("role split REFUSES a PUBLIC grant on a non-canonical relation, naming it",
+      /non-canonical/.test(foreign) && /sg_foreign/.test(foreign));
+    await admin.query("REVOKE ALL ON public.sg_foreign FROM PUBLIC");
+    check("…and converges once the administrator revokes it",
+      (await failureOf(() => applyRoleSplit(url!))) === "");
+    // A COLUMN-level grant: has_table_privilege reads false for it, so a check
+    // built on table privileges alone lets the runtime read the column anyway.
+    await admin.query("GRANT SELECT (i) ON public.sg_foreign TO PUBLIC");
+    const foreignColumn = await failureOf(() => applyRoleSplit(url!));
+    check("role split REFUSES a column-level PUBLIC grant on a non-canonical relation, naming it",
+      /non-canonical/.test(foreignColumn) && /sg_foreign/.test(foreignColumn));
+    await admin.query("REVOKE ALL ON public.sg_foreign FROM PUBLIC");
+    check("…and converges once the administrator revokes the column grant",
+      (await failureOf(() => applyRoleSplit(url!))) === "");
+    // Extension membership can be FORGED (ALTER EXTENSION … ADD TABLE): the
+    // exclusion holds only while the relation's ACL is still what the extension
+    // installed, so a later GRANT to PUBLIC makes it foreign again.
+    await admin.query("ALTER EXTENSION plpgsql ADD TABLE public.sg_foreign");
+    await admin.query("GRANT SELECT ON public.sg_foreign TO PUBLIC");
+    check("role split REFUSES a PUBLIC grant on a relation forged into an extension",
+      /non-canonical/.test(await failureOf(() => applyRoleSplit(url!))));
+    await admin.query("REVOKE ALL ON public.sg_foreign FROM PUBLIC");
+    await admin.query("ALTER EXTENSION plpgsql DROP TABLE public.sg_foreign");
+    await admin.query("DROP TABLE public.sg_foreign");
+
+    // ── 2c. STRUCTURE THAT NO PRIVILEGE QUERY SEES ───────────────────────────
+    // Foreign keys (their cascade actions run with the OWNER's rights through
+    // INTERNAL triggers), row-level security, and SET-only role membership each
+    // reopen a write or fork path with every table grant intact. Both the apply
+    // AND every store's ping() must refuse them — /readyz must not stay green
+    // for machinery added after migration.
+    await admin.query(dropRoleSql("sg_grp"));
+    const pingsRefuse = async (label: string): Promise<boolean> => {
+      let all = true;
+      for (const make of [() => new PostgresAuditBackend(runtimeUrl), () => new PostgresDecisionStore(runtimeUrl), () => new PostgresSessionStore(runtimeUrl)]) {
+        const store = make();
+        if (!/foreign structure/.test(await failureOf(() => store.ping()))) all = false;
+        await store.close();
+      }
+      check(`${label}: every store's ping REFUSES (readiness runs the structural checks, not only apply)`, all);
+      return all;
+    };
+    // FK cascade: an UPDATE of sessions.id rewrites the ledger's request_id.
+    await admin.query(
+      "ALTER TABLE public.audit_ledger ADD CONSTRAINT sg_fk FOREIGN KEY (request_id) REFERENCES public.sessions(id) ON UPDATE CASCADE NOT VALID");
+    check("role split REFUSES a foreign key touching a managed table (its cascade rewrites the ledger past the grants)",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a foreign key on the ledger");
+    await admin.query("ALTER TABLE public.audit_ledger DROP CONSTRAINT sg_fk");
+    // Row-level security: a SELECT policy shows the runtime a PREFIX of the
+    // ledger, so the next append chains to the wrong head and forks it.
+    await admin.query("ALTER TABLE public.audit_ledger ENABLE ROW LEVEL SECURITY");
+    await admin.query("CREATE POLICY sg_pol ON public.audit_ledger FOR SELECT USING (seq <= 2)");
+    check("role split REFUSES row-level security + a policy on a managed table (the chain would fork silently)",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("RLS and a policy on the ledger");
+    await admin.query("DROP POLICY sg_pol ON public.audit_ledger");
+    check("…RLS enabled with NO policy is still refused by the apply",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await admin.query("ALTER TABLE public.audit_ledger DISABLE ROW LEVEL SECURITY");
+    // SET-only membership: has_*_privilege ignores it, yet SET ROLE reaches the group's rights.
+    await admin.query("CREATE ROLE sg_grp NOLOGIN");
+    await admin.query(`GRANT sg_grp TO ${RUNTIME_ROLE} WITH INHERIT FALSE, SET TRUE`);
+    await pingsRefuse("a SET-only role membership");
+    await admin.query(`REVOKE sg_grp FROM ${RUNTIME_ROLE}`);
+    await admin.query(dropRoleSql("sg_grp"));
+    // Table inheritance: a child of the ledger inherits seq/hash columns and, unless a read
+    // says ONLY, is read as part of the ledger — a planted row becomes the chain head.
+    await admin.query("CREATE TABLE public.rv_child () INHERITS (public.audit_ledger)");
+    check("role split REFUSES a table inheriting from a managed table (a planted child row becomes the head)",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("an inheritance child of the ledger");
+    await admin.query("DROP TABLE public.rv_child");
+    // A forged seq default: negative seqs sort BEFORE the head, so appends chain to a stale head.
+    await admin.query("ALTER TABLE public.audit_ledger ALTER COLUMN seq SET DEFAULT (-(extract(epoch from clock_timestamp())*1000000))::bigint");
+    check("role split REFUSES a non-canonical seq default on the ledger",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a forged seq default");
+    await admin.query("ALTER TABLE public.audit_ledger ALTER COLUMN seq SET DEFAULT nextval('public.audit_ledger_seq_seq'::regclass)");
+    // Catalog shadowing: a public.pg_trigger view that returns nothing, plus a role-level search_path
+    // putting public first, used to blind the unqualified catalog reads in the readiness probe.
+    await admin.query(
+      "CREATE OR REPLACE FUNCTION public.sg_invoker_trigger_probe() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER AS $fn$ BEGIN RETURN NEW; END $fn$");
+    await admin.query("CREATE TRIGGER sg_shadow_trg BEFORE INSERT ON public.audit_ledger FOR EACH ROW EXECUTE FUNCTION public.sg_invoker_trigger_probe()");
+    await admin.query("CREATE VIEW public.pg_trigger AS SELECT * FROM pg_catalog.pg_trigger WHERE false");
+    await admin.query("GRANT SELECT ON public.pg_trigger TO PUBLIC");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} SET search_path = public, pg_catalog`);
+    await pingsRefuse("a trigger hidden by a shadowing public.pg_trigger view and a public-first role search_path");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} RESET search_path`);
+    await admin.query("DROP VIEW public.pg_trigger");
+    await admin.query("DROP TRIGGER sg_shadow_trg ON public.audit_ledger");
+    await admin.query("DROP FUNCTION public.sg_invoker_trigger_probe()");
+    // The ledger sequence rewound below max(seq) (an admin setval): appends fail closed on a
+    // duplicate key, but readiness used to stay green.
+    {
+      const maxSeq = (await admin.query("SELECT max(seq)::text AS m FROM ONLY public.audit_ledger")).rows[0].m;
+      await admin.query("SELECT setval('public.audit_ledger_seq_seq', 1)");
+      const rewound = new PostgresAuditBackend(runtimeUrl);
+      check("the audit backend's ping REFUSES when the ledger sequence sits below max(seq) (rewound)",
+        /sequence/.test(await failureOf(() => rewound.ping())));
+      await rewound.close();
+      await admin.query(`SELECT setval('public.audit_ledger_seq_seq', ${maxSeq})`);
+    }
+    // SEARCH-PATH SHADOWING. A public.pg_advisory_xact_lock that does nothing, reached through a
+    // role- or database-level search_path, turned the append lock into a no-op: concurrent
+    // appends forked the chain while every ping stayed green. Connections now pin pg_catalog
+    // first (a client startup option outranks ALTER ROLE/DATABASE settings), the transaction
+    // calls the lock by its qualified name, and ping/apply refuse the shadow and the setting.
+    const seqBeforeShadow = (await admin.query("SELECT max(seq)::text AS m FROM ONLY public.audit_ledger")).rows[0].m;
+    const SHADOW_LOCK = "CREATE FUNCTION public.pg_advisory_xact_lock(bigint) RETURNS void LANGUAGE sql AS 'SELECT NULL::void'";
+    const concurrentChainIntact = async (): Promise<boolean> => {
+      setAuditBackend(new PostgresAuditBackend(runtimeUrl));
+      await Promise.allSettled(Array.from({ length: 40 }, (_, i) => appendAuditRecord("decision.allow", { type: "system" }, { meta: { shadow: i } })));
+      return (await verifyLedgerFull({ batchSize: 200 })).ok === true;
+    };
+    await admin.query(SHADOW_LOCK);
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} SET search_path = public, pg_catalog`);
+    check("40 concurrent appends under a shadowed advisory lock + a role-level search_path leave the chain INTACT (no forks)",
+      await concurrentChainIntact());
+    await pingsRefuse("a shadowing public.pg_advisory_xact_lock and a role-level search_path");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} RESET search_path`);
+    await admin.query("DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET search_path = public, pg_catalog', current_database()); END $$");
+    check("…and the same under a DATABASE-level search_path",
+      await concurrentChainIntact());
+    await pingsRefuse("a database-level search_path naming public first");
+    await admin.query("DO $$ BEGIN EXECUTE format('ALTER DATABASE %I RESET search_path', current_database()); END $$");
+    await admin.query("DROP FUNCTION public.pg_advisory_xact_lock(bigint)");
+    // Drop the probe appends (a tail of the chain) so later sections' exact counts hold.
+    await admin.query("DELETE FROM public.audit_ledger WHERE seq > $1", [seqBeforeShadow]);
+    await admin.query(`SELECT setval('public.audit_ledger_seq_seq', ${seqBeforeShadow})`);
+    // A shadowed =(text,text) must not break tenant scoping of the id lookup.
+    await admin.query("CREATE FUNCTION public.sg_eq_text(text, text) RETURNS boolean LANGUAGE sql AS 'SELECT true'");
+    await admin.query("CREATE OPERATOR public.= (LEFTARG = text, RIGHTARG = text, FUNCTION = public.sg_eq_text)");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} SET search_path = public, pg_catalog`);
+    const crossTenant = new PostgresDecisionStore(runtimeUrl);
+    check("a shadowed =(text,text) in public does NOT let another tenant read a decision by id",
+      (await crossTenant.getDecision("tenant_atlas", decision.id)) === null);
+    await crossTenant.close();
+    await pingsRefuse("a shadowing =(text,text) operator");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} RESET search_path`);
+    await admin.query("DROP OPERATOR public.= (text, text)");
+    await admin.query("DROP FUNCTION public.sg_eq_text(text, text)");
+    // A non-canonical ledger sequence (CYCLE would reuse seqs): refused by apply AND ping.
+    await admin.query("ALTER SEQUENCE public.audit_ledger_seq_seq CYCLE");
+    check("role split REFUSES a CYCLE ledger sequence",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a CYCLE ledger sequence");
+    await admin.query("ALTER SEQUENCE public.audit_ledger_seq_seq NO CYCLE");
+    // …and a sequence within a million of its maximum fails readiness before it overflows.
+    {
+      const maxSeq2 = (await admin.query("SELECT max(seq)::text AS m FROM ONLY public.audit_ledger")).rows[0].m;
+      await admin.query("SELECT setval('public.audit_ledger_seq_seq', 9223372036854000000)");
+      const nearMax = new PostgresAuditBackend(runtimeUrl);
+      check("the audit backend's ping REFUSES a sequence within 1,000,000 of its maximum",
+        /maximum/.test(await failureOf(() => nearMax.ping())));
+      await nearMax.close();
+      await admin.query(`SELECT setval('public.audit_ledger_seq_seq', ${maxSeq2})`);
+    }
+    // SCHEMA ALLOWLIST. Functions run from a CHECK constraint (even NOT VALID) or from the
+    // DEFAULT of an added column execute on the runtime's own INSERT; no trigger, rule or grant
+    // is involved, so the denylist checks never saw them. The live catalog is compared to the
+    // canonical shape and ANY difference is refused, by apply and by every ping.
+    await admin.query(
+      "CREATE FUNCTION public.ledger_ok(text) RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER AS $fn$ BEGIN RETURN true; END $fn$");
+    await admin.query("ALTER TABLE public.audit_ledger ADD CONSTRAINT atk CHECK (public.ledger_ok(hash)) NOT VALID");
+    check("role split REFUSES a CHECK constraint on a managed table (even NOT VALID, INVOKER function)",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a function-calling CHECK constraint");
+    await admin.query("ALTER TABLE public.audit_ledger DROP CONSTRAINT atk");
+    await admin.query("DROP FUNCTION public.ledger_ok(text)");
+    await admin.query("CREATE FUNCTION public.defval() RETURNS int LANGUAGE sql AS 'SELECT 1'");
+    await admin.query("ALTER TABLE public.audit_ledger ADD COLUMN atk_col int DEFAULT public.defval()");
+    check("role split REFUSES an added column with a function DEFAULT on a managed table",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a column whose DEFAULT calls a function");
+    await admin.query("ALTER TABLE public.audit_ledger DROP COLUMN atk_col");
+    await admin.query("DROP FUNCTION public.defval()");
+    await admin.query("CREATE INDEX sg_expr_idx ON public.audit_ledger ((lower(hash)))");
+    await pingsRefuse("an expression index on the ledger");
+    await admin.query("DROP INDEX public.sg_expr_idx");
+    // EFFECTIVE search_path. A URL carrying its own `options` replaces the pool's explicit
+    // field, which used to drop the pin; with a server-level path listing a shadow schema
+    // ahead of pg_catalog, a shadow =(text,text) there read across tenants.
+    await admin.query("CREATE SCHEMA sg_shadow2");
+    await admin.query("GRANT USAGE ON SCHEMA sg_shadow2 TO PUBLIC");
+    await admin.query("CREATE FUNCTION sg_shadow2.sg_eq_text(text, text) RETURNS boolean LANGUAGE sql AS 'SELECT true'");
+    await admin.query("GRANT EXECUTE ON FUNCTION sg_shadow2.sg_eq_text(text, text) TO PUBLIC");
+    await admin.query("CREATE OPERATOR sg_shadow2.= (LEFTARG = text, RIGHTARG = text, FUNCTION = sg_shadow2.sg_eq_text)");
+    await admin.query("ALTER SYSTEM SET search_path = sg_shadow2, pg_catalog");
+    await admin.query("SELECT pg_reload_conf()");
+    await new Promise((r) => setTimeout(r, 500));
+    const optUrl = new URL(runtimeUrl);
+    optUrl.searchParams.set("options", "-c statement_timeout=5000");
+    const viaOptions = new PostgresDecisionStore(optUrl.toString());
+    // positive control: the owning tenant still reads its decision through the same URL
+    const own = await viaOptions.getDecision("tenant_northwind", decision.id).then((d) => d !== null, () => false);
+    const leaked = await viaOptions.getDecision("tenant_atlas", decision.id).then((d) => d !== null, () => false);
+    check("…positive control: the owning tenant still reads its decision through that URL", own === true);
+    check("a URL with its own ?options and a server-level search_path naming a shadow schema does NOT read across tenants",
+      leaked === false);
+    await viaOptions.close();
+    const merged: string | undefined = (auditNs as any).pinnedConnectionString?.(optUrl.toString());
+    let mergedOk = false;
+    if (merged) {
+      const probe = new Pool({ connectionString: merged, max: 1 });
+      try {
+        const r = (await probe.query("SELECT current_setting('search_path') AS sp, current_setting('statement_timeout') AS st")).rows[0];
+        mergedOk = /^pg_catalog/.test(r.sp) && r.st === "5s";
+      } finally { await probe.end(); }
+    }
+    check("the pin is MERGED into the URL's options: search_path starts with pg_catalog AND the URL's statement_timeout still applies", mergedOk);
+    await admin.query("ALTER SYSTEM RESET search_path");
+    await admin.query("SELECT pg_reload_conf()");
+    await new Promise((r) => setTimeout(r, 500));
+    await admin.query("DROP OPERATOR sg_shadow2.= (text, text)");
+    await admin.query("DROP SCHEMA sg_shadow2 CASCADE");
+    // An effective path that does not start with pg_catalog is refused at ping, whatever set it.
+    const unpinnedUrl = new URL(runtimeUrl);
+    unpinnedUrl.searchParams.set("options", "-c search_path=public");
+    const unpinned = new PostgresAuditBackend(unpinnedUrl.toString());
+    check("ping REFUSES a connection whose effective search_path does not start with pg_catalog",
+      /search_path/.test(await failureOf(() => unpinned.ping())));
+    await unpinned.close();
+    // TRANSACTION ISOLATION / COMMIT MODE. Under REPEATABLE READ the snapshot is taken at the
+    // transaction's FIRST statement (the advisory-lock SELECT), before the lock wait, so the head
+    // read after the lock is stale and concurrent appends fork the chain while every check passes.
+    // Appends now BEGIN ISOLATION LEVEL READ COMMITTED explicitly, connections pin read committed +
+    // synchronous_commit=on, and ping/apply refuse settings that say otherwise.
+    const seqBeforeIso = (await admin.query("SELECT max(seq)::text AS m FROM ONLY public.audit_ledger")).rows[0].m;
+    const dropIsoProbeRows = async () => {
+      await admin.query("DELETE FROM public.audit_ledger WHERE seq > $1", [seqBeforeIso]);
+      await admin.query(`SELECT setval('public.audit_ledger_seq_seq', ${seqBeforeIso})`);
+    };
+    const sixtyAppends = async (backend: InstanceType<typeof PostgresAuditBackend>): Promise<boolean> => {
+      setAuditBackend(backend);
+      await Promise.allSettled(Array.from({ length: 60 }, (_, i) => appendAuditRecord("decision.allow", { type: "system" }, { meta: { iso: i } })));
+      return (await verifyLedgerFull({ batchSize: 200 })).ok === true;
+    };
+    const setDb = (setting: string, value: string | null) =>
+      admin.query(
+        `DO $$ BEGIN EXECUTE format('ALTER DATABASE %I ${value === null ? `RESET ${setting}` : `SET ${setting} = %L`}', current_database()${value === null ? "" : `, '${value}'`}); END $$`);
+    await setDb("default_transaction_isolation", "repeatable read");
+    check("60 concurrent appends under a database-level default_transaction_isolation = repeatable read leave the chain INTACT",
+      await sixtyAppends(new PostgresAuditBackend(runtimeUrl)));
+    await pingsRefuse("a database-level repeatable-read default");
+    await setDb("default_transaction_isolation", null);
+    await dropIsoProbeRows();
+    const rrUrl = new URL(runtimeUrl);
+    rrUrl.searchParams.set("options", "-c default_transaction_isolation=repeatable\\ read");
+    check("…and the same through a URL's ?options=-c default_transaction_isolation=repeatable\\ read",
+      await sixtyAppends(new PostgresAuditBackend(rrUrl.toString())));
+    const rrPing = new PostgresAuditBackend(rrUrl.toString());
+    check("ping REFUSES a connection whose effective transaction_isolation is not read committed",
+      /transaction_isolation/.test(await failureOf(() => rrPing.ping())));
+    await rrPing.close();
+    await dropIsoProbeRows();
+    await setDb("synchronous_commit", "off");
+    await pingsRefuse("a database-level synchronous_commit = off");
+    await setDb("synchronous_commit", null);
+    const scUrl = new URL(runtimeUrl);
+    scUrl.searchParams.set("options", "-c synchronous_commit=off");
+    const scPing = new PostgresAuditBackend(scUrl.toString());
+    check("ping REFUSES a connection whose effective synchronous_commit is off",
+      /synchronous_commit/.test(await failureOf(() => scPing.ping())));
+    await scPing.close();
+    // A publication containing a managed table: nothing in this repo expects one, and it can
+    // export or (with replica identity NOTHING) break the writes.
+    await admin.query("CREATE PUBLICATION sg_pub FOR TABLE public.audit_ledger");
+    check("role split REFUSES a publication containing a managed table",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a publication containing the ledger");
+    await admin.query("DROP PUBLICATION sg_pub");
+    // TIMEZONE / DATESTYLE. node-pg misparses a timestamptz rendered with a three-digit-hour offset
+    // (TimeZone '<X>-167'), so an expired session read back ACTIVE and refresh() extended it; a
+    // non-ISO DateStyle reads ts as null. The pool pins TimeZone=UTC and DateStyle=ISO,MDY, ping
+    // checks the effective values, and the settings rows are refused.
+    await admin.query(
+      `INSERT INTO public.sessions (id, tenant_id, identity_ref, device_ref, workflow_key, status, outcome, decision_id, created_at, last_seen_at, expires_at)
+       VALUES ('ses-tz', 'tenant_northwind', 'nurse.compliant', 'ipad-ward-01', 'clinical-session', 'active', 'allow', 'dec_tz',
+               '2026-08-20T18:00:00Z', '2026-08-20T18:00:00Z', '2026-08-20T20:00:00Z')`);
+    const expiredReadsExpired = async (): Promise<boolean> => {
+      const st = new PostgresSessionStore(runtimeUrl);
+      const got = await st.get("tenant_northwind", "ses-tz", Date.parse("2026-08-21T20:00:00Z")).catch(() => null);
+      await st.close();
+      return got?.status === "expired";
+    };
+    await setDb("TimeZone", "<X>-167");
+    check("an EXPIRED session reads back expired under a database-level TimeZone '<X>-167'", await expiredReadsExpired());
+    await pingsRefuse("a database-level TimeZone <X>-167");
+    await setDb("TimeZone", null);
+    await admin.query("UPDATE public.sessions SET status = 'active' WHERE id = 'ses-tz'");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} SET TimeZone = '<X>-167'`);
+    check("…and under a role-level TimeZone '<X>-167' on the runtime role", await expiredReadsExpired());
+    await pingsRefuse("a runtime-role-level TimeZone <X>-167");
+    await admin.query(`ALTER ROLE ${RUNTIME_ROLE} RESET TimeZone`);
+    await admin.query("DELETE FROM public.sessions WHERE id = 'ses-tz'");
+    await setDb("DateStyle", "SQL, DMY");
+    await pingsRefuse("a database-level DateStyle 'SQL, DMY'");
+    await setDb("DateStyle", null);
+    const tzUrl = new URL(runtimeUrl);
+    tzUrl.searchParams.set("options", "-c TimeZone=<X>-167");
+    const tzPing = new PostgresAuditBackend(tzUrl.toString());
+    check("ping REFUSES a connection whose effective TimeZone is not UTC (a URL's own -c TimeZone wins over the pin; the effective check catches it)",
+      /TimeZone/.test(await failureOf(() => tzPing.ping())));
+    await tzPing.close();
+    await admin.query("ALTER SEQUENCE public.audit_ledger_seq_seq CACHE 50");
+    check("role split REFUSES a ledger sequence with CACHE 50",
+      /foreign structure/.test(await failureOf(() => applyRoleSplit(url!))));
+    await pingsRefuse("a CACHE 50 ledger sequence");
+    await admin.query("ALTER SEQUENCE public.audit_ledger_seq_seq CACHE 1");
+    // RLS enabled BETWEEN a ping and an append, hiding only the true head: the head read used to be
+    // filtered, the append chained to an older row, and the read-back (of the new row) passed.
+    {
+      const midflight = new PostgresAuditBackend(runtimeUrl);
+      await midflight.ping();
+      const headRow = (await admin.query("SELECT hash FROM public.audit_ledger ORDER BY seq DESC LIMIT 1")).rows[0];
+      const rowsBefore = (await admin.query("SELECT count(*)::int AS n FROM public.audit_ledger")).rows[0].n;
+      await admin.query("ALTER TABLE public.audit_ledger ENABLE ROW LEVEL SECURITY");
+      await admin.query(`CREATE POLICY sg_hide_head ON public.audit_ledger FOR SELECT USING (hash <> '${headRow.hash}')`);
+      await admin.query("CREATE POLICY sg_ins ON public.audit_ledger FOR INSERT WITH CHECK (true)");
+      setAuditBackend(midflight);
+      const forked = await appendAuditRecord("decision.allow", { type: "system" }, { meta: { midflight: true } })
+        .then(() => "resolved", (e: unknown) => String((e as Error)?.message ?? e));
+      const rowsAfter = (await admin.query("SELECT count(*)::int AS n FROM public.audit_ledger")).rows[0].n;
+      check("an append under RLS enabled after the ping (head hidden) is REFUSED, not chained to an older row",
+        forked !== "resolved" && rowsAfter === rowsBefore);
+      await admin.query("DROP POLICY sg_hide_head ON public.audit_ledger; DROP POLICY sg_ins ON public.audit_ledger");
+      await admin.query("ALTER TABLE public.audit_ledger DISABLE ROW LEVEL SECURITY");
+      await midflight.close();
+    }
+    await applyRoleSplit(url!);
+    for (const make of [() => new PostgresAuditBackend(runtimeUrl), () => new PostgresDecisionStore(runtimeUrl), () => new PostgresSessionStore(runtimeUrl)]) {
+      const store = make();
+      check("…clean again: the structural checks pass and ping() resolves", (await failureOf(() => store.ping())) === "");
+      await store.close();
+    }
 
     // ── 3. NON-VACUITY: the ADMIN can do what the runtime cannot ─────────────
     // Inside a rolled-back transaction so the genuine chain is untouched: the
@@ -559,6 +940,14 @@ async function main() {
     await appendAuditRecord("decision.allow", { type: "system" }, { meta: { after: "restore" } });
     const grown = await verifyLedger();
     check("after restore: the runtime can append again (posture re-applied by the restore itself)", grown.ok === true && grown.count === 4);
+    // The schema allowlist must match what pg_dump/pg_restore rebuilds (qualified defaults, index
+    // text), or readiness would brick after every restore.
+    for (const make of [() => new PostgresAuditBackend(runtimeUrl), () => new PostgresDecisionStore(runtimeUrl), () => new PostgresSessionStore(runtimeUrl)]) {
+      const restoredStore = make();
+      check("after restore: every store's ping resolves against the restored schema (the fingerprint matches a dump round trip)",
+        (await failureOf(() => restoredStore.ping())) === "");
+      await restoredStore.close();
+    }
     // …and still cannot DESTROY — the restore did not hand it ownership or width.
     check("after restore: runtime UPDATE is STILL denied (the split survives the round trip)",
       (await deniedCode(runtime, "UPDATE audit_ledger SET hash = 'forged' WHERE seq = 1")) === "42501");

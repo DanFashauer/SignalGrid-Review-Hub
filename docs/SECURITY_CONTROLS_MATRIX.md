@@ -64,17 +64,17 @@ customer-owned entity is `tenant_id`-scoped and every access is keyed on
 
 ## 2. Authentication
 
-The public core resolves **synthetic fixture bearer tokens only** — there are no
-real secrets, sessions, or identity-provider calls. Authentication fails closed:
-unknown or empty tokens are rejected and never resolve to a default tenant or
-role. A real authentication provider is a private-core concern.
+The public core resolves synthetic fixture bearer tokens and rejects unknown or
+empty tokens before tenant or role selection. The Review Hub also implements
+OIDC verification, session lifecycle logic and WebAuthn verification. The proofs
+below exercise those paths with controlled inputs.
 
 | Control | Framework refs | Status | Where |
 | ------- | -------------- | ------ | ----- |
 | Fail-closed token resolution (unknown/empty token → `unauthorized`, HTTP 401) | ASVS 5.0; 800-207 | Implemented (public core) | `lib/signalgrid-core/src/auth.ts` (`authenticate`) |
 | No default tenant/role fallback on auth failure | ASVS 5.0; API Top 10 | Implemented (public core) | `lib/signalgrid-core/src/auth.ts` (throws before principal construction) |
 | Non-secret key reference only (no real credential stored) | ASVS 5.0 | Implemented (public core) | `lib/signalgrid-core/src/types.ts` (`ApiKeyRecord.token` is a synthetic demo token; `keyReference`) |
-| Real authentication provider, sessions, MFA/step-up assurance | ASVS 5.0; 800-207 | **Implemented in THIS repo** | `lib/enterprise-auth` verifies RS256 OIDC JWTs against a live IdP JWKS endpoint, wired in `artifacts/api-server/src/middlewares/context.ts`; WebAuthn step-up in `lib/webauthn`. Previously marked private-core-planned, which understated what this public repo contains |
+| OIDC token verification, session lifecycle, and WebAuthn verification | ASVS 5.0; 800-207 | Implemented (public core) | `lib/enterprise-auth`; `lib/persistence/src/session-store.ts`; `lib/webauthn`; `pnpm run proof:enterprise-auth`, `pnpm run proof:session-store`, `pnpm run proof:webauthn-verify` |
 | Service-to-service auth (client-credentials, certificate / workload-identity federation) | ASVS 5.0; 800-207 | Private-core (planned) | Private production repo (connector worker); `docs/REALISTIC_LAUNCH_PLAN.md` (connector auth model) |
 
 ---
@@ -94,7 +94,8 @@ cryptographic construction is a private-core concern.
 | Decision records store policy version, matched rules, reason codes, signal ids, evidence id | CSF 2.0 (ID/DE); ASVS 5.0 | Implemented (public core) | `lib/signalgrid-core/src/decision.ts`; `types.ts` (`Decision`) |
 | Audit chains never cross tenants | API Top 10 (API1); 800-207 | Implemented (public core) | `proof:signalgrid-core` (isolation invariant) |
 | Keyed / cryptographically signed audit + snapshot integrity | ASVS 5.0 | Private-core (planned) | Private production repo (`packages/audit-ledger`); see `docs/PRODUCT_CORE_FOUNDATION.md` (digest note) |
-| Durable, retained audit storage and log retention policy | CSF 2.0 (PR.PS); ASVS 5.0 | **Partially implemented in THIS repo** — durable storage yes; retention/deletion policy and mechanism not yet (`docs/DATA_RETENTION_AND_PERSONAL_DATA.md`) | `lib/persistence` PostgresDecisionStore/PostgresSessionStore and `lib/audit` PostgresAuditBackend, with committed SQL migrations. Retention/deletion policy is genuinely unwritten — that part remains planned |
+| Durable audit ledger storage | CSF 2.0 (PR.PS); ASVS 5.0 | Implemented (public core) | `lib/audit`; `scripts/src/backup-restore-proof.ts` verifies that the PostgreSQL chain survives backup and restoration; `pnpm run proof:backup-restore` |
+| Audit ledger retention and deletion policy | CSF 2.0 (PR.PS); ASVS 5.0 | Human-owned (planned) | `docs/DATA_RETENTION_AND_PERSONAL_DATA.md` tracks the ledger separately from decision-store erasure. |
 
 ---
 
@@ -175,7 +176,7 @@ none imply a current certification, attestation, or partnership.
 | Control | Framework refs | Status | Where |
 | ------- | -------------- | ------ | ----- |
 | Incident response plan and runbooks | CSF 2.0 (RS/RC) | Human-owned (planned) | Security program; `docs/REALISTIC_LAUNCH_PLAN.md` (pilot readiness) |
-| Backup and restore, with a verified restore test | CSF 2.0 (RC.RP); ASVS 5.0 | Implemented (public core) | `pnpm run proof:backup-restore` — in preflight (`scripts/preflight.mjs:486`) and CI (`review-hub-ci.yml`): real Postgres, the database destroyed between backup and restore, a truncated archive refused and named as truncated. `docs/BACKUP_AND_RESTORE.md`; `docs/LEDGER_TRUNCATION_FINDING.md`. (This row read Human-owned (planned) until 2026-09-06.) |
+| Backup and restore, with a verified restore test | CSF 2.0 (RC.RP); ASVS 5.0 | Implemented (public core) | `pnpm run proof:backup-restore` — in preflight (`scripts/preflight.mjs`) and CI (`review-hub-ci.yml`): real Postgres, the database destroyed between backup and restore, a truncated archive refused and named as truncated. `docs/BACKUP_AND_RESTORE.md`; `docs/LEDGER_TRUNCATION_FINDING.md`. (This row read Human-owned (planned) until 2026-09-06.) |
 | Backup and restore — production operation (schedule, off-site copy, restore drill on the deployed system) | CSF 2.0 (RC.RP) | Human-owned (planned) | Private production repo / operations; launch-plan pilot gates |
 | Independent penetration test / security review | ASVS 5.0; CSF 2.0 (ID.RA) | Human-owned (planned) | External engagement; `docs/REALISTIC_LAUNCH_PLAN.md` (phase E/G) |
 | Vendor / third-party risk management | CSF 2.0 (GV.SC) | Human-owned (planned) | Security program (vendor register) |

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useListDecisions, useListLatestSignals } from "@workspace/api-client-react";
 import { CheckCircle2, AlertTriangle, Clock, GitBranch } from "lucide-react";
 import { outcomeTone } from "@/lib/outcome-tone";
+import { formatLatency } from "@/lib/latency";
 import { LiveRegion } from "@/components/LiveRegion";
 
 const SHIFT_ZONES = ["ICU", "ZONE 3B", "ZONE 1A", "ER", "PHARMACY", "LAB", "FLOOR 4", "DOCK A"];
@@ -109,7 +110,7 @@ export default function HandoffPage() {
             // An unrecognised status is rendered as OVERDUE, the restrictive arm —
             // never thrown on (`meta.icon` of undefined blanked the page; the
             // desktop has no error boundary) and never shown as docked.
-            const meta = STATUS_META[h.status] ?? STATUS_META["overdue"];
+            const meta = Object.hasOwn(STATUS_META, h.status) ? STATUS_META[h.status] : STATUS_META["overdue"];
             const Icon = meta.icon;
             return (
               <div key={h.deviceId} className="grid grid-cols-[100px_80px_120px_120px_100px_100px] px-3 py-2 hover:bg-muted/20 transition-colors text-xs font-mono">
@@ -139,7 +140,7 @@ export default function HandoffPage() {
               <span className={`font-semibold w-14 ${outcomeTone(d.outcome)}`}>{d.outcome.toUpperCase()}</span>
               <span className="text-foreground/70 flex-1">{d.identityId}</span>
               <span className="text-muted-foreground">{d.deviceId}</span>
-              <span className="text-muted-foreground">{d.latencyMs}ms</span>
+              <span className="text-muted-foreground">{formatLatency(d.latencyMs)}ms</span>
             </div>
           ))}
         </div>

@@ -68,3 +68,18 @@ test('#2559: a command containing U+0000 is not affirmative proof',()=>{
  assert.equal(assessProof({...pass,command:'node  --test  x'},scope),'review');
  assert.equal(assessProof(pass,scope),'review');
 });
+
+test('a changed path equal to the allowed scope directory itself is blocked',()=>{
+ const rev=(changedFiles,sc)=>assessProof({...pass,changedFiles},sc);
+ for (const changedFiles of [[scope],[scope,scope+'/x.mjs'],[scope+'/x.mjs',scope]]) assert.equal(rev(changedFiles,scope),'blocked',JSON.stringify(changedFiles));
+ for (const changedFiles of [[scope+'/x.mjs'],[scope+'/test/x.test.mjs']]) assert.equal(rev(changedFiles,scope),'review',JSON.stringify(changedFiles));
+ assert.equal(rev(['.claude/agents'],'.claude/agents'),'blocked');
+ assert.equal(rev(['.claude/agents/x.md'],'.claude/agents'),'review');
+ assert.equal(rev(['scripts'],'scripts'),'blocked');
+ assert.equal(rev(['scripts/x.mjs'],'scripts'),'review');
+});
+
+test('a reported cancellation count other than numeric zero is blocked',()=>{
+ for (const cancelled of [1,-1,'0',null,true,undefined]) assert.equal(assessProof({...pass,cancelled},scope),'blocked',String(cancelled));
+ assert.equal(assessProof({...pass,cancelled:0},scope),'review');
+});

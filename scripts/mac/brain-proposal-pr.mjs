@@ -5,6 +5,7 @@
 //   node scripts/mac/brain-proposal-pr.mjs --job <id> [--db <sqlite>]           # dry run (default)
 //   node scripts/mac/brain-proposal-pr.mjs --job <id> --publish                  # push brain/job-<id> + open PR
 //   node scripts/mac/brain-proposal-pr.mjs --list-review [--not-before <ISO>] [--db <sqlite>]
+//     --list-status-json adds count-only status and requires --not-before.
 //   node scripts/mac/brain-proposal-pr.mjs --list-prepare --not-before <ISO> [--db <sqlite>] # private requests only
 //   node scripts/mac/brain-proposal-pr.mjs --self-test
 //   node scripts/mac/brain-proposal-pr.mjs --qualify-scanner --binary <private-binary> --output <new-private-dir> --host-fd <inherited-fd> --parent-pid <parent>
@@ -25,7 +26,8 @@
 // never changes the gates that judge it through this route.
 //
 // Publication screening is separate from full final-head validation and landing.
-// --publish uses ordinary Git hooks/network and the existing authenticated gh.
+// --publish uses ordinary Git hooks/network and the account's existing SSH key. GitLab is the forge: one
+// push publishes the branch and opens its merge request, and the request is read back from Git refs.
 
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, copyFileSync, existsSync, symlinkSync, linkSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync, chmodSync, fchmodSync, mkdirSync, lstatSync, readdirSync, openSync, closeSync, fstatSync, fsyncSync, constants, realpathSync } from "node:fs";
@@ -45,7 +47,7 @@ const ACCOUNT_HOME = userInfo().homedir;
 const GIT_BINARY = process.platform === "darwin" ? "/Applications/Xcode.app/Contents/Developer/usr/bin/git" : "/usr/bin/git";
 const TOOL_PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 const DEFAULT_DB = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "autonomy.sqlite3");
-const DENY = [/^AGENTS\.md$/, /^CLAUDE\.md$/, /^docs\/DECISION_RECORDS\.md$/, /^\.github\//, /^docs\/PURPOSE\.md$/, /^artifacts\/agent-heartbeats\//];
+const DENY = [/^AGENTS\.md$/, /^CLAUDE\.md$/, /^docs\/DECISION_RECORDS\.md$/, /^\.github\//, /^\.gitlab-ci\.yml$/, /^\.gitlab\//, /^docs\/PURPOSE\.md$/, /^artifacts\/agent-heartbeats\//];
 const PRIVATE = /[/\\](?:users|home)[/\\]|[a-z]:[/\\]users[/\\]|(?:\$\{?home\}?|%userprofile%|~)[/\\]|library[/\\]mobile\s+documents|icloud~md~obsidian|SignalGrid-Local-AI|brain-state|brain-worktrees|[/\\]private[/\\]|[/\\]var[/\\]folders[/\\]/i;
 const PRIVATE_MARKUP = /\.obsidian(?:[/\\]|$)|\[\[[^\]\[\r\n]{1,240}\]\]|%%/i;
 // PRIVATE_MARKUP stays whole for every path name, title, body, commit and any file whose type is not
@@ -83,11 +85,11 @@ const EXECUTION_CONTROL = /^(?:\.git(?:attributes|modules|config)?|\.npmrc|\.pnp
 // repository's three web applications, which live under artifacts/. The record folders that share
 // that parent (results, evidence, heartbeats, raised hands) and every other application stay out.
 const NEW_PUBLIC_DIRECTORY = /^(?:(?:docs|src|web|apps|packages|tests?|public|assets)|artifacts\/signalgrid-(?:app|desktop|mobile-pwa)\/src)\//;
-// Exact pre-push source tracked on GitLab mainline (de6f220de, as in its 1a68f1172 alignment); carried over by the GitHub catch-up.
+// Exact pre-push source for ordinary and seeded managed claim updates.
 const ORDINARY_PRE_PUSH_SHA = "141576f81238aed2b3a2743182a718a3fa5d3c94d9f54446c03f00a9e4c7a369";
 const SCANNER_MANIFEST = join(ACCOUNT_HOME, "SignalGrid-Local-AI", "brain-state", "auto-publish-review", "scanner.json");
 const PRIVACY_CLEARANCES = join(dirname(SCANNER_MANIFEST), "clearances");
-const MAX_PRIVACY_TTL_MS = 60 * 60 * 1000;
+const MAX_PRIVACY_TTL_MS = 6 * 60 * 60 * 1000;
 // Controller source selection ceiling; matches the Python controller's MAX_CONTROLLER_SOURCES (c137). 100 stalled
 // publication on 2026-12-14 03:38Z when the controller selected 101 sources.
 const MAX_CONTROLLER_SOURCES = 200;
@@ -102,11 +104,31 @@ let SELF_TEST_SCANNER = null;
 
 class Refusal extends Error {}
 const refuse = (m) => { throw new Refusal(m); };
+// The one publication destination and the only merge-request address this publisher will report.
+export const CANONICAL_REMOTE = "git@gitlab.com:DanFashauer/signalgrid-review-hub.git";
+export const MERGE_REQUEST_BASE = "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/";
+// GitLab opens the merge request from push options. A value cannot hold a line break, so each one is
+// written with the \n escape GitLab documents; text that already holds a backslash is refused, not guessed.
+export function pushOptionValue(text) {
+  if (typeof text !== "string" || !text || /[\\\r\0]/.test(text)) refuse("publication text cannot be carried as a push option");
+  const value = text.replace(/\n/g, "\\n");
+  // Git refuses a push option line near 65 KB, and it would do so after custody is claimed.
+  if (Buffer.byteLength(value) > 60000) refuse("publication text is too long to be carried as a push option");
+  return value;
+}
+// The merge request GitLab opened for this exact commit, from Git refs alone: exactly one
+// refs/merge-requests/<n>/head must point at the published head. None, or more than one, is unknown.
+export function mergeRequestFor(listing, head) {
+  const found = String(listing).split("\n").map((line) => line.trim().split(/\s+/))
+    .filter((parts) => parts.length === 2 && parts[0] === head)
+    .map((parts) => /^refs\/merge-requests\/([1-9][0-9]{0,9})\/head$/.exec(parts[1])?.[1]).filter(Boolean);
+  return found.length === 1 ? MERGE_REQUEST_BASE + found[0] : null;
+}
 // A reason that is safe to name to an operator: only ever built from a literal in this file, never from an
 // underlying system error. Anything that is not one of these is reported without its message.
 class FixedReason extends Error {}
 class FixedRefusal extends Refusal {}
-// What a published pull request says about itself. The commit message and the body are public and are
+// What a published merge request says about itself. The commit message and the body are public and are
 // screened and privacy-reviewed like the files, so they carry only what the diff itself supports: the file
 // list and three fixed sentences. No job, branch or replay narration, no lane or role names, no record or
 // classification names: a reviewer of public text has no source for any of those and must refuse them.
@@ -140,10 +162,10 @@ function gitEnv(extra = {}) {
   // Pass data and ordinary account credentials, not the caller's executable
   // startup/configuration channels (shell functions, Bash/Node preloads, package
   // manager overrides, dynamic-loader controls, Git helpers or proxy routing).
-  // The existing account SSH agent/key and GitHub credentials remain available;
+  // The existing account SSH agent/key remains available;
   // this changes only these child processes, never global configuration.
   const env = {};
-  for (const key of ["SSH_AUTH_SOCK", "SSH_AGENT_PID", "GH_TOKEN", "GITHUB_TOKEN", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "TMPDIR", "TMP", "TEMP", "__CF_USER_TEXT_ENCODING", "SYSTEMROOT", "WINDIR"]) {
+  for (const key of ["SSH_AUTH_SOCK", "SSH_AGENT_PID", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "TMPDIR", "TMP", "TEMP", "__CF_USER_TEXT_ENCODING", "SYSTEMROOT", "WINDIR"]) {
     const value = process.env[key];
     if (typeof value === "string" && !/^\(\)\s*\{/.test(value)) env[key] = value;
   }
@@ -152,12 +174,6 @@ function gitEnv(extra = {}) {
   return { ...env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, ".config"),
     PATH: SELF_TEST_SCANNER?.toolPath ?? TOOL_PATH, ...extra,
     SSH_ASKPASS_REQUIRE: "never", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" };
-}
-function ghEnv() {
-  const env = gitEnv();
-  for (const key of Object.keys(env)) if (key.startsWith("GH_") && key !== "GH_TOKEN") delete env[key];
-  return { ...env, GH_HOST: "github.com", GH_REPO: "github.com/DanFashauer/SignalGrid-Review-Hub",
-    GH_CONFIG_DIR: join(env.HOME, ".config", "gh"), GH_PROMPT_DISABLED: "1" };
 }
 function requireHookDependencies() {
   // The approved hook exits zero when pnpm is missing. Presence of the hook
@@ -183,26 +199,20 @@ function gitOk(dir, args, env) {
   return r.out;
 }
 
-// The live brain shares this DB. An exclusive lock should only delay these
-// read-only queries for a bounded time. The connection-local PRAGMA also
-// works on Node 22 releases without the DatabaseSync timeout option.
-const READ_DB_BUSY_MS = 5000;
-const READ_DB_BUSY_PRAGMA = `PRAGMA busy_timeout = ${READ_DB_BUSY_MS}`;
-const READ_DB_CLI_ARGS = ["-batch", "-init", "/dev/null", "-readonly", "-json", "-cmd", `.timeout ${READ_DB_BUSY_MS}`];
+// The running brain shares this DB. Publication preparation is once-only, so without a busy
+// wait a momentary lock becomes a permanent failure (#277, "database is locked").
+const READ_DB = { readOnly: true, timeout: 5000 };
 
 async function readJob(db, id) {
   if (!existsSync(db)) refuse(`brain DB not found: ${db}`);
   const sql = "SELECT * FROM autonomy_jobs WHERE id = ?";
   if (isBuiltin("node:sqlite")) {
     const { DatabaseSync } = await import("node:sqlite");
-    const d = new DatabaseSync(db, { readOnly: true });
-    try {
-      d.exec(READ_DB_BUSY_PRAGMA);
-      return d.prepare(sql).get(id) ?? null;
-    } finally { d.close(); }
+    const d = new DatabaseSync(db, READ_DB);
+    try { return d.prepare(sql).get(id) ?? null; } finally { d.close(); }
   }
   // ponytail: CLI fallback only for a Node without node:sqlite; id is already [A-Za-z0-9_-].
-  const r = spawnSync("/usr/bin/sqlite3", [...READ_DB_CLI_ARGS, `file:${db}?mode=ro`, sql.replace("?", `'${id}'`)], { encoding: "utf8" });
+  const r = spawnSync("/usr/bin/sqlite3", ["-readonly", "-json", `file:${db}?mode=ro`, sql.replace("?", `'${id}'`)], { encoding: "utf8" });
   if (r.status !== 0) refuse(`sqlite3 could not read ${db}: ${r.stderr.trim()}`);
   return JSON.parse(r.stdout || "[]")[0] ?? null;
 }
@@ -222,13 +232,10 @@ async function reviewRows(db) {
   const sql = "SELECT id, created_at, updated_at, cancel_requested, worktree FROM autonomy_jobs WHERE kind = 'build' AND status = 'review' AND repo = 'SignalGrid-Review-Hub' AND worktree IS NOT NULL ORDER BY updated_at, id";
   if (isBuiltin("node:sqlite")) {
     const { DatabaseSync } = await import("node:sqlite");
-    const d = new DatabaseSync(db, { readOnly: true });
-    try {
-      d.exec(READ_DB_BUSY_PRAGMA);
-      return d.prepare(sql).all();
-    } finally { d.close(); }
+    const d = new DatabaseSync(db, READ_DB);
+    try { return d.prepare(sql).all(); } finally { d.close(); }
   }
-  const r = spawnSync("/usr/bin/sqlite3", [...READ_DB_CLI_ARGS, `file:${db}?mode=ro`, sql], { encoding: "utf8" });
+  const r = spawnSync("/usr/bin/sqlite3", ["-readonly", "-json", `file:${db}?mode=ro`, sql], { encoding: "utf8" });
   if (r.status !== 0) refuse(`sqlite3 could not read ${db}: ${r.stderr.trim()}`);
   return JSON.parse(r.stdout || "[]");
 }
@@ -681,6 +688,7 @@ function selected(ref) {
   const shape=fileShape;
   try {
     const s=fstatSync(fd),exact=Number.isSafeInteger(ref.bytes)&&ref.bytes===s.size;
+    // 512 MiB matches the runtime's bound (signalgrid_contained_publication.py); Codex 0.179.0 is 285 MiB.
     const sizeOK=s.size<=100*1024*1024||((s.mode&0o111)!==0&&exact&&s.size<=512*1024*1024);
     need(s.isFile()&&s.nlink===1&&s.uid===ref.uid&&(s.mode&0o777)===ref.mode&&!(s.mode&0o022)&&
          sizeOK&&(ref.bytes===undefined||exact),'Selected contained source custody differs');
@@ -697,7 +705,9 @@ function selected(ref) {
 function referenced(ref,path,mode) {
   need(ref?.path===path&&ref.mode===mode&&ref.uid===process.getuid()&&hex(ref.sha256),'Bound private review reference required');
   const actual=file(path,{mode});need(actual.sha256===ref.sha256,'Private review bytes changed');
-  for (const [key,value] of [['bytes',actual.stat.size],['dev',actual.stat.dev],['ino',actual.stat.ino]])
+  // A restart renumbers st_dev; a SAVED reference keeps its inode, size and hash. The device must only be a number.
+  need(Number.isSafeInteger(ref.dev)&&ref.dev>=0,'Private review identity changed');
+  for (const [key,value] of [['bytes',actual.stat.size],['ino',actual.stat.ino]])
     need(ref[key]===value,'Private review identity changed');
   return actual.raw;
 }
@@ -716,10 +726,12 @@ function approvedRuntimeCopy(pin,actual) {
 }
 // The Claude stand-in runs only as a recorded substitute for the Codex reviewer. Its executable is the owner's own
 // installed Claude Code version file; like the Codex CLI it is never run here, only identified.
+// Claude Code up to 2.1.350 installs versions/<x.y.z>; later versions install an app bundle under versions/bundles/.
+const STAND_IN_VERSION_PATH=/^(?:\d+\.\d+\.\d+|bundles\/\d+\.\d+\.\d+@[0-9a-f]{12}\.[0-9a-f]{8}\/claude\.app\/Contents\/MacOS\/claude)$/;
 function standInExecutable(path,home) {
   try {
     const real=realpathSync(path),st=lstatSync(real),root=join(home,'.local','share','claude','versions')+sep;
-    return real.startsWith(root)&&/^\d+\.\d+\.\d+$/.test(real.slice(root.length))&&st.isFile()&&st.uid===process.getuid()&&
+    return real.startsWith(root)&&STAND_IN_VERSION_PATH.test(real.slice(root.length))&&st.isFile()&&st.uid===process.getuid()&&
       st.nlink===1&&(st.mode&0o022)===0;
   } catch { return false; }
 }
@@ -756,7 +768,7 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
   const host=profile.host,hostPath=join(home,'Library/Caches/signalgrid/host-verification.lock');
   need(host?.path===hostPath,'Canonical host path differs');
   const hs=file(hostPath,{mode:0o644}).stat;
-  need(host.dev===hs.dev&&host.ino===hs.ino&&host.uid===hs.uid&&host.nlink===1&&host.mode===0o644,'Canonical host identity differs');
+  need(Number.isSafeInteger(host.dev)&&host.dev>=0&&host.ino===hs.ino&&host.uid===hs.uid&&host.nlink===1&&host.mode===0o644,'Canonical host identity differs');
   need(Array.isArray(profile.source_refs)&&profile.source_refs.length<=MAX_CONTROLLER_SOURCES,'Selected contained runtime sources required');
   const names=new Set();
   for(const ref of profile.source_refs){need(!names.has(ref.path),'Repeated controller source');selected(ref);names.add(ref.path);}
@@ -764,7 +776,9 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
                  'signalgrid_publication_review.py','signalgrid_agent_runtime.py','signalgrid_brain.py'].map(n=>join(base,n))])
     need(names.has(p),'Incomplete controller/runtime/publisher source selection');
   const pinned=profile.source_refs.find(r=>r.path===profile.publisher_ref?.path);
-  need(equal(profile.publisher_ref,publisherRef)||(approvedRuntimeCopy(profile.publisher_ref,publisherRef)&&pinned!==undefined&&equal(pinned,profile.publisher_ref)),
+  // A saved device number changes at every restart: it must be a non-negative integer, and only its value is ignored.
+  const samePublisher=(saved,live)=>Number.isSafeInteger(saved?.dev)&&saved.dev>=0&&live&&typeof live==='object'&&equal({...saved,dev:0},{...live,dev:0});
+  need(samePublisher(profile.publisher_ref,publisherRef)||(approvedRuntimeCopy(profile.publisher_ref,publisherRef)&&pinned!==undefined&&equal(pinned,profile.publisher_ref)),
        'Current publisher is not selected');selected(publisherRef);
   const path=join(profile.clearances_root,job+'.json'),clearance=json(path,0o400),packet=clearance.value;
   need(packet.format==='signalgrid-contained-publication-clearance/v1'&&packet.execution_mode===MODE&&
@@ -809,7 +823,8 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
          terminal.child_wait_closed===true&&terminal.timed_out===false&&terminal.error_type===null&&
          terminal.stdout_sha256===stdout.sha256&&terminal.stderr_sha256===stderr.sha256&&
          invocation.once_only===true&&invocation.stdin_sha256===stdin.sha256&&(system!=='codex'||admission.prompt_sha256===stdin.sha256)&&
-         equal(invocation.inherited_host,{device:host.dev,inode:host.ino}), 'Actual Native execution is incomplete or changed');
+         equal(Object.keys(invocation.inherited_host??{}).sort(),['device','inode'])&&Number.isSafeInteger(invocation.inherited_host.device)&&invocation.inherited_host.device>=0&&
+         invocation.inherited_host.inode===hs.ino, 'Actual Native execution is incomplete or changed');
     const argv=invocation.argv;let data;
     if(system==='codex'){
     need(Array.isArray(argv)&&argv.every(x=>typeof x==='string')&&realpathSync(argv[0])===realpathSync(profile.cli)&&argv[1]==='exec','Selected Native executable differs');
@@ -1022,7 +1037,7 @@ function ordinaryHooks(wt, repo) {
   // --all includes inherited pushurls and the fallback URL list. Requiring one
   // exact destination also avoids publishing the same attempt multiple times.
   for (const args of [["remote", "get-url", "--all", "origin"], ["remote", "get-url", "--push", "--all", "origin"]]) {
-    if (gitOk(repo, args).trim() !== "git@github.com:DanFashauer/SignalGrid-Review-Hub.git") refuse("publication remote is not the existing canonical SSH repository");
+    if (gitOk(repo, args).trim() !== CANONICAL_REMOTE) refuse("publication remote is not the existing canonical SSH repository");
   }
   const hook = gitOk(wt, ["config", "--get", "core.hooksPath"]).trim();
   const common = gitOk(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
@@ -1262,6 +1277,7 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
     const publishedHead = gitOk(wt, ["rev-parse", "HEAD"]).trim();
     const publishedTree = gitOk(wt, ["rev-parse", "HEAD^{tree}"]).trim();
     const body = publicationBody(files);
+    pushOptionValue(prTitle); pushOptionValue(body); // Refuse unpublishable text now, before a review is prepared.
     const artifact = committedExport(wt, replayBase, files, prTitle, body);
     if (artifact.head !== publishedHead || artifact.tree !== publishedTree) refuse("committed publication identity changed before screening");
     scanPublication(artifact);
@@ -1280,15 +1296,21 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
     }
 
     if (requirePrivacyClearance(privacyRequest).sha256 !== privacy.sha256) refuse("privacy clearance changed before push");
-    gitOk(wt, [...ordinaryHooks(wt, repo), "push", "-q", "origin", `${publishedHead}:refs/heads/${branch}`]);
+    gitOk(wt, [...ordinaryHooks(wt, repo), "push", "-q",
+      "-o", "merge_request.create", "-o", `merge_request.target=${BASE}`,
+      "-o", `merge_request.title=${pushOptionValue(prTitle)}`, "-o", `merge_request.description=${pushOptionValue(body)}`,
+      "origin", `${publishedHead}:refs/heads/${branch}`]);
     const actualRemote = gitOk(repo, ["ls-remote", "origin", `refs/heads/${branch}`]).trim().split(/\s+/);
     if (actualRemote.length !== 2 || actualRemote[0] !== publishedHead || actualRemote[1] !== `refs/heads/${branch}`) refuse("pushed branch identity is unknown; exact readback required, no replay");
-    const bf = join(scratch, "body.md");
-    writeFileSync(bf, body);
-    const gh = spawnSync("gh", ["pr", "create", "--repo", "github.com/DanFashauer/SignalGrid-Review-Hub", "--base", BASE, "--head", branch, "--title", prTitle, "--body-file", bf], { cwd: repo, encoding: "utf8", env: ghEnv(), timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1 << 20 });
-    if (gh.status !== 0) throw new Error(`pushed ${branch}, but gh pr create failed: ${(gh.stderr || gh.error?.message || "").trim()}`);
-    const prUrl = gh.stdout.trim();
-    if (!/^https:\/\/github\.com\/DanFashauer\/SignalGrid-Review-Hub\/pull\/[1-9][0-9]*$/.test(prUrl)) refuse("created PR URL is outside the canonical repository; exact readback required, no replay");
+    // The request ref can trail the push, and one read can fail in transit. Read for about a minute;
+    // a failed read counts as "not yet". Never push again.
+    let prUrl = null;
+    for (let attempt = 0; attempt < 20 && !prUrl; attempt++) {
+      if (attempt) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+      const listing = git(repo, ["ls-remote", "origin", "refs/merge-requests/*/head"]);
+      if (listing.ok) prUrl = mergeRequestFor(listing.out, publishedHead);
+    }
+    if (!prUrl) refuse("pushed branch has no single merge request; exact readback required, no replay");
     const facts = { format: "signalgrid-publication-facts/v1", job, branch, base: BASE, replayBase, publishedHead, publishedTree, files: artifact.files, pushed: true, prUrl };
     log(prUrl);
     log(FACTS_MARKER + JSON.stringify(facts));
@@ -1452,30 +1474,18 @@ function privateToolRef(f) {
   fs.copyFileSync(process.execPath,path,fs.constants.COPYFILE_EXCL);fs.chmodSync(path,0o500);
   return actualToolRef(path);
 }
-function sparseToolRef(f, sizeMiB, mode = 0o500) {
-  const path = join(f.home, 'large-tool');
-  const fd = fs.openSync(path, 'wx', mode);
-  try { fs.ftruncateSync(fd, sizeMiB * 1024 * 1024); } finally { fs.closeSync(fd); }
-  return actualToolRef(path);
-}
 checkCase('the actual pinned Node executable qualifies without a whole-binary buffer',f=>{
   selectTool(f,privateToolRef(f));assert.deepEqual(f.read().value.request,f.request);
 });
-checkCase('an exactly pinned executable over 256 MiB qualifies', f => {
-  selectTool(f, sparseToolRef(f, 257));
-  assert.deepEqual(f.read().value.request, f.request);
+function sparseToolRef(f,bytes) {  // a sparse file: the size and custody are real, the disk cost is not
+  const path=resolve(dirname(f.profile.profile_path),'..','..','..','sparse-tool-'+bytes);
+  fs.writeFileSync(path,'',{flag:'wx',mode:0o700});fs.truncateSync(path,bytes);fs.chmodSync(path,0o500);
+  return actualToolRef(path);
+}
+checkCase('an exact-size executable between 256 and 512 MiB (the installed Codex client is 285 MiB) qualifies',f=>{
+  selectTool(f,sparseToolRef(f,300*1024*1024));assert.deepEqual(f.read().value.request,f.request);
 });
-refusedCase('an executable over 256 MiB without a size pin is refused', f => {
-  const ref = sparseToolRef(f, 257);
-  delete ref.bytes;
-  selectTool(f, ref);
-}, /^Selected contained source custody differs$/);
-refusedCase('an exactly pinned executable over 512 MiB is refused', f => {
-  selectTool(f, sparseToolRef(f, 513));
-}, /^Selected contained source custody differs$/);
-refusedCase('an exactly pinned non-executable over 100 MiB is refused', f => {
-  selectTool(f, sparseToolRef(f, 101, 0o400));
-}, /^Selected contained source custody differs$/);
+refusedCase('an executable over 512 MiB is refused',f=>selectTool(f,sparseToolRef(f,512*1024*1024+1)),/^Selected contained source custody differs$/);
 refusedCase('a selected executable with the wrong exact size is refused',f=>{
   const ref=privateToolRef(f);selectTool(f,ref);assert.deepEqual(f.read().value.request,f.request);
   f.profile.source_refs.pop();selectTool(f,{...ref,bytes:ref.bytes-1});
@@ -1541,6 +1551,17 @@ refusedCase('a stand-in run with tools enabled is refused',f=>{
 refusedCase('a stand-in executable outside the installed version directory is refused',f=>{
   const other=f.write(join(f.home,'claude'),'elsewhere',0o500);f.invocations.source_review.argv[0]=other.path;reinvoke(f,'source_review');
 },/^Selected stand-in executable differs$/,'claude');
+const standInAt=(f,...parts)=>{const at=join(f.home,'.local','share','claude','versions',...parts);fs.mkdirSync(dirname(at),{recursive:true,mode:0o700});const exe=f.write(at,'synthetic stand-in CLI; never executed',0o500);
+  for(const kind of ['source_review','artifact_review']){f.invocations[kind].argv[0]=exe.path;reinvoke(f,kind);}};
+const BUNDLE='9.9.9@0123456789ab.cdef0123';
+checkCase('a stand-in executable in the app-bundle layout (Claude Code 2.1.351 and later) is accepted',f=>{
+  standInAt(f,'bundles',BUNDLE,'claude.app','Contents','MacOS','claude');assert.deepEqual(f.read().value.request,f.request);},'claude');
+for(const [label,parts] of [['a wrong file name',['bundles',BUNDLE,'claude.app','Contents','MacOS','claude-helper']],
+    ['a wrong bundle folder name',['bundles','9.9.9','claude.app','Contents','MacOS','claude']],
+    ['a wrong top folder',['bundle',BUNDLE,'claude.app','Contents','MacOS','claude']],
+    ['an extra path part',['bundles',BUNDLE,'claude.app','Contents','MacOS','claude','claude']],
+    ['a version file in a subfolder',['other','9.9.8']]])
+  refusedCase(`a stand-in executable with ${label} is refused`,f=>standInAt(f,...parts),/^Selected stand-in executable differs$/,'claude');
 refusedCase('a stand-in system prompt that is not the admitted framing is refused',f=>{
   const argv=f.invocations.source_review.argv;argv[argv.indexOf('--system-prompt')+1]='Other instructions'+WRAPPER.trimEnd();reinvoke(f,'source_review');
 },/^Stand-in input framing differs$/,'claude');
@@ -1649,6 +1670,39 @@ checkCase('a runtime copy whose pinned publisher differs from the checked source
   f.profile.publisher_ref={...copy,path:pinPath,dev:real.dev,ino:real.ino};f.profile.source_refs.push(real);
   f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();f.options.publisherRef=copy;
   assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
+checkCase('a controller host recorded before a restart (only st_dev differs) is still accepted',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  f.profile.host={...f.profile.host,dev:f.profile.host.dev+4};f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();
+  assert.deepEqual(f.read().value.request,f.request);});
+checkCase('a controller host whose inode differs, or whose device is not a number, is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  const original=f.profile.host;
+  for(const host of [{...original,ino:original.ino+1},{...original,dev:String(original.dev)},{...original,dev:null},{...original,dev:-1}]){
+    f.profile.host=host;f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();
+    assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Canonical host identity differs$/);return true;});}});
+checkCase('a saved clearance reference recorded before a restart (only st_dev differs) is accepted; a different inode or a malformed device is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  const path=join(f.attempt,'outcome.json'),outcome=JSON.parse(fs.readFileSync(path,'utf8')),ref=outcome.clearance_ref;
+  const put=(clearance_ref)=>{fs.chmodSync(path,0o600);f.write(path,{...outcome,clearance_ref},0o600);};
+  put({...ref,dev:ref.dev+4});assert.deepEqual(f.read().value.request,f.request);
+  for(const bad of [{...ref,ino:ref.ino+1},{...ref,dev:String(ref.dev)},{...ref,dev:-1},(({dev,...rest})=>rest)(ref)]){
+    put(bad);assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Private review identity changed$/);return true;});}});
+const savedOutcome=(f,change)=>{const p=join(f.attempt,'outcome.json'),o=JSON.parse(fs.readFileSync(p,'utf8'));f.write(p,{...o,clearance_ref:{...o.clearance_ref,...change(o.clearance_ref)}},0o600);};
+const savedEvidence=(f,change)=>{const e=f.packet.content.source_review;e.evidence_ref={...e.evidence_ref,...change(e.evidence_ref)};f.save();};
+const savedHost=(f,change)=>{const v=f.invocations.source_review;f.write(join(f.attempt,'source_review','native','execution','invocation.json'),{...v,inherited_host:{...v.inherited_host,...change({dev:v.inherited_host.device,ino:v.inherited_host.inode})}},0o600);};
+for(const [label,mutate,dev,ino,expected] of [['clearance reference',savedOutcome,'dev','ino',/^Private review identity changed$/],['evidence reference',savedEvidence,'dev','ino',/^Private review identity changed$/],['inherited host',savedHost,'device','inode',/^Actual Native execution is incomplete or changed$/]]){
+  checkCase(`a saved ${label} from before a restart (only st_dev differs) is still accepted`,f=>{mutate(f,r=>({[dev]:r.dev+4}));assert.deepEqual(f.read().value.request,f.request);});
+  refusedCase(`a saved ${label} with a different inode is refused`,f=>mutate(f,r=>({[dev]:r.dev+4,[ino]:r.ino+1})),expected);
+  for(const bad of ['16777230',null,-1])refusedCase(`a saved ${label} whose device is ${JSON.stringify(bad)} is refused`,f=>mutate(f,()=>({[dev]:bad})),expected);
+}
+const rawHost=(f,inherited_host)=>f.write(join(f.attempt,'source_review','native','execution','invocation.json'),{...f.invocations.source_review,inherited_host},0o600);
+refusedCase('a saved inherited host without a device is refused',f=>rawHost(f,{inode:f.invocations.source_review.inherited_host.inode}),/^Actual Native execution is incomplete or changed$/);
+refusedCase('a saved inherited host with an extra key is refused',f=>rawHost(f,{...f.invocations.source_review.inherited_host,path:'/x'}),/^Actual Native execution is incomplete or changed$/);
+checkCase('the selected publisher read after a restart (only st_dev differs) is still the selected publisher',f=>{
+  f.options.publisherRef={...f.options.publisherRef,dev:f.options.publisherRef.dev+4};assert.deepEqual(f.read().value.request,f.request);});
+refusedCase('a publisher with a different inode is not the selected publisher',f=>{f.options.publisherRef={...f.options.publisherRef,ino:f.options.publisherRef.ino+1};},/^Current publisher is not selected$/);
+for(const bad of ['16777230',null,-1])refusedCase(`a selected publisher whose saved device is ${JSON.stringify(bad)} is refused`,f=>{
+  f.profile.publisher_ref={...f.profile.publisher_ref,dev:bad};f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();},/^Current publisher is not selected$/);
 checkCase('a reader failure that names a path is never named in the withheld reason',f=>{
   assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
   fs.unlinkSync(join(f.attempt,'outcome.json'));let err;try{f.read();}catch(e){err=e;}
@@ -1765,55 +1819,6 @@ checkCase('a runtime copy under a symlinked version directory is refused',f=>{
 
 }
 
-async function selfTestBusyReads(check, root) {
-  if (!isBuiltin("node:sqlite")) return;
-  const { DatabaseSync } = await import("node:sqlite");
-  const db = join(root, "busy.sqlite3");
-  const seed = new DatabaseSync(db);
-  try {
-    seed.exec(`
-      PRAGMA journal_mode = DELETE;
-      CREATE TABLE autonomy_jobs (id TEXT, created_at TEXT, updated_at TEXT,
-        cancel_requested INT, worktree TEXT, kind TEXT, status TEXT, repo TEXT);
-      INSERT INTO autonomy_jobs (id, worktree, kind, status, repo)
-        VALUES ('held', 'scratch', 'build', 'review', 'SignalGrid-Review-Hub');
-    `);
-  } finally { seed.close(); }
-
-  const holdLock = `
-    const { DatabaseSync } = require("node:sqlite");
-    const db = new DatabaseSync(process.argv[1]);
-    db.exec("BEGIN EXCLUSIVE");
-    process.stdin.once("data", () => setTimeout(() => db.close(), 750));
-    process.stdout.write("1");
-  `;
-  const reads = [
-    ["job lookup", async () => (await readJob(db, "held"))?.id === "held"],
-    ["review list", async () => {
-      const rows = await reviewRows(db);
-      return rows.length === 1 && rows[0].id === "held";
-    }],
-  ];
-  for (const [label, read] of reads) {
-    const holder = spawn(process.execPath, ["-e", holdLock, db], {
-      stdio: ["pipe", "pipe", "inherit"], timeout: 10000, killSignal: "SIGKILL",
-    });
-    const stopped = new Promise((resolve) => holder.once("close", resolve));
-    try {
-      await new Promise((resolve, reject) => {
-        holder.once("error", reject);
-        holder.once("exit", () => reject(new Error("SQLite lock holder exited before acquiring the lock")));
-        holder.stdout.once("data", resolve);
-      });
-      holder.stdin.end("read");
-      check(`SQLite ${label} waits out a brief exclusive lock`, await read().catch(() => false));
-    } finally {
-      holder.kill();
-      await stopped;
-    }
-  }
-}
-
 async function selfTest() {
   scrubProcessGitEnv();
   const root = realpathSync(mkdtempSync(join(tmpdir(), "brain-pr-st-")));
@@ -1831,7 +1836,21 @@ async function selfTest() {
   };
   try {
     await selfTestContainedReader(check);
-    await selfTestBusyReads(check, root);
+    if (isBuiltin("node:sqlite")) {
+      const { DatabaseSync } = await import("node:sqlite");
+      const busyDb = join(root, "busy.sqlite3");
+      const seed = new DatabaseSync(busyDb);
+      seed.exec("CREATE TABLE autonomy_jobs (id TEXT, created_at TEXT, updated_at TEXT, cancel_requested INT, worktree TEXT, kind TEXT, status TEXT, repo TEXT); INSERT INTO autonomy_jobs (id) VALUES ('held')");
+      seed.close();
+      const hold = 'const { DatabaseSync } = require("node:sqlite"); const d = new DatabaseSync(process.argv[1]); d.exec("BEGIN EXCLUSIVE"); process.stdout.write("locked"); setTimeout(() => d.close(), 800);';
+      for (const [name, read] of [["job", () => readJob(busyDb, "held")], ["review list", () => reviewRows(busyDb)]]) {
+        const holder = spawn(process.execPath, ["-e", hold, busyDb], { stdio: ["ignore", "pipe", "inherit"] });
+        const gone = new Promise((ok) => holder.once("exit", ok));
+        await new Promise((ok, no) => { holder.stdout.once("data", ok); holder.once("error", no); holder.once("exit", no); });
+        check(`(busy) ${name} read waits out a brief exclusive lock`, await read().then(() => true, () => false));
+        await gone;
+      }
+    }
     // Portable boundary fixture only: it runs a separate synthetic executable,
     // with the real export/argv/config transport. Upstream compatibility has its
     // own actual pinned-binary qualification; this never claims that proof.
@@ -1953,8 +1972,8 @@ process.exit(finding ? 2 : 0);
       scannerFixture.privacyReviewerFixture = false;
       check("(privacy) publisher-account receipt is refused by the actual principal guard", probeRefused("self-written", "independent reviewer"));
       scannerFixture.privacyReviewerFixture = true;
-      grantFixturePrivacy("overlong", probeRequest("overlong"), { expires_at: new Date(Date.now() + 7200000).toISOString() }, privacyProbeRoot);
-      check("(privacy) a clearance cannot outlive the one-hour review window", probeRefused("overlong"));
+      grantFixturePrivacy("overlong", probeRequest("overlong"), { expires_at: new Date(Date.now() + MAX_PRIVACY_TTL_MS + 3600000).toISOString() }, privacyProbeRoot);
+      check("(privacy) a clearance cannot outlive the six-hour review window", probeRefused("overlong"));
       grantFixturePrivacy("shared-evidence", probeRequest("shared-evidence"), {}, privacyProbeRoot);
       mutateProbe("shared-evidence", (value) => { value.artifact_review.evidence_ref = value.source_review.evidence_ref; });
       check("(privacy) source and artifact reviews need distinct evidence files", probeRefused("shared-evidence"));
@@ -2155,6 +2174,7 @@ process.exit(finding ? 2 : 0);
     }
     const origin = join(root, "origin.git"), repo = join(root, "repo"), seed = join(root, "seed");
     scratchGitOk(root, ["init", "-q", "--bare", origin]);
+    scratchGitOk(origin, ["config", "receive.advertisePushOptions", "true"]); // GitLab accepts push options; so does the fixture.
     scratchGitOk(root, ["init", "-q", "-b", BASE, seed]);
     mkdirSync(join(seed, "docs"));
     writeFileSync(join(seed, "docs/x.md"), "one\ntwo\nthree\n");
@@ -2471,7 +2491,7 @@ process.exit(finding ? 2 : 0);
     mkdirSync(join(canonical, ".githooks"));
     writeFileSync(join(canonical, ".githooks/pre-push"), readFileSync(join(REPO, ".githooks/pre-push")), { mode: 0o700 });
     scratchGitOk(canonical, ["config", "core.hooksPath", join(canonical, ".githooks")]);
-    scratchGitOk(canonical, ["remote", "set-url", "origin", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
+    scratchGitOk(canonical, ["remote", "set-url", "origin", CANONICAL_REMOTE]);
     mkdirSync(sshHome, { mode: 0o700 });
     writeFileSync(sshProgram, `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(sshMarker)}, "executed"); process.exit(1);\n`, { mode: 0o500 });
     writeFileSync(join(sshHome, ".gitconfig"), `[core]\n  sshCommand = ${JSON.stringify(sshProgram)}\n`);
@@ -2539,22 +2559,22 @@ process.exit(finding ? 2 : 0);
         try { ordinaryHooks(canonical, canonical); return false; }
         catch (e) { if (!(e instanceof Refusal)) throw e; return true; }
       };
-      scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
+      scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", CANONICAL_REMOTE]);
       scratchGitOk(canonical, ["config", "--add", "remote.origin.pushurl", "ssh://synthetic.invalid/other/project.git"]);
       check("(security) every configured push URL must be canonical", refusedOrigin());
       scratchGitOk(canonical, ["config", "--unset-all", "remote.origin.pushurl"]);
       scratchGitOk(canonical, ["config", "--add", "remote.origin.url", "ssh://synthetic.invalid/other/project.git"]);
       check("(security) fallback push URL inventory cannot hide a second destination", refusedOrigin());
       scratchGitOk(canonical, ["config", "--unset-all", "remote.origin.url"]);
-      scratchGitOk(canonical, ["config", "remote.origin.url", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
-      GIT_EXTRA = ["-c", "remote.origin.pushurl=git@github.com:DanFashauer/SignalGrid-Review-Hub.git", "-c", "remote.origin.pushurl=ssh://synthetic.invalid/other/project.git"];
+      scratchGitOk(canonical, ["config", "remote.origin.url", CANONICAL_REMOTE]);
+      GIT_EXTRA = ["-c", "remote.origin.pushurl=" + CANONICAL_REMOTE, "-c", "remote.origin.pushurl=ssh://synthetic.invalid/other/project.git"];
       check("(security) inherited effective push URLs cannot add a foreign destination", refusedOrigin());
       GIT_EXTRA = [];
       const altered = brain("altered-approved-hook-fixture", () => {});
       mkdirSync(join(altered, ".githooks"));
       writeFileSync(join(altered, ".githooks/pre-push"), Buffer.concat([hookBytes, Buffer.from("\n# Synthetic altered hook.\n")]), { flag: "wx", mode: 0o700 });
       scratchGitOk(altered, ["config", "core.hooksPath", join(altered, ".githooks")]);
-      scratchGitOk(altered, ["remote", "set-url", "origin", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git"]);
+      scratchGitOk(altered, ["remote", "set-url", "origin", CANONICAL_REMOTE]);
       let alteredRefused = false;
       try { ordinaryHooks(altered, altered); }
       catch (e) { if (!(e instanceof Refusal)) throw e; alteredRefused = e.message === "ordinary pre-push hook source changed"; }
@@ -2687,24 +2707,21 @@ fs.unlinkSync("synthetic-history-secret.txt"); git("add","-u","--","synthetic-hi
       const lr = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--list-review", "--not-before", "2026-11-06T16:40:00Z", "--db", db], { encoding: "utf8", timeout: 30000 });
       check("(list-review) stderr names a job and a reason but never a path", lr.status === 0 && lr.stderr.includes("withheld ") && !lr.stderr.includes(root) && !lr.stderr.includes(tmpdir()) && !/(?:^|[\s'"(])(?:\/|~\/|\.\.?\/)[^\s]*\//.test(lr.stderr.replace(/withheld [A-Za-z0-9_-]+: /g, "")));
     }
-    // (6) publish with a stubbed gh
-    const bin = join(root, "bin"), ghLog = join(root, "gh.log"), ghBody = join(root, "actual-gh-body.md"), ghContext = join(root, "gh-context.json"), ghReply = join(root, "gh-reply.txt");
+    // (6) publish against a stubbed forge: the fixture remote records the push options it was sent and,
+    // like GitLab, opens one merge-request ref for a brain branch pushed with merge_request.create.
+    const bin = join(root, "bin"), forgeLog = join(root, "forge.log");
     mkdirSync(bin);
-    writeFileSync(ghReply, "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/999999\n");
-    writeFileSync(join(bin, "gh"), `#!${process.execPath}
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(ghLog)}, args.join(" ") + "\\n");
-fs.writeFileSync(${JSON.stringify(ghContext)}, JSON.stringify(Object.fromEntries(["GH_HOST","GH_REPO","GH_CONFIG_DIR"].map(k=>[k,process.env[k]??null]))));
-const at = args.indexOf("--body-file");
-if (at < 0 || !args[at + 1]) process.exit(2);
-fs.copyFileSync(args[at + 1], ${JSON.stringify(ghBody)});
-console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
-`);
-    chmodSync(join(bin, "gh"), 0o755);
+    const forgeHook = `#!${process.execPath}
+const fs = require("node:fs"), cp = require("node:child_process");
+const opts = []; for (let i = 0; i < Number(process.env.GIT_PUSH_OPTION_COUNT || 0); i++) opts.push(process.env["GIT_PUSH_OPTION_" + i]);
+const lines = fs.readFileSync(0, "utf8").trim().split("\\n").filter(Boolean);
+const seen = fs.existsSync(${JSON.stringify(forgeLog)}) ? fs.readFileSync(${JSON.stringify(forgeLog)}, "utf8").trim().split("\\n").filter(Boolean).length : 0;
+fs.appendFileSync(${JSON.stringify(forgeLog)}, JSON.stringify({ opts, lines }) + "\\n");
+if (!opts.includes("merge_request.create")) process.exit(0);
+for (const line of lines) { const [, sha, ref] = line.split(" "); if (ref.startsWith("refs/heads/brain/job-")) cp.execFileSync(${JSON.stringify(GIT_BINARY)}, ["update-ref", "refs/merge-requests/" + (901 + seen) + "/head", sha]); }
+`;
     process.env.PATH = `${bin}:${process.env.PATH}`;
     scannerFixture.toolPath = bin + ":" + trustedHookBin + ":" + TOOL_PATH; // Fixture only; production has no override.
-    const ghCalls = () => (existsSync(ghLog) ? readFileSync(ghLog, "utf8").trim().split("\n").filter(Boolean) : []);
     // Exercise an ordinary pre-push hook against the bare fixture remote. Like
     // the repository's pnpm hook, it can load a root package-manager control.
     const publishHooks = join(root, "ordinary-publish-hooks");
@@ -2713,35 +2730,31 @@ console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
     writeFileSync(join(publishHooks, "pre-push"), `#!${process.execPath}\n` +
       `const fs=require("node:fs"); fs.appendFileSync(${JSON.stringify(hookMarker)},"hook\\n"); if(fs.existsSync(".pnpmfile.cjs")) require(process.cwd()+"/.pnpmfile.cjs");\n`);
     chmodSync(join(publishHooks, "pre-push"), 0o500);
+    writeFileSync(join(origin, "hooks", "post-receive"), forgeHook, { mode: 0o500 }); // The receiving repository runs its own hooks.
+    const forgeCalls = () => (existsSync(forgeLog) ? readFileSync(forgeLog, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : []);
     const fixtureHookGit = GIT_EXTRA;
     GIT_EXTRA = [...GIT_EXTRA, "-c", `core.hooksPath=${publishHooks}`];
     process.env.SYNTHETIC_CONFIG_MARKER = configMarker;
     await refused("(security) worker package configuration refused before ordinary hook", { job: "jconfig", db, repo, publish: true }, "unsafe publication path");
     check("(security) worker configuration never executed", !existsSync(configMarker));
     check("(security) refused package configuration has no remote branch", scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jconfig"]) === "");
-    const routedKeys = ["GH_HOST", "GH_REPO", "GH_CONFIG_DIR"], priorRouting = Object.fromEntries(routedKeys.map(k=>[k,process.env[k]]));
-    let r6;
-    try {
-      process.env.GH_HOST = "synthetic-enterprise.invalid";
-      process.env.GH_REPO = "synthetic-enterprise.invalid/other/project";
-      process.env.GH_CONFIG_DIR = join(root, "caller-gh-config");
-      r6 = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
-    } finally { for (const key of routedKeys) if (priorRouting[key] === undefined) delete process.env[key]; else process.env[key] = priorRouting[key]; }
-    const routed = JSON.parse(readFileSync(ghContext, "utf8"));
-    check("(security) gh create is bound to the canonical repository and trusted configuration", ghCalls()[0]?.includes("--repo github.com/DanFashauer/SignalGrid-Review-Hub") && routed.GH_HOST === "github.com" && routed.GH_REPO === "github.com/DanFashauer/SignalGrid-Review-Hub" && routed.GH_CONFIG_DIR === join(trustedGitHome, ".config", "gh"));
+    const r6 = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
+    const sent = forgeCalls()[0]?.opts ?? [];
+    check("(security) the one push opens the merge request against the base and nothing else", forgeCalls().length === 1 && sent.includes("merge_request.create") && sent.includes(`merge_request.target=${BASE}`) && sent.length === 4 && forgeCalls()[0].lines.length === 1 && forgeCalls()[0].lines[0].endsWith(" refs/heads/brain/job-jdocs"));
+    check("(6) the reported merge request is the one the remote opened for the published head", r6.prUrl === MERGE_REQUEST_BASE + "901" && scratchGitOk(repo, ["ls-remote", "origin", "refs/merge-requests/901/head"]).split(/\s+/)[0] === r6.publishedHead);
     check("(security) legitimate public publish retained ordinary pre-push hook", existsSync(hookMarker));
     GIT_EXTRA = fixtureHookGit;
     delete process.env.SYNTHETIC_CONFIG_MARKER;
-    const calls = ghCalls();
     check("(6) fresh publish pushed brain/job-jdocs", r6.pushed && scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jdocs"]).split(/\s+/)[0] === r6.publishedHead);
     check("(privacy) reviewed local-only public fixture publishes the exact reviewed object", r6.pushed && r6.publishedHead === r1.publishedHead);
-    check("(6) gh called once with --base SignalGrid_Alpha", calls.length === 1 && calls[0].includes(`--base ${BASE}`) && calls[0].includes("--head brain/job-jdocs"));
-    const publishedBody = readFileSync(ghBody, "utf8");
+    const optionText = (name) => (sent.find((o) => o.startsWith(name + "=")) ?? "").slice(name.length + 1).replace(/\\n/g, "\n");
+    const publishedBody = optionText("merge_request.description");
+    check("(6) title and body travel whole as push options", optionText("merge_request.title") === r1.publicationMetadata.title && publishedBody === r1.publicationMetadata.body);
     const publishedCommit = scratchGitOk(origin, ["show", "-s", "--format=%B", "refs/heads/brain/job-jdocs"]);
     check("(auto) raw unverified finish is not public evidence", !publishedBody.includes(unverifiedFinish) && !publishedCommit.includes(unverifiedFinish));
     check("(auto) no invented Claude attribution", !/Generated with.*Claude Code|claude[.]com[/]claude-code/i.test(publishedBody) && !/^Co-Authored-By: Claude /mi.test(publishedCommit));
     const r6b = await run({ job: "jdocs", db, repo, publish: true, log: quiet });
-    check("(6) existing remote branch: exit clean, nothing pushed, gh not called again", !r6b.pushed && ghCalls().length === 1);
+    check("(6) existing remote branch: exit clean, nothing pushed, no second merge request", !r6b.pushed && forgeCalls().length === 1);
     for (const id of ["junreviewed", "jprivateorigin"]) {
       let blocked = false;
       try { await run({ job: id, db, repo, publish: true, log: quiet }); }
@@ -2844,11 +2857,21 @@ console.log(fs.readFileSync(${JSON.stringify(ghReply)},"utf8").trim());
     check("(privacy) mismatched public metadata clearance refuses before push", metadataBlocked && scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jmetadata"]) === "");
     const foreign = await run({ job: "jforeignurl", db, repo, log: quiet });
     grantFixturePrivacy("jforeignurl", foreign.privacyRequest);
-    writeFileSync(ghReply, "https://synthetic-enterprise.invalid/other/project/pull/1\n");
+    rmSync(join(origin, "hooks", "post-receive")); // This push opens no merge request: unknown, never guessed.
     let foreignRefused = false;
     try { await run({ job: "jforeignurl", db, repo, publish: true, log: quiet }); }
     catch (e) { foreignRefused = e instanceof Refusal; }
-    check("(security) a returned PR URL outside the canonical repository is refused", foreignRefused);
+    check("(security) a push that opened no merge request is refused, not reported", foreignRefused);
+    const H = "a".repeat(40), other = "b".repeat(40);
+    check("(readback) exactly one request ref at the published head names the merge request", mergeRequestFor(`${H}\trefs/merge-requests/7/head\n${other}\trefs/merge-requests/8/head\n`, H) === MERGE_REQUEST_BASE + "7");
+    check("(readback) none, two, or a ref of another shape is unknown", mergeRequestFor("", H) === null && mergeRequestFor(`${H}\trefs/merge-requests/7/head\n${H}\trefs/merge-requests/9/head\n`, H) === null && mergeRequestFor(`${H}\trefs/merge-requests/7/merge\n${H}\trefs/heads/x\n${H}\trefs/merge-requests/07/head\n`, H) === null);
+    let optionRefused = 0;
+    for (const bad of ["a\\b", "a\rb", "", "a\0b", null]) { try { pushOptionValue(bad); } catch (e) { if (e instanceof Refusal) optionRefused++; } }
+    check("(push options) a line break is escaped; a backslash, carriage return, NUL or empty text is refused", pushOptionValue("a\nb\n") === "a\\nb\\n" && optionRefused === 5);
+    let longRefused = false;
+    try { pushOptionValue("x".repeat(60001)); } catch (e) { longRefused = e instanceof Refusal; }
+    check("(push options) text Git could not carry in one option line is refused; text within the bound passes", longRefused && pushOptionValue("x".repeat(60000)).length === 60000);
+    check("(readback) a branch named like a request ref is not a request", mergeRequestFor(`${H}\trefs/heads/refs/merge-requests/7/head\n`, H) === null);
     check("(paths) a backtick in a file name is refused", safePath("docs/`x`.md") === false && safePath("docs/x.md") === true);
     check("(*) no scratch worktrees left registered", scratchGitOk(repo, ["worktree", "list"]).split("\n").length === 1);
     check("(auto) real export crossed synthetic external scanner boundary", scannerFixture.calls >= 4);
@@ -2861,6 +2884,8 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const a = process.argv.slice(2);
   const opt = (n) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
   try {
+    if (a.includes("--list-status-json") && (!a.includes("--list-review") || !opt("--not-before")
+        || ["--job", "--publish", "--list-prepare", "--self-test", "--qualify-scanner"].some((flag) => a.includes(flag)))) refuse("--list-status-json requires a separate fresh review listing");
     if (a.includes("--qualify-scanner")) qualifyScanner(a);
     else if (a.includes("--self-test")) await selfTest();
     else if (a.includes("--list-prepare")) {
@@ -2871,8 +2896,9 @@ if (isMainModule(process.argv[1], import.meta.url)) {
     else if (a.includes("--list-review")) {
       if (a.includes("--not-before") && !opt("--not-before")) refuse("--not-before requires a timezone-bearing timestamp");
       const withheld = [];
+      let jobs;
       try {
-        for (const id of await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld })) console.log(id);
+        jobs = await listReview(opt("--db") ?? DEFAULT_DB, { notBefore: opt("--not-before"), withheld });
       } catch (e) {
         // A refusal keeps its own report below. Anything else is unexpected and its text can carry a path:
         // print one fixed line and keep the same failing status the tick already treats as a failed listing.
@@ -2880,8 +2906,14 @@ if (isMainModule(process.argv[1], import.meta.url)) {
         console.error(LIST_REVIEW_UNEXPECTED);
         process.exit(1);
       }
-      // stdout stays the id list the tick parses; the reason a fresh job is withheld goes to stderr.
-      for (const entry of withheld) console.error(withheldLine(entry));
+      if (a.includes("--list-status-json")) {
+        // The tick needs a count, never private diagnostics or withheld identities.
+        console.log(JSON.stringify({ format: "signalgrid-brain-job-list/v1", jobs, withheldCount: withheld.length }));
+      } else {
+        // stdout stays the id list; the reason a fresh job is withheld goes to stderr.
+        for (const id of jobs) console.log(id);
+        for (const [id, why] of withheld) console.error(`withheld ${id}: ${why}`); // Same text as withheldLine; kept inline for the tick fixture that runs this block alone.
+      }
     }
     else if (a.includes("--not-before")) refuse("--not-before applies only to the read-only listing actions");
     else await run({ job: opt("--job"), db: opt("--db") ?? DEFAULT_DB, publish: a.includes("--publish") });

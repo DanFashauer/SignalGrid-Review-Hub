@@ -55,6 +55,7 @@ export default function DecisionsPage() {
               <button
                 key={o}
                 onClick={() => setFilter(o)}
+                aria-pressed={filter === o}
                 className={`px-2.5 py-1 text-xs font-mono rounded border transition-colors ${
                   filter === o
                     ? "bg-primary text-primary-foreground border-primary"

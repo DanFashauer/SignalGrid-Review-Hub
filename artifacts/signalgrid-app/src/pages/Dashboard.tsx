@@ -16,7 +16,7 @@ import { OutcomeBadge, IntegrationStatusBadge, SignalStatusBadge } from "@/compo
 import { LiveDecisionPanel } from "@/components/LiveDecisionPanel";
 import { LiveRegion } from "@/components/LiveRegion";
 import { usePrefersReducedMotion } from "@/hooks/use-reduced-motion";
-import { formatCount, formatTimeAgo, formatDate } from "@/lib/format";
+import { formatCount, formatTimeAgo, formatDate, formatLatency } from "@/lib/format";
 import {
   HEALTH_BUCKET,
   type HealthBucket,
@@ -73,7 +73,7 @@ export function Dashboard() {
         <MetricCard title="Total Decisions" value={metrics?.totalDecisions?.toLocaleString() || "-"} />
         <MetricCard title="Allow Rate" value={metrics && Number.isFinite(metrics.allowRate) ? `${(metrics.allowRate * 100).toFixed(1)}%` : "-"} />
         <MetricCard title="Restrict/Deny Rate" value={metrics && Number.isFinite(metrics.restrictDenyRate) ? `${(metrics.restrictDenyRate * 100).toFixed(1)}%` : "-"} />
-        <MetricCard title="Avg Latency" value={metrics ? `${Math.round(metrics.avgLatencyMs)}ms` : "-"} />
+        <MetricCard title="Avg Latency" value={metrics ? formatLatency(metrics.avgLatencyMs) : "-"} />
       </div>
 
       <LiveDecisionPanel />
@@ -144,7 +144,7 @@ export function Dashboard() {
                   </div>
                   <div className="text-right flex flex-col">
                     <span className="text-xs text-muted-foreground font-mono">{formatTimeAgo(d.createdAt)}</span>
-                    <span className="text-xs font-mono text-muted-foreground">{Math.round(d.latencyMs)}ms</span>
+                    <span className="text-xs font-mono text-muted-foreground">{formatLatency(d.latencyMs)}</span>
                   </div>
                 </Link>
               ))}
@@ -192,7 +192,7 @@ export function Dashboard() {
                           </div>
                           <div className="flex items-center gap-3 text-xs font-mono text-muted-foreground shrink-0">
                             <span>{formatCount(i.signalsIngested24h)} sigs</span>
-                            <span>{Math.round(i.latencyMs)}ms</span>
+                            <span>{formatLatency(i.latencyMs)}</span>
                           </div>
                         </div>
                     ))}

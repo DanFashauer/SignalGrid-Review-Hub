@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useListDecisions, useListLatestSignals } from "@workspace/api-client-react";
 import { CheckCircle2, AlertTriangle, Clock, GitBranch } from "lucide-react";
 import { outcomeTone } from "@/lib/outcome-tone";
+import { formatLatency } from "@/lib/latency";
 import { LiveRegion } from "@/components/LiveRegion";
 
 const SHIFT_ZONES = ["ICU", "ZONE 3B", "ZONE 1A", "ER", "PHARMACY", "LAB", "FLOOR 4", "DOCK A"];
@@ -139,7 +140,7 @@ export default function HandoffPage() {
               <span className={`font-semibold w-14 ${outcomeTone(d.outcome)}`}>{d.outcome.toUpperCase()}</span>
               <span className="text-foreground/70 flex-1">{d.identityId}</span>
               <span className="text-muted-foreground">{d.deviceId}</span>
-              <span className="text-muted-foreground">{d.latencyMs}ms</span>
+              <span className="text-muted-foreground">{formatLatency(d.latencyMs)}ms</span>
             </div>
           ))}
         </div>

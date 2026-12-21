@@ -6,24 +6,29 @@
 <meta name="description" content="A demonstration of how SignalGrid looks from the worker's side — invisible. The worker only ever sees their own app; the trust layer is underneath.">
 <title>SignalGrid — The invisible flow (embedded demo)</title>
 <style>
+  /* Palette: design tokens only (docs/brand/BRAND_STYLE.md; GitLab issue 581, styling only, as issues 522 and 538 did).
+     Dark = § Palette (artifacts/signalgrid-web/src/index.css); light = § Light appearance (native/ios/EnterpriseShell/Services/DesignSystem.swift:25-31, 69-71).
+     Mapping: --bg background; --panel and --card card; --card2 background (the recessed decision header); --line border (dividers only, never a text ground);
+     --ink foreground; --soft and --faint mutedFg (no dimmer neutral token clears 4.5:1); --accent the accent text token (dark Muted Teal 400, light primary); --deep the darker teal (dark primary, light accent), glyph only.
+     Verdicts: allow and applied = allow; step_up and assist = review; restrict and deny = deny (restrict uses the deny tone per BRAND_STYLE; the word label tells them apart, so colour is never the only signal).
+     The data-theme blocks now carry the decision colours too, so a forced theme never pairs one appearance's verdicts with the other's grounds.
+     The phone frame below is the worker's own app and stays non-token; only --appsoft darkens to reach AA. Every text pair is at least 4.5:1 (WCAG 2.x, the docs/brand/palette.html method); the pair list is in the MR for issue 581. */
   :root{
-    --bg:#14171A;--panel:#191E22;--card:#1E2429;--card2:#232A30;--ink:#F2F0EA;--soft:#AEB4AF;--faint:#7f8781;
-    --line:#2A3137;--accent:#74ABA5;--allow:#6FA88C;--stepup:#C29A66;--restrict:#C99B6B;--deny:#C07474;
+    --bg:#15181B;--panel:#1D2226;--card:#1D2226;--card2:#15181B;--ink:#F3F1EC;--soft:#D8D4CC;--faint:#D8D4CC;--line:#2A3136;--accent:#6FA7A1;--deep:#4F8C87;--allow:#639779;--stepup:#B08B57;--restrict:#C67070;--deny:#C67070;
     --mono:ui-monospace,"IBM Plex Mono",Menlo,Consolas,monospace;
     --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
-    --app:#0B63CE;--appink:#0f172a;--appbg:#f6f8fb;--appline:#e2e8f0;--appsoft:#64748b;
+    --app:#0B63CE;--appink:#0f172a;--appbg:#f6f8fb;--appline:#e2e8f0;--appsoft:#5b6b80;
   }
   @media (prefers-color-scheme:light){:root{
-    --bg:#F1EEE7;--panel:#FAF8F3;--card:#FFF;--card2:#F5F2EA;--ink:#1B1F21;--soft:#4C534E;--faint:#767c77;
-    --line:#E4DFD3;--accent:#38726D;--allow:#4E7B5E;--stepup:#96703B;--restrict:#8a6a3b;--deny:#8C4B4B;
+    --bg:#F3F1EC;--panel:#FFFFFF;--card:#FFFFFF;--card2:#F3F1EC;--ink:#15181B;--soft:#55606B;--faint:#55606B;--line:#DDD8D0;--accent:#3A6E6A;--deep:#2F5C58;--allow:#3F6B52;--stepup:#7A5B2E;--restrict:#8A3F3F;--deny:#8A3F3F;
   }}
-  :root[data-theme="dark"]{--bg:#14171A;--panel:#191E22;--card:#1E2429;--card2:#232A30;--ink:#F2F0EA;--soft:#AEB4AF;--faint:#7f8781;--line:#2A3137;--accent:#74ABA5;}
-  :root[data-theme="light"]{--bg:#F1EEE7;--panel:#FAF8F3;--card:#FFF;--card2:#F5F2EA;--ink:#1B1F21;--soft:#4C534E;--faint:#767c77;--line:#E4DFD3;--accent:#38726D;}
+  :root[data-theme="dark"]{--bg:#15181B;--panel:#1D2226;--card:#1D2226;--card2:#15181B;--ink:#F3F1EC;--soft:#D8D4CC;--faint:#D8D4CC;--line:#2A3136;--accent:#6FA7A1;--deep:#4F8C87;--allow:#639779;--stepup:#B08B57;--restrict:#C67070;--deny:#C67070;}
+  :root[data-theme="light"]{--bg:#F3F1EC;--panel:#FFFFFF;--card:#FFFFFF;--card2:#F3F1EC;--ink:#15181B;--soft:#55606B;--faint:#55606B;--line:#DDD8D0;--accent:#3A6E6A;--deep:#2F5C58;--allow:#3F6B52;--stepup:#7A5B2E;--restrict:#8A3F3F;--deny:#8A3F3F;}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.5;-webkit-text-size-adjust:100%}
   .wrap{max-width:1180px;margin:0 auto;padding:clamp(1rem,3.5vw,2rem)}
   header{display:flex;align-items:center;gap:.7rem;border-bottom:1px solid var(--line);padding-bottom:1.1rem;margin-bottom:1.1rem;flex-wrap:wrap}
-  .glyph{width:28px;height:28px;border-radius:7px;background:linear-gradient(150deg,var(--accent),color-mix(in srgb,var(--accent) 60%,#000));position:relative;flex:none}
+  .glyph{width:28px;height:28px;border-radius:7px;background:linear-gradient(150deg,var(--accent),var(--deep));position:relative;flex:none}
   .glyph::before,.glyph::after{content:"";position:absolute;background:var(--bg)}
   .glyph::before{width:2px;height:58%;left:50%;top:21%;transform:translateX(-50%)}
   .glyph::after{height:2px;width:58%;top:50%;left:21%;transform:translateY(-50%)}
@@ -51,7 +56,7 @@
   .row .lbl{font-weight:600}
   .row .st{margin-left:auto;font-size:.62rem;font-weight:700;letter-spacing:.03em}
   .row.done .st{color:#15803d}
-  .row.blocked{opacity:.85}.row.blocked .st{color:#b45309}
+  .row.blocked{opacity:.85}.row.blocked .st{color:#92400e}
   .act{width:100%;border:none;border-radius:10px;padding:.75rem;font:inherit;font-weight:700;font-size:.84rem;color:#fff;background:var(--app);cursor:pointer;margin-top:.2rem}
   .act:disabled{background:#93a7bd;cursor:default}
   .act.secondary{background:#fff;color:var(--app);border:1px solid var(--app)}
@@ -89,8 +94,8 @@
   .note{font-size:.8rem;color:var(--soft);margin:0}
   .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1rem}
   .steps{display:flex;flex-direction:column;gap:.5rem}
-  .step{display:flex;gap:.6rem;align-items:flex-start;font-size:.82rem;opacity:.5;transition:.2s}
-  .step.on{opacity:1}
+  .step{display:flex;gap:.6rem;align-items:flex-start;font-size:.82rem;color:var(--soft);transition:.2s}
+  .step.on{color:var(--ink)}
   .step .dot{width:20px;height:20px;border-radius:99px;border:2px solid var(--line);flex:none;margin-top:.1rem;display:flex;align-items:center;justify-content:center;font-size:.6rem;font-family:var(--mono)}
   .step.on .dot{border-color:var(--accent);color:var(--accent)}
   .step.done .dot{background:var(--accent);border-color:var(--accent);color:var(--bg)}
@@ -108,7 +113,7 @@
 </style>
 </head>
 <body>
-<div style="max-width:70rem;margin:0 auto;padding:.75rem 1rem;background:#3b2f0b;color:#f5e6b8;border-bottom:1px solid #6b5a1f;font:14px/1.5 system-ui,sans-serif"><strong>Scope:</strong> this is a scripted demonstration driven by fixtures &mdash; no live evidence, no connector and no network. The step-up it turns on is <code>BASELINE_DRIFTED</code>, from the <code>security_baseline</code> family, which is <strong>deferred &mdash; proven in the repository, not shipping at Limited GA</strong>; custody and workflow-risk families shown alongside it are deferred too. What ships today is three signals: device compliance, how current that answer is, and whether the device can vouch for itself right now (see <a href="https://github.com/DanFashauer/SignalGrid-Review-Hub/blob/SignalGrid_Alpha/docs/POSITIONING.md" style="color:#ffd97a">POSITIONING.md</a>). Nothing here is a claim of current capability.</div>
+<div style="max-width:70rem;margin:0 auto;padding:.75rem 1rem;background:var(--card);color:var(--ink);border-bottom:1px solid var(--stepup);font:14px/1.5 system-ui,sans-serif"><strong>Scope:</strong> this is a scripted demonstration driven by fixtures &mdash; no live evidence, no connector and no network. The step-up it turns on is <code>BASELINE_DRIFTED</code>, from the <code>security_baseline</code> family, which is <strong>deferred &mdash; proven in the repository, not shipping at Limited GA</strong>; custody and workflow-risk families shown alongside it are deferred too. What ships today is three signals: device compliance, how current that answer is, and whether the device can vouch for itself right now (see <a href="https://github.com/DanFashauer/SignalGrid-Review-Hub/blob/SignalGrid_Alpha/docs/POSITIONING.md" style="color:var(--stepup)">POSITIONING.md</a>). Nothing here is a claim of current capability.</div>
 <div class="wrap">
   <header>
     <div class="glyph"></div>

@@ -50,6 +50,7 @@ export default function SignalsPage() {
           <button
             key={t.label}
             onClick={() => setTypeFilter(t.value)}
+            aria-pressed={typeFilter === t.value}
             className={`px-2.5 py-1 text-xs font-mono rounded border transition-colors ${
               typeFilter === t.value
                 ? "bg-primary text-primary-foreground border-primary"

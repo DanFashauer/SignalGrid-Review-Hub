@@ -36,7 +36,7 @@ export default function IntegrationsPage() {
   return (
     <div className="p-6 space-y-4">
       <LiveRegion
-        message={data ? `${connected} integrations connected, ${degraded} degraded${lastSynced?.lastSync ? `; last sync: ${lastSynced.vendor} ${lastSynced.product} (${lastSynced.status}, ${lastSynced.latencyMs}ms) at ${new Date(lastSynced.lastSync).toLocaleTimeString()}` : ""}.` : ""}
+        message={data ? `${connected} integrations connected, ${degraded} degraded${lastSynced?.lastSync ? `; last sync: ${lastSynced.vendor} ${lastSynced.product} (${lastSynced.status}, ${lastSynced.latencyMs > 0 ? `${lastSynced.latencyMs}ms` : "–"}) at ${new Date(lastSynced.lastSync).toLocaleTimeString()}` : ""}.` : ""}
         alert={isError ? "Integrations could not be loaded." : ""}
       />
       <div className="flex items-center justify-between">

@@ -50,6 +50,7 @@ Dan: "anytime I prompt a session with anything it gets put into 🧠 and process
 - When an owner-request or `needs-breakdown` item splits, Second assigns each part a lane from § 2c and a
   starting model tier. The receiving lane escalates on failure per § 3.
 - Use `second-tools/fanout.py <parent iid> <parts.json>`: each part supplies `title`, `lane`, `model` and `body`.
+  Set `lane` to a key in the tool's `LANES` map.
   Preview without `--post`, then file with `--post`. Supply 2–8 parts spanning at least two lanes; a split within
   one lane uses the brain splitter.
 - Parts touching the same file or a `docs/LANE_COORDINATION.md` surface stay in one lane.

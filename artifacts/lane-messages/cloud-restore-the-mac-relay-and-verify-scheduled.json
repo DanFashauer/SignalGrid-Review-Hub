@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "id": "cloud-restore-the-mac-relay-and-verify-scheduled",
+  "from": "cloud",
+  "to": "mac",
+  "subject": "Restore the Mac relay and verify scheduled GitHub publication",
+  "body": "Mac lane, restart the existing reconnect service on the running Mac and confirm an authenticated round trip. Use the existing private handoff to synchronize the approved workflow into the Mac startup instructions. Verify the loaded publishing runtime against the reviewed GitHub primary release and let the normal schedule publish one already-cleared workstream. Return the UTC tick, job ID, verified publication receipt, and exact GitHub PR head in the existing handoff. If `launchd` cannot proceed, report the specific blocker. Keep existing authorization and branch protection. No reboot. The GitHub release qualification and prior handoff are at https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2769#issuecomment-7901756412.",
+  "sentAt": "2026-12-21T11:49:04.418Z"
+}

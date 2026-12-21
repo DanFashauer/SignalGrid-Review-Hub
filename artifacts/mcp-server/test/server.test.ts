@@ -9,9 +9,36 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isWithinCollection, readBrunoRequest } from "../src/bruno-files.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { server, core, tokenForTenant, DEFAULT_TENANT } from "../src/index.ts";
+
+test("Bruno request path predicate preserves canonical containment", () => {
+  const root = resolve("ordinary-collection");
+  assert.equal(isWithinCollection(root, resolve(root, "v1", "decisions-list.bru")), true);
+  assert.equal(isWithinCollection(root, root), false);
+  assert.equal(isWithinCollection(root, resolve("ordinary-collection-peer", "request.bru")), false);
+});
+
+test("Bruno request reader serves the committed ordinary request", () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../api-collection");
+  assert.match(readBrunoRequest(root, "v1/decisions-list.bru"), /meta\s*\{/);
+});
+
+test("Bruno request reader preserves the request-file extension contract", () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../api-collection");
+  assert.throws(() => readBrunoRequest(root, "bruno.json"), /Only \.bru/);
+});
+
+test("Bruno request reader reports a benign missing file without filesystem paths", () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../api-collection");
+  assert.throws(() => readBrunoRequest(root, "v1/not-present.bru"), {
+    message: "Bruno request file is unavailable or changed during read — refused.",
+  });
+});
 
 const client = new Client({ name: "test-harness", version: "0.0.0" });
 const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

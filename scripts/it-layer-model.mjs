@@ -41,7 +41,7 @@
 // twenty-eight domains, recorded verbatim so a later edit is visibly an edit.
 
 /** Bumped when a classification changes. A serial number, not a semver. */
-export const IT_LAYER_MODEL_VERSION = 1;
+export const IT_LAYER_MODEL_VERSION = 2;
 
 /**
  * The seven layers, and the four domains each one owns.
@@ -277,6 +277,7 @@ export const REASON_CODE_LAYERS = [
   // fault on the dock plane (no accusation), so it routes with DOCK_OFFLINE.
   { code: "DOCK_EVIDENCE_UNREADABLE", layer: "it_operations", domain: "IT Monitoring & Maintenance", systemOfRecord: "SmartDock", evidenceType: "dock-family reading legibility", owner: "facilities_operations_owner" },
   { code: "BADGE_REMOVED", layer: "it_security_risk_management", domain: "Identity & Access Management", systemOfRecord: "badge reader case", evidenceType: "physical credential binding", owner: "facilities_operations_owner" },
+  { code: "BADGE_NOT_PRESENT", layer: "it_security_risk_management", domain: "Identity & Access Management", systemOfRecord: "badge reader case", evidenceType: "physical credential binding", owner: "facilities_operations_owner" },
   // Forced removal is a security INCIDENT, not a custody hiccup — different owner on
   // purpose. This is the one pair in the table where two neighbouring codes route to
   // different desks, and it is the clearest illustration of why the model is useful.

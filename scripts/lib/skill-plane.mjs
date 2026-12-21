@@ -52,6 +52,10 @@ export function splitSkillPlane(tracked, vendoredMd) {
   const firstParty = firstPartySkillDirsIn(vendoredMd);
   if (firstParty.length === 0) throw new Error(`${VENDORED_DOC}: the first-party carve-out table parsed to zero rows — refusing to decide what is vendored`);
   const fp = new Set(firstParty);
+  // A first-party declaration must name a tracked directory; an untracked one would otherwise be accepted silently.
+  const trackedSet = new Set(tracked);
+  const untracked = firstParty.filter((d) => !trackedSet.has(d));
+  if (untracked.length > 0) throw new Error(`${VENDORED_DOC}: first-party skill declaration(s) with no tracked directory under ${SKILLS_DIR}/: ${untracked.join(", ")}`);
   const vendored = tracked.filter((d) => !fp.has(d));
   return { firstParty: firstParty.sort(), vendored };
 }

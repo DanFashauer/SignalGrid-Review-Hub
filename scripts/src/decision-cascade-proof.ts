@@ -77,6 +77,9 @@ import {
   type ScopeHolder,
 } from "@workspace/signalgrid-core";
 
+import { readFileSync } from "node:fs";
+import { narrate, runBadgeTapStory, TRAIL_PATH, trailJson, type BadgeTapRun } from "./badge-tap-demo";
+
 const selfTestOnly = process.argv.includes("--self-test");
 
 let passed = 0;
@@ -417,7 +420,7 @@ for (const [label, overrides, verdict, reasonCode] of MATRIX) {
   check(`matrix: ${label} → ${verdict} (${reasonCode})`, row.verdict === verdict && row.reasonCode === reasonCode);
 }
 check(`matrix: every row is graded (${MATRIX.length} rows)`, MATRIX.length === 28);
-// The LIVE /v1 gate (SHARED_DEVICE_RULES_V1) carries the same step-up cells, and its
+// The LIVE /v1 gate (SHARED_DEVICE_RULES_V3) carries the same step-up cells, and its
 // seeded policy tests pin them — so deleting the live rows fails THIS proof too, not
 // only the core proof's cell-by-cell parity.
 const liveStrengthTests = core
@@ -460,10 +463,99 @@ check("hop 8 (Puck 6): dock.returned is a lifecycle event type beside dock.remov
 check("matrix: a lost presence radio never SUSPENDS a session with the puck seated",
   puckVerdict(situation({ presenceRadioLost: true })).verdict !== "restrict" &&
     puckVerdict(situation({ presenceRadioLost: true })).verdict !== "allow");
-// And `unknown` diverges from its siblings on purpose: badgeBinding/dockState pin
-// unknown to allow in seed.ts; this domain does not inherit that.
+// Unknown attach state independently raises assurance. Historical badge V1 and
+// dock silence stay quiet; active badge V3 also steps up on silence (DR-071).
 check("matrix: unknown is NOT treated as attached (the sibling rule is deliberately not inherited)",
   puckVerdict(situation({ attach: "unknown" })).verdict !== puckVerdict(situation({})).verdict);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE BADGE TAP — one tap, then a decision per action (#249, parent #244). Fixtures only.
+// ─────────────────────────────────────────────────────────────────────────────
+if (!selfTestOnly) console.log("THE BADGE TAP");
+const tapRun: BadgeTapRun = await runBadgeTapStory("tap");
+const tapDecisions = tapRun.steps[0]!.decisions;
+const OUTCOMES = new Set(["allow", "step_up", "restrict", "deny"]);
+check("badge tap: one badge-read step decides every workflow for the same identity and device at one instant",
+  tapRun.steps[0]!.id === "tap" && tapDecisions.length === 3 && new Set(tapDecisions.map((d) => d.workflowKey)).size === 3);
+check("badge tap: at least two workflows get DIFFERENT outcomes at the same instant",
+  new Set(tapDecisions.map((d) => d.outcome)).size >= 2);
+check("badge tap: every decision carries reason codes and an evidence snapshot id",
+  tapDecisions.every((d) => d.reasonCodes.length > 0 && /^evid_/.test(d.evidenceSnapshotId) && d.decisionId.length > 0));
+check("badge tap: outcomes are only allow / step_up / restrict / deny", tapDecisions.every((d) => OUTCOMES.has(d.outcome)));
+check("badge tap (control): the tap itself does allow the standard lookup, so the no-allow checks below are not vacuous",
+  tapDecisions.some((d) => d.outcome === "allow"));
+for (const variant of ["stale", "expired", "unreadable"] as const) {
+  const decisions = (await runBadgeTapStory(variant)).steps.flatMap((s) => s.decisions);
+  check(`badge tap (fail-closed): the ${variant} badge read gives no allow on any workflow`,
+    decisions.length === 3 && decisions.every((d) => d.outcome !== "allow"));
+}
+check("badge tap: two runs produce identical output",
+  JSON.stringify(await runBadgeTapStory("tap")) === JSON.stringify(tapRun) &&
+    narrate(await runBadgeTapStory("tap")).join("\n") === narrate(tapRun).join("\n"));
+const narration = narrate(tapRun).join("\n");
+check("badge tap: the narration says it runs on fixtures with no live badge system",
+  /fixtures/i.test(narration) && /No live badge system/.test(narration));
+const demoSource = readFileSync(new URL("./badge-tap-demo.ts", import.meta.url), "utf8");
+check("badge tap: the runner reads no wall clock and no random source",
+  !/Date\.now|new Date\(\s*\)|Math\.random/.test(demoSource));
+
+// ── The replayable decision trail (#251): committed, re-run, replayed, verified ──
+const trailRun = await runBadgeTapStory("tap");
+const freshTrail = trailJson(trailRun.trail);
+let committedTrail: string | null = null;
+try {
+  committedTrail = readFileSync(TRAIL_PATH, "utf8");
+} catch {
+  committedTrail = null;
+}
+check("trail: artifacts/badge-tap-demo/trail.json is committed", committedTrail !== null);
+check("trail: the committed trail matches a fresh run byte for byte", committedTrail === freshTrail);
+const edited = committedTrail === null ? null : JSON.parse(committedTrail) as { entries: Array<{ outcome: string }> };
+if (edited !== null) edited.entries[0]!.outcome = edited.entries[0]!.outcome === "allow" ? "deny" : "allow";
+check("trail (planted defect): an edited outcome in a copy of the trail is caught by the comparison",
+  edited !== null && trailJson(edited as never) !== freshTrail);
+check("trail: every recorded decision replays through simulateDecision to the same outcome",
+  trailRun.verification.replays.length === trailRun.trail.entries.length && trailRun.verification.replays.length > 0 &&
+    trailRun.verification.replays.every((r) => r.storedOutcome === r.replayedOutcome));
+check("trail: every evidence snapshot verifies", trailRun.verification.snapshots.every((x) => x.verified));
+check("trail: the audit chain verifies and is not truncated", trailRun.trail.audit.valid && !trailRun.trail.audit.truncated && trailRun.trail.audit.length > 0);
+const storyTimes = new Set(trailRun.steps.map((st) => st.at));
+check("trail: the only instants in it are story times — no wall clock",
+  (freshTrail.match(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g) ?? []).every((t) => storyTimes.has(t)));
+check("trail: it holds no credential or token", !/token|secret|password|sgk_/i.test(freshTrail));
+
+// ── The trust drop: removal (and the forced variant), incident, notices, verified restore (#250) ──
+for (const dropKind of ["removed", "forced"] as const) {
+  const run = await runBadgeTapStory("tap", { drop: dropKind });
+  const t = run.trustDrop;
+  const dropStep = run.steps.find((s) => s.id === "badge-removed")!;
+  check(`trust drop (${dropKind}): no workflow is allow once the badge is ${dropKind}`,
+    dropStep.decisions.length === 3 && dropStep.decisions.every((d) => d.outcome !== "allow"));
+  check(`trust drop (${dropKind}): the decisions name the policy's badge reason code`,
+    dropStep.decisions.every((d) => d.reasonCodes.includes(dropKind === "forced" ? "BADGE_FORCED_REMOVAL" : "BADGE_REMOVED")));
+  check(`trust drop (${dropKind}): the incident is correlated to the decision id and stays open`,
+    t !== null && t.incident.correlationId === t.decisionId && t.incident.open === true && t.incident.priority === "P1");
+  check(`trust drop (${dropKind}): the ticket request is REFUSED under the default env — nothing claims a ticket exists`,
+    t !== null && t.ticket.opened === false && t.ticket.reason.length > 0 &&
+      /NOT opened/.test(narrate(run).join("\n")) && !/ticket (?:opened|INC)/i.test(narrate(run).join("\n")));
+  check(`trust drop (${dropKind}): notices reach the holder, the next holder and the area lead, all still undelivered`,
+    t !== null && ["nurse-amara", "nurse-ben", "lead.ward-east"].every((p) => t.notices.some((n) => n.principalRef === p)) &&
+      t.notices.every((n) => n.delivery === "undelivered"));
+  check(`trust drop (${dropKind}): the resolution plan answers the dropped decision`, t !== null && t.plan.steps > 0);
+}
+const restoreRun = await runBadgeTapStory("tap");
+const restore = restoreRun.trustDrop!.restore;
+check("restore: a tap by a DIFFERENT credential does not clear the restriction",
+  restore[0]!.stepId === "other-tap" && restore[0]!.state === "unobserved" && restore[0]!.restrictionHolds === true &&
+    restore[0]!.observationCounted === false);
+check("restore: the same holder's fresh allow clears it, and only then",
+  restore[1]!.stepId === "retap" && restore[1]!.state === "cleared" && restore[1]!.restrictionHolds === false &&
+    restoreRun.steps.find((s) => s.id === "retap")!.decisions.find((d) => d.workflowKey === restoreRun.trustDrop!.workflowKey)!.outcome === "allow");
+const plantedRun = await runBadgeTapStory("tap", { plant: "no-restore-observation" });
+check("restore (planted defect): with the restore observation removed the restriction HOLDS at every step",
+  plantedRun.trustDrop!.restore.length === 2 && plantedRun.trustDrop!.restore.every((r) => r.state === "unobserved" && r.restrictionHolds));
+check("restore: the story reaches the join through verifyRemediation, not a re-implementation",
+  /verifyRemediation/.test(demoSource) && /restrictionHolds/.test(demoSource));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // THE CHAIN ITSELF — the record, and the gaps it has none of.

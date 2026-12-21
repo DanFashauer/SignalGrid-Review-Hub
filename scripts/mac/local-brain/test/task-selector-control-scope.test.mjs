@@ -12,3 +12,12 @@ test('ordinary in-scope task remains eligible',()=>{
  const t=task(scope+'/nested');
  assert.deepEqual(selectEligible([t],scope),[t]);
 });
+for(const [name,lone] of [['high','\uD800'],['low','\uDC00']])test('reject lone '+name+' surrogate in either scope',()=>{
+ const bad=scope+'/a'+lone+'b';
+ assert.throws(()=>selectEligible([],bad),TypeError);
+ assert.throws(()=>selectEligible([task(bad)],scope),TypeError);
+});
+test('well-formed surrogate pair in scope remains eligible',()=>{
+ const t=task(scope+'/\uD83D\uDE00');
+ assert.deepEqual(selectEligible([t],scope),[t]);
+});

@@ -23,6 +23,21 @@ const leader = (mark, afterMs, ignoreTerm) =>
   `${ignoreTerm ? "process.on('SIGTERM',()=>{});" : ""}`
   + `require("node:child_process").spawn(process.execPath,["-e",'setTimeout(()=>require("node:fs").writeFileSync(process.argv[1],"alive"),${afterMs});setInterval(()=>{},1000)',${JSON.stringify(mark)}],{stdio:"ignore"});`
   + "setInterval(()=>{},1000);";
+// #316: the same leader, but observable. It prints READY only after its SIGTERM handler (if any) is installed
+// AND its descendant has started, so a test signals a fixture that is set up instead of guessing a delay.
+// `startupDelayMs` stalls the leader before any setup, standing in for a slow host (the race #316 reproduced:
+// a fixed 300 ms wait signalled before the handler existed, so the group died and read "empty").
+const readyLeader = (mark, afterMs, ignoreTerm, startupDelayMs = 0) =>
+  `${startupDelayMs > 0 ? `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,${startupDelayMs});` : ""}`
+  + `${ignoreTerm ? "process.on('SIGTERM',()=>{});" : ""}`
+  + `const d=require("node:child_process").spawn(process.execPath,["-e",${JSON.stringify(`process.stdout.write("UP\\n");setTimeout(()=>require("node:fs").writeFileSync(process.argv[1],"alive"),${afterMs});setInterval(()=>{},1000)`)},${JSON.stringify(mark)}],{stdio:["ignore","pipe","ignore"]});`
+  + `d.stdout.once("data",()=>process.stdout.write("READY\\n"));`
+  + "setInterval(()=>{},1000);";
+// Wait (bounded) until an owned fixture prints READY; false if it never does.
+const untilReady = async (owned, ms = 10_000) => {
+  for (let t = 0; t < ms; t += 25) { if (/READY/.test(owned.output())) return true; await sleep(25); }
+  return /READY/.test(owned.output());
+};
 
 test("a hung supervised phase is cut at its deadline with its whole group closed", { timeout: 30_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "sg-bruno-"));
@@ -58,9 +73,9 @@ test("a server that ignores SIGTERM is escalated and its descendant cannot outli
   const dir = mkdtempSync(join(tmpdir(), "sg-bruno-"));
   try {
     const mark = join(dir, "server-survivor");
-    const owned = spawnOwned(process.execPath, ["-e", leader(mark, 2500, true)], process.env);
+    const owned = spawnOwned(process.execPath, ["-e", readyLeader(mark, 2500, true)], process.env);
     try {
-      await sleep(300);
+      assert.ok(await untilReady(owned), `fixture never became ready: ${owned.output()}`);
       const closed = await closeOwnedGroup(owned, { graceMs: 300 });
       assert.equal(closed.result, "escalated", closed.detail);
       assert.equal(groupState(owned.pgid, fsApi, process.platform), "empty");
@@ -72,14 +87,38 @@ test("a server that ignores SIGTERM is escalated and its descendant cannot outli
 
 test("control: the old cleanup (SIGTERM to the server handle only) leaves the group alive", { timeout: 30_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "sg-bruno-"));
-  const owned = spawnOwned(process.execPath, ["-e", leader(join(dir, "old-survivor"), 60_000, true)], process.env);
+  const owned = spawnOwned(process.execPath, ["-e", readyLeader(join(dir, "old-survivor"), 60_000, true)], process.env);
   try {
-    await sleep(300);
+    assert.ok(await untilReady(owned), `fixture never became ready: ${owned.output()}`);
     owned.child.kill("SIGTERM");
     await sleep(500);
     assert.equal(groupState(owned.pgid, fsApi, process.platform), "alive", "the handle-only SIGTERM was expected to leave the group alive");
   } finally {
     forceClose(owned.pgid);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// #316: a delayed fixture startup proves both behaviours. The old fixed 300 ms wait signals a leader that has
+// not installed its SIGTERM handler yet, so the TERM kills it and the group reads "empty" where the control
+// expects "alive" (the case-5 failure). Waiting for READY signals only a set-up fixture, so the group stays alive.
+test("delayed fixture startup: a fixed 300 ms wait signals too early; waiting for READY does not", { timeout: 30_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sg-bruno-"));
+  const early = spawnOwned(process.execPath, ["-e", readyLeader(join(dir, "early-survivor"), 60_000, true, 1200)], process.env);
+  const ready = spawnOwned(process.execPath, ["-e", readyLeader(join(dir, "ready-survivor"), 60_000, true, 1200)], process.env);
+  try {
+    await sleep(300);
+    assert.equal(/READY/.test(early.output()), false, "the delayed fixture was already ready at 300 ms");
+    early.child.kill("SIGTERM");
+    await sleep(500);
+    assert.equal(groupState(early.pgid, fsApi, process.platform), "empty", "old fixed wait: the TERM was expected to land before the handler");
+    assert.ok(await untilReady(ready), `fixture never became ready: ${ready.output()}`);
+    ready.child.kill("SIGTERM");
+    await sleep(500);
+    assert.equal(groupState(ready.pgid, fsApi, process.platform), "alive", "after READY the handle-only SIGTERM must leave the group alive");
+  } finally {
+    forceClose(early.pgid);
+    forceClose(ready.pgid);
     rmSync(dir, { recursive: true, force: true });
   }
 });

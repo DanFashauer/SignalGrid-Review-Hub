@@ -1,6 +1,9 @@
 import React, { useState } from "react";
 import { useListDecisions } from "@workspace/api-client-react";
 import { outcomeTone } from "../lib/outcome-tone";
+import { formatClockTime } from "../lib/clock-time";
+import { formatCount } from "../lib/count";
+import { formatLatency } from "../lib/latency";
 import { LiveRegion } from "@/components/LiveRegion";
 
 const OUTCOMES = ["all", "allow", "step-up", "restrict", "deny"] as const;
@@ -97,14 +100,14 @@ export default function DecisionsPage() {
               <span className="text-foreground/80 truncate pr-2">{d.identityId}</span>
               <span className="text-muted-foreground truncate pr-2">{d.deviceId}</span>
               <span className="text-muted-foreground truncate pr-2">{d.workflowId}</span>
-              <span className="text-right text-muted-foreground">{d.latencyMs}ms</span>
-              <span className="text-right text-muted-foreground">{new Date(d.evaluatedAt).toLocaleTimeString()}</span>
+              <span className="text-right text-muted-foreground">{formatLatency(d.latencyMs)}ms</span>
+              <span className="text-right text-muted-foreground">{formatClockTime(d.evaluatedAt)}</span>
             </div>
           ))}
         </div>
       </div>
       <div className="text-xs font-mono text-muted-foreground">
-        {data ? `${data.total.toLocaleString()} total decisions · ${data.decisions.length} shown` : "– total decisions · – shown"}
+        {data ? `${formatCount(data.total)} total decisions · ${data.decisions.length} shown` : "– total decisions · – shown"}
       </div>
     </div>
   );

@@ -17,14 +17,75 @@
 // line from a fake-fetch case, and calling that step unverified would be a false entry in
 // the block whose job is to be trusted.
 //
-// Returns { verdict: "ok" | "skipped-env" | "unverified" | "reported" | "failed", line? }.
-// `line` is the matching output line (trimmed) for `unverified` and `reported`.
+// A fourth way, closed here (GitLab #132, from GitHub #2393): a `--self-test` step that exits 0
+// WITHOUT printing its pass line (a module that skips its own body, a swallowed crash, an ignored
+// flag). Every `--self-test` step now carries an `expect`: a regex the output must contain,
+// defaulting to SELF_TEST_EXPECT, overridable per script. No match => `failed`.
+//
+// Returns { verdict: "ok" | "skipped-env" | "unverified" | "reported" | "failed", line?, reason? }.
+// `line` is the matching output line (trimmed) for `unverified` and `reported`;
+// `reason` is "missing-expect" when a step exited 0 without the output it must print.
 
 const UNREAD = /^[ \t]*REPORTED — could not read/;
 
-export function classifyStep({ status, combined, selfSkipsWithout, envSet, surface }) {
+// The pass line a self-test prints. Self-tests are not uniform ("self-test passed (N/N)", "PASS  self-test",
+// "N/N passed", "OK: N/N self-test cases ..."), so this is the union of those shapes. It is deliberately a
+// pass-SHAPED line, not any mention of "self-test": a banner or usage string that only names it does not count.
+export const SELF_TEST_EXPECT =
+  /self-?test[^\n]*(?:pass|green|\bok\b|✓|\d+\/\d+)|(?:pass|green|✓)[^\n]*self-?test|\d+\/\d+ (?:[\w-]+ )*(?:passed|self-?test)|PASS\s+\d+\/\d+|self-?test:\s*\d+\/\d+/i;
+
+// Per-script overrides, for a self-test whose pass line has another shape (script path -> RegExp).
+// Add a row here; never loosen the default. Each row was measured against the script's real output (#132,
+// 2026-12-06: these three were the only misses among the 157 `--self-test` steps then in preflight).
+export const SELF_TEST_EXPECT_OVERRIDES = new Map([
+  // Delegates to `node --test`; at least one test must pass (a run of zero tests prints "ℹ pass 0").
+  // Spec reporter ("ℹ", Node 24 default) or TAP ("#", older Node or NODE_TEST_REPORTER=tap).
+  ["scripts/check-gitlab-review-context.mjs", /^(?:#|ℹ) pass [1-9]\d*$/m],
+  ["scripts/check-build-tick-host-gate.mjs", /^build-tick host gate passed: /m],
+  ["scripts/check-keep-awake-installer.mjs", /^keep-awake installer check passed: /m],
+]);
+
+/** The regex a finished step's output must contain, or null when the step declares none.
+ *  `cmd` is the argv ([bin, script, ...args]); an explicit `declared` regex wins. A `--self-test`
+ *  command always has one, so adopting it is not opt-in. */
+export function expectFor(cmd, declared) {
+  if (declared instanceof RegExp) return declared;
+  if (!Array.isArray(cmd) || !cmd.includes("--self-test")) return null;
+  const script = cmd.find((a, i) => i > 0 && /\.(?:mjs|sh|py)$/.test(a));
+  return (script && SELF_TEST_EXPECT_OVERRIDES.get(script)) || SELF_TEST_EXPECT;
+}
+
+// GitLab #186. pnpm-workspace.yaml strips the web-build native binaries for every triple but linux-x64 (and, by owner
+// exception, darwin-arm64), so on linux-arm64 a self-test that needs one cannot run. Such a step is SKIPPED with its
+// reason by run-preflight-self-tests.mjs, never counted as a pass. Script path -> the native package prefix it needs
+// (as platform-native-build.mjs names its blockers) and why. Each row was found by running every `--self-test` step
+// with the linux-x64 natives hidden and the tsx cache off (2026-12-11): this was the only step that failed.
+export const SELF_TEST_NATIVE_NEEDS = new Map([
+  ["scripts/check-reason-codes.mjs", {
+    blocker: "@esbuild/",
+    why: "its self-test runs scripts/src/dump-reason-truth.ts through the workspace tsx (gen-reason-codes.mjs runTruthDump), and tsx transforms with esbuild's native binary",
+  }],
+]);
+
+/** Why this `--self-test` step cannot run here, or null when it can. `exclusion` is what
+ *  platform-native-build.mjs nativeBuildExclusion() returns; the runner passes the real one and tests inject one,
+ *  so the arm64 case is exercised on any host. Only a blocker of the family the step needs buys a skip: no
+ *  exclusion, or an exclusion of another family, returns null and the step runs. */
+export function nativeSkipReason(cmd, exclusion, needs = SELF_TEST_NATIVE_NEEDS) {
+  if (!Array.isArray(cmd) || !cmd.includes("--self-test") || !exclusion?.excluded || !Array.isArray(exclusion.packages)) return null;
+  const script = cmd.find((a, i) => i > 0 && /\.(?:mjs|sh|py)$/.test(a));
+  const need = script && needs.get(script);
+  if (!need) return null;
+  const blocked = exclusion.packages.filter((p) => typeof p === "string" && p.startsWith(need.blocker));
+  if (!blocked.length) return null;
+  return `native web build unavailable on ${exclusion.target}: pnpm-workspace.yaml strips ${blocked.join(", ")} and it is not installed; ${need.why}`;
+}
+
+export function classifyStep({ status, combined, selfSkipsWithout, envSet, surface, expect }) {
   if (status !== 0) return { verdict: "failed" };
   if (selfSkipsWithout && !envSet) return { verdict: /\bSKIPPED\b/.test(combined) ? "skipped-env" : "failed" };
+  // search(), not test(): an expect with the g/y flag would carry lastIndex between calls.
+  if (expect && combined.search(expect) === -1) return { verdict: "failed", reason: "missing-expect" };
   if (!surface) return { verdict: "ok" };
   const lines = combined.split("\n");
   const unread = lines.find((l) => UNREAD.test(l));

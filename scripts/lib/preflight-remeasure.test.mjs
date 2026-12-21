@@ -117,8 +117,11 @@ function sliceFixture(codes, verify) {
     mkdirSync(join(own, "scripts/lib"), { recursive: true });
     mkdirSync(join(own, ".github/workflows"), { recursive: true });
     mkdirSync(join(own, "records"));
+    // ci-jobs.mjs reads the repo's .gitlab-ci.yml (not .github/workflows) beside itself; copy the real one.
+    writeFileSync(join(own, ".gitlab-ci.yml"), readFileSync(join(repo, ".gitlab-ci.yml")));
     writeFileSync(join(own, "package.json"), '{"type":"module"}\n');
-    for (const file of ["preflight-slice.mjs", "preflight-remeasure.mjs", "preflight-verdict.mjs", "ci-jobs.mjs", "platform-native-build.mjs", "e2e-ports.mjs", "is-main.mjs", "cloud-qualification-lease.mjs"]) {
+    for (const file of ["preflight-slice.mjs", "preflight-remeasure.mjs", "preflight-verdict.mjs", "ci-jobs.mjs",
+      "platform-native-build.mjs", "e2e-ports.mjs", "is-main.mjs", "cloud-qualification-lease.mjs", "clock-gate-scope.mjs"]) {
       writeFileSync(join(own, "scripts/lib", file), readFileSync(join(repo, "scripts/lib", file)));
     }
     // The cloud-qualification lease preflight admits before its first step resolves its helper and guardian

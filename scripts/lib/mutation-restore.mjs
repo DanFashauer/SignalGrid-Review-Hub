@@ -23,18 +23,24 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { constants as osConstants, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /** Every catchable signal whose default action terminates the process. SIGKILL and SIGSTOP cannot be
  *  handled (the journal covers them); SIGUSR1 is node's inspector switch and is left alone; the
  *  synchronous fault signals (SEGV, BUS, ILL, FPE) cannot be resumed from. */
 export const TERMINATING_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGUSR2", "SIGALRM", "SIGVTALRM", "SIGPROF", "SIGXCPU", "SIGXFSZ", "SIGPWR", "SIGIO", "SIGPOLL", "SIGSTKFLT"];
 
+/** Is a `relative(root, path)` result inside (or equal to) the repo? Decided by real path components: only a FIRST component that is
+ *  exactly the parent marker leaves it, so a child directory named "..cache" is still inside. */
+function relInsideRepo(rel) {
+  return rel === "" || (rel.split(sep)[0] !== ".." && !isAbsolute(rel));
+}
+
 /** The private journal directory: under the OS temp dir, mode 0700, owned by this user, never a symlink,
  *  never inside the repo (a journal in the tree would itself be a mutation the sweep makes). */
 export function privateJournalDir(root, base = tmpdir()) {
   const baseRel = relative(realpathSync(root), realpathSync(base));
-  if (baseRel === "" || (!baseRel.startsWith("..") && !isAbsolute(baseRel))) throw new Error(`journal base ${base} is inside the repo ${root}; set TMPDIR outside it`); // before anything is created
+  if (relInsideRepo(baseRel)) throw new Error(`journal base ${base} is inside the repo ${root}; set TMPDIR outside it`); // before anything is created
   const dir = join(base, `signalgrid-mutation-guard-${process.getuid?.() ?? "u"}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const st = lstatSync(dir);
@@ -43,7 +49,7 @@ export function privateJournalDir(root, base = tmpdir()) {
   if ((st.mode & 0o077) !== 0) chmodSync(dir, 0o700);
   const real = realpathSync(dir);
   const rel = relative(realpathSync(root), real);
-  if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) throw new Error(`journal directory ${real} is inside the repo ${root}; set TMPDIR outside it`);
+  if (relInsideRepo(rel)) throw new Error(`journal directory ${real} is inside the repo ${root}; set TMPDIR outside it`);
   return real;
 }
 

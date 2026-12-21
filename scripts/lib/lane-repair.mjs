@@ -10,6 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainModule } from './is-main.mjs';
 import { checkTickOwner, deliveryRecordDirectory, resumeArchivals, setAsideRefusedAttempt } from './lane-attempt-store.mjs';
+import { GITLAB } from './forge.mjs';
 
 const MAX_RECORD = 1024 * 1024;
 const MAX_TOTAL = 16 * MAX_RECORD;
@@ -119,10 +120,15 @@ function pushSourceProof(root, producer, prefix, files) {
         !/^lane\/(mac|cloud)-mail-[0-9]{8}-[0-9]{6}Z-[a-f0-9]{12}$/.test(r.target ?? '') ||
         !Array.isArray(r.blobs) || !r.blobs.length || r.blobs.length > 512 || r.blobs.some(x =>
           !x || typeof x.path !== 'string' || x.path.includes('..') || x.path.startsWith('/') || !OID.test(x.oid ?? ''))) return false;
+    const options = [];
+    if (r.forge === 'gitlab') {
+      if (r.repository !== GITLAB.path || typeof r.title !== 'string' || !r.title || r.title.length > 120 || /[\x00-\x1f\x7f]/.test(r.title)) return false;
+      options.push('-o', 'merge_request.create', '-o', 'merge_request.target=' + GITLAB.base, '-o', 'merge_request.title=' + r.title);
+    } else if (r.forge !== undefined) return false;
     if (p.version !== 1 || p.kind !== 'original-lane-push-terminal' || b.kind !== p.kind + '-raw' ||
         p.receipt_sha256 !== sha(receiptRaw) || p.raw_capture_sha256 !== sha(rawRaw) || p.utf8_valid !== true ||
         !Number.isInteger(p.status) || p.status < 0 || p.status > 255 || p.signal !== null || p.error !== null ||
-        JSON.stringify(p.command) !== JSON.stringify(['git', 'push', 'origin', 'HEAD:refs/heads/' + r.target])) return false;
+        JSON.stringify(p.command) !== JSON.stringify(['git', 'push', ...options, 'origin', 'HEAD:refs/heads/' + r.target])) return false;
     for (const key of ['version', 'receipt_sha256', 'repository', 'base', 'head', 'target', 'producer_head',
       'producer_source_sha256', 'command', 'status', 'signal', 'error', 'stdout_sha256', 'stderr_sha256']) {
       if (JSON.stringify(p[key]) !== JSON.stringify(b[key])) return false;
@@ -235,6 +241,19 @@ function requestRecord(root, path, store) {
   if (!sameRequest(value, current)) throw Error('original bound evidence changed; preserved request stays held');
   return { raw, value };
 }
+function repairLocation(request) {
+  if (request.provenance !== 'SOURCE_BOUND') return undefined;
+  const expected = request.evidence.find(row => row.suffix === '.submission.json');
+  if (!expected) throw Error('original receipt evidence is incomplete');
+  const raw = readOwned(request.original_attempt.prefix + '.submission.json');
+  if (raw.length !== expected.bytes || sha(raw) !== expected.sha256) throw Error('original receipt evidence changed');
+  const r = parseOwned(raw);
+  // An inspection link grants no landing/retry authority and asserts no ref exists.
+  if (r.forge === 'gitlab' && r.repository === GITLAB.path && /^lane\/(mac|cloud)-mail-[0-9]{8}-[0-9]{6}Z-[a-f0-9]{12}$/.test(r.target ?? '')) {
+    return GITLAB.web + '/-/tree/' + encodeURIComponent(r.target);
+  }
+  return undefined;
+}
 function activeOwner(root, token, shellPid, store, prior = null) {
   const owner = checkTickOwner(root, token, shellPid), st = lstatSync(store.directory);
   // owner.store is a STORED record (tick guard/slot); macOS can renumber st_dev across a reboot while the
@@ -304,6 +323,7 @@ function publishPrepared(root, prepared, token, shellPid, store) {
   };
   const op = {
     op: 'raise', id: request.id, who: 'cloud lane', domain: 'lane',
+    where: repairLocation(request),
     doing: 'protected lane delivery source inspection',
     blocked: 'Original ' + request.producer + ' delivery remains unverified. Private evidence reference ' + request.original_attempt.intent_sha256 + '.',
     need: 'Cloud lane: inspect the current source, protected PR checks and findings. Preserve the original attempt as readback-only; this separate uncertainty notice grants no execution, landing or retry authority.',

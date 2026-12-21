@@ -33,3 +33,27 @@ test('positive controls: closed templates and ordinary code keep their exact out
   assert.equal(codeOnly('let x = 1 + y; // note'), 'let x = 1 + y;        ');
   assert.equal(codeOnly('s = "ab"; r = /q/g;'), 's = "  "; r =    g;');
 });
+
+// A backslash followed by CRLF inside a quoted string is ONE escaped line continuation, as backslash + LF is: the string
+// goes on to the next line and the real code after the closing quote stays code. An unescaped CRLF still ends the string.
+for (const q of ['"', "'"]) {
+  const crlf = `const a = ${q}x\\\r\nimport(1)${q}; b`;
+  const lf = `const a = ${q}x\\\nimport(1)${q}; b`;
+  test(`backslash + CRLF continues the ${q} string and keeps code after the closing quote`, () => {
+    assert.equal(codeOnly(crlf), `const a = ${q}   \n${' '.repeat(9)}${q}; b`);
+    assert.equal(codeOnly(crlf).slice(-4), `${q}; b`);
+    assert.equal(codeOnly(crlf, true), crlf);
+    assert.equal(codeOnly(crlf).length, crlf.length);
+    assert.equal(codeOnly(crlf, true).length, crlf.length);
+  });
+  test(`the LF form of the ${q} continuation is unchanged`, () => {
+    assert.equal(codeOnly(lf).slice(-4), `${q}; b`);
+    assert.equal(codeOnly(lf, true), lf);
+    assert.equal(codeOnly(lf).length, lf.length);
+  });
+  test(`an unescaped CRLF inside a ${q} string still ends the string at the line break`, () => {
+    const bare = `a = ${q}x\r\nimport(1); b`;
+    assert.equal(codeOnly(bare).length, bare.length);
+    assert.match(codeOnly(bare), /import\(1\); b$/);
+  });
+}

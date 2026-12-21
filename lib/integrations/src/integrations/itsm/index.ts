@@ -14,3 +14,5 @@ export * from "./change-draft";
 // already depends on this one through posture-composition (a cycle pnpm links
 // into node_modules as an infinite symlink loop; #819's Mac run found it as
 // ENAMETOOLONG). Import it from there.
+export { serviceNowIncidentBody } from "./servicenow";
+export * from "./decision-record";

@@ -36,7 +36,8 @@ function isInScope(paths, scope) {
     const normalized = path.replace(/\/+/g, '/');
     const parts = normalized.split('/');
     const scopeParts = scope.split('/');
-    if (parts.length < scopeParts.length) return false;
+    // A path equal to the scope directory itself names no file inside it: it needs at least one more segment.
+    if (parts.length <= scopeParts.length) return false;
     for (let i = 0; i < scopeParts.length; i++) {
       if (parts[i] !== scopeParts[i]) return false;
     }

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scratchGit } from "../../../lib/scratch-git.mjs";
-import { admitIssue, parseScope, reachViaChecker } from "../admission-check.mjs";
+import { admitIssue, parseScope, reachViaChecker, supersedesFromLabels } from "../admission-check.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, "..", "admission-check.mjs");
@@ -39,7 +39,7 @@ git(root, "commit", "-q", "--allow-empty", "-m", "Merged under DR-037: checks gr
 const BASE = git(root, "rev-parse", "HEAD");
 
 // Stand-in for the checker's answer: the persistent suite directory reaches, nothing else does.
-const reach = (_repo, paths) => Object.fromEntries(paths.map((p) => [p, p.startsWith("scripts/mac/local-brain/test/") ? "shared runner --suite directory" : null]));
+const reach = (_repo, paths) => Object.fromEntries(paths.map((p) => [p, p.startsWith("scripts/mac/local-brain/test/") ? "shared runner --suite directory" : /^artifacts\/signalgrid-(app|mobile-pwa|desktop)\/src\/.*\.test\.ts$/.test(p) ? "package test glob" : null]));
 const git0 = (repo, args) => { const r = scratchGit(repo, args); return { ok: r.status === 0, out: r.stdout ?? "", status: r.status }; };
 const run = (issue, extra = {}) => admitIssue({ issue, base: BASE, repo: root, reach, ...extra });
 const ids = (r) => r.rules.map((x) => `${x.id}:${x.level}`);
@@ -70,6 +70,45 @@ test("#2564 refuses as already done (R3): its superseded #2120 fix is on mainlin
   const r = run(fixture(2564));
   assert.equal(r.verdict, "refuse");
   assert.ok(r.rules.some((x) => x.id === "R3" && x.level === "refuse" && x.evidence.issue === 2120));
+});
+// #597: after c169 a re-filed issue keeps only the original task text, and the link to the original moves to a
+// `brain:supersedes-<N>` label. R3 must read the label as well as the legacy first line, on the same base.
+const refiled = (labels, body = fixture(2564).body.split("\n").slice(1).join("\n").trimStart()) => ({ ...fixture(2564), number: 9597, body, labels });
+const r3For = (r, n) => r.rules.filter((x) => x.id === "R3" && x.level === "refuse" && x.evidence.issue === n);
+test("#597 label only: a brain:supersedes-N label with no body prefix refuses as already done (R3)", () => {
+  assert.equal(parseScope(refiled([]).body).supersedes.length, 0, "the body carries no Supersedes line");
+  // Control: the same re-filed body with no link at all admits, so the refusal below comes from the label.
+  assert.equal(run(refiled([{ name: "brain:ready" }])).verdict, "admit");
+  for (const labels of [[{ name: "brain:ready" }, { name: "brain:supersedes-2120" }], ["brain:ready", "brain:supersedes-2120"]]) {
+    const r = run(refiled(labels));
+    assert.equal(r.verdict, "refuse", JSON.stringify(labels));
+    assert.equal(r3For(r, 2120).length, 1, JSON.stringify(r.rules));
+    assert.match(r3For(r, 2120)[0].reason, /^already done: commit [0-9a-f]{12} cites #2120 as a fix$/);
+  }
+});
+test("#597 legacy: the first-line Supersedes #N form, with no label, refuses exactly as before", () => {
+  const r = run(fixture(2564));
+  assert.equal(r.verdict, "refuse");
+  assert.equal(r3For(r, 2120).length, 1);
+  assert.deepEqual(supersedesFromLabels(fixture(2564).labels), []);
+});
+test("#597 malformed: a label that is not exactly brain:supersedes-<digits> is ignored", () => {
+  const bad = ["brain:supersedes-2120x", "brain:supersedes-#2120", "brain:supersedes:2120", "brain:supersedes 2120", "Brain:supersedes-2120",
+    "brain:Supersedes-2120", " brain:supersedes-2120", "brain:supersedes-2120 ", "brain:supersedes-", "brain:supersedes-0", "supersedes-2120",
+    "brain:supersedes-2120-2", "x-brain:supersedes-2120", "brain:supersedes-２１２０"];
+  assert.deepEqual(supersedesFromLabels(bad), []);
+  assert.deepEqual(supersedesFromLabels(bad.map((name) => ({ name }))), []);
+  for (const junk of [undefined, null, "brain:supersedes-2120", {}, [null, 7, { name: 2120 }, { title: "brain:supersedes-2120" }]]) assert.deepEqual(supersedesFromLabels(junk), []);
+  const r = run(refiled(bad));
+  assert.equal(r.verdict, "admit", JSON.stringify(r.rules));
+  assert.deepEqual(r.rules, []);
+});
+test("#597 duplicate representations: label and legacy line for the same issue are checked once", () => {
+  assert.deepEqual(supersedesFromLabels(["brain:supersedes-2120", { name: "brain:supersedes-2120" }, "brain:supersedes-553"]), [2120, 553]);
+  const r = run({ ...fixture(2564), labels: [...fixture(2564).labels, "brain:supersedes-2120", { name: "brain:supersedes-2120" }] });
+  assert.equal(r.verdict, "refuse");
+  assert.equal(r3For(r, 2120).length, 1, JSON.stringify(r.rules));
+  assert.deepEqual(r.rules.filter((x) => x.id === "R3").map((x) => x.evidence.issue), [2120]);
 });
 test("#2544 and #2547 admit, even though mainline mentions them in 'hold open (RELEASE #N)' lines", () => {
   for (const n of [2544, 2547]) {
@@ -155,6 +194,13 @@ test("the reachability answer is the checker's own: tests/ is unreached, the scr
   assert.equal(got["scripts/lib/zz-admission-probe.test.mjs"], "shared runner --suite directory");
   assert.equal(got["tests/zz-admission-probe.test.mjs"], null);
   assert.equal(got["scripts/mac/local-brain/test/zz-admission-probe.test.mjs"], "shared runner --suite directory");
+});
+test("the checker reaches a planned new test under each app package's src glob and refuses one outside it", () => {
+  const repoRoot = join(HERE, "..", "..", "..", "..");
+  const got = reachViaChecker(repoRoot, ["artifacts/signalgrid-app/src/lib/zz-p.test.ts", "artifacts/signalgrid-mobile-pwa/src/lib/zz-p.test.ts", "artifacts/signalgrid-desktop/src/lib/zz-p.test.ts", "artifacts/signalgrid-app/test/zz-p.test.ts"]);
+  assert.ok(got);
+  for (const p of ["app", "mobile-pwa", "desktop"]) assert.match(got[`artifacts/signalgrid-${p}/src/lib/zz-p.test.ts`], /^package test glob/);
+  assert.equal(got["artifacts/signalgrid-app/test/zz-p.test.ts"], null);
 });
 
 const cli = (args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
@@ -257,4 +303,67 @@ test("the issue-reference pattern is portable POSIX ERE and still means '#N as a
     assert.equal(grep.status, 0);
     assert.equal(grep.stdout.trim().split("\n").length, 1);
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// The task shape in use now lists its files under a "## Declared paths" heading and has no "Change only ..."
+// sentence. It used to parse as "unparseable scope" (R1), so the unreachable-new-test rule (R2) never ran for it.
+test("a Declared-paths issue parses: the listed files are the write set and a new test path is a planned test", () => {
+  const s = parseScope(fixture(114).body);
+  assert.deepEqual(s.writeSet.sort(), ["artifacts/signalgrid-app/src/lib/route-owner.test.ts", "artifacts/signalgrid-app/src/lib/route-owner.ts"]);
+  assert.deepEqual(s.plannedTests, ["artifacts/signalgrid-app/src/lib/route-owner.test.ts"], "the package-relative `node --test src/lib/...` path is the same file and is not a second test");
+});
+test("the Declared-paths list ends at the next heading", () => {
+  const s = parseScope("## Declared paths\n\n- `scripts/a.mjs`\n- `scripts/a.test.mjs`\n\n## Acceptance criteria\n\n- `scripts/other.mjs` is mentioned here and is not declared.\n- Pass `node --test scripts/a.test.mjs`.\n");
+  assert.deepEqual(s.writeSet.sort(), ["scripts/a.mjs", "scripts/a.test.mjs"]);
+});
+test("#114's shape admits: the app package runs a src glob, so its new test needs no package.json edit", () => {
+  const r = run(fixture(114));
+  assert.equal(r.verdict, "admit");
+  assert.deepEqual(ids(r), []);
+});
+test("#107's shape admits: the mobile package runs a src glob too", () => {
+  const r = run(fixture(107));
+  assert.equal(r.verdict, "admit");
+  assert.deepEqual(ids(r), []);
+});
+test("a planned new test OUTSIDE a package's src glob still refuses (R2)", () => {
+  const issue = fixture(114);
+  const moved = { ...issue, body: issue.body.split("artifacts/signalgrid-app/src/lib/route-owner.test.ts").join("artifacts/signalgrid-app/test/zz-new.test.ts") };
+  assert.notEqual(moved.body, issue.body);
+  const r = run(moved);
+  assert.equal(r.verdict, "refuse");
+  assert.equal(r.rules[0].id, "R2");
+});
+test("a Declared-paths task that only edits a test that already exists needs no registrar and admits", () => {
+  const body = "## Requested change\n\nTighten the layout test.\n\n## Declared paths\n\n- `artifacts/signalgrid-app/src/lib/facilityGraphLayout.ts`\n- `artifacts/signalgrid-app/src/lib/facilityGraphLayout.test.ts`\n\nBoth files exist today.\n\n## Acceptance criteria\n\n- Pass `node --test src/lib/facilityGraphLayout.test.ts` from `artifacts/signalgrid-app`.\n";
+  const r = run({ number: 9001, title: "edit an existing test", state: "open", labels: [], body });
+  assert.equal(r.verdict, "admit");
+});
+
+// #162: reachability is read from the tree at the base being decided, not the working tree. A stub
+// check-test-execution.mjs answers --reach-json from reach.json, which says "unreached" at the base
+// commit and "reached" in the working tree.
+test("#162: reachViaChecker answers from the base commit, not the working tree", () => {
+  const repo = mkdtempSync(join(tmpdir(), "admission-162-"));
+  try {
+    git(repo, "init", "-q");
+    put(repo, "scripts/check-test-execution.mjs",
+      'import { readFileSync } from "node:fs";\nconst want = process.argv.slice(process.argv.indexOf("--reach-json") + 1);\nconst r = JSON.parse(readFileSync("reach.json", "utf8"));\nconsole.log(JSON.stringify(Object.fromEntries(want.map((p) => [p, r[p] ?? null]))));\n');
+    put(repo, "reach.json", JSON.stringify({ "scripts/x.test.mjs": null }));
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "base: x.test.mjs unreached");
+    const base = git(repo, "rev-parse", "HEAD");
+    put(repo, "reach.json", JSON.stringify({ "scripts/x.test.mjs": "preflight suite" })); // working tree only
+    assert.deepEqual(reachViaChecker(repo, ["scripts/x.test.mjs"]), { "scripts/x.test.mjs": "preflight suite" });
+    assert.deepEqual(reachViaChecker(repo, ["scripts/x.test.mjs"], base), { "scripts/x.test.mjs": null });
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("#162: admitIssue asks for reachability at its base", () => {
+  const seen = [];
+  admitIssue({ issue: fixture(2544), base: BASE, repo: root, reach: (r, paths, b) => { seen.push(b); return Object.fromEntries(paths.map((p) => [p, "x"])); } });
+  assert.ok(seen.length > 0, "issue 2544 plans a new test, so reachability must be asked");
+  assert.ok(seen.every((b) => b === BASE), JSON.stringify(seen));
 });

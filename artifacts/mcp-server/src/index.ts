@@ -18,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { readBrunoRequest } from "./bruno-files";
 import { DEMO_CLOCK_ISO, SignalGridCore } from "@workspace/signalgrid-core";
 import { listScenarios, runRoomEntry, tenantForScenario } from "@workspace/room-sim";
 import { scanSignals, signalCatalog } from "@workspace/signal-radar";
@@ -841,7 +842,7 @@ function listBrunoCollection(): {
       // A request's display name lives in its `meta { name: … }` block; the
       // filename is reported alongside so a missing meta block reads as null,
       // never as a guessed name.
-      const text = readFileSync(resolve(abs, e.name), "utf8");
+      const text = readBrunoRequest(BRUNO_ROOT, rel ? `${rel}/${e.name}` : e.name);
       const meta = text.match(/meta\s*\{([\s\S]*?)\}/);
       const name = meta?.[1]?.match(/^\s*name:\s*(.+?)\s*$/m)?.[1] ?? null;
       requests.push({ file: rel ? `${rel}/${e.name}` : e.name, name });
@@ -894,14 +895,7 @@ server.registerTool(
       // directory; a relative path that resolves outside it would turn this
       // tool into an arbitrary-file reader, so the resolved path is checked
       // against the collection root before any read happens.
-      const target = resolve(BRUNO_ROOT, path);
-      if (target !== BRUNO_ROOT && !target.startsWith(BRUNO_ROOT + "/")) {
-        return asError(`Path "${path}" resolves outside artifacts/api-collection — refused.`);
-      }
-      if (!target.endsWith(".bru")) {
-        return asError("Only .bru request files are served by this tool.");
-      }
-      return asText({ path, content: readFileSync(target, "utf8") });
+      return asText({ path, content: readBrunoRequest(BRUNO_ROOT, path) });
     } catch (err) {
       return asError(err instanceof Error ? err.message : "request read failed");
     }

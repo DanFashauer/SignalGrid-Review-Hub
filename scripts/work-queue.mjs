@@ -2,7 +2,8 @@
 // work-queue.mjs — ONE queue every lane claims from, so no two lanes build the same task.
 //
 //   node scripts/work-queue.mjs list [--json]
-//   node scripts/work-queue.mjs cloud-intake --snapshot <open-issues.json>   (read only)
+//   node scripts/work-queue.mjs cloud-intake --snapshot <open-issues.json>   (read only; handoffs from mainline only, #2735)
+//   node scripts/work-queue.mjs gitlab-intake --project-id N --project-url <url> --snapshot <issues.json>
 //   node scripts/work-queue.mjs claim  --lane <lane> [--task <id>] [--model <m>] [--lease-min N]
 //                                      → prints {task, token}; keep the token, it is the holder's proof
 //   node scripts/work-queue.mjs move   --lane <lane> --token <t> --task <id> --state <s> [--pr N --head <sha>]
@@ -63,14 +64,26 @@
 // PR number and head sha. Nothing from the private Obsidian vault is ever written here.
 
 import { spawnSync } from "node:child_process";
+import { isDeepStrictEqual, types } from "node:util";
 import { createHash, randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
+import { GITLAB } from "./lib/forge.mjs";
+import { gitLabIssueSource } from "./lib/gitlab-issue-url.mjs";
+import { gitLabTimestampNs } from "./lib/gitlab-timestamp.mjs";
+import { gitLabOriginalSeededClaim, gitLabSelectedSeededClaimSlot, gitLabSupportsGuardedClaimUpdate,
+  gitLabVacantClaimSlot, inspectGitLabSeededReviewedClaim, isGitLabQueueForge } from "./lib/gitlab-queue-forge.mjs";
+import { isGitLabDraftProposalSelection, observeGitLabDraftProposal } from "./lib/gitlab-merge-collector.mjs";
+import { prepareGitLabSeededMergeSettlement } from "./lib/gitlab-draft-create.mjs";
+import { offerFor, issueTaskSha256, validateHandoff } from "./lib/cloud-handoff.mjs";
+import { gitMainline, handoffSource, MAINLINE_REF } from "./lib/cloud-handoff-source.mjs";
 import JobState from "./mac/local-brain/job-state.mjs";
+import { validDiagnosis, validFailover, FAILOVER_CAUSES } from "./lib/brain-failover.mjs";
 
-const REPO = process.env.SIGNALGRID_REPO ?? "DanFashauer/SignalGrid-Review-Hub";
+const REPO = GITLAB.path;
 const BASE = "SignalGrid_Alpha";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const CLAIM_PREFIX = "queue/claims/";
@@ -139,7 +152,10 @@ function publicPass(details, unit) {
   const fields = unit === 2 ? ["findings"]
     : unit === 3 ? ["proof", "findingsAnswered", "openFindings"]
       : unit === 4 ? ["deliveredRef", "ownerGated", "reviewFindings", "findingsAnswered", "openFindings"] : [];
-  if (!exactKeys(details, [...PASS_FIELDS, ...fields]) || details.pass !== unit
+  // A failed-over pass (DR-072) carries one more field: the lane and provider that actually ran, and why.
+  const failover = details && Object.hasOwn(details, "failover") ? details.failover : undefined;
+  if (failover !== undefined && !validFailover(failover, ROUTE_UNITS[unit])) return false;
+  if (!exactKeys(details, [...PASS_FIELDS, ...fields, ...(failover === undefined ? [] : ["failover"])]) || details.pass !== unit
     || !["headIn", "headOut"].every((key) => typeof details[key] === "string" && SHA.test(details[key]))
     || !["tier", "provider", "model", "effort"].every((key) => details[key] === null || typeof details[key] === "string")) return false;
   if (unit === 2) return findings(details.findings);
@@ -160,8 +176,13 @@ function completedUnits(job, binding) {
   if (job.stateVersion !== checkpoints.length + 2 || decision?.type !== "decision"
     || !checkpoints.every((entry) => exactKeys(entry, ["id", "type", "timestamp", "workerId", "details"]))) return -1;
   const first = decision.details;
-  if (!exactKeys(first, ["ok", "head", "model", "effort", "source", "plan", "changedFiles"])
-    || first.ok !== true || first.head !== binding.startingCommit || first.model !== "bonsai" || first.effort !== "max"
+  // A decision that failed over from Bonsai (DR-072) ran on a local Claude or Codex session, still at max
+  // effort and still edit-free; it names its own model and carries the failover record.
+  const decided = first && Object.hasOwn(first, "failover") ? first.failover : undefined;
+  if (decided !== undefined && !validFailover(decided, "decision")) return -1;
+  if (!exactKeys(first, ["ok", "head", "model", "effort", "source", "plan", "changedFiles", ...(decided === undefined ? [] : ["failover"])])
+    || first.ok !== true || first.head !== binding.startingCommit
+    || (decided === undefined ? first.model !== "bonsai" : !textField(first.model, 80) || first.model === "bonsai") || first.effort !== "max"
     || typeof first.plan !== "string" || !Array.isArray(first.changedFiles) || first.changedFiles.length !== 0
     || !exactKeys(first.source, ["repository", "head", "taskId", "scope", "taskSha256"])
     || first.source.repository !== binding.repository || first.source.head !== binding.startingCommit
@@ -215,7 +236,8 @@ function validRoute(route, taskId) {
   const completed = completedUnits(job, binding);
   if (completed < 0) return false;
   if (attempt !== null) {
-    if (!exactKeys(attempt, ["id", "unit", "lane", "state", "disposition", "parentTerminal"])
+    if (Object.hasOwn(attempt, "failover") && !validFailover(attempt.failover, attempt.unit)) return false;
+    if (!exactKeys(attempt, ["id", "unit", "lane", "state", "disposition", "parentTerminal", ...(Object.hasOwn(attempt, "failover") ? ["failover"] : [])])
       || typeof attempt.id !== "string" || !/^[0-9a-f]{32}$/.test(attempt.id)
       || !ROUTE_UNITS.includes(attempt.unit) || !textField(attempt.lane, 80)
       || !["intent", "closed", "unknown"].includes(attempt.state)) return false;
@@ -229,7 +251,8 @@ function validRoute(route, taskId) {
     return false;
   }
   if (Object.hasOwn(route, "pending")) {
-    if (!exactKeys(pending, ["unit", "reasonCode", "observationRef", "wakeAtMs"]) || !ROUTE_UNITS.includes(pending.unit)
+    if (Object.hasOwn(pending, "diagnosis") && !validDiagnosis(pending.diagnosis)) return false;
+    if (!exactKeys(pending, ["unit", "reasonCode", "observationRef", "wakeAtMs", ...(Object.hasOwn(pending, "diagnosis") ? ["diagnosis"] : [])]) || !ROUTE_UNITS.includes(pending.unit)
       || pending.unit !== ROUTE_UNITS[completed]
       || (attempt !== null && !(attempt.state === "closed" && ["completed", "not_started"].includes(attempt.disposition)))
       || pending.reasonCode !== "provider_unavailable"
@@ -262,6 +285,10 @@ export function parseClaim(message, taskId) {
     if (!nullOr(c.pr, Number.isSafeInteger) || !nullOr(c.headSha, (h) => SHA.test(h)) || !nullOr(c.leaseFrom, (h) => SHA.test(h))) return null;
     if (c.state === "pr" && !(Number.isSafeInteger(c.pr) && SHA.test(c.headSha ?? ""))) return null;
     if (!nullOr(c.reviews, (rv) => typeof rv === "object" && !Array.isArray(rv) && Object.entries(rv).every(([k, v]) => REVIEW_LANES.has(k) && validReview(v)))) return null;
+    if (Object.hasOwn(c, "buildBindingSha256")
+      && (typeof c.buildBindingSha256 !== "string" || !DIGEST.test(c.buildBindingSha256))) return null;
+    if (Object.hasOwn(c, "mergeBindingSha256")
+      && (c.state !== "merged" || typeof c.mergeBindingSha256 !== "string" || !DIGEST.test(c.mergeBindingSha256))) return null;
     if (!nullOr(c.recoveryNote, (x) => typeof x === "object" && typeof x.witness === "string" && x.witness.length > 0 && x.witness.length <= 200)) return null;
     if (Object.hasOwn(c, "route")) {
       if (c.state === "released" || !validRoute(c.route, taskId)) return null;
@@ -358,10 +385,19 @@ export const ghForge = {
 };
 
 // ── the queue ────────────────────────────────────────────────────────────────
-/** {claim, sha, date, held} for one task. held = unreadable or names another task. */
+/** A claim tip and optional verified tree to preserve when appending to it. */
 function readOne(id, forge) {
-  const raw = forge.read(refName(id)); // may throw: the caller decides
+  const ref = refName(id);
+  const raw = forge.read(ref); // may throw: the caller decides
   if (!raw) return { claim: null, sha: null, date: null, leaseDate: null, held: false };
+  const { appendTree } = raw;
+  if (appendTree !== undefined && (typeof appendTree !== "string" || !SHA.test(appendTree))) {
+    throw new Error("claim parent tree is unreadable");
+  }
+  const vacantSlot = gitLabVacantClaimSlot(raw, forge, ref);
+  if (vacantSlot) {
+    return { claim: null, sha: raw.sha, date: null, leaseDate: null, appendTree, vacantSlot, held: false };
+  }
   const claim = parseClaim(raw.message, id);
   // A review writes a new tip but must not renew the holder's lease: the lease runs from
   // the commit named in `leaseFrom` (the holder's last claim/move), not from the tip.
@@ -370,7 +406,8 @@ function readOne(id, forge) {
     if (!/^[0-9a-f]{40}$/.test(claim.leaseFrom)) return { claim: null, sha: raw.sha, date: raw.date, leaseDate: null, held: true };
     leaseDate = forge.commitDate(claim.leaseFrom); // may throw
   }
-  return { claim, sha: raw.sha, date: raw.date, leaseDate, held: claim === null };
+  return { claim, sha: raw.sha, date: raw.date, leaseDate, appendTree, held: claim === null,
+    originalSeedClaim: gitLabOriginalSeededClaim(raw, forge, ref) };
 }
 
 function expired(r, now) {
@@ -395,51 +432,117 @@ export function readQueue(tasks, forge, now = Date.now()) {
   for (const t of tasks) {
     let r;
     try { r = readOne(t.id, forge); } catch { return null; }
-    out.push({ ...t, claim: r.claim, held: r.held, free: isFree(r, t), stale: isStale(r, now), claimSha: r.sha, claimedAt: r.date });
+    out.push({ ...t, claim: r.claim, held: r.held, free: isFree(r, t), stale: isStale(r, now),
+      claimSha: r.sha, claimedAt: r.date, ...(r.vacantSlot ? { slotState: "vacant" } : {}) });
   }
   return out;
 }
 
-/** Discover public Cloud issue leads without adding them to the claimable task list. */
-export function inspectCloudIssueIntake(snapshot, forge = ghForge, now = Date.now()) {
+function issueSignal(labels) {
+  return labels.has("cloud:build") ? "cloud:build"
+    : labels.has("brain:ready") && labels.has("brain:attempt-3") ? "brain:ready+brain:attempt-3" : null;
+}
+
+/**
+ * Discover public Cloud issue leads without adding them to the claimable task list.
+ * `handoffs` is handoffSource(gitMainline()) (scripts/lib/cloud-handoff-source.mjs): { readFor(issue), mainlineHas }
+ * reading ONLY the committed mainline tree, and only a Mac-lane delivery (#2735). A lead is OFFERED only when its
+ * handoff validates exactly; every other lead is listed in `notOffered` with a fixed token. No label and no text is
+ * read as authority; `candidates` keeps its shape. An offer is advisory: `claimCloudIssue` re-reads and re-validates.
+ */
+export function inspectCloudIssueIntake(snapshot, forge = null, now = Date.now(), handoffs = undefined) {
   if (snapshot?.repository !== REPO || !Array.isArray(snapshot.issues)) {
     return { ok: false, why: "expected an issue snapshot for this repository" };
   }
-  const repositoryUrl = `https://api.github.com/repos/${REPO}`.toLowerCase();
   const seen = new Set();
   const leads = [];
+  const revisions = new Map();
+  const found = new Map();
+  const readFor = (n) => {
+    if (!found.has(n)) {
+      let h;
+      try { h = typeof handoffs?.readFor === "function" ? handoffs.readFor(n, revisions.get(n) ?? undefined) : { absent: true }; } catch { h = { unreadable: true, token: "handoff-unreadable" }; }
+      found.set(n, h);
+    }
+    return found.get(n);
+  };
   for (const issue of snapshot.issues) {
-    if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || seen.has(issue.number)
-      || !["open", "closed"].includes(issue.state) || !Array.isArray(issue.labels)) {
+    const number = issue?.iid;
+    if (!Number.isSafeInteger(number) || number < 1 || seen.has(number)
+      || !["opened", "closed"].includes(issue.state) || !Array.isArray(issue.labels)) {
       return { ok: false, why: "invalid or duplicate issue in the snapshot" };
     }
-    if (typeof issue.repository_url !== "string" || issue.repository_url.toLowerCase() !== repositoryUrl
-      || typeof issue.url !== "string" || issue.url.toLowerCase() !== `${repositoryUrl}/issues/${issue.number}`) {
+    if (issue.project_id !== GITLAB.projectId || issue.web_url !== `${GITLAB.web}/-/issues/${number}`
+      || Object.hasOwn(issue, "repository_url")) {
       return { ok: false, why: "issue row does not match its repository and issue number" };
     }
-    if (issue.labels.some((label) => typeof label?.name !== "string" || !label.name.trim())) {
+    if (issue.labels.some((label) => typeof label !== "string" || !label.trim())) {
       return { ok: false, why: "issue snapshot contains an invalid label" };
     }
-    seen.add(issue.number);
-    if (issue.state !== "open" || Object.hasOwn(issue, "pull_request")) continue;
-    const labels = new Set(issue.labels.map(({ name }) => name));
-    const signal = labels.has("cloud:build") ? "cloud:build"
-      : labels.has("brain:ready") && labels.has("brain:attempt-3") ? "brain:ready+brain:attempt-3" : null;
-    if (signal) leads.push({ id: `issue:${issue.number}`, issue: issue.number, signal });
+    seen.add(number);
+    if (issue.state !== "opened" || Object.hasOwn(issue, "pull_request")) continue;
+    revisions.set(number, issueTaskSha256(issue)); // before any handoff read: the read selects by the CURRENT revision
+    const signal = issueSignal(new Set(issue.labels))
+      ?? (readFor(number)?.absent !== true ? "handoff" : null);
+    if (signal) leads.push({ id: `issue:${number}`, issue: number, signal });
   }
   leads.sort((a, b) => a.issue - b.issue);
-  const queue = readQueue(leads, forge, now);
+  // A snapshot cannot establish remote claim ownership. Without a registered claim reader, keep every lead held.
+  const queue = forge === null ? leads.map((t) => ({ ...t, claim: null, held: true, stale: false })) : readQueue(leads, forge, now);
   if (queue === null) return { ok: false, why: "could not read the existing issue claims" };
   const candidates = queue.map(({ id, issue, signal, claim: prior, held, stale }) => {
     const pr = Number.isSafeInteger(prior?.pr) && prior.pr > 0 ? prior.pr : null;
     let state;
-    if (FINAL.has(prior?.state)) state = "completed";
+    // A terminal queue record still requires independent canonical readback.
+    const mergeReadbackRequired = FINAL.has(prior?.state);
+    if (mergeReadbackRequired) state = "held";
     else if (pr !== null) state = "existing-pr";
     else if (held || (prior && prior.state !== "released")) state = "held";
     else state = signal === "cloud:build" ? "needs-qualified-handoff" : "needs-explicit-handoff";
-    return { id, issue, signal, state, pr, stale };
+    return { id, issue, signal, state, pr, stale, ...(mergeReadbackRequired ? { reasonCode: "merge-readback-required" } : {}) };
   });
-  return { ok: true, repository: REPO, candidates };
+  const offers = [], notOffered = [];
+  for (const c of candidates) {
+    const entry = readFor(c.issue);
+    // Context is fixed here: this checkout's repository and the snapshot's revision. A revision that could not be
+    // computed is null and refuses; it never falls back to the record's own hash.
+    const ctx = { repository: REPO, issue: { number: c.issue, revisionSha256: revisions.get(c.issue) ?? null }, mainlineHas: handoffs?.mainlineHas };
+    const o = offerFor({ state: c.state, handoff: entry, ctx });
+    if (o.offered) offers.push({ id: c.id, issue: c.issue, handoffId: o.handoffId, reason: o.reason, claim: `node scripts/work-queue.mjs claim --lane cloud-claude --task ${c.id}` });
+    else notOffered.push({ id: c.id, issue: c.issue, token: o.token });
+  }
+  return { ok: true, repository: REPO, mainline: handoffs?.tip ?? null, claimStatus: forge === null ? "unverified" : "checked", candidates, offers, notOffered };
+}
+
+/** Inspect a saved GitLab.com project issue response. No forge or claim store is used. */
+export function inspectGitLabIssueIntake(issues, project) {
+  const { id, url } = project ?? {};
+  if (!Number.isSafeInteger(id) || id < 1 || typeof url !== "string"
+    || !/^https:\/\/gitlab\.com(?:\/[\w][\w.-]*){2,}$/.test(url) || url.includes("..")) {
+    return { ok: false, why: "expected a numeric project ID and a canonical GitLab.com project URL" };
+  }
+  if (!Array.isArray(issues)) return { ok: false, why: "expected an array of GitLab issue rows" };
+  const seen = new Set();
+  const candidates = [];
+  for (const issue of issues) {
+    const iid = issue?.iid;
+    if (!Number.isSafeInteger(iid) || iid < 1 || seen.has(iid)
+      || !["opened", "closed"].includes(issue.state) || !textField(issue.issue_type, 64)
+      || typeof issue.confidential !== "boolean" || !Array.isArray(issue.labels)
+      || issue.labels.some((label) => typeof label !== "string" || !label.trim())) {
+      return { ok: false, why: "invalid or duplicate GitLab issue in the snapshot" };
+    }
+    const source = gitLabIssueSource(url, iid, issue.web_url);
+    if (issue.project_id !== id || source === null) {
+      return { ok: false, why: "GitLab issue row does not match the selected project and issue IID" };
+    }
+    seen.add(iid);
+    if (issue.state !== "opened" || issue.issue_type !== "issue" || issue.confidential || issue.moved_to_id != null) continue;
+    const signal = issueSignal(new Set(issue.labels));
+    if (signal) candidates.push({ iid, signal, source });
+  }
+  candidates.sort((a, b) => a.iid - b.iid);
+  return { ok: true, project: { id, url }, scope: "supplied-snapshot", claimStatus: "unverified", candidates };
 }
 
 /** After an error that is not a clean 422, find out what actually happened to the ref. */
@@ -450,9 +553,19 @@ function settle(id, forge, ourSha) {
 /**
  * Claim one task. Reads claims lazily in priority order and stops at the first free one.
  * Returns { ok, task, token, claimSha } — the token is shown once; only its hash is stored.
+ * A caller may require a first claim by passing the exact branded seeded slot it observed.
  */
-export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now = Date.now(), forge = ghForge, token = randomBytes(16).toString("hex"), route }) {
+export function claim(options) {
+  if (typeof options.taskId === "string" && options.taskId.startsWith("issue:")) return issueRefusal("issue-claim-requires-handoff");
+  return claimTask({ ...options, tasks: options.tasks.filter((task) => typeof task.id !== "string" || !task.id.startsWith("issue:")) });
+}
+
+// Only claimCloudIssue may pass an issue task here, after its complete claim-time verification.
+function claimTask({ tasks, lane, taskId = null, model = null, leaseMin, now = Date.now(), forge = ghForge, token = randomBytes(16).toString("hex"), route, expectedBase, expectedVacantSlot }) {
   if (!LANES.has(lane)) return { ok: false, why: `unknown lane ${lane}` };
+  if (expectedVacantSlot !== undefined && !validTaskId(taskId)) {
+    return { ok: false, reasonCode: "claim_vacancy_invalid", why: "a selected vacancy requires one explicit task" };
+  }
   if (route !== undefined && (!validTaskId(taskId) || !validRoute(route, taskId) || !untouchedRoute(route) || !textField(token, 256))) {
     return { ok: false, why: "a route claim requires an explicit task and an untouched bound route snapshot" };
   }
@@ -463,11 +576,27 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
   for (const t of list) {
     let r;
     try { r = readOne(t.id, forge); } catch { return { ok: false, why: "could not read the claims; not claiming (an unread claim may be someone else's)" }; }
+    if (expectedVacantSlot !== undefined
+      && (r.vacantSlot !== expectedVacantSlot || r.sha !== r.vacantSlot.seedSha)) {
+      return { ok: false, reasonCode: "claim_vacancy_changed", why: "the selected claim slot is no longer vacant" };
+    }
     if (!isFree(r, t)) continue;
+    if (r.vacantSlot && (route !== undefined || hash(JSON.stringify(t)) !== r.vacantSlot.taskSha256
+      || (expectedBase !== undefined && expectedBase !== r.vacantSlot.sourceSha))) {
+      return { ok: false, why: "the selected task or source differs from the verified GitLab claim slot" };
+    }
     if (route !== undefined && (r.sha !== null || route.binding.taskSha256 !== hash(JSON.stringify(t)))) {
       return { ok: false, why: "route continuation must be initialized in a new claim for the exact bound task" };
     }
-    base ??= forge.mainline();
+    if (expectedBase !== undefined || r.appendTree === undefined) {
+      try { base ??= forge.mainline(); }
+      catch {
+        return { ok: false, reasonCode: "route_base_unverified", why: "could not verify the selected queue base before claiming" };
+      }
+    }
+    if (expectedBase !== undefined && expectedBase !== base.sha) {
+      return { ok: false, reasonCode: "route_base_changed", why: "the queue base advanced after route planning" };
+    }
     // Claiming a RELEASED task that already had a PR carries the PR, head and reviews: an
     // open PR must not be orphaned. A done claim starts a fresh cycle.
     const carry = r.claim?.state === "released" && Number.isSafeInteger(r.claim.pr);
@@ -484,7 +613,12 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
     if (parseClaim(JSON.stringify(body), t.id) === null) return { ok: false, why: "the claim would be invalid as stored (check --model ≤80 chars and the task's fields); nothing written" };
     let ours = null;
     try {
-      ours = forge.commit(JSON.stringify(body), base.tree, r.sha ?? base.sha);
+      const candidate = forge.commit(JSON.stringify(body), r.appendTree ?? base.tree, r.sha ?? base.sha);
+      // Commit issuance may require a remote round trip. Recheck before taking ownership.
+      if (expectedBase !== undefined && forge.mainline().sha !== expectedBase) {
+        return { ok: false, reasonCode: "route_base_changed", why: "the queue base advanced during claim preparation" };
+      }
+      ours = candidate;
       if (r.sha) forge.fastForward(refName(t.id), ours); else forge.createRef(refName(t.id), ours);
       return { ok: true, task: t, token, claim: body, claimSha: ours };
     } catch (e) {
@@ -496,12 +630,52 @@ export function claim({ tasks, lane, taskId = null, model = null, leaseMin, now 
   return { ok: false, why: taskId ? `task ${taskId} is held` : "nothing free in the queue" };
 }
 
+/** The fixed refusals of an `issue:N` claim. A validator refusal is `issue-claim-refused:<token>`. */
+const issueRefusal = (token) => ({ ok: false, why: token, token });
+
+/**
+ * Claim `issue:N` for the cloud lane (#2735). Allowed ONLY when, at claim time:
+ *  - the lane is cloud-claude;
+ *  - the local mainline ref is exactly the forge's current mainline (a stale view could miss a withdrawal);
+ *  - the issue, read fresh by the caller, is an open issue of this repository;
+ *  - a handoff for it is read from that mainline tree as a Mac-lane delivery and validates EXACTLY against the
+ *    issue's current revision, this repository and mainline ancestry.
+ * Nothing from an earlier intake is trusted. Every other case refuses with a fixed token, before any write.
+ *
+ * The CLI uses an injected fresh GitLab issue reader and registered claim forge. There is no qualified default
+ * GitLab claim transport; a missing forge refuses as issue-claim-mainline-unreadable before any write, without
+ * falling through to the GitHub claim store.
+ */
+export function claimCloudIssue({ taskId, lane, issue, source, forge, leaseMin, model = null, now = Date.now(), token }) {
+  const m = typeof taskId === "string" ? /^issue:([1-9][0-9]{0,8})$/.exec(taskId) : null;
+  if (!m) return issueRefusal("issue-claim-bad-task");
+  if (lane !== "cloud-claude") return issueRefusal("issue-claim-wrong-lane");
+  const number = Number(m[1]);
+  if (!source || typeof source.tip !== "string" || !SHA.test(source.tip) || typeof source.readFor !== "function") return issueRefusal("issue-claim-mainline-unreadable");
+  if (!forge || typeof forge.mainline !== "function") return issueRefusal("issue-claim-mainline-unreadable");
+  let live;
+  try { live = forge.mainline()?.sha; } catch { return issueRefusal("issue-claim-mainline-unreadable"); }
+  if (live !== source.tip) return issueRefusal("issue-claim-mainline-stale");
+  if (!issue || typeof issue !== "object" || issue.iid !== number || issue.project_id !== GITLAB.projectId
+    || issue.web_url !== `${GITLAB.web}/-/issues/${number}` || Object.hasOwn(issue, "repository_url")) return issueRefusal("issue-claim-issue-unreadable");
+  if (issue.state !== "opened" || Object.hasOwn(issue, "pull_request")) return issueRefusal("issue-claim-issue-not-open");
+  let h;
+  try { h = source.readFor(number, issueTaskSha256(issue) ?? undefined); } catch { h = { unreadable: true, token: "handoff-unreadable" }; }
+  if (!h || h.absent === true) return issueRefusal("issue-claim-refused:no-handoff");
+  if (h.unreadable === true || !Object.hasOwn(h, "record")) return issueRefusal(`issue-claim-refused:handoff-unreadable:${/^[a-z-]{1,40}$/.test(h.token ?? "") ? h.token : "unknown"}`);
+  const v = validateHandoff(h.record, { repository: REPO, issue: { number, revisionSha256: issueTaskSha256(issue) }, mainlineHas: source.mainlineHas });
+  if (!v.ok) return issueRefusal(`issue-claim-refused:${v.token}`);
+  const task = { id: taskId, kind: "cloud-handoff", priority: 0, source: h.path, handoffId: v.handoff.handoffId };
+  const r = claimTask({ tasks: [task], lane, taskId, model, leaseMin, now, forge, expectedBase: source.tip, ...(token === undefined ? {} : { token }) });
+  return r.ok ? { ...r, handoff: { handoffId: v.handoff.handoffId, reason: v.handoff.reason, scope: v.handoff.scope, binding: v.handoff.binding, path: h.path, commit: h.commit, mainline: source.tip } } : r;
+}
+
 function write(id, r, next, forge) {
   if (parseClaim(JSON.stringify(next), id) === null) return { ok: false, why: "the update would be invalid as stored; nothing written" };
-  const base = forge.mainline();
+  const tree = r.appendTree ?? forge.mainline().tree;
   let ours = null;
   try {
-    ours = forge.commit(JSON.stringify(next), base.tree, r.sha);
+    ours = forge.commit(JSON.stringify(next), tree, r.sha);
     forge.fastForward(refName(id), ours);
     return { ok: true, claim: next, claimSha: ours };
   } catch (e) {
@@ -548,9 +722,18 @@ export function saveRouteClaim({ route, forge = ghForge, ...owned }) {
   const before = prior.attempt;
   const after = route.attempt;
   const ready = before === null || (before.state === "closed" && ["completed", "not_started"].includes(before.disposition));
+  // DR-072: a unit whose original closed as failed may be re-issued ONCE PER LANE on another lane, only with an
+  // availability diagnosis (validated by validRoute above) and never on the lane that failed.
+  const failedOver = before?.state === "closed" && before.disposition === "failed" && after?.failover !== undefined
+    && after.unit === before.unit && FAILOVER_CAUSES.includes(after.failover.diagnosis?.cause)
+    && after.failover.fromLane === (before.failover?.toLane ?? before.lane)
+    // the failed account is never retried, except as the cloud account on the cloud review lane
+    && (after.failover.provider !== after.failover.diagnosis.provider || after.failover.toLane === "cloud-review")
+    && (before.failover ? `${after.failover.toLane}\t${after.failover.provider}` !== `${before.failover.toLane}\t${before.failover.provider}`
+      : after.failover.toLane !== before.lane || ["cloud-build", "cloud-final"].includes(before.lane));
   const priorCompleted = completedUnits(prior.job, prior.binding);
   const nextUnit = ROUTE_UNITS[priorCompleted];
-  const begin = ready && nextUnit !== undefined && after?.state === "intent" && after.unit === nextUnit
+  const begin = (ready || failedOver) && nextUnit !== undefined && after?.state === "intent" && after.unit === nextUnit
     && after.id !== before?.id && sameJob && !Object.hasOwn(route, "pending");
   const defer = ready && nextUnit !== undefined && route.pending?.unit === nextUnit && sameJob
     && JSON.stringify(before) === JSON.stringify(after);
@@ -565,12 +748,162 @@ export function saveRouteClaim({ route, forge = ghForge, ...owned }) {
   return written.ok ? { ok: true, claimSha: written.claimSha, route } : written;
 }
 
+// A guarded handoff keeps its original authenticated lease through every phase.
+// The clock is sampled again immediately before the registered provider dispatch.
+function gitLabLeaseAdmission(current, now) {
+  const start = gitLabTimestampNs(current.leaseDate);
+  if (start === null || !Number.isSafeInteger(current.claim.leaseMin)) return () => false;
+  const expiry = start + BigInt(current.claim.leaseMin) * 60_000_000_000n;
+  let last = start;
+  let refused = false;
+  return (issuedDate) => {
+    if (refused) return false;
+    try {
+      const milliseconds = now();
+      const time = Number.isSafeInteger(milliseconds) ? BigInt(milliseconds) * 1_000_000n : null;
+      const issued = issuedDate === undefined ? start : gitLabTimestampNs(issuedDate);
+      refused = time === null || issued === null || time < last
+        || time >= expiry || issued < start || issued > time;
+      if (!refused) last = time;
+      return !refused;
+    } catch {
+      refused = true;
+      return false;
+    }
+  };
+}
+
+const guardedClaimAttempts = new WeakMap();
+
+function appendGitLabLeaseBoundClaim({ taskId, current, next, forge, isCurrent, expectedBase, confirmSubject, beforeIssue, verifyAdmission }) {
+  const held = reasonCode => ({ ok: false, reasonCode });
+  if (!gitLabSupportsGuardedClaimUpdate(forge)) return held("guarded_claim_update_unavailable");
+  const message = JSON.stringify({ ...next, leaseFrom: current.claim.leaseFrom ?? current.sha });
+  if (parseClaim(message, taskId) === null) return held("claim_transition_invalid");
+  try {
+    const observed = readOne(taskId, forge);
+    if (!isDeepStrictEqual(observed, current) || !isCurrent()
+      || forge.mainline().sha !== expectedBase || !isCurrent()) return held("original_claim_changed");
+    let attempts = guardedClaimAttempts.get(forge);
+    if (!attempts) {
+      attempts = new Set();
+      guardedClaimAttempts.set(forge, attempts);
+    }
+    if (attempts.has(current.sha)) return held("original_claim_attempted");
+
+    const tree = current.appendTree ?? forge.mainline().tree;
+    if (!isCurrent() || (confirmSubject !== undefined && (!confirmSubject() || !isCurrent()))) {
+      return held("original_claim_changed");
+    }
+    if (beforeIssue !== undefined && (!beforeIssue() || !isCurrent())) return held("original_claim_attempted");
+    // The registered writer also fences unresolved issuance across its restarts.
+    attempts.add(current.sha);
+    const candidate = forge.commit(message, tree, current.sha);
+    const issuedDate = forge.commitDate(candidate);
+    if (!isCurrent(issuedDate) || forge.mainline().sha !== expectedBase || !isCurrent(issuedDate)) {
+      return held("claim_transition_held_after_issuance");
+    }
+    const name = refName(taskId);
+    forge.fastForward(name, candidate, {
+      beforeWrite: () => isCurrent(issuedDate) && forge.mainline().sha === expectedBase
+        && (confirmSubject === undefined || confirmSubject())
+        && (verifyAdmission === undefined || verifyAdmission() === true) && isCurrent(issuedDate),
+    });
+    const result = forge.read(name);
+    if (result?.sha !== candidate || result.message !== message || result.date !== issuedDate
+      || result.appendTree !== tree || forge.mainline().sha !== expectedBase
+      || (confirmSubject !== undefined && !confirmSubject())) return held("claim_update_unconfirmed");
+    return { ok: true, claimSha: candidate };
+  } catch {
+    return held("claim_update_unconfirmed");
+  }
+}
+
+const buildSelectionFields = [
+  "schema", "projectId", "repositoryUrl", "workId", "baseSha", "generation", "attemptId",
+  "claimSha", "holderSha256", "checkpointSha256", "intakeBindingSha256",
+];
+const firstGitLabClaimFields = ["v", "task", "action", "lane", "holder", "model", "leaseMin", "state", "pr", "headSha", "reviews"];
+
+function gitLabBuildSelection(value) {
+  if (!value || ![Object.prototype, null].includes(Object.getPrototypeOf(value))
+    || Reflect.ownKeys(value).length !== buildSelectionFields.length) return null;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  if (!buildSelectionFields.every(key => descriptors[key]?.enumerable && Object.hasOwn(descriptors[key], "value"))) return null;
+  const selection = Object.fromEntries(buildSelectionFields.map(key => [key, descriptors[key].value]));
+  if (selection.schema !== "signalgrid-gitlab-built-selection/v1"
+    || !Number.isSafeInteger(selection.projectId) || selection.projectId <= 0
+    || typeof selection.repositoryUrl !== "string" || typeof selection.workId !== "string"
+    || !new RegExp(`^gitlab-issue:${selection.projectId}:[1-9][0-9]{0,14}$`).test(selection.workId)
+    || ![selection.generation, selection.attemptId].every(value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value))
+    || ![selection.baseSha, selection.claimSha].every(value => typeof value === "string" && SHA.test(value) && value !== "0".repeat(40))
+    || selection.baseSha === selection.claimSha
+    || ![selection.holderSha256, selection.checkpointSha256, selection.intakeBindingSha256]
+      .every(value => typeof value === "string" && DIGEST.test(value))) return null;
+  return Object.freeze(selection);
+}
+
+/** Bind a locally verified checkpoint to exactly one existing private GitLab claim. */
+export function recordGitLabBuildCompletion({ expected, token, forge, verify, now = Date.now } = {}) {
+  const held = reasonCode => ({ ok: false, status: "held", reasonCode, authority: false });
+  let phase = "build_selection_invalid";
+  try {
+    const selection = gitLabBuildSelection(expected);
+    if (!selection || !textField(token, 256) || hash(token) !== selection.holderSha256
+      || typeof verify !== "function" || typeof now !== "function"
+      || !isGitLabQueueForge(forge, { id: selection.projectId, url: selection.repositoryUrl, base: BASE })
+      || !gitLabSupportsGuardedClaimUpdate(forge)) return held(phase);
+    const slot = gitLabSelectedSeededClaimSlot(forge);
+    if (!slot || slot.workId !== selection.workId || slot.generation !== selection.generation
+      || slot.attemptId !== selection.attemptId || slot.sourceSha !== selection.baseSha) return held(phase);
+
+    phase = "original_claim_unverified";
+    const current = readOne(selection.workId, forge);
+    const prior = current.claim;
+    if (!current.originalSeedClaim || current.sha !== selection.claimSha || !exactKeys(prior, firstGitLabClaimFields)
+      || prior.state !== "claimed" || prior.lane !== "mac-brain" || prior.holder !== selection.holderSha256
+      || prior.action !== null || prior.model !== null || prior.pr !== null || prior.headSha !== null
+      || !exactKeys(prior.reviews, [])) return held(phase);
+    const isCurrent = gitLabLeaseAdmission(current, now);
+    if (!isCurrent() || forge.mainline().sha !== selection.baseSha || !isCurrent()) return held(phase);
+
+    phase = "build_checkpoint_unverified";
+    const evidence = verify(selection);
+    if (types.isPromise(evidence)) {
+      Promise.prototype.then.call(evidence, undefined, () => {});
+      return held(phase);
+    }
+    if (!isDeepStrictEqual(gitLabBuildSelection(evidence), selection)) return held(phase);
+    const buildBindingSha256 = hash(JSON.stringify(selection));
+    const appended = appendGitLabLeaseBoundClaim({
+      taskId: selection.workId, current, next: { ...prior, state: "built", buildBindingSha256 },
+      forge, isCurrent, expectedBase: selection.baseSha,
+    });
+    if (!appended.ok) return held(appended.reasonCode);
+    return { ok: true, status: "recorded", claimSha: appended.claimSha, buildBindingSha256, authority: false };
+  } catch {
+    return held(phase);
+  }
+}
+
 /** The holder moves its claim along the transition table. Resolved by ref, not by the task list. */
 export function move({ lane, token, taskId, state, pr = null, headSha = null, leaseMin, now = Date.now(), forge = ghForge }) {
   if (!validTaskId(taskId)) return { ok: false, why: "invalid task id" };
   let r; try { r = readOne(taskId, forge); } catch { return { ok: false, why: "could not read the claim" }; }
   if (!r.claim) return { ok: false, why: r.held ? "claim unreadable or for another task; held" : `task ${taskId} is not claimed` };
   if (r.claim.lane !== lane || r.claim.holder !== hash(token)) return { ok: false, why: "not the holder (lane or token does not match)" };
+  const seeded = gitLabSelectedSeededClaimSlot(forge) !== null;
+  if (seeded && (state === "built" || state === "pr" || state === "merged" || state === "done")) {
+    return { ok: false, reasonCode: "guarded_gitlab_transition_required", why: "selected GitLab claim requires its verified artifact transition" };
+  }
+  const preserveLease = seeded && Object.hasOwn(r.claim, "buildBindingSha256");
+  if (preserveLease && (typeof r.claim.leaseFrom !== "string" || leaseMin !== undefined)) {
+    return { ok: false, why: "selected GitLab claim must retain its original lease" };
+  }
+  return moveClaim(taskId, r, forge, { state, pr, headSha, leaseMin, preserveLease });
+}
+
+function moveClaim(taskId, r, forge, { state, pr = null, headSha = null, leaseMin, preserveLease = false }) {
   const routedHead = r.claim.route && handedOffHead(r.claim.route);
   if (r.claim.route && (state === "released" || (state !== "claimed" && !routedHead))) {
     return { ok: false, why: "bound route history still owns the claim" };
@@ -579,7 +912,7 @@ export function move({ lane, token, taskId, state, pr = null, headSha = null, le
   // so the holder may still finish, renew, or release it.
   if (!(TRANSITIONS[r.claim.state] ?? []).includes(state)) return { ok: false, why: `${r.claim.state} → ${state} is not an allowed move` };
   const next = { ...r.claim, state };
-  delete next.leaseFrom; // this move is the holder's own write: the lease restarts here
+  if (!preserveLease) delete next.leaseFrom; // Ordinary legacy holder moves restart their lease.
   delete next.recoveryNote;
   if (state === "pr") {
     const p = pr ?? r.claim.pr, h = headSha ?? r.claim.headSha;
@@ -597,6 +930,117 @@ export function move({ lane, token, taskId, state, pr = null, headSha = null, le
   return write(taskId, r, next, forge);
 }
 
+/**
+ * Record an existing draft on a built private GitLab claim. The managed caller
+ * must bind the retained original build and the exact title of the one-shot
+ * proposal before supplying this selection and its registered transports. Never create or
+ * replay the proposal here. Existing review and merge gates still apply.
+ */
+export function recordGitLabDraftProposal({ expected, proposalSha256, get, token, forge, now = Date.now, verifyAdmission } = {}) {
+  const hold = reasonCode => ({ ok: false, status: "held", reasonCode });
+  if (!isGitLabDraftProposalSelection(expected) || !Object.hasOwn(expected, "titleSha256") || !textField(token, 256)
+    || (proposalSha256 !== undefined && (typeof proposalSha256 !== "string" || !DIGEST.test(proposalSha256)))
+    || (verifyAdmission !== undefined && (typeof verifyAdmission !== "function" || types.isProxy(verifyAdmission)))
+    || typeof get !== "function" || typeof now !== "function"
+    || !isGitLabQueueForge(forge, { id: expected.projectId, url: expected.repositoryUrl, base: BASE })) {
+    return hold("draft_selection_invalid");
+  }
+  if (!gitLabSupportsGuardedClaimUpdate(forge)) return hold("draft_transport_unregistered");
+  const selection = Object.freeze({ ...expected });
+  const taskId = "gitlab-issue:" + selection.projectId + ":" + selection.issueIid;
+  const seeded = gitLabSelectedSeededClaimSlot(forge);
+  if (seeded && (seeded.workId !== taskId || seeded.sourceSha !== selection.targetSha)) {
+    return hold("draft_seed_binding_mismatch");
+  }
+
+  function readBuiltClaim() {
+    try {
+      if (forge.mainline().sha !== selection.targetSha) return null;
+      const current = readOne(taskId, forge);
+      if (current.sha !== selection.claimSha || current.claim?.state !== "built"
+        || current.claim.lane !== "mac-brain" || current.claim.holder !== hash(token)
+        || Object.hasOwn(current.claim, "route") || current.claim.pr !== null
+        || current.claim.headSha !== null) return null;
+      return current;
+    } catch {
+      return null;
+    }
+  }
+
+  const original = readBuiltClaim();
+  if (!original) return hold("draft_claim_mismatch");
+  if (seeded && (!Object.hasOwn(original.claim, "buildBindingSha256") || !original.claim.leaseFrom)) {
+    return hold("draft_build_binding_missing");
+  }
+  const isCurrent = gitLabLeaseAdmission(original, now);
+  if (!isCurrent || !isCurrent()) return hold("draft_lease_unverified");
+  const observation = observeGitLabDraftProposal(selection, get);
+  if (observation.status !== "confirmed_draft") return hold(observation.reasonCode);
+  if (proposalSha256 !== undefined && observation.proposal.recordSha256 !== proposalSha256) {
+    return hold("draft_proof_changed");
+  }
+  const current = readBuiltClaim();
+  if (!current || current.leaseDate !== original.leaseDate) return hold("draft_claim_changed");
+  if (!isCurrent()) return hold("draft_lease_unverified");
+
+  const next = { ...current.claim, state: "pr", leaseFrom: current.claim.leaseFrom ?? current.sha,
+    pr: observation.proposal.mergeRequestIid, headSha: observation.proposal.headSha };
+  const confirmSubject = () => {
+    const observed = observeGitLabDraftProposal(selection, get);
+    return observed.status === "confirmed_draft" && isDeepStrictEqual(observed.proposal, observation.proposal);
+  };
+  const result = appendGitLabLeaseBoundClaim({
+    taskId, current, next, forge, isCurrent, expectedBase: selection.targetSha, confirmSubject, verifyAdmission,
+  });
+  if (!result.ok) return hold("draft_claim_update_unconfirmed");
+  return { ok: true, status: "recorded", claimSha: result.claimSha, proposal: observation.proposal };
+}
+
+/** Record the exact merge of an already published, reviewed seeded GitLab claim. */
+export function recordGitLabSeededMerge({ expected, stateDir, stateDirIdentity, recorded, checkoutRoot, get,
+  expectedClaimSha, token, forge, now = Date.now } = {}) {
+  const held = reasonCode => ({ ok: false, status: "held", reasonCode, authority: false });
+  if (!gitLabSelectedSeededClaimSlot(forge) || !gitLabSupportsGuardedClaimUpdate(forge)
+    || !textField(token, 256) || typeof now !== "function" || typeof expectedClaimSha !== "string"
+    || !SHA.test(expectedClaimSha) || expectedClaimSha === "0".repeat(40)) return held("merge_settlement_selection_invalid");
+  try {
+    const source = prepareGitLabSeededMergeSettlement({ expected, stateDir, stateDirIdentity, recorded, checkoutRoot, get });
+    if (source.status !== "observed") return held(source.reasonCode);
+    const merge = source.evidence;
+    const { workId, projectId, repositoryUrl, generation, buildAttemptId, originalTargetSha, originalClaimSha,
+      buildClaimSha, draftClaimSha, buildBindingSha256, mergeRequestIid, headSha, currentTargetSha } = merge;
+    const reviewed = inspectGitLabSeededReviewedClaim(forge, {
+      schema: "signalgrid-gitlab-reviewed-claim-selection/v1", projectId, repositoryUrl, workId, generation, buildAttemptId,
+      originalTargetSha, originalClaimSha, buildClaimSha, draftClaimSha, expectedClaimSha,
+      holderSha256: hash(token), buildBindingSha256, mergeRequestIid, headSha,
+    });
+    if (reviewed.status !== "observed") return held(reviewed.reasonCode);
+    const current = readOne(workId, forge);
+    if (current.sha !== expectedClaimSha || current.held || current.claim?.state !== "pr"
+      || current.claim.leaseFrom !== originalClaimSha || current.leaseDate !== reviewed.evidence.leaseDate
+      || current.claim.leaseMin !== reviewed.evidence.leaseMin) return held("reviewed_claim_tip_changed");
+
+    const admit = gitLabLeaseAdmission(current, now);
+    const mergedAt = gitLabTimestampNs(merge.mergedAt);
+    if (mergedAt === null || !admit(merge.mergedAt)) return held("merge_lease_unverified");
+    const reviewedAt = gitLabTimestampNs(current.date);
+    if (reviewedAt === null || reviewedAt > mergedAt) return held("merge_review_chronology_unverified");
+    const isCurrent = issuedDate => admit(issuedDate ?? merge.mergedAt)
+      && (issuedDate === undefined || gitLabTimestampNs(issuedDate) >= mergedAt);
+    const binding = Object.freeze({ schema: "signalgrid-gitlab-merge-settlement/v1", ...merge,
+      expectedClaimSha, leaseDate: current.leaseDate, leaseMin: current.claim.leaseMin });
+    const mergeBindingSha256 = hash(JSON.stringify(binding));
+    const result = appendGitLabLeaseBoundClaim({ taskId: workId, current,
+      next: { ...current.claim, state: "merged", mergeBindingSha256 }, forge, isCurrent,
+      expectedBase: currentTargetSha, confirmSubject: source.recheck, beforeIssue: () => source.begin(binding) });
+    if (!result.ok) return held(result.reasonCode);
+    if (!source.finish({ mergeBindingSha256, claimSha: result.claimSha })) return held("merge_settlement_journal_unconfirmed");
+    return { ok: true, status: "recorded", claimSha: result.claimSha, mergeBindingSha256, authority: false };
+  } catch {
+    return held("merge_settlement_unconfirmed");
+  }
+}
+
 /** A reviewer records its review of {pr, head}. Changes nothing else; renews no lease. */
 export function review({ lane, taskId, pr, headSha, forge = ghForge }) {
   if (!REVIEW_LANES.has(lane)) return { ok: false, why: `only codex or cloud-claude record a review, not ${lane}` };
@@ -609,31 +1053,23 @@ export function review({ lane, taskId, pr, headSha, forge = ghForge }) {
   return write(taskId, r, { ...r.claim, leaseFrom: r.claim.leaseFrom ?? r.sha, reviews: { ...(r.claim.reviews ?? {}), [lane]: { pr, headSha } } }, forge);
 }
 
-/** The owner annotates a STALE claim with what a person checked. It frees nothing: the
- *  claim stays held, with the same holder and state, until the holder releases it. A note
- *  is not a trusted witness that the old attempt ended, so it never authorises a new one. */
+/** The owner can annotate a stale claim or a recorded merge. A note preserves
+ *  the holder and state and provides no independent delivery or release evidence. */
 export function recover({ lane, taskId, witness, now = Date.now(), forge = ghForge }) {
   if (lane !== "owner") return { ok: false, why: "only the owner annotates a stale claim" };
   if (!validTaskId(taskId) || typeof witness !== "string" || !witness.trim() || witness.length > 200) return { ok: false, why: "recover needs --task and --witness \"<what was checked>\" (1–200 chars)" };
   let r; try { r = readOne(taskId, forge); } catch { return { ok: false, why: "could not read the claim" }; }
   if (!r.claim) return { ok: false, why: r.held ? "claim unreadable or for another task; held (fix the record by hand)" : `task ${taskId} is not claimed` };
-  if (r.claim.state === "merged") {
-    // The merge already happened (both reviews on the head were required to record it);
-    // `done` is bookkeeping and replays nothing, so the owner may finalise an abandoned one.
-    const fin = { ...r.claim, state: "done", leaseFrom: r.claim.leaseFrom ?? r.sha, recoveryNote: { witness: witness.trim(), state: "merged" } };
-    const w = write(taskId, r, fin, forge);
-    return w.ok ? { ...w, note: "finalised a merged claim as done; nothing was re-run" } : w;
-  }
-  if (FINAL.has(r.claim.state) || r.claim.state === "released") return { ok: false, why: `nothing to recover (state ${r.claim.state})` };
-  if (!isStale(r, now)) return { ok: false, why: "the claim's lease has not expired; only its holder can act on it" };
-  // leaseFrom is kept: the note is not the holder's write and must not renew the lease.
+  if (r.claim.state === "done" || r.claim.state === "released") return { ok: false, why: `nothing to recover (state ${r.claim.state})` };
+  if (r.claim.state !== "merged" && !isStale(r, now)) return { ok: false, why: "the claim's lease has not expired; only its holder can act on it" };
+  // A note neither renews the holder's lease nor substantiates a recorded merge.
   const next = { ...r.claim, leaseFrom: r.claim.leaseFrom ?? r.sha, recoveryNote: { witness: witness.trim(), state: r.claim.state } };
   const w = write(taskId, r, next, forge);
-  return w.ok ? { ...w, note: "annotated; the claim is still held until its holder releases it" } : w;
+  return w.ok ? { ...w, note: "annotated; claim state and ownership are unchanged" } : w;
 }
 
 // ── self-test: an in-memory forge with create-once, fast-forward-only and server time ──
-function selfTest() {
+async function selfTest() {
   const mk = () => {
     const commits = new Map(), refs = new Map(); let n = 0;
     const f = {
@@ -664,50 +1100,57 @@ function selfTest() {
   const res = []; const check = (name, ok) => { res.push(ok); if (!ok) console.error(`FAIL: ${name}`); };
   {
     const f = mk();
-    const repoUrl = `https://api.github.com/repos/${REPO}`;
+    const repoUrl = GITLAB.web;
     const issue = (number, labels, fields = {}) => ({
-      number, repository_url: repoUrl, url: `${repoUrl}/issues/${number}`,
-      state: "open", labels: labels.map((name) => ({ name })), ...fields,
+      iid: number, project_id: GITLAB.projectId, web_url: `${repoUrl}/-/issues/${number}`,
+      state: "opened", labels, ...fields,
     });
-    const snapshot = { repository: REPO, issues: [
+    const snapshot = { repository: GITLAB.path, issues: [
       issue(20, ["cloud:build"]), issue(21, ["brain:ready", "brain:attempt-3"]),
       issue(22, ["brain:ready", "brain:attempt-2"]), issue(23, ["cloud:build"], { pull_request: {} }),
       issue(24, ["cloud:build"], { state: "closed" }), issue(25, ["cloud:build"]),
       issue(26, ["cloud:build"]), issue(27, ["cloud:build"]),
     ] };
-    const held = claim({ tasks: [{ id: "issue:25" }], lane: "mac-brain", leaseMin: 5, now: f.clock, forge: f });
-    const attached = claim({ tasks: [{ id: "issue:26" }], lane: "mac-brain", now: f.clock, forge: f });
+    // Seed historical claim states to exercise intake readback; public issue claiming is tested separately.
+    const held = claimTask({ tasks: [{ id: "issue:25" }], lane: "mac-brain", leaseMin: 5, now: f.clock, forge: f });
+    const attached = claimTask({ tasks: [{ id: "issue:26" }], lane: "mac-brain", now: f.clock, forge: f });
     move({ lane: "mac-brain", token: attached.token, taskId: "issue:26", state: "pr", pr: 88, headSha: H, now: f.clock, forge: f });
-    const completed = claim({ tasks: [{ id: "issue:27" }], lane: "mac-brain", now: f.clock, forge: f });
+    const completed = claimTask({ tasks: [{ id: "issue:27" }], lane: "mac-brain", now: f.clock, forge: f });
     const completedOwner = { lane: "mac-brain", token: completed.token, taskId: "issue:27", now: f.clock, forge: f };
     move({ ...completedOwner, state: "pr", pr: 89, headSha: H });
     review({ lane: "codex", taskId: "issue:27", pr: 89, headSha: H, forge: f });
     review({ lane: "cloud-claude", taskId: "issue:27", pr: 89, headSha: H, forge: f });
-    move({ ...completedOwner, state: "merged" });
-    move({ ...completedOwner, state: "done" });
     const writes = () => f.calls.create + f.calls.ff;
-    const before = writes();
     const report = (...args) => typeof inspectCloudIssueIntake === "function" ? inspectCloudIssueIntake(...args) : null;
+    for (const state of ["merged", "done"]) {
+      const recorded = move({ ...completedOwner, state });
+      const beforeReport = writes();
+      const row = report(snapshot, f, f.clock)?.candidates?.find((candidate) => candidate.id === "issue:27");
+      check("cloud intake requires merge readback for a recorded " + state + " claim and preserves its PR",
+        recorded.ok && row?.state === "held" && row.reasonCode === "merge-readback-required"
+        && row.pr === 89 && writes() === beforeReport);
+    }
+    const before = writes();
     const result = report(snapshot, f, f.clock + 6 * 60000);
     check("cloud intake shows explicit and aged issues without treating labels as authorization",
       result?.ok === true && JSON.stringify(result.candidates.map((row) => [row.id, row.state])) === JSON.stringify([
         ["issue:20", "needs-qualified-handoff"], ["issue:21", "needs-explicit-handoff"],
-        ["issue:25", "held"], ["issue:26", "existing-pr"], ["issue:27", "completed"],
+        ["issue:25", "held"], ["issue:26", "existing-pr"], ["issue:27", "held"],
       ]) && writes() === before);
     check("cloud intake preserves original ownership and sends an existing PR back to its normal queue",
-      held.ok && result?.candidates.find((row) => row.id === "issue:25")?.stale === true
-      && result?.candidates.find((row) => row.id === "issue:26")?.pr === 88
+      held.ok && result?.candidates?.find((row) => row.id === "issue:25")?.stale === true
+      && result?.candidates?.find((row) => row.id === "issue:26")?.pr === 88
       && Object.keys(result.candidates[2]).sort().join(",") === "id,issue,pr,signal,stale,state");
     const reads = f.calls.read;
     check("cloud intake rejects a foreign or duplicate snapshot before looking up claims",
       report({ ...snapshot, repository: "other/forge" }, f)?.ok === false
-      && report({ repository: REPO, issues: [snapshot.issues[0], snapshot.issues[0]] }, f)?.ok === false
+      && report({ repository: GITLAB.path, issues: [snapshot.issues[0], snapshot.issues[0]] }, f)?.ok === false
       && f.calls.read === reads);
     check("cloud intake rejects rows from a foreign repository or a different issue before reading claims",
       report({ ...snapshot, issues: [issue(20, ["cloud:build"], {
-        repository_url: "https://api.github.com/repos/other/forge", url: "https://api.github.com/repos/other/forge/issues/20",
+        project_id: GITLAB.projectId + 1, web_url: "https://gitlab.com/other/forge/-/issues/20",
       })] }, f)?.ok === false
-      && report({ ...snapshot, issues: [issue(20, ["cloud:build"], { url: `${repoUrl}/issues/21` })] }, f)?.ok === false
+      && report({ ...snapshot, issues: [issue(20, ["cloud:build"], { web_url: `${repoUrl}/-/issues/21` })] }, f)?.ok === false
       && f.calls.read === reads);
     check("cloud intake refuses a malformed label before reading claims",
       report({ ...snapshot, issues: [issue(20, [], { labels: [{ name: "cloud:build" }, null] })] }, f)?.ok === false
@@ -715,6 +1158,111 @@ function selfTest() {
     f.unreadable = true;
     check("cloud intake refuses to infer an issue is free when claim data cannot be read",
       report(snapshot, f)?.ok === false && writes() === before);
+  }
+  {
+    const issue = { iid: 7, project_id: GITLAB.projectId, state: "opened", web_url: `${GITLAB.web}/-/issues/7`, title: "fix", description: "public fix", labels: [] };
+    const forge = mk();
+    forge.mainline = () => ({ sha: H, tree: H2 });
+    const source = { tip: H, readFor: () => ({ absent: true }) };
+    check("a native GitLab issue reaches handoff verification instead of GitHub shape refusal",
+      claimCloudIssue({ taskId: "issue:7", lane: "cloud-claude", issue, source, forge }).why === "issue-claim-refused:no-handoff"
+      && forge.calls.create === 0);
+  }
+  {
+    const forge = mk();
+    const tasks = [{ id: "issue:7", kind: "cloud-handoff", priority: 1, handoffId: "a".repeat(64) }];
+    check("generic claims cannot claim issue tasks explicitly or by queue selection, even with forged handoff metadata",
+      !claim({ tasks, taskId: "issue:7", lane: "cloud-claude", forge }).ok
+      && !claim({ tasks, lane: "cloud-claude", forge }).ok && forge.calls.create === 0);
+    let malformed;
+    try { malformed = claim({ tasks: [{ id: 7 }], lane: "cloud-claude", forge }); } catch { /* a throw is a regression */ }
+    check("the issue guard preserves structured refusal for malformed task IDs", malformed?.ok === false && forge.calls.create === 0);
+  }
+  {
+    const dir = mkdtempSync(join(tmpdir(), "sg-cloud-intake-"));
+    const path = join(dir, "issues.json");
+    const issue = { iid: 7, project_id: GITLAB.projectId, state: "opened", web_url: `${GITLAB.web}/-/issues/7`, title: "fix", description: "public fix", labels: ["cloud:build"] };
+    writeFileSync(path, JSON.stringify({ repository: GITLAB.path, issues: [issue] }));
+    const output = [], errors = [];
+    const options = { forge: mk(), readMainline: () => ({ tip: null }), out: (line) => output.push(JSON.parse(line)), err: (line) => errors.push(line) };
+    const code = await main(["cloud-intake", "--snapshot", path], options);
+    check("cloud intake works from a snapshot when the mainline ref is missing and reports the skipped check",
+      code === 0 && output[0]?.mainlineCheck === "skipped" && output[0]?.candidates.length === 1
+      && output[0]?.offers.length === 0);
+    output.length = 0;
+    const compatible = await main(["cloud-intake", "--snapshot", path, "--handoffs", join(dir, "untrusted.json")], options);
+    check("legacy --handoffs remains accepted without trusting a caller-supplied handoff file",
+      compatible === 0 && output[0]?.offers.length === 0 && output[0]?.mainlineCheck === "skipped");
+    output.length = 0;
+    const snapshotOnly = await main(["cloud-intake", "--snapshot", path], { ...options, forge: undefined });
+    check("snapshot-only intake keeps unverified claims held without a live forge",
+      snapshotOnly === 0 && output[0]?.claimStatus === "unverified"
+      && output[0]?.candidates[0]?.state === "held" && output[0]?.offers.length === 0);
+    rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    const project = { id: 101, url: "https://gitlab.com/review-fixtures/ops/hub" };
+    const issue = (iid, labels, fields = {}) => ({
+      id: 500 + iid, iid, project_id: project.id, web_url: `${project.url}/-/issues/${iid}`,
+      issue_type: "issue", confidential: false, state: "opened", labels, ...fields,
+    });
+    const inspect = (issues, expected = project) => typeof inspectGitLabIssueIntake === "function"
+      ? inspectGitLabIssueIntake(issues, expected) : null;
+    const rows = [
+      issue(9, ["brain:ready", "brain:attempt-3"], { description: "fixture text", title: "fixture title" }),
+      issue(2, ["cloud:build", "brain:ready", "brain:attempt-3"]),
+      issue(3, ["brain:ready"]),
+      issue(4, ["cloud:build"], { confidential: true }),
+      issue(5, ["cloud:build"], { state: "closed" }),
+      issue(6, ["cloud:build"], { issue_type: "incident" }),
+      issue(7, ["cloud:build"], { moved_to_id: 140 }),
+    ];
+    const report = inspect(rows);
+    check("GitLab intake lists only relevant non-confidential project issues in IID order with the existing label precedence",
+      report?.ok === true && JSON.stringify(report.candidates.map(({ iid, signal }) => [iid, signal]))
+        === JSON.stringify([[2, "cloud:build"], [9, "brain:ready+brain:attempt-3"]]));
+    check("GitLab intake reports unknown ownership and excludes issue text and claimable task IDs",
+      report?.claimStatus === "unverified" && report?.scope === "supplied-snapshot"
+      && report.candidates.every((lead) => Object.keys(lead).sort().join(",") === "iid,signal,source"));
+    check("GitLab intake accepts the legacy issue URL and emits the canonical current URL",
+      inspect([issue(2, ["cloud:build"], { web_url: `${project.url}/issues/2` })])
+        ?.candidates[0]?.source === `${project.url}/-/issues/2`);
+    check("GitLab intake accepts the native work-item issue URL and preserves its source",
+      inspect([issue(2, ["cloud:build"], { web_url: `${project.url}/-/work_items/2` })])
+        ?.candidates?.[0]?.source === `${project.url}/-/work_items/2`);
+    const nativeExcluded = inspect([
+      issue(4, ["cloud:build"], { web_url: `${project.url}/-/work_items/4`, confidential: true }),
+      issue(5, ["cloud:build"], { web_url: `${project.url}/-/work_items/5`, state: "closed" }),
+      issue(6, ["cloud:build"], { web_url: `${project.url}/-/work_items/6`, issue_type: "task" }),
+      issue(2, ["cloud:build"]),
+    ]);
+    check("confidential, closed and non-issue native work items do not suppress an eligible issue or become leads",
+      nativeExcluded?.ok === true && JSON.stringify(nativeExcluded.candidates) === JSON.stringify([
+        { iid: 2, signal: "cloud:build", source: `${project.url}/-/issues/2` },
+      ]));
+    check("GitLab intake rejects foreign project and wrong issue URL before returning any leads",
+      [issue(2, ["cloud:build"], { project_id: 102 }), issue(2, ["cloud:build"], { web_url: `${project.url}/-/issues/22` }),
+        issue(2, ["cloud:build"], { web_url: "https://gitlab.com/other/hub/-/issues/2" }),
+        issue(2, ["cloud:build"], { web_url: `${project.url}/-/issues/2?redirect=elsewhere` }),
+        issue(2, ["cloud:build"], { web_url: `${project.url}/-/work_items/2`, project_id: 102 }),
+        issue(2, ["cloud:build"], { web_url: `${project.url}/-/work_items/22` }),
+        issue(2, ["cloud:build"], { web_url: "https://gitlab.com/other/hub/-/work_items/2" }),
+        issue(2, ["cloud:build"], { web_url: `${project.url}/-/work_items/2?view=other` }),
+        issue(2, ["cloud:build"], { web_url: `${project.url}/-/work_items/2#other` })]
+        .every((row) => inspect([rows[0], row])?.ok === false));
+    check("GitLab intake refuses duplicates and malformed labels, state, visibility, or IID",
+      [[rows[0], rows[0]], [issue(2, ["cloud:build", null])],
+        [issue(2, ["cloud:build"], { state: "open" })], [issue(2, ["cloud:build"], { confidential: null })],
+        [issue(0, ["cloud:build"])], [{ ...rows[0], issue_type: null }]]
+        .every((value) => inspect(value)?.ok === false));
+    check("GitLab intake requires explicit canonical GitLab.com project coordinates",
+      [{ id: 0, url: project.url }, { ...project, url: "https://gitlab.com.attacker.invalid/review-fixtures/hub" },
+        { ...project, url: "https://user@gitlab.com/review-fixtures/hub" },
+        { ...project, url: `${project.url}/-/issues/9` },
+        ...["\n", "\r", "\u2028", "\u2029"].map((suffix) => ({ ...project, url: project.url + suffix }))]
+        .every((value) => inspect([], value)?.ok === false));
+    check("GitLab intake treats an empty snapshot as empty within its supplied scope",
+      inspect([])?.ok === true && inspect([])?.candidates.length === 0 && inspect({ issues: [] })?.ok === false);
   }
   {
     const f = mk();
@@ -937,7 +1485,7 @@ function selfTest() {
     check("a pr:N task records only PR #N", !wrong.ok && right.ok);
   }
   {
-    // Codex P2: holder lost after merged; the owner may finalise to done (nothing re-run).
+    // A witness can annotate the record without making an unverified merge final.
     const f = mk(); const now = f.clock;
     const c = claim({ tasks: T, lane: "mac-brain", taskId: "hand:x", now, forge: f });
     move({ lane: "mac-brain", token: c.token, taskId: "hand:x", state: "pr", pr: 5, headSha: H, now, forge: f });
@@ -945,9 +1493,13 @@ function selfTest() {
     review({ lane: "cloud-claude", taskId: "hand:x", pr: 5, headSha: H, forge: f });
     move({ lane: "mac-brain", token: c.token, taskId: "hand:x", state: "merged", now, forge: f });
     const notOwner = recover({ lane: "codex", taskId: "hand:x", witness: "PR #5 merged", now, forge: f });
+    const before = tip(f, "hand:x");
     const fin = recover({ lane: "owner", taskId: "hand:x", witness: "PR #5 merged at H", now, forge: f });
-    check("an abandoned merged claim is finalised to done by the owner only; holder and PR kept",
-      !notOwner.ok && fin.ok && fin.claim.state === "done" && fin.claim.lane === "mac-brain" && fin.claim.pr === 5);
+    check("owner recovery annotates an alleged merge without finalizing delivery or releasing ownership",
+      !notOwner.ok && fin.ok && fin.claim.state === "merged" && fin.claim.lane === "mac-brain"
+      && fin.claim.holder === before.holder
+      && fin.claim.pr === 5 && fin.claim.headSha === H && fin.claim.recoveryNote.state === "merged"
+      && readQueue(T, f, now).find((row) => row.id === "hand:x")?.free === false);
   }
   check("a hand-written state like toString is rejected, not thrown on",
     parseClaim(JSON.stringify({ v: 2, task: "hand:x", lane: "codex", holder: "0".repeat(64), state: "toString", leaseMin: 5 }), "hand:x") === null);
@@ -1075,21 +1627,34 @@ function selfTest() {
 function arg(argv, name) { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
 const num = (v) => (v === undefined ? null : Number(v));
 
-async function main(argv) {
-  if (argv.includes("--self-test")) return selfTest() ? 0 : 1;
+export async function main(argv, { forge, readIssue = () => null, readMainline = gitMainline, load = loadTasks,
+  out = console.log, err = console.error } = {}) {
+  if (argv.includes("--self-test")) return await selfTest() ? 0 : 1;
   const cmd = argv[0] ?? "list";
   const lane = arg(argv, "--lane");
-  if (cmd === "cloud-intake") {
+  if (cmd === "cloud-intake" || cmd === "gitlab-intake") {
+    // Legacy --handoffs remains a no-op. Only committed mainline can supply a handoff.
     const path = arg(argv, "--snapshot");
     if (!path || path.startsWith("--")) {
-      console.error("work-queue: cloud-intake needs --snapshot <open-issues.json>");
+      err(`work-queue: ${cmd} needs --snapshot <open-issues.json>`);
       return 2;
     }
     let snapshot;
     try { snapshot = JSON.parse(readFileSync(path, "utf8")); }
-    catch { console.error("work-queue: could not read the issue snapshot as JSON"); return 2; }
-    const result = inspectCloudIssueIntake(snapshot);
-    console.log(JSON.stringify(result, null, 2));
+    catch { err("work-queue: could not read the issue snapshot as JSON"); return 2; }
+    const projectId = arg(argv, "--project-id");
+    const result = cmd === "gitlab-intake"
+      ? inspectGitLabIssueIntake(snapshot, {
+        id: /^[1-9][0-9]*$/.test(projectId ?? "") ? Number(projectId) : null,
+        url: arg(argv, "--project-url"),
+      })
+      : (() => {
+        const reader = readMainline();
+        if (reader.tip === null) return { ...inspectCloudIssueIntake(snapshot, forge ?? null), mainlineCheck: "skipped",
+          mainlineCheckReason: `${MAINLINE_REF} is missing; handoff verification was skipped` };
+        return inspectCloudIssueIntake(snapshot, forge ?? null, Date.now(), handoffSource(reader));
+      })();
+    out(JSON.stringify(result, null, 2));
     return result.ok ? 0 : 1;
   }
   if (cmd === "move") {
@@ -1104,9 +1669,18 @@ async function main(argv) {
     const r = review({ lane, taskId: arg(argv, "--task"), pr: num(arg(argv, "--pr")), headSha: arg(argv, "--head") ?? null });
     console.log(JSON.stringify(r)); return r.ok ? 0 : 3;
   }
-  const tasks = await loadTasks();
+  const taskId = arg(argv, "--task") ?? null;
+  if (cmd === "claim" && taskId?.startsWith("issue:")) {
+    let issue = null, source;
+    try { source = handoffSource(readMainline()); } catch { source = undefined; }
+    try { issue = await readIssue(Number(taskId.slice(6))); } catch { /* unreadable issue is refused below */ }
+    const r = claimCloudIssue({ taskId, lane, issue, source, forge, model: arg(argv, "--model") ?? null, leaseMin: arg(argv, "--lease-min") });
+    out(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim, claimSha: r.claimSha, handoff: r.handoff } : r));
+    return r.ok ? 0 : 3;
+  }
+  const tasks = await load();
   if (cmd === "list") {
-    const q = readQueue(tasks, ghForge);
+    const q = readQueue(tasks, forge ?? ghForge);
     if (q === null) { console.error("work-queue: could not read the claims"); return 1; }
     if (argv.includes("--json")) { console.log(JSON.stringify(q, null, 2)); return 0; }
     for (const t of q) console.log(`${t.held ? "held(unreadable)" : t.claim ? `${t.claim.state}@${t.claim.lane}${t.stale ? " (STALE: held; only the holder's release frees it)" : ""}` : "free"}\t${t.priority}\t${t.id}\t${t.title ?? ""}`);
@@ -1114,11 +1688,11 @@ async function main(argv) {
     return 0;
   }
   if (cmd === "claim") {
-    const r = claim({ tasks, lane, taskId: arg(argv, "--task") ?? null, model: arg(argv, "--model") ?? null, leaseMin: arg(argv, "--lease-min") });
-    console.log(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim, claimSha: r.claimSha } : r));
+    const r = claim({ tasks, lane, taskId: arg(argv, "--task") ?? null, model: arg(argv, "--model") ?? null, leaseMin: arg(argv, "--lease-min"), forge: forge ?? ghForge });
+    out(JSON.stringify(r.ok ? { ok: true, task: r.task.id, token: r.token, claim: r.claim, claimSha: r.claimSha } : r));
     return r.ok ? 0 : 3;
   }
-  console.error("use: list | cloud-intake | claim | move | review | --self-test");
+  console.error("use: list | cloud-intake | gitlab-intake | claim | move | review | --self-test");
   return 2;
 }
 

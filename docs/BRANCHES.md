@@ -6,6 +6,31 @@ rest were, and the rule that keeps the list honest. A branch listing that mixes
 live lanes with dead experiments makes every seek slower and every reader less
 sure what is current — the same reason the docs here carry drift gates.
 
+## Provider roles: original GitHub convention and current GitLab configuration
+
+The dated table and audit records below were written under the original GitHub
+convention. There, `SignalGrid_Alpha` was both the default branch and the base,
+and work merged into it through reviewed, CI-gated pull requests. That record
+stays as historical evidence. Where it says "default branch", it means the
+GitHub default at the time.
+
+The Review Hub GitLab project gives those roles to different branches (recorded
+2026-12-04 from GitLab work item 32):
+
+- **GitLab project default branch:** `main`.
+- **GitLab validation and merge-request target for this workflow:**
+  `SignalGrid_Alpha`, a protected branch.
+
+Because the default and the target differ, confirm that a merge request targets
+`SignalGrid_Alpha`. Do not assume the project default is the target. The GitLab
+project's repository settings are the source of truth for both roles; this page
+only records them, so re-check the settings before trusting either role.
+
+The cleanup rule below was written for the GitHub convention, where the default
+branch and the base were the same branch. This page does not establish which
+branch the cleanup script treats as its base, or which names it protects, on
+GitLab. Read its dry run before any deletion.
+
 ## Load-bearing branches
 
 > **Dated record — the table was written 2026-08-03 and re-checked against
@@ -13,11 +38,13 @@ sure what is current — the same reason the docs here carry drift gates.
 > that are no longer on the remote; each is annotated in place rather than rewritten, and
 > the live lanes that had no row are added below the table. Re-run the command before
 > trusting any row; `scripts/check-documented-branches.mjs` only checks this page against
-> the prune record, not against origin.
+> the prune record, not against origin. On 2026-12-04 the `SignalGrid_Alpha` row was also
+> annotated in place, to separate its GitHub-era role from its current GitLab role; the
+> other rows are unchanged.
 
 | Branch | Role |
 | --- | --- |
-| `SignalGrid_Alpha` | Default branch and base. Everything merges here through a reviewed, CI-gated PR. |
+| `SignalGrid_Alpha` | Default branch and base. Everything merges here through a reviewed, CI-gated PR. **Annotated 2026-12-04:** that text records the original GitHub convention. In the current GitLab project this branch is protected and is the validation and merge-request target for this workflow; it is not the GitLab project default (see *Provider roles* above). |
 | `fix/ios-enterpriseshell-build-and-run` | **Pruned** — not on origin as of 2026-09-06; recorded at `artifacts/sync/merged-branches-to-prune.txt:64`. Was the owner's Mac lane: iOS EnterpriseShell/SignalGridMobile, Fleet MDM loop, full-stack E2E, real-hardware validation (PR #107). The Mac lane now works on `mac/*` branches (see below). |
 | `claude/signalgrid-launch-plan-emxm01` | The cloud lane: connectors, proofs, docs, and gates built in Claude Code sessions (PR #137 and predecessors). |
 | `codex/add-signalgrid-autopilot-evidence-bot` | **Deleted and archived** — the owner closed the open item and deleted the branch (`docs/BRANCH_HYGIENE.md:160`); its tip survives as the tag `archive/codex/add-signalgrid-autopilot-evidence-bot` (`git ls-remote --tags origin \| grep archive`, 2026-09-06). This row said "Do not delete" until 2026-09-06; the revival work Issue #136 queued is recoverable from the tag. |

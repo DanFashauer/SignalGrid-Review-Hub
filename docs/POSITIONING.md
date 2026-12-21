@@ -29,6 +29,11 @@ longer asserts one. What survives:
   in the apps your staff already use." This is a description, not a category
   claim.
 
+**One-line description (ratified, DR-070, 2026-12-09):** "The right access for
+every worker on every shared device, decided at the moment of use, with a record
+you can replay." It is a description, not a category name (DR-019 stands), and
+the retired website badge is not revived.
+
 Any document asserting a coined category label as SignalGrid's name is wrong
 and gets fixed to this rule. (The 2026-08 category name is superseded, DR-019 —
 named here only as the retired form this rule exists to catch.)
@@ -72,6 +77,18 @@ SignalGrid is an access-decision service embedded invisibly in the apps your sta
 ### 3. The boundary paragraph — what SignalGrid is NOT
 
 SignalGrid is not an MDM: it never enrolls, configures, locks, or wipes a device, and it cannot enforce anything on the device itself — no app can restrict other apps or make itself non-removable; enforcement on the device is your MDM's job on a supervised device, and Fleet, Intune, or Jamf remain your management plane. SignalGrid reads their evidence, read-only. It is not an IdP: it does not authenticate users, hold identities, or run MFA — when it returns step_up, your app satisfies it with your existing authenticator and identity provider. Since launch-profile v6 SignalGrid can also VERIFY a step-up: your app runs a passkey gesture on the worker's own device and posts the assertion, SignalGrid checks it cryptographically against the credential enrolled for that identity and records the answer beside the decision. It still mints no identity, issues no credential, and runs no MFA of its own — and the decision is never rewritten. It is not an EDR or a SIEM: it detects nothing and investigates nothing. It sits downstream of systems like these and consumes their evidence rather than replacing them — and at Limited GA it consumes exactly one source: your device-management evidence. Domain safety — patient lookup, clinical rules — stays in the host application; SignalGrid answers only whether this device, in its current state, should proceed.
+
+### 4. A line carried from the original company
+
+> Authentication proves identity. SignalGrid ensures the system is actually
+> capable of operating before access is granted.
+>
+> — the original company's description (the retired DEV repository's ABOUT_SIGNALGRID page, line 26), still on
+> the website's About page (`artifacts/signalgrid-web/src/pages/About.tsx`)
+
+At Limited GA, "capable of operating" means exactly the three launch signals in
+§2: device compliance, whether that compliance answer is still current, and
+whether the device may act on its own authority right now.
 
 ### Claim-to-proof trace
 

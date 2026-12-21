@@ -74,10 +74,10 @@ export function Intelligence() {
             {(cov?.coverage.situations ?? []).map((s) => (
               <div key={s.situationId} className="flex items-center justify-between gap-3 text-xs font-mono">
                 <span className="inline-flex items-center gap-2 min-w-0">
-                  <span className={`w-1.5 h-1.5 rounded-full ${COV_DOT[s.status] ?? "bg-muted"}`} />
+                  <span className={`w-1.5 h-1.5 rounded-full ${Object.hasOwn(COV_DOT, s.status) ? COV_DOT[s.status] : "bg-muted"}`} />
                   <span className="truncate">{s.label}</span>
                 </span>
-                <span className={`shrink-0 uppercase ${COV_TEXT[s.status] ?? "text-muted-foreground"}`}>
+                <span className={`shrink-0 uppercase ${Object.hasOwn(COV_TEXT, s.status) ? COV_TEXT[s.status] : "text-muted-foreground"}`}>
                   {covRowText(s.status, cov?.coverage.basis)}{s.missingSignals.length > 0 ? ` · needs ${s.missingSignals.join(", ")}` : ""}
                 </span>
               </div>

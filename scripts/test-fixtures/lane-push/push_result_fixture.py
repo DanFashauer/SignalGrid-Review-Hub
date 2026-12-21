@@ -149,7 +149,9 @@ console.log('wrote artifacts/raised-hands/'+id+'.json');\n''')
         git = f'''#!{NODE}
 import {{spawnSync}} from 'node:child_process';import fs from 'node:fs';
 const a=process.argv.slice(2);fs.appendFileSync({json.dumps(str(self.git_log))},JSON.stringify(a)+'\\n');
-if(a[0]==='remote'&&a[1]==='get-url'&&a[2]==='origin'){{console.log('https://github.com/fixture/route.git');process.exit(0)}}
+const registered='https://github.com/danfashauer/signalgrid-review-hub.git';
+if(a[0]==='remote'&&a[1]==='get-url'&&a.at(-1)==='origin'&&a.slice(2,-1).every(x=>x==='--all'||x==='--push')){{console.log(registered);process.exit(0)}}
+if(a[0]==='ls-remote'&&a[1]==='--get-url'&&a[2]===registered&&a.length===3){{console.log(registered);process.exit(0)}}
 if(a[0]==='push'){{const p=process.env.FIXTURE_EXPECT_RECEIPT;fs.appendFileSync({json.dumps(str(self.before_push))},JSON.stringify({{path:p??null,receipt:p&&fs.existsSync(p)?fs.readFileSync(p,'utf8'):null}})+'\\n')}}
 let r;const override={json.dumps(str(self.root / 'ref-response-override.json'))};
 if(a[0]==='ls-remote'&&!a.includes('refs/heads/lane/merge-hold')&&fs.existsSync(override)){{const v=JSON.parse(fs.readFileSync(override,'utf8'));r={{status:v.status,signal:null,error:null,stdout:Buffer.from(v.stdout??''),stderr:Buffer.from(v.stderr??'')}}}}
@@ -162,7 +164,7 @@ if(r.stdout)process.stdout.write(r.stdout);if(r.stderr)process.stderr.write(r.st
 import fs from 'node:fs';const a=process.argv.slice(2);fs.appendFileSync({json.dumps(str(self.gh_log))},JSON.stringify(a)+'\\n');
 if(a[0]==='auth'&&a[1]==='status')process.exit(0);
 if(a[0]==='pr'&&a[1]==='view'){{console.error('fixture: exact PR not found');process.exit(1)}}
-if(a[0]==='pr'&&a[1]==='create'){{if({json.dumps(hand_outcome)}==='unknown'){{console.error('fixture response unavailable');process.exit(1)}}console.log('https://github.com/fixture/route/pull/7');process.exit(0)}}
+if(a[0]==='pr'&&a[1]==='create'){{if({json.dumps(hand_outcome)}==='unknown'){{console.error('fixture response unavailable');process.exit(1)}}console.log('https://github.com/danfashauer/signalgrid-review-hub/pull/7');process.exit(0)}}
 if(a[0]==='pr'&&a[1]==='merge'&&a.includes('--auto'))process.exit(0);
 console.error('forbidden fixture gh mutation');process.exit(9);
 '''

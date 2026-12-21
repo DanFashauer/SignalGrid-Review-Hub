@@ -67,7 +67,7 @@ in-memory (the fixture-safe default used by the public build and CI).
 | `OIDC_SUBJECT_CLAIM` | Claim used as the caller's subject id. | `sub` |
 | `METRICS_TOKEN_NEXT` / `SIGNALGRID_ENROLLMENT_SECRET_NEXT` / `SIGNALGRID_ESTATE_OWNER_TOKEN_NEXT` / `SIGNALGRID_ESTATE_OPERATOR_TOKEN_NEXT` | **Rotation successors** (DR-010, `docs/SECRET_MODEL.md`). Every secret named in `lib/secrets`' registry has one. While BOTH the variable and its `_NEXT` are set, **either value is accepted** — that window is the whole point: publish the successor, move the callers, promote it to the base variable, delete the successor. Nothing is ever dual-valued for longer than the operator leaves it so, and deleting the successor is the moment the old credential stops working. A `_NEXT` set but blank refuses at boot, exactly as the base variable does. | unset (not rotating) |
 | `GRAPH_ACCESS_TOKEN_NEXT` | Read and REPORTED (in the boot inventory, by fingerprint) but deliberately **not used**: a single outbound Graph call carries exactly one credential, so there is no dual-valued state to be in, and silently preferring the successor would make "which key made that request" unanswerable at the moment somebody needs to know. Stage it here, then promote it to `GRAPH_ACCESS_TOKEN`. | unset |
-| `OIDC_CLOCK_TOLERANCE_SEC` | Allowed clock skew when validating token times. | `60` |
+| `OIDC_CLOCK_TOLERANCE_SEC` | Allowed clock skew, in whole seconds (a fraction is rounded down), when validating token times. **At most 300**: a larger value makes the OIDC config invalid, so every request is 401, because the tolerance allows for clock skew and does not extend a token's lifetime. Blank or unset means the default. A value that is set but isn't a non-negative number (`abc`, `-5`, `Infinity`) also makes the OIDC config invalid, and the API refuses to start (#227). | `60` |
 
 ### Running behind a proxy or ingress
 
@@ -90,7 +90,6 @@ part an attacker writes.
 | `REDIS_URL` | Set ⇒ WebAuthn step-up session state persists to Redis instead of in-memory. That is the ONLY Redis-backed state in this deployment: the connector/webhook routes run the in-process core, and the `@workspace/integrations` Redis stores are not part of the served API. | unset (in-memory) |
 | `STEPUP_TTL_SECONDS` | Step-up session time-to-live. | `300` |
 | `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_NAME` / `WEBAUTHN_ORIGIN` | WebAuthn relying-party identity for step-up ceremonies; must match the origin the operator console is served from. | `localhost` / dev defaults |
-| `WEBAUTHN_REQUIRE_STEP_UP_FOR_ADMIN` | **Reserved — currently UNENFORCED.** The value is parsed into the WebAuthn config, but no route consults it yet: admin actions enforce their role checks only. Do not rely on it as a control; the wiring is tracked as backlog work. | unset |
 | `GRAPH_ACCESS_TOKEN` | Read-only Microsoft Graph token for the posture connector. | unset (fixture mode) |
 | `CARRIER_ACCESS_TOKEN` | Read-only carrier/IoT-connectivity token for the reachability connector. | unset (fixture mode) |
 | `LOCATION_ACCESS_TOKEN` | Read-only token for the device location-services connector. | unset (fixture mode) |

@@ -9,6 +9,7 @@ import {
 export * from "./types";
 export * from "./evaluate";
 export * from "./network-connector";
+export { normalizeIseSession } from "./cisco-ise-session";
 export { createMockNetworkTransport, type MockNetworkOptions } from "./mock-transport";
 
 /**

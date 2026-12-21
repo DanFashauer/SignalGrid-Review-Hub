@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SignalGrid palette sheet</title>
+<!--
+  Self-contained swatch sheet for docs/brand/BRAND_STYLE.md, Palette. No external requests.
+  Token source of truth: artifacts/signalgrid-web/src/index.css and
+  native/ios/EnterpriseShell/Services/DesignSystem.swift. This sheet records usage rules; it does not change tokens.
+  Ratios: WCAG 2.x contrast (L1 + 0.05) / (L2 + 0.05), L = 0.2126 R + 0.7152 G + 0.0722 B on linearised sRGB
+  (c / 12.92 when c <= 0.04045, else ((c + 0.055) / 1.055) ^ 2.4), rounded to two decimals.
+-->
+<style>
+  :root {
+    --background: #15181B; --card: #1D2226; --border: #2A3136;
+    --foreground: #F3F1EC; --muted-foreground: #D8D4CC;
+    --primary: #4F8C87; --accent: #6FA7A1;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px 48px; background: var(--background); color: var(--foreground);
+         font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; line-height: 1.5; }
+  main { max-width: 1040px; margin: 0 auto; }
+  h1 { font-size: 1.75rem; margin: 0 0 4px; }
+  h2 { font-size: 1.25rem; margin: 32px 0 8px; }
+  h3 { font-size: 1rem; margin: 24px 0 8px; }
+  p, li { color: var(--muted-foreground); }
+  td code, th code { white-space: nowrap; }
+  code { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.875em; color: var(--foreground); }
+  .wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: 0.375rem; }
+  table { border-collapse: collapse; width: 100%; min-width: 640px; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; font-weight: 400; }
+  thead th { font-weight: 600; color: var(--muted-foreground); font-size: 0.875rem; }
+  tr:last-child th, tr:last-child td { border-bottom: 0; }
+  .num { font-variant-numeric: tabular-nums; }
+  .pass, .fail { font-weight: 600; }
+  .fail::before { content: "\2715\00a0"; }
+  .pass::before { content: "\2713\00a0"; }
+  .chip { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--muted-foreground);
+          vertical-align: -2px; margin-right: 8px; }
+  .chip.big { width: 24px; height: 24px; vertical-align: -7px; }
+  .sample { display: inline-block; padding: 2px 10px; border-radius: 0.375rem; font-weight: 600; border: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<main>
+<h1>SignalGrid palette sheet</h1>
+<p>Every token from <code>docs/brand/BRAND_STYLE.md</code> § Palette (dark set, then the iOS light set), with the measured WCAG 2.x contrast ratio for each
+text and ground pair. PASS and FAIL are written out; colour is never the only signal. This sheet does not change any token.</p>
+
+<h2 id="tokens">Tokens</h2>
+<div class="wrap"><table>
+<thead><tr><th scope="col">Token</th><th scope="col">CSS variable</th><th scope="col">Hex</th><th scope="col">Use</th></tr></thead>
+<tbody>
+<tr><th scope="row"><span class="chip big" style="background:#15181B"></span>Warm Charcoal 950</th><td><code>--background</code></td><td><code>#15181B</code></td><td>Page background</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#1D2226"></span>Warm Charcoal 900</th><td><code>--card</code></td><td><code>#1D2226</code></td><td>Cards, panels</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#2A3136"></span>Border Neutral</th><td><code>--border, --muted</code></td><td><code>#2A3136</code></td><td>Borders, muted fills</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#F3F1EC"></span>Off-White 100</th><td><code>--foreground</code></td><td><code>#F3F1EC</code></td><td>Primary text</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#D8D4CC"></span>Off-White 300</th><td><code>--muted-foreground</code></td><td><code>#D8D4CC</code></td><td>Secondary text</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#4F8C87"></span>Muted Teal 500</th><td><code>--primary</code></td><td><code>#4F8C87</code></td><td>Primary actions, brand accent</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#6FA7A1"></span>Muted Teal 400</th><td><code>--accent</code></td><td><code>#6FA7A1</code></td><td>Highlights</td></tr>
+</tbody></table></div>
+
+<h2 id="text">Text on grounds</h2>
+<div class="wrap"><table><thead><tr><th scope="col">Foreground</th><th scope="col">Ground</th><th scope="col">Sample</th><th scope="col">Ratio</th><th scope="col">AA normal (4.5:1)</th><th scope="col">AA large / non-text (3:1)</th><th scope="col">Usage rule</th></tr></thead><tbody>
+<tr><th scope="row"><span class="chip" style="background:#F3F1EC"></span><code>--foreground</code></th><td><span class="chip" style="background:#15181B"></span><code>--background</code></td><td><span class="sample" style="color:#F3F1EC;background:#15181B">Aa</span></td><td class="num">15.79:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#F3F1EC"></span><code>--foreground</code></th><td><span class="chip" style="background:#1D2226"></span><code>--card</code></td><td><span class="sample" style="color:#F3F1EC;background:#1D2226">Aa</span></td><td class="num">14.21:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#F3F1EC"></span><code>--foreground</code></th><td><span class="chip" style="background:#2A3136"></span><code>--border</code></td><td><span class="sample" style="color:#F3F1EC;background:#2A3136">Aa</span></td><td class="num">11.69:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#D8D4CC"></span><code>--muted-foreground</code></th><td><span class="chip" style="background:#15181B"></span><code>--background</code></td><td><span class="sample" style="color:#D8D4CC;background:#15181B">Aa</span></td><td class="num">12.06:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#D8D4CC"></span><code>--muted-foreground</code></th><td><span class="chip" style="background:#1D2226"></span><code>--card</code></td><td><span class="sample" style="color:#D8D4CC;background:#1D2226">Aa</span></td><td class="num">10.85:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#D8D4CC"></span><code>--muted-foreground</code></th><td><span class="chip" style="background:#2A3136"></span><code>--border</code></td><td><span class="sample" style="color:#D8D4CC;background:#2A3136">Aa</span></td><td class="num">8.93:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#4F8C87"></span><code>--primary</code></th><td><span class="chip" style="background:#15181B"></span><code>--background</code></td><td><span class="sample" style="color:#4F8C87;background:#15181B">Aa</span></td><td class="num">4.61:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#4F8C87"></span><code>--primary</code></th><td><span class="chip" style="background:#1D2226"></span><code>--card</code></td><td><span class="sample" style="color:#4F8C87;background:#1D2226">Aa</span></td><td class="num">4.15:1</td><td class="fail">FAIL</td><td class="pass">PASS</td><td>Not body text on cards.</td></tr>
+<tr><th scope="row"><span class="chip" style="background:#4F8C87"></span><code>--primary</code></th><td><span class="chip" style="background:#2A3136"></span><code>--border</code></td><td><span class="sample" style="color:#4F8C87;background:#2A3136">Aa</span></td><td class="num">3.42:1</td><td class="fail">FAIL</td><td class="pass">PASS</td><td>Large text or graphics only.</td></tr>
+<tr><th scope="row"><span class="chip" style="background:#6FA7A1"></span><code>--accent</code></th><td><span class="chip" style="background:#15181B"></span><code>--background</code></td><td><span class="sample" style="color:#6FA7A1;background:#15181B">Aa</span></td><td class="num">6.55:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#6FA7A1"></span><code>--accent</code></th><td><span class="chip" style="background:#1D2226"></span><code>--card</code></td><td><span class="sample" style="color:#6FA7A1;background:#1D2226">Aa</span></td><td class="num">5.90:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#6FA7A1"></span><code>--accent</code></th><td><span class="chip" style="background:#2A3136"></span><code>--border</code></td><td><span class="sample" style="color:#6FA7A1;background:#2A3136">Aa</span></td><td class="num">4.85:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+</tbody></table></div>
+
+<h2 id="fills">Labels on filled controls</h2>
+<div class="wrap"><table><thead><tr><th scope="col">Foreground</th><th scope="col">Ground</th><th scope="col">Sample</th><th scope="col">Ratio</th><th scope="col">AA normal (4.5:1)</th><th scope="col">AA large / non-text (3:1)</th><th scope="col">Usage rule</th></tr></thead><tbody>
+<tr><th scope="row"><span class="chip" style="background:#F3F1EC"></span><code>--foreground</code></th><td><span class="chip" style="background:#4F8C87"></span><code>--primary</code></td><td><span class="sample" style="color:#F3F1EC;background:#4F8C87">Aa</span></td><td class="num">3.42:1</td><td class="fail">FAIL</td><td class="pass">PASS</td><td>Button label on a teal 500 fill: large text only (18.66 px bold / 24 px regular and up).</td></tr>
+<tr><th scope="row"><span class="chip" style="background:#15181B"></span><code>--background</code></th><td><span class="chip" style="background:#6FA7A1"></span><code>--accent</code></td><td><span class="sample" style="color:#15181B;background:#6FA7A1">Aa</span></td><td class="num">6.55:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td><code>--accent-foreground</code> on a teal 400 fill.</td></tr>
+</tbody></table></div>
+
+<h2 id="decision">Decision states</h2>
+<p>Only for allow, step-up and deny communication. WCAG AA is the floor (DR-005); check changes with
+<code>pnpm run proof:decision-palette</code>.</p>
+<div class="wrap"><table>
+<thead><tr><th scope="col">State</th><th scope="col">CSS variable</th><th scope="col">Hex</th><th scope="col">Record</th></tr></thead>
+<tbody>
+<tr><th scope="row"><span class="chip big" style="background:#639779"></span>Allow</th><td><code>--decision-allow</code></td><td><code>#639779</code></td><td>DR-006</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#B08B57"></span>Step-up / review</th><td><code>--decision-review</code></td><td><code>#B08B57</code></td><td>matches DesignSystem.swift</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#C67070"></span>Deny</th><td><code>--decision-deny</code></td><td><code>#C67070</code></td><td>DR-005</td></tr>
+</tbody></table></div>
+<div class="wrap" style="margin-top:12px"><table><thead><tr><th scope="col">Foreground</th><th scope="col">Ground</th><th scope="col">Sample</th><th scope="col">Ratio</th><th scope="col">AA normal (4.5:1)</th><th scope="col">AA large / non-text (3:1)</th><th scope="col">Usage rule</th></tr></thead><tbody>
+<tr><th scope="row"><span class="chip" style="background:#639779"></span><code>--decision-allow</code></th><td><span class="chip" style="background:#15181B"></span><code>--background</code></td><td><span class="sample" style="color:#639779;background:#15181B">Aa</span></td><td class="num">5.29:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#639779"></span><code>--decision-allow</code></th><td><span class="chip" style="background:#1D2226"></span><code>--card</code></td><td><span class="sample" style="color:#639779;background:#1D2226">Aa</span></td><td class="num">4.76:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#639779"></span><code>--decision-allow</code></th><td><span class="chip" style="background:#2A3136"></span><code>--border</code></td><td><span class="sample" style="color:#639779;background:#2A3136">Aa</span></td><td class="num">3.92:1</td><td class="fail">FAIL</td><td class="pass">PASS</td><td>Not on muted fills.</td></tr>
+<tr><th scope="row"><span class="chip" style="background:#B08B57"></span><code>--decision-review</code></th><td><span class="chip" style="background:#15181B"></span><code>--background</code></td><td><span class="sample" style="color:#B08B57;background:#15181B">Aa</span></td><td class="num">5.67:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#B08B57"></span><code>--decision-review</code></th><td><span class="chip" style="background:#1D2226"></span><code>--card</code></td><td><span class="sample" style="color:#B08B57;background:#1D2226">Aa</span></td><td class="num">5.10:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#B08B57"></span><code>--decision-review</code></th><td><span class="chip" style="background:#2A3136"></span><code>--border</code></td><td><span class="sample" style="color:#B08B57;background:#2A3136">Aa</span></td><td class="num">4.20:1</td><td class="fail">FAIL</td><td class="pass">PASS</td><td>Not on muted fills.</td></tr>
+<tr><th scope="row"><span class="chip" style="background:#C67070"></span><code>--decision-deny</code></th><td><span class="chip" style="background:#15181B"></span><code>--background</code></td><td><span class="sample" style="color:#C67070;background:#15181B">Aa</span></td><td class="num">5.05:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#C67070"></span><code>--decision-deny</code></th><td><span class="chip" style="background:#1D2226"></span><code>--card</code></td><td><span class="sample" style="color:#C67070;background:#1D2226">Aa</span></td><td class="num">4.55:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#C67070"></span><code>--decision-deny</code></th><td><span class="chip" style="background:#2A3136"></span><code>--border</code></td><td><span class="sample" style="color:#C67070;background:#2A3136">Aa</span></td><td class="num">3.74:1</td><td class="fail">FAIL</td><td class="pass">PASS</td><td>Not on muted fills.</td></tr>
+</tbody></table></div>
+
+<h2 id="rules">Usage rules</h2>
+<ul>
+  <li>Muted Teal 500 (<code>--primary</code>) is not body text on cards: 4.15:1 on <code>--card</code>, 3.42:1 on <code>--border</code>. It passes as text only on <code>--background</code> (4.61:1).</li>
+  <li>An Off-White 100 label on a Muted Teal 500 fill is 3.42:1: large text only. Re-toning <code>--primary</code> is a separate proposal that changes <code>index.css</code> and <code>DesignSystem.swift</code> together.</li>
+  <li>Muted Teal 400 (<code>--accent</code>) passes as text on every dark ground (4.85:1 or more).</li>
+  <li>Decision-state colours pass AA on <code>--background</code> and <code>--card</code>; on <code>--border</code> fills they are large text or graphics only.</li>
+  <li>Non-text graphics (icons, the grid-node mark in <code>wordmark.svg</code>) need 3:1 against their ground.</li>
+</ul>
+
+<h2 id="light">Light appearance (iOS shell)</h2>
+<p>The web console is dark only: <code>artifacts/signalgrid-web/src/index.css</code> forces it (<code>color-scheme: dark</code>, lines 119&ndash;121).
+The iOS shell follows the device&rsquo;s Light/Dark setting. Its light values are recorded here as the starting tokens for light-ground work
+(print, email, <code>wordmark.svg#light</code>). Every hex is copied from <code>native/ios/EnterpriseShell/Services/DesignSystem.swift</code> at the line named.
+This section records tokens; it changes none.</p>
+<div class="wrap"><table>
+<thead><tr><th scope="col">Token</th><th scope="col">Light hex</th><th scope="col">Dark hex</th><th scope="col">Source</th><th scope="col">Use</th></tr></thead>
+<tbody>
+<tr><th scope="row"><span class="chip big" style="background:#F3F1EC"></span><code>SG.background</code></th><td><code>#F3F1EC</code></td><td><code>#15181B</code></td><td><code>DesignSystem.swift:25</code></td><td>Page background</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#FFFFFF"></span><code>SG.card</code></th><td><code>#FFFFFF</code></td><td><code>#1D2226</code></td><td><code>DesignSystem.swift:26</code></td><td>Cards, panels (raised surface)</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#DDD8D0"></span><code>SG.border</code></th><td><code>#DDD8D0</code></td><td><code>#2A3136</code></td><td><code>DesignSystem.swift:29</code></td><td>Borders, dividers</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#15181B"></span><code>SG.foreground</code></th><td><code>#15181B</code></td><td><code>#F3F1EC</code></td><td><code>DesignSystem.swift:27</code></td><td>Primary text</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#55606B"></span><code>SG.mutedFg</code></th><td><code>#55606B</code></td><td><code>#D8D4CC</code></td><td><code>DesignSystem.swift:28</code></td><td>Secondary text</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#3A6E6A"></span><code>SG.primary</code></th><td><code>#3A6E6A</code></td><td><code>#4F8C87</code></td><td><code>DesignSystem.swift:30</code></td><td>Primary actions, brand accent</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#2F5C58"></span><code>SG.accent</code></th><td><code>#2F5C58</code></td><td><code>#6FA7A1</code></td><td><code>DesignSystem.swift:31</code></td><td>Highlights</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#3F6B52"></span><code>SG.allow</code></th><td><code>#3F6B52</code></td><td><code>#639779</code></td><td><code>DesignSystem.swift:69</code></td><td>Allow (DR-006)</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#7A5B2E"></span><code>SG.review</code></th><td><code>#7A5B2E</code></td><td><code>#B08B57</code></td><td><code>DesignSystem.swift:70</code></td><td>Step-up / review</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#8A3F3F"></span><code>SG.deny</code></th><td><code>#8A3F3F</code></td><td><code>#C67070</code></td><td><code>DesignSystem.swift:71</code></td><td>Deny (DR-005)</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#FFFFFF"></span><code>SG.onDeny</code></th><td><code>#FFFFFF</code></td><td><code>#15181B</code></td><td><code>DesignSystem.swift:79</code></td><td>Label on a deny fill</td></tr>
+<tr><th scope="row"><span class="chip big" style="background:#FFFFFF"></span><code>SG.onAllow</code></th><td><code>#FFFFFF</code></td><td><code>#15181B</code></td><td><code>DesignSystem.swift:84</code></td><td>Label on an allow fill</td></tr>
+</tbody></table></div>
+<h3 id="light-text">Light: text on grounds</h3>
+<div class="wrap"><table><thead><tr><th scope="col">Foreground</th><th scope="col">Ground</th><th scope="col">Sample</th><th scope="col">Ratio</th><th scope="col">AA normal (4.5:1)</th><th scope="col">AA large / non-text (3:1)</th><th scope="col">Usage rule</th></tr></thead><tbody>
+<tr><th scope="row"><span class="chip" style="background:#15181B"></span><code>SG.foreground</code></th><td><span class="chip" style="background:#F3F1EC"></span><code>SG.background</code></td><td><span class="sample" style="color:#15181B;background:#F3F1EC;border-color:#DDD8D0">Aa</span></td><td class="num">15.79:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#15181B"></span><code>SG.foreground</code></th><td><span class="chip" style="background:#FFFFFF"></span><code>SG.card</code></td><td><span class="sample" style="color:#15181B;background:#FFFFFF;border-color:#DDD8D0">Aa</span></td><td class="num">17.82:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#15181B"></span><code>SG.foreground</code></th><td><span class="chip" style="background:#DDD8D0"></span><code>SG.border</code></td><td><span class="sample" style="color:#15181B;background:#DDD8D0;border-color:#DDD8D0">Aa</span></td><td class="num">12.57:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#55606B"></span><code>SG.mutedFg</code></th><td><span class="chip" style="background:#F3F1EC"></span><code>SG.background</code></td><td><span class="sample" style="color:#55606B;background:#F3F1EC;border-color:#DDD8D0">Aa</span></td><td class="num">5.69:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#55606B"></span><code>SG.mutedFg</code></th><td><span class="chip" style="background:#FFFFFF"></span><code>SG.card</code></td><td><span class="sample" style="color:#55606B;background:#FFFFFF;border-color:#DDD8D0">Aa</span></td><td class="num">6.42:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#55606B"></span><code>SG.mutedFg</code></th><td><span class="chip" style="background:#DDD8D0"></span><code>SG.border</code></td><td><span class="sample" style="color:#55606B;background:#DDD8D0;border-color:#DDD8D0">Aa</span></td><td class="num">4.53:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#3A6E6A"></span><code>SG.primary</code></th><td><span class="chip" style="background:#F3F1EC"></span><code>SG.background</code></td><td><span class="sample" style="color:#3A6E6A;background:#F3F1EC;border-color:#DDD8D0">Aa</span></td><td class="num">5.14:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#3A6E6A"></span><code>SG.primary</code></th><td><span class="chip" style="background:#FFFFFF"></span><code>SG.card</code></td><td><span class="sample" style="color:#3A6E6A;background:#FFFFFF;border-color:#DDD8D0">Aa</span></td><td class="num">5.80:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#3A6E6A"></span><code>SG.primary</code></th><td><span class="chip" style="background:#DDD8D0"></span><code>SG.border</code></td><td><span class="sample" style="color:#3A6E6A;background:#DDD8D0;border-color:#DDD8D0">Aa</span></td><td class="num">4.09:1</td><td class="fail">FAIL</td><td class="pass">PASS</td><td>Large text or graphics only on this fill.</td></tr>
+<tr><th scope="row"><span class="chip" style="background:#2F5C58"></span><code>SG.accent</code></th><td><span class="chip" style="background:#F3F1EC"></span><code>SG.background</code></td><td><span class="sample" style="color:#2F5C58;background:#F3F1EC;border-color:#DDD8D0">Aa</span></td><td class="num">6.66:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#2F5C58"></span><code>SG.accent</code></th><td><span class="chip" style="background:#FFFFFF"></span><code>SG.card</code></td><td><span class="sample" style="color:#2F5C58;background:#FFFFFF;border-color:#DDD8D0">Aa</span></td><td class="num">7.52:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#2F5C58"></span><code>SG.accent</code></th><td><span class="chip" style="background:#DDD8D0"></span><code>SG.border</code></td><td><span class="sample" style="color:#2F5C58;background:#DDD8D0;border-color:#DDD8D0">Aa</span></td><td class="num">5.30:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#3F6B52"></span><code>SG.allow</code></th><td><span class="chip" style="background:#F3F1EC"></span><code>SG.background</code></td><td><span class="sample" style="color:#3F6B52;background:#F3F1EC;border-color:#DDD8D0">Aa</span></td><td class="num">5.41:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#3F6B52"></span><code>SG.allow</code></th><td><span class="chip" style="background:#FFFFFF"></span><code>SG.card</code></td><td><span class="sample" style="color:#3F6B52;background:#FFFFFF;border-color:#DDD8D0">Aa</span></td><td class="num">6.11:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#3F6B52"></span><code>SG.allow</code></th><td><span class="chip" style="background:#DDD8D0"></span><code>SG.border</code></td><td><span class="sample" style="color:#3F6B52;background:#DDD8D0;border-color:#DDD8D0">Aa</span></td><td class="num">4.31:1</td><td class="fail">FAIL</td><td class="pass">PASS</td><td>Large text or graphics only on this fill.</td></tr>
+<tr><th scope="row"><span class="chip" style="background:#7A5B2E"></span><code>SG.review</code></th><td><span class="chip" style="background:#F3F1EC"></span><code>SG.background</code></td><td><span class="sample" style="color:#7A5B2E;background:#F3F1EC;border-color:#DDD8D0">Aa</span></td><td class="num">5.53:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#7A5B2E"></span><code>SG.review</code></th><td><span class="chip" style="background:#FFFFFF"></span><code>SG.card</code></td><td><span class="sample" style="color:#7A5B2E;background:#FFFFFF;border-color:#DDD8D0">Aa</span></td><td class="num">6.24:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#7A5B2E"></span><code>SG.review</code></th><td><span class="chip" style="background:#DDD8D0"></span><code>SG.border</code></td><td><span class="sample" style="color:#7A5B2E;background:#DDD8D0;border-color:#DDD8D0">Aa</span></td><td class="num">4.40:1</td><td class="fail">FAIL</td><td class="pass">PASS</td><td>Large text or graphics only on this fill.</td></tr>
+<tr><th scope="row"><span class="chip" style="background:#8A3F3F"></span><code>SG.deny</code></th><td><span class="chip" style="background:#F3F1EC"></span><code>SG.background</code></td><td><span class="sample" style="color:#8A3F3F;background:#F3F1EC;border-color:#DDD8D0">Aa</span></td><td class="num">6.50:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#8A3F3F"></span><code>SG.deny</code></th><td><span class="chip" style="background:#FFFFFF"></span><code>SG.card</code></td><td><span class="sample" style="color:#8A3F3F;background:#FFFFFF;border-color:#DDD8D0">Aa</span></td><td class="num">7.33:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+<tr><th scope="row"><span class="chip" style="background:#8A3F3F"></span><code>SG.deny</code></th><td><span class="chip" style="background:#DDD8D0"></span><code>SG.border</code></td><td><span class="sample" style="color:#8A3F3F;background:#DDD8D0;border-color:#DDD8D0">Aa</span></td><td class="num">5.17:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+</tbody></table></div>
+<h3 id="light-fills">Light: labels on filled controls</h3>
+<div class="wrap"><table><thead><tr><th scope="col">Foreground</th><th scope="col">Ground</th><th scope="col">Sample</th><th scope="col">Ratio</th><th scope="col">AA normal (4.5:1)</th><th scope="col">AA large / non-text (3:1)</th><th scope="col">Usage rule</th></tr></thead><tbody>
+<tr><th scope="row"><span class="chip" style="background:#FFFFFF"></span><code>SG.card</code></th><td><span class="chip" style="background:#3A6E6A"></span><code>SG.primary</code></td><td><span class="sample" style="color:#FFFFFF;background:#3A6E6A;border-color:#DDD8D0">Aa</span></td><td class="num">5.80:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td>White label on a light primary fill.</td></tr>
+<tr><th scope="row"><span class="chip" style="background:#FFFFFF"></span><code>SG.card</code></th><td><span class="chip" style="background:#2F5C58"></span><code>SG.accent</code></td><td><span class="sample" style="color:#FFFFFF;background:#2F5C58;border-color:#DDD8D0">Aa</span></td><td class="num">7.52:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td>White label on a light accent fill.</td></tr>
+<tr><th scope="row"><span class="chip" style="background:#FFFFFF"></span><code>SG.onAllow</code></th><td><span class="chip" style="background:#3F6B52"></span><code>SG.allow</code></td><td><span class="sample" style="color:#FFFFFF;background:#3F6B52;border-color:#DDD8D0">Aa</span></td><td class="num">6.11:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td>Allow-filled toast or chip (DR-006).</td></tr>
+<tr><th scope="row"><span class="chip" style="background:#FFFFFF"></span><code>SG.onDeny</code></th><td><span class="chip" style="background:#8A3F3F"></span><code>SG.deny</code></td><td><span class="sample" style="color:#FFFFFF;background:#8A3F3F;border-color:#DDD8D0">Aa</span></td><td class="num">7.33:1</td><td class="pass">PASS</td><td class="pass">PASS</td><td>Deny-filled control (DR-005).</td></tr>
+</tbody></table></div>
+<ul>
+  <li>Every light text token passes AA on <code>SG.background</code> and <code>SG.card</code> (5.14:1 or more).</li>
+  <li>On the light <code>SG.border</code> fill, <code>primary</code> (4.09:1), <code>allow</code> (4.31:1) and <code>review</code> (4.40:1) are large text or graphics only.</li>
+  <li><code>SG.border</code> is 1.26:1 on <code>SG.background</code> and 1.42:1 on <code>SG.card</code>: a divider, never a boundary that alone carries meaning.</li>
+  <li>The light <code>wordmark.svg</code> variant still uses the dark teal <code>#4F8C87</code> (3.42:1 on <code>#F3F1EC</code>, non-text only) where the light <code>SG.primary</code> <code>#3A6E6A</code> measures 5.14:1. Re-toning it is a separate change.</li>
+</ul>
+
+<h2 id="method">How the ratios are measured</h2>
+<p>Contrast = (L1 + 0.05) / (L2 + 0.05), where L1 is the lighter relative luminance.
+L = 0.2126 R + 0.7152 G + 0.0722 B, each channel linearised from sRGB: c / 12.92 when c &le; 0.04045,
+otherwise ((c + 0.055) / 1.055)<sup>2.4</sup>. Figures are rounded to two decimals; a verdict compares the rounded figure
+against 4.5 (normal text) and 3 (large text, non-text graphics).</p>
+</main>
+</body>
+</html>

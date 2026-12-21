@@ -49,8 +49,9 @@ export function auditCitedCommands(files, scripts) {
       for (const m of line.matchAll(CITATION)) {
         const name = m[1];
         const where = `${path}:${i + 1}`;
-        // A family glob is prose about a set of commands, not a command.
-        if (line.includes(`${name}*`)) {
+        // A family glob is prose about a set of commands, not a command: the asterisk must directly follow THIS
+        // citation's own matched name at its own position, not a same-named mention elsewhere on the line.
+        if (line[m.index + m[0].length] === "*") {
           exempt.push(`${where}: \`${name}*\` (glob)`);
           continue;
         }
@@ -95,6 +96,12 @@ function selfTest() {
 
   a = auditCitedCommands(f("Use `pnpm run gone-a` and `pnpm run gone-b`."), scripts);
   checks.push(["every broken citation on a line is named, not just the first", a.problems.length === 2]);
+
+  a = auditCitedCommands(f("Run `pnpm run gone-a` first; a log pattern gone-a* is unrelated."), scripts);
+  checks.push(["a plain broken citation is not hidden by a stray same-name asterisk elsewhere on the line", a.problems.length === 1 && a.exempt.length === 0]);
+
+  a = auditCitedCommands(f("Run `pnpm run gone-a` and the family `pnpm run gone-a*` too."), scripts);
+  checks.push(["a plain citation and a separate glob of the same name: one problem, one glob exemption", a.problems.length === 1 && a.exempt.length === 1]);
 
   const failed = checks.filter(([, ok]) => !ok);
   for (const [name, ok] of checks) console.log(`  ${ok ? "ok" : "FAIL"} — self-test: ${name}`);

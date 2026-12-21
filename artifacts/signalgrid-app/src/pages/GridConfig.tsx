@@ -80,7 +80,7 @@ export function GridConfig() {
               <span className="min-w-0 truncate"><span className="text-muted-foreground">{s.id}</span> · {s.name}</span>
               <span className="shrink-0 flex items-center gap-2">
                 <span className="text-muted-foreground">{s.system}</span>
-                <span className={`uppercase ${METHOD_STYLE[s.method] ?? "text-muted-foreground"}`}>{s.method.replace(/_/g, "-")}</span>
+                <span className={`uppercase ${Object.hasOwn(METHOD_STYLE, s.method) ? METHOD_STYLE[s.method] : "text-muted-foreground"}`}>{s.method.replace(/_/g, "-")}</span>
               </span>
             </div>
           ))}
@@ -138,7 +138,7 @@ function WorkflowRow({ w }: { w: GridConfigWorkflow }) {
       </div>
       <div className="flex flex-wrap gap-1 pl-1">
         {w.actions.map((a) => (
-          <span key={a.key} className={`text-[0.62rem] font-mono px-1.5 py-0.5 rounded border ${APPROVAL_STYLE[a.approval] ?? "border-border text-muted-foreground"}`}>
+          <span key={a.key} className={`text-[0.62rem] font-mono px-1.5 py-0.5 rounded border ${Object.hasOwn(APPROVAL_STYLE, a.approval) ? APPROVAL_STYLE[a.approval] : "border-border text-muted-foreground"}`}>
             {a.label} · {a.approval.replace(/_/g, " ")}
           </span>
         ))}

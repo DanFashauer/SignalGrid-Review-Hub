@@ -1,0 +1,413 @@
+{
+  "fixtureName": "consistent-access-estate",
+  "note": "SYNTHETIC. No live tenant, no real people or devices. Three raw records per subject: a Graph managedDevice (plus its user), an Entra signIn and a Cisco ISE pxGrid session.",
+  "nowIso": "2026-07-20T12:00:00.000Z",
+  "caMaxAgeMs": 1800000,
+  "nacStaleAfterMs": 1800000,
+  "accessToken": "synthetic-read-only-token",
+  "users": [
+    {
+      "id": "user-0001",
+      "userPrincipalName": "worker1@example.test",
+      "accountEnabled": true
+    },
+    {
+      "id": "user-0002",
+      "userPrincipalName": "worker2@example.test",
+      "accountEnabled": true
+    },
+    {
+      "id": "user-0003",
+      "userPrincipalName": "worker3@example.test",
+      "accountEnabled": true
+    },
+    {
+      "id": "user-0004",
+      "userPrincipalName": "worker4@example.test",
+      "accountEnabled": true
+    },
+    {
+      "id": "user-0005",
+      "userPrincipalName": "worker5@example.test",
+      "accountEnabled": true
+    },
+    {
+      "id": "user-0006",
+      "userPrincipalName": "worker6@example.test",
+      "accountEnabled": true
+    },
+    {
+      "id": "user-0007",
+      "userPrincipalName": "worker7@example.test",
+      "accountEnabled": true
+    },
+    {
+      "id": "user-0008",
+      "userPrincipalName": "worker8@example.test",
+      "accountEnabled": true
+    }
+  ],
+  "subjects": [
+    {
+      "name": "all-agree-allow",
+      "why": "Every tool allows and every answer is fresh.",
+      "deviceId": "device-0001",
+      "userId": "user-0001",
+      "device": {
+        "id": "device-0001",
+        "userId": "user-0001",
+        "userPrincipalName": "worker1@example.test",
+        "deviceName": "shared-ipad-01",
+        "complianceState": "compliant",
+        "managementState": "managed",
+        "managementAgent": "mdm",
+        "deviceRegistrationState": "registered",
+        "lastSyncDateTime": "2026-07-20T11:30:00Z",
+        "operatingSystem": "iPadOS",
+        "osVersion": "17.5"
+      },
+      "signIn": {
+        "id": "signin-1",
+        "userId": "user-0001",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "device-0001"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ],
+        "createdDateTime": "2026-07-20T11:55:00Z"
+      },
+      "iseSession": {
+        "macAddress": "AA:BB:CC:00:00:01",
+        "state": "AUTHENTICATED",
+        "postureStatus": "Compliant",
+        "nasPortId": "GigabitEthernet1/0/1",
+        "timestamp": "2026-07-20T11:50:00Z"
+      }
+    },
+    {
+      "name": "all-agree-block",
+      "why": "Every tool blocks.",
+      "deviceId": "device-0002",
+      "userId": "user-0002",
+      "device": {
+        "id": "device-0002",
+        "userId": "user-0002",
+        "userPrincipalName": "worker2@example.test",
+        "deviceName": "shared-ipad-02",
+        "complianceState": "noncompliant",
+        "managementState": "managed",
+        "managementAgent": "mdm",
+        "deviceRegistrationState": "registered",
+        "lastSyncDateTime": "2026-07-20T11:30:00Z",
+        "operatingSystem": "iPadOS",
+        "osVersion": "17.5"
+      },
+      "signIn": {
+        "id": "signin-2",
+        "userId": "user-0002",
+        "conditionalAccessStatus": "failure",
+        "deviceDetail": {
+          "deviceId": "device-0002"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "failure",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ],
+        "createdDateTime": "2026-07-20T11:55:00Z"
+      },
+      "iseSession": {
+        "macAddress": "AA:BB:CC:00:00:02",
+        "state": "AUTHENTICATED",
+        "postureStatus": "NonCompliant",
+        "nasPortId": "GigabitEthernet1/0/2",
+        "timestamp": "2026-07-20T11:50:00Z"
+      }
+    },
+    {
+      "name": "intune-ok-nac-quarantined",
+      "why": "Intune says compliant; the NAC posture check failed.",
+      "deviceId": "device-0003",
+      "userId": "user-0003",
+      "device": {
+        "id": "device-0003",
+        "userId": "user-0003",
+        "userPrincipalName": "worker3@example.test",
+        "deviceName": "shared-ipad-03",
+        "complianceState": "compliant",
+        "managementState": "managed",
+        "managementAgent": "mdm",
+        "deviceRegistrationState": "registered",
+        "lastSyncDateTime": "2026-07-20T11:30:00Z",
+        "operatingSystem": "iPadOS",
+        "osVersion": "17.5"
+      },
+      "signIn": {
+        "id": "signin-3",
+        "userId": "user-0003",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "device-0003"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ],
+        "createdDateTime": "2026-07-20T11:55:00Z"
+      },
+      "iseSession": {
+        "macAddress": "AA:BB:CC:00:00:03",
+        "state": "AUTHENTICATED",
+        "postureStatus": "NonCompliant",
+        "nasPortId": "GigabitEthernet1/0/3",
+        "timestamp": "2026-07-20T11:50:00Z"
+      }
+    },
+    {
+      "name": "ca-success-noncompliant-device",
+      "why": "CA let the sign-in through on a device Intune marks non-compliant.",
+      "deviceId": "device-0004",
+      "userId": "user-0004",
+      "device": {
+        "id": "device-0004",
+        "userId": "user-0004",
+        "userPrincipalName": "worker4@example.test",
+        "deviceName": "shared-ipad-04",
+        "complianceState": "noncompliant",
+        "managementState": "managed",
+        "managementAgent": "mdm",
+        "deviceRegistrationState": "registered",
+        "lastSyncDateTime": "2026-07-20T11:30:00Z",
+        "operatingSystem": "iPadOS",
+        "osVersion": "17.5"
+      },
+      "signIn": {
+        "id": "signin-4",
+        "userId": "user-0004",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "device-0004"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ],
+        "createdDateTime": "2026-07-20T11:55:00Z"
+      },
+      "iseSession": {
+        "macAddress": "AA:BB:CC:00:00:04",
+        "state": "AUTHENTICATED",
+        "postureStatus": "Compliant",
+        "nasPortId": "GigabitEthernet1/0/4",
+        "timestamp": "2026-07-20T11:50:00Z"
+      }
+    },
+    {
+      "name": "nac-ok-ca-failure",
+      "why": "The NAC admitted the device; CA failed the sign-in.",
+      "deviceId": "device-0005",
+      "userId": "user-0005",
+      "device": {
+        "id": "device-0005",
+        "userId": "user-0005",
+        "userPrincipalName": "worker5@example.test",
+        "deviceName": "shared-ipad-05",
+        "complianceState": "compliant",
+        "managementState": "managed",
+        "managementAgent": "mdm",
+        "deviceRegistrationState": "registered",
+        "lastSyncDateTime": "2026-07-20T11:30:00Z",
+        "operatingSystem": "iPadOS",
+        "osVersion": "17.5"
+      },
+      "signIn": {
+        "id": "signin-5",
+        "userId": "user-0005",
+        "conditionalAccessStatus": "failure",
+        "deviceDetail": {
+          "deviceId": "device-0005"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "failure",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ],
+        "createdDateTime": "2026-07-20T11:55:00Z"
+      },
+      "iseSession": {
+        "macAddress": "AA:BB:CC:00:00:05",
+        "state": "AUTHENTICATED",
+        "postureStatus": "Compliant",
+        "nasPortId": "GigabitEthernet1/0/5",
+        "timestamp": "2026-07-20T11:50:00Z"
+      }
+    },
+    {
+      "name": "stale-nac",
+      "why": "Every tool would allow, but the NAC record is two days old.",
+      "deviceId": "device-0006",
+      "userId": "user-0006",
+      "device": {
+        "id": "device-0006",
+        "userId": "user-0006",
+        "userPrincipalName": "worker6@example.test",
+        "deviceName": "shared-ipad-06",
+        "complianceState": "compliant",
+        "managementState": "managed",
+        "managementAgent": "mdm",
+        "deviceRegistrationState": "registered",
+        "lastSyncDateTime": "2026-07-20T11:30:00Z",
+        "operatingSystem": "iPadOS",
+        "osVersion": "17.5"
+      },
+      "signIn": {
+        "id": "signin-6",
+        "userId": "user-0006",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "device-0006"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ],
+        "createdDateTime": "2026-07-20T11:55:00Z"
+      },
+      "iseSession": {
+        "macAddress": "AA:BB:CC:00:00:06",
+        "state": "AUTHENTICATED",
+        "postureStatus": "Compliant",
+        "nasPortId": "GigabitEthernet1/0/6",
+        "timestamp": "2026-07-18T11:50:00Z"
+      }
+    },
+    {
+      "name": "malformed-ca",
+      "why": "The sign-in record has an unrecognized CA status and no timestamp.",
+      "deviceId": "device-0007",
+      "userId": "user-0007",
+      "device": {
+        "id": "device-0007",
+        "userId": "user-0007",
+        "userPrincipalName": "worker7@example.test",
+        "deviceName": "shared-ipad-07",
+        "complianceState": "compliant",
+        "managementState": "managed",
+        "managementAgent": "mdm",
+        "deviceRegistrationState": "registered",
+        "lastSyncDateTime": "2026-07-20T11:30:00Z",
+        "operatingSystem": "iPadOS",
+        "osVersion": "17.5"
+      },
+      "signIn": {
+        "id": "signin-7",
+        "userId": "user-0007",
+        "conditionalAccessStatus": "bogusStatus",
+        "deviceDetail": {
+          "deviceId": "device-0007"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "bogus",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ]
+      },
+      "iseSession": {
+        "macAddress": "AA:BB:CC:00:00:07",
+        "state": "AUTHENTICATED",
+        "postureStatus": "Compliant",
+        "nasPortId": "GigabitEthernet1/0/7",
+        "timestamp": "2026-07-20T11:50:00Z"
+      }
+    },
+    {
+      "name": "missing-nac",
+      "why": "No NAC session exists for the device.",
+      "deviceId": "device-0008",
+      "userId": "user-0008",
+      "device": {
+        "id": "device-0008",
+        "userId": "user-0008",
+        "userPrincipalName": "worker8@example.test",
+        "deviceName": "shared-ipad-08",
+        "complianceState": "compliant",
+        "managementState": "managed",
+        "managementAgent": "mdm",
+        "deviceRegistrationState": "registered",
+        "lastSyncDateTime": "2026-07-20T11:30:00Z",
+        "operatingSystem": "iPadOS",
+        "osVersion": "17.5"
+      },
+      "signIn": {
+        "id": "signin-8",
+        "userId": "user-0008",
+        "conditionalAccessStatus": "success",
+        "deviceDetail": {
+          "deviceId": "device-0008"
+        },
+        "appliedConditionalAccessPolicies": [
+          {
+            "id": "pol-1",
+            "displayName": "Synthetic policy",
+            "result": "success",
+            "enforcedGrantControls": [
+              "Require multifactor authentication"
+            ],
+            "enforcedSessionControls": []
+          }
+        ],
+        "createdDateTime": "2026-07-20T11:55:00Z"
+      },
+      "iseSession": null
+    }
+  ]
+}

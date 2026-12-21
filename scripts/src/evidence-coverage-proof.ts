@@ -371,13 +371,15 @@ const ALL_PLANES: readonly SourcePlane[] = KNOWN_SOURCE_PLANES;
   // MOVED 8 → 7 silent on 2026-09-24 (owner call 4): credentialReadMethod is no longer
   // quiet — a strong enrollment with no read method steps up — so it stays dark on the
   // wedge but is GRADED there, not a silent hole. answerable and dark do not move.
+  // MOVED 7 → 6 silent under #263: this static model follows the active seeded V3
+  // badge-feed policy, where an absent/unknown badge is graded BADGE_NOT_PRESENT.
   check(
     `the Entra + Intune wedge answers EXACTLY 13 of ${wedge.totalAxes} axes and leaves ${dark.length} needing instrumentation`,
     wedge.answerable === 13 && dark.length === 8,
   );
   check(
-    `…of which EXACTLY 7 are SILENT holes — dark AND ungraded, where a naive backtest would read health`,
-    wedge.silentHoles === 7 && wedge.silentHoles <= dark.length,
+    `…of which EXACTLY 6 are SILENT holes — dark AND ungraded, where a naive backtest would read health`,
+    wedge.silentHoles === 6 && wedge.silentHoles <= dark.length,
   );
   check(
     "every dark axis names the planes that would answer it, so the gap is actionable rather than a complaint",

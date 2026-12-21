@@ -539,15 +539,16 @@ export function auditGitLabScheduledRegistry(registry, heartbeats, rosterText, r
   const verdict = scopeClockFindings(audited, env);
   if (outstandingAudits.length + closedAudits.length !== 1) verdict.fatal.push("expected one separately tracked GitHub retirement audit");
   const reported = [...verdict.reported, ...outstandingAudits.map(name => `${name}: original GitHub retirement remains outside GitLab review`), ...unlistedForgeGlobs];
-  return { ...verdict, outstandingAudits, closedAudits, reported, acknowledgedNeverFired: audited.acknowledgedNeverFired };
+  return { ...verdict, outstandingAudits, closedAudits, reported };
 }
 
 /** Pure. On a pull_request event (clockVerdictsBlock false) the clock-only fatal findings move to
  *  `reported`, marked so; every other finding — and all of them on mainline/schedule — stays fatal. */
-export function scopeClockFindings({ fatal, reported, clockFatal = [] }, env) {
-  if (clockVerdictsBlock(env)) return { fatal, reported };
+export function scopeClockFindings({ fatal, reported, clockFatal = [], acknowledgedNeverFired = [] }, env) {
+  if (clockVerdictsBlock(env)) return { fatal, reported, acknowledgedNeverFired };
   const clock = new Set(clockFatal);
   return {
+    acknowledgedNeverFired,
     fatal: fatal.filter((f) => !clock.has(f)),
     reported: [...reported, ...fatal.filter((f) => clock.has(f)).map((f) => `(clock bound — fatal on mainline push and schedule, reported here) ${f}`)],
   };
@@ -1122,10 +1123,9 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   if (process.argv.includes("--self-test")) process.exit(selfTest());
   const root = process.env.SIGNALGRID_LANE_REPO ? resolve(process.env.SIGNALGRID_LANE_REPO) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const { registry, heartbeats, rosterText } = load(root);
-  let acknowledgedNeverFired = [];
-  const { fatal, reported } = originIsGitLab(root)
-    ? (({ acknowledgedNeverFired: a = [], ...v }) => (acknowledgedNeverFired = a, v))(auditGitLabScheduledRegistry(registry, heartbeats, rosterText, defaultReadInstaller, process.env))
-    : (() => { const audited = auditScheduledRoutines(registry, heartbeats, rosterText); acknowledgedNeverFired = audited.acknowledgedNeverFired ?? []; return scopeClockFindings(audited, process.env); })();
+  const { fatal, reported, acknowledgedNeverFired = [] } = originIsGitLab(root)
+    ? auditGitLabScheduledRegistry(registry, heartbeats, rosterText, defaultReadInstaller, process.env)
+    : scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText), process.env);
   console.log(`Scheduled-routine registry — ${registry.routines?.length ?? 0} declared lane(s), ${Object.keys(heartbeats).length} heartbeat(s)`);
   for (const r of reported) console.log(`  · REPORTED: ${r}`);
   if (acknowledgedNeverFired.length > 0) console.log(`  · retired and never fired, per each row's dated retiredEvidence.neverFiredNote: ${acknowledgedNeverFired.join(", ")}`);

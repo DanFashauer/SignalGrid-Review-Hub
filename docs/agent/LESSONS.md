@@ -791,3 +791,59 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** [!350](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/350): `scripts/lib/task-route.mjs:192` finds the Mac-needing kind across `[kind, ...pathKinds]`, and `privacyOnly` uses the same value. `task-route*.test.mjs` passes 12/12, merge 780334de7. [!349](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/349) uses a strict anchored regex that maps `-local-codex` to codex and `-mac`/`-mac-local` to mac, and leaves other suffixes as "other". `commander-core.test.mjs` passes 28/28, merge 9da8d7488.
 - **landing:** rule for every router and classifier — compute a constraint over every input (each declared path, not only the primary kind), so adding a path can only tighten the route. Map names with anchored patterns for the exact forms you know, and leave unknown forms as "other" rather than guessing. Landed in 780334de7 and 9da8d7488.
 - **status:** landed
+
+## 2026-12-21 — what landed and what failed
+
+### L87 — A formatter owns the unit and the absent glyph, and one sweep fixes every call site
+- **date:** 2026-12-21
+- **lane:** both
+- **dept:** engineering
+- **incident:** "Render a missing latency as a dash" landed as six separate one-page MRs in a day ([!391](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/391), [!399](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/399), [!402](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/402), [!403](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/403), [!404](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/404), [!406](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/406)). On the desktop app, `formatLatency` returns a bare number or "–" and each caller appends `ms`, so a missing latency now renders "–ms", not a dash. !406 skipped the helper and inlined its own `> 0` test.
+- **evidence:** `artifacts/signalgrid-desktop/src/lib/latency.ts:17` returns no unit. Callers append one at `artifacts/signalgrid-desktop/src/pages/Handoff.tsx:143`, `pages/Decisions.tsx:103`, `pages/Dashboard.tsx:28` and `:41`, and `components/DesktopLayout.tsx:51`, which still uses its own private copy at `:242`. `artifacts/signalgrid-desktop/src/pages/Integrations.tsx:39` (!406) checks inline. By contrast, the web app's `artifacts/signalgrid-app/src/lib/format.ts:68` (!391) returns `"<n>ms"` or "-", so its callers cannot get this wrong.
+- **landing:** pending. Rule for every display fix: put the unit and the absent glyph inside one exported formatter, test the rendered string (not only the number), and grep for every call site in the same MR. A pattern fixed page by page needs a check that fails on the next unconverted page; #554 is that check for the web app, and the desktop app needs the same.
+- **status:** pending
+
+### L88 — A router asks the same classifier as the gate that will judge the work
+- **date:** 2026-12-21
+- **lane:** mac
+- **dept:** engineering
+- **incident:** The open-issue router offered owner-gated work to cloud workers as `brain:offload`, and the workers' own gate then refused the diff. Each refusal spent a worker run (#462, paths from #426).
+- **evidence:** [!357](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/357): `scripts/route-open-issues.mjs:69` imports `classifyDiff` from `scripts/check-owner-gated-surfaces.mjs:125` (the gate's function, not a copy), and `:73` routes an owner-reserved path to `needs-owner` and a safety-machinery path to `hands`, with no lane. Its self-tests cover both cases using #426's real paths. Merge d2c0efcfd.
+- **landing:** rule for every pre-check (router, admission, triage): import the exact function that the final gate uses, so the two cannot disagree. A pre-check that keeps its own copy of the rule will drift and send lanes work they must refuse. Landed in d2c0efcfd.
+- **status:** landed
+
+### L89 — When a convention changes form, readers accept both forms until the old one is gone
+- **date:** 2026-12-21
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** Re-filed issues began naming their original with a `brain:supersedes-<N>` label instead of a first body line "Supersedes #N". Admission R3 read only the body line, so it could admit work that had already been done under the original number (#597).
+- **evidence:** [!401](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/401): `scripts/mac/local-brain/admission-check.mjs:189` matches only the anchored form `^brain:supersedes-([0-9]+)$`, and `:331` checks `new Set([issue.number, ...body supersedes, ...label supersedes])`, so each number is checked once. `test/admission-check.test.mjs:78` covers a label with no body line, for both GitLab string labels and `{ name }` objects. Merge 95d5a2687.
+- **landing:** rule: when the writer of a convention changes, ship the reader for the new form first. Read both the old and new forms, deduplicate, and drop the old form only once nothing writes it. This extends L86's anchored-pattern rule to migrations. Landed in 95d5a2687.
+- **status:** landed
+
+### L90 — A bad-input loop must include in-domain values that must not allow, and a planned counterexample is run before "ready"
+- **date:** 2026-12-21
+- **lane:** cloud
+- **dept:** product
+- **incident:** !220 (row 17c) was called "ready to merge" at 00:09Z and the call was withdrawn at 01:22Z: the DR-061 counterexample planned on 12-12 had never been run. When it was run (#568), mutation A loosened the composition floor so that `unverified` or `misfit` could allow, and every proof still passed.
+- **evidence:** [!220](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/220) executed-counterexample note at head cb23399a. The mutation, at L422 of the core policy file on that branch, swaps the floor's allow-set test for a whole-domain test. The section 23 loop in `scripts/src/signalgrid-core-proof.ts` L4895 tries only out-of-domain junk (`undefined`, `null`, `"stale"`, `42` …), never the in-domain non-allowing values. Mutation B was caught (40 failures).
+- **landing:** pending on !220. Rule for every decision-path proof: enumerate the in-domain values that must not allow as well as junk input, and a mutation that loosens the floor must fail at least one test. A "ready" verdict on a decision-path MR quotes the executed counterexample. A plan to run one does not count.
+- **status:** pending
+
+### L91 — Take "now" from the clock, never from the largest date in the data
+- **date:** 2026-12-21
+- **lane:** mac
+- **dept:** operations
+- **incident:** `gap_watch` ([!345](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/345)) received changes requested twice. First, its regression test for the WAL reader was defined after the `__main__` block and never ran. Second, it set "now" to the latest `updated_at` across all rows, so one future or invalid date (`2099-01-01`, `2026-19-40`) made every real gap look old and the tool reported "no gaps".
+- **evidence:** cloud review at a0083061: `scripts/second-ops/gap_watch/gap_watch.py:113-116` accepts any `\d{4}-\d{2}-\d{2}`, and `:213-216` takes the max. Three real failures with one 2099 completed row gave `gaps: []`. The self-heal moved `LiveWalReader` above `__main__` (`test_gap_watch.py:153`). A mutation check (putting `immutable=1` back) then made it fail, which proved that the test was live.
+- **landing:** pending on !345. Rule for every watcher or scorecard: the reference time comes from the clock or an explicit argument. An out-of-range or unparsable date is unreadable, not a value. When the reference time is implausible, exit 3 (inconclusive) rather than report "no gaps". In a Python test file, every test class sits above `if __name__ == "__main__"`, and a mutation check shows it runs.
+- **status:** pending
+
+### L92 — Measure brand contrast as rendered: composite opacity, both schemes, base and head
+- **date:** 2026-12-21
+- **lane:** cloud
+- **dept:** brand
+- **incident:** The unattended review tick held [!398](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/398) (#581) because the HELD chip changed colour outside the declared `--appsoft` scope. The cloud review measured the rendered page: at `.85` opacity the old chip was 3.86:1, so the out-of-scope change was what the issue's own AA requirement needed. A hex-on-hex calculation would have missed it.
+- **evidence:** !398 cloud review at 77232a5b. Headless Chromium computed the WCAG 2.x ratio of each rendered text element's colour, multiplied by its ancestors' opacity and composited over its background, through the clickable flow, in both colour schemes. The base had 16 (dark) and 27 (light) pairs below 4.5:1, and the head had none apart from the exempt logotype and a disabled button. The change was at `docs/embedded-host-app-demo.html:59`.
+- **landing:** recorded only — no gate measures rendered contrast yet; brand proposal #478 is where it belongs. Rule for every retone and brand review: compute contrast on the rendered, opacity-composited colours in both schemes, at base and at head, and report both counts. A change outside the declared scope that a stated acceptance criterion requires is disclosed and judged against that criterion, not held for scope alone. This extends L85.
+- **status:** landed

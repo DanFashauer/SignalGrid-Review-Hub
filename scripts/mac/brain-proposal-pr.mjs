@@ -621,13 +621,13 @@ function publicationDirectory(raw, privateDir, repo) {
 }
 
 function readActivationFile(path, privateFile = true) {
-  const before = lstatSync(path), mode = before.mode & 0o7777;
-  needActivation(before.isFile() && before.uid === process.getuid() && before.nlink === 1 && before.size <= (1 << 20) &&
-    (privateFile ? [0o400, 0o600].includes(mode) : !(mode & 0o022)));
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_NOCTTY);
   try {
-    const opened = fstatSync(fd);
-    needActivation(fileShape(before) === fileShape(opened));
+    const opened = fstatSync(fd), mode = opened.mode & 0o7777;
+    needActivation(opened.isFile() && opened.uid === process.getuid() && opened.nlink === 1 && opened.size <= (1 << 20) &&
+      (privateFile ? [0o400, 0o600].includes(mode) : !(mode & 0o022)));
+    const shape = fileShape(opened);
+    needActivation(fileShape(lstatSync(path)) === shape);
     const raw = Buffer.alloc(opened.size);
     let offset = 0;
     while (offset < raw.length) {
@@ -636,8 +636,8 @@ function readActivationFile(path, privateFile = true) {
       offset += count;
     }
     needActivation(readSync(fd, Buffer.alloc(1), 0, 1, null) === 0 &&
-      [fstatSync(fd), lstatSync(path)].every((st) => fileShape(opened) === fileShape(st)));
-    return { raw, shape: fileShape(opened), sha256: digest(raw) };
+      [fstatSync(fd), lstatSync(path)].every((st) => fileShape(st) === shape));
+    return { raw, shape, sha256: digest(raw) };
   } finally { closeSync(fd); }
 }
 
@@ -2109,12 +2109,19 @@ process.exit(finding ? 2 : 0);
     const wrongDependency = makeActivation("wrong-dependency", "github", (active) => {
       active.dependency_sha256[Object.keys(dependencyPins)[0]] = "0".repeat(64);
     });
+    const linkedActivation = makeActivation("linked-activation", "github");
+    rmSync(linkedActivation.path);
+    symlinkSync(githubActivation.path, linkedActivation.path);
+    const nonFileActivation = makeActivation("non-file-activation", "github");
+    rmSync(nonFileActivation.path);
+    mkdirSync(nonFileActivation.path, { mode: 0o700 });
     const controlRefused = (sha) => {
       try { publicationActivation(sha, REPO); return false; }
       catch (e) { return e instanceof Refusal && e.message === ACTIVATION_REFUSAL; }
     };
     for (const [name, activation] of [["unknown forge", badForge], ["mismatched state inode", wrongInode],
-      ["unapproved publisher bytes", wrongPublisher], ["unapproved tick bytes", wrongTick], ["unapproved dependency bytes", wrongDependency]]) {
+      ["unapproved publisher bytes", wrongPublisher], ["unapproved tick bytes", wrongTick], ["unapproved dependency bytes", wrongDependency],
+      ["symlinked activation", linkedActivation], ["non-regular activation", nonFileActivation]]) {
       scannerFixture.publicationHome = activation.home;
       check(`(activation) ${name} is refused`, controlRefused(activation.sha));
     }

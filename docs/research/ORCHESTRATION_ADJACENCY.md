@@ -8,10 +8,13 @@
 
 `docs/PURPOSE.md` calls SignalGrid a "decision-and-orchestration layer", so an IT
 buyer may fairly ask: *"we already run Workato / MuleSoft / Boomi / Power
-Automate — isn't this the same thing?"* The short answer: **an integration
-platform runs the steps of a process across apps; SignalGrid decides whether one
-person's action on one device should proceed right now, and records why.** The two
-do overlap, and this page says where.
+Automate — isn't this the same thing?"* The short answer: **they start from
+different places.** An integration platform runs the steps someone has built when
+an event fires. SignalGrid starts from a governed decision about one person, one
+device and one moment, and `docs/PURPOSE.md` §2 calls that decision "the trigger
+for a cascade". That section defines what SignalGrid is and marks, stage by stage,
+what is built today and what is design intent. This page does not restate it; it
+covers only where the two kinds of product differ and where they overlap.
 
 ## The one-line distinction
 
@@ -19,12 +22,15 @@ do overlap, and this page says where.
   in which apps?"** Workato, for example, defines a recipe as "an automated
   workflow that executes a series of steps to integrate and process data across
   multiple applications" (source W1 below).
-- **SignalGrid** answers **"should this action proceed, for this person, on this
-  device, in this context?"** and returns allow, step-up, restrict or deny
-  (`lib/api-spec/v1-openapi.yaml`, `/v1/decisions/evaluate`).
+- **SignalGrid** begins with **"should this action proceed, for this person, on
+  this device, in this context?"** and returns allow, step-up, restrict or deny
+  (`lib/api-spec/v1-openapi.yaml`, `/v1/decisions/evaluate`). What follows from
+  that decision, and how much of it is built, is in `docs/PURPOSE.md` § The
+  cascade, named.
 
-The line is about purpose, not capability. An integration platform can branch on
-a condition, and a customer could build an access check inside one.
+This is a difference in where each one starts, not a limit on what either is for.
+An integration platform can branch on a condition, and a customer could build an
+access check inside one.
 
 ## Who owns what
 
@@ -33,11 +39,11 @@ sources"; individual products differ.
 
 | Dimension | Orchestration / iPaaS | SignalGrid |
 |---|---|---|
-| Question answered | What runs next, and in which app? | Should this action proceed here, now? |
+| Question it starts from | What runs next, and in which app? | Should this action proceed here, now? |
 | Starts when | A trigger event or schedule fires (W1, M1) | A host app asks, at the moment of the action (`docs/EMBEDDED_UX_PRINCIPLE.md`) |
 | Unit of work | One run of a multi-step workflow | One decision about one subject, device and workflow |
 | Logic | Whatever the customer builds: conditions, loops, approvals, optionally AI steps (W1, W2, M1) | A versioned policy, evaluated deterministically; missing or unknown evidence raises assurance (`docs/PURPOSE.md` § The determinism invariant; `scripts/review-invariants.mjs`) |
-| Output | Changes in the connected apps | A verdict with reasons; the host app applies it (`docs/EMBEDDED_UX_PRINCIPLE.md`) |
+| Output today | Changes in the connected apps | A verdict with reasons, which the host app applies (`docs/EMBEDDED_UX_PRINCIPLE.md`). A planner for downstream actions is built (`lib/orchestration`), but today only the synthetic demos run it, and it executes nothing |
 | Record kept | Run history: trigger, step outcomes, errors (W3) | The evidence behind each decision (`/v1/decisions/{id}/evidence`) |
 | System of record for | The workflow and its runs | The decision and its evidence, never the source systems' data (`docs/PURPOSE.md` § Architectural prerequisite) |
 

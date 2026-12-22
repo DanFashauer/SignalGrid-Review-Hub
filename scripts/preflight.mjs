@@ -1046,7 +1046,7 @@ const STEPS = [
     cmd: ["node", "scripts/check-mainline-workflow-streaks.mjs"],
     selfSkipsWithout: usesGitHubCi(process.env) ? "GITHUB_TOKEN" : "GITLAB_READ_TOKEN",
     env: usesGitHubCi(process.env) ? { GH_TOKEN: "", GITLAB_READ_TOKEN: "" } : { GH_TOKEN: "", GITHUB_TOKEN: "" },
-    surface: /red streak\(s\) of \d+\+ .* REPORTED, not fatal/,
+    surface: /red streak\(s\) of \d+\+ .* REPORTED, not fatal|disabled mainline workflow\(s\) .* REPORTED/,
   },
   { name: "Shared build-regression runner self-test (hash, case-count, counter-forgery, symlink and discovery defects must fail)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--self-test"] },
   { name: "Changed regression targets vs canonical (shared runner; an empty diff is not proof a build's regression ran)", cmd: ["node", "scripts/check-local-build-regressions.mjs", "--changed", "--base-optional"] },

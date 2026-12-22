@@ -7,6 +7,8 @@
 // conclusion. This reads the last N completed runs of every non-gating workflow that runs
 // on the default branch with nobody watching (push or schedule) and names any whose last K
 // judged runs are all red.
+// A disabled workflow is reported from its current API state. Earlier successes
+// cannot establish that a disabled workflow is still providing coverage.
 //
 // NEVER FATAL ON A STREAK, BY DESIGN, ON DAY ONE: a red streak is printed with its length,
 // when it started inside the window, and the run URL, and the exit is 0. Its own errors ARE
@@ -200,7 +202,12 @@ export async function scan(fetchImpl, slug, apiOpts = {}) {
       console.log(`${path}: not yet listed by the Actions API (new on this branch?) — not read`);
       continue;
     }
-    const runsPath = `/repos/${slug}/actions/workflows/${byPath.get(path).id}/runs?branch=${BRANCH}&status=completed&per_page=${N}`;
+    const workflow = byPath.get(path);
+    if (/^disabled_[a-z_]+$/.test(workflow.state)) {
+      rows.push({ red: false, disabled: true, line: `  DISABLED ${label}: ${workflow.state}` });
+      continue;
+    }
+    const runsPath = `/repos/${slug}/actions/workflows/${workflow.id}/runs?branch=${BRANCH}&status=completed&per_page=${N}`;
     const body = await get(runsPath);
     if (!Array.isArray(body?.workflow_runs)) throw new Error(`GET ${runsPath}: no workflow_runs array`);
     rows.push(rowFor(label, body.workflow_runs));
@@ -208,10 +215,12 @@ export async function scan(fetchImpl, slug, apiOpts = {}) {
   return rows;
 }
 
-function print(rows) {
-  for (const r of rows) console.log(r.line);
+function print(rows, log = console.log) {
+  for (const r of rows) log(r.line);
+  const disabled = rows.filter((r) => r.disabled).length;
+  if (disabled > 0) log(`\n${disabled} disabled mainline workflow(s) on ${BRANCH} — REPORTED`);
   const red = rows.filter((r) => r.red).length;
-  console.log(
+  log(
     red === 0
       ? "\nno red streak"
       : `\n${red} red streak(s) of ${K}+ on ${BRANCH} — REPORTED, not fatal (day one, by design). Read the run and fix the workflow or the setting behind it.`,
@@ -304,7 +313,7 @@ async function selfTest() {
 
   // scan() over a fake API: one red workflow, a missing workflow, an HTTP error.
   const res = (status, body) => ({ ok: status < 400, status, statusText: String(status), headers: new Map(), json: async () => body, text: async () => "" });
-  const listing = (paths) => ({ workflows: paths.map((path, id) => ({ id: id + 1, path })) });
+  const listing = (paths) => ({ workflows: paths.map((path, id) => ({ id: id + 1, path, state: "active" })) });
   const allPaths = [...WATCHED.keys()];
   const green = { workflow_runs: [{ id: 1, conclusion: "success", created_at: "2026-09-26T00:00:00Z", html_url: "u" }] };
   const calledRunsUrls = [];
@@ -322,6 +331,19 @@ async function selfTest() {
     "scan: every runs request reads completed runs, N per page",
     calledRunsUrls.length > 0 && calledRunsUrls.every((u) => u.includes("status=completed") && u.includes(`per_page=${N}`)),
   );
+  const disabledList = listing(allPaths);
+  const macWorkflow = disabledList.workflows.find((w) => w.path.endsWith("/mac-runner-auto.yml"));
+  macWorkflow.state = "disabled_manually";
+  calledRunsUrls.length = 0;
+  const rowsWithDisabled = await scan(fake({ list: disabledList }), "o/r", opts);
+  const macRow = rowsWithDisabled.find((r) => r.line.includes("Mac runner (automatic)"));
+  t("scan: disabled Mac workflow supersedes its historical success", macRow?.disabled === true &&
+    macRow.red === false && macRow.line.includes("disabled_manually") &&
+    !calledRunsUrls.some((url) => new URL(url).pathname.includes(`/workflows/${macWorkflow.id}/`)));
+  const reported = [];
+  print(rowsWithDisabled, (line) => reported.push(line));
+  t("scan: disabled workflows reach the report-only summary", reported.some((line) =>
+    line.includes(`1 disabled mainline workflow(s) on ${BRANCH} — REPORTED`)));
   const threw = async (f, needle) => { try { await f(); return false; } catch (e) { return String(e.message).includes(needle); } };
   t(
     "scan: the dynamic Pages path missing from the listing still fails, named",

@@ -22,6 +22,8 @@ export default function PoliciesPage() {
           Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="h-24 bg-card border border-border rounded animate-pulse" />
           ))
+        ) : isError ? (
+          <div className="px-3 py-6 text-xs font-mono text-status-restrict">POLICY LIST UNREACHABLE — which policies are active is unknown.</div>
         ) : data?.policies.map(p => (
           <div key={p.id} className={`bg-card border rounded p-4 space-y-3 ${p.active ? "border-border" : "border-border/40 opacity-60"}`}>
             <div className="flex items-center justify-between">

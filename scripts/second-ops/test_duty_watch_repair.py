@@ -67,6 +67,31 @@ assert not dw.split_parts_ok([good, internal], ok, par)  # internal wording fail
 assert not dw.split_parts_ok([good, other], ok, par)     # a part outside the parent's declared files
 print('splitter checks: 5/5')
 
+# #417: MRs unreviewed for over 2 h are blocker rows.
+import datetime as _dt
+_now = _dt.datetime(2026, 12, 17, 16, tzinfo=_dt.timezone.utc)
+def _mr(hours=3, **over):
+    return {'sha': 'a' * 40, 'draft': False, 'detailed_merge_status': 'mergeable',
+            'updated_at': (_now - _dt.timedelta(hours=hours)).isoformat().replace('+00:00', 'Z'), **over}
+_none = lambda i, s: None
+assert dw.unreviewed_green({'900': _mr()}, _now, state=_none) == [('900', 3.0)]
+assert dw.unreviewed_green({'900': _mr()}, _now, state=lambda i, s: True) == []                  # reviewed at this head
+assert dw.unreviewed_green({'900': _mr(draft=True)}, _now, state=_none) == []
+assert dw.unreviewed_green({next(iter(dw.DRAFTS)): _mr()}, _now, state=_none) == []
+for _status in ('ci_must_pass', 'ci_still_running', 'checking'):
+    assert dw.unreviewed_green({'900': _mr(detailed_merge_status=_status)}, _now, state=_none) == []
+assert dw.unreviewed_green({'900': _mr(hours=1)}, _now, state=_none) == []
+assert dw.unreviewed_green({'900': _mr()}, _now) == [('900', 3.0)]  # default state: no review file for this fake head
+_hp = lambda status, sha='a' * 40: (lambda i: {'status': status, 'sha': sha})
+assert dw.unreviewed_green({'900': _mr()}, _now, state=_none, pipeline=_hp('success')) == [('900', 3.0)]
+assert dw.unreviewed_green({'900': _mr()}, _now, state=_none, pipeline=_hp('failed')) == []              # red head is not a review stall
+assert dw.unreviewed_green({'900': _mr()}, _now, state=_none, pipeline=_hp('success', 'b' * 40)) == []   # pipeline on an older head
+assert dw.unreviewed_green({'900': _mr()}, _now, state=_none, pipeline=lambda i: None) == []
+_many = {str(900 + i): _mr() for i in range(12)}
+_calls = []
+assert len(dw.unreviewed_green(_many, _now, state=_none, pipeline=lambda i: _calls.append(i) or {'status': 'failed'})) == 2 and len(_calls) == 10
+print('unreviewed MRs: 11/11')
+
 # #410: exercise the real dashboard/blocker functions with disposable state only.
 import datetime, json, unittest
 from types import SimpleNamespace

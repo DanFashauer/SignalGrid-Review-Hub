@@ -10,9 +10,10 @@ existing private bridge and broker task for handoffs. Retain the original
 GitLab issue, claim, MR, and receipt for work from that forge. Second
 reconciles those records and controls authorized failover through #433.
 
-The GitLab workflow sections below describe retained records and standby
-procedures. See the [coordination history](archive/github-era/LANE_COORDINATION-history.md)
-for the collision log.
+The GitLab sections below cover the existing queue, retained records and standby
+procedures. Keep those issues and active claims on their assigned forge until
+Second reconciles them through #433. See the
+[coordination history](archive/github-era/LANE_COORDINATION-history.md) for the collision log.
 
 ## Where the work is tracked
 

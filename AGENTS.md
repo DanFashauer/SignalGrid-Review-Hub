@@ -12,7 +12,7 @@ instructions govern agent conduct, not product truth.
 
 Every agent session (Codex, Claude cloud workers, the Mac sessions) follows one broker workflow. [`docs/agent/BROKER.md`](docs/agent/BROKER.md) holds the routing rules and the forge boundary.
 
-1. **Home.** GitHub `DanFashauer/SignalGrid-Review-Hub`, mainline `SignalGrid_Alpha`, is primary. GitLab `DanFashauer/signalgrid-review-hub` is the backup. Use the enrolled private bridge for handoffs between Mac and Cloud. Second preserves existing GitLab claims and reconciles them to the primary route.
+1. **Home.** Public GitHub `DanFashauer/SignalGrid-Review-Hub` is primary and GitLab `DanFashauer/signalgrid-review-hub` is the backup. Both use `SignalGrid_Alpha`. Enrolled sessions use the private bridge for Mac and Cloud handoffs. During the [#433 handover](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/433), Second preserves the existing GitLab queue, claims and receipts and reconciles them to the primary route.
 2. **The brain orchestrates; Second is the broker.** Start every run by reading the #190 description (live status: merge queue, CI, lanes) and the "Live blockers" block and last notes of #167 (the blocker register). Take work only as the broker routes it, by lane label: `hands` (Mac session), `brain:ready`/`brain:next` (Mac brain), `brain:offload` (cloud), `codex:offload`, and `lane:local-codex`/`lane:local-claude` once the !136 lane selector lands. `needs-breakdown` and `triage:held` are not buildable. If #190 or #167 names your work as blocked, fix that first.
 3. **Claim before building.** Post an "Offload claim:" note (or the lane's claim note), and stop if an older claim from the last 6 hours exists.
 4. **Same gates on every lane**, run on the exact head: `pnpm install --frozen-lockfile`, the touched tests, `node scripts/preflight.mjs` and `pnpm run verify:breadth`. A cloud-built PR's description starts with `Cloud gate evidence: head <40-hex> | preflight exit <code> | verify:breadth exit <code>`. A moved head needs a new line.
@@ -48,13 +48,16 @@ Resolve an item yourself, or route it to the lane that can (Second, Mac Local, t
 
 Post each one as a note on GitLab issue #167 saying what the owner does, why only the owner can, the direct link and the exact steps. Second checks it and adds or removes the row in the `owner-actions` block at the top of #167, which the CEO/Founder dashboard reads. Never edit that block yourself (only Second does, per BROKER.md). Do not ask the owner in chat or in a merge request instead, and never list an item an agent could resolve.
 
-### Two homes, one source of truth
+### Two homes: GitHub primary, GitLab backup (owner, 2026-12-16)
 
-**GitHub is primary and GitLab is the backup** (owner direction, December 16, 2026). Use protected GitHub PRs for new work. The remaining handover tracked on #433 preserves original issue IDs, current claims, and reviewed heads.
+**GitHub is primary and GitLab is the backup.** Use protected GitHub PRs for new work assigned to the primary route. Keep existing GitLab work on its assigned forge during #433. Second preserves the original issue IDs, claims, reviewed heads and receipts while reconciling each workstream.
 
-- Use your own worktree and branch. Second keeps publication and merge authority serialized. Read the existing assignment and holds before starting.
-- The brain's machinery changes only through a claimed broker assignment. Keep the installed Mac runtime and its private state with Mac Local. A repo change does not install itself or authorize another dispatcher.
-- If GitHub is unreachable, preserve the pending claim and record the blocker with Second. Second reconciles existing receipts and ownership before an authorized failover. Preserve history on both forges.
+- Use your own branch and worktree. Land through one PR or MR with the required checks and review. Keep `SignalGrid_Alpha` protected and preserve history on both forges.
+- Use one request per change on its assigned forge. Second serializes publication and merge authority and owns any required sync between forges.
+- Keep credentials, private data, original prompts and private routing details in the approved private systems. Use public-safe summaries in GitHub branches, commits, pull requests and comments.
+- Check #190 and the top of #167 for existing assignments and holds before starting. Leave held or claimed work with its existing owner.
+- A claimed broker assignment identifies the builder for the brain's machinery, including `scripts/mac/local-brain/**`, `scripts/second-ops/**`, `docs/agent/task-routing.json`, CI, the merge queue and `brain:*` labels. Keep queue changes with their existing owner. Mac Local owns the installed runtime, its private state and the normal release.
+- If GitHub is unreachable, preserve the pending claim and tell Second. Second reconciles receipts and ownership before an authorized failover.
 
 ## Repository scope
 

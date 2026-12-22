@@ -23,9 +23,10 @@ Layout: `lib/*` (decision core, connectors, flows), `artifacts/api-server`
 ## Session start (broker and lanes)
 
 Every session (Mac, Mac Local, cloud workers, Codex) works from the broker's board, per
-[`docs/agent/BROKER.md`](docs/agent/BROKER.md). GitHub `DanFashauer/SignalGrid-Review-Hub`
-at `SignalGrid_Alpha` is primary. GitLab is the backup and carries the existing handover
-records. Enrolled sessions use the private bridge for handoffs and results.
+[`docs/agent/BROKER.md`](docs/agent/BROKER.md). Public GitHub `DanFashauer/SignalGrid-Review-Hub`
+is primary and GitLab `DanFashauer/signalgrid-review-hub` is the backup. Both use mainline
+`SignalGrid_Alpha`. The GitLab board and existing claims remain the reference during #433.
+Enrolled sessions use the private bridge for handoffs and results.
 
 1. Start every run by reading GitLab #190 (live status: merge queue, CI, lanes; rewritten
    every 15 min) and the "Live blockers" block of #167 (the only blocker register). If either
@@ -285,7 +286,7 @@ HIPAA/SOC 2 — a human compliance review is required, not optional.
 - Non-engineer founder, dyslexic, usually reading on a phone. Be extremely concise: answer first, no preamble, no recaps, no hedging filler, plain prose over bullets. 1–3 sentences for simple answers; go long only when asked.
 - Blunt and short beats warm and long. Never pad for politeness.
 - Anything that needs Dan goes only to a note on GitLab #167 for Second, with the link and the steps; Second keeps the `owner-actions` block (the CEO dashboard); see AGENTS.md, "Owner attention". Resolve or route everything else without him.
-- GitHub is primary. Use the forge and handoff rules in [`docs/agent/BROKER.md`](docs/agent/BROKER.md).
+- GitHub is primary and GitLab is the backup. Follow the forge and handoff rules in [`docs/agent/BROKER.md`](docs/agent/BROKER.md).
 - Explain any risky command in one line before running it. Show a plan before editing.
 - Dan decides; Claude Code executes. Strategy and doctrine debates happen in chat, never here.
 - When Dan shares external material (repositories, articles, tools, vendor content), absorb it: log it in `docs/agent/RESOURCE_INTAKE.md`, evaluate it by use, and wire in what strengthens the repo — never answer it with a memo of reasons. (Amended per DR-021; the original handoff line said "never a build order.")

@@ -1,5 +1,6 @@
 """python3 test_review_tick.py — the review tick's no-model gates and verdict parsing."""
-import sys, unittest
+import sqlite3, sys, unittest
+from unittest import mock
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_tick as rt
@@ -191,6 +192,21 @@ class Untriaged(unittest.TestCase):
                             self.iss(165, '2026-12-07T14:00:00Z', ['triage:held'])], now)
         self.assertEqual([o['iid'] for o in out], ['160'])
 
+    def test_lane_routed_issues_are_already_triaged(self):
+        import datetime
+        now = datetime.datetime(2026, 12, 7, 16, tzinfo=datetime.timezone.utc).timestamp()
+        for lane in ('lane:local-codex', 'lane:local-claude', 'lane:mac', 'lane:second', 'lane:future-worker'):
+            with self.subTest(lane=lane):
+                issue = self.iss(166, '2026-12-07T14:00:00Z', [lane])
+                self.assertEqual(rt.untriaged([issue], now), [])
+
+    def test_unrelated_labels_do_not_hide_untriaged_issues(self):
+        import datetime
+        now = datetime.datetime(2026, 12, 7, 16, tzinfo=datetime.timezone.utc).timestamp()
+        issues = [self.iss(167, '2026-12-07T14:00:00Z', ['dept:engineering', 'P2', 'lane-local-codex']),
+                  self.iss(168, '2026-12-07T14:00:00Z', ['dept:engineering', 'lane:local-codex'])]
+        self.assertEqual([o['iid'] for o in rt.untriaged(issues, now)], ['167'])
+
 
 class MergedCover(unittest.TestCase):
     ISS = {'created_at': '2026-12-07T10:00:00Z', 'description': '## Declared paths\n\n- `a/b.test.ts`\n'}
@@ -219,6 +235,29 @@ class Capability(unittest.TestCase):
         self.assertTrue(rt.brain_weak_at('native/ios', {'native/ios': {'failed': 2, 'landed': 0}}))
         self.assertFalse(rt.brain_weak_at('native/ios', {'native/ios': {'failed': 3, 'landed': 1}}))
         self.assertFalse(rt.brain_weak_at('x', {}))
+
+
+class BrainDb(unittest.TestCase):
+    def test_reads_the_wal_and_refuses_writes(self):
+        d = tempfile.mkdtemp()
+        w = sqlite3.connect(d + '/a.sqlite3')
+        self.addCleanup(w.close)  # stays open: closing would checkpoint the WAL and hide the bug
+        w.execute('pragma journal_mode=wal'); w.execute('pragma wal_autocheckpoint=0')
+        w.execute('create table autonomy_jobs (id, kind, title, status, error, created_at)'); w.commit()
+        w.execute('pragma wal_checkpoint(truncate)')
+        w.execute("insert into autonomy_jobs values ('j1','build','T','failed','boom',2)"); w.commit()
+        self.assertGreater(pathlib.Path(d, 'a.sqlite3-wal').stat().st_size, 0)
+        with mock.patch.object(rt, 'DB', f'file:{d}/a.sqlite3?' + rt.DB.split('?', 1)[1]):
+            self.assertEqual(rt.failed_build('T'), ('j1', 'boom'))
+            self.assertEqual(rt.failed_since(1), ('j1', 'boom'))
+            with self.assertRaises(sqlite3.OperationalError):
+                rt.brain_db().execute('delete from autonomy_jobs')
+
+    def test_missing_db_reads_none_and_is_not_created(self):
+        d = tempfile.mkdtemp()
+        with mock.patch.object(rt, 'DB', f'file:{d}/a.sqlite3?' + rt.DB.split('?', 1)[1]):
+            self.assertIsNone(rt.failed_build('T'))
+        self.assertFalse(pathlib.Path(d, 'a.sqlite3').exists())
 
 
 if __name__ == '__main__':

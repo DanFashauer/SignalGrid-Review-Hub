@@ -31,6 +31,8 @@ const fsUnlink = unlinkSync, fsRm = rmSync, fsRename = renameSync;
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HUB = "https://github.com/DanFashauer/SignalGrid-Review-Hub.git";
+// The standby copy (owner, 2026-12-16: GitHub is primary, GitLab is the backup). A checkout whose origin is exactly this address is judged against it; see hubFor.
+const HUB_STANDBY = "https://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git";
 
 const G = "\x1b[32m", R = "\x1b[31m", Y = "\x1b[33m", B = "\x1b[1m", D = "\x1b[2m", X = "\x1b[0m";
 const rows = [];
@@ -725,6 +727,12 @@ function displayUrl(u) {
   }
   return `${noUserinfo(s, true)}${blank}`;
 }
+// WHICH OF THE TWO HOMES this checkout is judged against. The standby only when origin's fetch URL AND push URL, as git expands them, are both exactly the standby (isHubUrl, the same strict
+// parse); anything else, a missing origin, a lookalike and a split between the two forges included, is judged against the primary, where it fails. One home is used for every row, never a mix.
+function hubFor(cwd = repo) {
+  const urls = [["remote", "get-url", "origin"], ["remote", "get-url", "--push", "origin"]].map((a) => { const r = gitRun(cwd, a); return r.ok ? r.stdout.replace(/\n$/, "") : ""; });
+  return urls.every((u) => isHubUrl(u, HUB_STANDBY)) ? HUB_STANDBY : HUB;
+}
 function originRow(cwd = repo, hub = HUB) {
   // the URLs as git prints them, only the final newline removed (gitIn trims, and a leading blank is part of the URL)
   const asWritten = (...a) => { const r = gitRun(cwd, a); return r.ok ? r.stdout.replace(/\n$/, "") : ""; };
@@ -735,7 +743,7 @@ function originRow(cwd = repo, hub = HUB) {
   // a URL that is not the Hub as written can print as the Hub once what precedes an @ is left out: say so, so a failing row never reads like a passing one
   const hidden = !ok && [fetchUrl, pushUrl].some((x) => x && !isHubUrl(x, hub) && hubIdentity(parseGitUrl(displayUrl(x))) === hubIdentity(parseGitUrl(hub))) ? " (not the Hub as written: text before an @ is not shown)" : "";
   if (gitProgram() === null) return { state: "fail", what: "origin points at the Review Hub", detail: `git unavailable: no git is behind a ${TRUSTED_ENTRY}, so no remote could be read` }; // (not "(no origin)": every git call failed)
-  return { state: ok ? "ok" : "fail", what: "origin points at the Review Hub", detail: `${displayUrl(fetchUrl) || "(no origin)"}${pushNote}${rewriteNote}${hidden}` };
+  return { state: ok ? "ok" : "fail", what: "origin points at the Review Hub", detail: `${displayUrl(fetchUrl) || "(no origin)"}${pushNote}${rewriteNote}${hidden}${ok && hub === HUB_STANDBY ? " (the standby copy, not the primary on GitHub)" : ""}` };
 }
 // A FULL refname, never `origin/SignalGrid_Alpha`: a tag called origin/SignalGrid_Alpha outranks the
 // remote-tracking ref in a bare resolution, and every landed check below would then compare a local
@@ -815,20 +823,21 @@ const localBranches = listing.names;
 let hubBranches = [];
 const hubSha = new Map();
 let hubListed = false;
-const hubScan = hubTransport(repo);
+const liveHub = hubFor(repo);
+const hubScan = hubTransport(repo, liveHub);
 const hubUrlTrouble = hubScan.problems.join("; ");
 if (hubUrlTrouble) {
   // not listed at all: a listing read from somewhere that is not the Hub is worse than none
   add("fail", "Review Hub URL", `${hubUrlTrouble} — the unpushed-work check did NOT run; unknown is not clean${hubScan.trusted.length ? ` (${hubScan.note})` : ""}`);
 } else try {
   // through gitRun like every other git here (the guarded environment, `-C <repo>`), never a bare spawn that reads GIT_DIR from the caller
-  const ls = listHub(HUB);
+  const ls = listHub(liveHub);
   if (!ls.ok) throw new Error(String(ls.stderr).split("\n").find(Boolean) || `exit ${ls.status}`);
   const heads = String(ls.stdout).split("\n").filter(Boolean).map((l) => l.split(/\s+/)).filter((p) => p[1] && p[1].startsWith("refs/heads/"));
   for (const [sha, ref] of heads) hubSha.set(ref.slice("refs/heads/".length), sha);
   hubBranches = [...hubSha.keys()];
   hubListed = true;
-  { const tr = transportRow(hubScan); add(tr.state, tr.what, tr.detail, tr.gated); }
+  { const tr = transportRow(hubScan, liveHub); add(tr.state, tr.what, tr.detail, tr.gated); }
 } catch {
   // FAIL, not warn. An unreachable Hub means the unpushed-work check below did
   // not run, and "the check that would have caught the lost week did not run"
@@ -2045,7 +2054,7 @@ if (hubBranches.length && listing.ok) {
 // (the Hub listing nothing) was the condition under which nobody asked which repo
 // origin points at. A push can "succeed" into the wrong repository.
 {
-  const o = originRow(repo);
+  const o = originRow(repo, liveHub);
   add(o.state, o.what, o.detail);
 }
 
@@ -3437,7 +3446,7 @@ function selfTest() {
     // (everything else is the real git), so the lie is on offer exactly where the proxy offered it.
     // (round 30: found the way the check finds it, through the ABSOLUTE PATH entries; `command -v git` answers a relative path when the first PATH entry is relative, which a fixture's wrapper script run from another directory cannot exec)
     const realGit = gitProgram() ?? execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), fakeBin = join(root, "r9bin");
-    mkdirSync(fakeBin); writeFileSync(join(fakeBin, "git"), "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"--heads\" ]; then [ -n \"$R16_LISTED\" ] && : > \"$R16_LISTED\"; cat \"$R9_FAKE_LISTING\"; exit 0; fi\ndone\nexec \"$R9_REAL_GIT\" \"$@\"\n", { mode: 0o755 });
+    mkdirSync(fakeBin); writeFileSync(join(fakeBin, "git"), "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"--heads\" ]; then [ -n \"$R16_LISTED\" ] && printf '%s\\n' \"$*\" > \"$R16_LISTED\"; cat \"$R9_FAKE_LISTING\"; exit 0; fi\ndone\nexec \"$R9_REAL_GIT\" \"$@\"\n", { mode: 0o755 });
     const wholeScript = (fx, name, vars = {}, opts = {}) => {
       // opts.hub: run a copy of the script whose Hub constant is another URL (a reserved host, so no fixture carries a credential for a real one)
       // opts.execArgv: node options for the checked process only (never NODE_OPTIONS, which would reach its children); opts.stdio: its stdio, an extra descriptor included (round 32)
@@ -3449,7 +3458,7 @@ function selfTest() {
       delete childEnv.GIT_SSL_NO_VERIFY;
       for (const [k, v] of Object.entries(vars)) if (v === null) delete childEnv[k]; // (null: unset)
       const r = spawnSync(process.execPath, [...(opts.execArgv ?? []), join(fx.w, "scripts", "loop-state.mjs")], { cwd: fx.w, encoding: "utf8", timeout: opts.timeout ?? 120000, killSignal: "SIGKILL", env: childEnv, ...(opts.stdio ? { stdio: opts.stdio } : {}) });
-      return { error: r.error ? r.error.code || String(r.error) : null, status: r.status, out: stripAnsi(r.stdout), err: String(r.stderr || ""), listed: readIfPresent(join(root, `${name}-listed`)) !== null }; // listed: the Hub listing was ASKED FOR
+      return { error: r.error ? r.error.code || String(r.error) : null, status: r.status, out: stripAnsi(r.stdout), err: String(r.stderr || ""), listed: readIfPresent(join(root, `${name}-listed`)) !== null, listedArgs: readIfPresent(join(root, `${name}-listed`)) ?? "" }; // listed: the Hub listing was ASKED FOR
     };
     const txe = mkFx("r9txe"); txe.f("config", "remote.origin.url", HUB);
     const txeClean = wholeScript(txe, "r9txe-a", { HTTPS_PROXY: "http://agent:pw123@127.0.0.1:9", https_proxy: "http://agent:pw123@127.0.0.1:9", ALL_PROXY: "", all_proxy: "", GIT_SSL_CAINFO: "/etc/agent/ca.pem" });
@@ -3601,6 +3610,24 @@ function selfTest() {
       cloudRow.detail.includes("through a transport this check cannot verify") && globalOnly.state === "warn" && globalOnly.detail.includes("http.proxy=http://proxy.invalid:3128") && rewriteOnly.state === "warn" && warnRun.status === 0 && /! Review Hub transport\s+listing read from .*trusted, not verified: environment proxy HTTPS_PROXY\/https_proxy=http:\/\/127\.0\.0\.1:40381; environment CA GIT_SSL_CAINFO=\/root\/\.ccr\/ca-bundle\.crt/.test(warnRun.out) &&
       !/✓ Review Hub transport/.test(warnRun.out) && /all present on the Review Hub/.test(warnRun.out));
     const cleanRun = wholeScript(txw2, "r10warn-b", cleanOfTrust);
+    // TWO HOMES (GitLab #433): GitHub is the primary and the exact GitLab address is the standby. Each is judged whole; nothing else is let in, and the two are never mixed.
+    const th = mkFx("twohomes"), thSet = (fetch, push = fetch) => { th.f("remote", "set-url", "origin", fetch); th.f("remote", "set-url", "--push", "origin", push); const hub = hubFor(th.w); return { hub, row: originRow(th.w, hub) }; };
+    th.f("config", "remote.origin.url", HUB);
+    const thPrimary = thSet(HUB), thStandby = [HUB_STANDBY, "git@gitlab.com:DanFashauer/SignalGrid-Review-Hub.git"].map((u) => thSet(u));
+    const thLookalikes = ["https://gitlab.com/DanFashauer/SignalGrid-Review-Hub-fork.git", "https://gitlab.com/evil/SignalGrid-Review-Hub.git", "https://gitlab.com.evil.example/DanFashauer/SignalGrid-Review-Hub.git", "https://evil.example/?x=@gitlab.com/DanFashauer/SignalGrid-Review-Hub.git",
+      "http://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git", "https://github.com/DanFashauer/SignalGrid-Review-Hub-fork.git", "https://github.com.evil.example/DanFashauer/SignalGrid-Review-Hub.git"].map((u) => thSet(u));
+    const thSplit = [thSet(HUB, HUB_STANDBY), thSet(HUB_STANDBY, HUB), thSet(HUB_STANDBY, "https://evil.example/DanFashauer/SignalGrid-Review-Hub.git")];
+    check("a checkout of the primary is judged against GitHub and one of the exact standby against GitLab, each with a passing origin row, and only the standby's row says it is the standby (two-homes-accept)",
+      thPrimary.hub === HUB && thPrimary.row.state === "ok" && !thPrimary.row.detail.includes("standby") && thStandby.every((r) => r.hub === HUB_STANDBY && r.row.state === "ok" && r.row.detail.includes("the standby copy, not the primary")));
+    check("a lookalike of either home, and an origin that fetches from one home and pushes to the other or elsewhere, is judged against the primary and fails (two-homes-refuse)",
+      [...thLookalikes, ...thSplit].every((r) => r.hub === HUB && r.row.state === "fail"));
+    thSet(HUB); const thGitHubRun = wholeScript(th, "twohomes-primary", cleanOfTrust); thSet(HUB_STANDBY); const thGitLabRun = wholeScript(th, "twohomes-standby", cleanOfTrust);
+    check("the whole check lists branches from the home the origin row passed, never the other one (two-homes-e2e)",
+      thGitHubRun.listedArgs.includes(HUB) && !thGitHubRun.listedArgs.includes(HUB_STANDBY) && thGitHubRun.out.includes(`listing read from ${HUB};`) &&
+      thGitLabRun.listedArgs.includes(HUB_STANDBY) && !thGitLabRun.listedArgs.includes(HUB) && thGitLabRun.out.includes(`listing read from ${HUB_STANDBY};`) && thGitLabRun.out.includes("the standby copy, not the primary"));
+    th.f("config", "url.https://mirror.example/.insteadOf", "https://gitlab.com/"); const thRewritten = { hub: hubFor(th.w) }; thRewritten.row = originRow(th.w, thRewritten.hub); thRewritten.scan = hubTransport(th.w, HUB_STANDBY);
+    check("a repository that rewrites the standby's address to a mirror fails the origin row, and the scan names the rewrite (two-homes-rewrite)",
+      thRewritten.hub === HUB && thRewritten.row.state === "fail" && thRewritten.scan.problems.some((x) => x.includes("rewrites the Hub URL")));
     check("a listing read with no proxy, no CA override and no rewrite at any scope renders the green row, whose text says nothing was configured (R10-tx-clean)",
       cleanScan.problems.length === 0 && cleanScan.trusted.length === 0 && cleanRow.state === "ok" && cleanRow.gated === false && cleanRow.detail === `listing read from ${HUB}; no proxy, CA or URL rewrite configured; direct` &&
       cleanRun.status === 0 && /✓ Review Hub transport\s+listing read from .*no proxy, CA or URL rewrite configured; direct/.test(cleanRun.out) && !/! Review Hub transport/.test(cleanRun.out),

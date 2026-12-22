@@ -678,8 +678,15 @@ products above, neither is offered as a built-in check; that reading is not exha
    portal shows (unsourced), and reading the Entra registered owner and the primary-user-change
    audit event through Graph (skeptic-sourced, not re-read).
 7. **The effective local list.** Whether the EFFECTIVE `AllowLocalLogOn` list per device can be
-   read back from Intune or Graph. Unsourced; without it the drift auditor sees only intended
-   policy (Puck 15's first task).
+   read back from Intune or Graph. **Partly answered 2026-12-19** in
+   [`docs/research/EFFECTIVE_LOCAL_LOGON_READBACK.md`](research/EFFECTIVE_LOCAL_LOGON_READBACK.md)
+   (Puck 15's first task): Intune's reports carry deployment state only (intended); the Policy CSP
+   `Result` node holds the evaluated value but no documented Intune or Graph route returns it; the
+   one sourced effective route is Defender security baselines assessment's `CurrentValue`, read
+   through Graph `runHuntingQuery`, with its own caveats (licence add-on, GPO-only benchmarks,
+   whether the item is auto-assessed unsourced). On a Mac, local accounts are readable (Fleet
+   `users`, Jamf inventory); `EnableCreateUserAtLogin` as an effective read stays unsourced.
+   Wherever no effective reading is present, the list is `unknown` and Puck 15 raises its finding.
 8. **Trusted signal unlock.** Whether its events name the paired phone, and whether that
    relay-prone Bluetooth signal is mitigated. Unsourced.
 9. **A user's own lost report.** Whether marking a phone lost through Apple's consumer service
@@ -747,8 +754,7 @@ amended in place to take it (the paragraph dated 2026-10-02).
 ### The owner's words — his direction, quoted whole
 
 The sentence below is the owner's direction and is not a statement of this repository. Its
-absolutes appear in this repository only as quotations or as names (this block, the intake row
-that logs it in `docs/agent/RESOURCE_INTAKE.md`, the claim inventory's "not claimable" rows, the
+absolutes appear in this repository only as quotations or as names (this block, the claim inventory's "not claimable" rows, the
 scan file and the never-claim list), never as a claim; the requirements that follow are what this page can hold
 truthfully, and the words it will not use are listed at the end of this section.
 

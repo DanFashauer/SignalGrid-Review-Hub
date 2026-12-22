@@ -12,9 +12,9 @@ Read it for the reasons behind a rule and for the collision log. Do not follow
 its commands: `gh`, PR numbers, the `#2536` mailbox PR and GitHub required checks are
 not part of this flow.
 
-**Forges.** GitLab is canonical. GitHub is a one-way mirror of GitLab, read-only for
-agents (owner decision, 2026-12-10): no agent pushes, merges, opens PRs or comments
-on GitHub. Clone, push and open MRs on GitLab only.
+**Forges.** GitHub is primary and GitLab is the backup (owner decision, 2026-12-16); see
+AGENTS.md, "Two homes: GitHub primary, GitLab backup". The work queue and the issues below stay on
+GitLab until their own step of #433 lands.
 
 ## Where the work is tracked
 

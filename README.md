@@ -171,7 +171,7 @@ hooks off).
 **Cloud and Mac lanes.** Cloud runs portable builds and validation. The Mac runs
 orchestration and Apple-specific work. Enrolled sessions share work briefs and
 receipts through the private bridge. GitHub is primary and GitLab is the standby.
-See [lane coordination](docs/LANE_COORDINATION.md) and the [broker workflow](docs/agent/BROKER.md).
+See [lane coordination](docs/LANE_COORDINATION.md), the [broker workflow](docs/agent/BROKER.md), and the [collision history](docs/archive/github-era/LANE_COORDINATION-history.md).
 
 | Channel | Commands | Rule |
 | --- | --- | --- |

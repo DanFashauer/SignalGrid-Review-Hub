@@ -51,7 +51,7 @@ struct SystemsView: View {
             // app is connected in Live API mode — say so before listing them.
             Text(fp.note ?? "Fixture Fleet host posture — not the connected tenant's device estate.")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(Color.sgStepUp)
             Text("\(fp.summary.hosts) hosts · \(fp.summary.enforceable) supervised · \(fp.summary.nonCompliant) non-compliant · \(fp.summary.raiseStepUp) raise step-up")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -62,7 +62,7 @@ struct SystemsView: View {
                         Spacer()
                         Text(h.assurance == "standard" ? "STANDARD" : "STEP-UP")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(h.assurance == "standard" ? Color.sgAllow : Color.orange)
+                            .foregroundStyle(h.assurance == "standard" ? Color.sgAllow : Color.sgStepUp)
                     }
                     Text("\(h.deviceCompliance) · \(h.enforceable ? "enforceable" : "not enforceable")")
                         .font(.caption).foregroundStyle(.secondary)

@@ -18,11 +18,16 @@ type Filter = typeof OUTCOMES[number];
 
 type DecRow = { id: string; identityId: string; deviceId: string; workflowId: string; outcome: string; latencyMs: number; evaluatedAt: string };
 
+function csvField(value: unknown): string {
+  const text = value == null ? "" : String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
 function exportCSV(rows: DecRow[]) {
   if (!rows.length) return;
   const header = ["id", "identity", "device", "workflow", "outcome", "latency_ms", "evaluated_at"];
   const body = rows.map(d =>
-    [d.id, d.identityId, d.deviceId, d.workflowId, d.outcome, d.latencyMs, d.evaluatedAt].join(",")
+    [d.id, d.identityId, d.deviceId, d.workflowId, d.outcome, d.latencyMs, d.evaluatedAt].map(csvField).join(",")
   );
   const csv = [header.join(","), ...body].join("\n");
   const blob = new Blob([csv], { type: "text/csv" });

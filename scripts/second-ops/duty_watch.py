@@ -961,6 +961,9 @@ def blockers(t, mrs, issues):
             out.append((f'hb {hb.stem}', f'session {hb.stem} heartbeat {a/60:.1f} h old: check that session (archived in the Claude app? unarchive it, and ask on its issue before starting a copy)'))
     # MR triage (Mac Local ask, 2026-12-09): idle over 48 h, or failed pipeline untouched over 12 h. Listed, not auto-closed.
     nowu = datetime.datetime.now(datetime.timezone.utc)
+    for iid, hours in unreviewed_green(mrs, nowu, pipeline=lambda i: (get(t, f'/merge_requests/{i}').get('head_pipeline'))):
+        out.append((f"mr unreviewed {iid} {mrs[iid]['sha']}", f"!{iid} unreviewed for {hours:.1f} h (merge status "
+                    f"{mrs[iid].get('detailed_merge_status')}): Second reviews it or hands it to a cloud reviewer (#167 done-means: 2 h)"))
     for iid, m in mrs.items():
         if iid in DRAFTS:
             continue
@@ -1065,6 +1068,27 @@ def review_state(iid, sha):
     if (PENDING / f'{iid}-{sha}.md').exists():
         return 'review:stacked'
     return None
+
+
+def unreviewed_green(mrs, now, state=reviewed, pipeline=None, cap=10):
+    """(iid, hours) for each non-draft MR past CI's waiting states, unreviewed at its head, not updated for over 2 h."""
+    # Default is reviewed() (top of file), not review_state(): it also sees held/ and superseded-by-*/ notes.
+    # ponytail: age is updated_at (a comment resets it). pipeline(iid) -> head_pipeline dict re-reads CI at the exact head,
+    # at most `cap` reads per call; past the cap the rest are listed unchecked (loosening to a blocker row, never hiding one).
+    import datetime
+    out, reads = [], 0
+    for iid, m in mrs.items():
+        if m.get('draft') or iid in DRAFTS or m.get('detailed_merge_status') in ('ci_must_pass', 'ci_still_running', 'checking'):
+            continue
+        hours = (now - datetime.datetime.fromisoformat(m['updated_at'].replace('Z', '+00:00'))).total_seconds() / 3600
+        if hours > 2 and not state(iid, m['sha']):
+            if pipeline and reads < cap:
+                reads += 1
+                hp = pipeline(iid) or {}
+                if hp.get('status') != 'success' or hp.get('sha') != m['sha']:
+                    continue  # not green at THIS head: CI's problem, not a review stall
+            out.append((iid, hours))
+    return out
 
 
 def sync_review_labels(t, mrs):

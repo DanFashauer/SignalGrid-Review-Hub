@@ -75,6 +75,10 @@ export default function SignalsPage() {
             Array.from({ length: 10 }).map((_, i) => (
               <div key={i} className="h-9 bg-muted/10 animate-pulse mx-3 my-1 rounded" />
             ))
+          ) : isError ? (
+            <div className="px-3 py-6 text-xs font-mono text-status-restrict">
+              SIGNAL FEED UNREACHABLE — nothing below is known.
+            </div>
           ) : data?.signals.map(s => (
             <div key={s.id} className="grid grid-cols-[100px_160px_1fr_180px_120px] px-3 py-2 hover:bg-muted/20 transition-colors text-xs font-mono">
               <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-xs font-semibold ${Object.hasOwn(STATUS_COLOR, s.status) ? STATUS_COLOR[s.status] : ""}`}>

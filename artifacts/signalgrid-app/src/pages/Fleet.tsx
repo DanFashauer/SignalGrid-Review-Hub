@@ -216,7 +216,7 @@ export function Fleet() {
                         );
                       })}
                       {tNodes.length === 0 && (
-                        <tr><td colSpan={6} className="py-2 text-muted-foreground">No edge nodes</td></tr>
+                        <tr><td colSpan={6} className="py-2 text-muted-foreground">{nodes.isError || sites.isError ? "Edge nodes could not be loaded." : nodes.data && sites.data ? "No edge nodes" : "Loading edge nodes…"}</td></tr>
                       )}
                     </tbody>
                   </table>

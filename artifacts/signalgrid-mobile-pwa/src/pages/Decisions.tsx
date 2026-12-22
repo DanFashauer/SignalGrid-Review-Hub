@@ -16,7 +16,7 @@ export default function Decisions() {
     outcome: filter === "all" ? undefined : filter 
   });
 
-  const { data: detailData, isLoading: detailLoading } = useGetDecision(selectedId || "", {
+  const { data: detailData, isLoading: detailLoading, isError: detailError } = useGetDecision(selectedId || "", {
     query: { enabled: !!selectedId, queryKey: ["decision", selectedId] },
   });
 
@@ -148,6 +148,8 @@ export default function Decisions() {
               </div>
             </div>
           </div>
+        ) : detailError ? (
+          <div className="p-6 text-sm text-status-restrict">Decision details could not be loaded.</div>
         ) : null}
       </BottomSheet>
     </div>

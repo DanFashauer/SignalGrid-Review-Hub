@@ -3,7 +3,7 @@
   "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
   "manifestVersion": 109,
   "platform": "darwin",
-  "mintedAt": "2026-12-22T03:15:30.518Z",
+  "mintedAt": "2026-12-22T09:02:10.595Z",
   "preflightCoverage": {
     "nativeBuildExcluded": false,
     "target": "darwin-arm64",
@@ -34,865 +34,865 @@
       "proof:absent-collection": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "766c673cb7c197e211a84a76d9ee8fd6625e878dc7004109667e69f7c1b60366"
       },
       "proof:access-governance": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "7458b2b2d149320e8246f61c423df672d4b5136abf41b3c7530bcfe86fb808d0"
       },
       "proof:adaptive-proposals": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "b79428c7245f03ec3e507de78289adc069215007e046d1ea52d0df9a8ad8185a"
       },
       "proof:affected-audience": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "b4c41fe41814856119c053c58ee99680aef1f4d88b17d5a486ceab1d28c448f0"
       },
       "proof:agent-behavior": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "9f0715af2f8e2026ae1908a7992bbca30f93171eb6e6945a467cac2b2533b2dc"
       },
       "proof:agent-identity": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "762865ac076f01541ab2f77f69e5e1ac6354599899e5a04fb85822144c160951"
       },
       "proof:api-client-react": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "6879c6bd52be3f1ca9399f01611ed6b9e25ff57e090f0e6a68601cca2998072e"
       },
       "proof:api-contract": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "10e736a13b6c308e98b93b2709d8a7f2e424dcbfe64911c199a11b1cee002022"
       },
       "proof:app-protection": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "ea691688cf25ab3a626ac8d31f948eaf3a5e78da7a35e1291b5209eab4c1686f"
       },
       "proof:app-resilience": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "e07e2ea77bcf34c5a670936c010fa06633dd42dd50f4302d92a079413718473d"
       },
       "proof:app-update": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "e1e371acea7b3c73cfb84c960dae513b44f66d1d868c5a9785c2360325eba305"
       },
       "proof:app-workflow-templates": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "d0f28176d9a75e0af710522a6e92cdb82ad6931157684c9a593c989fe3f2cd58"
       },
       "proof:app-workflows": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "9e6bb1b2fd02539f720674e3b0b10e5da55c7f98fd65f4675f7e9d5631bd7ac9"
       },
       "proof:app-workflows-parity": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "75c79e8a79a7aac915f293c2b8e87330b01a103c714534acaa05f587a0a36eac"
       },
       "proof:audit-ledger": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "95c1ef6384cf55ecc922417e71048b67c4305b631bc75101579db0d185229072"
       },
       "proof:benchmark-selection": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "9f58b1da31bf6523a30518fc2681cfcc6bf3f6f92d285f964fe2d668c5cefb73"
       },
       "proof:bootstrap-credential": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1b552d74336ce0148811ed4bf3510a0f5a2eecc80a22f07c07ab679b28258d8e"
       },
       "proof:break-glass": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1c992792938680b7205b046ff6f62988cb1923f4e6eddec9f391103b27af4496"
       },
       "proof:caep-events": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "fbb2b7f03891095d767cdb24e7b9595a38cbe8940f6ed74dafe638d1a088b1de"
       },
       "proof:carrier-reachability": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "92f13ed9704b91c7a26ae7fdafaf3a8359e27c878dd56cd350e2acb62abdde59"
       },
       "proof:challenge-capability": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "3795c58cfd3d2acafde3226de12e1f9219c378d0ee5b886779d85c57a135b8c6"
       },
       "proof:change-draft": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "3a9f5e8e502e5503920060028cf0c73154a218f05c1f47dd2feeb4dfd0ad9ce4"
       },
       "proof:change-window": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "88b8a208687fd6292fd6a7691d2c956de8925f32ecb282984c16a0235ce09363"
       },
       "proof:config-scope": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "683bed54641b73d9300f30909ead35fec73b40bf2f416c2dcbf2ee2b7b73fbda"
       },
       "proof:connector-emulator": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "fb315083eed107d3f3d9fc0dde3a22378474051f1a3948e78270a6a0b867306a"
       },
       "proof:control-plane": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "144d9dfab6e0d9eabdf7ef1c1a1033025cfc0a2040d843f06a5e11b96a57ddf1"
       },
       "proof:credential-exposure": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "865f24d55244e60242eb2c37223052fd30dcffe0a116a053ae807ef4ac3906b6"
       },
       "proof:credential-rotation": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "8cf1d3c37e4fcc26594b2caec9c6d37daaf0b229e1e35b183d46120f90e43f06"
       },
       "proof:custody-beacon": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "6b340c67f2c6a9cea6231686478560bb6ff361c4dda2b4efb9f0bea64ef54388"
       },
       "proof:data-lifecycle": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "d4da5ea1e8e248b8648f1e292dbb2729553af5d63c68c8eb2efcd45ea3c174c0"
       },
       "proof:data-protection": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "6da9579b558131c2d2208539701113799a3a95e11cb8f7ab1dab30d690b2d967"
       },
       "proof:ddm-connector": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "842c880a567d0077a413fae3d7b0e0b37cdc4ce8d224287051969e61a616c5e5"
       },
       "proof:decision-cascade": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "6f6c7e27bbad63684deb7116e04f413d24626b5cea451a0434ec3cb58ddef61e"
       },
       "proof:decision-continuity": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "aca8a21bead6e7196380d2f3cc91ec11d67b418d29e099b6e19dece1dbd44483"
       },
       "proof:decision-palette": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "344868214667ac8680103baeb3865b20be99297c9a2487843a443e6a093ff79b"
       },
       "proof:device-attestation": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "473cac4a4ede6021d48da0aaf1c54e984ff2069db15f6084ada18377503b9324"
       },
       "proof:device-management-health": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "9194fce20a1291bc271868a41b936e3d1973998753b2237131cfd079bae8eb95"
       },
       "proof:device-registry": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1bc781a4616d8db9a075762cc689570ff8ac6763949bc995095437f4c64747f6"
       },
       "proof:device-resolver": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "4f43950cc64d0142702d9a03d7767399e42754a5d37fd8af361650918d400dc8"
       },
       "proof:dual-control": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "f7f8742d82d804514a2509ecc19818db997b134d14147d63d0d0da670304822d"
       },
       "proof:edge-sync": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "45e32409fe726c8b4a6b5fd8b45d0994d390c85bc48429fe49a3cc26ed595e5a"
       },
       "proof:edr-threat": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "b9f3f9a78e22baac09ab766ad43830bacccd80ab9e80b7beceb20757c1f2fa8d"
       },
       "proof:emit-gate": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "456085b27e3c8db09c24be94067994fcacad14a8567f2d6dad7a4f9f4e15c61b"
       },
       "proof:emitter-discipline": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "4f72e1ce0fd5e076ac6e4709ee4952ea1996c2cadf3a868655c3d222abea0374"
       },
       "proof:enterprise-auth": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "a55476f5a555e3f889bc6b9df49ff31e2356a2585c8be357c2f245bc31dd11ae"
       },
       "proof:entitlement-binding": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1a7eee997a25ac5fa600d6bb8820c11664d853a643ce5c893e917b18c4f22d56"
       },
       "proof:estate-core": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "36fb1495e52dc068d9b3c0d4cb356e403abe8e6f606b3198d445e93c743bcdee"
       },
       "proof:estate-refresh": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "c7c6100cd3b3306e3047160f15baa41e146f4fba046266bba787ca37bef7f824"
       },
       "proof:event-contract": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "fc3e98c36cb34aaab5f1c7f41e010a2cdfce70bd32541089694701849edbb5ed"
       },
       "proof:evidence-adapter": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "964d210f232f308bc5a3b1c282ec36602d7c2c9866a6e0d1def634b6190ddcfb"
       },
       "proof:evidence-coverage": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "6ec4619ac7f5f12ef4d045e3612ab9d926f7f5b06602f8697bd1f70b3ede3100"
       },
       "proof:evidence-observedat-tz": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "2b606543641c8e9a256ed532818ecabfed28ac828fdabf6527016eb77072f382"
       },
       "proof:fabric-evals": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "ee09af5aa9e53e4d3cb44753cdc11901d928fd0e882536de2ea4f1bebbc62496"
       },
       "proof:fabric-scenario": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "167eab5971c7b6adab2270221b40860989c068ee9b294ea2195671a2a06697c1"
       },
       "proof:facility-trust-graph": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "312a62f7ec86544807b10ca06c50b31c7232641dd91eae5118466ae23eb81dbd"
       },
       "proof:factory-flows": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "629657c39a0b34f5a1476d5c86cc5645e5bdc76115f07ccdecac5a44468ed914"
       },
       "proof:fleet-connector": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1174b6aa3301d4ded3caf5ce0c5d64b62efb277cc1ccbf97e2247484043de92f"
       },
       "proof:flows": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "dbf720a85187ea638fff397a25423add7f2acd0b82a308401290d7c6dc016e90"
       },
       "proof:grant-safety": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "d16123780fedffe7ad058ef1ed773d731b5d6842054f2377f4f4ffd4b4f3b0a6"
       },
       "proof:graph-connector": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "e06222c4e1c18069d62ae4731f6c39d2a63638aa65f3034482a709f3612aaee7"
       },
       "proof:graph-wire": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "621257eaef07f6a489e837d858bce0c316a23ccf4c9a305fa3a092ac60e8fa08"
       },
       "proof:grid-config": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "07478ee32f202d2c5e756a6572a29462653dfe7ff1fe43a8f5f0352d557bfc87"
       },
       "proof:grid-coverage": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "248ef82ada43bebd7179cb6f569517f5d9f2c6eef7a9418b153af52b50dc8807"
       },
       "proof:grid-lifecycle": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "eb640e73abbdeec3b1ae1bcf6f6174249aeeba4c7bfedb7fc5bcc3725e34bebc"
       },
       "proof:handoff-sim": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "713ad6eadbae2350c151690f3b50485d358b7e4f0996f9f0c4a222aa805cdbe0"
       },
       "proof:iac": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "dd2bb88cdc1075356db3d31136260e511c78a93eda0983cfac25a92fab4e0f00"
       },
       "proof:identity-risk": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "2ab65349f66fe286973cb592ad1ec0952b291ab36495e2ee7dbcfbb8a149d50d"
       },
       "proof:incident-playbook": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "3f7309138c87c7fbe1ed43acbb13712eebf9ae341c601c49fc375b5095977129"
       },
       "proof:intune-entra-posture": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "abb69e6565de6fd93c898c660305e898079644cf12d8c509f5267f245b502dd6"
       },
       "proof:isolation-scope": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "852bde143ea92daa6ea806166d4e492b0908c31cd600fd9b2f90a1a0175074ca"
       },
       "proof:itom-itsm-bridge": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "c87b742df8c7fb0f12799218deaf071fbd4f7519779c738945d79f876244f9d6"
       },
       "proof:itsm-credential-crypto": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "8f916daa9802d567a106167ce553b3dce47b13bea073fe0cd230b2e45b6e253c"
       },
       "proof:itsm-dispatch": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "c8d8a73a42725ea90e4e799918838ad7e8caf1403b8e91add8b48ca642c1bf50"
       },
       "proof:itsm-template": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "5951c070c525074ca7d4ce3e071855ea10e0b876e8f244f2d9a1f5f86f90ef44"
       },
       "proof:kpi-kri-kci": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1911ebca5ce4373df366efea5b4b625e65473fdfbf0c97360935ea4071098d77"
       },
       "proof:lane-messages": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "c7ce4a37d41b678f7fc00b6acc4f9f55ffb428fb825242b78626fe65661c15cb"
       },
       "proof:launch-profile": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "2e15b97076c1ca838d79b19bf72fd7ee06a75c11ada90479f6a19435e189868b"
       },
       "proof:launch-seam": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1f586efbb6e9fb31003e2f98e80db443540efd04f9819eff6e4f1cd6d65808f4"
       },
       "proof:link-usability": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1aade38f5cab0708533bc09b629e8537bb9c2edc9a76892a4cc16ad761ed3f68"
       },
       "proof:live-idp": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "5cd31eebbbc8d96937882191b8d332496cd89c953ef9313f9a98fa86c3242fbb"
       },
       "proof:local-authority": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "4a02736e462bf9dd7bd98e5f423463d0251516cc3cdf5628fe5f47ee81e8ca78"
       },
       "proof:location-services": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "5ab45dd5ed6805cc61bd99087a76e77ff892e587ea444b2d983df566146ce07b"
       },
       "proof:macos-apple-schema": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "c6f4f2b118ed0427eb00db4f1581f27f44691156abf5fd0040dec81349edc090"
       },
       "proof:macos-posture": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "c91a108398333b23fcf2043e013249e345920207c2d9ed441b5839b9ae1a4bf6"
       },
       "proof:mcp-answer-discipline": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "f4a2281aaed554685b0997c21fe53faec97e26fe3f3c615f7b1cd696d82eeb14"
       },
       "proof:mcp-server": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "9a60be016c60ff75da00570b816245ee910e9a74df8013e1254343959d2a1d92"
       },
       "proof:mdm-profile": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "64a573aa45ef5605a47fd273d15c62879caf49f97a3b934ae5de82c655832d44"
       },
       "proof:microsoft-graph-sandbox": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1c0097c5b735024dccd37b4234ffcb710d2cc675605ad91e447d673adacbe460"
       },
       "proof:mobile-app-catalog": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "93d50f0725ea4da57d2f4c6a29122d6efea49c34c67a41374ff53d088bbbc2a4"
       },
       "proof:municipal-resilience": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "33be82adfc26088c22145809d95c027e8d2dc5e0d6c2c296479f6f58c5b192e6"
       },
       "proof:nac": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "9f73c4000682147149c3fc2ff691e368e143882aedac18a929ed9868fb368ddd"
       },
       "proof:network-nac": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "59d7edab176aafa9e08d7e43f4fecb72d1404c9f2e58cda90c16eee143d7f1b8"
       },
       "proof:oauth-consent": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "a64f343f51aa889897694b5bbd632119921518d514ef39453e569206a2f57a68"
       },
       "proof:observability": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "2bc6c102ee604fee26261fea0597298ee1e551982c32b094e0ecd49fe8b411af"
       },
       "proof:observability-integrity": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "4aa6ff5ab7f199b58b57f49b6ff08fc2e814a3d0fe0299cc501ade2134694bdf"
       },
       "proof:operating-method": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "05fbd632efd1689b42b3ead85767c4304bf84642b80329df46884372b0660622"
       },
       "proof:orchestration": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "2f7aff0750770995cc80e64bb92d2098d7dd27f9f712f60ee0c4012ab121095b"
       },
       "proof:ot-posture": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "fa6b350fc3af7484b4aaceb42d026b5d232d795fc031461625d82f6eb48d7472"
       },
       "proof:pacs-access": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "8cd5fc1415f5a637a559fb81e89ea35c4acfbc7ee68df8244038878698f880a5"
       },
       "proof:passkey-assurance": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "ce9be4b290fa29a225d73c066d84b267d229a6ec8c3bab55ec6067b7fe315194"
       },
       "proof:peripheral-control": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "0e9761a3cb4c77ae4fefc46648d9df7309d365a327ae8b9b295a96f8d94f3a8a"
       },
       "proof:pim-activation": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "f42862a9c395f331e6fb4848a2bd210f811f7436b7818aa9a8dc91711cc153b1"
       },
       "proof:platform-sso": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1a28781eebf5dda0244d595c87582a94b5538e18c67fb6cd7c1260d761599872"
       },
       "proof:policy-binding": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "9be2f00fc32d5e269f79c3ddaf15303c5cf43e628be9eec2fc8a18d9e1f0132d"
       },
       "proof:posture-allow": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "d6bf786a2dd3b82a19a39ce7b5826cc33adec186f7e0e68e7c0086f971dfbf81"
       },
       "proof:posture-composition": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "061ee9589e0107a8de359de1926fbb26ecfd88c59cc939547eb676b4e35e5168"
       },
       "proof:provisioning": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1c4304f2cbf254037003a51a920cf305b7883b76d587955bfac824b12fd0b443"
       },
       "proof:provisioning-order": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "c18fc7bbc638e3d94b1fed8c396bbe6e3828332efbeb1c3175292b6e868bd757"
       },
       "proof:provisioning-teardown": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1a08b3f58d92f1920a6adafde04383dba75be433b892780a2ea1727a172f0b8c"
       },
       "proof:recommendations": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "ca6c5c0366605cf423346ca856f84e598d14a591e21e1919376fa2c67007e928"
       },
       "proof:reliability": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "4164f6432c5a3bc4b231ce8f3f047ce0001983535c68b75e69bd52835d4f3d8f"
       },
       "proof:remediation-allow": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "0940390dbd47312d029b380f9065fcb619db715970c5966a9f66bf9cd6fe322a"
       },
       "proof:remediation-verification": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "4ea68ce65464c921b72743b659d8e104f599bf346b470bb65afee795e9d2fa18"
       },
       "proof:response-accountability": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "c369c8a637d122d60c32753c831ec177524e94ba7b2b14e7ca0f4fc8c7fc22e2"
       },
       "proof:room-sim": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "cba65c05ec672ded53cf5f39f00327445eba069c52f92008e0890f68be571e6c"
       },
       "proof:rtls-custody": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "a40fa2e6b19012537f3730c531ee61ad7d52362f81ccbf8413432a65fdd4e0af"
       },
       "proof:secrets": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "feae6c045d398cdc420d0c714520e3e3ffb8917f5015637432f3c42443b9e3a1"
       },
       "proof:security-operations-evidence": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "9632cc9cbcf9c71587594631c12f4f3b901dc6703e77d5b498f823568749efd1"
       },
       "proof:self-audit": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "7a87ea06a9f02e79f5c6c9135e463ad40dc352aede6851c0f77050573f4c5825"
       },
       "proof:service-lifecycle": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "b3b915b03d779416b8a12f0d331f5544c32ecd1569d0d38307e90dc00613bc13"
       },
       "proof:session-readiness": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "1684f641780768acd9eacaa04a078b65abaab3845174c51c39927eadfb5b37fc"
       },
       "proof:session-store": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "deaddcd8d53366cb68619d39bfc1c7a361d792faee8c73fcd484160f2a3680cf"
       },
       "proof:shift-context": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "6879cc2faf0d97c99006e0178574cb8bc729056d035c5f4e496a8acbe3a53f9e"
       },
       "proof:signal-discovery": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "4a750804c27976b39f16cebea0e88c65f0c0af2148045197a153786de1ee0323"
       },
       "proof:signal-radar": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "8eb039294e6e5c4286c4f83f1e315e2ad66567720e229897911fc44025aa2364"
       },
       "proof:signalgrid-core": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "3380fd4208b56fa5e6afb484b6559c2c6bb74ec6b44422e2e88017f27fd53cd9"
       },
       "proof:signalgrid-grid": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "b5ec4402824a8c73e64249ff7c93e74928da87867e4fc4680a05a60d495b6033"
       },
       "proof:signalgrid-simulator": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "ea0a205726a4d35cb451153d2df9babd7bae3220ca2755de037e324155077f17"
       },
       "proof:sim-requests": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "dfe307b50dc27b66fe3fbb811d081c1396108d0ec261f0d69f8bda6e82c2e528"
       },
       "proof:sse-egress": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "a4f457a97b95fb58a800403833a0797dcc9f73fe645540a2f3d26770bb21f557"
       },
       "proof:sso-session": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "9b29a93c95ccfa1239149415af8e2c469a93eb7b8dbac6adc2c1a02e5a43f819"
       },
       "proof:task-exception": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "b7c2d04d1d0bc8d09fb39a5c8502fe8e724f8b54d0ad52cfe5ed1a07386fd0eb"
       },
       "proof:telemetry-posture-cache": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "a64514d2002f0f4538772f045466aa0cb5e3868814303d00268a5065aa18790c"
       },
       "proof:telemetry-up": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "7b1d502556415752685465277de6108f9411182b2ae52d4b2e9c603719c35b3f"
       },
       "proof:token-binding": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "25219b98aff307f04be022edf0ee24eab18547ae553d2294d9f0ad533da898c3"
       },
       "proof:uem": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "5645e12b1d1f740f3375edac63d20d613e5c472dcd69f873b900126a2fd47f6e"
       },
       "proof:unsafe-claim": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "10ed7a17f82ef767ea232e247de8ba64d15d64c8841545c31ac218ce2a22357a"
       },
       "proof:verdict-attestation": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "0620b321b99975f080248b2581cef556de408815e0489850be05ffbe4a1f2092"
       },
       "proof:vuln-scan": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "e7a31840d3b6daff28a6576e7cd82d89d87a39472de681300f14236fe7232e4a"
       },
       "proof:webauthn-revocation": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "2531076bca44627f0df8205e8a4f24066a94dc9bc899a23d9922ad1545875e86"
       },
       "proof:webauthn-verify": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "f0fec2f0bed001146c8c8f177c8d203e0eb45585722aacb083f5d185b58fc638"
       },
       "proof:webhooks": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "3c0eeaaea875499341b76a5ab2f2de2c52965e5bac92ec39dc831c2d9e86e3de"
       },
       "proof:work-context": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "56dc3b2e70eb8f71a446a7179c337061d3fa2e46c9b40a939b7865c74934b600"
       },
       "proof:zero-trust-principles": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "reviewHubCommit": "8b6d0f7a3ad0b7260ea802737a1be75ed377f804",
+        "reviewHubCommit": "55649761bf490d2d80b77c0312551d906fc64b02",
         "sourceDigest": "997998e093df30eca3540c9390d330846eeae5edd2aa3d82d18bb728280f847b"
       }
     },
@@ -2424,7 +2424,7 @@
       "Browser E2E (review console, website, admin)": {
         "status": "passed",
         "manifestFingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
-        "sourceDigest": "7b45e3d36b5779dd7b519be395816b06c899cfb72e8cc3a83cd094a92bf4ec7c"
+        "sourceDigest": "83fb7ecec385a1f67eb4a6846c1863bc5953271c1b1f7f6940eaad51514b67c9"
       },
       "Proof: signalgrid-simulator": {
         "status": "passed",

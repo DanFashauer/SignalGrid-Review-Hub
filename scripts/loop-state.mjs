@@ -727,23 +727,38 @@ function displayUrl(u) {
   }
   return `${noUserinfo(s, true)}${blank}`;
 }
-// WHICH OF THE TWO HOMES this checkout is judged against. The standby only when origin's fetch URL AND push URL, as git expands them, are both exactly the standby (isHubUrl, the same strict
-// parse); anything else, a missing origin, a lookalike and a split between the two forges included, is judged against the primary, where it fails. One home is used for every row, never a mix.
+// EVERY URL OF origin. `git push origin` pushes to each push URL and a remote can carry several, so one good first value says nothing about the rest (review of 66077d2a: a second url or pushurl
+// passed). `configured` is each value as written at any scope (NUL-separated, so a value holding a newline stays one value); `fetch` and `push` are the values git expands them to. The counts must agree, or
+// a line is not one URL and the lists cannot be trusted.
+function originUrls(cwd = repo) {
+  const values = (...a) => { const r = gitRun(cwd, a); return r.ok ? r.stdout.split("\0").slice(0, -1) : []; };
+  const lines = (...a) => { const r = gitRun(cwd, a); return r.ok ? r.stdout.replace(/\n$/, "").split("\n") : []; }; // (only the final newline: a leading blank is part of the URL)
+  const url = values("config", "-z", "--get-all", "remote.origin.url"), pushurl = values("config", "-z", "--get-all", "remote.origin.pushurl");
+  const fetch = lines("remote", "get-url", "--all", "origin"), push = lines("remote", "get-url", "--push", "--all", "origin");
+  return { configured: [...url, ...pushurl], fetch, push, whole: url.length > 0 && fetch.length === url.length && push.length === (pushurl.length || url.length) };
+}
+// Is origin exactly this home: every expanded URL is it, and no configured value names the OTHER home (a rewrite from one forge to the other is a mix, in either direction).
+function originIsHome(urls, hub) {
+  const other = hub === HUB_STANDBY ? HUB : HUB_STANDBY;
+  return urls.whole && [...urls.fetch, ...urls.push].every((u) => isHubUrl(u, hub)) && !urls.configured.some((u) => isHubUrl(u, other));
+}
+// WHICH OF THE TWO HOMES this checkout is judged against. The standby only when origin is exactly the standby (originIsHome); anything else, a missing origin, a lookalike, a second URL elsewhere and a
+// split or a rewrite between the two forges included, is judged against the primary, where it fails. One home is used for every row, never a mix.
 function hubFor(cwd = repo) {
-  const urls = [["remote", "get-url", "origin"], ["remote", "get-url", "--push", "origin"]].map((a) => { const r = gitRun(cwd, a); return r.ok ? r.stdout.replace(/\n$/, "") : ""; });
-  return urls.every((u) => isHubUrl(u, HUB_STANDBY)) ? HUB_STANDBY : HUB;
+  return originIsHome(originUrls(cwd), HUB_STANDBY) ? HUB_STANDBY : HUB;
 }
 function originRow(cwd = repo, hub = HUB) {
   // the URLs as git prints them, only the final newline removed (gitIn trims, and a leading blank is part of the URL)
   const asWritten = (...a) => { const r = gitRun(cwd, a); return r.ok ? r.stdout.replace(/\n$/, "") : ""; };
   const configured = asWritten("config", "--get", "remote.origin.url"), fetchUrl = asWritten("remote", "get-url", "origin"), pushUrl = asWritten("remote", "get-url", "--push", "origin");
-  const ok = isHubUrl(fetchUrl, hub) && isHubUrl(pushUrl, hub);
+  const urls = originUrls(cwd), ok = originIsHome(urls, hub);
+  const extra = [...new Set([...urls.fetch, ...urls.push])].filter((u) => u !== fetchUrl && u !== pushUrl), extraNote = extra.length ? ` (also uses ${extra.map(displayUrl).join(", ")})` : "";
   const pushNote = pushUrl && pushUrl !== fetchUrl ? ` (pushes to ${displayUrl(pushUrl)})` : "";
   const rewriteNote = configured && configured !== fetchUrl ? ` (remote.origin.url is ${displayUrl(configured)}, rewritten by url.<base>.insteadOf)` : "";
   // a URL that is not the Hub as written can print as the Hub once what precedes an @ is left out: say so, so a failing row never reads like a passing one
   const hidden = !ok && [fetchUrl, pushUrl].some((x) => x && !isHubUrl(x, hub) && hubIdentity(parseGitUrl(displayUrl(x))) === hubIdentity(parseGitUrl(hub))) ? " (not the Hub as written: text before an @ is not shown)" : "";
   if (gitProgram() === null) return { state: "fail", what: "origin points at the Review Hub", detail: `git unavailable: no git is behind a ${TRUSTED_ENTRY}, so no remote could be read` }; // (not "(no origin)": every git call failed)
-  return { state: ok ? "ok" : "fail", what: "origin points at the Review Hub", detail: `${displayUrl(fetchUrl) || "(no origin)"}${pushNote}${rewriteNote}${hidden}${ok && hub === HUB_STANDBY ? " (the standby copy, not the primary on GitHub)" : ""}` };
+  return { state: ok ? "ok" : "fail", what: "origin points at the Review Hub", detail: `${displayUrl(fetchUrl) || "(no origin)"}${pushNote}${extraNote}${rewriteNote}${hidden}${ok && hub === HUB_STANDBY ? " (the standby copy, not the primary on GitHub)" : ""}` };
 }
 // A FULL refname, never `origin/SignalGrid_Alpha`: a tag called origin/SignalGrid_Alpha outranks the
 // remote-tracking ref in a bare resolution, and every landed check below would then compare a local
@@ -3625,9 +3640,26 @@ function selfTest() {
     check("the whole check lists branches from the home the origin row passed, never the other one (two-homes-e2e)",
       thGitHubRun.listedArgs.includes(HUB) && !thGitHubRun.listedArgs.includes(HUB_STANDBY) && thGitHubRun.out.includes(`listing read from ${HUB};`) &&
       thGitLabRun.listedArgs.includes(HUB_STANDBY) && !thGitLabRun.listedArgs.includes(HUB) && thGitLabRun.out.includes(`listing read from ${HUB_STANDBY};`) && thGitLabRun.out.includes("the standby copy, not the primary"));
-    th.f("config", "url.https://mirror.example/.insteadOf", "https://gitlab.com/"); const thRewritten = { hub: hubFor(th.w) }; thRewritten.row = originRow(th.w, thRewritten.hub); thRewritten.scan = hubTransport(th.w, HUB_STANDBY);
-    check("a repository that rewrites the standby's address to a mirror fails the origin row, and the scan names the rewrite (two-homes-rewrite)",
-      thRewritten.hub === HUB && thRewritten.row.state === "fail" && thRewritten.scan.problems.some((x) => x.includes("rewrites the Hub URL")));
+    // every URL of origin counts, not only the first (a push goes to all of them)
+    const thEvil = "https://evil.example/DanFashauer/SignalGrid-Review-Hub.git", thMulti = [["url", HUB, thEvil], ["url", HUB, HUB_STANDBY], ["url", HUB_STANDBY, HUB], ["url", HUB_STANDBY, thEvil], ["pushurl", HUB, thEvil], ["pushurl", HUB_STANDBY, thEvil], ["pushurl", HUB, HUB_STANDBY]].map(([key, first, second], n) => {
+      const fx = mkFx(`twohomes-multi${n}`); fx.f("config", "remote.origin.url", first); if (key === "pushurl") fx.f("config", "remote.origin.pushurl", first); fx.f("config", "--add", `remote.origin.${key}`, second);
+      return { second, hub: hubFor(fx.w), row: originRow(fx.w, hubFor(fx.w)) }; });
+    check("an origin with a second url or pushurl that is not the same home fails, whichever comes first, and the row names it (two-homes-multi)",
+      thMulti.every((r) => r.hub === HUB && r.row.state === "fail") && thMulti.filter((r) => r.second === thEvil).every((r) => r.row.detail.includes("evil.example")));
+    const thTwice = mkFx("twohomes-twice"); thTwice.f("config", "remote.origin.url", HUB); thTwice.f("config", "--add", "remote.origin.url", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git");
+    const thNone = mkFx("twohomes-none"); // (no origin at all)
+    const thLine = mkFx("twohomes-line"); thLine.f("config", "remote.origin.url", `${HUB}\n${HUB}`);
+    check("two spellings of one home pass; no origin, and one value holding a newline between two good URLs, fail (two-homes-edges)",
+      originRow(thTwice.w, hubFor(thTwice.w)).state === "ok" && [thNone, thLine].every((fx) => hubFor(fx.w) === HUB && originRow(fx.w, HUB).state === "fail"));
+    // the live script end to end: a rewrite from one forge to the other in each direction, and the standby served by a mirror (which only a transport scan of the CHOSEN home can see)
+    const thRun = (name, origin, base, from) => { const fx = mkFx(name); fx.f("config", "remote.origin.url", origin); mkdirSync(join(fx.w, "docs")); writeFileSync(join(fx.w, "docs", "PURPOSE.md"), "fixture\n");
+      return wholeScript(fx, name, { ...cleanOfTrust, ...(base ? { GIT_CONFIG_GLOBAL: cfgFile(`${name}.cfg`, `[url "${base}"]\n\tinsteadOf = ${from}\n`) } : {}) }); };
+    const thPlain = [thRun("twohomes-run-a", HUB), thRun("twohomes-run-b", HUB_STANDBY)], thSshStandby = "git@gitlab.com:DanFashauer/SignalGrid-Review-Hub.git";
+    const thToStandby = thRun("twohomes-run-c", HUB, "https://gitlab.com/", "https://github.com/"), thToPrimary = thRun("twohomes-run-d", HUB_STANDBY, "https://github.com/", "https://gitlab.com/"), thMirror = thRun("twohomes-run-e", thSshStandby, "https://mirror.example/", "https://gitlab.com/");
+    check("the whole check passes each plain home, and fails a rewrite of one home to the other in either direction (two-homes-rewrite)",
+      thPlain.every((r) => r.status === 0 && /✓ origin points at the Review Hub/.test(r.out)) && [thToStandby, thToPrimary].every((r) => r.status === 1 && /✗ origin points at the Review Hub/.test(r.out)));
+    check("a standby origin whose listing address is rewritten to a mirror is refused before anything is listed (two-homes-mirror)",
+      thMirror.status === 1 && !thMirror.listed && /✗ Review Hub URL\s+.*rewrites the Hub URL/.test(thMirror.out));
     check("a listing read with no proxy, no CA override and no rewrite at any scope renders the green row, whose text says nothing was configured (R10-tx-clean)",
       cleanScan.problems.length === 0 && cleanScan.trusted.length === 0 && cleanRow.state === "ok" && cleanRow.gated === false && cleanRow.detail === `listing read from ${HUB}; no proxy, CA or URL rewrite configured; direct` &&
       cleanRun.status === 0 && /✓ Review Hub transport\s+listing read from .*no proxy, CA or URL rewrite configured; direct/.test(cleanRun.out) && !/! Review Hub transport/.test(cleanRun.out),

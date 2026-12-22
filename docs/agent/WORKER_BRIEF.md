@@ -95,8 +95,9 @@ You are a SignalGrid build worker in your own isolated checkout of
    that final head and write the body for it. No product claim the
    launch-claims gate does not allow. No model identifier anywhere in
    commits, PR text or code.
-   **When the task says to deliver on GitHub** (#742), these rules replace the ones
-   above:
+   **When the task says to deliver on GitHub** (#742), these rules replace the
+   delivery steps above. The rules on product claims and model identifiers still
+   apply:
    - Branch from GitHub's `SignalGrid_Alpha` as `claude/<name>` or `codex/<name>`, and
      open an ordinary pull request there. A draft is never picked up.
    - The pull request's required checks run the full gates. Before you push, run only

@@ -71,6 +71,9 @@ fi
 #              nothing. The supervisor returns only after the custodian acknowledges that it is
 #              detached, so the step ends and its logs upload while no other host chain can be
 #              admitted. Without that acknowledgment the supervisor keeps the reservation itself.
+#   adopted    Linux qualification only, bounded (120 s). After the work group ends, children that
+#              left it are waited for. Any still alive at the limit are named and the exit is
+#              non-zero. They are not signalled, and the reservation ends with this process.
 #   Three holds are deliberately UNBOUNDED, because only this process can prove the closure:
 #   the reap after a failed handshake, the reap of its own killed inspectors, and the hold
 #   when no custodian acknowledged. Each keeps FD 9 and ends at the outer job limit.
@@ -120,10 +123,23 @@ ci_capped() {
         }
       };
     }
+    # This process own live children, as "pid N (name)". Names a survivor; never used to signal one.
+    my $children = sub {
+      my @found;
+      for my $path (glob "/proc/[0-9]*/stat") {
+        open(my $fh, "<", $path) or next; # exited since the listing
+        my $stat = do { local $/; <$fh> };
+        next unless defined($stat) && $stat =~ /^(\d+) \((.*)\) (\S) (\d+) /s && $4 == $$ && $3 !~ /^[ZX]/;
+        my ($child, $name) = ($1, $2); $name =~ s/[^ -~]/?/g;
+        push @found, "pid $child ($name)";
+      }
+      return @found;
+    };
     my $ready_seconds = 10;
     my $inspect_seconds = 10;
     my $inspector_reap_seconds = 2;
     my $verify_seconds = 30;
+    my $adopted_seconds = 120;
     my ($t0, $what) = (time(), $ARGV[-1]); $what =~ s{.*/}{};
     my $mark = sub { printf STDERR "ci-host-verification: %s +%ds %s: %s\n", strftime("%Y-%m-%dT%H:%M:%SZ", gmtime), time() - $t0, $what, $_[0] };
     my $signal = 0;
@@ -196,21 +212,28 @@ ci_capped() {
         waitpid($pid, 0); # no handoff until the actual parent joins its leader
       }
       # An unknown wait never licenses a group signal. Actual child joins below
-      # still retain the lease until quiet, and unknown work status stays failed.
+      # retain the lease until quiet or the limit, and unknown work status stays failed.
       my $noted = 0;
+      my $adopted_until = time() + $adopted_seconds;
       while (1) {
         my $joined = waitpid(-1, WNOHANG);
-        next if $joined > 0;
         if ($joined == -1 && $!{ECHILD}) {
           $mark->("cleanup confirmed: owned children joined"); exit $code;
         }
-        $mark->("own child live or join unknown; retaining host reservation") unless $noted++;
         # Escaped descendants are adopted by this subreaper, even after closing
         # all descriptors. Wait for their actual exits, not a group-name absence.
-        # They cannot be handed to a sibling custodian. Unknown keeps the lease.
-        my $done = waitpid(-1, 0);
-        next if $done > 0;
-        sleep 0.2 unless $!{ECHILD};
+        # They cannot be handed to a sibling custodian. The wait has a limit: one
+        # child that never exits must not cost the caller its result.
+        if (time() >= $adopted_until) {
+          my @alive = $children->();
+          next if $joined > 0 && !@alive; # only exited children are left: join them
+          $mark->("child still alive after ${adopted_seconds}s: $_") for @alive ? @alive : ("could not be listed");
+          print STDERR "ci-host-verification: cleanup unconfirmed; ending without the remaining children\n";
+          exit($code || 70); # never a pass, even when the work itself passed
+        }
+        next if $joined > 0;
+        $mark->("own child live or join unknown; retaining host reservation") unless $noted++;
+        sleep 0.05;
       }
     }
     # Parent exit is not group exit: reap redirected descendants on every outcome.

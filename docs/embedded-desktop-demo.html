@@ -6,24 +6,28 @@
 <meta name="description" content="Cross-platform parity: the same invisible SignalGrid flow on a macOS / Windows desktop app. The only per-platform difference is which native authenticator the app invokes.">
 <title>SignalGrid — The invisible flow (desktop demo)</title>
 <style>
+  /* Palette: design tokens only (docs/brand/BRAND_STYLE.md; GitLab issue 752, styling only, the same mapping as issue 581 in embedded-host-app-demo.html).
+     Dark = § Palette; light = § Light appearance. --card2 is the recessed decision header; --line is dividers only, never a text ground;
+     --soft and --faint are both mutedFg (no dimmer neutral token clears 4.5:1); --deep is the glyph's second teal.
+     Verdicts: allow and applied = allow; step_up and assist = review; restrict and deny = deny. The word label is always shown, so colour is never the only signal.
+     The data-theme blocks carry the verdict colours too, so a forced theme never pairs one appearance's verdicts with the other's grounds.
+     The desktop window, the OS prompt and the scope banner stay non-token; in the window only the pairs below 4.5:1 were adjusted. */
   :root{
-    --bg:#14171A;--panel:#191E22;--card:#1E2429;--card2:#232A30;--ink:#F2F0EA;--soft:#AEB4AF;--faint:#7f8781;
-    --line:#2A3137;--accent:#74ABA5;--allow:#6FA88C;--stepup:#C29A66;--restrict:#C99B6B;--deny:#C07474;
+    --bg:#15181B;--panel:#1D2226;--card:#1D2226;--card2:#15181B;--ink:#F3F1EC;--soft:#D8D4CC;--faint:#D8D4CC;--line:#2A3136;--accent:#6FA7A1;--deep:#4F8C87;--allow:#639779;--stepup:#B08B57;--restrict:#C67070;--deny:#C67070;
     --mono:ui-monospace,"IBM Plex Mono",Menlo,Consolas,monospace;
     --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
     --app:#1f6feb;--appink:#0f172a;--appbg:#f3f5f8;--appline:#dfe4ea;--appsoft:#5b6673;--appdark:#0d1b2e;
   }
   @media (prefers-color-scheme:light){:root{
-    --bg:#F1EEE7;--panel:#FAF8F3;--card:#FFF;--card2:#F5F2EA;--ink:#1B1F21;--soft:#4C534E;--faint:#767c77;
-    --line:#E4DFD3;--accent:#38726D;--allow:#4E7B5E;--stepup:#96703B;--restrict:#8a6a3b;--deny:#8C4B4B;
+    --bg:#F3F1EC;--panel:#FFFFFF;--card:#FFFFFF;--card2:#F3F1EC;--ink:#15181B;--soft:#55606B;--faint:#55606B;--line:#DDD8D0;--accent:#3A6E6A;--deep:#2F5C58;--allow:#3F6B52;--stepup:#7A5B2E;--restrict:#8A3F3F;--deny:#8A3F3F;
   }}
-  :root[data-theme="dark"]{--bg:#14171A;--panel:#191E22;--card:#1E2429;--card2:#232A30;--ink:#F2F0EA;--soft:#AEB4AF;--faint:#7f8781;--line:#2A3137;--accent:#74ABA5;}
-  :root[data-theme="light"]{--bg:#F1EEE7;--panel:#FAF8F3;--card:#FFF;--card2:#F5F2EA;--ink:#1B1F21;--soft:#4C534E;--faint:#767c77;--line:#E4DFD3;--accent:#38726D;}
+  :root[data-theme="dark"]{--bg:#15181B;--panel:#1D2226;--card:#1D2226;--card2:#15181B;--ink:#F3F1EC;--soft:#D8D4CC;--faint:#D8D4CC;--line:#2A3136;--accent:#6FA7A1;--deep:#4F8C87;--allow:#639779;--stepup:#B08B57;--restrict:#C67070;--deny:#C67070;}
+  :root[data-theme="light"]{--bg:#F3F1EC;--panel:#FFFFFF;--card:#FFFFFF;--card2:#F3F1EC;--ink:#15181B;--soft:#55606B;--faint:#55606B;--line:#DDD8D0;--accent:#3A6E6A;--deep:#2F5C58;--allow:#3F6B52;--stepup:#7A5B2E;--restrict:#8A3F3F;--deny:#8A3F3F;}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.5;-webkit-text-size-adjust:100%}
   .wrap{max-width:1220px;margin:0 auto;padding:clamp(1rem,3.5vw,2rem)}
   header{display:flex;align-items:center;gap:.7rem;border-bottom:1px solid var(--line);padding-bottom:1.1rem;margin-bottom:1.1rem;flex-wrap:wrap}
-  .glyph{width:28px;height:28px;border-radius:7px;background:linear-gradient(150deg,var(--accent),color-mix(in srgb,var(--accent) 60%,#000));position:relative;flex:none}
+  .glyph{width:28px;height:28px;border-radius:7px;background:linear-gradient(150deg,var(--accent),var(--deep));position:relative;flex:none}
   .glyph::before,.glyph::after{content:"";position:absolute;background:var(--bg)}
   .glyph::before{width:2px;height:58%;left:50%;top:21%;transform:translateX(-50%)}
   .glyph::after{height:2px;width:58%;top:50%;left:21%;transform:translateY(-50%)}
@@ -38,7 +42,7 @@
   @media (max-width:880px){.grid{grid-template-columns:1fr}}
 
   /* Desktop window frame — the worker's own app. Not SignalGrid-styled. */
-  .win{background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.42);border:1px solid rgba(0,0,0,.15);position:relative;color:var(--appink)}
+  .win{background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.16);border:1px solid rgba(0,0,0,.15);position:relative;color:var(--appink)}
   .titlebar{height:34px;background:#e9edf2;display:flex;align-items:center;gap:.5rem;padding:0 .7rem;border-bottom:1px solid var(--appline);position:relative}
   .traffic{display:flex;gap:.4rem}
   .traffic i{width:11px;height:11px;border-radius:99px;display:block}
@@ -51,14 +55,14 @@
   .win.windows .winctrl{display:flex}
   .winctrl i{width:30px;height:22px;display:flex;align-items:center;justify-content:center;color:#5b6673;font-size:.7rem;font-style:normal}
   .toolbar{background:var(--app);color:#fff;padding:.55rem .9rem;display:flex;align-items:center;gap:.6rem;font-size:.82rem}
-  .toolbar .logo{width:20px;height:20px;border-radius:5px;background:rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.66rem}
+  .toolbar .logo{width:20px;height:20px;border-radius:5px;background:rgba(0,0,0,.22);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.66rem}
   .toolbar .app{font-weight:700}
-  .toolbar .who{margin-left:auto;font-size:.62rem;opacity:.85}
+  .toolbar .who{margin-left:auto;font-size:.62rem}
   .content{display:grid;grid-template-columns:150px 1fr;min-height:340px}
   .side{background:#f7f9fb;border-right:1px solid var(--appline);padding:.7rem .5rem;font-size:.76rem}
   .side .grp{color:var(--appsoft);font-size:.6rem;text-transform:uppercase;letter-spacing:.06em;margin:.4rem .3rem .25rem}
   .side .it{padding:.34rem .5rem;border-radius:7px;color:#243}
-  .side .it.on{background:#e6effb;color:var(--app);font-weight:600}
+  .side .it.on{background:#e6effb;color:#1557c0;font-weight:600}
   .main{padding:.9rem 1rem}
   .devhdr{font-weight:700;font-size:.9rem}
   .devsub{color:var(--appsoft);font-size:.74rem;margin:.1rem 0 .7rem}

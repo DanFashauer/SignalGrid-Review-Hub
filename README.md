@@ -164,19 +164,18 @@ discipline; it advises, and only the gates make a run green). The owner's own bu
 both. The repository's independent scan then covers what neither targets:
 fail-closed inversions, contract drift, runtime truth, claim discipline. Last,
 the findings converge and are built, gated (`preflight` + `verify:breadth`),
-opened as a merge request and landed by the Mac merge queue. The owner is hands-off except for approvals and access.
+submitted as a protected GitHub pull request for review and queued landing.
 Installers: `pnpm run ponytail:install`, `pnpm run ecc:install` (pinned, opt-in,
 hooks off).
 
-**Two lanes, one repository.** A cloud lane (decision fabric, proofs, docs)
-and a Mac lane (iOS, the harness, benches, hardware operations) work in
-parallel and cannot message each other; git is the bus. Protocol:
-[`docs/LANE_COORDINATION.md`](docs/LANE_COORDINATION.md) (the GitHub-era protocol is archived in
-[`LANE_COORDINATION-history.md`](docs/archive/github-era/LANE_COORDINATION-history.md)). Channels:
+**Cloud and Mac lanes.** Cloud runs portable builds and validation. The Mac runs
+orchestration and Apple-specific work. Enrolled sessions share work briefs and
+receipts through the private bridge. GitHub is primary and GitLab is the standby.
+See [lane coordination](docs/LANE_COORDINATION.md) and the [broker workflow](docs/agent/BROKER.md).
 
 | Channel | Commands | Rule |
 | --- | --- | --- |
-| Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` first every session; `pnpm run lane:deliver send\|ack\|heartbeat\|batch` is the one-step delivery (`lane:send`/`lane:ack` only write the file); its PR step is the GitHub-era path and is being ported (#167 G5) | Only the addressee closes a message; the push is the delivery. |
+| Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` and `pnpm run lane:deliver send\|ack\|heartbeat\|batch` for the protected repository mailbox | Only the addressee closes a message. Check the delivery receipt and canonical landing. |
 | Simulation requests (`artifacts/sim-requests/` → `artifacts/sim-results/`) | `pnpm run sim:run-requests` on the Mac; `node scripts/check-sim-requests.mjs` for what is owed | A refusal or skip never closes a request. See [`docs/LIVE_SYNC_LOOP.md`](docs/LIVE_SYNC_LOOP.md). |
 | Session state | `pnpm run loop:state`; [`docs/agent/LOOP.md`](docs/agent/LOOP.md) | Read at start, update last. |
 | Forge state migration | [`docs/agent/FORGE_STATE_MIGRATION.md`](docs/agent/FORGE_STATE_MIGRATION.md); `node scripts/mac/migrate-forge-state.mjs` | Mac: convert GitHub-era data for GitLab (dry run first). |

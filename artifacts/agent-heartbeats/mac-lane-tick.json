@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-11-28T04:43:45.224Z",
-  "result": "quiet; objective: escalate; unread=13 oldest=7d to mac; raised-hands=7 overdue=7 publication=current hostlock=held<6h:other; host=critical (swap>=80%)"
+  "firedAt": "2026-12-22T07:37:35.162Z",
+  "result": "quiet; objective: escalate; refused:repair-objective-b24160bae7b5791edeac16ae114208da854612d98558c7bf61ed6b3df83a9279 x4; refused:repair-objective-bfac87c684e9406f3351b8581f86e4a27e65fecaca45e73dd5dd3d55c4fdc967 x4; refused:repair-objective-ef4eb88bcfdcffd6489b3e6b77dafcb51cc2e72c6fe1106d6fc99816d5c35116 x4; unread=1 oldest=0d to mac; raised-hands=4 overdue=4 publication=current hostlock=free; host=critical (swap>=80%) top=node,claude,Python"
 }

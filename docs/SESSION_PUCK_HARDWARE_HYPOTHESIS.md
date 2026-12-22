@@ -754,8 +754,7 @@ amended in place to take it (the paragraph dated 2026-10-02).
 ### The owner's words — his direction, quoted whole
 
 The sentence below is the owner's direction and is not a statement of this repository. Its
-absolutes appear in this repository only as quotations or as names (this block, the intake row
-that logs it in `docs/agent/RESOURCE_INTAKE.md`, the claim inventory's "not claimable" rows, the
+absolutes appear in this repository only as quotations or as names (this block, the claim inventory's "not claimable" rows, the
 scan file and the never-claim list), never as a claim; the requirements that follow are what this page can hold
 truthfully, and the words it will not use are listed at the end of this section.
 

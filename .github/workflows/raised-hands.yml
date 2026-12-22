@@ -8,6 +8,7 @@ name: Raised hands
 # tolerance, PRs red or green-and-idle too long, the weekly Mac-lane run red,
 # objective-loop escalations only the owner can clear) — into ONE open issue
 # labelled `raised-hands`.
+# The same run adds a read-only operations review of the public repository estate.
 #
 # The issue BODY is rewritten on every run (an edit sends no notification). A
 # COMMENT is posted only when a hand appears that was not on the last body, so the
@@ -77,15 +78,24 @@ jobs:
             const idsOf = (text) => new Set(((/<!-- hand-ids: ([^>]*) -->/.exec(text ?? "") ?? [])[1] ?? "").split(",").filter(Boolean));
             const now = idsOf(body);
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const full = `${body}\n\n_Updated by [this run](${runUrl})._`;
+            const withRunLink = (text) => `${text}\n\n_Updated by [this run](${runUrl})._`;
             const { data: open } = await github.rest.issues.listForRepo({ ...context.repo, state: "open", labels: label, per_page: 5 });
             if (open.length === 0) {
-              await github.rest.issues.create({ ...context.repo, title: "Raised hands — what is stuck", body: full, labels: [label] });
+              await github.rest.issues.create({ ...context.repo, title: "Raised hands — what is stuck", body: withRunLink(body), labels: [label] });
               return;
             }
             const issue = open[0];
             const before = idsOf(issue.body);
             const added = [...now].filter((id) => !before.has(id));
+            // An incomplete repository read cannot establish that its earlier findings cleared.
+            // Keep their notification IDs until the next complete read, while showing only this run's data.
+            const incomplete = [...now].filter((id) => /^company:(ci|pr):[a-z-]+:evidence$/.test(id)).map((id) => id.replace(/evidence$/, ""));
+            const remembered = new Set(now);
+            for (const id of before) {
+              if (incomplete.some((prefix) => id.startsWith(prefix))) remembered.add(id);
+            }
+            const marker = `<!-- hand-ids: ${[...remembered].sort().join(",")} -->`;
+            const full = withRunLink(body.replace(/<!-- hand-ids: [^>]* -->/, marker));
             await github.rest.issues.update({ ...context.repo, issue_number: issue.number, body: full });
             if (added.length > 0) {
               const lines = body.split("\n").filter((l) => added.some((id) => l.includes("`" + id + "`")));

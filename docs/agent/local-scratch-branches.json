@@ -1,5 +1,85 @@
 [
   {
+    "name": "codex/347-349-352-cloud-handoff-qualification",
+    "tip": "66c64f9db41fc3ccba61a3362eda026629ece4b3",
+    "reason": "Retired from separate delivery under #361. Combined Cloud intake variant; its four changed-file blobs match the selected composition. Selected work remains in !284 at 528350afe6ec5c7133c9ef9be34431569b323367; retirement is not merge or gate qualification.",
+    "declaredBy": "local-codex, #361 retirement task",
+    "declaredAt": "2026-12-16T16:41:53Z",
+    "origin": "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/361#note_4500907244"
+  },
+  {
+    "name": "codex/347-349-352-handoff-alpha-1bf3872e",
+    "tip": "305ca1c2d0bd196823c6b10c685e32679b4081b3",
+    "reason": "Retired from separate delivery under #361. Earlier Alpha composition; its four changed-file blobs match the selected composition. Selected work remains in !284 at 528350afe6ec5c7133c9ef9be34431569b323367; retirement is not merge or gate qualification.",
+    "declaredBy": "local-codex, #361 retirement task",
+    "declaredAt": "2026-12-16T16:41:53Z",
+    "origin": "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/361#note_4500907244"
+  },
+  {
+    "name": "codex/347-cloud-intake-claim-isolation",
+    "tip": "fe4a69fe3d5da6e346aae65e5275dcef0e9cce80",
+    "reason": "Retired from separate delivery under #361. Claim-isolation component retained in the combined Cloud intake composition. Selected work remains in !284 at 528350afe6ec5c7133c9ef9be34431569b323367; retirement is not merge or gate qualification.",
+    "declaredBy": "local-codex, #361 retirement task",
+    "declaredAt": "2026-12-16T16:41:53Z",
+    "origin": "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/361#note_4500907244"
+  },
+  {
+    "name": "codex/349-cloud-issue-eligibility",
+    "tip": "472c360ea727313f85a90d9c4052b11ac636d9bf",
+    "reason": "Retired from separate delivery under #361. Issue-eligibility component retained in the combined Cloud intake composition. Selected work remains in !284 at 528350afe6ec5c7133c9ef9be34431569b323367; retirement is not merge or gate qualification.",
+    "declaredBy": "local-codex, #361 retirement task",
+    "declaredAt": "2026-12-16T16:41:53Z",
+    "origin": "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/361#note_4500907244"
+  },
+  {
+    "name": "codex/352-handoff-producer-eligibility",
+    "tip": "eb83b378ddd97d40c6dc822b97eeb132da585c95",
+    "reason": "Retired from separate delivery under #361. Producer-eligibility component retained in the combined Cloud intake composition. Selected work remains in !284 at 528350afe6ec5c7133c9ef9be34431569b323367; retirement is not merge or gate qualification.",
+    "declaredBy": "local-codex, #361 retirement task",
+    "declaredAt": "2026-12-16T16:41:53Z",
+    "origin": "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/361#note_4500907244"
+  },
+  {
+    "name": "codex/348-objective-future-witness",
+    "tip": "7fd8c8175cdc7c920815da39ff63dc388c1f88df",
+    "reason": "Retired from separate delivery under #361. Future-heartbeat component retained in the combined objective and evidence composition. Selected work remains in !285 at 26d798cc5643372c3f8db4de2c2a9512201df31d; retirement is not merge or gate qualification.",
+    "declaredBy": "local-codex, #361 retirement task",
+    "declaredAt": "2026-12-16T16:41:53Z",
+    "origin": "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/361#note_4500907244"
+  },
+  {
+    "name": "codex/350-evidence-settlement",
+    "tip": "4b66de302f890857c98ac51a752e1cc99b7a9361",
+    "reason": "Retired from separate delivery under #361. Evidence-settlement component retained in the combined objective and evidence composition. Selected work remains in !285 at 26d798cc5643372c3f8db4de2c2a9512201df31d; retirement is not merge or gate qualification.",
+    "declaredBy": "local-codex, #361 retirement task",
+    "declaredAt": "2026-12-16T16:41:53Z",
+    "origin": "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/361#note_4500907244"
+  },
+  {
+    "name": "codex/350-evidence-settlement-alpha-119efb3",
+    "tip": "f69f0d12e7395adf96523abbc56651e3598337dd",
+    "reason": "Retired from separate delivery under #361. Earlier Alpha evidence-settlement variant; the selected composition adds the future-heartbeat component. Selected work remains in !285 at 26d798cc5643372c3f8db4de2c2a9512201df31d; retirement is not merge or gate qualification.",
+    "declaredBy": "local-codex, #361 retirement task",
+    "declaredAt": "2026-12-16T16:41:53Z",
+    "origin": "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/361#note_4500907244"
+  },
+  {
+    "name": "codex/350-evidence-settlement-alpha-98452a9",
+    "tip": "430427f72f94d225b8c2d27a385dafe03a29cd27",
+    "reason": "Retired from separate delivery under #361. Earlier Alpha evidence-settlement variant; its tip is an ancestor of the selected composition. Selected work remains in !285 at 26d798cc5643372c3f8db4de2c2a9512201df31d; retirement is not merge or gate qualification.",
+    "declaredBy": "local-codex, #361 retirement task",
+    "declaredAt": "2026-12-16T16:41:53Z",
+    "origin": "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/361#note_4500907244"
+  },
+  {
+    "name": "codex/361-retired-composition-fd9c1bc5",
+    "tip": "fd9c1bc540b4964e4c73ea0b7632a9059c6341b0",
+    "reason": "Retired from separate delivery under #361. Preserved detached composition fd9c1bc540b4; its production blobs match the selected composition, which adds producer-eligibility tests. Selected work remains in !284 at 528350afe6ec5c7133c9ef9be34431569b323367; retirement is not merge or gate qualification.",
+    "declaredBy": "local-codex, #361 retirement task",
+    "declaredAt": "2026-12-16T16:41:53Z",
+    "origin": "https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/361#note_4500907244"
+  },
+  {
     "name": "attack-b1",
     "tip": "8214f7b2f9b5396d8326099d4129ae160c6225b8",
     "reason": "Deliberately mutated gate kept local to prove the DR-050 pre-merge gate-falsification authorizer catches it: neuters the prototype-depth bound beside a killed comment hunk; pushing it would publish a broken gate.",

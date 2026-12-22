@@ -352,11 +352,19 @@ export function evaluate(records, autos, nowMs = Date.now(), route = () => ({ ki
   return { open, auto, fatal, staleCovers, stale, health };
 }
 
+/** Pure: the parked-row stalls a witnessed objective state could not read. A row whose stamp or marker aged out
+ *  moves from `awaiting` to `unmeasured` and stops raising its escalation, though nobody unblocked it. */
+export function unreadRowStalls(objective) {
+  if (!objective?.witnessed || !Array.isArray(objective.unmeasured)) return new Set();
+  return new Set(objective.unmeasured.filter((u) => typeof u?.rowId === "string").map((u) => `objective-owner:awaiting-owner-row-${u.rowId}`));
+}
+
 /** Pure: split the open hands by what their `covers` point at. A cover whose auto-stall kind was
  *  MEASURED this run and is no longer stuck makes the hand stale (fatal); a kind this run could not
  *  measure (PR checks without --github, an unwitnessed objective state) is reported, never failed;
- *  a hand covering nothing auto is an owner-only decision and exempt. */
-export function staleHands(open, autos, measured = AUTO_KINDS, toleranceH = () => null) {
+ *  a hand covering nothing auto is an owner-only decision and exempt. `unreadIds` are single stalls this
+ *  run could not read although their kind was measured (unreadRowStalls): reported as well, never cleared. */
+export function staleHands(open, autos, measured = AUTO_KINDS, toleranceH = () => null, unreadIds = new Set()) {
   const fatal = [], unknown = [], unmeasured = [], exempt = [];
   for (const h of open) {
     const covers = Array.isArray(h.covers) ? h.covers.filter((c) => typeof c === "string") : [];
@@ -368,6 +376,7 @@ export function staleHands(open, autos, measured = AUTO_KINDS, toleranceH = () =
       if (!AUTO_KINDS.includes(kind)) { unknown.push(`hand ${h.id} covers "${c}", whose kind "${kind}" is not an auto-stall kind (${AUTO_KINDS.join(", ")}) — fix the --covers id, or drop it if this hand covers no measured stall`); continue; }
       if (autos.some((a) => a.id === c)) continue;
       if (!measured.includes(kind)) { unmeasured.push(`${h.id} covers ${c} (kind not measured on this run)`); continue; }
+      if (unreadIds.has(c)) { unmeasured.push(`${h.id} covers ${c} (the plan row's stamp or marker is missing or too old to read; re-measure the row)`); continue; }
       // A hand younger than its stall's soft limit cannot be judged stale: the stall only enters the
       // auto list past that limit, so an early hand on a real stall would otherwise fail the moment
       // it is raised. A heartbeat's limit is its routine's own cadenceToleranceHours (toleranceH).
@@ -465,7 +474,7 @@ async function loadInputs({ github = false, root = repo } = {}) {
     const hbRaw = heartbeats["artifacts/agent-heartbeats/mac-lane-tick.json"];
     let heartbeat = null;
     try { heartbeat = hbRaw === undefined ? null : JSON.parse(hbRaw); } catch { heartbeat = null; }
-    objective = { needsExecutor: state.needsExecutor ?? [], escalations: state.escalations ?? [], derivedAt: state.derivedAt, witnessed: readVerdict(state, { heartbeat, nowIso: new Date().toISOString() }).verdict !== "unknown" };
+    objective = { needsExecutor: state.needsExecutor ?? [], escalations: state.escalations ?? [], unmeasured: state.unmeasured ?? [], derivedAt: state.derivedAt, witnessed: readVerdict(state, { heartbeat, nowIso: new Date().toISOString() }).verdict !== "unknown" };
   } catch { objective = null; }
   return { messages: loadMessages(), acks: loadAcks(), simPending, routines: registry.routines ?? [], heartbeats, prs, objective, macLane };
 }
@@ -816,6 +825,16 @@ async function selfTest() {
   checks.push(["…a cover whose kind is NOT an auto-stall kind (a typo) FAILS as unknown, never exempt", e.stale.unknown.length === 1 && e.stale.exempt.length === 0 && checkOutcome(e.stale.unknown, [], { warn: true }).code === 1]);
   e = evaluate([old({ covers: ["pr-red:9"] })], [], T, route, ["mail", "sim", "heartbeat"]);
   checks.push(["…a cover of a kind this run did not measure (PRs without --github) is reported, never failed", e.stale.fatal.length === 0 && e.stale.unmeasured.length === 1]);
+  {
+    // A parked row whose stamp aged out is unread, not unblocked (2026-12-22: rows 17, 22 and 38).
+    const rowStale = (covers, objective) => staleHands([{ id: "h1", ageH: 999, covers }], [], AUTO_KINDS, () => null, unreadRowStalls(objective));
+    const row = "objective-owner:awaiting-owner-row-17", aged = { witnessed: true, unmeasured: [{ rowId: "17" }] };
+    const kept = rowStale([row], aged);
+    checks.push(["…a parked row that is now UNMEASURED is reported, never read as unblocked", kept.fatal.length === 0 && kept.unmeasured.length === 1 && kept.unmeasured[0].includes("re-measure")]);
+    checks.push(["…a parked row that is neither awaiting nor unmeasured IS stale", rowStale([row], { witnessed: true, unmeasured: [{ rowId: "17b" }] }).fatal.length === 1 && rowStale([row], { witnessed: true }).fatal.length === 1]);
+    checks.push(["…an unmeasured row excuses only its own cover", rowStale([row, "mail:gone", "objective-owner:owner-real-in-hand"], aged).fatal.length === 2]);
+    checks.push(["…an UNWITNESSED state names no unread row", unreadRowStalls({ ...aged, witnessed: false }).size === 0 && unreadRowStalls(null).size === 0]);
+  }
   e = openOf([old({ status: "resolved", resolvedAt: ago(0), resolution: "r", covers: ["mail:gone"] })], []);
   checks.push(["…a RESOLVED hand is not stale (it is already cleared)", e.stale.fatal.length === 0]);
   checks.push(["…a `covers` that is a string does not crash the rule (check-raised-hands names it)", (() => { try { return staleHands([{ id: "h", covers: "mail:abc", ageH: 99 }], []).exempt.length === 1; } catch { return false; } })()]);
@@ -1008,8 +1027,9 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   // carries is REPORTED — a branch cannot clear it (hand:clear exits 2 there), and failing every branch
   // for a file none of them contain would make one stale hand on Alpha turn every PR red.
   const tolerance = (c) => (inputs.routines ?? []).find((r) => `heartbeat:${r.id}` === c)?.cadenceToleranceHours ?? null;
-  const stale = staleHands(view.open.filter((h) => branchIds.has(h.id)), view.auto, measuredKinds, tolerance);
-  const staleTip = staleHands(view.open.filter((h) => !branchIds.has(h.id)), view.auto, measuredKinds, tolerance);
+  const unreadIds = unreadRowStalls(inputs.objective);
+  const stale = staleHands(view.open.filter((h) => branchIds.has(h.id)), view.auto, measuredKinds, tolerance, unreadIds);
+  const staleTip = staleHands(view.open.filter((h) => !branchIds.has(h.id)), view.auto, measuredKinds, tolerance, unreadIds);
   if (!markdown) console.log(`Stalls measured at ${tip.ref} @ ${tip.sha.slice(0, 8)}, committed ${tip.date || "(date unknown)"} (the local ref: only as fresh as its last fetch; this branch's own tree is not read for stalls)\n`);
   if (markdown) {
     console.log(render(view, { markdown: true, prsChecked: github, macChecked: !!inputs.macLane }));

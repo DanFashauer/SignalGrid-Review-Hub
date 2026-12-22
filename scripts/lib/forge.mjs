@@ -212,8 +212,11 @@ export function createGitLabForge({ transport = fetchTransport, token = () => re
     need(res && Number.isInteger(res.status), "transport_failed", `${method} ${path}: no status`);
     if (!(expect ?? [200]).includes(res.status)) {
       const hint = cleanMessage(res.text).split(secret).join("[redacted]");
-      stop(res.status === 401 ? "unauthorized" : res.status === 403 ? "forbidden" : res.status === 404 ? "not_found" : "http_error",
-        `${method} ${path} returned HTTP ${res.status}${hint ? ` (${hint})` : ""}`);
+      const retryAfter = res.status === 429 ? res.headers?.get?.("retry-after") : null;
+      const seconds = typeof retryAfter === "string" && /^[0-9]+$/.test(retryAfter) ? Number(retryAfter) : NaN;
+      const retryHint = Number.isSafeInteger(seconds) ? `; retry after ${seconds} s` : "";
+      stop(res.status === 401 ? "unauthorized" : res.status === 403 ? "forbidden" : res.status === 404 ? "not_found" : res.status === 429 ? "rate_limited" : "http_error",
+        `${method} ${path} returned HTTP ${res.status}${hint ? ` (${hint})` : ""}${retryHint}`);
     }
     need(typeof res.url !== "string" || res.url === "" || res.url === url, "unexpected_url", `${method} ${path}: response came from another URL`);
     need(typeof res.text === "string" && Buffer.byteLength(res.text) <= MAX_BODY_BYTES, "bad_body", `${method} ${path}: body missing or too large`);

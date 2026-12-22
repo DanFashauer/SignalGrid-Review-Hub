@@ -299,7 +299,8 @@ export async function runGitLabCiObserver(kind, { env = process.env, fetchImpl =
   }
   const inCi = isCi(env), token = env.GITLAB_READ_TOKEN;
   if (!credential(token)) {
-    log((inCi ? 'FAILED' : !token && kind === 'streaks' ? 'SKIPPED' : 'REPORTED — could not read') +
+    // An absent token off CI is a check that did not run (SKIPPED, never a pass); a malformed one is a read that failed.
+    log((inCi ? 'FAILED' : !token ? 'SKIPPED' : 'REPORTED — could not read') +
       ' — GitLab CI observer requires GITLAB_READ_TOKEN; no GitHub or job-token fallback');
     return inCi ? 1 : 0;
   }

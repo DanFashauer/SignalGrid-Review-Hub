@@ -51,6 +51,8 @@ export default function Signals() {
           <div className="p-4 space-y-4">
             {[1,2,3,4,5].map(i => <div key={i} className="h-20 bg-card border rounded-xl animate-pulse" />)}
           </div>
+        ) : isError ? (
+          <div className="p-6 text-sm text-status-restrict">Signal feed unreachable — nothing is known about current signals.</div>
         ) : (
           <div className="divide-y divide-border/50 pb-safe">
             {(data?.signals ?? []).map(s => {

@@ -4,6 +4,7 @@
 // runs this file directly, and its module loader does not guess extensions.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { formatClockTime } from "./clock-time.ts";
 
 // The desktop's absent-value placeholder is an EN DASH, U+2013. It is spelled
@@ -49,4 +50,37 @@ test("a valid ISO timestamp renders this machine's clock time for that instant",
   assert.equal(formatClockTime(ISO), expected);
   assert.notEqual(expected, DASH);
   assert.notEqual(expected, "Invalid Date");
+});
+
+// Inline `new Date(x).toLocaleTimeString()` calls not yet converted to
+// formatClockTime, per file under src/. Every other file has none. When you
+// convert a call, lower its number; never raise one.
+const UNCONVERTED: Record<string, number> = {
+  "components/DesktopLayout.tsx": 1,
+  "pages/Dashboard.tsx": 3,
+  "pages/Handoff.tsx": 1,
+  "pages/Integrations.tsx": 1,
+  "pages/Policies.tsx": 1,
+  "pages/Signals.tsx": 1,
+};
+
+test("no .tsx file gains an inline clock time that can read Invalid Date", () => {
+  const src = new URL("../", import.meta.url);
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => file.endsWith(".tsx"));
+  assert.notEqual(files.length, 0, "the scan found no .tsx files, so it checked nothing");
+
+  const over: string[] = [];
+  for (const file of files) {
+    const text = readFileSync(new URL(file, src), "utf8");
+    const lines = [...text.matchAll(/new Date\([^()]*\)\.toLocaleTimeString\(/g)].map(
+      (match) => text.slice(0, match.index).split("\n").length,
+    );
+    const allowed = UNCONVERTED[file] ?? 0;
+    if (lines.length > allowed) {
+      over.push(`${lines.map((line) => `${file}:${line}`).join(", ")} (${lines.length} found, ${allowed} recorded)`);
+    }
+  }
+  assert.deepEqual(over, [], `use formatClockTime from lib/clock-time.ts instead:\n${over.join("\n")}`);
 });

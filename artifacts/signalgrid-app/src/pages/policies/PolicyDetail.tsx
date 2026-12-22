@@ -60,6 +60,7 @@ export function PolicyDetail() {
             <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Versions</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
+            {versions.isError ? <div className="text-xs text-muted-foreground font-mono">Policy versions could not be read.</div> : null}
             {ordered.map((v) => (
               <button
                 key={v.id}
@@ -85,7 +86,7 @@ export function PolicyDetail() {
           <Card className="border-border">
             <CardHeader>
               <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">
-                Rules in v{current?.version ?? "…"} ({current?.rules.length ?? 0})
+                Rules in v{current?.version ?? "…"} ({current ? current.rules.length : versions.isError ? "not read" : "…"})
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">

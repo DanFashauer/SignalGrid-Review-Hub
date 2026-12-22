@@ -325,21 +325,19 @@
       "since": "2026-11-17T00:21:41.137Z"
     },
     {
+      "id": "evidence-fresh-op-unrunnable",
+      "clears": "mac",
+      "asks": "sim-operation \"evidence\" needs SIGNALGRID_MCP_PATH in the tick's environment and the tick does not carry it — export it in scripts/mac/lane-tick.sh (guarded on the sibling checkout existing); not queued, because a request nobody can service sits PENDING forever",
+      "since": "2026-12-22T22:15:04.979Z"
+    },
+    {
       "id": "owner-real-in-hand",
       "clears": "owner",
       "asks": "Owner decision: is something real in hand for partners/collaborators (DR-033)? If yes, add a decision record carrying the attestation token and point attestedIn at it; if no, the loop keeps building the ranked queue.",
       "since": "2026-09-24T14:47:57.548Z"
     }
   ],
-  "queue": [
-    {
-      "criterionId": "evidence-fresh",
-      "op": "evidence",
-      "clears": "artifacts/live-evidence/mac-run.json",
-      "id": "objective-loop-evidence-fresh-2026-12-22",
-      "queuedAs": "working tree (objective-loop-evidence-fresh-2026-12-22-2.json)"
-    }
-  ],
+  "queue": [],
   "probeErrors": [],
   "report": {
     "pendingSimRequests": [
@@ -353,8 +351,8 @@
     "partialRows": 5
   },
   "staleAfterHours": 3,
-  "derivedAt": "2026-12-22T09:11:17.245Z",
-  "derivedAtCommit": "c1d19da94e1c76a6aef25a0a80c3ea78aacc8c8f",
+  "derivedAt": "2026-12-22T22:15:04.979Z",
+  "derivedAtCommit": "954d45c78f22ed55666a1aee3ee576ce257a4529",
   "workingTreeCleanAtEntry": true,
-  "decisionAddress": "9ab44c77b7ac9ff95f782163207f214dd46322f6c982cf291243370585003a1a"
+  "decisionAddress": "7b4de840d1f6b6d416c74b90a398c03de8035b41f0f4def2265c8393ac4797ae"
 }

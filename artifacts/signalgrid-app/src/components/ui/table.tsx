@@ -54,13 +54,26 @@ TableFooter.displayName = "TableFooter"
 const TableRow = React.forwardRef<
   HTMLTableRowElement,
   React.HTMLAttributes<HTMLTableRowElement>
->(({ className, ...props }, ref) => (
+>(({ className, onClick, onKeyDown, tabIndex, ...props }, ref) => (
   <tr
     ref={ref}
     className={cn(
       "border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted",
+      // A row that opens something on click has to open from the keyboard too.
+      onClick && "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
       className
     )}
+    onClick={onClick}
+    tabIndex={tabIndex ?? (onClick ? 0 : undefined)}
+    onKeyDown={
+      onClick
+        ? (e) => {
+            onKeyDown?.(e)
+            // Only the row itself: Enter on a link or button inside it is that control's.
+            if (!e.defaultPrevented && e.key === "Enter" && e.target === e.currentTarget) e.currentTarget.click()
+          }
+        : onKeyDown
+    }
     {...props}
   />
 ))

@@ -730,13 +730,14 @@ function displayUrl(u) {
 // EVERY URL OF origin. `git push origin` pushes to each push URL and a remote can carry several, so one good first value says nothing about the rest (review of 66077d2a: a second url or pushurl
 // passed). `configured` is each value as written at any scope (NUL-separated, so a value holding a newline stays one value); `fetch` and `push` are the values git expands them to. The counts must agree, or
 // a line is not one URL and the lists cannot be trusted. git config exits 1 for "not set"; any other failure is unread, never "not set".
+// An empty value is refused outright: git 2.43 reads it as a URL and git 2.56 as "forget the values before it", and one configuration must not pass or fail by the version of git.
 function originUrls(cwd = repo) {
   let read = true;
   const values = (...a) => { const r = gitRun(cwd, a); if (!r.ok && r.status !== 1) read = false; return r.ok ? r.stdout.split("\0").slice(0, -1) : []; };
   const lines = (...a) => { const r = gitRun(cwd, a); return r.ok ? r.stdout.replace(/\n$/, "").split("\n") : []; }; // (only the final newline: a leading blank is part of the URL)
   const url = values("config", "-z", "--get-all", "remote.origin.url"), pushurl = values("config", "-z", "--get-all", "remote.origin.pushurl");
   const fetch = lines("remote", "get-url", "--all", "origin"), push = lines("remote", "get-url", "--push", "--all", "origin");
-  return { configured: [...url, ...pushurl], fetch, push, whole: read && url.length > 0 && fetch.length === url.length && push.length === (pushurl.length || url.length) };
+  return { configured: [...url, ...pushurl], fetch, push, whole: read && url.length > 0 && [...url, ...pushurl].every(Boolean) && fetch.length === url.length && push.length === (pushurl.length || url.length) };
 }
 // Does a configured value name the OTHER forge? By its host name anywhere in the text, any case: there are many spellings (no git@, a port, capitals), and here a false match only makes the row fail.
 function namesOtherHome(urls, hub) {
@@ -759,7 +760,7 @@ function originRow(cwd = repo, hub = HUB) {
   const urls = originUrls(cwd), ok = originIsHome(urls, hub), configured = urls.configured[0] ?? ""; // (the first value, the one fetchUrl is the expansion of)
   const extra = [...new Set([...urls.fetch, ...urls.push])].filter((u) => u && u !== fetchUrl && u !== pushUrl), extraNote = extra.length ? ` (also uses ${extra.map(displayUrl).join(", ")})` : "";
   // the two reasons a row can fail while every URL shown is the home: say them
-  const whyNote = ok || !fetchUrl ? "" : `${urls.whole ? "" : " (origin's URL settings do not read as one URL each)"}${namesOtherHome(urls, hub) ? " (a configured URL of origin names the other home)" : ""}`;
+  const whyNote = ok || !urls.configured.length ? "" : `${urls.whole ? "" : " (origin's URL settings do not read as one URL each)"}${namesOtherHome(urls, hub) ? " (a configured URL of origin names the other home)" : ""}`;
   const pushNote = pushUrl && pushUrl !== fetchUrl ? ` (pushes to ${displayUrl(pushUrl)})` : "";
   const rewriteNote = configured && configured !== fetchUrl ? ` (remote.origin.url is ${displayUrl(configured)}, rewritten by url.<base>.insteadOf)` : "";
   // a URL that is not the Hub as written can print as the Hub once what precedes an @ is left out: say so, so a failing row never reads like a passing one
@@ -3654,16 +3655,17 @@ function selfTest() {
     check("an origin with a second url or pushurl that is not the same home fails, whichever comes first, and the row names it (two-homes-multi)",
       thMulti.every((r) => r.hub === HUB && r.row.state === "fail") && thMulti.filter((r) => r.second === thEvil).every((r) => r.row.detail.includes("evil.example")));
     const thTwice = mkFx("twohomes-twice"); thTwice.f("config", "remote.origin.url", HUB); thTwice.f("config", "--add", "remote.origin.url", "git@github.com:DanFashauer/SignalGrid-Review-Hub.git");
-    const thNone = mkFx("twohomes-none"); // (no origin at all)
+    const thNone = mkFx("twohomes-none"); thNone.f("remote", "remove", "origin"); // (a fixture starts with an origin: no origin at all)
     const thLine = mkFx("twohomes-line"); thLine.f("config", "remote.origin.url", `${HUB}\n${HUB}`);
     check("two spellings of one home pass; no origin, and one value holding a newline between two good URLs, fail (two-homes-edges)",
-      originRow(thTwice.w, hubFor(thTwice.w)).state === "ok" && [thNone, thLine].every((fx) => hubFor(fx.w) === HUB && originRow(fx.w, HUB).state === "fail"));
+      originRow(thTwice.w, hubFor(thTwice.w)).state === "ok" && [thNone, thLine].every((fx) => hubFor(fx.w) === HUB && originRow(fx.w, HUB).state === "fail") && originRow(thNone.w, HUB).detail === "(no origin)");
     // the other home named only in a value that is rewritten away: as a pushurl, and in spellings the strict parse does not take for the home
-    const thNamed = [["pushurl", HUB_STANDBY], ["pushurl", ""], ["url", "ssh://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git"], ["url", "https://gitlab.com:443/DanFashauer/SignalGrid-Review-Hub.git"], ["url", "https://GitLab.com/DanFashauer/SignalGrid-Review-Hub.git"]].map(([key, value], n) => {
-      const fx = mkFx(`twohomes-named${n}`); if (key === "pushurl") fx.f("config", "remote.origin.url", HUB); fx.f("config", `remote.origin.${key}`, value); if (value) fx.f("config", `url.${HUB}.insteadOf`, value);
+    const thNamed = [["pushurl", HUB_STANDBY], ["pushurl", ""], ["url", ""], ["url", "ssh://gitlab.com/DanFashauer/SignalGrid-Review-Hub.git"], ["url", "https://gitlab.com:443/DanFashauer/SignalGrid-Review-Hub.git"], ["url", "https://GitLab.com/DanFashauer/SignalGrid-Review-Hub.git"]].map(([key, value], n) => {
+      const fx = mkFx(`twohomes-named${n}`); if (key === "pushurl" || !value) fx.f("config", "remote.origin.url", HUB); fx.f("config", ...(value ? [] : ["--add"]), `remote.origin.${key}`, value); if (value) fx.f("config", `url.${HUB}.insteadOf`, value);
       return { value, urls: originUrls(fx.w), row: originRow(fx.w, hubFor(fx.w)) }; });
-    check("a URL of origin that names the other home fails even when git rewrites it to this one, as a pushurl or in a loose spelling, and so does an empty pushurl; the row says which (two-homes-named)",
-      thNamed.every((r) => r.row.state === "fail") && thNamed.filter((r) => r.value).every((r) => [...r.urls.fetch, ...r.urls.push].every((u) => u === HUB) && r.row.detail.includes("names the other home")));
+    check("a URL of origin that names the other home fails even when git rewrites it to this one, as a pushurl or in a loose spelling, and so does an empty url or pushurl on any git version; the row says which (two-homes-named)",
+      thNamed.every((r) => r.row.state === "fail") && thNamed.filter((r) => r.value).every((r) => [...r.urls.fetch, ...r.urls.push].every((u) => u === HUB) && r.row.detail.includes("names the other home")) && thNamed.filter((r) => !r.value).every((r) => r.row.detail.includes("do not read as one URL each")),
+      () => JSON.stringify(thNamed.map((r) => ({ value: r.value, urls: r.urls, row: r.row }))));
     check("a second URL of the same home is not reported as a rewrite (two-homes-note)", !originRow(thTwice.w, HUB).detail.includes("rewritten by"));
     // the live script end to end: a rewrite from one forge to the other in each direction, and the standby served by a mirror (which only a transport scan of the CHOSEN home can see)
     const thRun = (name, origin, base, from) => { const fx = mkFx(name); fx.f("config", "remote.origin.url", origin); mkdirSync(join(fx.w, "docs")); writeFileSync(join(fx.w, "docs", "PURPOSE.md"), "fixture\n");

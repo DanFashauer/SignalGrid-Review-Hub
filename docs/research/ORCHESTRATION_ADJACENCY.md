@@ -43,7 +43,7 @@ sources"; individual products differ.
 | Starts when | A trigger event or schedule fires (W1, M1) | A host app asks, at the moment of the action (`docs/EMBEDDED_UX_PRINCIPLE.md`) |
 | Unit of work | One run of a multi-step workflow | One decision about one subject, device and workflow |
 | Logic | Whatever the customer builds: conditions, loops, approvals, optionally AI steps (W1, W2, M1) | A versioned policy, evaluated deterministically; missing or unknown evidence raises assurance (`docs/PURPOSE.md` § The determinism invariant; `scripts/review-invariants.mjs`) |
-| Output today | Changes in the connected apps | A verdict with reasons, which the host app applies (`docs/EMBEDDED_UX_PRINCIPLE.md`), and a plan of downstream actions that SignalGrid does not execute (`lib/orchestration`) |
+| Output today | Changes in the connected apps | A verdict with reasons, which the host app applies (`docs/EMBEDDED_UX_PRINCIPLE.md`). A planner for downstream actions is built (`lib/orchestration`), but today only the synthetic demos run it, and it executes nothing |
 | Record kept | Run history: trigger, step outcomes, errors (W3) | The evidence behind each decision (`/v1/decisions/{id}/evidence`) |
 | System of record for | The workflow and its runs | The decision and its evidence, never the source systems' data (`docs/PURPOSE.md` § Architectural prerequisite) |
 

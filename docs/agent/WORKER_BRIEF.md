@@ -95,6 +95,22 @@ You are a SignalGrid build worker in your own isolated checkout of
    that final head and write the body for it. No product claim the
    launch-claims gate does not allow. No model identifier anywhere in
    commits, PR text or code.
+   **When the task says to deliver on GitHub** (#742), these rules replace the
+   delivery steps above. The rules on product claims and model identifiers still
+   apply:
+   - Branch from GitHub's `SignalGrid_Alpha` as `claude/<name>` or `codex/<name>`, and
+     open an ordinary pull request there. A draft is never picked up.
+   - The pull request's required checks run the full gates. Before you push, run only
+     the tests you touched.
+   - Put every test result and gate record in the description, not in a comment. A
+     comment that names a commit and says "fail" or "hold" stops the automatic merge.
+   - Name the task on a line of its own: `Work item: GitLab #<number>`. That line closes
+     it after the merge; `Closes #<number>` would mean GitHub's own numbering.
+   - The repository is public: no internal notes, no owner quotes, no private names.
+   - Only app source (`artifacts/signalgrid-*/src/`) and `docs/research/` merge without
+     a session. Anything else waits for one, so say so in the description.
+   - A reviewer writes the verdict first: `Cloud review: head <sha> | verdict pass`. Any
+     review that is not a clear pass stops the merge until there is a new commit.
 8. **Review rounds.** A verdict comment on your PR is the next instruction.
    `fix-needed`: fix on this same branch as NEW commits (plus a merge of
    `origin/SignalGrid_Alpha` if mainline moved), refresh the body for the new

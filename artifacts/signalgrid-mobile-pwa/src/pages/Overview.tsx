@@ -17,8 +17,8 @@ export default function Overview() {
   }, []);
 
   const { data: metrics, isLoading: metricsLoading, isError: metricsUnreachable } = useGetDashboardMetrics();
-  const { data: series } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
-  const { data: integrationsData } = useListIntegrations();
+  const { data: series, isError: seriesUnreachable } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
+  const { data: integrationsData, isError: integrationsUnreachable } = useListIntegrations();
 
   return (
     <div className="h-full w-full flex flex-col scroll-area p-4 space-y-6 pt-safe">
@@ -48,6 +48,9 @@ export default function Overview() {
         </>
       )}
 
+      {!series && seriesUnreachable && (
+        <p className="text-xs font-mono text-status-restrict">Decision volume could not be loaded.</p>
+      )}
       {series && (
         <div className="bg-card border rounded-xl p-4 space-y-2">
           <h2 className="text-sm font-medium text-muted-foreground">Decision Volume (24h) · fixture</h2>
@@ -88,6 +91,9 @@ export default function Overview() {
         </div>
       )}
 
+      {!integrationsData && integrationsUnreachable && (
+        <p className="text-xs font-mono text-status-restrict">Integration health could not be loaded.</p>
+      )}
       {integrationsData && (
         <div className="space-y-2">
           <h2 className="text-sm font-medium text-muted-foreground">Integration Health (fixture)</h2>

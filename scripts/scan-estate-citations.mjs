@@ -19,29 +19,22 @@
 // checkout is loud here, because "5 of 7 clean" and "5 clean, 2 never opened" look
 // identical in a summary and mean completely different things.
 //
-// WHERE A CHECKOUT IS LOOKED FOR. The declared path first (the cloud lane's /workspace,
-// unchanged, taken as declared). Failing that, the folder of the same name BESIDE this
-// checkout — and a sibling counts only when its `origin` remote is exactly
-// github.com/OWNER/<expected name> (host github.com, two path segments, owner AND name
-// equal case-insensitively; a local path — a relative `owner/name` included — proves
-// nothing), because a folder of the right name that is some other repository (a clone of
-// someone else's same-named repo, or a plain directory nested inside one, where
-// `git rev-parse --is-inside-work-tree` is true and `origin` is the
-// parent's) would otherwise be scanned and counted clean. A SIBLING that cannot prove its
-// identity, or a checkout that cannot be found, is NOT SCANNED — never clean. The estate
-// stays DECLARED, not discovered: there is no directory walk and no override variable.
-// "Beside this checkout" from a linked worktree is `.claude/worktrees/`, so run it from the
-// main checkout.
-import { existsSync, realpathSync } from "node:fs";
+// Look at the declared path, its canonical folder spelling, and the folder beside the
+// primary Git worktree. Each match must be a checkout root with the exact github.com
+// owner/name origin. Aliases for one directory count once. Multiple distinct matches
+// are NOT SCANNED. The estate stays declared, with no directory walk or clone.
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { repoKeyFromRemote } from "./lib/remote-key.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
+import { scrubProcessGitEnv } from "./lib/scratch-git.mjs";
 
 // Guarded on being the entry point: importing `locate` or `tally` must not scan the estate.
 const isEntry = isMainModule(process.argv[1], import.meta.url);
 const SELF_TEST = isEntry && process.argv.includes("--self-test");
+if (isEntry) scrubProcessGitEnv(); // A caller's Git index or worktree cannot identify a different checkout.
 // check-cited-paths.mjs runs `git ls-files` when it LOADS (via lib/skill-plane.mjs). The
 // self-test needs none of it — `locate` and `tally` take their disk and git as arguments, and
 // the origin parser is the git-free lib/remote-key.mjs — so it is not loaded for the
@@ -53,14 +46,19 @@ const SELF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // The estate, declared rather than discovered: a scan that silently covers whatever
 // happens to be on disk cannot tell you what it missed.
 export const ESTATE = [
-  { name: "SignalGrid-Review-Hub", path: SELF_ROOT, note: "this repository — the product surface" },
+  { name: "SignalGrid-Review-Hub", path: SELF_ROOT, sibling: "SignalGrid-Review-Hub", note: "this repository — the product surface" },
   { name: "signalgrid-mcp", path: "/workspace/signalgrid-mcp", note: "read-only macOS posture MCP server" },
-  { name: "signalgrid", path: "/workspace/signalgrid", note: "private core (Replit lineage)" },
+  {
+    name: "signalgrid",
+    path: "/workspace/signalgrid",
+    sibling: "SignalGrid",
+    note: "private core (Replit lineage), archived and read-only (api.github.com `archived: true`, read 2026-12-22)",
+    archived: true,
+  },
   {
     name: "dev",
     path: "/workspace/dev",
-    // The real folder name. `dev` only resolves on a case-insensitive filesystem (APFS),
-    // so the sibling lookup must not lean on that.
+    // Use the canonical folder spelling on case-sensitive filesystems.
     sibling: "DEV",
     note:
       "legacy alpha lineage, superseded — archived on GitHub and read-only " +
@@ -77,7 +75,7 @@ export const ESTATE = [
   },
 ];
 
-// Every sibling must be this owner's: a same-named clone of someone else's repository is
+// Every checkout must be this owner's: a same-named clone of someone else's repository is
 // not the repository being counted. Declared, like the estate (the same owner as the
 // SELF_KEY in check-cited-paths.mjs); an owner change fails closed — every sibling reads
 // NOT SCANNED until this is updated.
@@ -85,15 +83,16 @@ const OWNER = "DanFashauer";
 
 const expectedName = (entry) => entry.sibling ?? basename(entry.path);
 
+function gitRead(dir, args) {
+  return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+}
+
 // The raw `origin` URL, or undefined when there is no origin / git cannot read the
 // directory. Raw on purpose: `locate` parses it with repoKeyFromRemote, so the self-test
 // feeds it URL strings and exercises the real parser. Undefined fails closed in `locate`.
 function gitOriginUrl(dir) {
   try {
-    return execFileSync("git", ["-C", dir, "remote", "get-url", "origin"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    return gitRead(dir, ["remote", "get-url", "--all", "origin"]);
   } catch {
     return undefined;
   }
@@ -105,47 +104,65 @@ function gitOriginUrl(dir) {
 // #1939, P2). Unreadable or mismatched fails closed.
 function isCheckoutRoot(dir) {
   try {
-    const top = execFileSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    const top = gitRead(dir, ["rev-parse", "--show-toplevel"]).trim();
     return realpathSync(top) === realpathSync(dir);
   } catch {
     return false;
   }
 }
 
+function primaryWorktree(root = SELF_ROOT) {
+  try {
+    const [first] = gitRead(root, ["worktree", "list", "--porcelain", "-z"]).split("\0");
+    const match = /^worktree ([\s\S]+)$/.exec(first);
+    if (match && isCheckoutRoot(match[1])) return match[1];
+  } catch { /* The declared workspace paths are still available. */ }
+  return root;
+}
+
+function checkoutIdentity(dir) {
+  try {
+    const { dev, ino } = statSync(dir, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Pure (disk and git are injected): where to scan an estate entry, as `{ path }`, or
  * `{ reason }` when it must be reported NOT SCANNED.
- *
- * The declared path wins untouched. Otherwise the sibling folder is used only when its
- * origin remote is `github.com/owner/<expected>`: host github.com, exactly two path
- * segments, owner and name equal case-insensitively (GitHub's are). Anything else proves
- * nothing — a local path (a bare or relative `owner/name` included: git resolves it as a
- * directory, and repoKeyFromRemote reads it as a bare name), another host, a deeper path,
- * or an owner that merely ends in ours.
  */
-export function locate(entry, { exists = existsSync, originUrl = gitOriginUrl, owner = OWNER, isRoot = isCheckoutRoot } = {}) {
-  if (exists(entry.path)) return { path: entry.path };
+export function locate(entry, { exists = existsSync, originUrl = gitOriginUrl, owner = OWNER, isRoot = isCheckoutRoot,
+  identity = checkoutIdentity, siblingRoot = SELF_ROOT } = {}) {
   const expected = expectedName(entry);
   const want = `${owner}/${expected}`;
-  const sib = resolve(SELF_ROOT, "..", expected);
-  if (!exists(sib)) return { reason: `no checkout at ${entry.path} or ${sib}` };
-  const got = repoKeyFromRemote(originUrl(sib));
-  const onGitHub = got?.hasOwner && got.host === "github.com" && got.depth === 2;
-  if (!onGitHub || got.key.toLowerCase() !== want.toLowerCase()) {
-    const named = !got
-      ? "nothing"
-      : !got.hasOwner
-        ? `${got.key} (no owner)`
-        : onGitHub
-          ? got.key
-          : `${got.key} (on ${got.host}, ${got.depth} path segments)`;
-    return { reason: `${sib}: origin names ${named}, not github.com/${want}` };
+  const candidates = entry.path === SELF_ROOT ? [entry.path] // Scan this Review Hub revision from a linked worktree too.
+    : [...new Set([entry.path, resolve(dirname(entry.path), expected), resolve(siblingRoot, "..", expected)])];
+  const matches = new Map();
+  const rejected = [];
+  for (const path of candidates.filter(exists)) {
+    const rawOrigin = originUrl(path)?.trim();
+    const got = rawOrigin && !/[\r\n]/.test(rawOrigin) ? repoKeyFromRemote(rawOrigin) : undefined;
+    const onGitHub = got?.hasOwner && got.host === "github.com" && got.depth === 2;
+    if (!onGitHub || got.key.toLowerCase() !== want.toLowerCase()) {
+      const safeName = got && /^[\w.-]+(?:\/[\w.-]+)?$/.test(got.key) ? got.key : "an unverified remote";
+      const named = !rawOrigin ? "nothing" : got && !got.hasOwner ? `${safeName} (no owner)` : safeName;
+      rejected.push(`${path}: origin names ${named}, not github.com/${want}`);
+      continue;
+    }
+    if (!isRoot(path)) {
+      rejected.push(`${path}: not the top of a git checkout (a subfolder inherits its parent's origin)`);
+      continue;
+    }
+    const id = identity(path);
+    if (id === null) return { reason: `${path}: checkout identity could not be read` };
+    if (!matches.has(id)) matches.set(id, path);
   }
-  if (!isRoot(sib)) return { reason: `${sib}: not the top of a git checkout (a subfolder inherits its parent's origin)` };
-  return { path: sib };
+  const paths = [...matches.values()];
+  if (paths.length === 1) return { path: paths[0] };
+  if (paths.length > 1) return { reason: `multiple verified checkouts for github.com/${want}: ${paths.join(" and ")}` };
+  return { reason: rejected.join("; ") || `no checkout at ${candidates.join(" or ")}` };
 }
 
 // `upstreamFork` WAS DECLARED AND READ NOWHERE. The fleet entry carries
@@ -196,10 +213,12 @@ function selfTest() {
   // case that is wrong in the parser is wrong here. `owner: "acme"` is injected so the cases
   // do not lean on the declared OWNER, except the one that proves the default is wired.
   const url = (u) => () => u;
-  const opts = (exists, originUrl) => ({ exists, originUrl, owner: "acme", isRoot: () => true });
+  const opts = (exists, originUrl) => ({ exists, originUrl, owner: "acme", isRoot: () => true, identity: (path) => path });
   const reads = (u) => locate(entry, opts(only(sib), url(u)));
 
-  const a = locate(entry, opts(only(entry.path), throwsIfCalled));
+  const a = locate(entry, opts(only(entry.path), url("https://github.com/acme/Demo")));
+  const badDeclared = locate(entry, opts(only(entry.path), url("https://github.com/acme/Other")));
+  const nestedDeclared = locate(entry, { ...opts(only(entry.path), url("https://github.com/acme/Demo")), isRoot: () => false });
   const b = reads("https://github.com/ACME/demo");
   const c = locate(entry, opts(() => false, throwsIfCalled));
   const d = reads("https://github.com/acme/SignalGrid-Review-Hub");
@@ -209,8 +228,19 @@ function selfTest() {
   const e = locate(entry, opts(only(sib), () => undefined));
   const devSib = resolve(SELF_ROOT, "..", "DEV");
   const f = locate(dev, opts(only(devSib), url("https://github.com/acme/DEV")));
-  const g = locate(entry, { exists: only(sib), originUrl: url(`https://github.com/${OWNER}/Demo`), isRoot: () => true });
+  const g = locate(entry, { ...opts(only(sib), url(`https://github.com/${OWNER}/Demo`)), owner: undefined });
   const sub = locate(entry, { ...opts(only(sib), url("https://github.com/acme/Demo")), isRoot: () => false });
+  const signalgrid = ESTATE.find((e) => e.name === "signalgrid");
+  const cloudCore = locate(signalgrid, opts(only("/workspace/SignalGrid"), url("https://github.com/acme/signalgrid.git")));
+  const cloudDev = locate(dev, opts(only("/workspace/DEV"), url("https://github.com/acme/dev.git")));
+  const mainSib = "/mock-workspaces/DEV";
+  const besideMain = locate(dev, { ...opts(only(mainSib), url("https://github.com/acme/dev")), siblingRoot: "/mock-workspaces/Review-Hub" });
+  const both = opts((p) => p === entry.path || p === sib, url("https://github.com/acme/Demo"));
+  const ambiguous = locate(entry, both);
+  const alias = locate(entry, { ...both, identity: () => "same-directory" });
+  const unreadable = locate(entry, { ...both, identity: () => null });
+  const conflictingOrigins = locate(entry, opts(only(entry.path), url("https://github.com/acme/Demo\nhttps://github.com/acme/Other\n")));
+  const self = locate(ESTATE[0], { ...opts(() => true, url("https://github.com/acme/SignalGrid-Review-Hub")), siblingRoot: "/mock-workspaces/SignalGrid-Review-Hub" });
   // Origins that must NEVER prove identity. Each is a way an origin can SPELL acme/Demo while
   // naming something else: git resolves a bare `acme/Demo` as a local directory (so the relative
   // forms are paths, not hosted names), an owner that merely ENDS in ours is another owner, and
@@ -259,7 +289,14 @@ function selfTest() {
   const mixed = tally([{ name: "ok", status: "CLEAN", missing: [] }, { name: "nope", status: "NOT_SCANNED", reason: "r" }]);
 
   const checks = [
-    ["(i) declared path present → the declared path, and git is never consulted", a.path === entry.path && !a.reason],
+    ["(i) declared path accepted with exact identity and top-level proof", a.path === entry.path && !a.reason],
+    ["a configured impostor or nested path is not scanned", !badDeclared.path && !nestedDeclared.path && /not the top/.test(nestedDeclared.reason)],
+    ["canonical /workspace folder spelling finds both case-sensitive checkouts", cloudCore.path === "/workspace/SignalGrid" && cloudDev.path === "/workspace/DEV"],
+    ["the archived SignalGrid core uses the same report-only rule as DEV", signalgrid.archived && tally([row({ archived: signalgrid.archived })]).exitCode === 0],
+    ["a sibling is sought beside the primary checkout", besideMain.path === mainSib],
+    ["the scanner checks its own Review Hub worktree and revision", self.path === SELF_ROOT],
+    ["physical directory aliases count once and distinct valid clones are ambiguous", alias.path === entry.path && !ambiguous.path && /multiple verified checkouts/.test(ambiguous.reason)],
+    ["unreadable directory identity or multiple origin URLs give NOT SCANNED", !unreadable.path && !conflictingOrigins.path],
     ["(ii) declared absent, sibling present, origin is owner/name (case-insensitively) → the sibling", b.path === sib && !b.reason],
     [
       "(iii) both absent → a reason naming both places, no path (NOT SCANNED), and git is never consulted",
@@ -323,10 +360,11 @@ function selfTest() {
 
 function main() {
   const AS_JSON = process.argv.includes("--json");
+  const siblingRoot = primaryWorktree();
 
   const results = [];
   for (const entry of ESTATE) {
-    const loc = locate(entry);
+    const loc = locate(entry, { siblingRoot });
     if (!loc.path) {
       results.push({ ...entry, status: "NOT_SCANNED", reason: loc.reason });
       continue;
@@ -371,7 +409,7 @@ function main() {
   }
 
   for (const r of scanned) {
-    if (r.scannedPath && r.scannedPath !== r.path) console.log(`\n  note: ${r.name} — scanned beside this checkout at ${r.scannedPath} (its origin names ${OWNER}/${expectedName(r)})`);
+    if (r.scannedPath && r.scannedPath !== r.path) console.log(`\n  note: ${r.name} — scanned ${r.scannedPath} (its origin names ${OWNER}/${expectedName(r)})`);
     if (r.intakeDocs > 0) console.log(`\n  note: ${r.name} — ${r.intakeDocs} pasted/intake document(s) skipped (not this owner's claims)`);
     for (const e of r.exempted ?? []) console.log(`  note: ${r.name} — ${e.doc} exempt, ${e.count} path(s) describing ${e.reason}`);
   }
@@ -379,7 +417,7 @@ function main() {
   if (unscanned.length > 0) {
     console.log(`\n  NOT SCANNED — reported, never counted clean:`);
     for (const r of unscanned) console.log(`    · ${r.name} — ${r.reason}`);
-    console.log(`    Clone them under /workspace or beside the main checkout (not a linked worktree: that looks beside itself) and re-run; silence about a repo is not a pass.`);
+    console.log("    Locations checked include the declared workspace paths and siblings of the primary checkout.");
   }
 
   console.log(

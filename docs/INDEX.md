@@ -149,6 +149,7 @@ Everything below is the full catalog, deepest first.
 - [Vision — the person-first grid](VISION_PERSON_FIRST_GRID.md) and [the trust fabric for the smart hospital](SMART_HOSPITAL_TRUST_FABRIC.md): the long-range framing.
 - [Market landscape & positioning](research/MARKET_LANDSCAPE.md), with the category comparisons: [Entra](research/COMPETITIVE_ENTRA.md), [Imprivata](research/COMPETITIVE_IMPRIVATA.md), [Oloid](research/COMPETITIVE_OLOID.md), [SGNL](research/COMPETITIVE_SGNL.md), [Teleport](research/COMPETITIVE_TELEPORT.md), and the [battlecard](research/COMPETITIVE_BATTLECARD.md).
 - [SignalGrid and IGA — adjacent, not overlapping](research/IGA_ADJACENCY.md): why runtime decisioning is not identity governance.
+- [SignalGrid and orchestration / iPaaS](research/ORCHESTRATION_ADJACENCY.md): how running workflow steps across apps differs from a per-request access decision, and where the two overlap.
 - [macOS 27 / DDM signal opportunity](MACOS_27_DDM_SIGNAL_OPPORTUNITY.md): new OS signal sources, and why they are tailwind.
 - [What needs Dan](WHAT_NEEDS_DAN.md): the decisions and actions that cannot be delegated.
 - [SignalGrid real-life simulator](SIGNALGRID_REAL_LIFE_SIMULATOR.md): explains the public-safe deterministic simulator foundation and its runtime trust layers.

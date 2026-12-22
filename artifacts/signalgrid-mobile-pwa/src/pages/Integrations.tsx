@@ -10,7 +10,7 @@ export default function Integrations() {
   const { data, isLoading, isError } = useListIntegrations();
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const { data: detailData, isLoading: detailLoading } = useGetIntegration(selectedId || "", {
+  const { data: detailData, isLoading: detailLoading, isError: detailError } = useGetIntegration(selectedId || "", {
     query: { enabled: !!selectedId, queryKey: ["integration", selectedId] },
   });
 
@@ -174,6 +174,8 @@ export default function Integrations() {
               </div>
             </div>
           </div>
+        ) : detailError ? (
+          <div className="p-6 text-sm text-status-restrict">Integration details could not be loaded.</div>
         ) : null}
       </BottomSheet>
     </div>

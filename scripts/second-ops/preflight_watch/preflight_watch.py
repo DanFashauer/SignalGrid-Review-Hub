@@ -3,11 +3,11 @@
 everyone can see it. GitLab CI never runs preflight, so a mainline break (#140: the suspended GitHub repo)
 went unnoticed. Mac's mac-vm MR job covers MRs; this covers mainline drift with no diff behind it.
 
-One run per new Alpha head at most every 8 h (or every 24 h on the same head), only when the brain is idle and no CI job holds the Mac.
+One run per new Alpha head at most every 3 h (never again on the same head; inconclusive runs retry), only when the brain is idle and no CI job holds the Mac.
 Writes preflight-watch/status.json (what the brain and sessions read) and, on a change of state only,
 opens/updates/closes one GitLab issue and posts one line on #70 (what the Mac steward reads).
 """
-import json, os, re, subprocess, sys, threading, time, urllib.parse, urllib.request
+import json, os, re, signal, subprocess, sys, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -21,11 +21,10 @@ BRAIN_BUSY = Path.home() / 'Public/Projects/SignalGrid/second-tools/brain_busy.s
 API = 'https://gitlab.com/api/v4/projects/89699548'
 TITLE = 'Preflight fails on SignalGrid_Alpha'
 STEWARD_ISSUE = 70
-RERUN_AFTER = 24 * 3600
-MIN_GAP = 8 * 3600   # a quick preflight takes ~42 min here and holds the Mac; at most 3 runs a day
+RED_GAP = 1 * 3600   # a RED for an old head must not stand on the board for MIN_GAP after mainline moved (2026-12-16: 7 h)
+MIN_GAP = 3 * 3600   # 8 h let a red mainline (!191, 2026-12-11) sit unseen; one run per new head every 3 h, still skips while the brain or CI holds the Mac
 TIMEOUT = 120 * 60   # 42 min alone; a CI job sharing the Mac pushed one past 75 min (2026-12-07)
 RETRY_INCONCLUSIVE = 2 * 3600
-RED_GAP = 1 * 3600   # a RED for an old head must not stand on the board for MIN_GAP after mainline moved (2026-12-16: 7 h)
 ME = 'preflight-watch'
 
 
@@ -101,8 +100,54 @@ def verdict(code, out):
     return False, failed_step(out) or f'exit {code}, no step named (see the tail)'
 
 
+HOST_TIMEOUT = re.compile(r'spawnSync \S+ ETIMEDOUT|signal=SIGTERM error=spawnSync')
+
+
+def step_cmd(name, tree):
+    """The argv of preflight step `name`, read from the tree's preflight.mjs; None unless it is one plain literal list."""
+    try:
+        src = (tree / 'scripts/preflight.mjs').read_text()
+    except OSError:
+        return None
+    m = re.search(r'name: ' + re.escape(json.dumps(name)) + r', cmd: (\[[^\]]*\])', src)
+    try:
+        argv = json.loads(m.group(1)) if m else None
+    except ValueError:
+        return None
+    return argv if isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv) else None
+
+
+def host_flake(out, step, tree):
+    """2026-12-21 (Mac sweep): a step killed by a host spawn timeout (git init SIGTERM, ETIMEDOUT on a swap-starved
+    Mac) was reported RED at 9cf6f491 and passed on a rerun. Rerun that one step once: a pass makes the run
+    INCONCLUSIVE (host), never green; anything else keeps it RED."""
+    if not step:
+        return False
+    i = out.rfind('\n▶ ' + step + ' … FAILED')  # only the failed step's own block (its line up to the next step line)
+    j = out.find('\n▶ ', i + 1) if i >= 0 else -1
+    if i < 0 or not HOST_TIMEOUT.search(out[i:j if j > 0 else len(out)]):
+        return False
+    argv = step_cmd(step, tree)
+    if not argv:
+        return False
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('CI_', 'GITLAB_', 'GITHUB_'))}
+    try:
+        r = subprocess.run(argv, cwd=tree, env=env, capture_output=True, text=True, timeout=900)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    log(f'host-timeout rerun of {step!r}: exit {r.returncode}')
+    return r.returncode == 0
+
+
+def ci_waiting():
+    """A runner job sitting in prepare.sh's idle wait means a merge request is queued for the Mac. MR checks outrank the
+    mainline watch: on 2026-12-12 a 66-min quick preflight took the Mac at 04:41 while five MR pipelines waited, and
+    every waiting job timed out (prepare's 50-min limit)."""
+    return subprocess.run(['/usr/bin/pgrep', '-f', 'gitlab-runner/executor/prepare.sh'], capture_output=True).returncode == 0
+
+
 def decide(prev, sha, t):
-    """Run on a new head once MIN_GAP has passed since the last run, or on any head after RERUN_AFTER."""
+    """Run on a new head once MIN_GAP has passed since the last run, An unchanged head is re-run only when the last run was inconclusive."""
     if not prev:
         return True
     age = t - prev.get('epoch', 0)
@@ -110,7 +155,52 @@ def decide(prev, sha, t):
         return age >= RETRY_INCONCLUSIVE
     if prev.get('ok') is False and prev.get('sha') != sha:  # mainline moved past a red result: check the new tip soon
         return age >= RED_GAP
-    return age >= RERUN_AFTER or (prev.get('sha') != sha and age >= MIN_GAP)
+    # 2026-12-13 safety audit: a run holds the Mac up to ~2 h (7158 s), so never re-run an unchanged head on a timer.
+    return prev.get('sha') != sha and age >= MIN_GAP
+
+
+
+def brain_task_unclaimed():
+    """True while review-tick's latest brain:ready promotion (over 2 min old) has no build job since: the brain is about
+    to claim it, so a 85-min preflight must not take the Mac first (2026-12-16: #368 waited 22:44Z-01:56Z).
+    Any read error = False, so the watcher is never blocked by a broken check."""
+    try:
+        lines = [l for l in (BS / 'company/review-tick/review-tick.log').read_text(errors='ignore').splitlines()
+                 if ' promoted #' in l and '-> brain:ready' in l]
+        if not lines:
+            return False
+        ts = lines[-1].split()[0]
+        age = time.time() - datetime.strptime(ts, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc).timestamp()
+        if age < 120 or age > 4 * 3600:              # past 4 h the brain is not coming for it; don't hold forever
+            return False
+        r = subprocess.run(['sqlite3', '-cmd', '.timeout 3000', '-cmd', 'PRAGMA query_only=1', str(BS / 'autonomy.sqlite3'),
+                            f"select count(*) from autonomy_jobs where kind='build' and datetime(created_at) >= datetime('{ts[:-1]}')"],
+                           capture_output=True, text=True, timeout=10)
+        return r.returncode == 0 and r.stdout.strip() == '0'
+    except Exception:
+        return False
+
+def build_queued():
+    """A brain build job queued or waiting for review: the brain needs the Mac. Read error = False."""
+    try:
+        r = subprocess.run(['sqlite3', '-cmd', '.timeout 3000', '-cmd', 'PRAGMA query_only=1', str(BS / 'autonomy.sqlite3'),
+                            "select count(*) from autonomy_jobs where kind='build' and status in ('queued','review_wait')"],
+                           capture_output=True, text=True, timeout=10)
+        return r.returncode == 0 and r.stdout.strip() not in ('', '0')
+    except Exception:
+        return False
+
+
+def yield_reason():
+    """Why a RUNNING watch must give the Mac back (2026-12-16: a 2 h run kept the brain host-reserved with its model
+    unloaded; the start-time checks alone could not see work that arrived mid-run)."""
+    if ci_waiting():
+        return 'CI jobs are waiting for the Mac'
+    if build_queued():
+        return 'a brain build is queued'
+    if brain_task_unclaimed():
+        return 'a brain:ready task is waiting for the brain'
+    return None
 
 
 def run_preflight():
@@ -129,13 +219,47 @@ def run_preflight():
     threading.Thread(target=refresh, daemon=True).start()
     env = {k: v for k, v in os.environ.items() if not k.startswith(('CI_', 'GITLAB_', 'GITHUB_'))}
     t0 = time.time()
+    outf = HOME / 'last-run.out'
     try:
-        r = subprocess.run(['node', 'scripts/preflight.mjs', '--quick'], cwd=TREE, env=env,
-                           capture_output=True, text=True, timeout=TIMEOUT)
-        code, out = r.returncode, r.stdout + r.stderr
-    except subprocess.TimeoutExpired as e:
-        code, out = 124, ((e.stdout or b'').decode(errors='ignore') if isinstance(e.stdout, bytes) else (e.stdout or '')) + '\n[preflight-watch] timed out'
+        with open(outf, 'w') as fh:
+            p = subprocess.Popen(['node', 'scripts/preflight.mjs', '--quick'], cwd=TREE, env=env, stdout=fh,
+                                 stderr=subprocess.STDOUT, text=True, start_new_session=True)
+            why, next_check = None, t0 + 60
+            while p.poll() is None:
+                if time.time() - t0 > TIMEOUT:
+                    why = 'timed out'
+                elif time.time() >= next_check:
+                    next_check = time.time() + 60
+                    try:
+                        why = yield_reason()
+                    except Exception:
+                        why = None
+                if why:
+                    for sig, grace in ((signal.SIGTERM, 30), (signal.SIGKILL, 10)):
+                        try:
+                            os.killpg(p.pid, sig)
+                        except ProcessLookupError:
+                            break
+                        try:
+                            p.wait(grace); break
+                        except subprocess.TimeoutExpired:
+                            pass
+                    break
+                time.sleep(5)
+        out = outf.read_text(errors='ignore')
+        if why == 'timed out':
+            code, out = 124, out + '\n[preflight-watch] timed out'
+        elif why:
+            code, out = 3, out + f'\n[preflight-watch] yielded the Mac: {why}'
+            log(f'yielded mid-run after {int(time.time() - t0)}s: {why}')
+        else:
+            code = p.returncode
     finally:
+        try:
+            if p.poll() is None:
+                os.killpg(p.pid, signal.SIGKILL)
+        except (NameError, ProcessLookupError, OSError):
+            pass
         stop.set()
         try:
             if ME in BUSY.read_text(errors='ignore'):
@@ -154,7 +278,7 @@ def conclusive(prev):
 
 def report(prev, cur):
     """GitLab only on a change of state (green->red, red->green, or a different failing step)."""
-    if cur['ok'] is None:  # a timeout or an inconclusive run is not a verdict; never report it
+    if cur['ok'] is None:  # a timeout is not a verdict; never report it
         return
     prev = conclusive(prev)
     was_red, red = bool(prev) and prev.get('ok') is False, cur['ok'] is False
@@ -200,6 +324,10 @@ def main():
         return log(f'skip {sha[:8]}: PAUSE present')
     if not brain_idle() or busy_fresh():
         return log(f'skip {sha[:8]}: brain busy or a CI job holds the Mac')
+    if brain_task_unclaimed():
+        return log(f'skip {sha[:8]}: a brain:ready task is waiting for the brain to claim it')
+    if ci_waiting():
+        return log(f'skip {sha[:8]}: CI jobs are waiting for the Mac (merge-request checks go first)')
     if TREE.exists():
         r = git('checkout', '-q', '--detach', '--force', sha, cwd=TREE)
     else:
@@ -212,10 +340,15 @@ def main():
                           capture_output=True, text=True, timeout=1200)
     if inst.returncode:
         return log(f'pnpm install failed: {(inst.stderr or inst.stdout).strip()[-300:]}')
+    log(f'start {sha[:8]}')  # a run is silent for up to TIMEOUT; duty_watch reads this log's age (false 'silent' alarm 2026-12-20)
     code, out, secs = run_preflight()
     ok, step = verdict(code, out)
+    if ok is False and host_flake(out, failed_step(out), TREE):
+        ok, step, out = None, None, out + '\n[preflight-watch] INCONCLUSIVE (host): the failed step hit a host spawn timeout and passed on one rerun'
     cur = {'sha': sha, 'ok': ok, 'exit': code, 'failed_step': step,
-           'seconds': secs, 'finished': now(), 'epoch': int(time.time()), 'tail': '\n'.join(out.splitlines()[-40:])}
+           'seconds': secs, 'finished': now(), 'epoch': int(time.time()), 'tail': '\n'.join(out.splitlines()[-40:]),
+           # Gates that self-skipped for a missing env var (CI-liveness, DATABASE_URL proofs): named, never counted as green.
+           'skipped_by_env': sorted({m.group(1).strip() for m in re.finditer(r'^\s*[–-] (.+?) \(SELF-SKIPPED', out, re.M)})}
     last = conclusive(prev)
     if ok is None and last:
         cur['last'] = {k: last.get(k) for k in ('sha', 'ok', 'failed_step')}

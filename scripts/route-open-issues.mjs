@@ -9,6 +9,7 @@
 // kindForPaths), then resolveRoute gives its role, skills and validators. An issue whose paths match no
 // rule, or that declares none, is REPORTED as unrouted, never given a default route. It is a report, not a
 // preflight gate: it needs the network, so the review tick runs it, not CI. Exit 1 only on a read failure.
+import { classifyDiff } from "./check-owner-gated-surfaces.mjs";
 import { fetchTransport, GITLAB, readGitLabToken } from "./lib/forge.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import { existsSync, readFileSync } from "node:fs";
@@ -63,7 +64,13 @@ export function declaredPaths(body) {
 export function routeIssue(table, issue, laneStatus = {}, today = null) {
   const paths = declaredPaths(issue.description);
   const r = selectExecutor(table, { paths, laneStatus, today });
-  return { iid: issue.iid, title: issue.title, paths, routed: !r.gap && !r.pending, ...r };
+  const row = { iid: issue.iid, title: issue.title, paths, routed: !r.gap && !r.pending, ...r };
+  // #462: the cloud workers refuse an owner-gated diff, so never offer one a lane.
+  const { matched } = classifyDiff(paths);
+  if (!matched.length) return row;
+  const hit = matched.find((m) => m.category !== "SAFETY_MACHINERY") ?? matched[0];
+  const why = `owner-gated: ${hit.file} (${hit.category}, ${hit.rule})`;
+  return { ...row, routed: false, lane: undefined, label: hit.category === "SAFETY_MACHINERY" ? "hands" : "needs-owner", reasons: [...r.reasons, why] };
 }
 
 // Lane availability the sessions keep current (#184): { "<lane>": { "available": false, "until": "...", "reason": "..." } }.
@@ -92,7 +99,10 @@ function selfTest() {
     ["a \"Declared paths\" phrase inside a sentence is not a label", declaredPaths("The Declared paths for this are `scripts/a.mjs` and `scripts/b.mjs`.\nSee **Declared paths (2)** `scripts/c.mjs` in the text.\n").length === 0],
     ["a heading that only starts with the words is not a label", declaredPaths("## Declared paths are listed elsewhere\n- `scripts/a.mjs`\n").length === 0],
     ["a parent-directory path on an inline label is still refused", same(declaredPaths("**Declared paths (2):** `../escape.mjs`, `scripts/ok.mjs`\n"), ["scripts/ok.mjs"])],
-    ["an issue with routable paths gets a lane, label, model, role and skills", (() => { const r = routeIssue(table, { iid: 1, title: "t", description: body("- `scripts/a.mjs`") }); return r.routed && r.kind === "gate-or-proof" && r.lane === "cloud-build" && r.label === "brain:offload" && r.model && r.role && r.skills.length > 0; })()],
+    ["an issue with routable autonomous paths gets a lane, label, role and skills", (() => { const r = routeIssue(table, { iid: 1, title: "t", description: body("- `docs/PILOT_PACKAGE.md`") }); return r.routed && r.kind === "docs-restamp" && r.lane === "cloud-build" && r.label === "brain:offload" && r.model === "haiku" && r.role === "docs-writer" && r.skills.length > 0; })()],
+    // #462: the cloud workers refuse owner-gated work, so the router must not offer it to them. Paths from #426.
+    ["#426: an OWNER_RESERVED path is needs-owner with no lane, naming the file and category", (() => { const r = routeIssue(table, { iid: 4, title: "t", description: body("- `docs/outreach/SECURITY_ONE_PAGER.md`\n- `docs/PILOT_PACKAGE.md`") }); const why = r.reasons.at(-1); return !r.routed && r.label === "needs-owner" && !r.lane && why.includes("docs/outreach/SECURITY_ONE_PAGER.md") && why.includes("OWNER_RESERVED"); })()],
+    ["a SAFETY_MACHINERY path is hands, never brain:offload", (() => { const r = routeIssue(table, { iid: 5, title: "t", description: body("- `scripts/a.mjs`") }); return !r.routed && r.label === "hands" && !r.lane && r.reasons.at(-1).includes("SAFETY_MACHINERY"); })()],
     ["an unmatched path leaves the issue unrouted (hands), never defaulted", (() => { const r = routeIssue(table, { iid: 2, title: "t", description: body("- `native/android/x.kt`") }); return !r.routed && r.label === "hands" && r.unmatched[0] === "native/android/x.kt"; })()],
     ["an issue with no declared paths is needs-breakdown", (() => { const r = routeIssue(table, { iid: 3, title: "t", description: "no sections" }); return !r.routed && r.label === "needs-breakdown"; })()],
   ];

@@ -20,6 +20,11 @@ Every agent session (Codex, Claude cloud workers, the Mac sessions) follows the 
 6. **Unchanged:** never merge, approve, label, close or change settings unless the steward rules grant it; owner-gated paths stay owner-gated; no model names in commits, MRs or notes; record the provider and model in the run record (DR-047), not in repo text.
 7. **Read the playbooks before the first edit (owner, 2026-12-16).** [`docs/playbooks/README.md`](docs/playbooks/README.md), the playbook for the task's `dept:` label ([`docs/agent/DEPARTMENTS.md`](docs/agent/DEPARTMENTS.md)), and for anything user-facing [`docs/brand/BRAND_STYLE.md`](docs/brand/BRAND_STYLE.md). When a stream merges or a circuit breaker stops it, propose the lesson for that playbook.
 8. **Codex quota is separate from Claude's,** so per Second's #185 ruling Codex builds first on Mac build-tier work when it is available.
+9. **An owner prompt goes to the 🧠 first (owner, 2026-12-21).** Whatever the owner types into any session is company work, not that session's private task. He said: "anytime I prompt a session with anything it gets put into 🧠 and processed and operates independently 24/7." Before you act on a prompt that asks for work:
+   - **File it.** Create one GitLab issue titled `Owner: <his request in a few plain words>`, quote his exact words in the description, and label it `owner:intake`. If the prompt is about an existing issue, post a note there that starts `Directive:` and quotes him, and file nothing new. No keys, tokens or private vault text go in either.
+   - **Let the broker route it.** Second gives the issue a lane label on its next pass, as for any other work item ([`docs/agent/BROKER.md`](docs/agent/BROKER.md) § 2b). Do not hand it to a peer session yourself.
+   - **Do only your lane's part,** and tell the owner in one line where the rest went, by issue number. Never ask him to repeat it to another session, and never leave a request living only in a chat.
+   A question you can answer from the board, and a check-in, are answered at once and need no issue. His approval of an owner-gated step still counts only in the session he typed it into (BROKER.md § 4c).
 
 This section is added on the owner's direction of 2026-12-09 ("make sure that codex is under same conditions", widened to every agent session; issue #195), not on a lane's own authority (DR-037).
 

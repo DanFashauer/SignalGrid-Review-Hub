@@ -192,8 +192,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** cloud
 - **incident:** The self-test in `scripts/check-assist-wire-served.mjs` placed its planted field by matching the exact text of the `decisionId` line in `lib/api-spec/v1-openapi.yaml`. #1153 changed that line's wording, the anchor matched nothing, and the plant did nothing; the two cases that depend on it failed under names that did not say why (17/19), the first landing attempt on 75619db4 ended `PREFLIGHT_EXIT 1`, and the saved workflow refused the push. a894309f finds the line by its structure and adds a named case asserting the plant took effect.
 - **evidence:** PR #1153 (commit a894309f; its body's review history).
-- **landing:** `.claude/skills/orchestrator-over-workers/SKILL.md` "Briefs, reviews and records" — a self-test that plants a mutation by editing text asserts, as its own named case, that the plant took effect (the output differs from the input; for a substitution, the replaced text is gone); open PR #1153 adds that case ("the obligations plant found its anchor") to `scripts/check-assist-wire-served.mjs`, and the script fix is pending until #1153 lands.
-- **status:** pending
+- **landing:** `scripts/check-assist-wire-served.mjs` has the named case "the obligations plant found its anchor" (a894309f, on mainline), and `.claude/skills/orchestrator-over-workers/SKILL.md` "Briefs, reviews and records" carries the rule.
+- **status:** landed
 
 ### L21 — a wrapper reported a refused landing as landed, and another threw on arguments that arrived as a JSON string
 - **date:** 2026-09-27
@@ -242,8 +242,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Earlier small-model runs ended without a qualified edit, while CLI exit status and generated prose could have hidden the missing implementation. V2 tool paths also required relative permission resources.
 - **evidence:** A fresh pinned local candidate performed complete reads, assertion RED, a real file write and all39 GREEN checks; the parent independently verified the one-expression diff, all65536 UTF-16 code units and unchanged frozen tests. All prior failures remain retained.
-- **landing:** pending — the C0 scope validator and frozen regression still require complete protected source delivery; a successful isolated coding trial does not install a daemon adapter or prove next-task continuity.
-- **status:** pending
+- **landing:** `scripts/mac/local-brain/task-selector.mjs` and its frozen regression `scripts/mac/local-brain/test/task-selector-control-scope.test.mjs` (0fe3153ef, on mainline). Later brain builds reached mainline one after another, for example bcaf9e2e6, fe734fc21 and 92bd2511a.
+- **status:** landed
 
 
 ### L27 — A passing regression must be reached by both regular runners
@@ -251,8 +251,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The new C0 test passed directly but full preflight correctly refused it because no regular runner reached the file.
 - **evidence:** The unchanged test-execution gate reproduced one unreachable-file problem before wiring and zero afterward; explicit unchanged33-test and six original-test commands passed, and preflight-CI parity passed.
-- **landing:** pending — explicit new test commands in preflight and review-hub CI; the original command and regression bytes remain unchanged.
-- **status:** pending
+- **landing:** `scripts/preflight.mjs` and `.github/workflows/review-hub-ci.yml` each run "Local worker task-selector C0 regressions" (7afa2fb32), and `scripts/check-test-execution.mjs` refuses a test no runner reaches.
+- **status:** landed
 
 
 ### L28 — Refresh bound figures when a runner change changes their source
@@ -260,8 +260,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The new regular regression command added one preflight line while the company plan still quoted its prior967-line measurement; full preflight refused the drift.
 - **evidence:** The direct unchanged gate named the exact stale sentence and measured968lines. Correcting that number alone made both the original line-count check and its self-test pass.
-- **landing:** pending — one measured number in the company plan, with all other source bytes retained and the gate/exemptions unchanged.
-- **status:** pending
+- **landing:** recorded only — the 968-line figure was a one-time correction that later measurements replaced; `scripts/check-doc-line-counts.mjs` runs in preflight and refuses the next drift.
+- **status:** landed
 
 
 ### L29 — Run pinned canonical generators after changing the tracked file inventory
@@ -269,8 +269,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Adding the real regression changed the tracked surface inventory while its generated Markdown view still described the prior tree; full preflight refused the stale view.
 - **evidence:** The original surface-review-coverage check named the stale derived page. The existing pinned generators rederived only allowed output, with review-history JSON and actual model/test source hashes unchanged.
-- **landing:** pending — regenerate the current-tree view through the canonical generator; no invented source read, fresh timestamp or altered history is used.
-- **status:** pending
+- **landing:** recorded only — a one-time regeneration of the derived page; `scripts/check-surface-review-coverage.mjs` runs in preflight, refuses a stale page and regenerates it with `--write`.
+- **status:** landed
 
 
 ### L30 — a regression runner must reject an empty required domain
@@ -278,8 +278,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** In a complete isolated94a tree, setting the new C0 loop to zero still exited0 with one ordinary passing test.
 - **evidence:** The direct registered command accepted zero control cases; the checked runner self-test and actual39test run are quoted in EVIDENCE. The original model selector and both test files stay byte-identical.
-- **landing:** pending — scripts/check-local-worker-task-selector-proof.mjs requires every C0 case exactly once and rejects missing, failed, skipped, cancelled or deferred proof; both preflight and CI run it.
-- **status:** pending
+- **landing:** `scripts/check-local-worker-task-selector-proof.mjs` requires every C0 case (e81aad16c); `scripts/preflight.mjs` and `.github/workflows/review-hub-ci.yml` both run it.
+- **status:** landed
 
 
 ### L31 — Match optional runtime flags to the declared CI runtime
@@ -287,8 +287,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The checked C0 runner used an optional flag renamed in Node23.6 while CI declares Node22; local Node24 success did not establish CI compatibility.
 - **evidence:** The official Node CLI flag history identifies the rename; removing the unnecessary option produced actual39GREEN and all13 envelope self-tests with zero skips, recorded in EVIDENCE. Node22 execution is still checked by current-head CI rather than inferred from local Node24.
-- **landing:** pending — scripts/check-local-worker-task-selector-proof.mjs uses normal default test isolation, preserving every frozen assertion and the required-domain rejection.
-- **status:** pending
+- **landing:** `scripts/check-local-worker-task-selector-proof.mjs` uses the default test isolation and passes no renamed flag (c2b1bfe5e).
+- **status:** landed
 
 
 ### L32 — Keep a dated evidence record contiguous
@@ -296,8 +296,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** A new source-preparation sentence split the old CURRENT EVIDENCE measurement from its continuation, blurring which source its pass figures described.
 - **evidence:** A genuine first Ponytail lens returned FIX; direct byte comparison now proves both original measurement lines are verbatim and adjacent, with all unrelated LOOP bytes preserved. EVIDENCE records the accepted finding; the other three lenses were unrun.
-- **landing:** pending — docs/agent/LOOP.md gives the short pending preparation note its own label after the complete old record, pointing to the source-preparation entries.
-- **status:** pending
+- **landing:** recorded only — a one-time wording fix in `docs/agent/LOOP.md` (2382d7f4a): the preparation note has its own label below the complete evidence record.
+- **status:** landed
 
 
 ### L33 — A recorded test count belongs to its exact command
@@ -305,8 +305,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** A new evidence entry put the33-test single-file RED result beneath a command that ran both test files.
 - **evidence:** A genuine Ponytail source lens returned FIX; exact independent reproductions now show33/2/31/0skipped for the single-file frozen-validator RED and39/39/0/0skipped for the corrected two-file GREEN.
-- **landing:** pending — docs/agent/EVIDENCE.md cites the actual RED and GREEN commands separately; inherited implementation and frozen tests remain unchanged.
-- **status:** pending
+- **landing:** recorded only — a one-time record fix: `docs/agent/EVIDENCE.md` "Source-pinned local coding capability and task-scope repair" lists the RED and GREEN commands separately (0777f82e9).
+- **status:** landed
 
 
 ### L34 — Record a second measurement when later wiring changes a cited count
@@ -314,8 +314,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The historical968-line preflight measurement stayed true for its source, but the later C0 envelope step made the final source969lines without a separate measurement record.
 - **evidence:** A genuine security source lens returned FIX. The actual `node scripts/check-doc-line-counts.mjs` invocation reports32figures across2documents,4dated exemptions and0drift; scripts/preflight.mjs has969lines and the plan cites969.
-- **landing:** pending — docs/agent/EVIDENCE.md records the new measurement separately; prior evidence and lesson L28 remain byte-preserved.
-- **status:** pending
+- **landing:** recorded only — `docs/agent/EVIDENCE.md` holds the separate 969-line measurement (e440266cc); later measurements replaced the figure, and `scripts/check-doc-line-counts.mjs` guards the current one.
+- **status:** landed
 
 
 ### L35 — Construct a missing tracking reference explicitly in a fixture
@@ -323,8 +323,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Mainline CI failed R6p1d and nested R12 when Git2.56 wrote a tracking ref for a URL push that older Git left absent.
 - **evidence:** Actual CI and pinned release behavior are linked in EVIDENCE. The specific original/fixed R6p1d assertion is RED/GREEN on a limited exact-source Git2.56 build. The installed-toolchain full self-test passes309applicable cases with6platform skips; the limited resource's8other failures stay explicit.
-- **landing:** pending — scripts/loop-state.mjs constructs its promised missing-ref scenario; production seam logic, the complete assertion and real remote branches are unchanged. Current-head source/CI/full-preflight gates still apply.
-- **status:** pending
+- **landing:** `scripts/loop-state.mjs` deletes the tracking ref with `update-ref -d` before its R6-p1d case (3bb991aa7, on mainline); preflight runs that self-test.
+- **status:** landed
 
 
 ### L36 — A ruleset refusal is not a moved canonical branch
@@ -332,8 +332,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The Mac delivery path pushed heartbeat/mail/ack commits directly to the protected canonical branch. Its generic rejected-push handler retried a policy refusal five times, while the scheduled tick still exited 0.
 - **evidence:** The actual canonical heartbeat readback remained 2026-10-24T07:30:38.430Z; active ruleset 25774497 requires a PR and strict checks with no bypass. Disposable-Git original-source regression is 5 pass / 2 fail; corrected source is 7 pass / 0 fail / 0 skip. These fixtures do not establish a real remote delivery. The first full preflight refused the new fixture until its Git setup used the existing scratchGit helper; no guard or PENDING debt row was relaxed.
-- **landing:** pending — both lanes publish a mail topic and use the existing protected PR route; refused pushes stop, and uncertain responses get exact remote readback without a resend. Full current-head validation/review/CI and canonical heartbeat restoration remain owed.
-- **status:** pending
+- **landing:** `scripts/lane-deliver.mjs` publishes a protected `lane/` topic and stops on a refused push, on mainline through merge e39becaea (#1903); `scripts/check-lane-delivery.mjs` covers it. Mac heartbeats then reached mainline from 6d7fe30b6 (2026-11-11) to b0a13c1e3 (2026-11-27).
+- **status:** landed
 
 
 ### L37 — A pending or uncertain mail attempt must survive the next tick
@@ -341,8 +341,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Only exit 0 was remembered by objective mail; failed or unconfirmed children could create another topic each tick. The heartbeat held unknowns without recovery, and a failure assertion still checked obsolete success wording.
 - **evidence:** New frozen controls reproduced 12 failures on be1. Corrected source passes 37 controls with zero failures/skips; a separate actual Bash control reproduces old refusal pacing. Receipt-aware I/O fixed one fixture failure without weakening the estate-clearance assertion. Four deliberate false-success/ID mutants are rejected.
-- **landing:** pending — exact immutable submission readback, authentication before Mac push, unique topics and independent parent attempts; source-head qualification and canonical heartbeat proof belong to PR #1698.
-- **status:** pending
+- **landing:** `scripts/lane-deliver.mjs` (receipt and `readback`), `scripts/mac/lane-tick.sh` and `scripts/objective-loop.mjs` keep one durable attempt per send (3c015fc47), on mainline through merge e39becaea (#1903); `scripts/check-lane-delivery.mjs` covers it.
+- **status:** landed
 
 
 ### L38 — Preserve the caller prefix and existing private delivery log
@@ -350,8 +350,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The new receipt option was placed before `batch`, breaking existing protocol consumers, while captured delivery output stopped being appended to the established private run log. Full preflight held at the staged worker (246/248 before the aborted tail).
 - **evidence:** The unchanged staged-worker assertions now pass 265/265; caller controls pass 37 with zero failures/skips, and objective-loop passes 136/136. The full 3c015fc failure remains a separate measurement.
-- **landing:** pending — preserve the original leading command arguments, append the receipt option and keep both private output records; final source-head qualification and canonical heartbeat proof remain in PR #1698.
-- **status:** pending
+- **landing:** `scripts/mac/build-tick.sh` and `scripts/objective-loop.mjs` pass `--receipt` after the original arguments, and the build tick appends the delivery output to its run log (161ac812f), on mainline through merge e39becaea (#1903).
+- **status:** landed
 
 
 ### L39 — A readback must pin canonical and read real objects
@@ -359,8 +359,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Readback could attest an unmerged topic after concurrent FETCH_HEAD replacement or a local Git replacement ref, despite the remote canonical branch remaining unchanged.
 - **evidence:** New controls were 0/2 before correction and 1/1 after only pinning canonical; complete correction passes 39 caller controls with zero failures/skips.
-- **landing:** pending — exact remote canonical SHA plus real-object ancestry/blob reads, leaving local metadata untouched; new-head qualification and actual heartbeat proof remain in PR #1698.
-- **status:** pending
+- **landing:** `scripts/lane-deliver.mjs` reads with `--no-replace-objects` and pins the canonical sha from the remote, never `FETCH_HEAD` (03a76c58f), on mainline through merge e39becaea (#1903); `scripts/check-lane-delivery.mjs` covers it.
+- **status:** landed
 
 
 ### L40 — JSON quoting is not shell escaping in a test harness
@@ -368,8 +368,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** CodeQL found an environment-derived executable/path embedded in a Bash fixture with JSON.stringify; the original fixture failed under a special-character path.
 - **evidence:** Actual original block0/1; corrected integrated suite40/40, with real plain/special-path one-attempt assertions and no command-substitution markers.
-- **landing:** pending — pass dynamic paths as environment values and reference quoted variables; current-head qualification and actual heartbeat proof remain in PR #1698.
-- **status:** pending
+- **landing:** `scripts/check-lane-delivery.mjs` runs its Bash fixture under a special-character path and asserts that no command substitution executes (5ed976ad6), on mainline through merge e39becaea (#1903).
+- **status:** landed
 
 
 ### L41 — A late optional observation cannot undo an accepted submission
@@ -377,8 +377,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Malformed or unreadable wake metadata threw after a PR and auto-merge request were accepted, falsely classifying the delivery as a prepublication failure.
 - **evidence:** Actual frozen CLI baseline 40/2; final 42/0 under network denial, asserting successful push/create/merge before the outcome boundary. No source assertion relaxed.
-- **landing:** pending — optional wake errors warn, retain pending submission semantics and never cause a resend; PR #1698 still requires current-head gates and natural heartbeat readback.
-- **status:** pending
+- **landing:** `scripts/lane-deliver.mjs` reports "optional wake unavailable" and keeps the submission result (19a81800b), on mainline through merge e39becaea (#1903); `scripts/check-lane-delivery.mjs` covers it.
+- **status:** landed
 
 
 ### L42 — A maintained PR head is not the original payload identity
@@ -386,8 +386,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Exact PR-head equality permanently held a mail attempt after a lawful behind-branch refresh, even when the original commit and payload reached canonical.
 - **evidence:** Real Git refresh/merge and cleanup-permission counterexamples drove frozen48 from40/8 to48/0 under network denial; original-payload changes still refuse, unknown mutations never resend.
-- **landing:** pending — prove original ancestry and blobs, pace readbacks, and preserve independent fsynced records; PR #1698 still needs a canonical refresh, full current-head gates and natural heartbeat proof.
-- **status:** pending
+- **landing:** `scripts/lane-deliver.mjs` `readback` proves the original commit by ancestry and its payload by blob, not by PR-head equality (9dec86ab6), on mainline through merge e39becaea (#1903); `scripts/check-lane-delivery.mjs` has the refreshed-landing cases.
+- **status:** landed
 
 
 ### L43 — Attempt ownership follows the machine, not a disposable checkout
@@ -395,8 +395,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Cwd-relative dependency caches split one machine's pending heartbeat and escalation into separate chains when the tick switched to its linked worktree; clearing dependencies also erased the fence.
 - **evidence:** Frozen cross-checkout baseline0/4 became4/0. Current61/0 under actual Mac network denial covers shared paths, real distinct-TMPDIR locking, parent-terminal completeness, damaged-store refusal and inherited Git environment binding.
-- **landing:** pending — preserve all old receipts, separately initialize the shared store only after exact legacy-attempt inventory and qualified release gates; PR #1698 still requires all current-head reviews/CI and natural canonical heartbeat proof.
-- **status:** pending
+- **landing:** `scripts/lib/lane-attempt-store.mjs` is the one per-machine store that `scripts/mac/lane-tick.sh`, `scripts/mac/build-tick.sh` and `scripts/mac/install-launchd.sh` all use (82aa20ff1), on mainline through merge e39becaea (#1903).
+- **status:** landed
 
 
 ### L44 — A pinned reader includes its imports and remains a library
@@ -404,8 +404,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Adding a store import to the objective module broke the build tick's standalone pinned reader, first through an incomplete file list and then a CLI guard that treated a node-e label as a filename.
 - **evidence:** Actual full failure and import RED retained; corrected current62 delivery controls pass under network denial, all265 staged checks pass in the supported process-inspection environment, with unchanged assertions. Unsupported sandbox CI-cleanup failures and exact own kernel-exit cleanup remain separate evidence.
-- **landing:** pending — copy the complete dependency closure from the same pinned Git tree and keep import free of CLI state initialization; PR #1698 still needs all current-head gates and natural canonical delivery proof.
-- **status:** pending
+- **landing:** `scripts/mac/build-tick.sh` copies the reader with its imports, `scripts/lib/lane-attempt-store.mjs` included (11f448d6f), on mainline through merge e39becaea (#1903); the `scripts/mac/build-tick-stages.mjs` self-test covers it.
+- **status:** landed
 
 
 ### L45 — Notification clearance is a new episode, never a task retry
@@ -413,8 +413,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** A permanent per-cause fence correctly held unknown notifications but also suppressed a recurrence after the original hand was landed and resolved.
 - **evidence:** Frozen5/3 RED became8/0; current74/0 under actual network denial includes real Git original-merge/current-clearance binding, distinct successor IDs, wrong-ID refusal and no publication during readback. Existing staged265/265 assertions remain unchanged.
-- **landing:** pending — only an independent complete parent and exact canonical cleared-hand blob permit one different notification; no coding-task, grant or budget is renewed. PR #1698 still requires full current-head gates and natural canonical delivery proof.
-- **status:** pending
+- **landing:** `scripts/mac/build-tick.sh` starts a new notification episode only after `readback --resolved-hand` names the canonical resolved hand (4c6fb98f1), on mainline through merge e39becaea (#1903); `scripts/check-lane-repair-callers.mjs` case CW10 covers the refusal.
+- **status:** landed
 
 
 ### L46 — An available kernel guard is not permission to replay an unfinished tick
@@ -422,8 +422,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** A second linked-checkout tick could steal the directory between mkdir and PID publication; the original EXIT trap could then remove another holder. PID absence also erased unresolved ownership.
 - **evidence:** Independent disposable source acceptance first failed11 of12 cases, then passed12/12 with actual Mac network denial and positively awaited original children. The portable delivery checker passed84/84, zero skips, preserving all original assertion expressions. Its first77/7 result remains failed: command-string Bash fixture launches were corrected to actual script files matching production; the runtime parent-identity check was retained.
-- **landing:** pending — a separately initialized persistent FD8 guard and immutable ownership records fence the tick. Legacy locks and OPEN/corrupt slots stay held. CLOSED records authorized lease finalization, not an independent parent exit, accepted task, provider cleanup or retry grant. Full current-head qualification and protected landing precede separate activation and natural heartbeat proof.
-- **status:** pending
+- **landing:** `scripts/lib/lane-attempt-store.mjs` and `scripts/mac/lane-tick.sh` hold the FD8 guard and ownership records (ee84f3bf5), on mainline through merge e39becaea (#1903). Later self-recovery replaced one part: the next guard holder records an interrupted OPEN tick as ABANDONED instead of holding the slot (fe1081ab1).
+- **status:** landed
 
 
 ### L47 — A fixture must execute the startup contract it claims to protect
@@ -431,8 +431,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The linked-checkout heartbeat fixture recomputed RECORD_DIR, so a production regression back to dependency-cache state escaped. A separate staged check still demanded the removed PID-deleting trap and failed the new descriptor-guard source.
 - **evidence:** Actual startup mutation controls: the old fixture passed2/2 on the bad assignment; the corrected fixture failed2/2 on that same mutant and passed2/2 on actual source. Current network-denied delivery84/84 and supported staged267/267 pass. The original full264/265 failure and separate reproducing diagnostic remain failed; runtime guard and independent12 source acceptance bytes are unchanged.
-- **landing:** pending — execute the exact startup assignment and actual Bash finalization/status contract; keep the previous host-path/order checks and add interrupted/nonzero status controls. New exact-head full qualification, protected landing and audited separate activation still precede natural heartbeat proof.
-- **status:** pending
+- **landing:** `scripts/check-lane-delivery.mjs` and the `scripts/mac/build-tick-stages.mjs` self-test run the real startup assignment and finalization, nonzero status included (d5835065d), on mainline through merge e39becaea (#1903).
+- **status:** landed
 
 
 ### L48 — A publication receipt outranks an exit-code shortcut
@@ -440,8 +440,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** An old loaded Bash producer could acquire new publication JS without its new receipt contract. Separately, a refused push returned1 after persisting its receipt, while the tick treated every1/2 as prepublication. Pending PRs also lacked a bounded repair handoff.
 - **evidence:** Actual network-denied45/45 private,12/12 independent guard and96/96 portable controls, zero failures/errors/skips. The frozen receipt-boundary RED reproduced6 failures in12 cases using real disposable local Git. Original assertions and all failed histories are preserved.
-- **landing:** pending — require the new Mac caller contract before Git; honor any original receipt before classifying1/2; use GET-only pending diagnostics and at most one distinct, original-owner-bound Cloud hand. No replay of the original send or unknown notification. New-head full qualification and protected landing precede audited separate activation.
-- **status:** pending
+- **landing:** `scripts/lane-deliver.mjs` refuses a Mac caller without `--receipt` before any Git access, and `scripts/mac/lane-tick.sh` reads the receipt before it classifies exit 1 or 2 (7d749f20c), on mainline through merge e39becaea (#1903).
+- **status:** landed
 
 
 ### L49 — Preservation snapshots must refuse missing original evidence
@@ -449,8 +449,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** A new preservation test enumerated original records without requiring its five expected records; the unchanged walker gate caught the missing floor during full preflight.
 - **evidence:** Frozen filesystem RED2/3 became GREEN3/3; delivery96/96 and unchanged walker16/16 pass. The01fc full489.746s failure remains failed. Runtime and previous assertions are byte-identical.
-- **landing:** pending — require at least five original evidence records before snapshotting; no gate or ceiling change. New full/breadth, protected landing and separate activation remain required.
-- **status:** pending
+- **landing:** `scripts/check-lane-delivery.mjs` throws "snapshot omitted original heartbeat evidence" when fewer than five records exist (fef6c9379), on mainline through merge e39becaea (#1903).
+- **status:** landed
 
 
 ### L50 — Snapshot a checked file through its opened object
@@ -458,8 +458,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** CodeQL identified the fixture snapshot's separate lstat/path-read operations. Controlled path replacement could make the snapshot associate original metadata with different bytes.
 - **evidence:** Real filesystem RED2/5 became GREEN5/5; delivery96/96 passes with prior assertions and runtime bytes preserved.
-- **landing:** pending — no-follow/nonblocking open, original/opened identity checks, descriptor read, post-read identity checks and guaranteed owned close. Preserve recursive fixture metadata; no scanner waiver or generic containment claim. New full/CI/CodeQL and protected reviews still apply.
-- **status:** pending
+- **landing:** `scripts/check-lane-delivery.mjs` opens each snapshot file with `O_NOFOLLOW` and `O_NONBLOCK` and reads through that descriptor (111922614), on mainline through merge e39becaea (#1903); `scripts/check-lane-lease-tree.mjs` covers it.
+- **status:** landed
 
 
 ### L51 — Bind refusal repair to the original push, not its error text alone
@@ -467,8 +467,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** A rejected push left no exact durable child terminal, so subsequent readback could not distinguish a known refusal from an unknown publication attempt or request bounded repair.
 - **evidence:** Frozen RED8/31 became GREEN31/31; unchanged delivery96/96 passes with zero failures/errors/skips. Raw Git bytes are retained before interpretation and independently bound to the original source, receipt, target and exact ref observation.
-- **landing:** pending — one stable, original-owner-bound repair hand only after a normal original refusal and exact topic absence. Failed/unknown hands remain consumed; no original resend, legacy reaping or gate waiver. New full/breadth, formal reviews/current CI and protected landing precede separate audited activation.
-- **status:** pending
+- **landing:** `scripts/lane-deliver.mjs` (`originalPushRefusal`) binds a refusal to the original push capture and an exact ref readback (6e23eb7f1), on mainline through merge e39becaea (#1903); `scripts/check-lane-push.mjs` covers it.
+- **status:** landed
 
 
 ### L52 - Bind repair reporting to original evidence and the current owner
@@ -476,8 +476,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Failed producer reporting and repeated pending reads could retain redundant work or treat unrelated repair evidence as permission to publish again.
 - **evidence:** Focused160 checks plus35 strict-refusal/full-heartbeat controls passed in separate source-bound cohorts, zero failures/skips. The earlier191 cohort remains failed in its27/4 refusal portion.
-- **landing:** pending - immutable repair DATA, one current-owner-bound notice, bounded round-robin drain and120-minute pending GET cadence; preserve original unknown/failed attempts. Full current-head checks, source reviews, protected landing and separate activation remain required.
-- **status:** pending
+- **landing:** `scripts/lib/lane-repair.mjs` sends one owner-bound notice and drains in bounded rounds, and `scripts/lane-deliver.mjs` keeps the 120-minute read cadence, on mainline through merge e39becaea (#1903); `scripts/check-lane-repair.mjs`, `scripts/check-lane-repair-bounds.mjs` and `scripts/check-lane-readback.mjs` cover them.
+- **status:** landed
 
 
 ### L53 - Test the current repair recipient and public location
@@ -485,8 +485,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Full preflight on feef1add failed the staged Mac worker self-test264/267: three expectations still named the old Mac recipient or private-log location after the source deliberately routed repair to Cloud and identified its public script.
 - **evidence:** A focused diagnostic reproduced exactly those three failures. Updating only the expected recipient/location values and the fallback case name produced self-test267/267. All home/token redaction, four-field privacy, private-log preservation and submission assertions remain. The failed full run stays failed; breadth did not start.
-- **landing:** pending - fixture contract correction only; production routing and guards are unchanged. A new full current-head preflight/breadth, current CI/findings, complete source reviews and protected landing remain owed before separate initialization/activation or natural heartbeat proof.
-- **status:** pending
+- **landing:** the `scripts/mac/build-tick-stages.mjs` self-test expects the cloud lane as recipient and the public script as location (2f64a655f), on mainline through merge e39becaea (#1903).
+- **status:** landed
 
 
 ### L54 - Bind intermediate source checkpoints and inventory figures to actual bytes
@@ -494,8 +494,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The preflight inventory still described 970 lines while its exact source contains 977; earlier failed full runs remain failed.
 - **evidence:** Actual source SHA256 a41a3859eacdf884e5b9774ed001c5b889ab1464940cf0c7a62414500766ce87 contains 977 newline-counted lines. Inspected protected ancestor 1691751207779b1a97af0a906c88bc3ff6d0ad57 was ordinarily integrated from 2f64a655fb92a77661aabbe819664ec8076ad93d as intermediate merge 39acc9396483820120eb451cd12407165700e090. Observed live 3d2829778952625cc79d13c369769c989f38cbc0 is newer unreviewed source; only the vetted ancestor was merged.
-- **landing:** pending - only the measured 970-to-977 doc number and append-only records are checkpointed locally; generators, full/breadth, reviews, current CI, protected landing and activation remain owed.
-- **status:** pending
+- **landing:** recorded only — a checkpoint of one figure (977 lines) that later measurements replaced; `scripts/check-doc-line-counts.mjs` runs in preflight and refuses the next drift.
+- **status:** landed
 
 
 ### L55 — Separate vetted-source integration and derived views from final qualification
@@ -503,8 +503,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Protected canonical source advanced again while the owned checkpoint preserved the earlier inspected ancestor and exact inventory correction.
 - **evidence:** Vetted JWT/JWKS source 3d2829778952625cc79d13c369769c989f38cbc0 was integrated as d0427b5bea88cb31d4a33f87d63aeb6e23155770; later observed 5886f1e62441bbc272207dc541c9b89407d3e78a is still explicitly unreviewed. Preflight source SHA256 a41a3859eacdf884e5b9774ed001c5b889ab1464940cf0c7a62414500766ce87 and its977-line figure remain unchanged.
-- **landing:** pending — ordinary local source/journal/generated checkpoint only; actual generator outcomes are separately retained, and full/breadth/reviews/currentCI/protected landing/activation remain owed.
-- **status:** pending
+- **landing:** recorded only — a checkpoint of an intermediate merge (d0427b5be); the branch it belonged to is on mainline through merge e39becaea (#1903).
+- **status:** landed
 
 
 ### L56 — Reanchor exact evidence after source wiring without weakening the inventory
@@ -512,8 +512,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The retained D003 full stopped because the README evidence still cited preflight591 although its literal target moved; breadth never started.
 - **evidence:** The sole normal writer derives the unique current literal after source integration/owned generators. Every other parsed inventory field and row stays identical; the ratchet remains byte-exact, with no ceiling, floor or window waiver. Vetted source 5886f1e62441bbc272207dc541c9b89407d3e78a is an other-lane delivery.
-- **landing:** pending — one local source/citation/generated checkpoint only; a new exact-head full/breadth, current CI, formal reviews, protected landing and separate activation remain owed.
-- **status:** pending
+- **landing:** recorded only — a one-time re-anchor (215cc7652); `scripts/gen-claim-inventory-md.mjs` and `scripts/check-claim-inventory-anchors.mjs` run in preflight and refuse the next moved citation.
+- **status:** landed
 
 
 ### L57 — Preserve runtime redaction controls with explicit synthetic marker construction
@@ -521,8 +521,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The retained215cc full stopped at publication-boundary because two source lines in a malformed-payload negative fixture carried a literal synthetic credential-shaped marker. No actual credential or public source push was involved.
 - **evidence:** Two fixture lines now use the existing safety-check runtime-concatenation convention. A closed literal check preserved every input and forbidden value; all18 repair cases and the unchanged publication-boundary gate passed with actual network denial. Production and publication-policy bytes remained unchanged.
-- **landing:** pending — local fixture/journal checkpoint only; original full failures remain failed, and a new exact-head full/breadth, current CI, formal reviews, protected landing and separate activation remain owed.
-- **status:** pending
+- **landing:** `scripts/check-lane-repair.mjs` builds its synthetic token by concatenation at runtime (ed3907533), on mainline through merge e39becaea (#1903); `scripts/check-publication-boundary.mjs` runs in preflight.
+- **status:** landed
 
 
 ### L58 — Use the shared isolated Git launcher in disposable repair fixtures
@@ -530,8 +530,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The retaineded390 full stopped at the unchanged scratch-repository hygiene gate: three new repair fixtures used a bespoke Git launcher instead of the shared helper.
 - **evidence:** Each fixture now imports and calls scratchGit for its disposable local Git operations. All original assertion lines and cases are preserved; the current18 repair,12 caller and9 bounded-drain cases and unchanged hygiene gate passed with real network denial. Production and gate source bytes remained unchanged.
-- **landing:** pending — local fixture/journal checkpoint only; original full failures remain failed, and new exact-head full/breadth, CI, formal reviews, protected landing and separate activation remain owed.
-- **status:** pending
+- **landing:** `scripts/check-lane-repair.mjs`, `scripts/check-lane-repair-callers.mjs` and `scripts/check-lane-repair-bounds.mjs` use `scratchGit` (88d821643), on mainline through merge e39becaea (#1903); `scripts/check-scratch-git-hygiene.mjs` enforces it.
+- **status:** landed
 
 
 ### L59 — Expose the actual regression runner bindings as controls
@@ -539,8 +539,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The retained88d821 full stopped at the unchanged gate-registration self-test: seven new checks did not name their existing execution controls on a code line.
 - **evidence:** Only imported local runner names and their bound call identifiers changed. All arguments, targets,177 assertion lines and99 cases remain exact; the current99 controls and unchanged159-case gate self-test passed with real network denial. Registration remains the documented control-only visibility floor, not new self-test coverage. Production, Python targets, gate source and thresholds stayed unchanged.
-- **landing:** pending — local fixture/journal checkpoint only; every earlier full failure remains failed. New exact-head full/breadth, CI, formal reviews, protected landing and separate activation remain owed.
-- **status:** pending
+- **landing:** the lane checks bind their runner as `controls`, for example `scripts/check-lane-push.mjs` (4a4158e0c), on mainline through merge e39becaea (#1903); `scripts/check-gate-self-tests-run.mjs` enforces the registration.
+- **status:** landed
 
 
 ### L60 — Reuse the shared Git environment policy in repair fixtures
@@ -548,8 +548,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** The retained4a4158e full stopped at the unchanged walker self-test. Its proximity heuristic classified three duplicated Git-environment-key arrays beside readdirSync as filesystem roots.
 - **evidence:** The fixtures now use the existing scratchGitEnv function instead of duplicating its16-key policy. Final fixture environment values, executable lookup PATH,177 assertions and all39 cases are preserved. Actual39 controls,16 walker self-tests, the regular walker and scratch-hygiene gates and closed environment-equivalence vectors passed under real network denial. No copy walk, floor, threshold, waiver, PENDING entry or idle-empty rule changed.
-- **landing:** pending — local fixture/journal checkpoint only; earlier full failures remain failed. New exact-head full/breadth, CI, formal reviews, protected landing and separate activation remain owed.
-- **status:** pending
+- **landing:** the three lane-repair checks use `scratchGitEnv` from `scripts/lib/scratch-git.mjs` (06c80db78), on mainline through merge e39becaea (#1903); `scripts/check-walker-floors.mjs` runs in preflight.
+- **status:** landed
 
 
 ### L61 — A new self-test that builds a scratch Git repo must use the shared helper
@@ -557,8 +557,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** cloud
 - **incident:** Preflight run 3 on the uncommitted shared regression runner exited 1 at "Scratch-repo self-tests spawn git through one hermetic helper", because the new self-test spawned git directly.
 - **evidence:** preflight3.log ends with "Preflight FAILED at: Scratch-repo self-tests spawn git through one hermetic helper. Fix before pushing." and "exit 1". The self-test now builds its disposable repositories through the shared scratchGit helper, and the runner's own git calls scrub the repository-location variables. Preflight run 4 on that source ended with "Preflight PASSED — everything it runs is green." and "exit 0". Neither the gate nor its pending list changed.
-- **landing:** pending — the shared-runner PR is not merged; its final-head gates, CI with the four Mac slices and aggregate, the Mac qualification and the protected landing are all still owed.
-- **status:** pending
+- **landing:** `scripts/check-local-build-regressions.mjs` builds its scratch repositories through `scratchGit`, on mainline through merge 4506e3730 (#2326); `scripts/check-scratch-git-hygiene.mjs` enforces it.
+- **status:** landed
 
 
 ### L62 — Bind publisher preparation to the original task scope
@@ -566,8 +566,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** #2317 reached review, but initial publisher preparation added executable code, CI wiring and global journals beyond the original code/test scope. Genuine source privacy rejected the preparation before any push.
 - **evidence:** #439 comment 6971551694 records the refusal; #2326 and canonical merge 4506e3730144dfe792714bc570a9191786369084 record the shared regression runner that replaces those per-job additions.
-- **landing:** pending — the shared helper is canonical; separately qualify the future adapter repair and verify ordinary automatic publication, complete current-head CI, protected delivery and a later default cycle.
-- **status:** pending
+- **landing:** `scripts/check-local-build-regressions.mjs` replaces the per-job wiring (4506e3730, #2326). Later automatic brain builds merged with only task files changed: bcaf9e2e6, fe734fc21, f9b8379ed, 167334bb5 and 92bd2511a.
+- **status:** landed
 
 
 ### L63 — Apply landing checks to their actual branch and path scope
@@ -743,4 +743,107 @@ block; a stage run on the wrong tier is a lesson here.
 - **incident:** On macOS, `/var` and the tmp directories are symlinks into `/private`. The regression runner compared TAP failure locations with the unresolved target path, so a failed case on the Mac never matched and the report lost its file:line (#428).
 - **evidence:** [!322](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/322) `scripts/check-local-build-regressions.mjs:418` resolves the target with `realpathSync` (falling back to the plain path if that fails) before it matches the TAP locations.
 - **landing:** rule — any comparison between a path you built and a path a tool reported resolves both with realpath first; a test that passes only on Linux tmp paths is not proof for the Mac. Landed in c50674d2a.
+- **status:** landed
+
+## 2026-12-19 — what landed and what failed
+
+### L82 — Open a signal file non-blocking and check its type on the same descriptor
+- **date:** 2026-12-19
+- **lane:** mac
+- **dept:** engineering
+- **incident:** The build tick read `hand.txt` with a blocking open. A FIFO left at that path made `handFrom` wait forever, so the whole tick hung until it was killed (#452).
+- **evidence:** [!335](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/335) `scripts/mac/build-tick-stages.mjs:626` opens with `O_NONBLOCK`, and `:629` returns "unreadable" (which stops the tick) when `fstatSync(fd).isFile()` is false. Its test `scripts/mac/local-brain/test/descriptor-reads.test.mjs:115` is killed at the 20 s timeout against the old `handFrom` and passes on the fix. The cloud review passed the head with preflight 0 and verify:breadth 0.
+- **landing:** rule for every script that reads a stop, hand or marker file — open it non-blocking, check that it is a regular file on the same descriptor (never `stat` the path and then open it), and treat anything else as a stop signal you cannot read, so the script stops instead of going on. Landed in e81422556.
+- **status:** landed
+
+### L83 — Read the live brain DB through a query_only connection, never `immutable=1`
+- **date:** 2026-12-19
+- **lane:** mac
+- **dept:** engineering
+- **incident:** The brain job table runs in WAL mode. `immutable=1` makes SQLite ignore the WAL, so a reader sees only the rows that were checkpointed. Second ran !345's `gap_watch` on the merge result: with 4 committed rows it saw 1 and reported "no gaps", exit 0. The newest failures are the ones a reader like this misses. Second held !345 (changes requested). The same fix was made on 2026-12-13 for #305 in one reader only.
+- **evidence:** [!345](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/345) (`scripts/second-ops/gap_watch/gap_watch.py:201` on its branch) is held. The pattern that works is `scripts/second-ops/duty_watch.py:21` (`brain_db`): a normal connection with `pragma query_only=1`, whose docstring records that plain `mode=ro` cannot open the DB without `-shm`. Mainline still opens the DB with `immutable=1` at `scripts/second-ops/review_tick/review_tick.py:37` and `scripts/second-ops/brain_busy.sh:6`.
+- **landing:** pending. The fix for !345 belongs on its branch, and the two mainline readers need the same change. Rule now: every reader of a live SQLite DB uses one shared helper (a normal connection plus `query_only`) and a test with a live WAL writer. When one reader is fixed, `git grep` for the same pattern and fix every match in that stream.
+- **status:** pending
+
+### L84 — An offload MR quotes its issue's requested change and acceptance criteria word for word
+- **date:** 2026-12-19
+- **lane:** cloud
+- **dept:** operations
+- **incident:** The unattended review tick held both brand offloads, !352 (#488) and !355 (#493), for the same reason: the MR carried only the builder's own summary and gate report. The reviewer could not check that the diff did what the issue asked and nothing more. Both MRs then waited for a session to review them by hand before they could merge.
+- **evidence:** [!352](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/352) was held at 03:27Z and Second merged it at 03:47Z. [!355](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/355) was held at 11:24Z and Second merged it at 11:30Z. Both hold notes said the same thing: supply the issue text with its acceptance criteria. [!354](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/354) declared its two files and added a test, and Second reviewed it cleanly.
+- **landing:** recorded only — no gate checks this yet. Rule for every offload and build lane: the MR description quotes the issue's "requested change" and "acceptance criteria" sections verbatim, maps each criterion to the file:line or check that meets it, and adds a test or check script for any criterion that can be executed. A claim backed only by the author's own reported run does not count as evidence.
+- **status:** landed
+
+### L85 — Compute every contrast figure in a brand asset, including the non-text pairs, and recompute them all in review
+- **date:** 2026-12-19
+- **lane:** cloud
+- **dept:** brand
+- **incident:** !352 merged with a wrong non-text ratio. Its comment gives border `#DDD8D0` as 1.13:1 on `#F3F1EC`, but the WCAG formula the same comment cites gives 1.26:1 (1.13:1 is `#F3F1EC` against `#FFFFFF`). The unattended review tick caught it. The session review then recomputed only the text pairs and merged.
+- **evidence:** [!352](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/352), merge 8aaf58eef: `docs/brand/one-pager-print.html:31` still says "1.13:1 / 1.42:1". Recomputed here: `#DDD8D0`/`#F3F1EC` 1.256, `#DDD8D0`/`#FFFFFF` 1.418, `#F3F1EC`/`#FFFFFF` 1.129. [!355](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/355) `docs/brand/email-signature.html:34` gives 1.42:1 on white, which is correct.
+- **landing:** pending. `docs/brand/one-pager-print.html:31` needs to read 1.26:1, and brand proposal #478 (a token and AA-contrast gate) is the place to check this mechanically. Rule now: generate contrast figures with a script and paste its output, never type them by hand. A review recomputes every pair listed, including non-text pairs, before its verdict says "matches".
+- **status:** pending
+
+### L86 — A routing constraint applies if any declared path needs it
+- **date:** 2026-12-19
+- **lane:** both
+- **dept:** engineering
+- **incident:** The task router checked whether a task needed the Mac only for the chosen kind. A task whose declared paths mixed a Mac-only kind with an ordinary one could therefore lose the Mac constraint and reach a lane that cannot build it (#424). The same day, `laneOfBranch` returned "other" for every `stream/<n>-<lane>` branch, so the commander could not tell which lane owned a stream (#485).
+- **evidence:** [!350](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/350): `scripts/lib/task-route.mjs:192` finds the Mac-needing kind across `[kind, ...pathKinds]`, and `privacyOnly` uses the same value. `task-route*.test.mjs` passes 12/12, merge 780334de7. [!349](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/349) uses a strict anchored regex that maps `-local-codex` to codex and `-mac`/`-mac-local` to mac, and leaves other suffixes as "other". `commander-core.test.mjs` passes 28/28, merge 9da8d7488.
+- **landing:** rule for every router and classifier — compute a constraint over every input (each declared path, not only the primary kind), so adding a path can only tighten the route. Map names with anchored patterns for the exact forms you know, and leave unknown forms as "other" rather than guessing. Landed in 780334de7 and 9da8d7488.
+- **status:** landed
+
+## 2026-12-21 — what landed and what failed
+
+### L87 — A formatter owns the unit and the absent glyph, and one sweep fixes every call site
+- **date:** 2026-12-21
+- **lane:** both
+- **dept:** engineering
+- **incident:** "Render a missing latency as a dash" landed as six separate one-page MRs in a day ([!391](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/391), [!399](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/399), [!402](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/402), [!403](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/403), [!404](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/404), [!406](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/406)). On the desktop app, `formatLatency` returns a bare number or "–" and each caller appends `ms`, so a missing latency now renders "–ms", not a dash. !406 skipped the helper and inlined its own `> 0` test.
+- **evidence:** `artifacts/signalgrid-desktop/src/lib/latency.ts:17` returns no unit. Callers append one at `artifacts/signalgrid-desktop/src/pages/Handoff.tsx:143`, `pages/Decisions.tsx:103`, `pages/Dashboard.tsx:28` and `:41`, and `components/DesktopLayout.tsx:51`, which still uses its own private copy at `:242`. `artifacts/signalgrid-desktop/src/pages/Integrations.tsx:39` (!406) checks inline. By contrast, the web app's `artifacts/signalgrid-app/src/lib/format.ts:68` (!391) returns `"<n>ms"` or "-", so its callers cannot get this wrong.
+- **landing:** pending. Rule for every display fix: put the unit and the absent glyph inside one exported formatter, test the rendered string (not only the number), and grep for every call site in the same MR. A pattern fixed page by page needs a check that fails on the next unconverted page; #554 is that check for the web app, and the desktop app needs the same.
+- **status:** pending
+
+### L88 — A router asks the same classifier as the gate that will judge the work
+- **date:** 2026-12-21
+- **lane:** mac
+- **dept:** engineering
+- **incident:** The open-issue router offered owner-gated work to cloud workers as `brain:offload`, and the workers' own gate then refused the diff. Each refusal spent a worker run (#462, paths from #426).
+- **evidence:** [!357](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/357): `scripts/route-open-issues.mjs:69` imports `classifyDiff` from `scripts/check-owner-gated-surfaces.mjs:125` (the gate's function, not a copy), and `:73` routes an owner-reserved path to `needs-owner` and a safety-machinery path to `hands`, with no lane. Its self-tests cover both cases using #426's real paths. Merge d2c0efcfd.
+- **landing:** rule for every pre-check (router, admission, triage): import the exact function that the final gate uses, so the two cannot disagree. A pre-check that keeps its own copy of the rule will drift and send lanes work they must refuse. Landed in d2c0efcfd.
+- **status:** landed
+
+### L89 — When a convention changes form, readers accept both forms until the old one is gone
+- **date:** 2026-12-21
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** Re-filed issues began naming their original with a `brain:supersedes-<N>` label instead of a first body line "Supersedes #N". Admission R3 read only the body line, so it could admit work that had already been done under the original number (#597).
+- **evidence:** [!401](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/401): `scripts/mac/local-brain/admission-check.mjs:189` matches only the anchored form `^brain:supersedes-([0-9]+)$`, and `:331` checks `new Set([issue.number, ...body supersedes, ...label supersedes])`, so each number is checked once. `test/admission-check.test.mjs:78` covers a label with no body line, for both GitLab string labels and `{ name }` objects. Merge 95d5a2687.
+- **landing:** rule: when the writer of a convention changes, ship the reader for the new form first. Read both the old and new forms, deduplicate, and drop the old form only once nothing writes it. This extends L86's anchored-pattern rule to migrations. Landed in 95d5a2687.
+- **status:** landed
+
+### L90 — A bad-input loop must include in-domain values that must not allow, and a planned counterexample is run before "ready"
+- **date:** 2026-12-21
+- **lane:** cloud
+- **dept:** product
+- **incident:** !220 (row 17c) was called "ready to merge" at 00:09Z and the call was withdrawn at 01:22Z: the DR-061 counterexample planned on 12-12 had never been run. When it was run (#568), mutation A loosened the composition floor so that `unverified` or `misfit` could allow, and every proof still passed.
+- **evidence:** [!220](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/220) executed-counterexample note at head cb23399a. The mutation, at L422 of the core policy file on that branch, swaps the floor's allow-set test for a whole-domain test. The section 23 loop in `scripts/src/signalgrid-core-proof.ts` L4895 tries only out-of-domain junk (`undefined`, `null`, `"stale"`, `42` …), never the in-domain non-allowing values. Mutation B was caught (40 failures).
+- **landing:** pending on !220. Rule for every decision-path proof: enumerate the in-domain values that must not allow as well as junk input, and a mutation that loosens the floor must fail at least one test. A "ready" verdict on a decision-path MR quotes the executed counterexample. A plan to run one does not count.
+- **status:** pending
+
+### L91 — Take "now" from the clock, never from the largest date in the data
+- **date:** 2026-12-21
+- **lane:** mac
+- **dept:** operations
+- **incident:** `gap_watch` ([!345](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/345)) received changes requested twice. First, its regression test for the WAL reader was defined after the `__main__` block and never ran. Second, it set "now" to the latest `updated_at` across all rows, so one future or invalid date (`2099-01-01`, `2026-19-40`) made every real gap look old and the tool reported "no gaps".
+- **evidence:** cloud review at a0083061: `scripts/second-ops/gap_watch/gap_watch.py:113-116` accepts any `\d{4}-\d{2}-\d{2}`, and `:213-216` takes the max. Three real failures with one 2099 completed row gave `gaps: []`. The self-heal moved `LiveWalReader` above `__main__` (`test_gap_watch.py:153`). A mutation check (putting `immutable=1` back) then made it fail, which proved that the test was live.
+- **landing:** pending on !345. Rule for every watcher or scorecard: the reference time comes from the clock or an explicit argument. An out-of-range or unparsable date is unreadable, not a value. When the reference time is implausible, exit 3 (inconclusive) rather than report "no gaps". In a Python test file, every test class sits above `if __name__ == "__main__"`, and a mutation check shows it runs.
+- **status:** pending
+
+### L92 — Measure brand contrast as rendered: composite opacity, both schemes, base and head
+- **date:** 2026-12-21
+- **lane:** cloud
+- **dept:** brand
+- **incident:** The unattended review tick held [!398](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/398) (#581) because the HELD chip changed colour outside the declared `--appsoft` scope. The cloud review measured the rendered page: at `.85` opacity the old chip was 3.86:1, so the out-of-scope change was what the issue's own AA requirement needed. A hex-on-hex calculation would have missed it.
+- **evidence:** !398 cloud review at 77232a5b. Headless Chromium computed the WCAG 2.x ratio of each rendered text element's colour, multiplied by its ancestors' opacity and composited over its background, through the clickable flow, in both colour schemes. The base had 16 (dark) and 27 (light) pairs below 4.5:1, and the head had none apart from the exempt logotype and a disabled button. The change was at `docs/embedded-host-app-demo.html:59`.
+- **landing:** recorded only — no gate measures rendered contrast yet; brand proposal #478 is where it belongs. Rule for every retone and brand review: compute contrast on the rendered, opacity-composited colours in both schemes, at base and at head, and report both counts. A change outside the declared scope that a stated acceptance criterion requires is disclosed and judged against that criterion, not held for scope alone. This extends L85.
 - **status:** landed

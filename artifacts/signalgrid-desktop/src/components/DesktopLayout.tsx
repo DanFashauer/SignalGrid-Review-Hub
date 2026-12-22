@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { useGetDashboardMetrics, useListLatestSignals } from "@workspace/api-client-react";
 import { LiveRegion } from "@/components/LiveRegion";
+import { formatCount } from "@/lib/count";
 import {
   LayoutDashboard, Activity, Shield, Puzzle, Settings, Bell,
   ChevronRight, Wifi, Database, Clock, AlertTriangle, CheckCircle2,
@@ -47,7 +48,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
         message={[
           alertsKnown ? `${anomalous.length} active ${anomalous.length === 1 ? "alert" : "alerts"}${anomalous[0] ? `; first listed: ${anomalous[0].status} ${anomalous[0].signalType} on ${anomalous[0].deviceId}, received ${new Date(anomalous[0].receivedAt).toLocaleTimeString()}` : ""}.` : "",
           // The status bar's catalog, latency and decision figures poll too.
-          metrics && !metricsError ? `Last hour: ${metrics.activeIntegrations}/${metrics.totalIntegrations} integrations active, ${metrics.totalDecisions.toLocaleString()} decisions, ${(metrics.allowRate * 100).toFixed(1)}% allow, ${Math.round(metrics.avgLatencyMs)}ms average latency.` : "",
+          metrics && !metricsError ? `Last hour: ${metrics.activeIntegrations}/${metrics.totalIntegrations} integrations active, ${formatCount(metrics.totalDecisions)} decisions, ${formatRate(metrics.allowRate)}% allow, ${formatLatency(metrics.avgLatencyMs)}ms average latency.` : "",
         ].filter(Boolean).join(" ")}
         alert={[
           feedUnreachable ? "Signal feed unreachable — alert state unknown." : "",
@@ -219,10 +220,25 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
         </div>
         {metrics && (
           <span className="text-xs font-mono text-muted-foreground/60">
-            {metrics.totalDecisions.toLocaleString()} decisions · {(metrics.allowRate * 100).toFixed(1)}% allow
+            {formatCount(metrics.totalDecisions)} decisions · {formatRate(metrics.allowRate)}% allow
           </span>
         )}
       </div>
     </div>
   );
+}
+
+// LESSONS L71 (#490): every page renders inside this shell, so a metrics
+// response missing a figure must render the absent-value dash, not throw or
+// print "NaN". Counts go through formatCount; the rate and latency below are
+// shown only when they are finite numbers.
+const ABSENT = "\u2013";
+function finite(n: unknown): n is number {
+  return typeof n === "number" && Number.isFinite(n);
+}
+function formatRate(rate: unknown): string {
+  return finite(rate) ? (rate * 100).toFixed(1) : ABSENT;
+}
+function formatLatency(ms: unknown): string {
+  return finite(ms) ? String(Math.round(ms)) : ABSENT;
 }

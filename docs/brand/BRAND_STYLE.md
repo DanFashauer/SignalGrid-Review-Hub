@@ -30,12 +30,13 @@ Source of truth: `artifacts/signalgrid-web/src/index.css` and
 | Muted Teal 500 (`--primary`) | `#4F8C87` | Primary actions, brand accent |
 | Muted Teal 400 (`--accent`) | `#6FA7A1` | Highlights |
 
-Decision states — only for allow / step-up / deny communication:
+Decision states — only for allow / step-up / restrict / deny communication:
 
 | State | Hex | Record |
 | --- | --- | --- |
 | Allow (`--decision-allow`) | `#639779` | DR-006 |
 | Step-up / review (`--decision-review`) | `#B08B57` | matches DesignSystem.swift |
+| Restrict (`--decision-deny`) | `#C67070` | uses the deny tone; the label and the mark distinguish it (`artifacts/signalgrid-web/src/index.css:147-148`, `native/ios/EnterpriseShell/Services/DesignSystem.swift:124`) |
 | Deny (`--decision-deny`) | `#C67070` | DR-005 |
 
 WCAG AA is the floor for decision-state colours (DR-005); colour is never the only signal. Check changes
@@ -79,4 +80,8 @@ on `#F3F1EC` (up from 3.42:1 for the dark teal `#4F8C87` it replaced); the dark 
 
 - Commit assets with what made them (the SVG/HTML source, or the script and prompt for a generated image).
 - Square icon: [`icon.svg`](icon.svg) is the favicon, app-icon and avatar source (the grid-node mark on Warm Charcoal 950).
+- Print one-pager: [`one-pager-print.html`](one-pager-print.html) is the light-ground template for a one-page
+  A4 or Letter handout (light tokens only, placeholder slots, a cited-sources footer; its contrast pairs are listed at the top).
+- Email signature: [`email-signature.html`](email-signature.html) is the light-ground signature block to paste into Gmail (table layout, inline styles, no images, the DR-070 line only, a plain-text variant; its contrast pairs are listed at the top).
+- Decision states: [`decision-states.svg`](decision-states.svg) is the reference sheet for the four verdicts (Allow, Step-Up, Restrict, Deny) on the dark and the light card, each with its word label and its own mark (check, up-arrow, half-filled ring, cross), so restrict and deny differ in shape as well as in label (its contrast pairs are listed at the top).
 - No logos, marks or likenesses of other companies beyond factual integration references.

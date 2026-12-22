@@ -1,6 +1,8 @@
 """python3 test_preflight_watch.py — when the watch runs, and which step it names."""
-import sys, unittest
+import json, sys, tempfile, unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import preflight_watch as pw
 
@@ -55,11 +57,24 @@ class Decide(unittest.TestCase):
         self.assertFalse(pw.decide({'sha': 'b', 'ok': False, 'epoch': 100}, 'a', 100 + pw.RED_GAP - 1))
         self.assertTrue(pw.decide({'sha': 'b', 'ok': False, 'epoch': 100}, 'a', 100 + pw.RED_GAP))
         self.assertFalse(pw.decide({'sha': 'b', 'ok': True, 'epoch': 100}, 'a', 100 + pw.RED_GAP))  # green keeps MIN_GAP
-        self.assertFalse(pw.decide({'sha': 'a', 'ok': False, 'epoch': 100}, 'a', 100 + pw.RED_GAP))  # same head: a day
+        self.assertFalse(pw.decide({'sha': 'a', 'ok': False, 'epoch': 100}, 'a', 100 + pw.RED_GAP))  # same head: never
 
-    def test_same_head_waits_a_day(self):
-        self.assertFalse(pw.decide({'sha': 'a', 'epoch': 100}, 'a', 100 + pw.RERUN_AFTER - 1))
-        self.assertTrue(pw.decide({'sha': 'a', 'epoch': 100}, 'a', 100 + pw.RERUN_AFTER))
+    def test_same_head_is_never_rerun_on_a_timer(self):
+        self.assertFalse(pw.decide({'sha': 'a', 'ok': True, 'epoch': 100}, 'a', 100 + 7 * 86400))
+
+
+class HostFlake(unittest.TestCase):
+    OUT = '\n▶ s … FAILED\nspawnSync git ETIMEDOUT\n'
+
+    def flaked(self, out, rerun_exit):
+        with patch.object(pw, 'step_cmd', return_value=['x']), patch.object(pw, 'log'), \
+             patch.object(pw.subprocess, 'run', return_value=SimpleNamespace(returncode=rerun_exit)):
+            return pw.host_flake(out, 's', Path('.'))
+
+    def test_only_a_host_timeout_that_passes_its_rerun(self):
+        self.assertTrue(self.flaked(self.OUT, 0))
+        self.assertFalse(self.flaked(self.OUT, 1))
+        self.assertFalse(self.flaked('\n▶ s … FAILED\nassertion\n', 0))
 
 
 class Report(unittest.TestCase):
@@ -116,6 +131,64 @@ class Report(unittest.TestCase):
     def test_first_ever_run_red_reports(self):
         pw.report(None, self.cur(False, 's'))
         self.assertIn(('POST', '/issues'), self.calls)
+
+
+class Continuity(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        self.calls = []
+        fake_git = lambda *a, **k: SimpleNamespace(returncode=0, stdout='fixture-head\n', stderr='')
+        fake_subprocess = SimpleNamespace(run=lambda *a, **k: SimpleNamespace(returncode=0, stdout='', stderr=''))
+        isolated = patch.multiple(
+            pw, HOME=root, STATUS=root / 'status.json', LOGF=root / 'watch.log',
+            PAUSE=root / 'PAUSE', TREE=root / 'tree', BUSY=root / 'busy.json',
+            git=fake_git, subprocess=fake_subprocess, api=self.api,
+            decide=lambda *a: True, brain_idle=lambda: True,
+        )
+        isolated.start()
+        self.addCleanup(isolated.stop)
+        # The installed watcher has extra admission guards around the same main().
+        for name in ('brain_task_unclaimed', 'ci_waiting'):
+            if hasattr(pw, name):
+                guard = patch.object(pw, name, return_value=False)
+                guard.start()
+                self.addCleanup(guard.stop)
+
+    def api(self, method, path, data=None):
+        self.calls.append((method, path.split('?')[0], data))
+        return [{'iid': 141, 'title': pw.TITLE}] if method == 'GET' else {'iid': 141}
+
+    def run_verdict(self, code):
+        self.calls.clear()
+        with patch.object(pw, 'run_preflight', return_value=(code, '▶ s … FAILED' if code == 1 else '', 1)):
+            pw.main()
+        return json.loads(pw.STATUS.read_text())
+
+    def test_red_survives_inconclusive_runs_until_green_closes_incident(self):
+        self.assertIs(self.run_verdict(1)['ok'], False)
+        self.assertTrue(any(method == 'POST' and path == '/issues/141/notes'
+                            for method, path, _ in self.calls))
+        for code in (3, 124):
+            with self.subTest(code=code):
+                status = self.run_verdict(code)
+                self.assertIsNone(status['ok'])
+                self.assertEqual(status['exit'], code)
+                self.assertIs(status['last']['ok'], False)
+                self.assertEqual(status['last']['failed_step'], 's')
+                self.assertEqual(self.calls, [])
+        self.assertIs(self.run_verdict(1)['ok'], False)
+        self.assertEqual(self.calls, [])
+        self.assertIsNone(self.run_verdict(3)['ok'])
+        self.assertEqual(self.calls, [])
+        self.assertIs(self.run_verdict(0)['ok'], True)
+        self.assertIn(('PUT', '/issues/141', {'state_event': 'close'}), self.calls)
+
+    def test_green_without_remembered_verdict_closes_open_incident(self):
+        pw.STATUS.write_text(json.dumps({'sha': 'fixture-head', 'ok': None}))
+        self.assertIs(self.run_verdict(0)['ok'], True)
+        self.assertIn(('PUT', '/issues/141', {'state_event': 'close'}), self.calls)
 
 
 if __name__ == '__main__':

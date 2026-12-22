@@ -33,7 +33,7 @@ export default function SignalsPage() {
   return (
     <div className="p-6 space-y-4">
       <LiveRegion
-        message={data ? `${TYPES.find((t) => t.value === typeFilter)?.label ?? "ALL"} filter: ${data.signals.length} signals, ${data.signals.filter((s) => s.status === "critical").length} critical${newest ? `; newest: ${newest.status} ${newest.signalType} on ${newest.deviceId}, received ${new Date(newest.receivedAt).toLocaleTimeString()}` : ""}.` : ""}
+        message={data ? `${TYPES.find((t) => t.value === typeFilter)?.label ?? "ALL"} filter: ${data.signals.length} signals, ${data.signals.filter((s) => s.status === "critical").length} critical${newest ? `; newest: ${newest.status} ${newest.signalType} on ${newest.deviceId}, received ${formatClockTime(newest.receivedAt)}` : ""}.` : ""}
         alert={isError && !shellFeed.isError ? `${TYPES.find((t) => t.value === typeFilter)?.label ?? "ALL"} signals could not be refreshed — this list may be stale.` : ""}
       />
       <div>
@@ -50,6 +50,7 @@ export default function SignalsPage() {
           <button
             key={t.label}
             onClick={() => setTypeFilter(t.value)}
+            aria-pressed={typeFilter === t.value}
             className={`px-2.5 py-1 text-xs font-mono rounded border transition-colors ${
               typeFilter === t.value
                 ? "bg-primary text-primary-foreground border-primary"

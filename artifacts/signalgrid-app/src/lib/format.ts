@@ -64,3 +64,8 @@ export function formatCount(n: unknown): string {
   if (typeof n !== "number" || !Number.isFinite(n)) return "-";
   return n.toLocaleString();
 }
+
+export function formatLatency(ms: unknown): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return "-";
+  return `${Math.round(ms)}ms`;
+}

@@ -29,7 +29,7 @@
 // --publish uses ordinary Git hooks/network and the account's existing SSH key. GitLab is the forge: one
 // push publishes the branch and opens its merge request, and the request is read back from Git refs.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { accessSync, copyFileSync, existsSync, symlinkSync, linkSync, mkdtempSync, readFileSync, readSync, rmSync, writeFileSync, chmodSync, fchmodSync, mkdirSync, lstatSync, readdirSync, openSync, closeSync, fstatSync, fsyncSync, constants, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir, userInfo } from "node:os";
@@ -199,12 +199,16 @@ function gitOk(dir, args, env) {
   return r.out;
 }
 
+// The running brain shares this DB. Publication preparation is once-only, so without a busy
+// wait a momentary lock becomes a permanent failure (#277, "database is locked").
+const READ_DB = { readOnly: true, timeout: 5000 };
+
 async function readJob(db, id) {
   if (!existsSync(db)) refuse(`brain DB not found: ${db}`);
   const sql = "SELECT * FROM autonomy_jobs WHERE id = ?";
   if (isBuiltin("node:sqlite")) {
     const { DatabaseSync } = await import("node:sqlite");
-    const d = new DatabaseSync(db, { readOnly: true });
+    const d = new DatabaseSync(db, READ_DB);
     try { return d.prepare(sql).get(id) ?? null; } finally { d.close(); }
   }
   // ponytail: CLI fallback only for a Node without node:sqlite; id is already [A-Za-z0-9_-].
@@ -228,7 +232,7 @@ async function reviewRows(db) {
   const sql = "SELECT id, created_at, updated_at, cancel_requested, worktree FROM autonomy_jobs WHERE kind = 'build' AND status = 'review' AND repo = 'SignalGrid-Review-Hub' AND worktree IS NOT NULL ORDER BY updated_at, id";
   if (isBuiltin("node:sqlite")) {
     const { DatabaseSync } = await import("node:sqlite");
-    const d = new DatabaseSync(db, { readOnly: true });
+    const d = new DatabaseSync(db, READ_DB);
     try { return d.prepare(sql).all(); } finally { d.close(); }
   }
   const r = spawnSync("/usr/bin/sqlite3", ["-readonly", "-json", `file:${db}?mode=ro`, sql], { encoding: "utf8" });
@@ -684,7 +688,8 @@ function selected(ref) {
   const shape=fileShape;
   try {
     const s=fstatSync(fd),exact=Number.isSafeInteger(ref.bytes)&&ref.bytes===s.size;
-    const sizeOK=s.size<=100*1024*1024||((s.mode&0o111)!==0&&exact&&s.size<=256*1024*1024);
+    // 512 MiB matches the runtime's bound (signalgrid_contained_publication.py); Codex 0.179.0 is 285 MiB.
+    const sizeOK=s.size<=100*1024*1024||((s.mode&0o111)!==0&&exact&&s.size<=512*1024*1024);
     need(s.isFile()&&s.nlink===1&&s.uid===ref.uid&&(s.mode&0o777)===ref.mode&&!(s.mode&0o022)&&
          sizeOK&&(ref.bytes===undefined||exact),'Selected contained source custody differs');
     const hash=createHash('sha256'),buffer=Buffer.alloc(1024*1024);let total=0,n;
@@ -700,7 +705,9 @@ function selected(ref) {
 function referenced(ref,path,mode) {
   need(ref?.path===path&&ref.mode===mode&&ref.uid===process.getuid()&&hex(ref.sha256),'Bound private review reference required');
   const actual=file(path,{mode});need(actual.sha256===ref.sha256,'Private review bytes changed');
-  for (const [key,value] of [['bytes',actual.stat.size],['dev',actual.stat.dev],['ino',actual.stat.ino]])
+  // A restart renumbers st_dev; a SAVED reference keeps its inode, size and hash. The device must only be a number.
+  need(Number.isSafeInteger(ref.dev)&&ref.dev>=0,'Private review identity changed');
+  for (const [key,value] of [['bytes',actual.stat.size],['ino',actual.stat.ino]])
     need(ref[key]===value,'Private review identity changed');
   return actual.raw;
 }
@@ -719,10 +726,12 @@ function approvedRuntimeCopy(pin,actual) {
 }
 // The Claude stand-in runs only as a recorded substitute for the Codex reviewer. Its executable is the owner's own
 // installed Claude Code version file; like the Codex CLI it is never run here, only identified.
+// Claude Code up to 2.1.350 installs versions/<x.y.z>; later versions install an app bundle under versions/bundles/.
+const STAND_IN_VERSION_PATH=/^(?:\d+\.\d+\.\d+|bundles\/\d+\.\d+\.\d+@[0-9a-f]{12}\.[0-9a-f]{8}\/claude\.app\/Contents\/MacOS\/claude)$/;
 function standInExecutable(path,home) {
   try {
     const real=realpathSync(path),st=lstatSync(real),root=join(home,'.local','share','claude','versions')+sep;
-    return real.startsWith(root)&&/^\d+\.\d+\.\d+$/.test(real.slice(root.length))&&st.isFile()&&st.uid===process.getuid()&&
+    return real.startsWith(root)&&STAND_IN_VERSION_PATH.test(real.slice(root.length))&&st.isFile()&&st.uid===process.getuid()&&
       st.nlink===1&&(st.mode&0o022)===0;
   } catch { return false; }
 }
@@ -759,7 +768,7 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
   const host=profile.host,hostPath=join(home,'Library/Caches/signalgrid/host-verification.lock');
   need(host?.path===hostPath,'Canonical host path differs');
   const hs=file(hostPath,{mode:0o644}).stat;
-  need(host.dev===hs.dev&&host.ino===hs.ino&&host.uid===hs.uid&&host.nlink===1&&host.mode===0o644,'Canonical host identity differs');
+  need(Number.isSafeInteger(host.dev)&&host.dev>=0&&host.ino===hs.ino&&host.uid===hs.uid&&host.nlink===1&&host.mode===0o644,'Canonical host identity differs');
   need(Array.isArray(profile.source_refs)&&profile.source_refs.length<=MAX_CONTROLLER_SOURCES,'Selected contained runtime sources required');
   const names=new Set();
   for(const ref of profile.source_refs){need(!names.has(ref.path),'Repeated controller source');selected(ref);names.add(ref.path);}
@@ -767,7 +776,9 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
                  'signalgrid_publication_review.py','signalgrid_agent_runtime.py','signalgrid_brain.py'].map(n=>join(base,n))])
     need(names.has(p),'Incomplete controller/runtime/publisher source selection');
   const pinned=profile.source_refs.find(r=>r.path===profile.publisher_ref?.path);
-  need(equal(profile.publisher_ref,publisherRef)||(approvedRuntimeCopy(profile.publisher_ref,publisherRef)&&pinned!==undefined&&equal(pinned,profile.publisher_ref)),
+  // A saved device number changes at every restart: it must be a non-negative integer, and only its value is ignored.
+  const samePublisher=(saved,live)=>Number.isSafeInteger(saved?.dev)&&saved.dev>=0&&live&&typeof live==='object'&&equal({...saved,dev:0},{...live,dev:0});
+  need(samePublisher(profile.publisher_ref,publisherRef)||(approvedRuntimeCopy(profile.publisher_ref,publisherRef)&&pinned!==undefined&&equal(pinned,profile.publisher_ref)),
        'Current publisher is not selected');selected(publisherRef);
   const path=join(profile.clearances_root,job+'.json'),clearance=json(path,0o400),packet=clearance.value;
   need(packet.format==='signalgrid-contained-publication-clearance/v1'&&packet.execution_mode===MODE&&
@@ -812,7 +823,8 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
          terminal.child_wait_closed===true&&terminal.timed_out===false&&terminal.error_type===null&&
          terminal.stdout_sha256===stdout.sha256&&terminal.stderr_sha256===stderr.sha256&&
          invocation.once_only===true&&invocation.stdin_sha256===stdin.sha256&&(system!=='codex'||admission.prompt_sha256===stdin.sha256)&&
-         equal(invocation.inherited_host,{device:host.dev,inode:host.ino}), 'Actual Native execution is incomplete or changed');
+         equal(Object.keys(invocation.inherited_host??{}).sort(),['device','inode'])&&Number.isSafeInteger(invocation.inherited_host.device)&&invocation.inherited_host.device>=0&&
+         invocation.inherited_host.inode===hs.ino, 'Actual Native execution is incomplete or changed');
     const argv=invocation.argv;let data;
     if(system==='codex'){
     need(Array.isArray(argv)&&argv.every(x=>typeof x==='string')&&realpathSync(argv[0])===realpathSync(profile.cli)&&argv[1]==='exec','Selected Native executable differs');
@@ -1465,6 +1477,15 @@ function privateToolRef(f) {
 checkCase('the actual pinned Node executable qualifies without a whole-binary buffer',f=>{
   selectTool(f,privateToolRef(f));assert.deepEqual(f.read().value.request,f.request);
 });
+function sparseToolRef(f,bytes) {  // a sparse file: the size and custody are real, the disk cost is not
+  const path=resolve(dirname(f.profile.profile_path),'..','..','..','sparse-tool-'+bytes);
+  fs.writeFileSync(path,'',{flag:'wx',mode:0o700});fs.truncateSync(path,bytes);fs.chmodSync(path,0o500);
+  return actualToolRef(path);
+}
+checkCase('an exact-size executable between 256 and 512 MiB (the installed Codex client is 285 MiB) qualifies',f=>{
+  selectTool(f,sparseToolRef(f,300*1024*1024));assert.deepEqual(f.read().value.request,f.request);
+});
+refusedCase('an executable over 512 MiB is refused',f=>selectTool(f,sparseToolRef(f,512*1024*1024+1)),/^Selected contained source custody differs$/);
 refusedCase('a selected executable with the wrong exact size is refused',f=>{
   const ref=privateToolRef(f);selectTool(f,ref);assert.deepEqual(f.read().value.request,f.request);
   f.profile.source_refs.pop();selectTool(f,{...ref,bytes:ref.bytes-1});
@@ -1530,6 +1551,17 @@ refusedCase('a stand-in run with tools enabled is refused',f=>{
 refusedCase('a stand-in executable outside the installed version directory is refused',f=>{
   const other=f.write(join(f.home,'claude'),'elsewhere',0o500);f.invocations.source_review.argv[0]=other.path;reinvoke(f,'source_review');
 },/^Selected stand-in executable differs$/,'claude');
+const standInAt=(f,...parts)=>{const at=join(f.home,'.local','share','claude','versions',...parts);fs.mkdirSync(dirname(at),{recursive:true,mode:0o700});const exe=f.write(at,'synthetic stand-in CLI; never executed',0o500);
+  for(const kind of ['source_review','artifact_review']){f.invocations[kind].argv[0]=exe.path;reinvoke(f,kind);}};
+const BUNDLE='9.9.9@0123456789ab.cdef0123';
+checkCase('a stand-in executable in the app-bundle layout (Claude Code 2.1.351 and later) is accepted',f=>{
+  standInAt(f,'bundles',BUNDLE,'claude.app','Contents','MacOS','claude');assert.deepEqual(f.read().value.request,f.request);},'claude');
+for(const [label,parts] of [['a wrong file name',['bundles',BUNDLE,'claude.app','Contents','MacOS','claude-helper']],
+    ['a wrong bundle folder name',['bundles','9.9.9','claude.app','Contents','MacOS','claude']],
+    ['a wrong top folder',['bundle',BUNDLE,'claude.app','Contents','MacOS','claude']],
+    ['an extra path part',['bundles',BUNDLE,'claude.app','Contents','MacOS','claude','claude']],
+    ['a version file in a subfolder',['other','9.9.8']]])
+  refusedCase(`a stand-in executable with ${label} is refused`,f=>standInAt(f,...parts),/^Selected stand-in executable differs$/,'claude');
 refusedCase('a stand-in system prompt that is not the admitted framing is refused',f=>{
   const argv=f.invocations.source_review.argv;argv[argv.indexOf('--system-prompt')+1]='Other instructions'+WRAPPER.trimEnd();reinvoke(f,'source_review');
 },/^Stand-in input framing differs$/,'claude');
@@ -1638,6 +1670,39 @@ checkCase('a runtime copy whose pinned publisher differs from the checked source
   f.profile.publisher_ref={...copy,path:pinPath,dev:real.dev,ino:real.ino};f.profile.source_refs.push(real);
   f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();f.options.publisherRef=copy;
   assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Current publisher is not selected$/);return true;});});
+checkCase('a controller host recorded before a restart (only st_dev differs) is still accepted',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  f.profile.host={...f.profile.host,dev:f.profile.host.dev+4};f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();
+  assert.deepEqual(f.read().value.request,f.request);});
+checkCase('a controller host whose inode differs, or whose device is not a number, is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  const original=f.profile.host;
+  for(const host of [{...original,ino:original.ino+1},{...original,dev:String(original.dev)},{...original,dev:null},{...original,dev:-1}]){
+    f.profile.host=host;f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();
+    assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Canonical host identity differs$/);return true;});}});
+checkCase('a saved clearance reference recorded before a restart (only st_dev differs) is accepted; a different inode or a malformed device is refused',f=>{
+  assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
+  const path=join(f.attempt,'outcome.json'),outcome=JSON.parse(fs.readFileSync(path,'utf8')),ref=outcome.clearance_ref;
+  const put=(clearance_ref)=>{fs.chmodSync(path,0o600);f.write(path,{...outcome,clearance_ref},0o600);};
+  put({...ref,dev:ref.dev+4});assert.deepEqual(f.read().value.request,f.request);
+  for(const bad of [{...ref,ino:ref.ino+1},{...ref,dev:String(ref.dev)},{...ref,dev:-1},(({dev,...rest})=>rest)(ref)]){
+    put(bad);assert.throws(()=>f.read(),e=>{assert.match(String(e.message),/^Private review identity changed$/);return true;});}});
+const savedOutcome=(f,change)=>{const p=join(f.attempt,'outcome.json'),o=JSON.parse(fs.readFileSync(p,'utf8'));f.write(p,{...o,clearance_ref:{...o.clearance_ref,...change(o.clearance_ref)}},0o600);};
+const savedEvidence=(f,change)=>{const e=f.packet.content.source_review;e.evidence_ref={...e.evidence_ref,...change(e.evidence_ref)};f.save();};
+const savedHost=(f,change)=>{const v=f.invocations.source_review;f.write(join(f.attempt,'source_review','native','execution','invocation.json'),{...v,inherited_host:{...v.inherited_host,...change({dev:v.inherited_host.device,ino:v.inherited_host.inode})}},0o600);};
+for(const [label,mutate,dev,ino,expected] of [['clearance reference',savedOutcome,'dev','ino',/^Private review identity changed$/],['evidence reference',savedEvidence,'dev','ino',/^Private review identity changed$/],['inherited host',savedHost,'device','inode',/^Actual Native execution is incomplete or changed$/]]){
+  checkCase(`a saved ${label} from before a restart (only st_dev differs) is still accepted`,f=>{mutate(f,r=>({[dev]:r.dev+4}));assert.deepEqual(f.read().value.request,f.request);});
+  refusedCase(`a saved ${label} with a different inode is refused`,f=>mutate(f,r=>({[dev]:r.dev+4,[ino]:r.ino+1})),expected);
+  for(const bad of ['16777230',null,-1])refusedCase(`a saved ${label} whose device is ${JSON.stringify(bad)} is refused`,f=>mutate(f,()=>({[dev]:bad})),expected);
+}
+const rawHost=(f,inherited_host)=>f.write(join(f.attempt,'source_review','native','execution','invocation.json'),{...f.invocations.source_review,inherited_host},0o600);
+refusedCase('a saved inherited host without a device is refused',f=>rawHost(f,{inode:f.invocations.source_review.inherited_host.inode}),/^Actual Native execution is incomplete or changed$/);
+refusedCase('a saved inherited host with an extra key is refused',f=>rawHost(f,{...f.invocations.source_review.inherited_host,path:'/x'}),/^Actual Native execution is incomplete or changed$/);
+checkCase('the selected publisher read after a restart (only st_dev differs) is still the selected publisher',f=>{
+  f.options.publisherRef={...f.options.publisherRef,dev:f.options.publisherRef.dev+4};assert.deepEqual(f.read().value.request,f.request);});
+refusedCase('a publisher with a different inode is not the selected publisher',f=>{f.options.publisherRef={...f.options.publisherRef,ino:f.options.publisherRef.ino+1};},/^Current publisher is not selected$/);
+for(const bad of ['16777230',null,-1])refusedCase(`a selected publisher whose saved device is ${JSON.stringify(bad)} is refused`,f=>{
+  f.profile.publisher_ref={...f.profile.publisher_ref,dev:bad};f.packet.profile_ref=f.write(f.profile.profile_path,f.profile);f.save();},/^Current publisher is not selected$/);
 checkCase('a reader failure that names a path is never named in the withheld reason',f=>{
   assert.deepEqual(f.read().value.request,f.request,'the unmutated fixture must be accepted first');
   fs.unlinkSync(join(f.attempt,'outcome.json'));let err;try{f.read();}catch(e){err=e;}
@@ -1771,6 +1836,21 @@ async function selfTest() {
   };
   try {
     await selfTestContainedReader(check);
+    if (isBuiltin("node:sqlite")) {
+      const { DatabaseSync } = await import("node:sqlite");
+      const busyDb = join(root, "busy.sqlite3");
+      const seed = new DatabaseSync(busyDb);
+      seed.exec("CREATE TABLE autonomy_jobs (id TEXT, created_at TEXT, updated_at TEXT, cancel_requested INT, worktree TEXT, kind TEXT, status TEXT, repo TEXT); INSERT INTO autonomy_jobs (id) VALUES ('held')");
+      seed.close();
+      const hold = 'const { DatabaseSync } = require("node:sqlite"); const d = new DatabaseSync(process.argv[1]); d.exec("BEGIN EXCLUSIVE"); process.stdout.write("locked"); setTimeout(() => d.close(), 800);';
+      for (const [name, read] of [["job", () => readJob(busyDb, "held")], ["review list", () => reviewRows(busyDb)]]) {
+        const holder = spawn(process.execPath, ["-e", hold, busyDb], { stdio: ["ignore", "pipe", "inherit"] });
+        const gone = new Promise((ok) => holder.once("exit", ok));
+        await new Promise((ok, no) => { holder.stdout.once("data", ok); holder.once("error", no); holder.once("exit", no); });
+        check(`(busy) ${name} read waits out a brief exclusive lock`, await read().then(() => true, () => false));
+        await gone;
+      }
+    }
     // Portable boundary fixture only: it runs a separate synthetic executable,
     // with the real export/argv/config transport. Upstream compatibility has its
     // own actual pinned-binary qualification; this never claims that proof.

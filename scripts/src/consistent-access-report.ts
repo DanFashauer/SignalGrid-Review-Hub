@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { GraphManagedDeviceRaw, GraphUserRaw } from "@workspace/integrations/graph";
-import type { AccessSubject } from "@workspace/posture-composition";
+import type { AccessSubject, AccessComparisonRow } from "@workspace/posture-composition";
 
 interface EstateSubject {
   name: string;
@@ -24,7 +24,7 @@ interface EstateSubject {
   signIn: unknown;
   iseSession: unknown;
 }
-interface Estate {
+export interface Estate {
   nowIso: string;
   caMaxAgeMs: number;
   nacStaleAfterMs: number;
@@ -38,14 +38,18 @@ interface Estate {
 // a column break, and the row splits (CodeQL js/incomplete-sanitization, #407).
 export const markdownTableCell = (v: string): string => v.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 
-async function main(): Promise<void> {
+const here = dirname(fileURLToPath(import.meta.url));
+export const REPORT_PATH = resolve(here, "../../artifacts/consistent-access/report.md");
+export const loadEstate = (): Estate => JSON.parse(readFileSync(resolve(here, "../fixtures/consistent-access/estate.json"), "utf8")) as Estate;
+
+// Builds the report in memory (no write) so the proof can compare it with the committed file.
+// `estate` is injectable only so a proof can plant a loosening and watch the comparison catch it.
+export async function buildReport(estate: Estate = loadEstate()): Promise<{ markdown: string; rows: (AccessComparisonRow & { name: string })[] }> {
   const { GraphPostureConnector, createMockGraphTransport, normalizeSignInConditionalAccess, evaluateConditionalAccess } =
     await import("@workspace/integrations/graph");
   const { normalizeIseSession, normalizeNetwork, evaluateNetwork } = await import("@workspace/integrations/network-nac");
   const { compareAccess } = await import("@workspace/posture-composition");
 
-  const here = dirname(fileURLToPath(import.meta.url));
-  const estate = JSON.parse(readFileSync(resolve(here, "../fixtures/consistent-access/estate.json"), "utf8")) as Estate;
   const nowMs = Date.parse(estate.nowIso);
   if (!Number.isFinite(nowMs)) throw new Error("estate.nowIso is not a timestamp");
 
@@ -100,9 +104,13 @@ async function main(): Promise<void> {
     ...estate.subjects.map((s) => `- **${s.name}**: ${s.why}`),
     "",
   ];
-  const outPath = resolve(here, "../../artifacts/consistent-access/report.md");
-  mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, lines.join("\n"));
+  return { markdown: lines.join("\n"), rows: rows.map((r) => ({ ...r, name: nameOf.get(`${r.deviceId}/${r.userId}`)?.name ?? "?" })) };
+}
+
+async function main(): Promise<void> {
+  const { markdown, rows } = await buildReport();
+  mkdirSync(dirname(REPORT_PATH), { recursive: true });
+  writeFileSync(REPORT_PATH, markdown);
   console.log(`wrote artifacts/consistent-access/report.md (${rows.length} rows)`);
 }
 

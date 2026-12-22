@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { OutcomeBadge } from "@/components/StatusBadge";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatLatency } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { getDecisionV1, getEvidenceV1 } from "@/lib/v1";
 import { routeOwnersFor } from "@/lib/route-owner";
@@ -43,7 +43,7 @@ export function DecisionDetail() {
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight font-mono truncate">{d.id}</h1>
           <p className="text-muted-foreground mt-1 font-mono text-sm">
-            {formatDate(d.createdAt)} • {Math.round(d.latencyMs)}ms LATENCY • {d.tenantId}
+            {formatDate(d.createdAt)} • {formatLatency(d.latencyMs)} LATENCY • {d.tenantId}
             <AssuranceBadge />
           </p>
         </div>

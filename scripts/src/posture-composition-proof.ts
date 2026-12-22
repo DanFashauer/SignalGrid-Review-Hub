@@ -529,6 +529,32 @@ check("consistency: same input twice → identical rows",
 check("consistency: a CA 'unknown' status is no_answer and SignalGrid never allow beside clean Intune + NAC",
   (() => { const r = compareAccess([subj("d9", "u9", okDev, { signal: caSig("unknown"), verdict: { recommendedAction: "step_up", reasonCode: "CA_UNKNOWN" } }, nacOk)])[0]; return r.ca === "no_answer" && r.disagree && r.signalgrid !== "allow"; })());
 
+// ── consistent-access report gate (#262): the committed report must be what the code makes ──
+const { buildReport, loadEstate, REPORT_PATH } = await import("./consistent-access-report.js");
+const built = await buildReport();
+const committed = readFileSync(REPORT_PATH, "utf8");
+check("report: the committed artifacts/consistent-access/report.md equals the regenerated one (regenerate with report:consistent-access)",
+  built.markdown === committed);
+check("report: an edited committed row no longer matches the regenerated report",
+  built.markdown !== committed.replace("| step_up |", "| allow |"));
+// Planted disagreements are declared here, not derived from the rows under test.
+const plantedDisagree = ["intune-ok-nac-quarantined", "ca-success-noncompliant-device", "nac-ok-ca-failure", "malformed-ca", "missing-nac"];
+type ReportRow = (typeof built.rows)[number];
+// A disagreement is flagged iff the three columns differ; a missing answer is never allow.
+const reportFaults = (rows: ReportRow[]): string[] => rows.flatMap((r) => [
+  ...(r.disagree === !(r.intune === r.ca && r.ca === r.nac) ? [] : [`${r.name}: disagree flag contradicts its columns`]),
+  ...([r.intune, r.ca, r.nac].includes("no_answer") && r.signalgrid === "allow" ? [`${r.name}: no_answer composed to allow`] : []),
+  ...(plantedDisagree.includes(r.name) && !r.disagree ? [`${r.name}: planted disagreement not flagged`] : []),
+]);
+check("report: every planted disagreement is flagged and no no_answer reaches allow",
+  reportFaults(built.rows).length === 0 && plantedDisagree.every((n) => built.rows.some((r) => r.name === n)));
+check("report self-test: an unflagged disagreement is caught",
+  reportFaults(built.rows.map((r) => (r.name === "nac-ok-ca-failure" ? { ...r, disagree: false } : r))).length > 0);
+check("report self-test: no_answer counted as allow is caught",
+  reportFaults(built.rows.map((r) => (r.name === "malformed-ca" ? { ...r, signalgrid: "allow" as const } : r))).length > 0);
+check("report self-test: a stale NAC read as fresh changes the report, so the committed-file check would fail",
+  (await buildReport({ ...loadEstate(), nacStaleAfterMs: 1e12 })).markdown !== committed);
+
 const total = passed + failures.length;
 console.log(`summary=${failures.length === 0 ? "pass" : "fail"} (${passed}/${total})`);
 if (failures.length > 0) { console.error("Failed checks:"); for (const f of failures) console.error(`  - ${f}`); process.exitCode = 1; }

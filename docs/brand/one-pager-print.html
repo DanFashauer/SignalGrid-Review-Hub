@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[Title] | SignalGrid one-pager</title>
+<!--
+  SignalGrid light-ground print one-pager template (docs/brand/BRAND_STYLE.md, Light appearance and Assets).
+  This is a template. It holds placeholder text only and makes no product claim. Copy it, then replace each
+  [bracketed] slot. Every claim you write in a slot needs a repo source in the Sources footer, and the copy must
+  pass the launch-claims gate (node scripts/check-launch-claims.mjs) before anyone sends it.
+  It is self-contained: no external requests, no images except the inline light wordmark, and no web fonts
+  (the font stacks fall back to system fonts when Inter or IBM Plex Mono is not installed).
+  It fits one A4 or US Letter page (content box 182 x 251 mm inside 14 mm margins, the smaller of the two sizes).
+
+  Colours: only the light tokens in the BRAND_STYLE.md Light appearance table, copied from
+  native/ios/EnterpriseShell/Services/DesignSystem.swift. No new hex.
+    #F3F1EC background (DesignSystem.swift:25)   #FFFFFF card (:26)        #15181B foreground (:27)
+    #55606B mutedFg (:28)                        #DDD8D0 border (:29)      #3A6E6A primary (:30)
+    #2F5C58 accent (:31)                         #3F6B52 allow (:69)       #7A5B2E review (:70)
+    #8A3F3F deny (:71)
+  accent is the same hex as the light accent token; it is used only for headings.
+
+  Text and ground pairs used, WCAG 2.x contrast measured as in docs/brand/palette.html
+  ((L1 + 0.05) / (L2 + 0.05) on linearised sRGB, two decimals). Every pair is at least 4.5:1 (AA).
+    ground #F3F1EC (page band, header and footer):
+      foreground #15181B 15.79 | mutedFg #55606B 5.69 | primary #3A6E6A 5.14 | accent #2F5C58 6.66
+    ground #FFFFFF (sheet body, columns, chips):
+      foreground #15181B 17.82 | mutedFg #55606B 6.42 | primary #3A6E6A 5.80 | accent #2F5C58 7.52
+      allow #3F6B52 6.11 | review #7A5B2E 6.24 | deny #8A3F3F 7.33
+  Non-text: border #DDD8D0 is used for divider lines only (1.13:1 / 1.42:1, never under text as a fill).
+  Chip outlines use the state colour itself (at least 6.11:1 on #FFFFFF).
+  Decision chips always carry a glyph and a word (Allow, Step-up, Deny); colour is never the only signal (DR-005).
+-->
+<style>
+  :root {
+    --background: #F3F1EC; --card: #FFFFFF; --foreground: #15181B; --muted-foreground: #55606B;
+    --border: #DDD8D0; --primary: #3A6E6A; --accent: #2F5C58;
+    --decision-allow: #3F6B52; --decision-review: #7A5B2E; --decision-deny: #8A3F3F;
+    --radius: 0.375rem;
+    --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    color-scheme: light;
+  }
+  @page { margin: 14mm; }
+  * { box-sizing: border-box; }
+  html { background: var(--background); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; padding: 24px 16px; color: var(--foreground); font-family: var(--font-sans);
+         font-size: 10pt; line-height: 1.45; }
+  .sheet { max-width: 182mm; margin: 0 auto; background: var(--card); border: 1px solid var(--border);
+           border-radius: var(--radius); overflow: hidden; }
+  .band { background: var(--background); padding: 5mm 7mm; }
+  header.band { display: flex; align-items: center; justify-content: space-between; gap: 6mm;
+                border-bottom: 1px solid var(--border); }
+  header svg { display: block; width: 44mm; height: auto; }
+  .meta { margin: 0; text-align: right; color: var(--muted-foreground); font-size: 8.5pt; }
+  .intro { padding: 6mm 7mm 4mm; }
+  h1 { margin: 0 0 2mm; font-size: 20pt; line-height: 1.15; font-weight: 700; letter-spacing: -0.01em; }
+  .lede { margin: 0; font-size: 11pt; color: var(--muted-foreground); }
+  .chips { display: flex; flex-wrap: wrap; gap: 2.5mm; margin: 4mm 0 0; padding: 0; list-style: none; }
+  .chip { display: inline-flex; align-items: center; gap: 1.5mm; padding: 0.6mm 2.6mm; font-size: 9pt;
+          font-weight: 600; border: 1.2px solid currentColor; border-radius: 999px; background: var(--card); }
+  .chip-allow { color: var(--decision-allow); }
+  .chip-review { color: var(--decision-review); }
+  .chip-deny { color: var(--decision-deny); }
+  .chip .glyph { font-weight: 700; }
+  .chip .note { font-weight: 400; color: var(--foreground); }
+  .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; padding: 2mm 7mm 6mm; }
+  .column { border-top: 1px solid var(--border); padding-top: 3mm; }
+  h2 { margin: 0 0 2mm; font-size: 12pt; font-weight: 600; color: var(--accent); }
+  .column p { margin: 0 0 2.5mm; }
+  .column ul { margin: 0 0 2.5mm; padding-left: 4.5mm; }
+  .column li { margin: 0 0 1.2mm; }
+  .cite { font-family: var(--font-mono); font-size: 8pt; color: var(--muted-foreground); }
+  .callout { margin: 3mm 0 0; padding: 2.5mm 3mm; border-left: 2px solid var(--primary); }
+  .callout p { margin: 0; }
+  .callout strong { color: var(--primary); }
+  footer.band { border-top: 1px solid var(--border); font-size: 8.5pt; }
+  footer h2 { font-size: 9pt; margin-bottom: 1mm; color: var(--foreground); }
+  footer ol { margin: 0 0 2mm; padding-left: 5mm; font-family: var(--font-mono); font-size: 8pt;
+              color: var(--muted-foreground); }
+  footer .fine { margin: 0; color: var(--muted-foreground); }
+  @media print {
+    html { background: var(--card); }
+    body { padding: 0; }
+    .sheet { max-width: none; border: 0; border-radius: 0; break-inside: avoid; }
+  }
+  @media (max-width: 560px) {
+    header.band { flex-direction: column; align-items: flex-start; }
+    .meta { text-align: left; }
+    .columns { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<article class="sheet">
+  <header class="band">
+    <!-- Light wordmark, copied from docs/brand/wordmark.svg symbol sg-wordmark-light (inline, so the page stays self-contained). -->
+    <svg viewBox="0 0 256 64" role="img" aria-label="SignalGrid">
+      <rect width="256" height="64" fill="#F3F1EC"/>
+      <g transform="translate(8 8)">
+        <g fill="none" stroke="#3A6E6A" stroke-width="2.5" stroke-linecap="round">
+          <path d="M16 8V40M32 8V40M8 16H40M8 32H40"/>
+        </g>
+        <g fill="#3A6E6A">
+          <circle cx="16" cy="16" r="4"/>
+          <circle cx="16" cy="32" r="4"/>
+          <circle cx="32" cy="32" r="4"/>
+        </g>
+        <circle cx="32" cy="16" r="5.5" fill="#15181B"/>
+      </g>
+      <text x="68" y="42" fill="#15181B" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="28" font-weight="600" letter-spacing="-0.4">SignalGrid</text>
+    </svg>
+    <p class="meta">[Audience or segment]<br>[Document type] · [YYYY-MM-DD]</p>
+  </header>
+
+  <section class="intro">
+    <h1>[Title]</h1>
+    <p class="lede">[One-sentence summary for this reader, cited to a repo path]</p>
+    <ul class="chips" aria-label="Decision states">
+      <li class="chip chip-allow"><span class="glyph" aria-hidden="true">✓</span>Allow <span class="note">[when, cited]</span></li>
+      <li class="chip chip-review"><span class="glyph" aria-hidden="true">!</span>Step-up <span class="note">[when, cited]</span></li>
+      <li class="chip chip-deny"><span class="glyph" aria-hidden="true">✕</span>Deny <span class="note">[when, cited]</span></li>
+    </ul>
+  </section>
+
+  <div class="columns">
+    <section class="column">
+      <h2>[Left column heading]</h2>
+      <p>[Claim, cited to repo path] <span class="cite">[1]</span></p>
+      <p>[Claim, cited to repo path] <span class="cite">[2]</span></p>
+      <ul>
+        <li>[Point, cited to repo path] <span class="cite">[3]</span></li>
+        <li>[Point, cited to repo path] <span class="cite">[3]</span></li>
+        <li>[Point, cited to repo path] <span class="cite">[4]</span></li>
+      </ul>
+    </section>
+    <section class="column">
+      <h2>[Right column heading]</h2>
+      <p>[Claim, cited to repo path] <span class="cite">[5]</span></p>
+      <ul>
+        <li>[Step or question, cited to repo path] <span class="cite">[5]</span></li>
+        <li>[Step or question, cited to repo path] <span class="cite">[6]</span></li>
+        <li>[Step or question, cited to repo path] <span class="cite">[6]</span></li>
+      </ul>
+      <div class="callout">
+        <p><strong>[Callout label]</strong> [One measured figure, with the command that produced it] <span class="cite">[6]</span></p>
+      </div>
+    </section>
+  </div>
+
+  <footer class="band">
+    <h2>Sources</h2>
+    <ol>
+      <li>[repo/path:line]</li>
+      <li>[repo/path:line]</li>
+      <li>[repo/path:line]</li>
+      <li>[repo/path:line]</li>
+      <li>[repo/path:line]</li>
+      <li>[gate command and its result line]</li>
+    </ol>
+    <p class="fine">[Contact or next step] · [Version or date]</p>
+  </footer>
+</article>
+</body>
+</html>

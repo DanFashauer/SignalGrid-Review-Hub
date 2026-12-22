@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="236" viewBox="0 0 640 236" role="img" aria-labelledby="sg-decision-title sg-decision-desc">
+  <title id="sg-decision-title">SignalGrid decision states</title>
+  <desc id="sg-decision-desc">Reference sheet for the four verdicts in enum order: Allow, Step-Up, Restrict, Deny, each on the dark card and on the light card. Every chip has a word label and a shape: a check for Allow, an up-arrow for Step-Up, a half-filled ring for Restrict and a cross for Deny. Restrict uses the deny colour, so the label and the shape tell it apart from Deny.</desc>
+
+  <!--
+    Decision-state chip sheet (docs/brand/BRAND_STYLE.md, Palette and Assets). Verdict labels only: no product
+    claim and no copy. It adds no token and changes none. Order and labels: docs/PURPOSE.md § The verdict enum
+    ("allow | step-up | restrict | deny"), spelled as artifacts/signalgrid-app/src/components/StatusBadge.tsx:8-15
+    spells them (Allow, Step-Up, Restrict, Deny).
+
+    Restrict uses the deny tone, as the products already render it:
+      artifacts/signalgrid-web/src/index.css:147-148 (.text-status-restrict / .bg-status-restrict use
+      decision-deny and decision-deny-on-tint) and native/ios/EnterpriseShell/Services/DesignSystem.swift:124
+      (case "restrict", "deny", "blocked": return deny). Colour is never the only signal (DR-005): restrict
+      carries a half-filled ring and deny a cross, so the two differ in shape as well as in label.
+
+    Colours: tokens only, every hex below is in index.css or DesignSystem.swift.
+      Dark (index.css):  #1D2226 card (:75)   #639779 allow (:95)   #74A488 allow-on-tint (:96)
+                         #B08B57 review (:97) #C67070 deny (:98)    #CC7F7F deny-on-tint (:99)
+      Light (DesignSystem.swift): #FFFFFF card (:26)   #3F6B52 allow (:69)   #7A5B2E review (:70)
+                                  #8A3F3F deny (:71)
+    Dark chips are composited exactly as index.css:144-150 does it: the state colour at 8 % over the card
+    (fill-opacity 0.08), a 20 % edge (stroke-opacity 0.2), and the on-tint token for text (step-up has no
+    on-tint token and uses review itself, as .bg-status-step-up does). Light chips are outlined in the light
+    state colour on the white card, with the label and mark in the same colour.
+
+    Contrast, WCAG 2.x as in docs/brand/palette.html, computed with contrast() and composite() from
+    scripts/check-decision-palette.mjs, not typed by hand. Dark text and marks are measured over the
+    composited chip ground (tint over card), not over the bare card. Text floor 4.5:1, mark floor 3:1;
+    the mark is drawn in the label's colour, so each mark has the same ratio as its label.
+      Dark card, tint composited over #1D2226:
+        Allow     #74A488 on allow tint (rgb 35 43 45)    5.09:1   (on the bare card 5.66:1)
+        Step-Up   #B08B57 on review tint (rgb 41 42 42)   4.58:1   (on the bare card 5.10:1)
+        Restrict  #CC7F7F on deny tint (rgb 43 40 44)     4.79:1   (on the bare card 5.28:1)
+        Deny      #CC7F7F on deny tint (rgb 43 40 44)     4.79:1   (on the bare card 5.28:1)
+      Light card #FFFFFF:
+        Allow     #3F6B52  6.11:1     Step-Up   #7A5B2E  6.24:1
+        Restrict  #8A3F3F  7.33:1     Deny      #8A3F3F  7.33:1
+      Non-text: the dark chip edge (20 % of the state colour) is 1.44:1 to 1.50:1 on the card and is
+      decoration only; the label and the mark carry the state. The light chip outline is the state colour
+      (6.11:1 to 7.33:1 on #FFFFFF).
+
+    Geometry: each ground is a symbol whose first rect is its card. Chips are 136 x 40 (radius 6, the
+    0.375 rem radius token), 16 px apart, label in IBM Plex Mono 14 px semibold with system mono fallbacks.
+  -->
+
+  <defs>
+    <symbol id="sg-decision-dark" viewBox="0 0 640 112">
+      <rect width="640" height="112" rx="6" ry="6" fill="#1D2226"/>
+      <g transform="translate(24 36)">
+        <rect x="0.5" y="0.5" width="135" height="39" rx="6" ry="6" fill="#639779" fill-opacity="0.08" stroke="#639779" stroke-opacity="0.2"/>
+        <polyline points="15,20.5 19.5,25 28,15.5" fill="none" stroke="#74A488" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="40" y="25" fill="#74A488" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="600">Allow</text>
+      </g>
+      <g transform="translate(176 36)">
+        <rect x="0.5" y="0.5" width="135" height="39" rx="6" ry="6" fill="#B08B57" fill-opacity="0.08" stroke="#B08B57" stroke-opacity="0.2"/>
+        <line x1="22" y1="28" x2="22" y2="13" stroke="#B08B57" stroke-width="2.25" stroke-linecap="round"/>
+        <polyline points="16,19 22,13 28,19" fill="none" stroke="#B08B57" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="40" y="25" fill="#B08B57" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="600">Step-Up</text>
+      </g>
+      <g transform="translate(328 36)">
+        <rect x="0.5" y="0.5" width="135" height="39" rx="6" ry="6" fill="#C67070" fill-opacity="0.08" stroke="#C67070" stroke-opacity="0.2"/>
+        <circle cx="22" cy="20" r="7" fill="none" stroke="#CC7F7F" stroke-width="2"/>
+        <path d="M22 13 A7 7 0 0 0 22 27 Z" fill="#CC7F7F"/>
+        <text x="40" y="25" fill="#CC7F7F" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="600">Restrict</text>
+      </g>
+      <g transform="translate(480 36)">
+        <rect x="0.5" y="0.5" width="135" height="39" rx="6" ry="6" fill="#C67070" fill-opacity="0.08" stroke="#C67070" stroke-opacity="0.2"/>
+        <line x1="16.5" y1="14.5" x2="27.5" y2="25.5" stroke="#CC7F7F" stroke-width="2.25" stroke-linecap="round"/>
+        <line x1="27.5" y1="14.5" x2="16.5" y2="25.5" stroke="#CC7F7F" stroke-width="2.25" stroke-linecap="round"/>
+        <text x="40" y="25" fill="#CC7F7F" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="600">Deny</text>
+      </g>
+    </symbol>
+
+    <symbol id="sg-decision-light" viewBox="0 0 640 112">
+      <rect width="640" height="112" rx="6" ry="6" fill="#FFFFFF"/>
+      <g transform="translate(24 36)">
+        <rect x="0.5" y="0.5" width="135" height="39" rx="6" ry="6" fill="none" stroke="#3F6B52"/>
+        <polyline points="15,20.5 19.5,25 28,15.5" fill="none" stroke="#3F6B52" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="40" y="25" fill="#3F6B52" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="600">Allow</text>
+      </g>
+      <g transform="translate(176 36)">
+        <rect x="0.5" y="0.5" width="135" height="39" rx="6" ry="6" fill="none" stroke="#7A5B2E"/>
+        <line x1="22" y1="28" x2="22" y2="13" stroke="#7A5B2E" stroke-width="2.25" stroke-linecap="round"/>
+        <polyline points="16,19 22,13 28,19" fill="none" stroke="#7A5B2E" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="40" y="25" fill="#7A5B2E" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="600">Step-Up</text>
+      </g>
+      <g transform="translate(328 36)">
+        <rect x="0.5" y="0.5" width="135" height="39" rx="6" ry="6" fill="none" stroke="#8A3F3F"/>
+        <circle cx="22" cy="20" r="7" fill="none" stroke="#8A3F3F" stroke-width="2"/>
+        <path d="M22 13 A7 7 0 0 0 22 27 Z" fill="#8A3F3F"/>
+        <text x="40" y="25" fill="#8A3F3F" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="600">Restrict</text>
+      </g>
+      <g transform="translate(480 36)">
+        <rect x="0.5" y="0.5" width="135" height="39" rx="6" ry="6" fill="none" stroke="#8A3F3F"/>
+        <line x1="16.5" y1="14.5" x2="27.5" y2="25.5" stroke="#8A3F3F" stroke-width="2.25" stroke-linecap="round"/>
+        <line x1="27.5" y1="14.5" x2="16.5" y2="25.5" stroke="#8A3F3F" stroke-width="2.25" stroke-linecap="round"/>
+        <text x="40" y="25" fill="#8A3F3F" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="600">Deny</text>
+      </g>
+    </symbol>
+  </defs>
+
+  <use href="#sg-decision-dark" x="0" y="0" width="640" height="112"/>
+  <use href="#sg-decision-light" x="0" y="124" width="640" height="112"/>
+</svg>

@@ -22,8 +22,8 @@
 //       (scripts/** : scripts/preflight.mjs AND .github/workflows/review-hub-ci.yml; artifacts|lib/<pkg>:
 //       that package's package.json; anywhere else: nothing can register it)                -> refuse
 //       Reachability is answered by `scripts/check-test-execution.mjs --reach-json` (ONE rule, not two).
-//   R3  already done: (a) a commit or source line at base cites this issue, or one it supersedes, as
-//       fixed (`fix(#N)`, `Closes #N`, ...); (b) a test the task says to CREATE already exists at base -> refuse.
+//   R3  already done: (a) a commit or source line at base cites this issue, or one it supersedes (a
+//       `brain:supersedes-<N>` label or a legacy first-line "Supersedes #N"), as fixed (`fix(#N)`, `Closes #N`, ...); (b) a test the task says to CREATE already exists at base -> refuse.
 //       (c) a pinned blob URL whose file at base differs from the pinned one -> WARN only.
 //   R5  contradiction: a write-set path sits inside a prohibition clause, or R2 fails and the body
 //       forbids gate/workflow/registration edits                           -> refuse
@@ -185,6 +185,22 @@ export function parseScope(body) {
   return { writeSet: [...writeSet], plannedTests: [...plannedTests], createdTests: [...createdTests], prohibited, forbidsRegistration, supersedes, pinned };
 }
 
+// Only the exact form `brain:supersedes-<digits>` names a superseded issue; any other spelling is ignored (L80).
+const SUPERSEDES_LABEL = /^brain:supersedes-([0-9]+)$/;
+
+/** Superseded issue numbers from the issue's labels (GitLab strings or GitHub `{ name }` objects), in label order. */
+export function supersedesFromLabels(labels) {
+  const out = [];
+  for (const l of Array.isArray(labels) ? labels : []) {
+    const name = typeof l === "string" ? l : l?.name;
+    if (typeof name !== "string") continue;
+    const m = SUPERSEDES_LABEL.exec(name);
+    const n = m ? Number(m[1]) : 0;
+    if (n > 0 && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
 // ── reachability: the checker's own answer ───────────────────────────────────
 /** @returns {Record<string, string|null> | null} path -> how it is reached (null = unreached); null = unanswerable */
 export function reachViaChecker(repo, paths, base) {
@@ -310,7 +326,9 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
   }
 
   // R3
-  const numbers = [issue.number, ...scope.supersedes];
+  // A re-filed issue names its original either by a `brain:supersedes-<N>` label (the form after c169, #594/#597)
+  // or by the legacy first body line "Supersedes #N"; both are read, and a number named twice is checked once.
+  const numbers = [...new Set([issue.number, ...scope.supersedes, ...supersedesFromLabels(issue.labels)])];
   for (const n of numbers) {
     const log = runGit(repo, ["log", base, "-E", `--grep=${issueRefPattern(n)}`, "--format=%H%x1f%s%x1f%b%x1e"]);
     if (log.ok) {

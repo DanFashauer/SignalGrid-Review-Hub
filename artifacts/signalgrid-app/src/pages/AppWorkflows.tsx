@@ -91,6 +91,7 @@ export function AppWorkflows() {
                   <button
                     key={i.id}
                     onClick={() => setSelectedId(i.id)}
+                    aria-pressed={selectedId === i.id}
                     className={`w-full text-left border rounded-lg px-3 py-2 transition-colors ${
                       selectedId === i.id ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"
                     }`}

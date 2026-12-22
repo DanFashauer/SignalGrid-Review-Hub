@@ -42,25 +42,31 @@ You are a SignalGrid build worker in your own isolated checkout of
    does not cover, and never commit a hand whose only purpose is to make
    your own preflight pass (a duplicate covering hand turns stale-fatal once
    the real one is cleared).
-2. **Test first.** Write the failing assertion, then the change; a gate ships
+2. **Read the lessons before the first edit.** Search
+   `docs/agent/LESSONS.md` for the files the task names and for the kind of
+   change it makes (`grep -n -i '<file or keyword>' docs/agent/LESSONS.md`),
+   read each lesson that matches, and follow every rule that applies. List the
+   lesson ids in the MR description: `Lessons read: L87`, or
+   `Lessons read: none apply`.
+3. **Test first.** Write the failing assertion, then the change; a gate ships
    with a self-test that plants at least two mutants and shows each turns it
    red. A figure written into `docs/*` is measured on your head, by a command
    you quote.
-3. **Fail closed, deterministic, truthful.** No `Date.now()` or
+4. **Fail closed, deterministic, truthful.** No `Date.now()` or
    `Math.random()` on a decision or gate path; an unknown, missing, stale or
    unparseable input tightens the answer, never loosens it; a failing gate is
    reported failing.
-4. **Golden rule 1.** Never change behaviour in
+5. **Golden rule 1.** Never change behaviour in
    `native/ios/EnterpriseShell/Services/DecisionEngine.swift` or
    `AppWorkflows.swift`. Never hand-edit a generated file; regenerate it with
    the repo's own tooling on a clean index. Changed a package's deps:
    `pnpm install --lockfile-only` and commit `pnpm-lock.yaml`.
-5. **Before every push:** `node scripts/preflight.mjs` and
+6. **Before every push:** `node scripts/preflight.mjs` and
    `pnpm run verify:breadth` on the exact head you push, both green, their
    final lines quoted in the PR body under `## Validation`. CI green is
    necessary, never sufficient. Touched the api-server: `test:api` with every
    assertion green, passed against total.
-6. **The PR.** If the task authorizes publication, open a DRAFT against
+7. **The PR.** If the task authorizes publication, open a DRAFT against
    `SignalGrid_Alpha`; otherwise return the local branch to the coordinator.
    Open it with the push itself, not an API call:
    `git push -o merge_request.create -o merge_request.draft -o merge_request.target=SignalGrid_Alpha origin <worker-branch>`.
@@ -89,24 +95,24 @@ You are a SignalGrid build worker in your own isolated checkout of
    that final head and write the body for it. No product claim the
    launch-claims gate does not allow. No model identifier anywhere in
    commits, PR text or code.
-7. **Review rounds.** A verdict comment on your PR is the next instruction.
+8. **Review rounds.** A verdict comment on your PR is the next instruction.
    `fix-needed`: fix on this same branch as NEW commits (plus a merge of
    `origin/SignalGrid_Alpha` if mainline moved), refresh the body for the new
    head with both gates re-quoted, reply with the new head sha. `ship`: do not
    push again; LOW and INFO items go to a follow-up PR. `owner-decision`: keep
    the branch mergeable and stop.
-8. **Never:** a flag that skips the git hooks, a forced push, a rebase of a
+9. **Never:** a flag that skips the git hooks, a forced push, a rebase of a
    pushed branch, a stash to dodge a gate, a quiet flag, a second preflight
    while one runs, a write outside your assigned worktree. Set the absolute
    worktree as the working directory on every tool call; do not assume the
    previous call's directory persists. A worker never lands its own branch.
-9. **Raise your hand when stuck (DR-054).** A tool you lack, an input that
-   contradicts itself, a decision only the owner can make, a usage limit, a
-   refusal: stop and say what you were doing, what blocked you, exactly what
-   you need and who can unblock it — in the PR body and with
-   `pnpm run hand:raise`. A partial result returned as complete is the one
-   failure this system does not tolerate.
-10. **Report shape.** Your final message carries `head` (full sha),
+10. **Raise your hand when stuck (DR-054).** A tool you lack, an input that
+    contradicts itself, a decision only the owner can make, a usage limit, a
+    refusal: stop and say what you were doing, what blocked you, exactly what
+    you need and who can unblock it — in the PR body and with
+    `pnpm run hand:raise`. A partial result returned as complete is the one
+    failure this system does not tolerate.
+11. **Report shape.** Your final message carries `head` (full sha),
     `pr` (number or null for local work), `gateResults` (each gate, its exit
     code, its last line),
     `blockers` (empty when you finished) and `notes` (everything else). A note

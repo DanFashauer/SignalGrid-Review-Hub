@@ -23,10 +23,11 @@ Layout: `lib/*` (decision core, connectors, flows), `artifacts/api-server`
 ## Session start (broker and lanes, GitLab)
 
 Every session (Mac, Mac Local, cloud workers, Codex) works from the broker's board, per
-[`docs/agent/BROKER.md`](docs/agent/BROKER.md). GitLab `DanFashauer/signalgrid-review-hub`
-(mainline `SignalGrid_Alpha`) is home and the only channel between cloud and Mac sessions until the
-switch-over: the owner made GitHub primary and GitLab the backup on 2026-12-16, and the move happens step by
-step per #433.
+[`docs/agent/BROKER.md`](docs/agent/BROKER.md). GitHub `DanFashauer/SignalGrid-Review-Hub` (public)
+is primary and GitLab `DanFashauer/signalgrid-review-hub` is the backup (owner, 2026-12-16), with
+mainline `SignalGrid_Alpha` on both. The move happens step by step per #433: until each step lands,
+the board, the work queue and the channel between cloud and Mac sessions stay on GitLab. AGENTS.md
+§ Two homes has the rules for both sides.
 
 1. Start every run by reading GitLab #190 (live status: merge queue, CI, lanes; rewritten
    every 15 min) and the "Live blockers" block of #167 (the only blocker register). If either

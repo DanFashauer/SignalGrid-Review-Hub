@@ -296,17 +296,22 @@ export function parseQueueRow(row, roleIds) {
   return { id: row.id, title, roles: positioned };
 }
 
-/** The newest result per operation: { completedAt, passed }. A result whose instant does not parse is ignored, so it can
- *  never hold a request back. Runs of one result are in execution order, so the last run of an operation counts. Pure. */
+/** The newest result per operation: { completedAt, passed }. A pass whose instant does not parse is ignored, so it can
+ *  never hold a request back; a failure whose instant does not parse may be the latest, so it counts as that. Runs of one result are in execution order, so the last run of an operation counts. Pure. */
 export function newestResults(results = []) {
-  const newest = new Map();
+  const newest = new Map(), undatedFailure = new Set();
   for (const res of results) {
-    if (!res || res.__bad || !isIso(res.completedAt)) continue;
+    if (!res || res.__bad) continue;
+    if (!isIso(res.completedAt)) {
+      for (const run of Array.isArray(res.runs) ? res.runs : []) if (typeof run?.operation === "string" && run.status !== "passed") undatedFailure.add(run.operation);
+      continue;
+    }
     for (const run of Array.isArray(res.runs) ? res.runs : []) {
       const seen = newest.get(run?.operation);
       if (typeof run?.operation === "string" && (!seen || Date.parse(res.completedAt) >= Date.parse(seen.completedAt))) newest.set(run.operation, { completedAt: res.completedAt, passed: run.status === "passed" });
     }
   }
+  for (const operation of undatedFailure) newest.set(operation, { completedAt: null, passed: false });
   return newest;
 }
 
@@ -1046,6 +1051,7 @@ function selfTest() {
     const twice = (...st) => gap({ completedAt: at(1), runs: st.map((status) => ({ operation: "evidence", status })) }).queue.length;
     t("gap: when one result ran the operation twice, its last run counts", twice("passed", "failed") === 1 && twice("failed", "passed") === 0);
     t("gap: an unreadable or future finish time never holds a request back", gap(res("soon")).queue.length === 1 && gap(res(undefined)).queue.length === 1 && gap(res(-3)).queue.length === 1);
+    t("gap: a failure without a usable finish time cancels an older pass, whatever the order; an undated pass changes nothing", gap(res(1), res("soon", "failed")).queue.length === 1 && gap(res(undefined, "failed"), res(1)).queue.length === 1 && gap(res(1), res("soon")).queue.length === 0);
     t("gap: another operation's run, a bad file or a result without runs does not hold it back", gap({ completedAt: at(1), runs: [{ operation: "other", status: "passed" }] }, { __bad: true }, { completedAt: at(1) }).queue.length === 1);
     const quietEval = { ...eStale, verdict: "escalate", probeErrors: [], objectiveProblems: [] }, bare = { tasks: [], needsExecutor: [], unmeasured: [], awaiting: [], escalations: [], queue: [] };
     t("gap: a waiting request is a named reason, so the state is not broken; without it, it is", finalize(quietEval, { ...bare, deferred: held.deferred }).verdict === "escalate" && finalize(quietEval, bare).verdict === "broken");

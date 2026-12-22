@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync, mkdtempSync, writeFileSync, chmodSync} from 'node:fs';
+import {existsSync, mkdtempSync, writeFileSync, chmodSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {resolveContainerEngine} from '../../../lib/container-engine.mjs';
@@ -47,9 +47,25 @@ test('an unknown engine is refused without being executed', () => {
   assert.equal(existsSync(marker), false, 'the named program must not run');
 });
 
-test('unset and empty requests are not treated as an explicit request', () => {
-  for (const value of [undefined, '', '   ']) {
-    const result = withEngine(value, resolveContainerEngine);
-    assert.equal(result.source === 'auto-detected', true, `value ${JSON.stringify(value)}`);
+test('unset, empty and whitespace requests select the detected fixture engine', () => {
+  // A real rootless engine can leave a pause process running after a version probe.
+  // The hosted qualification lease holds until all of its child processes exit.
+  const dir = mkdtempSync(join(tmpdir(), 'engine-probe-'));
+  const priorPath = process.env.PATH;
+  try {
+    writeFileSync(join(dir, 'podman'), `#!/bin/sh
+[ "$#" = 3 ] && [ "$1" = version ] && [ "$2" = --format ] && [ "$3" = '{{.Server.Version}}' ] || exit 1
+printf '%s\\n' '1.2.3'
+`, {mode: 0o700});
+    process.env.PATH = dir;
+    for (const value of [undefined, '', '   ']) {
+      const result = withEngine(value, resolveContainerEngine);
+      assert.deepEqual(result, {ok: true, engine: 'podman', version: '1.2.3', source: 'auto-detected', daemonless: true},
+        `value ${JSON.stringify(value)}`);
+    }
+  } finally {
+    if (priorPath === undefined) delete process.env.PATH;
+    else process.env.PATH = priorPath;
+    rmSync(dir, {recursive: true, force: true});
   }
 });

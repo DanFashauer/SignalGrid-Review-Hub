@@ -32,7 +32,7 @@
 // "undeclared-skip" when a report-only step skipped without declaring that it can.
 
 const UNREAD = /^[ \t]*REPORTED — could not read/;
-const SKIP_LINE = /^[ \t]*SKIPPED —/;
+const NOT_RUN = /^[ \t]*SKIPPED —/;
 
 // The pass line a self-test prints. Self-tests are not uniform ("self-test passed (N/N)", "PASS  self-test",
 // "N/N passed", "OK: N/N self-test cases ..."), so this is the union of those shapes. It is deliberately a
@@ -94,7 +94,7 @@ export function classifyStep({ status, combined, selfSkipsWithout, envSet, surfa
   if (expect && combined.search(expect) === -1) return { verdict: "failed", reason: "missing-expect" };
   if (!surface) return { verdict: "ok" };
   const lines = combined.split("\n");
-  const skip = selfSkipsWithout ? undefined : lines.find((l) => SKIP_LINE.test(l));
+  const skip = selfSkipsWithout ? undefined : lines.find((l) => NOT_RUN.test(l));
   if (skip) return { verdict: "failed", reason: "undeclared-skip", line: skip.trim() };
   const unread = lines.find((l) => UNREAD.test(l));
   if (unread) return { verdict: "unverified", line: unread.trim() };

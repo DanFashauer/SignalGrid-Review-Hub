@@ -531,6 +531,7 @@ git() { [ "$#" -gt 0 ] || return 99; if [ "$1" = -C ]; then [ "$#" -ge 3 ] && [ 
 fixture_publication_step() {
  printf '%s\\n' "$1" >> "$CALLS"
  case "$1" in
+ recover) ${kind==='recovery'?"printf 'VERIFIED https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/1\\n'":':'};;
  inspect) printf '${kind==='disabled'?'UNAVAILABLE':'ACTIVE'}\\n${['publish','both','consumed'].includes(kind)?'fixture-job\\n':''}';;
  prepare-inspect) printf '${kind==='disabled'?'UNAVAILABLE':'ACTIVE'}\\n${['prepare','both'].includes(kind)?'fixture-job\\n':''}';;
  preflight|prepare-preflight) printf '${kind==='consumed'?'CONSUMED':'ABSENT '+activationSha}\\n';;
@@ -542,6 +543,7 @@ fixture_publication_step() {
  esac
 }
 ${region}
+${kind==="recovery"?'[[ "$RESULT" == *"verified brain publication: https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/1"* ]] || exit 97':''}
 heartbeat
 `;
   const r=spawnSync('/bin/bash',['-c',script],{cwd:root,env:parentEnv,encoding:'utf8',timeout:5000});
@@ -551,27 +553,31 @@ heartbeat
 }
 control('busy sim host still gives a cleared publication its own bounded admission',()=>{
  assert.deepEqual(publicationAfterBusyHost('publish',true),
-  ['bounded 240','inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
+  ['bounded 240','recover','inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
 });
 control('busy sim host still gives privacy preparation its own bounded admission',()=>{
  assert.deepEqual(publicationAfterBusyHost('prepare',true),
-  ['bounded 240','inspect','prepare-inspect','prepare-preflight','bounded 90','prepare-claim','prepare-run','release','prepare-finish','heartbeat']);
+  ['bounded 240','recover','inspect','prepare-inspect','prepare-preflight','bounded 90','prepare-claim','prepare-run','release','prepare-finish','heartbeat']);
 });
 control('busy publication admission creates no claim or worker call and still heartbeats',()=>{
  assert.deepEqual(publicationAfterBusyHost('publish',false),
-  ['bounded 240','inspect','preflight','bounded 90','prepare-inspect','heartbeat']);
+  ['bounded 240','recover','inspect','preflight','bounded 90','prepare-inspect','heartbeat']);
 });
 control('busy sim host preserves the shared one-job publication and preparation limit',()=>{
  assert.deepEqual(publicationAfterBusyHost('both',true),
-  ['bounded 240','inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
+  ['bounded 240','recover','inspect','preflight','bounded 90','claim','run','release','finish','prepare-inspect','heartbeat']);
 });
 control('busy sim host never replays an already consumed publication',()=>{
  assert.deepEqual(publicationAfterBusyHost('consumed',true),
-  ['bounded 240','inspect','preflight','prepare-inspect','heartbeat']);
+  ['bounded 240','recover','inspect','preflight','prepare-inspect','heartbeat']);
 });
 control('busy sim host cannot turn unavailable activation into publication authority',()=>{
  assert.deepEqual(publicationAfterBusyHost('disabled',true),
-  ['bounded 240','inspect','prepare-inspect','heartbeat']);
+  ['bounded 240','recover','inspect','prepare-inspect','heartbeat']);
+});
+control('busy sim host can recover a receipt without admitting or invoking a new publisher',()=>{
+ assert.deepEqual(publicationAfterBusyHost('recovery',false),
+  ['bounded 240','recover','inspect','prepare-inspect','heartbeat']);
 });
 
 // Drive the shipped main() collector with OWN operation results, then feed its

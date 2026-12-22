@@ -2,14 +2,17 @@
 
 Dan: "the brain should be a broker and orchestrate all this correctly based on the workflow across everything."
 Second 🧠 is the broker. Every other session (Mac, Mac Local, cloud workers, Codex, Bonsai) is a lane it hands work to.
-Sessions do not coordinate work with each other by direct message; they go through the broker's board.
+Sessions coordinate through one broker task. Enrolled sessions carry approved handoffs and receipts on the private bridge.
+
+**GitHub `DanFashauer/SignalGrid-Review-Hub` at `SignalGrid_Alpha` is primary. GitLab is the standby**
+(owner direction, December 16, 2026). The existing GitLab boards remain the reference for their open claims, holds, and prior receipts during the #433 handover. Second reconciles those records to GitHub while preserving one active claim and one forge with write authority for each workstream.
 
 ## 1. One flow
-Bonsai decides → broker routes (lane + model + skills) → lane builds on a branch → GitLab MR → Mac runner / cloud
+Bonsai decides → broker routes (lane + model + skills) → lane builds on a branch → GitHub PR → Mac runner / cloud
 evidence → review (genuine note, never fabricated) → merge queue (merge_tick) → runtime history snapshot.
 
 ## 2. One board
-- Work item = GitLab issue. Lane label decides who takes it: `hands` (Mac session: Xcode, simulator, native,
+- Work item = one broker task with its GitHub issue link when publishable. Resolve existing GitLab items by their original ID and claim. Lane label decides who takes it: `hands` (Mac session: Xcode, simulator, native,
   live Mac readings), `brain:next` (local brain), `brain:offload` (cloud workers, :07/:37), `codex:offload` (Codex
   when lane-status.json says available), `needs-breakdown` (not buildable yet), `triage:held` (plans, designs,
   holds). Mac Local owns the brain runtime, the runner and merge_tick; it takes `hands` items in those areas.
@@ -22,9 +25,11 @@ evidence → review (genuine note, never fabricated) → merge queue (merge_tick
 
 ## 2b. Owner prompts (owner direction 2026-12-21)
 Dan: "anytime I prompt a session with anything it gets put into 🧠 and processed and operates independently 24/7."
-- Any session that receives an owner prompt asking for work files it first: an issue titled `Owner: …` with his
-  exact words, labelled `owner:intake`, or a `Directive:` note on the issue it concerns (AGENTS.md, Session start, 9).
-- The broker routes every open `owner:intake` issue on its next pass: it adds the lane label by § 3, splits it when
+- Any enrolled session that receives an actionable request submits one approved work brief through the private
+  bridge and reuses the existing task ID for follow-ups. Keep raw prompts and private context in the original session.
+  Second links any public-safe summary to the corresponding GitHub item using `owner:intake`. Keep the original
+  link on work already in the queue.
+- The broker routes every open `owner:intake` item on its next pass: it adds the lane label by § 3, splits it when
   it is bigger than one task, and removes `owner:intake` once a lane has it. An `owner:intake` issue with no lane
   label after 1 hour is a #167 blocker owned by Second.
 - The receiving session does its own lane's part and reports the issue number in chat. Nothing waits for the owner
@@ -91,25 +96,25 @@ a physical device or disk.
 build work outside the core. Do it and report it on #190 / #167.
 Standing: no new paid services. Anything already decided (OWNER-ITEMS.md, memory, this file) is never asked again.
 
-## 4b. Review and merge (unchanged rules, collected here)
-- Second reviews every non-brain MR; review-tick reviews brain MRs; nobody reviews their own MR (Second's
+## 4b. Review and merge
+- Second reviews every non-brain PR; review-tick reviews brain PRs. Each review comes from a non-author (Second's
   `second/` branches go to the Mac session). A review names the exact 40-hex head and runs gates on the merge result.
 - Decision paths (lib/, api-server): DR-061 executed counterexample. Owner-reserved paths: DR-067 line.
-- Trust cloud checks (#167, owner 2026-12-08): a `claude/` MR whose description starts with
+- Trust cloud checks (#167, owner 2026-12-08): a cloud PR whose description starts with
   `Cloud gate evidence: head <40hex> | preflight exit 0 | verify:breadth exit 0` skips the heavy Mac jobs;
   merge_tick cloud_gate binds it to the head; the reviewer still re-runs the touched tests.
-- One lockfile MR queued at a time. merge_tick merges oldest review-file mtime first; never hand-merge.
+- Queue one lockfile change at a time. The authorized primary merge queue lands eligible reviewed changes in order.
 
 ## 4c. Sources of truth (2026-12-14)
 Every recurring mix-up on 2026-12-14 came from reading a status that a session wrote about itself, or a copy that had drifted. Read state only from these sources:
 | Question | Source (written by the system, not by a session about itself) |
 |---|---|
 | Is a Mac session alive? | Claude Code's own `~/.claude/sessions/<pid>.json` (process alive, last activity); Codex: its `~/.codex/sessions` files. duty_watch shows both in the #167/#190 sessions table. A heartbeat file is only that session's "doing" note: a quiet one is never an outage, and never bump it on a timer. |
-| Where does an MR stand? | Its GitLab label: `review:queued` (a non-author reviewer queued this head; merges when CI passes), `review:stacked` (waits for its parent), `review:held` (findings on the MR; **do not ask the owner to merge it**), none (not yet reviewed at this head). duty_watch syncs these labels from the merge queue every 15 min. |
+| Where does a PR stand? | The primary GitHub PR at its exact head, its current checks, and the merge queue record. Existing GitLab MRs retain their legacy `review:queued`, `review:stacked`, and `review:held` status until reconciled by Second. |
 | Is the brain working? | The brain database (jobs queued/running/finished) and its 7-day finish rate on #167, never a session's summary. |
 | Did the owner approve something? | Only the owner's own words in the session that will act on it. Every session posts to GitLab through the owner's account, so a GitLab comment cannot prove it is the owner, and a yes relayed by another session does not count. |
 | How big is a brain task? | At most 2 declared files (a source and its test). duty_watch's splitter agent splits bigger `brain:next` tasks, and ones offloaded only for size, into parts in `brain-backlog/`; each part passes the normal task linter or nothing changes. Parent gets `brain:split`. |
-| What is everyone doing? | The #167/#190 Sources table (GitLab, the GitHub mirror read-only, OmniRoute, the brain database), read by the Mac every 15 min, plus the sessions table. |
+| What is everyone doing? | The #167/#190 Sources table, the enrolled bridge roster when available, and the verified queue or claim record for the task. An unavailable roster means current alignment is unknown. |
 | Is a tooling change safe to install? | `scripts/second-ops/ops_audit.py <changed> <baseline> ...` first: one review pass against every defect class found on 2026-12-14 (repeat cost, unenforced model bounds, write order, format mismatch, label taxonomy drift, over-broad matching, tests that cannot fail, self-reported status, copy drift, dashboard markup). Fix everything it reports in one batch, re-run until clean or only deliberate fail-closed items remain, then install. |
 | Which copy of a tool runs? | The repo copy. `scripts/second-ops/duty_watch.py` is byte-identical to the installed one; every change goes through an MR. |
 

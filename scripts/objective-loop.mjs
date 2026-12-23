@@ -612,14 +612,14 @@ const gitReader = {
   // A tip time that cannot be read is "" → unparseable → the ref stays outstanding.
   tipIso: (ref) => git(["log", "-1", "--format=%cI", ref]).out.trim(),
   // Asked only about a tick ref that still holds an open request and is not past the age bound.
-  prState: (ref) => readPrState(ref, git(["remote", "get-url", "origin"]).out.trim()),
+  prState: (ref) => readPrState(ref, gitReader.originUrl(), gitReader.gh),
+  originUrl: () => git(["remote", "get-url", "origin"]).out.trim(),
+  gh: (args) => spawnSync("gh", args, { encoding: "utf8", timeout: 20000 }),
 };
-
-const runGh = (args) => spawnSync("gh", args, { encoding: "utf8", timeout: 20000 });
 
 /** The state of a tick branch's pull request on GitHub, or undefined when anything about the answer is
  *  missing or unexpected: then age alone decides, as before. `run` is injected by the self-test. */
-export function readPrState(ref, originUrl, run = runGh) {
+export function readPrState(ref, originUrl, run) {
   const slug = /github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(originUrl);
   if (!slug) return undefined;
   const branch = ref.replace(/^refs\/remotes\/origin\//, "");
@@ -673,7 +673,7 @@ export function queuedWhere(criterionId, state, reader = gitReader) {
 
 /** An id is taken when a request or a result for it exists locally, on mainline, or on any
  *  unmerged mac/tick-* head. Only reached after requestAlreadyQueued() found nothing OUTSTANDING,
- *  so a taken id here is completed, or was abandoned with its closed pull request. */
+ *  so a taken id here is completed, or was given up on: too old, or its pull request was closed. */
 function requestIdTaken(id) {
   if (existsSync(join(ROOT, REQ_DIR_REL, `${id}.json`)) || existsSync(join(ROOT, RES_DIR_REL, `${id}.json`))) return true;
   const ticks = gitReader.tickRefs();
@@ -1228,7 +1228,14 @@ function selfTest() {
     const got = readPrState(REF, "https://gitlab.com/acme/hub.git", () => { calls++; return { status: 0, stdout: JSON.stringify([pull("closed")]) }; });
     return got === undefined && calls === 0;
   })());
-  t("pull request read: the real call has a time limit", /spawnSync\("gh", args, \{[^}]*timeout: \d+/.test(readFileSync(fileURLToPath(import.meta.url), "utf8").split("const runGh")[1] ?? ""));
+  t("pull request read: the real call has a time limit", /^ => spawnSync\("gh", args, \{[^}\n]*timeout: \d+/.test(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n  gh: (args)")[1] ?? ""));
+  t("pull request read: the live reader asks gh about the origin remote and returns its answer", (() => {
+    const original = { ...gitReader };
+    const origin = git(["remote", "get-url", "origin"]).out.trim();
+    if (gitReader.originUrl() !== origin) return false;
+    Object.assign(gitReader, { originUrl: () => HUB, gh: () => ({ status: 0, stdout: JSON.stringify([pull("closed")]) }) });
+    try { return gitReader.prState(REF) === "closed"; } finally { Object.assign(gitReader, original); }
+  })());
   t("perf: the reader checks only matching request/result pairs — one of three tick requests and none on mainline", (() => { const { rd, calls } = stubReader({ [TICK]: ago(1) }); queuedWhere("evidence-fresh", wst, rd); return calls.hasResult === 1; })());
   t("wiring: unknown ref identity or files holds a new request", queuedWhere("evidence-fresh", wst, stubReader({}, { resolveRef: () => null }).rd) !== null
     && queuedWhere("evidence-fresh", wst, stubReader({}, { requestFiles: () => null }).rd) !== null

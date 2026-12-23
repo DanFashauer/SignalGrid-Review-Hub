@@ -40,13 +40,16 @@ export async function readAll(getAfter, { perPage = 100, maxReads = 20 } = {}) {
   return null;
 }
 
-/** True when the newest pipeline that passed or failed for this merge request failed. A merge request has
- *  pipelines under its branch and under its own ref, so both count. When `passed` could not be read, a failure
- *  stays: unknown never clears it. */
+/** True when this merge request's checks failed and nothing newer clears that. A pipeline on the merge
+ *  request's own ref runs every check, so its pass clears any older failure. One started by hand on the branch
+ *  runs a single job, so its pass clears only a branch failure. Unknown never clears: an unread `passed` list or
+ *  a pass without an id counts for nothing, and a failure without an id stays. */
 export function isRed(mr, failed, passed) {
-  const refs = [mr.source_branch, `refs/merge-requests/${mr.iid}/head`];
-  const newest = (rows) => Math.max(0, ...(rows ?? []).filter((p) => refs.includes(p.ref)).map((p) => p.id));
-  return newest(failed) > newest(passed);
+  const own = `refs/merge-requests/${mr.iid}/head`;
+  const newest = (rows, ref, noId) => Math.max(0, ...(rows ?? []).filter((p) => p.ref === ref).map((p) => (Number.isFinite(p.id) ? p.id : noId)));
+  const fullPass = newest(passed, own, 0);
+  return newest(failed, own, Infinity) > fullPass
+    || newest(failed, mr.source_branch, Infinity) > Math.max(fullPass, newest(passed, mr.source_branch, 0));
 }
 
 /**

@@ -501,7 +501,9 @@ test("a list that could not be read to its end is unknown, not cut short", async
   assert.equal(await readAll(async (time) => (reads++ === 2 ? null : after(board, time))), null);
   assert.equal(await readAll(async (time) => after(board, time), { maxReads: 2 }), null);
   const sameTime = Array.from({ length: 150 }, (_, i) => ({ iid: i, created_at: at(0) }));
-  assert.equal(await readAll(async (time) => after(sameTime, time)), null, "it never loops on one instant");
+  let calls = 0;
+  assert.equal(await readAll(async (time) => { calls++; return after(sameTime, time); }), null);
+  assert.equal(calls, 2, "it stops at once when a read brings nothing new");
 });
 
 test("a merge request is red only when its newest passed or failed pipeline failed", () => {
@@ -512,20 +514,25 @@ test("a merge request is red only when its newest passed or failed pipeline fail
   assert.equal(isRed(mr, [p(10), p(30)], [p(20)]), true);
   assert.equal(isRed(mr, [p(10)], [p(11, own)]), false, "its branch and its own ref are one merge request");
   assert.equal(isRed(mr, [p(12, own)], [p(11)]), true);
+  assert.equal(isRed(mr, [p(10, own)], [p(11)]), true, "a one-job branch pass never clears a failed full pipeline");
+  assert.equal(isRed(mr, [p(undefined)], [p(11)]), true, "a failure without an id stays");
+  assert.equal(isRed(mr, [p(10)], [p(undefined)]), true, "a pass without an id clears nothing");
   assert.equal(isRed(mr, [p(12, "other")], []), false);
   assert.equal(isRed(mr, [p(10)], null), true, "an unread list never clears a failure");
 });
 
-test("commander-cycle reads the whole board and does not call a repaired merge request red", () => {
+/** Runs commander-cycle against a stand-in for GitLab: `count` open issues, the last one for codex, and one
+ *  merge request whose failure was followed by a pass. */
+function runCycle(count, sameTime = false) {
   const out = mkdtempSync(join(tmpdir(), "commander-"));
-  // Stands in for GitLab: 130 open issues, and one merge request whose failure was followed by a pass.
   const fake = `
-    const at = (i) => new Date(Date.UTC(2026, 10, 1) + i * 60000).toISOString();
-    const board = Array.from({ length: 130 }, (_, i) => ({ iid: 1000 + i, title: "t", labels: i === 129 ? ["codex:offload"] : [], description: "", created_at: at(i), updated_at: at(i) }));
+    const at = (i) => new Date(Date.UTC(2026, 10, 1) + (${sameTime} ? 0 : i) * 60000).toISOString();
+    const board = Array.from({ length: ${count} }, (_, i) => ({ iid: 1000 + i, title: "t", labels: i === ${count - 1} ? ["codex:offload"] : [], description: "", created_at: at(i), updated_at: at(i) }));
     const mr = { iid: 7, title: "m", source_branch: "claude/repaired", draft: false, sha: "a".repeat(40), updated_at: at(1), detailed_merge_status: "mergeable" };
     globalThis.fetch = async (url) => {
       const u = new URL(url), path = u.pathname.split("/89699548")[1], q = (k) => u.searchParams.get(k);
-      const rows = path === "/issues" && q("state") === "opened" ? board.filter((r) => !q("created_after") || r.created_at >= q("created_after")).slice(0, 100)
+      const page = () => (q("sort") === "asc" ? board : [...board].reverse()).filter((r) => !q("created_after") || r.created_at >= q("created_after")).slice(0, 100);
+      const rows = path === "/issues" && q("state") === "opened" ? page()
         : path === "/merge_requests" && q("state") === "opened" ? [mr]
         : path === "/pipelines" ? [{ id: q("status") === "failed" ? 10 : 11, ref: mr.source_branch }]
         : path.startsWith("/issues/") || path.startsWith("/repository/") ? {} : [];
@@ -535,10 +542,20 @@ test("commander-cycle reads the whole board and does not call a repaired merge r
   try {
     const r = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(fake)}`, script, "--out", out],
       { encoding: "utf8", timeout: 60000, env: { ...process.env, GITLAB_TOKEN: "test", COMMANDER_GAP_MS: "0", COMMANDER_PROJECT: "89699548" } });
-    assert.equal(r.status, 0, r.stderr);
-    const state = JSON.parse(readFileSync(join(out, "commander-state.json"), "utf8"));
-    assert.deepEqual(state.selfHeal, []);
-    assert.match(JSON.stringify(state.streams), /1129/, "the 130th issue reaches the work streams");
-    assert.match(r.stdout, /130 open issues read/);
+    return { ...r, state: JSON.parse(readFileSync(join(out, "commander-state.json"), "utf8")) };
   } finally { rmSync(out, { recursive: true, force: true }); }
+}
+
+test("commander-cycle reads the whole board and does not call a repaired merge request red", () => {
+  const r = runCycle(330);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.state.selfHeal, []);
+  assert.match(JSON.stringify(r.state.streams), /1329/, "the 330th issue reaches the work streams");
+  assert.match(r.stdout, /330 open issues read/);
+});
+
+test("commander-cycle reports a board it could not read to its end, and exits 2", () => {
+  const r = runCycle(150, true);
+  assert.equal(r.status, 2);
+  assert.deepEqual(r.state.readFailures, ["/issues: the list of open issues did not end"]);
 });

@@ -49,6 +49,7 @@ const openMrs = await gl(`/merge_requests?state=opened&per_page=100`);
 const pipes = await gl(`/pipelines?status=failed&per_page=100`);
 const passedPipes = await gl(`/pipelines?status=success&per_page=100`);
 const openIssues = await readAll((after) => gl(`/issues?state=opened&order_by=created_at&sort=asc&per_page=100${after ? `&created_after=${encodeURIComponent(after)}` : ""}`));
+if (openIssues === null && !failed.some((f) => f.startsWith("/issues:"))) failed.push("/issues: the list of open issues did not end");
 const recentMrs = await gl(`/merge_requests?state=all&order_by=updated_at&per_page=100`);
 const closedIssues = await gl(`/issues?state=closed&order_by=updated_at&per_page=100`);
 const board = await gl(`/issues/${BOARD}`);

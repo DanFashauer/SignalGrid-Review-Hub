@@ -3,11 +3,15 @@
 // A plain element with a click handler works with a mouse only: it cannot take
 // keyboard focus (WCAG 2.1.1). This file fails when a page gains one.
 //
-// It reads source text, so it sees only the elements listed below, and it takes
-// an onKeyDown as enough; that the handler and focus work still needs review.
+// The page scan reads source text, so it sees only the elements listed below, and
+// it takes an onKeyDown as enough. The TableRow cases run the real component with
+// stand-in events; they do not start a browser.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import ts from "typescript";
+import { cn } from "./utils.ts";
 
 // Mouse-only controls today, per file under src/pages. Every other file has
 // none. When you fix one, lower its number; never raise one.
@@ -71,11 +75,91 @@ test("no page gains a control that only a mouse can use", () => {
   assert.deepEqual(over, [], `use a button or a link, or handle the keyboard:\n${over.join("\n")}`);
 });
 
-test("a clickable TableRow takes keyboard focus and opens on Enter", () => {
+type Handler = ((event: unknown) => void) | undefined;
+type RowProps = { className: string; tabIndex?: number; onClick: Handler; onKeyDown: Handler };
+
+// The <tr> props the real TableRow renders. Node cannot import .tsx, so the file
+// is compiled here first.
+function rowProps(props: object): RowProps {
   const source = readFileSync(new URL("../components/ui/table.tsx", import.meta.url), "utf8");
-  const row = /const TableRow = [\s\S]*?TableRow\.displayName/.exec(source)?.[0] ?? "";
-  assert.match(row, /tabIndex=\{tabIndex \?\? \(onClick \? 0 : undefined\)\}/);
-  assert.match(row, /key === "Enter"/);
-  assert.match(row, /target === \w+\.currentTarget/);
-  assert.match(row, /currentTarget\.click\(\)/);
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+  });
+  const load = createRequire(import.meta.url);
+  const exports: { TableRow?: { render(props: object, ref: null): { props: RowProps } } } = {};
+  new Function("require", "exports", outputText)((id: string) => (id === "@/lib/utils" ? { cn } : load(id)), exports);
+  assert.ok(exports.TableRow, "table.tsx no longer exports TableRow");
+  return exports.TableRow.render(props, null).props;
+}
+
+// A clickable row holding one element, `inner`. `click` and `press` send what a
+// browser sends: a click bubbles to the row, and Enter on a control clicks it.
+function mount(inner: string, props: object = {}) {
+  let opened = 0;
+  const row = rowProps({ onClick: () => opened++, ...props });
+  const element = (name: string) => ({
+    // Nearest match, as Element.closest: the element itself, then the row.
+    closest: (selector: string) => (selector.split(",").some((part) => part.trim() === name) ? target[name] : null),
+  });
+  const target: Record<string, object> = { [inner]: element(inner) };
+  const tr = { ...element("tr"), click: () => click(tr) };
+  function click(on: object) {
+    row.onClick?.({ target: on, currentTarget: tr });
+  }
+  function press(on: object, key: string) {
+    const event = {
+      key,
+      target: on,
+      currentTarget: tr,
+      defaultPrevented: false,
+      preventDefault() {
+        event.defaultPrevented = true;
+      },
+    };
+    row.onKeyDown?.(event);
+    if (on !== tr && key === "Enter" && !event.defaultPrevented) click(on);
+  }
+  return { row, tr, inner: target[inner], click, press, opened: () => opened };
+}
+
+test("a clickable TableRow is a Tab stop with a visible focus style, and a plain row is not", () => {
+  const clickable = rowProps({ onClick: () => {} });
+  assert.equal(clickable.tabIndex, 0);
+  assert.match(clickable.className, /focus-visible:outline-ring/);
+  assert.equal(rowProps({ onClick: () => {}, tabIndex: -1 }).tabIndex, -1);
+
+  const plain = rowProps({});
+  assert.equal(plain.tabIndex, undefined);
+  assert.equal(plain.onClick, undefined);
+  assert.equal(plain.onKeyDown, undefined);
+  assert.doesNotMatch(plain.className, /focus-visible/);
 });
+
+test("Enter or a click on the row, or a click on its text, opens it once", () => {
+  const byKey = mount("td");
+  byKey.press(byKey.tr, "Enter");
+  assert.equal(byKey.opened(), 1);
+  byKey.press(byKey.tr, "a");
+  assert.equal(byKey.opened(), 1, "only Enter opens a row");
+
+  const byMouse = mount("td");
+  byMouse.click(byMouse.tr);
+  byMouse.click(byMouse.inner);
+  assert.equal(byMouse.opened(), 2);
+});
+
+test("a caller that handles the key keeps the row closed", () => {
+  const view = mount("td", { onKeyDown: (event: { preventDefault(): void }) => event.preventDefault() });
+  view.press(view.tr, "Enter");
+  assert.equal(view.opened(), 0);
+});
+
+for (const control of ["a", "button", "input", "select", "textarea", "label", "summary", "[role=button]", "[role=menuitem]"]) {
+  test(`Enter or a click on ${control} inside the row does not open the row`, () => {
+    const view = mount(control);
+    view.press(view.inner, "Enter");
+    assert.equal(view.opened(), 0, "Enter on the control also opened the row");
+    view.click(view.inner);
+    assert.equal(view.opened(), 0, "a click on the control also opened the row");
+  });
+}

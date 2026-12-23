@@ -51,6 +51,11 @@ const TableFooter = React.forwardRef<
 ))
 TableFooter.displayName = "TableFooter"
 
+// A click on one of these belongs to it, not to the row around it. Enter on a
+// link or button arrives as a click too, so this covers the keyboard as well.
+const ROW_CONTROLS =
+  "a, button, input, select, textarea, label, summary, [role=button], [role=link], [role=checkbox], [role=switch], [role=menuitem]"
+
 const TableRow = React.forwardRef<
   HTMLTableRowElement,
   React.HTMLAttributes<HTMLTableRowElement>
@@ -63,7 +68,13 @@ const TableRow = React.forwardRef<
       onClick && "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
       className
     )}
-    onClick={onClick}
+    onClick={
+      onClick &&
+      ((e) => {
+        const control = (e.target as Element).closest(ROW_CONTROLS)
+        if (!control || control === e.currentTarget) onClick(e)
+      })
+    }
     tabIndex={tabIndex ?? (onClick ? 0 : undefined)}
     onKeyDown={
       onClick

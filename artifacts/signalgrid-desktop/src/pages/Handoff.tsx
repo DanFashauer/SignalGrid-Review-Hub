@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useListDecisions, useListLatestSignals } from "@workspace/api-client-react";
 import { CheckCircle2, AlertTriangle, Clock, GitBranch } from "lucide-react";
 import { outcomeTone } from "@/lib/outcome-tone";
+import { formatClockTime } from "@/lib/clock-time";
 import { formatLatency } from "@/lib/latency";
 import { LiveRegion } from "@/components/LiveRegion";
 
@@ -50,7 +51,7 @@ export default function HandoffPage() {
       <LiveRegion
         message={
           recentDecisions?.decisions[0]
-            ? `Most recent decision: ${recentDecisions.decisions[0].outcome.replace("_", " ")}, record ${recentDecisions.decisions[0].id.slice(-6)} at ${new Date(recentDecisions.decisions[0].evaluatedAt).toLocaleTimeString()}.`
+            ? `Most recent decision: ${recentDecisions.decisions[0].outcome.replace("_", " ")}, record ${recentDecisions.decisions[0].id.slice(-6)} at ${formatClockTime(recentDecisions.decisions[0].evaluatedAt)}.`
             : ""
         }
         alert={recentDecisionsError ? "Recent custody decisions could not be loaded." : ""}

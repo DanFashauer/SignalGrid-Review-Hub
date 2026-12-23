@@ -1197,8 +1197,8 @@ async function run() {
   // criticalSignalsPresent) have no source plane at all, so `answerable` can never
   // reach 18 for ANY input; the assertion could not fail even if silentHoles were
   // hardcoded to zero. Pin the real numbers against the engine instead.
-  check("evidence-coverage wedge pins the measured counts (13 answerable, 6 silent holes — #263 grades absent badges under the active seeded V3 policy; 24 axes)", covWedge.json?.report?.answerable === 13 && covWedge.json?.report?.silentHoles === 6);
-  check("evidence-coverage empty estate pins the measured hole count (14 of 24 axes)", covEmpty.json?.report?.silentHoles === 14);
+  check("evidence-coverage wedge pins the measured counts (13 answerable, 5 silent holes — #263 grades absent badges under the active seeded V3 policy; 6 → 5 when DR-075 made an unverified labor plane step up; 24 axes)", covWedge.json?.report?.answerable === 13 && covWedge.json?.report?.silentHoles === 5);
+  check("evidence-coverage empty estate pins the measured hole count (13 of 24 axes — 14 until DR-075 graded shiftContext)", covEmpty.json?.report?.silentHoles === 13);
   // The `note` is prose the CLIENT receives, so a stale number in it is a published
   // contradiction, not an internal comment. It said "18" as a literal beside a
   // `totalAxes` that computes the same thing; a nineteenth axis would have shipped a
@@ -3440,6 +3440,46 @@ async function run() {
     const demoRefreshExit = await exitOf(demoRefresh);
     check("estate refresh: the knob set while SIGNALGRID_CORE is not estate refuses at boot (never a silent no-op loop)",
       demoRefreshExit !== "still-running" && demoRefreshExit !== 0);
+
+    // Row 17c: the labor-source declaration. `none` keeps shift context out of the verdict;
+    // `configured` and UNSET (undeclared) step up with SHIFT_CONTEXT_UNVERIFIED because no
+    // labor reading exists; anything else refuses at boot with the fixed message.
+    const shiftSourceDecision = async (value) => {
+      const extra = value === undefined ? {} : { SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: value };
+      const child = spawn("node", [serverEntry], { env: estateEnv(extra), stdio: ["ignore", "ignore", "ignore"] });
+      try {
+        if (!(await waitReady(PORT12))) return null;
+        const res = await fetch(`${BASE12}/v1/decisions/evaluate`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${ESTATE_OWNER}`, "content-type": "application/json" },
+          body: JSON.stringify({ identityRef: "synthetic-user-001", deviceRef: "synthetic-device-001", workflowKey: "shared-device-session" }),
+        });
+        return (await res.json().catch(() => null))?.decision ?? null;
+      } finally {
+        child.kill("SIGTERM");
+        await exitOf(child);
+      }
+    };
+    const declNone = await shiftSourceDecision("none");
+    check(`estate shift-context: SOURCE=none → shift context does not participate (no SHIFT_CONTEXT_UNVERIFIED — the fixture posture is stale against the wall clock, so another axis may still step up; got ${declNone?.outcome} [${declNone?.reasonCodes}])`,
+      declNone !== null && !declNone.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED"));
+    const declConfigured = await shiftSourceDecision("configured");
+    check(`estate shift-context: SOURCE=configured with no reading yet → step_up SHIFT_CONTEXT_UNVERIFIED (got ${declConfigured?.outcome} [${declConfigured?.reasonCodes}])`,
+      declConfigured !== null && declConfigured.outcome === "step_up" && declConfigured.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED"));
+    const declUnset = await shiftSourceDecision(undefined);
+    check(`estate shift-context: SOURCE unset (undeclared) → step_up SHIFT_CONTEXT_UNVERIFIED — unknown never reads as none (got ${declUnset?.outcome} [${declUnset?.reasonCodes}])`,
+      declUnset !== null && declUnset.outcome === "step_up" && declUnset.reasonCodes.includes("SHIFT_CONTEXT_UNVERIFIED"));
+    for (const bad of ["None", "NONE", "maybe", " none", "true"]) {
+      const badChild = spawn("node", [serverEntry], {
+        env: estateEnv({ SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: bad }),
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let badErr = "";
+      badChild.stderr.on("data", (c) => { badErr += String(c); });
+      const badExit = await exitOf(badChild);
+      check(`estate shift-context: SOURCE=${JSON.stringify(bad)} refuses at boot with the fixed message`,
+        badExit !== "still-running" && badExit !== 0 && badErr.includes('SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE must be "none" or "configured"'));
+    }
 
     // Overlapping ticks must not run concurrently (a slow older read landing after a
     // newer one overwrites fresher posture). Pinned by source text: importing core.ts

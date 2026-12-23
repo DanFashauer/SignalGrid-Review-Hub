@@ -373,13 +373,17 @@ const ALL_PLANES: readonly SourcePlane[] = KNOWN_SOURCE_PLANES;
   // wedge but is GRADED there, not a silent hole. answerable and dark do not move.
   // MOVED 7 → 6 silent under #263: this static model follows the active seeded V3
   // badge-feed policy, where an absent/unknown badge is graded BADGE_NOT_PRESENT.
+  // MOVED 6 → 5 silent under DR-075 (row 17c, GitLab #295): shiftContext is no longer
+  // quiet — an unverified labor-plane reading steps up — so it stays dark on the wedge
+  // (the workforce_management plane is not Entra/Intune) but is GRADED there, not a
+  // silent hole. The empty estate moves 14 → 13 for the same reason.
   check(
     `the Entra + Intune wedge answers EXACTLY 13 of ${wedge.totalAxes} axes and leaves ${dark.length} needing instrumentation`,
     wedge.answerable === 13 && dark.length === 8,
   );
   check(
-    `…of which EXACTLY 6 are SILENT holes — dark AND ungraded, where a naive backtest would read health`,
-    wedge.silentHoles === 6 && wedge.silentHoles <= dark.length,
+    `…of which EXACTLY 5 are SILENT holes — dark AND ungraded, where a naive backtest would read health`,
+    wedge.silentHoles === 5 && wedge.silentHoles <= dark.length,
   );
   check(
     "every dark axis names the planes that would answer it, so the gap is actionable rather than a complaint",

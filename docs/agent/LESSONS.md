@@ -847,3 +847,59 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** !398 cloud review at 77232a5b. Headless Chromium computed the WCAG 2.x ratio of each rendered text element's colour, multiplied by its ancestors' opacity and composited over its background, through the clickable flow, in both colour schemes. The base had 16 (dark) and 27 (light) pairs below 4.5:1, and the head had none apart from the exempt logotype and a disabled button. The change was at `docs/embedded-host-app-demo.html:59`.
 - **landing:** recorded only — no gate measures rendered contrast yet; brand proposal #478 is where it belongs. Rule for every retone and brand review: compute contrast on the rendered, opacity-composited colours in both schemes, at base and at head, and report both counts. A change outside the declared scope that a stated acceptance criterion requires is disclosed and judged against that criterion, not held for scope alone. This extends L85.
 - **status:** landed
+
+## 2026-12-23 — what landed and what failed
+
+### L93 — Lower the recorded allowance in the same MR that fixes the call
+- **date:** 2026-12-23
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** Two tests (one desktop, one mobile) count the calls that are still unfixed, per file, so that a page cannot gain a new one. [!468](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/468) and [!474](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/474) fixed calls and left the counts alone, because their issues declared only the page. The cloud review put the old `Policies.tsx` back and the test still passed 7/7: nothing protected the fix.
+- **evidence:** `artifacts/signalgrid-desktop/src/lib/clock-time.test.ts:63` still allows 1 inline call in `pages/Policies.tsx`, which has 0, and `:60` allows 3 in `pages/Dashboard.tsx`, which has 2. On mobile, [!464](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/464) needed a second MR, [!472](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/472), to remove one line, and `artifacts/signalgrid-mobile-pwa/src/lib/query-error-usage.test.ts:17` still allows 2 in `Overview.tsx` after [!470](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/470) fixed them.
+- **landing:** pending — #804 lowers the desktop counts and #801 the mobile one. Rule for every issue that fixes a counted call: declare the counting test as a path beside the page, and lower the count in the same MR. The counting test should also fail when a count is higher than what it finds, so that a stale allowance cannot stay.
+- **status:** pending
+
+### L94 — A merge waits for a cloud review that has already claimed the head
+- **date:** 2026-12-23
+- **lane:** both
+- **dept:** operations
+- **incident:** The cloud reviewer posted a claim on the exact head, and the unattended tick merged the MR while that review's gates were still running. On [!468](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/468) the verdict was "changes requested", 26 minutes after the merge, so the finding could only become follow-up work (#804). The same happened on [!472](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/472), where the verdict was a pass.
+- **evidence:** !468 at 93250a0e: claim 19:08Z, merged 19:15Z, verdict 19:41Z. !472 at ff24a5dd: claim 20:29Z, merged 20:31Z, verdict 21:04Z. `scripts/second-ops/review_tick/review_tick.py` has no mention of the "Cloud review claim:" note.
+- **landing:** pending — `scripts/second-ops/review_tick/review_tick.py` or the merge queue needs the check. Rule now: before queueing, read the MR's notes; if a "Cloud review claim:" names the current head and has no verdict yet, wait for the verdict up to a fixed time limit. When a verdict of "changes requested" arrives after a merge, the reviewer files the follow-up issue in the same step.
+- **status:** pending
+
+### L95 — Reversing a rule means finding every place that states the old one, and scoping what "replaces" covers
+- **date:** 2026-12-23
+- **lane:** mac
+- **dept:** operations
+- **incident:** [!463](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/463) made GitHub primary in AGENTS.md, but at first left two documents that still told agents never to use it. [!465](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/465) said its new steps "replace the ones above", which would also have dropped the rules on product claims and model identifiers. The non-author review caught both before merge.
+- **evidence:** On !463 at f231ced9 the review named `CLAUDE.md:292` and `docs/LANE_COORDINATION.md:15`; both now point to the one full statement in AGENTS.md. `docs/agent/WORKER_BRIEF.md:98` now replaces only the delivery steps, and the next sentence keeps the other rules in force.
+- **landing:** rule for every change to an agent instruction — search all instruction files for the old rule's words, not only its heading; keep one full statement and make the others point to it; and when text replaces earlier text, name exactly what it replaces and what still applies. Landed in 1a5c6f16f and 081c010ce.
+- **status:** landed
+
+### L96 — Fact-check copy by opening each source, and plant the false claim on the final head
+- **date:** 2026-12-23
+- **lane:** cloud
+- **dept:** marketing
+- **incident:** The unattended tick held the Fleet practitioner one-pager, [!461](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/461), for two sound reasons. It could see only the diff, so no sourced claim was checked, and the author's planted-claim test had run on an earlier draft. The session review did both checks on the final head, and the page then merged.
+- **evidence:** `docs/company/FLEET_PRACTITIONER_ONE_PAGER.md:80` is a claim-trace table that pairs each claim with its source, which is what made the check quick. The review opened those sources on the merge result; a planted false claim turned `scripts/check-launch-claims.mjs` red at 2ae1e81e, and removing it gave exit 0.
+- **landing:** recorded only — a gate cannot judge whether a source supports a sentence. Rule for every marketing or sales page: ship a claim-trace table with a row for every factual statement, have the reviewer open each source, and repeat the planted-claim test after the last wording edit. Evidence from an earlier draft does not carry over.
+- **status:** landed
+
+### L97 — "Is an ancestor of mainline" does not mean "was mainline"
+- **date:** 2026-12-23
+- **lane:** mac
+- **dept:** engineering
+- **incident:** The rule that lets exact copies of GitHub's mainline merge into GitLab first tested the head with `git merge-base --is-ancestor`. That test also accepts commits from the middle of a pull request, which were never the mainline tip and may never have passed its required checks. The non-author review reproduced it before the rule was installed.
+- **evidence:** Review notes on #766, 2026-12-22 17:17Z and 17:24Z: `c0962a8aa`, a commit inside a pull request, was accepted by the first version and refused by the second; 367 of the newest 400 commits were of this kind. `git merge-base --is-ancestor c0962a8aa 208af209f4` exits 0 here too. [!459](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/459) merged under the corrected rule.
+- **landing:** rule for every check that trusts a commit because it "was on mainline" — test membership in `git rev-list --first-parent <mainline>`, not ancestry, and include a commit from inside a merged request as the case that must be refused. The corrected rule was in force for 616e5379a.
+- **status:** landed
+
+### L98 — Superseded drafts block the queue that skips tasks with an open MR
+- **date:** 2026-12-23
+- **lane:** both
+- **dept:** operations
+- **incident:** GitHub's builders skip a task that already has an open merge request. Seven cloud tasks therefore could not move, because each had an old GitLab MR that nobody was working on. Separately, the builder of #717 had asked for two more declared paths in a note, and nobody saw it for a day because nothing watches for such requests.
+- **evidence:** Second's note on #740, 2026-12-23 03:12Z, lists them. #717 was freed by closing [!434](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/434), and #295 landed on GitHub before [!220](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/220) was closed. #763, #729, #507, #501 and #397 still had an open MR at this run.
+- **landing:** pending — #740 owns the remaining decisions and the watcher for scope requests. Rule now: when work moves to another host or lane, close the old MR as superseded in the same step, naming its replacement and keeping the branch. A builder that needs more scope says so on the first line of its note, in one fixed form that a watcher can match.
+- **status:** pending

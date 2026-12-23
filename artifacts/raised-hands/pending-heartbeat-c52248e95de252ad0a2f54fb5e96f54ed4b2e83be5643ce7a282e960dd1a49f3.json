@@ -1,0 +1,13 @@
+{
+  "id": "pending-heartbeat-c52248e95de252ad0a2f54fb5e96f54ed4b2e83be5643ce7a282e960dd1a49f3",
+  "raisedAt": "2026-12-23T04:57:21.276Z",
+  "origin": "mac",
+  "doing": "canonical delivery of a Mac heartbeat",
+  "blockedBy": "Protected heartbeat PR #2841 is pending at least one hour; original topic lane/mac-mail-20261223-024737Z-d5bd825a93c0 @ a85505fb44b09e7135bafa5fb209d390d6fa4f88.",
+  "need": "Cloud lane: inspect the current PR checks and source, then repair or land only through the existing protected review/CI route. This hand does not authorize resending, reposting or closing the original attempt.",
+  "whoCanUnblock": "cloud lane",
+  "domain": "lane",
+  "status": "open",
+  "routedTo": null,
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/2841"
+}

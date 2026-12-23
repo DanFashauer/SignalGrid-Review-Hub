@@ -132,8 +132,10 @@ too.
   send you the answer." Then stop the demo and go to step 6. Never explain away a wrong verdict.
 - **The server does not start or stops answering.** Say: "The demo is not running, so I will not
   describe results you cannot see." Go to step 6 and offer another time.
-- **Step 4 or 5 says `null` or gives a `jq` error.** The setup was lost, or step 3 was not the last
-  question asked. Paste the setup again, run step 3, then repeat the step.
+- **Step 4 or 5 says `null` or gives a `jq` error.** The setup was lost. Paste it again, run step 3,
+  then repeat the step.
+- **Step 4 or 5 describes a different device.** Both steps read the last question asked. Run step 3
+  again, then repeat the step.
 - **They ask about a device that fails its checks outright.** Run `ask nurse.noncompliant ipad-ward-02`.
   Expect `{"outcome":"restrict","reasonCodes":["DEVICE_NONCOMPLIANT"]}`.
 
@@ -142,7 +144,7 @@ too.
 - The console's "Badge withdrawn" and "Tamper flag" buttons. Both use deferred signals that are not
   shipping.
 - The full evidence output. It also lists deferred signals. Use the short command in step 4.
-- Tickets or notices as working. They are a design target, not shipping.
+- Tickets or notices as working. They are design intent, not shipping.
 - Fleet, Intune or any other system as connected in this demo.
 - Anything on the "Never in any message" list in [`TEMPLATES.md`](../outreach/TEMPLATES.md).
 
@@ -161,6 +163,11 @@ Every path below is in this repository.
 | Evidence is saved with each decision, and the route is in the first release | `scripts/launch-profile.mjs`, `/v1/decisions/{id}/evidence` is `launch` |
 | The recovery plan is simulated | `lib/signalgrid-core/src/resolution.ts`, the SAFETY note and `POSTURE_STALE` |
 | The recovery preview is not in the first release | `scripts/launch-profile.mjs`, `/v1/decisions/{id}/resolution` is `deferred` |
+| The key is a public demo key | `docs/PRODUCT_CORE_FOUNDATION.md`, the demo key list |
+| The dock hardware is a design concept and is not shipping | `docs/SIGNALGRID_SMARTDOCK.md`, the status note and "Non-claims" |
+| The "Badge withdrawn" and "Tamper flag" buttons use deferred signals | the buttons: `artifacts/signalgrid-app/src/components/LiveDecisionPanel.tsx`, `PRESETS`; what they send: `lib/signalgrid-core/src/seed.ts`, `nurse.badge_removed` and `nurse.tamper`; not launch signals: `scripts/launch-profile.mjs`, `signal-kinds`, where `custody` is `deferred` and only three kinds are `launch` |
+| The full evidence output also lists deferred signals | `lib/signalgrid-core/src/types.ts`, `custodyState`, `tamperState`, `dockState` and `badgeBinding` in the evidence; the same `signal-kinds` list |
+| Tickets and notices are design intent, not shipping | `docs/PURPOSE.md`, "The cascade, named": the rows "Open the ticket" and "Tell the people affected" |
 | Live Fleet lab runs are separate and dated | `docs/FLEET_LIVE_INTEGRATION.md`, the 2026-08-17, 2026-08-18 and 2026-09-06 sections |
 
 The demo itself is item 5 of Week 2 in [`LAUNCH_PLAN_30D.md`](../LAUNCH_PLAN_30D.md). That item says

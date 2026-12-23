@@ -1,5 +1,5 @@
 import type { MemoryStore } from "./store";
-import { classifyFreshness, deterministicId } from "./util";
+import { classifyFreshness, deterministicId, parseObservedInstant } from "./util";
 import type { Clock } from "./util";
 import {
   CoreError,
@@ -68,25 +68,39 @@ export function runShiftSync(
     }
     // connector.id is in the key; see the note in connector.ts buildSignal.
     const id = deterministicId("sig", connector.tenantId, connector.id, "device", device.id, "shift_context");
-    // A labor source may report only `confirmed` or `misfit`; anything else (a forged
-    // `not_applicable`, an `unverified`, a garbled value) is counted as not applied, so the run
-    // reads partial. It also takes back what this source confirmed before: the last thing heard
-    // about the device cannot be read, so it is `unverified` from this sync on, not `confirmed`
-    // until the old reading ages out. A misfit stands: noise never clears a mismatch.
-    if (record.state !== "confirmed" && record.state !== "misfit") {
+    const held = store.listSignalsForSubject(connector.tenantId, "device", device.id).find((s) => s.id === id);
+    // An instant this sync can place, by the one freshness rule: legible, and not in its future.
+    const ageOf = (iso: string) => classifyFreshness(iso, startedAt, SHIFT_FRESH_WINDOW_HOURS, SHIFT_STALE_WINDOW_HOURS);
+    const place = (iso: string): number => (["unknown", "missing"].includes(ageOf(iso)) ? Number.NaN : parseObservedInstant(iso));
+    const at = place(record.observedAt);
+    const heldAt = held ? place(held.observedAt) : Number.NaN;
+    // A source's own record never replaces a newer one from the same source: a replay of an old
+    // confirmation must not undo what was heard since. At the same instant the stricter one stands.
+    if (at < heldAt || (at === heldAt && record.state === "confirmed" && held?.value !== "confirmed")) {
       recordsSkipped += 1;
-      const held = store.listSignalsForSubject(connector.tenantId, "device", device.id).find((s) => s.id === id);
+      continue;
+    }
+    // A labor source may report only `confirmed` or `misfit`; anything else (a forged
+    // `not_applicable`, an `unverified`, a garbled value), and a confirmation whose time cannot be
+    // placed, is counted as not applied, so the run reads partial. It also takes back what this
+    // source confirmed before: the last thing heard about the device cannot be read, so it is
+    // `unverified` until a newer record can. A misfit stands: noise never clears a mismatch.
+    if (record.state !== "misfit" && (record.state !== "confirmed" || Number.isNaN(at))) {
+      recordsSkipped += 1;
       if (held?.value === "confirmed") {
-        store.putSignal({ ...held, value: "unverified", observedAt: startedAt, freshness: "fresh", sourceReference: record.sourceReference });
+        store.putSignal({
+          ...held,
+          value: "unverified",
+          observedAt: Number.isNaN(at) ? startedAt : record.observedAt,
+          freshness: "fresh",
+          sourceReference: record.sourceReference,
+        });
       }
       continue;
     }
-    const freshness = classifyFreshness(
-      record.observedAt,
-      startedAt,
-      SHIFT_FRESH_WINDOW_HOURS,
-      SHIFT_STALE_WINDOW_HOURS,
-    );
+    // Only a misfit reaches here without a time that can be placed: it counts from this sync.
+    const observedAt = Number.isNaN(at) ? startedAt : record.observedAt;
+    const freshness = ageOf(observedAt);
     const signal: NormalizedSignal = {
       id,
       tenantId: connector.tenantId,
@@ -95,7 +109,7 @@ export function runShiftSync(
       subjectId: device.id,
       category: "shift_context",
       value: record.state,
-      observedAt: record.observedAt,
+      observedAt,
       freshness,
       sourceReference: record.sourceReference,
     };
@@ -113,7 +127,7 @@ export function runShiftSync(
     status: recordsSkipped === 0 ? "success" : "partial",
     recordsProcessed: records.length - recordsSkipped,
     signalsNormalized,
-    note: `WFM shift-context fixture sync: synthetic labor summaries only, read-only, no punch, schedule, or pay touched.${recordsSkipped === 0 ? "" : ` ${recordsSkipped} of ${records.length} record(s) were not applied: an unknown device, or a state that could not be read.`}`,
+    note: `WFM shift-context fixture sync: synthetic labor summaries only, read-only, no punch, schedule, or pay touched.${recordsSkipped === 0 ? "" : ` ${recordsSkipped} of ${records.length} record(s) were not applied: an unknown device, a record that could not be read, or one older than the reading already held.`}`,
   };
   store.putSyncRun(run);
   store.putConnector({ ...connector, status: recordsSkipped === 0 ? "healthy" : "degraded", lastSyncAt: completedAt });

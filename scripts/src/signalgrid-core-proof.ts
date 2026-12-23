@@ -4970,13 +4970,15 @@ const monotonicityTable: string[] = [];
   // An unreadable record takes back an earlier confirmation; it never takes back a mismatch.
   {
     const now = fixedClock("2026-07-13T15:00:00.000Z");
-    const after = (...states: string[]) => {
+    // Each step is a state, or [state, minute of 14:xx]; by default one minute after the other from 14:30.
+    const after = (...steps: Array<string | [string, number | string]>) => {
       const sd = seedDemoStore(now);
       const wfm = sd.store.getConnector("tenant_northwind", "conn_tenant_northwind_wfm_shift")!;
       let run: ReturnType<typeof runShiftSync> | undefined;
-      states.forEach((state, i) => {
+      steps.forEach((step, i) => {
+        const [state, when] = typeof step === "string" ? [step, step === "no-stamp" ? "" : 30 + i] : step;
         run = runShiftSync(sd.store, now, wfm, [
-          { deviceRef: "ipad-ward-02", state: state as "confirmed", observedAt: state === "no-stamp" ? "" : `2026-07-13T14:3${i}:00.000Z`, sourceReference: "proof" },
+          { deviceRef: "ipad-ward-02", state: state as "confirmed", observedAt: typeof when === "string" ? when : `2026-07-13T14:${when}:00.000Z`, sourceReference: "proof" },
         ]);
       });
       const device = sd.store.findDeviceByRef("tenant_northwind", "ipad-ward-02")!;
@@ -4994,6 +4996,26 @@ const monotonicityTable: string[] = [];
     }
     check("23 row 17c a readable record after an unreadable one is believed again", after("confirmed", "garbled", "confirmed").read === "confirmed");
     check("23 row 17c an unreadable record does not clear a misfit", after("misfit", "garbled").read === "misfit");
+    // A source's own older record never replaces a newer one, whichever way it points.
+    const FUTURE = "2026-07-13T15:05:00.000Z";
+    for (const [label, steps, want] of [
+      ["an old confirmation replayed after an unreadable record", [["confirmed", 30], ["garbled", 40], ["confirmed", 30]], "unverified"],
+      ["an old confirmation replayed after an unreadable record with no time", [["confirmed", 30], ["garbled", ""], ["confirmed", 31]], "unverified"],
+      ["an old confirmation after a misfit", [["misfit", 40], ["confirmed", 30]], "misfit"],
+      ["a confirmation at the misfit's own instant", [["misfit", 40], ["confirmed", 40]], "misfit"],
+      ["a confirmation at the unreadable record's own instant", [["confirmed", 30], ["garbled", 40], ["confirmed", 40]], "unverified"],
+      ["a newer confirmation after a misfit", [["misfit", 30], ["confirmed", 40]], "confirmed"],
+      ["an old misfit after a newer confirmation", [["confirmed", 40], ["misfit", 30]], "confirmed"],
+      ["an old unreadable record after a newer confirmation", [["confirmed", 40], ["garbled", 30]], "confirmed"],
+      ["the same confirmation sent twice", [["confirmed", 30], ["confirmed", 30]], "confirmed"],
+      ["a confirmation from the future after a confirmation", [["confirmed", 30], ["confirmed", FUTURE]], "unverified"],
+      ["a confirmation from the future after a misfit", [["misfit", 30], ["confirmed", FUTURE]], "misfit"],
+      ["a misfit with no time after a confirmation", [["confirmed", 30], ["misfit", ""]], "misfit"],
+      ["a misfit with no time, then an old confirmation", [["misfit", ""], ["confirmed", 30]], "misfit"],
+    ] as Array<[string, Array<[string, number | string]>, string]>) {
+      const got = after(...steps).read;
+      check(`23 row 17c one labor source, ${label}: ${want} (got ${got})`, got === want);
+    }
   }
   // Every non-confirmed member of the type is handled: enumerated from the type, so a new member cannot slip in quiet.
   const ALL_SHIFT_STATES: Record<ShiftContextState, true> = { confirmed: true, misfit: true, unverified: true, not_applicable: true };

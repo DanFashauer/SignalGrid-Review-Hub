@@ -125,6 +125,10 @@ export const TASK_TABLE = Object.freeze({
 });
 export const TOP_N = 3;
 export const STALLED_TOP_DAYS = 7;
+/** An operation whose newest result PASSED is asked for again only after this many hours, even when a merge has made its
+ *  evidence stale since. The evidence run takes about 52 minutes on the one machine that can do it, and every merge to a web
+ *  app stales it (2026-12-22). The criterion stays unmet meanwhile: old evidence is never read as current. */
+export const RERUN_GAP_H = 24;
 /** An OPEN plan row is ranked only while its latest `re-measured YYYY-MM-DD` stamp is at most this
  *  old. Six of the six rows the loop ranked on 2026-09-25 turned out to be finished work still
  *  reading open (BUILD_BACKLOG, "Stamp every open Global-backlog row"): a row nobody has measured
@@ -292,14 +296,33 @@ export function parseQueueRow(row, roleIds) {
   return { id: row.id, title, roles: positioned };
 }
 
+/** The newest result per operation: { completedAt, passed }. A pass whose instant does not parse is ignored, so it can
+ *  never hold a request back; a failure whose instant does not parse may be the latest, so it counts as that. Runs of one result are in execution order, so the last run of an operation counts. Pure. */
+export function newestResults(results = []) {
+  const newest = new Map(), undatedFailure = new Set();
+  for (const res of results) {
+    if (!res || res.__bad) continue;
+    if (!isIso(res.completedAt)) {
+      for (const run of Array.isArray(res.runs) ? res.runs : []) if (typeof run?.operation === "string" && run.status !== "passed") undatedFailure.add(run.operation);
+      continue;
+    }
+    for (const run of Array.isArray(res.runs) ? res.runs : []) {
+      const seen = newest.get(run?.operation);
+      if (typeof run?.operation === "string" && (!seen || Date.parse(res.completedAt) >= Date.parse(seen.completedAt))) newest.set(run.operation, { completedAt: res.completedAt, passed: run.status === "passed" });
+    }
+  }
+  for (const operation of undatedFailure) newest.set(operation, { completedAt: null, passed: false });
+  return newest;
+}
+
 /**
  * rank({rows, openIds, roster, roleIds, evaluation, priorState, envKeys, nowIso})
- *   → { tasks[], needsExecutor[], unmeasured[], awaiting[], escalations[], queue[] }
+ *   → { tasks[], needsExecutor[], unmeasured[], awaiting[], escalations[], queue[], deferred[] }
  * Pure. Document order IS the ranking (the human-committed "Blocking items first" order); this
  * function resolves executors and closes the code edge, it never re-judges priority.
  */
-export function rank({ rows = [], openIds = [], roster = {}, roleIds = [], evaluation, priorState = null, envKeys = new Set(), nowIso, simOps = SIM_OPERATIONS, table = TASK_TABLE, objective = null }) {
-  const tasks = [], needsExecutor = [], unmeasured = [], awaiting = [], escalations = [], queue = [];
+export function rank({ rows = [], openIds = [], roster = {}, roleIds = [], evaluation, priorState = null, envKeys = new Set(), nowIso, newest = new Map(), simOps = SIM_OPERATIONS, table = TASK_TABLE, objective = null }) {
+  const tasks = [], needsExecutor = [], unmeasured = [], awaiting = [], escalations = [], queue = [], deferred = [];
   const priorSince = new Map((priorState?.escalations ?? []).map((e) => [e.id, e.since]));
   const priorFirst = new Map((priorState?.tasks ?? []).map((t) => [t.rowId, t.firstRankedAt]));
   const esc = (id, clears, asks) => escalations.push({ id, clears, asks, since: isIso(priorSince.get(id)) ? priorSince.get(id) : nowIso });
@@ -359,9 +382,14 @@ export function rank({ rows = [], openIds = [], roster = {}, roleIds = [], evalu
     if (op.needs !== undefined && !Array.isArray(op.needsEnv)) { esc(`${c.id}-op-needs-unstructured`, "mac", `sim-operation "${entry.op}" declares a prose \`needs\` with no structured \`needsEnv\` — the loop cannot tell whether the tick can run it, so it does not queue it (fail-closed)`); continue; }
     const missing = (op.needsEnv ?? []).filter((k) => !envKeys.has(k));
     if (missing.length > 0) { esc(`${c.id}-op-unrunnable`, "mac", `sim-operation "${entry.op}" needs ${missing.join(", ")} in the tick's environment and the tick does not carry it — export it in scripts/mac/lane-tick.sh (guarded on the sibling checkout existing); not queued, because a request nobody can service sits PENDING forever`); continue; }
+    const last = newest.get(entry.op), sinceH = last?.passed ? hoursBetween(last.completedAt, nowIso) : Infinity;
+    if (sinceH >= 0 && sinceH < RERUN_GAP_H) {
+      deferred.push({ criterionId: c.id, op: entry.op, lastPassedAt: last.completedAt, nextRequestAt: new Date(Date.parse(last.completedAt) + RERUN_GAP_H * 3.6e6).toISOString() });
+      continue;
+    }
     if (queue.length === 0) queue.push({ criterionId: c.id, op: entry.op, clears: entry.clears, id: `${REQUEST_PREFIX}${c.id}-${String(nowIso).slice(0, 10)}` });
   }
-  return { tasks, needsExecutor, unmeasured, awaiting, escalations, queue };
+  return { tasks, needsExecutor, unmeasured, awaiting, escalations, queue, deferred };
 }
 
 /** The decision, and nothing else — what the content address covers. Pure. */
@@ -376,6 +404,7 @@ export function decisionAddress(state) {
     ...(Array.isArray(state.awaiting) && state.awaiting.length > 0 ? { awaiting: state.awaiting.map((a) => a.rowId) } : {}),
     escalations: (state.escalations ?? []).map((e) => ({ id: e.id, clears: e.clears })),
     queue: (state.queue ?? []).map((q) => q.id),
+    ...(Array.isArray(state.deferred) && state.deferred.length > 0 ? { deferred: state.deferred.map((d) => [d.criterionId, d.lastPassedAt]) } : {}),
   }));
 }
 
@@ -383,11 +412,11 @@ export function decisionAddress(state) {
 export function finalize(evaluation, ranked) {
   let verdict = evaluation.verdict;
   const reasons = [];
-  if (verdict !== "goal_met" && ranked.tasks.length === 0 && ranked.needsExecutor.length === 0 && (ranked.unmeasured?.length ?? 0) === 0 && (ranked.awaiting?.length ?? 0) === 0 && evaluation.probeErrors.length === 0) {
+  if (verdict !== "goal_met" && ranked.tasks.length === 0 && ranked.needsExecutor.length === 0 && (ranked.unmeasured?.length ?? 0) === 0 && (ranked.awaiting?.length ?? 0) === 0 && (ranked.deferred?.length ?? 0) === 0 && evaluation.probeErrors.length === 0) {
     reasons.push("no task, no unresolvable row, no unmeasured row, no awaiting row and no probe error — an evaluator that produced no work and no reason is broken, whatever the plan said");
     verdict = "broken";
   }
-  if ((verdict === "escalate" || verdict === "broken") && ranked.escalations.length === 0 && evaluation.probeErrors.length === 0 && reasons.length === 0) {
+  if ((verdict === "escalate" || verdict === "broken") && ranked.escalations.length === 0 && (ranked.deferred?.length ?? 0) === 0 && evaluation.probeErrors.length === 0 && reasons.length === 0) {
     reasons.push("escalate with nothing to escalate — a stall must name what it is stalled on (DR-054)");
     verdict = "broken";
   }
@@ -485,6 +514,7 @@ export function collect() {
     report: { pendingSimRequests: pending, badRequestFiles: requests.filter((r) => r.__bad).map((r) => r.__file) },
     git: { head: head.status === 0 ? head.out : null, workingTreeCleanAtEntry: status.status === 0 ? status.out === "" : null },
     envKeys: new Set(Object.keys(process.env)),
+    newest: newestResults(results),
   };
 }
 
@@ -493,7 +523,7 @@ export function derive(c) {
   const evaluation = evaluate({ objective: c.objective, probes: c.probes });
   const ranked = evaluation.verdict === "broken"
     ? { tasks: [], needsExecutor: [], unmeasured: [], awaiting: [], escalations: [], queue: [] }
-    : rank({ rows: c.rows, openIds: [...(c.probes.plan?.open ?? []), ...(c.probes.plan?.partial ?? [])], roster: c.roster, roleIds: c.roleIds, evaluation, priorState: c.priorState, envKeys: c.envKeys, nowIso: c.nowIso, objective: c.objective });
+    : rank({ rows: c.rows, openIds: [...(c.probes.plan?.open ?? []), ...(c.probes.plan?.partial ?? [])], roster: c.roster, roleIds: c.roleIds, evaluation, priorState: c.priorState, envKeys: c.envKeys, nowIso: c.nowIso, newest: c.newest, objective: c.objective });
   const fin = finalize(evaluation, ranked);
   const state = {
     schemaVersion: 1,
@@ -502,6 +532,7 @@ export function derive(c) {
     verdict: fin.verdict, brokenReasons: fin.brokenReasons,
     criteria: evaluation.criteria, unmet: evaluation.unmet, unknown: evaluation.unknown,
     tasks: ranked.tasks, needsExecutor: ranked.needsExecutor, unmeasured: ranked.unmeasured, awaiting: ranked.awaiting, escalations: ranked.escalations, queue: ranked.queue,
+    ...((ranked.deferred?.length ?? 0) > 0 ? { deferred: ranked.deferred } : {}),
     probeErrors: evaluation.probeErrors,
     report: { ...c.report, needsExecutorCount: ranked.needsExecutor.length, unmeasuredCount: ranked.unmeasured.length, awaitingCount: ranked.awaiting.length, openRows: c.probes.plan?.open?.length ?? null, partialRows: c.probes.plan?.partial?.length ?? null },
     staleAfterHours: c.staleAfterHours,
@@ -791,10 +822,11 @@ export function checkState(state, { objectiveShaNow, rosterShaNow, headIsAncesto
   }
   const unmeasured = Array.isArray(state.unmeasured) ? state.unmeasured : []; // absent on a state derived before the field existed
   const awaiting = Array.isArray(state.awaiting) ? state.awaiting : []; // likewise
+  const deferred = Array.isArray(state.deferred) ? state.deferred : []; // likewise
   if (state.verdict === "replan" && state.tasks.length === 0) fatal.push("verdict replan with no task is a contradiction");
-  if (state.verdict !== "goal_met" && state.tasks.length === 0 && state.needsExecutor.length === 0 && unmeasured.length === 0 && awaiting.length === 0 && state.probeErrors.length === 0) fatal.push("no task, no unresolvable row, no unmeasured row, no awaiting row, no probe error — a broken resolver, never a finished company");
+  if (state.verdict !== "goal_met" && state.tasks.length === 0 && state.needsExecutor.length === 0 && unmeasured.length === 0 && awaiting.length === 0 && deferred.length === 0 && state.probeErrors.length === 0) fatal.push("no task, no unresolvable row, no unmeasured row, no awaiting row, no probe error — a broken resolver, never a finished company");
   if (unmeasured.length > 0) reported.push(`${unmeasured.length} open plan row(s) not ranked — stamp or marker missing, older than ${MEASURE_WINDOW_DAYS} days or future-dated: ${unmeasured.map((u) => u.rowId).join(", ")}`);
-  if ((state.verdict === "escalate" || state.verdict === "broken") && state.escalations.length === 0 && state.probeErrors.length === 0 && !(state.brokenReasons?.length > 0)) fatal.push("a stall that names nothing it is stalled on (DR-054)");
+  if ((state.verdict === "escalate" || state.verdict === "broken") && state.escalations.length === 0 && deferred.length === 0 && state.probeErrors.length === 0 && !(state.brokenReasons?.length > 0)) fatal.push("a stall that names nothing it is stalled on (DR-054)");
   if (decisionAddress(state) !== state.decisionAddress) fatal.push("decisionAddress does not match the decision content — the file was hand-edited");
   const objectiveMoved = objectiveShaNow !== state.objectiveSha;
   const rosterMoved = rosterShaNow !== state.rosterSha;
@@ -1005,6 +1037,27 @@ function selfTest() {
   const withEnv = rank({ rows, openIds: plan.open, roster, roleIds, evaluation: eStale, envKeys: new Set(["SIGNALGRID_MCP_PATH"]), nowIso: T0, simOps: ops, objective: goodObjective() });
   t("needs: with the env present exactly ONE request is queued for evidence-fresh, its id carrying the decision day", withEnv.queue.length === 1 && withEnv.queue[0].op === "evidence" && withEnv.queue[0].id === `${REQUEST_PREFIX}evidence-fresh-${T0.slice(0, 10)}`);
   t("needs: a later decay (a different day) mints a DIFFERENT request id — the edge is not single-shot", rank({ rows, openIds: plan.open, roster, roleIds, evaluation: eStale, envKeys: new Set(["SIGNALGRID_MCP_PATH"]), nowIso: T1, simOps: ops, objective: goodObjective() }).queue[0].id !== withEnv.queue[0].id);
+  {
+    // (h2) a passing run less than RERUN_GAP_H old holds the next request back; it never makes the criterion met
+    const at = (h) => new Date(Date.parse(T0) - h * 3.6e6).toISOString();
+    const res = (h, status = "passed", more = {}) => ({ completedAt: typeof h === "number" ? at(h) : h, runs: [{ operation: "evidence", status }], ...more });
+    const gap = (...results) => rank({ rows, openIds: plan.open, roster, roleIds, evaluation: eStale, envKeys: new Set(["SIGNALGRID_MCP_PATH"]), nowIso: T0, newest: newestResults(results), simOps: ops, objective: goodObjective() });
+    const held = gap(res(2));
+    t("gap: stale evidence 2 h after a passing run queues nothing and says when it may", held.queue.length === 0 && held.deferred.length === 1 && held.deferred[0].lastPassedAt === at(2) && held.deferred[0].nextRequestAt === at(2 - RERUN_GAP_H));
+    t("gap: the criterion stays unmet while the request waits", eStale.criteria.find((c) => c.id === "evidence-fresh")?.state === "unmet");
+    t("gap: 25 h after the run exactly one request is queued", gap(res(25)).queue.length === 1 && gap(res(25)).deferred.length === 0);
+    t("gap: no result, a failed one, or a failed one after a passing one queues at once", gap().queue.length === 1 && gap(res(1, "failed")).queue.length === 1 && gap(res(5), res(1, "failed")).queue.length === 1);
+    t("gap: a passing run after a failed one holds, whatever the file order", gap(res(1), res(5, "failed")).queue.length === 0 && gap(res(5, "failed"), res(1)).queue.length === 0);
+    const twice = (...st) => gap({ completedAt: at(1), runs: st.map((status) => ({ operation: "evidence", status })) }).queue.length;
+    t("gap: when one result ran the operation twice, its last run counts", twice("passed", "failed") === 1 && twice("failed", "passed") === 0);
+    t("gap: an unreadable or future finish time never holds a request back", gap(res("soon")).queue.length === 1 && gap(res(undefined)).queue.length === 1 && gap(res(-3)).queue.length === 1);
+    t("gap: a failure without a usable finish time cancels an older pass, whatever the order; an undated pass changes nothing", gap(res(1), res("soon", "failed")).queue.length === 1 && gap(res(undefined, "failed"), res(1)).queue.length === 1 && gap(res(1), res("soon")).queue.length === 0);
+    t("gap: another operation's run, a bad file or a result without runs does not hold it back", gap({ completedAt: at(1), runs: [{ operation: "other", status: "passed" }] }, { __bad: true }, { completedAt: at(1) }).queue.length === 1);
+    const quietEval = { ...eStale, verdict: "escalate", probeErrors: [], objectiveProblems: [] }, bare = { tasks: [], needsExecutor: [], unmeasured: [], awaiting: [], escalations: [], queue: [] };
+    t("gap: a waiting request is a named reason, so the state is not broken; without it, it is", finalize(quietEval, { ...bare, deferred: held.deferred }).verdict === "escalate" && finalize(quietEval, bare).verdict === "broken");
+    const base = { objectiveId: "o", verdict: "escalate" };
+    t("gap: the address covers the wait, and a state without one keeps its old address", decisionAddress({ ...base, deferred: held.deferred }) !== decisionAddress(base) && decisionAddress({ ...base, deferred: [] }) === decisionAddress(base));
+  }
   const proseOnly = rank({ rows, openIds: plan.open, roster, roleIds, evaluation: eStale, envKeys: new Set(["SIGNALGRID_MCP_PATH"]), nowIso: T0, simOps: { evidence: { argv: ops.evidence.argv, needs: "some prose" } }, objective: goodObjective() });
   t("needs: a prose-only `needs` with no needsEnv → escalation, NO request (fail-closed on the unparseable case)", proseOnly.queue.length === 0 && proseOnly.escalations.some((e) => e.id === "evidence-fresh-op-needs-unstructured"));
   t("needs: a TASK_TABLE op missing from SIM_OPERATIONS → escalation", rank({ rows, openIds: plan.open, roster, roleIds, evaluation: eStale, envKeys: new Set(), nowIso: T0, simOps: {}, objective: goodObjective() }).escalations.some((e) => e.id === "evidence-fresh-op-missing"));
@@ -1069,6 +1122,10 @@ function selfTest() {
   t("check: a state with NO awaiting field is still clean (derived before the field existed)", chk(good).fatal.length === 0 && !("awaiting" in good));
   t("check: a state whose only work is parked awaiting rows passes", chk(onlyAwaiting).fatal.length === 0);
   t("check: the same state with the awaiting list emptied is FATAL (no task, no row, no reason)", chk({ ...onlyAwaiting, awaiting: [], decisionAddress: decisionAddress({ ...onlyAwaiting, awaiting: [] }) }).fatal.some((f) => /broken resolver/.test(f)));
+  const onlyDeferred = { ...good, verdict: "escalate", tasks: [], needsExecutor: [], unmeasured: [], escalations: [], queue: [], deferred: [{ criterionId: "evidence-fresh", op: "evidence", lastPassedAt: T0, nextRequestAt: T1 }] };
+  onlyDeferred.decisionAddress = decisionAddress(onlyDeferred);
+  t("check: a state whose only reason is a waiting request passes, as finalize lets it be written", chk(onlyDeferred).fatal.length === 0);
+  t("check: the same state with the waiting request removed is FATAL on both rules", ((f) => f.some((x) => /broken resolver/.test(x)) && f.some((x) => /names nothing/.test(x)))(chk({ ...onlyDeferred, deferred: [], decisionAddress: decisionAddress({ ...onlyDeferred, deferred: [] }) }).fatal));
   t("check: a non-positive staleAfterHours is FATAL", chk({ ...good, staleAfterHours: 0, decisionAddress: decisionAddress({ ...good, staleAfterHours: 0 }) }).fatal.some((f) => /positive/.test(f)));
   // The attestation token must not be reachable by documentation: no decision-record section on
   // disk may carry it unless objective.json names that section. A record that QUOTES the token to

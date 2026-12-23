@@ -47,9 +47,21 @@ test('an unknown engine is refused without being executed', () => {
   assert.equal(existsSync(marker), false, 'the named program must not run');
 });
 
+// A stand-in engine, never the machine's own: rootless podman answers even `version` by starting a helper
+// that outlives it, and the daily full check then waited for that helper until its job was cancelled.
 test('unset and empty requests are not treated as an explicit request', () => {
-  for (const value of [undefined, '', '   ']) {
-    const result = withEngine(value, resolveContainerEngine);
-    assert.equal(result.source === 'auto-detected', true, `value ${JSON.stringify(value)}`);
+  const dir = mkdtempSync(join(tmpdir(), 'engine-detected-'));
+  const engine = join(dir, 'podman');
+  writeFileSync(engine, '#!/bin/sh\necho stand-in\n');
+  chmodSync(engine, 0o755);
+  const priorPath = process.env.PATH;
+  process.env.PATH = dir;
+  try {
+    for (const value of [undefined, '', '   ']) {
+      const result = withEngine(value, resolveContainerEngine);
+      assert.deepEqual([result.source, result.engine, result.version], ['auto-detected', 'podman', 'stand-in'], `value ${JSON.stringify(value)}`);
+    }
+  } finally {
+    if (priorPath === undefined) delete process.env.PATH; else process.env.PATH = priorPath;
   }
 });

@@ -53,8 +53,19 @@ TableFooter.displayName = "TableFooter"
 
 // A click on one of these belongs to it, not to the row around it. Enter on a
 // link or button arrives as a click too, so this covers the keyboard as well.
-const ROW_CONTROLS =
-  "a, button, input, select, textarea, label, summary, [role=button], [role=link], [role=checkbox], [role=switch], [role=menuitem]"
+// The roles are the ARIA widget roles, except gridcell: a cell is part of the row.
+const ROW_CONTROL_ROLES = [
+  "button", "checkbox", "combobox", "link", "listbox", "menu", "menubar", "menuitem",
+  "menuitemcheckbox", "menuitemradio", "option", "radio", "radiogroup", "scrollbar",
+  "searchbox", "slider", "spinbutton", "switch", "tab", "tablist", "textbox", "tree", "treeitem",
+]
+// [tabindex] covers a custom control with no role. The row has one too, so the
+// search stops at the row and never matches something around the table.
+const ROW_CONTROLS = [
+  "a", "button", "input", "select", "textarea", "label", "summary", "audio", "video",
+  "[contenteditable]", "[tabindex]",
+  ...ROW_CONTROL_ROLES.map((role) => `[role=${role}]`),
+].join(", ")
 
 const TableRow = React.forwardRef<
   HTMLTableRowElement,

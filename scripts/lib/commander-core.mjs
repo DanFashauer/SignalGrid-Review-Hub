@@ -19,32 +19,35 @@ import { evidenceVerdict } from "../check-cloud-evidence-head.mjs";
 
 // Every live lane label on the board. An issue carrying only a label missing here would count as
 // untriaged and be proposed again (Second review on !249).
-/** Reads every page of a list. `getPage(n)` returns page n (from 1) or null when the read failed. A failed
- *  page, or a list still full at `maxPages`, returns null: a part of the board is never shown as all of it. */
-export async function readAllPages(getPage, { perPage = 100, maxPages = 20 } = {}) {
-  const all = [];
-  for (let page = 1; page <= maxPages; page++) {
-    const rows = await getPage(page);
+export const LANE_LABELS = ["brain:ready", "brain:next", "brain:offload", "brain:failed", "brain:split", "codex:offload", "cloud:build", "mac-local", "claimed:second", "hands", "needs-breakdown", "triage:held", "idea"];
+
+/** Reads a whole list, oldest first. `getAfter(time)` returns the next `perPage` rows created at or after
+ *  `time` (null for the first call), or null when the read failed. Each call starts from the last row seen, not
+ *  from a page number, so an issue that closes between two calls cannot push another one out of view. A failed
+ *  read, or a list that does not end, returns null: a part is never shown as the whole. */
+export async function readAll(getAfter, { perPage = 100, maxReads = 20 } = {}) {
+  const seen = new Map();
+  let after = null;
+  for (let read = 0; read < maxReads; read++) {
+    const rows = await getAfter(after);
     if (!Array.isArray(rows)) return null;
-    all.push(...rows);
-    if (rows.length < perPage) return all;
+    const before = seen.size;
+    for (const row of rows) seen.set(row.iid, row);
+    if (rows.length < perPage) return [...seen.values()];
+    if (seen.size === before) return null;
+    after = rows.at(-1).created_at;
   }
   return null;
 }
 
-/** The refs whose newest finished pipeline failed. `failed` and `passed` are the newest pipelines of each
- *  kind. When `passed` could not be read, every failed ref stays red: unknown never clears a failure. */
-export function redRefs(failed, passed) {
-  const newest = (rows) => {
-    const byRef = new Map();
-    for (const p of rows ?? []) byRef.set(p.ref, Math.max(byRef.get(p.ref) ?? 0, p.id));
-    return byRef;
-  };
-  const passedByRef = newest(passed);
-  return new Set([...newest(failed)].filter(([ref, id]) => !(passedByRef.get(ref) > id)).map(([ref]) => ref));
+/** True when the newest pipeline that passed or failed for this merge request failed. A merge request has
+ *  pipelines under its branch and under its own ref, so both count. When `passed` could not be read, a failure
+ *  stays: unknown never clears it. */
+export function isRed(mr, failed, passed) {
+  const refs = [mr.source_branch, `refs/merge-requests/${mr.iid}/head`];
+  const newest = (rows) => Math.max(0, ...(rows ?? []).filter((p) => refs.includes(p.ref)).map((p) => p.id));
+  return newest(failed) > newest(passed);
 }
-
-export const LANE_LABELS = ["brain:ready", "brain:next", "brain:offload", "brain:failed", "brain:split", "codex:offload", "cloud:build", "mac-local", "claimed:second", "hands", "needs-breakdown", "triage:held", "idea"];
 
 /**
  * Why an --out directory is refused, or null when it is fine. The state files must land OUTSIDE the

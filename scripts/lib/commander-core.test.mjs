@@ -3,12 +3,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { areaOf, buildState, declaredPaths, findWork, issueOfBranch, learnByArea, routeByLearning, laneOfBranch, learn, needsMac, outDirRefusal, parseBoard, renderMarkdown } from "./commander-core.mjs";
-import { boardByLabel } from "./commander-core.mjs";
+import { boardByLabel, isRed, readAll } from "./commander-core.mjs";
 import { workStreams, renderStreams, STREAM_STALE_MS } from "./commander-core.mjs";
 import { classifyDiff } from "../check-owner-gated-surfaces.mjs";
 
@@ -483,20 +483,62 @@ test("duplicate-mr: an unparseable updated_at counts as older; a tie flags the l
   ]), []);
 });
 
-test("every page of the open issues is read, and a page that fails makes the list unknown", async () => {
-  const { readAllPages } = await import("./commander-core.mjs");
-  const board = Array.from({ length: 330 }, (_, i) => ({ iid: i + 1 }));
-  const page = (n) => board.slice((n - 1) * 100, n * 100);
-  assert.deepEqual(await readAllPages(async (n) => page(n)), board);
-  assert.equal((await readAllPages(async (n) => page(n).slice(0, n > 2 ? 0 : 100))).length, 200, "an exact multiple ends on the empty page");
-  assert.equal(await readAllPages(async (n) => (n === 3 ? null : page(n))), null);
-  assert.equal(await readAllPages(async () => page(1), { maxPages: 5 }), null, "a list that never ends is unknown, not cut short");
+const at = (i) => new Date(Date.UTC(2026, 10, 1) + i * 60000).toISOString();
+const issue = (iid) => ({ iid, title: `issue ${iid}`, labels: [], description: "", created_at: at(iid) });
+const after = (rows, time) => rows.filter((r) => time === null || r.created_at >= time).slice(0, 100);
+
+test("every open issue is read, also when one closes between two reads", async () => {
+  const board = Array.from({ length: 330 }, (_, i) => issue(i + 1));
+  assert.deepEqual(await readAll(async (time) => after(board, time)), board);
+  let open = board.slice(0, 250), reads = 0;
+  const got = await readAll(async (time) => { if (reads++ === 1) open = open.filter((r) => r.iid !== 5); return after(open, time); });
+  assert.deepEqual(open.filter((r) => !got.some((g) => g.iid === r.iid)), [], "no open issue is missed");
 });
 
-test("a merge request is red only when its newest finished pipeline failed", async () => {
-  const { redRefs } = await import("./commander-core.mjs");
-  const failed = [{ id: 10, ref: "fixed" }, { id: 20, ref: "broken" }, { id: 5, ref: "never-passed" }];
-  const passed = [{ id: 11, ref: "fixed" }, { id: 19, ref: "broken" }];
-  assert.deepEqual([...redRefs(failed, passed)], ["broken", "never-passed"]);
-  assert.deepEqual([...redRefs(failed, null)], ["fixed", "broken", "never-passed"], "an unread list never clears a failure");
+test("a list that could not be read to its end is unknown, not cut short", async () => {
+  const board = Array.from({ length: 330 }, (_, i) => issue(i + 1));
+  let reads = 0;
+  assert.equal(await readAll(async (time) => (reads++ === 2 ? null : after(board, time))), null);
+  assert.equal(await readAll(async (time) => after(board, time), { maxReads: 2 }), null);
+  const sameTime = Array.from({ length: 150 }, (_, i) => ({ iid: i, created_at: at(0) }));
+  assert.equal(await readAll(async (time) => after(sameTime, time)), null, "it never loops on one instant");
+});
+
+test("a merge request is red only when its newest passed or failed pipeline failed", () => {
+  const mr = { iid: 7, source_branch: "stream/7" }, own = "refs/merge-requests/7/head";
+  const p = (id, ref = "stream/7") => ({ id, ref });
+  assert.equal(isRed(mr, [p(10)], [p(11)]), false);
+  assert.equal(isRed(mr, [p(30), p(10)], [p(20)]), true, "the newest failure counts, whatever the order");
+  assert.equal(isRed(mr, [p(10), p(30)], [p(20)]), true);
+  assert.equal(isRed(mr, [p(10)], [p(11, own)]), false, "its branch and its own ref are one merge request");
+  assert.equal(isRed(mr, [p(12, own)], [p(11)]), true);
+  assert.equal(isRed(mr, [p(12, "other")], []), false);
+  assert.equal(isRed(mr, [p(10)], null), true, "an unread list never clears a failure");
+});
+
+test("commander-cycle reads the whole board and does not call a repaired merge request red", () => {
+  const out = mkdtempSync(join(tmpdir(), "commander-"));
+  // Stands in for GitLab: 130 open issues, and one merge request whose failure was followed by a pass.
+  const fake = `
+    const at = (i) => new Date(Date.UTC(2026, 10, 1) + i * 60000).toISOString();
+    const board = Array.from({ length: 130 }, (_, i) => ({ iid: 1000 + i, title: "t", labels: i === 129 ? ["codex:offload"] : [], description: "", created_at: at(i), updated_at: at(i) }));
+    const mr = { iid: 7, title: "m", source_branch: "claude/repaired", draft: false, sha: "a".repeat(40), updated_at: at(1), detailed_merge_status: "mergeable" };
+    globalThis.fetch = async (url) => {
+      const u = new URL(url), path = u.pathname.split("/89699548")[1], q = (k) => u.searchParams.get(k);
+      const rows = path === "/issues" && q("state") === "opened" ? board.filter((r) => !q("created_after") || r.created_at >= q("created_after")).slice(0, 100)
+        : path === "/merge_requests" && q("state") === "opened" ? [mr]
+        : path === "/pipelines" ? [{ id: q("status") === "failed" ? 10 : 11, ref: mr.source_branch }]
+        : path.startsWith("/issues/") || path.startsWith("/repository/") ? {} : [];
+      return { ok: true, json: async () => rows };
+    };`;
+  const script = join(resolve(dirname(fileURLToPath(import.meta.url)), "../.."), "scripts/commander-cycle.mjs");
+  try {
+    const r = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(fake)}`, script, "--out", out],
+      { encoding: "utf8", timeout: 60000, env: { ...process.env, GITLAB_TOKEN: "test", COMMANDER_GAP_MS: "0", COMMANDER_PROJECT: "89699548" } });
+    assert.equal(r.status, 0, r.stderr);
+    const state = JSON.parse(readFileSync(join(out, "commander-state.json"), "utf8"));
+    assert.deepEqual(state.selfHeal, []);
+    assert.match(JSON.stringify(state.streams), /1129/, "the 130th issue reaches the work streams");
+    assert.match(r.stdout, /130 open issues read/);
+  } finally { rmSync(out, { recursive: true, force: true }); }
 });

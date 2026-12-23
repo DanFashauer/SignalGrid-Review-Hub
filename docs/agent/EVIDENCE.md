@@ -6420,3 +6420,27 @@ git merge-base --is-ancestor 7c19399f8e9b224bf468c97d4c1d9b85daf14ac0 0d608ac52a
 Output: `f932e72ccbce6a8661d9225254f131ef7071d5f5`; ancestry exit 0. The connector merge receipt returned `merged: true` and that merge SHA, independently read back with the exact parents/tree. No source changed between the qualified head and merged tree. Earlier failed originals and unknown causes remain unchanged. No installed/private runtime or fresh four-pass company result is claimed.
 
 Verdict: the source delivery, qualification, expected-head merge, tree and owned-work closure claims hold at their named revisions. This is the public-source delivery record, not a new runtime activation or measurement.
+
+## 2026-12-23 — microsoft/Agensh message router and board, run in a sandbox
+
+Claim: the delivery results and the two gaps in the 2026-12-23 `microsoft/Agensh` row of `docs/agent/RESOURCE_INTAKE.md` were observed in a run, not read from its guide.
+
+Setup: `core/mini-router` at `b1b4a11e67d5dae759240b56c2babbbbf1344f73`, built with `npm ci --ignore-scripts` and `npm run build`, on MySQL 8.0 in a cloud container. The run had only a loopback network (`unshare -n`), no keys and no model: a stand-in agent recorded what it was shown. The test script was throwaway and is not in the tree.
+
+Output, 2026-12-23T15:23Z, router:
+
+```
+1 same message sent twice: delivered {"turns":1,"second":null}
+2 offline for 20 tries, then back {"whileOff":["pending",0],"after":1,"state":"sent"}
+3 idle session woken, ms 7
+4 busy session: turns, most at once {"turns":[["x"],["a"],["b","c"]],"max":1}
+5 crash, receipt=true {"rec":{"completed":1,"uncertain":0,"cleanupFailed":0},"state":"sent","note":null,"replayed":0}
+5 crash, receipt=false {"rec":{"completed":0,"uncertain":1,"cleanupFailed":0},"state":"failed","note":"delivery outcome uncertain after restart; delivered again with a notice (no completion receipt)","replayed":1}
+6 fifth failure {"state":"failed","attempts":5,"next":null,"retryable":0,"log":["error: acp prompt failed (1 events): turn error"]}
+exit 0
+network check, curl exit 6 (non-zero = no network)
+```
+
+Output, board (`core/board-service/shared_lessons.py`): workers `w1` and `w2` each wrote a `CLAIM` with the same text. Both were stored and both were read back as live entries, with no refusal.
+
+Verdict: the six delivery results and both gaps hold at that commit. One run on one machine; the 7 ms is that run's figure, not a benchmark. The full stack was not run.

@@ -15,9 +15,10 @@
 // to a lane that does not exist, an ack for a message that was never sent, or an
 // ack written by anyone other than the addressee — which would be a lane marking
 // its own message read.
-import { auditLaneMessages, loadMessages, loadAcks } from "./lane-message.mjs";
+import { auditLaneMessages, loadMessages, loadAcks, MSG_DIR, sentInstant } from "./lane-message.mjs";
+import { LANES } from "./lib/lane-identity.mjs";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -94,7 +95,32 @@ function selfTest() {
   const scratch = mkdtempSync(join(tmpdir(), "sg-lane-send-"));
   try {
     const dir = join(scratch, "artifacts/lane-messages");
+    const summary = (lane) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--unread-summary", lane], {
+      encoding: "utf8", env: { ...process.env, SIGNALGRID_LANE_REPO: scratch },
+    });
+    const missing = summary("mac");
+    checks.push(["the tick can distinguish a missing mailbox from an empty one", missing.status === 1 && missing.stdout === ""]);
     mkdirSync(join(dir, "acks"), { recursive: true });
+    const empty = summary("mac");
+    checks.push(["an empty readable mailbox reports zero", empty.status === 0 && empty.stdout === "unread=0\n"]);
+    const unknown = summary("unknown");
+    checks.push(["an unknown recipient cannot appear to have an empty mailbox", unknown.status === 1 && unknown.stdout === ""]);
+    const item = {
+      id: "summary", from: "cloud", to: "mac", body: "test",
+      subject: "→ cloud (from mac) unread for 1m", sentAt: new Date(Date.now() - 49 * 3_600_000).toISOString(),
+    };
+    writeFileSync(join(dir, "summary.json"), JSON.stringify(item));
+    const mac = summary("mac"), cloud = summary("cloud");
+    checks.push(["a subject cannot change the real waiting time", mac.status === 0 && mac.stdout === "unread=1 oldest=2d\n"]);
+    checks.push(["a subject cannot add a recipient", cloud.status === 0 && cloud.stdout === "unread=0\n"]);
+    const ackPath = join(dir, "acks/summary.json");
+    const receipt = { schemaVersion: 2, messageId: "summary", ackedBy: "mac", note: "" };
+    writeFileSync(ackPath, JSON.stringify(receipt));
+    const invalid = summary("mac");
+    checks.push(["an invalid acknowledgment cannot clear the tick's mailbox", invalid.status === 1 && invalid.stdout === ""]);
+    writeFileSync(ackPath, JSON.stringify({ ...receipt, note: "Checked the fixture" }));
+    const closed = summary("mac");
+    checks.push(["a valid acknowledgment clears the tick's mailbox", closed.status === 0 && closed.stdout === "unread=0\n"]);
     const original = JSON.stringify({ schemaVersion: 2, id: "cloud-to", from: "cloud", to: "mac", subject: "--to", body: "old", sentAt: "2026-09-25T03:17:23.821Z" }) + "\n";
     writeFileSync(join(dir, "cloud-to.json"), original);
     const cli = join(dirname(fileURLToPath(import.meta.url)), "lane-message.mjs");
@@ -116,7 +142,8 @@ function selfTest() {
 if (process.argv.includes("--self-test")) process.exit(selfTest());
 
 const messages = loadMessages();
-const { problems, reported, unread, stale, superseded } = auditLaneMessages(messages, loadAcks());
+const now = Date.now();
+const { problems, reported, unread, stale, superseded, ackedIds } = auditLaneMessages(messages, loadAcks(), now);
 
 // MACHINE-READABLE SUMMARY, for the unattended Mac tick.
 //
@@ -134,17 +161,19 @@ const { problems, reported, unread, stale, superseded } = auditLaneMessages(mess
 // Whole days change when something actually changes.
 if (process.argv.includes("--unread-summary")) {
   const to = (process.argv[process.argv.indexOf("--unread-summary") + 1] ?? "").trim();
-  const mine = to === "" || to.startsWith("--") ? unread : unread.filter((u) => u.includes(`\u2192 ${to} `));
+  // The tick treats any stdout starting with unread= as a successful read, even
+  // if the process fails. On an invalid ledger leave stdout empty.
+  if (!statSync(MSG_DIR, { throwIfNoEntry: false })?.isDirectory() || problems.length || (to && !LANES.includes(to))) {
+    console.error("Cannot report unread mail. Check the mailbox directory, recipient and lane message audit.");
+    process.exit(1);
+  }
+  // Subjects can contain arrows or ages. Use the same records as the audit.
+  const mine = messages.filter((m) => !ackedIds.has(m.id) && (!to || m.to === to));
   let oldestDays = 0;
-  for (const u of mine) {
-    // MINUTES, hours and days — the prose uses all three, and the first draft of
-    // this matched only [hd], so a message "unread for 50m" fell into the
-    // unknown-age arm and reported 99d. Caught by running it, not by reading it.
-    const m = /unread for ([0-9.]+)([mhd])/.exec(u);
-    if (!m) { oldestDays = Math.max(oldestDays, 99); continue; } // unknown age is never fresh
-    const perDay = { m: 1440, h: 24, d: 1 }[m[2]];
-    const days = Number(m[1]) / perDay;
-    if (Number.isFinite(days)) oldestDays = Math.max(oldestDays, Math.floor(days));
+  for (const m of mine) {
+    const waited = now - sentInstant(m).ms;
+    const days = Number.isFinite(waited) && waited >= 0 ? Math.floor(waited / 86_400_000) : 99;
+    oldestDays = Math.max(oldestDays, days);
   }
   console.log(mine.length === 0 ? "unread=0" : `unread=${mine.length} oldest=${oldestDays}d`);
   process.exit(0);
@@ -161,8 +190,8 @@ if (unread.length > 0) {
   console.log("  The addressed lane reads them with:  pnpm run lane:inbox");
 }
 if (stale.length > 0) {
-  console.log(`\n  STALE — unread beyond 24h: ${stale.length}. Reported, never fatal: the addressee's machine may be asleep;`);
-  console.log("  if it is awake, the loop is broken — comment on the mailbox PR (docs/agent/lane-mailbox.json) to wake the cloud lane now.");
+  console.log(`\n  STALE — ${stale.length} message(s) have waited at least 24 hours or have no reliable timestamp.`);
+  console.log("  Check the recipient's current status and follow up on the original task. Only the recipient can acknowledge the message.");
 }
 if (problems.length > 0) {
   console.error(`\nLane message check FAILED: ${problems.length} problem(s).`);

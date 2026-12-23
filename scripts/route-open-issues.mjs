@@ -60,14 +60,22 @@ export function declaredPaths(body) {
   return out;
 }
 
-/** Pure: one report row for an issue: the label, lane, model, skills, agents and reasons selectExecutor gives. */
+/** Estimate a lane from the declared paths. This never checks a sharing grant or observes dispatch. */
 export function routeIssue(table, issue, laneStatus = {}, today = null) {
   const paths = declaredPaths(issue.description);
-  const r = selectExecutor(table, { paths, laneStatus, today });
+  // Match route_new_issues in scripts/second-ops/duty_watch.py for the paths this reader parsed.
+  const r = selectExecutor(table, { paths, laneStatus, today, small: paths.length <= 3 });
   const row = { iid: issue.iid, title: issue.title, paths, routed: !r.gap && !r.pending, ...r };
   // #462: the cloud workers refuse an owner-gated diff, so never offer one a lane.
   const { matched } = classifyDiff(paths);
-  if (!matched.length) return row;
+  if (!matched.length) {
+    // The watcher keeps session instructions on the hands lane even for autonomous paths.
+    const instruction = paths.find((p) => /(^|\/)(CLAUDE|AGENTS)\.md$/i.test(p));
+    if (instruction && ["brain:next", "brain:ready", "brain:offload", "codex:offload"].includes(r.label)) {
+      return { ...row, routed: false, lane: undefined, label: "hands", reasons: [...r.reasons, `agent instruction file (${instruction}) needs a Mac session`] };
+    }
+    return row;
+  }
   const hit = matched.find((m) => m.category !== "SAFETY_MACHINERY") ?? matched[0];
   const why = `owner-gated: ${hit.file} (${hit.category}, ${hit.rule})`;
   return { ...row, routed: false, lane: undefined, label: hit.category === "SAFETY_MACHINERY" ? "hands" : "needs-owner", reasons: [...r.reasons, why] };
@@ -80,10 +88,41 @@ function readLaneStatus() {
   try { return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}; } catch { return {}; }
 }
 
-function selfTest() {
+// Keep each label scan bounded. A partial page sequence must not look like a
+// complete inventory. Never follow a server-supplied URL with the credential.
+async function issuesForLabel(label, token, transport = fetchTransport) {
+  const rows = new Map();
+  for (let page = 1; page <= 20; page++) {
+    const query = new URLSearchParams({ state: "opened", per_page: "100", labels: label, page: String(page), order_by: "created_at", sort: "asc" });
+    const res = await transport({ method: "GET", url: `${GITLAB.api}/issues?${query}`, headers: { "PRIVATE-TOKEN": token } });
+    if (res.status !== 200) throw new Error(`GitLab answered ${res.status} for ${label}`);
+    const batch = JSON.parse(res.text);
+    const next = res.headers.get("x-next-page");
+    if (!Array.isArray(batch) || batch.length > 100 || res.headers.get("x-page") !== String(page) ||
+        (next !== "" && (next !== String(page + 1) || !batch.length))) {
+      throw new Error(`Incomplete issue list for ${label} on page ${page}`);
+    }
+    for (const issue of batch) {
+      if (!Number.isSafeInteger(issue?.iid) || issue.iid < 1 || rows.has(issue.iid)) {
+        throw new Error(`Invalid or repeated issue for ${label} on page ${page}`);
+      }
+      rows.set(issue.iid, issue);
+    }
+    if (next === "") return [...rows.values()];
+  }
+  throw new Error(`Issue scan for ${label} exceeded 20 pages`);
+}
+
+async function selfTest() {
   const table = loadRoutingTable();
   const same = (got, want) => JSON.stringify(got) === JSON.stringify(want);
   const body = (lines) => `## Requested change\n\nx\n\n## Declared paths\n\n${lines}\n\n## Acceptance criteria\n\n- \`scripts/not-this.mjs\`\n`;
+  const webPaths = [
+    "artifacts/signalgrid-app/src/pages/ConnectorSetup.tsx",
+    "artifacts/signalgrid-desktop/src/components/DesktopLayout.tsx",
+    "artifacts/signalgrid-app/src/pages/A.tsx",
+    "artifacts/signalgrid-app/src/pages/B.tsx",
+  ];
   const cases = [
     ["paths are read from the Declared paths section only", JSON.stringify(declaredPaths(body("- `scripts/a.mjs` (new)\n- `docs/b.md`"))) === '["scripts/a.mjs","docs/b.md"]'],
     ["no Declared paths section declares nothing", declaredPaths("## Requested change\n\n- `scripts/a.mjs`\n").length === 0],
@@ -99,13 +138,32 @@ function selfTest() {
     ["a \"Declared paths\" phrase inside a sentence is not a label", declaredPaths("The Declared paths for this are `scripts/a.mjs` and `scripts/b.mjs`.\nSee **Declared paths (2)** `scripts/c.mjs` in the text.\n").length === 0],
     ["a heading that only starts with the words is not a label", declaredPaths("## Declared paths are listed elsewhere\n- `scripts/a.mjs`\n").length === 0],
     ["a parent-directory path on an inline label is still refused", same(declaredPaths("**Declared paths (2):** `../escape.mjs`, `scripts/ok.mjs`\n"), ["scripts/ok.mjs"])],
-    ["an issue with routable autonomous paths gets a lane, label, role and skills", (() => { const r = routeIssue(table, { iid: 1, title: "t", description: body("- `docs/PILOT_PACKAGE.md`") }); return r.routed && r.kind === "docs-restamp" && r.lane === "cloud-build" && r.label === "brain:offload" && r.model === "haiku" && r.role === "docs-writer" && r.skills.length > 0; })()],
+    ["an issue with routable autonomous paths gets a lane, label, role and skills when the brain is unavailable", (() => { const r = routeIssue(table, { iid: 1, title: "t", description: body("- `docs/PILOT_PACKAGE.md`") }, { "mac-brain": { available: false } }); return r.routed && r.kind === "docs-restamp" && r.lane === "cloud-build" && r.label === "brain:offload" && r.model === "haiku" && r.role === "docs-writer" && r.skills.length > 0; })()],
+    ...[1, 3, 4].map((count) => {
+      const paths = webPaths.slice(0, count);
+      const expected = selectExecutor(table, { paths, small: count <= 3 });
+      const r = routeIssue(table, { description: body(paths.map((p) => `- \`${p}\``).join("\n")) });
+      return [`preview passes the watcher's size hint for ${count} declared path(s)`, r.routed && same([r.lane, r.label, r.model, r.reasons], [expected.lane, expected.label, expected.model, expected.reasons])];
+    }),
+    ["a nested agent instruction file stays off unattended lanes", (() => { const r = routeIssue(table, { description: body("- `docs/AGENTS.md`") }); return !r.routed && r.label === "hands" && !r.lane; })()],
     // #462: the cloud workers refuse owner-gated work, so the router must not offer it to them. Paths from #426.
     ["#426: an OWNER_RESERVED path is needs-owner with no lane, naming the file and category", (() => { const r = routeIssue(table, { iid: 4, title: "t", description: body("- `docs/outreach/SECURITY_ONE_PAGER.md`\n- `docs/PILOT_PACKAGE.md`") }); const why = r.reasons.at(-1); return !r.routed && r.label === "needs-owner" && !r.lane && why.includes("docs/outreach/SECURITY_ONE_PAGER.md") && why.includes("OWNER_RESERVED"); })()],
     ["a SAFETY_MACHINERY path is hands, never brain:offload", (() => { const r = routeIssue(table, { iid: 5, title: "t", description: body("- `scripts/a.mjs`") }); return !r.routed && r.label === "hands" && !r.lane && r.reasons.at(-1).includes("SAFETY_MACHINERY"); })()],
     ["an unmatched path leaves the issue unrouted (hands), never defaulted", (() => { const r = routeIssue(table, { iid: 2, title: "t", description: body("- `native/android/x.kt`") }); return !r.routed && r.label === "hands" && r.unmatched[0] === "native/android/x.kt"; })()],
     ["an issue with no declared paths is needs-breakdown", (() => { const r = routeIssue(table, { iid: 3, title: "t", description: "no sections" }); return !r.routed && r.label === "needs-breakdown"; })()],
   ];
+  const fixture = (next, repeated = false) => async ({ url }) => {
+    const page = new URL(url).searchParams.get("page");
+    return {
+      status: 200, text: JSON.stringify([{ iid: repeated ? 1 : Number(page) }]),
+      headers: new Headers({ "x-page": page, "x-next-page": page === "1" ? next : "" }),
+    };
+  };
+  const scan = (next, repeated) => issuesForLabel(LABELS[0], "fixture", fixture(next, repeated));
+  cases.push(["a second page contributes its own issues", same(await scan("2"), [{ iid: 1 }, { iid: 2 }])]);
+  for (const [name, next, repeated] of [["skipped page", "3", false], ["duplicate issue", "2", true]]) {
+    cases.push([`reject an incomplete inventory with a ${name}`, await scan(next, repeated).then(() => false, () => true)]);
+  }
   for (const [name, ok] of cases) console.log(`${ok ? "ok  " : "FAIL"} ${name}`);
   const passed = cases.filter(([, ok]) => ok).length;
   console.log(`route-open-issues self-test: ${passed}/${cases.length}`);
@@ -117,22 +175,20 @@ async function main() {
   const token = readGitLabToken();
   const seen = new Map();
   for (const label of LABELS) {
-    const url = `${GITLAB.api}/issues?state=opened&per_page=100&labels=${encodeURIComponent(label)}`;
-    const res = await fetchTransport({ method: "GET", url, headers: { "PRIVATE-TOKEN": token } });
-    if (res.status !== 200) { console.error(`route-open-issues: GitLab answered ${res.status} for ${label}`); process.exit(1); }
-    for (const issue of JSON.parse(res.text)) seen.set(issue.iid, issue);
+    for (const issue of await issuesForLabel(label, token)) seen.set(issue.iid, issue);
   }
   const laneStatus = readLaneStatus();
   const rows = [...seen.values()].sort((a, b) => a.iid - b.iid).map((i) => routeIssue(table, i, laneStatus, new Date().toISOString().slice(0, 10)));
+  console.log("Lane estimates use declared paths and local availability. Dispatch and sharing permissions remain unverified.");
   for (const r of rows) {
     const what = r.lane ? `${r.lane}; ${r.model ?? "-"}${r.effort ? ` @ ${r.effort}` : ""}; skills ${r.skills?.join(", ") || "none"}; agents ${r.agents?.join(", ") || "none"}` : (r.pending ? "pending" : r.route ?? "");
     console.log(`  #${r.iid} [${r.label ?? "-"}] ${r.kind ?? ""} ${what} — ${r.reasons.at(-1)}`);
   }
   const unrouted = rows.filter((r) => !r.routed).length;
-  console.log(`route-open-issues: ${rows.length} open brain issue(s), ${rows.length - unrouted} routed, ${unrouted} unrouted (reported, not defaulted)`);
+  console.log(`route-open-issues: ${rows.length} open brain issue(s), ${rows.length - unrouted} with a candidate lane, ${unrouted} without one`);
 }
 
 if (isMainModule(process.argv[1], import.meta.url)) {
-  if (process.argv.includes("--self-test")) process.exit(selfTest() ? 0 : 1);
+  if (process.argv.includes("--self-test")) process.exit((await selfTest()) ? 0 : 1);
   await main();
 }

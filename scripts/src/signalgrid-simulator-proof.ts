@@ -333,8 +333,8 @@ interface CustodyCase {
   expectReasonCodes: string[];
 }
 const custodyCases = (JSON.parse(readFileSync(`${repoRoot}/native/shared/custody-allow-vectors.json`, "utf8")) as { cases: CustodyCase[] }).cases;
-assertions.push(assertion("custody vectors: at least 19 cases, some keep the allow and some lose it",
-  custodyCases.length >= 19 &&
+assertions.push(assertion("custody vectors: at least 24 cases, some keep the allow and some lose it",
+  custodyCases.length >= 24 &&
     custodyCases.some((c) => c.expectOutcomes.includes("allow")) &&
     custodyCases.some((c) => c.engineOutcomes.includes("allow") && !c.expectOutcomes.includes("allow"))));
 for (const c of custodyCases) {

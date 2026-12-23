@@ -33,7 +33,7 @@ final class CustodyAllowTests: XCTestCase {
 
     func testEveryVectorMatches() throws {
         let cases = try loadCases()
-        XCTAssertGreaterThanOrEqual(cases.count, 19)
+        XCTAssertGreaterThanOrEqual(cases.count, 24)
         var keptAllow = 0, lostAllow = 0
         for c in cases {
             let id = try XCTUnwrap(c["id"] as? String)

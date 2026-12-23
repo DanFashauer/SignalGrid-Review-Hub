@@ -664,6 +664,181 @@
       "expectReasonCodes": [
         "CUSTODY_EXCEPTION"
       ]
+    },
+    {
+      "id": "accent-written-two-ways",
+      "why": "one accented letter written as one character and as two",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "caf\u00e9-01"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "cafe\u0301-01"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "lookalike-letter",
+      "why": "a Kelvin sign is not the letter K",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "K-01"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "\u212a-01"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "only-a-byte-order-mark",
+      "why": "a name nobody can see names nothing",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "\ufeff"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "\ufeff"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "only-a-zero-width-space",
+      "why": "a name nobody can see names nothing",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "\u200b"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "\u200b"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "only-a-next-line-character",
+      "why": "a name nobody can see names nothing",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "\u0085"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "\u0085"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
     }
   ]
 }

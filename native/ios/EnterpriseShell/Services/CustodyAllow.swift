@@ -11,8 +11,9 @@ import Foundation
 /// THE RULE: every `dock.device_undocked` must be claimed by another signal that says
 /// `active` is true and names the same `deviceRef`. If one is not, the decision becomes
 /// what the engine gives an unclaimed undock: no allow, CUSTODY_EXCEPTION, and its three
-/// outcomes. A missing or blank `deviceRef` claims nothing, and nothing the engine
-/// returned is weakened. No clock, no randomness.
+/// outcomes. A `deviceRef` counts only when it is made of visible ASCII characters, so both
+/// twins read it alike, and names are compared byte by byte: Swift calls a Kelvin sign
+/// equal to the letter K. Nothing the engine returned is weakened. No clock, no randomness.
 enum CustodyAllow {
 
     private static let stricterThanCustody = ["deny", "restrict", "step_up"]
@@ -23,11 +24,12 @@ enum CustodyAllow {
     static func hasUnclaimedRemoval(_ signals: [DecisionEngine.Signal]) -> Bool {
         func isUndock(_ signal: DecisionEngine.Signal) -> Bool { signal.type == "dock.device_undocked" }
         return signals.filter(isUndock).contains { undock in
-            guard let device = undock.attributes["deviceRef"],
-                  !device.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
+            guard let device = undock.attributes["deviceRef"].map({ Array($0.utf8) }),
+                  !device.isEmpty, device.allSatisfy({ (0x21...0x7E).contains($0) }) else { return true }
             // An undock cannot vouch for itself or for another undock.
             return !signals.contains {
-                !isUndock($0) && $0.attributes["active"] == "true" && $0.attributes["deviceRef"] == device
+                !isUndock($0) && $0.attributes["active"] == "true"
+                    && $0.attributes["deviceRef"].map({ Array($0.utf8) }) == device
             }
         }
     }

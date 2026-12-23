@@ -9,8 +9,9 @@
 // THE RULE: every `dock.device_undocked` must be claimed by another signal that says
 // `active: true` and names the same `deviceRef`. If one is not, the decision becomes
 // what the engine gives an unclaimed undock: no allow, CUSTODY_EXCEPTION, and its three
-// outcomes. A missing, blank or non-string `deviceRef` claims nothing, subjects are never
-// compared, and nothing the engine returned is weakened. No clock, no randomness.
+// outcomes. A `deviceRef` counts only when it is text made of visible ASCII characters, so
+// both twins read it alike and nothing invisible can match. Subjects are never compared,
+// and nothing the engine returned is weakened. No clock, no randomness.
 
 import { createAuditEvidence } from "./audit";
 import {
@@ -40,7 +41,7 @@ export function hasUnclaimedRemoval(signals: readonly CustodySignal[]): boolean 
   const isUndock = (signal: CustodySignal) => signal.type === "dock.device_undocked";
   return signals.filter(isUndock).some((undock) => {
     const device = undock.attributes?.["deviceRef"];
-    if (typeof device !== "string" || device.trim() === "") return true;
+    if (typeof device !== "string" || !/^[!-~]+$/.test(device)) return true;
     // An undock cannot vouch for itself or for another undock.
     return !signals.some(
       (signal) =>

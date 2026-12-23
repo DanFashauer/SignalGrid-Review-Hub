@@ -106,6 +106,7 @@ export function Provisioning() {
               <button
                 key={d.serial}
                 onClick={() => setSerial(d.serial)}
+                aria-pressed={serial === d.serial}
                 className={`px-3 py-1.5 rounded border text-xs font-mono transition-colors ${serial === d.serial ? "border-primary/50 bg-primary/10 text-primary" : "border-border text-muted-foreground hover:border-primary/30"}`}
               >
                 {d.serial}{d.model ? ` · ${d.model}` : ""}

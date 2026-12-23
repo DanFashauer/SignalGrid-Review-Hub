@@ -317,6 +317,27 @@ const runs = (frames: readonly Frame[]): { run: unknown; events: DemoEvent[] }[]
   return out;
 };
 
+/** What a visitor reads: plain headlines, an ending that hides nothing, and text with enough contrast (WCAG AA, 4.5). */
+function readable(html: string, events: readonly DemoEvent[]): void {
+  const coded = events.filter((e) => /[a-z]_[a-z]|[A-Z]{2,}_[A-Z]/.test(e.title)).map((e) => e.title);
+  check("page: no headline shows a raw code", coded.length === 0);
+  const end = byStep(events, "story.passed");
+  const waiting = byStep(events, "cascade.complete")?.detail.notDelivered as unknown[];
+  check("page: the final banner names the messages that are not confirmed", waiting.length > 0 && end?.title.includes(`${waiting.length} of `) === true);
+  const channel = (v: number): number => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const luminance = (hex: string): number => {
+    const full = hex.length === 4 ? [...hex.slice(1)].map((c) => c + c).join("") : hex.slice(1);
+    const [r, g, b] = [0, 2, 4].map((at) => channel(parseInt(full.slice(at, at + 2), 16) / 255)) as [number, number, number];
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const themes = [...html.matchAll(/--bg:[\s\S]*?--deny:#[0-9A-Fa-f]{3,6}/g)].map((m) => new Map([...m[0].matchAll(/--([a-z]+):(#[0-9A-Fa-f]{3,6})/g)].map((c) => [c[1]!, c[2]!])));
+  const low = themes.flatMap((t) => ["ink", "soft", "faint", "accent", "allow", "stepup", "restrict", "deny"].flatMap((text) => ["bg", "panel", "card"].filter((ground) => {
+    const [x, y] = [luminance(t.get(text)!), luminance(t.get(ground)!)];
+    return !((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) >= 4.5);
+  }).map((ground) => `${text} on ${ground}`)));
+  check("page: every text colour reaches 4.5 on every ground, in both themes", themes.length === 2 && low.length === 0);
+}
+
 async function served(headlessEvents: DemoEvent[], failedEvents: DemoEvent[]): Promise<void> {
   console.log("SERVER — 127.0.0.1:0, the page, the stream, the host acknowledgement, replay");
   const demo = createDemo();
@@ -390,7 +411,8 @@ async function served(headlessEvents: DemoEvent[], failedEvents: DemoEvent[]): P
   check("the replay's device notice is undelivered again (its ack is 200)", replayAck.status === 200);
 
   // THE PAGE SCRIPT, run against a fake DOM.
-  const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? "";
+  const script = html.split("<script>")[1]?.split("</script>")[0] ?? "";
+  readable(html, headlessEvents);
   await pageRuns(script, headlessEvents, failedEvents);
 
   // close() with a viewer still attached.

@@ -67,6 +67,12 @@ const IDENTITY = "user-jordan";
 const DEVICE = "dev-ipad-ward-02";
 const WORKFLOW = "shared-device-session";
 const DEVICE_NAME = "Ward iPad 02";
+
+/** Headlines are for people. The engine's own word or code stays under Details, and shows as it is when it has no plain words here. */
+const PLAIN_OUTCOME: Readonly<Record<string, string>> = { allow: "access allowed", restrict: "access restricted" };
+const PLAIN_REASON: Readonly<Record<string, string>> = { DEVICE_NONCOMPLIANT: "the iPad no longer meets the device rules" };
+const sayOutcome = (outcome: string): string => PLAIN_OUTCOME[outcome] ?? outcome;
+const sayReasons = (codes: readonly string[]): string => codes.map((c) => PLAIN_REASON[c] ?? c).join(", ") || "no reason was given";
 const DESK_NAME = "Local demo ticket desk (emulated on this Mac, no vendor contacted)";
 const SYS_CORE = "SignalGrid decision core (in-process, the real engine)";
 const SYS_MDM = "MDM posture feed (Intune-shaped fixture on this Mac)";
@@ -321,33 +327,33 @@ export async function playStory(demo: Demo, { stepDelayMs }: { stepDelayMs: numb
   try {
     // (a) baseline
     const first = core.evaluate(OPERATOR, request);
-    demo.emit("baseline", `Jordan on ${DEVICE_NAME}: ${first.outcome}`, SYS_CORE, {
+    demo.emit("baseline", `Jordan opens ${DEVICE_NAME}: ${sayOutcome(first.outcome)}`, SYS_CORE, {
       outcome: first.outcome,
       reasonCodes: first.reasonCodes,
       decisionId: first.decisionId,
-    }, `Jordan opens his ward app on ${DEVICE_NAME}, and SignalGrid answers ${first.outcome}.`);
+    }, `Jordan opens his ward app on ${DEVICE_NAME}, and SignalGrid answers: ${sayOutcome(first.outcome)}.`);
     if (await next()) return;
 
     // (b) the MDM reports non-compliant
     clock.advanceMinutes(5);
     const bad = core.refreshEstatePosture([report("non_compliant")]);
-    demo.emit("signal.noncompliant", `MDM reports ${DEVICE_NAME} non_compliant (sync ${bad.status})`, SYS_MDM, {
+    demo.emit("signal.noncompliant", `Device management reports a problem with ${DEVICE_NAME}`, SYS_MDM, {
       compliance: "non_compliant",
       status: bad.status,
       recordsProcessed: bad.recordsProcessed,
       signalsNormalized: bad.signalsNormalized,
       syncRunId: bad.id,
-    }, `The MDM's next report says ${DEVICE_NAME} is no longer compliant.`);
+    }, `The device management system (MDM) says in its next report that ${DEVICE_NAME} is no longer compliant. Sync: ${bad.status}.`);
     if (await next()) return;
 
     // (c) the decision. The cascade below runs only on a real restrict.
     const decision = core.getDecision(OWNER, core.evaluate(OPERATOR, request).decisionId);
-    demo.emit("decision.restrict", `Decision: ${decision.outcome} (${decision.reasonCodes.join(", ")})`, SYS_CORE, {
+    demo.emit("decision.restrict", `SignalGrid decides again: ${sayOutcome(decision.outcome)}`, SYS_CORE, {
       outcome: decision.outcome,
       reasonCodes: decision.reasonCodes,
       decisionId: decision.id,
       evidenceSnapshotId: decision.evidenceSnapshotId,
-    }, `SignalGrid decides the same request again and answers ${decision.outcome}, because of ${decision.reasonCodes.join(", ") || "no reason code"}.`);
+    }, `SignalGrid decides the same request again and answers: ${sayOutcome(decision.outcome)}. The reason: ${sayReasons(decision.reasonCodes)}.`);
     if (decision.outcome !== "restrict") {
       throw new Error(`the decision was ${decision.outcome}, not restrict, so no cascade ran`);
     }
@@ -357,7 +363,7 @@ export async function playStory(demo: Demo, { stepDelayMs }: { stepDelayMs: numb
 
     // (d) the resolution plan, and the words Jordan's own app shows for it
     const plan = core.getResolution(OPERATOR, decision.id);
-    demo.emit("plan", `Resolution plan: ${plan.path}, ${plan.steps.length} step(s)`, "SignalGrid resolution planner", {
+    demo.emit("plan", "The fix is worked out, and Jordan is told what happens next", "SignalGrid resolution planner", {
       path: plan.path,
       summaryForWorker: plan.summaryForWorker,
       steps: plan.steps.map((s) => ({ reasonCode: s.reasonCode, resolutionClass: s.resolutionClass, channel: s.channel, action: s.action })),
@@ -377,7 +383,8 @@ export async function playStory(demo: Demo, { stepDelayMs }: { stepDelayMs: numb
     const incident = mapDetectionToIncident(detection, { impact: "high", correlationId: decision.id, subjectLabel: DEVICE_NAME });
     if (!incident) throw new Error("the playbook opened no incident for a high-severity detection");
     demo.incident = incident;
-    demo.emit("incident", `Incident ${incident.priority}: ${incident.shortDescription}`, "Incident playbook (priority = impact × urgency)", {
+    demo.emit("incident", `A ${incident.priority} incident opens for ${incident.assignmentGroup}`, "Incident playbook (priority = impact × urgency)", {
+      shortDescription: incident.shortDescription,
       trigger: "scenario input, scripted by this demo",
       detection: detection.code,
       priority: incident.priority,
@@ -413,7 +420,7 @@ export async function playStory(demo: Demo, { stepDelayMs }: { stepDelayMs: numb
     const submission = await submitChangeDraft(draft, { ...DESK_ENV, ITSM_EMITTER_TOKEN: "an-emitter-token-that-is-present" }, demo.desk.transport);
     let changeItem = put(demo, enqueueOutbound({ tenantId: decision.tenantId, decisionId: decision.id, channel: "change_draft", subjectRef: draft.id, enqueuedAt: now() }));
     changeItem = put(demo, recordOutboundAttempt(changeItem, submission.status === "submitted" ? { ok: true, receiptRef: draft.id } : { ok: false, reason: submission.reason }, now()));
-    demo.emit("change", `Change draft ${submission.status} (awaits human approval)`, DESK_NAME, {
+    demo.emit("change", submission.status === "submitted" ? "A change request waits for a person to approve it" : `Change request ${submission.status}`, DESK_NAME, {
       status: submission.status,
       reason: submission.status === "submitted" ? null : submission.reason,
       draftId: draft.id,
@@ -438,7 +445,7 @@ export async function playStory(demo: Demo, { stepDelayMs }: { stepDelayMs: numb
     for (const n of demo.notices) {
       put(demo, enqueueOutbound({ tenantId: decision.tenantId, decisionId: decision.id, channel: "notice", subjectRef: n.id, enqueuedAt: now() }));
     }
-    demo.emit("notice.routed", `${demo.notices.length} notice(s) routed to channels people already use`, "Affected-audience router", {
+    demo.emit("notice.routed", `${demo.notices.length} other people are told, on channels they already use`, "Affected-audience router", {
       subjectRef: IDENTITY,
       notices: demo.notices.map((n) => ({
         id: n.id,
@@ -457,7 +464,7 @@ export async function playStory(demo: Demo, { stepDelayMs }: { stepDelayMs: numb
     clock.advanceMinutes(1);
     if (!demo.requested) throw new Error("the restrict decision requested no device remediation");
     const approved = core.approveRemediation(OWNER, demo.requested.id);
-    demo.emit("remediation.approved", `Remediation ${approved.status}`, "This demo's workflow (approval simulated)", {
+    demo.emit("remediation.approved", approved.status === "approved_simulated" ? "The fix is approved (simulated)" : `Fix: ${approved.status}`, "This demo's workflow (approval simulated)", {
       remediationId: approved.id,
       kind: approved.kind,
       status: approved.status,
@@ -469,27 +476,27 @@ export async function playStory(demo: Demo, { stepDelayMs }: { stepDelayMs: numb
     // (j) the MDM's next report
     clock.advanceMinutes(5);
     const good = core.refreshEstatePosture([report("compliant")]);
-    demo.emit("signal.compliant", `MDM reports ${DEVICE_NAME} compliant (sync ${good.status})`, SYS_MDM, {
+    demo.emit("signal.compliant", `Device management reports ${DEVICE_NAME} is healthy again`, SYS_MDM, {
       compliance: "compliant",
       status: good.status,
       recordsProcessed: good.recordsProcessed,
       signalsNormalized: good.signalsNormalized,
       syncRunId: good.id,
-    }, `The MDM's next report says ${DEVICE_NAME} is compliant again.`);
+    }, `The next report from device management says ${DEVICE_NAME} is compliant again. Sync: ${good.status}.`);
     if (await next()) return;
 
     // (k) decide again
     const after = core.getDecision(OWNER, core.evaluate(OPERATOR, request).decisionId);
-    demo.emit("decision.allow", `Decision: ${after.outcome} (${after.reasonCodes.join(", ")})`, SYS_CORE, {
+    demo.emit("decision.allow", `SignalGrid decides once more: ${sayOutcome(after.outcome)}`, SYS_CORE, {
       outcome: after.outcome,
       reasonCodes: after.reasonCodes,
       decisionId: after.id,
-    }, `SignalGrid decides Jordan's request again and answers ${after.outcome}.`);
+    }, `SignalGrid decides Jordan's request again and answers: ${sayOutcome(after.outcome)}.`);
     if (await next()) return;
 
     // (l) did the fix land?
     const v = verifyRemediation(approved, [{ targetRef: after.deviceId, reasonCodes: after.reasonCodes, observedAt: after.createdAt }], now());
-    demo.emit("verified", `Verification: ${v.state}`, "Remediation verifier", {
+    demo.emit("verified", v.state === "cleared" ? "The fix is checked, and it worked" : `The fix is checked: ${v.state}`, "Remediation verifier", {
       state: v.state,
       restrictionHolds: restrictionHolds(v),
       observedAt: v.observedAt,
@@ -509,7 +516,7 @@ export async function playStory(demo: Demo, { stepDelayMs }: { stepDelayMs: numb
       if (n) return `${who}: waits for their app to confirm it (this page confirms it when it shows the card)`;
       return `${who}: ${q.status}`;
     });
-    demo.emit("cascade.complete", `Cascade complete: ${summary.delivered}/${summary.total} outbound delivered; audit chain ${audit.valid ? "valid" : "INVALID"}`, "Outbound queue + audit ledger", {
+    demo.emit("cascade.complete", `${summary.delivered} of ${summary.total} messages confirmed; the record of decisions is ${audit.valid ? "intact" : "BROKEN"}`, "Outbound queue + audit ledger", {
       summary,
       notDelivered,
       auditValid: audit.valid,
@@ -522,8 +529,8 @@ export async function playStory(demo: Demo, { stepDelayMs }: { stepDelayMs: numb
       demo.emit("story.failed", `Story did not complete: ${gaps.join("; ")}`, "Story grader (storyGaps)", { gaps },
         "At least one hop did not land; the cards above show which.");
     } else {
-      demo.emit("story.passed", "Access restored: verified, not assumed. Every hop landed.", "Story grader (storyGaps)", { gaps },
-        "Every hop landed: decision, plan, incident, ticket, change, notices, approval, fresh signal, allow, verification and audit.");
+      demo.emit("story.passed", `Access restored: verified, not assumed.${notDelivered.length ? ` ${notDelivered.length} of ${summary.total} messages ${notDelivered.length === 1 ? "is" : "are"} not confirmed; the card below says why.` : ""}`, "Story grader (storyGaps)", { gaps },
+        "Each step happened: decision, plan, incident, ticket, change request, notices sent out, approval, fresh report, access allowed again, verification and audit.");
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -570,14 +577,14 @@ export const DEMO_PAGE_HTML = /* html */ `<!doctype html>
 <title>SignalGrid live demo</title>
 <style>
   :root{
-    --bg:#14171A;--panel:#191E22;--card:#1E2429;--ink:#F2F0EA;--soft:#AEB4AF;--faint:#7f8781;
-    --line:#2A3137;--accent:#74ABA5;--allow:#6FA88C;--stepup:#C29A66;--restrict:#C99B6B;--deny:#C07474;
+    --bg:#14171A;--panel:#191E22;--card:#1E2429;--ink:#F2F0EA;--soft:#AEB4AF;--faint:#929a94;
+    --line:#2A3137;--accent:#74ABA5;--allow:#6FA88C;--stepup:#C29A66;--restrict:#C99B6B;--deny:#cd8585;
     --mono:ui-monospace,"IBM Plex Mono",Menlo,Consolas,monospace;
     --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
   }
   @media (prefers-color-scheme:light){:root{
-    --bg:#F1EEE7;--panel:#FAF8F3;--card:#FFF;--ink:#1B1F21;--soft:#4C534E;--faint:#767c77;
-    --line:#E4DFD3;--accent:#38726D;--allow:#4E7B5E;--stepup:#96703B;--restrict:#8a6a3b;--deny:#8C4B4B;
+    --bg:#F1EEE7;--panel:#FAF8F3;--card:#FFF;--ink:#1B1F21;--soft:#4C534E;--faint:#5f6560;
+    --line:#E4DFD3;--accent:#2f625e;--allow:#416a50;--stepup:#7d5b2d;--restrict:#75572d;--deny:#8C4B4B;
   }}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.5}

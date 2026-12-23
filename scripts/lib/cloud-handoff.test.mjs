@@ -2,7 +2,8 @@
 // mainline-only Mac-delivery reader, the intake, the issue claim and the producer. Every git read runs against a
 // TEMPORARY repository standing in for mainline, with commits shaped exactly as lane-deliver writes them and as
 // GitLab's merge-request merge commit writes them (`Merge branch '<source>' into 'SignalGrid_Alpha'`, ending
-// `See merge request <project>!N` — the shape mainline's own merges carry); message files are written by the real
+// `See merge request <project>!N`) and as GitHub's pull-request merge commit writes them (`Merge pull request #N from
+// <owner>/<branch>`); message files are written by the real
 // scripts/lane-message.mjs, and the producer is fed route-runner's real output.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -79,7 +80,9 @@ function laneSend(dir, subject, body, lane = "mac") {
  * "Merge branch '<branch>' into 'SignalGrid_Alpha'" ... "See merge request DanFashauer/signalgrid-review-hub!N".
  */
 const mrMerge = (branch, n) => [`Merge branch '${branch}' into 'SignalGrid_Alpha'`, `See merge request DanFashauer/signalgrid-review-hub!${n}`];
-function deliver(fx, { files, lane = "mac", refresh = 0, mergeTitle, mergeTrailer, subject, bodyHead, extraInMerge, extraCommit = false, directToMain = false, publish = true }) {
+/** GitHub's merge commit for the same pull request: the subject names the head's owner and branch, the body is the PR title. */
+const prMerge = (owner, branch, n) => [`Merge pull request #${n} from ${owner}/${branch}`, "Lane mail (mac): a delivery"];
+function deliver(fx, { files, lane = "mac", refresh = 0, mergeTitle, mergeTrailer, subject, bodyHead, extraInMerge, extraCommit = false, directToMain = false, publish = true, prFrom }) {
   const { dir } = fx;
   const branch = `lane/${lane}-mail-20261128-0000${String(stampSerial).padStart(2, "0")}Z-${(++stampSerial).toString(16).padStart(12, "0")}`;
   const base = git(dir, ["rev-parse", "SignalGrid_Alpha"]);
@@ -100,7 +103,7 @@ function deliver(fx, { files, lane = "mac", refresh = 0, mergeTitle, mergeTraile
       git(dir, ["merge", "-q", "--no-ff", "-m", `Merge branch 'SignalGrid_Alpha' into ${branch}`, "SignalGrid_Alpha"]);
     }
     git(dir, ["checkout", "-q", "SignalGrid_Alpha"]);
-    const [defTitle, defTrailer] = mrMerge(branch, 100 + stampSerial);
+    const [defTitle, defTrailer] = prFrom === undefined ? mrMerge(branch, 100 + stampSerial) : prMerge(prFrom, branch, 100 + stampSerial);
     const msg = ["-m", mergeTitle ?? defTitle, ...(mergeTrailer === null ? [] : ["-m", mergeTrailer ?? defTrailer])];
     if (extraInMerge) {
       git(dir, ["merge", "-q", "--no-ff", "--no-commit", branch]);
@@ -293,6 +296,15 @@ test("B1: a Mac lane-deliver handoff merged by a GitLab merge request on mainlin
   assert.equal(readHandoffFor(7, reader(fx2)).record?.handoffId, p2.record.handoffId);
 });
 
+test("B1: a Mac handoff merged by this repository's GitHub pull request is read; with steward refreshes too (#774)", () => {
+  for (const refresh of [0, 2]) {
+    const fx = repo();
+    const p = macHandoff(fx, 7, {}, { prFrom: "DanFashauer", refresh });
+    const h = readHandoffFor(7, reader(fx));
+    assert.equal(h.record?.handoffId, p.record.handoffId, JSON.stringify(h));
+  }
+});
+
 test("B1: an untracked file, a file committed only on another branch, and a mainline ref not yet published are not offered", () => {
   const fx = repo();
   const p = produce(7);
@@ -322,7 +334,14 @@ test("B1: a file added by a cloud-lane delivery, a direct mainline commit, or a 
     ["merged into another target", { mergeTitle: "Merge branch 'lane/mac-mail-20261128-000000Z-0123456789ab' into 'release'" }],
     ["no merge-request trailer (a local merge pushed up)", { mergeTrailer: null }],
     ["a trailer that is not GitLab's", { mergeTrailer: "See pull request DanFashauer/signalgrid-review-hub#9" }],
-    ["GitHub's PR-merge title is not a GitLab merge request", { mergeTitle: "Merge pull request #9 from DanFashauer/lane/mac-mail-20261128-000000Z-0123456789ab", mergeTrailer: null }],
+    // GitHub's form (#774): only this repository's owner, only a mac lane-deliver topic, and nothing added to the title.
+    ["a pull request from another owner's repository", { prFrom: "someone-else" }],
+    ["an owner that only starts like this one", { prFrom: "DanFashauer-evil" }],
+    ["this owner in another case", { prFrom: "danfashauer" }],
+    ["a pull request with no owner", { mergeTitle: "Merge pull request #9 from lane/mac-mail-20261128-000000Z-0123456789ab" }],
+    ["a pull request of a cloud topic", { mergeTitle: "Merge pull request #9 from DanFashauer/lane/cloud-mail-20261128-000000Z-0123456789ab" }],
+    ["a pull request of a claude/* branch", { mergeTitle: "Merge pull request #9 from DanFashauer/claude/cloud-handoff-2735" }],
+    ["text after the branch name", { mergeTitle: "Merge pull request #9 from DanFashauer/lane/mac-mail-20261128-000000Z-0123456789ab and more" }],
   ];
   for (const [label, how] of cases) {
     const fx = repo();

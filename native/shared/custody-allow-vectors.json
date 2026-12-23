@@ -1,0 +1,669 @@
+{
+  "$comment": "Shared custody-allow vectors (DR-066). lib/signalgrid-simulator/src/custody-allow.ts and native/ios/EnterpriseShell/Services/CustodyAllow.swift must agree on every case. Written by hand from DR-066, not generated from either side.",
+  "version": 1,
+  "cases": [
+    {
+      "id": "claimed",
+      "why": "an active session names the undocked device: the ordinary handoff",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "ios-shared-061"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ]
+    },
+    {
+      "id": "no-undock",
+      "why": "nothing left a dock, so there is nothing to claim",
+      "signals": [
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "ios-shared-099"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ]
+    },
+    {
+      "id": "active-names-other-device",
+      "why": "DR-066 rule 4: the active session owns a different device",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "ios-shared-099"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "active-names-no-device",
+      "why": "DR-066 rule 4: the active session names no device",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "no-session-at-all",
+      "why": "nothing asserts a session",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "session-inactive",
+      "why": "the session names the device but is not active",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": false,
+            "deviceRef": "ios-shared-061"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "undock-names-no-device",
+      "why": "an undock that does not say which device left cannot be claimed",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {}
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "ios-shared-061"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "both-name-no-device",
+      "why": "two absent names are not a match",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {}
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "both-blank",
+      "why": "two blank names are not a match",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": " "
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": " "
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "both-numeric",
+      "why": "a deviceRef that is not a string names nothing",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": 61
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": 61
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "active-is-a-number",
+      "why": "active must be true, not something like it",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": 1,
+            "deviceRef": "ios-shared-061"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "undock-vouches-for-itself",
+      "why": "the lift is not evidence of the session that owns it",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "active": true,
+            "deviceRef": "ios-shared-061"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "two-undocks-one-claimed",
+      "why": "every undocked device needs its own claim",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        },
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-099"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "ios-shared-061"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "two-undocks-both-claimed",
+      "why": "every undocked device has its own claim",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        },
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-099"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "ios-shared-099"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "ios-shared-061"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ]
+    },
+    {
+      "id": "subjects-match-refs-absent",
+      "why": "subjects are never compared",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {},
+          "subject": "device:ios-shared-061"
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true
+          },
+          "subject": "device:ios-shared-061"
+        }
+      ],
+      "engineOutcomes": [
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "IDENTITY_AND_POSTURE_TRUSTED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "restrict-is-kept",
+      "why": "a stricter outcome stays first and the exception is added",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true,
+            "deviceRef": "ios-shared-099"
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "restrict",
+        "alert_operator",
+        "create_ticket",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "DEVICE_TRUST_FAILURE"
+      ],
+      "expectOutcomes": [
+        "restrict",
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "DEVICE_TRUST_FAILURE",
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "step-up-is-kept",
+      "why": "a step-up stays first and its remediation request stays",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "step_up",
+        "request_remediation",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "POSTURE_STALE"
+      ],
+      "expectOutcomes": [
+        "step_up",
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "request_remediation",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "POSTURE_STALE",
+        "CUSTODY_EXCEPTION"
+      ]
+    },
+    {
+      "id": "remediation-allow-is-withheld",
+      "why": "the allow that remediation restored is taken away too",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": true
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "verify_remediation",
+        "allow",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "REMEDIATION_VERIFIED"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "verify_remediation",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "REMEDIATION_VERIFIED",
+        "CUSTODY_EXCEPTION",
+        "ALLOW_REMOVED_DUE_TO_CUSTODY_FAILURE"
+      ]
+    },
+    {
+      "id": "engine-already-raised-it",
+      "why": "an exception the engine already raised is not raised twice",
+      "signals": [
+        {
+          "type": "dock.device_undocked",
+          "attributes": {
+            "deviceRef": "ios-shared-061"
+          }
+        },
+        {
+          "type": "workflow.assignment_changed",
+          "attributes": {
+            "active": false
+          }
+        }
+      ],
+      "engineOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "engineReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ],
+      "expectOutcomes": [
+        "alert_operator",
+        "create_ticket",
+        "route_to_owner",
+        "record_audit"
+      ],
+      "expectReasonCodes": [
+        "CUSTODY_EXCEPTION"
+      ]
+    }
+  ]
+}

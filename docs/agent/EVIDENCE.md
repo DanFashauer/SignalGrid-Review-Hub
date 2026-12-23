@@ -6483,7 +6483,6 @@ Claim: the workflow sentence in the 2026-12-23 skills.sh row of `docs/agent/RESO
 Command (repository root, at `71e9246e07f6baab35e3b50bba425af3467dea34`):
 
 ```bash
-ls .github/workflows | wc -l
 grep -rhE '^\s*(-\s*)?uses:' .github/workflows | grep -vE 'uses:\s*(\./|actions/|github/)' | sed -E 's/#.*//; s/.*uses: *//; s/ *$//' | sort | uniq -c
 grep -rnE 'github\.event\.(pull_request|issue|comment|review)[a-z_.]*\.(title|body)' .github/workflows
 ```
@@ -6491,7 +6490,6 @@ grep -rnE 'github\.event\.(pull_request|issue|comment|review)[a-z_.]*\.(title|bo
 Output:
 
 ```
-17
       1 gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e
       2 gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb
       4 maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90

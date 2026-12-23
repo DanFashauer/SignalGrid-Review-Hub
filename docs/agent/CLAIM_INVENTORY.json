@@ -9199,7 +9199,7 @@
   },
   {
    "file": "artifacts/signalgrid-desktop/src/pages/Handoff.tsx",
-   "line": "77-88",
+   "line": "99",
    "claim": "Table \"Device Custody Status\" with columns DEVICE / ZONE / CURRENT USER / NEXT SHIFT / BADGE / STATUS — asserts per-device custody chain-of-hands tracking.",
    "kind": "capability",
    "classification": "deferred",

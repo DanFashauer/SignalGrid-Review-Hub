@@ -1036,16 +1036,23 @@ function readContainedClearance(job,{root,publisherRef,validateContent,verifySou
 return readContainedClearance;
 })();
 
-function verifyCurrentContainedSource(job, requestSHA) {
-  const url = 'http://127.0.0.1:8765/api/brain/publication-review-source?id=' + encodeURIComponent(job) + '&request_sha256=' + requestSHA;
+// Seconds for one current-source answer. The answer needs three reads of up to 10 s each, so a publication, which has one
+// attempt, waits longer. The tick stops a listing after 30 s, and a job missed there is only held until the next pass.
+const LISTING_SOURCE_LIMIT = Object.freeze({ curl: 5, process: 6 }), PUBLISH_SOURCE_LIMIT = Object.freeze({ curl: 35, process: 40 });
+
+function verifyCurrentContainedSource(job, requestSHA, limit = LISTING_SOURCE_LIMIT) {
+  const url = (SELF_TEST_SCANNER?.sourceOrigin ?? 'http://127.0.0.1:8765') + '/api/brain/publication-review-source?id=' + encodeURIComponent(job) + '&request_sha256=' + requestSHA;
   const r = spawnSync('/usr/bin/curl', ['--disable', '--silent', '--show-error', '--fail',
-    '--noproxy', '*', '--proto', '=http', '--max-redirs', '0', '--connect-timeout', '2', '--max-time', '5', '--url', url],
-    { env: { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C' }, encoding: 'utf8', timeout: 6000, maxBuffer: 65536 });
-  if (r.error || r.signal || r.status !== 0 || (r.stderr ?? '').trim()) refuse('current contained source check is unavailable');
+    '--noproxy', '*', '--proto', '=http', '--max-redirs', '0', '--connect-timeout', '2', '--max-time', String(limit.curl), '--url', url],
+    { env: { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C' }, encoding: 'utf8', timeout: limit.process * 1000, maxBuffer: 65536 });
+  // Fixed texts only: curl's own words can name an address.
+  if (r.error?.code === 'ETIMEDOUT' || r.status === 28) throw new FixedReason('current contained source check timed out');
+  if (r.error || r.signal || r.status !== 0 || (r.stderr ?? '').trim()) throw new FixedReason('current contained source check is unavailable');
   return JSON.parse(r.stdout);
 }
 
-function readPrivacyClearance(job) {
+function readPrivacyClearance(job, sourceLimit = LISTING_SOURCE_LIMIT) {
+  SELF_TEST_SCANNER?.sourceLimits?.push(sourceLimit);
   const controllerRoot = SELF_TEST_SCANNER?.controllerRoot ?? join(ACCOUNT_HOME, 'SignalGrid-Local-AI', 'brain-state', 'contained-publication');
   if (!SELF_TEST_SCANNER?.privacyRoot && existsSync(join(controllerRoot, 'controller.json'))) {
     try {
@@ -1053,7 +1060,7 @@ function readPrivacyClearance(job) {
       const publisherRef = { path: self, sha256: publisherDigest(), mode: st.mode & 0o777, uid: st.uid,
         bytes: st.size, dev: st.dev, ino: st.ino };
       return readContainedClearance(job, { root: controllerRoot, publisherRef,
-        validateContent: validatePrivacyClearanceContent, verifySource: verifyCurrentContainedSource });
+        validateContent: validatePrivacyClearanceContent, verifySource: (id, requestSHA) => verifyCurrentContainedSource(id, requestSHA, sourceLimit) });
     } catch (e) {
       // Only a literal raised by the reader's own checks is named; paths and system errors stay unnamed.
       throw new FixedRefusal('contained source/privacy clearance is unavailable or unqualified' + reasonSuffix(e));
@@ -1111,7 +1118,7 @@ function makePrivacyRequest(job, workerHead, patch, replayBase, artifact) {
 }
 
 function requirePrivacyClearance(request) {
-  const clearance = readPrivacyClearance(request.job);
+  const clearance = readPrivacyClearance(request.job, PUBLISH_SOURCE_LIMIT);
   if (valueDigest(clearance.value.request) !== valueDigest(request)) refuse("privacy clearance does not match the exact job, sources, publisher and artifact");
   return clearance;
 }
@@ -1383,6 +1390,22 @@ function publishGitLab({ repo, wt, branch, publishedHead, title, body, hookArgs 
   refuse("pushed branch has no single merge request; exact readback required, no replay");
 }
 
+/** The commit to replay onto. Without a clearance it is the fetched mainline. With one it is the base that was reviewed, so an
+ *  unrelated merge since then does not void the review: that base must be on the fetched mainline, and mainline must not have
+ *  changed any of the build's own files since. */
+function replayStart(repo, fetched, reviewedBase, files) {
+  if (!full40(fetched)) refuse("fetched mainline is not an exact commit");
+  if (reviewedBase === null) return fetched;
+  if (!full40(reviewedBase) || !git(repo, ["merge-base", "--is-ancestor", reviewedBase, fetched]).ok) refuse("the reviewed base is not on the fetched mainline");
+  if (!git(repo, ["--literal-pathspecs", "diff", "--quiet", "--no-ext-diff", "--no-textconv", "--no-renames", reviewedBase, fetched, "--", ...files]).ok) {
+    refuse("mainline changed a file of this build after its review");
+  }
+  return reviewedBase;
+}
+
+// Resolved: the hook check compares real paths, and the macOS temporary folder is reached through a link.
+const scratchFolder = () => realpathSync(mkdtempSync(join(tmpdir(), "brain-pr-")));
+
 export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, activationSha256, log = console.log }) {
   if (!/^[A-Za-z0-9_-]+$/.test(job ?? "")) refuse("--job <id> is required (letters, digits, - and _ only); there is no auto-selection");
   const activation = publish || activationSha256 !== undefined ? publicationActivation(activationSha256, repo) : null;
@@ -1420,7 +1443,7 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
   const branch = `brain/job-${job}`;
   // A refused job must not even start remote inspection. All local reads above
   // use the non-fetching worker boundary and trusted Git execution context.
-  const selectedPrivacy = publish ? readPrivacyClearance(job) : null;
+  const selectedPrivacy = publish ? readPrivacyClearance(job, PUBLISH_SOURCE_LIMIT) : null;
   if (selectedPrivacy) {
     const wanted = selectedPrivacy.value.request;
     if (wanted.job_sha256 !== valueDigest(j) || wanted.publisher_sha256 !== publisherDigest() ||
@@ -1433,9 +1456,12 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
   }
 
   gitOk(repo, ["fetch", "-q", "origin", BASE]);
-  const scratch = mkdtempSync(join(tmpdir(), "brain-pr-"));
+  // Read the fetched commit once: both checks and the replay use this one id.
+  const fetched = gitOk(repo, ["rev-parse", "--verify", "FETCH_HEAD^{commit}"]).trim();
+  const start = replayStart(repo, fetched, selectedPrivacy ? selectedPrivacy.value.request.replay_base : null, files);
+  const scratch = scratchFolder();
   const wt = join(scratch, "wt");
-  gitOk(repo, ["worktree", "add", "-q", "--detach", wt, "FETCH_HEAD"]);
+  gitOk(repo, ["worktree", "add", "-q", "--detach", wt, start]);
   try {
     const replayBase = gitOk(wt, ["rev-parse", "HEAD"]).trim();
     refuseActiveFilters(wt, files);
@@ -1443,7 +1469,7 @@ export async function run({ job, db = DEFAULT_DB, repo = REPO, publish = false, 
     writeFileSync(pf, patch);
     const ap = git(wt, ["apply", "--3way", "--index", pf]);
     const unmerged = git(wt, ["diff", "--name-only", "--diff-filter=U"]).out.trim();
-    if (!ap.ok || unmerged) refuse(`job ${job}: the patch does not apply cleanly to origin/${BASE}\n${ap.err.trim()}${unmerged ? `\nunmerged: ${unmerged}` : ""}`);
+    if (!ap.ok || unmerged) refuse(`job ${job}: the patch does not apply cleanly to ${selectedPrivacy ? "its reviewed base" : `origin/${BASE}`}\n${ap.err.trim()}${unmerged ? `\nunmerged: ${unmerged}` : ""}`);
     // The stored task title is unclassified local input. Export only screened
     // artifact inventory and route facts, including in the commit subject.
     const prTitle = `brain: update ${files.length} file${files.length === 1 ? "" : "s"} (job ${job})`;
@@ -2714,6 +2740,7 @@ process.exit(finding ? 2 : 0);
       ["jmetadata", "build", "review", wDocs],
       ["jcallerhome", "build", "review", wDocs],
       ["jforeignurl", "build", "review", wDocs], ["jgithub", "build", "review", wDocs], ["jghstale", "build", "review", wDocs],
+      ...["jmovedbase", "jownfile", "jrewritten"].map((id) => [id, "build", "review", wDocs]),
     ];
     if (isBuiltin("node:sqlite")) {
       const { DatabaseSync } = await import("node:sqlite");
@@ -3179,6 +3206,32 @@ console.log(` + JSON.stringify(githubUrl) + ");\n", { mode: 0o500 });
     try { await run({ job: "jmetadata", db, repo, publish: true, activationSha256, log: quiet }); }
     catch (e) { metadataBlocked = e instanceof Refusal; }
     check("(privacy) mismatched public metadata clearance refuses before push", metadataBlocked && scratchGitOk(repo, ["ls-remote", "origin", "refs/heads/brain/job-jmetadata"]) === "");
+    // The reviewed base: what may and may not have happened on mainline since the review.
+    const moveMainline = (message, change, ...flags) => {
+      change();
+      scratchGitOk(seed, ["add", "-A"]);
+      scratchGitOk(seed, ["commit", "-q", "-m", message, ...flags]);
+      scratchGitOk(seed, ["push", "-q", "--force", origin, BASE]);
+    };
+    const reviewed = async (id) => { const d = await run({ job: id, db, repo, log: quiet }); grantFixturePrivacy(id, d.privacyRequest); return d; };
+    const absent = (id) => scratchGitOk(repo, ["ls-remote", "origin", `refs/heads/brain/job-${id}`]) === "";
+    const moved = await reviewed("jmovedbase");
+    moveMainline("an unrelated file", () => writeFileSync(join(seed, "docs/unrelated.md"), "unrelated\n"));
+    let movedResult = null;
+    scannerFixture.sourceLimits = [];
+    try { movedResult = await run({ job: "jmovedbase", db, repo, publish: true, activationSha256, log: quiet }); }
+    catch (e) { if (!(e instanceof Refusal)) throw e; }
+    const publishLimits = scannerFixture.sourceLimits;
+    check("(reviewed base) an unrelated merge after the review still publishes the exact reviewed commit on its reviewed base",
+      movedResult?.pushed === true && movedResult.publishedHead === moved.publishedHead && movedResult.publishedTree === moved.publishedTree &&
+      movedResult.replayBase === moved.replayBase && movedResult.replayBase !== scratchGitOk(seed, ["rev-parse", "HEAD"]).trim());
+    scannerFixture.sourceLimits = [];
+    await listReview(db, { notBefore: "2026-11-06T16:40:00Z" });
+    await listPreparation(db, { notBefore: "2026-11-06T16:40:00Z" });
+    check("(source limit) every clearance read of a publication waits 35 s; both listings keep 5 s",
+      publishLimits.length === 3 && publishLimits.every((l) => l.curl === 35 && l.process === 40) &&
+      scannerFixture.sourceLimits.length > 1 && scannerFixture.sourceLimits.every((l) => l.curl === 5 && l.process === 6));
+    delete scannerFixture.sourceLimits;
     const foreign = await run({ job: "jforeignurl", db, repo, log: quiet });
     grantFixturePrivacy("jforeignurl", foreign.privacyRequest);
     rmSync(join(origin, "hooks", "post-receive")); // This push opens no merge request: unknown, never guessed.
@@ -3186,6 +3239,58 @@ console.log(` + JSON.stringify(githubUrl) + ");\n", { mode: 0o500 });
     try { await run({ job: "jforeignurl", db, repo, publish: true, activationSha256, log: quiet }); }
     catch (e) { foreignRefused = e instanceof Refusal; }
     check("(security) a push that opened no merge request is refused, not reported", foreignRefused);
+    await reviewed("jownfile");
+    moveMainline("one of the build's files", () => writeFileSync(join(seed, "docs/x.md"), "ONE\nORIGIN\nthree\n"));
+    await refused("(reviewed base) mainline changed one of the build's files", { job: "jownfile", db, repo, publish: true, activationSha256 }, "mainline changed a file of this build after its review");
+    check("(reviewed base) that refusal pushes nothing", absent("jownfile"));
+    moveMainline("restored", () => writeFileSync(join(seed, "docs/x.md"), "one\nORIGIN\nthree\n"));
+    await reviewed("jrewritten");
+    moveMainline("the same content as another commit", () => {}, "--amend");
+    await refused("(reviewed base) a base that is not on mainline", { job: "jrewritten", db, repo, publish: true, activationSha256 }, "the reviewed base is not on the fetched mainline");
+    check("(reviewed base) that refusal pushes nothing either", absent("jrewritten"));
+    const refusedBase = (...a) => { try { replayStart(repo, ...a); return false; } catch (e) { return e instanceof Refusal; } };
+    const mainNow = scratchGitOk(seed, ["rev-parse", "HEAD"]).trim();
+    check("(reviewed base) only exact, known commits are accepted", refusedBase("HEAD", null, []) && refusedBase(mainNow, BASE, []) && refusedBase(mainNow, "f".repeat(40), []) &&
+      replayStart(repo, mainNow, null, []) === mainNow && replayStart(repo, mainNow, mainNow, ["docs/x.md"]) === mainNow);
+
+    // A relative hooks path, with a temporary folder that is reached through a link.
+    const linkedTmp = join(root, "linked-tmp"), priorTmp = process.env.TMPDIR;
+    mkdirSync(join(root, "real-tmp"));
+    symlinkSync(join(root, "real-tmp"), linkedTmp);
+    let relativeHook = null;
+    const hookState = [GIT_EXTRA, scannerFixture.enforceOrdinaryHookChecks, scannerFixture.toolPath];
+    try {
+      process.env.TMPDIR = linkedTmp;
+      scratchGitOk(canonical, ["config", "core.hooksPath", ".githooks"]);
+      const wt = join(scratchFolder(), "wt");
+      scratchGitOk(canonical, ["worktree", "add", "-q", "--detach", wt, "HEAD"]);
+      mkdirSync(join(wt, ".githooks"), { recursive: true });
+      writeFileSync(join(wt, ".githooks/pre-push"), readFileSync(join(REPO, ".githooks/pre-push")), { mode: 0o700 });
+      GIT_EXTRA = [];
+      scannerFixture.enforceOrdinaryHookChecks = true;
+      scannerFixture.toolPath = trustedHookBin;
+      try { relativeHook = ordinaryHooks(wt, canonical); } catch (e) { if (!(e instanceof Refusal)) throw e; }
+      check("(hooks) a relative hooks path passes in a scratch folder reached through a link", relativeHook?.[1] === `core.hooksPath=${join(wt, ".githooks")}` && run.toString().includes("const scratch = scratchFolder();"));
+    } finally {
+      [GIT_EXTRA, scannerFixture.enforceOrdinaryHookChecks, scannerFixture.toolPath] = hookState;
+      if (priorTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = priorTmp;
+    }
+
+    // A real local service that answers late. It runs in its own process, because the check blocks this one.
+    const lateServer = spawn(process.execPath, ["-e", `require("node:http").createServer((q, s) => { const id = new URL(q.url, "http://x").searchParams.get("id");
+      if (id === "broken") { s.statusCode = 500; return s.end("PRIVATE-DETAIL"); } setTimeout(() => s.end(JSON.stringify({ id })), id === "late" ? 7000 : 0); })
+      .listen(0, "127.0.0.1", function () { console.log(this.address().port); });`], { stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      const port = await new Promise((ok, no) => { lateServer.stdout.once("data", (d) => ok(String(d).trim())); lateServer.once("exit", () => no(new Error("the late server did not start"))); });
+      scannerFixture.sourceOrigin = "http://127.0.0.1:" + port;
+      const ask = (id, limit) => { try { return verifyCurrentContainedSource(id, "0".repeat(64), limit).id; } catch (e) { return e instanceof FixedReason ? e.message : "unexpected"; } };
+      check("(source limit) an answer after 7 s is accepted for a publication", ask("late", PUBLISH_SOURCE_LIMIT) === "late");
+      const began = Date.now(), listing = ask("late", LISTING_SOURCE_LIMIT), took = Date.now() - began;
+      check("(source limit) a listing stops at 5 s, with the fixed text", listing === "current contained source check timed out" && took >= 4500 && took < 6900);
+      check("(source limit) the process limit gives the same fixed text", ask("late", { curl: 60, process: 1 }) === "current contained source check timed out");
+      check("(source limit) a failed answer gives the other fixed text and none of its content", ask("broken", LISTING_SOURCE_LIMIT) === "current contained source check is unavailable");
+      check("(source limit) a prompt answer passes a listing", ask("prompt") === "prompt");
+    } finally { delete scannerFixture.sourceOrigin; lateServer.kill(); }
     const H = "a".repeat(40), other = "b".repeat(40);
     check("(readback) exactly one request ref at the published head names the merge request", mergeRequestFor(`${H}\trefs/merge-requests/7/head\n${other}\trefs/merge-requests/8/head\n`, H) === MERGE_REQUEST_BASE + "7");
     check("(readback) none, two, or a ref of another shape is unknown", mergeRequestFor("", H) === null && mergeRequestFor(`${H}\trefs/merge-requests/7/head\n${H}\trefs/merge-requests/9/head\n`, H) === null && mergeRequestFor(`${H}\trefs/merge-requests/7/merge\n${H}\trefs/heads/x\n${H}\trefs/merge-requests/07/head\n`, H) === null);

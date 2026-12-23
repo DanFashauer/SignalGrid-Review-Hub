@@ -22,11 +22,17 @@
 // flag). Every `--self-test` step now carries an `expect`: a regex the output must contain,
 // defaulting to SELF_TEST_EXPECT, overridable per script. No match => `failed`.
 //
+// A fifth way, also closed here (GitLab #798): a report-only step (one with a `surface`) prints
+// `SKIPPED — …` and exits 0, but declares no `selfSkipsWithout`. That marker is what turns a skip
+// into `skipped-env`; without it the step read as `ok`. An undeclared skip is `failed`.
+//
 // Returns { verdict: "ok" | "skipped-env" | "unverified" | "reported" | "failed", line?, reason? }.
-// `line` is the matching output line (trimmed) for `unverified` and `reported`;
-// `reason` is "missing-expect" when a step exited 0 without the output it must print.
+// `line` is the matching output line (trimmed) for `unverified`, `reported` and an undeclared skip;
+// `reason` is "missing-expect" when a step exited 0 without the output it must print, and
+// "undeclared-skip" when a report-only step skipped without declaring that it can.
 
 const UNREAD = /^[ \t]*REPORTED — could not read/;
+const NOT_RUN = /^[ \t]*SKIPPED —/;
 
 // The pass line a self-test prints. Self-tests are not uniform ("self-test passed (N/N)", "PASS  self-test",
 // "N/N passed", "OK: N/N self-test cases ..."), so this is the union of those shapes. It is deliberately a
@@ -88,6 +94,8 @@ export function classifyStep({ status, combined, selfSkipsWithout, envSet, surfa
   if (expect && combined.search(expect) === -1) return { verdict: "failed", reason: "missing-expect" };
   if (!surface) return { verdict: "ok" };
   const lines = combined.split("\n");
+  const skip = selfSkipsWithout ? undefined : lines.find((l) => NOT_RUN.test(l));
+  if (skip) return { verdict: "failed", reason: "undeclared-skip", line: skip.trim() };
   const unread = lines.find((l) => UNREAD.test(l));
   if (unread) return { verdict: "unverified", line: unread.trim() };
   // search(), not test(): a surface with the g flag would carry lastIndex between lines.

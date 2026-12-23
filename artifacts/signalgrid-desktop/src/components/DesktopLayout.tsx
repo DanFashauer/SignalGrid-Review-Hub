@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { useGetDashboardMetrics, useListLatestSignals } from "@workspace/api-client-react";
 import { LiveRegion } from "@/components/LiveRegion";
+import { formatClockTime } from "@/lib/clock-time";
 import { formatCount } from "@/lib/count";
 import {
   LayoutDashboard, Activity, Shield, Puzzle, Settings, Bell,
@@ -46,7 +47,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
           unreachable feed are announced here, not only drawn on the bell. */}
       <LiveRegion
         message={[
-          alertsKnown ? `${anomalous.length} active ${anomalous.length === 1 ? "alert" : "alerts"}${anomalous[0] ? `; first listed: ${anomalous[0].status} ${anomalous[0].signalType} on ${anomalous[0].deviceId}, received ${new Date(anomalous[0].receivedAt).toLocaleTimeString()}` : ""}.` : "",
+          alertsKnown ? `${anomalous.length} active ${anomalous.length === 1 ? "alert" : "alerts"}${anomalous[0] ? `; first listed: ${anomalous[0].status} ${anomalous[0].signalType} on ${anomalous[0].deviceId}, received ${formatClockTime(anomalous[0].receivedAt)}` : ""}.` : "",
           // The status bar's catalog, latency and decision figures poll too.
           metrics && !metricsError ? `Last hour: ${metrics.activeIntegrations}/${metrics.totalIntegrations} integrations active, ${formatCount(metrics.totalDecisions)} decisions, ${formatRate(metrics.allowRate)}% allow, ${formatLatency(metrics.avgLatencyMs)}ms average latency.` : "",
         ].filter(Boolean).join(" ")}

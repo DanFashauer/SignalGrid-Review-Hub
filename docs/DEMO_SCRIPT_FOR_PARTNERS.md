@@ -26,12 +26,45 @@ One command plays the whole story on any screen on the same Wi-Fi: a ward iPad
 falls out of compliance, SignalGrid restricts it and says why, a ticket opens,
 people are told, and access comes back only after the fix is checked.
 
-You need Node 22 and pnpm. From a fresh clone of this repository:
+You need git, Node 22 and pnpm. These steps are for a Mac with Apple silicon, or
+Ubuntu or Debian Linux. Intel Macs are not supported, and Windows has not been
+tried. Type each block into a terminal.
 
-```bash
-pnpm install --frozen-lockfile
-pnpm run demo:live
-```
+1. Get git. On a Mac, run this, accept the window that opens, and wait for it to
+   finish:
+
+   ```bash
+   xcode-select --install
+   ```
+
+   On Ubuntu or Debian:
+
+   ```bash
+   sudo apt-get update && sudo apt-get install -y git curl ca-certificates
+   ```
+
+2. Get pnpm:
+
+   ```bash
+   curl -fsSL https://get.pnpm.io/install.sh | env PNPM_VERSION=10.28.1 sh -
+   ```
+
+3. Close the terminal, open a new one, and get Node 22:
+
+   ```bash
+   pnpm env use --global 22
+   ```
+
+4. Download this repository and start the demo:
+
+   ```bash
+   git clone https://github.com/DanFashauer/SignalGrid-Review-Hub.git
+   cd SignalGrid-Review-Hub
+   pnpm install --frozen-lockfile
+   pnpm run demo:live
+   ```
+
+Once it is running:
 
 1. Open the "On this Mac" address it prints, or the "On a phone" address on a
    phone on the same Wi-Fi. If macOS asks whether node may accept incoming

@@ -4,6 +4,9 @@ The public, pre-production working repository for **SignalGrid**. Everything
 here is fixture-backed and public-safe: no secrets, no tenant identifiers, no
 customer data, and no live vendor calls unless a proof is explicitly opted in.
 
+**Want to see it run?** `pnpm run demo:live` plays a two-minute story in your
+browser. [Demo steps, starting from a computer with no tools](docs/DEMO_SCRIPT_FOR_PARTNERS.md#the-two-minute-story-on-a-phone).
+
 ## What SignalGrid is
 
 [`docs/PURPOSE.md`](docs/PURPOSE.md) owns the product sentence (DR-020); this

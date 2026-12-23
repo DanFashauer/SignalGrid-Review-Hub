@@ -457,7 +457,7 @@
   },
   {
    "file": "README.md",
-   "line": "234",
+   "line": "246",
    "claim": "\"Open source under the [MIT License](LICENSE).\"",
    "kind": "status",
    "classification": "launch",
@@ -9790,7 +9790,7 @@
    "claim": "\"Not on-device enforcement proven from a simulator.\"",
    "kind": "framework",
    "classification": "launch",
-   "evidence": "Accurate negative claim. Grounded: CLAUDE.md golden rule 4 (\"Never claim on-device enforcement works from a simulator; it can't be MDM-enrolled\"); scripts/launch-profile.mjs:703-717 (GAP step-up-answerability — Limited GA ships in SHADOW mode); consistent with README.md:242-244 (\"no on-device enforcement\").",
+   "evidence": "Accurate negative claim. Grounded: CLAUDE.md golden rule 4 (\"Never claim on-device enforcement works from a simulator; it can't be MDM-enrolled\"); scripts/launch-profile.mjs:703-717 (GAP step-up-answerability — Limited GA ships in SHADOW mode); consistent with README.md:255-256 (\"no on-device enforcement\").",
    "action": "keep",
    "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
   },
@@ -10181,7 +10181,7 @@
   },
   {
    "file": "README.md",
-   "line": "176-180",
+   "line": "191",
    "claim": "\"and nothing in `lib/*`, the api-server or any proof may read it.\" — Neural Memory (DR-026) as MCP server only",
    "kind": "status",
    "classification": "launch",
@@ -10231,7 +10231,7 @@
   },
   {
    "file": "README.md",
-   "line": "207-209",
+   "line": "220",
    "claim": "\"four, each with a `closedWhen` condition the\" — declared gaps, \"verified 2026-09-02 by running the proof\"",
    "kind": "count",
    "classification": "launch",
@@ -10261,7 +10261,7 @@
   },
   {
    "file": "README.md",
-   "line": "234",
+   "line": "246",
    "claim": "\"Open source under the [MIT License](LICENSE).\"",
    "kind": "status",
    "classification": "launch",
@@ -10271,7 +10271,7 @@
   },
   {
    "file": "README.md",
-   "line": "238",
+   "line": "250",
    "claim": "\"See [SECURITY.md](SECURITY.md) to report a concern privately.\"",
    "kind": "availability",
    "classification": "launch",

@@ -51,24 +51,50 @@ const TableFooter = React.forwardRef<
 ))
 TableFooter.displayName = "TableFooter"
 
-// A click on one of these belongs to it, not to the row around it. Enter on a
-// link or button arrives as a click too, so this covers the keyboard as well.
-// The roles are the ARIA widget roles that take a click of their own. Four widget
-// roles are left out: gridcell, because a cell is part of the row, and progressbar,
-// separator and tabpanel, which do nothing when clicked. If one of the four can
-// take focus, [tabindex] below still covers it.
-const ROW_CONTROL_ROLES = [
-  "button", "checkbox", "combobox", "grid", "link", "listbox", "menu", "menubar", "menuitem",
-  "menuitemcheckbox", "menuitemradio", "option", "radio", "radiogroup", "scrollbar",
-  "searchbox", "slider", "spinbutton", "switch", "tab", "tablist", "textbox", "tree", "treegrid", "treeitem",
-]
-// [tabindex] covers a custom control with no role. The row has one too, so the
-// search stops at the row and never matches something around the table.
-const ROW_CONTROLS = [
-  "a", "button", "input", "select", "textarea", "label", "summary", "audio", "video",
-  "[contenteditable]", "[tabindex]",
-  ...ROW_CONTROL_ROLES.map((role) => `[role=${role}]`),
+// A click on a control belongs to that control, not to the row around it. Enter on
+// a link or button arrives as a click too, so this covers the keyboard as well.
+//
+// Native controls: the elements a person can operate, from the HTML standard's
+// "interactive content", plus area and summary. Media counts only when it shows its
+// controls. [tabindex] covers a custom control that has no role.
+const CONTROL_ELEMENTS = [
+  "a", "area", "button", "input", "select", "textarea", "label", "summary",
+  "iframe", "embed", "object", "audio[controls]", "video[controls]", "[tabindex]",
 ].join(", ")
+// The ARIA widget roles. False marks the four that take no click of their own:
+// gridcell, because a cell is part of the row, and progressbar, separator and
+// tabpanel, which do nothing when clicked. With a tabindex they still count.
+const WIDGET_ROLES = new Map<string, boolean>([
+  ...[
+    "button", "checkbox", "combobox", "grid", "link", "listbox", "menu", "menubar", "menuitem",
+    "menuitemcheckbox", "menuitemradio", "option", "radio", "radiogroup", "scrollbar",
+    "searchbox", "slider", "spinbutton", "switch", "tab", "tablist", "textbox", "tree", "treegrid", "treeitem",
+  ].map((role) => [role, true] as const),
+  ...["gridcell", "progressbar", "separator", "tabpanel"].map((role) => [role, false] as const),
+])
+
+function isControl(element: Element): boolean {
+  if (element.matches(CONTROL_ELEMENTS)) return true
+  // The property, not the attribute: it reads contenteditable="false" as "false".
+  const editable = (element as HTMLElement).contentEditable
+  if (editable === "true" || editable === "plaintext-only") return true
+  // role can list fallbacks ("button link"). The first widget role named decides.
+  const roles = (element.getAttribute("role") ?? "").toLowerCase().split(/\s+/)
+  return WIDGET_ROLES.get(roles.find((role) => WIDGET_ROLES.has(role)) ?? "") ?? false
+}
+
+// True when no control sits between the click and the row. The walk stops at the
+// row, which has a tabindex of its own. React also sends the row clicks from a menu
+// or dialog that a cell opened elsewhere on the page; those never reach the row
+// here, so they do not open it.
+function isRowClick(target: Element, row: Element): boolean {
+  let element: Element | null = target
+  while (element && element !== row) {
+    if (isControl(element)) return false
+    element = element.parentElement
+  }
+  return element === row
+}
 
 const TableRow = React.forwardRef<
   HTMLTableRowElement,
@@ -85,8 +111,7 @@ const TableRow = React.forwardRef<
     onClick={
       onClick &&
       ((e) => {
-        const control = (e.target as Element).closest(ROW_CONTROLS)
-        if (!control || control === e.currentTarget) onClick(e)
+        if (isRowClick(e.target as Element, e.currentTarget)) onClick(e)
       })
     }
     tabIndex={tabIndex ?? (onClick ? 0 : undefined)}

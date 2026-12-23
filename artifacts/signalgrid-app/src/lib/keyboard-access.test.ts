@@ -92,17 +92,34 @@ function rowProps(props: object): RowProps {
   return exports.TableRow.render(props, null).props;
 }
 
-// A clickable row holding one element, `inner`. `click` and `press` send what a
-// browser sends: a click bubbles to the row, and Enter on a control clicks it.
-function mount(inner: string, props: object = {}) {
+type Attributes = Record<string, string>;
+type Part = [tag: string, attributes?: Attributes];
+
+// A stand-in element with the parts of the DOM that TableRow reads. `matches` knows
+// tag, [attribute] and tag[attribute], and throws on any other selector.
+function element(tag: string, attributes: Attributes, parent: object | null) {
+  return {
+    parentElement: parent,
+    contentEditable: { "": "true", true: "true", "plaintext-only": "plaintext-only", false: "false" }[
+      attributes.contenteditable?.toLowerCase()
+    ] ?? "inherit",
+    getAttribute: (name: string) => attributes[name] ?? null,
+    matches: (selector: string) =>
+      selector.split(",").some((part) => {
+        const [, name, attribute] = part.trim().match(/^([a-z]*)(?:\[([a-z]+)\])?$/) ?? assert.fail(`selector: ${part}`);
+        return (!name || name === tag) && (!attribute || attribute in attributes);
+      }),
+  };
+}
+
+// A clickable row holding `parts`, each inside the one before; `inner` is the last.
+// `click` and `press` send what a browser sends: a click bubbles to the row, and
+// Enter on a control clicks it.
+function mount(parts: Part[], props: object = {}) {
   let opened = 0;
   const row = rowProps({ onClick: () => opened++, ...props });
-  const element = (name: string) => ({
-    // Nearest match, as Element.closest: the element itself, then the row.
-    closest: (selector: string) => (selector.split(",").some((part) => part.trim() === name) ? target[name] : null),
-  });
-  const target: Record<string, object> = { [inner]: element(inner) };
-  const tr = { ...element("tr"), click: () => click(tr) };
+  const tr = { ...element("tr", { tabindex: "0" }, null), click: () => click(tr) };
+  const inner = parts.reduce<object>((parent, [tag, attributes = {}]) => element(tag, attributes, parent), tr);
   function click(on: object) {
     row.onClick?.({ target: on, currentTarget: tr });
   }
@@ -119,7 +136,7 @@ function mount(inner: string, props: object = {}) {
     row.onKeyDown?.(event);
     if (on !== tr && key === "Enter" && !event.defaultPrevented) click(on);
   }
-  return { row, tr, inner: target[inner], click, press, opened: () => opened };
+  return { row, tr, inner, click, press, opened: () => opened };
 }
 
 test("a clickable TableRow is a Tab stop with a visible focus style, and a plain row is not", () => {
@@ -136,51 +153,74 @@ test("a clickable TableRow is a Tab stop with a visible focus style, and a plain
 });
 
 test("Enter or a click on the row, or a click on its text, opens it once", () => {
-  const byKey = mount("td");
+  const byKey = mount([["td"]]);
   byKey.press(byKey.tr, "Enter");
   assert.equal(byKey.opened(), 1);
   byKey.press(byKey.tr, "a");
   assert.equal(byKey.opened(), 1, "only Enter opens a row");
 
-  const byMouse = mount("td");
+  const byMouse = mount([["td"]]);
   byMouse.click(byMouse.tr);
   byMouse.click(byMouse.inner);
   assert.equal(byMouse.opened(), 2);
 });
 
 test("a caller that handles the key keeps the row closed", () => {
-  const view = mount("td", { onKeyDown: (event: { preventDefault(): void }) => event.preventDefault() });
+  const view = mount([["td"]], { onKeyDown: (event: { preventDefault(): void }) => event.preventDefault() });
   view.press(view.tr, "Enter");
   assert.equal(view.opened(), 0);
 });
 
-// Native controls, then a focusable element with no role, then the ARIA widget roles
-// that take a click. Written out here so that a role dropped from table.tsx fails.
-const CONTROLS = [
-  "a", "button", "input", "select", "textarea", "label", "summary", "audio", "video",
-  "[contenteditable]", "[tabindex]",
-  "[role=button]", "[role=checkbox]", "[role=combobox]", "[role=grid]", "[role=link]", "[role=listbox]", "[role=menu]",
-  "[role=menubar]", "[role=menuitem]", "[role=menuitemcheckbox]", "[role=menuitemradio]", "[role=option]",
-  "[role=radio]", "[role=radiogroup]", "[role=scrollbar]", "[role=searchbox]", "[role=slider]",
-  "[role=spinbutton]", "[role=switch]", "[role=tab]", "[role=tablist]", "[role=textbox]", "[role=tree]",
-  "[role=treegrid]", "[role=treeitem]",
+const role = (value: string): Part => ["div", { role: value }];
+const name = ([tag, attributes = {}]: Part) =>
+  `<${[tag, ...Object.entries(attributes).map(([key, value]) => `${key}="${value}"`)].join(" ")}>`;
+
+// Native controls, then custom ones, then the ARIA widget roles that take a click.
+// Written out here so that one dropped from table.tsx fails.
+const CONTROLS: Part[] = [
+  ["a", { href: "/x" }], ["area", { href: "/x" }], ["button"], ["input"], ["select"], ["textarea"], ["label"],
+  ["summary"], ["iframe"], ["embed"], ["object"], ["audio", { controls: "" }], ["video", { controls: "" }],
+  ["div", { tabindex: "0" }], ["div", { tabindex: "-1" }], ["td", { role: "gridcell", tabindex: "0" }],
+  ["div", { contenteditable: "" }], ["div", { contenteditable: "true" }], ["div", { contenteditable: "plaintext-only" }],
+  ...[
+    "button", "checkbox", "combobox", "grid", "link", "listbox", "menu", "menubar", "menuitem", "menuitemcheckbox",
+    "menuitemradio", "option", "radio", "radiogroup", "scrollbar", "searchbox", "slider", "spinbutton", "switch",
+    "tab", "tablist", "textbox", "tree", "treegrid", "treeitem",
+    // role takes a list of fallbacks, in any case and spacing.
+    "button link", "unknown button", " Button ", "button gridcell",
+  ].map(role),
 ];
 for (const control of CONTROLS) {
-  test(`Enter or a click on ${control} inside the row does not open the row`, () => {
-    const view = mount(control);
+  test(`Enter or a click on ${name(control)} inside the row does not open the row`, () => {
+    const view = mount([["td"], control]);
     view.press(view.inner, "Enter");
     assert.equal(view.opened(), 0, "Enter on the control also opened the row");
     view.click(view.inner);
     assert.equal(view.opened(), 0, "a click on the control also opened the row");
+
+    const nested = mount([["td"], control, ["span"]]);
+    nested.click(nested.inner);
+    assert.equal(nested.opened(), 0, "a click on the control's content also opened the row");
   });
 }
 
-// The other ARIA widget roles: a cell is part of the row, and the rest do nothing
-// when clicked, so a click there must still open the row.
-for (const part of ["[role=gridcell]", "[role=progressbar]", "[role=separator]", "[role=tabpanel]"]) {
-  test(`a click on ${part} inside the row opens the row`, () => {
-    const view = mount(part);
+// Not controls. Of the ARIA widget roles, a cell is part of the row, and the other
+// three do nothing when clicked, so a click there must still open the row.
+const PARTS: Part[] = [
+  ["span"], ["audio"], ["video"],
+  ["div", { contenteditable: "false" }], ["td", { role: "gridcell", contenteditable: "false" }],
+  ...["gridcell", "progressbar", "separator", "tabpanel", "gridcell button", "status"].map(role),
+];
+for (const part of PARTS) {
+  test(`a click on ${name(part)} inside the row opens the row`, () => {
+    const view = mount([part]);
     view.click(view.inner);
     assert.equal(view.opened(), 1);
   });
 }
+
+test("a click in a menu or dialog that a cell opened elsewhere on the page does not open the row", () => {
+  const view = mount([["td"]]);
+  view.click(element("div", {}, element("body", {}, null)));
+  assert.equal(view.opened(), 0);
+});

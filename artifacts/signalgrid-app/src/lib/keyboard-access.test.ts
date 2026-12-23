@@ -1,10 +1,11 @@
 // cd artifacts/signalgrid-app && node --test src/lib/keyboard-access.test.ts
 //
 // A plain element with a click handler works with a mouse only: it cannot take
-// keyboard focus (WCAG 2.1.1). This file fails when a page gains one.
+// keyboard focus (WCAG 2.1.1). This file fails when the scan below finds a new one.
 //
 // The page scan reads source text, so it sees only the elements listed below, and
-// it takes an onKeyDown as enough. The TableRow cases run the real component with
+// it takes an onKeyDown as enough. It misses a handler that is spread in or passed to
+// another component. The TableRow cases run the real component with
 // stand-in events; they do not start a browser.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -57,7 +58,7 @@ test("the scanner flags a clickable plain element and accepts a button or a keye
   assert.deepEqual(mouseOnly(`<div className="p-2"><Button onClick={go} /></div>`), []);
 });
 
-test("no page gains a control that only a mouse can use", () => {
+test("each page has exactly the recorded number of mouse-only controls", () => {
   const pages = new URL("../pages/", import.meta.url);
   const files = readdirSync(pages, { recursive: true, encoding: "utf8" })
     .map((file) => file.replaceAll("\\", "/"))
@@ -68,11 +69,11 @@ test("no page gains a control that only a mouse can use", () => {
   for (const file of files) {
     const lines = mouseOnly(readFileSync(new URL(file, pages), "utf8"));
     const allowed = MOUSE_ONLY[file] ?? 0;
-    if (lines.length > allowed) {
+    if (lines.length !== allowed) {
       over.push(`${lines.map((line) => `${file}:${line}`).join(", ")} (${lines.length} found, ${allowed} recorded)`);
     }
   }
-  assert.deepEqual(over, [], `use a button or a link, or handle the keyboard:\n${over.join("\n")}`);
+  assert.deepEqual(over, [], `more: use a button or a link, or handle the keyboard. Fewer: lower its number in MOUSE_ONLY.\n${over.join("\n")}`);
 });
 
 type Handler = ((event: unknown) => void) | undefined;
@@ -113,15 +114,17 @@ function element(tag: string, attributes: Attributes, parent: object | null) {
 }
 
 // A clickable row holding `parts`, each inside the one before; `inner` is the last.
-// `click` and `press` send what a browser sends: a click bubbles to the row, and
-// Enter on a control clicks it.
+// `click` sends a click that bubbles to the row. `press` sends a key; for Enter inside
+// the row it then clicks, as a browser does for a link or button. That is the worst case.
 function mount(parts: Part[], props: object = {}) {
   let opened = 0;
   const row = rowProps({ onClick: () => opened++, ...props });
   const tr = { ...element("tr", { tabindex: "0" }, null), click: () => click(tr) };
   const inner = parts.reduce<object>((parent, [tag, attributes = {}]) => element(tag, attributes, parent), tr);
   function click(on: object) {
-    row.onClick?.({ target: on, currentTarget: tr });
+    const path: object[] = [];
+    for (let at: object | null = on; at; at = (at as { parentElement: object | null }).parentElement) path.push(at);
+    row.onClick?.({ target: on, currentTarget: tr, nativeEvent: { composedPath: () => path } });
   }
   function press(on: object, key: string) {
     const event = {
@@ -135,6 +138,7 @@ function mount(parts: Part[], props: object = {}) {
     };
     row.onKeyDown?.(event);
     if (on !== tr && key === "Enter" && !event.defaultPrevented) click(on);
+    return event.defaultPrevented;
   }
   return { row, tr, inner, click, press, opened: () => opened };
 }
@@ -150,13 +154,18 @@ test("a clickable TableRow is a Tab stop with a visible focus style, and a plain
   assert.equal(plain.onClick, undefined);
   assert.equal(plain.onKeyDown, undefined);
   assert.doesNotMatch(plain.className, /focus-visible/);
+
+  const onKeyDown = () => {};
+  const keyed = rowProps({ onKeyDown, tabIndex: -1 });
+  assert.equal(keyed.onKeyDown, onKeyDown);
+  assert.equal(keyed.tabIndex, -1);
 });
 
 test("Enter or a click on the row, or a click on its text, opens it once", () => {
   const byKey = mount([["td"]]);
-  byKey.press(byKey.tr, "Enter");
+  assert.equal(byKey.press(byKey.tr, "Enter"), true, "the same Enter would also press a button that the row focuses");
   assert.equal(byKey.opened(), 1);
-  byKey.press(byKey.tr, "a");
+  assert.equal(byKey.press(byKey.tr, "a"), false, "other keys keep what they do in the browser");
   assert.equal(byKey.opened(), 1, "only Enter opens a row");
 
   const byMouse = mount([["td"]]);
@@ -171,6 +180,21 @@ test("a caller that handles the key keeps the row closed", () => {
   assert.equal(view.opened(), 0);
 });
 
+test("a caller's onKeyDown also gets keys pressed on a control inside the row", () => {
+  const keys: string[] = [];
+  const view = mount([["td"], ["button"]], { onKeyDown: (event: { key: string }) => keys.push(event.key) });
+  assert.equal(view.press(view.inner, "Enter"), false);
+  view.press(view.inner, "a");
+  assert.deepEqual(keys, ["Enter", "a"]);
+});
+
+test("a click on a button inside a web component does not open the row", () => {
+  const view = mount([["td"], ["x-button"]]);
+  const shadowRoot = { parentElement: view.inner };
+  view.click(element("button", {}, shadowRoot));
+  assert.equal(view.opened(), 0);
+});
+
 const role = (value: string): Part => ["div", { role: value }];
 const name = ([tag, attributes = {}]: Part) =>
   `<${[tag, ...Object.entries(attributes).map(([key, value]) => `${key}="${value}"`)].join(" ")}>`;
@@ -180,14 +204,16 @@ const name = ([tag, attributes = {}]: Part) =>
 const CONTROLS: Part[] = [
   ["a", { href: "/x" }], ["area", { href: "/x" }], ["button"], ["input"], ["select"], ["textarea"], ["label"],
   ["a"], ["details"], ["summary"], ["img", { usemap: "#m" }], ["iframe"], ["embed"], ["object"], ["audio", { controls: "" }], ["video", { controls: "" }],
+  ["dialog"], ["div", { popover: "" }],
   ["div", { tabindex: "0" }], ["div", { tabindex: "-1" }], ["td", { role: "gridcell", tabindex: "0" }],
   ["div", { contenteditable: "" }], ["div", { contenteditable: "true" }], ["div", { contenteditable: "plaintext-only" }],
   ...[
     "button", "checkbox", "combobox", "grid", "link", "listbox", "menu", "menubar", "menuitem", "menuitemcheckbox",
     "menuitemradio", "option", "radio", "radiogroup", "scrollbar", "searchbox", "slider", "spinbutton", "switch",
     "tab", "tablist", "textbox", "tree", "treegrid", "treeitem",
+    "doc-backlink", "doc-biblioref", "doc-glossref", "doc-noteref",
     // role takes a list of fallbacks, in any case and spacing.
-    "button link", "unknown button", " Button ", "button gridcell",
+    "button link", "unknown button", "doc-unknown button", " Button ", "button gridcell",
   ].map(role),
 ];
 for (const control of CONTROLS) {
@@ -219,6 +245,32 @@ for (const part of PARTS) {
     assert.equal(view.opened(), 1);
   });
 }
+
+// The rest of the ARIA roles, each with button as its fallback: the first role decides.
+test("a role that is not a control is not overridden by a fallback", () => {
+  const others = [
+    "alert", "alertdialog", "application", "article", "banner", "blockquote", "caption", "cell", "code",
+    "columnheader", "comment", "complementary", "contentinfo", "definition", "deletion", "dialog", "directory",
+    "document", "emphasis", "feed", "figure", "form", "generic", "group", "heading", "image", "img", "insertion",
+    "list", "listitem", "log", "main", "mark", "marquee", "math", "meter", "navigation", "none", "note",
+    "paragraph", "presentation", "progressbar", "region", "row", "rowgroup", "rowheader", "search",
+    "sectionfooter", "sectionheader", "separator", "status", "strong", "subscript", "suggestion", "superscript",
+    "table", "tabpanel", "term", "time", "timer", "toolbar", "tooltip",
+    "doc-abstract", "doc-acknowledgments", "doc-afterword", "doc-appendix", "doc-biblioentry", "doc-bibliography",
+    "doc-chapter", "doc-colophon", "doc-conclusion", "doc-cover", "doc-credit", "doc-credits", "doc-dedication",
+    "doc-endnote", "doc-endnotes", "doc-epigraph", "doc-epilogue", "doc-errata", "doc-example", "doc-footnote",
+    "doc-foreword", "doc-glossary", "doc-index", "doc-introduction", "doc-notice", "doc-pagebreak",
+    "doc-pagefooter", "doc-pageheader", "doc-pagelist", "doc-part", "doc-preface", "doc-prologue",
+    "doc-pullquote", "doc-qna", "doc-subtitle", "doc-tip", "doc-toc",
+    "graphics-document", "graphics-object", "graphics-symbol",
+  ];
+  const closed = others.filter((other) => {
+    const view = mount([["td"], role(`${other} button`)]);
+    view.click(view.inner);
+    return view.opened() !== 1;
+  });
+  assert.deepEqual(closed, []);
+});
 
 test("a click in a menu or dialog that a cell opened elsewhere on the page does not open the row", () => {
   const view = mount([["td"]]);

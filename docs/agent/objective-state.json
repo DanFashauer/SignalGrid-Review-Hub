@@ -10,9 +10,9 @@
     {
       "id": "readiness-floor",
       "scope": "machine",
-      "state": "met",
+      "state": "unmet",
       "measured": {
-        "headline": 95,
+        "headline": 3,
         "floor": 80
       },
       "source": "scripts/check-readiness-figure.mjs --json (headline, floor)"
@@ -22,8 +22,8 @@
       "scope": "machine",
       "state": "unmet",
       "measured": {
-        "pct": 95,
-        "reason": "19/20 bound proofs/steps current against manifest 079b18315015; not current (stale fingerprint, stale/absent source digest, or unrecorded): step:Browser E2E (review console, website, admin); launch items fully current 27/28"
+        "pct": 3,
+        "reason": "13/20 bound proofs/steps current against manifest 079b18315015; not current (stale fingerprint, stale/absent source digest, or unrecorded): proof:evidence-adapter, proof:isolation-scope, proof:launch-seam, proof:observability, proof:signalgrid-core, step:API integration test (boots the server), step:Browser E2E (review console, website, admin); launch items fully current 1/28"
       },
       "source": "scripts/check-readiness-figure.mjs --json (.details.evidence)"
     },
@@ -50,6 +50,7 @@
     }
   ],
   "unmet": [
+    "readiness-floor",
     "evidence-fresh",
     "owner-real-in-hand"
   ],
@@ -325,6 +326,12 @@
       "since": "2026-11-17T00:21:41.137Z"
     },
     {
+      "id": "readiness-floor-no-clearing-op",
+      "clears": "mac",
+      "asks": "readiness fell below the DR-036 floor — read the dimension that fell and re-mint or repair it",
+      "since": "2026-12-23T11:16:12.053Z"
+    },
+    {
       "id": "owner-real-in-hand",
       "clears": "owner",
       "asks": "Owner decision: is something real in hand for partners/collaborators (DR-033)? If yes, add a decision record carrying the attestation token and point attestedIn at it; if no, the loop keeps building the ranked queue.",
@@ -353,8 +360,8 @@
     "partialRows": 5
   },
   "staleAfterHours": 3,
-  "derivedAt": "2026-12-23T00:01:24.700Z",
-  "derivedAtCommit": "1d1166e3f1f4fe246348d5bb552978a09da68d47",
+  "derivedAt": "2026-12-23T11:16:12.053Z",
+  "derivedAtCommit": "abde1f82d7ba4581b144b468643b25f756ec71b2",
   "workingTreeCleanAtEntry": true,
-  "decisionAddress": "78e227930d45631ea132b0ac4c1ec6ac190a6592609f19296232ef6b76d990c7"
+  "decisionAddress": "c4e0bb7af7dd4d4fcc7a8904df154d4df45ad1d00b10763085baa301128ec087"
 }

@@ -6499,4 +6499,4 @@ Output:
 .github/workflows/phase-pr-evidence.yml:59:          PR_BODY: ${{ github.event.pull_request.body }}
 ```
 
-Verdict: 17 workflow files. Every action from outside GitHub's own `actions` and `github` accounts is pinned to a full commit. GitHub's own actions are referenced by version tag (for example `actions/checkout@v7`), so this is not a claim that every action is pinned. The one match for pull request, issue, comment or review text sets the `PR_BODY` environment variable, which the script quotes. Only these two points of the list are recorded here.
+Verdict (2026-12-23): 17 workflow files on that day. Every action from outside GitHub's own `actions` and `github` accounts is pinned to a full commit. GitHub's own actions are referenced by version tag (for example `actions/checkout@v7`), so this is not a claim that every action is pinned. The one match for pull request, issue, comment or review text sets the `PR_BODY` environment variable, which the script quotes. Only these two points of the list are recorded here.

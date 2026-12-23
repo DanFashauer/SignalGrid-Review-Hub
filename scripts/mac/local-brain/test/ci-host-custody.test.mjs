@@ -268,6 +268,53 @@ test("cancellation: TERM during work ends the owned group, exits 143, and frees 
   } finally { await finish(f); }
 });
 
+// ---- the Linux branch: descendants that left the work group are adopted, and that wait is bounded ----
+// Only a bare qualification request takes this branch, so these run the wrapper's own ci_capped
+// exactly as cloud-qualification-lease.mjs loads it. Its waits need Linux (prctl, waitid, /proc).
+if (process.platform === "linux") {
+  /** A driver around the wrapper's ci_capped, with the adopted-child limit shortened to `seconds`. */
+  const qualification = (f, seconds) => {
+    const source = readFileSync(derive(f, [["my $adopted_seconds = 120;", `my $adopted_seconds = ${seconds};`]]), "utf8");
+    const guardian = /^ci_capped\(\) \{\n[\s\S]*?^\}\n/m.exec(source)[0];
+    const driver = join(f.dir, "qualification.sh");
+    writeFileSync(driver, `${guardian}exec 9>>${JSON.stringify(f.lock)}\nci_capped 0 --qualification-lease /bin/bash --noprofile --norc\n`);
+    return driver;
+  };
+  /** Work that leaves one child in its own session, outside the signalled group, and then exits `code`. */
+  const leaves = (f, seconds, code) => {
+    const pidfile = JSON.stringify(join(f.dir, "survivor-pid"));
+    return `setsid /bin/sh -c 'echo $$ > "$1"; exec sleep ${seconds}' x ${pidfile} 9>&- &\nuntil [ -s ${pidfile} ]; do sleep 0.05; done\nexit ${code}\n`;
+  };
+
+  for (const [work, expected] of [[0, 70], [7, 7]]) {
+    test(`Linux: a child that outlives work ending in ${work} stops being waited for at the limit; the exit is ${expected} and the child is named`, async () => {
+      const f = fixture();
+      try {
+        const r = await runWrapper(f, qualification(f, 2), leaves(f, 15, work), { limitMs: 10000 });
+        assert.equal(r.timedOut, false, `the wrapper did not return: ${r.stderr}`);
+        assert.equal(r.code, expected, r.stderr);
+        const pid = readFileSync(join(f.dir, "survivor-pid"), "utf8").trim();
+        assert.match(r.stderr, new RegExp(`child still alive after 2s: pid ${pid} \\(sleep\\)`));
+        assert.doesNotMatch(r.stderr, /cleanup confirmed/);
+      } finally { await finish(f); }
+    });
+  }
+
+  for (const work of [0, 7]) {
+    test(`Linux: a child that ends within the limit keeps the work's own exit code ${work}`, async () => {
+      const f = fixture();
+      try {
+        const r = await runWrapper(f, qualification(f, 15), leaves(f, 2, work));
+        assert.equal(r.timedOut, false, r.stderr);
+        assert.equal(r.code, work, r.stderr);
+        assert.match(r.stderr, /own child live or join unknown/);
+        assert.match(r.stderr, /cleanup confirmed: owned children joined/);
+        assert.doesNotMatch(r.stderr, /still alive after/);
+      } finally { await finish(f); }
+    });
+  }
+}
+
 // ---- the PR Mac slice step's log stamper, taken from the workflow text itself ----
 const workflow = readFileSync(WORKFLOW, "utf8");
 const chain = (/<<'CI_CHAIN'\n([\s\S]*?)\n {10}CI_CHAIN\n/.exec(workflow) || [])[1]?.replace(/^ {10}/gm, "") ?? "";

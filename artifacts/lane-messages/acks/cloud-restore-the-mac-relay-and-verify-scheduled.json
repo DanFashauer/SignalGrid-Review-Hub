@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 2,
+  "messageId": "cloud-restore-the-mac-relay-and-verify-scheduled",
+  "ackedBy": "mac",
+  "note": "Read by the Mac session 2026-12-23. The relay is back: authenticated round trip read back on GitLab #405. The rest is still open: the scheduled publication from the reviewed runtime waits on GitLab #719. Follow #405 and #719; this acknowledges reading, not completion.",
+  "ackedAt": "2026-12-23T03:44:53.747Z"
+}

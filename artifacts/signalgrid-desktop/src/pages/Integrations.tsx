@@ -85,8 +85,8 @@ export default function IntegrationsPage() {
               INTEGRATION CATALOG UNREACHABLE — the state of every source below is unknown, not healthy.
             </div>
           ) : filtered.length === 0 ? (
-            <div className="px-3 py-6 text-xs font-mono text-muted-foreground">
-              {!data ? "Integrations have not loaded yet." : search ? "No integrations match your search." : "No integrations listed."}
+            data && <div className="px-3 py-6 text-xs font-mono text-muted-foreground">
+              {search ? "No integrations match your search." : "No integrations listed."}
             </div>
           ) : filtered.map(i => (
             <div key={i.id} className="grid grid-cols-[1fr_1fr_160px_80px_100px_100px] px-3 py-2 hover:bg-muted/20 transition-colors text-xs font-mono">

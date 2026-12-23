@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync } from
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildState, outDirRefusal, parseBoard, renderMarkdown, renderSelfHeal, selfHeal, laneOfBranch, workStreams, renderStreams } from "./lib/commander-core.mjs";
+import { buildState, outDirRefusal, parseBoard, readAllPages, redRefs, renderMarkdown, renderSelfHeal, selfHeal, laneOfBranch, workStreams, renderStreams } from "./lib/commander-core.mjs";
 import { classifyDiff } from "./check-owner-gated-surfaces.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -47,14 +47,16 @@ const now = Date.now();
 const objective = readJson("docs/agent/objective-state.json");
 const openMrs = await gl(`/merge_requests?state=opened&per_page=100`);
 const pipes = await gl(`/pipelines?status=failed&per_page=100`);
-const openIssues = await gl(`/issues?state=opened&per_page=100`);
+const passedPipes = await gl(`/pipelines?status=success&per_page=100`);
+// Oldest first, so an issue filed while the pages are read cannot push another one onto a page already read.
+const openIssues = await readAllPages((page) => gl(`/issues?state=opened&order_by=created_at&sort=asc&per_page=100&page=${page}`));
 const recentMrs = await gl(`/merge_requests?state=all&order_by=updated_at&per_page=100`);
 const closedIssues = await gl(`/issues?state=closed&order_by=updated_at&per_page=100`);
 const board = await gl(`/issues/${BOARD}`);
 const main = await gl(`/repository/branches/${MAINLINE}`);
 
 if (Array.isArray(openMrs) && Array.isArray(pipes)) {
-  const red = new Set(pipes.map((p) => p.ref));
+  const red = redRefs(pipes, passedPipes);
   for (const mr of openMrs) if (red.has(mr.source_branch) || red.has(`refs/merge-requests/${mr.iid}/head`)) mr.pipeline = "failed";
 }
 

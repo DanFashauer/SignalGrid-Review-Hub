@@ -482,3 +482,21 @@ test("duplicate-mr: an unparseable updated_at counts as older; a tie flags the l
     { iid: 42, source_branch: "brain/job-bbbb", updated_at: "2026-12-02T00:00:00Z" },
   ]), []);
 });
+
+test("every page of the open issues is read, and a page that fails makes the list unknown", async () => {
+  const { readAllPages } = await import("./commander-core.mjs");
+  const board = Array.from({ length: 330 }, (_, i) => ({ iid: i + 1 }));
+  const page = (n) => board.slice((n - 1) * 100, n * 100);
+  assert.deepEqual(await readAllPages(async (n) => page(n)), board);
+  assert.equal((await readAllPages(async (n) => page(n).slice(0, n > 2 ? 0 : 100))).length, 200, "an exact multiple ends on the empty page");
+  assert.equal(await readAllPages(async (n) => (n === 3 ? null : page(n))), null);
+  assert.equal(await readAllPages(async () => page(1), { maxPages: 5 }), null, "a list that never ends is unknown, not cut short");
+});
+
+test("a merge request is red only when its newest finished pipeline failed", async () => {
+  const { redRefs } = await import("./commander-core.mjs");
+  const failed = [{ id: 10, ref: "fixed" }, { id: 20, ref: "broken" }, { id: 5, ref: "never-passed" }];
+  const passed = [{ id: 11, ref: "fixed" }, { id: 19, ref: "broken" }];
+  assert.deepEqual([...redRefs(failed, passed)], ["broken", "never-passed"]);
+  assert.deepEqual([...redRefs(failed, null)], ["fixed", "broken", "never-passed"], "an unread list never clears a failure");
+});

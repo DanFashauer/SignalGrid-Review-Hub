@@ -31,3 +31,19 @@ d868557e00dae17f64f558389c5779e7b1ae7bb4:lib/signalgrid-core/src/seed.ts:generic
 # "mainlineShaAtRun" at head, so no new occurrence exists; this pins the one
 # historical finding only. Reviewed 2026-10-24.
 438f4e3f87ca3fab84cdb68bdb5abe15cb110d3c:docs/agent/estate-20261023/prs-triage-2.json:generic-api-key:6
+
+# The weekly scan reads the full history of every branch, so it reports lines that a pull
+# request scan never sees again. Reviewed 2026-12-23: none is a secret.
+# Made-up tokens in tests that prove a token is refused or hidden.
+11e7683cab143dc95a998ec460c875bc08470d8d:scripts/lib/mac-diagnose-independence.test.mjs:github-pat:130
+17ac52baaa1cecec7b1c437d51595b8d3fff6cd5:scripts/check-lane-repair.mjs:generic-api-key:223
+17ac52baaa1cecec7b1c437d51595b8d3fff6cd5:scripts/check-lane-repair.mjs:generic-api-key:227
+1a162486ff7e1904e261b9680ddd3bb272aa649b:scripts/lib/forge.mjs:gitlab-pat:281
+c4037fe128ddb51b9868dad4a872581788e5ca44:scripts/lib/mac-diagnose-independence.test.mjs:github-pat:127
+c48c64cc0a80e6d0a6b8383cecaabef5fdb98972:scripts/mac/local-brain/test/raised-hands-gitlab-cli.test.mjs:generic-api-key:6
+c48c64cc0a80e6d0a6b8383cecaabef5fdb98972:scripts/mac/local-brain/test/raised-hands-gitlab-cli.test.mjs:gitlab-pat:6
+cbf153841d8ac27b7b10813f0aa7aab22dac4de1:scripts/mac/brain-proposal-pr.mjs:generic-api-key:822
+# A made-up reference name in a proof ("puck-fixture-16").
+88313fe68071d67de764a23238785c5d9033bbd3:scripts/src/puck-attach-rebind-proof.ts:generic-api-key:123
+# The vendor's published default admin password, as a hash, for a throwaway lab server.
+9d2c6ed35b4e3ee8823d07b299cea006af117346:artifacts/lane-messages/mac-headwind-auth-algorithm-pinned-from-the-war-.json:generic-api-key:7

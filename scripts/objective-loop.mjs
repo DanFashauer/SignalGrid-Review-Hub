@@ -549,8 +549,8 @@ export function derive(c) {
  *  therefore the system's own definition of a stalled sim request (SOFT_LIMIT_H.sim), NOT
  *  staleAfterHours (the heartbeat tolerance, which serves readVerdict alone). A tick ref whose tip is
  *  older than `maxAgeHours` stops suppressing a new request, as does one whose PR is closed, merged or
- *  conflicted. `prState` is an INJECTED input (the script is offline): absent → the age leg alone
- *  decides. Fail-closed: an unparseable tip or instant, an unusable bound, or an unrecognised prState
+ *  conflicted. `prState` is an INJECTED input (gitReader.prState reads it from GitHub): absent → the
+ *  age leg alone decides. Fail-closed: an unparseable tip or instant, an unusable bound, or an unrecognised prState
  *  keeps the ref outstanding (the pre-change answer) — unknown never loosens the dedup. */
 export function tickRefOutstanding({ tipIso, nowIso, maxAgeHours, prState } = {}) {
   if (prState === "closed" || prState === "merged" || prState === "conflicted") return false;
@@ -611,7 +611,25 @@ const gitReader = {
   },
   // A tip time that cannot be read is "" → unparseable → the ref stays outstanding.
   tipIso: (ref) => git(["log", "-1", "--format=%cI", ref]).out.trim(),
+  // Asked only about a young tick ref that still holds an open request. No answer → undefined → age decides.
+  prState: (ref) => {
+    const slug = /github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(git(["remote", "get-url", "origin"]).out.trim());
+    if (!slug) return undefined;
+    const branch = ref.replace(/^refs\/remotes\/origin\//, "");
+    const r = spawnSync("gh", ["api", `repos/${slug[1]}/${slug[2]}/pulls?state=all&per_page=100&head=${slug[1]}:${encodeURIComponent(branch)}`],
+      { encoding: "utf8", timeout: 20000 });
+    if (r.status !== 0) return undefined;
+    try { return prStateOf(JSON.parse(r.stdout), branch); } catch { return undefined; }
+  },
 };
+
+/** One state for a branch from its pull requests. PURE. Any open one wins; "closed" or "merged" only when every
+ *  one is closed; no pull request, or a reply that is not about this branch, is undefined. */
+export function prStateOf(pulls, branch) {
+  if (!Array.isArray(pulls) || pulls.length === 0 || pulls.some((p) => p?.head?.ref !== branch)) return undefined;
+  if (!pulls.every((p) => p.state === "closed")) return "open";
+  return pulls.some((p) => p.merged_at) ? "merged" : "closed";
+}
 
 function requestAlreadyQueued(criterionId, { nowIso, maxAgeHours }, reader = gitReader) {
   // Dedup against work that is OUTSTANDING, never against history: a request whose operations all
@@ -634,7 +652,9 @@ function requestAlreadyQueued(criterionId, { nowIso, maxAgeHours }, reader = git
     // Only inspect matching requests, using the same immutable commit for both blobs.
     const resultIds = new Set(requests.filter((f) => f.startsWith(prefix) && f.endsWith(".json"))
       .map((f) => f.slice(0, -5)).filter((id) => reader.hasResult(oid, id, localResults.has(id))));
-    refs.push({ ref: ref.replace(/^refs\/remotes\//, ""), tipIso, requests, resultIds });
+    const holdsOpenRequest = requests.some((f) => f.startsWith(prefix) && f.endsWith(".json") && !resultIds.has(f.slice(0, -5)));
+    const prState = tipIso !== undefined && holdsOpenRequest ? reader.prState?.(ref) : undefined;
+    refs.push({ ref: ref.replace(/^refs\/remotes\//, ""), tipIso, prState, requests, resultIds });
   }
   return findOutstandingRequest({ prefix, localRequests: reader.localRequests(), localResults, refs, nowIso, maxAgeHours });
 }
@@ -1151,7 +1171,7 @@ function selfTest() {
   t("tick ref: a young ref with no PR state, or an open one, still counts", find({ tipIso: ago(1), prState: undefined }) !== null && find({ tipIso: ago(1), prState: "open" }) !== null);
   t("tick ref: a stale ref with an open PR is judged by age alone → not outstanding", find({ prState: "open" }) === null);
   t("tick ref: unparseable tip, unparseable now, or an unusable bound keeps it outstanding (fail-closed)", find({ tipIso: "" }) !== null && find({ tipIso: "x" }) !== null && find({}, { nowIso: "nope" }) !== null && [0, -1, NaN, undefined, null].every((b) => find({}, { maxAgeHours: b }) !== null));
-  t("tick ref: an unrecognised PR state keeps it outstanding (declared ceiling: the live script never feeds prState)", find({ prState: "weird" }) !== null);
+  t("tick ref: an unrecognised PR state keeps it outstanding", find({ prState: "weird" }) !== null);
   t("tick ref: a result on the ref closes it regardless of age", find({ tipIso: ago(1), resultIds: new Set([LIVE_REQ.slice(0, -5)]) }) === null);
   t("mainline (no tipIso) always counts, however old; the working tree counts too", findOutstandingRequest({ prefix: PFX, refs: [{ ref: "origin/SignalGrid_Alpha", requests: [LIVE_REQ], resultIds: new Set() }], nowIso: NOW, maxAgeHours: BOUND }) !== null && findOutstandingRequest({ prefix: PFX, localRequests: [LIVE_REQ], nowIso: NOW, maxAgeHours: BOUND }) === `working tree (${LIVE_REQ})`);
   // WIRING: the same decision driven through queuedWhere() (the one call site emit() uses) over a stub git reader.
@@ -1170,6 +1190,19 @@ function selfTest() {
   t("wiring: a tick ref 10h old (past staleAfterHours 3, inside the 48h stall bound) STILL suppresses — the bound is not staleAfterHours", queuedWhere("evidence-fresh", wst, stubReader({ [TICK]: ago(10) }).rd) === `${TICK} (${LIVE_REQ})`);
   t("wiring: a tick ref younger than the bound suppresses, and an unreadable tip suppresses (fail-closed)", queuedWhere("evidence-fresh", wst, stubReader({ [TICK]: ago(1) }).rd) !== null && queuedWhere("evidence-fresh", wst, stubReader({ [TICK]: "" }).rd) !== null);
   t("wiring: the bound follows state.derivedAt (the one sampled instant), not a fresh clock read", queuedWhere("evidence-fresh", { ...wst, derivedAt: "2026-09-30T20:00:00.000Z" }, stubReader({ [TICK]: "2026-09-30T16:45:09-04:00" }).rd) !== null);
+  const young = (prState) => queuedWhere("evidence-fresh", wst, stubReader({ [TICK]: ago(1) }, { prState }).rd);
+  t("wiring: a young tick ref whose pull request was closed or merged unrun no longer suppresses", young(() => "closed") === null && young(() => "merged") === null);
+  t("wiring: a young tick ref still suppresses while its pull request is open or cannot be read", young(() => "open") !== null && young(() => undefined) !== null);
+  t("wiring: the pull request is read once for a ref with an open request, never for mainline, an old ref or an answered one", (() => {
+    const asked = [];
+    const run = (tips, extra) => queuedWhere("evidence-fresh", wst, stubReader(tips, { prState: (ref) => { asked.push(ref); return "open"; }, ...extra }).rd);
+    run({ [TICK]: ago(1) }); run({ [TICK]: "2026-09-30T16:45:09-04:00" }); run({ [TICK]: ago(1) }, { hasResult: () => true });
+    return asked.length === 1 && asked[0] === `refs/remotes/${TICK}`;
+  })());
+  const pull = (state, merged_at = null, ref = "mac/tick-1") => ({ state, merged_at, head: { ref } });
+  t("pull request state: open wins, closed needs every one closed, and no answer or another branch is unknown",
+    prStateOf([pull("closed"), pull("open")], "mac/tick-1") === "open" && prStateOf([pull("closed")], "mac/tick-1") === "closed"
+    && prStateOf([pull("closed", NOW)], "mac/tick-1") === "merged" && [[], null, {}, [pull("closed", null, "other")]].every((x) => prStateOf(x, "mac/tick-1") === undefined));
   t("perf: the reader checks only matching request/result pairs — one of three tick requests and none on mainline", (() => { const { rd, calls } = stubReader({ [TICK]: ago(1) }); queuedWhere("evidence-fresh", wst, rd); return calls.hasResult === 1; })());
   t("wiring: unknown ref identity or files holds a new request", queuedWhere("evidence-fresh", wst, stubReader({}, { resolveRef: () => null }).rd) !== null
     && queuedWhere("evidence-fresh", wst, stubReader({}, { requestFiles: () => null }).rd) !== null

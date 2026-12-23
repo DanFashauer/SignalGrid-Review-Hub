@@ -19,6 +19,31 @@ import { evidenceVerdict } from "../check-cloud-evidence-head.mjs";
 
 // Every live lane label on the board. An issue carrying only a label missing here would count as
 // untriaged and be proposed again (Second review on !249).
+/** Reads every page of a list. `getPage(n)` returns page n (from 1) or null when the read failed. A failed
+ *  page, or a list still full at `maxPages`, returns null: a part of the board is never shown as all of it. */
+export async function readAllPages(getPage, { perPage = 100, maxPages = 20 } = {}) {
+  const all = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const rows = await getPage(page);
+    if (!Array.isArray(rows)) return null;
+    all.push(...rows);
+    if (rows.length < perPage) return all;
+  }
+  return null;
+}
+
+/** The refs whose newest finished pipeline failed. `failed` and `passed` are the newest pipelines of each
+ *  kind. When `passed` could not be read, every failed ref stays red: unknown never clears a failure. */
+export function redRefs(failed, passed) {
+  const newest = (rows) => {
+    const byRef = new Map();
+    for (const p of rows ?? []) byRef.set(p.ref, Math.max(byRef.get(p.ref) ?? 0, p.id));
+    return byRef;
+  };
+  const passedByRef = newest(passed);
+  return new Set([...newest(failed)].filter(([ref, id]) => !(passedByRef.get(ref) > id)).map(([ref]) => ref));
+}
+
 export const LANE_LABELS = ["brain:ready", "brain:next", "brain:offload", "brain:failed", "brain:split", "codex:offload", "cloud:build", "mac-local", "claimed:second", "hands", "needs-breakdown", "triage:held", "idea"];
 
 /**

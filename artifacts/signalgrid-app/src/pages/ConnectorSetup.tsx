@@ -179,7 +179,10 @@ export function ConnectorSetup() {
               <span className="text-muted-foreground truncate max-w-[260px]" title={r.note}>{r.note}</span>
             </div>
           ))}
-          {primary && (syncs.data ?? []).length === 0 && !syncs.isLoading && (
+          {syncs.isError && (
+            <div className="text-xs text-muted-foreground">Sync history could not be read.</div>
+          )}
+          {primary && (syncs.data ?? []).length === 0 && !syncs.isLoading && !syncs.isError && (
             <div className="text-xs text-muted-foreground">No sync runs recorded yet — run one above.</div>
           )}
         </CardContent>

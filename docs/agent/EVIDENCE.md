@@ -6433,7 +6433,7 @@ Command (in the Agensh checkout, inside `unshare -n` with only the loopback inte
 mysqld --user=mysql --datadir=$DB/d --socket=$DB/s.sock --port=3399 --bind-address=127.0.0.1 --mysqlx=0 &
 env -i PATH=$PATH D=$MR OUT=$OUT DSN=$DSN timeout 50 node t.mjs; echo "exit $?"
 curl -sm3 https://example.com >/dev/null; echo "network check, curl exit $? (non-zero = no network)"
-python3 claims.py core/board-service
+python3 claims.py core/board-service; echo "exit $?"
 ```
 
 Output, 2026-12-23T15:23Z, router:
@@ -6450,6 +6450,53 @@ exit 0
 network check, curl exit 6 (non-zero = no network)
 ```
 
-Output, board (`core/board-service/shared_lessons.py`): workers `w1` and `w2` each wrote a `CLAIM` with the same text. Both were stored and both were read back as live entries, with no refusal.
+The board script, `claims.py`, in full:
+
+```python
+import asyncio, sys; sys.path.insert(0, sys.argv[1])
+import shared_lessons as s
+b = s.SharedLessons("t")
+async def main():
+    for t in ("w1", "w2"):
+        await b.note(t, "CLAIM", "fix table.tsx row clicks")
+    for e in await b.read():
+        print({k: e[k] for k in ("thread_id", "type", "content")})
+asyncio.run(main())
+```
+
+Output, board (`core/board-service/shared_lessons.py`), 2026-12-23T22:48Z:
+
+```
+{'thread_id': 'w1', 'type': 'CLAIM', 'content': 'fix table.tsx row clicks'}
+{'thread_id': 'w2', 'type': 'CLAIM', 'content': 'fix table.tsx row clicks'}
+exit 0
+```
+
+Workers `w1` and `w2` claimed the same task. Both claims were stored and both were read back, with no refusal.
 
 Verdict: the six delivery results and both gaps hold at that commit. One run on one machine; the 7 ms is that run's figure, not a benchmark. The full stack was not run.
+
+## 2026-12-23 — workflow files checked against the `github-actions-hardening` list
+
+Claim: the workflow sentence in the 2026-12-23 skills.sh row of `docs/agent/RESOURCE_INTAKE.md`.
+
+Command (repository root, at `71e9246e07f6baab35e3b50bba425af3467dea34`):
+
+```bash
+ls .github/workflows | wc -l
+grep -rhE '^\s*(-\s*)?uses:' .github/workflows | grep -vE 'uses:\s*(\./|actions/|github/)' | sed -E 's/#.*//; s/.*uses: *//; s/ *$//' | sort | uniq -c
+grep -rnE 'github\.event\.(pull_request|issue|comment|review)[a-z_.]*\.(title|body)' .github/workflows
+```
+
+Output:
+
+```
+17
+      1 gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e
+      2 gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb
+      4 maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
+     12 pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+.github/workflows/phase-pr-evidence.yml:59:          PR_BODY: ${{ github.event.pull_request.body }}
+```
+
+Verdict: 17 workflow files. Every action from outside GitHub's own `actions` and `github` accounts is pinned to a full commit. GitHub's own actions are referenced by version tag (for example `actions/checkout@v7`), so this is not a claim that every action is pinned. The one match for pull request, issue, comment or review text sets the `PR_BODY` environment variable, which the script quotes. Only these two points of the list are recorded here.

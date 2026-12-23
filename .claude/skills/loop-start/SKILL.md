@@ -1,6 +1,6 @@
 ---
 name: loop-start
-description: Start-of-session SignalGrid ritual — read LOOP.md and run the seam check before any other work.
+description: Start-of-session SignalGrid ritual — read LOOP.md and run the seam check. Use at the start of every session in this repository, before any other work.
 ---
 1. Read `docs/agent/LOOP.md` in full; quote its STATE block.
 2. Run `pnpm run loop:state`; quote the real output.

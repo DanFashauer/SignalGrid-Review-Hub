@@ -1,6 +1,6 @@
 ---
 name: loop-end
-description: End-of-session SignalGrid ritual — both gates, adversarial review, push, confirm on remote, update LOOP.md STATE last.
+description: End-of-session SignalGrid ritual — both gates, adversarial review, push, confirm on remote, update LOOP.md STATE last. Use before ending a session that changed anything in this repository.
 ---
 1. Run BOTH gates and paste the passing output of each: `./validate-sim-macos.sh`
    (compare "M failed" against 0 AND read the skipped count — a skip is not a pass)

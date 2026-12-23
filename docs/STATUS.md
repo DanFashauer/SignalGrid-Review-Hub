@@ -80,7 +80,7 @@ Raised hands — 13 open (PRs and the weekly Mac-lane run NOT CHECKED here — t
 
 | State | Meaning | Where SignalGrid is |
 | --- | --- | --- |
-| **Implemented** | Code exists and its proof gate passes | **158** proof gates |
+| **Implemented** | Code exists and its proof gate passes | **159** proof gates |
 | **Fixture-backed** | Runs on public-safe fixtures; no live tenant, no customer data | **all connectors** |
 | **Live-validated** | Read real vendor software in an opt-in lane | **4** lane(s) available; run `pnpm run verify:live` for actual results |
 | **Customer-validated** | A named organisation ran it against their own estate | **none** |
@@ -90,7 +90,7 @@ customer-validated. Nothing here has reached the fourth state, and no
 document, demo or gate can move it there — only a customer can.
 
 ## Inventory
-- proof gates: **158** · live-vendor lanes: **4** · browser E2E specs: **11** · CI workflows: **17**
+- proof gates: **159** · live-vendor lanes: **4** · browser E2E specs: **11** · CI workflows: **17**
 
 ## What is red
 - **Docs↔proof FIGURE guard** — way ("was 1,037,232", "down from 21,168"), which is both clearer and recognised here.

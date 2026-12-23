@@ -6427,6 +6427,15 @@ Claim: the delivery results and the two gaps in the 2026-12-23 `microsoft/Agensh
 
 Setup: `core/mini-router` at `b1b4a11e67d5dae759240b56c2babbbbf1344f73`, built with `npm ci --ignore-scripts` and `npm run build`, on MySQL 8.0 in a cloud container. The run had only a loopback network (`unshare -n`), no keys and no model: a stand-in agent recorded what it was shown. The test script was throwaway and is not in the tree.
 
+Command (in the Agensh checkout, inside `unshare -n` with only the loopback interface up; temporary paths shortened, `$DB` is a fresh empty data folder, `$MR` is `core/mini-router`):
+
+```bash
+mysqld --user=mysql --datadir=$DB/d --socket=$DB/s.sock --port=3399 --bind-address=127.0.0.1 --mysqlx=0 &
+env -i PATH=$PATH D=$MR OUT=$OUT DSN=$DSN timeout 50 node t.mjs; echo "exit $?"
+curl -sm3 https://example.com >/dev/null; echo "network check, curl exit $? (non-zero = no network)"
+python3 claims.py core/board-service
+```
+
 Output, 2026-12-23T15:23Z, router:
 
 ```

@@ -235,11 +235,12 @@ export type BenchmarkSelectionState = "confirmed" | "misfit" | "unverified";
  *                neither scheduled nor punched in, or a shift that places the
  *                worker at a different site,
  *  - unverified: not established either way (no signal, axes unknown).
- *                Fail-safe: never read as confirmed — and, deliberately, never
- *                matched by the ACTIVE v1 rule either, so a fleet that does not
- *                yet emit this signal is not stepped up on day one.
+ *                Fail-safe: never read as confirmed. Policy versions 1 to 3 do
+ *                not match it; from version 4 (row 17c, DR-075) it steps up.
  */
-export type ShiftContextState = "confirmed" | "misfit" | "unverified";
+export type ShiftContextState = "confirmed" | "misfit" | "unverified" | "not_applicable";
+/** `not_applicable` means the tenant EXPLICITLY declared it has no labor source (a tenant/estate
+ *  configuration value, emitted as a signal) — never silence, never an unreadable reading. */
 
 /**
  * Badge-binding state from the RFID/prox/NFC badge-reader case — whether the

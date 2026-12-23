@@ -218,6 +218,8 @@ export function createDemo(): Demo {
       { role: "owner", token: OWNER, subjectId: "user_demo_owner" },
       { role: "operator", token: OPERATOR, subjectId: "user_demo_operator" },
     ],
+    // Declared, not left silent: this ward has no shift system. Left out, every decision asks for an extra step (row 17c, DR-075).
+    shiftContextSource: "none",
     connector: {
       mode: "fixture",
       sourceDescription: "an MDM-shaped (Intune managedDevices) fixture on this Mac: no tenant, no network",

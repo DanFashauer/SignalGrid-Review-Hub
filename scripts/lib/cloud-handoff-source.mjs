@@ -8,10 +8,12 @@
 //
 // WHAT THE PROVENANCE CHECK ESTABLISHES (and what it does not). For artifacts/lane-messages/<id>.json at the tip:
 //   1. exactly one commit in the tip's full history ADDED that path (no rename, no second add);
-//   2. it is NOT itself on the tip's first-parent chain, and the first-parent commit that brought it in is a GitLab
-//      merge-request merge commit titled `Merge branch 'lane/mac-mail-<stamp>-<hex>' into 'SignalGrid_Alpha'` (the
-//      topic lane-deliver pushes for the mac lane) whose message ends `See merge request <namespace>/<project>!N`,
-//      and whose head reaches it only through the steward's `Merge branch 'SignalGrid_Alpha' into <that same
+//   2. it is NOT itself on the tip's first-parent chain, and the first-parent commit that brought it in is one of the
+//      two merge forms below for a `lane/mac-mail-<stamp>-<hex>` topic (the one lane-deliver pushes for the mac lane):
+//      a GitLab merge-request merge commit titled `Merge branch '<topic>' into 'SignalGrid_Alpha'` whose message ends
+//      `See merge request <namespace>/<project>!N`, or a GitHub pull-request merge commit titled
+//      `Merge pull request #N from <this repository's owner>/<topic>`; and whose head reaches it only through the
+//      steward's `Merge branch 'SignalGrid_Alpha' into <that same
 //      branch>` refreshes, each of whose other parent is a mainline commit;
 //   3. it has exactly one parent;
 //   4. its subject is lane-deliver's `Lane mail (mac): …` and lists `send <id>`;
@@ -23,15 +25,13 @@
 // This proves the file entered mainline in the SHAPE of a Mac-lane delivery, through a commit that landed on the
 // protected branch. It does NOT prove the Mac wrote it: the subject, body and the message's `from` are text, and
 // lane identity is self-declared (SIGNALGRID_LANE), so anyone who can land a commit on mainline can forge all of
-// it. The real boundary is that landing on SignalGrid_Alpha requires the protected-branch checks and a merged MR.
+// it. The real boundary is that landing on SignalGrid_Alpha requires the protected-branch checks and a merged pull or
+// merge request.
 //
-// GITLAB PORT (#293). GitHub PR #2745 matched GitHub's merge title (`Merge pull request #N from <owner>/<branch>`).
-// GitLab mainline carries GitLab's default merge-commit template instead — subject `Merge branch '<source>' into
-// '<target>'`, last line `See merge request <namespace>/<project>!<iid>` (e.g. 5252c9c5, !196) — so check 2 reads
-// that shape, and a GitHub-titled merge now refuses. The trailer is text a merger can edit, exactly as GitHub's title
-// was; it is checked for shape only and does not name which project (the reader is not told one). Not yet usable end
-// to end: on GitLab mainline scripts/lane-deliver.mjs holds every delivery (exit 7, "GitLab lane delivery and receipt
-// readback are not registered"), so no Mac mail merge request exists yet and readers find no handoffs.
+// TWO FORMS (#293, #774). GitHub PR #2745 matched GitHub's merge title; the GitLab port replaced it with GitLab's
+// default merge-commit template; with GitHub the home for code again, both are read. The GitHub title carries the head
+// repository's owner, so a pull request from any other owner refuses. The GitLab trailer is checked for shape only and
+// does not name which project (the reader is not told one). Both are text a merger can edit.
 //
 // Every read is pinned to one tip sha resolved once, so a ref that moves mid-read cannot mix two trees. A git
 // failure of any kind is "unreadable", never "absent".
@@ -39,6 +39,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handoffFilePattern, parseHandoffMessage } from "./cloud-handoff.mjs";
+import { GITHUB } from "./forge.mjs";
 
 const hex64 = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 
@@ -52,13 +53,24 @@ const DELIVERY_FILES = ["docs/agent/SURFACE_REVIEW_COVERAGE.md", "docs/agent/sch
 const SUBMITTED = /^Submitted by scripts\/lane-deliver\.mjs from a worktree at origin\/SignalGrid_Alpha [0-9a-f]{40}\.$/;
 const MAC_SUBJECT = /^Lane mail \(mac\): (.+?)(?: \(#[1-9][0-9]*\))?$/;
 const SHA = /^[0-9a-f]{40}$/;
-// GitLab's merge-request merge-commit subject for an MR whose source is a lane-deliver topic
-// (lane/mac-mail-<stamp>-<12 hex>) and whose target is mainline, and the trailer GitLab ends that message with.
-const MAC_MERGE = /^Merge branch '(lane\/mac-mail-\d{8}-\d{6}Z-[a-f0-9]{12})' into 'SignalGrid_Alpha'$/;
+// A mac lane-deliver topic: lane/mac-mail-<stamp>-<12 hex>. Then the two merge-commit subjects that bring one in:
+// GitLab's, for a merge request into mainline (with the trailer GitLab ends that message with), and GitHub's, for a
+// pull request whose head belongs to this repository's owner.
+const MAC_TOPIC = String.raw`(lane\/mac-mail-\d{8}-\d{6}Z-[a-f0-9]{12})`;
+const MAC_MERGE = new RegExp(`^Merge branch '${MAC_TOPIC}' into 'SignalGrid_Alpha'$`);
+const MAC_PR_MERGE = new RegExp(`^Merge pull request #[1-9][0-9]* from ${GITHUB.slug.split("/")[0]}/${MAC_TOPIC}$`);
 const MR_TRAILER = /^See merge request [A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+![1-9][0-9]*$/;
 /** The last non-empty line of a commit message (GitLab's trailer sits there). */
 const lastLine = (lines) => { for (let i = lines.length - 1; i >= 0; i--) if (lines[i].trim() !== "") return lines[i]; return ""; };
 const sameSet = (a, b) => a.length === b.length && new Set(a).size === a.length && a.every((x) => b.includes(x));
+/** The mac topic a two-parent merge commit brought in, or null when it is neither merge form. */
+function mergedMacTopic(merge) {
+  if (!merge || merge.parents.length !== 2) return null;
+  const title = merge.lines[0] ?? "";
+  const mr = MAC_MERGE.exec(title);
+  if (mr) return MR_TRAILER.test(lastLine(merge.lines)) ? mr[1] : null;
+  return MAC_PR_MERGE.exec(title)?.[1] ?? null;
+}
 const names = (buf) => (buf === null ? null : buf.toString("utf8").split("\0").filter(Boolean));
 /** A raw commit object's parents and message lines; null when it is not one. */
 function commitParts(buf) {
@@ -156,14 +168,14 @@ export function gitMainline({ cwd = ROOT, ref = MAINLINE_REF, git = defaultGit(c
       const raw = run(["cat-file", "commit", c]);
       if (mergeRaw === null || raw === null) return { ok: false, token: "provenance-unreadable" };
       const merge = commitParts(mergeRaw);
-      const branch = merge && merge.parents.length === 2 ? MAC_MERGE.exec(merge.lines[0] ?? "") : null;
-      if (!branch || !MR_TRAILER.test(lastLine(merge.lines))) return { ok: false, token: "provenance-not-mac-delivery" };
+      const branch = mergedMacTopic(merge);
+      if (branch === null) return { ok: false, token: "provenance-not-mac-delivery" };
       // From the PR head back to c: only the steward's refresh merges of mainline into this same topic branch.
       let head = merge.parents[1];
       for (let step = 0; head !== c; step++) {
         const h = step < 20 ? run(["cat-file", "commit", head]) : null;
         const parts = h === null ? null : commitParts(h);
-        if (!parts || parts.parents.length !== 2 || parts.lines[0] !== `Merge branch 'SignalGrid_Alpha' into ${branch[1]}` || !fpSet.has(parts.parents[1])) {
+        if (!parts || parts.parents.length !== 2 || parts.lines[0] !== `Merge branch 'SignalGrid_Alpha' into ${branch}` || !fpSet.has(parts.parents[1])) {
           return { ok: false, token: "provenance-not-mac-delivery" };
         }
         head = parts.parents[0];

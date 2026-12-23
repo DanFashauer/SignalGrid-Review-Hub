@@ -20,6 +20,31 @@ partnership, or acquisition offer.
 - The proof suite, if the audience is technical — especially
   `proof:evidence-adapter`.
 
+## The two-minute story on a phone
+
+One command plays the whole story on any screen on the same Wi-Fi: a ward iPad
+falls out of compliance, SignalGrid restricts it and says why, a ticket opens,
+people are told, and access comes back only after the fix is checked.
+
+You need Node 22 and pnpm. From a fresh clone of this repository:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm run demo:live
+```
+
+1. Open the "On this Mac" address it prints, or the "On a phone" address on a
+   phone on the same Wi-Fi. If macOS asks whether node may accept incoming
+   connections, allow it.
+2. The story starts when the first page opens and takes under a minute. The
+   Replay button plays it again.
+3. Press Ctrl-C in the terminal to stop it.
+
+The decisions, reasons and statuses come from the real engine. The people, the
+ticket desk and the device management system are stand-ins on that computer, the
+incident trigger and the approval are scripted, and the page says so.
+`pnpm run proof:demo-live` checks the story step by step.
+
 ## Script
 
 ### 1. Set the boundary

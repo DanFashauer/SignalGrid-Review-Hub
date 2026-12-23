@@ -15,9 +15,23 @@
 //   4. LIST             — a tenant's decisions come back newest-first.
 //   5. DURABILITY       — a SEPARATE store instance reads the same records.
 //   6. CONCURRENCY      — N parallel saves all persist and are retrievable.
+//   9. DATA LIFECYCLE   — retention, erasure and export run the REAL SQL of
+//      PostgresLifecycleStore beside the REAL audit ledger. What that SQL gets
+//      wrong today when a statement fails is asserted too, and printed as a
+//      KNOWN GAP: it is counted apart and is never a safe result.
 
 import { SignalGridCore, verifySnapshot } from "@workspace/signalgrid-core";
-import { PostgresDecisionStore, setDecisionStore } from "@workspace/persistence";
+import {
+  DEFAULT_RETENTION,
+  PostgresDecisionStore,
+  PostgresLifecycleStore,
+  applyRetention,
+  cutoff,
+  eraseSubject,
+  exportSubject,
+  setDecisionStore,
+} from "@workspace/persistence";
+import { PostgresAuditBackend, setAuditBackend, verifyLedgerFull } from "@workspace/audit";
 import { requireDisposableCluster } from "./lib/db-guard";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
@@ -34,6 +48,14 @@ requireDisposableCluster("Decision-store PG proof");
 let passed = 0;
 const failures: string[] = [];
 const check = (name: string, ok: boolean) => { ok ? (passed += 1) : failures.push(name); };
+// A defect the code has TODAY, reproduced. Counted apart from the assertions, so
+// the pass figure never includes one. When the defect is fixed this goes red: the
+// caller must then assert the safe result instead.
+let gaps = 0;
+const knownGap = (name: string, reproduced: boolean) => {
+  if (reproduced) { gaps += 1; console.log(`KNOWN GAP (not a safe result): ${name}`); }
+  else failures.push(`a KNOWN GAP no longer reproduces, assert the safe result instead: ${name}`);
+};
 
 async function main() {
   const pg = await import("pg");
@@ -222,6 +244,9 @@ async function main() {
   check("session start (durable): the decision row is in the database under the session's tenant (#155)",
     persistedRow?.tenant_id === tenantId);
 
+  // ── 9. DATA LIFECYCLE on the real SQL ──────────────────────────────────────
+  await dataLifecycle(admin, core, store);
+
   await admin.query("DROP TABLE IF EXISTS decisions");
   await admin.query("DROP TABLE IF EXISTS evidence_snapshots");
   await admin.end();
@@ -230,12 +255,172 @@ async function main() {
 
   const total = passed + failures.length;
   console.log(`Decision-store PG proof: ${passed}/${total} assertions passed`);
+  console.log(`Known gaps reproduced (defects, not passes): ${gaps}`);
   if (failures.length) {
     console.error("Failed assertions:");
     for (const f of failures) console.error(`  - ${f}`);
     process.exit(1);
   }
   console.log("Durable decision + evidence store verified on real Postgres — save/get/list, tenant isolation, tamper-evident snapshots, durability, concurrency.");
+}
+
+type Admin = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
+
+// Retention, erasure and export through PostgresLifecycleStore: first the healthy
+// path, then what happens today when a statement fails part-way.
+async function dataLifecycle(admin: Admin, core: SignalGridCore, store: PostgresDecisionStore) {
+  const NORTHWIND = "tenant_northwind";
+  const ATLAS = "tenant_atlas";
+  const SUBJECT_REF = "nurse.compliant";
+  const tokenOf = (tenantId: string, role: string) =>
+    core.demoApiKeys().find((k) => k.tenantId === tenantId && k.role === role)!.token;
+  const mintFor = (token: string, identityRef: string, deviceRef: string, workflowKey: string) => {
+    const r = core.evaluate(token, {
+      identityRef, deviceRef, workflowKey, requestContext: { ward: "3B", note: identityRef },
+    });
+    const decision = core.getDecision(token, r.decisionId);
+    return { decision, snapshot: core.getSnapshot(token, decision.evidenceSnapshotId) };
+  };
+  const operator = tokenOf(NORTHWIND, "operator");
+  const subject = () => mintFor(operator, SUBJECT_REF, "ipad-ward-01", "clinical-session");
+  const colleague = () => mintFor(operator, "nurse.stale", "ipad-ward-03", "clinical-session");
+  const atlas = () => mintFor(tokenOf(ATLAS, "owner"), "picker.compliant", "handheld-01", "pick-pack");
+  type Minted = ReturnType<typeof subject>;
+
+  const SUBJECT = subject().decision.identityId;
+  const NOW = new Date("2026-09-18T12:00:00.000Z");
+  // Save a minted pair as if it had been decided `days` before NOW; returns its id.
+  const saveAged = async (m: Minted, days: number, patch: Partial<Minted["decision"]> = {}) => {
+    await store.saveDecision({ ...m.decision, createdAt: cutoff(NOW, days), ...patch }, m.snapshot);
+    return m.decision.id;
+  };
+  const sameIds = (rows: any[], want: string[]) =>
+    JSON.stringify(rows.map((r) => r.id).sort()) === JSON.stringify([...want].sort());
+  // Exactly these decisions are held, each with its own snapshot and nothing else.
+  const holdsExactly = async (want: string[]) =>
+    sameIds((await admin.query("SELECT id FROM public.decisions")).rows, want) &&
+    sameIds((await admin.query("SELECT decision_id AS id FROM public.evidence_snapshots")).rows, want);
+  const contextOf = async (id: string) =>
+    (await admin.query("SELECT data->'requestContext' AS c FROM public.decisions WHERE id = $1", [id])).rows[0]?.c;
+  const ledger = async () =>
+    (await admin.query("SELECT event_type, tenant_id, meta FROM public.audit_ledger ORDER BY seq")).rows;
+  const errorOf = async (fn: () => Promise<unknown>) => {
+    try { await fn(); return ""; } catch (err) { return String((err as Error).message); }
+  };
+  const reset = () => admin.query("TRUNCATE public.decisions, public.evidence_snapshots");
+
+  // The ledger starts empty: the api-server above appended a row of its own.
+  await admin.query("DROP TABLE IF EXISTS public.audit_ledger");
+  const audit = new PostgresAuditBackend(url!);
+  setAuditBackend(audit);
+  const lifecycle = new PostgresLifecycleStore(url!);
+
+  try {
+    await audit.countRecords(); // creates the table (ping() is for the runtime role only)
+
+    // ── 9a. retention ────────────────────────────────────────────────────────
+    await reset();
+    const { decisionDays, requestContextDays } = DEFAULT_RETENTION;
+    await saveAged(subject(), decisionDays + 1);
+    const atWindow = await saveAged(colleague(), decisionDays);
+    const staleContext = await saveAged(subject(), requestContextDays + 1);
+    const freshContext = await saveAged(subject(), requestContextDays);
+    const atlasOld = await saveAged(atlas(), decisionDays + 1);
+    const run = await applyRetention(lifecycle, NORTHWIND, NOW);
+    check("retention: only decisions older than the window go, each with its snapshot; another tenant's older row stays",
+      await holdsExactly([atWindow, staleContext, freshContext, atlasOld]));
+    check("retention: old request context is cleared to an empty object on the decisions that remain",
+      JSON.stringify(await contextOf(atWindow)) === "{}" && JSON.stringify(await contextOf(staleContext)) === "{}");
+    check("retention: context inside its window, and another tenant's context, are untouched",
+      (await contextOf(freshContext))?.ward === "3B" && (await contextOf(atlasOld))?.ward === "3B");
+    check("retention: the run reports what it did (1 decision, 1 snapshot, 2 contexts)",
+      run.decisionsDeleted === 1 && run.snapshotsDeleted === 1 && run.requestContextsCleared === 2);
+    const retained = await ledger();
+    check("retention: one ledger record, in the tenant, with the same counts",
+      retained.length === 1 && retained[0].event_type === "data.retention.applied" && retained[0].tenant_id === NORTHWIND &&
+        retained[0].meta.decisionsDeleted === 1 && retained[0].meta.snapshotsDeleted === 1 && retained[0].meta.requestContextsCleared === 2);
+
+    // ── 9b. export, then erasure ─────────────────────────────────────────────
+    await reset();
+    const mine = [await saveAged(subject(), 3), await saveAged(subject(), 2)];
+    const theirs = await saveAged(colleague(), 2);
+    // The SAME identity id under another tenant: only the tenant condition keeps it out.
+    const twin = await saveAged(atlas(), 2, { identityId: SUBJECT });
+
+    const exported = await exportSubject(lifecycle, NORTHWIND, SUBJECT, NOW);
+    check("export: returns the subject's decisions in this tenant, oldest first, and only those",
+      JSON.stringify(exported.decisions.map((d) => d.id)) === JSON.stringify(mine) &&
+        exported.decisions.every((d) => d.tenantId === NORTHWIND && d.identityId === SUBJECT && d.requestContext["ward"] === "3B"));
+    check("export: appends nothing to the ledger and removes nothing",
+      (await ledger()).length === 1 && (await holdsExactly([...mine, theirs, twin])));
+
+    // Ids alone would keep the other tenant safe in eraseSubject, so hand the store
+    // a foreign id directly: the tenant condition on each DELETE is all that is left.
+    const foreign = await lifecycle.deleteDecisions(NORTHWIND, [twin]);
+    check("erasure: another tenant's decision id deletes neither its decision nor its snapshot",
+      foreign.decisions === 0 && foreign.snapshots === 0 && (await holdsExactly([...mine, theirs, twin])));
+
+    const receipt = await eraseSubject(lifecycle, NORTHWIND, SUBJECT, NOW, "req-healthy");
+    check("erasure: the subject's decisions and snapshots go; another subject's and another tenant's rows stay",
+      receipt.decisionsDeleted === 2 && receipt.snapshotsDeleted === 2 && (await holdsExactly([theirs, twin])));
+    const erased = await ledger();
+    check("erasure: one tombstone with the request id and the full counts",
+      erased.length === 2 && erased[1].event_type === "data.subject.erased" && erased[1].tenant_id === NORTHWIND &&
+        erased[1].meta.requestId === "req-healthy" && erased[1].meta.decisionsDeleted === 2 && erased[1].meta.snapshotsDeleted === 2);
+    const chain = await verifyLedgerFull();
+    check("lifecycle: the whole ledger verifies after retention and erasure", chain.ok && chain.count === 2);
+    const named = await admin.query(
+      "SELECT 1 FROM public.audit_ledger l WHERE position($1 in l::text) > 0 OR position($2 in l::text) > 0", [SUBJECT, SUBJECT_REF]);
+    check("lifecycle: no ledger row contains the subject", named.rows.length === 0);
+
+    // ── 9c. KNOWN GAPS: a statement fails part-way ───────────────────────────
+    // The two deletes and the audit append are three separate commits, so a failure
+    // between them leaves half a job behind. These assert TODAY's behaviour. Slice 3
+    // of the data-lifecycle job (one transaction for the deletes and their audit
+    // record) turns them red; replace each with the required result: everything
+    // still there, no new record, and a rerun that records the full counts.
+    await admin.query(`CREATE OR REPLACE FUNCTION public.sg_lifecycle_fault() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'planted lifecycle fault'; END $$`);
+    const withFault = async (event: "DELETE" | "INSERT", table: "decisions" | "audit_ledger", fn: () => Promise<unknown>) => {
+      await admin.query(`CREATE TRIGGER sg_lifecycle_fault BEFORE ${event} ON public.${table}
+        FOR EACH ROW EXECUTE FUNCTION public.sg_lifecycle_fault()`);
+      try { return (await errorOf(fn)).includes("planted lifecycle fault"); }
+      finally { await admin.query(`DROP TRIGGER sg_lifecycle_fault ON public.${table}`); }
+    };
+    const jobs = [
+      { name: "retention", days: decisionDays + 1, run: () => applyRetention(lifecycle, NORTHWIND, NOW) },
+      { name: "erasure", days: 2, run: () => eraseSubject(lifecycle, NORTHWIND, SUBJECT, NOW, "req-fault") },
+    ];
+    for (const job of jobs) {
+      // Second DELETE fails.
+      await reset();
+      const left = await saveAged(subject(), job.days);
+      const before = (await ledger()).length;
+      const deleteFailed = await withFault("DELETE", "decisions", job.run);
+      const decisionsLeft = (await admin.query("SELECT id FROM public.decisions")).rows;
+      const snapshotsLeft = (await admin.query("SELECT id FROM public.evidence_snapshots")).rows;
+      knownGap(`${job.name}: the second DELETE fails, and the snapshot is gone while its decision is left, with no audit record`,
+        deleteFailed && sameIds(decisionsLeft, [left]) && snapshotsLeft.length === 0 && (await ledger()).length === before);
+
+      // The audit append fails after both deletes.
+      await reset();
+      await saveAged(subject(), job.days);
+      const appendFailed = await withFault("INSERT", "audit_ledger", job.run);
+      knownGap(`${job.name}: the audit append fails, and the rows are gone with no audit record`,
+        appendFailed && (await holdsExactly([])) && (await ledger()).length === before);
+      await job.run();
+      const rerun = (await ledger()).slice(before);
+      knownGap(`${job.name}: running it again records zero deletions, which hides the loss`,
+        rerun.length === 1 && rerun[0].meta.decisionsDeleted === 0 && rerun[0].meta.snapshotsDeleted === 0);
+    }
+  } finally {
+    // The next proofs share this database: leave no trigger, function or ledger.
+    setAuditBackend(null);
+    await lifecycle.close();
+    await audit.close();
+    await admin.query("DROP TABLE IF EXISTS public.audit_ledger");
+    await admin.query("DROP FUNCTION IF EXISTS public.sg_lifecycle_fault() CASCADE");
+  }
 }
 
 // Boot the built api-server against `dbUrl`, start a session as northwind's

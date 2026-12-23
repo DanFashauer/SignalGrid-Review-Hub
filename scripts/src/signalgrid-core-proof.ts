@@ -5012,10 +5012,44 @@ const monotonicityTable: string[] = [];
       ["a confirmation from the future after a misfit", [["misfit", 30], ["confirmed", FUTURE]], "misfit"],
       ["a misfit with no time after a confirmation", [["confirmed", 30], ["misfit", ""]], "misfit"],
       ["a misfit with no time, then an old confirmation", [["misfit", ""], ["confirmed", 30]], "misfit"],
+      ["two unreadable records, then a confirmation between them", [["confirmed", 30], ["garbled", 40], ["garbled", 50], ["confirmed", 45]], "unverified"],
+      ["an unreadable record first, then an older confirmation", [["garbled", 40], ["confirmed", 30]], "unverified"],
+      ["an unreadable record first, then a newer confirmation", [["garbled", 40], ["confirmed", 50]], "confirmed"],
+      ["a misfit, an unreadable record, then a confirmation between them", [["misfit", 30], ["garbled", 40], ["confirmed", 35]], "misfit"],
+      ["a misfit, an unreadable record, then a newer confirmation", [["misfit", 30], ["garbled", 40], ["confirmed", 50]], "confirmed"],
     ] as Array<[string, Array<[string, number | string]>, string]>) {
       const got = after(...steps).read;
       check(`23 row 17c one labor source, ${label}: ${want} (got ${got})`, got === want);
     }
+  }
+  // Every sequence of four records from one source: a confirmation is held only when it is newer than
+  // everything else that source said about the device, whatever the order, also after the clock steps back.
+  {
+    const sd = seedDemoStore(fixedClock("2026-07-13T15:00:00.000Z"));
+    const wfm = sd.store.getConnector("tenant_northwind", "conn_tenant_northwind_wfm_shift")!;
+    const device = sd.store.findDeviceByRef("tenant_northwind", "ipad-ward-02")!;
+    const early = fixedClock("2026-07-13T15:00:00.000Z");
+    const late = fixedClock("2026-07-13T15:01:00.000Z");
+    const kinds = ["confirmed", "misfit", "garbled"].flatMap((state) => ["2026-07-13T14:30:00.000Z", "2026-07-13T14:40:00.000Z", ""].map((at) => ({ state, at })));
+    const wrong: string[] = [];
+    let sequences = 0;
+    let held = 0;
+    for (let n = 0; n < kinds.length ** 4; n += 1) {
+      const steps = [0, 1, 2, 3].map((place) => kinds[Math.floor(n / kinds.length ** place) % kinds.length]!);
+      for (const clocks of [[early, early, early, early], [late, late, early, early]]) {
+        const source = { ...wfm, id: `conn_sequence_${sequences}` };
+        sequences += 1;
+        steps.forEach((step, i) => runShiftSync(sd.store, clocks[i]!, source, [{ deviceRef: "ipad-ward-02", state: step.state as "confirmed", observedAt: step.at, sourceReference: "proof" }]));
+        const signal = sd.store.listSignalsForSubject("tenant_northwind", "device", device.id).find((x) => x.connectorId === source.id);
+        if (signal?.value !== "confirmed") continue;
+        held += 1;
+        // Independent of the code under test: no usable time means "heard at that sync", after every stamp used here.
+        const heardAt = (step: (typeof steps)[number]) => (step.at === "" ? "2026-07-13T15:00:00.000Z" : step.at);
+        const others = steps.filter((step) => step.state !== "confirmed" || step.at === "");
+        if (!others.every((step) => heardAt(step) < signal.observedAt)) wrong.push(steps.map((step) => `${step.state}@${step.at.slice(11, 16) || "none"}`).join(" "));
+      }
+    }
+    check(`23 row 17c one labor source, every sequence of four records (${sequences}): a held confirmation is newer than everything else heard (${held} held, wrong: ${wrong.slice(0, 2).join(" | ") || "none"})`, sequences === 13122 && held > 0 && wrong.length === 0);
   }
   // Every non-confirmed member of the type is handled: enumerated from the type, so a new member cannot slip in quiet.
   const ALL_SHIFT_STATES: Record<ShiftContextState, true> = { confirmed: true, misfit: true, unverified: true, not_applicable: true };

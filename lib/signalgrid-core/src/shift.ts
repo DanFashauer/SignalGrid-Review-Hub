@@ -69,37 +69,32 @@ export function runShiftSync(
     // connector.id is in the key; see the note in connector.ts buildSignal.
     const id = deterministicId("sig", connector.tenantId, connector.id, "device", device.id, "shift_context");
     const held = store.listSignalsForSubject(connector.tenantId, "device", device.id).find((s) => s.id === id);
-    // An instant this sync can place, by the one freshness rule: legible, and not in its future.
+    // THE RULE for one source and one device: the held reading carries the time of the newest thing
+    // heard, readable or not, and that time never goes back. So a confirmation counts only when it is
+    // newer than everything else this source said about the device, in whatever order it arrived.
     const ageOf = (iso: string) => classifyFreshness(iso, startedAt, SHIFT_FRESH_WINDOW_HOURS, SHIFT_STALE_WINDOW_HOURS);
-    const place = (iso: string): number => (["unknown", "missing"].includes(ageOf(iso)) ? Number.NaN : parseObservedInstant(iso));
-    const at = place(record.observedAt);
-    const heldAt = held ? place(held.observedAt) : Number.NaN;
-    // A source's own record never replaces a newer one from the same source: a replay of an old
-    // confirmation must not undo what was heard since. At the same instant the stricter one stands.
+    // A record's own time, when it is legible and not in this sync's future.
+    const at = ["unknown", "missing"].includes(ageOf(record.observedAt)) ? Number.NaN : parseObservedInstant(record.observedAt);
+    // Read as it stands: after the clock steps back it is still the newest thing heard.
+    const heldAt = held ? parseObservedInstant(held.observedAt) : Number.NaN;
+    // A labor source may report only `confirmed` or `misfit`. Anything else (a forged `not_applicable`,
+    // an `unverified`, a garbled value), and a confirmation without a usable time, cannot be read.
+    const unreadable = record.state !== "misfit" && (record.state !== "confirmed" || Number.isNaN(at));
+    // Older than what is held, or a confirmation at the instant of something stricter: refused.
     if (at < heldAt || (at === heldAt && record.state === "confirmed" && held?.value !== "confirmed")) {
       recordsSkipped += 1;
       continue;
     }
-    // A labor source may report only `confirmed` or `misfit`; anything else (a forged
-    // `not_applicable`, an `unverified`, a garbled value), and a confirmation whose time cannot be
-    // placed, is counted as not applied, so the run reads partial. It also takes back what this
-    // source confirmed before: the last thing heard about the device cannot be read, so it is
-    // `unverified` until a newer record can. A misfit stands: noise never clears a mismatch.
-    if (record.state !== "misfit" && (record.state !== "confirmed" || Number.isNaN(at))) {
+    // Without a usable time of its own, a record counts from this sync, or from what is held if that is later.
+    const observedAt = !Number.isNaN(at) ? record.observedAt : held && heldAt > parseObservedInstant(startedAt) ? held.observedAt : startedAt;
+    if (unreadable) {
+      // Not applied as a reading, so the run is partial; but it was heard. It takes back a confirmation
+      // and is remembered when nothing was held. A misfit stands: noise never clears a mismatch.
       recordsSkipped += 1;
-      if (held?.value === "confirmed") {
-        store.putSignal({
-          ...held,
-          value: "unverified",
-          observedAt: Number.isNaN(at) ? startedAt : record.observedAt,
-          freshness: "fresh",
-          sourceReference: record.sourceReference,
-        });
-      }
-      continue;
+    } else {
+      signalsNormalized += 1;
     }
-    // Only a misfit reaches here without a time that can be placed: it counts from this sync.
-    const observedAt = Number.isNaN(at) ? startedAt : record.observedAt;
+    const value: ShiftContextState = !unreadable ? record.state : held?.value === "misfit" ? "misfit" : "unverified";
     const freshness = ageOf(observedAt);
     const signal: NormalizedSignal = {
       id,
@@ -108,13 +103,12 @@ export function runShiftSync(
       subjectType: "device",
       subjectId: device.id,
       category: "shift_context",
-      value: record.state,
+      value,
       observedAt,
       freshness,
-      sourceReference: record.sourceReference,
+      sourceReference: unreadable && held && value === "misfit" ? held.sourceReference : record.sourceReference,
     };
     store.putSignal(signal);
-    signalsNormalized += 1;
   }
 
   const completedAt = clock.now().toISOString();

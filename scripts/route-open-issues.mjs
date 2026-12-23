@@ -12,7 +12,7 @@
 import { classifyDiff } from "./check-owner-gated-surfaces.mjs";
 import { fetchTransport, GITLAB, readGitLabToken } from "./lib/forge.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadRoutingTable, selectExecutor } from "./lib/task-route.mjs";
@@ -33,8 +33,8 @@ function safePath(raw) {
 
 /**
  * Pure: the repository paths an issue body declares under its first "Declared paths" label (heading or bold,
- * see LABEL_LINE). Paths are every backticked token on the label line itself, plus the first backticked token of
- * each bullet line that follows, until the next heading, the next bold label line, or a blank line after a bullet
+ * see LABEL_LINE). Read paths on the label itself and the leading bare path or first backticked token of
+ * each following bullet until the next heading, the next bold label line, or a blank line after a bullet
  * run. A path with `..`, a leading `/` or characters outside the path class is refused. No label declares nothing.
  */
 export function declaredPaths(body) {
@@ -52,6 +52,11 @@ export function declaredPaths(body) {
     if (!line.trim()) { if (inRun) break; continue; }
     if (!/^\s*[-*]\s/.test(line)) continue;
     inRun = true;
+    const bare = /^\s*[-*]\s+([\w.][\w./*-]*)(?=\s|:|$)/.exec(line)?.[1];
+    if (bare && !bare.startsWith("./") && safePath(bare) &&
+        (bare.includes("/") || bare.startsWith(".") || /^[\w-][\w.-]*\.[a-z0-9]+$/i.test(bare))) {
+      if (!out.includes(bare)) out.push(bare);
+    }
     for (const [, raw] of line.matchAll(/`([^`\s]+)`/g)) {
       const path = safePath(raw);
       if (path) { out.push(path); break; }
@@ -82,10 +87,15 @@ export function routeIssue(table, issue, laneStatus = {}, today = null) {
 }
 
 // Lane availability the sessions keep current (#184): { "<lane>": { "available": false, "until": "...", "reason": "..." } }.
-// Absent or unreadable means no lane is known to be out.
-function readLaneStatus() {
+// Preserve unknown availability separately from an explicitly empty list of outages.
+function readLaneStatus(read = readFileSync) {
   const file = process.env.SIGNALGRID_LANE_STATUS ?? join(homedir(), "SignalGrid-Local-AI", "brain-state", "lane-status.json");
-  try { return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}; } catch { return {}; }
+  try {
+    const data = JSON.parse(read(file, "utf8"));
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        Object.values(data).some((row) => typeof row?.available !== "boolean")) return null;
+    return data;
+  } catch { return null; }
 }
 
 // Keep each label scan bounded. A partial page sequence must not look like a
@@ -124,6 +134,14 @@ async function selfTest() {
     "artifacts/signalgrid-app/src/pages/B.tsx",
   ];
   const cases = [
+    ["a missing or unreadable status file means availability is unknown", readLaneStatus(() => { throw new Error("no fixture"); }) === null],
+    ["an invalid availability record cannot report normal operation", ["{", "[]", "null", '{"cloud-build":{"available":"false"}}'].every((text) => readLaneStatus(() => text) === null)],
+    ["valid lane status and an explicitly empty map are preserved", same(readLaneStatus(() => "{}"), {}) && readLaneStatus(() => '{"cloud-build":{"available":false}}')["cloud-build"].available === false],
+    ["a bare instruction path among ordinary files still requires supervision", ["AGENTS.md", "docs/AGENTS.md", "docs/CLAUDE.md"].every((p) => {
+      const r = routeIssue(table, { description: body("- `docs/PILOT_PACKAGE.md`\n- " + p + " (edit)") });
+      return !r.routed && r.label === "hands" && !r.lane;
+    })],
+    ["bare paths exclude prose and relative import notes", same(declaredPaths(body("- docs/x.md\n- ./src/y.ts\n- ../no\n- change the text")), ["docs/x.md"])],
     ["paths are read from the Declared paths section only", JSON.stringify(declaredPaths(body("- `scripts/a.mjs` (new)\n- `docs/b.md`"))) === '["scripts/a.mjs","docs/b.md"]'],
     ["no Declared paths section declares nothing", declaredPaths("## Requested change\n\n- `scripts/a.mjs`\n").length === 0],
     ["a parent-directory path is not a path", declaredPaths(body("- `../escape.mjs`")).length === 0],
@@ -178,8 +196,10 @@ async function main() {
     for (const issue of await issuesForLabel(label, token)) seen.set(issue.iid, issue);
   }
   const laneStatus = readLaneStatus();
-  const rows = [...seen.values()].sort((a, b) => a.iid - b.iid).map((i) => routeIssue(table, i, laneStatus, new Date().toISOString().slice(0, 10)));
-  console.log("Lane estimates use declared paths and local availability. Dispatch and sharing permissions remain unverified.");
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = [...seen.values()].sort((a, b) => a.iid - b.iid).map((i) => routeIssue(table, i, laneStatus ?? {}, today));
+  console.log(laneStatus ? "Lane estimates use declared paths and local availability." : "Lane availability is unknown. Estimates assume no outages.");
+  console.log("Dispatch and sharing permissions remain unverified.");
   for (const r of rows) {
     const what = r.lane ? `${r.lane}; ${r.model ?? "-"}${r.effort ? ` @ ${r.effort}` : ""}; skills ${r.skills?.join(", ") || "none"}; agents ${r.agents?.join(", ") || "none"}` : (r.pending ? "pending" : r.route ?? "");
     console.log(`  #${r.iid} [${r.label ?? "-"}] ${r.kind ?? ""} ${what} — ${r.reasons.at(-1)}`);

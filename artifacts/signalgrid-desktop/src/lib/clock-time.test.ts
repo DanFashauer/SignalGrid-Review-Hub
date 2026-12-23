@@ -56,7 +56,6 @@ test("a valid ISO timestamp renders this machine's clock time for that instant",
 // formatClockTime, per file under src/. Every other file has none. When you
 // convert a call, lower its number; never raise one.
 const UNCONVERTED: Record<string, number> = {
-  "components/DesktopLayout.tsx": 1,
   "pages/Dashboard.tsx": 3,
   "pages/Handoff.tsx": 1,
   "pages/Integrations.tsx": 1,

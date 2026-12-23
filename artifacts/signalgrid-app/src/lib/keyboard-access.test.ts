@@ -154,16 +154,16 @@ test("a caller that handles the key keeps the row closed", () => {
   assert.equal(view.opened(), 0);
 });
 
-// Native controls, then a focusable element with no role, then every ARIA widget
-// role but gridcell. Written out here so that a role dropped from table.tsx fails.
+// Native controls, then a focusable element with no role, then the ARIA widget roles
+// that take a click. Written out here so that a role dropped from table.tsx fails.
 const CONTROLS = [
   "a", "button", "input", "select", "textarea", "label", "summary", "audio", "video",
   "[contenteditable]", "[tabindex]",
-  "[role=button]", "[role=checkbox]", "[role=combobox]", "[role=link]", "[role=listbox]", "[role=menu]",
+  "[role=button]", "[role=checkbox]", "[role=combobox]", "[role=grid]", "[role=link]", "[role=listbox]", "[role=menu]",
   "[role=menubar]", "[role=menuitem]", "[role=menuitemcheckbox]", "[role=menuitemradio]", "[role=option]",
   "[role=radio]", "[role=radiogroup]", "[role=scrollbar]", "[role=searchbox]", "[role=slider]",
   "[role=spinbutton]", "[role=switch]", "[role=tab]", "[role=tablist]", "[role=textbox]", "[role=tree]",
-  "[role=treeitem]",
+  "[role=treegrid]", "[role=treeitem]",
 ];
 for (const control of CONTROLS) {
   test(`Enter or a click on ${control} inside the row does not open the row`, () => {
@@ -172,5 +172,15 @@ for (const control of CONTROLS) {
     assert.equal(view.opened(), 0, "Enter on the control also opened the row");
     view.click(view.inner);
     assert.equal(view.opened(), 0, "a click on the control also opened the row");
+  });
+}
+
+// The other ARIA widget roles: a cell is part of the row, and the rest do nothing
+// when clicked, so a click there must still open the row.
+for (const part of ["[role=gridcell]", "[role=progressbar]", "[role=separator]", "[role=tabpanel]"]) {
+  test(`a click on ${part} inside the row opens the row`, () => {
+    const view = mount(part);
+    view.click(view.inner);
+    assert.equal(view.opened(), 1);
   });
 }

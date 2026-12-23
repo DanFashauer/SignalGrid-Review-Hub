@@ -53,11 +53,14 @@ TableFooter.displayName = "TableFooter"
 
 // A click on one of these belongs to it, not to the row around it. Enter on a
 // link or button arrives as a click too, so this covers the keyboard as well.
-// The roles are the ARIA widget roles, except gridcell: a cell is part of the row.
+// The roles are the ARIA widget roles that take a click of their own. Four widget
+// roles are left out: gridcell, because a cell is part of the row, and progressbar,
+// separator and tabpanel, which do nothing when clicked. If one of the four can
+// take focus, [tabindex] below still covers it.
 const ROW_CONTROL_ROLES = [
-  "button", "checkbox", "combobox", "link", "listbox", "menu", "menubar", "menuitem",
+  "button", "checkbox", "combobox", "grid", "link", "listbox", "menu", "menubar", "menuitem",
   "menuitemcheckbox", "menuitemradio", "option", "radio", "radiogroup", "scrollbar",
-  "searchbox", "slider", "spinbutton", "switch", "tab", "tablist", "textbox", "tree", "treeitem",
+  "searchbox", "slider", "spinbutton", "switch", "tab", "tablist", "textbox", "tree", "treegrid", "treeitem",
 ]
 // [tabindex] covers a custom control with no role. The row has one too, so the
 // search stops at the row and never matches something around the table.

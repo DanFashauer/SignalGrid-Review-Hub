@@ -179,7 +179,7 @@ const name = ([tag, attributes = {}]: Part) =>
 // Written out here so that one dropped from table.tsx fails.
 const CONTROLS: Part[] = [
   ["a", { href: "/x" }], ["area", { href: "/x" }], ["button"], ["input"], ["select"], ["textarea"], ["label"],
-  ["summary"], ["iframe"], ["embed"], ["object"], ["audio", { controls: "" }], ["video", { controls: "" }],
+  ["a"], ["details"], ["summary"], ["img", { usemap: "#m" }], ["iframe"], ["embed"], ["object"], ["audio", { controls: "" }], ["video", { controls: "" }],
   ["div", { tabindex: "0" }], ["div", { tabindex: "-1" }], ["td", { role: "gridcell", tabindex: "0" }],
   ["div", { contenteditable: "" }], ["div", { contenteditable: "true" }], ["div", { contenteditable: "plaintext-only" }],
   ...[
@@ -207,9 +207,10 @@ for (const control of CONTROLS) {
 // Not controls. Of the ARIA widget roles, a cell is part of the row, and the other
 // three do nothing when clicked, so a click there must still open the row.
 const PARTS: Part[] = [
-  ["span"], ["audio"], ["video"],
+  ["span"], ["img"], ["audio"], ["video"],
   ["div", { contenteditable: "false" }], ["td", { role: "gridcell", contenteditable: "false" }],
-  ...["gridcell", "progressbar", "separator", "tabpanel", "gridcell button", "status"].map(role),
+  ...["gridcell", "progressbar", "separator", "tabpanel", "gridcell button", "status", "heading button",
+    "none button", "doc-chapter button", "unknown"].map(role),
 ];
 for (const part of PARTS) {
   test(`a click on ${name(part)} inside the row opens the row`, () => {

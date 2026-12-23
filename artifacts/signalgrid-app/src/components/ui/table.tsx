@@ -54,33 +54,43 @@ TableFooter.displayName = "TableFooter"
 // A click on a control belongs to that control, not to the row around it. Enter on
 // a link or button arrives as a click too, so this covers the keyboard as well.
 //
-// Native controls: the elements a person can operate, from the HTML standard's
-// "interactive content", plus area and summary. Media counts only when it shows its
-// controls. [tabindex] covers a custom control that has no role.
+// Native controls: the HTML standard's "interactive content", plus area, summary and
+// object. Media counts only when it shows its controls. [tabindex] covers a custom
+// control that has no role. In doubt an element counts, so the row stays closed: a and
+// area count without an address, because an app can give them a click of their own.
 const CONTROL_ELEMENTS = [
-  "a", "area", "button", "input", "select", "textarea", "label", "summary",
-  "iframe", "embed", "object", "audio[controls]", "video[controls]", "[tabindex]",
+  "a", "area", "button", "input", "select", "textarea", "label", "details", "summary",
+  "iframe", "embed", "object", "img[usemap]", "audio[controls]", "video[controls]", "[tabindex]",
 ].join(", ")
-// The ARIA widget roles. False marks the four that take no click of their own:
-// gridcell, because a cell is part of the row, and progressbar, separator and
-// tabpanel, which do nothing when clicked. With a tabindex they still count.
-const WIDGET_ROLES = new Map<string, boolean>([
-  ...[
-    "button", "checkbox", "combobox", "grid", "link", "listbox", "menu", "menubar", "menuitem",
-    "menuitemcheckbox", "menuitemradio", "option", "radio", "radiogroup", "scrollbar",
-    "searchbox", "slider", "spinbutton", "switch", "tab", "tablist", "textbox", "tree", "treegrid", "treeitem",
-  ].map((role) => [role, true] as const),
-  ...["gridcell", "progressbar", "separator", "tabpanel"].map((role) => [role, false] as const),
+// The ARIA widget roles that take a click of their own.
+const CONTROL_ROLES = new Set([
+  "button", "checkbox", "combobox", "grid", "link", "listbox", "menu", "menubar", "menuitem",
+  "menuitemcheckbox", "menuitemradio", "option", "radio", "radiogroup", "scrollbar",
+  "searchbox", "slider", "spinbutton", "switch", "tab", "tablist", "textbox", "tree", "treegrid", "treeitem",
 ])
+// Every other ARIA role. Four of them are widget roles: gridcell is part of the row,
+// and progressbar, separator and tabpanel do nothing when clicked. With a tabindex
+// they still count as controls. The doc- and graphics- roles are matched by prefix.
+const OTHER_ROLES = new Set([
+  "gridcell", "progressbar", "separator", "tabpanel",
+  "alert", "alertdialog", "application", "article", "banner", "blockquote", "caption", "cell", "code",
+  "columnheader", "comment", "complementary", "contentinfo", "definition", "deletion", "dialog", "directory",
+  "document", "emphasis", "feed", "figure", "form", "generic", "group", "heading", "image", "img", "insertion",
+  "list", "listitem", "log", "main", "mark", "marquee", "math", "meter", "navigation", "none", "note",
+  "paragraph", "presentation", "region", "row", "rowgroup", "rowheader", "search", "sectionfooter",
+  "sectionheader", "status", "strong", "subscript", "suggestion", "superscript", "table", "term", "time",
+  "timer", "toolbar", "tooltip",
+])
+const isRole = (role: string) => CONTROL_ROLES.has(role) || OTHER_ROLES.has(role) || /^(doc|graphics)-/.test(role)
 
 function isControl(element: Element): boolean {
   if (element.matches(CONTROL_ELEMENTS)) return true
   // The property, not the attribute: it reads contenteditable="false" as "false".
   const editable = (element as HTMLElement).contentEditable
   if (editable === "true" || editable === "plaintext-only") return true
-  // role can list fallbacks ("button link"). The first widget role named decides.
-  const roles = (element.getAttribute("role") ?? "").toLowerCase().split(/\s+/)
-  return WIDGET_ROLES.get(roles.find((role) => WIDGET_ROLES.has(role)) ?? "") ?? false
+  // role can list fallbacks ("button link"). As in a browser, the first real role decides.
+  const role = (element.getAttribute("role") ?? "").toLowerCase().split(/\s+/).find(isRole)
+  return role !== undefined && CONTROL_ROLES.has(role)
 }
 
 // True when no control sits between the click and the row. The walk stops at the

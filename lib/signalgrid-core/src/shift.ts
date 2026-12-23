@@ -62,11 +62,23 @@ export function runShiftSync(
 
   for (const record of records) {
     const device = store.findDeviceByRef(connector.tenantId, record.deviceRef);
-    // A labor source may report only `confirmed` or `misfit`; anything else (a forged
-    // `not_applicable`, an `unverified`, a garbled value) is skipped and counted, so the
-    // device stays unverified and the run reads partial.
-    if (!device || (record.state !== "confirmed" && record.state !== "misfit")) {
+    if (!device) {
       recordsSkipped += 1;
+      continue;
+    }
+    // connector.id is in the key; see the note in connector.ts buildSignal.
+    const id = deterministicId("sig", connector.tenantId, connector.id, "device", device.id, "shift_context");
+    // A labor source may report only `confirmed` or `misfit`; anything else (a forged
+    // `not_applicable`, an `unverified`, a garbled value) is counted as not applied, so the run
+    // reads partial. It also takes back what this source confirmed before: the last thing heard
+    // about the device cannot be read, so it is `unverified` from this sync on, not `confirmed`
+    // until the old reading ages out. A misfit stands: noise never clears a mismatch.
+    if (record.state !== "confirmed" && record.state !== "misfit") {
+      recordsSkipped += 1;
+      const held = store.listSignalsForSubject(connector.tenantId, "device", device.id).find((s) => s.id === id);
+      if (held?.value === "confirmed") {
+        store.putSignal({ ...held, value: "unverified", observedAt: startedAt, freshness: "fresh", sourceReference: record.sourceReference });
+      }
       continue;
     }
     const freshness = classifyFreshness(
@@ -76,15 +88,7 @@ export function runShiftSync(
       SHIFT_STALE_WINDOW_HOURS,
     );
     const signal: NormalizedSignal = {
-      // connector.id is in the key; see the note in connector.ts buildSignal.
-      id: deterministicId(
-        "sig",
-        connector.tenantId,
-        connector.id,
-        "device",
-        device.id,
-        "shift_context",
-      ),
+      id,
       tenantId: connector.tenantId,
       connectorId: connector.id,
       subjectType: "device",
@@ -109,7 +113,7 @@ export function runShiftSync(
     status: recordsSkipped === 0 ? "success" : "partial",
     recordsProcessed: records.length - recordsSkipped,
     signalsNormalized,
-    note: `WFM shift-context fixture sync: synthetic labor summaries only, read-only, no punch, schedule, or pay touched.${recordsSkipped === 0 ? "" : ` ${recordsSkipped} of ${records.length} record(s) named a device this tenant does not hold and were skipped.`}`,
+    note: `WFM shift-context fixture sync: synthetic labor summaries only, read-only, no punch, schedule, or pay touched.${recordsSkipped === 0 ? "" : ` ${recordsSkipped} of ${records.length} record(s) were not applied: an unknown device, or a state that could not be read.`}`,
   };
   store.putSyncRun(run);
   store.putConnector({ ...connector, status: recordsSkipped === 0 ? "healthy" : "degraded", lastSyncAt: completedAt });

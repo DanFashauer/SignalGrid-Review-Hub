@@ -4967,6 +4967,34 @@ const monotonicityTable: string[] = [];
       forged !== undefined && forged.status === "partial" && forged.signalsNormalized === 0,
     );
   }
+  // An unreadable record takes back an earlier confirmation; it never takes back a mismatch.
+  {
+    const now = fixedClock("2026-07-13T15:00:00.000Z");
+    const after = (...states: string[]) => {
+      const sd = seedDemoStore(now);
+      const wfm = sd.store.getConnector("tenant_northwind", "conn_tenant_northwind_wfm_shift")!;
+      let run: ReturnType<typeof runShiftSync> | undefined;
+      states.forEach((state, i) => {
+        run = runShiftSync(sd.store, now, wfm, [
+          { deviceRef: "ipad-ward-02", state: state as "confirmed", observedAt: state === "no-stamp" ? "" : `2026-07-13T14:3${i}:00.000Z`, sourceReference: "proof" },
+        ]);
+      });
+      const device = sd.store.findDeviceByRef("tenant_northwind", "ipad-ward-02")!;
+      const held = sd.store.listSignalsForSubject("tenant_northwind", "device", device.id).filter((x) => x.category === "shift_context");
+      const read = buildEvidence(identity, device, workflow, [...healthy, ...held], now.now().toISOString()).shiftContext;
+      return { read, run };
+    };
+    check("23 row 17c the control: a confirmed labor record reads confirmed", after("confirmed").read === "confirmed");
+    for (const bad of ["garbled", "", "unverified", "not_applicable", "Confirmed", "no-stamp"]) {
+      const r = after("confirmed", bad);
+      check(
+        `23 row 17c a confirmed device whose next labor record is unreadable (${JSON.stringify(bad)}) reads unverified, and the run is partial (got ${r.read}, ${r.run?.status})`,
+        r.read === "unverified" && r.run?.status === "partial",
+      );
+    }
+    check("23 row 17c a readable record after an unreadable one is believed again", after("confirmed", "garbled", "confirmed").read === "confirmed");
+    check("23 row 17c an unreadable record does not clear a misfit", after("misfit", "garbled").read === "misfit");
+  }
   // Every non-confirmed member of the type is handled: enumerated from the type, so a new member cannot slip in quiet.
   const ALL_SHIFT_STATES: Record<ShiftContextState, true> = { confirmed: true, misfit: true, unverified: true, not_applicable: true };
   const rulesFor = (s: string) =>

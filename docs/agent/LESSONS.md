@@ -903,3 +903,59 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** Second's note on #740, 2026-12-23 03:12Z, lists them. #717 was freed by closing [!434](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/434), and #295 landed on GitHub before [!220](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/220) was closed. #763, #729, #507, #501 and #397 still had an open MR at this run.
 - **landing:** pending — #740 owns the remaining decisions and the watcher for scope requests. Rule now: when work moves to another host or lane, close the old MR as superseded in the same step, naming its replacement and keeping the branch. A builder that needs more scope says so on the first line of its note, in one fixed form that a watcher can match.
 - **status:** pending
+
+## 2026-12-24 — what landed and what failed
+
+### L99 — Match a failed job to its task by id, never by "the newest one since"
+- **date:** 2026-12-24
+- **lane:** mac
+- **dept:** operations
+- **incident:** One failed brain job was written down as the failure of two tasks, #945 and #946. The job belonged to #946. The build for #945 had already been published, so a finished task was marked failed and routed to another lane.
+- **evidence:** #950 (two notes one second apart name the same job) and the job table in #954. `scripts/second-ops/review_tick/review_tick.py:300` falls back to `failed_since()` (`:259`) when no title matches. That query takes the newest build created after the task became ready, whichever task it was for. Its comment assumes one ready task at a time, but three were ready within one minute.
+- **landing:** pending — #950. Rule for every tool that records an outcome: join on the task's id, stored when the job is created. When no job carries that id, write "unknown", not the nearest failure. Test it with two ready tasks and one failed job.
+- **status:** pending
+
+### L100 — When a planner keeps finding new wrong spellings, look for the answer the schema forbids
+- **date:** 2026-12-24
+- **lane:** mac
+- **dept:** engineering
+- **incident:** Builds stopped again and again because the planner declared an invented file, such as `Signals.tsx.error` or `Fleet.tsx#219`, for a task that only edits an existing one. Five repairs each caught one more spelling. The cause was the planning schema: it required at least one new file and refused existing paths, so "edit this file" had no valid answer.
+- **evidence:** #733, notes of 2026-12-22 19:26Z (cause and one general rule) and 2026-12-24 07:06Z (closed: an invented name is removed, a declared new file is kept, and a real build recorded the repair). The repair had discarded its own list of changes until then, so nobody could tell from the records whether it had ever worked.
+- **landing:** recorded only — the planner runs outside this repository; the fix is recorded on #733. Rule for every schema a model fills in: write down the correct answer for each ordinary task and check that the schema accepts it. After the second repair of the same kind, stop adding patterns and fix the schema. A repair that changes a plan records what it changed.
+- **status:** landed
+
+### L101 — A replay that changes one input must recompute the fields derived from it
+- **date:** 2026-12-24
+- **lane:** cloud
+- **dept:** product
+- **incident:** The proposal for one-input replay (#884) tested the obvious method, overwriting one field and evaluating again. Changing device encryption from true to unknown still gave `allow`, because `criticalSignalsPresent` kept its old value. Nothing shipped with this fault.
+- **evidence:** Reproduced at 6222c2695 with the seeded healthy case and the newest seeded policy: a plain overwrite gives `allow`, and recomputing the field gives `step_up`. The check that should stop it reads the stale field (`lib/signalgrid-core/src/policy.ts:402`). `lib/signalgrid-core/src/resolution.ts:537-540` already does it correctly, after clearing the older readings kept for the changed field.
+- **landing:** pending — #884, which waits for an owner decision. Rule for every simulation, replay or what-if: clear the readings kept for the changed field, recompute every derived field, then evaluate. Include a sweep in which changing any input of a stored `allow` to unknown never gives `allow`.
+- **status:** pending
+
+### L102 — Check text for secrets where it is sent, not only where errors are printed
+- **date:** 2026-12-24
+- **lane:** both
+- **dept:** engineering
+- **incident:** The shared GitLab helper removes the access token from its error messages but sends the text of a note without looking at it. The board tool has a token pattern, but uses it for the text it displays. A shell variable with a reused name is enough to put a secret into a note, and editing the note later does not recall the notification email.
+- **evidence:** #951. `scripts/lib/forge.mjs:214` and `:705` redact errors; `comment()` at `:337` checks only type and length. The pattern is at `scripts/second-ops/duty_watch.py:1329`.
+- **landing:** pending — #951. Rule for every tool that posts a note, description or comment: refuse to send text that contains the live token or anything shaped like one, and do not print the match. In session scripts, never give another value the variable name a helper uses for a token. After an exposure, replace the token; redaction is not enough.
+- **status:** pending
+
+### L103 — Prove setup steps on a machine that has none of the tools
+- **date:** 2026-12-24
+- **lane:** both
+- **dept:** marketing
+- **incident:** The partner demo steps said "You need Node 22 and pnpm" and did not say how to get them. A machine that already has both tools hides that gap. A check on a machine without them found it (#893, #894). After the text was corrected, two clean runs passed.
+- **evidence:** #960: macOS with an empty home folder and a system-only path. #964: a bare Ubuntu 24.04 container with no git, curl, Node or pnpm, which reached "Access restored" in under two minutes. Both reports name the commit, the system, every deviation, and what was not tested (a phone, and step 1 on the Mac).
+- **landing:** recorded only — no gate runs the written steps; the corrected text is on the GitHub mainline and arrives here with !483. Rule for every page that tells an outside reader to run something: before it is called ready, follow only its written text on a clean machine for each system it names, and report the commit, the deviations and what was not tested.
+- **status:** landed
+
+### L104 — A sync request is overtaken unless its review starts at once on a fixed commit
+- **date:** 2026-12-24
+- **lane:** both
+- **dept:** operations
+- **incident:** Four requests in two days tried to bring GitHub's mainline into GitLab, and none has merged: !479, !480, !482 and !483. Mainline moved while they waited, and from !482 to !483 the conflicts grew from two files to three. Meanwhile GitLab received only one merge.
+- **evidence:** #766, note of 2026-12-23 15:05Z: !480 was already 12 commits behind and its gates had not run. #967: !482 stopped on two documents, and by the time !483 was built `Signals.tsx` conflicted too. !483 passed both gates at 3d2fcb1fb and waits for a non-author review and a pin update (#881).
+- **landing:** pending — #967. Rule for every sync between the two hosts: choose one source commit and keep it until that request lands; newer commits go into the next request. Name the reviewer when the request is opened, and prepare any pin update beside it. Replace a request only when its own content is wrong, not because mainline moved.
+- **status:** pending

@@ -259,14 +259,17 @@ final class ConnectionTests: XCTestCase {
             return MockSignalGridAPI()
         })
 
+        // swiftlint:disable:next insecure_url - the cleartext URL is the input under test
         let refused = await model.connectLive(baseURL: "http://fixture.invalid/api", token: "fixture-only")
         XCTAssertFalse(refused)
+        // swiftlint:disable:next insecure_url - the cleartext URL is the input under test
         model.baseURLText = "http://fixture.local/api"
         let reconnected = await model.reconnectSavedLiveMode()
         XCTAssertFalse(reconnected)
         XCTAssertEqual(liveConnections, 0, "no live client may be built for a cleartext host")
         XCTAssertEqual(model.mode, .demo)
 
+        // swiftlint:disable:next insecure_url - loopback is the accepted cleartext host
         let loopback = await model.connectLive(baseURL: "http://127.0.0.1:5174/api", token: "fixture-only")
         XCTAssertTrue(loopback)
         XCTAssertEqual(liveConnections, 1)

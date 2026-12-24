@@ -57,6 +57,11 @@ Owner, verbatim: "I'd prefer at this point for Mac to be just the 🧠 and orche
 - A hold on the Mac for memory, swap or a busy host never holds cloud work, and is not a reason to count a task as failed. The board measures tasks finished from staged to merged, wherever they were built.
 - Nothing here changes § 4 (owner gates), § 4b (review and merge rules) or § 6 (hard limits). A Mac result is still the only proof for an Apple claim: a cloud run never stands in for a device or a simulator.
 
+## 2e. Continuing a task another tool started (GitLab #870)
+- **The board issue is the record every tool can read.** Before you continue a task, read its notes. Keep the same issue and, where the task has one, the same work ID (the brain's own identifier for a piece of work). Do not open a second issue for it.
+- **The work ID reader is read-only, and not every tool has it.** On 2026-12-23, #700 had reads recorded from Claude and Codex on the Mac, and one that Codex Cloud reported itself. A tool without the reader uses the issue and does not guess the state.
+- **Never start a second attempt while the first may still be running, or while its result is unknown.** Say so on the issue and wait for a readback: a fresh read that shows how the first attempt ended. #701 tracks how an interrupted handoff resumes without doing the work twice.
+
 ## 3. Routing (broker decides, not the session that found the work)
 - Order: task-routing.json tier → !136 selectExecutor → outcome ledger (c108) → lane-status.json (lanes out).
 - Default lane is cloud. Mac only for Mac-host work (runner, LaunchAgents, local installs, private data).

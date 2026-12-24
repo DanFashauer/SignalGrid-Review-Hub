@@ -5,7 +5,7 @@ import SignalGridMobileCore
 
 private struct MemoryCredential: LiveCredentialStoring {
     func save(token: String) throws {}
-    func load() -> String? { nil }
+    func load() -> String? { "fixture-only" }
     func delete() {}
 }
 
@@ -250,5 +250,25 @@ final class ConnectionTests: XCTestCase {
         XCTAssertNotNil(model.activeSession)
         XCTAssertNotNil(model.lastEvaluation)
         XCTAssertTrue(model.errorMessage?.contains("metrics unavailable") == true)
+    }
+
+    func testTokenNeverTravelsOverPlainHTTPToANonLoopbackHost() async throws {
+        var liveConnections = 0
+        let model = try model(api: MockSignalGridAPI(), liveAPI: { _ in
+            liveConnections += 1
+            return MockSignalGridAPI()
+        })
+
+        let refused = await model.connectLive(baseURL: "http://fixture.invalid/api", token: "fixture-only")
+        XCTAssertFalse(refused)
+        model.baseURLText = "http://fixture.local/api"
+        let reconnected = await model.reconnectSavedLiveMode()
+        XCTAssertFalse(reconnected)
+        XCTAssertEqual(liveConnections, 0, "no live client may be built for a cleartext host")
+        XCTAssertEqual(model.mode, .demo)
+
+        let loopback = await model.connectLive(baseURL: "http://127.0.0.1:5174/api", token: "fixture-only")
+        XCTAssertTrue(loopback)
+        XCTAssertEqual(liveConnections, 1)
     }
 }

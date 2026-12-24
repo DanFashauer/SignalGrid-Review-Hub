@@ -25,6 +25,7 @@ struct DecisionsView: View {
                 }
 
                 Section("Evidence-backed decisions") {
+                    if let message = model.errorMessage { Text("The last request failed: \(message) This list may be incomplete or out of date.").font(.caption).foregroundStyle(Color.sgStepUp).listRowBackground(Color.sgCard) }
                     if filtered.isEmpty {
                         EmptyStateView(
                             icon: "rectangle.stack.badge.questionmark",

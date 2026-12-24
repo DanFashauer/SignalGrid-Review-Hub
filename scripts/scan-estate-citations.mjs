@@ -23,6 +23,12 @@
 // primary Git worktree. Each match must be a checkout root with the exact github.com
 // owner/name origin. Aliases for one directory count once. Multiple distinct matches
 // are NOT SCANNED. The estate stays declared, with no directory walk or clone.
+//
+// The checkout this script runs in is the exception: it is scanned whatever its origin is.
+// It is the tree in front of the caller, not a folder that might be somebody else's, and a
+// clone from GitLab or a sandbox proxy that skipped itself would exit 0 on a broken citation.
+// Every OTHER checkout, a declared path included, still needs a github.com origin: a proxy or
+// GitLab address does not prove which GitHub repository the folder holds, so it is NOT SCANNED.
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, resolve } from "node:path";
@@ -135,10 +141,10 @@ function checkoutIdentity(dir) {
  */
 export function locate(entry, { exists = existsSync, originUrl = gitOriginUrl, owner = OWNER, isRoot = isCheckoutRoot,
   identity = checkoutIdentity, siblingRoot = SELF_ROOT } = {}) {
+  if (entry.path === SELF_ROOT) return { path: entry.path }; // This revision, from a linked worktree too.
   const expected = expectedName(entry);
   const want = `${owner}/${expected}`;
-  const candidates = entry.path === SELF_ROOT ? [entry.path] // Scan this Review Hub revision from a linked worktree too.
-    : [...new Set([entry.path, resolve(dirname(entry.path), expected), resolve(siblingRoot, "..", expected)])];
+  const candidates = [...new Set([entry.path, resolve(dirname(entry.path), expected), resolve(siblingRoot, "..", expected)])];
   const matches = new Map();
   const rejected = [];
   for (const path of candidates.filter(exists)) {
@@ -241,6 +247,11 @@ function selfTest() {
   const unreadable = locate(entry, { ...both, identity: () => null });
   const conflictingOrigins = locate(entry, opts(only(entry.path), url("https://github.com/acme/Demo\nhttps://github.com/acme/Other\n")));
   const self = locate(ESTATE[0], { ...opts(() => true, url("https://github.com/acme/SignalGrid-Review-Hub")), siblingRoot: "/mock-workspaces/SignalGrid-Review-Hub" });
+  // The origins this repository is really cloned from besides github.com, and no origin at all.
+  const otherOrigins = ["https://gitlab.com/acme/signalgrid-review-hub.git", "http://local_proxy@127.0.0.1:41234/git/acme/SignalGrid-Review-Hub", undefined];
+  const selfSkipped = otherOrigins.filter((u) => locate(ESTATE[0], opts(() => true, url(u))).path !== SELF_ROOT);
+  const declaredElsewhere = ["https://gitlab.com/acme/Demo", "http://local_proxy@127.0.0.1:41234/git/acme/Demo"]
+    .map((u) => locate(entry, opts(only(entry.path), url(u))));
   // Origins that must NEVER prove identity. Each is a way an origin can SPELL acme/Demo while
   // naming something else: git resolves a bare `acme/Demo` as a local directory (so the relative
   // forms are paths, not hosted names), an owner that merely ENDS in ours is another owner, and
@@ -295,6 +306,14 @@ function selfTest() {
     ["the archived SignalGrid core uses the same report-only rule as DEV", signalgrid.archived && tally([row({ archived: signalgrid.archived })]).exitCode === 0],
     ["a sibling is sought beside the primary checkout", besideMain.path === mainSib],
     ["the scanner checks its own Review Hub worktree and revision", self.path === SELF_ROOT],
+    [
+      `…whatever its origin is (GitLab, the sandbox proxy, none), so a broken citation here still fails the scan${selfSkipped.length ? ` — SKIPPED: ${selfSkipped.map(String).join(", ")}` : ""}`,
+      selfSkipped.length === 0,
+    ],
+    [
+      "…but another checkout at its declared path with a GitLab or proxy origin is NOT SCANNED, with the reason named",
+      declaredElsewhere.every((l) => !l.path && /not github\.com\/acme\/Demo/.test(l.reason)),
+    ],
     ["physical directory aliases count once and distinct valid clones are ambiguous", alias.path === entry.path && !ambiguous.path && /multiple verified checkouts/.test(ambiguous.reason)],
     ["unreadable directory identity or multiple origin URLs give NOT SCANNED", !unreadable.path && !conflictingOrigins.path],
     ["(ii) declared absent, sibling present, origin is owner/name (case-insensitively) → the sibling", b.path === sib && !b.reason],

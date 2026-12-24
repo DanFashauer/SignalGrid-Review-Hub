@@ -99,7 +99,7 @@ export default function DashboardPage() {
               </AreaChart>
             </ResponsiveContainer>
           ) : (
-            <div className="flex items-center justify-center h-full text-muted-foreground text-sm">Loading...</div>
+            <div className="flex items-center justify-center h-full text-muted-foreground text-sm">{seriesError ? "Decision volume could not be loaded." : "Loading..."}</div>
           )}
         </div>
         <div className="flex gap-4 mt-2">

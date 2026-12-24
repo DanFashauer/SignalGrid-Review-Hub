@@ -35,8 +35,8 @@ export default function Integrations() {
   ];
   
   const sortedIntegrations = data?.integrations ? [...data.integrations].sort((a, b) => {
-    const aBad = a.status === "degraded" || a.status === "not-configured";
-    const bBad = b.status === "degraded" || b.status === "not-configured";
+    const aBad = a.status === "degraded" || a.status === "disconnected" || a.status === "not-configured";
+    const bBad = b.status === "degraded" || b.status === "disconnected" || b.status === "not-configured";
     if (aBad && !bBad) return -1;
     if (!aBad && bBad) return 1;
     return 0;
@@ -69,7 +69,7 @@ export default function Integrations() {
                   <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground pl-1">{cat}</h2>
                   <div className="space-y-3">
                     {items.map(int => {
-                      const isWarning = int.status === "degraded";
+                      const isWarning = int.status === "degraded" || int.status === "disconnected";
                       
                       return (
                         <button

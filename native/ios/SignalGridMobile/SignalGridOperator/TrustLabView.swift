@@ -36,6 +36,7 @@ struct TrustLabView: View {
                     PublicSafetyBanner()
                     scenarioPicker
                     evaluateCard
+                    if let message = model.errorMessage { Text("The last request failed: \(message) Any result below may be from an earlier run.").font(.caption).foregroundStyle(Color.sgStepUp) }
                     if let result = model.lastEvaluation {
                         resultCard(result)
                     }

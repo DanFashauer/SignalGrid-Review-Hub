@@ -65,6 +65,10 @@ export default function Decisions() {
           <div className="p-6 text-sm text-status-restrict">
             Decision log unreachable — nothing is known about recent decisions. Refresh, or check the control plane.
           </div>
+        ) : data?.decisions.length === 0 ? (
+          <div className="p-6 text-sm text-muted-foreground">
+            {filter === "all" ? "No decisions recorded yet." : "No decisions match this outcome filter."}
+          </div>
         ) : (
           <div className="divide-y divide-border/50 pb-safe">
             {(data?.decisions ?? []).map(d => (

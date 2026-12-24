@@ -146,7 +146,7 @@ export default function DashboardPage() {
               <div key={d.id} className="flex items-center gap-3 px-2 py-1.5 rounded hover:bg-muted/30 transition-colors decision-row">
                 <span className={`text-xs font-mono font-semibold w-14 shrink-0 ${outcomeTone(d.outcome)}`}>{d.outcome.toUpperCase()}</span>
                 <span className="text-xs font-mono text-foreground/80 truncate flex-1">{d.identityId}</span>
-                <span className="text-xs font-mono text-muted-foreground shrink-0">{d.latencyMs}ms</span>
+                <span className="text-xs font-mono text-muted-foreground shrink-0">{formatLatency(d.latencyMs)}ms</span>
               </div>
             ))}
           </div>

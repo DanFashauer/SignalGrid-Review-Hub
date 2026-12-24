@@ -325,12 +325,6 @@
       "since": "2026-11-17T00:21:41.137Z"
     },
     {
-      "id": "evidence-fresh-op-unrunnable",
-      "clears": "mac",
-      "asks": "sim-operation \"evidence\" needs SIGNALGRID_MCP_PATH in the tick's environment and the tick does not carry it — export it in scripts/mac/lane-tick.sh (guarded on the sibling checkout existing); not queued, because a request nobody can service sits PENDING forever",
-      "since": "2026-12-22T22:15:04.979Z"
-    },
-    {
       "id": "owner-real-in-hand",
       "clears": "owner",
       "asks": "Owner decision: is something real in hand for partners/collaborators (DR-033)? If yes, add a decision record carrying the attestation token and point attestedIn at it; if no, the loop keeps building the ranked queue.",

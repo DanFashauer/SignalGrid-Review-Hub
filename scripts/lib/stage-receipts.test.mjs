@@ -1,11 +1,12 @@
 // A stage passes only on the right kind of receipt, in order, for the open revision. Everything else is not a pass.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { evaluate, PROFILES } from "./stage-receipts.mjs";
-import { logPath, main } from "../stage-receipts.mjs";
+import { logPath, main, withLock } from "../stage-receipts.mjs";
 
 const REV = "a".repeat(40);
 const AT = "2026-12-24T02:00:00Z";
@@ -43,6 +44,17 @@ test("a duplicate is not undone by a later clean run, and two different runs are
   assert.equal(stage(twice, "live-reconnect").state, "failed");
   assert.equal(stage([...upTo(5), rec("live-reconnect", { ...LIVE, id: "a" }), rec("live-reconnect", { ...LIVE, id: "b" })], "live-reconnect").state, "failed");
   assert.equal(stage([...upTo(5), rec("live-reconnect", LIVE), rec("live-reconnect", LIVE)], "live-reconnect").state, "passed", "the same receipt twice is one");
+});
+
+test("a failed run that ended counts as a terminal receipt; one that never ended does not", () => {
+  const then = (terminal) => stage([...upTo(5), rec("live-reconnect", { result: "fail", terminal, duplicates: 0, id: "a" }), rec("live-reconnect", { ...LIVE, id: "b" })], "live-reconnect").state;
+  assert.equal(then(1), "failed");
+  assert.equal(then(0), "passed");
+});
+
+test("a revision cannot be opened again to lose its duplicate", () => {
+  const log = [...upTo(5), rec("live-reconnect", { ...LIVE, duplicates: 1 }), open("b".repeat(40)), open()];
+  assert.match(evaluate(log).problems.join(), /opened before/);
 });
 
 test("an uncertain live attempt is settled by its own id, not by a second try", () => {
@@ -116,6 +128,35 @@ test("the command line: private file only, in order, append only", (t) => {
   assert.equal(run("delete"), 64);
 });
 
+test("sessions that write at the same moment leave a log that reads, with every accepted entry in it", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "stages-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "bridge.jsonl");
+  const quiet = () => {};
+  assert.equal(main(["open", "--file", file, "--workstream", "bridge", "--profile", "session-bridge", "--revision", REV], () => AT, quiet, quiet), 0);
+  const run = (...a) => new Promise((done) => spawn(process.execPath, [resolve("scripts/stage-receipts.mjs"), a[0], "--file", file, ...a.slice(1)]).on("close", done));
+  const codes = await Promise.all([..."bcdefa012345"].map((c, i) => (i % 2
+    ? run("open", "--workstream", "bridge", "--profile", "session-bridge", "--revision", c.repeat(40))
+    : run("record", "--stage", "transfer", "--result", "pass", "--source", "live", "--id", `t${i}`, "--by", "mac"))));
+  const log = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(evaluate(log).ok, true);
+  assert.equal(log.length, 1 + codes.filter((c) => c === 0).length);
+  assert.equal(existsSync(`${file}.lock`), false);
+});
+
+test("a held lock is refused, not taken over, and freed after an error", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "stages-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "bridge.jsonl");
+  assert.throws(() => withLock(file, () => withLock(file, () => {}, 0)), /another session holds/);
+  assert.equal(withLock(file, () => "free", 0), "free");
+  const said = [];
+  const args = ["open", "--file", file, "--workstream", "bridge", "--profile", "session-bridge", "--revision", REV];
+  assert.equal(withLock(file, () => main(args, () => AT, () => {}, (l) => said.push(l), 0), 0), 1, "the command line takes the same lock");
+  assert.match(said.join(), /another session holds/);
+  assert.equal(existsSync(file), false);
+});
+
 test("the log is refused inside this checkout, also through a link", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "stages-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -125,6 +166,10 @@ test("the log is refused inside this checkout, also through a link", (t) => {
   writeFileSync(join(repo, "x.jsonl"), "");
   symlinkSync(join(repo, "x.jsonl"), join(dir, "x.jsonl"));
   for (const p of [join(repo, "a.jsonl"), join(dir, "link", "a.jsonl"), join(dir, "x.jsonl")]) assert.throws(() => logPath(p, repo), /outside this repository/);
+  mkdirSync(join(repo, "..receipts"));
+  assert.throws(() => logPath(join(repo, "..receipts", "a.jsonl"), repo), /outside this repository/, "a folder whose name starts with two dots");
+  symlinkSync(join(repo, "later.jsonl"), join(dir, "dangling.jsonl"));
+  assert.throws(() => logPath(join(dir, "dangling.jsonl"), repo), /leads nowhere/);
   assert.equal(logPath(join(dir, "ok.jsonl"), repo).endsWith("ok.jsonl"), true);
   assert.throws(() => logPath(resolve("scripts", "a.jsonl")), /outside this repository/);
 });

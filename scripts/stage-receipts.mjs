@@ -4,8 +4,8 @@
 //   node scripts/stage-receipts.mjs record --file F --stage S --result pass|fail|unknown --source live|fixture|owner --id ID --by WHO [--terminal N --duplicates N]
 //   node scripts/stage-receipts.mjs status --file F [--json]
 // Exit: 0 every stage passed (status) or written (open, record); 3 pending; 1 failed, refused or unreadable; 64 usage.
-import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, isAbsolute } from "node:path";
+import { appendFileSync, closeSync, existsSync, lstatSync, openSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { isMainModule } from "./lib/is-main.mjs";
@@ -17,9 +17,11 @@ const USAGE = "usage: stage-receipts.mjs open|record|status --file <path outside
 /** The log's real path, refused inside this public checkout: receipts are private. */
 export function logPath(file, repo = REPO) {
   const asked = resolve(file);
+  if (!existsSync(asked) && lstatSync(asked, { throwIfNoEntry: false })) throw new Error("the log is a link that leads nowhere");
   const real = existsSync(asked) ? realpathSync(asked) : join(realpathSync(dirname(asked)), basename(asked));
   const rel = relative(repo, real);
-  if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) throw new Error("the log must be outside this repository: receipts are private");
+  const outside = rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+  if (!outside) throw new Error("the log must be outside this repository: receipts are private");
   return real;
 }
 
@@ -32,9 +34,26 @@ export function readLog(path) {
   });
 }
 
+/**
+ * Runs one read, check and append with the log to itself, so a second session cannot write in between.
+ * A lock left by a crash is refused by name, never taken over: whether its owner still runs is unknown.
+ */
+export function withLock(path, work, waitMs = 5000) {
+  const lock = `${path}.lock`;
+  let fd;
+  for (let left = waitMs; fd === undefined; left -= 50) {
+    try { fd = openSync(lock, "wx", 0o600); } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      if (left <= 0) throw new Error(`another session holds ${lock}; if none is running, remove that file`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try { return work(); } finally { closeSync(fd); unlinkSync(lock); }
+}
+
 const number = (v) => (v === undefined ? undefined : /^\d+$/.test(v) ? Number(v) : NaN);
 
-export function main(argv, now = () => new Date().toISOString(), out = console.log, err = console.error) {
+export function main(argv, now = () => new Date().toISOString(), out = console.log, err = console.error, waitMs = 5000) {
   let o;
   try {
     const names = ["file", "workstream", "profile", "revision", "stage", "result", "source", "id", "by", "terminal", "duplicates"];
@@ -44,8 +63,8 @@ export function main(argv, now = () => new Date().toISOString(), out = console.l
   if (!["open", "record", "status"].includes(cmd) || rest.length || !v.file) { err(USAGE); return 64; }
   try {
     const path = logPath(v.file);
-    const log = readLog(path);
     if (cmd === "status") {
+      const log = readLog(path);
       const s = evaluate(log);
       if (v.json) out(JSON.stringify(s));
       else if (!s.ok) out(`UNREADABLE: ${s.problems.join("; ")}`);
@@ -55,27 +74,30 @@ export function main(argv, now = () => new Date().toISOString(), out = console.l
       }
       return !s.ok || s.state === "failed" ? 1 : s.state === "passed" ? 0 : 3;
     }
-    const before = log.length ? evaluate(log) : null;
-    if (before && !before.ok) throw new Error(before.problems.join("; "));
-    let entry;
-    if (cmd === "open") {
-      if (before && before.revision === v.revision) throw new Error("this revision is already open");
-      entry = { type: "open", at: now(), workstream: v.workstream, profile: v.profile, revision: v.revision };
-    } else {
-      if (!before) throw new Error("open the workstream first");
-      if (v.revision !== undefined && v.revision !== before.revision) throw new Error("the open revision has moved: read the status again");
-      const at = before.stages.findIndex((s) => s.stage === v.stage);
-      const gap = before.stages.slice(0, Math.max(at, 0)).find((s) => s.state !== "passed");
-      if (gap) throw new Error(`${v.stage} cannot be recorded: ${gap.stage} is ${gap.state}`);
-      entry = { type: "receipt", at: now(), revision: before.revision, stage: v.stage, result: v.result, source: v.source, id: v.id, by: v.by, terminal: number(v.terminal), duplicates: number(v.duplicates) };
-    }
-    const after = evaluate([...log, entry]);
-    if (!after.ok) throw new Error(after.problems.join("; "));
-    appendFileSync(path, `${JSON.stringify(entry)}\n`, { mode: 0o600 }); // one short append, so two sessions never overwrite each other
-    const s = evaluate(readLog(path));
-    if (!s.ok) throw new Error(`written, but the log no longer reads: ${s.problems.join("; ")}`);
-    out(`written. ${s.workstream}: ${s.state}${s.next ? `, next: ${s.next}` : ""}`);
-    return 0;
+    return withLock(path, () => {
+      const log = readLog(path);
+      const before = log.length ? evaluate(log) : null;
+      if (before && !before.ok) throw new Error(before.problems.join("; "));
+      let entry;
+      if (cmd === "open") {
+        if (before && before.revision === v.revision) throw new Error("this revision is already open");
+        entry = { type: "open", at: now(), workstream: v.workstream, profile: v.profile, revision: v.revision };
+      } else {
+        if (!before) throw new Error("open the workstream first");
+        if (v.revision !== undefined && v.revision !== before.revision) throw new Error("the open revision has moved: read the status again");
+        const at = before.stages.findIndex((s) => s.stage === v.stage);
+        const gap = before.stages.slice(0, Math.max(at, 0)).find((s) => s.state !== "passed");
+        if (gap) throw new Error(`${v.stage} cannot be recorded: ${gap.stage} is ${gap.state}`);
+        entry = { type: "receipt", at: now(), revision: before.revision, stage: v.stage, result: v.result, source: v.source, id: v.id, by: v.by, terminal: number(v.terminal), duplicates: number(v.duplicates) };
+      }
+      const after = evaluate([...log, entry]);
+      if (!after.ok) throw new Error(after.problems.join("; "));
+      appendFileSync(path, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+      const s = evaluate(readLog(path));
+      if (!s.ok) throw new Error(`written, but the log no longer reads: ${s.problems.join("; ")}`);
+      out(`written. ${s.workstream}: ${s.state}${s.next ? `, next: ${s.next}` : ""}`);
+      return 0;
+    }, waitMs);
   } catch (e) { err(`refused: ${e.message}`); return 1; }
 }
 

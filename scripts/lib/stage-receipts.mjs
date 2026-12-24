@@ -56,7 +56,8 @@ function judge(def, receipts, from) {
   if (def.exactlyOnce) {
     // Doing it twice cannot be undone by a later clean run on the same revision.
     if (right.some((r) => r.duplicates > 0 || r.terminal > 1)) return { state: "failed", why: "ran more than once" };
-    if (new Set(right.filter((r) => r.result === "pass").map((r) => r.id)).size > 1) return { state: "failed", why: "more than one terminal receipt" };
+    // A failed run that ended is a terminal receipt too.
+    if (new Set(right.filter((r) => r.terminal > 0).map((r) => r.id)).size > 1) return { state: "failed", why: "more than one terminal receipt" };
   }
   const last = right.at(-1);
   if (!last) return { state: "pending", why: receipts.length ? `only a ${def.source} run can prove this; a ${receipts.at(-1).source} receipt does not` : "no receipt" };
@@ -79,12 +80,15 @@ export function evaluate(entries) {
   const problems = [];
   let open = null;
   let openAt = -1;
+  const opened = new Set();
   entries.forEach((e, i) => {
     const why = entryProblem(e, open?.profile);
     if (why) problems.push(`entry ${i + 1}: ${why}`);
     else if (e.type === "open") {
       if (open && (open.workstream !== e.workstream || open.profile !== e.profile)) problems.push(`entry ${i + 1}: a log holds one workstream and one profile`);
+      else if (opened.has(e.revision)) problems.push(`entry ${i + 1}: this revision was opened before, and its receipts still count`);
       else [open, openAt] = [e, i];
+      opened.add(e.revision);
     } else if (e.revision !== open.revision) problems.push(`entry ${i + 1}: receipt is for another revision`);
   });
   if (problems.length) return { ok: false, problems };

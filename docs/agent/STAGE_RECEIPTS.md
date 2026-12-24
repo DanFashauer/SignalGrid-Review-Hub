@@ -25,9 +25,10 @@ A step passes only on a receipt from the kind of run shown here. Any other recei
 
 - Steps go in order. The tool refuses a receipt for a step while an earlier one is not proven.
 - A fixture proves code. `live-reconnect` stays pending however many fixtures pass.
-- A duplicate, or a second terminal receipt, fails the live step for that revision. A later clean run does not undo it.
+- A duplicate, or a second terminal receipt, fails the live step for that revision. A failed run that ended counts as a terminal receipt. A later clean run does not undo it.
 - `unknown` is for an outcome nobody can confirm. The step stays pending. On the live step, find out what happened and record it under the same id; a second try under a new id does not settle it.
-- A new revision starts again from the first step.
+- A new revision starts again from the first step. A revision that was opened before cannot be opened again.
+- One session writes at a time. If a crash leaves `<log>.lock` behind, the tool names it and refuses; remove it only when no session is writing.
 - A damaged log is unreadable, and nothing is judged from it.
 
 ## Use

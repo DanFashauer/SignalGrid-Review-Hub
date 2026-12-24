@@ -6425,7 +6425,7 @@ Verdict: the source delivery, qualification, expected-head merge, tree and owned
 
 Claim: the delivery results and the two gaps in the 2026-12-23 `microsoft/Agensh` row of `docs/agent/RESOURCE_INTAKE.md` were observed in runs, not read from its guide.
 
-Setup: `core/mini-router` at `b1b4a11e67d5dae759240b56c2babbbbf1344f73`, built with `npm ci --ignore-scripts` and `npm run build`, on MySQL 8.0 in a cloud container. The run had only a loopback network (`unshare -n`), no keys and no model: a stand-in agent recorded what it was shown. The test script is not a file in the tree; it is printed in full below.
+Setup: `core/mini-router` at `b1b4a11e67d5dae759240b56c2babbbbf1344f73`, built with `npm ci --ignore-scripts` and `npm run build`, on MySQL in a cloud container. The run had only a loopback network (`unshare -n`), no keys and no model: a stand-in agent recorded what it was shown. The test script is not a file in the tree; it is printed in full below.
 
 Command (in the Agensh checkout, inside `unshare -n` with only the loopback interface up; temporary paths shortened, `$DB` is a fresh empty data folder, `$MR` is `core/mini-router`):
 

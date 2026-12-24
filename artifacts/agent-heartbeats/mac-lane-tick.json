@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-12-24T03:57:29.030Z",
-  "result": "quiet; objective: escalate; refused:repair-objective-b24160bae7b5791edeac16ae114208da854612d98558c7bf61ed6b3df83a9279 x4; refused:repair-objective-bfac87c684e9406f3351b8581f86e4a27e65fecaca45e73dd5dd3d55c4fdc967 x4; refused:repair-objective-ef4eb88bcfdcffd6489b3e6b77dafcb51cc2e72c6fe1106d6fc99816d5c35116 x4; raised-hands=7 overdue=4 publication=current hostlock=free; host=critical (swap>=80%) top=Python,claude,Codex (Aperitif Renderer)"
+  "firedAt": "2026-12-24T08:18:10.178Z",
+  "result": "quiet; objective: escalate; refused:repair-objective-b24160bae7b5791edeac16ae114208da854612d98558c7bf61ed6b3df83a9279 x4; refused:repair-objective-bfac87c684e9406f3351b8581f86e4a27e65fecaca45e73dd5dd3d55c4fdc967 x4; refused:repair-objective-ef4eb88bcfdcffd6489b3e6b77dafcb51cc2e72c6fe1106d6fc99816d5c35116 x4; raised-hands=7 overdue=4 publication=current hostlock=free; host=ok"
 }

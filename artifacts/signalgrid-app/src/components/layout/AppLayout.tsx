@@ -125,7 +125,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
-  const { data: health } = useHealthCheck();
+  const { data: health, isError: healthUnreachable } = useHealthCheck();
 
   const isHealthy = health?.status === "ok";
 
@@ -148,8 +148,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </SidebarContent>
           <SidebarFooter className="p-4 border-t border-border">
             <div className="flex items-center gap-2 text-xs font-mono">
-              <div className={`w-2 h-2 rounded-full ${isHealthy ? 'bg-green-500' : 'bg-red-500'}`} />
-              <span className="text-muted-foreground">API: {isHealthy ? 'Operational' : 'Degraded'}</span>
+              <div className={`w-2 h-2 rounded-full ${healthUnreachable ? 'bg-red-500' : !health ? 'bg-muted-foreground' : isHealthy ? 'bg-green-500' : 'bg-red-500'}`} />
+              <span className="text-muted-foreground">API: {healthUnreachable ? 'Unreachable' : !health ? 'Checking…' : isHealthy ? 'Operational' : 'Degraded'}</span>
             </div>
           </SidebarFooter>
         </Sidebar>

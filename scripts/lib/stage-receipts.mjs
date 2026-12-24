@@ -45,6 +45,7 @@ export function entryProblem(e, profile) {
   if (!RESULTS.includes(e.result)) return "unknown result";
   if (!SOURCES.includes(e.source)) return "unknown source";
   if (!text(e.id) || !text(e.by)) return "no receipt id or no recorder";
+  if ([e.terminal, e.duplicates].some((v) => v !== undefined && !count(v))) return "a count that is given must be a whole number";
   if (def.exactlyOnce && e.source === "live" && e.result !== "unknown" && !(count(e.terminal) && count(e.duplicates))) {
     return "a live run of this stage needs its terminal and duplicate counts";
   }
@@ -58,6 +59,12 @@ function judge(def, receipts, from) {
     if (right.some((r) => r.duplicates > 0 || r.terminal > 1)) return { state: "failed", why: "ran more than once" };
     // A failed run that ended is a terminal receipt too.
     if (new Set(right.filter((r) => r.terminal > 0).map((r) => r.id)).size > 1) return { state: "failed", why: "more than one terminal receipt" };
+    // One run has one answer: only an uncertain one may be filled in later under the same id.
+    const answers = new Map();
+    for (const r of right.filter((x) => x.result !== "unknown")) {
+      if ((answers.get(r.id) ?? r.result) !== r.result) return { state: "failed", why: `receipt ${r.id} was recorded with two different results` };
+      answers.set(r.id, r.result);
+    }
   }
   const last = right.at(-1);
   if (!last) return { state: "pending", why: receipts.length ? `only a ${def.source} run can prove this; a ${receipts.at(-1).source} receipt does not` : "no receipt" };

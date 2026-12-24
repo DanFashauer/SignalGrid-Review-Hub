@@ -11,18 +11,21 @@ import { parseArgs } from "node:util";
 import { isMainModule } from "./lib/is-main.mjs";
 import { evaluate } from "./lib/stage-receipts.mjs";
 
-const REPO = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
+const REPO = realpathSync.native(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const USAGE = "usage: stage-receipts.mjs open|record|status --file <path outside this repository> (see docs/agent/STAGE_RECEIPTS.md)";
 
-/** The log's real path, refused inside this public checkout: receipts are private. */
+/** The log's real path, refused inside this repository or any other checkout: receipts are private. */
 export function logPath(file, repo = REPO) {
   const asked = resolve(file);
   if (!existsSync(asked) && lstatSync(asked, { throwIfNoEntry: false })) throw new Error("the log is a link that leads nowhere");
-  const real = existsSync(asked) ? realpathSync(asked) : join(realpathSync(dirname(asked)), basename(asked));
+  const real = existsSync(asked) ? realpathSync.native(asked) : join(realpathSync.native(dirname(asked)), basename(asked));
   const rel = relative(repo, real);
   const outside = rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
   if (!outside) throw new Error("the log must be outside this repository: receipts are private");
-  return real;
+  for (let dir = dirname(real); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) throw new Error(`the log must be outside every checkout, and ${dir} is one`);
+    if (dir === dirname(dir)) return real;
+  }
 }
 
 export function readLog(path) {

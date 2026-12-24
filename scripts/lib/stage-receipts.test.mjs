@@ -52,6 +52,21 @@ test("a failed run that ended counts as a terminal receipt; one that never ended
   assert.equal(then(0), "passed");
 });
 
+test("one run has one answer: the same id with a second, different result fails", () => {
+  const two = (a, b) => stage([...upTo(5), rec("live-reconnect", { ...LIVE, result: a }), rec("live-reconnect", { ...LIVE, result: b })], "live-reconnect").state;
+  assert.equal(two("fail", "pass"), "failed");
+  assert.equal(two("pass", "fail"), "failed");
+  assert.equal(two("unknown", "pass"), "passed", "an uncertain run may get its answer");
+  assert.equal(stage([...upTo(5), rec("live-reconnect", { ...LIVE, result: "fail", terminal: 0 }), rec("live-reconnect", LIVE)], "live-reconnect").state, "failed");
+});
+
+test("a count that is given must be a whole number, whatever the result", () => {
+  for (const over of [{ duplicates: null }, { duplicates: NaN }, { terminal: "two" }, { terminal: 1.5 }]) {
+    assert.equal(evaluate([...upTo(5), rec("live-reconnect", { result: "unknown", ...over })]).ok, false, JSON.stringify(over));
+  }
+  assert.equal(evaluate([...upTo(5), rec("live-reconnect", { result: "unknown" })]).ok, true, "leaving it out is allowed");
+});
+
 test("a revision cannot be opened again to lose its duplicate", () => {
   const log = [...upTo(5), rec("live-reconnect", { ...LIVE, duplicates: 1 }), open("b".repeat(40)), open()];
   assert.match(evaluate(log).problems.join(), /opened before/);
@@ -119,6 +134,7 @@ test("the command line: private file only, in order, append only", (t) => {
   const before = readFileSync(file, "utf8");
   assert.equal(record("live-reconnect", "live"), 1, "counts are required");
   assert.equal(record("live-reconnect", "live", "--terminal", "1", "--duplicates", "x"), 1);
+  assert.equal(run("record", "--stage", "live-reconnect", "--result", "unknown", "--source", "live", "--id", "a", "--by", "mac", "--duplicates", "two"), 1, "an unreadable count is refused, not dropped");
   assert.equal(readFileSync(file, "utf8"), before, "a refusal writes nothing");
   assert.equal(record("live-reconnect", "live", "--terminal", "1", "--duplicates", "0"), 0);
   assert.equal(run("status"), 0);
@@ -166,6 +182,9 @@ test("the log is refused inside this checkout, also through a link", (t) => {
   writeFileSync(join(repo, "x.jsonl"), "");
   symlinkSync(join(repo, "x.jsonl"), join(dir, "x.jsonl"));
   for (const p of [join(repo, "a.jsonl"), join(dir, "link", "a.jsonl"), join(dir, "x.jsonl")]) assert.throws(() => logPath(p, repo), /outside this repository/);
+  mkdirSync(join(dir, "other", "deep"), { recursive: true });
+  writeFileSync(join(dir, "other", ".git"), "gitdir: elsewhere");
+  assert.throws(() => logPath(join(dir, "other", "deep", "a.jsonl"), repo), /outside every checkout/, "another checkout or worktree");
   mkdirSync(join(repo, "..receipts"));
   assert.throws(() => logPath(join(repo, "..receipts", "a.jsonl"), repo), /outside this repository/, "a folder whose name starts with two dots");
   symlinkSync(join(repo, "later.jsonl"), join(dir, "dangling.jsonl"));

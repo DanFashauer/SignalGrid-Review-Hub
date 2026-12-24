@@ -6500,7 +6500,7 @@ exit 0
 
 Workers `w1` and `w2` claimed the same task. Both claims were stored and both were read back, with no refusal.
 
-Verdict: the six delivery results and both gaps hold at that commit. For the fifth failure the script set the attempt count to four first, so only the last failure was live. One run on one machine; the 7 ms is that run's figure, not a benchmark. The full stack was not run.
+Verdict: the six delivery results and both gaps hold at that commit. For the fifth failure the script set the attempt count to four first, so only the last failure was live. One router run and one board run on one machine; the 7 ms is the router run's figure, not a benchmark. The full stack was not run.
 
 ## 2026-12-23 — workflow files checked against the `github-actions-hardening` list
 

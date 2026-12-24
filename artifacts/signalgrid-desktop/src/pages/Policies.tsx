@@ -1,5 +1,6 @@
 import React from "react";
 import { useListPolicies } from "@workspace/api-client-react";
+import { formatClockTime } from "@/lib/clock-time";
 import { failModeTone, outcomeTone } from "@/lib/outcome-tone";
 import { LiveRegion } from "@/components/LiveRegion";
 
@@ -11,7 +12,7 @@ export default function PoliciesPage() {
 
   return (
     <div className="p-6 space-y-4">
-      <LiveRegion message={data ? `${data.policies.length} policies, ${data.policies.filter((p) => p.active).length} active${latest ? `; last changed: ${latest.name} (${latest.active ? "active" : "inactive"}, ${latest.failMode}, ${latest.rules.length} rules) at ${new Date(latest.updatedAt).toLocaleTimeString()}` : ""}.` : ""} alert={isError ? "Policies could not be loaded." : ""} />
+      <LiveRegion message={data ? `${data.policies.length} policies, ${data.policies.filter((p) => p.active).length} active${latest ? `; last changed: ${latest.name} (${latest.active ? "active" : "inactive"}, ${latest.failMode}, ${latest.rules.length} rules) at ${formatClockTime(latest.updatedAt)}` : ""}.` : ""} alert={isError ? "Policies could not be loaded." : ""} />
       <div>
         <h1 className="text-xl font-bold tracking-tight">Policies</h1>
         <p className="text-xs font-mono text-muted-foreground mt-0.5">ACCESS CONTROL POLICY ENGINE</p>

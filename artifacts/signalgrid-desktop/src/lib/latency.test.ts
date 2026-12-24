@@ -31,14 +31,12 @@ test("a numeric-looking string is not a latency and is not coerced into one", ()
   assert.equal(formatLatency(""), ABSENT);
 });
 
-test("for every input it renders the same text as the shell's private formatLatency", async () => {
-  // Part 1 of #514 copies the helper and leaves DesktopLayout.tsx unchanged, so
-  // the copy must be a drop-in for part 2. Read as source text because the
-  // component needs the bundler and the DOM; this pins that the private helper
-  // still has the shape this module copies.
+test("the shell uses the shared latency formatter and shows units only for finite figures", async () => {
+  // Read as source text because the component needs the bundler and the DOM.
   const { readFileSync } = await import("node:fs");
   const source = readFileSync(new URL("../components/DesktopLayout.tsx", import.meta.url), "utf8");
-  assert.match(source, /function formatLatency\(ms: unknown\): string \{\s*return finite\(ms\) \? String\(Math\.round\(ms\)\) : ABSENT;\s*\}/);
-  assert.match(source, /function finite\(n: unknown\): n is number \{\s*return typeof n === "number" && Number\.isFinite\(n\);\s*\}/);
-  assert.match(source, /const ABSENT = "\\u2013";/);
+  assert.match(source, /import \{ formatLatency \} from "@\/lib\/latency";/);
+  assert.doesNotMatch(source, /function\s+formatLatency\s*\(/);
+  assert.doesNotMatch(source, /Math\.round\(metrics\??\.avgLatencyMs\)/);
+  assert.match(source, /\{formatLatency\(metrics\?\.avgLatencyMs\)\}\{finite\(metrics\?\.avgLatencyMs\) \? "ms" : ""\}/);
 });

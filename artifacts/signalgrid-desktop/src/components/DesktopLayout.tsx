@@ -4,6 +4,7 @@ import { useGetDashboardMetrics, useListLatestSignals } from "@workspace/api-cli
 import { LiveRegion } from "@/components/LiveRegion";
 import { formatClockTime } from "@/lib/clock-time";
 import { formatCount } from "@/lib/count";
+import { formatLatency } from "@/lib/latency";
 import {
   LayoutDashboard, Activity, Shield, Puzzle, Settings, Bell,
   ChevronRight, Wifi, Database, Clock, AlertTriangle, CheckCircle2,
@@ -157,7 +158,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
             </div>
             <div className="flex items-center justify-between text-xs font-mono">
               <span className="text-muted-foreground">Avg Latency</span>
-              <span className="text-foreground">{metrics ? `${Math.round(metrics.avgLatencyMs)}ms` : "–"}</span>
+              <span className="text-foreground">{formatLatency(metrics?.avgLatencyMs)}{finite(metrics?.avgLatencyMs) ? "ms" : ""}</span>
             </div>
           </div>
         </aside>
@@ -239,7 +240,4 @@ function finite(n: unknown): n is number {
 }
 function formatRate(rate: unknown): string {
   return finite(rate) ? (rate * 100).toFixed(1) : ABSENT;
-}
-function formatLatency(ms: unknown): string {
-  return finite(ms) ? String(Math.round(ms)) : ABSENT;
 }

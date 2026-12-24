@@ -63,7 +63,7 @@ struct DecisionDetailView: View {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(rule.reasonCode)
                                             .font(.caption.monospaced().weight(.semibold))
-                                        Text("\(rule.ruleId) · \(rule.severity.rawValue)")
+                                        Text("\(rule.outcome.title) · \(rule.ruleId) · \(rule.severity.rawValue)")
                                             .font(.caption2.monospaced())
                                             .foregroundStyle(Color.sgMuted)
                                     }

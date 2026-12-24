@@ -182,6 +182,7 @@ test("the log is refused inside this checkout, also through a link", (t) => {
   writeFileSync(join(repo, "x.jsonl"), "");
   symlinkSync(join(repo, "x.jsonl"), join(dir, "x.jsonl"));
   for (const p of [join(repo, "a.jsonl"), join(dir, "link", "a.jsonl"), join(dir, "x.jsonl")]) assert.throws(() => logPath(p, repo), /outside this repository/);
+  assert.throws(() => logPath(join(repo, "a.jsonl"), join(dir, "link")), /outside this repository/, "the repository itself named through a link");
   mkdirSync(join(dir, "other", "deep"), { recursive: true });
   writeFileSync(join(dir, "other", ".git"), "gitdir: elsewhere");
   assert.throws(() => logPath(join(dir, "other", "deep", "a.jsonl"), repo), /outside every checkout/, "another checkout or worktree");

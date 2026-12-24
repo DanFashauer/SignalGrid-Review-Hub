@@ -19,7 +19,7 @@ export function logPath(file, repo = REPO) {
   const asked = resolve(file);
   if (!existsSync(asked) && lstatSync(asked, { throwIfNoEntry: false })) throw new Error("the log is a link that leads nowhere");
   const real = existsSync(asked) ? realpathSync.native(asked) : join(realpathSync.native(dirname(asked)), basename(asked));
-  const rel = relative(repo, real);
+  const rel = relative(realpathSync.native(repo), real);
   const outside = rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
   if (!outside) throw new Error("the log must be outside this repository: receipts are private");
   for (let dir = dirname(real); ; dir = dirname(dir)) {

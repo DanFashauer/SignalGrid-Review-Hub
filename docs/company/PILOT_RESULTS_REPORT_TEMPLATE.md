@@ -55,17 +55,21 @@ with `GET /v1/decisions/{id}/evidence`. The fields below are inside `evidence.ev
 Count a decision only if the answer also says `verified: true`; list the others separately. Devices are counted
 by the different `deviceId` values on the decisions.
 
-**1. Fresh evidence.** A decision counts when `postureFreshness` is `fresh`, which means the last check-in was
-at most 24 hours old. A device counts when every one of its decisions was fresh. "When it counted" means at the
-moment of a decision, so a device with no decision is not in this number.
+**1. Fresh evidence.** A decision counts when `postureFreshness` is `fresh`. Two ages are checked, and the worse
+one is used: how old the last check-in was when the source was last read, and how old that read was at the
+decision. `fresh` means each was at most 24 hours, so the check-in itself can be up to 48 hours old. Write down
+how often the source was read: `________`. A device counts when every one of its decisions was fresh. "When it
+counted" means at the moment of a decision, so a device with no decision is not in this number.
 
 **2. Local evidence against the record.** The evidence has no field that compares the two, and the pilot reads
 one source. Do not use `retainedAccusations` for this. It keeps the different values one reading could have
-had, and it also appears for a stale device whose sources never disagreed.
+had. One stale reading from one source is enough to fill it: it then lists the age of the check-in (`stale`)
+and the age of the read (`fresh`), although no two sources disagreed.
 
 **3. Healthy but stale.** A device counts when at least one decision has `deviceCompliance` as `compliant` and
-`postureFreshness` as `stale` (more than 24 and up to 72 hours old) or `expired` (older than 72 hours). Give
-the two groups separately. The total is devices with at least one `compliant` decision.
+`postureFreshness` as `stale` (the worse of the two ages in question 1 is more than 24 and up to 72 hours) or
+`expired` (it is more than 72 hours). Give the two groups separately. The total is
+devices with at least one `compliant` decision.
 
 **4. Missing context.** First list which of these eight fields the pilot's source reads. Then count a decision
 when at least one of the fields it reads has the value shown:
@@ -94,7 +98,8 @@ or management state looks the same as a real `false`. Two mistakes to avoid:
 - Do not count every `unknown` in the answer. It also lists fields for signals that are not shipping, such as
   `batteryHealth` and `benchmarkSelection`. Those would make every decision look incomplete.
 
-**5. Understanding a changed verdict.** The product does not record this. At the readout, show an operator
+**5. Understanding a changed verdict.** No field on the decision or its evidence holds this. `latencyMs` on a
+decision is the time the engine took, not the operator. At the readout, show an operator
 real decisions from the pilot where the answer for a device changed. Start the clock when the evidence is on
 the screen and stop it when the operator says why. Compare that with the decision's `reasonCodes`. Report the
 median time, how many were right, and how many operators and decisions were used.
@@ -128,10 +133,11 @@ Report both rows together, and never describe the first one as proof that no unk
   `decisionsConsidered` `________`, `capped` `________`, `maxPerTenant` `________`. If `capped` is `true`,
   say that older decisions are not in the total.
 - **The decision list.** With a database, `GET /v1/decisions` returns at most the newest 100 decisions, and
-  `total` gives the real count. Without one, it has the same memory limit as the metrics. For a 30 to 45 day
-  pilot, save the list and the evidence often enough that no decision is missed. If some were, say how many.
-- **Decisions, not time.** Nothing is recorded between decisions, so these numbers do not say how long a
-  device was stale.
+  `total` counts every decision stored for the tenant. Without one, the route reads the same list in memory as
+  the metrics, and `total` counts only the decisions still in it. For a 30 to 45 day pilot, save the list and
+  the evidence often enough that no decision is missed. If some were, say how many.
+- **Decisions, not time.** The evidence is saved when a decision is made, and these numbers count decisions.
+  They do not say how long a device was stale between two of them.
 - **One workflow and one source.** The results describe this pilot. They are not a figure for the whole fleet
   or for other organizations.
 
@@ -148,8 +154,13 @@ Every path below is in this repository.
 | The decision, evidence, context and metrics routes are in the first release | `scripts/launch-profile.mjs`, the `launch` list that has `/v1/decisions/{id}/evidence` |
 | Evidence is saved with each decision, and the answer says whether it still verifies | `artifacts/api-server/src/routes/v1.ts`, `/v1/decisions/:id/evidence` |
 | Fresh is up to 24 hours, stale up to 72, expired after that | `lib/signalgrid-core/src/util.ts`, `FRESH_WINDOW_HOURS`, `STALE_WINDOW_HOURS`, `classifyFreshness` |
+| The age of the check-in is judged when the source is read, and the reading is stamped with the time of that read | `lib/signalgrid-core/src/connector.ts`, `runPostureSync` |
+| At the decision, the worse of that result and the age of the read is used | `lib/signalgrid-core/src/evidence.ts`, `postureReadingFreshness` |
 | The evidence has no field comparing local evidence with the record | `lib/signalgrid-core/src/types.ts`, `DecisionEvidence` |
-| `retainedAccusations` keeps the values a reading could have had | `lib/signalgrid-core/src/evidence.ts`, `retainAccusations` |
+| `retainedAccusations` keeps the values a reading could have had. For freshness it adds both the stated value and the age of the read, so one stale reading can fill it | `lib/signalgrid-core/src/evidence.ts`, `retainAccusations` |
+| Neither the decision nor its evidence has a field for the time an operator took to understand it | `lib/signalgrid-core/src/types.ts`, `Decision` and `DecisionEvidence` |
+| `latencyMs` is measured around the engine's own work | `lib/signalgrid-core/src/decision.ts`, `latencyMs` |
+| The evidence is saved when the decision is made | `lib/signalgrid-core/src/decision.ts`, `buildSnapshot` and `putSnapshot` |
 | The values that mean "missing" | `lib/signalgrid-core/src/types.ts`, `ComplianceState`, `Freshness`, `ManagementHealthState`, `LocalAuthorityGrantState` |
 | The only served source that can report `live` is the Graph connector | `artifacts/api-server/src/lib/core.ts`, `buildCore` and `resolveGraphPostureConnector` |
 | The Graph connector does not supply `deviceEncrypted`, `osSupported`, `managementHealthState` or `localAuthorityState`, and records an unknown account or management state as `false` | `lib/integrations/src/integrations/graph/estate.ts`, `toEstateSubjects` |
@@ -163,4 +174,6 @@ Every path below is in this repository.
 | No route serves the recovery check | `artifacts/api-server/src/routes/v1.ts`: its two `/v1/remediation` routes list and approve proposals, and neither checks a fix |
 | Metrics cover a capped list in memory, 5,000 by default | `lib/signalgrid-core/src/store.ts`, `maxDecisionsPerTenant`; `lib/signalgrid-core/src/metrics.ts`, `window` |
 | That list is gone after a restart | `lib/persistence/src/lifecycle.ts`, the note on the in-memory core's decisions |
-| With a database, the list route returns at most 100 decisions | `lib/persistence/src/decision-store.ts`, `listDecisions` |
+| With a database, the list route returns at most the newest 100 decisions | `lib/persistence/src/decision-store.ts`, `listDecisions` |
+| With a database, `total` counts every stored decision for the tenant | `lib/persistence/src/decision-store.ts`, `countDecisions`; `artifacts/api-server/src/routes/v1.ts`, the `/v1/decisions` route |
+| Without a database, the list route and the metrics read the same list in memory, and `total` is the length of that list | `artifacts/api-server/src/routes/v1.ts`, the `/v1/decisions` route; `lib/signalgrid-core/src/engine.ts`, `listDecisions` and `metrics`; `lib/signalgrid-core/src/store.ts`, `listDecisions` |

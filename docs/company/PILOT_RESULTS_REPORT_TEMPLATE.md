@@ -134,7 +134,7 @@ Every path below is in this repository.
 | An `allow` on degraded critical evidence is turned into `step_up` | `lib/signalgrid-core/src/policy.ts`, `ALLOW_SUPPRESSED_DEGRADED_EVIDENCE` |
 | The engine can answer `allow` when management health or local authority was never sent | `scripts/src/signalgrid-core-proof.ts`, the exemptions `management-health-absence-is-day-one-quiet` and `local-authority-absence-is-day-one-quiet` |
 | The recovery check is built and tested | `lib/signalgrid-core/src/verification.ts`; `scripts/src/remediation-verification-proof.ts` |
-| No route serves the recovery check | `artifacts/api-server/src/routes/v1.ts`, which has no call to `verifyRemediation` |
+| No route serves the recovery check | `artifacts/api-server/src/routes/v1.ts`: its two `/v1/remediation` routes list and approve proposals, and neither checks a fix |
 | Metrics cover a capped list in memory, 5,000 by default | `lib/signalgrid-core/src/store.ts`, `maxDecisionsPerTenant`; `lib/signalgrid-core/src/metrics.ts`, `window` |
 | That list is gone after a restart | `lib/persistence/src/lifecycle.ts`, the note on the in-memory core's decisions |
 | With a database, the list route returns at most 100 decisions | `lib/persistence/src/decision-store.ts`, `listDecisions` |

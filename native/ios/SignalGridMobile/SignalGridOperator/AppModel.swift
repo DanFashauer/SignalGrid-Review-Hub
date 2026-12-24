@@ -322,6 +322,7 @@ final class AppModel {
         guard let activeSession else { return }
         let currentID = connectionID
         let selectedAPI = api
+        errorMessage = nil
         do {
             let session = try await selectedAPI.refreshSession(id: activeSession.id, ttlSeconds: 900)
             guard currentID == connectionID else { return }
@@ -336,6 +337,7 @@ final class AppModel {
         guard let activeSession else { return }
         let currentID = connectionID
         let selectedAPI = api
+        errorMessage = nil
         do {
             let session = try await selectedAPI.endSession(id: activeSession.id)
             guard currentID == connectionID else { return }
@@ -367,6 +369,7 @@ final class AppModel {
     func sync(connector: Connector) async {
         let currentID = connectionID
         let selectedAPI = api
+        errorMessage = nil
         do {
             _ = try await selectedAPI.syncConnector(id: connector.id)
             guard currentID == connectionID else { return }

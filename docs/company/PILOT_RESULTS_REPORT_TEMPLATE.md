@@ -29,6 +29,10 @@ A filled-in copy holds customer data. Keep it out of this repository, which is p
 Before any number goes in, save the answer to `GET /v1/context`. `assurance.signalSource` must say `live`.
 If it says `fixtures`, the decisions used sample data and this report cannot be written from them.
 
+**What the source reads.** Before counting question 4 or section 4, fill in the "Read by this pilot's source"
+column in the question 4 table. Today the only served source that can report `live` is the read-only Microsoft
+Graph connector. The table shows what it reads. Another source needs its own check in code first.
+
 ## 3. The six questions
 
 **How to read the status column.** "Measured" means the product records it and the count comes from its
@@ -40,7 +44,7 @@ means the product does not give this number, so the result stays blank.
 | 1 | How many devices had fresh management evidence when it counted? | `____` of `____` devices; `____` of `____` decisions | Measured |
 | 2 | How often did local evidence disagree with your system of record? | Left blank | Not available today |
 | 3 | How many "healthy" devices were actually stale? | `____` of `____` devices | Measured |
-| 4 | How often was the context a decision needed missing? | `____` of `____` decisions | Measured |
+| 4 | How often was the context a decision needed missing? | `____` of `____` decisions, on `____` of the 8 fields | Measured, only for the fields the source reads |
 | 5 | How fast can an operator understand why a verdict changed? | `____` seconds (median), `____` of `____` correct | Measured by hand |
 | 6 | After a fix, could recovery be verified automatically? | Left blank | Not available today |
 
@@ -63,16 +67,28 @@ had, and it also appears for a stale device whose sources never disagreed.
 `postureFreshness` as `stale` (more than 24 and up to 72 hours old) or `expired` (older than 72 hours). Give
 the two groups separately. The total is devices with at least one `compliant` decision.
 
-**4. Missing context.** A decision counts when at least one of these fields has the value shown:
+**4. Missing context.** First list which of these eight fields the pilot's source reads. Then count a decision
+when at least one of the fields it reads has the value shown:
 
-| Field | Counts as missing |
-| --- | --- |
-| `identityEnabled`, `deviceCompliance`, `deviceManaged`, `deviceEncrypted`, `osSupported` | `unknown` |
-| `postureFreshness` | `missing` or `unknown` |
-| `managementHealthState` | `unknown` |
-| `localAuthorityState` | `unverified` |
+| Field | Counts as missing | Read by the Graph connector today | Read by this pilot's source |
+| --- | --- | --- | --- |
+| `deviceCompliance` | `unknown` | Yes | `____` |
+| `postureFreshness` | `missing` or `unknown` | Yes | `____` |
+| `identityEnabled` | `unknown` | Yes, but an unknown account state is recorded as `false` | `____` |
+| `deviceManaged` | `unknown` | Yes, but an unknown management state is recorded as `false` | `____` |
+| `deviceEncrypted` | `unknown` | No | `____` |
+| `osSupported` | `unknown` | No | `____` |
+| `managementHealthState` | `unknown` | No | `____` |
+| `localAuthorityState` | `unverified` | No | `____` |
 
-Report the count for each field too, so the reader sees which context was missing. Two mistakes to avoid:
+A field the source never reads is missing on every decision, whatever the devices are like. Counting it would
+always give 100%. Leave it out of the count and name it here:
+
+- **Not read by this source:** `________`
+
+Report the count for each field too, so the reader sees which context was missing. Say that the number covers
+only the fields the source reads. With the Graph connector it can also be too low, because an unknown account
+or management state looks the same as a real `false`. Two mistakes to avoid:
 
 - Do not use `criticalSignalsPresent`. It is also `false` for a stale device, so it mixes old with missing.
 - Do not count every `unknown` in the answer. It also lists fields for signals that are not shipping, such as
@@ -91,13 +107,19 @@ requested fix worked, so do not report it as this number.
 
 | Count | Result | Status |
 | --- | --- | --- |
-| Decisions with `outcome` as `allow` and `criticalSignalsPresent` as `false` | `____` of `____` `allow` decisions | Measured |
-| `allow` decisions with `managementHealthState` as `unknown` or `localAuthorityState` as `unverified` | `____` of `____` `allow` decisions | Measured |
+| Decisions with `outcome` as `allow` and `criticalSignalsPresent` as `false` | `____` of `____` `allow` decisions | Measured, only if there are `allow` decisions |
+| `allow` decisions with `managementHealthState` as `unknown` or `localAuthorityState` as `unverified` | `____` of `____` `allow` decisions | Measured, only if there are `allow` decisions |
 
-The pilot page sets the target for unknown-to-trusted escapes at zero. The first row must be zero; if it is
-not, stop and report it as a fault. The second row can be more than zero. These two signals are not part of
-`criticalSignalsPresent`, and the engine can still answer `allow` when one of them was never sent. Report both
-rows together, and never describe the first one as proof that no unknown device was trusted.
+**First check that there is something to test.** If no decision was `allow`, write "nothing to test" in both
+rows. `0` of `0` is not a pass. With the Graph connector this is always the case today: it does not read
+`deviceEncrypted` or `osSupported`, so `criticalSignalsPresent` is always `false` and the engine turns every
+`allow` into `step_up`. Before these rows can test anything, the live source has to supply both of those fields.
+
+The pilot page sets the target for unknown-to-trusted escapes at zero. When there are `allow` decisions, the
+first row must be zero; if it is not, stop and report it as a fault. The second row can be more than zero.
+These two signals are not part of `criticalSignalsPresent`, and the engine can still answer `allow` when one of
+them was never sent. If the source does not read them, the second row counts every `allow`; say so beside it.
+Report both rows together, and never describe the first one as proof that no unknown device was trusted.
 
 ## 5. Limits of these numbers
 
@@ -129,6 +151,10 @@ Every path below is in this repository.
 | The evidence has no field comparing local evidence with the record | `lib/signalgrid-core/src/types.ts`, `DecisionEvidence` |
 | `retainedAccusations` keeps the values a reading could have had | `lib/signalgrid-core/src/evidence.ts`, `retainAccusations` |
 | The values that mean "missing" | `lib/signalgrid-core/src/types.ts`, `ComplianceState`, `Freshness`, `ManagementHealthState`, `LocalAuthorityGrantState` |
+| The only served source that can report `live` is the Graph connector | `artifacts/api-server/src/lib/core.ts`, `buildCore` and `resolveGraphPostureConnector` |
+| The Graph connector does not supply `deviceEncrypted`, `osSupported`, `managementHealthState` or `localAuthorityState`, and records an unknown account or management state as `false` | `lib/integrations/src/integrations/graph/estate.ts`, `toEstateSubjects` |
+| A fact the source did not read stays `unknown` in the evidence | `lib/signalgrid-core/src/connector.ts`, `runPostureSync` |
+| `criticalSignalsPresent` is `false` when encryption or OS support is unknown | `lib/signalgrid-core/src/evidence.ts`, `deriveCriticalSignalsPresent` |
 | `criticalSignalsPresent` is also `false` for stale evidence, and does not cover management health or local authority | `lib/signalgrid-core/src/evidence.ts`, `deriveCriticalSignalsPresent` |
 | Only three signal kinds are in the first release | `scripts/launch-profile.mjs`, `signal-kinds` |
 | An `allow` on degraded critical evidence is turned into `step_up` | `lib/signalgrid-core/src/policy.ts`, `ALLOW_SUPPRESSED_DEGRADED_EVIDENCE` |

@@ -78,7 +78,7 @@ export function Status() {
               <Row label="DECISIONS MINTED" value={metrics.data ? String(metrics.data.totalDecisions) : "…"} />
               <Row label="WITH EVIDENCE SNAPSHOT" value={metrics.data ? String(metrics.data.decisionsWithEvidence) : "…"} />
               <Row label="P95 LATENCY" value={metrics.data ? `${Math.round(metrics.data.p95LatencyMs)}ms` : "…"} />
-              <Row label="CORE NORMALIZATION" value={coreNorm !== undefined ? `v${coreNorm} (stamped on the ledger's own records)` : "unstamped"} />
+              <Row label="CORE NORMALIZATION" value={coreNorm !== undefined ? `v${coreNorm} (stamped on the ledger's own records)` : decisions.isError ? "unknown (the ledger could not be read)" : decisions.data ? "unstamped" : "…"} />
             </CardContent>
           </Card>
         </div>

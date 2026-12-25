@@ -8,10 +8,13 @@ trace at the end lists every factual statement.
 ## 1. What does it read, and can it change anything in our systems?
 
 SignalGrid reads device-management evidence, read-only: whether a device is compliant, whether that answer is
-still current, and whether the device may act on its own authority right now. The pilot never writes to your
-systems.
+still current, and whether the device may act on its own authority right now. With Microsoft as the source, it
+reads three lists: your managed devices (each device's whole record, including its user, ownership and
+enrollment), your directory's users (ID, sign-in name, and whether the account is enabled), and the users
+Microsoft has flagged as risky (ID, risk level and risk state). The pilot never writes to your systems.
 
-Source: [`POSITIONING.md`](../POSITIONING.md) § 2 and § 3, [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md)
+Source: [`POSITIONING.md`](../POSITIONING.md) § 2 and § 3, [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md),
+[`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts)
 
 ## 2. Will it block our staff during the pilot?
 
@@ -39,10 +42,12 @@ Source: [`core.ts`](../../artifacts/api-server/src/lib/core.ts), [`POSITIONING.m
 A record of each decision and the evidence behind it, sessions, and an audit log, which refer to people and
 devices by ID. With Microsoft as the source, a person's ID can be their sign-in name if no user ID is
 available. The app that asks for a decision can also send free text in a field called `requestContext`, which
-is kept with the decision, so it should send references only.
+is kept with the decision, so it should send references only. If you enroll passkeys for step-up, we also keep
+the passkey credential registered for each person.
 
 Source: [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "Per-store inventory",
-[`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts)
+[`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts),
+[`store.ts`](../../lib/webauthn/src/webauthn/store.ts)
 
 ## 6. Can you delete our data afterwards?
 
@@ -85,6 +90,9 @@ Source: [`PILOT_CLINIC_ONE_PAGER.md`](PILOT_CLINIC_ONE_PAGER.md),
 | --- | --- | --- |
 | 1 | Reads device-management evidence, read-only | [`POSITIONING.md`](../POSITIONING.md) § 3 |
 | 1 | Three signals: compliance, whether it is current, local authority | [`POSITIONING.md`](../POSITIONING.md) § 2 |
+| 1 | With Microsoft: reads managed devices, whole record (the request selects no fields) | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `listManagedDevices` |
+| 1 | With Microsoft: reads directory users (ID, sign-in name, account enabled) | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `listUsers` |
+| 1 | With Microsoft: reads flagged risky users (ID, risk level, risk state) | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `listRiskyUsers` |
 | 1 | The pilot never writes to the prospect's systems | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "How organizations run it" |
 | 2 | Shadow mode; four verdicts; evidence recorded; nothing blocked | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What you get" |
 | 3 | Not an MDM: no enrolling, locking or wiping | [`POSITIONING.md`](../POSITIONING.md) § 3 |
@@ -95,6 +103,7 @@ Source: [`PILOT_CLINIC_ONE_PAGER.md`](PILOT_CLINIC_ONE_PAGER.md),
 | 5 | Stores decisions, evidence snapshots, sessions and an audit ledger, by reference | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "Per-store inventory" |
 | 5 | The person's reference can fall back to the sign-in name | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `subjectId` |
 | 5 | `requestContext` is caller-supplied free text kept with the decision | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "Per-store inventory" |
+| 5 | An enrolled passkey credential is kept per person | [`store.ts`](../../lib/webauthn/src/webauthn/store.ts), `addCredential` |
 | 6 | No deletion path for stored records in the running product | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do"; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) 2026-09-18, "No route serves any of this" |
 | 7 | No SOC 2 or HIPAA certification; no penetration test | [`SECURITY_QUESTIONNAIRE_PACK.md`](../SECURITY_QUESTIONNAIRE_PACK.md), both rows |
 | 8 | Run location agreed at scoping; three shapes designed; none live | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "How organizations run it" |

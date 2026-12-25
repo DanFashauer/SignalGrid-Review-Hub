@@ -137,7 +137,8 @@ No other value (for example `iPhone OS`) appeared in any source.
   in that repository is prose ("iOS or iPadOS app", "iPadOS 17").
 - The history of `device.operating-system.family.yaml` and its example in
   apple/device-management, every release from 2022-06-03 to 2026-09-17: the value text
-  is always "such as macOS or iOS", and the example is always `iOS`.
+  is always "such as macOS or iOS". The example file first appears in `Release-v27.0`
+  (2026-09-17) and says `iOS`, so it is evidence from one release, not a history.
 - GitHub code search: `"operating-system.family" iPadOS` (23 results),
   `"operating-system.family"` (62 results) and `"family" "iPadOS" StatusItems`
   (27 results). Every payload fixture found was read: KMFDDM (iPhone, Mac), Zentral
@@ -154,8 +155,9 @@ No other value (for example `iPhone OS`) appeared in any source.
 **Keep the fail-closed `unknown` for now. Do not map anything yet.** The sources
 disagree and no capture settles it:
 
-- If the wire value is `iOS`, today's code already reads an iPad correctly, and a
-  mapping change is not needed.
+- If the wire value is `iOS`, today's code already reads an iPad's platform value
+  correctly, and this item needs no mapping change. Items 1 and 3 of the same backlog
+  row are separate and stay open.
 - If the wire value is `iPadOS`, every iPad reads platform unknown and steps up on
   every decision. That is safe but never ends. The fix would map exactly `iPadOS` to
   the `iOS` key (where Apple's `supportedOS` puts iPadOS), and nothing else, following

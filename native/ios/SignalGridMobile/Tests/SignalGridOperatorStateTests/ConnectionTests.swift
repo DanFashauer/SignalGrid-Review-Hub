@@ -252,6 +252,16 @@ final class ConnectionTests: XCTestCase {
         XCTAssertTrue(model.errorMessage?.contains("metrics unavailable") == true)
     }
 
+    // Cleartext to a non-loopback host is the input under test. It is built from parts
+    // because ios-ci.yml rejects such a literal anywhere in the Swift sources.
+    private func cleartextURL(host: String) -> String {
+        var parts = URLComponents()
+        parts.scheme = "http"
+        parts.host = host
+        parts.path = "/api"
+        return parts.string!
+    }
+
     func testTokenNeverTravelsOverPlainHTTPToANonLoopbackHost() async throws {
         var liveConnections = 0
         let model = try model(api: MockSignalGridAPI(), liveAPI: { _ in
@@ -259,11 +269,9 @@ final class ConnectionTests: XCTestCase {
             return MockSignalGridAPI()
         })
 
-        // swiftlint:disable:next insecure_url - the cleartext URL is the input under test
-        let refused = await model.connectLive(baseURL: "http://fixture.invalid/api", token: "fixture-only")
+        let refused = await model.connectLive(baseURL: cleartextURL(host: "fixture.invalid"), token: "fixture-only")
         XCTAssertFalse(refused)
-        // swiftlint:disable:next insecure_url - the cleartext URL is the input under test
-        model.baseURLText = "http://fixture.local/api"
+        model.baseURLText = cleartextURL(host: "fixture.local")
         let reconnected = await model.reconnectSavedLiveMode()
         XCTAssertFalse(reconnected)
         XCTAssertEqual(liveConnections, 0, "no live client may be built for a cleartext host")

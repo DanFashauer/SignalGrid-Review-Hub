@@ -14,7 +14,6 @@ import { readdirSync, readFileSync } from "node:fs";
 // Reads that ignore a failed request today, per file under src/pages. Every
 // other file has none. When you fix one, lower its number; never raise one.
 const IGNORED: Record<string, number> = {
-  "Integrations.tsx": 1,
   "Overview.tsx": 2,
 };
 
@@ -54,15 +53,18 @@ test("no page gains an API read that ignores a failed request", () => {
 
   let found = 0;
   const over: string[] = [];
+  const stale = Object.keys(IGNORED).filter((file) => !files.includes(file)).map((file) => `${file} (no such file)`);
   for (const file of files) {
     const reads = apiReads(readFileSync(new URL(file, pages), "utf8"));
     found += reads.length;
     const ignoring = reads.filter((read) => !read.seesError);
     const allowed = IGNORED[file] ?? 0;
+    if (ignoring.length < allowed) stale.push(`${file} (${ignoring.length} found, ${allowed} recorded)`);
     if (ignoring.length > allowed) {
       over.push(`${ignoring.map((read) => `${file}:${read.line}`).join(", ")} (${ignoring.length} found, ${allowed} recorded)`);
     }
   }
   assert.notEqual(found, 0, "the scan found no API reads, so it checked nothing");
   assert.deepEqual(over, [], `take isError from the read and show the failure:\n${over.join("\n")}`);
+  assert.deepEqual(stale, [], `lower the recorded number in IGNORED:\n${stale.join("\n")}`);
 });

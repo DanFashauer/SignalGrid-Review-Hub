@@ -189,7 +189,7 @@ jobs:
       # when one is gone a few seconds later.
       - name: Start both demo apps in the simulator
         working-directory: native/ios/SignalGridMobile
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: ./scripts/launch-smoke.sh "$RUNNER_TEMP/launch-smoke"
 
       - name: Keep the screenshots

@@ -103,7 +103,7 @@ function NavSection({ entries, location }: { entries: NavEntry[]; location: stri
         return (
           <SidebarMenuItem key={e.href}>
             <SidebarMenuButton asChild isActive={active}>
-              <Link href={e.href}>
+              <Link href={e.href} aria-current={active ? "page" : undefined}>
                 <Icon className="w-4 h-4 mr-2" />
                 <span>{e.label}</span>
               </Link>

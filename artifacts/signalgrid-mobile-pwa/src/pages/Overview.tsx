@@ -101,6 +101,7 @@ export default function Overview() {
                 <div>
                   <div className="text-sm font-medium truncate">{int.vendor}</div>
                   <div className="text-xs text-muted-foreground truncate">{int.product}</div>
+                  <div className="text-xs font-medium capitalize text-muted-foreground">{int.status.replace("-", " ")}</div>
                 </div>
               </div>
             ))}

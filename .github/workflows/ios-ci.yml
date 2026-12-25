@@ -185,6 +185,21 @@ jobs:
         # print "skipped" and exit 0 with the same status as a full build.
         run: ./scripts/verify.sh --require-xcode
 
+      # A build says nothing about the first screen. Starts both apps and fails
+      # when one is gone a few seconds later.
+      - name: Start both demo apps in the simulator
+        working-directory: native/ios/SignalGridMobile
+        timeout-minutes: 10
+        run: ./scripts/launch-smoke.sh "$RUNNER_TEMP/launch-smoke"
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: demo-app-screens
+          path: ${{ runner.temp }}/launch-smoke/*.png
+          if-no-files-found: warn
+
   lint-and-security:
     name: Lint & Security
     runs-on: macos-latest

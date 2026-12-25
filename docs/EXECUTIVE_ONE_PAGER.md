@@ -93,9 +93,10 @@ them exist in the public repository, but they do not ship at Limited GA.
 ## What is not claimed
 
 No production readiness, compliance certification, regulatory approval, vendor
-partnership, endorsement, acquisition outcome, valuation, or financial promise. Any
-compliance claim would first need a human compliance review. A live connection to a
-customer's own systems needs separate private validation first.
+partnership, endorsement, acquisition outcome, valuation, or financial promise. For
+regulated verticals, a human compliance review is required and is not something this
+project substitutes for. Live integrations against a customer's own systems require
+separate sandbox validation and the owner's approval.
 
 **Limited GA target: 2027-02-04.**
 

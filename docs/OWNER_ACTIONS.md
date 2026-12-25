@@ -120,10 +120,11 @@ explicit word, a genuine source review and every DR-037 condition.
 
 The current list is the `owner-actions` block of GitLab issue #167, and only
 there. This section is kept as a record of that day. Struck-through items are
-done. The others were not closed by moving them here:
+done, except for one part of item 2. Moving the rest here did not close it:
 
-- **Item 2, the ruleset bypass for `dependabot/**` refs, may still be open.** It
-  was not checked on 2026-12-25. Treat it as open until #167 says otherwise.
+- **Item 2 is done except for the ruleset bypass for `dependabot/**` refs, which
+  may still be open.** It was not checked on 2026-12-25. Treat it as open until
+  #167 says otherwise.
 - **Item 4 names two queued requests.** On 2026-12-25
   `node scripts/check-sim-requests.mjs` lists neither as pending; the one it lists
   is newer.

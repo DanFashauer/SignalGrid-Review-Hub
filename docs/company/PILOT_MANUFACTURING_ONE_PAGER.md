@@ -18,7 +18,7 @@ answer, so your app could ask for one more check or hold that action. Your app a
 ## The problem
 
 A scenario, not something we observed at a plant: a shared floor terminal is marked "compliant" in your
-device-management system. It last checked in 40 hours ago. The next shift signs on to it. The record still says
+device-management system. It last checked in 40 hours ago. The next worker signs on to it. The record still says
 "compliant", and nothing says how old that answer is.
 
 SignalGrid counts a record as current for 24 hours after the device's last check-in. Past that, "compliant" alone is
@@ -64,7 +64,7 @@ customer tenant).
 
 ## One question for you
 
-When the last shift change happened, could you say how old each floor terminal's "compliant" answer was?
+When someone last signed on to a floor terminal, could you say how old its "compliant" answer was?
 
 ## Claim trace
 

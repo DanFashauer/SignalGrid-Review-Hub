@@ -57,12 +57,12 @@ SignalGrid computes and records each verdict and blocks nothing. The pilot is fr
 
 ## Proof status
 
-The decision core is deterministic, and its standard proofs run on made-up test data. The
-connections below have also been run against real open-source software. **These live runs
-were in a lab, and they are not continuous.**
+The decision core is deterministic, and its standard proofs run on made-up test data. We
+have also run live proofs against real Fleet, Keycloak and Wazuh servers, and checked one
+data format against a real FreeRADIUS server. **These live runs were in a lab, and they are
+not continuous.**
 
-- **Fleet, with a real osqueryd agent.** Our device-management evidence source
-  so far. The live proof is in the repository.
+- **Fleet, with a real osqueryd agent.** The live proof is in the repository.
 - **Keycloak and Wazuh.** Each has a live proof in the repository. Wazuh threat signals
   are not in Limited GA.
 - **FreeRADIUS.** One recorded check of the data format, not a proof that can be re-run.

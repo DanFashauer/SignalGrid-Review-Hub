@@ -57,9 +57,7 @@ test("a valid ISO timestamp renders this machine's clock time for that instant",
 // convert a call, lower its number; never raise one.
 const UNCONVERTED: Record<string, number> = {
   "pages/Dashboard.tsx": 3,
-  "pages/Integrations.tsx": 1,
   "pages/Policies.tsx": 1,
-  "pages/Signals.tsx": 1,
 };
 
 test("no .tsx file gains an inline clock time that can read Invalid Date", () => {
@@ -70,15 +68,18 @@ test("no .tsx file gains an inline clock time that can read Invalid Date", () =>
   assert.notEqual(files.length, 0, "the scan found no .tsx files, so it checked nothing");
 
   const over: string[] = [];
+  const stale = Object.keys(UNCONVERTED).filter((file) => !files.includes(file)).map((file) => `${file} (no such file)`);
   for (const file of files) {
     const text = readFileSync(new URL(file, src), "utf8");
     const lines = [...text.matchAll(/new Date\([^()]*\)\.toLocaleTimeString\(/g)].map(
       (match) => text.slice(0, match.index).split("\n").length,
     );
     const allowed = UNCONVERTED[file] ?? 0;
+    if (lines.length < allowed) stale.push(`${file} (${lines.length} found, ${allowed} recorded)`);
     if (lines.length > allowed) {
       over.push(`${lines.map((line) => `${file}:${line}`).join(", ")} (${lines.length} found, ${allowed} recorded)`);
     }
   }
   assert.deepEqual(over, [], `use formatClockTime from lib/clock-time.ts instead:\n${over.join("\n")}`);
+  assert.deepEqual(stale, [], `lower the recorded number in UNCONVERTED:\n${stale.join("\n")}`);
 });

@@ -112,7 +112,7 @@ export function PolicyDetail() {
             <CardHeader>
               <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">
                 Policy tests against v{current?.version ?? "…"}{" "}
-                {tests.data ? (
+                {tests.data && !tests.isError ? (
                   (() => {
                     const status = policyTestSetStatus(tests.data.results);
                     const label =

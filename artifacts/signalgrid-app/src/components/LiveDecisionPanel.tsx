@@ -64,6 +64,7 @@ export function LiveDecisionPanel() {
             <button
               key={p.req.identityRef + p.req.workflowKey}
               onClick={() => run(i)}
+              aria-pressed={activeIdx === i}
               className={`text-left rounded-lg border px-3 py-2 transition-colors ${
                 activeIdx === i ? "border-primary bg-primary/5" : "border-border hover:bg-muted/30"
               }`}

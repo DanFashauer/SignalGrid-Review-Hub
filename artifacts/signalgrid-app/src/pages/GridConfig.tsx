@@ -72,7 +72,7 @@ export function GridConfig() {
       {/* Signals */}
       <Card className="border-border">
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Signals · {cfg?.signals.length ?? 0}</CardTitle>
+          <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Signals · {cfg?.signals.length ?? "-"}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-1.5">
           {(cfg?.signals ?? []).map((s) => (
@@ -91,17 +91,18 @@ export function GridConfig() {
       {/* Workflows */}
       <Card className="border-border">
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Workflows · {cfg?.workflows.length ?? 0}</CardTitle>
+          <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Workflows · {cfg?.workflows.length ?? "-"}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           {(cfg?.workflows ?? []).map((w) => <WorkflowRow key={w.id} w={w} />)}
+          {!data && <div className="text-sm text-muted-foreground">{q.isError ? "Workflows unavailable — the control plane did not answer." : "Loading…"}</div>}
         </CardContent>
       </Card>
 
       {/* Situations */}
       <Card className="border-border">
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Situations · {cfg?.situations.length ?? 0}</CardTitle>
+          <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Situations · {cfg?.situations.length ?? "-"}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-1.5">
           {(cfg?.situations ?? []).map((s) => (
@@ -110,6 +111,7 @@ export function GridConfig() {
               <span className="shrink-0 text-muted-foreground">→ {s.workflowId}</span>
             </div>
           ))}
+          {!data && <div className="text-sm text-muted-foreground">{q.isError ? "Situations unavailable — the control plane did not answer." : "Loading…"}</div>}
           <p className="text-[0.68rem] text-muted-foreground font-mono pt-1">
             Add a signal and the Grid sees more; add a workflow and it does more. Nothing here is enforced — this is the config the Grid would run, validated before it runs. Read live from <span className="text-muted-foreground">/cp/v1/grid/config</span>.
           </p>

@@ -6420,3 +6420,128 @@ git merge-base --is-ancestor 7c19399f8e9b224bf468c97d4c1d9b85daf14ac0 0d608ac52a
 Output: `f932e72ccbce6a8661d9225254f131ef7071d5f5`; ancestry exit 0. The connector merge receipt returned `merged: true` and that merge SHA, independently read back with the exact parents/tree. No source changed between the qualified head and merged tree. Earlier failed originals and unknown causes remain unchanged. No installed/private runtime or fresh four-pass company result is claimed.
 
 Verdict: the source delivery, qualification, expected-head merge, tree and owned-work closure claims hold at their named revisions. This is the public-source delivery record, not a new runtime activation or measurement.
+
+## 2026-12-23 — microsoft/Agensh message router and board, run in a sandbox
+
+Claim: the delivery results and the two gaps in the 2026-12-23 `microsoft/Agensh` row of `docs/agent/RESOURCE_INTAKE.md` were observed in runs, not read from its guide.
+
+Setup: `core/mini-router` at `b1b4a11e67d5dae759240b56c2babbbbf1344f73`, built with `npm ci --ignore-scripts` and `npm run build`, on MySQL in a cloud container. The run had only a loopback network (`unshare -n`), no keys and no model: a stand-in agent recorded what it was shown. The test script is not a file in the tree; it is printed in full below.
+
+Command (in the Agensh checkout, inside `unshare -n` with only the loopback interface up; temporary paths shortened, `$DB` is a fresh empty data folder, `$MR` is `core/mini-router`):
+
+```bash
+mysqld --user=mysql --datadir=$DB/d --socket=$DB/s.sock --port=3399 --bind-address=127.0.0.1 --mysqlx=0 &
+env -i PATH=$PATH D=$MR OUT=$OUT DSN=$DSN timeout 50 node t.mjs; echo "exit $?"
+curl -sm3 https://example.com >/dev/null; echo "network check, curl exit $? (non-zero = no network)"
+python3 claims.py core/board-service; echo "exit $?"
+```
+
+Output, 2026-12-23T15:23Z, router:
+
+```
+1 same message sent twice: delivered {"turns":1,"second":null}
+2 offline for 20 tries, then back {"whileOff":["pending",0],"after":1,"state":"sent"}
+3 idle session woken, ms 7
+4 busy session: turns, most at once {"turns":[["x"],["a"],["b","c"]],"max":1}
+5 crash, receipt=true {"rec":{"completed":1,"uncertain":0,"cleanupFailed":0},"state":"sent","note":null,"replayed":0}
+5 crash, receipt=false {"rec":{"completed":0,"uncertain":1,"cleanupFailed":0},"state":"failed","note":"delivery outcome uncertain after restart; delivered again with a notice (no completion receipt)","replayed":1}
+6 fifth failure {"state":"failed","attempts":5,"next":null,"retryable":0,"log":["error: acp prompt failed (1 events): turn error"]}
+exit 0
+network check, curl exit 6 (non-zero = no network)
+```
+
+The router script, `t.mjs`, in full:
+
+```js
+const D=process.env.D; const {EventStore}=await import(D+'/dist/state.js');const {Dispatcher}=await import(D+'/dist/dispatcher.js');const {DeliveryReceipts}=await import(D+'/dist/delivery_receipts.js');
+import {randomUUID} from 'node:crypto';
+const st=new EventStore(process.env.DSN);await st.ensureSchema();const q=async(s,p)=>(await st.pool.query(s,p))[0];
+await q("CREATE TABLE IF NOT EXISTS shown(agent VARCHAR(128),event_id BIGINT)");
+const sl=ms=>new Promise(r=>setTimeout(r,ms));
+const ev=(a,id)=>({event_id:id,source:'mattermost',kind:'dm',target_agent:a,summary:id,raw:{}});
+const mk=(agent,o={})=>{const log=[];const c={up:true,turns:[],active:0,max:0,ms:0,fail:false,
+ async preparePrompt(){if(!c.up)throw new Error('offline')},setPromptPrefix(){},async promptText(){},
+ async prompt(p){c.active++;c.max=Math.max(c.max,c.active);await sl(c.ms);c.active--;if(c.fail)throw new Error('turn error');c.turns.push({t:performance.now(),ids:p.map(x=>x.event_id)});return{stopReason:'end_turn'}}};
+ const rc=new DeliveryReceipts(process.env.OUT+'/r-'+agent);
+ return{c,rc,log,d:new Dispatcher({agent,groupMessageDirectory:process.env.OUT+'/g',receipts:rc,state:st,channel:c,board:{enabled:false},onLog:e=>log.push(e.level+': '+e.msg)})}};
+const row=a=>q("SELECT state,attempts,next_retry_at,last_error FROM events WHERE agent=? ORDER BY id",[a]);
+const say=(n,v)=>console.log(n,JSON.stringify(v));
+{const m=mk('dup');await st.ingest(ev('dup','x'));const second=await st.ingest(ev('dup','x'));await m.d.tick();await m.d.tick();say('1 same message sent twice: delivered',{turns:m.c.turns.length,second});}
+{const m=mk('off');m.c.up=false;await st.ingest(ev('off','x'));for(let i=0;i<20;i++)await m.d.tick();const r=await row('off');m.c.up=true;await m.d.tick();say('2 offline for 20 tries, then back',{whileOff:[r[0].state,r[0].attempts],after:m.c.turns.length,state:(await row('off'))[0].state});}
+{const m=mk('wake');m.d.runForever();await sl(300);const t=performance.now();await st.ingest(ev('wake','x'));m.d.wake();while(!m.c.turns.length)await sl(1);say('3 idle session woken, ms',Math.round(m.c.turns[0].t-t));
+ m.c.ms=400;await st.ingest(ev('wake','a'));m.d.wake();await sl(100);await st.ingest(ev('wake','b'));await st.ingest(ev('wake','c'));m.d.wake();await sl(1500);say('4 busy session: turns, most at once',{turns:m.c.turns.map(x=>x.ids),max:m.c.max});}
+{for(const withR of [true,false]){const a='crash'+withR;const m=mk(a);const id=await st.ingest(ev(a,'x'));const b=randomUUID();await st.markBatchSending([id],b);if(withR)await m.rc.record(b,[id],Date.now());
+ const rec=await st.recoverSending(a,m.rc);const r=await row(a);await st.claimRetryReady(a);await sl(1100);const again=await st.claimRetryReady(a);await m.d.dispatchSpecific(again);say('5 crash, receipt='+withR,{rec,state:r[0].state,note:r[0].last_error,replayed:m.c.turns.length});}}
+{const m=mk('dead');m.c.fail=true;const id=await st.ingest(ev('dead','x'));await q("UPDATE events SET attempts=4 WHERE id=?",[id]);await m.d.tick();const r=await row('dead');await sl(50);say('6 fifth failure',{state:r[0].state,attempts:r[0].attempts,next:r[0].next_retry_at,retryable:(await st.claimRetryReady('dead')).length,log:m.log.slice(-1)});}
+process.exit(0)
+```
+
+The board script, `claims.py`, in full:
+
+```python
+import asyncio, sys; sys.path.insert(0, sys.argv[1])
+import shared_lessons as s
+b = s.SharedLessons("t")
+async def main():
+    for t in ("w1", "w2"):
+        await b.note(t, "CLAIM", "fix table.tsx row clicks")
+    for e in await b.read():
+        print({k: e[k] for k in ("thread_id", "type", "content")})
+asyncio.run(main())
+```
+
+Output, board (`core/board-service/shared_lessons.py`), 2026-12-23T22:48Z:
+
+```
+{'thread_id': 'w1', 'type': 'CLAIM', 'content': 'fix table.tsx row clicks'}
+{'thread_id': 'w2', 'type': 'CLAIM', 'content': 'fix table.tsx row clicks'}
+exit 0
+```
+
+Workers `w1` and `w2` claimed the same task. Both claims were stored and both were read back, with no refusal.
+
+Verdict: the six delivery results and both gaps hold at that commit. For the fifth failure the script set the attempt count to four first, so only the last failure was live. One router run and one board run on one machine; the 7 ms is the router run's figure, not a benchmark. The full stack was not run.
+
+## 2026-12-23 — workflow files checked against the `github-actions-hardening` list
+
+Claim: the workflow sentence in the 2026-12-23 skills.sh row of `docs/agent/RESOURCE_INTAKE.md`.
+
+Command (repository root, at `71e9246e07f6baab35e3b50bba425af3467dea34`):
+
+```bash
+echo "workflow files on 2026-12-23: $(ls .github/workflows/*.yml | wc -l)"
+grep -rhoE '^\s*(-\s*)?uses:\s*(actions|github)/[^ #]+' .github/workflows | sed -E 's/.*uses: *//' | sort | uniq -c
+grep -rhE '^\s*(-\s*)?uses:' .github/workflows | grep -vE 'uses:\s*(\./|actions/|github/)' | sed -E 's/#.*//; s/.*uses: *//; s/ *$//' | sort | uniq -c
+grep -rnE 'github\.event\.(pull_request|issue|comment|review)[a-z_.]*\.(title|body)' .github/workflows
+grep -n 'PR_BODY' .github/workflows/phase-pr-evidence.yml
+```
+
+Output:
+
+```
+workflow files on 2026-12-23: 17
+      1 actions/checkout@v4
+     37 actions/checkout@v7
+      1 actions/configure-pages@v6
+      1 actions/deploy-pages@v5
+      1 actions/download-artifact@v4
+      1 actions/download-artifact@v8
+      7 actions/github-script@v9
+      2 actions/setup-java@v6
+      8 actions/setup-node@v4
+     16 actions/setup-node@v7
+      3 actions/upload-artifact@v4
+     10 actions/upload-artifact@v7
+      1 actions/upload-pages-artifact@v5
+      1 github/codeql-action/analyze@v4
+      1 github/codeql-action/init@v4
+      1 gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e
+      2 gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb
+      4 maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
+     12 pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+.github/workflows/phase-pr-evidence.yml:59:          PR_BODY: ${{ github.event.pull_request.body }}
+59:          PR_BODY: ${{ github.event.pull_request.body }}
+61:          printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-summary.md"
+```
+
+Verdict (2026-12-23): 17 workflow files on that day. Every action from outside GitHub's own `actions` and `github` accounts is pinned to a full commit. GitHub's own actions are referenced by version tag (for example `actions/checkout@v7`), so this is not a claim that every action is pinned. The one match for pull request, issue, comment or review text sets the `PR_BODY` environment variable, which the script quotes (line 61). Only these two points of the list are recorded here.

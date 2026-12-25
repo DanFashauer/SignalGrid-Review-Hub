@@ -74,10 +74,12 @@ export function ConnectorSetup() {
               variant="outline"
               className={`font-mono uppercase border-transparent ${liveSignals ? "bg-signal-nominal" : "bg-signal-unknown"}`}
             >
-              resolved mode: {liveSignals ? "live" : "fixture"}
+              resolved mode: {a ? (liveSignals ? "live" : "fixture") : ctx.isError ? "unknown" : "…"}
             </Badge>
             <p className="text-xs text-muted-foreground mt-2">
-              {liveSignals
+              {!a
+                ? ctx.isError ? "The server context could not be read, so the connector mode is unknown." : "Reading the server context…"
+                : liveSignals
                 ? "Reads are live and READ-ONLY: the connector refuses any non-GET request by construction."
                 : "Fixture mode is a WORKING connector: synthetic devices, real paging, the same code path as live — nothing leaves this process."}
             </p>

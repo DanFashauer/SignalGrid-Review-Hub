@@ -26,6 +26,11 @@ struct SystemsView: View {
 
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
+                        if let message = model.errorMessage {
+                            Text("The last request failed: \(message) What you see here may be incomplete or out of date.")
+                                .font(.caption)
+                                .foregroundStyle(Color.sgStepUp)
+                        }
                         switch segment {
                         case .connectors: connectors
                         case .fleet: fleet

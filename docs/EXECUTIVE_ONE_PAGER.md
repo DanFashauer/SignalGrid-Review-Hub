@@ -1,108 +1,133 @@
 # Executive One-Pager
 
+**The right access for every worker on every shared device, decided at the moment of use, with a record you can replay.**
+
 **Contact:** Dan Fashauer, Founder — hello@signalgrid.app · signalgrid.app
 
-**Status:** rewritten 2026-08-23 to `docs/POSITIONING.md` (ratified 2026-08-22),
-DR-012 (market) and DR-013 (proof doctrine). The previous version predated all
-three and is superseded in every section — it used a retired product label,
-named four deferred signal families as connected capability, targeted buyers
-"regardless of company size", and described the proof as synthetic when live
-open-source proof already existed.
+**Status:** corrected 2026-12-25 to `docs/POSITIONING.md`, DR-069 (buyer) and DR-070
+(one-line description). This edit names the buyer, updates the step-up and proof wording,
+calls the segment size an assumption, removes statements that had no source and adds a
+claim trace. The previous version, dated 2026-08-23, is superseded.
 
-SignalGrid is **an access-decision service** embedded invisibly in the apps your
-staff already use on shared frontline
-devices. Before a sensitive action, the host app asks and gets one answer:
-allow, step_up, restrict, or deny. Your existing systems remain the systems of
-record; SignalGrid reads their evidence read-only and writes to none of them.
+SignalGrid is **an access-decision service** embedded invisibly in the apps your staff
+already use on shared frontline devices. Before a sensitive action, the host app asks and
+gets one answer: allow, step_up, restrict, or deny. Your existing systems remain the
+systems of record. SignalGrid reads their evidence and writes to none of them.
 
-## What it decides on
+## What it decides on at Limited GA
 
-Three signals, all read from one source — your device-management evidence:
+Three signals, all from one source, your device-management evidence:
 
-1. **Device compliance**, read-only from your management plane.
-2. **How current that compliance answer really is.** A stale "compliant" is the
-   unearned affirmative in its purest form, so freshness is a signal in its own
-   right rather than a footnote on the first one.
+1. **Device compliance**, read-only.
+2. **Whether that compliance answer is still current.** A "compliant" record can be out
+   of date.
 3. **Whether the device may act on its own authority right now.**
 
-Anything SignalGrid cannot verify **tightens** the answer instead of waving it
-through. That direction is not a policy choice a customer can invert; it is
-enforced structurally and checked on every build.
-
-Every verdict carries reproducible evidence an operator can audit.
+Missing or stale signals **tighten** the answer, never loosen it. Every verdict carries
+reproducible evidence an operator can audit.
 
 ## Who it is for
 
-Organizations with **limited IT staff or limited resources** — roughly
-75–1,000 employees and 1–10 people in IT — running shared or roaming frontline
-devices across a mixed vendor stack. That segment feels the problem most and
-has the least capacity to build around it. This is deliberately not
-Fortune-500 procurement; the product scales up later, from customers, rather
-than starting there.
+**The buyer is IT and security leadership**: the people who own identity, device
+management and security, up to the CIO and CISO. Hospitals come first.
 
-Also relevant: design partners and pre-seed investors assessing whether a
-deterministic, fully auditable decision layer is a real category.
+We start with organizations that have **limited IT staff or limited resources** and run
+shared frontline devices. Our working assumption is 75–1,000 employees and 1–10 people in
+IT. We have not yet confirmed that size with evidence.
+
+This page is also for design partners and pre-seed investors.
 
 ## The problem
 
-Shared and frontline workflows fail because no single system sees the whole
-picture at the moment that matters. Identity knows who logged in. Device
-management knows posture, at some point in the past. Neither answers the
-question the workflow actually asks: *should this action, on this device, right
-now, proceed?*
+Identity, device management and applications are often owned by different teams, so no
+single administrator can make the whole chain work. A device record can say "compliant"
+without showing how old that answer is. The workflow still needs one answer: *should this
+action, on this device, right now, proceed?*
 
-Today that judgement is stitched together per application, inconsistently, with
-no single verdict and no single audit trail. Every new tool answers with another
-console to check. SignalGrid answers with a decision — one word, with the
-evidence attached — consumable by any host app in any industry that has this
-flow.
+## Step-up
+
+When the answer is step_up, your app runs the prompt with your existing authenticator.
+SignalGrid can verify the passkey result and record it beside the decision. The decision
+itself is never rewritten, and SignalGrid runs no MFA of its own.
+
+## The pilot
+
+30–45 days in shadow mode, read-only, on 25–100 shared endpoints and one workflow.
+SignalGrid computes and records each verdict and blocks nothing. The pilot is free.
 
 ## Proof status
 
-The decision core is deterministic and fixture-backed. It has been proven **live,
-end to end, against real open-source systems** — Fleet (TLS with a real osqueryd
-agent), Keycloak, FreeRADIUS and Wazuh — each driven by a committed proof, run on
-the maintainer's lab hardware (the Mac live-lane, `scripts/run-live-lanes.sh`). In
-CI, the in-process OIDC provider proof runs on every build; the live-server proofs
-refuse to pass without a provisioned server rather than run against nothing, so
-they are lab-verified, not CI-continuous. Microsoft Entra/Intune is implemented
-and wire-hardened as the enterprise connector and is on the roadmap awaiting a
-customer tenant.
+The decision core is deterministic, and its standard proofs run on made-up test data. The
+connections below have also been run against real open-source software. **These live runs
+were in a lab, and they are not continuous.**
 
-The reasoning is deliberate: if the gateway holds against open-source systems
-anyone can stand up and inspect, there is no mechanism by which a commercial
-platform of the same shape would behave differently — and it means no part of
-the proof waits on a purchased licence. Every figure here is machine-checked;
-the repository's gate suite fails the build rather than let a claim drift.
+- **Fleet, with a real osqueryd agent.** Our device-management evidence source
+  so far. The live proof is in the repository.
+- **Keycloak and Wazuh.** Each has a live proof in the repository. Wazuh threat signals
+  are not in Limited GA.
+- **FreeRADIUS.** One recorded check of the data format, not a proof that can be re-run.
+  Network signals are not in Limited GA.
 
-## What is deliberately absent
+The live proofs refuse to pass without a real server. One identity proof, against an
+OpenID Connect provider started inside the test, does run in our automated checks.
 
-Location, badges, custody, network and threat signals are **real and proven in
-the public repository, and are not Limited GA**. They are roadmap, and they are
-described that way everywhere or not at all — a rule enforced by a gate, not by
-good intentions.
+Microsoft Entra/Intune is on the roadmap as the enterprise connector: implemented,
+wire-hardened, and awaiting a customer tenant. It still needs a check against a real
+tenant. Our first ten live checks each found some difference between test data and the
+real system.
+
+## Not in Limited GA
+
+Location, badges, custody, network and threat signals are roadmap. Code and proofs for
+them exist in the public repository, but they do not ship at Limited GA.
 
 ## Boundaries
 
-SignalGrid is not an MDM: it never enrolls, configures, locks or wipes a device,
-and it cannot enforce anything on the device itself — enforcement is your MDM's
-job on a supervised device. It is not an identity provider: it authenticates
-nobody and runs no MFA; when it returns step_up, your app satisfies that with
-your existing authenticator. At Limited GA it conducts no challenge itself and
-operates in shadow mode. It is not an EDR or a SIEM: it detects nothing and
-investigates nothing.
-
-Domain safety — patient lookup, clinical rules, and the like — stays in the host
-application. SignalGrid answers only whether this device, in its current state,
-should proceed.
+- SignalGrid is not an MDM: it never enrolls, configures, locks or wipes a device, and it
+  cannot enforce anything on the device itself. That is your MDM's job on a supervised
+  device.
+- It is not an identity provider: it does not authenticate users or hold identities.
+- It is not an EDR or a SIEM: it detects nothing and investigates nothing.
+- Patient lookup, clinical rules and other domain safety stay in the host application.
 
 ## What is not claimed
 
 No production readiness, compliance certification, regulatory approval, vendor
-partnership, marketplace certification, endorsement, acquisition outcome,
-valuation, or financial promise. For regulated verticals, a human compliance
-review is required and is not something this project substitutes for. Live
-integrations against a customer's own systems require separate sandbox
-validation and the owner's approval.
+partnership, endorsement, acquisition outcome, valuation, or financial promise. Any
+compliance claim would first need a human compliance review. A live connection to a
+customer's own systems needs separate private validation first.
 
 **Limited GA target: 2027-02-04.**
+
+## Claim trace
+
+| Statement on this page | Source |
+| --- | --- |
+| The opening line | [`POSITIONING.md`](POSITIONING.md), "One-line description"; DR-070 in [`DECISION_RECORDS.md`](DECISION_RECORDS.md) |
+| An access-decision service, embedded in your apps, four answers | [`POSITIONING.md`](POSITIONING.md), "The label question" and § 2 |
+| Existing systems stay the systems of record; reads only, writes to none | [`POSITIONING.md`](POSITIONING.md) § 3 and "Claim-to-proof trace"; [`PURPOSE.md`](PURPOSE.md), "Mission" |
+| Three signals from one source | [`POSITIONING.md`](POSITIONING.md) § 1 and § 2; `scripts/launch-profile.mjs`, `signal-kinds` |
+| A "compliant" record can be out of date | `scripts/launch-profile.mjs`, `device-management-health` |
+| Missing or stale signals tighten; evidence an operator can audit | [`POSITIONING.md`](POSITIONING.md) § 2 |
+| The buyer is IT and security leadership, for the CIO and CISO | [`PURPOSE.md`](PURPOSE.md), "Economic buyer"; DR-069 |
+| Hospitals first | [`PURPOSE.md`](PURPOSE.md), "Mission" |
+| Limited IT staff or resources; 75–1,000 employees, 1–10 in IT | DR-012 in [`DECISION_RECORDS.md`](DECISION_RECORDS.md), as the target |
+| The size is an assumption, not confirmed | [`ICP_EVIDENCE.md`](company/ICP_EVIDENCE.md), "What is NOT established" |
+| Design partners and pre-seed investors | `docs/pitch-deck.html`, first slide |
+| Different teams own the systems; no single administrator | [`PURPOSE.md`](PURPOSE.md) § 2 |
+| Your app runs the prompt; SignalGrid can verify the passkey result and records it; the decision is never rewritten; no MFA | [`POSITIONING.md`](POSITIONING.md) § 3; `scripts/launch-profile.mjs`, the two `/v1/decisions/{id}/step-up` routes |
+| Pilot length, shadow mode, size, read-only, free | [`PILOT_PACKAGE.md`](PILOT_PACKAGE.md), "What you get" and "What it costs you" |
+| Deterministic core, proofs on test data | [`WHAT_SIGNALGRID_DOES_TODAY.md`](WHAT_SIGNALGRID_DOES_TODAY.md), "What is deterministic and fixture-backed" |
+| Fleet run live with a real osqueryd agent | DR-012; `scripts/src/live-fleet-proof.ts` |
+| Keycloak run live | [`KEYCLOAK_LIVE_INTEGRATION.md`](KEYCLOAK_LIVE_INTEGRATION.md); `scripts/src/live-keycloak-proof.ts` |
+| Wazuh run live | `scripts/src/live-edr-proof.ts` |
+| FreeRADIUS checked once | [`RADIUS_NAC_LIVE_SHAPE_CHECK.md`](RADIUS_NAC_LIVE_SHAPE_CHECK.md), "Status" |
+| Lab runs, not continuous; no pass without a server | `scripts/run-live-lanes.sh`; [`FALSE_CLAIMS.json`](agent/FALSE_CLAIMS.json), `live-vendor-proofs-run-in-ci` |
+| The identity proof in the automated checks | `scripts/src/live-idp-proof.ts`; `.github/workflows/review-hub-ci.yml`, "Live IdP proof" |
+| Microsoft Entra/Intune status | [`POSITIONING.md`](POSITIONING.md) § 2; DR-012 |
+| One check against a real tenant still owed; ten live checks, ten differences | DR-013 in [`DECISION_RECORDS.md`](DECISION_RECORDS.md) |
+| Location, badges, custody, network and threat are not in Limited GA | [`POSITIONING.md`](POSITIONING.md), "Status"; `scripts/launch-profile.mjs`, `deferred` lists |
+| Every line under "Boundaries" | [`POSITIONING.md`](POSITIONING.md) § 3 |
+| What is not claimed; private validation first | [`PUBLIC_MESSAGING_GUARDRAILS.md`](PUBLIC_MESSAGING_GUARDRAILS.md) |
+| A compliance claim needs a human review first | [`SECURITY_REVIEW_PACKAGE.md`](SECURITY_REVIEW_PACKAGE.md), "Compliance is not claimed" |
+| Limited GA target date | `scripts/launch-profile.mjs`, `TARGET` |

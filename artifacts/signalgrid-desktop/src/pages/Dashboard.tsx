@@ -142,6 +142,7 @@ export default function DashboardPage() {
         <div className="bg-card border border-border rounded p-4">
           <div className="text-xs font-mono text-muted-foreground mb-3 uppercase tracking-wider">Recent decisions (fixture)</div>
           <div className="space-y-1.5">
+            {decisionsError && <div className="text-xs font-mono text-status-restrict">Decisions could not be refreshed; any shown may be out of date.</div>}
             {decisions?.decisions.slice(0, 8).map(d => (
               <div key={d.id} className="flex items-center gap-3 px-2 py-1.5 rounded hover:bg-muted/30 transition-colors decision-row">
                 <span className={`text-xs font-mono font-semibold w-14 shrink-0 ${outcomeTone(d.outcome)}`}>{d.outcome.toUpperCase()}</span>
@@ -156,6 +157,7 @@ export default function DashboardPage() {
         <div className="bg-card border border-border rounded p-4">
           <div className="text-xs font-mono text-muted-foreground mb-3 uppercase tracking-wider">Signal Feed</div>
           <div className="space-y-1.5">
+            {signalsError && <div className="text-xs font-mono text-status-restrict">Signals could not be refreshed; any shown may be out of date.</div>}
             {signals?.signals.slice(0, 8).map(s => (
               <div key={s.id} className="flex items-center gap-3 px-2 py-1.5 rounded hover:bg-muted/30 transition-colors">
                 <span className={`text-xs font-mono font-semibold w-16 shrink-0 ${

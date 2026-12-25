@@ -136,6 +136,9 @@ export default function HandoffPage() {
       <div>
         <div className="text-xs font-mono text-muted-foreground uppercase tracking-wider mb-2">Recent decisions (fixture)</div>
         <div className="space-y-1.5">
+          {recentDecisionsError && (
+            <div className="text-xs font-mono text-status-restrict">Recent decisions could not be refreshed; any shown may be out of date.</div>
+          )}
           {recentDecisions?.decisions.slice(0, 4).map(d => (
             <div key={d.id} className="flex items-center gap-3 px-3 py-2 bg-card border border-border rounded text-xs font-mono">
               <span className={`font-semibold w-14 ${outcomeTone(d.outcome)}`}>{d.outcome.toUpperCase()}</span>

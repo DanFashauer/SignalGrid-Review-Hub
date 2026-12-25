@@ -69,6 +69,7 @@ export default function Signals() {
                     <SignalBadge type={s.signalType} />
                     <div className="flex items-center gap-3">
                       <span className="text-xs font-mono text-muted-foreground">{formatTimeAgo(s.receivedAt)}</span>
+                      <span className="text-xs font-medium capitalize text-muted-foreground">{s.status}</span>
                       <StatusDot status={s.status} />
                     </div>
                   </div>

@@ -62,19 +62,22 @@ Recorded so the split happens for a reason, not a mood:
 
 ## The watch fabric — which agent checks what, and when
 
-This table is the answer to "are the bots synced and always validating":
+This table is the answer to "are the bots synced and always validating". Every
+result below was read on the date in the heading; nothing is carried over from an
+earlier reading. "Not checked" means exactly that. Workflow results are the runs
+GitHub Actions lists for each workflow on `SignalGrid_Alpha`.
 
-| Watcher | Cadence | Scope | Verified green as of 2026-08-18 |
+| Watcher | Cadence | Scope | What was read, as of 2026-12-25 |
 | --- | --- | --- | --- |
-| Per-push CI (the job count is printed by `node scripts/check-preflight-ci-parity.mjs`, never typed here) | every push/PR | full gate suite, both prod stacks, CodeQL, secret scan, SBOM | ✅ every merged head |
-| Scheduled Verification | daily 07:17 UTC | full preflight (`node scripts/preflight.mjs`) + breadth lane on the default branch; opens a tracking issue on regression | ✅ ran this morning |
-| Mac lane (full suite) | weekly Mon 06:00 UTC | the macOS CI mirror of the harness | ✅ ran 2026-08-17 |
-| CodeQL + supply-chain | weekly Mon 07:17 UTC | static analysis + SBOM/secret sweep | ✅ |
-| Dependabot | weekly, grouped | dependency currency (queue cleared 2026-08-18, nine for nine) | ✅ |
-| Codex review bot | — (retired) | independent automated review (three real findings on the vite bump alone, Jun–Jul 2026) | ⛔ retired — as of 2026-08-18 this cell read `✅ active`; on 2026-09-06 `git ls-remote --heads origin \| grep -c codex` → 0 and `docs/BRANCH_HYGIENE.md` names `codex/*` as the earlier lane. The review control now is the in-repo reviewer role run before every push (`docs/agent/ORG.md`, `.claude/skills/signalgrid-reviewer/SKILL.md`). |
-| Cloud agent session | hourly self check-in + PR webhooks | drive-to-green on watched PRs, lane inbox, sim-request loop | ✅ this session |
-| Owner's Mac lane | when awake | `sim:run-requests`, live evidence mint, lane mail | last active 2026-08-18 (baseline + bash fix) |
-| `scan:estate` | on demand (needs /workspace clones, or origin-verified siblings beside the main checkout) | cited paths across all seven repositories | ✅ 7/7 scanned 2026-08-18 |
+| Per-push CI (the job count is printed by `node scripts/check-preflight-ci-parity.mjs`, never typed here) | every push/PR | full gate suite, both prod stacks, CodeQL, secret scan, SBOM | ✅ `SignalGrid CI`, `CodeQL` and `Supply Chain` all succeeded on the push of `d16134db5`; `SignalGrid CI` on the newer `044ef5ca9` was still running |
+| Scheduled Verification | daily 07:17 UTC (GitHub started the last three runs near 14:50 UTC) | full preflight (`node scripts/preflight.mjs`) + breadth lane on the default branch; opens a tracking issue on regression | ✅ succeeded on 2026-12-25, 12-24 and 12-23; the 12-22 and 12-21 runs were cancelled |
+| Mac lane (full suite) | weekly Mon 06:00 UTC | the macOS CI mirror of the harness | ⛔ not running weekly: the last run succeeded on 2026-11-23, and no run is listed after it |
+| CodeQL + supply-chain | weekly Mon 07:17 UTC | static analysis + SBOM/secret sweep | ⛔ split: CodeQL succeeded on 2026-12-21; Supply Chain failed that day in its secret-scan job (`gitleaks`), and its three scheduled runs before that also failed. The same job succeeded on the push of `d16134db5`; the cause of the scheduled failures was not checked |
+| Dependabot | monthly, grouped (`.github/dependabot.yml`) | dependency currency | last update run succeeded on 2026-11-27; 2 of its pull requests are open |
+| Codex review bot | when a pull request opens or changes | independent automated review | ⛔ active, but out of allowance: on 2026-12-25 it answered a new pull request with a usage-limit notice instead of a review; its last inline review comment is dated 2026-12-24. (This row said "retired" from 2026-09-06.) The in-repo reviewer role (`docs/agent/ORG.md`, `.claude/skills/signalgrid-reviewer/SKILL.md`) does not depend on it |
+| Cloud agent session | hourly builder routines + PR webhooks | drive-to-green on watched PRs, lane inbox, sim-request loop | builders ✅: this table was updated by one, and another opened a pull request the same day; watched PRs and lane inbox not checked |
+| Owner's Mac lane | when awake | `sim:run-requests`, live evidence mint, lane mail | ✅ last tick recorded 2026-12-25 15:54 UTC (`artifacts/agent-heartbeats/mac-lane-tick.json`); live evidence minted 2026-12-24 (`artifacts/live-evidence/mac-run.json`); 1 simulation request pending |
+| `scan:estate` | on demand (needs /workspace clones, or origin-verified siblings beside the main checkout) | cited paths across all seven repositories | not checked for six of the seven: this checkout reached only this repository (1/7 scanned, 0 broken citations) |
 
 Two known holes, stated rather than smoothed: the estate scan is on-demand
 (not CI — CI has one checkout), and the Mac lane is a human-cadence watcher by

@@ -113,7 +113,10 @@ explicit word, a genuine source review and every DR-037 condition.
 
 ---
 
-## Waiting on you as of 2026-08-17 (phone-sized, newest first)
+## History: what was waiting on 2026-08-17 (not the current list)
+
+The current list is the `owner-actions` block of GitLab issue #167, and only
+there. This section is kept as a record; its items are not requests today.
 
 1. ~~Merge PR #206~~ **DONE 2026-08-18** — merged as `5301efa` with all 13
    checks green; the day's work (Fleet live end-to-end, the collector, the
@@ -190,7 +193,7 @@ Four items moved to the team under the delegated authority now recorded in
   also closed a gap it found on the way: cited *paths* were gated but cited
   *commands* were not, so a renamed script could silently falsify the document
   a security assessor reads — `scripts/check-cited-commands.mjs` now gates all
-  130 of them (as written; 164 as of 2026-09-06 — `node scripts/check-cited-commands.mjs`
+  130 of them (as written; 203 as of 2026-12-25 — `node scripts/check-cited-commands.mjs`
   prints the current count).
 
 Two of the four standing decisions — the **graph-default flip** and

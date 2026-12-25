@@ -126,6 +126,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
                   <Link
                     key={path}
                     href={path}
+                    aria-current={active ? "page" : undefined}
                     className={`flex items-center gap-3 px-2 py-2 rounded text-sm transition-colors ${
                       active
                         ? "bg-primary/10 text-primary font-medium"

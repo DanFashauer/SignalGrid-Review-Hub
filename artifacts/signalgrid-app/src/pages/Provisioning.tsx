@@ -30,7 +30,9 @@ export function Provisioning() {
   const plan = data?.plan;
   const errors = (data?.issues ?? []).filter((i) => i.severity === "error");
   const warnings = (data?.issues ?? []).filter((i) => i.severity === "warning");
-  const devices = data?.devices ?? [];
+  // Keep the last device list: it arrives with each device's own answer, so it is absent while the next one loads or fails.
+  const [devices, setDevices] = React.useState<ProvisioningResp["devices"]>([]);
+  React.useEffect(() => { if (data?.devices) setDevices(data.devices); }, [data]);
 
   return (
     <div className="p-8 max-w-5xl mx-auto space-y-8">

@@ -94,14 +94,6 @@ const GRID_NAV: NavEntry[] = [
   { href: "/facility-graph", label: "Facility graph", icon: Network, match: "/facility-graph" },
 ];
 
-// One current entry across all three lists: of those that match, the longest
-// href, so /policies/new marks "New policy" and not also "Policies".
-function currentHref(location: string): string | undefined {
-  return [...LAUNCH_NAV, ...PREVIEW_NAV, ...GRID_NAV]
-    .filter((e) => (e.match ? location.startsWith(e.match) : location === e.href))
-    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
-}
-
 function NavSection({ entries, location }: { entries: NavEntry[]; location: string }) {
   const current = currentHref(location);
   return (
@@ -168,4 +160,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       </div>
     </SidebarProvider>
   );
+}
+
+// One current entry across all three lists: of those that match, the longest
+// href, so /policies/new marks "New policy" and not also "Policies".
+function currentHref(location: string): string | undefined {
+  return [...LAUNCH_NAV, ...PREVIEW_NAV, ...GRID_NAV]
+    .filter((e) => (e.match ? location.startsWith(e.match) : location === e.href))
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 }

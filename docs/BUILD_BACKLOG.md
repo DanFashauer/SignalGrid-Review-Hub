@@ -92,7 +92,11 @@ lone repairs into unreachable code).
       an iPad sends for `device.operating-system.family`: Apple publishes no rangelist, the
       pinned example shows `"iOS"`, and a device sending `"iPadOS"` reads platform unknown
       and raises. Verify against a real enrolled iPad (or KMFDDM on NanoMDM,
-      `docs/ZERO_COST_LIVE_TEST_MATRIX.md`) before mapping anything. (3) Owner sign-off on
+      `docs/ZERO_COST_LIVE_TEST_MATRIX.md`) before mapping anything. **Sourced 2026-12-19
+      (GitLab #501), still open:** no captured iPad report found; Apple's schema says "such as
+      macOS or iOS", Apple's deployment guide prose names iPadOS, and a Jamf API example
+      uses `'iPadOS'`. Recommendation: keep `unknown` until a live capture, see
+      [DDM iPad OS-family sourcing](research/DDM_IPAD_OS_FAMILY_SOURCING.md). (3) Owner sign-off on
       reading an absent `mdm.is-return-to-service` on iOS/visionOS 15–26 as `not_applicable`
       (Apple introduced the item in 27.0); if granted, bound it to a whole OS major at or
       above Apple's `device.operating-system.version` floor, never just `< 27`. Source: the

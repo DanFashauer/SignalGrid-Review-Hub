@@ -1,4 +1,4 @@
 {
-  "firedAt": "2026-12-25T18:37:35.223Z",
+  "firedAt": "2026-12-25T21:21:30.332Z",
   "result": "quiet; objective: escalate; refused:repair-objective-b24160bae7b5791edeac16ae114208da854612d98558c7bf61ed6b3df83a9279 x4; refused:repair-objective-bfac87c684e9406f3351b8581f86e4a27e65fecaca45e73dd5dd3d55c4fdc967 x4; refused:repair-objective-ef4eb88bcfdcffd6489b3e6b77dafcb51cc2e72c6fe1106d6fc99816d5c35116 x4; raised-hands=9 overdue=4 publication=current hostlock=free; host=ok"
 }

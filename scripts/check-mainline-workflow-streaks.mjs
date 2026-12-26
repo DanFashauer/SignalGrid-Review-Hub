@@ -7,6 +7,8 @@
 // conclusion. This reads the last N completed runs of every non-gating workflow that runs
 // on the default branch with nobody watching (push or schedule) and names any whose last K
 // judged runs are all red.
+// A disabled workflow is reported from its current API state. Earlier successes
+// cannot establish that a disabled workflow is still providing coverage.
 //
 // NEVER FATAL ON A STREAK, BY DESIGN, ON DAY ONE: a red streak is printed with its length,
 // when it started inside the window, and the run URL, and the exit is 0. Its own errors ARE
@@ -37,6 +39,7 @@ import { apiWith } from "./check-ci-liveness.mjs";
 import { runGitLabCiObserver } from "./lib/gitlab-ci-observers.mjs";
 import { usesGitHubCi } from "./lib/clock-gate-scope.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
+import { classifyStep } from "./lib/preflight-verdict.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BRANCH = "SignalGrid_Alpha";
@@ -200,7 +203,12 @@ export async function scan(fetchImpl, slug, apiOpts = {}) {
       console.log(`${path}: not yet listed by the Actions API (new on this branch?) — not read`);
       continue;
     }
-    const runsPath = `/repos/${slug}/actions/workflows/${byPath.get(path).id}/runs?branch=${BRANCH}&status=completed&per_page=${N}`;
+    const workflow = byPath.get(path);
+    if (/^disabled_[a-z_]+$/.test(workflow.state)) {
+      rows.push({ red: false, disabled: true, line: `  DISABLED ${label}: ${workflow.state}` });
+      continue;
+    }
+    const runsPath = `/repos/${slug}/actions/workflows/${workflow.id}/runs?branch=${BRANCH}&status=completed&per_page=${N}`;
     const body = await get(runsPath);
     if (!Array.isArray(body?.workflow_runs)) throw new Error(`GET ${runsPath}: no workflow_runs array`);
     rows.push(rowFor(label, body.workflow_runs));
@@ -208,14 +216,26 @@ export async function scan(fetchImpl, slug, apiOpts = {}) {
   return rows;
 }
 
-function print(rows) {
-  for (const r of rows) console.log(r.line);
+// One summary line carries both counts: preflight's classifyStep keeps only the first line its
+// `surface` matches, so a count printed on a second line would be dropped there.
+function print(rows, log = console.log) {
+  for (const r of rows) log(r.line);
+  const disabled = rows.filter((r) => r.disabled).length;
   const red = rows.filter((r) => r.red).length;
-  console.log(
-    red === 0
+  const off = disabled > 0 ? ` and ${disabled} disabled mainline workflow(s)` : "";
+  log(
+    red === 0 && disabled === 0
       ? "\nno red streak"
-      : `\n${red} red streak(s) of ${K}+ on ${BRANCH} — REPORTED, not fatal (day one, by design). Read the run and fix the workflow or the setting behind it.`,
+      : `\n${red} red streak(s) of ${K}+${off} on ${BRANCH} — REPORTED, not fatal (day one, by design). Read the run and fix the workflow or the setting behind it.`,
   );
+}
+
+/** The `surface` pattern of this check's live step, read from preflight's own source. */
+function streakStepSurface(source) {
+  const step = source.split('cmd: ["node", "scripts/check-mainline-workflow-streaks.mjs"],')[1] ?? "";
+  const pattern = step.slice(0, step.indexOf("\n  },")).match(/^\s*surface: \/(.+)\/,$/m);
+  if (!pattern) throw new Error("scripts/preflight.mjs: no surface pattern on the mainline workflow streak step");
+  return new RegExp(pattern[1]);
 }
 
 function fixtureRows(path) {
@@ -304,7 +324,7 @@ async function selfTest() {
 
   // scan() over a fake API: one red workflow, a missing workflow, an HTTP error.
   const res = (status, body) => ({ ok: status < 400, status, statusText: String(status), headers: new Map(), json: async () => body, text: async () => "" });
-  const listing = (paths) => ({ workflows: paths.map((path, id) => ({ id: id + 1, path })) });
+  const listing = (paths) => ({ workflows: paths.map((path, id) => ({ id: id + 1, path, state: "active" })) });
   const allPaths = [...WATCHED.keys()];
   const green = { workflow_runs: [{ id: 1, conclusion: "success", created_at: "2026-09-26T00:00:00Z", html_url: "u" }] };
   const calledRunsUrls = [];
@@ -322,6 +342,40 @@ async function selfTest() {
     "scan: every runs request reads completed runs, N per page",
     calledRunsUrls.length > 0 && calledRunsUrls.every((u) => u.includes("status=completed") && u.includes(`per_page=${N}`)),
   );
+  const disabledList = listing(allPaths);
+  const macWorkflow = disabledList.workflows.find((w) => w.path.endsWith("/mac-runner-auto.yml"));
+  macWorkflow.state = "disabled_manually";
+  calledRunsUrls.length = 0;
+  const rowsWithDisabled = await scan(fake({ list: disabledList }), "o/r", opts);
+  const macRow = rowsWithDisabled.find((r) => r.line.includes("Mac runner (automatic)"));
+  t("scan: disabled Mac workflow supersedes its historical success", macRow?.disabled === true &&
+    macRow.red === false && macRow.line.includes("disabled_manually") &&
+    !calledRunsUrls.some((url) => new URL(url).pathname.includes(`/workflows/${macWorkflow.id}/`)));
+  const reported = [];
+  print(rowsWithDisabled, (line) => reported.push(line));
+  t("scan: disabled workflows reach the report-only summary", reported.some((line) =>
+    line.includes(`1 disabled mainline workflow(s) on ${BRANCH} — REPORTED`)));
+  // Preflight keeps one line per step, so the summary has to survive its real classifier with
+  // the real `surface` of this step: a second summary line is a finding nobody reads.
+  const surface = streakStepSurface(readFileSync(join(repo, "scripts/preflight.mjs"), "utf8"));
+  const kept = (rs) => {
+    const out = [];
+    print(rs, (line) => out.push(line));
+    return classifyStep({ status: 0, combined: out.join("\n"), selfSkipsWithout: "GITHUB_TOKEN", envSet: true, surface });
+  };
+  const redRow = { red: true, line: "  RED one" };
+  const offRow = { red: false, disabled: true, line: "  DISABLED two: disabled_manually" };
+  const okRow = { red: false, line: "  ok three" };
+  const both = kept([redRow, redRow, offRow, okRow]);
+  t("preflight keeps both counts when a red streak and a disabled workflow coexist",
+    both.verdict === "reported" && /\b2 red streak\(s\)/.test(both.line) && /\b1 disabled mainline workflow\(s\)/.test(both.line));
+  const onlyOff = kept([offRow, okRow]);
+  t("preflight reports a disabled workflow when nothing is red",
+    onlyOff.verdict === "reported" && /\b0 red streak\(s\)/.test(onlyOff.line) && /\b1 disabled mainline workflow\(s\)/.test(onlyOff.line));
+  const onlyRed = kept([redRow, okRow]);
+  t("preflight reports a red streak alone, without a disabled count",
+    onlyRed.verdict === "reported" && /\b1 red streak\(s\)/.test(onlyRed.line) && !/disabled/.test(onlyRed.line));
+  t("preflight reads neither finding as ok", kept([okRow]).verdict === "ok");
   const threw = async (f, needle) => { try { await f(); return false; } catch (e) { return String(e.message).includes(needle); } };
   t(
     "scan: the dynamic Pages path missing from the listing still fails, named",

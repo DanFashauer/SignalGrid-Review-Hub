@@ -43,6 +43,7 @@ export function GridConfig() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
+          {data && q.isError && <p role="alert" className="text-xs text-amber-400">Refresh failed — showing the last read, which may be stale.</p>}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <Metric label="Signals" value={data ? String(data.summary.signals) : "-"} />
             <Metric label="Workflows" value={data ? String(data.summary.workflows) : "-"} />

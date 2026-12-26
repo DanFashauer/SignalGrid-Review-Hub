@@ -82,7 +82,7 @@ When someone last signed on to a floor terminal, could you say how old its "comp
 | No deletion path yet | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What we will never do during the pilot" |
 | Fleet cannot be read for a prospect today | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), the only estate source is Microsoft Graph |
 | The Fleet runs were in a lab | [`FLEET_LIVE_INTEGRATION.md`](../FLEET_LIVE_INTEGRATION.md) |
-| Intune wording | [`POSITIONING.md`](../POSITIONING.md) § 2 |
+| Fleet and Intune wording | [`POSITIONING.md`](../POSITIONING.md) § 2 |
 | Not an MDM, not a sign-in product, no other source systems such as production systems, safety rules stay in your apps | [`POSITIONING.md`](../POSITIONING.md) § 3 |
 | No certification | [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md), "Compliance is not claimed" |
 | No customers | [`ROLE_ACTIVATION_MATRIX.md`](ROLE_ACTIVATION_MATRIX.md), customer success rows |

@@ -39,6 +39,8 @@ export function PolicyList() {
               <TableRow><TableCell colSpan={4} className="h-32 text-center text-muted-foreground">Loading...</TableCell></TableRow>
             ) : error ? (
               <TableRow><TableCell colSpan={4} className="h-32 text-center text-muted-foreground font-mono text-sm">{String(error instanceof Error ? error.message : error)}</TableCell></TableRow>
+            ) : policies?.length === 0 ? (
+              <TableRow><TableCell colSpan={4} className="h-32 text-center text-muted-foreground font-mono">No policies found.</TableCell></TableRow>
             ) : (
               (policies ?? []).map((p) => (
                 <TableRow key={p.id} className="cursor-pointer hover:bg-muted/50 border-border" onClick={() => setLocation(`/policies/${p.id}`)}>

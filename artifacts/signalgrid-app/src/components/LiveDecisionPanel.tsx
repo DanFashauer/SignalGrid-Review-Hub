@@ -29,6 +29,7 @@ export function LiveDecisionPanel() {
   const [error, setError] = useState<string | null>(null);
 
   async function run(idx: number) {
+    if (loading) return;
     setActiveIdx(idx);
     setLoading(true);
     setError(null);

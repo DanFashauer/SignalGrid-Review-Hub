@@ -47,3 +47,7 @@ test("the panel says the verdict is live and the people and devices are syntheti
   assert.doesNotMatch(text, /not fixtures/i);
   assert.match(text, /verdict is computed live by the \/v1 core\. The people and devices are synthetic\./);
 });
+
+test("a click while an evaluation runs is ignored before the selection moves", () => {
+  assert.match(source, /async function run\(idx: number\) \{\s*if \(loading\) return;\s*setActiveIdx\(idx\);/);
+});

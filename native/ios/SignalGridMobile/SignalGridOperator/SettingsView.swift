@@ -80,6 +80,17 @@ struct SettingsView: View {
                         Text("The bearer token is stored in the iOS Keychain. It is never printed in the UI or logs by this app.")
                             .font(.caption)
                             .foregroundStyle(Color.sgMuted)
+                        if !model.isLive {
+                            KeyValueRow(key: "Saved address", value: model.baseURLText)
+                            Button("Reconnect with the stored credential") {
+                                connecting = true
+                                Task {
+                                    _ = await model.reconnectSavedLiveMode()
+                                    connecting = false
+                                }
+                            }
+                            .disabled(connecting)
+                        }
                         Button("Forget live credential", role: .destructive) {
                             Task { await model.forgetLiveCredentials() }
                         }

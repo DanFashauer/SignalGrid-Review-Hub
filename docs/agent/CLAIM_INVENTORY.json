@@ -7426,7 +7426,8 @@
    "kind": "capability",
    "classification": "launch",
    "evidence": "True of the computation. Partial over-reach on \"not fixtures\": the INPUTS are five seeded fixture identity/device pairs (:15-19) and, at the default demo tier, the evidence behind them is fixture-sourced too (Status.tsx :56 renders \"fixtures — no live vendor call possible here\"). The sentence disclaims fixtures without qualifying which half.",
-   "action": "rewrite"
+   "action": "rewrite",
+   "resolution": "RESOLVED by GitLab #943: the sentence now says the verdict is computed live by the /v1 core and the people and devices are synthetic, and livePresets.test.ts fails if \"not fixtures\" returns."
   },
   {
    "file": "artifacts/signalgrid-app/src/components/LiveDecisionPanel.tsx",

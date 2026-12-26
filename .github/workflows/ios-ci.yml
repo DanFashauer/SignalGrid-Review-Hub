@@ -17,6 +17,11 @@
 #   lint-and-security
 #
 # Two of these three are new. The iPhone path is the one that already existed.
+#
+# INTEL, NOT macos-latest (2026-12-26). Hosted ARM64 Macs kept dropping these jobs ("not
+# acquired by Runner of type hosted"): 9 of the last 12 runs needed 2 to 10 tries. Same macOS
+# and Xcode, x86_64 simulators; mac-runner-auto.yml made the same move for the same error.
+# Physical ARM64 evidence is the Mac lane's, not this workflow's.
 
 name: Apple CI (iOS / iPadOS / macOS)
 
@@ -49,7 +54,7 @@ concurrency:
 jobs:
   build-and-test:
     name: EnterpriseShell (${{ matrix.family }} simulator)
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 45
     strategy:
       # Both device families run even if one fails, so a green iPhone never hides
@@ -128,7 +133,7 @@ jobs:
 
   macos-native:
     name: macOS native (SwiftPM, no simulator)
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -162,7 +167,7 @@ jobs:
 
   signalgrid-mobile:
     name: SignalGridMobile (Operator + Wardlink)
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - name: Checkout repository
@@ -202,7 +207,7 @@ jobs:
 
   lint-and-security:
     name: Lint & Security
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - name: Checkout

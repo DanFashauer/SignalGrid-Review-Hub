@@ -31,7 +31,8 @@ Set the start date only after the source is confirmed.
 | Item | Name or date |
 | --- | --- |
 | A read-only service account on the device-management source | `________` |
-| Who can approve that account | `________` |
+| With Microsoft as the source: read access for that account to your directory's users and risky users | `________` |
+| Who can approve that account and what it can read | `________` |
 | Who attends the mid-point check-in | `________` |
 | Who attends the results readout | `________` |
 
@@ -54,7 +55,9 @@ Where the answer is "No", the results report leaves that line blank instead of e
 
 - It does not write to any of your systems.
 - It does not block anyone or enforce anything on a device. Enforcement stays your MDM's job.
-- It does not read clinical, financial or personal records.
+- It does not read clinical, financial or HR records. With Microsoft as the source, it does read data about people:
+  your managed devices (each device's whole record, including its user), your directory's users (ID, sign-in name,
+  and whether the account is enabled), and the users Microsoft has flagged as risky (ID, risk level and risk state).
 - It comes with no SLA and no on-call support.
 - It is not covered by any certification. We hold no SOC 2, ISO 27001, HIPAA or FedRAMP attestation. If you work in
   a regulated field, your own compliance review comes first.
@@ -102,6 +105,9 @@ reason in section 5.
    whether to keep them in the offer.
 6. **The older skeleton.** [`PILOT_SCOPE_SKELETON.md`](../PILOT_SCOPE_SKELETON.md) contradicts the current offer. Do not
    use it with a prospect. Once you approve this sheet, a separate ticket corrects or retires it.
+7. **Personal data.** `PILOT_PACKAGE.md` and [`PILOT_CLINIC_ONE_PAGER.md`](PILOT_CLINIC_ONE_PAGER.md) still say "no
+   personal record access". With Microsoft as the source that is not true, so section 4 says what is read. Correct both
+   pages before a prospect sees them beside this one.
 
 ## 8. Claim trace
 
@@ -112,9 +118,11 @@ reason in section 5.
 | 1 | The pilot is free | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What it costs you", Money |
 | 1 | One workflow, 25 to 100 shared endpoints, 30 to 45 days, one source, place agreed at scoping | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "How organizations run it", the pilot shape |
 | 2 | Read-only service account, mid-point check-in, results readout | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What it costs you" |
+| 2 | With Microsoft as the source, the account also needs read access to directory users and risky users | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `permissionScope`; [`MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md`](../connectors/MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md) "Scopes to grant" |
 | 3 | The six questions, word for word | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What you get" |
 | 3 | Which questions can be measured today, and that 2 and 6 stay blank in the report | [`PILOT_RESULTS_REPORT_TEMPLATE.md`](PILOT_RESULTS_REPORT_TEMPLATE.md) § 3 |
-| 4 | No writes, no enforcement, no clinical, financial or personal record access | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
+| 4 | No writes, no enforcement, no clinical or financial record access | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
+| 4 | No HR record access; with Microsoft as the source, it reads managed devices, directory users and risky users, and no other list | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `listManagedDevices`, `listUsers` and `listRiskyUsers`; [`MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md`](../connectors/MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md) "What the connector reads" |
 | 4 | No SLA | [`SECURITY_QUESTIONNAIRE_PACK.md`](../SECURITY_QUESTIONNAIRE_PACK.md), row "Hosted service / SLA?" |
 | 4 | No on-call support | [`PILOT_SCOPE_SKELETON.md`](../PILOT_SCOPE_SKELETON.md) "What the pilot is not", first point |
 | 4 | No certification held; a regulated customer's own review comes first | [`SECURITY_QUESTIONNAIRE_PACK.md`](../SECURITY_QUESTIONNAIRE_PACK.md), row "SOC 2 / ISO 27001 / HIPAA / FedRAMP?" |
@@ -128,4 +136,5 @@ reason in section 5.
 | 7 | The fee and length are an open owner decision | [`BUILD_BACKLOG.md`](../BUILD_BACKLOG.md), row "the fee and length of a first design-partner pilot" |
 | 7 | The served API's only live source is Microsoft Graph | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `EstateRead` |
 | 7 | The Graph connector awaits a customer tenant | [`POSITIONING.md`](../POSITIONING.md) § 2 |
+| 7 | Two other pages say "no personal record access" | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot"; [`PILOT_CLINIC_ONE_PAGER.md`](PILOT_CLINIC_ONE_PAGER.md), "Does it read patient records?" |
 | 7 | A decision is made when an app asks for one | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `POST /v1/decisions/evaluate`; [`POSITIONING.md`](../POSITIONING.md) § 2 |

@@ -44,14 +44,17 @@ export function Audit() {
       {/* The banner does not disappear on a failed read: an absent qualifier over an
           empty table is indistinguishable from a page that has not loaded yet, and
           an unread chain is UNVERIFIED, which is a state worth a banner of its own. */}
-      {error && !data && (
+      {error && (
         <div className="border border-destructive bg-destructive/10 rounded p-4 font-mono text-sm flex items-center gap-3">
           <Badge variant="outline" className="font-mono uppercase border-transparent bg-status-deny">chain unverified</Badge>
-          <span className="text-muted-foreground">audit read failed — no digest was recomputed on this request</span>
+          <span className="text-muted-foreground">
+            audit read failed — no digest was recomputed on this request
+            {data && chainBreak(data.chain) ? ` — last read found a break at ${chainBreak(data.chain)}` : ""}
+          </span>
         </div>
       )}
 
-      {data && (
+      {data && !error && (
         <div
           className={`border rounded p-4 font-mono text-sm flex items-center gap-3 ${
             data.chain.valid && !data.chain.partial ? "border-border bg-card/50" : "border-destructive bg-destructive/10"

@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { main } from '../ticket-status.mjs';
 import { currentBlock, looksLikeKey, MARKER, parseBlock, pickUp, renderBlock, RETIRED, ticketStatus } from './ticket-status.mjs';
 
@@ -279,4 +284,12 @@ test('the command refuses wrong use, a missing board and every incomplete answer
   const lost = await run(take, fakeGitHub({ 'POST /issues/N/comments': () => null }));
   assert.equal(lost.exit, 1);
   assert.match(lost.out, /may have happened/);
+});
+
+test('started through a symlink, the command still runs', () => {
+  const link = join(mkdtempSync(join(tmpdir(), 'ticket-status-')), 'linked.mjs');
+  symlinkSync(fileURLToPath(new URL('../ticket-status.mjs', import.meta.url)), link);
+  const { status, stdout } = spawnSync(process.execPath, [link], { encoding: 'utf8' });
+  assert.equal(status, 1);
+  assert.match(stdout, /show\|take\|report/);
 });

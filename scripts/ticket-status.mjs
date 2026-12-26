@@ -15,8 +15,8 @@
  * GitHub is reached through `gh api`, which keeps its own sign-in; no key passes through here.
  */
 import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { isMainModule } from './lib/is-main.mjs';
 import { pickUp, renderBlock, ticketStatus, TicketStatusError } from './lib/ticket-status.mjs';
 
 const MAX_PAGES = 20;
@@ -126,4 +126,4 @@ export async function main(argv, { env = process.env, gh, print = console.log } 
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main(process.argv.slice(2));
+if (isMainModule(process.argv[1], import.meta.url)) process.exitCode = await main(process.argv.slice(2));

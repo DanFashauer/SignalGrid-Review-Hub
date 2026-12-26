@@ -140,12 +140,13 @@ interface Recorded {
   verified?: boolean;
   createdAt?: string;
   snapshot?: Record<string, unknown>;
+  row?: Record<string, unknown>;
 }
 
-async function escapesOf(recorded: Recorded[], options: { total?: number; limited?: boolean } = {}) {
+async function escapesOf(recorded: Recorded[], options: { total?: number; limited?: boolean; metrics?: unknown } = {}) {
   const decisions = recorded.map((r, i) => ({
     id: `dec_${i}`, tenantId: "tenant_t", identityId: "person_secret", deviceId: "device_secret",
-    outcome: r.outcome ?? "allow", createdAt: r.createdAt ?? `2026-12-10T1${i}:00:00.000Z`, evidenceSnapshotId: `evid_${i}`,
+    outcome: r.outcome ?? "allow", createdAt: r.createdAt ?? `2026-12-10T1${i}:00:00.000Z`, evidenceSnapshotId: `evid_${i}`, ...r.row,
   }));
   const requests: string[] = [];
   const real = globalThis.fetch;
@@ -155,6 +156,7 @@ async function escapesOf(recorded: Recorded[], options: { total?: number; limite
     const evidenceOf = /^\/api\/v1\/decisions\/dec_(\d+)\/evidence$/.exec(path);
     if (path === "/api/v1/context") return Response.json({ tenant: { id: "tenant_t" } });
     if (path === "/api/v1/decisions") return Response.json({ decisions, total: options.total ?? decisions.length });
+    if (path === "/api/v1/metrics") return Response.json({ metrics: "metrics" in options ? options.metrics : { window: { capped: false } } });
     if (!evidenceOf) return Response.json({}, { status: 404 });
     if (options.limited) return Response.json({}, { status: 429 });
     const i = Number(evidenceOf[1]);
@@ -181,7 +183,7 @@ test("escapes: proven allows give none, read only the allows' evidence, and only
   assert.deepEqual([r.json.read, r.json.allow], [2, 1]);
   assert.deepEqual([r.json.first, r.json.last], ["2026-12-10T10:00:00.000Z", "2026-12-10T11:00:00.000Z"]);
   assert.match(r.human, /escapes\s+0 \(expected 0\)/);
-  const once = ["GET /api/v1/context", "GET /api/v1/decisions", "GET /api/v1/decisions/dec_0/evidence"];
+  const once = ["GET /api/v1/context", "GET /api/v1/decisions", "GET /api/v1/metrics", "GET /api/v1/decisions/dec_0/evidence"];
   assert.deepEqual(r.requests, [...once, ...once]);
   assert.doesNotMatch(r.human + JSON.stringify(r.json), /person_secret|device_secret/);
 });
@@ -220,6 +222,15 @@ test("escapes: a partial list exits 1 even with no escapes", async () => {
   assert.match(r.human, /^PARTIAL: read 1 of 5\n/);
 });
 
+test("escapes: a history the API has shortened is partial, though total matches the list", async () => {
+  const r = await escapesOf([{}], { metrics: { window: { capped: true } } });
+  assert.equal(r.exit, EXIT.refused);
+  assert.deepEqual([r.json.ok, r.json.partial, r.json.olderDropped], [false, true, true]);
+  assert.deepEqual([r.json.read, r.json.total], [1, 1]);
+  assert.match(r.human, /^PARTIAL: the API has dropped older decisions/);
+  assert.match(r.human, /decisions read\s+1 of 1 still held/);
+});
+
 test("escapes: with no allow decision there is no pass", async () => {
   const r = await escapesOf([{ outcome: "deny" }]);
   assert.equal(r.exit, EXIT.refused);
@@ -237,6 +248,11 @@ test("escapes: evidence that cannot be vouched for, or a rate limit, gives a nam
     ["malformed_answer", [{ facts: { managementHealthState: "fine" } }], {}],
     ["malformed_answer", [{ createdAt: "7" }], {}],
     ["malformed_answer", [{}], { total: 0 }],
+    ["malformed_answer", [{}, { outcome: "deny", row: { id: "dec_0" } }], {}],
+    ["malformed_answer", [{ outcome: "deny", row: { tenantId: "tenant_other" } }, {}], {}],
+    ["malformed_answer", [{}], { metrics: undefined }],
+    ["malformed_answer", [{}], { metrics: { window: {} } }],
+    ["malformed_answer", [{}], { metrics: { window: { capped: "false" } } }],
     ["rate_limited", [{}], { limited: true }],
   ] as const) {
     const r = await escapesOf([...recorded], options);

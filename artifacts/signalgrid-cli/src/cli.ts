@@ -51,7 +51,7 @@ export const COMMANDS: Record<string, CommandSpec> = {
     usage: "signalgrid escapes [--json]",
     summary:
       "Count unknown-to-trusted escapes: `allow` decisions whose identity or device evidence is unknown, absent or not fresh. Exits 1 on any escape, a partial list, or no `allow` to check.",
-    requests: ["GET /v1/context", "GET /v1/decisions", "GET /v1/decisions/:id/evidence"],
+    requests: ["GET /v1/context", "GET /v1/decisions", "GET /v1/metrics", "GET /v1/decisions/:id/evidence"],
     writes: false,
   },
   connectors: {
@@ -301,6 +301,14 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
   if (!Array.isArray(decisions) || typeof total !== "number" || !Number.isSafeInteger(total) || total < decisions.length) {
     throw malformed("GET /v1/decisions did not return a decision list and a total that covers it.");
   }
+  // Without a database `total` is only the length of the list, so it cannot show that the API's cap
+  // dropped older decisions. Asked after the list, so a drop between the two reads still counts.
+  const { metrics } = await call(cfg, "/v1/metrics");
+  const window = isObj(metrics) ? metrics["window"] : undefined;
+  const olderDropped = isObj(window) ? window["capped"] : undefined;
+  if (typeof olderDropped !== "boolean") {
+    throw malformed("GET /v1/metrics did not say whether older decisions were dropped; nothing is counted.");
+  }
   const seen = new Set<string>();
   const rows = decisions.map((decision: unknown) => {
     const id = isObj(decision) ? (decision["id"] ?? decision["decisionId"]) : undefined;
@@ -338,16 +346,17 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
   }
 
   const times = rows.map((row) => row.createdAt).sort((a, b) => Date.parse(a) - Date.parse(b));
-  const partial = total > rows.length;
+  const partial = olderDropped || total > rows.length;
   const passed = !partial && allows > 0 && found.length === 0;
   const headline = [
-    ...(partial ? [`PARTIAL: read ${rows.length} of ${total}`] : []),
+    ...(total > rows.length ? [`PARTIAL: read ${rows.length} of ${total}`] : []),
+    ...(olderDropped ? ["PARTIAL: the API has dropped older decisions, so they were not checked."] : []),
     ...(allows === 0 ? ["No allow decisions were read, so there was nothing to check."] : []),
   ];
   return {
     exit: passed ? EXIT.ok : EXIT.refused,
     json: {
-      ok: passed, command: "escapes", tenant, partial, read: rows.length, total, allow: allows,
+      ok: passed, command: "escapes", tenant, partial, olderDropped, read: rows.length, total, allow: allows,
       nothingToCheck: allows === 0, escapes: found, allowedWithoutAnswer: unanswered,
       first: times[0] ?? null, last: times.at(-1) ?? null,
     },
@@ -356,7 +365,7 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
       `escapes                        ${allows === 0 ? "not checked" : `${found.length} (expected 0)`}`,
       ...found.map((id) => `  ${id}`),
       `allowed without an answer      local authority ${unanswered.localAuthority} · management health ${unanswered.managementHealth}`,
-      `decisions read                 ${rows.length} of ${total} · allow ${allows}`,
+      `decisions read                 ${rows.length} of ${total}${olderDropped ? " still held" : ""} · allow ${allows}`,
       `recorded                       ${times.length ? `${times[0]} to ${times.at(-1)}` : "none"}`,
     ].join("\n"),
   };

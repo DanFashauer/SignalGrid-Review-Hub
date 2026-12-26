@@ -136,6 +136,9 @@ export function Dashboard() {
               {v1DecisionsError && (
                 <div className="text-sm text-muted-foreground p-4 text-center">Decision ledger could not be read.</div>
               )}
+              {!v1DecisionsError && !v1Decisions?.length && (
+                <div className="text-sm text-muted-foreground p-4 text-center">{v1Decisions ? "No decisions yet." : "Loading…"}</div>
+              )}
               {(v1Decisions ?? []).slice(0, 5).map(d => (
                 <Link key={d.id} href={`/decisions/${d.id}`} className="flex items-center justify-between p-3 border border-border rounded bg-card/50 hover:bg-card/80 transition-colors">
                   <div className="flex items-center gap-3">

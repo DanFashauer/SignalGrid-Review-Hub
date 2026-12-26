@@ -20,16 +20,17 @@
 // identical in a summary and mean completely different things.
 //
 // Look at the declared path, its canonical folder spelling, and the folder beside the
-// primary Git worktree. Each match must be a checkout root with the exact github.com
-// owner/name origin. Aliases for one directory count once. Multiple distinct matches
-// are NOT SCANNED. The estate stays declared, with no directory walk or clone.
+// primary Git worktree, in that order. A match must be a checkout root with the exact
+// github.com owner/name origin, and the first match is scanned: a second clone must not
+// stop a readable one from being checked. The estate stays declared, with no directory walk
+// or clone.
 //
 // The checkout this script runs in is the exception: it is scanned whatever its origin is.
 // It is the tree in front of the caller, not a folder that might be somebody else's, and a
 // clone from GitLab or a sandbox proxy that skipped itself would exit 0 on a broken citation.
 // Every OTHER checkout, a declared path included, still needs a github.com origin: a proxy or
 // GitLab address does not prove which GitHub repository the folder holds, so it is NOT SCANNED.
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -126,26 +127,16 @@ function primaryWorktree(root = SELF_ROOT) {
   return root;
 }
 
-function checkoutIdentity(dir) {
-  try {
-    const { dev, ino } = statSync(dir, { bigint: true });
-    return `${dev}:${ino}`;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Pure (disk and git are injected): where to scan an estate entry, as `{ path }`, or
  * `{ reason }` when it must be reported NOT SCANNED.
  */
 export function locate(entry, { exists = existsSync, originUrl = gitOriginUrl, owner = OWNER, isRoot = isCheckoutRoot,
-  identity = checkoutIdentity, siblingRoot = SELF_ROOT } = {}) {
+  siblingRoot = SELF_ROOT } = {}) {
   if (entry.path === SELF_ROOT) return { path: entry.path }; // This revision, from a linked worktree too.
   const expected = expectedName(entry);
   const want = `${owner}/${expected}`;
   const candidates = [...new Set([entry.path, resolve(dirname(entry.path), expected), resolve(siblingRoot, "..", expected)])];
-  const matches = new Map();
   const rejected = [];
   for (const path of candidates.filter(exists)) {
     const rawOrigin = originUrl(path)?.trim();
@@ -161,13 +152,8 @@ export function locate(entry, { exists = existsSync, originUrl = gitOriginUrl, o
       rejected.push(`${path}: not the top of a git checkout (a subfolder inherits its parent's origin)`);
       continue;
     }
-    const id = identity(path);
-    if (id === null) return { reason: `${path}: checkout identity could not be read` };
-    if (!matches.has(id)) matches.set(id, path);
+    return { path };
   }
-  const paths = [...matches.values()];
-  if (paths.length === 1) return { path: paths[0] };
-  if (paths.length > 1) return { reason: `multiple verified checkouts for github.com/${want}: ${paths.join(" and ")}` };
   return { reason: rejected.join("; ") || `no checkout at ${candidates.join(" or ")}` };
 }
 
@@ -219,7 +205,7 @@ function selfTest() {
   // case that is wrong in the parser is wrong here. `owner: "acme"` is injected so the cases
   // do not lean on the declared OWNER, except the one that proves the default is wired.
   const url = (u) => () => u;
-  const opts = (exists, originUrl) => ({ exists, originUrl, owner: "acme", isRoot: () => true, identity: (path) => path });
+  const opts = (exists, originUrl) => ({ exists, originUrl, owner: "acme", isRoot: () => true });
   const reads = (u) => locate(entry, opts(only(sib), url(u)));
 
   const a = locate(entry, opts(only(entry.path), url("https://github.com/acme/Demo")));
@@ -244,9 +230,8 @@ function selfTest() {
   const mainSib = "/mock-workspaces/DEV";
   const besideMain = locate(dev, { ...opts(only(mainSib), url("https://github.com/acme/dev")), siblingRoot: "/mock-workspaces/Review-Hub" });
   const both = opts((p) => p === entry.path || p === sib, url("https://github.com/acme/Demo"));
-  const ambiguous = locate(entry, both);
-  const alias = locate(entry, { ...both, identity: () => "same-directory" });
-  const unreadable = locate(entry, { ...both, identity: () => null });
+  const twoClones = locate(entry, both);
+  const declaredUnproven = locate(entry, { ...both, isRoot: (p) => p !== entry.path });
   const conflictingOrigins = locate(entry, opts(only(entry.path), url("https://github.com/acme/Demo\nhttps://github.com/acme/Other\n")));
   const self = locate(ESTATE[0], { ...opts(() => true, url("https://github.com/acme/SignalGrid-Review-Hub")), siblingRoot: "/mock-workspaces/SignalGrid-Review-Hub" });
   // The origins this repository is really cloned from besides github.com, and no origin at all.
@@ -320,8 +305,9 @@ function selfTest() {
       "…but another checkout at its declared path with a GitLab or proxy origin is NOT SCANNED, with the reason named",
       declaredElsewhere.every((l) => !l.path && /not github\.com\/acme\/Demo/.test(l.reason)),
     ],
-    ["physical directory aliases count once and distinct valid clones are ambiguous", alias.path === entry.path && !ambiguous.path && /multiple verified checkouts/.test(ambiguous.reason)],
-    ["unreadable directory identity or multiple origin URLs give NOT SCANNED", !unreadable.path && !conflictingOrigins.path],
+    ["two verified clones → the declared one is scanned, so its broken citation still fails the scan", twoClones.path === entry.path && !twoClones.reason],
+    ["a declared path that cannot prove itself does not hide a verified sibling", declaredUnproven.path === sib],
+    ["multiple origin URLs give NOT SCANNED", !conflictingOrigins.path],
     ["(ii) declared absent, sibling present, origin is owner/name (case-insensitively) → the sibling", b.path === sib && !b.reason],
     [
       "(iii) both absent → a reason naming both places, no path (NOT SCANNED), and git is never consulted",

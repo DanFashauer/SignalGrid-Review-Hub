@@ -4696,3 +4696,28 @@ Closes-retirement-audit: nightly-build-agent
 **Consequences.** Tooling fixes and new checks from the cloud workers, Codex and the brain land within the hour instead of waiting for the owner. The workers may take `scripts/` tasks that item 3 would pass. The owner's queue holds only product core, decision-path, CI and launch changes.
 
 **Reversal.** The owner reverses this by saying so. Second stops merging under DR-076 at once, this record is struck with the date, and `scripts/**` returns to owner-gated with no code change, because the classifier itself was never altered.
+
+## DR-077 — When Codex is out of usage, a separate Claude session may give the DR-076 review, and Codex rechecks it later (cloud lane — proposal, 2026-12-24; PROPOSED)
+
+**Status: PROPOSED 2026-12-24.** The owner asked for the draft of part A on 2026-12-24. Part B is the lane's addition and he has not been asked for it before this record. Neither part has any force until the owner merges the pull request that carries it. If he accepts only part A, part B is struck before the merge.
+
+**Context.** DR-076 item 5 asks for a review from a different lane than the author, and names Codex as the reviewer of Claude's work. Codex has a usage limit. While it is out, an eligible tooling change written by a Claude session cannot meet item 5, so it waits, however good its evidence is. On 2026-12-24 Codex usage read 0 percent, and #2889 and #2920 were waiting for its review. #2871 was waiting for something else. Its Codex read and the Mac lane's pass for head c822a68a are recorded on GitLab #941, and its cloud review asked for a session's decision, because unattended runs write no approval for tooling changes. It landed later that day after such a decision.
+
+**The question.** What may stand in for the Codex review while Codex is out, and who may record the approval, without making it easier to weaken a gate?
+
+**Decision, part A: the stand-in review.**
+1. **Only when Codex is shown to be out.** The evidence is a limit notice from Codex or a usage reading of 0 percent. Either one must be less than two hours old when the review is posted, and it is linked in the review. A notice or reading that is missing, older or unreadable does not count as out, and the change waits for Codex.
+2. **A separate session.** The reviewer is a fresh Claude session on the judgment tier (DR-047) that did not plan, write, repair or earlier review the change. Its session link is in the review. An agent started by the author's session does not qualify.
+3. **A review that tries to break the change.** The reviewer names the full 40-character head, reads the whole diff, runs the touched tests itself, and shows for each fix or new check that a test fails when that behavior is removed. Every finding is fixed or answered. A new push voids the review.
+4. **Codex rechecks.** The merge note says "reviewed without Codex, DR-077". When Codex has usage again, Second asks it to review each such merge at its landed head. A finding that a gate was weakened is a revert under DR-076 item 7, and it counts toward the two-revert suspension there.
+5. **A limit on unchecked work.** At most five merges may be waiting for that recheck. At five, or when a recheck is still open seven days after Codex has usage again, part A stops until the list is cleared. If the number of open rechecks, or the age of the oldest one, cannot be read, part A stops as well.
+
+**Decision, part B: who records the approval.** When DR-076 items 1 to 5 all hold on the exact head, with item 5 met by Codex or by part A, an unattended Second run may write the approval for that change. It writes `reviewed-tooling: eligible`, the head, and the link to each review into the approval. For a GitHub pull request, the required GitHub checks passing on that head take the place of the GitLab pipeline in item 4. If any item is not met or cannot be read, it writes no approval and names the missing item on the board. Neither the author's session nor the session that gave the stand-in review ever writes it.
+
+**What this does not change.** The DR-076 item 2 files, every other surface that `scripts/check-reviewed-tooling.mjs` calls not eligible, product code, the decision path, workflows, agent instructions and this file stay the owner's. No script changes: the eligibility check, the required CI checks and the serial merge queue stay exactly as they are. DR-073 is untouched.
+
+**Risk, stated plainly.** Two Claude sessions can share a blind spot that Codex would have caught. Items 3 to 5 make that smaller and bounded; they do not remove it. The lane that drafted this record also wrote #2871 and #2889, which would benefit from it, so it may not review or approve either one.
+
+**Evidence read.** DR-076; `node scripts/check-reviewed-tooling.mjs` on 2026-12-24, which printed `reviewed-tooling: eligible` for #2871 (c822a68a), #2889 (85963a2c) and #2920 (e7bc99d6), and `NOT eligible` for #2879, which stays the owner's.
+
+**Reversal.** The owner reverses either part by saying so, and this record is struck with the date. Second then stops using it at once, and DR-076 applies as written. Merges still waiting for a Codex recheck keep their place on that list.

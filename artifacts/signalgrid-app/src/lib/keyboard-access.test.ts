@@ -17,7 +17,6 @@ import { cn } from "./utils.ts";
 // Mouse-only controls today, per file under src/pages. Every other file has
 // none. When you fix one, lower its number; never raise one.
 const MOUSE_ONLY: Record<string, number> = {
-  "FacilityGraph.tsx": 1,
   "integrations/IntegrationList.tsx": 1,
 };
 

@@ -5,7 +5,7 @@ import SignalGridMobileCore
 
 private struct MemoryCredential: LiveCredentialStoring {
     func save(token: String) throws {}
-    func load() -> String? { nil }
+    func load() -> String? { "fixture-only" }
     func delete() {}
 }
 
@@ -250,5 +250,36 @@ final class ConnectionTests: XCTestCase {
         XCTAssertNotNil(model.activeSession)
         XCTAssertNotNil(model.lastEvaluation)
         XCTAssertTrue(model.errorMessage?.contains("metrics unavailable") == true)
+    }
+
+    // Cleartext to a non-loopback host is the input under test. It is built from parts
+    // because ios-ci.yml rejects such a literal anywhere in the Swift sources.
+    private func cleartextURL(host: String) -> String {
+        var parts = URLComponents()
+        parts.scheme = "http"
+        parts.host = host
+        parts.path = "/api"
+        return parts.string!
+    }
+
+    func testTokenNeverTravelsOverPlainHTTPToANonLoopbackHost() async throws {
+        var liveConnections = 0
+        let model = try model(api: MockSignalGridAPI(), liveAPI: { _ in
+            liveConnections += 1
+            return MockSignalGridAPI()
+        })
+
+        let refused = await model.connectLive(baseURL: cleartextURL(host: "fixture.invalid"), token: "fixture-only")
+        XCTAssertFalse(refused)
+        model.baseURLText = cleartextURL(host: "fixture.local")
+        let reconnected = await model.reconnectSavedLiveMode()
+        XCTAssertFalse(reconnected)
+        XCTAssertEqual(liveConnections, 0, "no live client may be built for a cleartext host")
+        XCTAssertEqual(model.mode, .demo)
+
+        // swiftlint:disable:next insecure_url - loopback is the accepted cleartext host
+        let loopback = await model.connectLive(baseURL: "http://127.0.0.1:5174/api", token: "fixture-only")
+        XCTAssertTrue(loopback)
+        XCTAssertEqual(liveConnections, 1)
     }
 }

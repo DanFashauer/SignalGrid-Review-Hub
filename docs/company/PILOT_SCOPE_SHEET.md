@@ -62,12 +62,12 @@ Where the answer is "No", the results report leaves that line blank instead of e
 ## 5. Data
 
 **What a decision record holds.** A reference for the person and one for the device, the workflow, the time, the
-answer and the reasons for it. The evidence behind the answer is saved with it. A reference is not a name, but it is
-still personal data. If an app sends extra text with a request, that text is stored too, so send references, never
-names or email addresses.
+answer and the reasons for it. The evidence behind the answer is saved with it. A reference is usually an id, but it
+can be a sign-in name in the form of an email address, depending on the source. Treat it as personal data. If an app
+sends extra text with a request, that text is stored too, so keep names and email addresses out of it.
 
-**How to ask for an export.** Write to the SignalGrid contact in section 1. No export tool is built yet, so agree here
-on what you would need and by when: `________`
+**How to ask for an export.** Write to the SignalGrid contact in section 1. No tool exports the full records with their
+evidence yet, so agree here on what you would need and by when: `________`
 
 **Deletion.** A way to delete stored records is not yet built into the running product. Do not share anything that you
 would need removed.
@@ -86,7 +86,9 @@ reason in section 5.
 ## 7. Open points for the owner
 
 1. **Export.** [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) already promises an export of the decision records on request,
-   and no tool in the repository makes one. Decide whether it is built before the first pilot (GitLab #1021).
+   and no tool exports the full records with their evidence. The console's decision list has an EXPORT CSV button that
+   a prospect may see in a demo; its file leaves the evidence out. Decide whether the full export is built before the
+   first pilot (GitLab #1021).
 2. **Fee and length.** `PILOT_PACKAGE.md` says free and 30 to 45 days, and this sheet follows it.
    [`REALISTIC_LAUNCH_PLAN.md`](../REALISTIC_LAUNCH_PLAN.md) says paid and 8 to 12 weeks.
    [`BUILD_BACKLOG.md`](../BUILD_BACKLOG.md) still lists the choice as yours.
@@ -117,8 +119,9 @@ reason in section 5.
 | 4 | No on-call support | [`PILOT_SCOPE_SKELETON.md`](../PILOT_SCOPE_SKELETON.md) "What the pilot is not", first point |
 | 4 | No certification held; a regulated customer's own review comes first | [`SECURITY_QUESTIONNAIRE_PACK.md`](../SECURITY_QUESTIONNAIRE_PACK.md), row "SOC 2 / ISO 27001 / HIPAA / FedRAMP?" |
 | 5 | Person, device, workflow, time, answer and reasons; the evidence is saved with it | [`types.ts`](../../lib/signalgrid-core/src/types.ts), `Decision` (`identityId`, `deviceId`, `workflowId`, `createdAt`, `outcome`, `reasonCodes`, `evidenceSnapshotId`) |
+| 5 | A person's reference can be a sign-in name: the Microsoft Graph connector uses the `userPrincipalName` when a device has no user id and no matching user | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `fetchPosture` (`subjectId`); [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `externalRef` |
 | 5 | A reference is personal data; extra text (`requestContext`) is stored | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "Per-store inventory" |
-| 5 | No export tool for a pilot's decision records | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "What this means for claims"; [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `exportSubject` covers one person at a time and no command runs it |
+| 5, 7 | No tool exports the full records with their evidence; the console's CSV file has no evidence column | [`decisionsCsv.ts`](../../artifacts/signalgrid-app/src/lib/decisionsCsv.ts), `decisionsToCsv`; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "What this means for claims"; [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `exportSubject` covers one person at a time and no command runs it |
 | 5, 6 | Stored records cannot be deleted in the running product | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot"; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), 2026-09-18 section |
 | 6 | One email ends the pilot | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
 | 7 | Paid, 8 to 12 weeks | [`REALISTIC_LAUNCH_PLAN.md`](../REALISTIC_LAUNCH_PLAN.md) "Design-partner offer" |

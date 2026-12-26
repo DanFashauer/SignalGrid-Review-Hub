@@ -129,7 +129,7 @@ export function DecisionDetail() {
             <CardHeader>
               <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">
                 Evidence snapshot{" "}
-                {ev ? (
+                {ev && !evidenceQ.isError ? (
                   <Badge
                     variant="outline"
                     className={`ml-2 font-mono text-[10px] uppercase border-transparent ${ev.verified ? "bg-status-allow" : "bg-status-deny"}`}

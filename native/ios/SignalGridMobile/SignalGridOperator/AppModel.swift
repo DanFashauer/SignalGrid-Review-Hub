@@ -341,7 +341,7 @@ final class AppModel {
         do {
             let session = try await selectedAPI.endSession(id: activeSession.id)
             guard currentID == connectionID else { return }
-            self.activeSession = session
+            self.activeSession = session.status == .active ? session : nil
         } catch {
             guard currentID == connectionID else { return }
             errorMessage = error.localizedDescription

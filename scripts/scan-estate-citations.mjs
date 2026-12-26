@@ -58,8 +58,8 @@ export const ESTATE = [
     name: "signalgrid",
     path: "/workspace/signalgrid",
     sibling: "SignalGrid",
-    note: "private core (Replit lineage), archived and read-only (api.github.com `archived: true`, read 2026-12-22)",
-    archived: true,
+    // Not marked `archived`: no confirmed reading says it is read-only, so its breaks gate.
+    note: "private core (Replit lineage)",
   },
   {
     name: "dev",
@@ -237,6 +237,8 @@ function selfTest() {
   const g = locate(entry, { ...opts(only(sib), url(`https://github.com/${OWNER}/Demo`)), owner: undefined });
   const sub = locate(entry, { ...opts(only(sib), url("https://github.com/acme/Demo")), isRoot: () => false });
   const signalgrid = ESTATE.find((e) => e.name === "signalgrid");
+  // Asked of tally itself, so any flag that excuses a repository from the exit code shows up here.
+  const reportOnlyNames = ESTATE.filter((e) => tally([row(e)]).exitCode === 0).map((e) => e.name);
   const cloudCore = locate(signalgrid, opts(only("/workspace/SignalGrid"), url("https://github.com/acme/signalgrid.git")));
   const cloudDev = locate(dev, opts(only("/workspace/DEV"), url("https://github.com/acme/dev.git")));
   const mainSib = "/mock-workspaces/DEV";
@@ -303,7 +305,11 @@ function selfTest() {
     ["(i) declared path accepted with exact identity and top-level proof", a.path === entry.path && !a.reason],
     ["a configured impostor or nested path is not scanned", !badDeclared.path && !nestedDeclared.path && /not the top/.test(nestedDeclared.reason)],
     ["canonical /workspace folder spelling finds both case-sensitive checkouts", cloudCore.path === "/workspace/SignalGrid" && cloudDev.path === "/workspace/DEV"],
-    ["the archived SignalGrid core uses the same report-only rule as DEV", signalgrid.archived && tally([row({ archived: signalgrid.archived })]).exitCode === 0],
+    ["the SignalGrid core is not declared archived, so its broken citations fail the scan", tally([row(signalgrid)]).exitCode === 1],
+    [
+      `only dev and fleet are report-only: excusing another repository needs a confirmed reading first (declared: ${reportOnlyNames.join(", ")})`,
+      reportOnlyNames.join(",") === "dev,fleet",
+    ],
     ["a sibling is sought beside the primary checkout", besideMain.path === mainSib],
     ["the scanner checks its own Review Hub worktree and revision", self.path === SELF_ROOT],
     [

@@ -128,15 +128,8 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const { data: health, isError: healthUnreachable } = useHealthCheck();
-
+  const refreshFailed = useRefreshFailed();
   const isHealthy = health?.status === "ok";
-
-  // A failed refresh keeps the last data on screen, so say it once for every page.
-  const cache = useQueryClient().getQueryCache();
-  const refreshFailed = React.useSyncExternalStore(
-    React.useCallback((onChange: () => void) => cache.subscribe(onChange), [cache]),
-    () => cache.findAll({ type: "active" }).some((q) => q.state.status === "error" && q.state.data !== undefined),
-  );
 
   return (
     <SidebarProvider>
@@ -172,6 +165,15 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         </main>
       </div>
     </SidebarProvider>
+  );
+}
+
+// A failed refresh keeps the last data on screen, so the layout says it once for every page.
+function useRefreshFailed(): boolean {
+  const cache = useQueryClient().getQueryCache();
+  return React.useSyncExternalStore(
+    React.useCallback((onChange: () => void) => cache.subscribe(onChange), [cache]),
+    () => cache.findAll({ type: "active" }).some((q) => q.state.status === "error" && q.state.data !== undefined),
   );
 }
 

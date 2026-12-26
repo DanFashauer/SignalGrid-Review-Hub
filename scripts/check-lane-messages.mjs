@@ -112,6 +112,16 @@ function selfTest() {
     writeFileSync(join(dir, "summary.json"), JSON.stringify(item));
     const mac = summary("mac"), cloud = summary("cloud");
     checks.push(["a subject cannot change the real waiting time", mac.status === 0 && mac.stdout === "unread=1 oldest=2d\n"]);
+    const report = () => spawnSync(process.execPath, [fileURLToPath(import.meta.url)], {
+      encoding: "utf8", env: { ...process.env, SIGNALGRID_LANE_REPO: scratch },
+    }).stdout;
+    const wake = /comment on the mailbox PR \(docs\/agent\/lane-mailbox\.json\) to wake the cloud lane now/;
+    const staleMac = report();
+    checks.push(["stale mail for the mac lane does not point at the cloud wake", /STALE/.test(staleMac) && !wake.test(staleMac)]);
+    writeFileSync(join(dir, "summary.json"), JSON.stringify({ ...item, from: "mac", to: "cloud" }));
+    const staleCloud = report();
+    checks.push(["stale mail for the cloud lane says how to wake it", /STALE/.test(staleCloud) && wake.test(staleCloud)]);
+    writeFileSync(join(dir, "summary.json"), JSON.stringify(item));
     checks.push(["a subject cannot add a recipient", cloud.status === 0 && cloud.stdout === "unread=0\n"]);
     const ackPath = join(dir, "acks/summary.json");
     const receipt = { schemaVersion: 2, messageId: "summary", ackedBy: "mac", note: "" };
@@ -192,6 +202,9 @@ if (unread.length > 0) {
 if (stale.length > 0) {
   console.log(`\n  STALE — ${stale.length} message(s) have waited at least 24 hours or have no reliable timestamp.`);
   console.log("  Check the recipient's current status and follow up on the original task. Only the recipient can acknowledge the message.");
+  if (messages.some((m) => m.to === "cloud" && stale.includes(m.id))) {
+    console.log("  For the cloud lane: comment on the mailbox PR (docs/agent/lane-mailbox.json) to wake the cloud lane now.");
+  }
 }
 if (problems.length > 0) {
   console.error(`\nLane message check FAILED: ${problems.length} problem(s).`);

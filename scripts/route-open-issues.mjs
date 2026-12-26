@@ -59,7 +59,7 @@ export function declaredPaths(body) {
     }
     for (const [, raw] of line.matchAll(/`([^`\s]+)`/g)) {
       const path = safePath(raw);
-      if (path) { out.push(path); break; }
+      if (path) { if (path !== bare) out.push(path); break; }
     }
   }
   return out;
@@ -142,6 +142,7 @@ async function selfTest() {
       return !r.routed && r.label === "hands" && !r.lane;
     })],
     ["bare paths exclude prose and relative import notes", same(declaredPaths(body("- docs/x.md\n- ./src/y.ts\n- ../no\n- change the text")), ["docs/x.md"])],
+    ["a path written bare and again in backticks counts once", same(declaredPaths(body("- docs/x.md (see `docs/x.md`)\n- `docs/y.md`")), ["docs/x.md", "docs/y.md"])],
     ["paths are read from the Declared paths section only", JSON.stringify(declaredPaths(body("- `scripts/a.mjs` (new)\n- `docs/b.md`"))) === '["scripts/a.mjs","docs/b.md"]'],
     ["no Declared paths section declares nothing", declaredPaths("## Requested change\n\n- `scripts/a.mjs`\n").length === 0],
     ["a parent-directory path is not a path", declaredPaths(body("- `../escape.mjs`")).length === 0],
@@ -182,6 +183,14 @@ async function selfTest() {
   for (const [name, next, repeated] of [["skipped page", "3", false], ["duplicate issue", "2", true]]) {
     cases.push([`reject an incomplete inventory with a ${name}`, await scan(next, repeated).then(() => false, () => true)]);
   }
+  let pagesRead = 0;
+  const endless = async ({ url }) => {
+    const page = Number(new URL(url).searchParams.get("page"));
+    pagesRead += 1;
+    return { status: 200, text: JSON.stringify([{ iid: page }]), headers: new Headers({ "x-page": String(page), "x-next-page": String(page + 1) }) };
+  };
+  const limit = await issuesForLabel(LABELS[0], "fixture", endless).then(() => "", (e) => e.message);
+  cases.push(["a list longer than 20 pages is refused, not cut short", pagesRead === 20 && limit.includes("exceeded 20 pages")]);
   for (const [name, ok] of cases) console.log(`${ok ? "ok  " : "FAIL"} ${name}`);
   const passed = cases.filter(([, ok]) => ok).length;
   console.log(`route-open-issues self-test: ${passed}/${cases.length}`);
@@ -210,5 +219,5 @@ async function main() {
 
 if (isMainModule(process.argv[1], import.meta.url)) {
   if (process.argv.includes("--self-test")) process.exit((await selfTest()) ? 0 : 1);
-  await main();
+  await main().catch((e) => { console.error(`route-open-issues: ${e.message}`); process.exit(1); });
 }

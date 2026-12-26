@@ -1904,6 +1904,38 @@
     "pkg:npm/lightningcss-linux-arm64-gnu@1.33.0": {
       "licence": "MPL-2.0",
       "basis": "installed manifest read on linux-arm64 (the CI VM, where these binaries install since !269 kept the linux-arm64-gnu toolchain), taken from the committed artifacts/sbom/cyclonedx.json; recorded 2026-12-16 so darwin regeneration stays platform-independent (#376)"
+    },
+    "pkg:npm/%40rolldown/binding-darwin-arm64@1.2.19": {
+      "licence": "MIT",
+      "basis": "npm registry version manifest (@rolldown/binding-darwin-arm64@1.2.19, license field), recorded 2026-12-26; a platform binary that not every host installs, so the SBOM stays the same on macOS and Linux"
+    },
+    "pkg:npm/%40rolldown/binding-linux-arm64-gnu@1.2.19": {
+      "licence": "MIT",
+      "basis": "npm registry version manifest (@rolldown/binding-linux-arm64-gnu@1.2.19, license field), recorded 2026-12-26; a platform binary that not every host installs, so the SBOM stays the same on macOS and Linux"
+    },
+    "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.19": {
+      "licence": "MIT",
+      "basis": "npm registry version manifest (@rolldown/binding-linux-x64-gnu@1.2.19, license field), recorded 2026-12-26; a platform binary that not every host installs, so the SBOM stays the same on macOS and Linux"
+    },
+    "pkg:npm/%40rolldown/binding-win32-arm64-msvc@1.2.19": {
+      "licence": "MIT",
+      "basis": "npm registry version manifest (@rolldown/binding-win32-arm64-msvc@1.2.19, license field), recorded 2026-12-26; a platform binary that not every host installs, so the SBOM stays the same on macOS and Linux"
+    },
+    "pkg:npm/%40rolldown/binding-win32-x64-msvc@1.2.19": {
+      "licence": "MIT",
+      "basis": "npm registry version manifest (@rolldown/binding-win32-x64-msvc@1.2.19, license field), recorded 2026-12-26; a platform binary that not every host installs, so the SBOM stays the same on macOS and Linux"
+    },
+    "pkg:npm/%40oxc-parser/binding-darwin-arm64@0.159.0": {
+      "licence": "MIT",
+      "basis": "npm registry version manifest (@oxc-parser/binding-darwin-arm64@0.159.0, license field), recorded 2026-12-26; a platform binary that not every host installs, so the SBOM stays the same on macOS and Linux"
+    },
+    "pkg:npm/%40oxc-parser/binding-linux-arm64-gnu@0.159.0": {
+      "licence": "MIT",
+      "basis": "npm registry version manifest (@oxc-parser/binding-linux-arm64-gnu@0.159.0, license field), recorded 2026-12-26; a platform binary that not every host installs, so the SBOM stays the same on macOS and Linux"
+    },
+    "pkg:npm/%40oxc-parser/binding-linux-x64-gnu@0.159.0": {
+      "licence": "MIT",
+      "basis": "npm registry version manifest (@oxc-parser/binding-linux-x64-gnu@0.159.0, license field), recorded 2026-12-26; a platform binary that not every host installs, so the SBOM stays the same on macOS and Linux"
     }
   }
 }

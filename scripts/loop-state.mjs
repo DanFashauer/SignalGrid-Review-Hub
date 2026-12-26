@@ -625,6 +625,17 @@ function hubTransport(cwd = repo, hub = HUB) {
 function listHub(hub = HUB) {
   return inIsolatedDir((dir, isoEnv) => gitRun(dir, ["ls-remote", "--heads", hub], { timeout: GIT_LIMITS.hubMs, env: isoEnv }), (why) => ({ ok: false, error: undefined, status: null, stdout: "", stderr: why }));
 }
+// ONE BRANCH, READ AGAIN. The listing is taken once at the start and the seams run minutes later: a merge that lands in between, with the local branch fast-forwarded to it, reads as a tip ahead of the Hub although
+// nothing is unpublished. So a branch that looks ahead is read once more, the way listHub reads (the same Hub, an isolated directory, the transport scanned again just before, because this answer can clear a
+// gated failure). Returns the sha the Hub lists for exactly refs/heads/<name>, or null for anything else: a transport finding, a failed or timed-out read, no such branch, two lines for it, a value that is no sha.
+function rereadHubTip(branch, hub = HUB, cwd = repo) {
+  if (hubUrlProblem(cwd, hub)) return null;
+  const r = inIsolatedDir((dir, isoEnv) => gitRun(dir, ["ls-remote", "--heads", hub, headRef(branch)], { timeout: GIT_LIMITS.hubMs, env: isoEnv }), () => ({ ok: false }));
+  if (!r.ok) return null;
+  // (the pattern also matches a longer ref that ends in it, such as refs/heads/x/refs/heads/<name>, so the ref is compared whole)
+  const own = String(r.stdout).split("\n").map((l) => l.split("\t")).filter((c) => c[1] === headRef(branch));
+  return own.length === 1 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(own[0][0]) ? own[0][0] : null;
+}
 function hubUrlProblem(cwd = repo, hub = HUB) {
   return hubTransport(cwd, hub).problems.join("; ");
 }
@@ -1602,6 +1613,15 @@ function sameNameVerdict(branch, hubSha, hubShaMap, cwd = repo) {
   if (s.holds) return { state: "confirmed", ahead: r.ahead };
   return s.behind.length ? { ...r, fetch: fetchHint(s.behind[0].name) } : r;
 }
+// The verdict, with a second look at the Hub before a failure (rereadHubTip: `reread(branch)` gives the Hub's tip now, or null). Only "ahead" is asked again, and only one answer changes it: the fresh tip equals the
+// local tip or contains it, decided by the same aheadOfHub as the first comparison. No fresh tip, the same tip as before, or a tip this checkout does not have or that lacks the commits keeps the first verdict.
+function settledSameNameVerdict(branch, hubShaMap, cwd, reread) {
+  const first = sameNameVerdict(branch, hubShaMap.get(branch), hubShaMap, cwd);
+  if (first.state !== "ahead" || typeof reread !== "function") return first;
+  const fresh = reread(branch);
+  if (!fresh || fresh === hubShaMap.get(branch) || aheadOfHub(branch, fresh, cwd).state !== "same") return first;
+  return { state: "same", ahead: 0, moved: true };
+}
 // The Hub's tip for this branch's own name cannot be compared: it is not in the local store (the Hub moved the name since the last fetch),
 // or the map has no sha for the name at all. "Cannot tell ahead from behind" is the right answer for a branch that is only BEHIND, and a
 // non-gated warning with a fetch remedy is the right row. It is the WRONG one for a branch carrying a commit of its own: round 6 gave a
@@ -1781,9 +1801,10 @@ function sameNameRows(verdicts) {
   const why = [...new Set(verdicts.filter((v) => v.reason).map((v) => v.reason))].map((r) => ` (${r})`).join("");
   const confirmed = verdicts.filter((v) => v.state === "confirmed").map((v) => v.branch);
   const unknown = verdicts.filter((v) => v.state === "unknown").length;
-  const note = confirmed.length
+  const moved = verdicts.filter((v) => v.moved).map((v) => v.branch);
+  const note = (confirmed.length
     ? ` (${confirmed.length} same-named branch(es) ahead of the Hub's same name but confirmed on the Hub under another branch: ${confirmed.join(", ")})`
-    : "";
+    : "") + (moved.length ? ` (${moved.length} read again because the Hub moved during this run, and now at or behind it: ${moved.join(", ")})` : "");
   // An ahead branch whose tip may be held by a tracking ref the Hub has moved on from: a fetch comes BEFORE any push.
   const fetchFirst = verdicts.filter((v) => v.state === "ahead" && v.fetch).map((v) => `${v.branch}: ${v.fetch}`);
   const fetchNote = fetchFirst.length ? ` (${fetchFirst.join("; ")})` : "";
@@ -1923,7 +1944,7 @@ function branchesInAgentWorktrees(cwd = repo) {
 // script produces (listLocalBranches), with tags, same-named refs and broken refs in the fixture. Every
 // branch is a SHORT name here (the string after refs/heads/, the same key the Hub map uses) and is
 // qualified with headRef() at each git call below and in the functions it calls.
-function branchSeamRows({ listing, hubBranches, hubShaMap, ephemeral, scratchExcluded, streams = [], mainline = MAINLINE, cwd = repo, anchor = null }) {
+function branchSeamRows({ listing, hubBranches, hubShaMap, ephemeral, scratchExcluded, streams = [], mainline = MAINLINE, cwd = repo, anchor = null, reread = null }) {
   if (!listing.ok) return [branchListRow(listing)];
   const localBranches = listing.names;
   const git = gitIn(cwd);
@@ -2014,7 +2035,7 @@ function branchSeamRows({ listing, hubBranches, hubShaMap, ephemeral, scratchExc
     : typeof hubShaMap === "object" && Object.keys(hubShaMap).length === 0 ? "an empty Hub sha map was passed"
     : "the Hub sha map is not a Map";
   const verdicts = sameNamed.map((b) => mapOk
-    ? { branch: b, ...sameNameVerdict(b, hubShaMap.get(b), hubShaMap, cwd) }
+    ? { branch: b, ...settledSameNameVerdict(b, hubShaMap, cwd, reread) }
     : { branch: b, state: "ahead", ahead: null, reason: `${mapCause} — the same-name comparison did not run` });
   const unknownV = verdicts.filter((v) => v.state === "unknown");
   const sameRow = sameNameRows(verdicts);
@@ -2072,7 +2093,7 @@ if (hubBranches.length && listing.ok) {
     }
   }
   const streams = localBranches.filter((b) => b.startsWith("stream/") && !ephemeral.includes(b) && !hubBranches.includes(b));
-  for (const r of branchSeamRows({ listing, hubBranches, hubShaMap: hubSha, ephemeral, scratchExcluded: scratch.excluded, streams, anchor: ms.anchor })) {
+  for (const r of branchSeamRows({ listing, hubBranches, hubShaMap: hubSha, ephemeral, scratchExcluded: scratch.excluded, streams, anchor: ms.anchor, reread: (b) => rereadHubTip(b, liveHub) })) {
     add(r.state, r.what, r.detail, r.gated);
   }
 }
@@ -3654,6 +3675,29 @@ function selfTest() {
     check("the whole check lists branches from the home the origin row passed, never the other one (two-homes-e2e)",
       thGitHubRun.listedArgs.includes(HUB) && !thGitHubRun.listedArgs.includes(HUB_STANDBY) && thGitHubRun.out.includes(`listing read from ${HUB};`) &&
       thGitLabRun.listedArgs.includes(HUB_STANDBY) && !thGitLabRun.listedArgs.includes(HUB) && thGitLabRun.out.includes(`listing read from ${HUB_STANDBY};`) && thGitLabRun.out.includes("the standby copy, not the primary"));
+    // THE HUB MOVES WHILE THE CHECK RUNS (GitLab #791). The whole script, with a git whose first listing is the one taken at the start and whose second is whatever the Hub answers minutes later. base <- one <- two are
+    // on main; `side` is a commit beside them. The first listing always says main is at base, so a local main at `one` always looks ahead. A second answer that is not a file is a read that fails.
+    const mvBin = join(root, "reread-bin"); mkdirSync(mvBin);
+    writeFileSync(join(mvBin, "git"), "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"--heads\" ]; then\n    printf '%s\\n' \"$*\" >> \"$MV_LOG\"\n    if [ \"$(wc -l < \"$MV_LOG\")\" -eq 1 ]; then exec cat \"$MV_FIRST\"; else exec cat \"$MV_SECOND\"; fi\n  fi\ndone\nexec \"$R9_REAL_GIT\" \"$@\"\n", { mode: 0o755 });
+    const mv = mkFx("reread"); mv.f("config", "remote.origin.url", HUB);
+    mkdirSync(join(mv.w, "docs")); mv.put("docs/PURPOSE.md", "fixture\n"); // so that no OTHER seam gates the exit code below
+    const mvBase = mv.f("rev-parse", "HEAD"), mvOne = mv.c("one.txt", "1\n"), mvTwo = mv.c("two.txt", "2\n");
+    mv.f("checkout", "-q", "-b", "side", mvBase); const mvSide = mv.c("side.txt", "s\n"); mv.f("checkout", "-q", "main"); mv.f("branch", "-D", "side"); mv.f("reset", "-q", "--hard", mvOne);
+    const mvRun = (name, second) => {
+      const log = join(root, `reread-${name}.log`), first = cfgFile(`reread-${name}-first`, `${mvBase}\trefs/heads/main\n`);
+      const r = wholeScript(mv, `reread-${name}`, { ...cleanOfTrust, PATH: `${mvBin}:${process.env.PATH}`, MV_LOG: log, MV_FIRST: first, MV_SECOND: second === null ? join(root, "reread-no-such-file") : cfgFile(`reread-${name}-second`, second) });
+      const reads = (readIfPresent(log) ?? "").split("\n").filter(Boolean);
+      return { ...r, reads, failed: r.status === 1 && /✗ Local tip ahead of its same-named Hub branch\s+main \(\+1\)/.test(r.out), askedOne: reads.length === 2 && reads[1].endsWith(`--heads ${HUB} refs/heads/main`) };
+    };
+    const mvSay = (runs) => () => JSON.stringify(runs.map((r) => ({ status: r.status, reads: r.reads.length, rows: r.out.split("\n").filter((l) => /same-named|✗/i.test(l)) })));
+    const mvAt = mvRun("at", `${mvOne}\trefs/heads/main\n`), mvPast = mvRun("past", `${mvTwo}\trefs/heads/main\n`);
+    check("the Hub moves between the listing and the comparison: a local tip that the fresh Hub tip equals or contains is no finding, that one branch is read again from the same Hub, and the row names it (reread-moved)",
+      [mvAt, mvPast].every((r) => r.status === 0 && r.askedOne && !r.out.includes("Local tip ahead of its same-named Hub branch") && r.out.includes("(1 read again because the Hub moved during this run, and now at or behind it: main)")), mvSay([mvAt, mvPast]));
+    // still at base; moved sideways; a tip this checkout does not have; the branch gone; only a longer ref that ends in the same name; the right ref with no sha
+    const mvKept = [["same", `${mvBase}\trefs/heads/main\n`], ["side", `${mvSide}\trefs/heads/main\n`], ["unfetched", `${"1".repeat(40)}\trefs/heads/main\n`], ["gone", ""], ["longer", `${mvOne}\trefs/heads/x/refs/heads/main\n`], ["nosha", "main\trefs/heads/main\n"]].map(([n, second]) => mvRun(n, second));
+    check("a commit that is really unpublished still fails after the second read, whatever the Hub answers short of a tip that holds it (reread-unpublished)", mvKept.every((r) => r.failed && r.askedOne), mvSay(mvKept));
+    const mvDead = mvRun("dead", null);
+    check("a second read that fails keeps the failure (reread-failed)", mvDead.failed && mvDead.askedOne, mvSay([mvDead]));
     // every URL of origin counts, not only the first (a push goes to all of them)
     const thEvil = "https://evil.example/DanFashauer/SignalGrid-Review-Hub.git", thMulti = [["url", HUB, thEvil], ["url", HUB, HUB_STANDBY], ["url", HUB_STANDBY, HUB], ["url", HUB_STANDBY, thEvil], ["pushurl", HUB, thEvil], ["pushurl", HUB_STANDBY, thEvil], ["pushurl", HUB, HUB_STANDBY]].map(([key, first, second], n) => {
       const fx = mkFx(`twohomes-multi${n}`); fx.f("config", "remote.origin.url", first); if (key === "pushurl") fx.f("config", "remote.origin.pushurl", first); fx.f("config", "--add", `remote.origin.${key}`, second);

@@ -21,6 +21,37 @@ import { evidenceVerdict } from "../check-cloud-evidence-head.mjs";
 // untriaged and be proposed again (Second review on !249).
 export const LANE_LABELS = ["brain:ready", "brain:next", "brain:offload", "brain:failed", "brain:split", "codex:offload", "cloud:build", "mac-local", "claimed:second", "hands", "needs-breakdown", "triage:held", "idea"];
 
+/** Reads a whole list, oldest first. `getAfter(time)` returns the next `perPage` rows created at or after
+ *  `time` (null for the first call), or null when the read failed. Each call starts from the last row seen, not
+ *  from a page number, so an issue that closes between two calls cannot push another one out of view. A failed
+ *  read, or a list that does not end, returns null: a part is never shown as the whole. */
+export async function readAll(getAfter, { perPage = 100, maxReads = 20 } = {}) {
+  const seen = new Map();
+  let after = null;
+  for (let read = 0; read < maxReads; read++) {
+    const rows = await getAfter(after);
+    if (!Array.isArray(rows)) return null;
+    const before = seen.size;
+    for (const row of rows) seen.set(row.iid, row);
+    if (rows.length < perPage) return [...seen.values()];
+    if (seen.size === before) return null;
+    after = rows.at(-1).created_at;
+  }
+  return null;
+}
+
+/** True when this merge request's checks failed and nothing newer clears that. A pipeline on the merge
+ *  request's own ref runs every check, so its pass clears any older failure. One started by hand on the branch
+ *  runs a single job, so its pass clears only a branch failure. Unknown never clears: an unread `passed` list or
+ *  a pass without an id counts for nothing, and a failure without an id stays. */
+export function isRed(mr, failed, passed) {
+  const own = `refs/merge-requests/${mr.iid}/head`;
+  const newest = (rows, ref, noId) => Math.max(0, ...(rows ?? []).filter((p) => p.ref === ref).map((p) => (Number.isFinite(p.id) ? p.id : noId)));
+  const fullPass = newest(passed, own, 0);
+  return newest(failed, own, Infinity) > fullPass
+    || newest(failed, mr.source_branch, Infinity) > Math.max(fullPass, newest(passed, mr.source_branch, 0));
+}
+
 /**
  * Why an --out directory is refused, or null when it is fine. The state files must land OUTSIDE the
  * checkout: the checkout root itself and anything under it are refused (paths compared after resolve).

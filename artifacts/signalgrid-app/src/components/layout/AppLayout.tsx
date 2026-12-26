@@ -95,15 +95,16 @@ const GRID_NAV: NavEntry[] = [
 ];
 
 function NavSection({ entries, location }: { entries: NavEntry[]; location: string }) {
+  const current = currentHref(location);
   return (
     <SidebarMenu className="px-2 gap-1">
       {entries.map((e) => {
         const Icon = e.icon;
-        const active = e.match ? location.startsWith(e.match) : location === e.href;
+        const active = e.href === current;
         return (
           <SidebarMenuItem key={e.href}>
             <SidebarMenuButton asChild isActive={active}>
-              <Link href={e.href}>
+              <Link href={e.href} aria-current={active ? "page" : undefined}>
                 <Icon className="w-4 h-4 mr-2" />
                 <span>{e.label}</span>
               </Link>
@@ -125,7 +126,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
-  const { data: health } = useHealthCheck();
+  const { data: health, isError: healthUnreachable } = useHealthCheck();
 
   const isHealthy = health?.status === "ok";
 
@@ -148,8 +149,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </SidebarContent>
           <SidebarFooter className="p-4 border-t border-border">
             <div className="flex items-center gap-2 text-xs font-mono">
-              <div className={`w-2 h-2 rounded-full ${isHealthy ? 'bg-green-500' : 'bg-red-500'}`} />
-              <span className="text-muted-foreground">API: {isHealthy ? 'Operational' : 'Degraded'}</span>
+              <div className={`w-2 h-2 rounded-full ${healthUnreachable ? 'bg-red-500' : !health ? 'bg-muted-foreground' : isHealthy ? 'bg-green-500' : 'bg-red-500'}`} />
+              <span className="text-muted-foreground">API: {healthUnreachable ? 'Unreachable' : !health ? 'Checking…' : isHealthy ? 'Operational' : 'Degraded'}</span>
             </div>
           </SidebarFooter>
         </Sidebar>
@@ -159,4 +160,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       </div>
     </SidebarProvider>
   );
+}
+
+// One current entry across all three lists: of those that match, the longest
+// href, so /policies/new marks "New policy" and not also "Policies".
+function currentHref(location: string): string | undefined {
+  return [...LAUNCH_NAV, ...PREVIEW_NAV, ...GRID_NAV]
+    .filter((e) => (e.match ? location.startsWith(e.match) : location === e.href))
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 }

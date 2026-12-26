@@ -30,7 +30,9 @@ export function Provisioning() {
   const plan = data?.plan;
   const errors = (data?.issues ?? []).filter((i) => i.severity === "error");
   const warnings = (data?.issues ?? []).filter((i) => i.severity === "warning");
-  const devices = data?.devices ?? [];
+  // Keep the last device list: it arrives with each device's own answer, so it is absent while the next one loads or fails.
+  const [devices, setDevices] = React.useState<ProvisioningResp["devices"]>([]);
+  React.useEffect(() => { if (data?.devices) setDevices(data.devices); }, [data]);
 
   return (
     <div className="p-8 max-w-5xl mx-auto space-y-8">
@@ -106,6 +108,7 @@ export function Provisioning() {
               <button
                 key={d.serial}
                 onClick={() => setSerial(d.serial)}
+                aria-pressed={serial === d.serial}
                 className={`px-3 py-1.5 rounded border text-xs font-mono transition-colors ${serial === d.serial ? "border-primary/50 bg-primary/10 text-primary" : "border-border text-muted-foreground hover:border-primary/30"}`}
               >
                 {d.serial}{d.model ? ` · ${d.model}` : ""}

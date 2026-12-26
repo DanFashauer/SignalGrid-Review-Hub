@@ -71,6 +71,7 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(connecting || baseURL.isEmpty || token.isEmpty)
+                    if let message = model.errorMessage { Text("The last request failed: \(message)").font(.caption).foregroundStyle(Color.sgDeny) }
                 }
                 .listRowBackground(Color.sgCard)
 

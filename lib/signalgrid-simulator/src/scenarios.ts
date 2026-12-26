@@ -31,8 +31,8 @@ export const simulatorScenarios: SimulatorScenario[] = [
       signal("identity.authenticated", "identity", "Entra fixture", "user:rn-142", "info", "MFA-backed badge session accepted", { risk: "low" }),
       signal("device.posture_observed", "device", "Intune fixture", "device:ios-shared-014", "info", "Device is compliant and posture is fresh", { compliance: "compliant", freshness: "fresh" }),
       signal("rtls.location_observed", "location", "RTLS fixture", "device:ios-shared-014", "info", "Device is in expected medication-room zone", { zone: "med-room-east", expectedZone: "med-room-east" }),
-      signal("dock.device_undocked", "dockbridge", "DockBridge fixture", "slot:ED-04", "info", "Device undocked from assigned slot", { dockId: "ED-01", slot: "04", overdue: false }),
-      signal("workflow.assignment_changed", "workflow", "Workflow fixture", "workflow:med-round-42", "info", "Workflow assigned to authenticated user", { active: true }),
+      signal("dock.device_undocked", "dockbridge", "DockBridge fixture", "slot:ED-04", "info", "Device undocked from assigned slot", { dockId: "ED-01", slot: "04", overdue: false, deviceRef: "ios-shared-014" }),
+      signal("workflow.assignment_changed", "workflow", "Workflow fixture", "workflow:med-round-42", "info", "Workflow assigned to authenticated user", { active: true, deviceRef: "ios-shared-014" }),
     ],
   },
   {
@@ -120,8 +120,8 @@ export const simulatorScenarios: SimulatorScenario[] = [
     startingSignals: [
       signal("identity.authenticated", "identity", "Entra fixture", "user:rn-204", "info", "User session is valid", { risk: "low" }),
       signal("device.posture_observed", "device", "Intune fixture", "device:ios-shared-061", "info", "Device is compliant and fresh", { compliance: "compliant", freshness: "fresh" }),
-      signal("dock.device_undocked", "dockbridge", "DockBridge fixture", "device:ios-shared-061", "info", "Device was lifted from its bay by its assigned holder", { dockId: "ED-02", slot: "03" }),
-      signal("workflow.assignment_changed", "workflow", "Workflow fixture", "workflow:shift-am", "info", "An active session owns the device", { active: true }),
+      signal("dock.device_undocked", "dockbridge", "DockBridge fixture", "device:ios-shared-061", "info", "Device was lifted from its bay by its assigned holder", { dockId: "ED-02", slot: "03", deviceRef: "ios-shared-061" }),
+      signal("workflow.assignment_changed", "workflow", "Workflow fixture", "workflow:shift-am", "info", "An active session owns the device", { active: true, deviceRef: "ios-shared-061" }),
     ],
   },
   {
@@ -159,8 +159,8 @@ export const simulatorScenarios: SimulatorScenario[] = [
       signal("identity.authenticated", "identity", "Entra fixture", "user:tech-700", "info", "Badge read at the charging cabinet, MFA-backed", { risk: "low" }),
       signal("dock.device_docked", "dockbridge", "DockBridge fixture", "device:ios-shared-700", "info", "Device seated in its bay and charging to the configured cap", { dockId: "CAB-01", slot: "11", chargeCapPct: 80, batteryPct: 79 }),
       signal("device.posture_observed", "device", "Intune fixture", "device:ios-shared-700", "info", "Provisioning completed; posture compliant and fresh", { compliance: "compliant", freshness: "fresh" }),
-      signal("workflow.assignment_changed", "workflow", "Workflow fixture", "workflow:field-round-70", "info", "Shift assignment owns the device for the round", { active: true }),
-      signal("dock.device_undocked", "dockbridge", "DockBridge fixture", "device:ios-shared-700", "info", "Device taken by the holder the assignment names", { dockId: "CAB-01", slot: "11" }),
+      signal("workflow.assignment_changed", "workflow", "Workflow fixture", "workflow:field-round-70", "info", "Shift assignment owns the device for the round", { active: true, deviceRef: "ios-shared-700" }),
+      signal("dock.device_undocked", "dockbridge", "DockBridge fixture", "device:ios-shared-700", "info", "Device taken by the holder the assignment names", { dockId: "CAB-01", slot: "11", deviceRef: "ios-shared-700" }),
     ],
   },
   {

@@ -352,10 +352,15 @@ export function parseReview(env, exit, capped, terminal) {
   const cappedReview = capped || stageCapped(env, exit);
   if (!cappedReview && r?.verdict === "reject" && !SCHEMAS.review.properties.constraint.enum.includes(r.constraint)) {
     const summary = typeof r.summary === "string" ? r.summary : "missing or invalid summary";
-    return { act: "review", verdict: "reject", summary: `invalid verdict: rejection names no constraint code (${summary})`, findings: [] };
+    return { act: "review", verdict: "reject", summary: `invalid verdict: rejection names no constraint code (${summary})`,
+      findings: violation(SCHEMAS.review.properties.findings, r.findings) ? [] : r.findings }; // the reviewer's reasons survive a missing code
   }
   const bad = cappedReview ? "the review hit its time, turn or budget cap" : violation(SCHEMAS.review, r);
   if (bad) return { act: "review", verdict: "reject", summary: `unparseable or capped review: ${bad}`, findings: [] };
+  // A constraint code says why a change may not land, so "ship" beside one is a contradiction. It never ships.
+  if (r.verdict === "ship" && r.constraint !== undefined) {
+    return { act: "review", verdict: "reject", summary: `invalid verdict: ship names a constraint code (${r.summary})`, findings: r.findings, constraint: r.constraint };
+  }
   const blocking = r.findings.some((f) => f.severity !== "minor");
   return { act: "review", verdict: r.verdict === "ship" && blocking ? "fix" : r.verdict, summary: r.summary, findings: r.findings,
     ...(r.constraint === undefined ? {} : { constraint: r.constraint }) };

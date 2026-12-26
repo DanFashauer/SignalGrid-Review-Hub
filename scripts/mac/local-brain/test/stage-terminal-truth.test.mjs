@@ -201,6 +201,33 @@ test("uncoded ship with blocking findings still requests a fix", () => {
   assert.equal(h.api.parseReview(envelope("review", { structured_output: value }), 0, false, successfulTerminal).verdict, "fix");
 });
 
+test("an uncoded rejection keeps the reviewer's findings, in the result and in the receipt", () => {
+  const findings = [{ severity: "critical", file: "OWN", note: "OWN reason" }];
+  const rejected = { verdict: "reject", summary: "OWN rejection", findings };
+  const h = harness({ envelopes: { review: envelope("review", { structured_output: rejected }) } });
+  assert.deepEqual(h.api.parseReview(envelope("review", { structured_output: rejected }), 0, false, successfulTerminal).findings, findings);
+  assert.equal(h.api.buildPath(h.ctx, "code", []).outcome, "hand");
+  assert.deepEqual(JSON.parse(h.files.get("/OWN/run/review-1.json")).findings, findings);
+});
+
+test("malformed findings of an uncoded rejection are dropped, and it stays a rejection", () => {
+  const h = harness();
+  for (const findings of [undefined, null, "OWN", [{ severity: "OWN", file: "OWN", note: "OWN" }], [null]]) {
+    const r = h.api.parseReview(envelope("review", { structured_output: { verdict: "reject", summary: "OWN", findings } }), 0, false, successfulTerminal);
+    assert.equal(r.verdict, "reject");
+    assert.equal(r.findings.length, 0);
+  }
+});
+
+test("ship beside a constraint code is a contradiction and never lands", () => {
+  const value = { verdict: "ship", constraint: "FAIL_OPEN", summary: "OWN review", findings: [] };
+  const h = harness({ envelopes: { review: envelope("review", { structured_output: value }) } });
+  const r = h.api.parseReview(envelope("review", { structured_output: value }), 0, false, successfulTerminal);
+  assert.equal(r.verdict, "reject");
+  assert.match(r.summary, /^invalid verdict: ship names a constraint code/);
+  assert.equal(h.api.buildPath(h.ctx, "code", []).outcome, "hand");
+});
+
 test("caps and abnormal terminals take precedence over coded output", () => {
   const h = harness(), e = envelope("review", { structured_output: { verdict: "reject", constraint: "FAIL_OPEN", summary: "OWN rejection", findings: [] } });
   const capped = h.api.parseReview(e, 0, true, successfulTerminal);

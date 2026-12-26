@@ -144,7 +144,7 @@ struct SystemsView: View {
                         .foregroundStyle(Color.sgMuted)
                 }
             }
-            ForEach(audit.events.prefix(30)) { event in
+            ForEach(audit.events.suffix(30).reversed()) { event in
                 SGCard {
                     HStack(alignment: .top, spacing: 12) {
                         Circle()

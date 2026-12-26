@@ -18,6 +18,12 @@ final class WardlinkModel {
     var showInstrumentation = false
 
     @ObservationIgnored private let api: any SignalGridAPI = MockSignalGridAPI()
+    @ObservationIgnored private let authenticator: any StepUpAuthenticating
+
+    // Injectable so tests can answer the presence challenge without a device.
+    init(authenticator: any StepUpAuthenticating = LocalAuthenticationStepUp()) {
+        self.authenticator = authenticator
+    }
 
     var scenario: TrustScenario {
         DemoFixtures.trustScenarios.first(where: { $0.id == selectedScenarioID })
@@ -117,7 +123,7 @@ final class WardlinkModel {
         // the device could not ask (no passcode — a plausible state for a shared
         // clinical iPad), an alert offered a "demo verification" button that granted
         // the gated action. "We could not ask" is not "they answered" (2026-09-05).
-        let gate = StepUpGate(authenticator: LocalAuthenticationStepUp())
+        let gate = StepUpGate(authenticator: authenticator)
         let outcome = await gate.evaluate(outcome: .stepUp, reason: .privilegedAction)
         if StepUpGate.permits(outcome) {
             processStepUpSuccess()

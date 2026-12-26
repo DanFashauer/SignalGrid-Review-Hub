@@ -42,6 +42,9 @@ export default function Integrations() {
     return 0;
   }) : [];
 
+  // A category missing from the list above still gets its own group, after the known ones.
+  const shownCategories = [...categories, ...new Set(sortedIntegrations.map(i => i.category).filter(c => !categories.includes(c)))];
+
   return (
     <div className="h-full w-full flex flex-col pt-safe bg-background">
       <header className="px-4 py-3 shrink-0 bg-background z-10 border-b border-border/50">
@@ -60,7 +63,7 @@ export default function Integrations() {
           </div>
         ) : (
           <div className="p-4 space-y-8">
-            {categories.map(cat => {
+            {shownCategories.map(cat => {
               const items = sortedIntegrations.filter(i => i.category === cat);
               if (items.length === 0) return null;
 

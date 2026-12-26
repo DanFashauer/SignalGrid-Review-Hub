@@ -238,7 +238,10 @@ export function Fleet() {
           )}
           {bundles.isError && (
             <div className="text-xs text-amber-400 font-mono px-4 pb-2">
-              Policy bundles unreadable — no tenant above shows a bundle: {String(bundles.error instanceof Error ? bundles.error.message : bundles.error)}
+              {bundles.data
+                ? "Policy bundles could not be refreshed — those shown above are from the last successful read"
+                : "Policy bundles unreadable — no tenant above shows a bundle"}
+              : {String(bundles.error instanceof Error ? bundles.error.message : bundles.error)}
             </div>
           )}
         </CardContent>

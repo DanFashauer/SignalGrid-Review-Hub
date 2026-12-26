@@ -18,6 +18,14 @@ let package = Package(
                       "Theme.swift", "TrustLabView.swift"],
             sources: ["AppModel.swift", "KeychainStore.swift"]
         ),
-        .testTarget(name: "SignalGridOperatorStateTests", dependencies: ["SignalGridOperatorState"])
+        .testTarget(name: "SignalGridOperatorStateTests", dependencies: ["SignalGridOperatorState"]),
+        .target(
+            name: "WardlinkState",
+            dependencies: [.product(name: "SignalGridMobileCore", package: "SignalGridMobileCore")],
+            path: "WardlinkDemo",
+            exclude: ["Assets.xcassets", "Info.plist", "Previews.swift", "WardlinkDemoApp.swift", "WardlinkView.swift"],
+            sources: ["WardlinkModel.swift"]
+        ),
+        .testTarget(name: "WardlinkStateTests", dependencies: ["WardlinkState"])
     ]
 )

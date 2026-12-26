@@ -125,6 +125,7 @@ reviewing and commenting do not touch mainline and stay allowed in both windows.
 | Channel | Commands | Status on GitLab |
 | --- | --- | --- |
 | Issues #70, #116, #130 | the GitLab issue tracker | Current. Use these first. |
+| Ticket status, one block per ticket | `node scripts/ticket-status.mjs show\|take\|report <ticket>` | Runs on GitHub, on the private ticket board. See "Ticket status" below. |
 | Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` reads; `pnpm run lane:send` and `pnpm run lane:ack` only write the file | The files and the unread gate still work. |
 | One-step delivery | `pnpm run lane:deliver send\|ack\|heartbeat\|batch` | **Not fully ported.** `scripts/lane-deliver.mjs` still has the GitHub mailbox-PR path and needs `gh`. The rewrite is #167 G5 (with !11, #79 and #133). It exits 7 and keeps the original attempt when GitLab delivery or readback is unavailable. |
 | Raised hands | `pnpm run hands`; `pnpm run hand:raise`, `hand:take`, `hand:clear` | The ledger is `artifacts/raised-hands/`. The hourly GitHub issue publisher is not running. |
@@ -134,6 +135,31 @@ reviewing and commenting do not touch mainline and stay allowed in both windows.
 gated on `command -v gh`, so that part silently does not run (#79, with #133;
 see #167 section 5). Do not rely on it. `scripts/mac/estate-queue.mjs` and
 `scripts/work-queue.mjs` act on GitHub PR numbers and are tracked in #158.
+
+## Ticket status
+
+The board number is the one ID of a piece of work. Each ticket has one status block:
+a comment that its holder rewrites in place. Any lane can read it and go on from it.
+`SIGNALGRID_TICKET_REPO` names the private GitHub repository that holds the tickets. The
+command refuses a repository that is not private, so nothing lands in this public one.
+
+```bash
+node scripts/ticket-status.mjs show 123
+node scripts/ticket-status.mjs take 123 --who codex/<session-id> --next "write the test"
+node scripts/ticket-status.mjs report 123 --who codex/<session-id> --branch codex/fix-123 \
+  --commit <40 characters> --done "test written" --next "full checks"
+node scripts/ticket-status.mjs report 123 --who codex/<session-id> --state stuck --waits-for "a Mac"
+```
+
+- Report at the start, at every stop and at the end. A report holds the ticket for 2 hours,
+  or for `--hours` (at most 24).
+- Another session can take the ticket when it is `stuck` or `released`, or when its time has
+  passed. The branch, the commit and the progress carry over. Exit 3 means that another
+  session has it.
+- Push before you report a commit. The block carries the name of the work, not the work.
+- The block shows who works on a ticket. It is not an approval, not a review, and it does not
+  replace the queue claim of `scripts/work-queue.mjs`.
+- Write no keys in a block.
 
 ## The Mac ticks
 

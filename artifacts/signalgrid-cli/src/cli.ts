@@ -7,7 +7,7 @@
  * `decide` and `connectors sync` (#212), send nothing unless `--allow-write` is given:
  * without it they print the request they would send and exit 4.
  */
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { call, CliError, confirmTenant, displayValue, EXIT, idempotencyKey, isObj, isSafeId, readConfig, safeId, writeRecovery, type Config } from "./client.js";
 
 interface CommandSpec {
@@ -28,9 +28,9 @@ export const COMMANDS: Record<string, CommandSpec> = {
     writes: true,
   },
   explain: {
-    usage: "signalgrid explain <decisionId> [--json]",
+    usage: "signalgrid explain <decisionId> [--since <earlierDecisionId>] [--json]",
     summary:
-      "Show a recorded decision: outcome, reason codes, matched rules, the server's explanation, and whether its evidence snapshot verifies.",
+      "Show a recorded decision: outcome, reason codes, matched rules, the server's explanation, and whether its evidence snapshot verifies. With --since, show what differs from an earlier decision for the same device.",
     requests: ["GET /v1/context", "GET /v1/decisions/:id", "GET /v1/decisions/:id/evidence"],
     writes: false,
   },
@@ -109,8 +109,8 @@ function stepUpLabel(answer: unknown, decision: Row, id: string, tenant: string)
   return `answered by webauthn at ${displayValue(answer["answeredAt"])}`;
 }
 
-async function decisionRead(cfg: Config, command: "explain" | "signals", id: string): Promise<ReadOutput> {
-  const tenant = await confirmTenant(cfg);
+/** One recorded decision with its snapshot, refused unless both bind to this id and tenant and the snapshot verifies. */
+async function loadDecision(cfg: Config, tenant: string, id: string): Promise<{ decision: Row; stepUp: unknown; evidence: Row; signals: Row[] }> {
   const path = `/v1/decisions/${encodeURIComponent(id)}` as const;
   const { decision, stepUp } = await call(cfg, path);
   if (!isObj(decision) || decision["tenantId"] !== tenant || (decision["id"] ?? decision["decisionId"]) !== id ||
@@ -127,6 +127,12 @@ async function decisionRead(cfg: Config, command: "explain" | "signals", id: str
     throw malformed("The snapshot did not contain a signal list bound to the confirmed tenant.");
   }
   if (verified !== true) throw new CliError("evidence_unverified", `Evidence verification failed for ${id}.`, EXIT.refused);
+  return { decision, stepUp, evidence, signals };
+}
+
+async function decisionRead(cfg: Config, command: "explain" | "signals", id: string): Promise<ReadOutput> {
+  const tenant = await confirmTenant(cfg);
+  const { decision, stepUp, signals } = await loadDecision(cfg, tenant, id);
 
   const json = { ok: true, command, tenant, evidenceVerified: true };
   if (command === "signals") {
@@ -152,6 +158,111 @@ async function decisionRead(cfg: Config, command: "explain" | "signals", id: str
       "",
       table(["rule", "reason", "outcome", "severity"],
         rules.map((rule) => ["ruleId", "reasonCode", "outcome", "severity"].map((key) => displayValue(rule[key])))),
+    ].join("\n"),
+  };
+}
+
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+function decisionTime(decision: Row, id: string): number {
+  const raw = decision["createdAt"];
+  const time = typeof raw === "string" && ISO_TIME.test(raw) ? Date.parse(raw) : NaN;
+  if (!Number.isFinite(time)) {
+    throw new CliError("since_time_unreadable", `The recorded time of ${id} cannot be read, so the order is unknown; nothing is compared.`, EXIT.refused);
+  }
+  return time;
+}
+
+function reasonCodesOf(decision: Row, id: string): string[] {
+  const codes = decision["reasonCodes"];
+  if (!Array.isArray(codes) || !codes.every((code) => typeof code === "string")) {
+    throw malformed(`Decision ${id} did not contain a list of reason codes; nothing is compared.`);
+  }
+  return codes;
+}
+
+function matchedRuleIds(decision: Row, id: string): string[] {
+  const rules = decision["matchedRules"];
+  if (!Array.isArray(rules) || !rules.every((rule) => isObj(rule) && typeof rule["ruleId"] === "string")) {
+    throw malformed(`Decision ${id} did not contain a list of matched rules; nothing is compared.`);
+  }
+  return rules.map((rule: Row) => rule["ruleId"] as string);
+}
+
+function listChange(earlier: string[], later: string[]): { added: string[]; removed: string[] } {
+  return { added: later.filter((item) => !earlier.includes(item)), removed: earlier.filter((item) => !later.includes(item)) };
+}
+
+/** A field on one side only says so; a list or object is named, not printed. */
+function fieldValue(facts: Row, field: string): unknown {
+  if (!Object.hasOwn(facts, field)) return "not recorded";
+  const value = facts[field];
+  return value !== null && typeof value === "object" ? "changed" : value;
+}
+
+const shown = (value: unknown): string => (value === null ? "null" : displayValue(value));
+
+/** `explain <id> --since <earlierId>`: what differs between two recorded decisions for one device. It does not say why. */
+async function decisionSince(cfg: Config, id: string, sinceId: string): Promise<ReadOutput> {
+  if (id === sinceId) {
+    throw new CliError("since_same_decision", "--since names the decision being explained; no request was sent.", EXIT.usage);
+  }
+  const tenant = await confirmTenant(cfg);
+  const later = await loadDecision(cfg, tenant, id);
+  const earlier = await loadDecision(cfg, tenant, sinceId);
+  const device = later.decision["deviceId"];
+  if (typeof device !== "string" || !device || earlier.decision["deviceId"] !== device) {
+    throw new CliError("since_other_device", `${id} and ${sinceId} are not recorded for the same device; nothing is compared.`, EXIT.refused);
+  }
+  if (decisionTime(earlier.decision, sinceId) > decisionTime(later.decision, id)) {
+    throw new CliError("since_not_earlier", `${sinceId} was recorded after ${id}; nothing is compared.`, EXIT.refused);
+  }
+
+  const compared = (key: string): "same" | "different" | "not recorded" => {
+    const before = earlier.decision[key];
+    const after = later.decision[key];
+    if (typeof before !== "string" || !before || typeof after !== "string" || !after) return "not recorded";
+    return before === after ? "same" : "different";
+  };
+  const asked = { person: compared("identityId"), workflow: compared("workflowId"), policyVersion: compared("policyVersionId") };
+  const reasonCodes = listChange(reasonCodesOf(earlier.decision, sinceId), reasonCodesOf(later.decision, id));
+  const matchedRules = listChange(matchedRuleIds(earlier.decision, sinceId), matchedRuleIds(later.decision, id));
+  const before = earlier.evidence["evidence"];
+  const after = later.evidence["evidence"];
+  if (!isObj(before) || !isObj(after)) throw malformed("A snapshot did not contain its evidence fields; nothing is compared.");
+  const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
+    .filter((field) => !(Object.hasOwn(before, field) && Object.hasOwn(after, field) && isDeepStrictEqual(before[field], after[field])))
+    .map((field) => ({ field, earlier: fieldValue(before, field), later: fieldValue(after, field) }));
+  const coreChanged = earlier.evidence["coreNormalizationVersion"] !== later.evidence["coreNormalizationVersion"];
+
+  const side = (decision: Row, decisionId: string) => ({ decisionId, outcome: decision["outcome"], createdAt: decision["createdAt"] });
+  const sameVerdict = earlier.decision["outcome"] === later.decision["outcome"];
+  const names: Record<string, string> = { person: "person", workflow: "workflow", policyVersion: "policy version" };
+  const question = Object.entries(asked).map(([key, state]) => `${names[key]!} ${state}`).join(", ");
+  const change = (label: string, list: { added: string[]; removed: string[] }): string[] => [
+    `${label} added    ${list.added.map(displayValue).join(", ") || "none"}`,
+    `${label} removed  ${list.removed.map(displayValue).join(", ") || "none"}`,
+  ];
+  return {
+    json: {
+      ok: true, command: "explain", tenant, evidenceVerified: true,
+      asked, earlier: side(earlier.decision, sinceId), later: side(later.decision, id), sameVerdict,
+      reasonCodes, matchedRules, evidence: fields, coreNormalizationChanged: coreChanged,
+    },
+    human: [
+      "What differs",
+      `${question}${Object.values(asked).every((state) => state === "same") ? "" : " (the two decisions may not have asked the same question)"}`,
+      `earlier     ${sinceId} · ${shown(earlier.decision["outcome"])} · ${shown(earlier.decision["createdAt"])}`,
+      `later       ${id} · ${shown(later.decision["outcome"])} · ${shown(later.decision["createdAt"])}`,
+      `verdict     ${sameVerdict ? "the same" : "different"}`,
+      "",
+      ...change("reasons", reasonCodes),
+      ...change("rules  ", matchedRules),
+      "",
+      fields.length
+        ? table(["evidence field", "earlier", "later"], fields.map((row) => [displayValue(row.field), shown(row.earlier), shown(row.later)]))
+        : "evidence fields: none differ",
+      ...(coreChanged ? ["", "The code that derives the evidence also changed, so a field may differ for that reason."] : []),
     ].join("\n"),
   };
 }
@@ -397,6 +508,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
         device: { type: "string" },
         workflow: { type: "string" },
         limit: { type: "string" },
+        since: { type: "string" },
         "idempotency-key": { type: "string" },
         help: { type: "boolean", short: "h" },
       },
@@ -418,6 +530,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
     const isSync = command === "connectors" && args[0] === "sync";
     const accepted = new Set(["json",
       ...(command === "audit" ? ["limit"] : []),
+      ...(command === "explain" ? ["since"] : []),
       ...(command === "decide" ? ["identity", "device", "workflow"] : []),
       ...(command === "decide" || isSync ? ["allow-write", "idempotency-key"] : [])]);
     const flags = Object.keys(values).filter((key) => !accepted.has(key));
@@ -444,7 +557,9 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
       case "signals": {
         if (args.length > 1) throw invalidOperands(command);
         const id = safeId(args[0], command);
-        result = await decisionRead(readConfig(env), command, id);
+        result = values.since === undefined
+          ? await decisionRead(readConfig(env), command, id)
+          : await decisionSince(readConfig(env), id, safeId(values.since, "--since"));
         break;
       }
       case "audit": {

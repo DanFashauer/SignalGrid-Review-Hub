@@ -476,7 +476,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **lane:** mac
 - **incident:** Failed producer reporting and repeated pending reads could retain redundant work or treat unrelated repair evidence as permission to publish again.
 - **evidence:** Focused160 checks plus35 strict-refusal/full-heartbeat controls passed in separate source-bound cohorts, zero failures/skips. The earlier191 cohort remains failed in its27/4 refusal portion.
-- **landing:** `scripts/lib/lane-repair.mjs` sends one owner-bound notice and drains in bounded rounds, and `scripts/lane-deliver.mjs` keeps the 120-minute read cadence, on mainline through merge e39becaea (#1903); `scripts/check-lane-repair.mjs`, `scripts/check-lane-repair-bounds.mjs` and `scripts/check-lane-readback.mjs` cover them.
+- **landing:** `scripts/lib/lane-repair.mjs` sends one owner-bound notice and drains in bounded rounds, and `scripts/lane-deliver.mjs` keeps the read cadence (120 minutes then, 30 since #949), on mainline through merge e39becaea (#1903); `scripts/check-lane-repair.mjs`, `scripts/check-lane-repair-bounds.mjs` and `scripts/check-lane-readback.mjs` cover them.
 - **status:** landed
 
 

@@ -2432,7 +2432,7 @@ The actual tick owner may create one distinct Cloud repair hand using the origin
 
 ## Source-bound delivery repair and pending readback — L52
 
-Current operator source retains producer repair DATA without granting execution. Only the real FD8 owner may publish one separate generic uncertainty notice, with the original stable identity; failed/unknown hands stay consumed. A bounded round-robin drain handles at most one publication per tick without claiming the remainder is quiet. Pending GET observations are journaled before parsing and paced120 minutes only for the current owner. Ordinary and resolved-hand readback remain fresh.
+Current operator source retains producer repair DATA without granting execution. Only the real FD8 owner may publish one separate generic uncertainty notice, with the original stable identity; failed/unknown hands stay consumed. A bounded round-robin drain handles at most one publication per tick without claiming the remainder is quiet. Pending GET observations are journaled before parsing and paced 30 minutes only for the current owner. Ordinary and resolved-hand readback remain fresh.
 
 Focused qualification is160 passes across unchanged production-source cohorts plus35 passes in corrected strict-refusal31/full-heartbeat4 cohorts; all zero failures/skips. The earlier191 cohort remains FAILED27/4 in its refusal portion, preserved without reclassification. Original31 assertions remain exact; the new4 cases exercise the real generic HOLD and count all operations. This is source evidence across separate cohorts, not a new full-head, native, CI, landing or activation result. Startup OPEN/legacy histories and unqualified Git descendant recovery remain held. No natural canonical heartbeat restoration is claimed.
 

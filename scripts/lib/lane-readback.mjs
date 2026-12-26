@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 
 const FRAME_MAX = 4096;
 const RAW_MAX = 16 * 1024 * 1024; // Same existing child-output bound as lane-deliver.
-const CADENCE_MS = 120 * 60 * 1000;
+const CADENCE_MS = 30 * 60 * 1000; // a pending heartbeat PR is re-read this often (#949)
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-f0-9]{32}$/;
 const HAND = /^[a-z0-9][a-z0-9-]{0,127}$/;

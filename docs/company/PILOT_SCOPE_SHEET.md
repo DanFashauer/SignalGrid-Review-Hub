@@ -1,0 +1,128 @@
+# Pilot scope sheet
+
+**DRAFT, not in use: needs the owner's approval before it is shown to a prospect.**
+
+An IT lead and SignalGrid fill this in together during the 45-minute scoping session. It is a scoping aid, not a
+contract. A blank stays blank until both sides agree on it. A filled-in copy holds customer details, so keep it
+out of this repository, which is public.
+
+## 1. What we agree today
+
+The pilot runs in shadow mode: SignalGrid works out an answer (allow, step_up, restrict or deny), records the
+evidence, and blocks nothing. The pilot is free.
+
+| Item | Agreed |
+| --- | --- |
+| The one workflow | `________` |
+| Number of shared endpoints (25 to 100) | `________` |
+| Sites | `________` |
+| The one device-management source | `________` |
+| SignalGrid has confirmed that it can read this source (name, date) | `________` |
+| Where the pilot runs | `________` |
+| Start date | `________` |
+| End date (30 to 45 days after the start) | `________` |
+| Contact on your side | `________` |
+| Contact at SignalGrid | `________` |
+
+Set the start date only after the source is confirmed.
+
+## 2. What to have ready
+
+| Item | Name or date |
+| --- | --- |
+| A read-only service account on the device-management source | `________` |
+| Who can approve that account | `________` |
+| Who attends the mid-point check-in | `________` |
+| Who attends the results readout | `________` |
+
+## 3. What we will measure
+
+Agree on the last column before the pilot starts.
+
+| # | Question | Can it be measured today? | A result you would call useful |
+| --- | --- | --- | --- |
+| 1 | How many devices had FRESH management evidence when it counted? | Yes | `________` |
+| 2 | How often did local evidence disagree with your system of record? | No | `________` |
+| 3 | How many "healthy" devices were actually stale? | Yes | `________` |
+| 4 | How often was the context a decision needed simply missing? | Yes, for the fields your source supplies | `________` |
+| 5 | How fast can an operator understand WHY a verdict changed? | By hand, in a timed exercise | `________` |
+| 6 | After a fix, could recovery be verified automatically? | No | `________` |
+
+Where the answer is "No", the results report leaves that line blank instead of estimating it.
+
+## 4. What the pilot will not do
+
+- It does not write to any of your systems.
+- It does not block anyone or enforce anything on a device. Enforcement stays your MDM's job.
+- It does not read clinical, financial or personal records.
+- It comes with no SLA and no on-call support.
+- It is not covered by any certification. We hold no SOC 2, ISO 27001, HIPAA or FedRAMP attestation. If you work in
+  a regulated field, your own compliance review comes first.
+
+## 5. Data
+
+**What a decision record holds.** A reference for the person and one for the device, the workflow, the time, the
+answer and the reasons for it. The evidence behind the answer is saved with it. A reference is not a name, but it is
+still personal data. If an app sends extra text with a request, that text is stored too, so send references, never
+names or email addresses.
+
+**How to ask for an export.** Write to the SignalGrid contact in section 1. No export tool is built yet, so agree here
+on what you would need and by when: `________`
+
+**Deletion.** A way to delete stored records is not yet built into the running product. Do not share anything that you
+would need removed.
+
+## 6. How to stop
+
+Send one email to the SignalGrid contact in section 1. You can do that at any time.
+
+Stopping does not delete the decision records made up to that point. They stay stored wherever the pilot ran, for the
+reason in section 5.
+
+---
+
+**Remove everything below this line before a prospect sees the page.**
+
+## 7. Open points for the owner
+
+1. **Export.** [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) already promises an export of the decision records on request,
+   and no tool in the repository makes one. Decide whether it is built before the first pilot (GitLab #1021).
+2. **Fee and length.** `PILOT_PACKAGE.md` says free and 30 to 45 days, and this sheet follows it.
+   [`REALISTIC_LAUNCH_PLAN.md`](../REALISTIC_LAUNCH_PLAN.md) says paid and 8 to 12 weeks.
+   [`BUILD_BACKLOG.md`](../BUILD_BACKLOG.md) still lists the choice as yours.
+3. **The source.** The served API cannot read a customer's Fleet today (GitLab #918). Its only live source is the
+   read-only Microsoft Graph connector, which has not yet run against a customer tenant. `PILOT_PACKAGE.md` names
+   Fleet first, so a prospect may expect it. That is why section 1 has a line to confirm the source.
+4. **What asks for the decisions.** SignalGrid makes a decision when an app asks for one. `PILOT_PACKAGE.md` does not
+   say what asks during a shadow pilot. Settle this before the first session, because the prospect may have work to do
+   that section 2 does not list.
+5. **Questions 2 and 6.** `PILOT_PACKAGE.md` offers six answers, and the product can't give these two today. Decide
+   whether to keep them in the offer.
+6. **The older skeleton.** [`PILOT_SCOPE_SKELETON.md`](../PILOT_SCOPE_SKELETON.md) contradicts the current offer. Do not
+   use it with a prospect. Once you approve this sheet, a separate ticket corrects or retires it.
+
+## 8. Claim trace
+
+| § | Statement | Source |
+| --- | --- | --- |
+| Top | One 45-minute scoping session | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What it costs you" and "The ask" |
+| 1 | Shadow mode, four answers, evidence recorded, nothing blocked | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What you get" |
+| 1 | The pilot is free | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What it costs you", Money |
+| 1 | One workflow, 25 to 100 shared endpoints, 30 to 45 days, one source, place agreed at scoping | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "How organizations run it", the pilot shape |
+| 2 | Read-only service account, mid-point check-in, results readout | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What it costs you" |
+| 3 | The six questions, word for word | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What you get" |
+| 3 | Which questions can be measured today, and that 2 and 6 stay blank in the report | [`PILOT_RESULTS_REPORT_TEMPLATE.md`](PILOT_RESULTS_REPORT_TEMPLATE.md) § 3 |
+| 4 | No writes, no enforcement, no clinical, financial or personal record access | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
+| 4 | No SLA | [`SECURITY_QUESTIONNAIRE_PACK.md`](../SECURITY_QUESTIONNAIRE_PACK.md), row "Hosted service / SLA?" |
+| 4 | No on-call support | [`PILOT_SCOPE_SKELETON.md`](../PILOT_SCOPE_SKELETON.md) "What the pilot is not", first point |
+| 4 | No certification held; a regulated customer's own review comes first | [`SECURITY_QUESTIONNAIRE_PACK.md`](../SECURITY_QUESTIONNAIRE_PACK.md), row "SOC 2 / ISO 27001 / HIPAA / FedRAMP?" |
+| 5 | Person, device, workflow, time, answer and reasons; the evidence is saved with it | [`types.ts`](../../lib/signalgrid-core/src/types.ts), `Decision` (`identityId`, `deviceId`, `workflowId`, `createdAt`, `outcome`, `reasonCodes`, `evidenceSnapshotId`) |
+| 5 | A reference is personal data; extra text (`requestContext`) is stored | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "Per-store inventory" |
+| 5 | No export tool for a pilot's decision records | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "What this means for claims"; [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `exportSubject` covers one person at a time and no command runs it |
+| 5, 6 | Stored records cannot be deleted in the running product | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot"; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), 2026-09-18 section |
+| 6 | One email ends the pilot | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
+| 7 | Paid, 8 to 12 weeks | [`REALISTIC_LAUNCH_PLAN.md`](../REALISTIC_LAUNCH_PLAN.md) "Design-partner offer" |
+| 7 | The fee and length are an open owner decision | [`BUILD_BACKLOG.md`](../BUILD_BACKLOG.md), row "the fee and length of a first design-partner pilot" |
+| 7 | The served API's only live source is Microsoft Graph | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `EstateRead` |
+| 7 | The Graph connector awaits a customer tenant | [`POSITIONING.md`](../POSITIONING.md) § 2 |
+| 7 | A decision is made when an app asks for one | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `POST /v1/decisions/evaluate`; [`POSITIONING.md`](../POSITIONING.md) § 2 |

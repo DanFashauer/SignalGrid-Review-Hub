@@ -3,7 +3,7 @@
 # SignalGrid — the Mac lane's automatic tick. Runs WITHOUT a person and WITHOUT a
 # Claude session, from launchd (scripts/mac/install-launchd.sh); the interval is the
 # installer's (default 5 min). A short interval picks up queued sim requests fast; to
-# keep protected mail PRs paced, an unchanged outcome gets a two-hour keepalive.
+# keep protected mail PRs paced, an unchanged outcome gets a 90-minute keepalive.
 # A changed outcome is submitted immediately. The work poll remains five minutes;
 # canonical delivery is pending until the PR passes its checks and merges.
 #
@@ -201,8 +201,9 @@ if [ "$DRY" != "1" ]; then
 fi
 
 # An UNCHANGED tick heartbeats at most once per this many minutes, so a short launchd
-# interval does not create a protected PR every run. The default leaves an hour
-# for CI within the steward's three-hour tolerance. The attempt pointer and result
+# interval does not create a protected PR every run. A heartbeat on mainline is as
+# old as this window plus the landing lag, so the default leaves 90 minutes for
+# CI and landing within the steward's three-hour tolerance (#949). The attempt pointer and result
 # record the last attempted submission, not a claim that canonical delivery happened.
 #
 # "Unchanged", not "quiet" (2026-09-12): the throttle used to exempt every skipped
@@ -212,7 +213,7 @@ fi
 # between them exhausting the repository's GITHUB_TOKEN budget until the CI liveness
 # gate failed a product PR on a 403. A repeated result is not news; a CHANGED result
 # is, and still delivers at once — including the first skip and the first failure.
-QUIET_HEARTBEAT_MIN="${SIGNALGRID_QUIET_HEARTBEAT_MIN:-120}"
+QUIET_HEARTBEAT_MIN="${SIGNALGRID_QUIET_HEARTBEAT_MIN:-90}"
 HB_LAST_RESULT="$RECORD_DIR/.sg-last-heartbeat-result"
 HB_LAST_ATTEMPT="$RECORD_DIR/.sg-last-heartbeat-attempt"
 ESTATE_RESULT="$RECORD_DIR/.sg-estate-result"

@@ -25,7 +25,7 @@ import uuid
 SOURCE = NODE = ARTIFACTS = None
 BASE = 'SignalGrid_Alpha'
 T0 = 1793494800000  # 2026-11-01T01:00:00Z; fixture clock only, never quota evidence.
-PERIOD = 120 * 60 * 1000
+PERIOD = 30 * 60 * 1000
 sha = lambda b: hashlib.sha256(b).hexdigest()
 enc = lambda x: (json.dumps(x, separators=(',', ':')) + '\n').encode()
 
@@ -264,16 +264,24 @@ class MED5(unittest.TestCase):
         self.assertNotIn(b'canonical merge verified', result.stdout)
         self.assertNotRegex(result.stdout, rb'(?m)^resolved hand [a-f0-9]{40}$')
 
-    def test_old_pending_five_minute_ticks_have_real_120_minute_cadence(self):
+    def test_old_pending_five_minute_ticks_have_real_30_minute_cadence(self):
         f = self.fixture(); original = f.receipt.read_bytes(); self.pending(f, f.read(cadence=True))
-        for minutes in range(5, 120, 5):
+        for minutes in range(5, 30, 5):
             f.clock(T0 + minutes * 60000); r = f.read(cadence=True)
             self.assertEqual(r.returncode, 6); self.assertEqual(len(f.calls()), 1)
         f.clock(T0 + PERIOD); self.pending(f, f.read(cadence=True))
-        for minutes in (125, 180, 235):
+        for minutes in (35, 45, 55):
             f.clock(T0 + minutes * 60000); self.assertEqual(f.read(cadence=True).returncode, 6)
         f.clock(T0 + 2 * PERIOD); self.pending(f, f.read(cadence=True))
         self.assertEqual(f.receipt.read_bytes(), original); f.assert_complete_evidence(self, 3)
+
+    def test_pending_then_merged_is_seen_at_the_next_30_minute_read(self):
+        # #949: a PR read as pending that lands ten minutes later must not hold the next heartbeat for hours.
+        f = self.fixture(); self.pending(f, f.read(cadence=True))
+        f.clock(T0 + 10 * 60000); f.response(f.pending(state='MERGED', autoMergeRequest=None, mergeCommit={'oid': f.head}))
+        self.assertEqual(f.read(cadence=True).returncode, 6)
+        f.clock(T0 + 30 * 60000); r = f.read(cadence=True)
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr).decode(errors='replace'))
 
     def test_exact_boundary_and_day_rollover_do_not_reset_cadence(self):
         f = self.fixture(); f.clock(T0 + 22 * 3600000); self.pending(f, f.read(cadence=True))

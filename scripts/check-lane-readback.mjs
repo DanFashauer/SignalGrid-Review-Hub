@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = join(ROOT, "scripts/check-lane-readback.py");
-const EXPECTED_TESTS = 20;
+const EXPECTED_TESTS = 21;
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 let artifacts;
 
@@ -67,7 +67,7 @@ try {
   const passed = [...text.matchAll(/^test_[^\n]+\.\.\. ok$/gm)].length;
   if (summaries.length !== 1 || Number(summaries[0][1]) !== EXPECTED_TESTS || passed !== EXPECTED_TESTS ||
       !/^OK$/m.test(text) || /^FAILED\b/m.test(text) || /^test_[^\n]+\.\.\. (?:skipped|ERROR|FAIL)\b/m.test(text)) {
-    throw Error("Actual unittest summary does not establish all 20 passing tests with zero skips/errors");
+    throw Error("Actual unittest summary does not establish all 21 passing tests with zero skips/errors");
   }
   retain(join(artifacts, "wrapper-accepted-result.json"), { tests: passed, passed, failed: 0, errors: 0, skipped: 0,
     original_child_status: actual.status, original_child_signal: actual.signal });

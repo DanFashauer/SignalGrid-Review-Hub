@@ -277,3 +277,140 @@ test("an unreachable server is reported as a transport error", async () => {
     assert.ok(requests.every((request) => request === `GET ${contextPath}`));
   }, { [contextPath]: { disconnect: true } });
 });
+
+// `explain <id> --since <earlierId>`: two recorded decisions for one device, compared.
+const later = {
+  ...decision,
+  deviceId: "device_fixture",
+  workflowId: "workflow_fixture",
+  createdAt: "2026-12-10T16:00:00.000Z",
+  outcome: "deny",
+  reasonCodes: ["IDENTITY_DISABLED"],
+  matchedRules: [{ ruleId: "rule_identity" }],
+};
+const before = {
+  ...later,
+  id: "dec_earlier",
+  createdAt: "2026-12-10T15:00:00.000Z",
+  outcome: "allow",
+  reasonCodes: ["ALL_CLEAR"],
+  matchedRules: [{ ruleId: "rule_allow" }],
+  evidenceSnapshotId: "evid_earlier",
+};
+const facts = { identityEnabled: true, deviceCompliance: "compliant", tags: ["a"] };
+const earlierPath = `/api/v1/decisions/${before.id}`;
+
+function pair(changes: { later?: object; earlier?: object; laterSnapshot?: object; earlierSnapshot?: object } = {}) {
+  const snapshot = (of: typeof before, fields: object, extra: object) => ({
+    body: {
+      verified: true,
+      evidence: { ...evidence, id: of.evidenceSnapshotId, decisionId: of.id, evidence: fields, coreNormalizationVersion: 1, ...extra },
+    },
+  });
+  return {
+    [decisionPath]: { body: { decision: { ...later, ...changes.later }, stepUp: null } },
+    [evidencePath]: snapshot(later, { ...facts, identityEnabled: false }, changes.laterSnapshot ?? {}),
+    [earlierPath]: { body: { decision: { ...before, ...changes.earlier }, stepUp: null } },
+    [`${earlierPath}/evidence`]: snapshot(before, facts, changes.earlierSnapshot ?? {}),
+  };
+}
+
+async function since(overrides: Record<string, Reply>, argv = ["explain", later.id, "--since", before.id]) {
+  let answer!: { human: string; json: Record<string, any>; exit: number; requests: string[] };
+  await withServer(async (env, requests) => {
+    const machine = await main([...argv, "--json"], env);
+    const sent = [...requests];
+    const human = await main(argv, env);
+    answer = { human: human.stdout, json: JSON.parse(machine.stdout), exit: machine.exit, requests: sent };
+  }, overrides);
+  return answer;
+}
+
+test("explain --since lists the one evidence field that changed, using only GET requests", async () => {
+  const { human, json, exit, requests } = await since(pair());
+  assert.equal(exit, EXIT.ok, JSON.stringify(json));
+  assert.deepEqual(json.evidence, [{ field: "identityEnabled", earlier: true, later: false }]);
+  assert.deepEqual(json.reasonCodes, { added: ["IDENTITY_DISABLED"], removed: ["ALL_CLEAR"] });
+  assert.deepEqual(json.matchedRules, { added: ["rule_identity"], removed: ["rule_allow"] });
+  assert.equal(json.sameVerdict, false);
+  assert.equal(json.coreNormalizationChanged, false);
+  assert.match(human, /^What differs\nperson same, workflow same, policy version same\n/);
+  assert.match(human, /identityEnabled\s+true\s+false/);
+  assert.doesNotMatch(human, /derives the evidence|Why/);
+  assert.deepEqual(requests, [contextPath, decisionPath, evidencePath, earlierPath, `${earlierPath}/evidence`].map((path) => `GET ${path}`));
+});
+
+test("explain --since says when the verdict is the same and the evidence still changed", async () => {
+  const { human, json } = await since(pair({ earlier: { outcome: "deny" } }));
+  assert.equal(json.sameVerdict, true);
+  assert.equal(json.evidence.length, 1);
+  assert.match(human, /verdict\s+the same/);
+});
+
+test("explain --since names a different person, workflow and policy version first", async () => {
+  const { human, json } = await since(pair({ earlier: { identityId: "other", workflowId: "other", policyVersionId: "other" } }));
+  assert.deepEqual(json.asked, { person: "different", workflow: "different", policyVersion: "different" });
+  assert.match(human.split("\n")[1]!, /person different, workflow different, policy version different \(.*same question\)/);
+});
+
+test("explain --since prints \"not recorded\" for a field on one side, and only names a changed list", async () => {
+  const { json } = await since(pair({
+    earlierSnapshot: { evidence: { tags: ["a"], gone: null } },
+    laterSnapshot: { evidence: { tags: ["b"], added: "yes" } },
+  }));
+  assert.deepEqual(json.evidence, [
+    { field: "added", earlier: "not recorded", later: "yes" },
+    { field: "gone", earlier: null, later: "not recorded" },
+    { field: "tags", earlier: "changed", later: "changed" },
+  ]);
+});
+
+test("explain --since says when the code that derives the evidence changed or is on one side only", async () => {
+  for (const coreNormalizationVersion of [2, undefined]) {
+    const { human, json } = await since(pair({ earlierSnapshot: { coreNormalizationVersion } }));
+    assert.equal(json.coreNormalizationChanged, true);
+    assert.match(human, /code that derives the evidence also changed/);
+  }
+});
+
+test("explain --since allows two decisions recorded at the same time", async () => {
+  assert.equal((await since(pair({ earlier: { createdAt: later.createdAt } }))).exit, EXIT.ok);
+});
+
+for (const [name, overrides, code] of [
+  ["a different device", pair({ earlier: { deviceId: "device_other" } }), "since_other_device"],
+  ["no device on either side", pair({ earlier: { deviceId: undefined }, later: { deviceId: undefined } }), "since_other_device"],
+  ["a --since decision recorded later", pair({ earlier: { createdAt: "2026-12-10T17:00:00.000Z" } }), "since_not_earlier"],
+  ["an unreadable time", pair({ earlier: { createdAt: "7" } }), "since_time_unreadable"],
+  ["an unverified earlier snapshot", { ...pair(), [`${earlierPath}/evidence`]: { body: { verified: false, evidence: { ...evidence, id: before.evidenceSnapshotId, decisionId: before.id, evidence: facts } } } }, "evidence_unverified"],
+  ["a snapshot of another decision", pair({ earlierSnapshot: { decisionId: "dec_other" } }), "malformed_answer"],
+  ["a snapshot of another tenant", pair({ laterSnapshot: { tenantId: "tenant_other" } }), "malformed_answer"],
+  ["a snapshot with no evidence fields", pair({ laterSnapshot: { evidence: null } }), "malformed_answer"],
+] as const) {
+  test(`explain --since refuses ${name} and prints no comparison`, async () => {
+    const { human, json, exit } = await since(overrides);
+    assert.equal(exit, EXIT.refused);
+    assert.equal(json.ok, false);
+    assert.equal(json.error.code, code);
+    assert.equal(json.evidence, undefined);
+    assert.equal(human, "");
+  });
+}
+
+test("explain --since refuses the same id twice before any request", async () => {
+  const { json, exit, requests } = await since(pair(), ["explain", later.id, "--since", later.id]);
+  assert.equal(exit, EXIT.usage);
+  assert.equal(json.error.code, "since_same_decision");
+  assert.deepEqual(requests, []);
+});
+
+test("--since is refused on every other command before any request", async () => {
+  await withServer(async (env, requests) => {
+    for (const argv of [["signals", later.id], ["audit"], ["connectors"], ["decide"]]) {
+      const result = await main([...argv, "--since", before.id, "--json"], env);
+      assert.equal(result.exit, EXIT.usage);
+      assert.match(JSON.parse(result.stdout).error.message, /does not accept --since/);
+    }
+    assert.deepEqual(requests, []);
+  });
+});

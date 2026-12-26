@@ -46,7 +46,9 @@ export function SystemHealth() {
       {audit.isError && (
         <Card>
           <CardContent className="p-6 text-red-300">
-            Couldn’t reach the system right now. That itself is worth a look — try again in a moment.
+            {audit.data
+              ? "Couldn’t refresh just now. Everything below is from the last successful load and may be out of date."
+              : "Couldn’t reach the system right now. That itself is worth a look — try again in a moment."}
           </CardContent>
         </Card>
       )}

@@ -60,6 +60,11 @@ struct TrustLabView: View {
             }
             .pickerStyle(.menu)
             .tint(Color.sgAccent)
+            .disabled(model.isEvaluating)
+            .onChange(of: selectedScenarioID) { _, _ in
+                model.lastEvaluation = nil
+                model.lastAppEvaluation = nil
+            }
 
             SGCard {
                 VStack(alignment: .leading, spacing: 10) {
@@ -164,6 +169,10 @@ struct TrustLabView: View {
                 }
                 .pickerStyle(.menu)
                 .tint(Color.sgAccent)
+                .disabled(model.isEvaluating)
+                .onChange(of: selectedIntegrationID) { _, _ in
+                    model.lastAppEvaluation = nil
+                }
 
                 Button {
                     Task { await model.evaluateApp(integration: integration, scenario: scenario) }

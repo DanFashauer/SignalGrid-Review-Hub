@@ -101,8 +101,8 @@ either one. Shared iPad, both channels: **unsourced**.
    prove one.
 6. **go-adm** (korylprince/go-adm, commit
    3ac7d3b5fae56fc8d6079eb46e38d18d0dde6d73). Its report fixture
-   generator/declarative/testdata/reports/kmfddm.status.1st.json is a copy of the
-   KMFDDM Mac fixture. It adds no iPad data.
+   [generator/declarative/testdata/reports/kmfddm.status.1st.json](https://github.com/korylprince/go-adm/blob/3ac7d3b5fae56fc8d6079eb46e38d18d0dde6d73/generator/declarative/testdata/reports/kmfddm.status.1st.json)
+   is a copy of the KMFDDM Mac fixture. It adds no iPad data.
 
 ## Question 2: does any source show `iPadOS` (or another value) on the wire?
 
@@ -114,9 +114,9 @@ non-Apple sources use `iPadOS` as if it were the wire value. Neither is a captur
   [api/blueprints_api.json](https://github.com/jamf/jamfplatform-go-sdk/blob/a601da2eba17d9a23addab0cf818344e34723a21/api/blueprints_api.json)
   line 683. Its `activationPredicate` example is
   `@status(device.operating-system.family) == 'iPadOS'`. This is the strongest hint
-  for `iPadOS`, because Jamf runs DDM against real iPads. But it is an API-doc example
-  string, not a recorded payload, and the spec does not say it was checked on a
-  device.
+  for `iPadOS`, because it is in an MDM vendor's own API spec. But it is an API-doc
+  example string, not a recorded payload, and the spec does not say it was checked on
+  a device.
 - **go-apple-dm simulator** (deploymenttheory/go-apple-dm, commit
   4e0cd9f56c03d17207f5d73871a18d34fd594a45),
   [devicemanagement/simulator/ddm_status.go](https://github.com/deploymenttheory/go-apple-dm/blob/4e0cd9f56c03d17207f5d73871a18d34fd594a45/devicemanagement/simulator/ddm_status.go)
@@ -128,23 +128,23 @@ non-Apple sources use `iPadOS` as if it were the wire value. Neither is a captur
   line 336 says "iPadOS is keyed as iOS in the schema", which is about the
   `supportedOS` key, not the reported value.
 
-No other value (for example `iPhone OS`) appeared in any source.
+No other value (for example `iPhone OS`) appeared in any source cited here.
 
-**Searches run (2026-12-19):**
+**Searches run (2026-12-19, unless a line gives another date):**
 
-- `git grep` for `iPadOS` as a quoted value (`"iPadOS"`, `'iPadOS'`, a YAML list item
-  `- iPadOS`) across every commit of apple/device-management: no match. Every `iPadOS`
-  in that repository is prose ("iOS or iPadOS app", "iPadOS 17").
+- The eleven Apple status schema files vendored in `third_party/apple-device-management/`
+  (same commit as source 1), searched again on 2026-12-26: `grep -rn iPadOS
+  third_party/apple-device-management` prints nothing. This covers those files only,
+  not the rest of Apple's repository.
 - The history of `device.operating-system.family.yaml` and its example in
   apple/device-management, every release from 2022-06-03 to 2026-09-17: the value text
   is always "such as macOS or iOS". The example file first appears in `Release-v27.0`
   (2026-09-17) and says `iOS`, so it is evidence from one release, not a history.
-- GitHub code search: `"operating-system.family" iPadOS` (23 results),
-  `"operating-system.family"` (62 results) and `"family" "iPadOS" StatusItems`
-  (27 results). Every payload fixture found was read: KMFDDM (iPhone, Mac), Zentral
-  (Mac), go-adm (a copy of KMFDDM's Mac fixture). None is from an iPad. Also read:
-  Fleet (fleetdm/fleet), NanoHUB admin code (danieloz147/nanohub-and-mdm), Mattrax and
-  the Jamf preheat scripts (jamf/scripts). None holds an iPad status report.
+- GitHub code search for `"operating-system.family" iPadOS`,
+  `"operating-system.family"` and `"family" "iPadOS" StatusItems`. The payload fixtures
+  this note relies on are the ones pinned to a commit above: KMFDDM (iPhone, Mac),
+  Zentral (Mac) and go-adm (a copy of KMFDDM's Mac fixture). None is from an iPad. This
+  note makes no claim about any other repository.
 - Web search: `"device.operating-system.family" iPad "iPadOS" status report`. It found
   the Apple Platform Deployment guide quoted above, and no capture.
 - Apple developer documentation JSON for `StatusDeviceOperatingSystemFamily` and

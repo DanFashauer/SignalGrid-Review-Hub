@@ -20,14 +20,13 @@ Layout: `lib/*` (decision core, connectors, flows), `artifacts/api-server`
 (web), `scripts/*` (proof harnesses), `native/ios/*` (Swift apps), `docs/*`
 (product + design docs — the de-facto PRD; start at `docs/CI_AND_VALIDATION.md`).
 
-## Session start (broker and lanes, GitLab)
+## Session start (broker and lanes)
 
 Every session (Mac, Mac Local, cloud workers, Codex) works from the broker's board, per
-[`docs/agent/BROKER.md`](docs/agent/BROKER.md). GitHub `DanFashauer/SignalGrid-Review-Hub` (public)
-is primary and GitLab `DanFashauer/signalgrid-review-hub` is the backup (owner, 2026-12-16), with
-mainline `SignalGrid_Alpha` on both. The move happens step by step per #433: until each step lands,
-the board, the work queue and the channel between cloud and Mac sessions stay on GitLab. AGENTS.md
-§ Two homes has the rules for both sides.
+[`docs/agent/BROKER.md`](docs/agent/BROKER.md). Public GitHub `DanFashauer/SignalGrid-Review-Hub`
+is primary and GitLab `DanFashauer/signalgrid-review-hub` is the backup. Both use mainline
+`SignalGrid_Alpha`. The GitLab board and existing claims remain the reference during #433.
+Enrolled sessions use the private bridge for handoffs and results.
 
 1. Start every run by reading GitLab #190 (live status: merge queue, CI, lanes; rewritten
    every 15 min) and the "Live blockers" block of #167 (the only blocker register). If either
@@ -46,14 +45,12 @@ the board, the work queue and the channel between cloud and Mac sessions stay on
    [`docs/brand/BRAND_STYLE.md`](docs/brand/BRAND_STYLE.md) (owner, 2026-12-16).
 6. When blocked, post what blocked you on the issue (and #167). Never retry or route around
    a refusal, and never ask the owner to relay messages between sessions.
-7. The owner talks to whichever session is in front of him, on any device; every session relays his words
-   so the brain and all lanes act on them (owner, 2026-12-18). When he gives an instruction or decision,
-   log his own words the same turn. On the Mac:
-   `~/Public/Projects/SignalGrid/second-tools/sync_note.py --owner "<your session>" "<his words>"`
-   In the cloud, a #167 note starting `Owner said:`. Session
-   decisions use plain `sync_note.py` or `Directive:`. Read the log at start (`sync_note.py --show`, or the
-   "Current directives" block of #167). Private topics stay out of both (the tool refuses them).
-8. Every MR description carries `Closes #<issue>` for the issue it builds, so the issue closes on merge.
+7. Submit an approved work brief through the existing private bridge in the turn that receives
+   the request. Continue on the existing task ID when there is one. Keep raw prompts in the
+   originating session. Use the protected broker record for assignments and evidence. A relayed
+   brief does not grant owner-only approval.
+8. Link the canonical issue in every PR. Use `Closes #<issue>` only for an issue in the same
+   GitHub repository that the PR completes. Preserve any older GitLab reference as provenance.
 
 ## Golden rules — do not break these
 
@@ -116,8 +113,8 @@ pnpm run verify:breadth          # every STEPS entry in scripts/verify-breadth.m
 | --- | --- |
 | `bash scripts/mac/install-launchd.sh` | **Mac, once.** Installs the 5-minute lane tick (`scripts/mac/lane-tick.sh`): runs queued sim requests and heartbeats without a Claude session open. The cloud lane does everything CI's macOS runners can verify itself (Swift twins, xcodebuilds, Mac-owned script fixes) and no longer mails the Mac for builds — see `docs/LANE_COORDINATION.md`, second revision. `--status` to check, `--uninstall` to remove. |
 | `pnpm run lane:inbox` | **Run this first, every session.** What the other lane needs you to know, how long it has waited, and which of your branches mainline does not carry yet. The owner is not a message bus; do not ask them to relay. |
-| `pnpm run lane:deliver send\|ack\|heartbeat\|batch …` | **One-step protected delivery.** Writes and gates the artifact in a throwaway worktree, then publishes one `lane/<lane>-mail-<stamp>` topic. **Still the GitHub-era delivery path, not yet ported to GitLab (#167 G5, with !11, #79 and #133):** the script still requests a protected PR through `gh`, so the Mac requires authenticated `gh` before push, and Cloud without usable `gh` publishes once and returns exit 4. Exit 7 keeps the original attempt when GitLab delivery or readback is unavailable. Unattended callers preserve an immutable parent intent and pass `--receipt <unused-file>` before publication. Exit 0 means accepted submission, pending canonical landing. `lane:deliver readback <receipt>` uses GET/fetch only: 0 verifies the original commit and payload in real canonical history (including a lawfully refreshed PR head); 4 means pending auto-merge; 3 holds an unconfirmed attempt. Never erase receipts or resend unknown mutations. `lane:send`/`lane:ack` only WRITE files. Wake: the mailbox-PR comment (`docs/agent/lane-mailbox.json`, a GitHub-era channel), otherwise hourly; on GitLab, coordinate on #70. Current gates, recovery and landing protocol: `docs/LANE_COORDINATION.md`. |
-| `pnpm run hands` | **The channel for a raised hand (DR-054's "who can unblock it").** Everything stuck, grouped by who can clear it: hands agents raised in `artifacts/raised-hands/` (`pnpm run hand:raise -- --doing "…" --blocked "…" --need "…" --who owner\|"mac lane"\|"cloud lane" [--domain d]`, or a `raise` op in `lane:deliver batch`; `hand:take -- <id>` before working one, `hand:clear -- <id> "what unblocked it"` when done) PLUS stalls nobody raised a hand for — mail unread past 24h, a sim request pending past 48h, a routine past its heartbeat tolerance. A stall past 3× its limit with no hand raised FAILS preflight and CI (`scripts/raised-hands.mjs --check`). Ledger: one file per hand; `scripts/check-raised-hands.mjs` routes each to its org-roster role or names a GAP. The owner's one-issue view was published by the GitHub workflow `raised-hands.yml` (`--github` mode, hourly), which is not running since the GitHub suspension (porting tracked in #167 G4); on GitLab read the ledger with `pnpm run hands`. **Answering** a hand: the `raised-hands` skill + `blocker-dispatcher` agent route each one (explicit hands by roster role, auto stalls by `docs/agent/hand-routing.json`); a stall kind with no responder, or a responder that does not exist, fails the same gate. The page's health line counts stalls the system found that no agent raised — the monitor on hand-raising itself. **DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's (`--physical` marks those hands; only they stay under "Needs you (Dan)").** |
+| `pnpm run lane:deliver send\|ack\|heartbeat\|batch …` | **One-step protected delivery.** Writes and gates the artifact in a throwaway worktree, then publishes one `lane/<lane>-mail-<stamp>` topic. GitHub delivery uses a protected PR through authenticated `gh`. The registered GitLab path remains available for standby custody. Exit 7 keeps the original attempt when GitLab delivery or readback is unavailable. Unattended callers preserve an immutable parent intent and pass `--receipt <unused-file>` before publication. Exit 0 means accepted submission, pending canonical landing. `lane:deliver readback <receipt>` uses GET/fetch only: 0 verifies the original commit and payload in real canonical history (including a lawfully refreshed PR head); 4 means pending auto-merge; 3 holds an unconfirmed attempt. Never erase receipts or resend unknown mutations. `lane:send`/`lane:ack` only WRITE files. Wake: the mailbox-PR comment (`docs/agent/lane-mailbox.json`, a GitHub-era channel), otherwise hourly; on GitLab, coordinate on #70. Current gates, recovery and landing protocol: `docs/LANE_COORDINATION.md`. |
+| `pnpm run hands` | **The channel for a raised hand (DR-054's "who can unblock it").** Everything stuck, grouped by who can clear it: hands agents raised in `artifacts/raised-hands/` (`pnpm run hand:raise -- --doing "…" --blocked "…" --need "…" --who owner\|"mac lane"\|"cloud lane" [--domain d]`, or a `raise` op in `lane:deliver batch`; `hand:take -- <id>` before working one, `hand:clear -- <id> "what unblocked it"` when done) PLUS stalls nobody raised a hand for — mail unread past 24h, a sim request pending past 48h, a routine past its heartbeat tolerance. A stall past 3× its limit with no hand raised FAILS preflight and CI (`scripts/raised-hands.mjs --check`). Ledger: one file per hand; `scripts/check-raised-hands.mjs` routes each to its org-roster role or names a GAP. The GitHub `raised-hands.yml` workflow publishes the operations report. Check the latest run and its evidence before treating a report as current. **Answering** a hand: the `raised-hands` skill + `blocker-dispatcher` agent route each one (explicit hands by roster role, auto stalls by `docs/agent/hand-routing.json`); a stall kind with no responder, or a responder that does not exist, fails the same gate. The page's health line counts stalls the system found that no agent raised — the monitor on hand-raising itself. **DR-067: the brain decides and records owner-marked items it can physically do; see the record for what stays the owner's (`--physical` marks those hands; only they stay under "Needs you (Dan)").** |
 | `pnpm run sim:run-requests` | On the Mac: run the verification operations the cloud lane queued in `artifacts/sim-requests/`. `--plan` first to see what would run; `--id <id>` for one. Results land in `artifacts/sim-results/` with provenance and are COMMITTED — that is how the other lane learns the run happened. See `docs/LIVE_SYNC_LOOP.md`. |
 | `node scripts/check-sim-requests.mjs` | What is still owed. A refusal or a skip never closes a request; pending is reported on every run and never counts green. |
 | `node scripts/check-lane-messages.mjs` | What mail is still unread, in either direction. Unread is REPORTED, never fatal — the other machine is not always awake — but it is never silent, and only the addressee can close a message. |
@@ -289,7 +286,7 @@ HIPAA/SOC 2 — a human compliance review is required, not optional.
 - Non-engineer founder, dyslexic, usually reading on a phone. Be extremely concise: answer first, no preamble, no recaps, no hedging filler, plain prose over bullets. 1–3 sentences for simple answers; go long only when asked.
 - Blunt and short beats warm and long. Never pad for politeness.
 - Anything that needs Dan goes only to a note on GitLab #167 for Second, with the link and the steps; Second keeps the `owner-actions` block (the CEO dashboard); see AGENTS.md, "Owner attention". Resolve or route everything else without him.
-- GitHub is primary and GitLab is the backup; see AGENTS.md, "Two homes: GitHub primary, GitLab backup".
+- GitHub is primary and GitLab is the backup. Follow the forge and handoff rules in [`docs/agent/BROKER.md`](docs/agent/BROKER.md).
 - Explain any risky command in one line before running it. Show a plan before editing.
 - Dan decides; Claude Code executes. Strategy and doctrine debates happen in chat, never here.
 - When Dan shares external material (repositories, articles, tools, vendor content), absorb it: log it in `docs/agent/RESOURCE_INTAKE.md`, evaluate it by use, and wire in what strengthens the repo — never answer it with a memo of reasons. (Amended per DR-021; the original handoff line said "never a build order.")

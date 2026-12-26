@@ -1856,10 +1856,32 @@ def gitlab_publication_readback(head, values, fact, expected, observations):
     need(changed and changed[-1] == '' and sorted(changed[:-1]) == sorted(expected))
     return url
 
-def verify_publication(attempt, intent):
-    terminal, _ = read_json(attempt / 'terminal.json')
-    observations, outcome, url = [], 'unknown-readback-only', None
+def clean_publication_exit(terminal, job):
+    return (terminal.get('job_id') == job and terminal.get('normal_exit') is True
+            and type(terminal.get('returncode')) is int and terminal['returncode'] == 0
+            and terminal.get('timed_out') is False and terminal.get('original_wait_completed') is True
+            and terminal.get('interruptions') == [] and 'started_receipt_error' in terminal
+            and terminal['started_receipt_error'] is None)
+
+def interrupted_publication(state, active_ref, job):
+    # Only recover a missing readback from the same activation and forge.
+    # A failed/unknown readback or an incomplete original execution stays held.
     try:
+        attempt, intent = job_intent(state, job, active_ref)
+        if os.path.lexists(attempt / 'readback.json'):
+            return None
+        terminal, _ = read_json(attempt / 'terminal.json')
+        need_source_pins(intent)
+        return (attempt, intent) if clean_publication_exit(terminal, job) else None
+    except (OSError, Refusal, ValueError, TypeError, KeyError):
+        return None
+
+def verify_publication(state, active_ref, attempt, intent):
+    terminal, terminal_ref = read_json(attempt / 'terminal.json')
+    observations, outcome, url = [], 'unknown-readback-only', None
+    evidence = None
+    try:
+        need_source_pins(intent)
         head, remote = remote_branch(JOB)
         observations.append({'command': 'git ls-remote exact deterministic branch',
                              'returncode': remote.returncode,
@@ -1871,9 +1893,7 @@ def verify_publication(attempt, intent):
                 observations.append({'command': 'git ls-remote merge-request heads at the exact published commit',
                                      'returncode': pr_result.returncode, 'matched': values,
                                      'stderr': pr_result.stderr.decode('utf-8', errors='replace')})
-        need(terminal.get('normal_exit') is True and terminal.get('returncode') == 0
-             and terminal.get('original_wait_completed') is True and not terminal.get('interruptions')
-             and terminal.get('started_receipt_error') is None)
+        need(clean_publication_exit(terminal, JOB))
         stdout_bytes, stdout_ref = read_file(attempt / 'stdout.raw')
         _, stderr_ref = read_file(attempt / 'stderr.raw')
         need(same_identity(terminal.get('stdout_ref'), stdout_ref) and same_identity(terminal.get('stderr_ref'), stderr_ref))
@@ -1897,16 +1917,28 @@ def verify_publication(attempt, intent):
         else:
             url = gitlab_publication_readback(head, values, fact, expected, observations)
         need_source_pins(intent)
+        evidence = {
+            'forge': FORGE, 'repo': REPO, 'base': BASE, 'branch': fact['branch'],
+            'head_sha': head, 'claimed_at': intent['at'], 'completed_at': terminal['at'],
+            'terminal_sha256': terminal_ref['sha256'],
+        }
         outcome = 'verified-publication'
     except Exception:
         url = None
-    write_new(attempt / 'readback.json', {'job_id': JOB, 'at': utc(), 'outcome': outcome,
+    # Remote reads may take time. Refuse to record a result under withdrawn
+    # activation or replaced intent, even when the remote checks succeeded.
+    live_state, _, live_ref, _, _ = activation()
+    need(live_state == state and same_identity(active_ref, live_ref))
+    need(job_intent(live_state, JOB, live_ref) == (attempt, intent))
+    need(same_identity(terminal_ref, read_file(attempt / 'terminal.json')[1]))
+    write_new(attempt / 'readback.json', {'format': 'signalgrid-brain-publication-readback/v1',
+              'job_id': JOB, 'at': utc(), 'outcome': outcome, 'publication': evidence,
               'public_url': url, 'observations': observations, 'no_cli_replay': True,
               'not_review_approval_or_landing': True})
     return outcome, url
 
 try:
-    need(MODE in ('inspect', 'preflight', 'claim', 'run', 'finish', 'prepare-inspect', 'prepare-preflight', 'prepare-claim', 'prepare-run', 'prepare-finish'))
+    need(MODE in ('inspect', 'recover', 'preflight', 'claim', 'run', 'finish', 'prepare-inspect', 'prepare-preflight', 'prepare-claim', 'prepare-run', 'prepare-finish'))
     state, active, active_ref, source_ref, tick_ref = activation()
     mirror, attempts = custody(state, active_ref)
     FORGE = active.get('forge')
@@ -1920,6 +1952,18 @@ try:
         print('ACTIVE_WITHHELD ' + str(withheld) if withheld else 'ACTIVE')
         for job in jobs:
             print(job)
+    elif MODE == 'recover':
+        # A completed attempt can outlive its worktree, clearance, and review
+        # queue row. Read its original custody instead of selecting a new job.
+        for candidate in sorted(attempts.iterdir()):
+            if not JOB_RE.fullmatch(candidate.name) or os.path.lexists(candidate / 'readback.json'):
+                continue
+            original = interrupted_publication(state, active_ref, candidate.name)
+            if original is not None:
+                JOB = candidate.name
+                outcome, url = verify_publication(state, active_ref, *original)
+                print('VERIFIED ' + url if outcome == 'verified-publication' else 'UNVERIFIED_READBACK_ONLY')
+                break
     else:
         need(JOB_RE.fullmatch(JOB) is not None)
         if MODE == 'preflight':
@@ -1965,7 +2009,7 @@ try:
             print('CHILD_DONE')
         else:
             attempt, intent = job_intent(state, JOB, active_ref)
-            outcome, url = verify_publication(attempt, intent)
+            outcome, url = verify_publication(state, active_ref, attempt, intent)
             print('VERIFIED ' + url if outcome == 'verified-publication' else 'UNVERIFIED_READBACK_ONLY')
 except Exception:
     # Never expose private paths, raw errors or unaccepted worker text in RESULT.
@@ -1976,7 +2020,20 @@ PY_BRAIN_PUBLICATION
 # Do not borrow the earlier sim/objective reservation for publication metadata.
 if [ "${SG_VERIFY_LOCK_HELD:-0}" = "1" ]; then sg_host_verify_release; fi
 _pub_n=0
+record_publication_result() {
+  case "$1" in
+    VERIFIED\ https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/[0-9]*|VERIFIED\ https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/[0-9]*)
+      RESULT="$RESULT; verified brain publication: ${1#VERIFIED }" ;;
+    *) RESULT="$RESULT; brain publication attempted once; readback required" ;;
+  esac
+}
 if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v python3 >/dev/null 2>&1; then
+  if [ "$DRY" = "0" ]; then
+    _pub_recovery="$(brain_publication_step recover 2>/dev/null)"
+    case "$_pub_recovery" in
+      VERIFIED\ *|UNVERIFIED_READBACK_ONLY) record_publication_result "$_pub_recovery" ;;
+    esac
+  fi
   _pub_selection="$(brain_publication_step inspect 2>/dev/null)"
   case "$_pub_selection" in
     ACTIVE|ACTIVE$'\n'*|ACTIVE_WITHHELD\ *)
@@ -2010,12 +2067,7 @@ if [ -f scripts/mac/brain-proposal-pr.mjs ] && command -v python3 >/dev/null 2>&
         brain_publication_step run "$_job" >/dev/null 2>&1
         # Original wait ends before release, readback, heartbeat or another job.
         sg_host_verify_release
-        _pub_readback="$(brain_publication_step finish "$_job" 2>/dev/null)"
-        case "$_pub_readback" in
-          VERIFIED\ https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/[0-9]*|VERIFIED\ https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/[0-9]*)
-            RESULT="$RESULT; verified brain publication: ${_pub_readback#VERIFIED }" ;;
-          *) RESULT="$RESULT; brain publication attempted once; readback required" ;;
-        esac
+        record_publication_result "$(brain_publication_step finish "$_job" 2>/dev/null)"
       done
       ;;
     *) RESULT="$RESULT; brain publication disabled or unavailable" ;;

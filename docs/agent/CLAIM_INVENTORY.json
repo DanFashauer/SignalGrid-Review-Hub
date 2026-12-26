@@ -10150,24 +10150,23 @@
   },
   {
    "file": "README.md",
-   "line": "165-167",
-   "claim": "\"and cannot message each other; git is the bus.\" — two lanes, cloud and Mac",
+   "line": "172-173",
+   "claim": "\"receipts through the private bridge.\" — handoffs between enrolled sessions",
    "kind": "status",
    "classification": "launch",
-   "evidence": "Grounded: docs/LANE_COORDINATION.md:23 (\"The coordination bus is THIS FILE plus the…\") and :98 (\"The owner is not a message bus\"); scripts/lane-message.mjs exists. Since 2026-09-05 `lane:deliver` (scripts/lane-deliver.mjs, in package.json) also comments on a mailbox PR to wake the other lane (LANE_COORDINATION.md:85-86) — still git/GitHub as the channel, so the sentence holds.",
+   "evidence": "Grounded in docs/LANE_COORDINATION.md:26 (\"Enrolled sessions can read approved handoffs on the same private bridge task.\") and in the broker workflow at docs/agent/BROKER.md:7-8.",
    "action": "keep",
-   "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
+   "source": "2026-12-22 primary-forge and private session handoff alignment"
   },
   {
    "file": "README.md",
-   "line": "172",
-   "claim": "\"`pnpm run lane:inbox` first every session; `lane:send`, `lane:ack`\" — rule: \"Only the addressee closes a message; the push is the delivery.\"",
+   "line": "178",
+   "claim": "\"Only the addressee closes a message.\" — protected repository mailbox",
    "kind": "availability",
    "classification": "launch",
-   "evidence": "Grounded: package.json lane:inbox / lane:send / lane:ack → `node scripts/lane-message.mjs inbox|send|ack` (file exists); artifacts/lane-messages tracked (168 files). Drift to know about: CLAUDE.md (2026-09-05 row) and docs/LANE_COORDINATION.md:85 now make `pnpm run lane:deliver` (scripts/lane-deliver.mjs, present in package.json) the one-step delivery and say lane:send/lane:ack only WRITE the file; README does not name lane:deliver. The rule text \"the push is the delivery\" is unchanged doctrine.",
+   "evidence": "Grounded in the lane:inbox and lane:deliver scripts in package.json. scripts/lane-message.mjs records acknowledgments, and scripts/lane-deliver.mjs verifies protected delivery against the recorded receipt.",
    "action": "keep",
-   "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)",
-   "resolution": "SUPERSEDED 2026-09-06 (this PR): README:172 now names `pnpm run lane:deliver` as the one-step delivery and says lane:send/lane:ack only write the file (CLAUDE.md, docs/LANE_COORDINATION.md:85)."
+   "source": "2026-12-22 primary-forge and private session handoff alignment"
   },
   {
    "file": "README.md",

@@ -121,10 +121,15 @@ export const REQUIRED_ROUTES = Object.freeze([...AUTO_KINDS, "owner", "capabilit
 export const UNTAKEN_LIMIT_H = 2;
 /** How long a RAISED hand may stay open before it is OVERDUE on the owner's issue. */
 export const RAISED_LIMIT_H = { owner: 48, brain: 24, cloud: 24, mac: 48, role: 48, tool: 48, gap: 24 };
+const MAC_TICK = "mac-lane-tick";
+const MAC_HEARTBEAT_PATH = "artifacts/agent-heartbeats/mac-lane-tick.json";
 
 const age = (iso, nowMs) => {
   const t = Date.parse(String(iso ?? ""));
   return Number.isFinite(t) ? Math.max(0, (nowMs - t) / H) : Infinity; // unknown is never fresh
+};
+const heartbeatTime = (raw) => {
+  try { return JSON.parse(raw).firedAt; } catch { return undefined; }
 };
 export const fmtAge = (h) => (!Number.isFinite(h) ? "unknown age" : h < 1 ? `${Math.round(h * 60)}m` : h < 48 ? `${h.toFixed(1)}h` : `${(h / 24).toFixed(1)}d`);
 
@@ -246,11 +251,11 @@ export function autoHands({ messages = [], acks = [], simPending = [], routines 
   for (const r of routines) {
     if (r.status !== "active" || !r.heartbeatPath || !(r.cadenceToleranceHours > 0)) continue;
     const raw = heartbeats[r.heartbeatPath];
-    let firedAt;
-    try { firedAt = raw === undefined ? undefined : JSON.parse(raw).firedAt; } catch { firedAt = undefined; }
-    const h = age(firedAt, nowMs);
+    const h = age(heartbeatTime(raw), nowMs);
     const held = heldUntil(r.staleHold, nowMs);
-    if (h > r.cadenceToleranceHours) out.push({ ...(held ? { held } : {}), id: `heartbeat:${r.id}`, clears: r.id.startsWith("mac-lane-tick") || r.trigger?.startsWith?.("launchd:") ? "mac" : "cloud", ageH: h, softH: r.cadenceToleranceHours, what: `routine ${r.id} silent ${fmtAge(h)} (tolerance ${r.cadenceToleranceHours}h)`, needs: raw === undefined ? "its first heartbeat" : "the routine fires again, or its lane says why it cannot" });
+    if (h > r.cadenceToleranceHours) out.push({ ...(held ? { held } : {}), id: `heartbeat:${r.id}`, clears: r.id.startsWith(MAC_TICK) || r.trigger?.startsWith?.("launchd:") ? "mac" : "cloud", ageH: h, softH: r.cadenceToleranceHours,
+      what: r.id === MAC_TICK ? `protected Mac tick heartbeat overdue (${fmtAge(h)}, tolerance ${r.cadenceToleranceHours}h)` : `routine ${r.id} silent ${fmtAge(h)} (tolerance ${r.cadenceToleranceHours}h)`,
+      needs: r.id === MAC_TICK ? "verify the Mac scheduler and the heartbeat’s protected delivery" : raw === undefined ? "its first heartbeat" : "the routine fires again, or its lane says why it cannot" });
   }
   for (const pr of prs) {
     const h = age(pr.updatedAt, nowMs);
@@ -425,7 +430,7 @@ export function checkOutcome(problems, stalls, { warn = false } = {}) {
 
 // ── rendering ────────────────────────────────────────────────────────────────
 const WHO = { owner: "Needs you (Dan)", brain: "Owned by the brain (was: needs the owner) — decide and record", cloud: "Needs the cloud lane", mac: "Needs the Mac lane", role: "Routed to a role", tool: "Needs a tool", gap: "Capability GAP — the blocker-dispatcher must route or create" };
-export function render({ open, auto }, { markdown = false, prsChecked = false, macChecked = prsChecked } = {}) {
+export function render({ open, auto }, { markdown = false, prsChecked = false, macChecked = prsChecked, pendingMacHeartbeat = null } = {}) {
   const rows = [
     ...open.map((h) => ({ group: h.group, alsoOwner: h.alsoOwner === true, ageH: h.ageH, text: `${h.overdue ? "OVERDUE " : ""}${h.group === "role" || h.group === "tool" ? `[${h.label}] ` : ""}${h.doing} — blocked by: ${h.blockedBy} — needs: ${h.need}${h.where ? ` — ${h.where}` : ""} (raised by ${h.origin ?? "?"}${h.takenBy ? `; taken by ${h.takenBy}` : ""}; \`${h.id}\`)` })),
     ...auto.filter((a) => !a.covered).map((a) => ({ group: autoGroup(a).group, alsoOwner: autoGroup(a).alsoOwner, ageH: a.ageH, text: `${a.hard ? "PAST LIMIT " : ""}${a.held ? `HELD ${a.held} ` : ""}${a.what} — needs: ${a.needs}${a.where ? ` — ${a.where}` : ""} (auto; nobody raised a hand; \`${a.id}\`)` })),
@@ -438,6 +443,7 @@ export function render({ open, auto }, { markdown = false, prsChecked = false, m
   lines.push(markdown ? `# Raised hands — ${total} open` : `Raised hands — ${total} open${prsChecked ? "" : " (PRs and the weekly Mac-lane run NOT CHECKED here — the hourly issue job checks them)"}`);
   if (markdown) lines.push("", `Oldest first. Anything marked OVERDUE or PAST LIMIT has waited too long.${prsChecked ? "" : " PRs and the weekly Mac-lane run were NOT checked on this run."}`);
   if (prsChecked && !macChecked) lines.push("", "No decisive full-suite Mac run was available. The full-suite status is unknown.");
+  if (pendingMacHeartbeat) lines.push("", `Pending heartbeat PR #${pendingMacHeartbeat.number} reports a Mac tick at ${pendingMacHeartbeat.firedAt}. Protected delivery and scheduled execution still need verification.`);
   for (const who of GROUP_ORDER) {
     const mine = rows.filter((r) => r.group === who).sort((a, b) => b.ageH - a.ageH);
     if (mine.length === 0) continue;
@@ -475,18 +481,23 @@ async function loadInputs({ github = false, root = repo } = {}) {
   const api = github ? githubApi() : null; // --check without --github never needs a token
   const prs = github ? await loadPrs(api) : [];
   const macLane = github ? await loadMacLane(api) : null;
+  const canonicalMacHeartbeat = heartbeatTime(heartbeats[MAC_HEARTBEAT_PATH]);
+  const macRoutine = registry.routines?.find((r) => r.id === MAC_TICK && r.status === "active" && r.heartbeatPath === MAC_HEARTBEAT_PATH);
+  const observedAt = Date.now();
+  const pendingMacHeartbeat = github && macRoutine?.cadenceToleranceHours > 0 && age(canonicalMacHeartbeat, observedAt) > macRoutine.cadenceToleranceHours
+    ? await readPendingMacHeartbeat(api, prs, canonicalMacHeartbeat, macRoutine.cadenceToleranceHours, observedAt) : null;
   // The objective state, witnessed by the tick heartbeat (DR-056 reader rule). Absent or
   // malformed is NOT a stall here — `objective-loop.mjs --check` (preflight + CI) owns that.
   let objective = null;
   try {
     const state = JSON.parse(readFileSync(join(root, "docs/agent/objective-state.json"), "utf8"));
     const { readVerdict } = await import(pathToFileURL(join(repo, "scripts/objective-loop.mjs")).href);
-    const hbRaw = heartbeats["artifacts/agent-heartbeats/mac-lane-tick.json"];
+    const hbRaw = heartbeats[MAC_HEARTBEAT_PATH];
     let heartbeat = null;
     try { heartbeat = hbRaw === undefined ? null : JSON.parse(hbRaw); } catch { heartbeat = null; }
     objective = objectiveInput(state, readVerdict(state, { heartbeat, nowIso: new Date().toISOString() }).verdict !== "unknown");
   } catch { objective = null; }
-  return { messages: loadMessages(), acks: loadAcks(), simPending, routines: registry.routines ?? [], heartbeats, prs, objective, macLane };
+  return { messages: loadMessages(), acks: loadAcks(), simPending, routines: registry.routines ?? [], heartbeats, prs, objective, macLane, pendingMacHeartbeat };
 }
 
 const GATING_CHECK = "Typecheck, build, and proof scaffold";
@@ -494,8 +505,8 @@ function githubApi() {
   const token = process.env.GITHUB_TOKEN;
   const slug = process.env.GITHUB_REPOSITORY;
   if (!token || !slug) throw new Error("--github needs GITHUB_TOKEN and GITHUB_REPOSITORY — refusing to report PRs as checked when they were not");
-  return async (path) => {
-    const r = await fetch(`https://api.github.com/repos/${slug}${path}`, { headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" } });
+  return async (path, { signal } = {}) => {
+    const r = await fetch(`https://api.github.com/repos/${slug}${path}`, { signal, headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json" } });
     if (!r.ok) throw new Error(`GitHub ${path}: HTTP ${r.status}`);
     return r.json();
   };
@@ -544,12 +555,42 @@ async function loadPrs(api) {
     const state = full.mergeable_state === "dirty" ? "conflict" : !run ? "nocheck" : run.conclusion === "failure" ? "red" : run.conclusion === "success" ? "green" : "pending";
     const ref = p.head?.ref ?? "";
     const lane = ref.startsWith("mac/") || ref.startsWith("lane/mac-mail-") ? "mac" : "cloud"; // claude/*, lane/cloud-*, dependabot/* are the cloud lane's to drive
-    prs.push({ number: p.number, title: p.title, url: p.html_url, updatedAt: p.updated_at, state, lane });
+    prs.push({ number: p.number, title: p.title, url: p.html_url, updatedAt: p.updated_at, state, lane, macHeartbeatHead: macHeartbeatHead(full) });
   }
   if (prs.length >= 3 && prs.every((p) => p.state === "nocheck")) {
     throw new Error(`no open PR carries a "${GATING_CHECK}" check-run — the job was renamed or CI is not running; fix GATING_CHECK in scripts/raised-hands.mjs rather than report every PR as quiet`);
   }
   return prs;
+}
+
+function macHeartbeatHead(pr) {
+  const { base, head } = pr;
+  if (pr.state !== "open" || pr.draft || pr.title !== `Lane mail (mac): heartbeat ${MAC_TICK}` || pr.changed_files !== 1 ||
+      base?.ref !== "SignalGrid_Alpha" || !Number.isSafeInteger(base.repo?.id) || head?.repo?.id !== base.repo.id ||
+      !/^lane\/mac-mail-\d{8}-\d{6}Z-[a-f0-9]{12}$/.test(head.ref) || !/^[a-f0-9]{40}$/.test(head.sha)) return null;
+  return head.sha;
+}
+
+/** Read a bounded advisory candidate by commit. Only the protected heartbeat can count for the gate. */
+async function readPendingMacHeartbeat(api, prs, canonical, toleranceH, nowMs) {
+  const candidates = prs.filter((pr) => pr.macHeartbeatHead).sort((a, b) => b.number - a.number).slice(0, 3);
+  const canonicalMs = Date.parse(canonical);
+  const observations = await Promise.all(candidates.map(async ({ number, macHeartbeatHead: head }) => {
+    try {
+      const blob = await api(`/contents/${MAC_HEARTBEAT_PATH}?ref=${head}`, { signal: AbortSignal.timeout(3000) });
+      if (blob?.path !== MAC_HEARTBEAT_PATH || blob.type !== "file" || blob.encoding !== "base64" ||
+          !Number.isSafeInteger(blob.size) || blob.size < 1 || blob.size > 4096 ||
+          typeof blob.content !== "string" || blob.content.length > 6000) return null;
+      const bytes = Buffer.from(blob.content, "base64");
+      if (bytes.length !== blob.size) return null;
+      const firedAt = heartbeatTime(bytes.toString("utf8"));
+      const ms = Date.parse(firedAt);
+      if (!Number.isFinite(ms) || firedAt !== new Date(ms).toISOString() || ms > nowMs ||
+          nowMs - ms > toleranceH * H || (Number.isFinite(canonicalMs) && ms <= canonicalMs)) return null;
+      return { number, firedAt };
+    } catch { return null; } // An advisory read can fail while the protected check still runs.
+  }));
+  return observations.filter(Boolean).sort((a, b) => b.firedAt.localeCompare(a.firedAt))[0] ?? null;
 }
 
 // ── self-test ────────────────────────────────────────────────────────────────
@@ -570,6 +611,27 @@ async function selfTest() {
   });
   checks.push(["Mac mail PRs belong to the Mac lane", loadedPrs[1].lane === "mac"]);
   checks.push(["existing Mac topics stay Mac; cloud mail and code stay cloud", loadedPrs[0].lane === "mac" && loadedPrs[2].lane === "cloud" && loadedPrs[3].lane === "cloud"]);
+  const heartbeatPr = { number: 20, state: "open", draft: false, changed_files: 1, title: `Lane mail (mac): heartbeat ${MAC_TICK}`,
+    base: { ref: "SignalGrid_Alpha", repo: { id: 1 } }, head: { ref: "lane/mac-mail-20260923-110000Z-123456abcdef", sha: "b".repeat(40), repo: { id: 1 } } };
+  const heartbeatHead = macHeartbeatHead(heartbeatPr);
+  checks.push(["only the open same-repository Mac heartbeat shape supplies a pending head", heartbeatHead === heartbeatPr.head.sha &&
+    macHeartbeatHead({ ...heartbeatPr, state: "closed" }) === null && macHeartbeatHead({ ...heartbeatPr, changed_files: 2 }) === null &&
+    macHeartbeatHead({ ...heartbeatPr, head: { ...heartbeatPr.head, repo: { id: 2 } } }) === null]);
+  const pendingPrs = [{ number: 20, macHeartbeatHead: heartbeatHead }];
+  const pendingBlob = (firedAt) => {
+    const bytes = Buffer.from(JSON.stringify({ firedAt, result: "text from the branch must stay out of the report" }));
+    return { path: MAC_HEARTBEAT_PATH, type: "file", encoding: "base64", size: bytes.length, content: bytes.toString("base64") };
+  };
+  let pendingRequest;
+  const pending = await readPendingMacHeartbeat(async (path) => { pendingRequest = path; return pendingBlob(ago(1)); }, pendingPrs, ago(12), 3, T);
+  checks.push(["the pending artifact is read at the exact head and exposes only its date and PR", pendingRequest === `/contents/${MAC_HEARTBEAT_PATH}?ref=${heartbeatHead}` &&
+    pending?.number === 20 && pending.firedAt === ago(1) && Object.keys(pending).length === 2]);
+  for (const [name, timestamp, canonical] of [["stale", ago(4), ago(12)], ["future-dated", ago(-1), ago(12)], ["older than protected", ago(2), ago(1)]]) {
+    const result = await readPendingMacHeartbeat(async () => pendingBlob(timestamp), pendingPrs, canonical, 3, T);
+    checks.push([`a ${name} pending heartbeat supplies no observation`, result === null]);
+  }
+  const unavailable = await readPendingMacHeartbeat(async () => { throw new Error("not readable"); }, pendingPrs, ago(12), 3, T);
+  checks.push(["an unavailable pending read supplies no observation", unavailable === null]);
   const hand = (x = {}) => ({ id: "h1", __file: "h1.json", raisedAt: ago(1), origin: "cloud", doing: "d", blockedBy: "b", need: "n", whoCanUnblock: "owner", status: "open", ...x });
   const route = (h) => (String(h.whoCanUnblock).startsWith("owner") ? { kind: "human" } : String(h.whoCanUnblock).includes("lane") ? { kind: "lane" } : { kind: "gap" });
 
@@ -670,6 +732,13 @@ async function selfTest() {
   checks.push(["sim pending 3d and of unknown age are hands; 1d is not", a.map((x) => x.id).join() === "sim:r1,sim:r2"]);
 
   const routine = { id: "r", status: "active", heartbeatPath: "hb/r.json", cadenceToleranceHours: 3 };
+  const macAuto = autoHands({ routines: [{ ...routine, id: MAC_TICK, heartbeatPath: MAC_HEARTBEAT_PATH }],
+    heartbeats: { [MAC_HEARTBEAT_PATH]: JSON.stringify({ firedAt: ago(12) }) }, pendingMacHeartbeat: pending }, T);
+  const macView = evaluate([], macAuto, T, route);
+  const macReport = render(macView, { markdown: true, pendingMacHeartbeat: pending });
+  checks.push(["a pending heartbeat explains delayed delivery while the protected heartbeat still fails the strict gate",
+    macReport.includes("protected Mac tick heartbeat overdue") && macReport.includes("Pending heartbeat PR #20") &&
+    macReport.includes("scheduled execution still need verification") && checkOutcome([], macView.fatal).code === 1]);
   checks.push(["a heartbeat past tolerance is a hand", autoHands({ routines: [routine], heartbeats: { "hb/r.json": JSON.stringify({ firedAt: ago(5) }) } }, T).length === 1]);
   checks.push(["…within tolerance is not", autoHands({ routines: [routine], heartbeats: { "hb/r.json": JSON.stringify({ firedAt: ago(1) }) } }, T).length === 0]);
   checks.push(["…a MISSING heartbeat is a hand (absent is never fresh)", autoHands({ routines: [routine], heartbeats: {} }, T).length === 1]);
@@ -1046,15 +1115,16 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   const tolerance = (c) => (inputs.routines ?? []).find((r) => `heartbeat:${r.id}` === c)?.cadenceToleranceHours ?? null;
   const { stale, staleTip } = splitStale(view, { branchIds, measured: measuredKinds, tolerance, objective: inputs.objective });
   if (!markdown) console.log(`Stalls measured at ${tip.ref} @ ${tip.sha.slice(0, 8)}, committed ${tip.date || "(date unknown)"} (the local ref: only as fresh as its last fetch; this branch's own tree is not read for stalls)\n`);
+  const renderOptions = { prsChecked: github, macChecked: !!inputs.macLane, pendingMacHeartbeat: inputs.pendingMacHeartbeat };
   if (markdown) {
-    console.log(render(view, { markdown: true, prsChecked: github, macChecked: !!inputs.macLane }));
+    console.log(render(view, { ...renderOptions, markdown: true }));
     const company = github ? await collectCompanyOperations() : null;
     if (company) console.log(`\n${company.markdown}`);
     const ids = [...view.open.map((h) => h.id), ...view.auto.filter((a) => !a.covered).map((a) => a.id), ...(company?.ids ?? [])].sort();
     console.log(`\n<!-- hand-ids: ${ids.join(",")} -->`);
     process.exit(0);
   }
-  console.log(render(view, { prsChecked: github, macChecked: !!inputs.macLane }));
+  console.log(render(view, renderOptions));
   for (const id of endedHere) console.log(`  · ENDED BY THIS BRANCH: ${id} — this branch resolves its hand and carries the routine's heartbeat inside tolerance`);
   const unread = unreadRowStalls(inputs.objective); // named under NOT CHECKED below, never as "clear that hand"
   for (const s of view.staleCovers) if (![...unread].some((c) => s.startsWith(`a hand covers ${c},`))) console.log(`  · REPORTED: ${s}`);

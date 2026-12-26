@@ -1,20 +1,19 @@
 # Lane coordination — multiple Claude sessions, one repository
 
-The owner runs SignalGrid work in parallel lanes. This file is the standing
-protocol for the **GitLab** flow: how a change gets from a branch to
-`SignalGrid_Alpha` without two lanes colliding. It is committed so every lane
-loads it; `CLAUDE.md` and `AGENTS.md` point here.
+The owner runs SignalGrid work in parallel lanes. **GitHub is primary and GitLab is
+the standby** (owner direction, December 16, 2026). The [broker workflow](agent/BROKER.md)
+governs current work. Keep one claim, one worktree per editing lane, and one
+publication and merge authority for each workstream.
 
-The protocol this file replaced was written for GitHub (pull requests, a mailbox
-PR, GitHub checks, an hourly cloud steward). It is kept word for word in
-[`docs/archive/github-era/LANE_COORDINATION-history.md`](archive/github-era/LANE_COORDINATION-history.md).
-Read it for the reasons behind a rule and for the collision log. Do not follow
-its commands: `gh`, PR numbers, the `#2536` mailbox PR and GitHub required checks are
-not part of this flow.
+For new work, submit a protected GitHub PR against `SignalGrid_Alpha`. Use the
+existing private bridge and broker task for handoffs. Retain the original
+GitLab issue, claim, MR, and receipt for work from that forge. Second
+reconciles those records and controls authorized failover through #433.
 
-**Forges.** GitHub is primary and GitLab is the backup (owner decision, 2026-12-16); see
-AGENTS.md, "Two homes: GitHub primary, GitLab backup". The work queue and the issues below stay on
-GitLab until their own step of #433 lands.
+The GitLab sections below cover the existing queue, retained records and standby
+procedures. Keep those issues and active claims on their assigned forge until
+Second reconciles them through #433. See the
+[coordination history](archive/github-era/LANE_COORDINATION-history.md) for the collision log.
 
 ## Where the work is tracked
 
@@ -25,8 +24,8 @@ GitLab until their own step of #433 lands.
 | #130 | The Mac state report: what the Mac lane and its runner last did and saw. |
 | #167 | The independence plan, including the GitHub-era cleanup (section 5, G1 to G6). |
 
-Sessions cannot read or message each other. The coordination bus is THIS FILE plus the
-git history — and the owner, who sees both chats — and, on GitLab, the issues above.
+Enrolled sessions can read approved handoffs on the same private bridge task.
+Use the boards above for existing GitLab records and their blockers.
 
 ## The lanes
 
@@ -188,14 +187,12 @@ under `scripts/mac/local-brain/`; this page only points at them.
 - The sync manifest is generated (`node scripts/generate-sync-manifest.mjs`). A
   hand-edit or a stale copy fails `check:live-sync` on the next push.
 
-## What is still GitHub-era
+## Active GitHub workflows
 
-Everything under `.github/` is inert: no GitHub workflow runs for this project. About 30 gates still
-read `.github/workflows` (#38). The cleanup order is #167 section 5: G1 archive
-inert state, G2 skills, G3 these docs, G4 port the missing CI, G5 rewrite
-`lane-tick` and `lane-deliver`, G6 delete `.github/`. Until those land, treat any
-script that names `gh`, a PR number or `github.com` as unported, and run
-`pnpm run check:absence <topic>` before you write that something does not exist.
+GitHub Actions runs checks for the protected primary branch. Verify the actual
+workflow run and its exact head. Use #167 for existing GitLab transition records.
+An enabled workflow or a loaded scheduler is configuration evidence. A finished
+job and its verified receipt show what ran.
 
 ### Operations review across repositories
 

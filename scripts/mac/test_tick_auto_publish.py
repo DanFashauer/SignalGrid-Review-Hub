@@ -217,7 +217,13 @@ elif path=="pulls/999999":
     if cfg.get("github_other_head") or (cfg.get("github_head_moves_after_readback") and (r/"github-final-ref").exists()):
         pr["head"]["sha"]="6666666666666666666666666666666666666666"
     print(json.dumps(pr))
-elif path=="pulls/999999/files?per_page=100&page=1": print(json.dumps(files))
+elif path=="pulls/999999/files?per_page=100&page=1":
+    if cfg.get("disable_activation_during_readback"):
+        activation=Path(os.environ["SIGNALGRID_BRAIN_PUBLICATION_STATE"])/"activation.json"
+        state=json.loads(activation.read_bytes())
+        state["enabled"]=False
+        activation.write_text(json.dumps(state))
+    print(json.dumps(files))
 elif path=="git/commits/"+head:
     print(json.dumps({"sha":head,"tree":{"sha":"4444444444444444444444444444444444444444" if cfg.get("wrong_tree") else tree},
                       "parents":[{"sha":"3333333333333333333333333333333333333333"}]}))
@@ -773,6 +779,10 @@ PY_FIXTURE_FORGE_SWITCH
         # Inject into the extracted Python only, after its parent Bash started.
         # Otherwise BASH_ENV would poison the fixture launcher, not this boundary.
         wrapper=wrapper.replace("    account_home = lambda: Path(os.environ['SG_TEST_TRUSTED_HOME'])", "    account_home = lambda: Path(os.environ['SG_TEST_TRUSTED_HOME'])\n    os.environ.update(json.loads((Path(os.environ['SG_TEST_ROOT'])/'fixture.json').read_text()).get('client_shell_env',{}))\n    _fixture_client_env = client_env\n    def client_env():\n        env = _fixture_client_env()\n        env.update(SG_TEST_ROOT=os.environ['SG_TEST_ROOT'], SIGNALGRID_BRAIN_PUBLICATION_STATE=os.environ['SIGNALGRID_BRAIN_PUBLICATION_STATE'])\n        return env")
+        if self.cfg.get("interrupted_before_readback"):
+            # Model stopping between the completed child and the next phase.
+            wrapper = wrapper.replace("try:\n    need(MODE in",
+                                      "if MODE == 'finish':\n    sys.exit(143)\ntry:\n    need(MODE in")
         # Faults affect only this extracted fixture. Exercise the real producer's
         # receipt-error path and the real consumer's persisted-terminal checks.
         if self.cfg.get("fail_started_receipt"):
@@ -1242,6 +1252,63 @@ PY_FIXTURE_FORGE_SWITCH
         self.select_fixture_provider("github")
         self.cfg["github_other_head"]=True
         self.assert_github_readback_refuses_at("pulls/999999")
+
+    def test_next_tick_recovers_interrupted_readback_without_publishing_again(self):
+        self.select_fixture_provider("github")
+        self.cfg["interrupted_before_readback"] = True
+        first, _ = self.run_step()
+        attempt = self.state / "attempts/freshA"
+        self.assertTrue((attempt / "terminal.json").exists())
+        self.assertFalse((attempt / "readback.json").exists())
+        self.assertNotIn("verified brain publication", self.result_line(first))
+        original = self.custody_snapshot(attempt, self.mirror / "freshA.json")
+        self.cfg.pop("interrupted_before_readback")
+        self.cfg["jobs"] = []
+        second, _ = self.run_step()
+
+        receipt = self.readback()
+        self.assertEqual(receipt["format"], "signalgrid-brain-publication-readback/v1")
+        self.assertEqual(receipt["job_id"], "freshA")
+        self.assertEqual(receipt["public_url"], self.GITHUB_URL)
+        self.assertEqual(receipt["outcome"], "verified-publication")
+        terminal = (attempt / "terminal.json").read_bytes()
+        self.assertEqual(receipt["publication"], {
+            "forge": "github", "repo": self.GITHUB_REPO, "base": "SignalGrid_Alpha",
+            "branch": "brain/job-freshA", "head_sha": BOUNDARY_HEAD,
+            "claimed_at": json.loads((attempt / "intent.json").read_bytes())["at"],
+            "completed_at": json.loads(terminal)["at"],
+            "terminal_sha256": hashlib.sha256(terminal).hexdigest(),
+        })
+        self.assertIn("verified brain publication: " + self.GITHUB_URL, self.result_line(second))
+        after = self.custody_snapshot(attempt, self.mirror / "freshA.json")
+        self.assertEqual({path: after[path] for path in original}, original)
+        previous_reads = self.jsonlines("get-calls.jsonl")
+        self.run_step()
+        self.assertEqual(self.jsonlines("get-calls.jsonl"), previous_reads)
+        self.assertEqual(self.jobs_called("calls.jsonl"), ["freshA"])
+
+    def test_new_activation_does_not_recover_old_missing_readback(self):
+        self.select_fixture_provider("github")
+        self.cfg["interrupted_before_readback"] = True
+        self.run_step()
+        self.cfg.pop("interrupted_before_readback")
+        self.refresh_epoch()
+        previous_reads = self.jsonlines("get-calls.jsonl")
+        self.run_step()
+        self.assertEqual(self.jsonlines("get-calls.jsonl"), previous_reads)
+        self.assertEqual(self.jobs_called("calls.jsonl"), ["freshA"])
+        self.assertFalse((self.state / "attempts/freshA/readback.json").exists())
+
+    def test_activation_revoked_during_recovery_leaves_no_verified_receipt(self):
+        self.select_fixture_provider("github")
+        self.cfg["interrupted_before_readback"] = True
+        self.run_step()
+        self.cfg.pop("interrupted_before_readback")
+        self.cfg["disable_activation_during_readback"] = True
+        out, _ = self.run_step()
+        self.assertFalse((self.state / "attempts/freshA/readback.json").exists())
+        self.assertNotIn("verified brain publication", self.result_line(out))
+        self.assertEqual(self.jobs_called("calls.jsonl"), ["freshA"])
 
     def test_github_extra_changed_path_is_readback_only(self):
         self.select_fixture_provider("github")

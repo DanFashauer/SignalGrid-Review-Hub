@@ -8,22 +8,19 @@ invisible to the worker — what remains unproven, and what may not be claimed.
 Reference it; do not paraphrase it. Paraphrase is how the company description drifts. These
 instructions govern agent conduct, not product truth.
 
-## Session start: broker and lanes (GitLab)
+## Session start: broker and lanes
 
-Every agent session (Codex, Claude cloud workers, the Mac sessions) follows the same broker rules as the Claude sessions. The repo-side copy is [`docs/agent/BROKER.md`](docs/agent/BROKER.md); `CLAUDE.md` § Session start says the same thing.
+Every agent session (Codex, Claude cloud workers, the Mac sessions) follows one broker workflow. [`docs/agent/BROKER.md`](docs/agent/BROKER.md) holds the routing rules and the forge boundary.
 
-1. **Home.** GitHub `DanFashauer/SignalGrid-Review-Hub` (public) is primary and GitLab `DanFashauer/signalgrid-review-hub` is the backup (owner, 2026-12-16; repeated 2026-12-21). The mainline is `SignalGrid_Alpha` on both. The move happens step by step ([#433](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/433)), so for now the work queue, issues and most merge requests are still on GitLab, and the brain publishes to GitHub. Work may merge on either side; Second's sync carries it across.
+1. **Home.** Public GitHub `DanFashauer/SignalGrid-Review-Hub` is primary and GitLab `DanFashauer/signalgrid-review-hub` is the backup. Both use `SignalGrid_Alpha`. Enrolled sessions use the private bridge for Mac and Cloud handoffs. During the [#433 handover](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/issues/433), Second preserves the existing GitLab queue, claims and receipts and reconciles them to the primary route.
 2. **The brain orchestrates; Second is the broker.** Start every run by reading the #190 description (live status: merge queue, CI, lanes) and the "Live blockers" block and last notes of #167 (the blocker register). Take work only as the broker routes it, by lane label: `hands` (Mac session), `brain:ready`/`brain:next` (Mac brain), `brain:offload` (cloud), `codex:offload`, and `lane:local-codex`/`lane:local-claude` once the !136 lane selector lands. `needs-breakdown` and `triage:held` are not buildable. If #190 or #167 names your work as blocked, fix that first.
 3. **Claim before building.** Post an "Offload claim:" note (or the lane's claim note), and stop if an older claim from the last 6 hours exists.
-4. **Same gates on every lane**, run on the exact head: `pnpm install --frozen-lockfile`, the touched tests, `node scripts/preflight.mjs` and `pnpm run verify:breadth`. A cloud-built MR's description starts with `Cloud gate evidence: head <40-hex> | preflight exit <code> | verify:breadth exit <code>`. A moved head needs a new line.
+4. **Same gates on every lane**, run on the exact head: `pnpm install --frozen-lockfile`, the touched tests, `node scripts/preflight.mjs` and `pnpm run verify:breadth`. A cloud-built PR's description starts with `Cloud gate evidence: head <40-hex> | preflight exit <code> | verify:breadth exit <code>`. A moved head needs a new line.
 5. **When blocked,** post what blocked you on the issue and on #167. Never retry or route around a refusal, and never ask the owner to relay messages between sessions.
 6. **Unchanged:** never merge, approve, label, close or change settings unless the steward rules grant it; owner-gated paths stay owner-gated; no model names in commits, MRs or notes; record the provider and model in the run record (DR-047), not in repo text.
 7. **Read the playbooks before the first edit (owner, 2026-12-16).** [`docs/playbooks/README.md`](docs/playbooks/README.md), the playbook for the task's `dept:` label ([`docs/agent/DEPARTMENTS.md`](docs/agent/DEPARTMENTS.md)), and for anything user-facing [`docs/brand/BRAND_STYLE.md`](docs/brand/BRAND_STYLE.md). When a stream merges or a circuit breaker stops it, propose the lesson for that playbook.
 8. **Codex quota is separate from Claude's,** so per Second's #185 ruling Codex builds first on Mac build-tier work when it is available.
-9. **An owner prompt goes to the 🧠 first (owner, 2026-12-21).** Whatever the owner types into any session is company work, not that session's private task. He said: "anytime I prompt a session with anything it gets put into 🧠 and processed and operates independently 24/7." Before you act on a prompt that asks for work:
-   - **File it.** Create one GitLab issue titled `Owner: <his request in a few plain words>`, quote his exact words in the description, and label it `owner:intake`. If the prompt is about an existing issue, post a note there that starts `Directive:` and quotes him, and file nothing new. No keys, tokens or private vault text go in either.
-   - **Let the broker route it.** Second gives the issue a lane label on its next pass, as for any other work item ([`docs/agent/BROKER.md`](docs/agent/BROKER.md) § 2b). Do not hand it to a peer session yourself.
-   - **Do only your lane's part,** and tell the owner in one line where the rest went, by issue number. Never ask him to repeat it to another session, and never leave a request living only in a chat.
+9. **An owner work request goes to the 🧠 first.** Submit the scoped work brief through the enrolled private bridge, reusing its task ID for follow-ups. Keep the original prompt in its originating session and use only its approved summary in shared records. Second routes one task, records any public-safe GitHub issue link, and preserves existing claims. Continue only the part your lane owns. [Broker intake rules](docs/agent/BROKER.md#2b-owner-prompts-owner-direction-2026-12-21)
    A question you can answer from the board, and a check-in, are answered at once and need no issue. His approval of an owner-gated step still counts only in the session he typed it into (BROKER.md § 4c).
 
 This section is added on the owner's direction of 2026-12-09 ("make sure that codex is under same conditions", widened to every agent session; issue #195), not on a lane's own authority (DR-037).
@@ -53,14 +50,14 @@ Post each one as a note on GitLab issue #167 saying what the owner does, why onl
 
 ### Two homes: GitHub primary, GitLab backup (owner, 2026-12-16)
 
-The repository lives on GitHub and GitLab, so that losing one account never stops the work again. **GitHub is primary and GitLab is the backup.** Until each step of #433 lands, the 🧠 brain queue (issues labelled `brain:*`, routed by Second), the issues and the broker's board stay on GitLab. Every agent, Codex included, follows these rules:
+**GitHub is primary and GitLab is the backup.** Use protected GitHub PRs for new work assigned to the primary route. Keep existing GitLab work on its assigned forge during #433. Second preserves the original issue IDs, claims, reviewed heads and receipts while reconciling each workstream.
 
-- Merge through a pull request or merge request with its checks and review. Never push straight to `SignalGrid_Alpha` on either side, never force-push, and never bypass a ruleset.
-- Deliver on the side your lane already uses, and only there: one change, one request. Do not copy a change to the other side by hand. Second's sync does that in both directions, with one open request each way.
-- GitHub is public. Nothing private goes into a branch, commit message, pull request or comment there: no secrets, no email addresses, no owner quotes, no notes about how work is routed.
-- Before you start, read GitLab issue #190 (live status) and the top of #167 (blockers and owner actions), and skip anything #167 lists as held, claimed or being built.
-- The brain's machinery changes only through a brain-queue issue that names you as the builder: `scripts/mac/local-brain/**`, `scripts/second-ops/**`, `docs/agent/task-routing.json`, `.gitlab-ci.yml`, the merge queue and the `brain:*` labels. Never relabel, reroute, close or rebuild a brain job, and never edit the brain's private state on the Mac.
-- If one host is unreachable, keep working on the other and say so on #167. Never rewrite history on either host to make them match.
+- Use your own branch and worktree. Land through one PR or MR with the required checks and review. Keep `SignalGrid_Alpha` protected and preserve history on both forges.
+- Use one request per change on its assigned forge. Second serializes publication and merge authority and owns any required sync between forges.
+- Keep credentials, private data, original prompts and private routing details in the approved private systems. Use public-safe summaries in GitHub branches, commits, pull requests and comments.
+- Check #190 and the top of #167 for existing assignments and holds before starting. Leave held or claimed work with its existing owner.
+- A claimed broker assignment identifies the builder for the brain's machinery, including `scripts/mac/local-brain/**`, `scripts/second-ops/**`, `docs/agent/task-routing.json`, CI, the merge queue and `brain:*` labels. Keep queue changes with their existing owner. Mac Local owns the installed runtime, its private state and the normal release.
+- If GitHub is unreachable, preserve the pending claim and tell Second. Second reconciles receipts and ownership before an authorized failover.
 
 ## Repository scope
 
@@ -113,18 +110,11 @@ git diff --check
 
 If an environment limitation prevents a command from running, document the limitation in the MR description.
 
-## Merge request guidance
+## Pull request guidance
 
-This project is on GitLab. Open every MR with git push options, in the same command as the push:
+Open GitHub PRs against `SignalGrid_Alpha`. Check the primary merge queue and Second's live holds before publishing. [Lane coordination](docs/LANE_COORDINATION.md)
 
-```bash
-git push -o merge_request.create -o merge_request.target=SignalGrid_Alpha \
-  -o merge_request.title="<title>" origin <branch>
-```
-
-Check the tip subject of `lane/merge-hold` first (`git ls-remote origin refs/heads/lane/merge-hold`, then read the commit subject of that sha). While it starts with `HOLD`, do not push to anything that starts a pipeline; add `-o ci.skip` if the push cannot wait. `RELEASE` means mainline is open. The protocol is in `docs/LANE_COORDINATION.md`. Coordination is on issue #70, the review board is #116 and the Mac state report is #130.
-
-Every MR description should include:
+Every PR description should include:
 
 - Summary
 - What changed
@@ -133,7 +123,7 @@ Every MR description should include:
 - Remaining risks or owner decisions
 - Screenshots or local QA notes when UI changes are perceptible
 
-Under DR-037 and the owner's current delegation, the repository steward selects bounded source-backed work, claims it visibly and may apply `brain:ready` (`brain:next` queues the job the brain takes next; `[session work]` marks work for a session, not the brain); the owner need not label or press merge for each task. An MR lands only after the applicable same-head source reviews, full local preflight/breadth, a green GitLab pipeline on the reviewed head (for a cloud-built `claude/` MR, the quoted cloud gate evidence under #167's "Trust cloud checks" rule, with the Mac-only jobs still run on the Mac), findings disposition and DR-037 qualification. Second's review names the head sha it reviewed; a new push needs a new review. The Mac merge queue lands one MR at a time; verify ancestry and journals after each landing. Preserve owner-reserved decisions, protections and branches; never force-push or bypass checks. Genuine source review is evidence, never a fabricated approving vote.
+Under DR-037 and the owner's current delegation, the repository steward selects bounded source-backed work, claims it visibly and may apply `brain:ready`. A PR lands after same-head source review, applicable preflight and breadth checks, required GitHub checks on the reviewed head, findings disposition and DR-037 qualification. Run Mac-only checks on the Mac. Second's review names the head SHA it reviewed. A new push needs a new review. Land one change at a time and verify ancestry and journals after each landing. Preserve owner-reserved decisions, protections and branches. Record genuine source review.
 
 Selection rule: apply `brain:ready` only when every declared path is classifyDiff-autonomous and each pinned source is at most 16000 bytes. Otherwise apply `cloud:build`. A kind marked `localPublishable: false` in `docs/agent/task-routing.json` (`gate-or-proof`, `ci-workflow`, `agent-or-skill`: scripts, workflows, `.claude`; and the owner-gated `decision-core`, `decision-record`, `launch-surface`) is work the local brain publication route refuses after the build, because it refuses any path `classifyDiff` calls SAFETY_MACHINERY, DECISION_PATH or OWNER_RESERVED; it is cloud-lane work and the local route hands it back before any pass runs (a job of such a kind being restored is handed back too, not resumed). This paragraph is added on the owner's word (issue #2634, filed by the owner on 2026-11-24; the owner approved building it on 2026-11-27 in the cloud lane's session), not on a lane's own authority: DR-037 says a lane does not edit `AGENTS.md` on its own authority.
 

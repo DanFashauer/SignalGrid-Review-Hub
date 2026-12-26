@@ -24,6 +24,7 @@ import {
   SidebarProvider,
   SidebarFooter
 } from "@/components/ui/sidebar";
+import { useQueryClient } from "@tanstack/react-query";
 import { useHealthCheck } from "@workspace/api-client-react";
 
 /**
@@ -127,7 +128,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const { data: health, isError: healthUnreachable } = useHealthCheck();
-
+  const refreshFailed = useRefreshFailed();
   const isHealthy = health?.status === "ok";
 
   return (
@@ -155,10 +156,24 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </SidebarFooter>
         </Sidebar>
         <main className="flex-1 overflow-y-auto bg-background">
+          {refreshFailed && (
+            <p role="alert" className="border-b border-amber-400/30 bg-amber-400/5 px-8 py-2 font-mono text-xs text-amber-400">
+              A refresh failed. Some values on this page are from the last successful read and may be out of date.
+            </p>
+          )}
           {children}
         </main>
       </div>
     </SidebarProvider>
+  );
+}
+
+// A failed refresh keeps the last data on screen, so the layout says it once for every page.
+function useRefreshFailed(): boolean {
+  const cache = useQueryClient().getQueryCache();
+  return React.useSyncExternalStore(
+    React.useCallback((onChange: () => void) => cache.subscribe(onChange), [cache]),
+    () => cache.findAll({ type: "active" }).some((q) => q.state.status === "error" && q.state.data !== undefined),
   );
 }
 

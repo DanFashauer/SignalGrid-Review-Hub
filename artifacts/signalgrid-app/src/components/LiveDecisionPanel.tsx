@@ -14,6 +14,8 @@ type Preset = { label: string; sub: string; req: V1EvaluateRequest };
 
 const PRESETS: Preset[] = [
   { label: "Compliant nurse", sub: "med-admin", req: { identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "med-admin" } },
+  { label: "Compliant, out of date", sub: "med-admin", req: { identityRef: "nurse.stale", deviceRef: "ipad-ward-03", workflowKey: "med-admin" } },
+  { label: "Compliant, never synced", sub: "med-admin", req: { identityRef: "nurse.nosync", deviceRef: "ipad-ward-05", workflowKey: "med-admin" } },
   { label: "Non-compliant device", sub: "med-admin", req: { identityRef: "nurse.noncompliant", deviceRef: "ipad-ward-02", workflowKey: "med-admin" } },
   { label: "Badge withdrawn", sub: "clinical-session", req: { identityRef: "nurse.badge_removed", deviceRef: "ipad-badge-01", workflowKey: "clinical-session" } },
   { label: "Tamper flag", sub: "med-admin", req: { identityRef: "nurse.tamper", deviceRef: "ipad-loan-02", workflowKey: "med-admin" } },
@@ -51,7 +53,7 @@ export function LiveDecisionPanel() {
             Live decision · /v1 core
           </CardTitle>
           <p className="text-xs text-muted-foreground mt-1">
-            Computed live by the deterministic decision core — not fixtures. Pick a scenario:
+            The verdict is computed live by the /v1 core. The people and devices are synthetic. Pick a scenario:
           </p>
         </div>
         <span className="text-[0.6rem] font-mono uppercase tracking-wider text-primary border border-primary/30 rounded px-1.5 py-0.5 whitespace-nowrap">

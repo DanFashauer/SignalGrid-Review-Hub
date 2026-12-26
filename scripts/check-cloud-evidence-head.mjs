@@ -16,13 +16,8 @@ import { scrubProcessGitEnv } from "./lib/scratch-git.mjs";
 const LINE = /Cloud gate evidence: head ([0-9a-f]{40}) \| preflight exit 0 \| verify:breadth exit 0/g;
 const SHA = /^[0-9a-f]{40}$/;
 
-/** Pure. sourceSha is set only in merged-results pipelines; otherwise the commit sha IS the source head. */
-export function evidenceVerdict({ description = "", commitSha = "", sourceSha = "", checkoutSha = "" }) {
-  if (!SHA.test(commitSha)) return { ok: false, reason: `no 40-hex pipeline commit (got ${JSON.stringify(commitSha)})` };
-  if (!SHA.test(checkoutSha) || checkoutSha !== commitSha) {
-    return { ok: false, reason: `checkout HEAD ${JSON.stringify(checkoutSha)} does not match pipeline commit ${commitSha}` };
-  }
-  const head = sourceSha || commitSha;
+/** Pure. Does this description name exactly `head`? Text only: it says nothing about any checkout. */
+export function evidenceTextVerdict({ description = "", head = "" }) {
   if (!SHA.test(head)) return { ok: false, reason: `no 40-hex head for this pipeline (got ${JSON.stringify(head)})` };
   const firstLine = String(description).split(/\r?\n/, 1)[0];
   const [first] = [...firstLine.matchAll(LINE)];
@@ -34,6 +29,15 @@ export function evidenceVerdict({ description = "", commitSha = "", sourceSha = 
   if (named.length > 1) return { ok: false, reason: `evidence lines name ${named.length} different heads` };
   if (named[0] !== head) return { ok: false, reason: `stale evidence: gated ${named[0]}, pipeline runs ${head} — re-gate and update the line` };
   return { ok: true, reason: `evidence names this head ${head}` };
+}
+
+/** Pure. sourceSha is set only in merged-results pipelines; otherwise the commit sha IS the source head. */
+export function evidenceVerdict({ description = "", commitSha = "", sourceSha = "", checkoutSha = "" }) {
+  if (!SHA.test(commitSha)) return { ok: false, reason: `no 40-hex pipeline commit (got ${JSON.stringify(commitSha)})` };
+  if (!SHA.test(checkoutSha) || checkoutSha !== commitSha) {
+    return { ok: false, reason: `checkout HEAD ${JSON.stringify(checkoutSha)} does not match pipeline commit ${commitSha}` };
+  }
+  return evidenceTextVerdict({ description, head: sourceSha || commitSha });
 }
 
 /** Planted controls: each must produce the stated verdict, or the gate cannot be trusted to fail. */

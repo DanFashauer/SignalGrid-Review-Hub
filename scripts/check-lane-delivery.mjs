@@ -807,10 +807,10 @@ control("a GitLab origin cannot reconcile an interrupted prior attempt on anothe
   assert.equal(attempt, "20261030T000000Z-999999");
   assert.equal(readFileSync(join(cache, `.sg-heartbeat-${attempt}.log`), "utf8"), "untrusted output: exit_code=0\n");
 });
-control("unchanged heartbeat stays quiet for almost two hours", { tick: true, age: 115 }, (f) => {
+control("unchanged heartbeat stays quiet for almost 90 minutes", { tick: true, age: 85 }, (f) => {
   const r = f.runTick(); assert.equal(r.status, 0, r.stderr); assert.equal(f.deliveries().length, 0);
 });
-control("unchanged heartbeat gets its keepalive before the three-hour tolerance", { tick: true, age: 130 }, (f) => {
+control("unchanged heartbeat gets its keepalive after 90 minutes", { tick: true, age: 95 }, (f) => {
   const r = f.runTick(); assert.equal(r.status, 0, r.stderr); assert.equal(f.deliveries().length, 1);
 });
 control("a recovered abandoned tick is named in the heartbeat RESULT", { tick: true, age: 30 }, (f) => {
@@ -1067,7 +1067,7 @@ control("successful unchanged ticks defer remote readback until a due observatio
     passed++; console.log(`PASS ${name}`);
   } catch (e) { failed++; console.error(`FAIL ${name}: ${e.message}`); }
 }
-control("volatile successful estate counts do not defeat the two-hour keepalive",{tick:true,age:30},f=>{
+control("volatile successful estate counts do not defeat the 90-minute keepalive",{tick:true,age:30},f=>{
  const r=f.runTick("ESTATE_OUTPUT='estate: 1 open; considered 1'\nrun_estate\nheartbeat\ntouch -t 202001010000 node_modules/.sg-estate-last\nSTAMP=20261030T020000Z\nRESULT=quiet\nESTATE_OUTPUT='estate: 2 open; considered 2'\nrun_estate\nheartbeat");
  assert.equal(r.status,0,r.stderr);assert.equal(f.deliveries().length,0);assert.match(r.stdout,/estate: 1 open/);assert.match(r.stdout,/estate: 2 open/);assert.equal(existsSync(join(f.root,"node_modules/.sg-estate-result")),false);
 });

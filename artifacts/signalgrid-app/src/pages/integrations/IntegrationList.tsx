@@ -126,6 +126,7 @@ export function IntegrationList() {
             <button
               key={cat}
               onClick={() => setActiveCategory(cat)}
+              aria-pressed={activeCategory === cat}
               className={`px-3 py-1.5 rounded text-xs font-mono uppercase tracking-wider border transition-colors ${
                 activeCategory === cat
                   ? "bg-primary text-primary-foreground border-primary"

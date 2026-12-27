@@ -15,7 +15,6 @@ import { readdirSync, readFileSync } from "node:fs";
 // Buttons that show their selection by colour only today, per file under src/.
 // Every other file has none. When you fix one, lower its number; never raise one.
 const COLOUR_ONLY: Record<string, number> = {
-  "pages/integrations/IntegrationList.tsx": 1,
   "pages/policies/PolicyDetail.tsx": 1,
 };
 

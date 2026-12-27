@@ -38,6 +38,12 @@
 //          rather than fatal, and goes FATAL once `awaitingSince` is more than
 //          AWAITING_FATAL_DAYS old: "waiting" is a state with a shelf life, and
 //          a permanent one is the same undeclared retirement wearing a label.
+//          It also needs `fallbackAtBound` from its first day (lesson L24), so
+//          a silent owner cannot turn the bound into a red on every later run:
+//          {action: "retire-with-evidence", by, reason} is APPLIED at the bound
+//          (the row is treated as retired from that instant), or
+//          {action: "extend", signedBy, signedOn, until} carries it to `until`,
+//          signed by the row's own authorizedBy. Applied fallbacks are REPORTED.
 //      A routine whose FIRST fire is still inside its cadence tolerance is
 //      untouched by all of this — that case is young, not absent.
 //      `status: "active"` is NOT an escape: a declaration is not evidence, and a
@@ -166,6 +172,21 @@ export const STALE_FATAL_MULTIPLE = 3;
 /** The statuses this registry knows. `active` is a declaration, never an escape from rule 1. */
 export const KNOWN_STATUSES = ["active", "retired", "awaiting-activation"];
 
+/** Why an awaiting row's `fallbackAtBound` says nothing usable, or null when it does. */
+export function fallbackProblem(r) {
+  const f = r.fallbackAtBound;
+  const day = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s ?? "") ? Date.parse(s) : NaN);
+  if (f?.action === "retire-with-evidence") {
+    return f.by && typeof f.reason === "string" && f.reason.length >= 40 ? null : "a retire-with-evidence fallback needs `by` and a `reason` of 40+ characters";
+  }
+  if (f?.action === "extend") {
+    // An unparseable day is NaN, and every comparison with NaN is false: refused.
+    return f.signedBy && f.signedBy === r.authorizedBy && day(f.signedOn) <= Date.now() && day(f.until) > day(f.signedOn)
+      ? null : "an extend fallback needs `signedBy` equal to the row's authorizedBy, a past `signedOn` and a later `until` (YYYY-MM-DD)";
+  }
+  return 'it must be {action: "retire-with-evidence"} or {action: "extend"}';
+}
+
 /**
  * Pure: the interval a 5-field cron implies, in hours, or null when this gate cannot
  * read the shape. Null is FATAL at the call site, never a skip — a cadence nobody can
@@ -233,7 +254,8 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
     fatal.push("the registry does not record when it was transcribed from the live scheduler — an undated transcription is a guess");
   }
   const ids = new Set();
-  for (const r of routines) {
+  for (const declared of routines) {
+    let r = declared;
     const name = r.id ?? "<no id>";
     if (!r.id) fatal.push("a routine has no id");
     else if (ids.has(r.id)) fatal.push(`duplicate routine id ${r.id}`);
@@ -254,8 +276,24 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
     if (r.status !== undefined && !KNOWN_STATUSES.includes(r.status)) {
       fatal.push(`${name}: status "${r.status}" is not a shape this registry knows (${KNOWN_STATUSES.join(" | ")})`);
     }
-    const retired = r.status === "retired";
     const awaiting = r.status === "awaiting-activation";
+    // The fallback is judged on day 0 and applied at the bound, without a registry edit.
+    // A retirement applied here goes through every retired-row rule below.
+    const boundAt = Date.parse(r.awaitingSince ?? "") + AWAITING_FATAL_DAYS * 86_400_000;
+    const boundIso = Number.isFinite(boundAt) ? new Date(boundAt).toISOString().replace(/\.\d{3}Z$/, "Z") : null;
+    const unusable = awaiting ? fallbackProblem(r) : null;
+    if (unusable) {
+      fatal.push(`${name}: awaiting-activation with no usable fallbackAtBound — ${unusable}. Say what happens when the wait runs out before it does`);
+    } else if (awaiting && r.fallbackAtBound.action === "retire-with-evidence") {
+      if (r.heartbeatPath === null && !r.retiredEvidence?.branchGlob) {
+        fatal.push(`${name}: a retire fallback on a heartbeat-less row needs retiredEvidence.branchGlob now — it is the only place a later fire could show`);
+      }
+      if (boundAt < Date.now()) {
+        reported.push(`fallback applied: ${name} retire-with-evidence at ${boundIso}`);
+        r = { ...r, status: "retired", retiredAt: boundIso, retiredBy: r.fallbackAtBound.by, retiredReason: r.fallbackAtBound.reason };
+      }
+    }
+    const retired = r.status === "retired";
     let retiredAt = NaN;
     if (retired) {
       retiredAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$/.test(r.retiredAt ?? "") ? Date.parse(r.retiredAt) : NaN;
@@ -330,8 +368,13 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
         fatal.push(`${name}: awaitingSince ${r.awaitingSince} is in the FUTURE — a wait that has not started yet is not a wait`);
       } else {
         awaitingDays = (Date.now() - since) / 86_400_000;
-        if (awaitingDays > AWAITING_FATAL_DAYS) {
-          const msg = `${name}: awaiting-activation since ${r.awaitingSince} — ${awaitingDays.toFixed(1)} days, past the ${AWAITING_FATAL_DAYS}-day bound. A wait this long is an undeclared retirement wearing a label: install it, or retire the row with evidence.`;
+        const f = !unusable && r.fallbackAtBound?.action === "extend" ? r.fallbackAtBound : null;
+        if (awaitingDays > AWAITING_FATAL_DAYS && retired) {
+          // Retired by its own fallback; already reported above.
+        } else if (awaitingDays > AWAITING_FATAL_DAYS && f && Date.parse(f.until) > Date.now()) {
+          reported.push(`fallback applied: ${name} extend at ${boundIso} (signed by ${f.signedBy} on ${f.signedOn}, until ${f.until})`);
+        } else if (awaitingDays > AWAITING_FATAL_DAYS) {
+          const msg = `${name}: awaiting-activation since ${r.awaitingSince} — ${awaitingDays.toFixed(1)} days, past the ${AWAITING_FATAL_DAYS}-day bound.${f ? ` The extension signed by ${f.signedBy} ran out on ${f.until}.` : ""} A wait this long is an undeclared retirement wearing a label: install it, or retire the row with evidence.`;
           fatal.push(msg);
           clockFatal.push(msg);
         } else {
@@ -991,7 +1034,7 @@ function selfTest() {
   const retiredEscape = { ...noStatusNeverFired(41).routines[0], status: "retired", retiredAt: "2026-09-01T12:00Z", retiredBy: "Owner", retiredReason: "the trigger fired daily for 41 days and never once reached the tree, because a fresh session has no push path" };
   r = auditScheduledRoutines({ ...good, routines: [retiredEscape, good.routines[1]] }, {}, "", noHeads);
   checks.push(["ESCAPE ONE: the same routine marked retired with evidence is clean", r.fatal.length === 0]);
-  const awaiting = { ...noStatusNeverFired(41).routines[0], status: "awaiting-activation", awaitingReason: "the launchd agent is not installed on the owner's Mac yet; escalated once, awaiting one command", awaitingSince: new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10) };
+  const awaiting = { ...noStatusNeverFired(41).routines[0], status: "awaiting-activation", awaitingReason: "the launchd agent is not installed on the owner's Mac yet; escalated once, awaiting one command", awaitingSince: new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10), fallbackAtBound: { action: "extend", signedBy: "Owner", signedOn: "2020-01-01", until: "2020-02-01" } };
   r = auditScheduledRoutines({ ...good, routines: [awaiting, good.routines[1]] }, {}, "");
   checks.push(["ESCAPE TWO: awaiting-activation with a reason and a date is REPORTED, never fatal", r.fatal.length === 0 && r.reported.some((x) => x.includes("awaiting-activation since"))]);
   r = auditScheduledRoutines({ ...good, routines: [{ ...awaiting, awaitingSince: new Date(Date.now() - 31 * 86_400_000).toISOString().slice(0, 10) }, good.routines[1]] }, {}, "");
@@ -1006,6 +1049,30 @@ function selfTest() {
     checks.push(["…and in CI with no event name it stays FATAL (unknown tightens)", noEvent.fatal.some((x) => x.includes("-day bound"))]);
     const incoherent = { fatal: ["a coherence finding", ...r.fatal], reported: [], clockFatal: r.clockFatal };
     checks.push(["…a NON-clock finding stays fatal on a pull_request too", scopeClockFindings(incoherent, { CI: "true", GITHUB_EVENT_NAME: "pull_request" }).fatal.includes("a coherence finding")]);
+  }
+  {
+    // L24: every waiting row names, on the day it is written, what the gate does at the bound.
+    const retire = { action: "retire-with-evidence", by: "Owner", reason: "the wait ran out with no trigger installed, so the lane is retired as written here" };
+    const extend = (over = {}) => ({ action: "extend", signedBy: "Owner", signedOn: dayFromNow(-2), until: dayFromNow(10), ...over });
+    const wait = (days, fallbackAtBound, over = {}, hb = {}) => auditScheduledRoutines({ ...good, routines: [{ ...awaiting, awaitingSince: dayFromNow(-days), fallbackAtBound, ...over }, good.routines[1]] }, hb, "", noHeads);
+    const unusable = (x) => x.fatal.some((f) => f.includes("no usable fallbackAtBound"));
+    r = wait(31, retire);
+    checks.push(["A retire fallback is APPLIED at the bound: no fatal, and the report names the instant", r.fatal.length === 0 && r.reported.includes(`fallback applied: a retire-with-evidence at ${dayFromNow(-1)}T00:00:00Z`)]);
+    r = wait(0, undefined);
+    checks.push(["a waiting row with NO fallback is FATAL on day 0, and not as a clock finding", unusable(r) && r.clockFatal.length === 0]);
+    for (const [what, f] of [["an unknown action", { action: "warn" }], ["a retirement with a short reason", { ...retire, reason: "later" }], ["a retirement naming nobody", { ...retire, by: "" }], ["an extension signed by someone else", extend({ signedBy: "Lane" })], ["an extension signed in the future", extend({ signedOn: dayFromNow(2) })], ["an extension ending before it was signed", extend({ until: dayFromNow(-3) })], ["an undated extension", extend({ until: undefined })]]) {
+      checks.push([`…and ${what} is FATAL on day 0`, unusable(wait(0, f))]);
+    }
+    r = wait(31, extend());
+    checks.push(["an owner-signed extension in force carries the row past the bound, REPORTED", r.fatal.length === 0 && r.reported.some((x) => x.startsWith("fallback applied: a extend at "))]);
+    r = wait(31, extend({ until: dayFromNow(-1) }));
+    checks.push(["…and an EXPIRED extension is FATAL and named", r.fatal.some((x) => x.includes("-day bound") && x.includes(`extension signed by Owner ran out on ${dayFromNow(-1)}`)) && r.clockFatal.length === 1]);
+    r = wait(31, retire, { heartbeatPath: "artifacts/agent-heartbeats/a.json" }, freshHb);
+    checks.push(["…and a heartbeat on a row retired by fallback is still FATAL", r.fatal.some((x) => x.includes("the lane IS running"))]);
+    r = wait(0, retire, { heartbeatPath: null, heartbeatPathReason: "branch-scoped writer" });
+    checks.push(["a retire fallback on a heartbeat-less row must name its branch evidence on day 0", r.fatal.some((x) => x.includes("retiredEvidence.branchGlob"))]);
+    const warned = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--warn"], { encoding: "utf8" });
+    checks.push(["no call site can soften the gate: an unknown argument exits 1", warned.status === 1 && warned.stderr.includes("unknown argument")]);
   }
   r = auditScheduledRoutines({ ...good, routines: [{ ...awaiting, awaitingReason: "not installed" }, good.routines[1]] }, {}, "");
   checks.push(["…awaiting-activation with a reason too short to weigh is FATAL", r.fatal.some((x) => x.includes("awaitingReason a reviewer can weigh"))]);
@@ -1136,6 +1203,12 @@ function selfTest() {
 }
 
 if (isMainModule(process.argv[1], import.meta.url)) {
+  // No warn or soft form exists: a call site that passes one fails instead of being obeyed or ignored.
+  const unknown = process.argv.slice(2).filter((a) => a !== "--self-test");
+  if (unknown.length > 0) {
+    console.error(`Scheduled-routine check: unknown argument ${unknown.join(" ")}`);
+    process.exit(1);
+  }
   if (process.argv.includes("--self-test")) process.exit(selfTest());
   const root = process.env.SIGNALGRID_LANE_REPO ? resolve(process.env.SIGNALGRID_LANE_REPO) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const { registry, heartbeats, rosterText } = load(root);

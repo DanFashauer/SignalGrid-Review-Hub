@@ -109,10 +109,13 @@ function firstHeartbeatRegistry(text, registry, row, targetExists, now) {
   if (registry.routines.filter((item) => item.id === row.id).length !== 1) die("first heartbeat: ambiguous routine identity");
   if (targetExists) die("first heartbeat: waiting row already carries a heartbeat; preserve state for review");
   const since = typeof row.awaitingSince === "string" ? Date.parse(row.awaitingSince) : NaN;
-  // An owner-signed extension still in force carries the wait past 30 days; check-scheduled-routines.mjs judges its full shape.
+  // An owner-signed extension still in force carries the wait past 30 days. Its full shape is checked here:
+  // this write deletes the field, so the routines gate never sees it again.
   const fallback = row.fallbackAtBound;
-  const until = Date.parse(fallback?.until);
-  const extended = fallback?.action === "extend" && fallback.signedBy === row.authorizedBy && Number.isFinite(until) && until > now.getTime();
+  const day = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s ?? "") ? Date.parse(s) : NaN);
+  const signedOn = day(fallback?.signedOn), until = day(fallback?.until);
+  const extended = fallback?.action === "extend" && Boolean(fallback.signedBy) && fallback.signedBy === row.authorizedBy &&
+    Number.isFinite(signedOn) && signedOn <= now.getTime() && Number.isFinite(until) && until > now.getTime();
   if (!Number.isFinite(since) || since > now.getTime() || (now.getTime() - since > 30 * 86400000 && !extended) ||
       typeof row.awaitingReason !== "string" || row.awaitingReason.length < 40) {
     die("first heartbeat: waiting declaration is invalid or past its existing 30-day bound");

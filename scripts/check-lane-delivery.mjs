@@ -100,8 +100,11 @@ require("node:module").syncBuiltinESMExports();\n`);
     const other = { ...row, id: "other-awaiting", heartbeatPath: "artifacts/agent-heartbeats/other-awaiting.json" };
     if (["active", "linked-target", "linked-parent"].includes(firstHeartbeat)) { delete row.status; delete row.awaitingSince; delete row.awaitingReason; delete row.fallbackAtBound; }
     if (firstHeartbeat === "unsafe-target") row.heartbeatPath = "../escape.json";
-    if (["expired", "extended"].includes(firstHeartbeat)) row.awaitingSince = "2020-01-01";
-    if (firstHeartbeat === "extended") row.fallbackAtBound = { action: "extend", signedBy: row.authorizedBy, signedOn: today, until: "2999-01-01" };
+    if ((firstHeartbeat === "expired" || firstHeartbeat.startsWith?.("extended"))) row.awaitingSince = "2020-01-01";
+    if (firstHeartbeat?.startsWith?.("extended")) row.fallbackAtBound = { action: "extend", signedBy: row.authorizedBy, signedOn: today, until: "2999-01-01" };
+    if (firstHeartbeat === "extended-undated") row.fallbackAtBound = { action: "extend", signedBy: row.authorizedBy, until: "2999-01-01" };
+    if (firstHeartbeat === "extended-future") row.fallbackAtBound = { action: "extend", signedBy: row.authorizedBy, signedOn: "2999-01-01", until: "2999-02-01" };
+    if (firstHeartbeat === "extended-unsigned") { delete row.authorizedBy; row.fallbackAtBound = { action: "extend", signedOn: today, until: "2999-01-01" }; }
     if (firstHeartbeat === "future") row.awaitingSince = "2999-01-01";
     if (firstHeartbeat === "invalid-reason") row.awaitingReason = "";
     if (firstHeartbeat === "missing-authorization") row.authorizedBy = "";
@@ -439,7 +442,7 @@ control("a signed extension still in force lets the first heartbeat past the 30-
   const r = f.run(); assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.equal(f.pushes().length, 1);
 });
-for (const shape of ["existing", "expired", "future", "invalid-reason", "missing-authorization", "retired"]) {
+for (const shape of ["existing", "expired", "future", "invalid-reason", "missing-authorization", "retired", "extended-undated", "extended-future", "extended-unsigned"]) {
   control(`first-heartbeat activation refuses ${shape} state without a push or PR`, { lane: "cloud", firstHeartbeat: shape }, (f) => {
     const r = f.run(); assert.notEqual(r.status, 0, r.stderr + r.stdout);
     assert.equal(f.pushes().length, 0); assert.equal(f.ghCalls().length, 0);

@@ -41,7 +41,9 @@
 //          It also needs `fallbackAtBound` from its first day (lesson L24), so
 //          a silent owner cannot turn the bound into a red on every later run:
 //          {action: "retire-with-evidence", by, reason} is APPLIED at the bound
-//          (the row is treated as retired from that instant), or
+//          (the row is treated as retired from that instant; a row with a null
+//          heartbeatPath cannot take this one, because the GitLab review reads
+//          no branch evidence for a new row), or
 //          {action: "extend", signedBy, signedOn, until} carries it to `until`,
 //          signed by the row's own authorizedBy. Applied fallbacks are REPORTED.
 //      A routine whose FIRST fire is still inside its cadence tolerance is
@@ -285,8 +287,10 @@ export function auditScheduledRoutines(registry, heartbeats, rosterText, listHea
     if (unusable) {
       fatal.push(`${name}: awaiting-activation with no usable fallbackAtBound — ${unusable}. Say what happens when the wait runs out before it does`);
     } else if (awaiting && r.fallbackAtBound.action === "retire-with-evidence") {
-      if (r.heartbeatPath === null && !r.retiredEvidence?.branchGlob) {
-        fatal.push(`${name}: a retire fallback on a heartbeat-less row needs retiredEvidence.branchGlob now — it is the only place a later fire could show`);
+      // auditGitLabScheduledRegistry reads branch evidence for one historical row only, so this retirement
+      // would turn red at the bound, which is what a fallback exists to prevent.
+      if (r.heartbeatPath === null) {
+        fatal.push(`${name}: a retire fallback cannot stand on a heartbeat-less row — use an extend fallback or declare a heartbeatPath`);
       }
       if (boundAt < Date.now()) {
         reported.push(`fallback applied: ${name} retire-with-evidence at ${boundIso}`);
@@ -1070,7 +1074,9 @@ function selfTest() {
     r = wait(31, retire, { heartbeatPath: "artifacts/agent-heartbeats/a.json" }, freshHb);
     checks.push(["…and a heartbeat on a row retired by fallback is still FATAL", r.fatal.some((x) => x.includes("the lane IS running"))]);
     r = wait(0, retire, { heartbeatPath: null, heartbeatPathReason: "branch-scoped writer" });
-    checks.push(["a retire fallback on a heartbeat-less row must name its branch evidence on day 0", r.fatal.some((x) => x.includes("retiredEvidence.branchGlob"))]);
+    checks.push(["a retire fallback on a heartbeat-less row is FATAL on day 0", r.fatal.some((x) => x.includes("cannot stand on a heartbeat-less row"))]);
+    r = wait(0, retire, { heartbeatPath: null, heartbeatPathReason: "branch-scoped writer", retiredEvidence: { branchGlob: "claude/build-agent-*" } });
+    checks.push(["…even when it names a branch glob", r.fatal.some((x) => x.includes("cannot stand on a heartbeat-less row"))]);
     const warned = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--warn"], { encoding: "utf8" });
     checks.push(["no call site can soften the gate: an unknown argument exits 1", warned.status === 1 && warned.stderr.includes("unknown argument")]);
   }

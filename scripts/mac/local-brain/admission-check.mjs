@@ -251,6 +251,15 @@ const citesAsDone = (commit, n) => {
   return scope.test(subject) || closes.test(subject) || closes.test(commit.body);
 };
 
+function citesIssueInSource(line, base, issuePattern) {
+  // An explicitly named pull request can share an issue number. Keep other mentions
+  // on the same line, and retain evidence if the grep output cannot be parsed.
+  const source = line.startsWith(`${base}:`) ? /^[^:]+:\d+:(.*)$/.exec(line.slice(base.length + 1))?.[1] : undefined;
+  if (source === undefined) return true;
+  const withoutPullRequests = source.replace(/\b(?:PR|pull[ \t]+request)[ \t]+#\d+(?![0-9A-Za-z_])/gi, " ");
+  return issuePattern.test(withoutPullRequests);
+}
+
 // ── the decision ─────────────────────────────────────────────────────────────
 /**
  * @param {{issue: object, base: string, repo?: string, openIssues?: object[], reach?: (repo: string, paths: string[]) => (object|null)}} input
@@ -330,7 +339,8 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
   // or by the legacy first body line "Supersedes #N"; both are read, and a number named twice is checked once.
   const numbers = [...new Set([issue.number, ...scope.supersedes, ...supersedesFromLabels(issue.labels)])];
   for (const n of numbers) {
-    const log = runGit(repo, ["log", base, "-E", `--grep=${issueRefPattern(n)}`, "--format=%H%x1f%s%x1f%b%x1e"]);
+    const issueReference = issueRefPattern(n);
+    const log = runGit(repo, ["log", base, "-E", `--grep=${issueReference}`, "--format=%H%x1f%s%x1f%b%x1e"]);
     if (log.ok) {
       for (const rec of log.out.split("\x1e")) {
         const [sha, subject = "", body = ""] = rec.replace(/^\n/, "").split("\x1f");
@@ -341,11 +351,14 @@ export function admitIssue({ issue, base, repo = DEFAULT_REPO, openIssues = [], 
       }
     }
     if (!log.ok) deferGit("git-read-failed");
-    const hit = runGit(repo, ["grep", "-n", "-I", "-E", issueRefPattern(n), base, "--", ...SRC_EXT]);
+    const hit = runGit(repo, ["grep", "-n", "-I", "-E", issueReference, base, "--", ...SRC_EXT]);
     // exit 0 = match, 1 = no match; anything else (128 fatal, a spawn error) is a failed read, not "no match"
     if (hit.status !== 0 && hit.status !== 1) deferGit("git-read-failed");
     // Filtered here, not by a pathspec exclusion: a gate's exclusions are registered subjects it cannot see.
-    const cited = hit.ok ? hit.out.split("\n").filter((l) => l.trim() && !SELF_PATHS.some((p) => l.slice(base.length + 1).startsWith(p))) : [];
+    const issuePattern = new RegExp(issueReference);
+    const cited = hit.ok ? hit.out.split("\n").filter((line) => line.trim()
+      && !SELF_PATHS.some((path) => line.slice(base.length + 1).startsWith(path))
+      && citesIssueInSource(line, base, issuePattern)) : [];
     if (cited.length > 0) add("R3", "refuse", `already done: source at base cites #${n}`, { issue: n, firstMatch: cited[0] });
   }
   for (const t of scope.createdTests) {

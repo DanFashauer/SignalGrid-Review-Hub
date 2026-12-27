@@ -154,6 +154,53 @@ test("a branch or tag that only ends in the name of mainline is never taken for 
   assert.equal(fetchMainline(o).head, b);
 }));
 
+test("a backup is not handed out when another run got a newer commit confirmed meanwhile", () => {
+  // The other run has written the confirmed ref and not yet the local one.
+  for (const standbyHasB of [true, false]) world(({ commit, put, stop, start, o }) => {
+    const a = commit("a"); const b = commit("b"); const c = commit("c");
+    put(o.primary, a); put(o.standby, standbyHasB ? b : a); fetchMainline(o); stop(o.primary);
+    const r = fetchMainline({ ...o, git: interrupted(o.cwd, () => {
+      start(o.primary); put(o.primary, c);
+      fetchMainline({ ...o, git: (args) => args[0] === "update-ref" && args[1] === LOCAL_REF ? { ok: false, status: 1, out: "" } : runGit(o.cwd, args) });
+    }) });
+    assert.equal(r.usable, false);
+  });
+});
+
+test("a repository that became shallow still follows the primary and keeps what it confirmed", () => world(({ commit, put, stop, local, o }) => {
+  const shallow = () => git(o.cwd, ["fetch", "-q", "--depth=1", `file://${o.primary.url}`, o.primary.ref]);
+  const a = commit("a"); commit("between"); const b = commit("b");
+  put(o.primary, a); put(o.standby, a); fetchMainline(o); put(o.primary, b); shallow();
+  assert.equal(git(o.cwd, ["rev-parse", "--is-shallow-repository"]), "true");
+  assert.deepEqual([fetchMainline(o).current, local()], [true, b]);
+  commit("later"); const c = commit("c"); put(o.primary, c); shallow(); fetchMainline(o); stop(o.primary);
+  assert.deepEqual([fetchMainline(o).source, local()], ["local", c], "an older backup in an outage");
+}));
+
+test("a branch that disappears between the look and the fetch is not replaced by a tag with its name", () => world(({ author, commit, put, o }) => {
+  const a = commit("a"); const t = commit("tag"); put(o.primary, a);
+  git(author, ["push", "-q", o.primary.url, `${t}:refs/tags/${o.primary.ref}`]);
+  const vanish = (args) => {
+    if (args[0] === "fetch") git(o.primary.url, ["update-ref", "-d", o.primary.ref]);
+    return runGit(o.cwd, args);
+  };
+  assert.notEqual(fetchMainline({ ...o, git: vanish }).head, t);
+}));
+
+test("a local tag that carries the name of a local ref does not block the command", () => world(({ commit, put, o }) => {
+  const a = commit("a"); const b = commit("b"); put(o.primary, a); fetchMainline(o);
+  for (const ref of [LOCAL_REF, CONFIRMED_REF]) { git(o.cwd, ["update-ref", `refs/tags/${ref}`, a]); git(o.cwd, ["update-ref", "-d", ref]); }
+  put(o.primary, b);
+  assert.deepEqual([fetchMainline(o).current, git(o.cwd, ["show-ref", "--verify", "--hash", LOCAL_REF])], [true, b]);
+}));
+
+test("copy sends the mainline only, no local tag", () => world(({ commit, put, o }) => {
+  const a = commit("a"); put(o.primary, a); fetchMainline(o);
+  git(o.cwd, ["tag", "-a", "-m", "mine", "mine", a]); git(o.cwd, ["config", "push.followTags", "true"]);
+  assert.equal(copyToStandby(o).copied, true);
+  assert.equal(git(o.standby.url, ["for-each-ref", "--format=%(refname)"]), o.standby.ref);
+}));
+
 test("copy trusts what the standby shows afterwards, not the push alone", () => world(({ commit, put, o }) => {
   put(o.primary, commit("a"));
   const git = (args) => args[0] === "push" ? { ok: true, status: 0, out: "" } : runGit(o.cwd, args);

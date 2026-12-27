@@ -26,6 +26,8 @@ export function runGit(cwd, args, timeoutMs = 120_000) {
 }
 
 function headOf(git, ref) {
+  // Without the exact ref, `rev-parse` may fall back to a tag that carries its name.
+  if (!git(["show-ref", "--verify", ref]).ok) return null;
   const r = git(["rev-parse", "--verify", `${ref}^{commit}`]);
   return r.ok && SHA.test(r.out) ? r.out : null;
 }
@@ -48,12 +50,15 @@ function remoteHead(git, source) {
 }
 
 function take(git, source) {
-  // Without the exact ref, `git fetch` may fall back to another one, such as a tag that carries its name.
-  if (remoteHead(git, source) === null) return null;
+  // The commit is fetched, not the name: without the exact ref, `git fetch` may fall back to a tag that carries its name.
+  const sha = remoteHead(git, source);
+  if (sha === null) return null;
   // One ref per call: linked worktrees share refs, so a second run must not change what this one reads.
   const incoming = `refs/signalgrid/incoming-${randomUUID()}`;
+  // In a shallow repository git cannot tell newer from beside, so the history is completed once.
+  const full = git(["rev-parse", "--is-shallow-repository"]).out === "true" ? ["--unshallow"] : [];
   try {
-    if (!git(["fetch", "--no-tags", source.url, `+${source.ref}:${incoming}`]).ok) return null;
+    if (!git(["fetch", "--no-tags", ...full, source.url, `+${sha}:${incoming}`]).ok) return null;
     return headOf(git, incoming);
   } finally {
     git(["update-ref", "-d", incoming]);
@@ -91,14 +96,16 @@ export function fetchMainline({ cwd, primary = PRIMARY, standby = STANDBY, git =
     return { usable: false, current: false, source: null, head: null, known, reason: `Neither ${primary.name} nor ${standby.name} answered.${known === null ? "" : ` The last mainline here is ${known}.`}` };
   }
   const relation = compare(git, known, fromStandby);
+  // Read again after the write: another run may have had GitHub confirm something newer meanwhile.
+  const moveUnlessConfirmed = (next) => move(git, LOCAL_REF, next, local) && headOf(git, CONFIRMED_REF) === confirmed;
   if (relation === "diverged") {
     return { usable: false, current: false, source: standby.name, head: fromStandby, known, reason: `${standby.name} has ${fromStandby}, which does not follow the mainline here (${known}). Nothing was changed.` };
   }
   if (relation === "older") {
-    if (!move(git, LOCAL_REF, known, local)) return unwritten("local", known, known);
+    if (!moveUnlessConfirmed(known)) return unwritten("local", known, known);
     return { usable: true, current: false, source: "local", head: known, known, reason: `${primary.name} did not answer and the copy on ${standby.name} is older (${fromStandby}). Kept the newer mainline already here.` };
   }
-  if (!move(git, LOCAL_REF, fromStandby, local)) return unwritten(standby.name, fromStandby, known);
+  if (!moveUnlessConfirmed(fromStandby)) return unwritten(standby.name, fromStandby, known);
   return { usable: true, current: false, source: standby.name, head: fromStandby, known, reason: `${primary.name} did not answer. This is the copy on ${standby.name}; it may differ from ${primary.name} until ${primary.name} answers.` };
 }
 
@@ -116,7 +123,7 @@ export function checkCopies({ cwd, primary = PRIMARY, standby = STANDBY, git = (
 export function copyToStandby({ cwd, primary = PRIMARY, standby = STANDBY, git = (args) => runGit(cwd, args) }) {
   const got = fetchMainline({ cwd, primary, standby, git });
   if (!got.usable || !got.current) return { copied: false, head: null, reason: `${primary.name} did not confirm mainline, so nothing was copied. ${got.reason}` };
-  const pushed = git(["push", "-o", "ci.skip", standby.url, `${got.head}:${standby.ref}`]).ok;
+  const pushed = git(["push", "--no-follow-tags", "-o", "ci.skip", standby.url, `${got.head}:${standby.ref}`]).ok;
   const seen = remoteHead(git, standby);
   if (!pushed || seen !== got.head) return { copied: false, head: got.head, reason: `${standby.name} did not take ${got.head}; it reads ${seen ?? "unreadable"}.` };
   return { copied: true, head: got.head, reason: `${standby.name} now has the same mainline as ${primary.name}.` };

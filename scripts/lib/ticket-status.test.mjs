@@ -113,8 +113,66 @@ test('a late holder that reports during a takeover is told and does not win it b
   b.now += 2 * HOUR;
   b.beforeEdit = () => b.status.take(7, { who: B, hours: 2 });
   await assert.rejects(b.status.report(7, { who: A, hours: 1 }), code('held'));
-  assert.equal(b.live(), 1);
   assert.equal(currentBlock(b.notes).current.block.who, B);
+  await b.status.report(7, { who: B, hours: 2 }); // the next write of the new holder cleans up
+  assert.equal(b.live(), 1);
+});
+
+for (const [name, change] of [['finishes', { state: 'done', commit: SHA, done: 'all of it' }], ['renews its time', {}]])
+  test(`a takeover gives way when the late holder ${name} before the new note is up`, async () => {
+    const b = board();
+    await b.status.take(7, { who: A, hours: 1 });
+    b.now += 2 * HOUR;
+    let reported;
+    b.beforePost = async () => { reported = await b.status.report(7, { who: A, hours: 1, ...change }); };
+    await assert.rejects(b.status.take(7, { who: B, hours: 2 }), error => error.code === 'held' && error.message.includes(A));
+    const { current } = currentBlock(b.notes);
+    assert.deepEqual(current.block, reported.block);
+    assert.equal(b.live(), 1);
+  });
+
+test('a report that lands on both sides of a takeover is never lost, even when both are told no', async () => {
+  const b = board();
+  await b.status.take(7, { who: A, hours: 1 });
+  b.now += 2 * HOUR;
+  // B has read the expired block. A writes "done", B's note goes up, and only then A reads back.
+  let late;
+  const { edit, read } = b.api;
+  b.beforePost = async () => {
+    let up; const posted = new Promise(resolve => { up = resolve; });
+    b.api.edit = async (...args) => { b.api.edit = edit; await edit(...args); written(); await posted; };
+    let written; const wrote = new Promise(resolve => { written = resolve; });
+    late = b.status.report(7, { who: A, hours: 1, state: 'done', commit: SHA }).then(() => null, error => error);
+    await wrote;
+    b.api.read = async ticket => { b.api.read = read; const seen = await read(ticket); up(); await late; return seen; };
+  };
+  await assert.rejects(b.status.take(7, { who: B, hours: 2 }), code('held'));
+  assert.equal((await late).code, 'held');
+  const { current } = currentBlock(b.notes);
+  assert.deepEqual([current.block.who, current.block.state, current.block.commit], [A, 'done', SHA]);
+});
+
+test('two live notes of the same turn are free only when both are', async () => {
+  const note = change => renderBlock({
+    who: A, state: 'released', turn: 1, since: '2026-01-01T10:00:00Z', reported: '2026-01-01T10:00:00Z',
+    until: '2026-01-01T12:00:00Z', branch: null, commit: null, done: null, next: null, waitsFor: null, from: null, ...change,
+  });
+  for (const state of ['working', 'done']) {
+    const b = board();
+    b.notes.push({ id: 2, body: note({}), system: false }, { id: 3, body: note({ who: B, state }), system: false });
+    await assert.rejects(b.status.take(7, { who: 'mac/session-cccc', hours: 1 }), error => error.code === 'held' && error.message.includes(B), state);
+    assert.equal(b.posts, 0);
+  }
+  const b = board();
+  b.notes.push({ id: 2, body: note({}), system: false }, { id: 3, body: note({ who: B }), system: false });
+  assert.equal((await b.status.take(7, { who: 'mac/session-cccc', hours: 1 })).block.turn, 2);
+  assert.equal(b.live(), 1);
+
+  const fake = fakeGitHub();
+  fake.notes.push({ id: 3, body: note({}) }, { id: 4, body: note({ who: B, state: 'working' }) });
+  const { out } = await run(['show', '7'], fake);
+  assert.match(out, /may take it: no \(held until/);
+  assert.match(out, /same turn \(codex\/session-bbbb, working\)/);
 });
 
 test('a takeover that stopped halfway leaves one holder, and the next write cleans up', async () => {
@@ -241,6 +299,17 @@ test('the command takes, reports, shows, and finds a block on a later page', asy
   assert.match(shown.out, /Another session may take it: yes \(stuck\)/);
   assert.equal((await run(['take', '7', '--who', B], fake)).exit, 0);
   assert.equal((await run(['take', '7', '--who', A], fake)).exit, 3);
+});
+
+test('taking an own stuck or released ticket again through the command makes it working', async () => {
+  for (const state of [['stuck', '--waits-for', 'a Mac'], ['released']]) {
+    const fake = fakeGitHub();
+    await run(['take', '7', '--who', A], fake);
+    await run(['report', '7', '--who', A, '--state', ...state], fake);
+    const again = await run(['take', '7', '--who', A], fake);
+    assert.match(again.out, /^#7: working,/, state[0]);
+    assert.equal((await run(['take', '7', '--who', B], fake)).exit, 3, state[0]);
+  }
 });
 
 test('a board that is not confirmed as private is refused before a ticket is read or written', async () => {

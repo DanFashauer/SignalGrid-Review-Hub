@@ -17,7 +17,7 @@
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { isMainModule } from './lib/is-main.mjs';
-import { pickUp, renderBlock, ticketStatus, TicketStatusError } from './lib/ticket-status.mjs';
+import { keeper, pickUp, renderBlock, ticketStatus, TicketStatusError } from './lib/ticket-status.mjs';
 
 const MAX_PAGES = 20;
 const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
@@ -100,15 +100,18 @@ export async function main(argv, { env = process.env, gh, print = console.log } 
     const number = Number(ticket);
     const board = ticketStatus(gitHubNotes({ repo: env.SIGNALGRID_TICKET_REPO, gh }));
     if (command === 'show') {
-      const { open, nowMs, current, extra } = await board.look(number);
+      const { open, nowMs, current, rivals, extra } = await board.look(number);
       print(`#${number} is ${open ? 'open' : 'closed'}`);
       if (!current) print('No status block. Nobody has taken it with this command.');
       else {
         print(renderBlock(current.block).split('\n').slice(3).join('\n'));
-        const { free, reason } = pickUp(current.block, nowMs);
+        const other = keeper([current, ...rivals], nowMs);
+        const { free, reason } = pickUp((other ?? current).block, nowMs);
         print(`Another session may take it: ${open && free ? 'yes' : 'no'} (${open ? reason : 'closed'})`);
       }
-      if (extra.length) print(`Note: ${extra.length} older block(s) still to be retired; the next write does that.`);
+      if (rivals.length) print(`Note: ${rivals.length} more block(s) with the same turn (${rivals.map(({ block }) => `${block.who}, ${block.state}`).join('; ')}).`);
+      const older = extra.length - rivals.length;
+      if (older) print(`Note: ${older} older block(s) still to be retired; the next write does that.`);
       return 0;
     }
     if (!values.who) throw new TicketStatusError('usage', '--who <lane>/<session-id> is missing');

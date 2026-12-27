@@ -37,7 +37,7 @@ struct WardlinkView: View {
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(.white)
                             }
-                        Text("RN · Shared iPad")
+                        Text(model.selectedScenarioID == "unmanaged" ? "Personal iPad" : "RN · Shared iPad")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

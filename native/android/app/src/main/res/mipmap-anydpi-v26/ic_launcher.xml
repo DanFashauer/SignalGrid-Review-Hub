@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App icon. Source: docs/brand/icon.svg (the grid-node mark on Warm Charcoal 950).
+     Change that file first, then copy the shapes here. The tile's rounded corners
+     are left out, because Android cuts the icon to its own shape.
+     minSdk is 26, so this one adaptive icon covers every supported version.
+
+     The mark keeps its 48 x 48 units. Android only guarantees the middle circle of
+     the 108 x 108 canvas, 66 units wide. Scale 1.7 moved by 13.2 centres the mark
+     and is the largest fit: the line ends reach 32.5 of the 33 units of radius. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <background>
+        <aapt:attr name="android:drawable">
+            <color android:color="#15181B" />
+        </aapt:attr>
+    </background>
+    <foreground>
+        <aapt:attr name="android:drawable">
+            <vector
+                android:width="108dp"
+                android:height="108dp"
+                android:viewportWidth="108"
+                android:viewportHeight="108">
+                <group
+                    android:scaleX="1.7"
+                    android:scaleY="1.7"
+                    android:translateX="13.2"
+                    android:translateY="13.2">
+                    <!-- Lines -->
+                    <path
+                        android:pathData="M16,8V40M32,8V40M8,16H40M8,32H40"
+                        android:strokeWidth="2.5"
+                        android:strokeColor="#4F8C87"
+                        android:strokeLineCap="round" />
+                    <!-- Three nodes, radius 4 -->
+                    <path
+                        android:fillColor="#6FA7A1"
+                        android:pathData="M12,16a4,4 0 1,0 8,0a4,4 0 1,0 -8,0M12,32a4,4 0 1,0 8,0a4,4 0 1,0 -8,0M28,32a4,4 0 1,0 8,0a4,4 0 1,0 -8,0" />
+                    <!-- The lit node, radius 5.5 -->
+                    <path
+                        android:fillColor="#F3F1EC"
+                        android:pathData="M26.5,16a5.5,5.5 0 1,0 11,0a5.5,5.5 0 1,0 -11,0" />
+                </group>
+            </vector>
+        </aapt:attr>
+    </foreground>
+</adaptive-icon>

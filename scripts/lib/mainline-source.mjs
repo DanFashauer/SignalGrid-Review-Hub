@@ -39,7 +39,17 @@ function compare(git, known, next) {
   return "diverged";
 }
 
+/** The commit of exactly this ref. `ls-remote` also lists refs that only END in the name, so the name is compared. */
+function remoteHead(git, source) {
+  const r = git(["ls-remote", source.url, source.ref]);
+  if (!r.ok) return null;
+  const sha = r.out.split("\n").map((line) => line.split("\t")).find(([, name]) => name === source.ref)?.[0] ?? "";
+  return SHA.test(sha) ? sha : null;
+}
+
 function take(git, source) {
+  // Without the exact ref, `git fetch` may fall back to another one, such as a tag that carries its name.
+  if (remoteHead(git, source) === null) return null;
   // One ref per call: linked worktrees share refs, so a second run must not change what this one reads.
   const incoming = `refs/signalgrid/incoming-${randomUUID()}`;
   try {
@@ -73,26 +83,23 @@ export function fetchMainline({ cwd, primary = PRIMARY, standby = STANDBY, git =
     return { usable: true, current: true, ...result, reason: `${primary.name} confirmed it.${dropped ? ` The backup had given ${local}, which ${primary.name} does not have.` : ""}` };
   }
 
+  // A run that wrote only the confirmed ref left LOCAL_REF behind it; what GitHub confirmed counts then.
+  const behind = confirmed !== null && (local === null || !["same", "newer"].includes(compare(git, confirmed, local)));
+  const known = behind ? confirmed : local;
   const fromStandby = take(git, standby);
   if (fromStandby === null) {
-    return { usable: false, current: false, source: null, head: null, known: local, reason: `Neither ${primary.name} nor ${standby.name} answered.${local === null ? "" : ` The last mainline here is ${local}.`}` };
+    return { usable: false, current: false, source: null, head: null, known, reason: `Neither ${primary.name} nor ${standby.name} answered.${known === null ? "" : ` The last mainline here is ${known}.`}` };
   }
-  const relation = compare(git, local, fromStandby);
+  const relation = compare(git, known, fromStandby);
   if (relation === "diverged") {
-    return { usable: false, current: false, source: standby.name, head: fromStandby, known: local, reason: `${standby.name} has ${fromStandby}, which does not follow the mainline here (${local}). Nothing was changed.` };
+    return { usable: false, current: false, source: standby.name, head: fromStandby, known, reason: `${standby.name} has ${fromStandby}, which does not follow the mainline here (${known}). Nothing was changed.` };
   }
   if (relation === "older") {
-    if (!move(git, LOCAL_REF, local, local)) return unwritten("local", local, local);
-    return { usable: true, current: false, source: "local", head: local, known: local, reason: `${primary.name} did not answer and the copy on ${standby.name} is older (${fromStandby}). Kept the newer mainline already here.` };
+    if (!move(git, LOCAL_REF, known, local)) return unwritten("local", known, known);
+    return { usable: true, current: false, source: "local", head: known, known, reason: `${primary.name} did not answer and the copy on ${standby.name} is older (${fromStandby}). Kept the newer mainline already here.` };
   }
-  if (!move(git, LOCAL_REF, fromStandby, local)) return unwritten(standby.name, fromStandby, local);
-  return { usable: true, current: false, source: standby.name, head: fromStandby, known: local, reason: `${primary.name} did not answer. This is the copy on ${standby.name}; it may differ from ${primary.name} until ${primary.name} answers.` };
-}
-
-function remoteHead(git, source) {
-  const r = git(["ls-remote", source.url, source.ref]);
-  const sha = r.ok ? r.out.split(/\s/)[0] : "";
-  return SHA.test(sha) ? sha : null;
+  if (!move(git, LOCAL_REF, fromStandby, local)) return unwritten(standby.name, fromStandby, known);
+  return { usable: true, current: false, source: standby.name, head: fromStandby, known, reason: `${primary.name} did not answer. This is the copy on ${standby.name}; it may differ from ${primary.name} until ${primary.name} answers.` };
 }
 
 /** Compares the two copies without fetching. An unreadable side is never "equal". */

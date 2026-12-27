@@ -99,12 +99,12 @@ test("a ref that another run moved in between is not overwritten", () => world((
   assert.equal(local(), c);
 }));
 
-/** Runs `other` once, after this run's fetch number `nth` and before it writes its refs. */
-const interrupted = (cwd, nth, other) => {
-  let fetches = 0;
+/** Runs `other` once, after this run has fetched and before it writes its refs. */
+const interrupted = (cwd, other) => {
+  let done = false;
   return (args) => {
     const r = runGit(cwd, args);
-    if (args[0] === "update-ref" && args[1] === "-d" && ++fetches === nth) other();
+    if (!done && args[0] === "update-ref" && args[1] === "-d") { done = true; other(); }
     return r;
   };
 };
@@ -112,17 +112,46 @@ const interrupted = (cwd, nth, other) => {
 test("a run with nothing new still notices that another run moved the ref to a standby-only commit", () => world(({ commit, put, stop, local, o }) => {
   const a = commit("a"); const b = commit("b");
   put(o.primary, a); put(o.standby, b); fetchMainline(o);
-  const r = fetchMainline({ ...o, git: interrupted(o.cwd, 1, () => { stop(o.primary); fetchMainline(o); }) });
+  const r = fetchMainline({ ...o, git: interrupted(o.cwd, () => { stop(o.primary); fetchMainline(o); }) });
   assert.deepEqual([r.usable, r.current, local()], [false, false, b]);
 }));
 
 test("a run that keeps the newer local mainline notices that another run moved it", () => world(({ commit, put, stop, start, local, o }) => {
   const a = commit("a"); const b = commit("b"); const c = commit("c");
   put(o.standby, a); put(o.primary, b); fetchMainline(o); stop(o.primary);
-  const r = fetchMainline({ ...o, git: interrupted(o.cwd, 2, () => {
+  const r = fetchMainline({ ...o, git: interrupted(o.cwd, () => {
     start(o.primary); put(o.primary, c); fetchMainline(o);
   }) });
   assert.deepEqual([r.usable, r.current, local()], [false, false, c]);
+}));
+
+test("a write of either ref that fails is reported, and what GitHub confirmed is not lost in the next outage", () => world(({ commit, put, stop, local, o }) => {
+  const failing = (ref) => (args) => args[0] === "update-ref" && args[1] === ref ? { ok: false, status: 1, out: "" } : runGit(o.cwd, args);
+  const a = commit("a"); const b = commit("b"); const c = commit("c");
+  put(o.primary, a); put(o.standby, b); fetchMainline(o); put(o.primary, c);
+  assert.equal(fetchMainline({ ...o, git: failing(CONFIRMED_REF) }).usable, false);
+  assert.equal(fetchMainline({ ...o, git: failing(LOCAL_REF) }).usable, false);
+  assert.equal(local(), a, "only the confirmed ref was written");
+  stop(o.primary);
+  assert.equal(fetchMainline({ ...o, git: failing(LOCAL_REF) }).usable, false, "on the standby path");
+  const r = fetchMainline(o);
+  assert.deepEqual([r.usable, r.current, r.source, r.head, local()], [true, false, "local", c, c]);
+}));
+
+test("a branch or tag that only ends in the name of mainline is never taken for it", () => world(({ author, commit, put, o }) => {
+  const a = commit("a"); const b = commit("b"); const c = commit("c");
+  for (const side of [o.primary, o.standby]) {
+    for (const name of [`refs/heads/A/${side.ref}`, `refs/heads/${side.ref}`, `refs/tags/${side.ref}`]) git(author, ["push", "-q", side.url, `${a}:${name}`]);
+  }
+  assert.deepEqual(checkCopies(o), { state: "unknown", primary: null, standby: null });
+  assert.equal(fetchMainline(o).source, null);
+  // Written in the repository itself: git refuses a push to a name that several refs carry.
+  for (const [side, sha] of [[o.primary, b], [o.standby, c]]) {
+    git(author, ["push", "-q", side.url, `${sha}:refs/heads/incoming`]);
+    git(side.url, ["update-ref", side.ref, sha]);
+  }
+  assert.deepEqual(checkCopies(o), { state: "different", primary: b, standby: c });
+  assert.equal(fetchMainline(o).head, b);
 }));
 
 test("copy trusts what the standby shows afterwards, not the push alone", () => world(({ commit, put, o }) => {

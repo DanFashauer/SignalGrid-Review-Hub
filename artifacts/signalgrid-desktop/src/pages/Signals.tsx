@@ -71,6 +71,11 @@ export default function SignalsPage() {
           <span className="text-right">RECEIVED</span>
         </div>
         <div className="divide-y divide-border/50 max-h-[calc(100vh-14rem)] overflow-y-auto">
+          {isError && (
+            <div className="px-3 py-2 text-xs font-mono text-status-restrict">
+              {data ? "SIGNAL FEED NOT REFRESHED — this list may be stale." : "SIGNAL FEED UNREACHABLE — nothing below is known."}
+            </div>
+          )}
           {isLoading ? (
             Array.from({ length: 10 }).map((_, i) => (
               <div key={i} className="h-9 bg-muted/10 animate-pulse mx-3 my-1 rounded" />

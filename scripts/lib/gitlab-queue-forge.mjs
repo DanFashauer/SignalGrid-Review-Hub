@@ -50,6 +50,7 @@ const instances = new WeakMap();
 const vacantSlots = new WeakMap();
 const originalClaims = new WeakMap();
 const reviewedClaimReaders = new WeakMap();
+const unreadableClaimParentTrees = new WeakMap();
 const SHA = /^(?!0{40}$)[0-9a-f]{40}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const MAX_MESSAGE_BYTES = 1 << 20;
@@ -75,6 +76,12 @@ export class GitLabQueueForgeError extends Error {
     if (conflict) this.status = 422;
   }
 }
+/** A diagnostic for one advisory intake row. The corresponding claim read still throws. */
+export function isGitLabUnreadableClaimParentTree(error, forge, ref) {
+  const read = unreadableClaimParentTrees.get(error);
+  return read !== undefined && read.forge === forge && read.ref === ref;
+}
+
 const need = (value, code) => { if (!value) throw new GitLabQueueForgeError(code); };
 const oid = value => typeof value === 'string' && SHA.test(value);
 function projectValue(value) {
@@ -235,19 +242,27 @@ export function createGitLabQueueForge({ project, base = 'main', primitives, see
     need(r.state === 'present' && exact(r, ['project', 'ref', 'state', 'sha']) && oid(r.sha), 'unknown ref state');
     return r.sha;
   }
-  function commitValue(r, expectedSha, requireClock) {
-    need(exact(r, ['project', 'sha', 'tree', 'parents', 'message', 'date', 'clock'])
-      && oid(r.sha) && (expectedSha === undefined || r.sha === expectedSha) && oid(r.tree)
+  function commitValue(r, expectedSha, requireClock, claimRefName) {
+    const exactCommit = exact(r, ['project', 'sha', 'tree', 'parents', 'message', 'date', 'clock'])
+      && oid(r.sha) && (expectedSha === undefined || r.sha === expectedSha)
       && Array.isArray(r.parents) && r.parents.every(oid)
-      && typeof r.message === 'string' && Buffer.byteLength(r.message) <= MAX_MESSAGE_BYTES,
-    'invalid commit response');
+      && typeof r.message === 'string' && Buffer.byteLength(r.message) <= MAX_MESSAGE_BYTES;
+    const treeIsReadable = exactCommit && oid(r.tree);
+    if (claimRefName !== undefined && exactCommit && !treeIsReadable
+        && isGitLabTimestamp(r.date) && r.clock === 'server') {
+      // This read selected a positive ref and an exact project-bound commit. Only its tree is unreadable.
+      const error = new GitLabQueueForgeError('invalid commit response');
+      unreadableClaimParentTrees.set(error, { forge, ref: claimRefName });
+      throw error;
+    }
+    need(treeIsReadable, 'invalid commit response');
     need(isGitLabTimestamp(r.date), 'invalid server date');
     need(r.clock === 'server' || (!requireClock && r.clock === 'client'), 'server-assigned claim clock required');
     return { sha: r.sha, tree: r.tree, parents: [...r.parents], message: r.message, date: r.date, clock: r.clock };
   }
-  function readCommit(sha, clock = true) {
+  function readCommit(sha, clock = true, claimRefName) {
     need(oid(sha), 'invalid commit id');
-    return commitValue(invoke('readCommit', { sha }), sha, clock);
+    return commitValue(invoke('readCommit', { sha }), sha, clock, claimRefName);
   }
   function physicalRef(name) {
     const legacy = claimRef(name);
@@ -456,7 +471,7 @@ export function createGitLabQueueForge({ project, base = 'main', primitives, see
       }
       const sha = readRef(ref);
       if (sha === null) return null;
-      const r = readCommit(sha);
+      const r = readCommit(sha, true, name);
       return { sha, message: r.message, date: r.date, appendTree: r.tree };
     },
     commitDate(sha) { return readCommit(sha).date; },

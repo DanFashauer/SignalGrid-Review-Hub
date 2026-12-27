@@ -75,7 +75,7 @@ import { GITLAB } from "./lib/forge.mjs";
 import { gitLabIssueSource } from "./lib/gitlab-issue-url.mjs";
 import { gitLabTimestampNs } from "./lib/gitlab-timestamp.mjs";
 import { gitLabOriginalSeededClaim, gitLabSelectedSeededClaimSlot, gitLabSupportsGuardedClaimUpdate,
-  gitLabVacantClaimSlot, inspectGitLabSeededReviewedClaim, isGitLabQueueForge } from "./lib/gitlab-queue-forge.mjs";
+  gitLabVacantClaimSlot, inspectGitLabSeededReviewedClaim, isGitLabQueueForge, isGitLabUnreadableClaimParentTree } from "./lib/gitlab-queue-forge.mjs";
 import { isGitLabDraftProposalSelection, observeGitLabDraftProposal } from "./lib/gitlab-merge-collector.mjs";
 import { prepareGitLabSeededMergeSettlement } from "./lib/gitlab-draft-create.mjs";
 import { offerFor, issueTaskSha256, validateHandoff } from "./lib/cloud-handoff.mjs";
@@ -427,20 +427,35 @@ function isFree(r, task = null) {
 }
 const isStale = (r, now) => Boolean(r.claim) && !FINAL.has(r.claim.state) && r.claim.state !== "released" && expired(r, now);
 
-export function readQueue(tasks, forge, now = Date.now()) {
+function projectClaimRows(tasks, forge, now, allowUnknownParentTree = false) {
   const out = [];
   for (const t of tasks) {
     let r;
-    try { r = readOne(t.id, forge); } catch { return null; }
+    try {
+      r = readOne(t.id, forge);
+    } catch (error) {
+      // Only advisory Cloud intake can retain a partial view of independent tasks.
+      if (!allowUnknownParentTree || !isGitLabUnreadableClaimParentTree(error, forge, refName(t.id))) return null;
+      out.push({ ...t, claim: null, held: true, free: false, stale: false, claimStateUnknown: true });
+      continue;
+    }
     out.push({ ...t, claim: r.claim, held: r.held, free: isFree(r, t), stale: isStale(r, now),
       claimSha: r.sha, claimedAt: r.date, ...(r.vacantSlot ? { slotState: "vacant" } : {}) });
   }
   return out;
 }
 
+export function readQueue(tasks, forge, now = Date.now()) {
+  return projectClaimRows(tasks, forge, now);
+}
+
 function issueSignal(labels) {
   return labels.has("cloud:build") ? "cloud:build"
     : labels.has("brain:ready") && labels.has("brain:attempt-3") ? "brain:ready+brain:attempt-3" : null;
+}
+
+function eligibleGitLabIssueMetadata(issue) {
+  return issue.issue_type === "issue" && issue.confidential === false && issue.moved_to_id == null;
 }
 
 /**
@@ -480,7 +495,7 @@ export function inspectCloudIssueIntake(snapshot, forge = null, now = Date.now()
       return { ok: false, why: "issue snapshot contains an invalid label" };
     }
     seen.add(number);
-    if (issue.state !== "opened" || Object.hasOwn(issue, "pull_request")) continue;
+    if (issue.state !== "opened" || Object.hasOwn(issue, "pull_request") || !eligibleGitLabIssueMetadata(issue)) continue;
     revisions.set(number, issueTaskSha256(issue)); // before any handoff read: the read selects by the CURRENT revision
     const signal = issueSignal(new Set(issue.labels))
       ?? (readFor(number)?.absent !== true ? "handoff" : null);
@@ -488,14 +503,15 @@ export function inspectCloudIssueIntake(snapshot, forge = null, now = Date.now()
   }
   leads.sort((a, b) => a.issue - b.issue);
   // A snapshot cannot establish remote claim ownership. Without a registered claim reader, keep every lead held.
-  const queue = forge === null ? leads.map((t) => ({ ...t, claim: null, held: true, stale: false })) : readQueue(leads, forge, now);
+  const queue = forge === null ? leads.map((t) => ({ ...t, claim: null, held: true, stale: false })) : projectClaimRows(leads, forge, now, true);
   if (queue === null) return { ok: false, why: "could not read the existing issue claims" };
-  const candidates = queue.map(({ id, issue, signal, claim: prior, held, stale }) => {
+  const candidates = queue.map(({ id, issue, signal, claim: prior, held, stale, claimStateUnknown }) => {
     const pr = Number.isSafeInteger(prior?.pr) && prior.pr > 0 ? prior.pr : null;
     let state;
     // A terminal queue record still requires independent canonical readback.
     const mergeReadbackRequired = FINAL.has(prior?.state);
-    if (mergeReadbackRequired) state = "held";
+    if (claimStateUnknown) state = "claim-state-unknown";
+    else if (mergeReadbackRequired) state = "held";
     else if (pr !== null) state = "existing-pr";
     else if (held || (prior && prior.state !== "released")) state = "held";
     else state = signal === "cloud:build" ? "needs-qualified-handoff" : "needs-explicit-handoff";
@@ -511,7 +527,8 @@ export function inspectCloudIssueIntake(snapshot, forge = null, now = Date.now()
     if (o.offered) offers.push({ id: c.id, issue: c.issue, handoffId: o.handoffId, reason: o.reason, claim: `node scripts/work-queue.mjs claim --lane cloud-claude --task ${c.id}` });
     else notOffered.push({ id: c.id, issue: c.issue, token: o.token });
   }
-  return { ok: true, repository: REPO, mainline: handoffs?.tip ?? null, claimStatus: forge === null ? "unverified" : "checked", candidates, offers, notOffered };
+  const claimStatus = forge === null ? "unverified" : queue.some((task) => task.claimStateUnknown) ? "partial" : "checked";
+  return { ok: true, repository: REPO, mainline: handoffs?.tip ?? null, claimStatus, candidates, offers, notOffered };
 }
 
 /** Inspect a saved GitLab.com project issue response. No forge or claim store is used. */
@@ -537,7 +554,7 @@ export function inspectGitLabIssueIntake(issues, project) {
       return { ok: false, why: "GitLab issue row does not match the selected project and issue IID" };
     }
     seen.add(iid);
-    if (issue.state !== "opened" || issue.issue_type !== "issue" || issue.confidential || issue.moved_to_id != null) continue;
+    if (issue.state !== "opened" || !eligibleGitLabIssueMetadata(issue)) continue;
     const signal = issueSignal(new Set(issue.labels));
     if (signal) candidates.push({ iid, signal, source });
   }
@@ -659,6 +676,7 @@ export function claimCloudIssue({ taskId, lane, issue, source, forge, leaseMin, 
   if (!issue || typeof issue !== "object" || issue.iid !== number || issue.project_id !== GITLAB.projectId
     || issue.web_url !== `${GITLAB.web}/-/issues/${number}` || Object.hasOwn(issue, "repository_url")) return issueRefusal("issue-claim-issue-unreadable");
   if (issue.state !== "opened" || Object.hasOwn(issue, "pull_request")) return issueRefusal("issue-claim-issue-not-open");
+  if (!eligibleGitLabIssueMetadata(issue)) return issueRefusal("issue-claim-issue-ineligible");
   let h;
   try { h = source.readFor(number, issueTaskSha256(issue) ?? undefined); } catch { h = { unreadable: true, token: "handoff-unreadable" }; }
   if (!h || h.absent === true) return issueRefusal("issue-claim-refused:no-handoff");
@@ -1103,7 +1121,7 @@ async function selfTest() {
     const repoUrl = GITLAB.web;
     const issue = (number, labels, fields = {}) => ({
       iid: number, project_id: GITLAB.projectId, web_url: `${repoUrl}/-/issues/${number}`,
-      state: "opened", labels, ...fields,
+      state: "opened", issue_type: "issue", confidential: false, labels, ...fields,
     });
     const snapshot = { repository: GITLAB.path, issues: [
       issue(20, ["cloud:build"]), issue(21, ["brain:ready", "brain:attempt-3"]),
@@ -1160,7 +1178,8 @@ async function selfTest() {
       report(snapshot, f)?.ok === false && writes() === before);
   }
   {
-    const issue = { iid: 7, project_id: GITLAB.projectId, state: "opened", web_url: `${GITLAB.web}/-/issues/7`, title: "fix", description: "public fix", labels: [] };
+    const issue = { iid: 7, project_id: GITLAB.projectId, state: "opened", issue_type: "issue", confidential: false,
+      web_url: `${GITLAB.web}/-/issues/7`, title: "fix", description: "public fix", labels: [] };
     const forge = mk();
     forge.mainline = () => ({ sha: H, tree: H2 });
     const source = { tip: H, readFor: () => ({ absent: true }) };
@@ -1181,7 +1200,8 @@ async function selfTest() {
   {
     const dir = mkdtempSync(join(tmpdir(), "sg-cloud-intake-"));
     const path = join(dir, "issues.json");
-    const issue = { iid: 7, project_id: GITLAB.projectId, state: "opened", web_url: `${GITLAB.web}/-/issues/7`, title: "fix", description: "public fix", labels: ["cloud:build"] };
+    const issue = { iid: 7, project_id: GITLAB.projectId, state: "opened", issue_type: "issue", confidential: false,
+      web_url: `${GITLAB.web}/-/issues/7`, title: "fix", description: "public fix", labels: ["cloud:build"] };
     writeFileSync(path, JSON.stringify({ repository: GITLAB.path, issues: [issue] }));
     const output = [], errors = [];
     const options = { forge: mk(), readMainline: () => ({ tip: null }), out: (line) => output.push(JSON.parse(line)), err: (line) => errors.push(line) };

@@ -41,6 +41,7 @@ the board, the work queue and the channel between cloud and Mac sessions stay on
    tests, `node scripts/preflight.mjs`, `pnpm run verify:breadth`. A cloud-built MR's
    description starts with `Cloud gate evidence: head <40-hex> | preflight exit <code> |
    verify:breadth exit <code>` (Trust cloud checks, #167); a moved head needs a new line.
+   Cloud or Linux sessions must install with pnpm install --frozen-lockfile --cpu=x64 --cpu=arm64 --os=linux --libc=glibc; an x64-only install fails SBOM sync on an arm64 host and is an install fault.
 5. Before the first edit, read [`docs/playbooks/README.md`](docs/playbooks/README.md), your department's
    playbook ([`docs/agent/DEPARTMENTS.md`](docs/agent/DEPARTMENTS.md)) and, for anything user-facing,
    [`docs/brand/BRAND_STYLE.md`](docs/brand/BRAND_STYLE.md) (owner, 2026-12-16).

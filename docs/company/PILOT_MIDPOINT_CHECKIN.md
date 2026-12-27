@@ -23,6 +23,7 @@ decisions used sample data. Then read `GET /v1/connectors`, and open the server 
 | `timestamp` in the answer (the current time) | `________` |
 | Time of the newest of those two log lines (the last real read) | `________` |
 | Time between the last real read and the current time | `________` |
+| `skippedOwnerless` in that same log line (devices left out because they have no user) | `________` |
 | `lastSyncAt` of the pilot's source, to compare | `________` |
 
 If the time since the last real read is clearly longer than the reading interval, collection has stopped. If no interval is set, the source
@@ -42,10 +43,29 @@ set `status` to `degraded` for one of two reasons, and each needs its own repair
   the server started is one example. Restarting the server reads the list again, but without a database a restart
   also loses the decisions, so save them first.
 
-The source passes only if the last real read is recent **and** `status` is `healthy`. A `posture refreshed` line has
-its own `status`, which must also be `success`. A `posture read at boot` line has a count, `subjects`, which must be
-above 0: a first read that finds no devices still says `healthy`. If the log is missing, or does not show these lines,
-the source does not pass.
+**Check for devices without a user.** The server leaves out every device that has no user in the source, and a shared
+device may well have none. This happens before the sync, so `status` can still say `healthy`. The only trace is
+`skippedOwnerless` in the log line. Above 0, it means that devices were left out, but not which ones. A 0 is not proof
+either: if the source gives a blank user instead of none, the device is not counted. So look up each pilot device in
+the source, whatever the number is:
+
+- **Every pilot device is listed there with a user.** Any device left out is not in the pilot. Write down who checked
+  and when: `________`
+- **A pilot device has no user, or is not listed.** The pilot is not watching it, and the source does not pass. Name the
+  device in Part B, "Any gap in collection". If the customer gives it a user, the server still has to be restarted
+  before it knows the device, so save the decisions first.
+
+Do not use a total for this check. `subjects` and `recordsProcessed` can look right while a pilot device is missing,
+because the source may also return devices outside the pilot.
+
+The source passes only if all of these are true:
+
+- The last real read is recent.
+- `status` is `healthy`. A `posture refreshed` line has its own `status`, which must also be `success`.
+- In a `posture read at boot` line, `subjects` is above 0. A first read that finds no devices still says `healthy`.
+- Every pilot device was found in the source with a user, whatever `skippedOwnerless` says.
+
+If the log is missing, or does not show these lines and counts, the source does not pass.
 
 ### 2. Is the record complete so far?
 
@@ -147,6 +167,10 @@ Date: `________` Attendees: `________`
 | A1 | A later read with no records, or any read with a skipped record, sets `degraded` | [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `const clean` |
 | A1 | A first read with no records still sets `healthy`; the start line gives the count | [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `confirmedNothing` needs an earlier run; [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `subjects` |
 | A1 | A device the source starts reporting after the start is skipped | [`DEPLOYMENT.md`](../DEPLOYMENT.md), row `SIGNALGRID_ESTATE_REFRESH_SECONDS` |
+| A1 | A device with no user is left out before the sync and only counted, so it does not set `degraded` | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects` and `skippedOwnerless` |
+| A1 | A device counts as having a user if the source gives a user ID or a sign-in name for it, even a blank one | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `subjectId` in `fetchPosture` |
+| A1 | Both log lines give the number of devices left out | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `skippedOwnerless` in "posture read at boot" and "posture refreshed" |
+| A1 | `subjects` and `recordsProcessed` count every device with a user, in the pilot or not | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `listManagedDevices` has no filter; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `recordsProcessed` |
 | A2 | `capped` means the memory has dropped older decisions | [`v1-openapi.yaml`](../../lib/api-spec/v1-openapi.yaml), `/v1/metrics`; [`store.ts`](../../lib/signalgrid-core/src/store.ts), `maxDecisionsPerTenant` |
 | A2 | With a database, the list holds the newest 100 and `total` counts every stored decision | [`decision-store.ts`](../../lib/persistence/src/decision-store.ts), `listDecisions` and `countDecisions` |
 | A2 | Without a database, a restart loses the decisions | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), the note on the in-memory core's decisions |

@@ -200,6 +200,26 @@ test("a shallow repository never goes back from a newer backup to an older one",
   assert.deepEqual([fetchMainline(outage).usable, local()], [true, d], "a backup that follows both is fine");
 }));
 
+test("a shallow repository does not take a backup that is behind what the primary confirmed", () => world(({ commit, put, local, o }) => {
+  const a = commit("a"); const b = commit("b"); commit("between"); const c = commit("c");
+  put(o.primary, a); fetchMainline(o); put(o.primary, c);
+  // Only the confirmed ref reaches c, and the cut history hides that it is newer than a.
+  fetchMainline({ ...o, git: (args) => args[0] === "update-ref" && args[1] === LOCAL_REF ? { ok: false, status: 1, out: "" } : runGit(o.cwd, args) });
+  git(o.cwd, ["fetch", "-q", "--depth=1", `file://${o.primary.url}`, o.primary.ref]);
+  put(o.standby, b);
+  const r = fetchMainline({ ...o, primary: { ...o.primary, url: `${o.primary.url}-gone` } });
+  assert.deepEqual([r.usable, r.source, r.head, local()], [false, "GitLab", b, a]);
+}));
+
+test("in an outage a shallow repository without its local mainline ref goes on from what the primary confirmed", () => world(({ commit, put, stop, local, o }) => {
+  const a = commit("a"); const b = commit("b");
+  put(o.standby, a); put(o.primary, b); fetchMainline(o);
+  git(o.cwd, ["fetch", "-q", "--depth=1", `file://${o.primary.url}`, o.primary.ref]); stop(o.primary);
+  git(o.cwd, ["update-ref", "-d", LOCAL_REF]);
+  const r = fetchMainline(o);
+  assert.deepEqual([r.usable, r.current, r.source, r.head, local()], [true, false, "local", b, b]);
+}));
+
 test("another run that completes the history first does not make the primary look down", () => world(({ commit, put, o }) => {
   put(o.primary, commit("a")); const b = commit("b"); put(o.primary, b);
   git(o.cwd, ["fetch", "-q", "--depth=1", `file://${o.primary.url}`, o.primary.ref]);

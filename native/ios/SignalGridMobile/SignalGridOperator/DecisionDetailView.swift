@@ -5,7 +5,7 @@ struct DecisionDetailView: View {
     @Environment(AppModel.self) private var model
     let decision: Decision
     @State private var evidence: EvidenceFetch?
-    @State private var loadingEvidence = false
+    @State private var loadingEvidence = true
 
     var body: some View {
         ScrollView {

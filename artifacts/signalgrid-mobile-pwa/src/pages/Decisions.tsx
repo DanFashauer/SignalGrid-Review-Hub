@@ -60,7 +60,7 @@ export default function Decisions() {
           <div className="p-4 space-y-4">
             {[1,2,3,4,5].map(i => <div key={i} className="h-20 bg-card border rounded-xl animate-pulse" />)}
           </div>
-        ) : isError ? (
+        ) : isError || !data ? (
           // A failed fetch used to render the same blank list as "no decisions".
           <div className="p-6 text-sm text-status-restrict">
             Decision log unreachable — nothing is known about recent decisions. Refresh, or check the control plane.

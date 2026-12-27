@@ -16,7 +16,7 @@ export default function Decisions() {
     outcome: filter === "all" ? undefined : filter 
   });
 
-  const { data: detailData, isLoading: detailLoading } = useGetDecision(selectedId || "", {
+  const { data: detailData, isLoading: detailLoading, isError: detailError } = useGetDecision(selectedId || "", {
     query: { enabled: !!selectedId, queryKey: ["decision", selectedId] },
   });
 
@@ -32,6 +32,7 @@ export default function Decisions() {
             <button
               key={f}
               onClick={() => setFilter(f as any)}
+              aria-pressed={filter === f}
               className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-medium uppercase tracking-wider transition-colors border ${
                 filter === f 
                   ? "bg-primary text-primary-foreground border-primary" 
@@ -63,6 +64,10 @@ export default function Decisions() {
           // A failed fetch used to render the same blank list as "no decisions".
           <div className="p-6 text-sm text-status-restrict">
             Decision log unreachable — nothing is known about recent decisions. Refresh, or check the control plane.
+          </div>
+        ) : data?.decisions.length === 0 ? (
+          <div className="p-6 text-sm text-muted-foreground">
+            {filter === "all" ? "No decisions recorded yet." : "No decisions match this outcome filter."}
           </div>
         ) : (
           <div className="divide-y divide-border/50 pb-safe">
@@ -147,6 +152,8 @@ export default function Decisions() {
               </div>
             </div>
           </div>
+        ) : detailError ? (
+          <div className="p-6 text-sm text-status-restrict">Decision details could not be loaded.</div>
         ) : null}
       </BottomSheet>
     </div>

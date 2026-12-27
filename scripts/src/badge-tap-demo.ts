@@ -198,6 +198,9 @@ export async function runBadgeTapStory(
 
   const core = SignalGridCore.fromEstate(clock, {
     tenant: story.tenant,
+    // DR-075 (row 17c): the story has no labor (WFM) source and says so explicitly; an
+    // undeclared estate would step every decision up on SHIFT_CONTEXT_UNVERIFIED.
+    shiftContextSource: "none",
     principals: story.principals,
     workflows: story.workflows,
     connector: {

@@ -57,11 +57,24 @@ class Decide(unittest.TestCase):
         self.assertFalse(pw.decide({'sha': 'b', 'ok': False, 'epoch': 100}, 'a', 100 + pw.RED_GAP - 1))
         self.assertTrue(pw.decide({'sha': 'b', 'ok': False, 'epoch': 100}, 'a', 100 + pw.RED_GAP))
         self.assertFalse(pw.decide({'sha': 'b', 'ok': True, 'epoch': 100}, 'a', 100 + pw.RED_GAP))  # green keeps MIN_GAP
-        self.assertFalse(pw.decide({'sha': 'a', 'ok': False, 'epoch': 100}, 'a', 100 + pw.RED_GAP))  # same head: a day
+        self.assertFalse(pw.decide({'sha': 'a', 'ok': False, 'epoch': 100}, 'a', 100 + pw.RED_GAP))  # same head: never
 
-    def test_same_head_waits_a_day(self):
-        self.assertFalse(pw.decide({'sha': 'a', 'epoch': 100}, 'a', 100 + pw.RERUN_AFTER - 1))
-        self.assertTrue(pw.decide({'sha': 'a', 'epoch': 100}, 'a', 100 + pw.RERUN_AFTER))
+    def test_same_head_is_never_rerun_on_a_timer(self):
+        self.assertFalse(pw.decide({'sha': 'a', 'ok': True, 'epoch': 100}, 'a', 100 + 7 * 86400))
+
+
+class HostFlake(unittest.TestCase):
+    OUT = '\n▶ s … FAILED\nspawnSync git ETIMEDOUT\n'
+
+    def flaked(self, out, rerun_exit):
+        with patch.object(pw, 'step_cmd', return_value=['x']), patch.object(pw, 'log'), \
+             patch.object(pw.subprocess, 'run', return_value=SimpleNamespace(returncode=rerun_exit)):
+            return pw.host_flake(out, 's', Path('.'))
+
+    def test_only_a_host_timeout_that_passes_its_rerun(self):
+        self.assertTrue(self.flaked(self.OUT, 0))
+        self.assertFalse(self.flaked(self.OUT, 1))
+        self.assertFalse(self.flaked('\n▶ s … FAILED\nassertion\n', 0))
 
 
 class Report(unittest.TestCase):

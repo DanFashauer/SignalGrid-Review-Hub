@@ -59,7 +59,7 @@ export function FacilityGraph() {
           <CardContent>
             <div className="overflow-auto border border-border rounded bg-card/50">
               <svg
-                role="img"
+                role="group"
                 aria-label={`Facility trust graph, ${doc.spaces.length} spaces`}
                 width={layout.width}
                 height={layout.height}
@@ -89,6 +89,11 @@ export function FacilityGraph() {
                     key={n.spaceId}
                     transform={`translate(${n.x}, ${n.y})`}
                     onClick={() => setSelected(n.spaceId)}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={n.name}
+                    aria-pressed={selected === n.spaceId}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(n.spaceId); } }}
                     style={{ cursor: "pointer" }}
                   >
                     <circle

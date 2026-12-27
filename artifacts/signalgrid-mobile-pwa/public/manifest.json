@@ -4,7 +4,14 @@
   "description": "Zero Trust decision monitoring",
   "start_url": "/mobile/",
   "display": "standalone",
-  "background_color": "#1a1e21",
+  "background_color": "#15181B",
   "theme_color": "#4f8c87",
-  "icons": []
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
 }

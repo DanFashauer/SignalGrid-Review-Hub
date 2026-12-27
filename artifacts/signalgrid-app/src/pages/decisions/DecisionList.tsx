@@ -102,7 +102,7 @@ export function DecisionList() {
             ) : filtered.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
-                  No decisions yet — evaluate one from the dashboard's live panel.
+                  {decisions?.length ? "No decisions match this outcome filter." : "No decisions yet — evaluate one from the dashboard's live panel."}
                 </TableCell>
               </TableRow>
             ) : (

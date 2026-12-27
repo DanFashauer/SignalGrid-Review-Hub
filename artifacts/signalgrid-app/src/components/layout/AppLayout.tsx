@@ -24,6 +24,7 @@ import {
   SidebarProvider,
   SidebarFooter
 } from "@/components/ui/sidebar";
+import { useQueryClient } from "@tanstack/react-query";
 import { useHealthCheck } from "@workspace/api-client-react";
 
 /**
@@ -95,15 +96,16 @@ const GRID_NAV: NavEntry[] = [
 ];
 
 function NavSection({ entries, location }: { entries: NavEntry[]; location: string }) {
+  const current = currentHref(location);
   return (
     <SidebarMenu className="px-2 gap-1">
       {entries.map((e) => {
         const Icon = e.icon;
-        const active = e.match ? location.startsWith(e.match) : location === e.href;
+        const active = e.href === current;
         return (
           <SidebarMenuItem key={e.href}>
             <SidebarMenuButton asChild isActive={active}>
-              <Link href={e.href}>
+              <Link href={e.href} aria-current={active ? "page" : undefined}>
                 <Icon className="w-4 h-4 mr-2" />
                 <span>{e.label}</span>
               </Link>
@@ -125,8 +127,8 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
-  const { data: health } = useHealthCheck();
-
+  const { data: health, isError: healthUnreachable } = useHealthCheck();
+  const refreshFailed = useRefreshFailed();
   const isHealthy = health?.status === "ok";
 
   return (
@@ -148,15 +150,37 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </SidebarContent>
           <SidebarFooter className="p-4 border-t border-border">
             <div className="flex items-center gap-2 text-xs font-mono">
-              <div className={`w-2 h-2 rounded-full ${isHealthy ? 'bg-green-500' : 'bg-red-500'}`} />
-              <span className="text-muted-foreground">API: {isHealthy ? 'Operational' : 'Degraded'}</span>
+              <div className={`w-2 h-2 rounded-full ${healthUnreachable ? 'bg-red-500' : !health ? 'bg-muted-foreground' : isHealthy ? 'bg-green-500' : 'bg-red-500'}`} />
+              <span className="text-muted-foreground">API: {healthUnreachable ? 'Unreachable' : !health ? 'Checking…' : isHealthy ? 'Operational' : 'Degraded'}</span>
             </div>
           </SidebarFooter>
         </Sidebar>
         <main className="flex-1 overflow-y-auto bg-background">
+          {refreshFailed && (
+            <p role="alert" className="border-b border-amber-400/30 bg-amber-400/5 px-8 py-2 font-mono text-xs text-amber-400">
+              A refresh failed. Some values on this page are from the last successful read and may be out of date.
+            </p>
+          )}
           {children}
         </main>
       </div>
     </SidebarProvider>
   );
+}
+
+// A failed refresh keeps the last data on screen, so the layout says it once for every page.
+function useRefreshFailed(): boolean {
+  const cache = useQueryClient().getQueryCache();
+  return React.useSyncExternalStore(
+    React.useCallback((onChange: () => void) => cache.subscribe(onChange), [cache]),
+    () => cache.findAll({ type: "active" }).some((q) => q.state.status === "error" && q.state.data !== undefined),
+  );
+}
+
+// One current entry across all three lists: of those that match, the longest
+// href, so /policies/new marks "New policy" and not also "Policies".
+function currentHref(location: string): string | undefined {
+  return [...LAUNCH_NAV, ...PREVIEW_NAV, ...GRID_NAV]
+    .filter((e) => (e.match ? location.startsWith(e.match) : location === e.href))
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 }

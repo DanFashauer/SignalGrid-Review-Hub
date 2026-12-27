@@ -73,6 +73,9 @@ const healthy = (): NormalizedSignal[] => [
   sig("s_e", "device_encryption", true, BASE),
   sig("s_o", "os_support", true, BASE),
   sig("s_p", "posture_freshness", "fresh", BASE),
+  // Row 17c: an unverified labor plane steps up, so a baseline meant to grade ONE
+  // dimension (observedAt ordering) must carry a verified one.
+  sig("s_sc", "shift_context", "confirmed", BASE),
 ];
 
 /** Two device_compliance readings: an accusation at 07:30Z and a vouch at `vouchObservedAt`. */

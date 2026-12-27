@@ -1,3 +1,5 @@
+import { formatTimeAgo } from "./format.ts";
+
 /**
  * Date-time text for the decision metadata "Time" row, pure so it can be tested
  * without React.
@@ -10,6 +12,7 @@
  */
 export function formatDateTime(value: unknown): string {
   if (typeof value !== "string" || value.trim() === "") return "unknown";
+  if (formatTimeAgo(value) === "unknown") return "unknown";
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return "unknown";
   return parsed.toLocaleString();

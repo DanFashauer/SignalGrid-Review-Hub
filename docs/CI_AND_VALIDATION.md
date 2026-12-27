@@ -687,7 +687,8 @@ request: open it with git push options (see "Merge requests" in `AGENTS.md`), an
 Mac merge queue lands one MR at a time, only on a green pipeline for the reviewed head.
 Branch protection and the merge settings are the owner's account settings; a lane does
 not change them. Do not read the recommended GitHub settings from earlier versions of
-this page as current: `Review Hub CI` as a GitHub required check does not apply: GitHub is a one-way mirror of GitLab, read-only for agents.
+this page as current. GitHub is primary since 2026-12-16 and applies its own required
+checks to pull requests there; GitLab merge requests run the GitLab pipeline.
 
 ## The two verification layers added with the zero-cost test wave
 

@@ -13,6 +13,7 @@ Before the first edit of any task, read:
 2. The playbook for your task's department (see [`docs/agent/DEPARTMENTS.md`](../agent/DEPARTMENTS.md)):
    [engineering](engineering.md), [product](product.md), [brand](brand.md), [marketing](marketing.md) or
    [operations](operations.md).
+   Incident lessons live in [`docs/agent/LESSONS.md`](../agent/LESSONS.md) and are read with the playbook.
 3. For any user-facing look, copy or claim: [`docs/brand/BRAND_STYLE.md`](../brand/BRAND_STYLE.md).
 
 `second-tools/stream.py start` prints this list when a lane opens a work stream, and AGENTS.md § Session start

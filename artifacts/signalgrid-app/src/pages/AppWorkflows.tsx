@@ -91,6 +91,7 @@ export function AppWorkflows() {
                   <button
                     key={i.id}
                     onClick={() => setSelectedId(i.id)}
+                    aria-pressed={selectedId === i.id}
                     className={`w-full text-left border rounded-lg px-3 py-2 transition-colors ${
                       selectedId === i.id ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"
                     }`}
@@ -148,7 +149,9 @@ export function AppWorkflows() {
                   {plan.isLoading && <div className="text-sm text-muted-foreground">Evaluating…</div>}
                   {plan.error && (
                     <div className="text-sm text-red-400">
-                      Evaluation failed — no decision was returned, so nothing here is gated open.
+                      {plan.data
+                        ? "Latest evaluation failed — the decision and actions shown are from an earlier check and may be out of date."
+                        : "Evaluation failed — no decision was returned, so nothing here is gated open."}
                       <div className="text-xs font-mono text-muted-foreground mt-1">{String(plan.error instanceof Error ? plan.error.message : plan.error)}</div>
                     </div>
                   )}

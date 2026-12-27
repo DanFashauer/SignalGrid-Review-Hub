@@ -94,7 +94,8 @@ const CLOSURE_KEYS = ["reason", "decisionRecord", "closedOn"];
 const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 /** Pure: why a retired row's `retiredEvidence.neverFiredNote` cannot stand ([] = it stands). The note is a
- *  dated line ("YYYY-MM-DD: <40+ characters>") a reviewer wrote after checking that the row never fired. It
+ *  dated line ("YYYY-MM-DD: <40+ characters>") a reviewer wrote after checking that the row never fired, or
+ *  that it fired and never committed a heartbeat (the note must say which). It
  *  only quiets the "retired, no heartbeat" report; a heartbeat at the declared path still overrules it, and
  *  a heartbeat after retiredAt is still FATAL through the retired-heartbeat rule. #586 */
 export function neverFiredNoteProblems(name, r, retiredAt, heartbeats, now = Date.now()) {
@@ -570,6 +571,14 @@ export function isGitLabOrigin(stdout) {
 function originIsGitLab(cwd, runGit = spawnSync) {
   const r = runGit("git", ["remote", "get-url", "--all", "origin"], { cwd, encoding: "utf8", timeout: 60_000 });
   return !r.error && r.status === 0 && isGitLabOrigin(r.stdout);
+}
+
+/** On a GitLab origin, can the recorded GitHub evidence of every retired lane still open to audit be listed right
+ *  now? Yes: the strict audit runs there too. No, for any reason: the GitLab registry review runs, which REPORTS
+ *  the audit as outstanding, so a GitHub outage never reads as silence. */
+export function retiredEvidenceListable(registry, listHeads = listRetiredHeads) {
+  const open = (registry.routines ?? []).filter((r) => r.status === "retired" && r.heartbeatPath === null && r.retiredEvidence?.auditClosure === undefined);
+  try { return open.length > 0 && open.every((r) => Array.isArray(listHeads(r.retiredEvidence?.branchGlob, r.retiredEvidence?.repositoryUrl))); } catch { return false; }
 }
 
 /** Historical evidence comes from the recorded GitHub repository, even after origin changes. */
@@ -1096,9 +1105,16 @@ function selfTest() {
     const live = JSON.parse(readFileSync(REGISTRY, "utf8"));
     const row = live.routines.find((x) => x.id === "nightly-build-agent");
     const records = readFileSync(DECISION_RECORDS, "utf8");
-    const cite = (decisionRecord, text = records) => auditScheduledRoutines({ ...live, routines: [{ ...row, retiredEvidence: { ...row.retiredEvidence, auditClosure: { ...row.retiredEvidence.auditClosure, decisionRecord } } }] }, {}, "", noHeads, () => text, noHeads);
+    // The live row carries no closure since GitHub came back (2026-12-22); the shape DR-068 allowed is added here.
+    const cite = (decisionRecord, text = records) => auditScheduledRoutines({ ...live, routines: [{ ...row, retiredEvidence: { ...row.retiredEvidence, auditClosure: { reason: "forge-terminated", closedOn: "2026-12-04", decisionRecord } } }] }, {}, "", noHeads, () => text, noHeads);
     r = cite("DR-068");
-    checks.push(["the live nightly-build-agent closure citing the live DR-068 stands, and is reported as never verified", r.fatal.length === 0 && r.closedAudits.length === 1 && r.reported.some((x) => x.includes("silence was never verified"))]);
+    checks.push(["a nightly-build-agent closure citing the live DR-068 stands, and is reported as never verified", r.fatal.length === 0 && r.closedAudits.length === 1 && r.reported.some((x) => x.includes("silence was never verified"))]);
+    const bare = (list) => auditScheduledRoutines({ ...live, routines: [row] }, {}, "", list, () => records, () => { throw new Error("the current-forge lister must not be used"); });
+    r = bare(noHeads);
+    checks.push(["the live nightly-build-agent row is audited, not closed: an empty GitHub listing leaves nothing to report", row.retiredEvidence.auditClosure === undefined && r.fatal.length === 0 && r.reported.length === 0 && r.closedAudits.length === 0]);
+    checks.push(["\u2026a branch in its namespace is FATAL", bare(() => ["claude/build-agent-x"]).fatal.length === 1]);
+    checks.push(["\u2026and a listing that fails is FATAL, never silence", bare(() => { throw new Error("offline"); }).fatal.length === 1]);
+    checks.push(["on a GitLab origin the strict audit runs only when GitHub can be listed", retiredEvidenceListable({ routines: [row] }, noHeads) === true && retiredEvidenceListable({ routines: [row] }, () => { throw new Error("offline"); }) === false && retiredEvidenceListable({ routines: [row] }, () => undefined) === false && retiredEvidenceListable({ routines: [] }, noHeads) === false && retiredEvidenceListable({}, noHeads) === false]);
     r = cite("DR-032");
     checks.push(["…citing the live DR-032, which mentions the routine and closes nothing, is FATAL", /(?<![\w-])nightly-build-agent(?![\w-])/.test(records.split(/\n## (?=DR-\d+)/).find((x) => x.startsWith("DR-032 ")) ?? "") && r.fatal.some((x) => x.includes('DR-032 carries no line "Closes-retirement-audit: nightly-build-agent"')) && r.closedAudits.length === 0]);
     r = cite("DR-068", records.replace("**Status: PROPOSED \u2014 awaits the owner. Only the owner can accept it.**", "**Status: REJECTED by the owner.**"));
@@ -1123,12 +1139,12 @@ if (isMainModule(process.argv[1], import.meta.url)) {
   if (process.argv.includes("--self-test")) process.exit(selfTest());
   const root = process.env.SIGNALGRID_LANE_REPO ? resolve(process.env.SIGNALGRID_LANE_REPO) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const { registry, heartbeats, rosterText } = load(root);
-  const { fatal, reported, acknowledgedNeverFired = [] } = originIsGitLab(root)
+  const { fatal, reported, acknowledgedNeverFired = [] } = originIsGitLab(root) && !retiredEvidenceListable(registry)
     ? auditGitLabScheduledRegistry(registry, heartbeats, rosterText, defaultReadInstaller, process.env)
     : scopeClockFindings(auditScheduledRoutines(registry, heartbeats, rosterText), process.env);
   console.log(`Scheduled-routine registry — ${registry.routines?.length ?? 0} declared lane(s), ${Object.keys(heartbeats).length} heartbeat(s)`);
   for (const r of reported) console.log(`  · REPORTED: ${r}`);
-  if (acknowledgedNeverFired.length > 0) console.log(`  · retired and never fired, per each row's dated retiredEvidence.neverFiredNote: ${acknowledgedNeverFired.join(", ")}`);
+  if (acknowledgedNeverFired.length > 0) console.log(`  · retired with no heartbeat ever committed, per each row's dated retiredEvidence.neverFiredNote: ${acknowledgedNeverFired.join(", ")}`);
   if (fatal.length > 0) {
     console.error(`Scheduled-routine check FAILED: ${fatal.length} incoherence(s).`);
     for (const f of fatal) console.error(`  ✗ ${f}`);

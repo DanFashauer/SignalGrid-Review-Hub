@@ -66,12 +66,7 @@
    "retiredEvidence": {
     "repositoryUrl": "https://github.com/DanFashauer/SignalGrid-Review-Hub.git",
     "branchGlob": "claude/build-agent-*",
-    "reason": "its write scope was claude/build-agent-* branches only, so a fire after retirement can show nowhere else",
-    "auditClosure": {
-     "reason": "forge-terminated",
-     "decisionRecord": "DR-068",
-     "closedOn": "2026-12-04"
-    }
+    "reason": "its write scope was claude/build-agent-* branches only, so a fire after retirement can show nowhere else"
    }
   },
   {
@@ -133,7 +128,8 @@
    "retiredReason": "GitHub suspended; GitLab has no twin; retired 2026-12-13: the build-tick launchd agent's logs under ~/Library/Logs/signalgrid/ have not advanced since 2026-11-22 and the owner retired it; its pushed mac/build-row-* claim branches lived on the GitHub forge. The plist and installer remain on disk and in the tree; this row records the routine as not running, it does not touch launchd.",
    "retiredEvidence": {
     "command": "ls -la ~/Library/Logs/signalgrid/ | grep build-tick",
-    "result": "2026-12-13: newest per-run log is build-tick-20261024T001639Z.log (2026-10-23 local); the tick's launchd log has been dead since 2026-11-22 per the owner's account; the owner retired the tick."
+    "result": "2026-12-13: newest per-run log is build-tick-20261024T001639Z.log (2026-10-23 local); the tick's launchd log has been dead since 2026-11-22 per the owner's account; the owner retired the tick.",
+    "neverFiredNote": "2026-12-22: on a full clone of GitHub SignalGrid_Alpha 11933c27, git log --all -- artifacts/agent-heartbeats/mac-build-tick.json lists 0 commits. The tick did run on the Mac (its newest per-run log is from 2026-10-24) but never committed a heartbeat; acknowledged here so the check stops reporting it"
    }
   },
   {
@@ -157,6 +153,7 @@
    "retiredEvidence": {
     "command": "on a full, non-shallow clone at origin/SignalGrid_Alpha 8a1f1516: git log --all --full-history --oneline -- artifacts/agent-heartbeats/brain-cycle.json | wc -l; git ls-files artifacts/brain-cycle | wc -l; git log --full-history --no-merges --oneline -- artifacts/agent-heartbeats/forward-build-cycle.json | wc -l; git log --full-history --no-merges --format=%cI -- artifacts/agent-heartbeats/forward-build-cycle.json | sort | sed -n '1p;$p'; git rev-list --max-parents=0 HEAD; git log -1 --format=%s 6bd453d6",
     "result": "on 2026-10-09: 0 commits have ever touched the declared heartbeat path; 0 tracked files under artifacts/brain-cycle; 60 commits carry forward-build-cycle heartbeats (the same 60 by a plain `git log --oneline`), first 2026-09-14T15:24:25Z, last 2026-10-08T22:13:52Z; one root, 1de22a69; the #708 merge subject is 'Merge pull request #708 from DanFashauer/lane/cloud-brain-dormant-clean-20260913-093308Z'. A shallow checkout (a .git/shallow graft) reports 61 and a second root for the same path; measure history on a full clone.",
+    "neverFiredNote": "2026-12-22: on a full clone of GitHub SignalGrid_Alpha 11933c27, git log --all -- artifacts/agent-heartbeats/brain-cycle.json lists 0 commits, so the retired routine never fired; acknowledged here so the check stops reporting it",
     "triggerLastRun": "never fired: the trigger created 2026-09-13T02:11Z on the PR #705 branch was deleted at 02:40Z the same day (Codex #705), before its first 08:35Z fire; a second brain-cycle trigger created that day was deleted the same day (transcribedFrom); PR #708 (merge 6bd453d6) is mainline's record and kept the dead id off mainline; no brain-cycle trigger has existed since, so no run was ever recorded (the account scheduler lists none, disabled included; forward-build-cycle trig_01XLv3hGCPob8qcEDsZJ2xM8 is the live one)"
    }
   },
@@ -183,6 +180,7 @@
    "retiredEvidence": {
     "command": "on a full, non-shallow clone with origin/SignalGrid_Alpha at 764cb99d3: git log --all --full-history --oneline -- artifacts/agent-heartbeats/dependabot-queue-review.json | wc -l; git rev-list --max-parents=0 origin/SignalGrid_Alpha; list_triggers (the account scheduler, read 2026-10-15 at about 10:30Z, shortly before this row's retiredAt)",
     "result": "on 2026-10-15: 0 commits have ever touched the declared heartbeat path; one root, 1de22a69. list_triggers returned five triggers — the three live self-session routines (trig_01XLv3hGCPob8qcEDsZJ2xM8 forward-build-cycle, trig_01V3PJFfpNNBdxddnqJg2SAj cloud-lane-hygiene-sweep, trig_01XqdtQrmMEtUXTS7pCDr8GS mac-lane-steward-duty-cycle) and the two disabled ones of the retired rows (trig_01SrTcPxYQrZNs43Hq2afwHE live-sync-loop-keeper, trig_01WaoZcckmBjv5Pqs8hGNhFS nightly-build-agent) — and none named dependabot-queue-review, disabled included.",
+    "neverFiredNote": "2026-12-22: on a full clone of GitHub SignalGrid_Alpha 11933c27, git log --all -- artifacts/agent-heartbeats/dependabot-queue-review.json lists 0 commits, so the retired routine never fired; acknowledged here so the check stops reporting it",
     "triggerLastRun": "never fired: no trigger was ever created for this row (its contract forbade the cloud lane from self-authorizing one and no explicit owner go was recorded), so no run exists to report"
    }
   },

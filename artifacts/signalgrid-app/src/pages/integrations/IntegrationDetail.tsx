@@ -3,7 +3,7 @@ import { useParams, Link } from "wouter";
 import { useGetIntegration } from "@workspace/api-client-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { IntegrationStatusBadge } from "@/components/StatusBadge";
-import { formatCount, formatTimeAgo, formatDate } from "@/lib/format";
+import { formatCount, formatTimeAgo, formatDate, formatLatency } from "@/lib/format";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { GithubIcon } from "@/components/ui/brand-icons";
 
@@ -136,7 +136,7 @@ export function IntegrationDetail() {
             <div>
               <div className="text-[10px] text-muted-foreground font-mono mb-1">AVG LATENCY</div>
               <div className={`font-mono text-2xl ${integration.latencyMs > 1000 ? "text-amber-400" : integration.latencyMs > 500 ? "text-yellow-400" : ""}`}>
-                {integration.latencyMs}ms
+                {integration.status === "not-configured" ? "-" : formatLatency(integration.latencyMs)}
               </div>
             </div>
             <div>

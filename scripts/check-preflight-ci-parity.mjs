@@ -495,6 +495,14 @@ function selfTest() {
     classifyStep({ status: 0, combined: `${unread}\nmainline-workflow-streaks self-test: 32/32 passed`, envSet: false }).verdict === "ok",
   ]);
   checks.push(["a step with no `surface` prints a streak line as plain 'ok'", classifyStep({ status: 0, combined: redLine, envSet: false }).verdict === "ok"]);
+  // ── an undeclared skip: a report-only step prints SKIPPED, exits 0 and has no `selfSkipsWithout` ──
+  const skipLine = "SKIPPED — no GITHUB_TOKEN/GH_TOKEN (this check runs in CI)";
+  const undeclared = (o) => cs({ selfSkipsWithout: undefined, envSet: false, ...o });
+  checks.push(["SYNTHETIC VIOLATION: a `surface` step with no `selfSkipsWithout` that exits 0 printing `SKIPPED —` is 'failed' (undeclared-skip) and carries that line, indented or not", ["", "  ", "\t"].every((pad) => { const v = undeclared({ combined: `window: x\n${pad}${skipLine}\n` }); return v.verdict === "failed" && v.reason === "undeclared-skip" && v.line === skipLine; })]);
+  checks.push(["an undeclared skip is 'failed' even beside an unread line or a surface hit", undeclared({ combined: `${unread}\n${redLine}\n${skipLine}` }).verdict === "failed"]);
+  checks.push(["the same output with `selfSkipsWithout` declared and unset is still 'skipped-env'", cs({ envSet: false, combined: skipLine }).verdict === "skipped-env"]);
+  checks.push(["a `surface` step that only mentions SKIPPED inside a line is not an undeclared skip", undeclared({ combined: `0 routine(s) SKIPPED — none\nnote: ${skipLine}` }).verdict === "ok"]);
+  checks.push(["a step with no `surface` that prints `SKIPPED —` is 'ok' (unchanged)", classifyStep({ status: 0, combined: skipLine, envSet: false }).verdict === "ok"]);
   checks.push([
     "a direct bash script self-test keeps its --self-test suffix, and the plain bash gate does not gain one",
     gatesIn('  { name: "X", cmd: ["bash", "scripts/mac/x.sh", "--self-test"] },\n  { name: "Y", cmd: ["bash", "scripts/mac/y.sh"] },').join() === "scripts/mac/x.sh --self-test,scripts/mac/y.sh",

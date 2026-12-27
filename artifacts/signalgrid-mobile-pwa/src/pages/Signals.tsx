@@ -51,6 +51,12 @@ export default function Signals() {
           <div className="p-4 space-y-4">
             {[1,2,3,4,5].map(i => <div key={i} className="h-20 bg-card border rounded-xl animate-pulse" />)}
           </div>
+        ) : isError ? (
+          <div className="p-6 text-sm text-status-restrict">Signal feed unreachable — nothing is known about current signals.</div>
+        ) : data?.signals.length === 0 ? (
+          <div className="p-6 text-sm text-muted-foreground">
+            {filter === "all" ? "No signals received yet." : "No signals of this type."}
+          </div>
         ) : (
           <div className="divide-y divide-border/50 pb-safe">
             {(data?.signals ?? []).map(s => {
@@ -63,6 +69,7 @@ export default function Signals() {
                     <SignalBadge type={s.signalType} />
                     <div className="flex items-center gap-3">
                       <span className="text-xs font-mono text-muted-foreground">{formatTimeAgo(s.receivedAt)}</span>
+                      <span className="text-xs font-medium capitalize text-muted-foreground">{s.status}</span>
                       <StatusDot status={s.status} />
                     </div>
                   </div>

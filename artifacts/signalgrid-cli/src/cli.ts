@@ -303,6 +303,8 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
   }
   // Without a database `total` is only the length of the list, so it cannot show that the API's cap
   // dropped older decisions. Asked after the list, so a drop between the two reads still counts.
+  // `capped` describes the API's memory only. With a database the list may still be complete, and no
+  // answer says which one it came from, so this can be a false alarm but never a false all-clear.
   const { metrics } = await call(cfg, "/v1/metrics");
   const window = isObj(metrics) ? metrics["window"] : undefined;
   const olderDropped = isObj(window) ? window["capped"] : undefined;
@@ -350,7 +352,7 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
   const passed = !partial && allows > 0 && found.length === 0;
   const headline = [
     ...(total > rows.length ? [`PARTIAL: read ${rows.length} of ${total}`] : []),
-    ...(olderDropped ? ["PARTIAL: the API has dropped older decisions, so they were not checked."] : []),
+    ...(olderDropped ? ["PARTIAL: the API's memory has dropped older decisions. If this API runs with a database, the list may still be complete; the command cannot tell yet."] : []),
     ...(allows === 0 ? ["No allow decisions were read, so there was nothing to check."] : []),
   ];
   return {

@@ -227,7 +227,8 @@ test("escapes: a history the API has shortened is partial, though total matches 
   assert.equal(r.exit, EXIT.refused);
   assert.deepEqual([r.json.ok, r.json.partial, r.json.olderDropped], [false, true, true]);
   assert.deepEqual([r.json.read, r.json.total], [1, 1]);
-  assert.match(r.human, /^PARTIAL: the API has dropped older decisions/);
+  // The flag covers the API's memory only, so the line must not claim that decisions went unchecked.
+  assert.equal(r.human.split("\n")[0], "PARTIAL: the API's memory has dropped older decisions. If this API runs with a database, the list may still be complete; the command cannot tell yet.");
   assert.match(r.human, /decisions read\s+1 of 1 still held/);
 });
 

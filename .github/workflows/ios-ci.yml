@@ -284,3 +284,46 @@ jobs:
           echo "=== TODO/FIXME (REPORTED, not gated) ==="
           grep -rc "TODO:" $ROOTS --include="*.swift" 2>/dev/null | grep -v ':0$' || echo "none"
           exit $fail
+
+  # COMPARISON ONLY (#1210). Not to be merged: this commit is dropped before landing.
+  lint-findings:
+    name: "Compare lint: ${{ matrix.os }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Findings on the Mac
+        if: runner.os == 'macOS'
+        run: |
+          brew install swiftlint
+          swiftlint version
+          cd native/ios && swiftlint lint --no-cache --quiet --config .swiftlint.yml --reporter json > "$RUNNER_TEMP/found.json"
+      - name: Findings on Linux
+        if: runner.os == 'Linux'
+        run: |
+          image=ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057
+          docker run --rm "$image" version
+          docker run --rm -v "$PWD:/w:ro" -w /w/native/ios "$image" lint --no-cache --quiet --config .swiftlint.yml --reporter json > "$RUNNER_TEMP/found.json"
+      - name: One line per finding, sorted
+        run: |
+          set -euo pipefail
+          jq -r '.[] | [(.file | sub(".*/native/ios/"; "")), .line, .rule_id, .severity] | @tsv' "$RUNNER_TEMP/found.json" | LC_ALL=C sort > "found-${{ runner.os }}.txt"
+          wc -l "found-${{ runner.os }}.txt"; test -s "found-${{ runner.os }}.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: found-${{ runner.os }}
+          path: found-${{ runner.os }}.txt
+
+  lint-same:
+    name: Compare lint, same findings
+    needs: lint-findings
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          merge-multiple: true
+      - run: diff -u found-macOS.txt found-Linux.txt && echo "same findings on both"

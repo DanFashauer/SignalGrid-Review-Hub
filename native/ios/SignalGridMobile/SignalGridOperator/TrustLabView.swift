@@ -252,7 +252,7 @@ struct TrustLabView: View {
                         Label("Start session", systemImage: "play.circle")
                     }
                     .buttonStyle(.bordered)
-                    .tint(Color.sgAccent)
+                    .tint(Color.sgAccent).disabled(model.isEvaluating)
                 }
             }
         }

@@ -99,6 +99,32 @@ test("a ref that another run moved in between is not overwritten", () => world((
   assert.equal(local(), c);
 }));
 
+/** Runs `other` once, after this run's fetch number `nth` and before it writes its refs. */
+const interrupted = (cwd, nth, other) => {
+  let fetches = 0;
+  return (args) => {
+    const r = runGit(cwd, args);
+    if (args[0] === "update-ref" && args[1] === "-d" && ++fetches === nth) other();
+    return r;
+  };
+};
+
+test("a run with nothing new still notices that another run moved the ref to a standby-only commit", () => world(({ commit, put, stop, local, o }) => {
+  const a = commit("a"); const b = commit("b");
+  put(o.primary, a); put(o.standby, b); fetchMainline(o);
+  const r = fetchMainline({ ...o, git: interrupted(o.cwd, 1, () => { stop(o.primary); fetchMainline(o); }) });
+  assert.deepEqual([r.usable, r.current, local()], [false, false, b]);
+}));
+
+test("a run that keeps the newer local mainline notices that another run moved it", () => world(({ commit, put, stop, start, local, o }) => {
+  const a = commit("a"); const b = commit("b"); const c = commit("c");
+  put(o.standby, a); put(o.primary, b); fetchMainline(o); stop(o.primary);
+  const r = fetchMainline({ ...o, git: interrupted(o.cwd, 2, () => {
+    start(o.primary); put(o.primary, c); fetchMainline(o);
+  }) });
+  assert.deepEqual([r.usable, r.current, local()], [false, false, c]);
+}));
+
 test("copy trusts what the standby shows afterwards, not the push alone", () => world(({ commit, put, o }) => {
   put(o.primary, commit("a"));
   const git = (args) => args[0] === "push" ? { ok: true, status: 0, out: "" } : runGit(o.cwd, args);

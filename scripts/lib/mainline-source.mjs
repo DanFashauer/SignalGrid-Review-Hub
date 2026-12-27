@@ -50,8 +50,8 @@ function take(git, source) {
   }
 }
 
-/** Moves a ref only when it still holds what was read before. */
-const move = (git, ref, next, before) => next === before || git(["update-ref", ref, next, before ?? "0".repeat(40)]).ok;
+/** Moves a ref only when it still holds what was read before; git checks that even when nothing changes. */
+const move = (git, ref, next, before) => git(["update-ref", ref, next, before ?? "0".repeat(40)]).ok;
 
 /**
  * Fetches mainline into LOCAL_REF. `usable` says that LOCAL_REF holds a mainline to work
@@ -82,6 +82,7 @@ export function fetchMainline({ cwd, primary = PRIMARY, standby = STANDBY, git =
     return { usable: false, current: false, source: standby.name, head: fromStandby, known: local, reason: `${standby.name} has ${fromStandby}, which does not follow the mainline here (${local}). Nothing was changed.` };
   }
   if (relation === "older") {
+    if (!move(git, LOCAL_REF, local, local)) return unwritten("local", local, local);
     return { usable: true, current: false, source: "local", head: local, known: local, reason: `${primary.name} did not answer and the copy on ${standby.name} is older (${fromStandby}). Kept the newer mainline already here.` };
   }
   if (!move(git, LOCAL_REF, fromStandby, local)) return unwritten(standby.name, fromStandby, local);

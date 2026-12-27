@@ -89,8 +89,17 @@ def failed_step(out):
 def failure_block(out):
     """Keep red diagnostics ahead of the summary; bound all excerpt blocks to 60 lines total."""
     lines = out.splitlines()
-    headers = [i for i, line in enumerate(lines) if re.match(r'^─── .+ excerpt ───\s*$', line)]
+    headers = [i for i, line in enumerate(lines) if re.match(r'^─── .+ (?:excerpt|\(post-run re-measure\) output \(tail\)) ───\s*$', line)]
     first_header = headers[0] if headers else len(lines)
+    # Preflight prints its own summary right after the last excerpt. Those passed steps are not diagnostics: end there.
+    # It is preflight's own only when the verdict after it names the step of the excerpt; a child's names another one.
+    excerpt_end = len(lines)
+    if headers:
+        step = re.match(r'^─── (.+?)(?: (?:stdout|stderr) excerpt| \(post-run re-measure\) output \(tail\)) ───', lines[headers[-1]])
+        summary = [i for i, line in enumerate(lines) if i > headers[-1] and re.match(r'^── preflight summary ──\s*$', line)][-1:]
+        if step and summary and any(re.match(r'^Preflight (?:slice \S+ )?FAILED at: ' + re.escape(step.group(1)) + r'\.(?:\s|$)', line)
+                                    for line in lines[summary[0] + 1:]):
+            excerpt_end = summary[0]
 
     def marker(pattern, before_excerpt=False, only_before=False):
         matches = [i for i, line in enumerate(lines) if re.match(pattern, line)]
@@ -108,7 +117,7 @@ def failure_block(out):
     starts = (explanations[-1:] if headers else []) + headers
     blocks = []
     for n, start in enumerate(starts):
-        end = starts[n + 1] if n + 1 < len(starts) else len(lines)
+        end = starts[n + 1] if n + 1 < len(starts) else excerpt_end
         block = [lines[i][:4096] for i in range(start, end) if i not in markers]
         while block and not block[-1].strip():
             block.pop()

@@ -147,6 +147,40 @@ class FailureBlock(unittest.TestCase):
         self.assertEqual(block[-2:], ['Failure-artifact retention unavailable: disk error',
                                     'Preflight FAILED at: Gate.'])
 
+    def test_long_excerpts_keep_the_last_line_when_the_summary_follows(self):
+        for stdout_lines in (0, 45):
+            out = '\n'.join([
+                '▶ Gate … FAILED', 'Failure artifacts: /tmp/x', 'exit=1 signal=none spawn=none',
+                '─── Gate stdout excerpt ───', *[f'out {n}' for n in range(stdout_lines)], '',
+                '─── Gate stderr excerpt ───', *[f'err {n}' for n in range(45)], '',
+                '── preflight summary ──', *[f'  ✓ step {n}' for n in range(200)],
+                '  ✓ Hands (REPORTED — 1 open)', '        · REPORTED: a detail line of the summary', '',
+                'Preflight FAILED at: Gate. Fix before pushing.',
+            ])
+            block = pw.failure_block(out).splitlines()
+            self.assertIn('err 44', block)
+            self.assertFalse([line for line in block if '✓' in line])
+            self.assertEqual(block[-1], 'Preflight FAILED at: Gate. Fix before pushing.')
+            self.assertLessEqual(len(block), 64)
+
+    def test_nested_summary_with_details_after_it_stays_in_the_excerpt(self):
+        nested = ['─── Gate stderr excerpt ───', '── preflight summary ──', '  ✓ child step',
+                  'Preflight FAILED at: child gate.', 'AssertionError: the reason']
+        for tail in (['── preflight summary ──', '  ✓ step 1', '', 'Preflight FAILED at: Gate.'], []):
+            block = pw.failure_block('\n'.join(['▶ Gate … FAILED', *nested, *tail])).splitlines()
+            self.assertIn('  ✓ child step', block)
+            self.assertIn('AssertionError: the reason', block)
+            self.assertNotIn('  ✓ step 1', block)
+
+    def test_post_run_remeasure_failure_keeps_its_cause(self):
+        out = '\n'.join([
+            '─── Load gate (post-run re-measure) output (tail) ───', *[f'detail {n}' for n in range(24)], 'the cause', '',
+            '── preflight summary ──', *[f'  ✓ step {n}' for n in range(200)], '', 'Preflight FAILED at: Load gate.',
+        ])
+        block = pw.failure_block(out).splitlines()
+        self.assertIn('the cause', block)
+        self.assertFalse([line for line in block if '✓' in line])
+
     def test_unrecognized_output_falls_back_to_last_thirty_lines(self):
         lines = [f'crash diagnostic {n}' for n in range(100)]
         self.assertEqual(pw.failure_block('\n'.join(lines)), '\n'.join(lines[-30:]))

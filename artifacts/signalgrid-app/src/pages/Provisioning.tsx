@@ -41,6 +41,7 @@ export function Provisioning() {
         <p className="text-muted-foreground mt-1 font-mono text-sm">RECORD ONCE · VALIDATE · REPLAY ZERO-TOUCH (SIMULATED)</p>
       </div>
 
+      {q.isError && data && <div role="status" className="text-sm text-amber-400">Could not refresh — showing the last answer received.</div>}
       {/* The recording — the Designer artifact */}
       <Card className="border-primary/30">
         <CardHeader className="pb-2 flex-row items-center justify-between gap-3">

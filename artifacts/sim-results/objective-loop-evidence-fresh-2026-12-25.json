@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "requestId": "objective-loop-evidence-fresh-2026-12-25",
+  "completedAt": "2026-12-25T18:30:54.632Z",
+  "provenance": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "nodeVersion": "v24.18.0",
+    "macosVersion": "27.2.1",
+    "commit": "044ef5ca9ff9c85c0e530bcca8e095b722aa46e8",
+    "branch": "HEAD",
+    "workingTreeClean": true
+  },
+  "runs": [
+    {
+      "operation": "evidence",
+      "status": "passed",
+      "exitCode": 0,
+      "durationMs": 2579920,
+      "tail": [
+        "This says NOTHING about the launch surface — that is preflight's job.",
+        "",
+        "signalgrid-mcp found at <HOME>/Public/Projects/SignalGrid/signalgrid-mcp (python: <HOME>/Public/Projects/SignalGrid/signalgrid-mcp/.venv/bin/python)",
+        "",
+        "=== signalgrid-mcp pytest (+ posture-report contract) ===",
+        "$ <HOME>/Public/Projects/SignalGrid/signalgrid-mcp/.venv/bin/python -m pytest -q",
+        "........................................................................ [ 56%]",
+        "........................................................                 [100%]",
+        "=============================== warnings summary ===============================",
+        ".venv/lib/python3.12/site-packages/pydantic_settings/sources/utils.py:47",
+        "  <HOME>/Public/Projects/SignalGrid/signalgrid-mcp/.venv/lib/python3.12/site-packages/pydantic_settings/sources/utils.py:47: IncompleteFieldDefinitionWarning: Field 'lifespan' has an incomplete definition: its annotation contains an unresolved forward reference, so settings sources may fail to correctly resolve its value. Call `model_rebuild()` on the model where the field is defined, once all the referenced types are defined.",
+        "    warnings.warn(",
+        "",
+        "-- Docs: <URL>",
+        "128 passed, 1 warning in 3.28s",
+        "",
+        "=== verify:all summary ===",
+        "  mcp tool count:       PASS (22 tools, derived and matching the doc)",
+        "  Review-Hub preflight: PASS",
+        "  Review-Hub breadth:   PASS",
+        "  signalgrid-mcp:       PASS",
+        "  shared contract:      <HOME>/Public/Projects/SignalGrid/SignalGrid-Review-Hub.github.<REDACTED-BLOB>-posture/contract/posture-report.contract.json",
+        "",
+        "--emit-evidence: wrote <HOME>/Public/Projects/SignalGrid/SignalGrid-Review-Hub.github.tick/artifacts/live-evidence/mac-run.json (manifestFingerprint=079b18315015…).",
+        "  Commit artifacts/live-evidence/ to publish the run as repo evidence."
+      ]
+    }
+  ]
+}

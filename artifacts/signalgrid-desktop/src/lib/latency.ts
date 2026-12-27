@@ -17,3 +17,9 @@ const ABSENT = "–";
 export function formatLatency(ms: unknown): string {
   return typeof ms === "number" && Number.isFinite(ms) ? String(Math.round(ms)) : ABSENT;
 }
+
+// The same figure with its unit: "42ms", or the dash alone when there is none.
+export function formatLatencyMs(ms: unknown): string {
+  const figure = formatLatency(ms);
+  return figure === ABSENT ? ABSENT : `${figure}ms`;
+}

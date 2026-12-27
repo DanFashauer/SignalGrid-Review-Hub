@@ -89,7 +89,7 @@ test("an installed versioned runtime is reported by public commit id and never b
 });
 
 test("the brain line prints fixed count names and a fixed reason token, and copies nothing from the reply", () => {
-  const reply = JSON.stringify({ coordinator: { counts: { queued: 3, running: 0, blocked: 2, "Weird Key": 9, dan_divorce_lawyer: 1, completed: 1e9, failed: "x" }, blocked_reason: "waiting on hunter2 sk-live-abc for dfashauer at /Users/someone/private" }, jobs: [{ text: "PRIVATE JOB TEXT" }], secret: "s3cr3t" });
+  const reply = JSON.stringify({ coordinator: { counts: { queued: 3, running: 0, blocked: 2, "Weird Key": 9, sample_private_key_name: 1, completed: 1e9, failed: "x" }, blocked_reason: "waiting on hunter2 sk-live-abc for sample-user at /Users/someone/private" }, jobs: [{ text: "PRIVATE JOB TEXT" }], secret: "s3cr3t" });
   const line = brainLine(reply);
   assert.equal(line, "brain=reachable counts=blocked=2,queued=3,running=0 blocked_reason=other");
   assert.equal(brainLine(JSON.stringify({ coordinator: { counts: { queued: 2 }, blocked_reason: "Host resources are reserved; queued work is deferred" } })), "brain=reachable counts=queued=2 blocked_reason=host-reserved");
@@ -124,11 +124,11 @@ test("the brain-state line copies nothing out of the reply: closed-list words, s
 
 test("a hostile reply cannot put a secret, a name, a hash, a path or free text on the brain-state line", () => {
   // The token-shaped fixture is assembled at run time so this file holds no credential-shaped literal.
-  const secrets = ["hunter2", ["gh", "p_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join(""), ["sk", "_live_", "abc123"].join(""), "dfashauer", "private-repo", "dan-divorce-notes",
-    "e3b0c44298fc1c149afb", "sha-e3b0c44298fc1c14", "summarize my therapy notes", "Users?dan", "555 123 4567", "divorce_lawyer_call"];
+  const secrets = ["hunter2", ["gh", "p_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join(""), ["sk", "_live_", "abc123"].join(""), "sample-user", "private-repo", "sample-private-notes",
+    "e3b0c44298fc1c149afb", "sha-e3b0c44298fc1c14", "summarize my private notes", "Users?sample", "555 123 4567", "sample_private_key_name"];
   const s = (i) => secrets[i % secrets.length];
   const reply = JSON.stringify({
-    coordinator: { active_job: { id: s(0), token: s(1), divorce_lawyer_call: true, pid: 4242 } },
+    coordinator: { active_job: { id: s(0), token: s(1), sample_private_key_name: true, pid: 4242 } },
     operations: { build: { state: s(0), result: s(2) }, activity: s(3), host_reserved: s(4), next_build_retry_seconds: 5551234567, pid: 4242 },
     intake: { idle_refile: { status: s(5) }, ready_issues: { ready_observed: s(6), status: s(8) } },
     background: { audit_active: s(7), review_active: 1, publication_active: null, message: s(8) },

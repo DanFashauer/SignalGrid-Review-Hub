@@ -193,24 +193,34 @@ public enum DemoFixtures {
         )
     ]
 
+    private static let badgeUnestablishedRule = PolicyRule(
+        id: "badge-unestablished",
+        description: "An absent or unknown badge binding requires step-up before a shared-device session.",
+        match: [.object(["field": .string("badgeState"), "in": .array([.string("absent"), .string("unknown")])])],
+        outcome: .stepUp,
+        reasonCode: "BADGE_NOT_PRESENT",
+        severity: .medium
+    )
+
+    private static let shiftContextUnverifiedRule = PolicyRule(
+        id: "shift-context-unverified",
+        description: "An unverified labor plane requires step-up until it is established. This accuses no one.",
+        match: [.object(["field": .string("shiftContextState"), "in": .array([.string("unverified")])])],
+        outcome: .stepUp,
+        reasonCode: "SHIFT_CONTEXT_UNVERIFIED",
+        severity: .medium
+    )
+
+    // Northwind has a badge feed, so the seed activates V5 (V3 + labor plane).
     public static let activeSharedDevicePolicyVersion = PolicyVersion(
-        id: "pol_tenant_northwind_shared_device_v3",
+        id: "pol_tenant_northwind_shared_device_v5",
         tenantId: tenant.id,
         policyId: "pol_tenant_northwind_shared_device",
-        version: 3,
+        version: 5,
         status: .active,
-        rules: sharedDeviceBaselineRules + [
-            PolicyRule(
-                id: "badge-unestablished",
-                description: "An absent or unknown badge binding requires step-up before a shared-device session.",
-                match: [.object(["field": .string("badgeState"), "in": .array([.string("absent"), .string("unknown")])])],
-                outcome: .stepUp,
-                reasonCode: "BADGE_NOT_PRESENT",
-                severity: .medium
-            )
-        ],
+        rules: sharedDeviceBaselineRules + [badgeUnestablishedRule, shiftContextUnverifiedRule],
         createdAt: "2026-07-13T15:00:00.000Z",
-        digest: "sha256:demo-policy-v3"
+        digest: "sha256:demo-policy-v5"
     )
 
     public static let policies: [Policy] = [
@@ -245,6 +255,26 @@ public enum DemoFixtures {
             rules: [],
             createdAt: "2026-07-13T15:00:00.000Z",
             digest: "sha256:demo-policy-v2-draft"
+        ),
+        PolicyVersion(
+            id: "pol_tenant_northwind_shared_device_v3",
+            tenantId: tenant.id,
+            policyId: "pol_tenant_northwind_shared_device",
+            version: 3,
+            status: .superseded,
+            rules: sharedDeviceBaselineRules + [badgeUnestablishedRule],
+            createdAt: "2026-07-13T15:00:00.000Z",
+            digest: "sha256:demo-policy-v3"
+        ),
+        PolicyVersion(
+            id: "pol_tenant_northwind_shared_device_v4",
+            tenantId: tenant.id,
+            policyId: "pol_tenant_northwind_shared_device",
+            version: 4,
+            status: .draft,
+            rules: sharedDeviceBaselineRules + [shiftContextUnverifiedRule],
+            createdAt: "2026-07-13T15:00:00.000Z",
+            digest: "sha256:demo-policy-v4"
         ),
         activeSharedDevicePolicyVersion
     ]

@@ -22,6 +22,7 @@
 import { createHash } from "node:crypto";
 import { types } from "node:util";
 import { GITLAB } from "./forge.mjs";
+import { gitLabIssueSource } from "./gitlab-issue-url.mjs";
 
 export const SCHEMA_VERSION = 2;
 /** The closed vocabulary for why the brain handed the task up. Nothing outside it is a reason. */
@@ -254,8 +255,8 @@ export function readAttemptRecord(value, taskId) {
  *   -> { ok: true, record, messageId, subject, body } | { ok: false, token }
  * `task`, `table`, `route`, `repository` and `head` are exactly what route-runner had when it handed the task up;
  * the binding is computed from them as route-runner computes it. `attempt` is the attempt RECORD (missing or
- * unreadable refuses). `issue` is the public issue the task is for. The result is emitted only if the consumer's
- * own validator accepts it, with the producer's repository and the issue's revision as context.
+ * unreadable refuses). `issue` is the producer's native GitLab issue snapshot. Check its eligibility before
+ * preparing a public handoff. The consumer still verifies the current issue and its revision before claiming.
  */
 export function handoffFromRoute({ task, table, route, repository, head, reason, attempt, issue, mainlineHas } = {}) {
   try {
@@ -269,8 +270,12 @@ export function handoffFromRoute({ task, table, route, repository, head, reason,
     const m = isStr(taskId) ? TASK_ID.exec(taskId) : null;
     if (!m) return refuse("bad-task-id");
     const number = Number(m[1]);
-    if (!isPlain(issue) || issue.iid !== number) return refuse("issue-mismatch");
-    const issueRevisionSha256 = issueTaskSha256(issue);
+    const nativeIssue = ownData(issue);
+    if (nativeIssue === null || nativeIssue.iid !== number || nativeIssue.project_id !== GITLAB.projectId
+      || gitLabIssueSource(GITLAB.web, number, nativeIssue.web_url) === null) return refuse("issue-mismatch");
+    if (nativeIssue.state !== "opened" || nativeIssue.issue_type !== "issue"
+      || nativeIssue.confidential !== false || nativeIssue.moved_to_id != null) return refuse("issue-ineligible");
+    const issueRevisionSha256 = issueTaskSha256(nativeIssue);
     if (issueRevisionSha256 === null) return refuse("issue-unreadable");
     const binding = bindingFor({ repository, task, head, table, route });
     const body = { binding, task, issueRevisionSha256, reason, originalAttempt: a.attempt };

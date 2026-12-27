@@ -31,6 +31,11 @@ export function SignalSourcing() {
       <div>
         <h1 className="text-3xl font-bold tracking-tight">Signal sourcing</h1>
         <p className="text-muted-foreground mt-1 font-mono text-sm">HOW EACH SIGNAL REACHES THE GRID · FIXTURE</p>
+        {q.isError && q.data && (
+          <p role="alert" className="text-amber-400 mt-1 font-mono text-xs">
+            Refresh failed — showing the last values received, which may be out of date.
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

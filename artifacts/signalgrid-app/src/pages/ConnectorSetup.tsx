@@ -148,6 +148,11 @@ export function ConnectorSetup() {
               </div>
             ))
           )}
+          {!connectors.isError && !connectors.data?.length && (
+            <div className="text-xs text-muted-foreground">
+              {connectors.data ? "No connectors are set up for this tenant, so there is nothing to sync." : "Loading connectors…"}
+            </div>
+          )}
         </CardContent>
       </Card>
 

@@ -847,3 +847,115 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** !398 cloud review at 77232a5b. Headless Chromium computed the WCAG 2.x ratio of each rendered text element's colour, multiplied by its ancestors' opacity and composited over its background, through the clickable flow, in both colour schemes. The base had 16 (dark) and 27 (light) pairs below 4.5:1, and the head had none apart from the exempt logotype and a disabled button. The change was at `docs/embedded-host-app-demo.html:59`.
 - **landing:** recorded only — no gate measures rendered contrast yet; brand proposal #478 is where it belongs. Rule for every retone and brand review: compute contrast on the rendered, opacity-composited colours in both schemes, at base and at head, and report both counts. A change outside the declared scope that a stated acceptance criterion requires is disclosed and judged against that criterion, not held for scope alone. This extends L85.
 - **status:** landed
+
+## 2026-12-26 — what landed and what failed
+
+### L93 — A freshness limit must cover the interval, the landing time and the wait for the previous report
+- **date:** 2026-12-26
+- **lane:** mac
+- **dept:** operations
+- **incident:** The Mac heartbeat turned mainline preflight red although the lane was running. Its age may be 3 h. A new one was sent about every 2.2 h and took about 1 h to land. A new one also waits until the last one is read back as merged, and a read that finds it pending was not repeated for 120 minutes. One failed check that nobody re-ran then stopped the reports for almost 8 h.
+- **evidence:** #949, notes of 2026-12-26 00:12Z (over 3 h in 13 of 17 gaps), 02:54Z and 10:52Z; the red run is #1106. The fixed wait is `CADENCE_MS` at `scripts/lib/lane-readback.mjs:10`. A shorter send interval alone could have made one case worse, so that first repair went back to draft.
+- **landing:** pending — #949. The 90-minute send interval is set on the Mac since 2026-12-26 17:14Z; the shorter re-read waits in [PR 3014](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3014). Rule for every report with an age limit: add the send interval, the usual landing time and the longest wait for the previous report, and keep the sum under the limit. Do not raise the limit. Test "pending at the first read, merged ten minutes later", and name who re-runs a report whose check failed.
+- **status:** pending
+
+### L94 — A library fix can carry a test that needs only Node
+- **date:** 2026-12-26
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** Tasks for library files left the brain's queue because their acceptance command used pnpm, which a brain build cannot run. The reason given was that plain Node cannot load files that import others without an extension. That was wrong: a short hook in the command adds the missing `.ts`.
+- **evidence:** #1044, notes of 2026-12-25 20:16Z (the wrong reason) and 2026-12-26 00:13Z (the correction, with the before and after runs of #1080, #1081 and #1082). The commands use [`registerHooks`](https://nodejs.org/docs/latest-v22.x/api/module.html#moduleregisterhooksoptions) from `node:module` and a canned `fetch` answer. The command of #1080 was run again for this entry at a0565703a on Node 22.24: it exits 1 at `lib/integrations/src/integrations/itsm/jira.ts:240` ("Cannot read properties of undefined (reading 'status')"), the line it reports.
+- **landing:** recorded only — the pattern is in the acceptance command of #1080. Rule for a library task: when the file imports only relative files, write the acceptance check as a Node command with that hook, and show that it fails before the fix. It needs Node 22.15 or later (the linked page gives the version) and does not load `.tsx` files or packages imported by name. It does not make a protected file publishable (L95).
+- **status:** landed
+
+### L95 — Before refilling an empty queue, find out why the last refill left it
+- **date:** 2026-12-26
+- **lane:** both
+- **dept:** engineering
+- **incident:** The brain's queue was refilled several times and was empty again within about an hour. Each time one cause was fixed and the next one took the tasks: first pnpm in the acceptance command, then protected files. The author's own check dropped every DECISION_PATH result before reading the answer, so it reported "publishable" for files the brain always refuses. This is L88 again, in a written instruction instead of code.
+- **evidence:** #864, note of 2026-12-26 04:13Z: #1080, #1081 and #1082 were stopped, two jobs each. #1044, note of 08:13Z: the next refill used three iOS files that match no protected category. Two of them, #1101 and #1102, landed at 10:00Z, under two hours after they were filed. On 2026-12-27 the same instruction cost most of another run's search (#864, note of 08:15Z).
+- **landing:** pending — #864 holds the filter that still waits for review and the change to the author's instructions. Rule for whoever files work for a lane: read the stop reason on every task of the last refill first, run the lane's own classifier and drop nothing from its answer, and send a task the lane cannot publish to another lane when it is filed.
+- **status:** pending
+
+### L96 — A connector that can no longer read its source must not still say healthy
+- **date:** 2026-12-26
+- **lane:** cloud
+- **dept:** product
+- **incident:** The Intune connector takes one access token at start and never renews it. Microsoft's tokens last 60 to 90 minutes by default ([access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)), so a live pilot would stop reading Intune after about an hour. In a test where the source began to answer 401, the refresh failed with one log line, and the product still showed the connector as live and healthy.
+- **evidence:** #1088, measured at d4a2b48: `GET /v1/connectors` kept `status: healthy` while `lastSyncAt` stood still, and `/readyz` stayed 200. The token is read once at `lib/integrations/src/integrations/graph/index.ts:56`; the status is set only by a read that finished, at `lib/signalgrid-core/src/connector.ts:252`.
+- **landing:** pending — #1088 (renewal) and #1105 (a check for a source that stopped syncing). Rule for every live connector: test it past the life of its credential, with a source that answers normally once and then 401. The status must change on the failed read, not only on the next good one.
+- **status:** pending
+
+### L97 — Check when every credential ends before starting a run that lasts days
+- **date:** 2026-12-26
+- **lane:** both
+- **dept:** operations
+- **incident:** A seven-day unattended count was started, and a key that the agents need ends before the count does. Without it, the cloud builders cannot read tasks or post claims. The replacement was listed as optional, without a date, and covered only one of the two places that hold a copy.
+- **evidence:** #1096. The list now gives the date and both places; the replacement itself is still open.
+- **landing:** pending — #1096. Rule for every run of more than a day: before it starts, list each credential it needs, its end date and every place that holds a copy. If one ends before the run does, plan the change inside the run. A request to replace a credential always gives the end date and all the copies, on the private board only. Never write the value anywhere.
+- **status:** pending
+
+### L98 — A limit on open changes must show what holds it, and urgent work needs a way past
+- **date:** 2026-12-26
+- **lane:** cloud
+- **dept:** operations
+- **incident:** Cloud builders take no new task while six or more of their changes are open. On 2026-12-25 nine were open and three of the four builders stopped, but the status page did not say so. Two of the nine were drafts that waited for a yes or no on one extra file. A P1 fault, a decision shown under the wrong person's button, waited behind them.
+- **evidence:** #1083, and #1062 for the P1 fault, which landed on 2026-12-27 with [PR 3032](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3032). The status page now names the changes that hold the limit; it showed the builders stopped again on 2026-12-26 at 13:34Z (six open) and on 2026-12-27 at 12:39Z (seven open).
+- **landing:** pending — #1083. Rule for every limit on open work: when it is reached, show it on the status page with the changes that hold it, and list each unanswered question to a reviewer beside them. Answer those questions before filing more tasks. State in the builder's instructions whether a P1 task may pass the limit. Since 2026-12-26 at 16:39Z they do: P1 tasks go first, with room for up to eight open changes.
+- **status:** pending
+
+## 2026-12-27 — what landed and what failed
+
+### L99 — Declare the test file with the page, and show that the test fails without the fix
+- **date:** 2026-12-27
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** Four app fixes in one day were right, and each was held for the same reason: no committed test failed without the changed line, so it could be removed later unnoticed. The tasks declared only the page file, so the builders could not add the test and said so in their descriptions. Each needed a second head and a second review.
+- **evidence:** [PR 3021](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3021), [PR 3032](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3032), [PR 3037](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3037) and [PR 3040](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3040). The repairs were small: the last test in `artifacts/signalgrid-app/src/lib/livePresets.test.ts` and in `artifacts/signalgrid-mobile-pwa/src/lib/date-time.test.ts`, one check of the badge at `artifacts/signalgrid-app/src/lib/outcomeTone.test.ts:63`, and one line removed from the list of known faults at `artifacts/signalgrid-app/src/lib/pressed-state.test.ts:17`.
+- **landing:** recorded only — no gate compares a fix with its test. Rule for whoever writes a task: declare the test file beside the page, and check first whether an existing test keeps a count of known faults that the fix must lower. Rule for the builder: put the old source back, run the test, and quote the failure. "No committed test guards this" in a description is a reason to ask for the path, not a note to leave.
+- **status:** landed
+
+### L100 — A sentence copied from an approved page still has to be checked against the code
+- **date:** 2026-12-27
+- **lane:** cloud
+- **dept:** marketing
+- **incident:** The pilot scope sheet told a prospect that SignalGrid does not read personal records. With Microsoft as the source it reads every directory user's sign-in name and the users flagged as risky. The author had copied the sentence faithfully from the pilot package. The access request had a similar fault: it said that every user's risk is recorded as "unknown", but no user risk is recorded at all.
+- **evidence:** [PR 3036](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3036), held twice, and [PR 3058](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3058), held once. The reads are `listUsers` and `listRiskyUsers` at `lib/integrations/src/integrations/graph/posture-connector.ts:80` and `:99`. The new page is right (`docs/company/PILOT_SCOPE_SHEET.md:58`); the source of the copy still has the old sentence at `docs/PILOT_PACKAGE.md:75`, and so does `docs/company/PILOT_CLINIC_ONE_PAGER.md:34`.
+- **landing:** pending — `docs/PILOT_PACKAGE.md` and `docs/company/PILOT_CLINIC_ONE_PAGER.md` need the corrected sentence. Rule for every outward statement about what is read, stored or sent: the claim trace names the line of code that does it, not another page. When a copied sentence turns out to be wrong, search for it in all of `docs/` and file the correction of every copy in the same step.
+- **status:** pending
+
+### L101 — A fallback's answer never replaces the last answer the primary confirmed
+- **date:** 2026-12-27
+- **lane:** both
+- **dept:** engineering
+- **incident:** A new command fetches mainline from GitHub, or from the backup when GitHub does not answer. It kept one "last confirmed" ref and moved it for both. One commit that only the backup had was then treated as confirmed, and when GitHub came back the command refused GitHub's own mainline, with no way to recover. The next head fixed another fault, so the same objection was raised again. Nothing had landed.
+- **evidence:** [PR 3063](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3063), reviews of 2026-12-27 08:58Z, 10:05Z, 11:33Z and 13:01Z. The repaired head keeps two refs, one written only by GitHub's answer. A second review then found that a write skipped as "unchanged" hid a change made by another run; git now checks the old value every time. The new tests for both sequences fail on the older source.
+- **landing:** pending — [PR 3063](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3063) is open. Rule for every primary with a standby: store what each one said separately, compare the primary only with what the primary confirmed, and mark the standby's answer as not current. Test the full sequence: primary answers, primary down with the standby ahead, primary back. When a hold names a sequence, the next head answers that sequence first.
+- **status:** pending
+
+### L102 — A time limit on a batch must not end it while its last check is running
+- **date:** 2026-12-27
+- **lane:** both
+- **dept:** operations
+- **incident:** The landing job closes a batch that is not ready after an hour. The Apple jobs often wait 15 minutes for a hosted Mac, get none, are cancelled and must be started again, so waiting uses up the hour. Two batches were closed about a minute after their last missing job had been restarted, and in both that job then passed. The first was closed because its checks gave no result, the second because a member was "unreadable or under review". Eight reviewed changes of the second batch then went through a third and a fourth, and landed almost five hours later.
+- **evidence:** [PR 3027](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3027): last restart 14:58:16Z, closed 14:59:11Z, all Apple jobs green at 15:03:43Z. [PR 3041](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3041): last restart 20:16:29Z, closed 20:17:59Z, all green at 20:27:27Z. [PR 3045](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3045) was closed too, with two jobs that still had no Mac on the fifth try. [PR 3049](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3049) left out the member that still had an objection and landed at 01:03Z on 2026-12-27.
+- **landing:** pending — the landing job runs outside this repository, and no task for this limit was found in the threads read. Rule for every time limit on a landing: count from the last restart of a check, not from the opening of the pull request, and do not close while a check is queued or running. A member with an open objection leaves the batch; it does not end it. A check that got no machine is "not started", which is neither failed nor passed.
+- **status:** pending
+
+### L103 — Measure a layout change at narrow widths, not only at the size the window opens
+- **date:** 2026-12-27
+- **lane:** both
+- **dept:** brand
+- **incident:** A mark was added in front of each verdict on the desktop decision screen. The first cloud review passed it at 720 px, the size the window opens at. In a narrower window the mark dropped onto its own line above the word. A second reviewer, on the Mac, measured two narrow widths and found it.
+- **evidence:** [PR 3033](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3033), hold of 2026-12-27 04:22Z and review of 06:29Z: the badge was 50 px high instead of 30 px at every width from 480 px down. The repair is one line, `white-space: nowrap` at `native/desktop/app/ui/index.html:38`. Landed in 96151dbcf.
+- **landing:** recorded only — no committed test measures layout. Rule for every change that adds something beside text: compare element sizes at base and head at the opening width, at 480, 360 and 320 px, and with the text doubled in size. A review names the widths it measured. This extends L92, which covers contrast.
+- **status:** landed
+
+### L104 — A total that is the length of the returned list cannot show that the list is complete
+- **date:** 2026-12-27
+- **lane:** cloud
+- **dept:** product
+- **incident:** A new command counts allow decisions that rest on unproven evidence, and reports "0" as a clean result. It called its reading partial only when `total` was larger than the number of rows. Without a database, the API sets `total` to the length of the list it returns, and the store drops the oldest decisions past its limit. A dropped decision was therefore never missed: with a limit of 3 and 7 decisions made, the command read "3 of 3" and exited 0. Nothing had landed.
+- **evidence:** [PR 3042](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3042), review of 2026-12-26 20:52Z. The two causes are `artifacts/api-server/src/routes/v1.ts:166` and the eviction in `lib/signalgrid-core/src/store.ts:435`. The store does record that it dropped something (`capped`, `lib/signalgrid-core/src/store.ts:459`), and `GET /v1/metrics` reports it. The repaired head reads that field and refuses when it is missing.
+- **landing:** pending — [PR 3042](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3042) is open. Rule for every command that reports "none found": prove first that everything was read, from a source other than the list itself. If that proof is missing or unreadable, the answer is "not complete", never zero. Test it with a limit smaller than the data.
+- **status:** pending

@@ -22,15 +22,17 @@ All three are Microsoft Graph application permissions.
 | --- | --- | --- | --- |
 | `DeviceManagementManagedDevices.Read.All` | Your managed devices | Whether a device is compliant and managed, and when it last checked in | The whole read fails, so the pilot can't run on your data |
 | `User.Read.All` | Your directory's users: ID, sign-in name, and whether the account is enabled | Whether the account of the device's user is enabled | The whole read fails, so the pilot can't run on your data |
-| `IdentityRiskyUser.Read.All` | The users Microsoft has flagged as risky: ID, risk level and risk state | To know a user's risk. It is read today, but it does not change any answer yet | The pilot still runs. Every user's risk is recorded as "unknown", never as "none" |
+| `IdentityRiskyUser.Read.All` | The users Microsoft has flagged as risky: ID, risk level and risk state | To know a user's risk. It is read today, but it does not change any answer yet | The pilot still runs, and no answer changes. SignalGrid doesn't store a user's risk |
 
-Two facts from Microsoft's documentation that may help you plan:
+Three facts from Microsoft's documentation that may help you plan:
 
 - To approve Microsoft Graph application permissions for the whole tenant, Microsoft lists the Privileged Role
   Administrator role or a suitable custom role:
   [Grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent).
 - Reading managed devices needs an active Intune license in the tenant:
   [List managedDevices](https://learn.microsoft.com/en-us/graph/api/intune-devices-manageddevice-list?view=graph-rest-1.0).
+- Reading risky users needs a Microsoft Entra ID P2 license:
+  [riskyUser](https://learn.microsoft.com/en-us/graph/api/resources/riskyuser?view=graph-rest-1.0).
 
 ## 3. What we never ask for
 
@@ -104,8 +106,9 @@ Ending the pilot does not delete the decision records made up to that point, for
    days needs an answer that the code does not have yet. Settle this before anyone receives the page. The answer
    replaces the second paragraph of section 1.
 2. **Is the risky-user permission worth asking for now?** The connector reads user risk, but the step that hands records
-   to the decision core drops it, so no answer depends on it. An admin may ask why we want it. Either ask for two
-   permissions until risk is used, or keep three and the plain sentence in section 2.
+   to the decision core drops it, so no answer depends on it. An admin may ask why we want it, and Microsoft requires a
+   Microsoft Entra ID P2 license for that list. Either ask for two permissions until risk is used, or keep three and
+   the plain sentence in section 2.
 3. **The device read is wider than it needs to be.** It takes each device's whole record and uses only part of it. The
    sentence "Only those fields are selected" in
    [`MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md`](../connectors/MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md) is true for the
@@ -117,6 +120,12 @@ Ending the pilot does not delete the decision records made up to that point, for
    #918). A prospect on Fleet can't use this page.
 6. **How fast access stops.** We have not tested how long a token that was already issued keeps working after the admin
    removes the permission. Test it before you promise a time.
+7. **A large tenant stops the pilot, even with all three permissions granted.** The connector reads at most 50 pages of
+   each list, and no setting raises that limit. If more pages of users or devices remain, the whole read fails and the
+   server does not start on that data. The request for users sets no page size, and Microsoft's default is 100 users a
+   page ([List users](https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0)), so the limit is 5,000
+   users. It counts every user in the directory, not only the people in the pilot. Ask for the number of users before
+   you send the page, or raise the limit first. That is a separate code task.
 
 ## 8. Claim trace
 
@@ -130,9 +139,10 @@ Ending the pilot does not delete the decision records made up to that point, for
 | 2 | They are application permissions | [`permissions.json`](../../artifacts/lab-collections/microsoft-graph/permissions.json), `application` |
 | 2 | Compliance, managed state, last check-in and account state reach the decision; user risk does not | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects` |
 | 2 | Without the device or user permission the whole read fails, and the server does not start on that data | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `fetchPosture` and `getAllPages`; [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `buildCore` |
-| 2 | Without the risky-user permission the read goes on and risk is "unknown", never "none" | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `fetchPosture` |
+| 2 | Without the risky-user permission the read goes on, no answer changes, and a user's risk is not stored | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `fetchPosture`; [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects`, which drops it; [`types.ts`](../../lib/signalgrid-core/src/types.ts), `Decision` and `DecisionEvidence`, which have no field for it |
 | 2 | Who can approve Graph application permissions | Microsoft, [Grant tenant-wide admin consent](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/grant-admin-consent), "Prerequisites" |
 | 2 | An active Intune license is required | Microsoft, [List managedDevices](https://learn.microsoft.com/en-us/graph/api/intune-devices-manageddevice-list?view=graph-rest-1.0), first note |
+| 2, 7 | A Microsoft Entra ID P2 license is required for risky users | Microsoft, [riskyUser](https://learn.microsoft.com/en-us/graph/api/resources/riskyuser?view=graph-rest-1.0), first note |
 | 3 | Only read requests; no enrolling, configuring, wiping or disabling accounts; grant nothing else | [`MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md`](../connectors/MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md) "Writes" and "Scopes to grant"; [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `guardReadOnly` |
 | 3, 7 | The served API reads Microsoft Graph, not a customer's Fleet | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `EstateRead` |
 | 4 | The device request names no fields; the other two name theirs; each list is read in full | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `listManagedDevices`, `listUsers`, `listRiskyUsers` |
@@ -150,3 +160,6 @@ Ending the pilot does not delete the decision records made up to that point, for
 | 6 | One email ends the pilot | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
 | 6 | The admin can remove the access without us | Microsoft, [Review permissions granted to enterprise applications](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-application-permissions) |
 | 6 | After a failed read, the last good records still decide | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), the refresh loop |
+| 7 | At most 50 pages of each list; with more users or devices left, the whole read fails; the users request sets no page size | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `pageLimit`, `getAllPages` and `listUsers` |
+| 7 | No setting raises the limit, and a failed first read stops the start | [`index.ts`](../../lib/integrations/src/integrations/graph/index.ts), `resolveGraphPostureConnector`; [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `buildCore` |
+| 7 | 100 users a page by default | Microsoft, [List users](https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0), "Optional query parameters" |

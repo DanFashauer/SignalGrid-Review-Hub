@@ -68,7 +68,7 @@ test("an external Fleet without exact consent is read, and the writing proof is 
   for (const consent of [{}, { FLEET_LAB_WRITE_OK: "" }, { FLEET_LAB_WRITE_OK: "false" }, { FLEET_LAB_WRITE_OK: "TRUE" }, { FLEET_LAB_WRITE_OK: "1" }]) {
     const r = run({ ...EXTERNAL, ...consent });
     const label = JSON.stringify(consent);
-    assert.ok(r.calls.some((c) => c.includes("https://fleet.example.test/api/v1/fleet/hosts")), `${label}: the host list was never read`);
+    assert.ok(r.calls.some((c) => c.split(" ").some((arg) => arg === `${EXTERNAL.FLEET_URL}/api/v1/fleet/hosts`)), `${label}: the host list was never read`);
     assert.deepEqual(r.workflow, [], `${label}: the writing proof ran without consent`);
     assert.match(r.output, /SKIP.*proof:live-fleet-workflow.*requires explicit FLEET_LAB_WRITE_OK=true/, label);
   }

@@ -43,7 +43,7 @@ test("matching evidence on a later line fails", () => {
   assert.equal(v.ok, false); assert.match(v.reason, /first line/);
 });
 test("the first line must contain only the canonical record", () => {
-  for (const description of ["prefix " + line(H), line(H).replace("\n", " extra\n")]) {
+  for (const description of ["prefix " + line(H), line(H).replaceAll("\n", " extra\n")]) {
     assert.equal(evidenceVerdict({ description, commitSha: H, checkoutSha: H }).ok, false);
   }
 });

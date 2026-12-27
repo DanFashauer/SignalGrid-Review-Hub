@@ -55,6 +55,7 @@ export function SignalList() {
           Synthetic fixture data. This catalog view includes candidate signal categories
           (session, network, operational) that the decision core does not evaluate today —
           the core normalizes identity, device posture, DockBridge custody, and CIS baseline.
+          Physical access is also a candidate category that the core does not evaluate today.
         </p>
       </div>
 

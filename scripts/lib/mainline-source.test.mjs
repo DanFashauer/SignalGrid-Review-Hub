@@ -186,6 +186,20 @@ test("in an outage a shallow repository keeps its mainline when the backup canno
   assert.match(r.reason, /cannot be compared/);
 }));
 
+test("a shallow repository never goes back from a newer backup to an older one", () => world(({ commit, put, local, o }) => {
+  const a = commit("a"); const b = commit("b"); const c = commit("c"); const d = commit("d");
+  put(o.primary, a); fetchMainline(o);
+  // The newer backup lives elsewhere: the standby must not hold its history, or git completes it from there.
+  const newer = { ...o.standby, url: o.primary.url, ref: "refs/heads/newer" };
+  const outage = { ...o, primary: { ...o.primary, url: `${o.primary.url}-gone` } };
+  put(newer, c); fetchMainline({ ...outage, standby: newer });
+  git(o.cwd, ["fetch", "-q", "--depth=1", `file://${newer.url}`, newer.ref]);
+  put(o.standby, b);
+  assert.deepEqual([fetchMainline(outage).usable, local()], [false, c]);
+  put(o.standby, d);
+  assert.deepEqual([fetchMainline(outage).usable, local()], [true, d], "a backup that follows both is fine");
+}));
+
 test("another run that completes the history first does not make the primary look down", () => world(({ commit, put, o }) => {
   put(o.primary, commit("a")); const b = commit("b"); put(o.primary, b);
   git(o.cwd, ["fetch", "-q", "--depth=1", `file://${o.primary.url}`, o.primary.ref]);

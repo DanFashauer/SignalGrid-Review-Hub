@@ -43,6 +43,8 @@ function compare(git, known, next) {
   return "diverged";
 }
 
+const follows = (relation) => relation === "same" || relation === "newer";
+
 /** The commit of exactly this ref. `ls-remote` also lists refs that only END in the name, so the name is compared. */
 function remoteHead(git, source) {
   const r = git(["ls-remote", source.url, source.ref]);
@@ -92,11 +94,16 @@ export function fetchMainline({ cwd, primary = PRIMARY, standby = STANDBY, git =
   }
 
   // A run that wrote only the confirmed ref left LOCAL_REF behind it; what GitHub confirmed counts then.
-  const behind = confirmed !== null && (local === null || !["same", "newer"].includes(compare(git, confirmed, local)));
-  const known = behind ? confirmed : local;
   const fromStandby = take(git, standby);
+  const order = confirmed === null ? "newer" : local === null ? "older" : compare(git, confirmed, local);
+  const unsure = order === "diverged" && isShallow(git);
+  const known = unsure || follows(order) ? local : confirmed;
   if (fromStandby === null) {
     return { usable: false, current: false, source: null, head: null, known, reason: `Neither ${primary.name} nor ${standby.name} answered.${known === null ? "" : ` The last mainline here is ${known}.`}` };
+  }
+  // When it is unclear which of the two is newer, only a backup that follows both is safe.
+  if (unsure && ![confirmed, local].every((here) => follows(compare(git, here, fromStandby)))) {
+    return { usable: false, current: false, source: standby.name, head: fromStandby, known, reason: `${primary.name} did not answer, and this repository is shallow, so it is unclear whether ${confirmed} or ${local} is the newer mainline here. Nothing was changed.` };
   }
   const relation = compare(git, known, fromStandby);
   // Read again after the write: another run may have had GitHub confirm something newer meanwhile.

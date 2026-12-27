@@ -109,7 +109,7 @@ function firstHeartbeatRegistry(text, registry, row, targetExists, now) {
   if (registry.routines.filter((item) => item.id === row.id).length !== 1) die("first heartbeat: ambiguous routine identity");
   if (targetExists) die("first heartbeat: waiting row already carries a heartbeat; preserve state for review");
   const since = typeof row.awaitingSince === "string" ? Date.parse(row.awaitingSince) : NaN;
-  // An owner-signed extension still in force carries the wait past 30 days; the gate applies the same rule.
+  // An owner-signed extension still in force carries the wait past 30 days; check-scheduled-routines.mjs judges its full shape.
   const fallback = row.fallbackAtBound;
   const extended = fallback?.action === "extend" && fallback.signedBy === row.authorizedBy && Date.parse(fallback.until) > now.getTime();
   if (!Number.isFinite(since) || since > now.getTime() || (now.getTime() - since > 30 * 86400000 && !extended) ||

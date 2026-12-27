@@ -6385,6 +6385,38 @@ a04bef6d (#2538 head) is an ancestor of origin/SignalGrid_Alpha
 Verdict: the merge, tree, ancestry and delta claims hold, and the merge tree equals the qualified head. The local gate results are this lane's own executions on the head named. The CI ids are the check runs read before merging.
 
 
+## 2026-12-24 — awslabs/aidlc-workflows run in a sandbox
+
+Claim: what the 2026-12-24 `awslabs/aidlc-workflows` row of `docs/agent/RESOURCE_INTAKE.md` says about its approval gates and hooks.
+
+Setup: commit `3f69474e7804d452822b91cda64906b302352f44`, bun 1.4.5, dependencies installed with `bun install --frozen-lockfile --ignore-scripts`. Everything after that ran with no network (`unshare -n`, loopback only for the tests), a scratch home folder, no keys and no model.
+
+Command (in the checkout, then in an empty project holding a copy of `dist/claude`):
+
+```bash
+bun scripts/package.ts claude
+bun tests/run-tests.ts --unit --filter t188-human-presence-gate
+bun tests/run-tests.ts --unit --filter t264-review-freeze-hook
+E="bun --config=.claude/tools/aidlc-bunfig.toml --no-env-file .claude/tools/aidlc.ts engine"
+AIDLC_UNATTENDED=1 $E orchestrate next --scope bugfix "Fix the off-by-one in add()" | jq -r .narration
+jq '[.hooks|to_entries[]|.key as $k|.value[]|"\($k) \(.matcher)"]' .claude/settings.json -c
+```
+
+Output (summary lines of the two test runs, then the last two commands in full):
+
+```
+Executed test cases: 111
+RESULT: PASS
+Executed test cases: 54
+RESULT: PASS
+Setting up the bugfix workflow for this: 5 stages, 5 approval gates. The folder has no code yet, so I'm starting this as a new project without Reverse Engineering. If the work is on existing code, tell me.
+["PreToolUse *","PreToolUse Task|Agent","PreToolUse Read|NotebookRead|Edit|MultiEdit|Write|NotebookEdit|LS|Glob|Grep|Bash|Task|Agent|AskUserQuestion","UserPromptSubmit ","SessionStart ","SessionEnd ","PostToolUse Write|Edit","PostToolUse TaskUpdate","PostToolUse AskUserQuestion","PostToolUse Bash","PostToolUse Task|Agent","PostToolUse *","PreCompact *","SubagentStart ","SubagentStop ","Stop "]
+```
+
+The first of those tests includes "approve REFUSES when the ledger has events but no HUMAN_TURN" and "a gate REFUSES on a turn minted only by an unattended prompt".
+
+Verdict: the gates hold as described, and an unattended run stops at them. No workflow was taken through a stage, and no work was produced with it.
+
 ## 2026-11-24 UTC — PR #2624 landed the exact Q17-qualified tree
 
 Claim: the lane's own non-native repair landed under DR-037 as `0d608ac52a728f0128d815d8d288675ee0d9adbe` at 01:26:25Z. Its parents are canonical `9b690a3eae170e8fa043ab7b0eac4bee17c25901` and qualified head `7c19399f8e9b224bf468c97d4c1d9b85daf14ac0`; the merged and qualified trees are both `f932e72ccbce6a8661d9225254f131ef7071d5f5`.

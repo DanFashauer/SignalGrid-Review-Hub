@@ -5,12 +5,12 @@
 // The newest mainline this checkout has ever confirmed is kept in one local ref. Nothing
 // older and nothing beside it replaces it, so an old copy is never taken for current.
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 
 export const BRANCH = "SignalGrid_Alpha";
 export const PRIMARY = { name: "GitHub", url: "https://github.com/DanFashauer/SignalGrid-Review-Hub.git", ref: `refs/heads/${BRANCH}` };
 export const STANDBY = { name: "GitLab", url: "https://gitlab.com/DanFashauer/signalgrid-review-hub.git", ref: `refs/heads/standby/${BRANCH}` };
 export const LOCAL_REF = "refs/signalgrid/mainline";
-const INCOMING = "refs/signalgrid/incoming";
 const SHA = /^[0-9a-f]{40}$/;
 
 export function runGit(cwd, args, timeoutMs = 120_000) {
@@ -38,9 +38,15 @@ function compare(git, known, next) {
 }
 
 function take(git, source) {
-  if (!git(["fetch", "--quiet", "--no-tags", source.url, `+${source.ref}:${INCOMING}`]).ok) return null;
-  const r = git(["rev-parse", "--verify", "--quiet", `${INCOMING}^{commit}`]);
-  return r.ok && SHA.test(r.out) ? r.out : null;
+  // One ref per call: linked worktrees share refs, so a second run must not change what this one reads.
+  const incoming = `refs/signalgrid/incoming-${randomUUID()}`;
+  try {
+    if (!git(["fetch", "--quiet", "--no-tags", source.url, `+${source.ref}:${incoming}`]).ok) return null;
+    const r = git(["rev-parse", "--verify", "--quiet", `${incoming}^{commit}`]);
+    return r.ok && SHA.test(r.out) ? r.out : null;
+  } finally {
+    git(["update-ref", "-d", incoming]);
+  }
 }
 
 /**

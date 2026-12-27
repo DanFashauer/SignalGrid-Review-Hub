@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkCopies, copyToStandby, fetchMainline, LOCAL_REF, PRIMARY, STANDBY } from "./mainline-source.mjs";
+import { checkCopies, copyToStandby, fetchMainline, LOCAL_REF, PRIMARY, runGit, STANDBY } from "./mainline-source.mjs";
 import { main } from "../mainline-source.mjs";
 import { scratchGit, scratchGitOk as git, scrubProcessGitEnv } from "./scratch-git.mjs";
 
@@ -54,6 +54,24 @@ test("an older standby never replaces the newer mainline already here", () => wo
   put(o.standby, a); put(o.primary, b); fetchMainline(o); stop(o.primary);
   const r = fetchMainline(o);
   assert.deepEqual([r.usable, r.current, r.source, r.head, local()], [true, false, "local", b, b]);
+}));
+
+test("a second run in between does not change what the first one reports", () => world(({ dir, commit, put, local, o }) => {
+  const a = commit("a"); const b = commit("b");
+  put(o.primary, a); put(o.standby, a); fetchMainline(o); put(o.primary, b);
+  let other = null;
+  const git = (args) => {
+    const done = runGit(o.cwd, args);
+    if (args[0] === "fetch" && other === null) {
+      other = {};
+      other = fetchMainline({ ...o, primary: { ...o.primary, url: join(dir, "nowhere") } });
+    }
+    return done;
+  };
+  const r = fetchMainline({ ...o, git });
+  assert.deepEqual([other.source, other.head], ["GitLab", a]);
+  assert.deepEqual([r.usable, r.current, r.source, r.head, local()], [true, true, "GitHub", b, b]);
+  assert.equal(scratchGit(o.cwd, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), LOCAL_REF);
 }));
 
 test("a mainline that does not follow the confirmed one is refused, from either side", () => world(({ author, commit, put, stop, local, o }) => {

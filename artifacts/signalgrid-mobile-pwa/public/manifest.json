@@ -1,7 +1,7 @@
 {
   "name": "SignalGrid",
   "short_name": "SignalGrid",
-  "description": "Zero Trust decision monitoring",
+  "description": "SignalGrid operator view for shared devices. Demo with sample data.",
   "start_url": "/mobile/",
   "display": "standalone",
   "background_color": "#15181B",

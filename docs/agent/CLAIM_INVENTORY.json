@@ -8708,7 +8708,8 @@
    "kind": "capability",
    "classification": "demo-only",
    "action": "rewrite",
-   "evidence": "The surface is demo_only and fixture-fed (scripts/launch-profile.mjs:487-489); it consumes the fixture monitoring routes, not the product /v1 surface (artifacts/api-server/src/routes/monitoring.ts:10-21 — \"read-only, deterministic **fixtures** … No database and no live vendor calls\"). MITIGATION ABSENT: no \"demo\", \"fixture\" or \"review build\" qualifier appears in any of the five metadata strings."
+   "evidence": "The surface is demo_only and fixture-fed (scripts/launch-profile.mjs:487-489); it consumes the fixture monitoring routes, not the product /v1 surface (artifacts/api-server/src/routes/monitoring.ts:10-21 — \"read-only, deterministic **fixtures** … No database and no live vendor calls\"). MITIGATION ABSENT: no \"demo\", \"fixture\" or \"review build\" qualifier appears in any of the five metadata strings.",
+   "resolution": "RESOLVED 2026-12-27 (GitLab #1078): the three description tags now carry the ratified one-line description (DR-070) and end \"Demo with sample data.\"; the retired label is gone from this file."
   },
   {
    "file": "artifacts/signalgrid-desktop/src/components/DesktopLayout.tsx",
@@ -9295,7 +9296,8 @@
    "kind": "framework",
    "classification": "unsubstantiated",
    "evidence": "No Zero Trust framework conformance is claimed or evidenced anywhere in the launch profile; scripts/launch-profile.mjs:491, 492 classes this surface demo_only and fixture-fed, and the \"monitoring\" it shows is hardcoded (artifacts/api-server/src/routes/monitoring.ts:68-84, integrations.ts:6+). Mitigation ABSENT.",
-   "action": "rewrite"
+   "action": "rewrite",
+   "resolution": "RESOLVED 2026-12-27 (GitLab #1078): the description now reads \"SignalGrid operator view for shared devices. Demo with sample data.\", with no framework or monitoring claim."
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/public/manifest.json",
@@ -9472,7 +9474,7 @@
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/src/pages/Overview.tsx",
-   "line": "90",
+   "line": "103",
    "claim": "\"Integration Health\" strip rendering vendor name, product name, a green/amber/red status dot and a latency figure per integration — asserts live vendor connection health.",
    "kind": "status",
    "classification": "unsubstantiated",

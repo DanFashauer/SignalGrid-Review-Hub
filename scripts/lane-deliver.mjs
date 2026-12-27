@@ -111,7 +111,8 @@ function firstHeartbeatRegistry(text, registry, row, targetExists, now) {
   const since = typeof row.awaitingSince === "string" ? Date.parse(row.awaitingSince) : NaN;
   // An owner-signed extension still in force carries the wait past 30 days; check-scheduled-routines.mjs judges its full shape.
   const fallback = row.fallbackAtBound;
-  const extended = fallback?.action === "extend" && fallback.signedBy === row.authorizedBy && Date.parse(fallback.until) > now.getTime();
+  const until = Date.parse(fallback?.until);
+  const extended = fallback?.action === "extend" && fallback.signedBy === row.authorizedBy && Number.isFinite(until) && until > now.getTime();
   if (!Number.isFinite(since) || since > now.getTime() || (now.getTime() - since > 30 * 86400000 && !extended) ||
       typeof row.awaitingReason !== "string" || row.awaitingReason.length < 40) {
     die("first heartbeat: waiting declaration is invalid or past its existing 30-day bound");

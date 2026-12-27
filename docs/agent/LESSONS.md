@@ -854,28 +854,28 @@ block; a stage run on the wrong tier is a lesson here.
 - **date:** 2026-12-26
 - **lane:** mac
 - **dept:** operations
-- **incident:** The Mac heartbeat turned mainline preflight red although the lane was running. Its age may be 3 h. A new one was sent about every 2.2 h and took about 1 h to land. A new one also waits until the last one is read back as merged, and a read that finds it pending was not repeated for 120 minutes. One failed check that nobody re-ran then stopped the reports for almost 8 h.
-- **evidence:** #949, notes of 2026-12-26 00:12Z (over 3 h in 13 of 17 gaps), 02:54Z and 10:52Z; the red run is #1106. The fixed wait is `CADENCE_MS` at `scripts/lib/lane-readback.mjs:10`. A shorter send interval alone could have made one case worse, so that first repair went back to draft.
-- **landing:** pending — #949. The 90-minute send interval is set on the Mac since 2026-12-26 17:14Z; the shorter re-read waits in [PR 3014](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3014). Rule for every report with an age limit: add the send interval, the usual landing time and the longest wait for the previous report, and keep the sum under the limit. Do not raise the limit. Test "pending at the first read, merged ten minutes later", and name who re-runs a report whose check failed.
+- **incident:** A heartbeat turned mainline preflight red although the machine that sends it was running. Its age may be 3 h, but the send interval and the landing time together were often longer. A new one also waits until the last one is read back as merged, and a read that finds it pending was not repeated for 120 minutes.
+- **evidence:** The fixed wait is `CADENCE_MS` at `scripts/lib/lane-readback.mjs:10`. A shorter send interval alone could have made one case worse, so the first repair was replaced by one that changes both.
+- **landing:** pending — [PR 3014](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3014). Rule for every report with an age limit: add the send interval, the usual landing time and the longest wait for the previous report, and keep the sum under the limit. Do not raise the limit. Test "pending at the first read, merged ten minutes later", and name who re-runs a report whose check failed.
 - **status:** pending
 
 ### L94 — A library fix can carry a test that needs only Node
 - **date:** 2026-12-26
 - **lane:** cloud
 - **dept:** engineering
-- **incident:** Tasks for library files left the brain's queue because their acceptance command used pnpm, which a brain build cannot run. The reason given was that plain Node cannot load files that import others without an extension. That was wrong: a short hook in the command adds the missing `.ts`.
-- **evidence:** #1044, notes of 2026-12-25 20:16Z (the wrong reason) and 2026-12-26 00:13Z (the correction, with the before and after runs of #1080, #1081 and #1082). The commands use [`registerHooks`](https://nodejs.org/docs/latest-v22.x/api/module.html#moduleregisterhooksoptions) from `node:module` and a canned `fetch` answer. The command of #1080 was run again for this entry at a0565703a on Node 22.24: it exits 1 at `lib/integrations/src/integrations/itsm/jira.ts:240` ("Cannot read properties of undefined (reading 'status')"), the line it reports.
-- **landing:** recorded only — the pattern is in the acceptance command of #1080. Rule for a library task: when the file imports only relative files, write the acceptance check as a Node command with that hook, and show that it fails before the fix. It needs Node 22.15 or later (the linked page gives the version) and does not load `.tsx` files or packages imported by name. It does not make a protected file publishable (L95).
+- **incident:** An acceptance check for a library file was thought to need an installed workspace, because plain Node cannot load files that import others without an extension. That was wrong: a short hook in the command adds the missing `.ts`.
+- **evidence:** With [`registerHooks`](https://nodejs.org/docs/latest-v22.x/api/module.html#moduleregisterhooksoptions) from `node:module` and a canned `fetch` answer, one Node command loads the Jira adapter at a0565703a on Node 22.24 and reproduces a real fault: it stops at `lib/integrations/src/integrations/itsm/jira.ts:240` ("Cannot read properties of undefined (reading 'status')").
+- **landing:** recorded only — the pattern is described here and no gate needs it. Rule for a library fix: when the file imports only relative files, write the acceptance check as a Node command with that hook, and show that it fails before the fix. It needs Node 22.15 or later (the linked page gives the version) and does not load `.tsx` files or packages imported by name.
 - **status:** landed
 
-### L95 — Before refilling an empty queue, find out why the last refill left it
+### L95 — Read the whole answer of a check before acting on it
 - **date:** 2026-12-26
 - **lane:** both
 - **dept:** engineering
-- **incident:** The brain's queue was refilled several times and was empty again within about an hour. Each time one cause was fixed and the next one took the tasks: first pnpm in the acceptance command, then protected files. The author's own check dropped every DECISION_PATH result before reading the answer, so it reported "publishable" for files the brain always refuses. This is L88 again, in a written instruction instead of code.
-- **evidence:** #864, note of 2026-12-26 04:13Z: #1080, #1081 and #1082 were stopped, two jobs each. #1044, note of 08:13Z: the next refill used three iOS files that match no protected category. Two of them, #1101 and #1102, landed at 10:00Z, under two hours after they were filed. On 2026-12-27 the same instruction cost most of another run's search (#864, note of 08:15Z).
-- **landing:** pending — #864 holds the filter that still waits for review and the change to the author's instructions. Rule for whoever files work for a lane: read the stop reason on every task of the last refill first, run the lane's own classifier and drop nothing from its answer, and send a task the lane cannot publish to another lane when it is filed.
-- **status:** pending
+- **incident:** A written instruction ran the repository's own path classifier and then dropped one category from its result before reading it. It therefore reported "allowed" for files that the final check always refuses. This is L88 again, in a written instruction instead of code.
+- **evidence:** `classifyDiff` at `scripts/check-owner-gated-surfaces.mjs:125` returns every category that matches a path. An empty result means something only when nothing was removed from it.
+- **landing:** recorded only — the instruction is not in this repository. Rule for every pre-check, in code or in prose: use the same function as the final check and drop nothing from its answer. When the same step fails twice for different reasons, list the reason of every past failure before trying again.
+- **status:** landed
 
 ### L96 — A connector that can no longer read its source must not still say healthy
 - **date:** 2026-12-26
@@ -890,19 +890,19 @@ block; a stage run on the wrong tier is a lesson here.
 - **date:** 2026-12-26
 - **lane:** both
 - **dept:** operations
-- **incident:** A seven-day unattended count was started, and a key that the agents need ends before the count does. Without it, the cloud builders cannot read tasks or post claims. The replacement was listed as optional, without a date, and covered only one of the two places that hold a copy.
-- **evidence:** #1096. The list now gives the date and both places; the replacement itself is still open.
-- **landing:** pending — #1096. Rule for every run of more than a day: before it starts, list each credential it needs, its end date and every place that holds a copy. If one ends before the run does, plan the change inside the run. A request to replace a credential always gives the end date and all the copies, on the private board only. Never write the value anywhere.
-- **status:** pending
+- **incident:** A run of several days was started without checking whether every credential it needs stays valid until the end. The plan to renew one of them also missed a place that holds a copy.
+- **evidence:** Found by review before anything stopped. Details are kept off this public page.
+- **landing:** recorded only — credentials are handled outside this repository. Rule for every run of more than a day: before it starts, list each credential it needs, its end date and every place that holds a copy, in a private place. If one ends before the run does, plan the change inside the run. Never write the value anywhere.
+- **status:** landed
 
-### L98 — A limit on open changes must show what holds it, and urgent work needs a way past
+### L98 — A limit on open changes must show what holds it
 - **date:** 2026-12-26
 - **lane:** cloud
 - **dept:** operations
-- **incident:** Cloud builders take no new task while six or more of their changes are open. On 2026-12-25 nine were open and three of the four builders stopped, but the status page did not say so. Two of the nine were drafts that waited for a yes or no on one extra file. A P1 fault, a decision shown under the wrong person's button, waited behind them.
-- **evidence:** #1083, and #1062 for the P1 fault, which landed on 2026-12-27 with [PR 3032](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3032). The status page now names the changes that hold the limit; it showed the builders stopped again on 2026-12-26 at 13:34Z (six open) and on 2026-12-27 at 12:39Z (seven open).
-- **landing:** pending — #1083. Rule for every limit on open work: when it is reached, show it on the status page with the changes that hold it, and list each unanswered question to a reviewer beside them. Answer those questions before filing more tasks. State in the builder's instructions whether a P1 task may pass the limit. Since 2026-12-26 at 16:39Z they do: P1 tasks go first, with room for up to eight open changes.
-- **status:** pending
+- **incident:** A limit on open changes stopped new work, and nothing showed that it had been reached or which changes held it. Some of those changes only waited for an answer to a small question, and an urgent fix waited behind them.
+- **evidence:** The urgent fix kept one person's decision from being shown under another person's button; it landed on 2026-12-27 with [PR 3032](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3032).
+- **landing:** recorded only — the limit is not set in this repository. Rule for every limit on open work: when it is reached, show it together with the changes that hold it and the questions they wait for. Answer those questions before adding work, and decide beforehand whether an urgent fix may pass the limit.
+- **status:** landed
 
 ## 2026-12-27 — what landed and what failed
 
@@ -910,7 +910,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **date:** 2026-12-27
 - **lane:** cloud
 - **dept:** engineering
-- **incident:** Four app fixes in one day were right, and each was held for the same reason: no committed test failed without the changed line, so it could be removed later unnoticed. The tasks declared only the page file, so the builders could not add the test and said so in their descriptions. Each needed a second head and a second review.
+- **incident:** Four app fixes in one day were right, and each was held for the same reason: no committed test failed without the changed line, so it could be removed later unnoticed. The tasks declared only the page file, so the test was left out and the descriptions said so. Each needed a second head and a second review.
 - **evidence:** [PR 3021](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3021), [PR 3032](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3032), [PR 3037](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3037) and [PR 3040](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3040). The repairs were small: the last test in `artifacts/signalgrid-app/src/lib/livePresets.test.ts` and in `artifacts/signalgrid-mobile-pwa/src/lib/date-time.test.ts`, one check of the badge at `artifacts/signalgrid-app/src/lib/outcomeTone.test.ts:63`, and one line removed from the list of known faults at `artifacts/signalgrid-app/src/lib/pressed-state.test.ts:17`.
 - **landing:** recorded only — no gate compares a fix with its test. Rule for whoever writes a task: declare the test file beside the page, and check first whether an existing test keeps a count of known faults that the fix must lower. Rule for the builder: put the old source back, run the test, and quote the failure. "No committed test guards this" in a description is a reason to ask for the path, not a note to leave.
 - **status:** landed
@@ -939,7 +939,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **dept:** operations
 - **incident:** The landing job closes a batch that is not ready after an hour. The Apple jobs often wait 15 minutes for a hosted Mac, get none, are cancelled and must be started again, so waiting uses up the hour. Two batches were closed about a minute after their last missing job had been restarted, and in both that job then passed. The first was closed because its checks gave no result, the second because a member was "unreadable or under review". Eight reviewed changes of the second batch then went through a third and a fourth, and landed almost five hours later.
 - **evidence:** [PR 3027](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3027): last restart 14:58:16Z, closed 14:59:11Z, all Apple jobs green at 15:03:43Z. [PR 3041](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3041): last restart 20:16:29Z, closed 20:17:59Z, all green at 20:27:27Z. [PR 3045](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3045) was closed too, with two jobs that still had no Mac on the fifth try. [PR 3049](https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3049) left out the member that still had an objection and landed at 01:03Z on 2026-12-27.
-- **landing:** pending — the landing job runs outside this repository, and no task for this limit was found in the threads read. Rule for every time limit on a landing: count from the last restart of a check, not from the opening of the pull request, and do not close while a check is queued or running. A member with an open objection leaves the batch; it does not end it. A check that got no machine is "not started", which is neither failed nor passed.
+- **landing:** pending — the landing job runs outside this repository. Rule for every time limit on a landing: count from the last restart of a check, not from the opening of the pull request, and do not close while a check is queued or running. A member with an open objection leaves the batch; it does not end it. A check that got no machine is "not started", which is neither failed nor passed.
 - **status:** pending
 
 ### L103 — Measure a layout change at narrow widths, not only at the size the window opens

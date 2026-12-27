@@ -32,6 +32,8 @@ function headOf(git, ref) {
   return r.ok && SHA.test(r.out) ? r.out : null;
 }
 
+const isShallow = (git) => git(["rev-parse", "--is-shallow-repository"]).out === "true";
+
 /** How `next` stands to `known`: "first", "same", "newer", "older" or "diverged". */
 function compare(git, known, next) {
   if (known === null) return "first";
@@ -56,7 +58,8 @@ function take(git, source) {
   // One ref per call: linked worktrees share refs, so a second run must not change what this one reads.
   const incoming = `refs/signalgrid/incoming-${randomUUID()}`;
   // In a shallow repository git cannot tell newer from beside, so the history is completed once.
-  const full = git(["rev-parse", "--is-shallow-repository"]).out === "true" ? ["--unshallow"] : [];
+  // This depth means all of it; unlike --unshallow it also works when another run was first.
+  const full = isShallow(git) ? ["--depth=2147483647"] : [];
   try {
     if (!git(["fetch", "--no-tags", ...full, source.url, `+${sha}:${incoming}`]).ok) return null;
     return headOf(git, incoming);
@@ -98,12 +101,14 @@ export function fetchMainline({ cwd, primary = PRIMARY, standby = STANDBY, git =
   const relation = compare(git, known, fromStandby);
   // Read again after the write: another run may have had GitHub confirm something newer meanwhile.
   const moveUnlessConfirmed = (next) => move(git, LOCAL_REF, next, local) && headOf(git, CONFIRMED_REF) === confirmed;
-  if (relation === "diverged") {
+  // The backup cannot complete a history it does not have; then the two cannot be compared.
+  const unclear = relation === "diverged" && isShallow(git);
+  if (relation === "diverged" && !unclear) {
     return { usable: false, current: false, source: standby.name, head: fromStandby, known, reason: `${standby.name} has ${fromStandby}, which does not follow the mainline here (${known}). Nothing was changed.` };
   }
-  if (relation === "older") {
+  if (relation === "older" || unclear) {
     if (!moveUnlessConfirmed(known)) return unwritten("local", known, known);
-    return { usable: true, current: false, source: "local", head: known, known, reason: `${primary.name} did not answer and the copy on ${standby.name} is older (${fromStandby}). Kept the newer mainline already here.` };
+    return { usable: true, current: false, source: "local", head: known, known, reason: `${primary.name} did not answer and the copy on ${standby.name} (${fromStandby}) ${unclear ? "cannot be compared in this shallow repository. Kept the mainline" : "is older. Kept the newer mainline"} already here.` };
   }
   if (!moveUnlessConfirmed(fromStandby)) return unwritten(standby.name, fromStandby, known);
   return { usable: true, current: false, source: standby.name, head: fromStandby, known, reason: `${primary.name} did not answer. This is the copy on ${standby.name}; it may differ from ${primary.name} until ${primary.name} answers.` };

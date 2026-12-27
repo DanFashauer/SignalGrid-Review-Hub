@@ -177,6 +177,25 @@ test("a repository that became shallow still follows the primary and keeps what 
   assert.deepEqual([fetchMainline(o).source, local()], ["local", c], "an older backup in an outage");
 }));
 
+test("in an outage a shallow repository keeps its mainline when the backup cannot be compared", () => world(({ commit, put, stop, local, o }) => {
+  const a = commit("a"); commit("between"); const b = commit("b");
+  put(o.standby, a); put(o.primary, b); fetchMainline(o);
+  git(o.cwd, ["fetch", "-q", "--depth=1", `file://${o.primary.url}`, o.primary.ref]); stop(o.primary);
+  const r = fetchMainline(o);
+  assert.deepEqual([r.usable, r.current, r.source, r.head, local()], [true, false, "local", b, b]);
+  assert.match(r.reason, /cannot be compared/);
+}));
+
+test("another run that completes the history first does not make the primary look down", () => world(({ commit, put, o }) => {
+  put(o.primary, commit("a")); const b = commit("b"); put(o.primary, b);
+  git(o.cwd, ["fetch", "-q", "--depth=1", `file://${o.primary.url}`, o.primary.ref]);
+  const first = (args) => {
+    if (args[0] === "fetch") git(o.cwd, ["fetch", "-q", "--unshallow", `file://${o.primary.url}`, o.primary.ref]);
+    return runGit(o.cwd, args);
+  };
+  assert.equal(fetchMainline({ ...o, git: first }).current, true);
+}));
+
 test("a branch that disappears between the look and the fetch is not replaced by a tag with its name", () => world(({ author, commit, put, o }) => {
   const a = commit("a"); const t = commit("tag"); put(o.primary, a);
   git(author, ["push", "-q", o.primary.url, `${t}:refs/tags/${o.primary.ref}`]);

@@ -63,7 +63,7 @@ and everything falls back to fixtures:
 | --- | --- |
 | Deployment tier | `SIGNALGRID_TIER` in `beta` or `prod` (dev/alpha can never make a live vendor call) |
 | Explicit switch | `SIGNALGRID_LIVE_INTEGRATIONS=true` |
-| Credential | `GRAPH_ACCESS_TOKEN` — a read-only token (`DeviceManagementManagedDevices.Read.All` scope class); never committed, never stored in this repository |
+| Credential | `GRAPH_ACCESS_TOKEN` — a read-only token with exactly three scopes: `User.Read.All`, `DeviceManagementManagedDevices.Read.All` and `IdentityRiskyUser.Read.All` (source: [Scopes to grant](connectors/MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md#scopes-to-grant)); never committed, never stored in this repository |
 
 To route the management-health grading through Graph as well, set
 `DEVICE_MANAGEMENT_HEALTH_TRANSPORT=graph` (its default is a generic bridge —

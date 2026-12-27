@@ -6,10 +6,10 @@ from subprocess import CompletedProcess, TimeoutExpired
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_tick as rt
-import tempfile
+import tempfile, pathlib
 FIXTURE_STATE = Path(tempfile.mkdtemp())
 rt.LEDGER = FIXTURE_STATE / 'ledger.json'
-rt.DB = (FIXTURE_STATE / 'absent-autonomy.sqlite3').as_uri() + '?mode=ro&immutable=1'
+rt.DB = (FIXTURE_STATE / 'absent-autonomy.sqlite3').as_uri() + '?' + rt.DB.split('?', 1)[1]
 
 ISSUE = """## Requested change
 

@@ -14,7 +14,7 @@ export function OutcomeBadge({ outcome }: { outcome: string }) {
     case "deny":
       return <Badge variant="outline" className="bg-status-deny border-transparent font-mono uppercase">Deny</Badge>;
     default:
-      return <Badge variant="outline" className="font-mono uppercase">{outcome}</Badge>;
+      return <Badge variant="outline" className="bg-status-deny border-transparent font-mono uppercase">Unknown: {outcome}</Badge>;
   }
 }
 

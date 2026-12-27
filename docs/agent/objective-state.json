@@ -331,13 +331,13 @@
       "since": "2026-09-24T14:47:57.548Z"
     }
   ],
-  "queue": [],
-  "deferred": [
+  "queue": [
     {
       "criterionId": "evidence-fresh",
       "op": "evidence",
-      "lastPassedAt": "2026-12-25T18:30:54.632Z",
-      "nextRequestAt": "2026-12-26T18:30:54.632Z"
+      "clears": "artifacts/live-evidence/mac-run.json",
+      "id": "objective-loop-evidence-fresh-2026-12-27",
+      "queuedAs": "origin/mac/tick-20261226T182913Z (objective-loop-evidence-fresh-2026-12-26.json)"
     }
   ],
   "probeErrors": [],
@@ -351,8 +351,8 @@
     "partialRows": 5
   },
   "staleAfterHours": 3,
-  "derivedAt": "2026-12-25T20:17:20.129Z",
-  "derivedAtCommit": "726d2de62d5f860497a06040e0457636248257fc",
+  "derivedAt": "2026-12-27T00:02:11.481Z",
+  "derivedAtCommit": "351a66be71a6950320f6ea4f80fcbcd14892f1a2",
   "workingTreeCleanAtEntry": true,
-  "decisionAddress": "bb0a8326938933810756bb3a35c4827101c985877e50183d2958f340fbc234c0"
+  "decisionAddress": "cc3006a5370a7391740ea36cd266beb34027d2c927fb826c17804bba8aad622a"
 }

@@ -72,10 +72,15 @@ status column before reading it as product: only the decisions marked
 ## What we will never do during the pilot
 
 No writes to any of your systems. No device enforcement (that is your MDM's
-job, and stays so). No clinical, financial, or personal record access —
-verdicts are computed from device evidence, not business data. No claim in
-any report that the public gates can't back. You can end the pilot with one
-email. What we hold is fixture-backed demo data plus the decision records the pilot
+job, and stays so). No clinical, financial or HR record access. With Microsoft
+as the source, SignalGrid does read data about people: your managed devices
+(each device's whole record, including its user), your directory's users (ID,
+sign-in name, and whether the account is enabled), and the users Microsoft has
+flagged as risky (ID, risk level and risk state). Those lists cover your whole
+tenant, not only the devices in the pilot. Verdicts are computed from device
+evidence and whether the person's account is enabled, not from business data.
+No claim in any report that the public gates can't back. You can end the pilot
+with one email. What we hold is fixture-backed demo data plus the decision records the pilot
 generated; we export those to you on request. A deletion path for persisted records is
 not yet built — stated here rather than promised (`docs/DATA_RETENTION_AND_PERSONAL_DATA.md`).
 

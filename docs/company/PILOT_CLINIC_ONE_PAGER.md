@@ -31,8 +31,13 @@ current.
 
 **Does it enforce anything on the device?** No. That stays your MDM's job.
 
-**Does it read patient records?** No. No clinical, financial or personal record access: verdicts are computed from
-device evidence.
+**Does it read patient records?** No. It does not read clinical, financial or HR records either. The answer is computed
+from device evidence and whether the person's account is enabled.
+
+**Does it read data about our staff?** Yes, with Microsoft as the source. It reads your managed devices (each device's
+whole record, including its user), your directory's users (ID, sign-in name, and whether the account is enabled), and
+the users Microsoft has flagged as risky (ID, risk level and risk state). Those lists cover your whole tenant, not only
+the devices in the pilot.
 
 **What access do you need?** A read-only service account on your device-management source.
 
@@ -73,7 +78,9 @@ When a shared tablet last opened a chart, could you say how old its "compliant" 
 | The line under "What it is" | [`POSITIONING.md`](../POSITIONING.md), DR-070 |
 | A "compliant" record 40 hours old gets step_up; a record is current for 24 hours | [`PILOT_DEMO_RUN_SHEET.md`](PILOT_DEMO_RUN_SHEET.md), step 3 and "Claim trace"; `lib/signalgrid-core/src/util.ts`, `FRESH_WINDOW_HOURS`; `lib/signalgrid-core/src/policy.ts`, rule `posture-stale` |
 | Shadow mode, size, length, time, price, how to stop | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What you get", "What it costs you" and "What we will never do during the pilot" |
-| No writes, no enforcement, no record access, read-only account | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What we will never do during the pilot" and "What it costs you" |
+| No writes, no enforcement, no clinical, financial or HR record access, read-only account | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What we will never do during the pilot" and "What it costs you" |
+| With Microsoft as the source: managed devices, directory users and risky users are read, for the whole tenant | `lib/integrations/src/integrations/graph/posture-connector.ts`, `listManagedDevices`, `listUsers` and `listRiskyUsers`: none of the three requests has a filter, and the device request does not limit the fields |
+| The answer uses device evidence and whether the account is enabled | `lib/signalgrid-core/src/policy.ts`, field `identityEnabled` |
 | Person, device, workflow, time, answer and reasons in the record; account state in the saved evidence | `lib/signalgrid-core/src/types.ts`, `Decision` (`identityId`, `deviceId`, `workflowId`, `createdAt`) and `DecisionEvidence` (`identityEnabled`) |
 | References are personal data; extra text is stored; deletion | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), the 2026-09-18 section and "Per-store inventory" |
 | Fleet and Intune wording | [`POSITIONING.md`](../POSITIONING.md) § 2 |

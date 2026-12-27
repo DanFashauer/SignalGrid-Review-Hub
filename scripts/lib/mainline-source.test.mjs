@@ -1,34 +1,35 @@
 // Real git repositories in a temporary folder stand in for GitHub and GitLab.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkCopies, copyToStandby, fetchMainline, LOCAL_REF, PRIMARY, STANDBY } from "./mainline-source.mjs";
 import { main } from "../mainline-source.mjs";
+import { scratchGit, scratchGitOk as git, scrubProcessGitEnv } from "./scratch-git.mjs";
+
+scrubProcessGitEnv();
 
 function world(fn) {
   const dir = mkdtempSync(join(tmpdir(), "sg-mainline-"));
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.test", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.test" };
-  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   try {
-    for (const name of ["author", "here"]) { mkdirSync(join(dir, name)); git(join(dir, name), "init", "-q"); }
+    for (const name of ["author", "here"]) { mkdirSync(join(dir, name)); git(join(dir, name), ["init", "-q"]); }
     for (const name of ["hub", "lab"]) {
-      git(dir, "init", "-q", "--bare", name);
-      git(join(dir, name), "config", "receive.advertisePushOptions", "true");
+      git(dir, ["init", "-q", "--bare", name]);
+      git(join(dir, name), ["config", "receive.advertisePushOptions", "true"]);
     }
     const primary = { ...PRIMARY, url: join(dir, "hub") };
     const standby = { ...STANDBY, url: join(dir, "lab") };
     const author = join(dir, "author");
-    const commit = (text) => { git(author, "commit", "-q", "--allow-empty", "-m", text); return git(author, "rev-parse", "HEAD"); };
-    const put = (source, sha) => git(author, "push", "-q", "-f", source.url, `${sha}:${source.ref}`);
+    const commit = (text) => { git(author, ["commit", "-q", "--allow-empty", "-m", text]); return git(author, ["rev-parse", "HEAD"]); };
+    const put = (source, sha) => git(author, ["push", "-q", "-f", source.url, `${sha}:${source.ref}`]);
     const stop = (source) => renameSync(source.url, `${source.url}.gone`);
     const start = (source) => renameSync(`${source.url}.gone`, source.url);
     const cwd = join(dir, "here");
-    const local = () => spawnSync("git", ["rev-parse", "--verify", "--quiet", LOCAL_REF], { cwd, encoding: "utf8" }).stdout.trim();
-    fn({ dir, author, git, commit, put, stop, start, local, o: { cwd, primary, standby } });
+    const local = () => scratchGit(cwd, ["rev-parse", "--verify", "--quiet", LOCAL_REF]).stdout.trim();
+    fn({ dir, author, commit, put, stop, start, local, o: { cwd, primary, standby } });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -55,9 +56,9 @@ test("an older standby never replaces the newer mainline already here", () => wo
   assert.deepEqual([r.usable, r.current, r.source, r.head, local()], [true, false, "local", b, b]);
 }));
 
-test("a mainline that does not follow the confirmed one is refused, from either side", () => world(({ author, git, commit, put, stop, local, o }) => {
+test("a mainline that does not follow the confirmed one is refused, from either side", () => world(({ author, commit, put, stop, local, o }) => {
   const a = commit("a"); const b = commit("b");
-  git(author, "checkout", "-q", "-b", "other", a);
+  git(author, ["checkout", "-q", "-b", "other", a]);
   const side = commit("side");
   put(o.primary, b); fetchMainline(o);
   for (const head of [side, a]) {
@@ -87,14 +88,14 @@ test("check tells equal, different and unreadable apart", () => world(({ commit,
   for (const side of [o.primary, o.standby]) { stop(side); assert.equal(checkCopies(o).state, "unknown"); start(side); }
 }));
 
-test("copy brings the standby up, and never overwrites commits only the standby has", () => world(({ author, git, commit, put, o }) => {
+test("copy brings the standby up, and never overwrites commits only the standby has", () => world(({ author, commit, put, o }) => {
   const a = commit("a"); const b = commit("b");
   put(o.primary, a);
   assert.equal(copyToStandby(o).copied, true, "a first copy");
   put(o.primary, b);
   assert.equal(copyToStandby(o).copied, true);
   assert.equal(checkCopies(o).standby, b);
-  git(author, "checkout", "-q", "-b", "own", a);
+  git(author, ["checkout", "-q", "-b", "own", a]);
   const own = commit("only on the standby");
   put(o.standby, own);
   assert.equal(copyToStandby(o).copied, false);

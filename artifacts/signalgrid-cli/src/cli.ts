@@ -294,6 +294,10 @@ const KNOWN_FIELDS: Record<string, unknown[]> = {
 };
 const MUST_BE_KNOWN = ["identityEnabled", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported"];
 
+// These two routes decide without saving to the database, so with one their decisions are in neither
+// the list nor `total`. No answer shows whether a database is in use, so every result says it.
+const NOT_LISTED_WITH_A_DATABASE = ["POST /v1/app-workflows/evaluate", "POST /v1/app-workflows/complete-step-up"];
+
 /** `escapes`: recorded `allow` decisions that rest on evidence nobody proved. Judges the raw fields only. */
 async function escapes(cfg: Config): Promise<ReadOutput> {
   const tenant = await confirmTenant(cfg);
@@ -304,7 +308,8 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
   // Without a database `total` is only the length of the list, so it cannot show that the API's cap
   // dropped older decisions. Asked after the list, so a drop between the two reads still counts.
   // `capped` describes the API's memory only. With a database the list may still be complete, and no
-  // answer says which one it came from, so this can be a false alarm but never a false all-clear.
+  // answer says which one it came from, so this can be a false alarm. It does not make the list
+  // complete either: see NOT_LISTED_WITH_A_DATABASE.
   const { metrics } = await call(cfg, "/v1/metrics");
   const window = isObj(metrics) ? metrics["window"] : undefined;
   const olderDropped = isObj(window) ? window["capped"] : undefined;
@@ -360,7 +365,7 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
     json: {
       ok: passed, command: "escapes", tenant, partial, olderDropped, read: rows.length, total, allow: allows,
       nothingToCheck: allows === 0, escapes: found, allowedWithoutAnswer: unanswered,
-      first: times[0] ?? null, last: times.at(-1) ?? null,
+      first: times[0] ?? null, last: times.at(-1) ?? null, mayNotCoverWithDatabase: NOT_LISTED_WITH_A_DATABASE,
     },
     human: [
       ...headline,
@@ -369,6 +374,8 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
       `allowed without an answer      local authority ${unanswered.localAuthority} · management health ${unanswered.managementHealth}`,
       `decisions read                 ${rows.length} of ${total}${olderDropped ? " still held" : ""} · allow ${allows}`,
       `recorded                       ${times.length ? `${times[0]} to ${times.at(-1)}` : "none"}`,
+      "may not be covered             if this API runs with a database, decisions made through:",
+      ...NOT_LISTED_WITH_A_DATABASE.map((route) => `  ${route}`),
     ].join("\n"),
   };
 }

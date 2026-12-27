@@ -232,6 +232,21 @@ test("escapes: a history the API has shortened is partial, though total matches 
   assert.match(r.human, /decisions read\s+1 of 1 still held/);
 });
 
+test("escapes: every result, a clean one too, names the decisions a database-backed list may not hold", async () => {
+  const routes = ["POST /v1/app-workflows/evaluate", "POST /v1/app-workflows/complete-step-up"];
+  for (const [exit, recorded, options] of [
+    [EXIT.ok, [{}], {}],
+    [EXIT.refused, [{ facts: { deviceManaged: "unknown" } }], {}],
+    [EXIT.refused, [{}], { total: 5 }],
+    [EXIT.refused, [{ outcome: "deny" }], {}],
+  ] as const) {
+    const r = await escapesOf([...recorded], options);
+    assert.equal(r.exit, exit, r.human);
+    assert.deepEqual(r.json.mayNotCoverWithDatabase, routes);
+    assert.ok(r.human.trimEnd().endsWith(`may not be covered             if this API runs with a database, decisions made through:\n  ${routes.join("\n  ")}`), r.human);
+  }
+});
+
 test("escapes: with no allow decision there is no pass", async () => {
   const r = await escapesOf([{ outcome: "deny" }]);
   assert.equal(r.exit, EXIT.refused);

@@ -12,22 +12,40 @@ details, so keep it out of this repository, which is public.
 ### 1. Is evidence still arriving?
 
 First save the answer to `GET /v1/context`. `assurance.signalSource` must say `live`. If it says `fixtures`, the
-decisions used sample data. Then read `GET /v1/connectors`.
+decisions used sample data. Then read `GET /v1/connectors`, and open the server log.
+
+**Count a read only if the server log shows it.** The two lines that show one are `estate core: posture read at boot`
+(the read at start) and `estate core: posture refreshed` (each later read).
 
 | Check | Write down |
 | --- | --- |
 | How often the source should be read (`SIGNALGRID_ESTATE_REFRESH_SECONDS`) | `________` |
 | `timestamp` in the answer (the current time) | `________` |
-| `lastSyncAt` of the pilot's source | `________` |
-| Time between the two | `________` |
+| Time of the newest of those two log lines (the last real read) | `________` |
+| Time between the last real read and the current time | `________` |
+| `lastSyncAt` of the pilot's source, to compare | `________` |
 
-If that time is clearly longer than the reading interval, collection has stopped. If no interval is set, the source
+If the time since the last real read is clearly longer than the reading interval, collection has stopped. If no interval is set, the source
 is read once, when the server starts, and never again.
 
-**Do not rely on `status`.** When a read fails, for example because the access token has expired, no new sync run is
-recorded and `status` keeps its last value, so it can still say `healthy`. The opposite also happens: a read that
-brought back no records moves `lastSyncAt` and sets `status` to `degraded`. The source passes only if the time is
-recent **and** `status` is `healthy`.
+**Do not rely on `lastSyncAt` alone.** A manual sync (`POST /v1/connectors/{id}/sync`, or the sync button on the
+console's connector page) does not read the source. It applies the records the server already holds again. It still
+moves `lastSyncAt`, can leave `status` at `healthy`, and adds a sync run. If `lastSyncAt` is more than a few seconds
+later than the last real read, a manual sync is the likely cause. Do not use the button during the pilot.
+
+**Do not rely on `status` either.** When a read fails, for example because the access token has expired, no new sync
+run is recorded and `status` keeps its last value, so it can still say `healthy`. A read that did finish can
+set `status` to `degraded` for one of two reasons, and each needs its own repair:
+
+- **It brought back no records.** Check the source and the access it gives.
+- **It skipped at least one record,** because the server does not know that device or user. A device enrolled after
+  the server started is one example. Restarting the server reads the list again, but without a database a restart
+  also loses the decisions, so save them first.
+
+The source passes only if the last real read is recent **and** `status` is `healthy`. A `posture refreshed` line has
+its own `status`, which must also be `success`. A `posture read at boot` line has a count, `subjects`, which must be
+above 0: a first read that finds no devices still says `healthy`. If the log is missing, or does not show these lines,
+the source does not pass.
 
 ### 2. Is the record complete so far?
 
@@ -46,13 +64,13 @@ by hand, and questions 2 and 6 are not available.
 
 ### 4. If collection stopped, from when to when?
 
-| From (last good sync run or `lastSyncAt`) | To (first good sync run after it, or "still stopped") | Cause, if known |
+| From (last real read in the server log) | To (first real read after it, or "still stopped") | Cause, if known |
 | --- | --- | --- |
 | `________` | `________` | `________` |
 
-`GET /v1/connectors/{id}/sync-runs` lists the reads that finished. It is held in memory, so a restart clears it; the
-server log also names each failed read. Repair the source before the meeting if you can. **The final report must show
-this gap.**
+Take both times from the server log, which also names each failed read. Do not take them from
+`GET /v1/connectors/{id}/sync-runs`: that list also holds manual syncs, which read nothing, and a restart clears it.
+Repair the source before the meeting if you can. **The final report must show this gap.**
 
 ### 5. Open point: success measure zero
 
@@ -123,13 +141,18 @@ Date: `________` Attendees: `________`
 | A1 | A failed read is logged, and no sync run is recorded | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), the `catch` in the refresh loop |
 | A1 | A refused request to Microsoft, such as one with an expired token, makes the read fail | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `getAllPages` throws when the answer is not a success |
 | A1 | `status` keeps its last value when a source stops answering | [`METRIC_STANDARDS.md`](../METRIC_STANDARDS.md), "What the series hold, and not an outage detector" |
-| A1 | A read with no records moves `lastSyncAt` and sets `degraded` | [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `confirmedNothing` and the `putConnector` call after it |
+| A1 | A finished read is logged, at the start and on each later pass, and the later line gives its status | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), "posture read at boot" and "posture refreshed" |
+| A1 | A manual sync applies the held records again without reading the source, and moves `lastSyncAt` | [`engine.ts`](../../lib/signalgrid-core/src/engine.ts), `syncConnector`; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), the `putConnector` call |
+| A1 | The console has a button for a manual sync | [`ConnectorSetup.tsx`](../../artifacts/signalgrid-app/src/pages/ConnectorSetup.tsx), `runSync` |
+| A1 | A later read with no records, or any read with a skipped record, sets `degraded` | [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `const clean` |
+| A1 | A first read with no records still sets `healthy`; the start line gives the count | [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `confirmedNothing` needs an earlier run; [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `subjects` |
+| A1 | A device the source starts reporting after the start is skipped | [`DEPLOYMENT.md`](../DEPLOYMENT.md), row `SIGNALGRID_ESTATE_REFRESH_SECONDS` |
 | A2 | `capped` means the memory has dropped older decisions | [`v1-openapi.yaml`](../../lib/api-spec/v1-openapi.yaml), `/v1/metrics`; [`store.ts`](../../lib/signalgrid-core/src/store.ts), `maxDecisionsPerTenant` |
 | A2 | With a database, the list holds the newest 100 and `total` counts every stored decision | [`decision-store.ts`](../../lib/persistence/src/decision-store.ts), `listDecisions` and `countDecisions` |
 | A2 | Without a database, a restart loses the decisions | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), the note on the in-memory core's decisions |
 | A2 | The two app-workflow routes decide without saving to the database | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts): `saveDecision` is called in the evaluate, authorize and session-start routes only |
 | A3 | Which questions can be answered today | [`PILOT_RESULTS_REPORT_TEMPLATE.md`](PILOT_RESULTS_REPORT_TEMPLATE.md) § 3 |
-| A4 | Sync runs are listed by a route and held in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `/v1/connectors/:id/sync-runs`; [`store.ts`](../../lib/signalgrid-core/src/store.ts), `syncRuns` |
+| A4 | Sync runs, manual ones included, are listed by a route and held in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `/v1/connectors/:id/sync-runs`; [`store.ts`](../../lib/signalgrid-core/src/store.ts), `syncRuns` |
 | A5 | The pilot page sets the target for escapes at zero | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "Success measure zero" |
 | A5 | The served metrics have no count of escapes | [`metrics.ts`](../../lib/signalgrid-core/src/metrics.ts) |
 | B1 | One workflow, one read-only source, shadow mode, nothing blocked | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What you get" and "How organizations run it" |

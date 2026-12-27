@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkCopies, copyToStandby, fetchMainline, LOCAL_REF, PRIMARY, runGit, STANDBY } from "./mainline-source.mjs";
+import { checkCopies, CONFIRMED_REF, copyToStandby, fetchMainline, LOCAL_REF, PRIMARY, runGit, STANDBY } from "./mainline-source.mjs";
 import { main } from "../mainline-source.mjs";
 import { scratchGit, scratchGitOk as git, scrubProcessGitEnv } from "./scratch-git.mjs";
 
@@ -28,7 +28,7 @@ function world(fn) {
     const stop = (source) => renameSync(source.url, `${source.url}.gone`);
     const start = (source) => renameSync(`${source.url}.gone`, source.url);
     const cwd = join(dir, "here");
-    const local = () => scratchGit(cwd, ["rev-parse", "--verify", "--quiet", LOCAL_REF]).stdout.trim();
+    const local = () => scratchGit(cwd, ["rev-parse", "--verify", LOCAL_REF]).stdout.trim();
     fn({ dir, author, commit, put, stop, start, local, o: { cwd, primary, standby } });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -71,7 +71,38 @@ test("a second run in between does not change what the first one reports", () =>
   const r = fetchMainline({ ...o, git });
   assert.deepEqual([other.source, other.head], ["GitLab", a]);
   assert.deepEqual([r.usable, r.current, r.source, r.head, local()], [true, true, "GitHub", b, b]);
-  assert.equal(scratchGit(o.cwd, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), LOCAL_REF);
+  assert.equal(scratchGit(o.cwd, ["for-each-ref", "--format=%(refname)"]).stdout.trim(), `${LOCAL_REF}\n${CONFIRMED_REF}`);
+}));
+
+test("a commit only the standby had never blocks the primary when it answers again", () => world(({ author, commit, put, stop, start, local, o }) => {
+  const a = commit("a"); const extra = commit("only on the standby");
+  put(o.primary, a); fetchMainline(o); put(o.standby, extra); stop(o.primary);
+  const down = fetchMainline(o);
+  assert.deepEqual([down.usable, down.current, down.source, local()], [true, false, "GitLab", extra]);
+  start(o.primary);
+  const back = fetchMainline(o);
+  assert.deepEqual([back.usable, back.current, back.source, back.head, local()], [true, true, "GitHub", a, a]);
+  assert.match(back.reason, new RegExp(`The backup had given ${extra}`));
+  stop(o.primary); fetchMainline(o); start(o.primary);
+  git(author, ["checkout", "-q", "-b", "next", a]); const c = commit("c"); put(o.primary, c);
+  assert.deepEqual([fetchMainline(o).current, local()], [true, c], "a primary that went on beside the extra commit");
+}));
+
+test("a ref that another run moved in between is not overwritten", () => world(({ commit, put, local, o }) => {
+  const a = commit("a"); const b = commit("b"); const c = commit("c");
+  put(o.primary, a); fetchMainline(o); put(o.primary, b);
+  const git = (args) => {
+    if (args[0] === "update-ref" && args[1] === CONFIRMED_REF) { put(o.primary, c); fetchMainline(o); }
+    return runGit(o.cwd, args);
+  };
+  assert.equal(fetchMainline({ ...o, git }).usable, false);
+  assert.equal(local(), c);
+}));
+
+test("copy trusts what the standby shows afterwards, not the push alone", () => world(({ commit, put, o }) => {
+  put(o.primary, commit("a"));
+  const git = (args) => args[0] === "push" ? { ok: true, status: 0, out: "" } : runGit(o.cwd, args);
+  assert.equal(copyToStandby({ ...o, git }).copied, false);
 }));
 
 test("a mainline that does not follow the confirmed one is refused, from either side", () => world(({ author, commit, put, stop, local, o }) => {

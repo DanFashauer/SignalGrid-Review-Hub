@@ -100,8 +100,8 @@ fetches the rest:
 - `node scripts/mainline-source.mjs fetch` puts mainline into
   `refs/signalgrid/mainline`. It asks GitHub first and takes the copy on GitLab
   if GitHub fails for any reason. It says `CURRENT` only when GitHub confirmed
-  the commit, and `BACKUP` otherwise. It never replaces a newer mainline with an
-  older one.
+  the commit, and `BACKUP` otherwise. An older backup never replaces a newer
+  mainline. When GitHub answers again, its mainline replaces the backup's.
 - `node scripts/mainline-source.mjs check` says whether the two copies are equal.
 - `node scripts/mainline-source.mjs copy` brings the copy up to GitHub. It never
   forces, and it copies nothing unless GitHub confirmed mainline.

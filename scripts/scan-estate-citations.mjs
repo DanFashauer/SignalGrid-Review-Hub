@@ -20,16 +20,19 @@
 // identical in a summary and mean completely different things.
 //
 // Look at the declared path, its canonical folder spelling, and the folder beside the
-// primary Git worktree, in that order. A match must be a checkout root with the exact
-// github.com owner/name origin, and the first match is scanned: a second clone must not
+// primary Git worktree, in that order. A verified match is a checkout root with the exact
+// github.com owner/name origin, and the first verified match is scanned: a second clone must not
 // stop a readable one from being checked. The estate stays declared, with no directory walk
 // or clone.
 //
 // The checkout this script runs in is the exception: it is scanned whatever its origin is.
 // It is the tree in front of the caller, not a folder that might be somebody else's, and a
 // clone from GitLab or a sandbox proxy that skipped itself would exit 0 on a broken citation.
-// Every OTHER checkout, a declared path included, still needs a github.com origin: a proxy or
-// GitLab address does not prove which GitHub repository the folder holds, so it is NOT SCANNED.
+// Other checkouts prefer github.com identity: a proxy or GitLab address does not prove
+// which GitHub repository the folder holds. If no verified
+// GitHub copy exists, a declared checkout root can still be scanned with a matching GitLab
+// or loopback sandbox-proxy origin, or no origin. Sibling folders require GitHub identity;
+// a declared origin naming another owner or repository is still refused.
 import { existsSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, resolve } from "node:path";
@@ -82,7 +85,7 @@ export const ESTATE = [
   },
 ];
 
-// Every checkout must be this owner's: a same-named clone of someone else's repository is
+// An origin naming another owner is refused: a same-named clone of someone else's repository is
 // not the repository being counted. Declared, like the estate (the same owner as the
 // SELF_KEY in check-cited-paths.mjs); an owner change fails closed — every sibling reads
 // NOT SCANNED until this is updated.
@@ -96,7 +99,8 @@ function gitRead(dir, args) {
 
 // The raw `origin` URL, or undefined when there is no origin / git cannot read the
 // directory. Raw on purpose: `locate` parses it with repoKeyFromRemote, so the self-test
-// feeds it URL strings and exercises the real parser. Undefined fails closed in `locate`.
+// feeds it URL strings and exercises the real parser. No origin is accepted only at the
+// declared checkout root, after looking for a verified GitHub copy.
 function gitOriginUrl(dir) {
   try {
     return gitRead(dir, ["remote", "get-url", "--all", "origin"]);
@@ -138,11 +142,18 @@ export function locate(entry, { exists = existsSync, originUrl = gitOriginUrl, o
   const want = `${owner}/${expected}`;
   const candidates = [...new Set([entry.path, resolve(dirname(entry.path), expected), resolve(siblingRoot, "..", expected)])];
   const rejected = [];
+  let declaredFallback;
   for (const path of candidates.filter(exists)) {
     const rawOrigin = originUrl(path)?.trim();
     const got = rawOrigin && !/[\r\n]/.test(rawOrigin) ? repoKeyFromRemote(rawOrigin) : undefined;
     const onGitHub = got?.hasOwner && got.host === "github.com" && got.depth === 2;
-    if (!onGitHub || got.key.toLowerCase() !== want.toLowerCase()) {
+    const matches = got?.hasOwner && got.key.toLowerCase() === want.toLowerCase();
+    const verified = onGitHub && matches;
+    const sandboxProxy = matches && ["127.0.0.1", "localhost"].includes(got.host) &&
+      got.depth === 3 && /^https?:\/\/[^/]+\/git\//i.test(rawOrigin);
+    const fallbackOrigin = matches && ((got.host === "gitlab.com" && got.depth === 2) || sandboxProxy);
+    const fallback = path === entry.path && (!rawOrigin || fallbackOrigin);
+    if (!verified && !fallback) {
       const safeName = got && /^[\w.-]+(?:\/[\w.-]+)?$/.test(got.key) ? got.key : "an unverified remote";
       const named = !rawOrigin ? "nothing" : got && !got.hasOwner ? `${safeName} (no owner)` : safeName;
       rejected.push(`${path}: origin names ${named}, not github.com/${want}`);
@@ -152,9 +163,10 @@ export function locate(entry, { exists = existsSync, originUrl = gitOriginUrl, o
       rejected.push(`${path}: not the top of a git checkout (a subfolder inherits its parent's origin)`);
       continue;
     }
-    return { path };
+    if (verified) return { path };
+    declaredFallback = { path };
   }
-  return { reason: rejected.join("; ") || `no checkout at ${candidates.join(" or ")}` };
+  return declaredFallback ?? { reason: rejected.join("; ") || `no checkout at ${candidates.join(" or ")}` };
 }
 
 // `upstreamFork` WAS DECLARED AND READ NOWHERE. The fleet entry carries
@@ -237,8 +249,15 @@ function selfTest() {
   // The origins this repository is really cloned from besides github.com, and no origin at all.
   const otherOrigins = ["https://gitlab.com/acme/signalgrid-review-hub.git", "http://local_proxy@127.0.0.1:41234/git/acme/SignalGrid-Review-Hub", undefined];
   const selfSkipped = otherOrigins.filter((u) => locate(ESTATE[0], opts(() => true, url(u))).path !== SELF_ROOT);
-  const declaredElsewhere = ["https://gitlab.com/acme/Demo", "http://local_proxy@127.0.0.1:41234/git/acme/Demo"]
+  const declaredElsewhere = ["https://gitlab.com/acme/Demo", "git@gitlab.com:acme/Demo.git", "http://local_proxy@127.0.0.1:41234/git/acme/Demo", undefined]
     .map((u) => locate(entry, opts(only(entry.path), url(u))));
+  const fallbackWithSibling = locate(entry, { ...both, originUrl: (p) =>
+    p === entry.path ? "https://gitlab.com/acme/Demo" : "https://github.com/acme/Demo" });
+  const fallbackImpostors = ["https://gitlab.com/someone-else/Demo", "http://127.0.0.1:41234/git/someone-else/Demo",
+    "https://gitlab.com/acme/Other", "https://elsewhere.invalid/acme/Demo",
+    "http://127.0.0.1:41234/other/acme/Demo", "ssh://localhost/git/acme/Demo"];
+  const wrongFallbacks = fallbackImpostors.filter((u) => locate(entry, opts(only(entry.path), url(u))).path);
+  const nestedFallback = locate(entry, { ...opts(only(entry.path), url(undefined)), isRoot: () => false });
   // Origins that must NEVER prove identity. Each is a way an origin can SPELL acme/Demo while
   // naming something else: git resolves a bare `acme/Demo` as a local directory (so the relative
   // forms are paths, not hosted names), an owner that merely ENDS in ours is another owner, and
@@ -302,9 +321,12 @@ function selfTest() {
       selfSkipped.length === 0,
     ],
     [
-      "…but another checkout at its declared path with a GitLab or proxy origin is NOT SCANNED, with the reason named",
-      declaredElsewhere.every((l) => !l.path && /not github\.com\/acme\/Demo/.test(l.reason)),
+      "a declared checkout with a matching GitLab or sandbox proxy origin, or no origin, is scanned when no verified GitHub copy exists",
+      declaredElsewhere.every((l) => l.path === entry.path && !l.reason),
     ],
+    ["a verified GitHub sibling takes precedence over a declared GitLab fallback", fallbackWithSibling.path === sib],
+    ["declared fallback still refuses another owner, another repository or an unrelated host", wrongFallbacks.length === 0],
+    ["declared fallback still requires a checkout root", !nestedFallback.path && /not the top/.test(nestedFallback.reason)],
     ["two verified clones → the declared one is scanned, so its broken citation still fails the scan", twoClones.path === entry.path && !twoClones.reason],
     ["a declared path that cannot prove itself does not hide a verified sibling", declaredUnproven.path === sib],
     ["multiple origin URLs give NOT SCANNED", !conflictingOrigins.path],

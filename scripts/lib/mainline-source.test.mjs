@@ -1,0 +1,134 @@
+// Real git repositories in a temporary folder stand in for GitHub and GitLab.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkCopies, copyToStandby, fetchMainline, LOCAL_REF, PRIMARY, STANDBY } from "./mainline-source.mjs";
+import { main } from "../mainline-source.mjs";
+
+function world(fn) {
+  const dir = mkdtempSync(join(tmpdir(), "sg-mainline-"));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.test", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.test" };
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  try {
+    for (const name of ["author", "here"]) { mkdirSync(join(dir, name)); git(join(dir, name), "init", "-q"); }
+    for (const name of ["hub", "lab"]) {
+      git(dir, "init", "-q", "--bare", name);
+      git(join(dir, name), "config", "receive.advertisePushOptions", "true");
+    }
+    const primary = { ...PRIMARY, url: join(dir, "hub") };
+    const standby = { ...STANDBY, url: join(dir, "lab") };
+    const author = join(dir, "author");
+    const commit = (text) => { git(author, "commit", "-q", "--allow-empty", "-m", text); return git(author, "rev-parse", "HEAD"); };
+    const put = (source, sha) => git(author, "push", "-q", "-f", source.url, `${sha}:${source.ref}`);
+    const stop = (source) => renameSync(source.url, `${source.url}.gone`);
+    const start = (source) => renameSync(`${source.url}.gone`, source.url);
+    const cwd = join(dir, "here");
+    const local = () => spawnSync("git", ["rev-parse", "--verify", "--quiet", LOCAL_REF], { cwd, encoding: "utf8" }).stdout.trim();
+    fn({ dir, author, git, commit, put, stop, start, local, o: { cwd, primary, standby } });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("the primary is used when it answers, and only then is mainline called current", () => world(({ commit, put, local, o }) => {
+  const a = commit("a"); const b = commit("b");
+  put(o.standby, a); put(o.primary, b);
+  const r = fetchMainline(o);
+  assert.deepEqual([r.usable, r.current, r.source, r.head, local()], [true, true, "GitHub", b, b]);
+}));
+
+test("a primary that is gone hands over to the standby, and the result is not called current", () => world(({ commit, put, stop, local, o }) => {
+  const a = commit("a");
+  put(o.primary, a); put(o.standby, a); stop(o.primary);
+  const r = fetchMainline(o);
+  assert.deepEqual([r.usable, r.current, r.source, r.head, local()], [true, false, "GitLab", a, a]);
+}));
+
+test("an older standby never replaces the newer mainline already here", () => world(({ commit, put, stop, local, o }) => {
+  const a = commit("a"); const b = commit("b");
+  put(o.standby, a); put(o.primary, b); fetchMainline(o); stop(o.primary);
+  const r = fetchMainline(o);
+  assert.deepEqual([r.usable, r.current, r.source, r.head, local()], [true, false, "local", b, b]);
+}));
+
+test("a mainline that does not follow the confirmed one is refused, from either side", () => world(({ author, git, commit, put, stop, local, o }) => {
+  const a = commit("a"); const b = commit("b");
+  git(author, "checkout", "-q", "-b", "other", a);
+  const side = commit("side");
+  put(o.primary, b); fetchMainline(o);
+  for (const head of [side, a]) {
+    put(o.primary, head);
+    assert.equal(fetchMainline(o).usable, false, "a rewritten or rewound primary");
+    assert.equal(local(), b);
+  }
+  put(o.standby, side); stop(o.primary);
+  assert.equal(fetchMainline(o).usable, false, "a standby beside mainline");
+  assert.equal(local(), b);
+}));
+
+test("with neither side there is no mainline, and the last confirmed one is named", () => world(({ commit, put, stop, o }) => {
+  const a = commit("a");
+  put(o.primary, a); put(o.standby, a); fetchMainline(o); stop(o.primary); stop(o.standby);
+  const r = fetchMainline(o);
+  assert.deepEqual([r.usable, r.current, r.source], [false, false, null]);
+  assert.ok(r.reason.includes(a));
+}));
+
+test("check tells equal, different and unreadable apart", () => world(({ commit, put, stop, start, o }) => {
+  const a = commit("a"); const b = commit("b");
+  put(o.primary, b); put(o.standby, a);
+  assert.equal(checkCopies(o).state, "different");
+  put(o.standby, b);
+  assert.equal(checkCopies(o).state, "equal");
+  for (const side of [o.primary, o.standby]) { stop(side); assert.equal(checkCopies(o).state, "unknown"); start(side); }
+}));
+
+test("copy brings the standby up, and never overwrites commits only the standby has", () => world(({ author, git, commit, put, o }) => {
+  const a = commit("a"); const b = commit("b");
+  put(o.primary, a);
+  assert.equal(copyToStandby(o).copied, true, "a first copy");
+  put(o.primary, b);
+  assert.equal(copyToStandby(o).copied, true);
+  assert.equal(checkCopies(o).standby, b);
+  git(author, "checkout", "-q", "-b", "own", a);
+  const own = commit("only on the standby");
+  put(o.standby, own);
+  assert.equal(copyToStandby(o).copied, false);
+  assert.equal(checkCopies(o).standby, own);
+}));
+
+test("copy pushes nothing when the primary did not answer", () => world(({ commit, put, stop, o }) => {
+  const a = commit("a"); const b = commit("b");
+  put(o.standby, a); put(o.primary, b); fetchMainline(o); stop(o.primary);
+  assert.equal(copyToStandby(o).copied, false);
+  assert.equal(checkCopies(o).standby, a);
+}));
+
+test("the command says in words when it runs on the backup, and its exit codes hold", () => world(({ commit, put, stop, o }) => {
+  const lines = [];
+  const run = (...argv) => main(argv, { ...o, print: (l) => lines.push(l) });
+  const a = commit("a");
+  put(o.primary, a);
+  assert.equal(run("fetch"), 0); assert.match(lines.at(-1), /^CURRENT /);
+  assert.equal(run("check"), 2);
+  assert.equal(run("copy"), 0); assert.equal(run("check"), 0);
+  stop(o.primary);
+  assert.equal(run("fetch"), 0); assert.match(lines.at(-1), /^BACKUP .*GitHub did not answer/);
+  assert.equal(run("fetch", "--json"), 0); assert.equal(JSON.parse(lines.at(-1)).current, false);
+  assert.equal(run("copy"), 1);
+  stop(o.standby);
+  assert.equal(run("fetch"), 2); assert.match(lines.at(-1), /^NO MAINLINE/);
+  assert.equal(run("push"), 2); assert.equal(run("fetch", "extra"), 2); assert.equal(run(), 2);
+}));
+
+test("the script runs through a symbolic link", () => world(({ dir }) => {
+  const link = join(dir, "link.mjs");
+  symlinkSync(join(dirname(fileURLToPath(import.meta.url)), "..", "mainline-source.mjs"), link);
+  const r = spawnSync(process.execPath, [link], { encoding: "utf8" });
+  assert.equal(r.status, 2);
+  assert.match(r.stdout, /^Usage:/);
+}));

@@ -349,7 +349,7 @@ test("scheduled-routine clock reports survive the actual registered producer and
       if (event) Object.assign(env, { CI: "true", GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: event });
       return spawnSync(process.execPath, [join(root, step.cmd[1])], { cwd: own, encoding: "utf8", env });
     };
-    for (const routine of [base, { ...base, status: "awaiting-activation", awaitingSince: "2000-01-01", awaitingReason: "OWN fixture deliberately waiting for a missing fixture host prerequisite" }]) {
+    for (const routine of [base, { ...base, status: "awaiting-activation", awaitingSince: "2000-01-01", awaitingReason: "OWN fixture deliberately waiting for a missing fixture host prerequisite", fallbackAtBound: { action: "extend", signedBy: "fixture human", signedOn: "2000-01-01", until: "2000-02-01" } }]) {
       for (const event of [null, "pull_request"]) {
         const actual = run(routine, event);
         assert.equal(actual.status, 0, actual.stdout + actual.stderr);

@@ -109,7 +109,10 @@ function firstHeartbeatRegistry(text, registry, row, targetExists, now) {
   if (registry.routines.filter((item) => item.id === row.id).length !== 1) die("first heartbeat: ambiguous routine identity");
   if (targetExists) die("first heartbeat: waiting row already carries a heartbeat; preserve state for review");
   const since = typeof row.awaitingSince === "string" ? Date.parse(row.awaitingSince) : NaN;
-  if (!Number.isFinite(since) || since > now.getTime() || now.getTime() - since > 30 * 86400000 ||
+  // An owner-signed extension still in force carries the wait past 30 days; check-scheduled-routines.mjs judges its full shape.
+  const fallback = row.fallbackAtBound;
+  const extended = fallback?.action === "extend" && fallback.signedBy === row.authorizedBy && Date.parse(fallback.until) > now.getTime();
+  if (!Number.isFinite(since) || since > now.getTime() || (now.getTime() - since > 30 * 86400000 && !extended) ||
       typeof row.awaitingReason !== "string" || row.awaitingReason.length < 40) {
     die("first heartbeat: waiting declaration is invalid or past its existing 30-day bound");
   }
@@ -119,7 +122,7 @@ function firstHeartbeatRegistry(text, registry, row, targetExists, now) {
   if (indent === undefined) die("first heartbeat: registry serialization requires source review");
   const next = structuredClone(registry);
   const selected = next.routines.find((item) => item.id === row.id);
-  for (const key of ["status", "awaitingReason", "awaitingSince"]) delete selected[key];
+  for (const key of ["status", "awaitingReason", "awaitingSince", "fallbackAtBound"]) delete selected[key];
   return JSON.stringify(next, null, indent) + "\n";
 }
 

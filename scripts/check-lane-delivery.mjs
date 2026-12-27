@@ -95,11 +95,13 @@ require("node:module").syncBuiltinESMExports();\n`);
       writeScope: "Only this disposable fixture heartbeat.", escalationBoundary: "Refuse malformed fixture evidence.",
       heartbeatPath: "artifacts/agent-heartbeats/mac-lane-tick.json", cadenceToleranceHours: 50,
       status: "awaiting-activation", awaitingSince: today,
-      awaitingReason: "The synthetic routine has not yet delivered its first fixture heartbeat." };
+      awaitingReason: "The synthetic routine has not yet delivered its first fixture heartbeat.",
+      fallbackAtBound: { action: "retire-with-evidence", by: "Synthetic fixture owner", reason: "The synthetic fixture wait ran out without a first heartbeat delivery." } };
     const other = { ...row, id: "other-awaiting", heartbeatPath: "artifacts/agent-heartbeats/other-awaiting.json" };
-    if (["active", "linked-target", "linked-parent"].includes(firstHeartbeat)) { delete row.status; delete row.awaitingSince; delete row.awaitingReason; }
+    if (["active", "linked-target", "linked-parent"].includes(firstHeartbeat)) { delete row.status; delete row.awaitingSince; delete row.awaitingReason; delete row.fallbackAtBound; }
     if (firstHeartbeat === "unsafe-target") row.heartbeatPath = "../escape.json";
-    if (firstHeartbeat === "expired") row.awaitingSince = "2020-01-01";
+    if (["expired", "extended"].includes(firstHeartbeat)) row.awaitingSince = "2020-01-01";
+    if (firstHeartbeat === "extended") row.fallbackAtBound = { action: "extend", signedBy: row.authorizedBy, signedOn: today, until: "2999-01-01" };
     if (firstHeartbeat === "future") row.awaitingSince = "2999-01-01";
     if (firstHeartbeat === "invalid-reason") row.awaitingReason = "";
     if (firstHeartbeat === "missing-authorization") row.authorizedBy = "";
@@ -415,7 +417,7 @@ control("first-heartbeat delivery clears only its own waiting fields in the same
   const topic = f.pushes()[0].at(-1).slice("HEAD:".length), remote = join(f.root, "remote.git");
   const after = JSON.parse(f.git(["show", `${topic}:docs/agent/scheduled-routines.json`], remote));
   const expected = structuredClone(before);
-  for (const key of ["status", "awaitingReason", "awaitingSince"]) delete expected.routines[0][key];
+  for (const key of ["status", "awaitingReason", "awaitingSince", "fallbackAtBound"]) delete expected.routines[0][key];
   assert.deepEqual(after, expected, "authorization, trigger, dates, scope and every other row must remain exact");
   const changed = f.git(["diff", "--name-only", `${f.base}..${topic}`], remote).split("\n").sort();
   assert.deepEqual(changed, ["artifacts/agent-heartbeats/mac-lane-tick.json", "docs/agent/scheduled-routines.json"]);
@@ -432,6 +434,10 @@ control("an active routine's first heartbeat leaves the registry unchanged", { l
   const r = f.run(); assert.equal(r.status, 0, r.stderr + r.stdout);
   const topic = f.pushes()[0].at(-1).slice("HEAD:".length);
   assert.deepEqual(f.git(["diff", "--name-only", `${f.base}..${topic}`], join(f.root, "remote.git")).split("\n"), ["artifacts/agent-heartbeats/mac-lane-tick.json"]);
+});
+control("a signed extension still in force lets the first heartbeat past the 30-day bound", { lane: "cloud", firstHeartbeat: "extended" }, (f) => {
+  const r = f.run(); assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(f.pushes().length, 1);
 });
 for (const shape of ["existing", "expired", "future", "invalid-reason", "missing-authorization", "retired"]) {
   control(`first-heartbeat activation refuses ${shape} state without a push or PR`, { lane: "cloud", firstHeartbeat: shape }, (f) => {

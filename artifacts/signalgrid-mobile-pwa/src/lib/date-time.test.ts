@@ -26,3 +26,9 @@ test("keeps toLocaleString for a valid ISO timestamp", () => {
   const iso = "2026-12-04T10:15:30Z";
   assert.equal(formatDateTime(iso), new Date(iso).toLocaleString());
 });
+
+test("reads unknown for text the date parser would only guess at", () => {
+  for (const value of ["7", "decision 3", "2026-02-31", "2026-12-04junk"]) {
+    assert.equal(formatDateTime(value), "unknown", value);
+  }
+});

@@ -102,7 +102,7 @@ export default function Integrations() {
                             </div>
                             <div className="flex flex-col">
                               <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Avg Latency</span>
-                              <span className="text-sm font-mono">{formatLatency(int.latencyMs)}</span>
+                              <span className="text-sm font-mono">{formatLatency(int.status === "not-configured" ? undefined : int.latencyMs)}</span>
                             </div>
                           </div>
                         </button>
@@ -168,7 +168,7 @@ export default function Integrations() {
                 </div>
                 <div className="flex justify-between items-start gap-4">
                   <span className="text-xs text-muted-foreground">Avg Latency</span>
-                  <span className="text-sm font-mono">{formatLatency(detailData.latencyMs)}</span>
+                  <span className="text-sm font-mono">{formatLatency(detailData.status === "not-configured" ? undefined : detailData.latencyMs)}</span>
                 </div>
                 <div className="flex justify-between items-start gap-4">
                   <span className="text-xs text-muted-foreground">Last Sync</span>

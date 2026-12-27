@@ -625,6 +625,11 @@ function hubTransport(cwd = repo, hub = HUB) {
 function listHub(hub = HUB) {
   return inIsolatedDir((dir, isoEnv) => gitRun(dir, ["ls-remote", "--heads", hub], { timeout: GIT_LIMITS.hubMs, env: isoEnv }), (why) => ({ ok: false, error: undefined, status: null, stdout: "", stderr: why }));
 }
+// Why a listing failed, in one line: git's own error line, else the first line it printed, else how it ended. As git wrote it: the row that prints it takes the credentials out.
+function listFailReason(ls) {
+  const lines = String(ls.stderr ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+  return lines.find((l) => /^(error|fatal):/.test(l)) || lines[0] || (ls.error ? String(ls.error.message || ls.error) : `exit ${ls.status}`);
+}
 // ONE BRANCH, READ AGAIN. The listing is taken once at the start and the seams run minutes later: a merge that lands in between, with the local branch fast-forwarded to it, reads as a tip ahead of the Hub although
 // nothing is unpublished. So a branch that looks ahead is read once more, the way listHub reads (the same Hub, an isolated directory, the transport scanned again just before, because this answer can clear a
 // gated failure). Returns the sha the Hub lists for exactly refs/heads/<name>, or null for anything else: a transport finding, a failed or timed-out read, no such branch, two lines for it, a value that is no sha.
@@ -872,20 +877,20 @@ if (hubUrlTrouble) {
 } else try {
   // through gitRun like every other git here (the guarded environment, `-C <repo>`), never a bare spawn that reads GIT_DIR from the caller
   const ls = listHub(liveHub);
-  if (!ls.ok) throw new Error(String(ls.stderr).split("\n").find(Boolean) || `exit ${ls.status}`);
+  if (!ls.ok) throw new Error(listFailReason(ls));
   const heads = String(ls.stdout).split("\n").filter(Boolean).map((l) => l.split(/\s+/)).filter((p) => p[1] && p[1].startsWith("refs/heads/"));
   for (const [sha, ref] of heads) hubSha.set(ref.slice("refs/heads/".length), sha);
   hubBranches = [...hubSha.keys()];
   hubListed = true;
   { const tr = transportRow(hubScan, liveHub); add(tr.state, tr.what, tr.detail, tr.gated); }
-} catch {
+} catch (e) {
   // FAIL, not warn. An unreachable Hub means the unpushed-work check below did
   // not run, and "the check that would have caught the lost week did not run"
   // is a failing state, not a shrug. The old `warn` plus the `if
   // (hubBranches.length)` guard turned an empty ls-remote into a clean report —
   // an empty collection concluding no objection, exactly when the network was
   // the unverifiable input.
-  add("fail", "Review Hub reachable", "could not list the Hub's branches — the unpushed-work check did NOT run; unknown is not clean");
+  add("fail", "Review Hub reachable", `could not list the Hub's branches — the unpushed-work check did NOT run; unknown is not clean (git: ${noUserinfo(e.message, true)})`);
 }
 
 // ...and the half of that fix which did NOT land. The comment above says the `if
@@ -3698,6 +3703,23 @@ function selfTest() {
     check("a commit that is really unpublished still fails after the second read, whatever the Hub answers short of a tip that holds it (reread-unpublished)", mvKept.every((r) => r.failed && r.askedOne), mvSay(mvKept));
     const mvDead = mvRun("dead", null);
     check("a second read that fails keeps the failure (reread-failed)", mvDead.failed && mvDead.askedOne, mvSay([mvDead]));
+    // THE LISTING FAILS (GitLab #876): the row says why, in git's own words. The whole script, with a git whose listing prints LF_ERR and exits LF_EXIT.
+    const lfBin = join(root, "listfail-bin"); mkdirSync(lfBin);
+    writeFileSync(join(lfBin, "git"), "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"--heads\" ]; then cat \"$LF_ERR\" >&2; exit \"$LF_EXIT\"; fi\ndone\nexec \"$R9_REAL_GIT\" \"$@\"\n", { mode: 0o755 });
+    const lfRun = (name, err, code) => {
+      const r = wholeScript(mv, `listfail-${name}`, { ...cleanOfTrust, PATH: `${lfBin}:${process.env.PATH}`, LF_ERR: cfgFile(`listfail-${name}-err`, err), LF_EXIT: String(code) });
+      const row = r.out.split("\n").find((l) => /✗ Review Hub reachable\s/.test(l)) ?? "";
+      return { status: r.status, row, text: r.out + r.err, failed: r.status === 1 && row.includes("could not list the Hub's branches — the unpushed-work check did NOT run; unknown is not clean") };
+    };
+    const lfSay = (r) => () => JSON.stringify({ status: r.status, row: r.row });
+    const lfLogin = lfRun("login", "remote: a line from the server\nfatal: could not read Username for 'https://hub.invalid': terminal prompts disabled\n", 128);
+    check("a listing that fails for a missing login is a gated failing row with git's own reason, not the server's line before it (listfail-login)",
+      lfLogin.failed && lfLogin.row.endsWith("(git: fatal: could not read Username for 'https://hub.invalid': terminal prompts disabled)"), lfSay(lfLogin));
+    const lfSecret = lfRun("secret", "fatal: unable to access 'https://agent:lfS3cret@hub.invalid/x.git/': The requested URL returned error: 403\n", 128);
+    check("a credential in the URL of git's error line is not printed, and the rest of the line is (listfail-secret)",
+      lfSecret.failed && lfSecret.row.endsWith("(git: fatal: unable to access 'https://hub.invalid/x.git/': The requested URL returned error: 403)") && !lfSecret.text.includes("lfS3cret") && !lfSecret.text.includes("agent:"), lfSay(lfSecret));
+    const lfEmpty = lfRun("empty", " \n\n", 7);
+    check("a listing that fails without a word prints the exit status, and the row still fails (listfail-empty)", lfEmpty.failed && lfEmpty.row.endsWith("(git: exit 7)"), lfSay(lfEmpty));
     // every URL of origin counts, not only the first (a push goes to all of them)
     const thEvil = "https://evil.example/DanFashauer/SignalGrid-Review-Hub.git", thMulti = [["url", HUB, thEvil], ["url", HUB, HUB_STANDBY], ["url", HUB_STANDBY, HUB], ["url", HUB_STANDBY, thEvil], ["pushurl", HUB, thEvil], ["pushurl", HUB_STANDBY, thEvil], ["pushurl", HUB, HUB_STANDBY]].map(([key, first, second], n) => {
       const fx = mkFx(`twohomes-multi${n}`); fx.f("config", "remote.origin.url", first); if (key === "pushurl") fx.f("config", "remote.origin.pushurl", first); fx.f("config", "--add", `remote.origin.${key}`, second);

@@ -55,6 +55,11 @@ export function SignalList() {
           Synthetic fixture data. This catalog view includes candidate signal categories
           (session, network, operational) that the decision core does not evaluate today —
           the core normalizes identity, device posture, DockBridge custody, and CIS baseline.
+          Physical access is also a candidate category that the core does not evaluate today.
+          {/* Source for the sentence above: SIGNAL_CATEGORIES in lib/signalgrid-core/src/types.ts,
+              the list the core's SignalCategory type comes from, has no door or area-access
+              category. Its badge_binding is custody (is the badge in the reader case), which
+              this note already counts as evaluated. IntegrationDetail.tsx says the same. */}
         </p>
       </div>
 

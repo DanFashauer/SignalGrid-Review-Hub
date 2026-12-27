@@ -18,7 +18,7 @@ export default function Overview() {
 
   const { data: metrics, isLoading: metricsLoading, isError: metricsUnreachable } = useGetDashboardMetrics();
   const { data: series } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
-  const { data: integrationsData } = useListIntegrations();
+  const { data: integrationsData, isError: integrationsUnreachable } = useListIntegrations();
 
   return (
     <div className="h-full w-full flex flex-col scroll-area p-4 space-y-6 pt-safe">
@@ -88,6 +88,14 @@ export default function Overview() {
             </ResponsiveContainer>
           </div>
         </div>
+      )}
+
+      {integrationsUnreachable && (
+        <p className="text-xs font-mono text-status-restrict">
+          {integrationsData
+            ? "Integrations could not be refreshed — the health shown below is from the last successful read."
+            : "Integrations unreachable — their health is unknown."}
+        </p>
       )}
 
       {integrationsData && (

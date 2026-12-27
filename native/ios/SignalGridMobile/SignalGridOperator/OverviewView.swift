@@ -153,6 +153,11 @@ struct OverviewView: View {
             SectionHeading(title: "Connector health", subtitle: "Fixture-only systems of record")
             SGCard {
                 VStack(spacing: 12) {
+                    if model.connectors.isEmpty {
+                        Text("No connector status to show.")
+                            .font(.caption)
+                            .foregroundStyle(Color.sgMuted)
+                    }
                     ForEach(model.connectors) { connector in
                         HStack(spacing: 12) {
                             Circle()

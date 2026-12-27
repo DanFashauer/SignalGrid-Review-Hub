@@ -188,7 +188,7 @@ struct ErrorCard: View {
                 Image(systemName: "exclamationmark.triangle")
                     .foregroundStyle(Color.sgDeny)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Could not load SignalGrid")
+                    Text("The last request failed")
                         .font(.headline)
                     Text(message)
                         .font(.caption)

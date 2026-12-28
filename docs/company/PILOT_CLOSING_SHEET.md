@@ -64,6 +64,7 @@ passkeys, each person's passkey credential is kept too.
 | What do you need in it, and by when? | `________` |
 | Who should receive it? | `________` |
 | Where are the records stored now? | `________` |
+| Which records are missing, or can't be shown to be complete? | `________` |
 
 We export the decision records to you on request. No tool exports the full records with their evidence yet, so
 we need to agree on what you get and when.
@@ -94,11 +95,22 @@ append-only: entries are added to it, and the running service cannot change or r
 
 | # | Step | Done (who, when) |
 | --- | --- | --- |
-| 1 | Settle Part A, section 4. If the customer wants a copy, make it and check it before you stop anything. A stop loses every decision that is only in memory: all of them without a database, and with one, those made through the two app-workflow routes | `________` |
-| 2 | Save the answer to `GET /v1/connectors` and the server log. The log is the record of when the source was last read | `________` |
-| 3 | Stop the server. Its refresh loop stops with it | `________` |
-| 4 | Remove the customer's credential from the settings: `GRAPH_ACCESS_TOKEN`, and `GRAPH_ACCESS_TOKEN_NEXT` if it is set. Do this wherever a copy is kept | `________` |
-| 5 | Confirm that reading has stopped (see below) | `________` |
+| 1 | Check whether decisions are already gone (see below), and write what is missing in Part A, section 4 | `________` |
+| 2 | Settle the rest of Part A, section 4. If the customer wants a copy, make it and check it before you stop anything. A stop loses everything that is only in memory. Without a database, that is every decision. With one, it is the decisions made through the two app-workflow routes, and the answer to each `step_up` | `________` |
+| 3 | Save the answer to `GET /v1/connectors` and the server log. The log is the record of when the source was last read | `________` |
+| 4 | Stop the server. Its refresh loop stops with it | `________` |
+| 5 | Remove the customer's credential from the settings: `GRAPH_ACCESS_TOKEN`, and `GRAPH_ACCESS_TOKEN_NEXT` if it is set. Do this wherever a copy is kept | `________` |
+| 6 | Confirm that reading has stopped (see below) | `________` |
+
+**How to check whether decisions are already gone.** A copy can look complete when it is not, because `total` in
+`GET /v1/decisions` counts only what is left. Look for two losses before you make the copy:
+
+- **The memory was full.** Read `metrics.window.capped` in `GET /v1/metrics`. If it is `true`, the server has dropped
+  its oldest decisions from memory. Without a database they are gone. With one, the saved decisions are still there,
+  but those from the two app-workflow routes, and the answers to a `step_up`, may be gone.
+- **The server restarted during the pilot.** A restart loses the same things as a stop and sets `capped` back to
+  `false`, so neither answer shows it. Check the server log for more than one start. If you can't rule out a restart,
+  write that the record can't be shown to be complete.
 
 **Removing the credential does not stop a server that is running.** It takes the credential once, when it starts.
 
@@ -120,7 +132,8 @@ mislead you:
 1. **The copy of the records.** [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) promises one on request, and no tool makes it
    yet. How is it made until one exists? By hand, each decision's evidence has its own route, but with a database the
    decision list returns only the newest 100, with no way to ask for more. Decisions made through the two app-workflow
-   routes are not saved to the database at all.
+   routes, and the answer to a `step_up`, are not saved to the database at all. Without a database, the server keeps
+   only a limited number of decisions and drops the oldest.
 2. **How long the records are kept.** No retention job runs. DR-003 and the code in `lifecycle.ts` each name a
    different period, and neither is applied. What do we tell a customer who asks?
 3. **A customer who insists on deletion.** Code exists that erases one person's decisions, and no route or operator
@@ -151,6 +164,10 @@ mislead you:
 | A4 | Deletion is "not yet built" | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
 | A4 | The audit log is append-only, and the running service cannot change or remove an entry | [`role-split.ts`](../../lib/persistence/src/role-split.ts), the note on `audit_ledger` |
 | A4, B1 | Without a database, a stop loses the decisions | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), the note on the in-memory core's decisions; [`DEPLOYMENT.md`](../DEPLOYMENT.md), row `DATABASE_URL` |
+| B1, B2 | With a database, the answer to a `step_up` is still held only in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), the note in `GET /v1/decisions/:id` |
+| B1, B2 | The memory keeps a limited number of decisions and drops the oldest with their evidence and `step_up` answers; `capped` is then `true` | [`store.ts`](../../lib/signalgrid-core/src/store.ts), `maxDecisionsPerTenant` and `putDecision`; [`metrics.ts`](../../lib/signalgrid-core/src/metrics.ts), `window` |
+| B1 | Without a database, `total` counts only the decisions still in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `GET /v1/decisions` |
+| B1 | A restart sets `capped` back to `false` | [`store.ts`](../../lib/signalgrid-core/src/store.ts), `decisionsEvicted`, which is held in memory |
 | B1 | The credential is taken once, at start; the refresh loop uses the same connector | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `buildCore` and `EstateRead` |
 | B1 | `GRAPH_ACCESS_TOKEN_NEXT` can hold a second credential | [`DEPLOYMENT.md`](../DEPLOYMENT.md), row `GRAPH_ACCESS_TOKEN_NEXT` |
 | B1 | A successful read is logged; a failed one is logged as an error, records no sync run, and the last good records still decide | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), the refresh loop |

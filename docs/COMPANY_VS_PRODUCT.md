@@ -9,17 +9,24 @@ property.** This document draws the existing boundary explicitly, states the
 recommendation and its reasons, and names the concrete triggers that would
 flip the answer — so the decision is recorded rather than re-argued.
 
-## The two tracks, as they stand
+A third part, **the brain**, was added to this page on 2026-12-28. It names work
+that was already here and changes nothing in the decision above: still one
+repository.
+
+## The three parts, as they stand
+
+A customer gets something from the company and from the product; the brain exists
+only so that both get done.
 
 **Product-building** (the thing that must be provably true):
 
 | Surface | What lives there |
 | --- | --- |
 | `lib/*` | decision core, connectors, flows, bridges — the deterministic engine |
-| `artifacts/api-server`, `artifacts/signalgrid-*`, `artifacts/mcp-server` | the served surfaces |
-| `scripts/*` | every proof, gate, and guard; preflight; the sim/lane loops |
+| `artifacts/api-server`, `artifacts/signalgrid-*` (except the marketing site, below), `artifacts/mcp-server` | the served surfaces |
+| the scripts named under "Which scripts are the product's" | they prove or build the product itself |
 | `native/*`, `firmware/*` | the app and dock surfaces (launch profile classifies each) |
-| `docs/` (technical) | CI_AND_VALIDATION, LAUNCH_PROFILE, threat_model, the live-integration write-ups |
+| the technical documents | `docs/CI_AND_VALIDATION.md`, `docs/LAUNCH_PROFILE.md`, `threat_model.md`, the live-integration write-ups (`docs/*_LIVE_INTEGRATION.md`) |
 
 **Company-building** (the thing that must be persuasively true — and is held
 to the same honesty bar):
@@ -29,8 +36,57 @@ to the same honesty bar):
 | `docs/research/*` | competitive briefs, partner candidates, market landscape, design studies |
 | `docs/EXECUTIVE_ONE_PAGER.md`, `OUTREACH_EMAIL_TEMPLATES.md`, `FIRST_CALL_TALK_TRACK.md` | outreach voice (hello@signalgrid.app lives ONLY here) |
 | `docs/PARTNER_ONBOARDING.md`, `SECURITY_QUESTIONNAIRE_PACK.md`, `PILOT_SCOPE_SKELETON.md` | the partner/assessor path |
-| `docs/OWNER_ACTIONS.md`, `docs/INTAKE_LEDGER.md`, `docs/BUILD_BACKLOG.md` | operating memory — deliberately spanning both tracks |
+| `docs/OWNER_ACTIONS.md`, `docs/INTAKE_LEDGER.md`, `docs/BUILD_BACKLOG.md` | operating memory — deliberately spanning all three parts |
 | `artifacts/signalgrid-web` | the marketing site — a company artifact BUILT like a product artifact, and truth-swept like one |
+
+**The brain** (the thing that does the work — the tools, sessions, checks and
+timers; none of it is part of what a customer gets):
+
+| Surface | What lives there |
+| --- | --- |
+| `scripts/`, except the scripts named below | the gates and guards, preflight and the other runners, the lane mail, raised hands, the simulation-request loop, the Mac tick, the installers for agent tools |
+| `.github/` | the CI workflows, their timers, the pull request template |
+| `docs/agent/` | how the work is run: the broker's rules, the loop, the lessons, the rosters |
+| `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.agents/`, `.githooks/` | what every session reads or runs before it changes anything |
+| `artifacts/lane-messages/`, `artifacts/raised-hands/`, `artifacts/agent-heartbeats/`, `artifacts/sim-requests/`, `artifacts/sim-results/` | the records that the sessions leave for each other |
+| the unattended lanes | the scheduled cloud builders and reviewers and the Mac tick; `docs/agent/BROKER.md` says who does what |
+
+What is not the brain: anything a customer runs, reads or signs. A check belongs
+to the brain even when the file it checks is product code or a company page; the
+file stays where it is.
+
+### Which scripts are the product's
+
+The test: a script is the product's when it runs, tests or builds the product, or
+when the product's own code reads it. Every other script is the brain's, and so is
+a new one until it is named here.
+
+- **Proofs, tests, demos and database commands:** `scripts/src/`, with their
+  recorded inputs in `scripts/fixtures/`. Ten files there are the brain's,
+  because they test the way of working, a tool for sessions or the wording of
+  documents:
+  `lane-messages-proof.ts`, `sim-requests-proof.ts`, `operating-method-proof.ts`,
+  `phase-gate.ts`, `phase-pr-report.ts`, `phase-summary-check.ts`,
+  `level-10-audit.ts`, `mobile-app-catalog-proof.ts`,
+  `unsafe-claim-classifier.ts` and `unsafe-claim-proof.ts`.
+- **Build a part of the product:** `scripts/ensure-lib-build.mjs`,
+  `scripts/build-room-console.mjs`, `scripts/build-evidence-coverage.mjs`,
+  `scripts/build-postman.mjs`, `scripts/gen-reason-codes.mjs`,
+  `scripts/generate-core-normalization-version.mjs`,
+  `scripts/gen/build-cis-catalog.mjs`, `scripts/mac/linux-web-build.sh`.
+- **Run the product and test it while it runs:** `scripts/dev-simulator.cjs`,
+  `scripts/smoke-stack.mjs`, `scripts/docker-verify.mjs`,
+  `scripts/run-bruno-collection.mjs`, `scripts/run-live-lanes.sh` (with
+  `scripts/lab/`), `scripts/fixture-idp.mjs` and its compose file,
+  `scripts/mac/desktop-window-smoke.sh`, `scripts/mac/ios-shell-repair.sh`, and
+  `scripts/verify-breadth.mjs`, which runs only product proofs.
+- **Read by the product's own code:** `scripts/launch-profile.mjs`, which the MCP
+  server imports.
+
+The other runners that start many checks at once (`scripts/preflight.mjs`,
+`scripts/verify-all.mjs`, `scripts/mac/run-everything.sh`) are the brain's: they
+start the product's proofs and the brain's own gates alike. Shared helpers in
+`scripts/lib/` count with the brain too, even when a product script uses one.
 
 ## Recommendation: one repository, explicit boundary — not a split
 

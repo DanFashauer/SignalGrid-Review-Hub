@@ -115,9 +115,12 @@ tell, treat every `scripts/` change as the owner's.
 conditions and, on the current head:
 
 - an adversarial review by an agent that did not write the change, of the tier that
-  DR-061 names, with no unresolved blocking finding, quoted in the description;
+  DR-061 names, with no unresolved blocking finding. The description quotes the verdict
+  and names the reviewer's model, as DR-061 asks;
 - an executed counterexample in the description: the command, the line that it printed
-  on the base (failing) and the line that it printed on the head (passing).
+  on the base (failing) and the line that it printed on the head (passing);
+- the line "DECISION_PATH: merged under DR-061 with check run <id>" under "Owner decision
+  needed".
 
 `DecisionEngine.swift` and `AppWorkflows.swift` change only as a literal re-port that
 the owner has ruled on in a record.
@@ -125,8 +128,8 @@ the owner has ruled on in a record.
 ### What stays the owner's
 
 The launch profile, the launch-claims gate with its two ceiling files, the publication
-boundary, the decision records, `docs/agent/objective.json`, the golden rules in
-`CLAUDE.md`, and every file that the classifier calls `OWNER_RESERVED`. No lane lands
+boundary, the decision records, `docs/agent/objective.json`, `AGENTS.md`, the golden
+rules in `CLAUDE.md`, and every file that the classifier calls `OWNER_RESERVED`. No lane lands
 these on its own authority. A builder or a reviewer says so on the pull request and
 stops.
 
@@ -144,7 +147,7 @@ waiting for a machine. For a change to `native/ios/**`, `native/android/**`,
 
 1. Read the check runs of the head by name, not only the required ones.
 2. Wait until each client suite that the change starts has passed on that head.
-3. If a suite did not run, say so in the description. A cloud run is never proof for a
+3. If a suite did not run, say so in the description. A Linux run is never proof for a
    device or a simulator.
 
 ## The merge hold: `lane/merge-hold`
@@ -168,8 +171,14 @@ git fetch origin lane/merge-hold && git log -1 --format='%cI %s' FETCH_HEAD
 A hold has an end. `HOLD until <time>` ends at that time, at most 90 minutes after its
 commit. A hold without a time ends 240 minutes after its commit. A hold that ran out
 reads as open, but it is not a release: the lane that set it is asked to look.
-`scripts/lib/merge-hold.mjs` has the exact rules. Only a new `RELEASE` commit releases
-a hold. Nobody deletes the branch, because its history is the record of every window.
+`scripts/lib/merge-hold.mjs` has the exact rules.
+
+**Only the brain pushes `HOLD` and `RELEASE`.** It runs on the Mac, whose lane owns the
+hold window (`docs/LANE_COORDINATION.md`). Only a new `RELEASE` commit releases a hold.
+If you meet a hold, wait for it to end. If it looks wrong or forgotten, raise a hand for
+the Mac lane (`pnpm run hand:raise`) and do not write to the branch yourself. Nobody
+deletes the branch: its history is the record of every window, and the code reads a
+deleted hold as open.
 
 ## The merge itself
 
@@ -233,4 +242,6 @@ one:
   boundary on a lane's own authority.
 - Never land anything, or push anything that starts CI, while the hold reads `HOLD` or
   cannot be read.
+- Never write to `lane/merge-hold`. Only the brain does.
+- Never set or change a label on a pull request as a builder or a cloud session.
 - Never go around a refusal. Say what was refused and who can clear it, and stop.

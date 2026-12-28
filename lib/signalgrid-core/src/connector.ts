@@ -11,6 +11,7 @@ import {
   type NormalizedSignal,
   type SignalCategory,
   type SubjectType,
+  type OwnerType,
 } from "./types";
 
 /** Freshness windows (hours) applied when normalizing posture signals. */
@@ -27,6 +28,8 @@ export interface FixturePostureRecord {
   identityRef: string;
   identityEnabled: boolean;
   managed: boolean;
+  /** Who the source says owns the device. Present, it replaces the stored owner; an estate refresh must state it. */
+  ownerType?: OwnerType;
   compliance: "compliant" | "non_compliant" | "unknown";
   /**
    * Optional: a source that did not read encryption (Graph's managedDevices list
@@ -126,6 +129,7 @@ export function runPostureSync(
       recordsSkipped += 1;
       continue;
     }
+    if (record.ownerType !== undefined) store.putDevice({ ...device, ownerType: record.ownerType });
 
     const postureFreshness = classifyFreshness(
       record.lastSyncAt,

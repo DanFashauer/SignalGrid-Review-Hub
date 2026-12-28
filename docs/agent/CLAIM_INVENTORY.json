@@ -7319,7 +7319,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/components/layout/AppLayout.tsx",
-   "line": "134",
+   "line": "145",
    "claim": "Section label \"Launch console · /v1\" over exactly six nav entries: Overview, Decisions, Audit, Connector setup, Policies, Assurance (:46-51)",
    "kind": "count",
    "classification": "launch",
@@ -7328,7 +7328,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/components/layout/AppLayout.tsx",
-   "line": "136",
+   "line": "147",
    "claim": "Section label \"Fixture previews · not launch\" over Signals, Integrations, \"Fleet & tenants\", \"App workflows\" (:55-58)",
    "kind": "surface",
    "classification": "demo-only",
@@ -7337,7 +7337,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/components/layout/AppLayout.tsx",
-   "line": "138",
+   "line": "149",
    "claim": "Section label \"Build the grid · demo\" over Grid overview, Grid intelligence, Device recorder, App resilience, Signal sourcing, Grid config, System health (:62-68)",
    "kind": "surface",
    "classification": "demo-only",
@@ -9260,7 +9260,8 @@
    "kind": "capability",
    "classification": "unsubstantiated",
    "evidence": "Asserts this mobile surface delivers runtime trust decisions. scripts/launch-profile.mjs:491, 492 marks the surface demo_only and fixture-fed; the decision data it renders is hardcoded in artifacts/api-server/src/routes/monitoring.ts:40-50, 68-84. No demo qualifier in the meta block (index.html:10-17).",
-   "action": "rewrite"
+   "action": "rewrite",
+   "resolution": "RESOLVED 2026-12-28 (ticket #1304): the three tags now carry the DR-070 sentence and \"Demo with sample data.\"; no runtime trust decision is claimed and the demo is named."
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/index.html",
@@ -9465,7 +9466,7 @@
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/src/pages/Overview.tsx",
-   "line": "41, 44-48",
+   "line": "63",
    "claim": "Chart titled \"Decision Volume (24h)\" with stacked allow / step-up / restrict / deny series — asserts 24 hours of real decision telemetry.",
    "kind": "count",
    "classification": "unsubstantiated",

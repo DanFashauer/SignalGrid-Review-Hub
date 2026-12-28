@@ -5,7 +5,7 @@
   "start_url": "/mobile/",
   "display": "standalone",
   "background_color": "#15181B",
-  "theme_color": "#4f8c87",
+  "theme_color": "#15181B",
   "icons": [
     {
       "src": "favicon.svg",

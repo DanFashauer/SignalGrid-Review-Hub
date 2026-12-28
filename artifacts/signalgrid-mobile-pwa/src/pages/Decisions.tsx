@@ -152,7 +152,7 @@ export default function Decisions() {
               </div>
             </div>
           </div>
-        ) : detailError ? (
+        ) : detailError || selectedId ? (
           <div className="p-6 text-sm text-status-restrict">Decision details could not be loaded.</div>
         ) : null}
       </BottomSheet>

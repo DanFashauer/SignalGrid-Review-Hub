@@ -96,6 +96,10 @@ export function Audit() {
                   {String(error instanceof Error ? error.message : error)}
                 </TableCell>
               </TableRow>
+            ) : data?.events.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">No audit events recorded for this tenant yet.</TableCell>
+              </TableRow>
             ) : (
               (data?.events ?? [])
                 .slice()

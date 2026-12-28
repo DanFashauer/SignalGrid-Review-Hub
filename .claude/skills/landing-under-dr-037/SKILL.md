@@ -17,11 +17,12 @@ DR-037, DR-061, DR-067 and DR-076 in `docs/DECISION_RECORDS.md`, and sections 4 
 ## Who does what
 
 - **A builder opens a pull request into `SignalGrid_Alpha` and never merges it.**
-  It uses the headings of `.github/pull_request_template.md`. The first line under
-  Validation is the evidence line, for the current head:
+  The first line of the description is the evidence line for the current head, with
+  nothing before it on that line (`AGENTS.md`; `scripts/check-cloud-evidence-head.mjs`
+  accepts no other form). The headings of `.github/pull_request_template.md` follow it:
 
   ```text
-  - Cloud gate evidence: head <40-hex sha> | preflight exit <n> | verify:breadth exit <n>
+  Cloud gate evidence: head <40-hex sha> | preflight exit <n> | verify:breadth exit <n>
   ```
 
 - **A reviewer who did not write the change reviews it.** The review names the
@@ -116,7 +117,8 @@ conditions and, on the current head:
 
 - an adversarial review by an agent that did not write the change, of the tier that
   DR-061 names, with no unresolved blocking finding. The description quotes the verdict
-  and names the reviewer's model, as DR-061 asks;
+  and the head that it read. DR-061 also asks for the reviewer's model: put that in the
+  run record, because `AGENTS.md` now allows no model name in a pull request;
 - an executed counterexample in the description: the command, the line that it printed
   on the base (failing) and the line that it printed on the head (passing);
 - the line "DECISION_PATH: merged under DR-061 with check run <id>" under "Owner decision

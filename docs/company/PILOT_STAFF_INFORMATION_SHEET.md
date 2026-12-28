@@ -15,7 +15,7 @@ for one task: `________`. SignalGrid works out whether a shared device should go
 
 ### 2. What changes for you
 
-SignalGrid blocks nothing during the test. There is nothing for you to install or learn.
+SignalGrid blocks nothing during the test. You do not need to install anything for SignalGrid.
 
 ### 3. What is recorded about you
 
@@ -81,7 +81,8 @@ a customer's Fleet today, so what it would read there has to be checked first.
 3. How do you answer a person who asks to see or delete their records? There is no way to delete them yet, so agree
    what you will say.
 4. Must staff representatives or a privacy officer be told first?
-5. Does the app that asks SignalGrid need an update or a new step for staff? If so, change Part A, section 2.
+5. Does the app that asks SignalGrid need an update, or does it add a step that staff must learn? If so, say it in
+   Part A, section 2. Part A does not promise that staff have nothing to learn.
 6. Will staff enroll passkeys for the pilot? If so, add that to Part A, section 3.
 
 ### 3. What your app should send
@@ -104,8 +105,7 @@ This is not legal advice. Ask your own adviser which rules apply to you.
 | A 1 | Works out whether a shared device should go ahead with a task | [`POSITIONING.md`](../POSITIONING.md) § 2 |
 | A 1 | One task (workflow) per pilot | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What it costs you" |
 | A 2 | Blocks nothing | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What you get" |
-| A 2 | Nothing to install | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What it costs you": "No agent rollout is required for the shadow phase's core signals". It does not cover a change in the customer's own app, so Part B 2 asks about that |
-| A 2 | Nothing to learn | Follows from the two rows above; no page tests it with staff. Part B 2 asks the customer to confirm it |
+| A 2 | Nothing for staff to install | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What it costs you": "No agent rollout is required for the shadow phase's core signals". It does not cover a change in the customer's own app, so Part B 2 asks about that |
 | A 3, B 1 | Person, device, workflow, time, answer and reasons are saved | [`types.ts`](../../lib/signalgrid-core/src/types.ts), `Decision` (`identityId`, `deviceId`, `workflowId`, `createdAt`, `outcome`, `reasonCodes`) |
 | A 3, B 1 | Whether the account was active is saved with the evidence | [`types.ts`](../../lib/signalgrid-core/src/types.ts), `DecisionEvidence` (`identityEnabled`); [`decision-store.ts`](../../lib/persistence/src/decision-store.ts), `saveDecision` |
 | A 3, B 1 | The employer can link an ID to a person; the IDs are personal data | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "Per-store inventory" |

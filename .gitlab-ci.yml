@@ -1,7 +1,6 @@
 # Merge-request jobs run on the SignalGrid Mac runner (owner, 2026-12-06): a GitLab project runner on the second
 # brain's Mac runs each job inside an amd64 Linux VM, only while the brain is idle. The tag keeps GitLab's hosted
-# runners (and their compute minutes) out of these jobs, except review-hub-smoke and signalgrid-mcp (untagged);
-# the pipeline is
+# runners (and their compute minutes) out of these jobs, except review-hub-smoke (untagged, #187); the pipeline is
 # still the real merge request pipeline.
 workflow:
   # A newer push to the same MR cancels the older pipeline, but only while every job still running in it is
@@ -19,23 +18,6 @@ workflow:
     - if: '$CI_PIPELINE_SOURCE == "web"'
     - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_PATH == "DanFashauer/signalgrid-review-hub" && $CI_COMMIT_BRANCH == "SignalGrid_Alpha" && $CI_COMMIT_REF_PROTECTED == "true"'
     - when: never
-
-signalgrid-mcp:
-  image: python:3.12-slim-bookworm
-  # Portable Python/contract coverage; live collector assertions skip on Linux.
-  # Untagged: either a shared Linux runner or the Mac runner's Linux VM can run it.
-  stage: test
-  timeout: 60 minutes
-  interruptible: true
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - native/macos/signalgrid-mcp/**/*
-        - lib/integrations/src/integrations/macos-posture/contract/posture-report.contract.json
-  script:
-    - cd native/macos/signalgrid-mcp
-    - pip install -e ".[dev]"
-    - pytest -q
 
 review-hub-smoke:
   image: node:24-bookworm

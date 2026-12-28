@@ -174,34 +174,6 @@
         "kind": "ios-native"
       },
       {
-        "glob": "native/macos/signalgrid-mcp/src/**",
-        "kind": "mac-native"
-      },
-      {
-        "glob": "native/macos/signalgrid-mcp/tests/test_live*",
-        "kind": "mac-native"
-      },
-      {
-        "glob": "native/macos/signalgrid-mcp/tests/test_smoke.py",
-        "kind": "mac-native"
-      },
-      {
-        "glob": "native/macos/signalgrid-mcp/tests/test_parsers.py",
-        "kind": "gate-or-proof"
-      },
-      {
-        "glob": "native/macos/signalgrid-mcp/tests/test_sourcing.py",
-        "kind": "gate-or-proof"
-      },
-      {
-        "glob": "native/macos/signalgrid-mcp/tests/test_posture_contract.py",
-        "kind": "gate-or-proof"
-      },
-      {
-        "glob": "native/macos/signalgrid-mcp/tests/test_inspector_health.py",
-        "kind": "gate-or-proof"
-      },
-      {
         "glob": "native/macos/**",
         "kind": "mac-native"
       },

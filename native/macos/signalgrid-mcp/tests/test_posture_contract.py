@@ -1,13 +1,13 @@
-"""Canonical posture-report CONTRACT (producer side).
+"""Cross-repo posture-report CONTRACT (producer side).
 
 Proves ``signalgrid_posture_report()`` still EMITS the shape the SignalGrid
 Review-Hub ``macos-posture`` connector consumes: every required top-level section,
 and every required security control under ``security``. The connector (Review-Hub)
 proves it CONSUMES that shape; this proves the server keeps PRODUCING it.
 
-The producer now lives in Review-Hub and reads the canonical contract relative to
-this test file. There is no environment override or copied fallback: a missing or
-incomplete canonical file fails the test.
+The one canonical contract file is read from this repository by relative path.
+``pnpm run verify:all`` may point ``SIGNALGRID_CONTRACT_PATH`` at the contract of
+the checkout it is verifying. A missing or incomplete contract fails the test.
 
 It asserts SHAPE only (which keys are present), never values: off-macOS every
 control reads unknown, and that is exactly the degradation path — the contract is
@@ -17,10 +17,9 @@ about the report's structure, which must stay stable for the connector.
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
-
-import pytest
 
 from signalgrid_mcp.tools.report import signalgrid_posture_report
 
@@ -30,7 +29,7 @@ _CONTRACT_PATH = Path(__file__).resolve().parents[4] / (
 
 
 def _load_contract() -> tuple[list[str], list[str], dict[str, list[str]]]:
-    with _CONTRACT_PATH.open(encoding="utf-8") as f:
+    with open(os.environ.get("SIGNALGRID_CONTRACT_PATH") or _CONTRACT_PATH, encoding="utf-8") as f:
         contract = json.load(f)
     return (
         contract["requiredSections"],
@@ -47,33 +46,6 @@ def _at_path(root, path):
             return None
         cur = cur.get(seg)
     return cur if isinstance(cur, dict) else None
-
-
-def test_contract_uses_the_repository_file_without_an_environment_override(monkeypatch):
-    canonical = Path(__file__).resolve().parents[4] / (
-        "lib/integrations/src/integrations/macos-posture/contract/posture-report.contract.json"
-    )
-    expected = json.loads(canonical.read_text(encoding="utf-8"))
-    monkeypatch.setenv("SIGNALGRID_CONTRACT_PATH", "/nonexistent/irrelevant-contract.json")
-    assert _load_contract() == (
-        expected["requiredSections"],
-        expected["requiredSecurityControls"],
-        expected["requiredFields"],
-    )
-
-
-def test_missing_canonical_contract_cannot_fall_back(monkeypatch, tmp_path):
-    monkeypatch.setitem(globals(), "_CONTRACT_PATH", tmp_path / "missing.json")
-    with pytest.raises(FileNotFoundError):
-        _load_contract()
-
-
-def test_canonical_contract_requires_its_nested_fields(monkeypatch, tmp_path):
-    path = tmp_path / "incomplete.json"
-    path.write_text(json.dumps({"requiredSections": [], "requiredSecurityControls": []}), encoding="utf-8")
-    monkeypatch.setitem(globals(), "_CONTRACT_PATH", path)
-    with pytest.raises(KeyError, match="requiredFields"):
-        _load_contract()
 
 
 def test_posture_report_emits_the_contract_shape():

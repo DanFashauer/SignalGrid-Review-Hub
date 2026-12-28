@@ -33,6 +33,7 @@ on:
       - 'native/shared/**'
       - '.github/workflows/ios-ci.yml'
       - 'scripts/check-ios-port-sources.mjs'
+      - 'scripts/apple-ci-scope.mjs'
   pull_request:
     branches: [SignalGrid_Alpha]
     paths:
@@ -40,6 +41,7 @@ on:
       - 'native/shared/**'
       - '.github/workflows/ios-ci.yml'
       - 'scripts/check-ios-port-sources.mjs'
+      - 'scripts/apple-ci-scope.mjs'
   workflow_dispatch:
 
 concurrency:
@@ -47,8 +49,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which apps can this pull request affect? The two Xcode projects compile no common
+  # file, so a change inside one app's folder leaves the other app's simulator runs out;
+  # they show as "skipped". Anything unproven runs everything, a push to mainline always
+  # does, and so do the jobs below when this one fails (`!= 'false'`, `!cancelled()`).
+  scope:
+    name: Apple scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shell: ${{ steps.scope.outputs.shell }}
+      mobile: ${{ steps.scope.outputs.mobile }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          # The merge commit and its two parents.
+          fetch-depth: 2
+
+      - name: Scope self-test
+        run: node scripts/apple-ci-scope.mjs --self-test
+
+      - name: Read the scope
+        id: scope
+        run: node scripts/apple-ci-scope.mjs
+
   build-and-test:
     name: EnterpriseShell (${{ matrix.family }} simulator)
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.shell != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 45
     strategy:
@@ -162,6 +191,8 @@ jobs:
 
   signalgrid-mobile:
     name: SignalGridMobile (Operator + Wardlink)
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mobile != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

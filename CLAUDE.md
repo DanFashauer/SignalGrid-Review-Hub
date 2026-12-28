@@ -153,20 +153,17 @@ pnpm run verify:breadth          # every STEPS entry in scripts/verify-breadth.m
 
 ## Toolchain wrinkle (macOS/arm64)
 
-`pnpm-workspace.yaml` `overrides` strip every native binary except
-**linux-x64-gnu** (rollup/rolldown/esbuild/lightningcss/oxide — rolldown is
-Vite 8's bundler, win32 bindings deliberately kept for the windows desktop CI), so:
+`pnpm-workspace.yaml` `overrides` keep the native build tools (rollup/rolldown/esbuild/
+lightningcss/oxide — rolldown is Vite 8's bundler) for **linux-x64, linux-arm64 and Apple
+Silicon (darwin-arm64)** and strip every other platform; the win32 bindings stay for the
+windows desktop CI. Intel Macs are not supported. So:
 
 - Proofs/sim/`test:api` run natively once tsx's esbuild binary for this arch is
   present and the api-server is built (both handled by `validate-sim-macos.sh`).
-- `pnpm run build` (the vite web build) only runs natively on linux-x64 / in CI. Don't
-  try to "fix" a native web-build failure here — it's expected off linux-x64. On the
-  Mac it DOES run inside an amd64 Linux VM with Apple's `container`, installed
-  user-level (no admin) under `~/.local/container`:
-  `bash scripts/mac/linux-web-build.sh` starts the service if it is down and runs
-  `pnpm install --frozen-lockfile && pnpm run build` against a read-only copy
-  (measured 2026-09-18 from a stopped service: exit 0 in 51 s, all five vite apps).
-  `--arch arm64` fails on the rolldown binding by design.
+- `pnpm run build` (the vite web build) belongs in the cloud or in CI. The Apple Silicon
+  build tools are kept so that it can also run natively on the Mac (2026-12-06); a failure
+  there is real, not expected. `bash scripts/mac/linux-web-build.sh` runs the same build
+  inside a Linux VM on the Mac (measured 2026-09-18: exit 0 in 51 s, all five vite apps).
 - **Shell scripts run under bash 3.2** — the only `bash` on a stock Mac, and 20
   years behind the one on your Linux CI box. Under `set -u` it treats an EMPTY
   array's `"${a[@]}"` as *unbound* and aborts (bash 4.4+ expands it to nothing).

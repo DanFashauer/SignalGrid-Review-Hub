@@ -25,8 +25,8 @@ ticket board on GitHub, with the numbers they always had.
 | #130 | The Mac state report: what the Mac lane and its runner last did and saw. |
 | #167 | The independence plan, including the GitHub-era cleanup (section 5, G1 to G6). |
 
-The coordination bus is the ticket board, THIS FILE and the git history. The owner is
-never the messenger between sessions.
+The coordination bus is THIS FILE plus the
+ticket board and the git history. The owner is never the messenger between sessions.
 
 ## The lanes
 

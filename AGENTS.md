@@ -104,7 +104,7 @@ Run the relevant checks before opening or updating a pull request. For standard 
 pnpm install --frozen-lockfile
 pnpm run typecheck
 PORT=3000 BASE_PATH=/ pnpm run build
-# the vite web build only runs natively on linux-x64 or CI; on macOS use `bash scripts/mac/linux-web-build.sh`
+# run the vite web build in the cloud or CI; on a Mac `bash scripts/mac/linux-web-build.sh` runs it in a Linux VM
 pnpm run proof:intune-entra-posture
 pnpm run proof:signalgrid-simulator
 pnpm run proof:signalgrid-grid

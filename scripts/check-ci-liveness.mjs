@@ -83,6 +83,7 @@ import { clockVerdictsBlock, usesGitHubCi } from "./lib/clock-gate-scope.mjs";
 
 const REPO = process.env.GITHUB_REPOSITORY || "DanFashauer/SignalGrid-Review-Hub";
 const WORKFLOW_FILE = "scheduled-verification.yml";
+const SWEEP_BRANCH = "SignalGrid_Alpha";
 
 // The job whose liveness is the point. Matched by prefix so the parenthetical
 // tagline can be reworded without silently unhooking the gate — a name match
@@ -584,7 +585,7 @@ export function latestSweepSuccessInRun(jobs, prefix = SWEEP_JOB_PREFIX) {
     const calls = [];
     const f = async (path) => {
       calls.push(path);
-      const m = path.match(/\/runs\/(\d+)\/jobs/);
+      const m = path.match(/\/runs\/(\d+)\/attempts\/1\/jobs/);
       if (m) return jobsFor(m[1] === "1" ? "2026-09-03T16:50:00Z" : "2026-09-29T14:20:00Z");
       return { workflow_runs: path.includes("created=") ? confirmRuns : primaryRuns };
     };
@@ -592,8 +593,8 @@ export function latestSweepSuccessInRun(jobs, prefix = SWEEP_JOB_PREFIX) {
   };
   // `status: "completed"` is on the fixtures because the listing is no longer filtered
   // server-side: a run without it is not counted as completed (see `completedRuns`).
-  const stale = [{ id: 1, status: "completed", created_at: "2026-09-03T16:38:00Z" }];
-  const fresh = [{ id: 2, status: "completed", created_at: "2026-09-29T14:06:00Z" }];
+  const stale = [{ id: 1, status: "completed", event: "schedule", head_branch: SWEEP_BRANCH, created_at: "2026-09-03T16:38:00Z" }];
+  const fresh = [{ id: 2, status: "completed", event: "schedule", head_branch: SWEEP_BRANCH, created_at: "2026-09-29T14:06:00Z" }];
   const run = async (p, c) => {
     const fk = fake(p, c);
     const got = await resolveSweep(fk.f, { nowMs: NOW, staleAfterHours: 48, log: () => {} });
@@ -627,15 +628,15 @@ export function latestSweepSuccessInRun(jobs, prefix = SWEEP_JOB_PREFIX) {
   const NOW = Date.parse("2026-10-22T16:30:00Z");
   const sweepJobs = (at) => ({ jobs: [{ name: `${SWEEP_JOB_PREFIX} (0)`, conclusion: "success", completed_at: at }] });
   const otherJobs = { jobs: [{ name: "Daily verification", conclusion: "success", completed_at: "2026-10-22T12:00:00Z" }] };
-  const run = (id, status, at = "2026-10-22T04:00:00Z") => ({ id, status, created_at: at });
-  const isListing = (path) => !/\/runs\/\d+\/jobs/.test(path);
+  const run = (id, status, at = "2026-10-22T04:00:00Z") => ({ id, status, event: "schedule", head_branch: SWEEP_BRANCH, created_at: at });
+  const isListing = (path) => !/\/runs\/\d+\/attempts\/1\/jobs/.test(path);
   // `listings` is [first, second]; `jobsByRun` maps run id → jobs payload.
   const fake = (listings, jobsByRun) => {
     const paths = [];
     const inspected = [];
     const f = async (path) => {
       paths.push(path);
-      const m = path.match(/\/runs\/(\d+)\/jobs/);
+      const m = path.match(/\/runs\/(\d+)\/attempts\/1\/jobs/);
       if (m) {
         inspected.push(Number(m[1]));
         return jobsByRun[m[1]] ?? { jobs: [] };
@@ -655,6 +656,14 @@ export function latestSweepSuccessInRun(jobs, prefix = SWEEP_JOB_PREFIX) {
     { 101: sweepJobs("2026-10-22T16:00:00Z"), 102: sweepJobs("2026-10-22T16:00:00Z"), 103: otherJobs, 104: sweepJobs("2026-10-22T04:20:00Z") },
   );
   const mixedGot = await resolve1(mixed);
+
+  const nonScheduled = fake(
+    [[{ ...run(110, "completed"), event: "workflow_dispatch" },
+      { ...run(111, "completed"), head_branch: "scratch" }, run(112, "completed")]],
+    { 110: sweepJobs("2026-10-22T15:00:00Z"), 111: sweepJobs("2026-10-22T15:00:00Z"),
+      112: sweepJobs("2026-10-22T04:20:00Z") },
+  );
+  const scheduledGot = await resolve1(nonScheduled);
 
   // (a2) the window is RUNS_TO_INSPECT COMPLETED runs even with in-progress runs at the
   //      head: 3 in progress + 12 completed, none carrying a sweep job → exactly 10 inspected.
@@ -681,6 +690,8 @@ export function latestSweepSuccessInRun(jobs, prefix = SWEEP_JOB_PREFIX) {
   const confirmListings = confirm.listingPaths();
 
   const cases = [
+    ["a dispatch or another branch cannot satisfy scheduled liveness", nonScheduled.inspected, [112]],
+    ["scheduled success comes from the original attempt", [scheduledGot?.iso, nonScheduled.paths.some((path) => path.includes("/runs/112/attempts/1/jobs"))], ["2026-10-22T04:20:00Z", true]],
     ["(a) mixed statuses: only the COMPLETED runs are inspected", mixed.inspected, [103, 104]],
     ["(a) mixed statuses: the success on the completed run is found", mixedGot?.iso ?? null, "2026-10-22T04:20:00Z"],
     ["(a) the listing is requested without ANY status parameter", mixed.listingPaths().every((p) => !/[?&]status=/.test(p)), true],
@@ -746,7 +757,7 @@ export function latestSweepSuccessInRun(jobs, prefix = SWEEP_JOB_PREFIX) {
 // subset is taken client-side by `completedRuns`; the page is LISTING_PAGE_SIZE so
 // in-progress runs at its head do not eat the RUNS_TO_INSPECT window.
 export function listingPath({ sinceIso } = {}) {
-  const base = `/repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=${LISTING_PAGE_SIZE}`;
+  const base = `/repos/${REPO}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=${LISTING_PAGE_SIZE}&event=schedule&branch=${SWEEP_BRANCH}`;
   return sinceIso ? `${base}&created=${encodeURIComponent(`>=${sinceIso}`)}` : base;
 }
 
@@ -810,23 +821,27 @@ async function lastSweepSuccess(apiFn = api, path = listingPath(), log = console
   // occurrence being another dead end and being a diagnosis. A gate that can fail
   // for a reason its own output cannot express is a gate nobody can repair.
   //
-  // The listing is UNFILTERED (2026-10-22): `listed` is everything the page held and
-  // `list` the completed runs among it, capped at the window. Both counts are logged
+  // The listing asks for the protected schedule without a status filter. `listed` is
+  // everything the API returned and `list` is the window of observable originals. Both counts are logged
   // so a page full of queued/in-progress runs reads as that, not as an empty API.
   const listed = Array.isArray(runs.workflow_runs) ? runs.workflow_runs : [];
-  const list = completedRuns(listed);
+  const scheduled = listed.filter((run) => run?.event === "schedule" && run.head_branch === SWEEP_BRANCH);
+  // A later rerun may still be active while the original attempt is complete.
+  const list = scheduled.filter((run) => run.status === "completed" ||
+    (Number.isSafeInteger(run.run_attempt) && run.run_attempt > 1)).slice(0, RUNS_TO_INSPECT);
   let runsWithSweep = 0;
   log(
-    `  window: ${list.length} completed run(s) of ${WORKFLOW_FILE} (${listed.length} listed) — ` +
+    `  window: ${list.length} scheduled original(s) eligible to inspect in ${WORKFLOW_FILE} (${listed.length} listed) — ` +
       (listed.length === 0
         ? "EMPTY (the API returned no runs at all)"
         : list.length === 0
-          ? `NONE of the ${listed.length} listed run(s) is completed`
+          ? `NONE of the ${listed.length} listed run(s) is a completed schedule on ${SWEEP_BRANCH}`
           : list.map((r) => `${r.id}@${String(r.created_at ?? "?").slice(0, 16)}Z`).join(", ")),
   );
 
   for (const run of list) {
-    const jobs = await apiFn(`/repos/${REPO}/actions/runs/${run.id}/jobs?per_page=30`);
+    // A manual rerun must not supply the original scheduled attempt’s success.
+    const jobs = await apiFn(`/repos/${REPO}/actions/runs/${run.id}/attempts/1/jobs?per_page=30`);
     const sweep = latestSweepSuccessInRun(jobs.jobs);
     // One line per INSPECTED run — including the ones carrying no sweep job, which
     // is precisely the case a red verdict most needs evidence for.
@@ -839,7 +854,9 @@ async function lastSweepSuccess(apiFn = api, path = listingPath(), log = console
     if (!sweep.present) continue;
     runsWithSweep += 1;
     if (sweep.iso) {
-      return { status: "found", iso: sweep.iso, runUrl: run.html_url, runConclusion: run.conclusion };
+      const success = jobs.jobs.find((job) => String(job?.name ?? "").startsWith(SWEEP_JOB_PREFIX) &&
+        job.conclusion === "success" && job.completed_at === sweep.iso);
+      return { status: "found", iso: sweep.iso, runUrl: success?.html_url ?? run.html_url };
     }
   }
   return classifyScan({ runsInspected: list.length, runsWithSweep, runsListed: listed.length });
@@ -857,8 +874,8 @@ export function classifyScan({ runsInspected, runsWithSweep, runsListed = 0 }) {
       status: "could-not-look",
       why:
         runsListed > 0
-          ? `the Actions API returned ${runsListed} run(s) for ${WORKFLOW_FILE} and NO completed runs among them`
-          : `the Actions API returned NO completed runs for ${WORKFLOW_FILE}`,
+          ? `the Actions API returned ${runsListed} run(s) for ${WORKFLOW_FILE} and NO completed runs from the ${SWEEP_BRANCH} schedule`
+          : `the Actions API returned NO completed runs for the ${WORKFLOW_FILE} schedule on ${SWEEP_BRANCH}`,
     };
   }
   if (runsWithSweep === 0) {
@@ -991,12 +1008,8 @@ if (!verdict.ok) {
 }
 
 console.log(
-  `  ✓ mutation sweep last succeeded ${verdict.ageHours.toFixed(1)}h ago ` +
-    `(threshold ${STALE_AFTER_HOURS}h)\n      ${found.runUrl}` +
-    (found.runConclusion !== "success"
-      ? `\n      NOTE: that run's overall conclusion was "${found.runConclusion}" — a SIBLING job failed.\n` +
-        "      That is deliberately not this gate's business: the sweep itself ran and passed."
-      : ""),
+  `  ✓ original scheduled mutation sweep last succeeded ${verdict.ageHours.toFixed(1)}h ago ` +
+    `(threshold ${STALE_AFTER_HOURS}h)\n      ${found.runUrl}`,
 );
 console.log(`\nci-liveness: sweep alive, ${STALE_AFTER_HOURS}h threshold; self-test green`);
 console.log("CI-liveness gate passed — the mutation sweep is demonstrably still running.");

@@ -428,6 +428,73 @@ reset_clone_meta() {
   mkdir -p "$_g/info" && : > "$_g/info/exclude" && : > "$_g/info/attributes" || return 1
 }
 
+# A stuck or dead run's work, kept before the reset below destroys it (owner 2026-12-16: the stuck-stream handoff must
+# preserve uncommitted work). Three things are at risk: the STAGED state (bytes added to the index, possibly overwritten in
+# the tree since), uncommitted paths (checkout -f and clean -fdq remove them), and a commit the dead run made but never
+# pushed (the detach to the new sha leaves it unreachable). They go into a chain under refs/salvage/<stamp> in this clone:
+# the dead run's HEAD <- the staged tree (only when it differs from HEAD) <- the whole working tree. refs/salvage/* is never
+# touched by reset_clone_meta, checkout or clean, and a ref keeps the objects from gc. When SALVAGE_DIR is set the same work
+# is also written there as a binary patch, so a person or another lane can carry it without this clone.
+# The real index is never written: both trees are built in a throwaway index under .git. A HEAD counts as unpushed only
+# when it is neither an ancestor of the pinned mainline (already fetched by the caller) nor contained by a ref (a pushed
+# run's head is recorded under refs/tick/pushed/ by push_branch), so an ordinary clean run saves nothing.
+# Runs after reset_clone_meta, so a planted info/exclude cannot hide a path from `add -A`, and only through sgit, so a
+# planted hook never runs. Fails (non-zero) if anything at risk could not be saved: the caller then refuses to reset,
+# because losing the work silently is the failure this exists to stop. Nothing at risk: returns 0 and saves nothing.
+salvage_leftovers() {
+  # an unreadable HEAD in an existing clone is a refusal, never "no commit to keep"
+  _prev="$(sgit -C "$BUILD_WT" rev-parse --verify 'HEAD^{commit}')" || { echo "the build clone's HEAD cannot be read; nothing reset"; return 1; }
+  _orphan=0
+  if [ -n "$_prev" ] && ! sgit -C "$BUILD_WT" merge-base --is-ancestor "$_prev" "$MAINLINE_SHA" \
+    && [ -z "$(sgit -C "$BUILD_WT" for-each-ref --count=1 --contains "$_prev")" ]; then _orphan=1; fi
+  [ "$PREP_LEFT" = "0" ] && [ "$_orphan" = "0" ] && return 0
+  _stamp="${STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
+  _idx="$BUILD_WT/.git/salvage-index.$$"
+  rm -f "$_idx" || return 1
+  if [ -f "$BUILD_WT/.git/index" ]; then cp "$BUILD_WT/.git/index" "$_idx" || return 1; fi
+  _base_c="$_prev"
+  _staged_c=""
+  if [ -f "$_idx" ]; then
+    _staged_tree="$(GIT_INDEX_FILE="$_idx" sgit -C "$BUILD_WT" write-tree)" || { rm -f "$_idx"; return 1; }
+    _head_tree=""
+    if [ -n "$_prev" ]; then _head_tree="$(sgit -C "$BUILD_WT" rev-parse --verify "$_prev^{tree}")" || { rm -f "$_idx"; return 1; }; fi
+    if [ "$_staged_tree" != "$_head_tree" ]; then
+      _staged_c="$(GIT_INDEX_FILE="$_idx" GIT_AUTHOR_NAME=build-tick GIT_AUTHOR_EMAIL=build-tick@localhost GIT_COMMITTER_NAME=build-tick GIT_COMMITTER_EMAIL=build-tick@localhost \
+        sgit -C "$BUILD_WT" commit-tree "$_staged_tree" ${_prev:+-p "$_prev"} \
+        -m "salvage: build-tick $_stamp, the staged (index) state of an earlier run")" || { rm -f "$_idx"; return 1; }
+      _base_c="$_staged_c"
+    fi
+  fi
+  GIT_INDEX_FILE="$_idx" sgit -C "$BUILD_WT" add -A || { rm -f "$_idx"; return 1; }
+  _tree="$(GIT_INDEX_FILE="$_idx" sgit -C "$BUILD_WT" write-tree)" || { rm -f "$_idx"; return 1; }
+  rm -f "$_idx" || return 1
+  _msg="salvage: build-tick $_stamp kept $PREP_LEFT uncommitted path(s), the staged state, and the unpushed HEAD ${_prev:-none} of an earlier run"
+  _c="$(\
+    GIT_AUTHOR_NAME=build-tick GIT_AUTHOR_EMAIL=build-tick@localhost GIT_COMMITTER_NAME=build-tick GIT_COMMITTER_EMAIL=build-tick@localhost sgit -C "$BUILD_WT" commit-tree "$_tree" ${_base_c:+-p "$_base_c"} -m "$_msg")" || return 1
+  SALVAGE_REF="refs/salvage/$_stamp"
+  # create-only (old value all zeros): a repeated stamp can never overwrite earlier evidence
+  sgit -C "$BUILD_WT" update-ref "$SALVAGE_REF" "$_c" 0000000000000000000000000000000000000000 || { SALVAGE_REF=""; return 1; }
+  [ "$(sgit -C "$BUILD_WT" rev-parse --verify "$SALVAGE_REF")" = "$_c" ] || { SALVAGE_REF=""; return 1; }
+  if [ -n "${SALVAGE_DIR:-}" ]; then
+    mkdir -p "$SALVAGE_DIR" || return 1
+    SALVAGE_PATCH="$SALVAGE_DIR/build-tick-$_stamp.patch"
+    sgit -C "$BUILD_WT" log --stat --format='%H%n%s' "$_c" -3 > "$SALVAGE_PATCH" || return 1
+    if [ -n "$_staged_c" ]; then
+      printf '\n### the staged (index) state, against the earlier run'"'"'s HEAD\n' >> "$SALVAGE_PATCH" || return 1
+      if [ -n "$_prev" ]; then sgit -C "$BUILD_WT" diff --binary "$_prev" "$_staged_c" >> "$SALVAGE_PATCH" || return 1
+      else sgit -C "$BUILD_WT" show --binary --format= "$_staged_c" >> "$SALVAGE_PATCH" || return 1; fi
+    fi
+    printf '\n### everything (unpushed commits, staged state and working tree), against the pinned mainline\n' >> "$SALVAGE_PATCH" || return 1
+    if [ -n "$_prev" ]; then
+      _base="$(sgit -C "$BUILD_WT" merge-base "$_prev" "$MAINLINE_SHA")" || _base="$_prev"
+      sgit -C "$BUILD_WT" diff --binary "$_base" "$_c" >> "$SALVAGE_PATCH" || return 1
+    else
+      sgit -C "$BUILD_WT" show --binary --format= "$_c" >> "$SALVAGE_PATCH" || return 1
+    fi
+  fi
+  return 0
+}
+
 # The build clone, ready for this run: created on the first run (`git clone --reference` the person's
 # repo, so the objects are borrowed and only new ones cross the network), its config rewritten from
 # scratch EVERY run, then fetched to the pinned sha and reset to it. The first form of this tick used
@@ -435,6 +502,13 @@ reset_clone_meta() {
 prepare_clone() {
   git -C "$REPO_ROOT" worktree prune
   if [ -e "$BUILD_WT" ] && [ ! -d "$BUILD_WT/.git" ]; then
+    # a legacy linked worktree still holding a run's work is HELD for recovery, never force-removed (Mac lane, !294)
+    if [ -f "$BUILD_WT/.git" ]; then
+      _lstatus="$(sgit -C "$BUILD_WT" status --porcelain --untracked-files=all)" \
+        || { echo "the legacy build area $BUILD_WT cannot be read; held for recovery, not removed"; return 1; }
+      [ -z "$_lstatus" ] \
+        || { echo "the legacy build area $BUILD_WT holds uncommitted work; held for recovery, not removed"; return 1; }
+    fi
     git -C "$REPO_ROOT" worktree remove --force "$BUILD_WT" || return 1
   fi
   _fresh=0
@@ -444,8 +518,34 @@ prepare_clone() {
   fi
   reset_clone_meta || return 1 # what a dead session left in the clone's own control files: replaced, not trusted
   PREP_LEFT=0
-  if [ "$_fresh" = "0" ]; then PREP_LEFT="$(sgit -C "$BUILD_WT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"; fi
+  SALVAGE_REF=""
+  SALVAGE_PATCH=""
+  # fetched FIRST: salvage_leftovers needs the pinned sha to tell an ordinary run's HEAD from unpushed work, and a fetch
+  # touches neither the working tree nor the index
   sgit -C "$BUILD_WT" fetch -q "$ORIGIN_URL" "$MAINLINE_SHA" || return 1
+  if [ "$_fresh" = "0" ]; then
+    # an unreadable status is a refusal, never a count of zero: zero would let the checkout and clean below run blind
+    _status="$(sgit -C "$BUILD_WT" status --porcelain --untracked-files=all)" || return 1
+    PREP_LEFT="$(printf '%s' "$_status" | grep -c .)" || PREP_LEFT=0
+    salvage_leftovers || return 1
+    # an IGNORED local path is not saved above, and checkout -f overwrites it when the pinned sha tracks the same path
+    # (even with --no-overwrite-ignore): hold on a collision or on an inventory that cannot be read (Mac lane, !294)
+    _ignf="$BUILD_WT/.git/salvage-ignored.$$"
+    sgit -C "$BUILD_WT" ls-files --others --ignored --exclude-standard --directory > "$_ignf" || { rm -f "$_ignf"; return 1; }
+    if [ -s "$_ignf" ]; then
+      _inc="$(sgit -C "$BUILD_WT" ls-tree -r --name-only "$MAINLINE_SHA")" || { rm -f "$_ignf"; return 1; }
+      _hit="$(printf '%s\n' "$_inc" | awk 'NR==FNR { if ($0 != "") a[++n] = $0; next }
+        { for (i = 1; i <= n; i++) { p = a[i]
+            if (substr(p, length(p)) == "/") { if (index($0, p) == 1) { print; exit } }
+            else if ($0 == p || index($0, p "/") == 1) { print; exit } } }' "$_ignf" -)" || { rm -f "$_ignf"; return 1; }
+      if [ -n "$_hit" ]; then
+        rm -f "$_ignf"
+        echo "the pinned sha tracks $_hit, an ignored local path in $BUILD_WT that checkout would overwrite; held, nothing reset"
+        return 1
+      fi
+    fi
+    rm -f "$_ignf" || return 1
+  fi
   sgit -C "$BUILD_WT" checkout -q -f --detach "$MAINLINE_SHA" || return 1
   sgit -C "$BUILD_WT" clean -fdq || return 1
 }
@@ -464,6 +564,11 @@ push_branch() {
   [ -z "$(sgit status --porcelain --untracked-files=no)" ] || { echo "the tree is dirty after the gates (a tracked file changed), so what they tested is not what would be pushed: $(sgit status --porcelain --untracked-files=no | head -5 | tr '\n' ' ')"; return 1; }
   sgit merge-base --is-ancestor "$MAINLINE_SHA" "$HEAD_SHA" || { echo "$HEAD_SHA does not descend from the pinned mainline $MAINLINE_SHA"; return 1; }
   sgit push -q "$ORIGIN_URL" "$HEAD_SHA:refs/heads/$BRANCH"
+  _pushed=$?
+  [ "$_pushed" = "0" ] || return "$_pushed"
+  # a pushed head is safe: record it so the next run's salvage step does not mistake it for unpushed work
+  sgit update-ref "refs/tick/pushed/$BRANCH" "$HEAD_SHA" \
+    || echo "pushed, but could not record $HEAD_SHA under refs/tick/pushed/$BRANCH; the next run will save a copy of it as if unpushed"
 }
 
 # A gate is green only when it EXITED 0, printed its own full verdict line, and the sentinel this script
@@ -784,9 +889,12 @@ RUN_LOG="$LOG_DIR/build-tick-$STAMP.log"
 say "picked plan row $PICK_ID ('$PICK_TITLE') → $BRANCH; log $RUN_LOG; mainline pinned at $MAINLINE_SHA"
 # Dedicated to this script and locked above, so anything left in it is a dead session's.
 PREP_LEFT=0
+SALVAGE_REF=""
+SALVAGE_PATCH=""
+SALVAGE_DIR="$LOG_DIR/salvage"
 prepare_clone >> "$RUN_LOG" 2>&1 \
-  || fail "could not prepare the build clone at $BUILD_WT at the pinned mainline $MAINLINE_SHA (see $RUN_LOG)"
-[ "$PREP_LEFT" = "0" ] || say "discarded $PREP_LEFT leftover path(s) from an earlier run"
+  || fail "could not prepare the build clone at $BUILD_WT at the pinned mainline $MAINLINE_SHA, or could not save an earlier run's leftovers first, so nothing was reset (see $RUN_LOG)"
+[ -z "$SALVAGE_REF" ] || say "salvaged an earlier run's work ($PREP_LEFT uncommitted path(s) plus its unpushed commits) to $SALVAGE_REF in $BUILD_WT${SALVAGE_PATCH:+; patch $SALVAGE_PATCH}"
 cd "$BUILD_WT" || fail "cannot enter the build clone at $BUILD_WT"
 
 # ── 5. deps + tsx's esbuild ──────────────────────────────────────────────────

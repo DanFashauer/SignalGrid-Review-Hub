@@ -14,6 +14,8 @@ type Preset = { label: string; sub: string; req: V1EvaluateRequest };
 
 const PRESETS: Preset[] = [
   { label: "Compliant nurse", sub: "med-admin", req: { identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "med-admin" } },
+  { label: "Compliant, out of date", sub: "med-admin", req: { identityRef: "nurse.stale", deviceRef: "ipad-ward-03", workflowKey: "med-admin" } },
+  { label: "Compliant, never synced", sub: "med-admin", req: { identityRef: "nurse.nosync", deviceRef: "ipad-ward-05", workflowKey: "med-admin" } },
   { label: "Non-compliant device", sub: "med-admin", req: { identityRef: "nurse.noncompliant", deviceRef: "ipad-ward-02", workflowKey: "med-admin" } },
   { label: "Badge withdrawn", sub: "clinical-session", req: { identityRef: "nurse.badge_removed", deviceRef: "ipad-badge-01", workflowKey: "clinical-session" } },
   { label: "Tamper flag", sub: "med-admin", req: { identityRef: "nurse.tamper", deviceRef: "ipad-loan-02", workflowKey: "med-admin" } },
@@ -27,6 +29,7 @@ export function LiveDecisionPanel() {
   const [error, setError] = useState<string | null>(null);
 
   async function run(idx: number) {
+    if (loading) return;
     setActiveIdx(idx);
     setLoading(true);
     setError(null);
@@ -51,7 +54,7 @@ export function LiveDecisionPanel() {
             Live decision · /v1 core
           </CardTitle>
           <p className="text-xs text-muted-foreground mt-1">
-            Computed live by the deterministic decision core — not fixtures. Pick a scenario:
+            The verdict is computed live by the /v1 core. The people and devices are synthetic. Pick a scenario:
           </p>
         </div>
         <span className="text-[0.6rem] font-mono uppercase tracking-wider text-primary border border-primary/30 rounded px-1.5 py-0.5 whitespace-nowrap">
@@ -64,6 +67,7 @@ export function LiveDecisionPanel() {
             <button
               key={p.req.identityRef + p.req.workflowKey}
               onClick={() => run(i)}
+              aria-pressed={activeIdx === i}
               className={`text-left rounded-lg border px-3 py-2 transition-colors ${
                 activeIdx === i ? "border-primary bg-primary/5" : "border-border hover:bg-muted/30"
               }`}
@@ -81,7 +85,9 @@ export function LiveDecisionPanel() {
         {error && !loading && (
           <div className="text-sm text-red-400 border border-red-500/20 bg-red-500/5 rounded-lg p-3 font-mono">
             {error}
-            <div className="text-xs text-muted-foreground mt-1">Is the api-server running? The console proxies /api to it.</div>
+            {(!error.startsWith("/v1") || /HTTP 5\d\d$/.test(error)) && (
+              <div className="text-xs text-muted-foreground mt-1">Is the api-server running? The console proxies /api to it.</div>
+            )}
           </div>
         )}
 

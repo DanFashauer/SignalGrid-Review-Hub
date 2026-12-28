@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-labelledby="sg-icon-title sg-icon-desc">
+  <title id="sg-icon-title">SignalGrid</title>
+  <desc id="sg-icon-desc">SignalGrid square icon: the grid-node mark on a Warm Charcoal 950 rounded tile. Source for the favicon, app icon and avatar. Hand-written SVG using only the tokens in docs/brand/BRAND_STYLE.md, Palette. Contrast against the tile #15181B (WCAG 2.x, non-text graphic, floor 3:1): lines Muted Teal 500 #4F8C87 4.61:1; nodes Muted Teal 400 #6FA7A1 6.55:1; lit node Off-White 100 #F3F1EC 15.79:1. At 32 px and below the lines are thickened and the nodes enlarged so the mark stays legible at 16 px.</desc>
+
+  <!--
+    Source of record for the square icon (BRAND_STYLE.md, Assets: commit assets with what made them).
+    Geometry: the sg-mark-dark symbol in docs/brand/wordmark.svg (48 x 48 units), copied here so this
+    file stands alone as a favicon, scaled x3 and centred: translate(18 18) scale(3), so the mark spans
+    144 x 144 px inside the 180 x 180 tile (rx 36, the current favicon's shape).
+    Every colour is a BRAND_STYLE.md token:
+      #15181B Warm Charcoal 950 (tile)        #4F8C87 Muted Teal 500 (lines)
+      #6FA7A1 Muted Teal 400 (nodes)          #F3F1EC Off-White 100 (lit node)
+    Ratios against #15181B, measured with the WCAG 2.x relative-luminance formula:
+      #4F8C87 4.61:1   #6FA7A1 6.55:1   #F3F1EC 15.79:1   (all above the 3:1 non-text floor)
+    Small sizes (16 px choice: THICKEN, not drop). At 180 px the lines are 2.5 mark units (7.5 px).
+    Rendered at 16 px that is 0.67 px, which anti-aliases to a faint smear. The style block below
+    applies when the rendered icon is 32 px wide or smaller: lines go to 4.5 units (1.2 px at 16 px),
+    nodes from r 4 to r 5.5 and the lit node from r 5.5 to r 7, so the 2 x 2 grid and its one lit
+    node still read. A renderer without SVG media-query support shows the 180 px geometry.
+  -->
+
+  <style>
+    @media (max-width: 32px) {
+      .sg-icon-lines { stroke-width: 4.5px; }
+      .sg-icon-node { r: 5.5px; }
+      .sg-icon-lit { r: 7px; }
+    }
+  </style>
+
+  <rect width="180" height="180" rx="36" ry="36" fill="#15181B"/>
+
+  <g transform="translate(18 18) scale(3)">
+    <path class="sg-icon-lines" d="M16 8V40M32 8V40M8 16H40M8 32H40" fill="none" stroke="#4F8C87" stroke-width="2.5" stroke-linecap="round"/>
+    <g fill="#6FA7A1">
+      <circle class="sg-icon-node" cx="16" cy="16" r="4"/>
+      <circle class="sg-icon-node" cx="16" cy="32" r="4"/>
+      <circle class="sg-icon-node" cx="32" cy="32" r="4"/>
+    </g>
+    <circle class="sg-icon-lit" cx="32" cy="16" r="5.5" fill="#F3F1EC"/>
+  </g>
+</svg>

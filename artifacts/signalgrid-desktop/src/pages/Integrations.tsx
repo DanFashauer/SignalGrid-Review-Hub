@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useListIntegrations } from "@workspace/api-client-react";
 import { LiveRegion } from "@/components/LiveRegion";
+import { formatClockTime } from "@/lib/clock-time";
 import { formatCount } from "@/lib/count";
 
 const STATUS_COLOR: Record<string, string> = {
@@ -36,7 +37,7 @@ export default function IntegrationsPage() {
   return (
     <div className="p-6 space-y-4">
       <LiveRegion
-        message={data ? `${connected} integrations connected, ${degraded} degraded${lastSynced?.lastSync ? `; last sync: ${lastSynced.vendor} ${lastSynced.product} (${lastSynced.status}, ${lastSynced.latencyMs}ms) at ${new Date(lastSynced.lastSync).toLocaleTimeString()}` : ""}.` : ""}
+        message={data ? `${connected} integrations connected, ${degraded} degraded${lastSynced?.lastSync ? `; last sync: ${lastSynced.vendor} ${lastSynced.product} (${lastSynced.status}, ${lastSynced.latencyMs > 0 ? `${lastSynced.latencyMs}ms` : "–"}) at ${formatClockTime(lastSynced.lastSync)}` : ""}.` : ""}
         alert={isError ? "Integrations could not be loaded." : ""}
       />
       <div className="flex items-center justify-between">
@@ -47,7 +48,7 @@ export default function IntegrationsPage() {
         <div className="flex gap-4 text-xs font-mono">
           {/* "0 CONNECTED" in green for a catalog that never loaded is a measured
               zero wearing a reassuring face; the counts render only from data. */}
-          {data ? (
+          {data && !isError ? (
             <>
               <span className="text-green-400">{connected} CONNECTED</span>
               {degraded > 0 && <span className="text-yellow-400">{degraded} DEGRADED</span>}
@@ -82,6 +83,10 @@ export default function IntegrationsPage() {
           ) : isError ? (
             <div className="px-3 py-6 text-xs font-mono text-status-restrict">
               INTEGRATION CATALOG UNREACHABLE — the state of every source below is unknown, not healthy.
+            </div>
+          ) : filtered.length === 0 ? (
+            data && <div className="px-3 py-6 text-xs font-mono text-muted-foreground">
+              {search ? "No integrations match your search." : "No integrations listed."}
             </div>
           ) : filtered.map(i => (
             <div key={i.id} className="grid grid-cols-[1fr_1fr_160px_80px_100px_100px] px-3 py-2 hover:bg-muted/20 transition-colors text-xs font-mono">

@@ -10,7 +10,7 @@ export default function Integrations() {
   const { data, isLoading, isError } = useListIntegrations();
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const { data: detailData, isLoading: detailLoading } = useGetIntegration(selectedId || "", {
+  const { data: detailData, isLoading: detailLoading, isError: detailError } = useGetIntegration(selectedId || "", {
     query: { enabled: !!selectedId, queryKey: ["integration", selectedId] },
   });
 
@@ -35,12 +35,15 @@ export default function Integrations() {
   ];
   
   const sortedIntegrations = data?.integrations ? [...data.integrations].sort((a, b) => {
-    const aBad = a.status === "degraded" || a.status === "not-configured";
-    const bBad = b.status === "degraded" || b.status === "not-configured";
+    const aBad = a.status === "degraded" || a.status === "disconnected" || a.status === "not-configured";
+    const bBad = b.status === "degraded" || b.status === "disconnected" || b.status === "not-configured";
     if (aBad && !bBad) return -1;
     if (!aBad && bBad) return 1;
     return 0;
   }) : [];
+
+  // A category missing from the list above still gets its own group, after the known ones.
+  const shownCategories = [...categories, ...new Set(sortedIntegrations.map(i => i.category).filter(c => !categories.includes(c)))];
 
   return (
     <div className="h-full w-full flex flex-col pt-safe bg-background">
@@ -54,13 +57,13 @@ export default function Integrations() {
           <div className="p-4 space-y-4">
             {[1,2,3,4].map(i => <div key={i} className="h-24 bg-card border rounded-xl animate-pulse" />)}
           </div>
-        ) : isError ? (
+        ) : isError || !data ? (
           <div className="p-6 text-sm text-status-restrict">
             Integration catalog unreachable — the state of every source is unknown, not healthy.
           </div>
         ) : (
           <div className="p-4 space-y-8">
-            {categories.map(cat => {
+            {shownCategories.map(cat => {
               const items = sortedIntegrations.filter(i => i.category === cat);
               if (items.length === 0) return null;
 
@@ -69,7 +72,7 @@ export default function Integrations() {
                   <h2 className="text-xs font-bold uppercase tracking-wider text-muted-foreground pl-1">{cat}</h2>
                   <div className="space-y-3">
                     {items.map(int => {
-                      const isWarning = int.status === "degraded";
+                      const isWarning = int.status === "degraded" || int.status === "disconnected";
                       
                       return (
                         <button
@@ -99,7 +102,7 @@ export default function Integrations() {
                             </div>
                             <div className="flex flex-col">
                               <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Avg Latency</span>
-                              <span className="text-sm font-mono">{formatLatency(int.latencyMs)}</span>
+                              <span className="text-sm font-mono">{formatLatency(int.status === "not-configured" ? undefined : int.latencyMs)}</span>
                             </div>
                           </div>
                         </button>
@@ -165,7 +168,7 @@ export default function Integrations() {
                 </div>
                 <div className="flex justify-between items-start gap-4">
                   <span className="text-xs text-muted-foreground">Avg Latency</span>
-                  <span className="text-sm font-mono">{formatLatency(detailData.latencyMs)}</span>
+                  <span className="text-sm font-mono">{formatLatency(detailData.status === "not-configured" ? undefined : detailData.latencyMs)}</span>
                 </div>
                 <div className="flex justify-between items-start gap-4">
                   <span className="text-xs text-muted-foreground">Last Sync</span>
@@ -174,6 +177,8 @@ export default function Integrations() {
               </div>
             </div>
           </div>
+        ) : detailError ? (
+          <div className="p-6 text-sm text-status-restrict">Integration details could not be loaded.</div>
         ) : null}
       </BottomSheet>
     </div>

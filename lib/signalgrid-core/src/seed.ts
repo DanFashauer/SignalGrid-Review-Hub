@@ -7,6 +7,8 @@ import {
   SHARED_DEVICE_RULES_V1,
   SHARED_DEVICE_RULES_V2,
   SHARED_DEVICE_RULES_V3,
+  SHARED_DEVICE_RULES_V4,
+  SHARED_DEVICE_RULES_V5,
 } from "./policy";
 import { MemoryStore } from "./store";
 import type { Clock } from "./util";
@@ -229,7 +231,7 @@ export function seedDemoStore(clock: Clock, storeOptions?: { maxDecisionsPerTena
   );
 
   // Select the active version from configured connectors, after installing
-  // the tenant's feed. A tenant without badge/custody hardware stays on V1.
+  // the tenant's feed. A tenant without badge/custody hardware stays on V1 + labor (V4; V5 with a badge feed, DR-075).
   seedPolicy(store, NORTHWIND, createdAt);
   seedPolicy(store, ATLAS, createdAt);
   seedPolicy(store, MERIDIAN, createdAt);
@@ -238,36 +240,53 @@ export function seedDemoStore(clock: Clock, storeOptions?: { maxDecisionsPerTena
   seedPolicy(store, ORION, createdAt);
   seedPolicy(store, CIVIC, createdAt);
 
-  // WFM shift-context connector (labor plane), Northwind only for now: two
-  // summaries — the compliant ward iPad's holder is confirmed on shift and on
-  // the clock; ipad-ward-07's holder is scheduled but NOT clocked in (the
-  // off-the-clock scenario). Every other device has no record, so its evidence
-  // reads "unverified" — which the active v1 rule deliberately does not match.
-  const northwindShiftRecords: ShiftContextRecord[] = [
-    { deviceRef: "ipad-ward-01", state: "confirmed", observedAt: CUSTODY_OBSERVED_AT, sourceReference: "fixture:wfm:laborSummary#ipad-ward-01" },
-    { deviceRef: "ipad-ward-07", state: "misfit", observedAt: CUSTODY_OBSERVED_AT, sourceReference: "fixture:wfm:laborSummary#ipad-ward-07" },
+  // WFM shift-context connector (labor plane), one per demo tenant. Every seeded
+  // device has a labor summary — `confirmed` (the holder is on shift and on the
+  // clock) — so each posture scenario above stays a SINGLE-dimension scenario: since
+  // row 17c an unverified labor reading steps up, so a device with no summary would
+  // step up on top of whatever its scenario is about. ipad-ward-07's holder is
+  // scheduled but NOT clocked in (the off-the-clock scenario): `misfit`. The
+  // no-reading case is not seeded as a subject; the core proof pins it directly
+  // (silence, an emitted `unverified`, an unreadable value → step_up).
+  const shiftSeeds: Array<[string, FixturePostureRecord[]]> = [
+    [NORTHWIND, northwindRecords],
+    [ATLAS, atlasRecords],
+    [MERIDIAN, meridianRecords],
+    [VERO, veroRecords],
+    [FORGE, forgeRecords],
+    [ORION, orionRecords],
   ];
-  const northwindWfm: Connector = {
-    id: `conn_${NORTHWIND}_wfm_shift`,
-    tenantId: NORTHWIND,
-    kind: "wfm-shift",
-    mode: "fixture",
-    permissionScope: "Read-only WFM labor summaries (fixture; no punch, schedule, or pay touched)",
-    credentialRef: `keyvault-placeholder://${NORTHWIND}/wfm-shift-readonly (non-secret placeholder)`,
-    status: "never_synced",
-    lastSyncAt: null,
-  };
-  store.putConnector(northwindWfm);
-  const northwindShiftRun = runShiftSync(store, clock, northwindWfm, northwindShiftRecords);
-  appendAudit(store, {
-    tenantId: NORTHWIND,
-    type: "connector.synced",
-    actor: "seed",
-    subject: northwindWfm.id,
-    summary: `WFM fixture sync normalized ${northwindShiftRun.signalsNormalized} labor-context signals from ${northwindShiftRun.recordsProcessed} summaries.`,
-    references: [northwindWfm.id, northwindShiftRun.id],
-    recordedAt: northwindShiftRun.completedAt,
-  });
+  const shiftRecords: Record<string, ShiftContextRecord[]> = {};
+  for (const [tenantId, posture] of shiftSeeds) {
+    const records: ShiftContextRecord[] = posture.map((p) => ({
+      deviceRef: p.deviceRef,
+      state: tenantId === NORTHWIND && p.deviceRef === "ipad-ward-07" ? "misfit" : "confirmed",
+      observedAt: CUSTODY_OBSERVED_AT,
+      sourceReference: `fixture:wfm:laborSummary#${p.deviceRef}`,
+    }));
+    const wfm: Connector = {
+      id: `conn_${tenantId}_wfm_shift`,
+      tenantId,
+      kind: "wfm-shift",
+      mode: "fixture",
+      permissionScope: "Read-only WFM labor summaries (fixture; no punch, schedule, or pay touched)",
+      credentialRef: `keyvault-placeholder://${tenantId}/wfm-shift-readonly (non-secret placeholder)`,
+      status: "never_synced",
+      lastSyncAt: null,
+    };
+    store.putConnector(wfm);
+    const run = runShiftSync(store, clock, wfm, records);
+    appendAudit(store, {
+      tenantId,
+      type: "connector.synced",
+      actor: "seed",
+      subject: wfm.id,
+      summary: `WFM fixture sync normalized ${run.signalsNormalized} labor-context signals from ${run.recordsProcessed} summaries.`,
+      references: [wfm.id, run.id],
+      recordedAt: run.completedAt,
+    });
+    shiftRecords[wfm.id] = records;
+  }
 
   seedWebhookEndpoints(store, NORTHWIND);
   seedWebhookEndpoints(store, ATLAS);
@@ -343,9 +362,7 @@ export function seedDemoStore(clock: Clock, storeOptions?: { maxDecisionsPerTena
       [orionDockId]: orionDockRecords,
       [northwindSmartDockId]: northwindSmartDockRecords,
     },
-    shiftRecords: {
-      [northwindWfm.id]: northwindShiftRecords,
-    },
+    shiftRecords,
   };
 }
 
@@ -385,16 +402,22 @@ export function seedPolicy(
   const policyId = `pol_${tenantId}_shared_device`;
   const versionId = `${policyId}_v1`;
   // Configuration, not signal arrival: a silent or never-synced badge feed
-  // still requires assurance. Tenants with only posture feeds retain V1.
+  // still requires assurance. Tenants with only posture feeds retain V1's rules (as V4, plus the labor plane).
   const badgeFeedConfigured = store.listConnectors(tenantId).some((connector) => connector.kind === "dockbridge-custody");
   const badgeVersionId = `${policyId}_v3`;
-  const activeVersionId = badgeFeedConfigured ? badgeVersionId : versionId;
+  // Row 17c (DR-075): the labor-graded successors. V4 = V1 + labor plane, V5 = V3 + labor
+  // plane. One becomes active by the same badge-feed test that chose V1 or V3 before; the
+  // other is a draft. V1, V2 and V3 are stored unchanged for replay.
+  const laborVersionId = `${policyId}_v4`;
+  const badgeLaborVersionId = `${policyId}_v5`;
+  const activeVersionId = badgeFeedConfigured ? badgeLaborVersionId : laborVersionId;
+  const activeVersionNumber = badgeFeedConfigured ? 5 : 4;
   const version: PolicyVersion = {
     id: versionId,
     tenantId,
     policyId,
     version: 1,
-    status: badgeFeedConfigured ? "superseded" : "active",
+    status: "superseded",
     rules: SHARED_DEVICE_RULES_V1,
     createdAt,
     digest: ruleSetDigest(SHARED_DEVICE_RULES_V1),
@@ -433,10 +456,32 @@ export function seedPolicy(
     tenantId,
     policyId,
     version: 3,
-    status: badgeFeedConfigured ? "active" : "draft",
+    status: badgeFeedConfigured ? "superseded" : "draft",
     rules: SHARED_DEVICE_RULES_V3,
     createdAt,
     digest: ruleSetDigest(SHARED_DEVICE_RULES_V3),
+  });
+
+  // Row 17c (DR-075): an unverified labor-plane reading steps up from these versions on.
+  store.putPolicyVersion({
+    id: laborVersionId,
+    tenantId,
+    policyId,
+    version: 4,
+    status: badgeFeedConfigured ? "draft" : "active",
+    rules: SHARED_DEVICE_RULES_V4,
+    createdAt,
+    digest: ruleSetDigest(SHARED_DEVICE_RULES_V4),
+  });
+  store.putPolicyVersion({
+    id: badgeLaborVersionId,
+    tenantId,
+    policyId,
+    version: 5,
+    status: badgeFeedConfigured ? "active" : "draft",
+    rules: SHARED_DEVICE_RULES_V5,
+    createdAt,
+    digest: ruleSetDigest(SHARED_DEVICE_RULES_V5),
   });
 
   store.putPolicy(policy);
@@ -446,7 +491,7 @@ export function seedPolicy(
     type: "policy.version_activated",
     actor: "seed",
     subject: activeVersionId,
-    summary: `Policy "${policy.key}" version ${badgeFeedConfigured ? 3 : 1} activated.`,
+    summary: `Policy "${policy.key}" version ${activeVersionNumber} activated.`,
     references: [policyId, activeVersionId],
     recordedAt: createdAt,
   });
@@ -500,7 +545,8 @@ function seedPolicyTests(
     { name: "benchmark misfit → step-up (an 'aligned' answer from the wrong test is not assurance)", evidence: { ...base, benchmarkSelection: "misfit" }, expectedOutcome: "step_up", expectedReasonCode: "BENCHMARK_SELECTION_MISFIT" },
     { name: "benchmark selection unverified → still allow (the v1 rule matches ONLY the affirmative bad state, so a fleet not yet emitting the signal is not stepped up)", evidence: { ...base, benchmarkSelection: "unverified" }, expectedOutcome: "allow", expectedReasonCode: "TRUST_ESTABLISHED" },
     { name: "shift-context misfit → step-up (the labor plane disagrees with this moment: off the clock, off duty, or the wrong site)", evidence: { ...base, shiftContext: "misfit" }, expectedOutcome: "step_up", expectedReasonCode: "SHIFT_CONTEXT_MISFIT" },
-    { name: "shift-context unverified → still allow (same day-one-quiet rule: the v1 rule matches ONLY the affirmative mismatch)", evidence: { ...base, shiftContext: "unverified" }, expectedOutcome: "allow", expectedReasonCode: "TRUST_ESTABLISHED" },
+    { name: "shift-context unverified → step-up (row 17c, fail-closed: an unknown or unreadable labor plane raises assurance, never lowers it; only a confirmed fit or a declared-none tenant allows)", evidence: { ...base, shiftContext: "unverified" }, expectedOutcome: "step_up", expectedReasonCode: "SHIFT_CONTEXT_UNVERIFIED" },
+    { name: "shift-context declared none → still allow (the tenant explicitly declared it has no labor source: not_applicable is configuration, never silence)", evidence: { ...base, shiftContext: "not_applicable" }, expectedOutcome: "allow", expectedReasonCode: "TRUST_ESTABLISHED" },
     { name: "badge removed → restrict", evidence: { ...base, badgeBinding: "removed" }, expectedOutcome: "restrict", expectedReasonCode: "BADGE_REMOVED" },
     { name: "management plane broken → restrict (a failed management plane cannot vouch for posture)", evidence: { ...base, managementHealthState: "broken" }, expectedOutcome: "restrict", expectedReasonCode: "MANAGEMENT_HEALTH_BROKEN" },
     { name: "management health unknown → still allow (day-one-quiet: the v1 rule matches ONLY the affirmative broken state)", evidence: { ...base, managementHealthState: "unknown" }, expectedOutcome: "allow", expectedReasonCode: "TRUST_ESTABLISHED" },

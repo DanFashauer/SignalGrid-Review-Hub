@@ -4,7 +4,8 @@ import { failModeTone, outcomeTone } from "@/lib/outcome-tone";
 import { LiveRegion } from "@/components/LiveRegion";
 
 export default function PoliciesPage() {
-  const { data, isLoading, isError } = useListPolicies();
+  const { data: lastData, isLoading, isError } = useListPolicies();
+  const data = isError ? undefined : lastData;
   // A poll can change a policy in place (fail mode, rules, active) without
   // changing the count: announce the most recently updated one, by name and time.
   const latest = data?.policies.reduce<(typeof data.policies)[number] | undefined>((a, b) => (!a || b.updatedAt > a.updatedAt ? b : a), undefined);
@@ -22,6 +23,8 @@ export default function PoliciesPage() {
           Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="h-24 bg-card border border-border rounded animate-pulse" />
           ))
+        ) : isError || !data ? (
+          <div className="px-3 py-6 text-xs font-mono text-status-restrict">POLICY LIST UNREACHABLE — which policies are active is unknown.</div>
         ) : data?.policies.map(p => (
           <div key={p.id} className={`bg-card border rounded p-4 space-y-3 ${p.active ? "border-border" : "border-border/40 opacity-60"}`}>
             <div className="flex items-center justify-between">

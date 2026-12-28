@@ -714,10 +714,69 @@ class TestUpdateSettingsCollector:
                 "ConfigDataInstall": {"ok": True, "exit_code": 0, "stdout": "1", "stderr": ""},
             },
         )
-        assert out["AutomaticDownload"] == "1"
-        assert out["ConfigDataInstall"] == "1"
+        assert out["AutomaticDownload"] is True
+        assert out["ConfigDataInstall"] is True
         assert out["AutomaticCheckEnabled"] is None  # absent on modern macOS
         assert out["LastUpdatesAvailable"] is None
+
+    @staticmethod
+    def _read(value):
+        return {"ok": True, "exit_code": 0, "stdout": value, "stderr": ""}
+
+    def test_defaults_boolean_digits_become_booleans(self, monkeypatch):
+        # Regression (#443 item 2): `defaults read` prints a boolean preference as
+        # "1" / "0". The posture contract and the macos-posture connector type
+        # `AutomaticCheckEnabled` as boolean, and compute_verdict trusts only a
+        # boolean, so the raw string made an enabled Mac read "updates unknown".
+        out = self._collect(
+            monkeypatch,
+            {
+                "AutomaticCheckEnabled": self._read("1"),
+                "AutomaticDownload": self._read("0"),
+                "AutomaticallyInstallMacOSUpdates": self._read("1"),
+                "CriticalUpdateInstall": self._read("0"),
+                "AutoUpdate": self._read("1"),
+                # Non-boolean preferences keep their raw value.
+                "LastSuccessfulDate": self._read("2026-12-17 09:00:00 +0000"),
+                "LastUpdatesAvailable": self._read("1"),
+            },
+        )
+        assert out["AutomaticCheckEnabled"] is True
+        assert out["AutomaticDownload"] is False
+        assert out["AutomaticallyInstallMacOSUpdates"] is True
+        assert out["CriticalUpdateInstall"] is False
+        assert out["AppStoreAutoUpdate"] is True
+        assert out["LastSuccessfulDate"] == "2026-12-17 09:00:00 +0000"
+        assert out["LastUpdatesAvailable"] == "1"  # a count, not a boolean
+
+    def test_unrecognised_boolean_text_is_unknown_not_guessed(self, monkeypatch):
+        # Unknown stays unknown: anything but exactly "1" / "0" is None, never
+        # guessed on or off.
+        for raw in ("YES", "true", "2", "-1", "1 ", "Error: something"):
+            out = self._collect(monkeypatch, {"AutomaticCheckEnabled": self._read(raw)})
+            assert out["AutomaticCheckEnabled"] is None, raw
+
+    def test_enabled_auto_check_reaches_the_verdict_as_healthy(self, monkeypatch):
+        from signalgrid_mcp.tools.verdict import compute_verdict
+
+        on = {"enabled": True}
+        base = {
+            "security": {"sip": on, "filevault": on, "gatekeeper": on, "firewall": on},
+            "mdm": {"mdm_enrolled": True},
+            "xprotect": {"xprotect_definitions": "5360"},
+        }
+        enabled = self._collect(monkeypatch, {"AutomaticCheckEnabled": self._read("1")})
+        v = compute_verdict({**base, "updates": enabled})
+        assert "updates" not in v["unknowns"] and v["verdict"] == "allow"
+
+        disabled = self._collect(monkeypatch, {"AutomaticCheckEnabled": self._read("0")})
+        v = compute_verdict({**base, "updates": disabled})
+        assert v["verdict"] == "step_up"
+        assert "automatic update checks are disabled" in v["reasons"]
+
+        garbled = self._collect(monkeypatch, {"AutomaticCheckEnabled": self._read("YES")})
+        v = compute_verdict({**base, "updates": garbled})
+        assert v["verdict"] == "step_up" and "updates" in v["unknowns"]
 
 
 class TestScreenLockStatusParsing:

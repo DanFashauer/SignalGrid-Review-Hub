@@ -44,6 +44,7 @@ function TabButton({ icon, label, active, onClick }: { icon: React.ReactNode, la
   return (
     <button 
       onClick={onClick}
+      aria-current={active ? "page" : undefined}
       className={`flex flex-col items-center justify-center w-full h-full space-y-1 active:scale-95 transition-transform ${active ? "text-primary" : "text-muted-foreground"}`}
     >
       {icon}

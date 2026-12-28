@@ -46,7 +46,8 @@ enum DecisionServiceError: Error, Equatable {
 /// On-device: the deterministic engine port. Always available.
 struct LocalDecisionService: DecisionService {
     func evaluate(_ request: AppDecisionRequest) async throws -> DecisionResult {
-        let r = DecisionEngine.evaluate(request.localSignals)
+        // DR-066: the engine never answers alone; an undock nobody claims loses its allow.
+        let r = CustodyAllow.guardCustody(request.localSignals, DecisionEngine.evaluate(request.localSignals))
         return DecisionResult(outcome: r.outcome, reasonCodes: r.reasonCodes,
                               explanation: r.explanation, source: .onDevice)
     }

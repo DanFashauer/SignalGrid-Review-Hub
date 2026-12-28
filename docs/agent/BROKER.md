@@ -20,6 +20,60 @@ evidence → review (genuine note, never fabricated) → merge queue (merge_tick
   routes it, and answers with the number. (Messages reach only the broker's session, so this is the broker's
   standing rule, not a duty_watch check; duty_watch routes whatever lands on the board.)
 
+## 2b. Owner prompts (owner direction 2026-12-21)
+Dan: "anytime I prompt a session with anything it gets put into 🧠 and processed and operates independently 24/7."
+- Any session that receives an owner prompt asking for work files it first: an issue titled `Owner: …` with his
+  exact words, labelled `owner:intake`, or a `Directive:` note on the issue it concerns (AGENTS.md, Session start, 9).
+- The broker routes every open `owner:intake` issue on its next pass: it adds the lane label by § 3, splits it when
+  it is bigger than one task, and removes `owner:intake` once a lane has it. An `owner:intake` issue with no lane
+  label after 1 hour is a #167 blocker owned by Second.
+- The receiving session does its own lane's part and reports the issue number in chat. Nothing waits for the owner
+  to tell a second session.
+
+## 2c. Who does what (2026-12-21)
+| Session | Job | Takes work from |
+|---|---|---|
+| Second 🧠 | Broker: routes, reviews, runs the merge queue, keeps #190 and the #167 owner block | every label; `lane:second` |
+| Bonsai (local brain) | Plans and splits tasks; builds only small ones it can publish itself while the Mac is calm | `brain:next` → `brain:ready` |
+| Mac Local | Owns the brain runtime, the runner and installs on the Mac | `mac-local`, `lane:mac-local` |
+| Mac session | Builds and tests the apps; tests anything Apple the cloud built: Xcode, simulator, live Mac readings | `hands`, `lane:mac` |
+| Codex (local and cloud) | Builds and independent review | `codex:offload`, `lane:local-codex` |
+| Cloud workers A–D (hourly) | Build lane for everything that is not Apple-only, with the full gates | `brain:offload`, then the § 3b ladder |
+| Cloud reviewers A–C (hourly) and merge fallback | Review every merge request that needs nothing Apple, on its exact head; merge only while Second is silent | open MRs |
+| R&D Scout (4 h) | Keeps the brain and cloud queues fed; files bottlenecks | the repo and #190 |
+| Strategist (4 h) | Files product, brand and marketing gaps | the goals in `docs/` |
+| Chief of Staff (daily) | Lessons and the Boardroom summary | the last 24 hours |
+| Gap Team (6 h) | Keeps the gap register (#539) and chases each gap until evidence shows it fixed | #539, #190, #167 |
+| Security (Second) | Owns security: reviews open code-scanning and secret-scanning alerts, routes each one, posts the dated result on the delivery ticket | the repository's Security tab |
+| Cloud Claude (the owner's chat session) | Talks with the owner; files what he asks; fixes the cloud side | his prompts |
+
+## 2d. Where work runs (owner direction 2026-12-21, GitLab #648)
+Owner, verbatim: "I'd prefer at this point for Mac to be just the 🧠 and orchestrator and cloud can build and validate everything then Mac will be using for building main objects like apps and testing apps and can also test anything cloud builds for anything Apple but again validation and testing purposes only."
+
+**The Mac is the brain and orchestrator.** It routes, queues merges, watches and keeps the boards. It builds and tests the apps, and tests anything Apple that the cloud built. **The cloud builds and validates everything else.**
+
+- A build task goes to the cloud (`brain:offload`) unless it needs macOS, Xcode, a simulator, a supervised device or Mac-only data. The broker does not wait for a local attempt to fail first.
+- The full gates (`node scripts/preflight.mjs`, `pnpm run verify:breadth`) run in the cloud and in CI. The Mac does not run them as a condition for a merge. Its own runs are for Apple checks and for its own installs.
+- Review of a merge request that needs nothing Apple is done by a cloud reviewer on the exact head. A merge request that touches `native/ios/**`, `scripts/mac/**` or anything only a Mac can verify waits for the Mac's check as well.
+- A hold on the Mac for memory, swap or a busy host never holds cloud work, and is not a reason to count a task as failed. The board measures tasks finished from staged to merged, wherever they were built.
+- Nothing here changes § 4 (owner gates), § 4b (review and merge rules) or § 6 (hard limits). A Mac result is still the only proof for an Apple claim: a cloud run never stands in for a device or a simulator.
+
+## 2e. Continuing a task another tool started (GitLab #870)
+- **The board issue is the record every tool can read.** Before you continue a task, read its notes. Keep the same issue and, where the task has one, the same work ID (the brain's own identifier for a piece of work). Do not open a second issue for it.
+- **The work ID reader is read-only, and not every tool has it.** On 2026-12-23, #700 had reads recorded from Claude and Codex on the Mac, and one that Codex Cloud reported itself. A tool without the reader uses the issue and does not guess the state.
+- **Never start a second attempt while the first may still be running, or while its result is unknown.** Say so on the issue and wait for a readback: a fresh read that shows how the first attempt ended. #701 tracks how an interrupted handoff resumes without doing the work twice.
+
+## 2f. Fan-out
+- When an owner-request or `needs-breakdown` item splits, Second assigns each part a lane from § 2c and a
+  starting model tier. The receiving lane escalates on failure per § 3.
+- Use `second-tools/fanout.py <parent iid> <parts.json>`: each part supplies `title`, `lane`, `model` and `body`.
+  Set `lane` to a key in the tool's `LANES` map.
+  Preview without `--post`, then file with `--post`. Supply 2–8 parts spanning at least two lanes; a split within
+  one lane uses the brain splitter.
+- Parts touching the same file or a `docs/LANE_COORDINATION.md` surface stay in one lane.
+- The tool adds `fanned-out` to the parent and posts one checklist note naming the filed parts. Each part
+  returns its result to the parent; Second closes the parent only when every part is closed.
+
 ## 3. Routing (broker decides, not the session that found the work)
 - Order: task-routing.json tier → !136 selectExecutor → outcome ledger (c108) → lane-status.json (lanes out).
 - Default lane is cloud. Mac only for Mac-host work (runner, LaunchAgents, local installs, private data).
@@ -72,7 +126,7 @@ Every recurring mix-up on 2026-12-14 came from reading a status that a session w
 | Is the brain working? | The brain database (jobs queued/running/finished) and its 7-day finish rate on #167, never a session's summary. |
 | Did the owner approve something? | Only the owner's own words in the session that will act on it. Every session posts to GitLab through the owner's account, so a GitLab comment cannot prove it is the owner, and a yes relayed by another session does not count. |
 | How big is a brain task? | At most 2 declared files (a source and its test). duty_watch's splitter agent splits bigger `brain:next` tasks, and ones offloaded only for size, into parts in `brain-backlog/`; each part passes the normal task linter or nothing changes. Parent gets `brain:split`. |
-| What is everyone doing? | The #167/#190 Sources table (GitLab, the GitHub mirror read-only, OmniRoute, the brain database), read by the Mac every 15 min, plus the sessions table. |
+| What is everyone doing? | The #167/#190 Sources table (GitLab, GitHub, OmniRoute, the brain database), read by the Mac every 15 min, plus the sessions table. |
 | Is a tooling change safe to install? | `scripts/second-ops/ops_audit.py <changed> <baseline> ...` first: one review pass against every defect class found on 2026-12-14 (repeat cost, unenforced model bounds, write order, format mismatch, label taxonomy drift, over-broad matching, tests that cannot fail, self-reported status, copy drift, dashboard markup). Fix everything it reports in one batch, re-run until clean or only deliberate fail-closed items remain, then install. |
 | Which copy of a tool runs? | The repo copy. `scripts/second-ops/duty_watch.py` is byte-identical to the installed one; every change goes through an MR. |
 

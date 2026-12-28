@@ -29,12 +29,13 @@ STALLS = COMPANY / 'review-tick' / 'stalls.json'   # Second's duty cycle reads t
 STALL_AFTER = 3600
 BOARD = 116
 TRIAGE_SINCE = '2026-12-07T13:00:00'   # older backlog is triaged by hand; only issues filed after the watcher started count
-TRIAGED_LABELS = {'brain:ready', 'brain:next', 'brain:backlog', 'brain:failed', 'cloud:build', 'hands', 'triage:held'}
+TRIAGED_LABELS = {'brain:ready', 'brain:next', 'brain:backlog', 'brain:failed', 'cloud:build', 'brain:offload', 'hands', 'triage:held'}
+APPLE = re.compile(r'(?<![\w-])native/(?:ios|macos|shared)(?![\w-])')  # needs a Mac, never offloaded to the cloud
 STATE = COMPANY / 'review-tick' / 'state.json'
 LOG = COMPANY / 'review-tick' / 'review-tick.log'
 REPO = '/Users/danfashauer/Public/Projects/SignalGrid/SignalGrid-Review-Hub'  # object store only (fetch)
 MAINLINE = COMPANY / 'review-tick' / 'mainline'  # own detached worktree, moved to origin/SignalGrid_Alpha each tick
-DB = 'file:/Users/danfashauer/SignalGrid-Local-AI/brain-state/autonomy.sqlite3?mode=ro&immutable=1'
+DB = 'file:/Users/danfashauer/SignalGrid-Local-AI/brain-state/autonomy.sqlite3?mode=rw'
 API = 'https://gitlab.com/api/v4/projects/89699548'
 CLAUDE = '/Users/danfashauer/.local/bin/claude'
 MAX_DIFF = 40_000
@@ -117,6 +118,14 @@ def pick_by_paths(issues, paths):
     return hits[0] if len(hits) == 1 else None
 
 
+def brain_db():
+    """WAL database: an immutable open hides rows not yet checkpointed (L83). mode=rw never creates a missing file."""
+    import sqlite3
+    db = sqlite3.connect(DB, uri=True, timeout=3)
+    db.execute('pragma query_only=1')
+    return db
+
+
 def job_issue(call, branch, paths=()):
     """The open issue the brain job was built from: job id from the branch, job title from the brain's database.
     The brain may retitle a job (!97: #137 built as 'Add regression tests for cn helper function'), so when the
@@ -124,9 +133,8 @@ def job_issue(call, branch, paths=()):
     m = re.fullmatch(r'brain/job-([0-9a-f]{16})', branch or '')
     if not m:
         return None
-    import sqlite3
     try:
-        row = sqlite3.connect(DB, uri=True).execute('select title from autonomy_jobs where id=?', (m.group(1),)).fetchone()
+        row = brain_db().execute('select title from autonomy_jobs where id=?', (m.group(1),)).fetchone()
     except Exception:
         return None
     if not row:
@@ -195,9 +203,8 @@ def swift_check(iid, sha):
 def failed_build(title):
     """(job id, error) when the newest brain build with exactly this title failed; else None (also if unreadable).
     A running or in-review build is not failed, so it never unblocks the queue early."""
-    import sqlite3
     try:
-        row = sqlite3.connect(DB, uri=True).execute(
+        row = brain_db().execute(
             "select id, error, status from autonomy_jobs where kind='build' and title=? order by created_at desc limit 1",
             (title,)).fetchone()
     except Exception:
@@ -253,9 +260,8 @@ def brain_weak_at(area, ledger=None):
 def failed_since(ready_at):
     """(job id, error) for the newest brain build created after ready_at when it failed. The brain builds one ready
     issue at a time and rewords titles, so this catches failures the exact-title match misses."""
-    import sqlite3
     try:
-        row = sqlite3.connect(DB, uri=True).execute(
+        row = brain_db().execute(
             "select id, error, status from autonomy_jobs where kind='build' and created_at>? order by created_at desc limit 1",
             (ready_at,)).fetchone()
     except Exception:
@@ -300,13 +306,14 @@ def promote_next(call, queued=()):
                 live.append(i)
             continue
         # A built issue is consumed: the brain never rebuilds it, so leaving it brain:ready stalls the queue (#136).
-        # Hybrid hand-off (owner 2026-12-08): what the Mac's brain could not build goes straight to the cloud lane,
-        # which runs it faster, so the brain moves on to its next task instead of waiting on a person.
-        s2, _ = call('PUT', f"/issues/{i['iid']}", {'add_labels': 'brain:failed,cloud:build', 'remove_labels': 'brain:ready'})
+        # Hybrid hand-off (owner 2026-12-08): what the Mac's brain could not build is handed on (brain:offload;
+        # Apple work to lane:local-codex, which has a Mac), so the brain moves on to its next task instead of waiting on a person.
+        lane = 'lane:local-codex' if apple(i) else 'brain:offload'
+        s2, _ = call('PUT', f"/issues/{i['iid']}", {'add_labels': f'brain:failed,{lane}', 'remove_labels': 'brain:ready'})
         if s2 == 200:
             ledger_add(area_of(i.get('description')), 'failed')
             call('POST', f"/issues/{i['iid']}/notes", {'body': f"review-tick: brain job {job[0]} built this and failed "
-                 f"({(job[1] or '')[:200]}). Handed to the cloud lane (cloud:build) so the brain moves on; the capability "
+                 f"({(job[1] or '')[:200]}). Handed on ({lane}) so the brain moves on; the capability "
                  "ledger records the miss for this area."})
             log(f"unstuck #{i['iid']}: failed build {job[0]}")
     if live:
@@ -317,14 +324,14 @@ def promote_next(call, queued=()):
     n = None
     for cand in nxt:
         area = area_of(cand.get('description'))
-        if brain_weak_at(area):
+        if brain_weak_at(area) and not apple(cand):
             # Learned from the capability ledger: the brain keeps failing this area on this Mac, so a cloud session
             # takes it first and the brain spends its build on something it can land.
-            s3, _ = call('PUT', f"/issues/{cand['iid']}", {'add_labels': 'cloud:build', 'remove_labels': 'brain:next'})
+            s3, _ = call('PUT', f"/issues/{cand['iid']}", {'add_labels': 'brain:offload', 'remove_labels': 'brain:next'})
             if s3 == 200:
-                call('POST', f"/issues/{cand['iid']}/notes", {'body': f"review-tick: routed to the cloud lane, because the "
+                call('POST', f"/issues/{cand['iid']}/notes", {'body': f"review-tick: routed to brain:offload, because the "
                      f"brain's capability ledger shows repeated failures and no landings in `{area}` on this Mac."})
-                log(f"routed #{cand['iid']} to cloud:build (brain weak at {area})")
+                log(f"routed #{cand['iid']} to brain:offload (brain weak at {area})")
             continue
         n = cand['iid']
         break
@@ -388,6 +395,10 @@ def stalled(mrs, has_review, now):
     return out
 
 
+def apple(issue):
+    return bool(APPLE.search(f"{issue.get('title') or ''} {issue.get('description') or ''}"))
+
+
 def has_review(iid, sha):
     return any(p.exists() for p in (Q / f'{iid}-{sha}.md', Q / 'done' / f'{iid}-{sha}.md',
                                     Q / 'refused' / f'{iid}-{sha}.md', PENDING / f'{iid}-{sha}.md',
@@ -396,12 +407,13 @@ def has_review(iid, sha):
 
 
 def untriaged(issues, now):
-    """Open issues filed since TRIAGE_SINCE, older than STALL_AFTER, with no staging label and no 'session work' marker:
+    """Open issues filed since TRIAGE_SINCE, older than STALL_AFTER, with no staging/lane label or 'session work' marker:
     nobody decided who builds them (2026-12-07: #151-#165 sat unlabelled and the brain's queue ran down). Pure: tested."""
     out = []
     for i in issues or []:
         created = i.get('created_at') or ''
-        if created < TRIAGE_SINCE or TRIAGED_LABELS & set(i.get('labels') or []):
+        labels = set(i.get('labels') or [])
+        if created < TRIAGE_SINCE or TRIAGED_LABELS & labels or any(label.startswith('lane:') for label in labels):
             continue
         if 'session work' in ((i.get('title') or '') + ' ' + (i.get('description') or '')).lower():
             continue

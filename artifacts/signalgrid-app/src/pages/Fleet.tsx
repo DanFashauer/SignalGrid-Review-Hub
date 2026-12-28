@@ -216,7 +216,7 @@ export function Fleet() {
                         );
                       })}
                       {tNodes.length === 0 && (
-                        <tr><td colSpan={6} className="py-2 text-muted-foreground">No edge nodes</td></tr>
+                        <tr><td colSpan={6} className="py-2 text-muted-foreground">{nodes.isError || sites.isError ? "Edge nodes could not be loaded." : nodes.data && sites.data ? "No edge nodes" : "Loading edge nodes…"}</td></tr>
                       )}
                     </tbody>
                   </table>
@@ -233,12 +233,18 @@ export function Fleet() {
               reads "target unread" because of it, and this line says why. */}
           {sync.isError && (
             <div className="text-xs text-amber-400 font-mono px-4 pb-2">
-              Sync plans unreadable — drift cannot be assessed for any node: {String(sync.error instanceof Error ? sync.error.message : sync.error)}
+              {sync.data
+                ? "Sync plans could not be refreshed — drift shown above is from the last successful read"
+                : "Sync plans unreadable — drift cannot be assessed for any node"}
+              : {String(sync.error instanceof Error ? sync.error.message : sync.error)}
             </div>
           )}
           {bundles.isError && (
             <div className="text-xs text-amber-400 font-mono px-4 pb-2">
-              Policy bundles unreadable — no tenant above shows a bundle: {String(bundles.error instanceof Error ? bundles.error.message : bundles.error)}
+              {bundles.data
+                ? "Policy bundles could not be refreshed — those shown above are from the last successful read"
+                : "Policy bundles unreadable — no tenant above shows a bundle"}
+              : {String(bundles.error instanceof Error ? bundles.error.message : bundles.error)}
             </div>
           )}
         </CardContent>

@@ -15,10 +15,42 @@
 //     (the #227 pattern: brain -> cloud:build -> brain:offload -> declined).
 //   - A lane with too few landed outcomes is "unproven", never "trusted" (outcome-ledger's Wilson bound).
 import { ledger, wilsonLower } from "./outcome-ledger.mjs";
+import { evidenceTextVerdict } from "../check-cloud-evidence-head.mjs";
 
 // Every live lane label on the board. An issue carrying only a label missing here would count as
 // untriaged and be proposed again (Second review on !249).
 export const LANE_LABELS = ["brain:ready", "brain:next", "brain:offload", "brain:failed", "brain:split", "codex:offload", "cloud:build", "mac-local", "claimed:second", "hands", "needs-breakdown", "triage:held", "idea"];
+
+/** Reads a whole list, oldest first. `getAfter(time)` returns the next `perPage` rows created at or after
+ *  `time` (null for the first call), or null when the read failed. Each call starts from the last row seen, not
+ *  from a page number, so an issue that closes between two calls cannot push another one out of view. A failed
+ *  read, or a list that does not end, returns null: a part is never shown as the whole. */
+export async function readAll(getAfter, { perPage = 100, maxReads = 20 } = {}) {
+  const seen = new Map();
+  let after = null;
+  for (let read = 0; read < maxReads; read++) {
+    const rows = await getAfter(after);
+    if (!Array.isArray(rows)) return null;
+    const before = seen.size;
+    for (const row of rows) seen.set(row.iid, row);
+    if (rows.length < perPage) return [...seen.values()];
+    if (seen.size === before) return null;
+    after = rows.at(-1).created_at;
+  }
+  return null;
+}
+
+/** True when this merge request's checks failed and nothing newer clears that. A pipeline on the merge
+ *  request's own ref runs every check, so its pass clears any older failure. One started by hand on the branch
+ *  runs a single job, so its pass clears only a branch failure. Unknown never clears: an unread `passed` list or
+ *  a pass without an id counts for nothing, and a failure without an id stays. */
+export function isRed(mr, failed, passed) {
+  const own = `refs/merge-requests/${mr.iid}/head`;
+  const newest = (rows, ref, noId) => Math.max(0, ...(rows ?? []).filter((p) => p.ref === ref).map((p) => (Number.isFinite(p.id) ? p.id : noId)));
+  const fullPass = newest(passed, own, 0);
+  return newest(failed, own, Infinity) > fullPass
+    || newest(failed, mr.source_branch, Infinity) > Math.max(fullPass, newest(passed, mr.source_branch, 0));
+}
 
 /**
  * Why an --out directory is refused, or null when it is fine. The state files must land OUTSIDE the
@@ -32,7 +64,7 @@ export function outDirRefusal(out, repoRoot, resolvePath) {
 }
 const HOUR = 3600_000;
 
-/** Lane that produced an MR, from its source branch. Unknown prefixes are "other", never a trusted lane. */
+/** Lane that produced an MR, from its source branch. Unknown prefixes and stream/ suffixes are "other", never a trusted lane. */
 export function laneOfBranch(branch) {
   if (typeof branch !== "string") return "other";
   if (branch.startsWith("brain/")) return "brain";
@@ -40,6 +72,10 @@ export function laneOfBranch(branch) {
   if (branch.startsWith("claude/")) return "cloud";
   if (branch.startsWith("codex/")) return "codex";
   if (branch.startsWith("second/")) return "second";
+  // Session work-stream branches (#485): stream/<n>-local-codex is Codex, stream/<n>-mac and
+  // stream/<n>-mac-local are the Mac. Any other stream/ suffix stays "other".
+  const stream = branch.match(/^stream\/\d+-(local-codex|mac|mac-local)$/);
+  if (stream) return stream[1] === "local-codex" ? "codex" : "mac";
   return "other";
 }
 
@@ -54,11 +90,68 @@ export function declaredPaths(text) {
   return [...out].sort();
 }
 
-/** The issue a lane branch was built for: claude/offload-351 -> 351, claude/227-proof-reason -> 227; else null. */
+/**
+ * The issue a lane branch was built for: claude/offload-351 -> 351, claude/227-proof-reason -> 227,
+ * and session work streams stream/<n>-<lane> (#484): stream/382-local-codex -> 382, stream/256-mac -> 256.
+ * A stream name without a number and a lane suffix (stream/x-mac, stream/382, a sub-path) names no issue: null.
+ */
 export function issueOfBranch(branch) {
   if (typeof branch !== "string") return null;
-  const m = branch.match(/^(?:claude|codex|brain|cloud|second)\/(?:offload-)?(\d+)(?:-|$)/);
+  const m = branch.match(/^(?:claude|codex|brain|cloud|second)\/(?:offload-)?(\d+)(?:-|$)/)
+    ?? branch.match(/^stream\/(\d+)-[a-z0-9]+(?:-[a-z0-9]+)*$/);
   return m ? Number(m[1]) : null;
+}
+
+// The acceptance-criteria label: a heading or a bold label, as issues write it by hand ("## Acceptance criteria",
+// "**Acceptance criteria.**", "**Acceptance criteria (3):**"). The section runs to the next heading or bold label.
+const CRITERIA_LABEL = /^\s*(?:#{1,6}\s*|\*\*\s*)acceptance criteria\b/i;
+const SECTION_END = /^\s*(?:#{1,6}\s|\*\*)/;
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*\S)\s*$/;
+const collapse = (s) => s.replace(/\s+/g, " ").trim();
+/** An MR description as one whitespace-collapsed string, with blockquote markers removed so a quoted item still matches. */
+const unquote = (s) => collapse(s.split("\n").map((l) => l.replace(/^\s*(?:>\s?)+/, "")).join("\n"));
+
+/**
+ * The list items of an issue's acceptance-criteria section, in order; [] when there is no such section or
+ * no description. A wrapped item's continuation lines (no blank line between) belong to that item.
+ */
+export function acceptanceCriteria(text) {
+  if (typeof text !== "string") return [];
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => CRITERIA_LABEL.test(l));
+  if (at < 0) return [];
+  const items = [];
+  let open = false; // the previous line was part of an item, so a plain line continues it
+  for (const line of lines.slice(at + 1)) {
+    if (SECTION_END.test(line)) break;
+    const m = LIST_ITEM.exec(line);
+    if (m) { items.push(m[1]); open = true; }
+    else if (!line.trim()) open = false;
+    else if (open) items[items.length - 1] += ` ${line.trim()}`;
+  }
+  return items.map(collapse).filter(Boolean);
+}
+
+/**
+ * The acceptance criteria of an issue that an MR description does not quote verbatim, in order (#504, L84).
+ * Matching is whitespace-collapsed with blockquote markers removed, so a "> " quote wrapped over lines counts.
+ * Fail closed: a missing or non-string MR description quotes nothing, so every criterion is returned; an
+ * issue with no criteria section returns [] (nothing to quote). Pure: a builder can run it on its MR body
+ * before opening the MR, and findWork's criteria-missing check (3e) uses the same answer.
+ */
+export function unquotedCriteria(issueDescription, mrDescription) {
+  const criteria = acceptanceCriteria(issueDescription);
+  const quoted = typeof mrDescription === "string" ? unquote(mrDescription) : null;
+  return criteria.filter((c) => quoted === null || !quoted.includes(collapse(c)));
+}
+
+/** The "Declared paths" section of a ticket (heading or bold label, to the next one); "" when there is none. */
+function declaredSection(text) {
+  const lines = typeof text === "string" ? text.split("\n") : [];
+  const at = lines.findIndex((l) => /^\s*(?:#{1,6}\s*|\*\*\s*)declared paths\b/i.test(l));
+  if (at < 0) return "";
+  const end = lines.findIndex((l, i) => i > at && SECTION_END.test(l));
+  return lines.slice(at, end < 0 ? undefined : end).join("\n");
 }
 
 /** True when the work plausibly needs the Mac itself: native code, Mac scripts, macOS signals, Xcode/simulator. */
@@ -156,10 +249,77 @@ export function findWork(snap, classify) {
     work.push({ source: "done-open", ref: `#${is.iid}`, title: is.title, lane: "second", reason: `its MR !${mergedFor.get(is.iid)} merged; close it or say what is left`, priority: 2 });
   }
 
+  // 3d. Before the merge, not after it: an open MR whose branch names issue N but whose description has no
+  //     `Closes #N` line would merge and leave N open (3c then only catches it afterwards). Back to the lane
+  //     that made it. A missing or non-string description counts as missing (fail closed); branches with no
+  //     issue number (brain/job-*) are skipped, exactly as 3c does.
+  for (const mr of snap.openMrs ?? []) {
+    const n = issueOfBranch(mr.source_branch);
+    if (n === null) continue;
+    const closes = new RegExp(`\\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\\s+#${n}\\b`, "i");
+    if (typeof mr.description === "string" && closes.test(mr.description)) continue;
+    work.push({ source: "closes-missing", ref: `!${mr.iid}`, title: mr.title, lane: laneOfBranch(mr.source_branch), reason: `branch names #${n} but the description has no \`Closes #${n}\` line; add it or GitLab leaves #${n} open after merge`, priority: 2 });
+  }
+
+  // 3e. Next to 3d (#502, LESSONS L84): an open MR whose branch names issue N must quote every item of N's
+  //     acceptance-criteria section verbatim, or the review tick cannot check the diff against what was
+  //     asked and holds it for a hand review. Back to the lane that made it, before the review. A missing
+  //     or non-string description counts as missing (fail closed, as 3d). An issue with no criteria
+  //     section, or one not in the snapshot, is skipped: there is nothing to quote.
+  const openById = new Map((snap.openIssues ?? []).map((is) => [is.iid, is]));
+  for (const mr of snap.openMrs ?? []) {
+    const n = issueOfBranch(mr.source_branch);
+    if (n === null || !openById.has(n)) continue;
+    const criteria = acceptanceCriteria(openById.get(n).description);
+    const unquoted = new Set(unquotedCriteria(openById.get(n).description, mr.description));
+    const missing = criteria.map((c, i) => (unquoted.has(c) ? i + 1 : null)).filter((k) => k !== null);
+    if (!missing.length) continue;
+    work.push({ source: "criteria-missing", ref: `!${mr.iid}`, title: mr.title, lane: laneOfBranch(mr.source_branch), reason: `description does not quote acceptance ${missing.length === 1 ? "criterion" : "criteria"} ${missing.join(", ")} of #${n} verbatim (LESSONS L84)`, priority: 2 });
+  }
+
+  // 3f. Two open MRs whose branches name the same issue N build the same work twice (#529: !206 and !364 for
+  //     #296). Keep the most recently updated one and propose each other one to Second to close or hand off.
+  //     A missing or unparseable updated_at counts as older (fail closed: the MR that shows it is alive is the
+  //     one kept); on a tie the lower iid is the duplicate. Nothing is closed or relabelled; like 3c-3e, it
+  //     only proposes. Branches that name no issue (brain/job-*) are skipped.
+  const byIssue = new Map();
+  for (const mr of snap.openMrs ?? []) {
+    const n = issueOfBranch(mr.source_branch);
+    if (n === null) continue;
+    if (!byIssue.has(n)) byIssue.set(n, []);
+    byIssue.get(n).push(mr);
+  }
+  const updatedMs = (mr) => { const t = typeof mr.updated_at === "string" ? Date.parse(mr.updated_at) : NaN; return Number.isFinite(t) ? t : -Infinity; };
+  for (const [n, mrs] of byIssue) {
+    if (mrs.length < 2) continue;
+    const ranked = [...mrs].sort((a, b) => updatedMs(b) - updatedMs(a) || b.iid - a.iid);
+    const keep = ranked[0];
+    for (const mr of ranked.slice(1)) {
+      work.push({ source: "duplicate-mr", ref: `!${mr.iid}`, title: mr.title, lane: "second", reason: `also builds #${n}, as !${keep.iid} (updated later); keep one, close or hand off the other`, priority: 2 });
+    }
+  }
+
+  // 3g. Before anyone builds it (#735): a ticket that declares a new doc or script test without the path its
+  //     preflight gate needs can only end in a stuck draft. Only the "Declared paths" section counts, and only
+  //     files marked "(new)": findWork cannot see the tree, so an unmarked new file is missed.
+  for (const is of snap.openIssues ?? []) {
+    if (!(is.labels ?? []).some((l) => l === "brain:ready" || l === "brain:next" || l === "brain:offload" || l === "codex:offload")) continue;
+    const section = declaredSection(is.description);
+    const declared = declaredPaths(section);
+    const indexed = declared.includes("docs/INDEX.md") || declared.includes("README.md");
+    const gaps = [];
+    for (const [, path] of section.matchAll(/`(?:\.\/)?([^`\s]+)`[ \t]*\(new\b/gi)) {
+      if (!indexed && /^docs\/.+\.md$/.test(path)) gaps.push(`new ${path} needs docs/INDEX.md (or README.md) declared`);
+      if (/^scripts\/[^/]+\.test\.mjs$/.test(path)) gaps.push(`new ${path} belongs under scripts/lib/`);
+    }
+    if (gaps.length) work.push({ source: "paths-incomplete", ref: `#${is.iid}`, title: is.title, lane: "second", reason: gaps.join("; "), priority: 2 });
+  }
+
   // 4. Open issues with no lane label at all: nobody will ever pick them up.
   for (const is of snap.openIssues ?? []) {
     const labels = is.labels ?? [];
-    if (labels.some((l) => LANE_LABELS.includes(l))) continue;
+    // Board lane/state labels triage an issue too; kept out of LANE_LABELS so they do not feed "misrouted".
+    if (labels.some((l) => LANE_LABELS.includes(l) || l.startsWith("lane:") || l === "doing" || l === "blocked-on-dan")) continue;
     if (is.iid === snap.boardIssue || is.iid === snap.blockerIssue) continue;
     work.push({ source: "untriaged", ref: `#${is.iid}`, title: is.title, lane: "second", reason: `no lane label, open ${Math.floor(age(is.created_at) / 24)} d`, priority: 4 });
   }
@@ -226,6 +386,24 @@ export function routeByLearning(item, area, areaCells, laneCells, { candidates =
   return { lane: pick.lane, explore, candidates: scored.map(({ order, ...s }) => s), reason: explore ? `exploring ${why(pick)} over ${why(scored[0])}` : `learned: ${scored.map(why).join(" vs ")}` };
 }
 
+// Board rows (#365): a lane label says who holds an issue, a state label says where it stands.
+const LANE_ROW = /^(lane:|brain:)|^(codex:offload|hands|mac-local)$/;
+const STATE_ROW = /^(doing|blocked-on-dan|needs-breakdown)$/;
+
+/** Open issues per lane and state label; an issue with no lane label also counts under "none". Unread is "unknown", never zeros. */
+export function boardByLabel(openIssues) {
+  if (!Array.isArray(openIssues)) return "unknown";
+  const refs = new Map();
+  for (const is of openIssues) {
+    const labels = is.labels ?? [];
+    const keys = labels.filter((l) => LANE_ROW.test(l) || STATE_ROW.test(l));
+    if (!labels.some((l) => LANE_ROW.test(l))) keys.push("none");
+    for (const k of keys) refs.set(k, [...(refs.get(k) ?? []), `#${is.iid}`]);
+  }
+  const rows = Object.fromEntries([...refs].sort(([a], [b]) => a.localeCompare(b, "en")).map(([k, v]) => [k, { count: v.length, refs: v }]));
+  return { read: openIssues.length, rows };
+}
+
 /** The one picture. Every field the snapshot lacks is "unknown". */
 export function buildState(snap, classify) {
   const known = (v) => (v === undefined || v === null ? "unknown" : v);
@@ -252,7 +430,7 @@ export function buildState(snap, classify) {
     mainline: { head: known(snap.mainlineHead), lastMerge: known(snap.lastMergeAt) },
     objective: { verdict: known(snap.objective?.verdict), unmet: (snap.objective?.criteria ?? []).filter((c) => c.state === "unmet").map((c) => c.id) },
     mergeRequests: Array.isArray(open) ? { open: open.length, byStatus } : "unknown",
-    board: { updated: known(snap.board?.updated), brain: known(snap.board?.brain), blockers: snap.board?.blockers ?? "unknown" },
+    board: { updated: known(snap.board?.updated), brain: known(snap.board?.brain), blockers: snap.board?.blockers ?? "unknown", byLabel: boardByLabel(snap.openIssues) },
     lanes: learn(snap.recentMrs),
     lanesByArea: areas,
     work,
@@ -277,6 +455,12 @@ export function renderMarkdown(state) {
   lines.push(`Picture ${state.at} · mainline ${String(state.mainline.head).slice(0, 8)} · objective ${state.objective.verdict}`);
   lines.push("", `**Brain:** ${state.board.brain} · board updated ${state.board.updated}`);
   if (state.mergeRequests !== "unknown") lines.push(`**Open MRs:** ${state.mergeRequests.open} (${Object.entries(state.mergeRequests.byStatus).map(([k, v]) => `${k} ${v}`).join(", ")})`);
+  const by = state.board.byLabel;
+  if (by === "unknown") lines.push("", "**Board by lane and state:** unknown");
+  else {
+    lines.push("", `**Board by lane and state (${by.read} open issues read):**`);
+    for (const [label, row] of Object.entries(by.rows)) lines.push(`- ${label}: ${row.count} (${row.refs.slice(0, 8).join(", ")}${row.count > 8 ? ", …" : ""})`);
+  }
   lines.push("", "**What lands, by lane (recent MRs):**");
   for (const l of state.lanes) lines.push(`- ${l.lane}: ${l.landed} landed / ${l.trials} (${l.verdict})`);
   if (state.lanesByArea?.length) {
@@ -296,6 +480,10 @@ export function renderMarkdown(state) {
 // routed back to that lane on the board. Exhausted, or red with no lane that may fix it → escalate.
 export const SELF_HEAL_MAX = 2;
 export const SELF_HEAL_MARK = /^Self-heal attempt (\d+)\/\d+ on ([0-9a-f]{40})/;
+// #472: the evidence job reads the description as it was when the pipeline was created, so a push followed seconds
+// later by the evidence rewrite fails "stale evidence" on a correct MR. When the CURRENT description names this head,
+// one fresh pipeline per head is the answer, not a fix attempt. The marker note is the memory, like SELF_HEAL_MARK.
+export const RERUN_MARK = /^Evidence rerun on ([0-9a-f]{40})/;
 const SELF_FIXABLE = new Set(["cloud", "cloud-worker"]);
 
 /** Pure: what to do about each red open MR. notesByIid: Map iid → array of note bodies (missing = unknown). */
@@ -312,6 +500,12 @@ export function selfHeal(openMrs, notesByIid, max = SELF_HEAL_MAX) {
     const tries = notes.map((b) => (typeof b === "string" ? b.match(SELF_HEAL_MARK) : null)).filter(Boolean);
     if (tries.length >= max) { out.push({ ...base, action: "escalate", reason: `red after ${tries.length}/${max} self-heal attempts` }); continue; }
     if (mr.sha && tries.some((m) => m[2] === mr.sha)) { out.push({ ...base, action: "wait", reason: `attempt ${tries.length}/${max} already made on this head; waiting for its pipeline` }); continue; }
+    // Rerun only on positive proof: a string description whose evidence names exactly mr.sha, and no rerun on it yet.
+    // A missing description or sha takes the existing path; unknown never buys a rerun.
+    if (mr.sha && typeof mr.description === "string" && evidenceTextVerdict({ description: mr.description, head: mr.sha }).ok
+      && !notes.some((b) => typeof b === "string" && b.match(RERUN_MARK)?.[1] === mr.sha)) {
+      out.push({ ...base, action: "rerun", reason: "evidence now names this head; start a fresh pipeline, no re-gate, no attempt spent" }); continue;
+    }
     out.push({ ...base, action: "fix", attempt: tries.length + 1, reason: `red; self-heal attempt ${tries.length + 1}/${max}` });
   }
   return out;

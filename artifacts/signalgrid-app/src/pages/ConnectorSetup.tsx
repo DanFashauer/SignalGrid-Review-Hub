@@ -74,10 +74,12 @@ export function ConnectorSetup() {
               variant="outline"
               className={`font-mono uppercase border-transparent ${liveSignals ? "bg-signal-nominal" : "bg-signal-unknown"}`}
             >
-              resolved mode: {liveSignals ? "live" : "fixture"}
+              resolved mode: {a ? (liveSignals ? "live" : "fixture") : ctx.isError ? "unknown" : "…"}
             </Badge>
             <p className="text-xs text-muted-foreground mt-2">
-              {liveSignals
+              {!a
+                ? ctx.isError ? "The server context could not be read, so the connector mode is unknown." : "Reading the server context…"
+                : liveSignals
                 ? "Reads are live and READ-ONLY: the connector refuses any non-GET request by construction."
                 : "Fixture mode is a WORKING connector: synthetic devices, real paging, the same code path as live — nothing leaves this process."}
             </p>
@@ -146,6 +148,11 @@ export function ConnectorSetup() {
               </div>
             ))
           )}
+          {!connectors.isError && !connectors.data?.length && (
+            <div className="text-xs text-muted-foreground">
+              {connectors.data ? "No connectors are set up for this tenant, so there is nothing to sync." : "Loading connectors…"}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -179,7 +186,10 @@ export function ConnectorSetup() {
               <span className="text-muted-foreground truncate max-w-[260px]" title={r.note}>{r.note}</span>
             </div>
           ))}
-          {primary && (syncs.data ?? []).length === 0 && !syncs.isLoading && (
+          {syncs.isError && (
+            <div className="text-xs text-muted-foreground">Sync history could not be read.</div>
+          )}
+          {primary && (syncs.data ?? []).length === 0 && !syncs.isLoading && !syncs.isError && (
             <div className="text-xs text-muted-foreground">No sync runs recorded yet — run one above.</div>
           )}
         </CardContent>

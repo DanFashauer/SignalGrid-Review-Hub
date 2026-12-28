@@ -59,6 +59,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        # A branch dispatch must test that branch and also have origin/SignalGrid_Alpha
+        # for the Raised hands check. A shallow checkout fetches only the selected ref.
+        with:
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
@@ -99,7 +103,11 @@ jobs:
           timeout 240 pnpm --filter @workspace/scripts exec playwright install-deps chromium \
             || echo "::warning::playwright install-deps did not complete (distro mirror?); relying on the runner's preinstalled libraries."
 
+      # Its own bound, below the job's: a leftover process once held this step for 62 minutes after the gates had
+      # ended, the job was cancelled, and neither the breadth lane nor the tracking issue below ran (2026-12-21, 12-22).
+      # A step that hits its bound FAILS, so both run. The suite takes about 30 minutes.
       - name: Preflight — the whole gate suite (daily rot check)
+        timeout-minutes: 60
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/preflight.mjs
@@ -111,7 +119,7 @@ jobs:
         run: pnpm run verify:breadth
 
       - name: Open or refresh the regression tracking issue on failure
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/github-script@v9
         with:
           script: |
@@ -204,7 +212,7 @@ jobs:
         run: node scripts/mutation-guard.mjs --shard=${{ matrix.shard }}/4
 
       - name: Open or refresh the regression tracking issue on failure
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/github-script@v9
         with:
           script: |
@@ -263,7 +271,7 @@ jobs:
           # issue conversation rather than sitting permanently red.
           grype sbom:image-sbom.cyclonedx.json --fail-on critical --only-fixed
       - name: Open or refresh the regression tracking issue on failure
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/github-script@v9
         with:
           script: |

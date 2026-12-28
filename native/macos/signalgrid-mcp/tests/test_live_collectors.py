@@ -45,7 +45,8 @@ def test_update_settings_are_null_or_value_never_an_error_string():
     from signalgrid_mcp.tools.software import collect_update_settings
 
     for key, value in collect_update_settings().items():
-        assert value is None or (
+        # Boolean preferences are normalised to True/False (#443); the rest stay text.
+        assert value is None or isinstance(value, bool) or (
             isinstance(value, str)
             and not re.search(r"error|could not find|does not exist|unavailable", value, re.I)
         ), f"update setting {key} leaked an error string: {value!r}"

@@ -52,18 +52,37 @@ def _pref(domain: str, key: str) -> str | None:
     return r["stdout"] if (r.get("ok") and r.get("stdout")) else None
 
 
+def _pref_bool(domain: str, key: str) -> bool | None:
+    """A boolean preference: True / False, or None when absent or unreadable.
+
+    `defaults read` prints a boolean as "1" or "0". The posture contract and the
+    macos-posture connector type these keys as boolean, and `compute_verdict` trusts
+    only a boolean, so the raw "1" made an enabled Mac read "updates unknown" (#443).
+    Only exactly "1" / "0" is mapped; any other text is None (unknown, never guessed).
+    """
+    raw = _pref(domain, key)
+    if raw == "1":
+        return True
+    if raw == "0":
+        return False
+    return None
+
+
+# Boolean preferences in the SoftwareUpdate domain; the rest keep their raw value.
+_SU_BOOL_KEYS = (
+    "AutomaticCheckEnabled",
+    "AutomaticDownload",
+    "AutomaticallyInstallMacOSUpdates",
+    "ConfigDataInstall",
+    "CriticalUpdateInstall",
+)
+_SU_RAW_KEYS = ("LastSuccessfulDate", "LastUpdatesAvailable")
+
+
 def collect_update_settings() -> dict[str, Any]:
-    keys = [
-        "AutomaticCheckEnabled",
-        "AutomaticDownload",
-        "AutomaticallyInstallMacOSUpdates",
-        "ConfigDataInstall",
-        "CriticalUpdateInstall",
-        "LastSuccessfulDate",
-        "LastUpdatesAvailable",
-    ]
-    out: dict[str, Any] = {k: _pref(SU_DOMAIN, k) for k in keys}
-    out["AppStoreAutoUpdate"] = _pref("/Library/Preferences/com.apple.commerce", "AutoUpdate")
+    out: dict[str, Any] = {k: _pref_bool(SU_DOMAIN, k) for k in _SU_BOOL_KEYS}
+    out.update({k: _pref(SU_DOMAIN, k) for k in _SU_RAW_KEYS})
+    out["AppStoreAutoUpdate"] = _pref_bool("/Library/Preferences/com.apple.commerce", "AutoUpdate")
     return out
 
 

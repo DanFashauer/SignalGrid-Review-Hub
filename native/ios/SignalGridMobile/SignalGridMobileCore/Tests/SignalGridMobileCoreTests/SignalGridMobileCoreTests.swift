@@ -62,13 +62,18 @@ final class SignalGridMobileCoreTests: XCTestCase {
         let policy = try XCTUnwrap(policies.first)
         let versions = try await api.fetchPolicyVersions(policyId: policy.id)
         let active = try XCTUnwrap(versions.first { $0.id == policy.activeVersionId })
-        XCTAssertEqual(active.version, 3)
+        XCTAssertEqual(active.version, 5)
         XCTAssertEqual(active.status, .active)
         XCTAssertTrue(active.rules.contains {
             $0.reasonCode == "BADGE_NOT_PRESENT" && $0.outcome == .stepUp
         })
+        XCTAssertTrue(active.rules.contains {
+            $0.reasonCode == "SHIFT_CONTEXT_UNVERIFIED" && $0.outcome == .stepUp
+        })
         XCTAssertEqual(versions.first { $0.version == 1 }?.status, .superseded)
         XCTAssertEqual(versions.first { $0.version == 2 }?.status, .draft)
+        XCTAssertEqual(versions.first { $0.version == 3 }?.status, .superseded)
+        XCTAssertEqual(versions.first { $0.version == 4 }?.status, .draft)
 
         let result = try await api.evaluate(EvaluateRequest(
             identityRef: "nurse.badge_absent",

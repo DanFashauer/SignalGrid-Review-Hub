@@ -1,5 +1,8 @@
 # Owner-only actions
 
+**The current list of what waits on you is the `owner-actions` block of GitLab
+issue #167.** This page explains individual steps and keeps the record.
+
 The items below are the steps that require **you** — they need repo-admin /
 account permissions an automated agent doesn't hold, or a judgment call that's
 yours to make. Each says why it needs you and exactly what to click. (The build
@@ -113,7 +116,18 @@ explicit word, a genuine source review and every DR-037 condition.
 
 ---
 
-## Waiting on you as of 2026-08-17 (phone-sized, newest first)
+## History: what was waiting on 2026-08-17 (not the current list)
+
+The current list is the `owner-actions` block of GitLab issue #167, and only
+there. This section is kept as a record of that day. Struck-through items are
+done, except for one part of item 2. Moving the rest here did not close it:
+
+- **Item 2 is done except for the ruleset bypass for `dependabot/**` refs, which
+  may still be open.** It was not checked on 2026-12-25. Treat it as open until
+  #167 says otherwise.
+- **Item 4 names two queued requests.** On 2026-12-25
+  `node scripts/check-sim-requests.mjs` lists neither as pending; the one it lists
+  is newer.
 
 1. ~~Merge PR #206~~ **DONE 2026-08-18** — merged as `5301efa` with all 13
    checks green; the day's work (Fleet live end-to-end, the collector, the
@@ -190,7 +204,7 @@ Four items moved to the team under the delegated authority now recorded in
   also closed a gap it found on the way: cited *paths* were gated but cited
   *commands* were not, so a renamed script could silently falsify the document
   a security assessor reads — `scripts/check-cited-commands.mjs` now gates all
-  130 of them (as written; 164 as of 2026-09-06 — `node scripts/check-cited-commands.mjs`
+  130 of them (as written; 203 as of 2026-12-25 — `node scripts/check-cited-commands.mjs`
   prints the current count).
 
 Two of the four standing decisions — the **graph-default flip** and

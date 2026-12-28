@@ -25,11 +25,19 @@ struct DecisionsView: View {
                 }
 
                 Section("Evidence-backed decisions") {
+                    if let message = model.errorMessage {
+                        Text("The last request failed: \(message) This list may be incomplete or out of date.")
+                            .font(.caption)
+                            .foregroundStyle(Color.sgStepUp)
+                            .listRowBackground(Color.sgCard)
+                    }
                     if filtered.isEmpty {
                         EmptyStateView(
                             icon: "rectangle.stack.badge.questionmark",
-                            title: "No matching decisions",
-                            message: "Run a scenario in Trust Lab or change the outcome filter."
+                            title: model.lastRefresh == nil && model.decisions.isEmpty ? "Decisions not loaded" : "No matching decisions",
+                            message: model.lastRefresh == nil && model.decisions.isEmpty
+                                ? "No decision list has been received yet. Pull down to refresh."
+                                : "Run a scenario in Trust Lab or change the outcome filter."
                         )
                         .listRowBackground(Color.sgCard)
                     } else {

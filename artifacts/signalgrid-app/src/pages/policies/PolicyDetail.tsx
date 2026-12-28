@@ -60,10 +60,12 @@ export function PolicyDetail() {
             <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Versions</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
+            {versions.isError ? <div className="text-xs text-muted-foreground font-mono">Policy versions could not be read.</div> : null}
             {ordered.map((v) => (
               <button
                 key={v.id}
                 onClick={() => setSelected(v.id)}
+                aria-pressed={current?.id === v.id}
                 className={`w-full text-left border rounded p-2 font-mono text-xs transition-colors ${
                   current?.id === v.id ? "border-primary/60 bg-card" : "border-border bg-card/50 hover:border-primary/30"
                 }`}
@@ -85,7 +87,7 @@ export function PolicyDetail() {
           <Card className="border-border">
             <CardHeader>
               <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">
-                Rules in v{current?.version ?? "…"} ({current?.rules.length ?? 0})
+                Rules in v{current?.version ?? "…"} ({current ? current.rules.length : versions.isError ? "not read" : "…"})
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
@@ -111,7 +113,7 @@ export function PolicyDetail() {
             <CardHeader>
               <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">
                 Policy tests against v{current?.version ?? "…"}{" "}
-                {tests.data ? (
+                {tests.data && !tests.isError ? (
                   (() => {
                     const status = policyTestSetStatus(tests.data.results);
                     const label =

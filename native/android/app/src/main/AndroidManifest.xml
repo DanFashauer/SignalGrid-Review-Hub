@@ -17,6 +17,7 @@
          emulator's host alias) — the same single exception DeviceGate makes at the
          validator layer, in debug builds only. Release has no overlay. -->
     <application
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.SignalGridAssist"

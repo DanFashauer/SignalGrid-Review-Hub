@@ -74,6 +74,26 @@ about how green is certified — a ledger's `met` line is never evidence here.
   figures (`100` / `THIRTEEN` / `117`) held by `scripts/check-publication-boundary.mjs`
   section E for no gain — the linter needs no skill entry to be run.
 
+## CodeQL findings in the vendored bytes — recorded, not edited, not suppressed (GitLab #284)
+
+CodeQL (`security-extended`) reports three `js/file-system-race` alerts in
+`scripts/lib/gates.mjs`. The file is NOT edited — that would break the byte-identity row
+above and make this an unrecorded fork — and `third_party/` is NOT added to
+`.github/codeql/codeql-config.yml` `paths-ignore`: this repository's standing practice,
+written down in `third_party/everything-claude-code/VENDORED.md` ("deleted rather than
+suppressed"), is that a scanner is never quieted over code we republish. What each alert
+is, measured against the vendored bytes on 2026-12-11:
+
+| Site | What CodeQL sees | Why it stays as upstream wrote it |
+| --- | --- | --- |
+| `scripts/lib/gates.mjs:82` | `openSync` of a path after `lstatSync` of it, in `statCurrentNamedFile` | The line is past `if (process.platform !== "win32") return before;` (line 78): it runs on Windows only, and is upstream's documented Windows boundary (`SECURITY.md:46` — "snapshot checks, not atomic path isolation", Node exposes no no-follow open there). This tree runs the linter on macOS and Linux. |
+| `scripts/lib/gates.mjs:811` | `readFileSync` of the lock file, then `unlinkSync` of it, in `withFileLock`'s release | `withFileLock` is never reached here: `scripts/gate-lint.mjs:24` imports only `parseGates` and `readStableRegularFile`, and neither calls it (its callers are the lease writers at lines 908 and 944, whose executor was not vendored). |
+| `scripts/lib/gates.mjs:843` | `openSync(…O_CREAT…)` after `lstatSync`, in `appendStatus` | Not reached either: a status writer `gate-lint` never calls. Upstream already re-verifies the opened descriptor against the named entry before writing (`O_NOFOLLOW`, single-link, same `dev`/`ino`). |
+
+If any of these functions is ever wired in, or the linter is run on Windows, these three
+alerts are the starting point of that review. A fix goes upstream and arrives by a
+re-vendor, never as an in-place patch.
+
 ## How to re-vendor
 
 Nothing in this tree will tell you a newer upstream exists (DR-026 forbids a timed fetch).

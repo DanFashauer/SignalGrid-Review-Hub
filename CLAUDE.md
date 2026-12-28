@@ -23,9 +23,11 @@ Layout: `lib/*` (decision core, connectors, flows), `artifacts/api-server`
 ## Session start (broker and lanes, GitLab)
 
 Every session (Mac, Mac Local, cloud workers, Codex) works from the broker's board, per
-[`docs/agent/BROKER.md`](docs/agent/BROKER.md). GitLab `DanFashauer/signalgrid-review-hub`
-(mainline `SignalGrid_Alpha`) is home; GitHub is a read-only backup mirror, and GitLab is the only channel
-between cloud and Mac sessions.
+[`docs/agent/BROKER.md`](docs/agent/BROKER.md). GitHub `DanFashauer/SignalGrid-Review-Hub` (public)
+is primary and GitLab `DanFashauer/signalgrid-review-hub` is the backup (owner, 2026-12-16), with
+mainline `SignalGrid_Alpha` on both. The move happens step by step per #433: until each step lands,
+the board, the work queue and the channel between cloud and Mac sessions stay on GitLab. AGENTS.md
+§ Two homes has the rules for both sides.
 
 1. Start every run by reading GitLab #190 (live status: merge queue, CI, lanes; rewritten
    every 15 min) and the "Live blockers" block of #167 (the only blocker register). If either
@@ -39,11 +41,20 @@ between cloud and Mac sessions.
    tests, `node scripts/preflight.mjs`, `pnpm run verify:breadth`. A cloud-built MR's
    description starts with `Cloud gate evidence: head <40-hex> | preflight exit <code> |
    verify:breadth exit <code>` (Trust cloud checks, #167); a moved head needs a new line.
+   Cloud or Linux sessions must install with pnpm install --frozen-lockfile --cpu=x64 --cpu=arm64 --os=linux --libc=glibc; an x64-only install fails SBOM sync on an arm64 host and is an install fault.
 5. Before the first edit, read [`docs/playbooks/README.md`](docs/playbooks/README.md), your department's
    playbook ([`docs/agent/DEPARTMENTS.md`](docs/agent/DEPARTMENTS.md)) and, for anything user-facing,
    [`docs/brand/BRAND_STYLE.md`](docs/brand/BRAND_STYLE.md) (owner, 2026-12-16).
 6. When blocked, post what blocked you on the issue (and #167). Never retry or route around
    a refusal, and never ask the owner to relay messages between sessions.
+7. The owner talks to whichever session is in front of him, on any device; every session relays his words
+   so the brain and all lanes act on them (owner, 2026-12-18). When he gives an instruction or decision,
+   log his own words the same turn. On the Mac:
+   `~/Public/Projects/SignalGrid/second-tools/sync_note.py --owner "<your session>" "<his words>"`
+   In the cloud, a #167 note starting `Owner said:`. Session
+   decisions use plain `sync_note.py` or `Directive:`. Read the log at start (`sync_note.py --show`, or the
+   "Current directives" block of #167). Private topics stay out of both (the tool refuses them).
+8. Every MR description carries `Closes #<issue>` for the issue it builds, so the issue closes on merge.
 
 ## Golden rules — do not break these
 
@@ -279,7 +290,7 @@ HIPAA/SOC 2 — a human compliance review is required, not optional.
 - Non-engineer founder, dyslexic, usually reading on a phone. Be extremely concise: answer first, no preamble, no recaps, no hedging filler, plain prose over bullets. 1–3 sentences for simple answers; go long only when asked.
 - Blunt and short beats warm and long. Never pad for politeness.
 - Anything that needs Dan goes only to a note on GitLab #167 for Second, with the link and the steps; Second keeps the `owner-actions` block (the CEO dashboard); see AGENTS.md, "Owner attention". Resolve or route everything else without him.
-- GitLab is the source of truth; GitHub is a one-way mirror. Never push, merge or open PRs on GitHub; see AGENTS.md, "Two homes, one source of truth".
+- GitHub is primary and GitLab is the backup; see AGENTS.md, "Two homes: GitHub primary, GitLab backup".
 - Explain any risky command in one line before running it. Show a plan before editing.
 - Dan decides; Claude Code executes. Strategy and doctrine debates happen in chat, never here.
 - When Dan shares external material (repositories, articles, tools, vendor content), absorb it: log it in `docs/agent/RESOURCE_INTAKE.md`, evaluate it by use, and wire in what strengthens the repo — never answer it with a memo of reasons. (Amended per DR-021; the original handoff line said "never a build order.")

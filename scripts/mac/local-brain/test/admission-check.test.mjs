@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scratchGit } from "../../../lib/scratch-git.mjs";
-import { admitIssue, parseScope, reachViaChecker } from "../admission-check.mjs";
+import { admitIssue, parseScope, reachViaChecker, supersedesFromLabels } from "../admission-check.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, "..", "admission-check.mjs");
@@ -70,6 +70,45 @@ test("#2564 refuses as already done (R3): its superseded #2120 fix is on mainlin
   const r = run(fixture(2564));
   assert.equal(r.verdict, "refuse");
   assert.ok(r.rules.some((x) => x.id === "R3" && x.level === "refuse" && x.evidence.issue === 2120));
+});
+// #597: after c169 a re-filed issue keeps only the original task text, and the link to the original moves to a
+// `brain:supersedes-<N>` label. R3 must read the label as well as the legacy first line, on the same base.
+const refiled = (labels, body = fixture(2564).body.split("\n").slice(1).join("\n").trimStart()) => ({ ...fixture(2564), number: 9597, body, labels });
+const r3For = (r, n) => r.rules.filter((x) => x.id === "R3" && x.level === "refuse" && x.evidence.issue === n);
+test("#597 label only: a brain:supersedes-N label with no body prefix refuses as already done (R3)", () => {
+  assert.equal(parseScope(refiled([]).body).supersedes.length, 0, "the body carries no Supersedes line");
+  // Control: the same re-filed body with no link at all admits, so the refusal below comes from the label.
+  assert.equal(run(refiled([{ name: "brain:ready" }])).verdict, "admit");
+  for (const labels of [[{ name: "brain:ready" }, { name: "brain:supersedes-2120" }], ["brain:ready", "brain:supersedes-2120"]]) {
+    const r = run(refiled(labels));
+    assert.equal(r.verdict, "refuse", JSON.stringify(labels));
+    assert.equal(r3For(r, 2120).length, 1, JSON.stringify(r.rules));
+    assert.match(r3For(r, 2120)[0].reason, /^already done: commit [0-9a-f]{12} cites #2120 as a fix$/);
+  }
+});
+test("#597 legacy: the first-line Supersedes #N form, with no label, refuses exactly as before", () => {
+  const r = run(fixture(2564));
+  assert.equal(r.verdict, "refuse");
+  assert.equal(r3For(r, 2120).length, 1);
+  assert.deepEqual(supersedesFromLabels(fixture(2564).labels), []);
+});
+test("#597 malformed: a label that is not exactly brain:supersedes-<digits> is ignored", () => {
+  const bad = ["brain:supersedes-2120x", "brain:supersedes-#2120", "brain:supersedes:2120", "brain:supersedes 2120", "Brain:supersedes-2120",
+    "brain:Supersedes-2120", " brain:supersedes-2120", "brain:supersedes-2120 ", "brain:supersedes-", "brain:supersedes-0", "supersedes-2120",
+    "brain:supersedes-2120-2", "x-brain:supersedes-2120", "brain:supersedes-２１２０"];
+  assert.deepEqual(supersedesFromLabels(bad), []);
+  assert.deepEqual(supersedesFromLabels(bad.map((name) => ({ name }))), []);
+  for (const junk of [undefined, null, "brain:supersedes-2120", {}, [null, 7, { name: 2120 }, { title: "brain:supersedes-2120" }]]) assert.deepEqual(supersedesFromLabels(junk), []);
+  const r = run(refiled(bad));
+  assert.equal(r.verdict, "admit", JSON.stringify(r.rules));
+  assert.deepEqual(r.rules, []);
+});
+test("#597 duplicate representations: label and legacy line for the same issue are checked once", () => {
+  assert.deepEqual(supersedesFromLabels(["brain:supersedes-2120", { name: "brain:supersedes-2120" }, "brain:supersedes-553"]), [2120, 553]);
+  const r = run({ ...fixture(2564), labels: [...fixture(2564).labels, "brain:supersedes-2120", { name: "brain:supersedes-2120" }] });
+  assert.equal(r.verdict, "refuse");
+  assert.equal(r3For(r, 2120).length, 1, JSON.stringify(r.rules));
+  assert.deepEqual(r.rules.filter((x) => x.id === "R3").map((x) => x.evidence.issue), [2120]);
 });
 test("#2544 and #2547 admit, even though mainline mentions them in 'hold open (RELEASE #N)' lines", () => {
   for (const n of [2544, 2547]) {

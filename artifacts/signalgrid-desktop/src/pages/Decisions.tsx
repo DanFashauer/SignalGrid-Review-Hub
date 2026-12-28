@@ -3,6 +3,8 @@ import { useListDecisions } from "@workspace/api-client-react";
 import { outcomeTone } from "../lib/outcome-tone";
 import { formatClockTime } from "../lib/clock-time";
 import { formatCount } from "../lib/count";
+import { formatLatency } from "../lib/latency";
+import { decisionsToCsv, type DecisionCsvRow } from "../lib/decisionsCsv";
 import { LiveRegion } from "@/components/LiveRegion";
 
 const OUTCOMES = ["all", "allow", "step-up", "restrict", "deny"] as const;
@@ -15,16 +17,9 @@ type Filter = typeof OUTCOMES[number];
 // timestamp. The doctrine in outcome-tone.ts is that an unrecognised verdict
 // takes the RESTRICTIVE tone; it was written there and never carried here.
 
-type DecRow = { id: string; identityId: string; deviceId: string; workflowId: string; outcome: string; latencyMs: number; evaluatedAt: string };
-
-function exportCSV(rows: DecRow[]) {
+function exportCSV(rows: DecisionCsvRow[]) {
   if (!rows.length) return;
-  const header = ["id", "identity", "device", "workflow", "outcome", "latency_ms", "evaluated_at"];
-  const body = rows.map(d =>
-    [d.id, d.identityId, d.deviceId, d.workflowId, d.outcome, d.latencyMs, d.evaluatedAt].join(",")
-  );
-  const csv = [header.join(","), ...body].join("\n");
-  const blob = new Blob([csv], { type: "text/csv" });
+  const blob = new Blob([decisionsToCsv(rows)], { type: "text/csv" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a"); a.href = url; a.download = `decisions-${Date.now()}.csv`; a.click();
   URL.revokeObjectURL(url);
@@ -40,7 +35,7 @@ export default function DecisionsPage() {
   return (
     <div className="p-6 space-y-4">
       <LiveRegion
-        message={data ? `${data.decisions.length} decisions shown, ${data.decisions.filter((d) => d.outcome === "deny").length} denied${data.decisions[0] ? `, newest record ${data.decisions[0].id.slice(-6)} at ${new Date(data.decisions[0].evaluatedAt).toLocaleTimeString()}` : ""}.` : ""}
+        message={data ? `${data.decisions.length} decisions shown, ${data.decisions.filter((d) => d.outcome === "deny").length} denied${data.decisions[0] ? `, newest record ${data.decisions[0].id.slice(-6)} at ${formatClockTime(data.decisions[0].evaluatedAt)}` : ""}.` : ""}
         alert={isError ? "Decisions could not be loaded." : ""}
       />
       <div className="flex items-center justify-between">
@@ -54,6 +49,7 @@ export default function DecisionsPage() {
               <button
                 key={o}
                 onClick={() => setFilter(o)}
+                aria-pressed={filter === o}
                 className={`px-2.5 py-1 text-xs font-mono rounded border transition-colors ${
                   filter === o
                     ? "bg-primary text-primary-foreground border-primary"
@@ -99,7 +95,7 @@ export default function DecisionsPage() {
               <span className="text-foreground/80 truncate pr-2">{d.identityId}</span>
               <span className="text-muted-foreground truncate pr-2">{d.deviceId}</span>
               <span className="text-muted-foreground truncate pr-2">{d.workflowId}</span>
-              <span className="text-right text-muted-foreground">{d.latencyMs}ms</span>
+              <span className="text-right text-muted-foreground">{formatLatency(d.latencyMs)}ms</span>
               <span className="text-right text-muted-foreground">{formatClockTime(d.evaluatedAt)}</span>
             </div>
           ))}

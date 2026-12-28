@@ -507,6 +507,7 @@ function publicationAfterBusyHost(kind, admitted) {
   assert.equal([...region.matchAll(transport)].length,1,'exactly one publication transport required');
   region=region.replace(transport,'  fixture_publication_step "$@"\n');
   const log=join(root,'calls');
+  const activationSha=sha('fixture publication activation');
   const helper=join(root,'helper');
   put(helper,`sg_host_verify_acquire() { SG_VERIFY_LOCK_REASON='fixture busy'; return 75; }
 # The FIRST bounded call is the sim/objective admission: busy, the premise of every case below.
@@ -532,8 +533,8 @@ fixture_publication_step() {
  case "$1" in
  inspect) printf '${kind==='disabled'?'UNAVAILABLE':'ACTIVE'}\\n${['publish','both','consumed'].includes(kind)?'fixture-job\\n':''}';;
  prepare-inspect) printf '${kind==='disabled'?'UNAVAILABLE':'ACTIVE'}\\n${['prepare','both'].includes(kind)?'fixture-job\\n':''}';;
- preflight|prepare-preflight) printf '${kind==='consumed'?'CONSUMED':'ABSENT'}\\n';;
- claim|prepare-claim) printf 'CLAIMED\\n';;
+ preflight|prepare-preflight) printf '${kind==='consumed'?'CONSUMED':'ABSENT '+activationSha}\\n';;
+ claim|prepare-claim) [ "$#" -eq 3 ] && [ "$3" = ${quote(activationSha)} ] || return 98; printf 'CLAIMED\\n';;
  finish) printf 'VERIFIED https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/1\\n';;
  prepare-finish) printf 'PREPARED_PRIVATE_REQUEST\\n';;
  run|prepare-run) :;;

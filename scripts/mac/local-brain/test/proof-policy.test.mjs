@@ -78,3 +78,8 @@ test('a changed path equal to the allowed scope directory itself is blocked',()=
  assert.equal(rev(['scripts'],'scripts'),'blocked');
  assert.equal(rev(['scripts/x.mjs'],'scripts'),'review');
 });
+
+test('a reported cancellation count other than numeric zero is blocked',()=>{
+ for (const cancelled of [1,-1,'0',null,true,undefined]) assert.equal(assessProof({...pass,cancelled},scope),'blocked',String(cancelled));
+ assert.equal(assessProof({...pass,cancelled:0},scope),'review');
+});

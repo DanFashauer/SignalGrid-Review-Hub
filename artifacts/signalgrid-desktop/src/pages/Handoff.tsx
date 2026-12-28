@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { useListDecisions, useListLatestSignals } from "@workspace/api-client-react";
 import { CheckCircle2, AlertTriangle, Clock, GitBranch } from "lucide-react";
 import { outcomeTone } from "@/lib/outcome-tone";
+import { formatClockTime } from "@/lib/clock-time";
+import { formatLatency } from "@/lib/latency";
 import { LiveRegion } from "@/components/LiveRegion";
 
 const SHIFT_ZONES = ["ICU", "ZONE 3B", "ZONE 1A", "ER", "PHARMACY", "LAB", "FLOOR 4", "DOCK A"];
@@ -49,7 +51,7 @@ export default function HandoffPage() {
       <LiveRegion
         message={
           recentDecisions?.decisions[0]
-            ? `Most recent decision: ${recentDecisions.decisions[0].outcome.replace("_", " ")}, record ${recentDecisions.decisions[0].id.slice(-6)} at ${new Date(recentDecisions.decisions[0].evaluatedAt).toLocaleTimeString()}.`
+            ? `Most recent decision: ${recentDecisions.decisions[0].outcome.replace("_", " ")}, record ${recentDecisions.decisions[0].id.slice(-6)} at ${formatClockTime(recentDecisions.decisions[0].evaluatedAt)}.`
             : ""
         }
         alert={recentDecisionsError ? "Recent custody decisions could not be loaded." : ""}
@@ -134,12 +136,15 @@ export default function HandoffPage() {
       <div>
         <div className="text-xs font-mono text-muted-foreground uppercase tracking-wider mb-2">Recent decisions (fixture)</div>
         <div className="space-y-1.5">
+          {recentDecisionsError && (
+            <div className="text-xs font-mono text-status-restrict">Recent decisions could not be refreshed; any shown may be out of date.</div>
+          )}
           {recentDecisions?.decisions.slice(0, 4).map(d => (
             <div key={d.id} className="flex items-center gap-3 px-3 py-2 bg-card border border-border rounded text-xs font-mono">
               <span className={`font-semibold w-14 ${outcomeTone(d.outcome)}`}>{d.outcome.toUpperCase()}</span>
               <span className="text-foreground/70 flex-1">{d.identityId}</span>
               <span className="text-muted-foreground">{d.deviceId}</span>
-              <span className="text-muted-foreground">{d.latencyMs}ms</span>
+              <span className="text-muted-foreground">{formatLatency(d.latencyMs)}ms</span>
             </div>
           ))}
         </div>

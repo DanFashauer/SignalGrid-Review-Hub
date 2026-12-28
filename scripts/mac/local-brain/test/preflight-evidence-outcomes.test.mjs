@@ -209,6 +209,15 @@ test("missing, malformed, duplicate or stale producer metadata refuses emission"
 });
 
 const publicationDiagnosticSource = readFileSync(join(root, "scripts/check-sim-scripts-selfcheck.mjs"), "utf8");
+// Check and read through one descriptor, or read and handle absence: never a stat/exists followed by a read of the
+// same path (CodeQL #284, file-system race). A missing `terminal` still throws, as the stat it replaces did.
+function readRegularFile(path, encoding) {
+  const fd = fixtureFs.openSync(path, "r");
+  try { return fixtureFs.fstatSync(fd).isFile() ? readFileSync(fd, encoding) : null; } finally { fixtureFs.closeSync(fd); }
+}
+function readIfPresent(path) {
+  try { return readFileSync(path); } catch (e) { if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return null; throw e; }
+}
 function publicationDiagnosticControl({ program = "process.stderr.write('Ran 94 tests in 0.001s\\n\\nOK\\n')", missing = false, collision = false, gateSource = publicationDiagnosticSource } = {}) {
   const start = gateSource.indexOf('const publicationHarness = join(MAC_DIR, "test_tick_auto_publish.py");');
   const end = gateSource.indexOf("\n// Rule (f)'s REPORTED half", start);
@@ -236,10 +245,11 @@ function publicationDiagnosticControl({ program = "process.stderr.write('Ran 94 
     const dirs = readdirSync(own).filter(name => name.startsWith("sg-tick-publication-"));
     const dir = dirs.length === 1 ? join(own, dirs[0]) : null;
     const terminal = dir && join(dir, "wrapper-original-terminal.json");
-    const retained = terminal && statSync(terminal).isFile() ? JSON.parse(readFileSync(terminal, "utf8")) : null;
+    const retainedText = terminal ? readRegularFile(terminal, "utf8") : null;
+    const retained = retainedText === null ? null : JSON.parse(retainedText);
     return { actual, problems, output, retained,
-      stdout: dir && existsSync(join(dir, "python.stdout.raw")) ? readFileSync(join(dir, "python.stdout.raw")) : null,
-      stderr: dir && existsSync(join(dir, "python.stderr.raw")) ? readFileSync(join(dir, "python.stderr.raw")) : null };
+      stdout: dir ? readIfPresent(join(dir, "python.stdout.raw")) : null,
+      stderr: dir ? readIfPresent(join(dir, "python.stderr.raw")) : null };
   } finally { rmSync(own, { recursive: true, force: true }); }
 }
 

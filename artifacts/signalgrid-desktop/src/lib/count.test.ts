@@ -31,3 +31,17 @@ test("a finite count is formatted with toLocaleString, zero included", () => {
   assert.equal(formatCount(0), (0).toLocaleString());
   assert.equal(formatCount(1234), (1234).toLocaleString());
 });
+
+// LESSONS L71 (#490): the shell every desktop page renders inside rendered
+// `metrics.totalDecisions.toLocaleString()` directly, so one dashboard-metrics
+// response without the field threw in the shell and took every page down.
+// Read as source text because the component needs the bundler and the DOM;
+// this pins the call site, and the tests above pin what formatCount renders.
+test("the desktop shell renders totalDecisions through formatCount, never a bare toLocaleString", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("../components/DesktopLayout.tsx", import.meta.url), "utf8");
+  const bare = source.split("\n").flatMap((line, i) =>
+    /\.totalDecisions\s*\.toLocaleString\(/.test(line) ? [`DesktopLayout.tsx:${i + 1}`] : []);
+  assert.deepEqual(bare, [], "bare totalDecisions.toLocaleString() calls remain");
+  assert.match(source, /import\s*\{[^}]*\bformatCount\b[^}]*\}\s*from\s*["']@\/lib\/count["']/);
+});

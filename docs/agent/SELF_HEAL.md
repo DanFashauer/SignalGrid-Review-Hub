@@ -22,6 +22,10 @@ still deciding everything that is not a cloud lane's own branch.
 3. Leave an MR note that starts `Self-heal attempt N/2 on <40-hex head pushed>` with the gate
    that failed and what changed. The notes are the memory: a fresh session counts them.
 4. WAIT means an attempt is already on this head; let its pipeline finish.
+5. RERUN means the MR description's evidence line already names the head (`RERUN_MARK` in
+   `scripts/lib/commander-core.mjs`): the pipeline only read the description before it was rewritten.
+   Start one fresh merge request pipeline and leave an MR note that starts
+   `Evidence rerun on <40-hex head>`. Do not re-run the gates, and count no attempt.
 
 ## When it stops
 

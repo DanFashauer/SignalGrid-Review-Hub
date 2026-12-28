@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SignalGrid email signature</title>
+<!--
+  SignalGrid light-ground email signature block (docs/brand/BRAND_STYLE.md, Light appearance and Assets).
+  This is a template. It holds placeholder slots only: [Name], [Role], [Email], [Website]. Replace each
+  [bracketed] slot, including the two in the link targets.
+
+  How to install it (the owner's step; nothing here sends mail or changes a Gmail setting):
+  open this file in a browser, select the signature block between the two "signature" comments below,
+  copy it, and paste it into Gmail > Settings > General > Signature.
+
+  Built for email clients, which strip <style>, SVG, images and web fonts: a table layout with inline
+  styles only, no <style> block, no SVG, no images and no external requests. The wordmark is set as text
+  in the light primary token. The font stacks fall back to system fonts when Inter is not installed.
+
+  One product line only: the DR-070 one-line description, quoted verbatim from BRAND_STYLE.md § Voice.
+  No other claim. Anything added to a slot must pass the launch-claims gate (node scripts/check-launch-claims.mjs).
+
+  Colours: only the light tokens in the BRAND_STYLE.md Light appearance table, copied from
+  native/ios/EnterpriseShell/Services/DesignSystem.swift. No new hex.
+    #FFFFFF card (DesignSystem.swift:26)         #15181B foreground (:27)   #55606B mutedFg (:28)
+    #DDD8D0 border (:29)                         #3A6E6A primary (:30)
+
+  Text and ground pairs used, WCAG 2.x contrast measured as in docs/brand/palette.html
+  ((L1 + 0.05) / (L2 + 0.05) on linearised sRGB, two decimals). Every pair is at least 4.5:1 (AA).
+    ground #FFFFFF (the whole block):
+      foreground #15181B 17.82 (name) | primary #3A6E6A 5.80 (wordmark, email and website links)
+      mutedFg #55606B 6.42 (role, product line)
+  Non-text: the vertical rule is primary #3A6E6A (5.80:1 on #FFFFFF, above the 3:1 graphics floor);
+  border #DDD8D0 is the divider line above the product line only (1.42:1, never under text as a fill).
+
+  Plain-text variant, for clients that render text only (same slots, same single product line):
+
+  [Name]
+  [Role], SignalGrid
+  [Email] | [Website]
+  --
+  The right access for every worker on every shared device, decided at the moment of use, with a record you can replay.
+-->
+</head>
+<body style="margin:0; padding:16px; background-color:#FFFFFF; color:#15181B;">
+<!-- signature: start -->
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse; background-color:#FFFFFF; font-family:Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; font-size:13px; line-height:1.45; color:#15181B;">
+  <tr>
+    <td style="width:1%; white-space:nowrap; padding:0 12px 0 0; border-right:2px solid #3A6E6A; vertical-align:top; background-color:#FFFFFF;">
+      <span style="font-size:16px; font-weight:700; letter-spacing:-0.01em; color:#3A6E6A;">SignalGrid</span>
+    </td>
+    <td style="padding:0 0 0 12px; vertical-align:top; background-color:#FFFFFF;">
+      <div style="font-size:14px; font-weight:600; color:#15181B;">[Name]</div>
+      <div style="color:#55606B;">[Role]</div>
+      <div style="color:#55606B;">
+        <a href="mailto:[Email]" style="color:#3A6E6A; text-decoration:underline;">[Email]</a>
+        &nbsp;|&nbsp;
+        <a href="[Website]" style="color:#3A6E6A; text-decoration:underline;">[Website]</a>
+      </div>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" style="padding:8px 0 0 0; background-color:#FFFFFF;">
+      <div style="max-width:480px; border-top:1px solid #DDD8D0; padding-top:6px; font-size:12px; color:#55606B;">The right access for every worker on every shared device, decided at the moment of use, with a record you can replay.</div>
+    </td>
+  </tr>
+</table>
+<!-- signature: end -->
+</body>
+</html>

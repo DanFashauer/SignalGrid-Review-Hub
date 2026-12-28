@@ -2,9 +2,12 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  guardCustody,
   listSimulatorScenarios,
+  runEngineScenario,
   runScenario,
   type DecisionOutcome,
+  type SignalGridDecision,
   type SignalGridSignal,
   type SimulatorRunResult,
 } from "@workspace/signalgrid-simulator";
@@ -318,6 +321,69 @@ assertions.push(assertion(
   shortenedOrder.length === orderList.length - 1 &&
     droppedByOrder(outcomeUnion, shortenedOrder).includes("deny"),
 ));
+
+// ── AN UNDOCK NOBODY CLAIMS NEVER ALLOWS (DR-066) ────────────────────────────
+// The shared cases, which the Swift twin replays too.
+interface CustodyCase {
+  id: string;
+  signals: Pick<SignalGridSignal, "type" | "attributes">[];
+  engineOutcomes: DecisionOutcome[];
+  engineReasonCodes: string[];
+  expectOutcomes: DecisionOutcome[];
+  expectReasonCodes: string[];
+}
+const custodyCases = (JSON.parse(readFileSync(`${repoRoot}/native/shared/custody-allow-vectors.json`, "utf8")) as { cases: CustodyCase[] }).cases;
+assertions.push(assertion("custody vectors: at least 24 cases, some keep the allow and some lose it",
+  custodyCases.length >= 24 &&
+    custodyCases.some((c) => c.expectOutcomes.includes("allow")) &&
+    custodyCases.some((c) => c.engineOutcomes.includes("allow") && !c.expectOutcomes.includes("allow"))));
+for (const c of custodyCases) {
+  const guarded = guardCustody(c.signals, {
+    id: c.id, scenarioId: c.id, evaluatedAt: "", confidence: "high", explanation: "",
+    outcomes: c.engineOutcomes, primaryOutcome: c.engineOutcomes[0]!, reasonCodes: c.engineReasonCodes,
+  } satisfies SignalGridDecision);
+  assertions.push(assertion(`custody vector ${c.id}`,
+    guarded.outcomes.join() === c.expectOutcomes.join() &&
+      guarded.primaryOutcome === c.expectOutcomes[0] &&
+      guarded.reasonCodes.join() === c.expectReasonCodes.join()));
+}
+
+// The bare engine is the judge: with every `active: true` taken back it gives its own
+// answer to an unclaimed undock, and the guard must give the same one for every scenario.
+const undockOf = (deviceRef?: string): SignalGridSignal => ({
+  id: "custody-undock", type: "dock.device_undocked", layer: "dockbridge", source: "proof", subject: "device:proof",
+  observedAt: "2026-06-09T14:00:00.000Z", severity: "info", summary: "proof", attributes: deviceRef === undefined ? {} : { deviceRef },
+});
+const claimOf = (attributes: SignalGridSignal["attributes"]): SignalGridSignal =>
+  ({ ...undockOf(), id: "custody-claim", type: "workflow.assignment_changed", layer: "workflow", attributes });
+const unclaimedPairs: [string, SignalGridSignal[]][] = [
+  ["another device", [undockOf("proof-a"), claimOf({ active: true, deviceRef: "proof-b" })]],
+  ["no device", [undockOf("proof-a"), claimOf({ active: true })]],
+  ["an undock without a name", [undockOf(), claimOf({ active: true, deviceRef: "proof-a" })]],
+  ["the text true", [undockOf("proof-a"), claimOf({ active: "true", deviceRef: "proof-a" })]],
+];
+let engineAllowed = 0;
+for (const scenario of scenarios) {
+  for (const [label, extra] of unclaimedPairs) {
+    const input = { ...scenario, startingSignals: [...scenario.startingSignals, ...extra] };
+    const guarded = runScenario(input);
+    const judge = runEngineScenario({
+      ...input,
+      startingSignals: input.startingSignals.map((sig) => (sig.attributes["active"] === true ? withAttrs(sig, { active: false }) : sig)),
+    });
+    if (runEngineScenario(input).decision.outcomes.includes("allow")) engineAllowed += 1;
+    assertions.push(assertion(`custody: ${scenario.id} with an undock claimed by ${label} answers as an unclaimed undock`,
+      !guarded.decision.outcomes.includes("allow") &&
+        guarded.decision.outcomes.join() === judge.decision.outcomes.join() &&
+        guarded.decision.primaryOutcome === judge.decision.primaryOutcome &&
+        [...guarded.decision.reasonCodes].sort().join() === [...judge.decision.reasonCodes].sort().join() &&
+        guarded.routedActions.map((a) => a.kind).join() === judge.routedActions.map((a) => a.kind).join() &&
+        guarded.auditEvidence[1]!.references.length === guarded.routedActions.length));
+  }
+}
+assertions.push(assertion(`custody: the bare engine does allow some of these, so the guard is what stops them (${engineAllowed})`, engineAllowed > 0));
+assertions.push(assertion("custody: the guard leaves every shipped scenario's decision as the engine gave it",
+  scenarios.every((s) => JSON.stringify(runScenario(s)) === JSON.stringify(runEngineScenario(s)))));
 
 const failed = assertions.filter((item) => !item.passed);
 

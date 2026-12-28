@@ -82,6 +82,9 @@ have_engine || echo "   (no container engine available — only lanes whose env 
 
 # ── Fleet ────────────────────────────────────────────────────────────────────
 if wanted fleet; then
+  # External servers use curl's normal trust store (or CURL_CA_BUNDLE). Only
+  # the owned lab below overrides this helper with its per-run CA.
+  sgcurl() { curl -s "$@"; }
   if [ -n "${FLEET_URL:-}" ]; then
     :
   elif have_engine; then
@@ -165,7 +168,6 @@ REQCNF
     # (enable_analytics cannot be set false); block the lab's egress if that matters.
     if [ -n "${FLEET_LICENSE_KEY:-}" ]; then
       E="$E -e FLEET_LICENSE_KEY=$FLEET_LICENSE_KEY"
-      export FLEET_LAB_WRITE_OK=true
       echo "   licence: FLEET_LICENSE_KEY present in the environment (passed to the server; the proof reports the tier)"
     fi
     # The version the 30 assertions were established against, overridable for a
@@ -186,6 +188,9 @@ REQCNF
       sgcurl() { curl -s --cacert "$FLEET_TLS_DIR/fleet.crt" "$@"; }
       sgcurl -X POST https://127.0.0.1:8412/api/v1/setup -H 'Content-Type: application/json' -d '{"admin":{"name":"SG","email":"sg@signalgrid.test","password":"SignalGrid!2026x","password_confirmation":"SignalGrid!2026x"},"org_info":{"org_name":"SG"},"server_url":"https://127.0.0.1:8412"}' >/dev/null 2>&1
       export FLEET_URL=https://127.0.0.1:8412
+      # Only a healthy disposable lab created here gets automatic write consent,
+      # including Free Fleet. An external URL keeps the caller's exact opt-in.
+      export FLEET_LAB_WRITE_OK=true
       # The proof is a Node child; this is the explicit-trust path for it.
       # COMBINED with any CA bundle the caller already supplied — clobbering it
       # would break a later lane (Keycloak over HTTPS) whose CA was configured
@@ -263,9 +268,9 @@ REQCNF
     # gate of the macOS harness's twelve skips with no local path — reported as
     # "needs a live Fleet" on a box that had just stood one up. It needs no Premium
     # licence (the cloud's Premium run added a team dimension on top of this base).
-    # FLEET_LAB_WRITE_OK is set because these containers are this script's own
-    # disposable lab, torn down below unless --keep; the proof's write section
-    # creates and deletes one failing global policy.
+    # The proof's write section creates and deletes one failing global policy.
+    # Only owned-lab provisioning above may grant permission automatically;
+    # an external target requires the caller's exact FLEET_LAB_WRITE_OK=true.
     # PICK THE HOST WITH AN AGENT BEHIND IT. This lane enrols TWO hosts: a stub posted
     # straight to /osquery/enroll above (uuid 1111…5555, no process anywhere) and the
     # REAL osqueryd container. The stub answers nothing, so handing it to the flip
@@ -276,8 +281,10 @@ REQCNF
     # host running the daemon reports one.
     FLEET_HOST_UUID=$(sgcurl -H "Authorization: Bearer $FLEET_TOKEN" "$FLEET_URL/api/v1/fleet/hosts" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{const hs=(JSON.parse(d).hosts||[]).filter(h=>h&&h.uuid&&h.osquery_version);console.log((hs[0]||{}).uuid||'')}catch(e){console.log('')}})")
     if [ -n "$FLEET_HOST_UUID" ]; then
-      export FLEET_HOST_UUID FLEET_LAB_WRITE_OK=true
-      if $PNPM run proof:live-fleet-workflow >/tmp/live_fleet_workflow.log 2>&1; then
+      export FLEET_HOST_UUID
+      if [ "${FLEET_LAB_WRITE_OK:-}" != true ]; then
+        skip "proof:live-fleet-workflow" "requires explicit FLEET_LAB_WRITE_OK=true for a disposable external lab; no write permission granted"
+      elif $PNPM run proof:live-fleet-workflow >/tmp/live_fleet_workflow.log 2>&1; then
         ok "proof:live-fleet-workflow"
       else
         bad "proof:live-fleet-workflow" /tmp/live_fleet_workflow.log

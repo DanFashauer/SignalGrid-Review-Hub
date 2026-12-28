@@ -8,12 +8,13 @@ import { LiveRegion } from "@/components/LiveRegion";
 export default function Signals() {
   const [filter, setFilter] = useState<ListLatestSignalsSignalType | "all">("all");
 
-  const { data, isLoading, isError } = useListLatestSignals({ 
+  const { data, isLoading, isError: failed, isPaused } = useListLatestSignals({ 
     limit: 50,
     signalType: filter === "all" ? undefined : filter
   }, {
     query: { refetchInterval: 30_000, queryKey: ["signals", filter] },
   });
+  const isError = failed || (isPaused && !data);
   // The feed can replace a signal without changing either count: name the newest one.
   const newest = data?.signals.reduce<(typeof data.signals)[number] | undefined>((a, b) => (!a || b.receivedAt > a.receivedAt ? b : a), undefined);
 
@@ -23,7 +24,7 @@ export default function Signals() {
     <div className="h-full w-full flex flex-col pt-safe bg-background">
       <LiveRegion
         message={data ? `${filter} filter: ${data.signals.length} signals, ${data.signals.filter((s) => s.status === "critical").length} critical${newest ? `; newest: ${newest.status} ${newest.signalType} on ${newest.deviceId}, received ${new Date(newest.receivedAt).toLocaleTimeString()}` : ""}.` : ""}
-        alert={isError ? "Signal feed unreachable; critical signal count unknown." : ""}
+        alert={failed || isError ? "Signal feed unreachable; critical signal count unknown." : ""}
       />
       <header className="px-4 py-3 shrink-0 bg-background z-10 border-b border-border/50">
         <h1 className="text-lg font-bold">Signals (fixture)</h1>
@@ -33,6 +34,7 @@ export default function Signals() {
             <button
               key={t}
               onClick={() => setFilter(t as any)}
+              aria-pressed={filter === t}
               className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-medium uppercase tracking-wider transition-colors border ${
                 filter === t 
                   ? "bg-primary text-primary-foreground border-primary" 
@@ -46,9 +48,16 @@ export default function Signals() {
       </header>
       
       <div className="flex-1 overflow-y-auto scroll-area">
+        {isPaused && data && !failed && <div className="p-4 text-sm text-status-restrict">Offline: these signals may be out of date.</div>}
         {isLoading ? (
           <div className="p-4 space-y-4">
             {[1,2,3,4,5].map(i => <div key={i} className="h-20 bg-card border rounded-xl animate-pulse" />)}
+          </div>
+        ) : isError ? (
+          <div className="p-6 text-sm text-status-restrict">Signal feed unreachable — nothing is known about current signals.</div>
+        ) : data?.signals.length === 0 ? (
+          <div className="p-6 text-sm text-muted-foreground">
+            {filter === "all" ? "No signals received yet." : "No signals of this type."}
           </div>
         ) : (
           <div className="divide-y divide-border/50 pb-safe">
@@ -62,6 +71,7 @@ export default function Signals() {
                     <SignalBadge type={s.signalType} />
                     <div className="flex items-center gap-3">
                       <span className="text-xs font-mono text-muted-foreground">{formatTimeAgo(s.receivedAt)}</span>
+                      <span className="text-xs font-medium capitalize text-muted-foreground">{s.status}</span>
                       <StatusDot status={s.status} />
                     </div>
                   </div>

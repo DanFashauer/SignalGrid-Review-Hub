@@ -29,6 +29,12 @@ on:
         type: choice
         options: [harness, preflight, both, mcp, diagnose]
 
+# Least token rights (ticket 997): every API use in this run is a read.
+# actions: read lets preflight's CI liveness and streak checks read run history.
+permissions:
+  contents: read
+  actions: read
+
 concurrency:
   group: mac-runner
   cancel-in-progress: false

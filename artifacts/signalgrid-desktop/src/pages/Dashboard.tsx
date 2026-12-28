@@ -7,6 +7,7 @@ import { formatLatency } from "../lib/latency";
 import { formatPercentage } from "../lib/percentage";
 import { LiveRegion } from "@/components/LiveRegion";
 import { usePrefersReducedMotion } from "@/hooks/use-reduced-motion";
+import { formatClockTime } from "@/lib/clock-time";
 
 export default function DashboardPage() {
   const reduceMotion = usePrefersReducedMotion();
@@ -34,7 +35,7 @@ export default function DashboardPage() {
       <LiveRegion
         message={[
           decisions?.decisions[0]
-            ? `Most recent decision: ${decisions.decisions[0].outcome.replace("_", " ")}, record ${decisions.decisions[0].id.slice(-6)} at ${new Date(decisions.decisions[0].evaluatedAt).toLocaleTimeString()}. ${signals && !signalsError ? `${signals.signals.filter((s) => s.status === "critical").length} critical signals.` : "Critical signal count unknown."}`
+            ? `Most recent decision: ${decisions.decisions[0].outcome.replace("_", " ")}, record ${decisions.decisions[0].id.slice(-6)} at ${formatClockTime(decisions.decisions[0].evaluatedAt)}. ${signals && !signalsError ? `${signals.signals.filter((s) => s.status === "critical").length} critical signals.` : "Critical signal count unknown."}`
             : "",
           // The metric tiles and the volume chart poll too: a refresh that changes only
           // them must change this text.

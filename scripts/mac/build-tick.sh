@@ -547,6 +547,29 @@ prepare_clone() {
     rm -f "$_ignf" || return 1
   fi
   sgit -C "$BUILD_WT" checkout -q -f --detach "$MAINLINE_SHA" || return 1
+  # add -A above followed the ignore rules of the EARLIER run; the clean below follows mainline's. A path that only the
+  # earlier run ignored is therefore in no salvage tree and would still be deleted (lesson L73). So ask first what clean
+  # would remove, and hold on the first file that is not saved. The checkout has already run, but it never removes an
+  # untracked file, so the file is still there after the hold, and the next run saves it: mainline's rules see it by then.
+  _would="$(sgit -C "$BUILD_WT" clean -n -d)" || return 1
+  if [ "$_fresh" = "0" ] && [ -n "$_would" ]; then
+    # clean names a whole directory in one line; ls-files names each file in it, quoted exactly as ls-tree quotes it. A
+    # name that ends in "/" is a nested repository, which clean -fd leaves alone. No SALVAGE_REF: nothing was saved.
+    _left="$(sgit -C "$BUILD_WT" ls-files --others --exclude-standard)" || return 1
+    _savedf="$BUILD_WT/.git/salvage-saved.$$"
+    : > "$_savedf" || return 1
+    if [ -n "$SALVAGE_REF" ]; then
+      sgit -C "$BUILD_WT" ls-tree -r --name-only "$SALVAGE_REF" > "$_savedf" || { rm -f "$_savedf"; return 1; }
+    fi
+    _hit="$(printf '%s\n' "$_left" | awk 'pass == 1 { saved[$0] = 1; next }
+      !found && $0 != "" && substr($0, length($0)) != "/" && !($0 in saved) { print; found = 1 }' pass=1 "$_savedf" pass=2 -)" \
+      || { rm -f "$_savedf"; return 1; }
+    rm -f "$_savedf" || return 1
+    if [ -n "$_hit" ]; then
+      echo "clean would delete $_hit, a local path in $BUILD_WT that only the earlier run ignored, so it is not saved; held, nothing deleted"
+      return 1
+    fi
+  fi
   sgit -C "$BUILD_WT" clean -fdq || return 1
 }
 
@@ -893,7 +916,7 @@ SALVAGE_REF=""
 SALVAGE_PATCH=""
 SALVAGE_DIR="$LOG_DIR/salvage"
 prepare_clone >> "$RUN_LOG" 2>&1 \
-  || fail "could not prepare the build clone at $BUILD_WT at the pinned mainline $MAINLINE_SHA, or could not save an earlier run's leftovers first, so nothing was reset (see $RUN_LOG)"
+  || fail "could not prepare the build clone at $BUILD_WT at the pinned mainline $MAINLINE_SHA, or could not save an earlier run's leftovers first, so nothing unsaved was deleted (see $RUN_LOG)"
 [ -z "$SALVAGE_REF" ] || say "salvaged an earlier run's work ($PREP_LEFT uncommitted path(s) plus its unpushed commits) to $SALVAGE_REF in $BUILD_WT${SALVAGE_PATCH:+; patch $SALVAGE_PATCH}"
 cd "$BUILD_WT" || fail "cannot enter the build clone at $BUILD_WT"
 

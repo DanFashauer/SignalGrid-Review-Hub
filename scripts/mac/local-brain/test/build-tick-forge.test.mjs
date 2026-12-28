@@ -4,12 +4,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectForge } from "../../../lib/forge.mjs";
-import { scratchGitOk } from "../../../lib/scratch-git.mjs";
+import { scratchGitEnv, scratchGitOk } from "../../../lib/scratch-git.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const SCRIPT = readFileSync(join(REPO, "scripts/mac/build-tick.sh"), "utf8");
@@ -131,5 +131,90 @@ test("in-flight reader: on GitLab it reads forge list-open lines and never calls
     const bad = run(`echo "forge: unauthorized" >&2; return 1`);
     assert.equal(bad.status, 9);
     assert.match(bad.stdout, /FAIL: could not list open merge requests \(forge\.mjs: forge: unauthorized/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// prepare_clone and the helpers it calls, run as written: mainline and the "remote" are one scratch repository, and the
+// build clone keeps whatever each case leaves in it between two runs, as an earlier run would.
+const PREPARE = region("sgit() {", "\n# What this run's commits changed");
+function buildClone() {
+  const root = mkdtempSync(join(tmpdir(), "bt-prepare-"));
+  const repo = join(root, "repo"), wt = join(root, "wt"), nohooks = join(root, "nohooks");
+  mkdirSync(repo); mkdirSync(nohooks);
+  git(repo, "init", "-q");
+  writeFileSync(join(repo, ".gitignore"), "cache/\n");
+  writeFileSync(join(repo, "README"), "x\n");
+  git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "mainline");
+  const sha = git(repo, "rev-parse", "HEAD");
+  const prepare = (stamp) => {
+    const env = scratchGitEnv(process.env, { HOME: root, REPO_ROOT: repo, BUILD_WT: wt, ORIGIN_URL: repo, MAINLINE_SHA: sha, NOHOOKS: nohooks, NOGRAFTS: join(root, "nografts"), STAMP: stamp });
+    const r = spawnSync("/bin/bash", ["-c", `set -u\n${PREPARE}\nprepare_clone || exit 9\nprintf 'ref=%s' "$SALVAGE_REF"`], { encoding: "utf8", env });
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+  const first = prepare("s1");
+  assert.equal(first.status, 0, first.out);
+  return { root, wt, sha, prepare };
+}
+const saved = (wt, stamp) => git(wt, "ls-tree", "-r", "--name-only", `refs/salvage/${stamp}`).split("\n");
+
+test("prepare_clone: a file that only the last run ignored is held and still exists, and the next run saves it", () => {
+  const { root, wt, prepare } = buildClone();
+  try {
+    // the last run ignored one more directory; beside the ignored file it holds one that WAS saved (tracked by force)
+    writeFileSync(join(wt, ".gitignore"), "cache/\nout/\n");
+    mkdirSync(join(wt, "out"));
+    writeFileSync(join(wt, "out", "forced.txt"), "saved\n");
+    git(wt, "add", "-f", "out/forced.txt");
+    writeFileSync(join(wt, "out", "only copy.txt"), "work\n");
+    const held = prepare("s2");
+    assert.equal(held.status, 9, held.out);
+    assert.match(held.out, /clean would delete out\/only copy\.txt, .*held, nothing deleted/);
+    assert.equal(readFileSync(join(wt, "out", "only copy.txt"), "utf8"), "work\n");
+    assert.deepEqual(saved(wt, "s2"), [".gitignore", "README", "out/forced.txt"]);
+    const next = prepare("s3");
+    assert.equal(next.status, 0, next.out);
+    assert.ok(saved(wt, "s3").includes("out/only copy.txt"));
+    assert.ok(!existsSync(join(wt, "out")));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("prepare_clone: held too when the last run committed and pushed its ignore rule, so nothing was salvaged", () => {
+  const { root, wt, prepare } = buildClone();
+  try {
+    writeFileSync(join(wt, ".gitignore"), "cache/\nout.log\n");
+    git(wt, "commit", "-q", "-am", "ignore out.log");
+    git(wt, "update-ref", "refs/tick/pushed/b", "HEAD");
+    writeFileSync(join(wt, "out.log"), "work\n");
+    const held = prepare("s2");
+    assert.equal(held.status, 9, held.out);
+    assert.match(held.out, /clean would delete out\.log, /);
+    assert.ok(existsSync(join(wt, "out.log")));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("prepare_clone: an ordinary clone still resets, clean or with leftovers that were saved", () => {
+  const { root, wt, sha, prepare } = buildClone();
+  try {
+    const clean = prepare("s2");
+    assert.equal(clean.status, 0, clean.out);
+    assert.match(clean.out, /ref=$/);
+    // saved leftovers with awkward names, an empty directory, a nested repository, and a path both sides ignore
+    const names = ["new/a b.txt", "new/\u00fc.txt", 'new/q"\t.txt'];
+    for (const d of ["new", "empty", "cache", "nested"]) mkdirSync(join(wt, d));
+    for (const n of names) writeFileSync(join(wt, n), "x\n");
+    writeFileSync(join(wt, "README"), "edited\n");
+    writeFileSync(join(wt, "cache", "keep"), "x\n");
+    git(join(wt, "nested"), "init", "-q");
+    writeFileSync(join(wt, "nested", "f"), "x\n");
+    git(join(wt, "nested"), "add", "-A"); git(join(wt, "nested"), "commit", "-q", "-m", "nested");
+    const reset = prepare("s3");
+    assert.equal(reset.status, 0, reset.out);
+    assert.match(reset.out, /ref=refs\/salvage\/s3/);
+    assert.equal(git(wt, "rev-parse", "HEAD"), sha);
+    assert.equal(readFileSync(join(wt, "README"), "utf8"), "x\n");
+    for (const gone of ["new", "empty"]) assert.ok(!existsSync(join(wt, gone)), gone);
+    assert.ok(existsSync(join(wt, "cache", "keep")));
+    assert.ok(existsSync(join(wt, "nested", "f")), "clean -fd never deletes a nested repository");
+    assert.equal(saved(wt, "s3").filter((n) => n.includes("new/")).length, names.length);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

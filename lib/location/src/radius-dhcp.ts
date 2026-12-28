@@ -118,9 +118,16 @@ export function parseRADIUSToLocation(
   
   // Access points send "AP-MAC:SSID" (RFC 3580); some send "SSID:AP-MAC" or "SSID:AP-name".
   const called = radius.calledStationId;
-  const apMac = called?.match(/[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}/i)?.[0];
-  const ssid = (apMac ? called?.replace(apMac, '').replace(/^:|:$/g, '') : called?.split(':')[0]) || undefined;
-  const apName = apMac ? undefined : called?.split(':')[1];
+  // An address counts only when it stands alone at the start or at the end of the value.
+  const apFirst = called?.match(/^([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})(?::(.*))?$/i);
+  const apLast = called?.match(/^(.*):([0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})$/i);
+  // "ab:00:10:a4:23:19:c0" fits both orders. Record neither reading instead of guessing one.
+  const ambiguous = Boolean(apFirst && apLast);
+  const apMac = ambiguous ? undefined : (apFirst?.[1] ?? apLast?.[2]);
+  const ssid = ambiguous
+    ? undefined
+    : (apMac ? (apFirst?.[2] ?? apLast?.[1]) : called?.split(':')[0]) || undefined;
+  const apName = apFirst || apLast ? undefined : called?.split(':')[1];
   
   return {
     deviceId,

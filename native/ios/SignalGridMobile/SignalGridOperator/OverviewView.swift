@@ -25,7 +25,7 @@ struct OverviewView: View {
                         // load. Say so beside the error, and date it, rather than letting
                         // stale figures read as current under a small error card.
                         if let last = model.lastRefresh {
-                            Text("Figures below are from the last successful refresh at \(last.formatted(date: .omitted, time: .standard)), not from this attempt.")
+                            Text("Figures below may be out of date. Last full refresh: \(last.formatted(date: .omitted, time: .standard)).")
                                 .font(.caption2)
                                 .foregroundStyle(Color.sgStepUp)
                         }

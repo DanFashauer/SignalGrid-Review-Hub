@@ -81,6 +81,10 @@ class ModelCall(unittest.TestCase):
 
 
 class Promote(unittest.TestCase):
+    def setUp(self):  # a failed build records into the capability ledger; no test may write or learn from it
+        self.addCleanup(setattr, rt, 'ledger_add', rt.ledger_add)
+        rt.ledger_add = lambda area, outcome: None
+
     def fake(self, ready, nxt):
         calls = []
         def call(method, path, data=None):
@@ -113,8 +117,38 @@ class Promote(unittest.TestCase):
         finally:
             rt.failed_build = real
         puts = [c for c in calls if c[0] == 'PUT']
-        self.assertEqual(puts[0], ('PUT', '/issues/136', {'add_labels': 'brain:failed,cloud:build', 'remove_labels': 'brain:ready'}))
+        self.assertEqual(puts[0], ('PUT', '/issues/136', {'add_labels': 'brain:failed,brain:offload', 'remove_labels': 'brain:ready'}))
         self.assertEqual(puts[-1], ('PUT', '/issues/7', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'}))
+
+    def failed(self, ready, nxt):
+        call, calls = self.fake(ready, nxt)
+        real = rt.failed_build
+        rt.failed_build = lambda t: ('b14830a7ea8047e0', 'x') if t == 'old' else None
+        try:
+            rt.promote_next(call)
+        finally:
+            rt.failed_build = real
+        return [c for c in calls if c[0] == 'PUT']
+
+    def test_failed_apple_build_goes_to_local_codex_not_the_cloud(self):
+        puts = self.failed([{'iid': 136, 'title': 'old', 'description': 'edit `native/ios/App.swift`'}], [])
+        self.assertEqual(puts[0][2], {'add_labels': 'brain:failed,lane:local-codex', 'remove_labels': 'brain:ready'})
+
+    def weak(self, description):
+        real = rt.brain_weak_at
+        rt.brain_weak_at = lambda area: True
+        try:
+            return self.failed([], [{'iid': 7, 'description': description}])
+        finally:
+            rt.brain_weak_at = real
+
+    def test_weak_area_is_offloaded(self):
+        self.assertEqual(self.weak('edit `lib/x.ts`'),
+                         [('PUT', '/issues/7', {'add_labels': 'brain:offload', 'remove_labels': 'brain:next'})])
+
+    def test_weak_area_apple_work_is_promoted_not_rerouted(self):
+        self.assertEqual(self.weak('edit `native/macos/a.swift`'),
+                         [('PUT', '/issues/7', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'})])
 
     def test_live_ready_issue_still_blocks(self):
         call, calls = self.fake([{'iid': 141, 'title': 'new'}], [{'iid': 7}])
@@ -191,6 +225,11 @@ class Untriaged(unittest.TestCase):
                             self.iss(164, '2026-12-07T14:00:00Z', desc='SESSION WORK: y'), self.iss(130, '2026-12-06T10:00:00Z'),
                             self.iss(165, '2026-12-07T14:00:00Z', ['triage:held'])], now)
         self.assertEqual([o['iid'] for o in out], ['160'])
+
+    def test_offloaded_issue_is_already_triaged(self):
+        import datetime
+        now = datetime.datetime(2026, 12, 7, 16, tzinfo=datetime.timezone.utc).timestamp()
+        self.assertEqual(rt.untriaged([self.iss(166, '2026-12-07T14:00:00Z', ['brain:offload'])], now), [])
 
     def test_lane_routed_issues_are_already_triaged(self):
         import datetime

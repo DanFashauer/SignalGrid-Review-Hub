@@ -78,15 +78,20 @@ a new one until it is named here.
   `scripts/smoke-stack.mjs`, `scripts/docker-verify.mjs`,
   `scripts/run-bruno-collection.mjs`, `scripts/run-live-lanes.sh` (with
   `scripts/lab/`), `scripts/fixture-idp.mjs` and its compose file,
+  `scripts/playwright.config.ts` (builds and serves the web surfaces for the
+  browser tests), `scripts/mac/mcp-up.sh` (builds and starts the MCP server),
   `scripts/mac/desktop-window-smoke.sh`, `scripts/mac/ios-shell-repair.sh`, and
-  `scripts/verify-breadth.mjs`, which runs only product proofs.
+  `scripts/verify-breadth.mjs`, whose steps are product proofs and one design
+  check.
 - **Read by the product's own code:** `scripts/launch-profile.mjs`, which the MCP
   server imports.
 
 The other runners that start many checks at once (`scripts/preflight.mjs`,
 `scripts/verify-all.mjs`, `scripts/mac/run-everything.sh`) are the brain's: they
-start the product's proofs and the brain's own gates alike. Shared helpers in
-`scripts/lib/` count with the brain too, even when a product script uses one.
+start the product's proofs and the brain's own gates alike. So is
+`scripts/mac/sg-stack.sh`: it looks after other vendors' containers on the Mac,
+not the product. Shared helpers in `scripts/lib/` count with the brain too, even
+when a product script uses one.
 
 ## Recommendation: one repository, explicit boundary — not a split
 

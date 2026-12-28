@@ -155,7 +155,13 @@ One branch says whether mainline is frozen. Read the subject of its newest commi
 git fetch origin lane/merge-hold && git log -1 --format='%cI %s' FETCH_HEAD
 ```
 
-- **`HOLD`:** nothing lands. Reviewing and commenting go on.
+- **`HOLD`:** nothing lands, and nobody pushes anything that starts CI
+  (`docs/LANE_COORDINATION.md`, "The merge hold"). Reading, reviewing and commenting
+  go on. Keep the commit local until the hold ends. If a push cannot wait, put
+  `[skip ci]` in the message of the newest commit. GitHub then starts no push or
+  pull request workflow, so the required checks stay missing on that head: it cannot
+  land until a later push, after the hold, has run them. The `ci.skip` push option in
+  `docs/LANE_COORDINATION.md` works only on GitLab.
 - **`RELEASE`:** open.
 - **Anything else, or an error:** treat it as held.
 
@@ -195,8 +201,8 @@ one:
 3. Resolve a conflict in `docs/agent/LOOP.md` or `docs/agent/EVIDENCE.md` by **keeping
    both sides**. They are records of more than one lane, and a dropped entry is lost.
    Edit the STATE block afterwards, not during the merge.
-4. Run both gates again on the merged tree, push, and wait for the checks and the
-   review of the NEW head.
+4. Run both gates again on the merged tree, push (hold permitting), and wait for the
+   checks and the review of the NEW head.
 5. This applies to a heartbeat or tick pull request too (lesson L12). A counted file
    (`docs/`, `scripts/`, `artifacts/sim-requests/`, `artifacts/sim-results/`; the
    mailbox folders are not counted) may have moved on mainline since the page was
@@ -225,5 +231,6 @@ one:
 - Never force-push, never skip the git hooks, never delete a branch.
 - Never land a change to the launch profile, the launch-claims gate or the publication
   boundary on a lane's own authority.
-- Never land anything while the hold reads `HOLD` or cannot be read.
+- Never land anything, or push anything that starts CI, while the hold reads `HOLD` or
+  cannot be read.
 - Never go around a refusal. Say what was refused and who can clear it, and stop.

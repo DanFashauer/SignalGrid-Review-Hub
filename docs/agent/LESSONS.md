@@ -1074,7 +1074,7 @@ block; a stage run on the wrong tier is a lesson here.
 
 ## 2026-12-25 — what landed and what failed
 
-### L105 — A store that grows with every request needs rotation, and a refusal before the request is not an attempt
+### L117 — A store that grows with every request needs rotation, and a refusal before the request is not an attempt
 - **date:** 2026-12-25
 - **lane:** mac
 - **dept:** engineering
@@ -1083,7 +1083,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **landing:** pending — #1004. The daily archive is live; the clear refusal name and the wait for a ready model are reviewed but not installed. Rule for every store with a count limit: ship the rotation and a nearly-full warning with the limit, name the limit in the refusal, and count an attempt only after the request was sent.
 - **status:** pending
 
-### L106 — Answer the caller first, then write the log
+### L118 — Answer the caller first, then write the log
 - **date:** 2026-12-25
 - **lane:** mac
 - **dept:** engineering
@@ -1092,7 +1092,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **landing:** recorded only — the brain runs outside this repository; the fix and its test are recorded on #958. Rule for every handler with a waiting caller: send the answer, then log, also when the caller has already hung up. Test it with the log's store locked, and with a log call that fails.
 - **status:** landed
 
-### L107 — "The edited file is the same on both hosts" does not make a build base safe
+### L119 — "The edited file is the same on both hosts" does not make a build base safe
 - **date:** 2026-12-25
 - **lane:** both
 - **dept:** operations
@@ -1101,7 +1101,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **landing:** pending — #930, with the staged change in review on #1041. Rule for every builder: start from the current mainline of the host that will receive the change, and record that commit. If that is not possible, run the task's checks and the touched package's tests on the receiving mainline before calling the build ready.
 - **status:** pending
 
-### L108 — Read a review's verdict from a field, not from words in its text
+### L120 — Read a review's verdict from a field, not from words in its text
 - **date:** 2026-12-25
 - **lane:** both
 - **dept:** operations
@@ -1110,7 +1110,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **landing:** pending — #1046 and #1059. Rule for reviewers: one verdict per review, on its own line in the fixed form, and never "pass" with a condition further down; a condition makes the verdict a hold. Rule for the reader: take the verdict from that line, treat a missing or conflicting one as a hold, and test harmless notes and real holds together.
 - **status:** pending
 
-### L109 — A page-fix task names the page and its test, or the fix lands unguarded
+### L121 — A page-fix task names the page and its test, or the fix lands unguarded
 - **date:** 2026-12-25
 - **lane:** cloud
 - **dept:** engineering
@@ -1119,7 +1119,7 @@ block; a stage run on the wrong tier is a lesson here.
 - **landing:** pending — #1052 adds the helper that draws a page. Rule for whoever files a page fix: declare two paths, the page and one test that fails before the fix. When the check needs a throwaway script, that script is the missing test, so commit it. The same fault on a third page goes to the shared layout instead (#1039).
 - **status:** pending
 
-### L110 — A shortened page keeps every limit sentence word for word
+### L122 — A shortened page keeps every limit sentence word for word
 - **date:** 2026-12-25
 - **lane:** cloud
 - **dept:** marketing

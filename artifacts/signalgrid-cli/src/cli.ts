@@ -47,6 +47,13 @@ export const COMMANDS: Record<string, CommandSpec> = {
     requests: ["GET /v1/context", "GET /v1/audit"],
     writes: false,
   },
+  escapes: {
+    usage: "signalgrid escapes [--json]",
+    summary:
+      "Count unknown-to-trusted escapes: `allow` decisions whose identity or device evidence is unknown, absent or not fresh. Exits 1 on any escape, a partial list, or no `allow` to check.",
+    requests: ["GET /v1/context", "GET /v1/decisions", "GET /v1/metrics", "GET /v1/decisions/:id/evidence"],
+    writes: false,
+  },
   connectors: {
     usage: "signalgrid connectors [runs <connectorId> | sync <connectorId> [--allow-write [--idempotency-key <key>]]] [--json]",
     summary:
@@ -117,6 +124,12 @@ async function loadDecision(cfg: Config, tenant: string, id: string): Promise<{ 
       typeof decision["outcome"] !== "string" || !OUTCOMES.has(decision["outcome"])) {
     throw malformed(`GET ${path} did not return the requested decision for the confirmed tenant.`);
   }
+  return { decision, stepUp, ...(await loadSnapshot(cfg, tenant, id, decision)) };
+}
+
+/** A decision's evidence snapshot, refused unless it binds to the decision and tenant and verifies. */
+async function loadSnapshot(cfg: Config, tenant: string, id: string, decision: Row): Promise<{ evidence: Row; signals: Row[] }> {
+  const path = `/v1/decisions/${encodeURIComponent(id)}` as const;
   const { evidence, verified } = await call(cfg, `${path}/evidence`);
   if (!isObj(evidence) || !isSafeId(decision["evidenceSnapshotId"]) ||
       evidence["id"] !== decision["evidenceSnapshotId"] || evidence["decisionId"] !== id || evidence["tenantId"] !== tenant) {
@@ -127,7 +140,7 @@ async function loadDecision(cfg: Config, tenant: string, id: string): Promise<{ 
     throw malformed("The snapshot did not contain a signal list bound to the confirmed tenant.");
   }
   if (verified !== true) throw new CliError("evidence_unverified", `Evidence verification failed for ${id}.`, EXIT.refused);
-  return { decision, stepUp, evidence, signals };
+  return { evidence, signals };
 }
 
 async function decisionRead(cfg: Config, command: "explain" | "signals", id: string): Promise<ReadOutput> {
@@ -265,6 +278,118 @@ async function decisionSince(cfg: Config, id: string, sinceId: string): Promise<
       ...(coreChanged ? ["", "The code that derives the evidence also changed, so a field may differ for that reason."] : []),
     ].join("\n"),
   };
+}
+
+// The evidence fields `escapes` judges, each with the values the /v1 contract can hold.
+const BOOLEAN_FACT: unknown[] = [true, false, "unknown"];
+const KNOWN_FIELDS: Record<string, unknown[]> = {
+  identityEnabled: BOOLEAN_FACT,
+  deviceManaged: BOOLEAN_FACT,
+  deviceCompliance: ["compliant", "non_compliant", "unknown"],
+  deviceEncrypted: BOOLEAN_FACT,
+  osSupported: BOOLEAN_FACT,
+  postureFreshness: ["fresh", "stale", "expired", "missing", "unknown"],
+  localAuthorityState: ["verified", "withheld", "unverified"],
+  managementHealthState: ["healthy", "degraded", "broken", "unknown"],
+};
+const MUST_BE_KNOWN = ["identityEnabled", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported"];
+
+// These two routes decide without saving to the database, so with one their decisions are in neither
+// the list nor `total`. No answer shows whether a database is in use, so every result says it.
+const NOT_LISTED_WITH_A_DATABASE = ["POST /v1/app-workflows/evaluate", "POST /v1/app-workflows/complete-step-up"];
+
+/** `escapes`: recorded `allow` decisions that rest on evidence nobody proved. Judges the raw fields only. */
+async function escapes(cfg: Config): Promise<ReadOutput> {
+  const tenant = await confirmTenant(cfg);
+  const { decisions, total } = await call(cfg, "/v1/decisions");
+  if (!Array.isArray(decisions) || typeof total !== "number" || !Number.isSafeInteger(total) || total < decisions.length) {
+    throw malformed("GET /v1/decisions did not return a decision list and a total that covers it.");
+  }
+  // Without a database `total` is only the length of the list, so it cannot show that the API's cap
+  // dropped older decisions. Asked after the list, so a drop between the two reads still counts.
+  // `capped` describes the API's memory only. With a database the list may still be complete, and no
+  // answer says which one it came from, so this can be a false alarm. It does not make the list
+  // complete either: see NOT_LISTED_WITH_A_DATABASE.
+  const { metrics } = await call(cfg, "/v1/metrics");
+  const window = isObj(metrics) ? metrics["window"] : undefined;
+  const olderDropped = isObj(window) ? window["capped"] : undefined;
+  if (typeof olderDropped !== "boolean") {
+    throw malformed("GET /v1/metrics did not say whether older decisions were dropped; nothing is counted.");
+  }
+  const seen = new Set<string>();
+  const rows = decisions.map((decision: unknown) => {
+    const id = isObj(decision) ? (decision["id"] ?? decision["decisionId"]) : undefined;
+    if (!isObj(decision) || !isSafeId(id) || seen.has(id) || decision["tenantId"] !== tenant ||
+        typeof decision["outcome"] !== "string" || !OUTCOMES.has(decision["outcome"])) {
+      throw malformed("GET /v1/decisions returned an entry that is repeated, unreadable or not the confirmed tenant's.");
+    }
+    seen.add(id);
+    const createdAt = decision["createdAt"];
+    if (typeof createdAt !== "string" || !ISO_TIME.test(createdAt) || !Number.isFinite(Date.parse(createdAt))) {
+      throw malformed(`The recorded time of ${id} cannot be read; nothing is counted.`);
+    }
+    return { id, decision, createdAt };
+  });
+
+  const found: string[] = [];
+  let allows = 0;
+  const unanswered = { localAuthority: 0, managementHealth: 0 };
+  for (const { id, decision } of rows) {
+    if (decision["outcome"] !== "allow") continue;
+    allows += 1;
+    const { evidence } = await loadSnapshot(cfg, tenant, id, decision);
+    const facts = evidence["evidence"];
+    if (!isObj(facts)) throw malformed(`The snapshot of ${id} did not contain its evidence fields; nothing is counted.`);
+    for (const [field, known] of Object.entries(KNOWN_FIELDS)) {
+      if (Object.hasOwn(facts, field) && !known.includes(facts[field])) {
+        throw malformed(`The snapshot of ${id} holds an unrecognised ${field}; nothing is counted.`);
+      }
+    }
+    const unproven = (field: string): boolean => !Object.hasOwn(facts, field) || facts[field] === "unknown";
+    if (MUST_BE_KNOWN.some(unproven) || facts["postureFreshness"] !== "fresh") found.push(id);
+    // Silence is not an answer, so an absent field counts the same as the silent value.
+    if (unproven("localAuthorityState") || facts["localAuthorityState"] === "unverified") unanswered.localAuthority += 1;
+    if (unproven("managementHealthState")) unanswered.managementHealth += 1;
+  }
+
+  const times = rows.map((row) => row.createdAt).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const partial = olderDropped || total > rows.length;
+  const passed = !partial && allows > 0 && found.length === 0;
+  const headline = [
+    ...(total > rows.length ? [`PARTIAL: read ${rows.length} of ${total}`] : []),
+    ...(olderDropped ? ["PARTIAL: the API's memory has dropped older decisions. If this API runs with a database, the list may still be complete; the command cannot tell yet."] : []),
+    ...(allows === 0 ? ["No allow decisions were read, so there was nothing to check."] : []),
+  ];
+  return {
+    exit: passed ? EXIT.ok : EXIT.refused,
+    json: {
+      ok: passed, command: "escapes", tenant, partial, olderDropped, read: rows.length, total, allow: allows,
+      nothingToCheck: allows === 0, escapes: found, allowedWithoutAnswer: unanswered,
+      first: times[0] ?? null, last: times.at(-1) ?? null, mayNotCoverWithDatabase: NOT_LISTED_WITH_A_DATABASE,
+    },
+    human: [
+      ...headline,
+      `escapes                        ${allows === 0 ? "not checked" : `${found.length} (expected 0)`}`,
+      ...found.map((id) => `  ${id}`),
+      `allowed without an answer      local authority ${unanswered.localAuthority} · management health ${unanswered.managementHealth}`,
+      `decisions read                 ${rows.length} of ${total}${olderDropped ? " still held" : ""} · allow ${allows}`,
+      `recorded                       ${times.length ? `${times[0]} to ${times.at(-1)}` : "none"}`,
+      "may not be covered             if this API runs with a database, decisions made through:",
+      ...NOT_LISTED_WITH_A_DATABASE.map((route) => `  ${route}`),
+    ].join("\n"),
+  };
+}
+
+/** A rate-limited read ends the whole count: a shorter list must never look like a clean one. */
+async function countEscapes(cfg: Config): Promise<ReadOutput> {
+  try {
+    return await escapes(cfg);
+  } catch (err) {
+    if (err instanceof CliError && err.code === "http_error" && err.message.endsWith("HTTP 429.")) {
+      throw new CliError("rate_limited", `${err.message} The API is limiting requests; nothing is counted.`, EXIT.refused);
+    }
+    throw err;
+  }
 }
 
 const CONNECTOR_KINDS = new Set(["microsoft-entra-intune", "dockbridge-custody", "wfm-shift"]);
@@ -560,6 +685,11 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
         result = values.since === undefined
           ? await decisionRead(readConfig(env), command, id)
           : await decisionSince(readConfig(env), id, safeId(values.since, "--since"));
+        break;
+      }
+      case "escapes": {
+        if (args.length) throw invalidOperands(command);
+        result = await countEscapes(readConfig(env));
         break;
       }
       case "audit": {

@@ -116,22 +116,22 @@ export function parseRADIUSToLocation(
   // VLAN ID can be mapped to zone/building
   const zoneId = radius.tunnelPrivateGroupId;
   
-  // SSID for wireless location
-  const ssid = radius.calledStationId?.split(':')[0]; // Often format: SSID:MAC
-  
-  // AP MAC for more precise location
-  const apName = radius.calledStationId?.split(':')[1];
+  // Access points send "AP-MAC:SSID" (RFC 3580); some send "SSID:AP-MAC" or "SSID:AP-name".
+  const called = radius.calledStationId;
+  const apMac = called?.match(/[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}/i)?.[0];
+  const ssid = (apMac ? called?.replace(apMac, '').replace(/^:|:$/g, '') : called?.split(':')[0]) || undefined;
+  const apName = apMac ? undefined : called?.split(':')[1];
   
   return {
     deviceId,
     zoneId,
     ip: radius.framedIPAddress,
     apName,
-    wifiBssid: macAddress,
+    wifiBssid: apMac,
     metadata: {
       vlan: radius.tunnelPrivateGroupId,
       ssid,
-      apMac: radius.calledStationId?.split(':')[1],
+      apMac,
       sessionId: radius.sessionId,
       nasIp: radius.nasIpAddress,
     },

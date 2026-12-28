@@ -7,7 +7,10 @@
   "need": "The Mac lane delivers, on each PR's head, EVERY item its review ack lists: artifacts/lane-messages/acks/mac-pr-1118-ios-port-parity-is-now-behavioural-p.json for #1118 and artifacts/lane-messages/acks/mac-pr-1121-stacked-on-1118-appworkflows-port-pa.json for #1121 (docs/agent/LOOP.md: every item in those acks gates the PRs). They include, for #1118, a TRIGGERS-completeness check and a Linux Swift<->vector binding check; for #1121, Apple CI on its head, the three surviving fail-closed mutants, a Linux Swift-test<->vector binding gate, VectorInput typed over keyof Required<Omit<AppPlanInput,'integration'>>, the contradictory COMPANY_BUILD_PLAN rows 101 and 48, the wrong 'no device change' reason, and the creative-tier co-author on the port commits. The one exception is the #1118 unsafe-allow repair, which waits on the owner's choice of shape. Clear this hand only when every ack item is on the PR",
   "whoCanUnblock": "mac lane",
   "domain": "lane",
-  "status": "open",
+  "status": "resolved",
   "routedTo": null,
-  "where": "PRs #1118, #1121"
+  "where": "PRs #1118, #1121",
+  "resolvedAt": "2026-12-27T16:57:11.913Z",
+  "resolvedBy": "mac",
+  "resolution": "Both pull requests are closed (1118 on 2026-11-07, 1121 on 2026-12-22), so they cannot carry the acks. The work is ticket 53, in two steps: the 1118 re-port, then the scoped step-up release from 1121. Not built yet."
 }

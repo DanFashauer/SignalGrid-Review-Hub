@@ -85,7 +85,9 @@ export function LiveDecisionPanel() {
         {error && !loading && (
           <div className="text-sm text-red-400 border border-red-500/20 bg-red-500/5 rounded-lg p-3 font-mono">
             {error}
-            <div className="text-xs text-muted-foreground mt-1">Is the api-server running? The console proxies /api to it.</div>
+            {(!error.startsWith("/v1") || /HTTP 5\d\d$/.test(error)) && (
+              <div className="text-xs text-muted-foreground mt-1">Is the api-server running? The console proxies /api to it.</div>
+            )}
           </div>
         )}
 

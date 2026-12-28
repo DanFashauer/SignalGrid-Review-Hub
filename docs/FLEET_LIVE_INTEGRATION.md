@@ -179,40 +179,40 @@ removing the collector's chokepoint guard turns the gate red.
 
 ## Reproducing it (amd64 under emulation — no Go toolchain needed)
 
-The published `fleetdm/fleet` image is amd64-only; Docker Desktop on Apple Silicon
-runs it under emulation, which is why this no longer needs the from-source arm64
-build described earlier in this document.
+Use the disposable-lab runner to provision Fleet, MySQL, Redis and a real
+`osqueryd` agent. The pinned Fleet and osquery images run under amd64 emulation
+on Apple Silicon; no from-source Go build is needed.
 
 ```bash
-docker network create sg-fleetnet
-docker run -d --name sg-fleet-mysql --network sg-fleetnet \
-  -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=fleet \
-  -e MYSQL_USER=fleet -e MYSQL_PASSWORD=fleet mysql:8.0
-docker run -d --name sg-fleet-redis --network sg-fleetnet redis:7
-
-ENVS="-e FLEET_MYSQL_ADDRESS=sg-fleet-mysql:3306 -e FLEET_MYSQL_DATABASE=fleet \
- -e FLEET_MYSQL_USERNAME=fleet -e FLEET_MYSQL_PASSWORD=fleet \
- -e FLEET_REDIS_ADDRESS=sg-fleet-redis:6379 -e FLEET_SERVER_TLS=false"
-
-docker run --rm --platform linux/amd64 --network sg-fleetnet $ENVS \
-  fleetdm/fleet:v4.89.2 fleet prepare db --no-prompt
-docker run -d --name sg-fleet --platform linux/amd64 --network sg-fleetnet \
-  -p 8412:8080 $ENVS fleetdm/fleet:v4.89.2 fleet serve
+# Start without FLEET_URL/FLEET_TOKEN to create the runner's own disposable lab.
+./scripts/run-live-lanes.sh --only fleet
 ```
 
-Then create the first admin (`POST /api/v1/setup`), log in for a token
-(`POST /api/v1/fleet/login`), add a global policy, and enroll a host through Fleet's
-genuine osquery protocol (`POST /api/v1/osquery/enroll` with the enroll secret from
-`GET /api/v1/fleet/spec/enroll_secret`) — no osqueryd binary required, because the
-enrollment protocol is what creates the host record. Finally:
+The runner generates a per-run TLS certificate and explicitly trusts it in curl,
+Node and the agent. It enrolls both a protocol-only stub and a real daemon using
+`docker.io/osquery/osquery:5.17.0-ubuntu24.04`. The stub cannot answer distributed
+queries; section 9 of `proof:live-fleet` needs the daemon. For
+`proof:live-fleet-workflow`, the runner selects a host reporting
+`osquery_version`, so the stub cannot stand in for a working agent.
+
+Automatic `FLEET_LAB_WRITE_OK=true` applies only to a healthy lab the runner
+created, including Free Fleet. It permits the workflow proof's temporary policy;
+Premium additionally permits the adapter proof's team/transfer section. Use
+`--keep` to retain that disposable lab after the run.
+
+For an external private lab, supply its URL and token through the environment.
+Trust its CA in both clients when it uses a private CA:
 
 ```bash
-FLEET_URL=http://127.0.0.1:8412 FLEET_TOKEN=<token> pnpm run proof:live-fleet
+CURL_CA_BUNDLE=/path/to/fleet-ca.pem \
+NODE_EXTRA_CA_CERTS=/path/to/fleet-ca.pem \
+  ./scripts/run-live-lanes.sh --only fleet
 ```
 
-TLS is off here deliberately: this is a disposable local server on the loopback
-interface holding no real data. Point the same proof at a Fleet holding anything real
-only over TLS, with `NODE_EXTRA_CA_CERTS` as in the section above.
+The runner never grants write permission to an external URL. It skips
+`proof:live-fleet-workflow` by name unless the caller explicitly supplies
+`FLEET_LAB_WRITE_OK=true` for a disposable target. Missing real-agent evidence is
+also a named skip. Neither skip counts as a pass. Keep TLS verification enabled.
 
 One limit stood here from 2026-08-12 to 2026-09-06: **teams are Fleet Premium**,
 so the team-policy branch of `getPolicies()` was UNVERIFIED and deliberately left

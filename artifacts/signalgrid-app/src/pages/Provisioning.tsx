@@ -122,7 +122,15 @@ export function Provisioning() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <Metric label="Device" value={plan.deviceSerial} accent={plan.matched ? "text-emerald-400" : "text-muted-foreground"} sub={plan.matched ? "matches recording" : "no match"} />
                 <Metric label="Steps planned" value={String(plan.steps.length)} sub={plan.matched ? "in order" : "device untouched"} />
-                <Metric label="Need approval" value={String(plan.requiresApproval)} accent={plan.requiresApproval > 0 ? "text-amber-400" : undefined} sub="sensitive steps" />
+                {/* Why "none while simulated" is true: planZeroTouchSetup (lib/flows/src/provisioning.ts) gives every step of a
+                    simulated plan the disposition "held_simulated"; requiresApproval counts only "approval_required".
+                    scripts/src/provisioning-proof.ts checks the disposition ("default mode is simulated"). */}
+                <Metric
+                  label="Need approval"
+                  value={String(plan.requiresApproval)}
+                  accent={plan.requiresApproval > 0 ? "text-amber-400" : undefined}
+                  sub={plan.mode === "simulated" ? "none while simulated" : "sensitive steps"}
+                />
                 <Metric label="Would apply" value={plan.willApplyAnything ? "yes" : "no"} accent={plan.willApplyAnything ? "text-amber-400" : "text-emerald-400"} sub={plan.mode} />
               </div>
 

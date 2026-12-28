@@ -3,8 +3,13 @@ import type { GraphPostureSignal } from "./types";
 
 /**
  * Turn what the read-only Graph connector observed into the subjects an estate
- * core is built from. Every mapping here tightens or preserves; none loosens:
+ * core is built from. A mapping reads only what was observed or what the operator
+ * declared; anything else stays unknown:
  *
+ *   - ownership is the connector's reading of `managedDeviceOwnerType`; absent
+ *     reads as `unknown`. `shared` needs a corporate device AND an enrollment
+ *     profile name exactly matching one the operator declared (Graph has no
+ *     shared-device-mode property), never enrollment type or absence;
  *   - a device with no resolvable owner is SKIPPED and counted — an ownerless
  *     device is not a subject the core can decide about, and inventing one
  *     would give every such device a shared synthetic identity;
@@ -20,7 +25,10 @@ export interface GraphEstateMapping {
   skippedOwnerless: number;
 }
 
-export function toEstateSubjects(signals: readonly GraphPostureSignal[]): GraphEstateMapping {
+export function toEstateSubjects(
+  signals: readonly GraphPostureSignal[],
+  options: { sharedEnrollmentProfiles?: readonly string[] } = {},
+): GraphEstateMapping {
   const subjects: EstateSubject[] = [];
   let skippedOwnerless = 0;
   for (const signal of signals) {
@@ -34,6 +42,11 @@ export function toEstateSubjects(signals: readonly GraphPostureSignal[]): GraphE
         : signal.deviceComplianceState === "non_compliant" || signal.deviceComplianceState === "in_grace_period"
           ? "non_compliant"
           : "unknown";
+    const ownership = signal.ownership ?? "unknown";
+    const shared =
+      ownership === "corporate" &&
+      !!signal.enrollmentProfileName &&
+      (options.sharedEnrollmentProfiles?.includes(signal.enrollmentProfileName) ?? false);
     subjects.push({
       identity: {
         externalRef: signal.subjectId,
@@ -46,7 +59,7 @@ export function toEstateSubjects(signals: readonly GraphPostureSignal[]): GraphE
         name: signal.deviceId,
         osPlatform: "unknown",
         osVersion: "unknown",
-        ownerType: "unknown",
+        ownerType: shared ? "shared" : ownership,
         managementAgent: signal.deviceManagementState === "managed" ? "intune" : "unknown",
       },
       posture: {

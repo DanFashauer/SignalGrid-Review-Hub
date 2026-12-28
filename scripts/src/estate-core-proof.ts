@@ -23,9 +23,14 @@
 //      either way, and the mode never loosens a verdict.
 //   5. Deterministic: two builds on the same clock and the same read produce the
 //      same decision ids and the same verdicts.
+//   6. Ownership is read, never assumed: a company device no longer gets
+//      CRITICAL_WORKFLOW_UNTRUSTED_DEVICE (and is still never allowed); personal
+//      and unknown stay denied; `shared` needs a corporate device AND an exact,
+//      operator-declared enrollment profile name.
 //
-// --self-test plants a loosening in the Graph→estate mapping (an unknown
-// compliance state read as compliant) and shows claim 2's check catches it.
+// --self-test plants two loosenings in the Graph→estate mapping (unknown
+// compliance read as compliant, unknown ownership read as corporate) and passes
+// only if claim 2's and claim 6's checks each catch theirs.
 import { CoreError, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
 import { createFixtureGraphPostureConnector, toEstateSubjects, type GraphPostureSignal } from "@workspace/integrations/graph";
 
@@ -33,12 +38,16 @@ const SELF_TEST = process.argv.includes("--self-test");
 const CLOCK_ISO = "2026-06-16T12:00:00.000Z";
 let checks = 0;
 let failed = 0;
+const failedNames: string[] = [];
+const UNKNOWN_COMPLIANCE_CHECK = "an unknown-compliance device is never allowed (the policy's own rule decides between step_up and restrict)";
+const UNTRUSTED_OWNER_CHECK = "a personal or unknown-owned device stays denied on a critical workflow";
 function ok(name: string, cond: boolean, detail = ""): void {
   checks += 1;
   if (cond) {
     console.log(`  ok — ${name}`);
   } else {
     failed += 1;
+    failedNames.push(name);
     console.log(`  FAIL — ${name}${detail ? `: ${detail}` : ""}`);
   }
 }
@@ -59,6 +68,10 @@ function spec(subjects: EstateSubject[], mode: "fixture" | "live"): EstateSpec {
       permissionScope: "DeviceManagementManagedDevices.Read.All (read-only)",
       credentialRef: "fixture:no-credential",
     },
+    workflows: [
+      { key: "shared-device-session", name: "Shared device session", riskTier: "standard" },
+      { key: "med-admin", name: "Medication administration", riskTier: "critical" },
+    ],
     subjects,
   };
 }
@@ -99,7 +112,7 @@ async function main(): Promise<void> {
   ok("a disabled identity is denied or restricted, never merely stepped up", disabled.length > 0 && disabled.every((s) => ["deny", "restrict"].includes(verdicts.get(s.device.externalRef)!)),
     disabled.map((s) => `${s.device.externalRef}=${verdicts.get(s.device.externalRef)}`).join(" "));
   const unknownCompliance = mapped.subjects.filter((s) => s.posture.compliance === "unknown");
-  ok("an unknown-compliance device is never allowed (the policy's own rule decides between step_up and restrict)", unknownCompliance.length > 0 && unknownCompliance.every((s) => verdicts.get(s.device.externalRef) !== "allow"),
+  ok(UNKNOWN_COMPLIANCE_CHECK, unknownCompliance.length > 0 && unknownCompliance.every((s) => verdicts.get(s.device.externalRef) !== "allow"),
     unknownCompliance.map((s) => `${s.device.externalRef}=${verdicts.get(s.device.externalRef)}`).join(" "));
   const nonCompliantFromGrace = signals.filter((s) => s.deviceComplianceState === "in_grace_period" && s.subjectId !== null);
   ok("in_grace_period never maps to compliant", nonCompliantFromGrace.every((s) => mapped.subjects.find((m) => m.device.externalRef === s.deviceId)?.posture.compliance === "non_compliant"));
@@ -140,25 +153,52 @@ async function main(): Promise<void> {
   const second = mapped.subjects.map((s) => again.evaluate(OPERATOR, { identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, workflowKey: "shared-device-session" }).decisionId);
   ok("two builds on the same clock and read mint the same decision ids", first.every((id, i) => id === second[i]));
 
+  // 6. ownership: read from the record, never assumed
+  const critical = (ownership: string) =>
+    signals
+      .filter((s) => s.subjectId !== null && s.ownership === ownership)
+      .map((s) => core.evaluate(OPERATOR, { identityRef: s.subjectId!, deviceRef: s.deviceId, workflowKey: "med-admin" }));
+  const corporate = critical("corporate");
+  ok("a company device is not denied as untrusted on a critical workflow, and is still never allowed",
+    corporate.length > 0 && corporate.every((r) => !r.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE") && r.outcome !== "allow"),
+    corporate.map((r) => `${r.outcome}:${r.reasonCodes.join("+")}`).join(" "));
+  const personal = critical("personal");
+  const unknownOwner = critical("unknown");
+  ok(UNTRUSTED_OWNER_CHECK,
+    personal.length > 0 && unknownOwner.length > 0 && [...personal, ...unknownOwner].every((r) => r.outcome === "deny" && r.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE")),
+    [...personal, ...unknownOwner].map((r) => `${r.outcome}:${r.reasonCodes.join("+")}`).join(" "));
+
+  const sharedIds = (input: readonly GraphPostureSignal[], sharedEnrollmentProfiles?: readonly string[]) =>
+    toEstateSubjects(input, { sharedEnrollmentProfiles }).subjects.filter((s) => s.device.ownerType === "shared").map((s) => s.device.externalRef);
+  const declared = sharedIds(signals, ["Shared ward profile"]);
+  ok("only a company device on a declared enrollment profile reads as shared", declared.join() === "synthetic-device-001,synthetic-device-002", declared.join());
+  ok("no declaration, an empty one, or a near-miss name never reads as shared",
+    sharedIds(signals).length + sharedIds(signals, []).length + sharedIds(signals, ["", "shared ward profile", "Shared ward"]).length === 0);
+  const base = signals.find((s) => s.ownership === "corporate" && s.subjectId !== null)!;
+  const hostile = (["personal", "unknown", undefined] as const).map((ownership) => ({ ...base, ownership, enrollmentProfileName: "Shared ward profile" }));
+  ok("a declared profile on a personal, unknown or unstated owner never reads as shared", sharedIds(hostile, ["Shared ward profile"]).length === 0);
+  ok("a missing profile name never reads as shared", sharedIds([{ ...base, enrollmentProfileName: null }, { ...base, enrollmentProfileName: undefined }], ["Shared ward profile"]).length === 0);
+
   console.log(`\nestate-core proof: ${checks - failed}/${checks} checks passed (${mapped.subjects.length} subjects from ${signals.length} Graph signals, ${mapped.skippedOwnerless} ownerless skipped)`);
   // The line check-proof-counts.mjs reads to hold "(N checks)" in the docs against the proof.
   console.log(`summary=${failed === 0 ? "pass" : "fail"} (${checks - failed}/${checks})`);
   if (SELF_TEST) {
-    if (failed > 0) {
-      console.log("self-test: the planted loosening (unknown compliance read as compliant) was CAUGHT — the proof can fail.");
+    if (failedNames.includes(UNKNOWN_COMPLIANCE_CHECK) && failedNames.includes(UNTRUSTED_OWNER_CHECK)) {
+      console.log("self-test: both planted loosenings (unknown compliance, unknown ownership) were CAUGHT — the proof can fail.");
       process.exit(0);
     }
-    console.log("self-test: the planted loosening was NOT caught — the proof cannot fail.");
+    console.log("self-test: a planted loosening was NOT caught — the proof cannot fail.");
     process.exit(1);
   }
   process.exit(failed > 0 ? 1 : 0);
 }
 
-/** Self-test mutation: an unknown compliance state read as compliant — the loosening claim 2 exists to catch. */
+/** Self-test mutations: the loosenings claims 2 and 6 exist to catch. */
 function plantLoosening(signals: readonly GraphPostureSignal[]): ReturnType<typeof toEstateSubjects> {
   const mapped = toEstateSubjects(signals);
   for (const subject of mapped.subjects) {
     if (subject.posture.compliance === "unknown") subject.posture.compliance = "compliant";
+    if (subject.device.ownerType === "unknown") subject.device.ownerType = "corporate";
   }
   return mapped;
 }

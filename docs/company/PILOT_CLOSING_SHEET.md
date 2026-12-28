@@ -48,15 +48,22 @@ The pilot never writes to your systems, so SignalGrid has left no change in them
 
 ### 4. The records
 
-**Settle this section before SignalGrid is stopped.** Some records can be lost when it stops.
+**Settle this section before SignalGrid is stopped.** Where the records are kept depends on how the pilot was set up:
+
+- **With a database,** most records are saved and stay there after SignalGrid stops. Some are held only in memory, and
+  those are lost when it stops.
+- **Without a database,** the records are held only in memory. The oldest are dropped when a limit is reached, and the
+  rest are lost when SignalGrid stops.
+
+Set up with a database (yes or no): `________`
 
 **What a decision record holds.** A reference for the person and one for the device, the workflow, the time, the
 answer and the reasons for it. The evidence behind the answer is saved with it. A person's reference is usually an ID,
 but it can be a sign-in name in the form of an email address. If an app sent extra text with a request, that text is in
 the record too. Treat the records as personal data.
 
-**What else is kept.** Session records and an audit log, which can hold the same references. If your staff enrolled
-passkeys, each person's passkey credential is kept too.
+**What else is recorded.** Session records and an audit log, which can hold the same references. If your staff enrolled
+passkeys, each person's passkey credential is recorded too.
 
 | Question | Your answer |
 | --- | --- |
@@ -69,8 +76,9 @@ passkeys, each person's passkey credential is kept too.
 We export the decision records to you on request. No tool exports the full records with their evidence yet, so
 we need to agree on what you get and when.
 
-**Deletion.** A way to delete stored records is not yet built. Ending the pilot does not delete them. The audit log is
-append-only: entries are added to it, and the running service cannot change or remove them.
+**Deletion.** A way to delete stored records is not yet built. Records saved in a database stay there when the pilot
+ends. In a database the audit log is append-only: entries are added to it, and the running service cannot change or
+remove them. Without a database, the oldest audit entries are dropped too, and the rest are lost when SignalGrid stops.
 
 ### 5. What we learned
 
@@ -95,22 +103,41 @@ append-only: entries are added to it, and the running service cannot change or r
 
 | # | Step | Done (who, when) |
 | --- | --- | --- |
-| 1 | Check whether decisions are already gone (see below), and write what is missing in Part A, section 4 | `________` |
-| 2 | Settle the rest of Part A, section 4. If the customer wants a copy, make it and check it before you stop anything. A stop loses everything that is only in memory. Without a database, that is every decision. With one, it is the decisions made through the two app-workflow routes, and the answer to each `step_up` | `________` |
+| 1 | Check which records are already gone or missing from the API's answers (see below), and write them in Part A, section 4 | `________` |
+| 2 | Settle the rest of Part A, section 4. If the customer wants a copy, make it and check it before you stop anything. A stop loses everything that is only in memory (see the table below). With a database, the copy can't include the decisions made through the two app-workflow routes | `________` |
 | 3 | Save the answer to `GET /v1/connectors` and the server log. The log is the record of when the source was last read | `________` |
 | 4 | Stop the server. Its refresh loop stops with it | `________` |
 | 5 | Remove the customer's credential from the settings: `GRAPH_ACCESS_TOKEN`, and `GRAPH_ACCESS_TOKEN_NEXT` if it is set. Do this wherever a copy is kept | `________` |
 | 6 | Confirm that reading has stopped (see below) | `________` |
 
-**How to check whether decisions are already gone.** A copy can look complete when it is not, because `total` in
-`GET /v1/decisions` counts only what is left. Look for two losses before you make the copy:
+**Where each record is.** "Memory" means that a stop or a restart loses it.
 
-- **The memory was full.** Read `metrics.window.capped` in `GET /v1/metrics`. If it is `true`, the server has dropped
+| Record | With a database | Without a database |
+| --- | --- | --- |
+| Decisions and evidence from `POST /v1/decisions/evaluate`, `POST /v1/authorize` and `POST /v1/sessions/start` | Saved | Memory, oldest dropped at the limit |
+| Decisions and evidence from the two app-workflow routes, `POST /v1/app-workflows/evaluate` and `POST /v1/app-workflows/complete-step-up` | Memory, and the decision routes can't return them even while the server runs | Memory, oldest dropped at the limit |
+| The answer to a `step_up` | Memory, dropped with its decision | Memory, dropped with its decision |
+| Session records | Saved | Memory |
+| Audit log | Saved | Memory, oldest dropped at the limit |
+| Passkey credentials | In Redis if `REDIS_URL` is set, otherwise memory | In Redis if `REDIS_URL` is set, otherwise memory |
+
+**How to check what is already gone or missing.** A copy can look complete when it is not, because `total` in
+`GET /v1/decisions` counts only what that list can see. Make all of these checks before you make the copy:
+
+- **Was the memory full?** Read `metrics.window.capped` in `GET /v1/metrics`. If it is `true`, the server has dropped
   its oldest decisions from memory. Without a database they are gone. With one, the saved decisions are still there,
-  but those from the two app-workflow routes, and the answers to a `step_up`, may be gone.
-- **The server restarted during the pilot.** A restart loses the same things as a stop and sets `capped` back to
-  `false`, so neither answer shows it. Check the server log for more than one start. If you can't rule out a restart,
+  but answers to a `step_up` may be gone. A lost answer reads as `null`, the same as one that was never given.
+- **Were audit entries dropped?** Read `chain.truncated` in `GET /v1/audit`. Without a database, `true` means that the
+  oldest entries are gone, and `chain.evictedCount` says how many.
+- **Did the server restart during the pilot?** A restart loses the same things as a stop, and it sets both of those
+  values back, so no answer shows it. Check the server log for more than one start. If you can't rule out a restart,
   write that the record can't be shown to be complete.
+- **With a database: did any app use the two app-workflow routes?** Ask the app's owner. If one did, those decisions
+  are missing from the list and from `total`, and asking for one by its ID returns 404. The saved audit log has no entry
+  for a decision made through `POST /v1/app-workflows/evaluate` either, and no check above shows the gap. Write in
+  Part A, section 4 that the copy leaves them out.
+- **With a database: are there more than 100 decisions?** The list returns only the newest 100. Compare the number in
+  the copy with `total`.
 
 **Removing the credential does not stop a server that is running.** It takes the credential once, when it starts.
 
@@ -130,9 +157,10 @@ mislead you:
 ### 2. Open points
 
 1. **The copy of the records.** [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) promises one on request, and no tool makes it
-   yet. How is it made until one exists? By hand, each decision's evidence has its own route, but with a database the
-   decision list returns only the newest 100, with no way to ask for more. Decisions made through the two app-workflow
-   routes, and the answer to a `step_up`, are not saved to the database at all. Without a database, the server keeps
+   yet. How is it made until one exists? By hand, each decision's evidence has its own route, but the copy has limits.
+   With a database, the decision list returns only the newest 100, with no way to ask for more, and the decision routes
+   do not return decisions made through the two app-workflow routes. The answer to a `step_up` is not saved in the
+   database, so copy each one from `GET /v1/decisions/{id}` while the server runs. Without a database, the server keeps
    only a limited number of decisions and drops the oldest.
 2. **How long the records are kept.** No retention job runs. DR-003 and the code in `lifecycle.ts` each name a
    different period, and neither is applied. What do we tell a customer who asks?
@@ -158,16 +186,18 @@ mislead you:
 | A4 | What a decision record holds, extra text included; the evidence is saved with it | [`types.ts`](../../lib/signalgrid-core/src/types.ts), `Decision` (`identityId`, `deviceId`, `workflowId`, `createdAt`, `outcome`, `reasonCodes`, `requestContext`, `evidenceSnapshotId`) |
 | A4 | A person's reference can be a sign-in name | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `fetchPosture` (`subjectId`); [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `externalRef` |
 | A4 | References are personal data; sessions and the audit log can hold them | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "Per-store inventory" |
-| A4 | An enrolled passkey credential is kept per person | [`store.ts`](../../lib/webauthn/src/webauthn/store.ts), `addCredential` |
+| A4, B1 | A passkey credential is recorded per person, in Redis if it is configured and otherwise in memory | [`store.ts`](../../lib/webauthn/src/webauthn/store.ts), `addCredential` and `redisConfigured` |
+| A4, B1 | Session records are saved only with a database | [`session-store.ts`](../../lib/persistence/src/session-store.ts), `getSessionStore` |
 | A4 | Decision records are exported on request | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
 | A4, B2 | No tool exports the full records with their evidence | [`decisionsCsv.ts`](../../artifacts/signalgrid-app/src/lib/decisionsCsv.ts), `decisionsToCsv`, has no evidence column; [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `exportSubject`, covers one person's decisions and no command runs it; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "What this means for claims" |
 | A4 | Deletion is "not yet built" | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
-| A4 | The audit log is append-only, and the running service cannot change or remove an entry | [`role-split.ts`](../../lib/persistence/src/role-split.ts), the note on `audit_ledger` |
+| A4 | In a database, the audit log is append-only, and the running service cannot change or remove an entry | [`role-split.ts`](../../lib/persistence/src/role-split.ts), the note on `audit_ledger` |
+| A4, B1 | Without a database, the oldest audit entries are dropped and a stop loses the rest; `chain.truncated` and `chain.evictedCount` show the drop | [`store.ts`](../../lib/signalgrid-core/src/store.ts), `appendAudit` and `auditEviction`; [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `GET /v1/audit` |
 | A4, B1 | Without a database, a stop loses the decisions | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), the note on the in-memory core's decisions; [`DEPLOYMENT.md`](../DEPLOYMENT.md), row `DATABASE_URL` |
 | B1, B2 | With a database, the answer to a `step_up` is still held only in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), the note in `GET /v1/decisions/:id` |
 | B1, B2 | The memory keeps a limited number of decisions and drops the oldest with their evidence and `step_up` answers; `capped` is then `true` | [`store.ts`](../../lib/signalgrid-core/src/store.ts), `maxDecisionsPerTenant` and `putDecision`; [`metrics.ts`](../../lib/signalgrid-core/src/metrics.ts), `window` |
 | B1 | Without a database, `total` counts only the decisions still in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `GET /v1/decisions` |
-| B1 | A restart sets `capped` back to `false` | [`store.ts`](../../lib/signalgrid-core/src/store.ts), `decisionsEvicted`, which is held in memory |
+| B1 | A restart sets `capped` and `truncated` back to `false` | [`store.ts`](../../lib/signalgrid-core/src/store.ts), `decisionsEvicted` and `auditEvicted`, which are held in memory |
 | B1 | The credential is taken once, at start; the refresh loop uses the same connector | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `buildCore` and `EstateRead` |
 | B1 | `GRAPH_ACCESS_TOKEN_NEXT` can hold a second credential | [`DEPLOYMENT.md`](../DEPLOYMENT.md), row `GRAPH_ACCESS_TOKEN_NEXT` |
 | B1 | A successful read is logged; a failed one is logged as an error, records no sync run, and the last good records still decide | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), the refresh loop |
@@ -176,8 +206,8 @@ mislead you:
 | B1 | Without the credential, the connector uses the sample data | [`index.ts`](../../lib/integrations/src/integrations/graph/index.ts), `resolveGraphPostureConnector` |
 | B1 | The server says whether its signals are `live` or `fixtures` | [`assurance.ts`](../../artifacts/api-server/src/lib/assurance.ts), `signalSource` |
 | B2 | Each decision's evidence has its own route; the list takes no page or limit | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `/v1/decisions/:id/evidence` and `/v1/decisions` |
-| B2 | With a database, the list holds the newest 100 | [`decision-store.ts`](../../lib/persistence/src/decision-store.ts), `listDecisions` |
-| B1, B2 | The two app-workflow routes do not save to the database | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts): `saveDecision` is called in the evaluate, authorize and session-start routes only |
+| B1, B2 | With a database, the list holds the newest 100 | [`decision-store.ts`](../../lib/persistence/src/decision-store.ts), `listDecisions` |
+| B1, B2 | The two app-workflow routes do not save to the database, and with one the decision routes read only from it; `POST /v1/app-workflows/evaluate` writes no entry to the saved audit log | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts): `saveDecision` is called in the evaluate, authorize and session-start routes only |
 | B2 | No retention job runs; the two periods differ | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), 2026-09-18 section; [`DECISION_RECORDS.md`](../DECISION_RECORDS.md) DR-003; [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `DEFAULT_RETENTION` |
 | B2 | Erasure covers one person's decisions and evidence, no route or command runs it, and it adds a line to the audit log | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `eraseSubject`; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), 2026-09-18 section |
 | B2 | The pilot is free and lasts 30 to 45 days | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), title and "What it costs you" |

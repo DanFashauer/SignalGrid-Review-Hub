@@ -57,7 +57,7 @@ export default function Integrations() {
           <div className="p-4 space-y-4">
             {[1,2,3,4].map(i => <div key={i} className="h-24 bg-card border rounded-xl animate-pulse" />)}
           </div>
-        ) : isError ? (
+        ) : isError || !data ? (
           <div className="p-6 text-sm text-status-restrict">
             Integration catalog unreachable — the state of every source is unknown, not healthy.
           </div>

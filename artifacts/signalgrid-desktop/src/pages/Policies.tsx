@@ -4,7 +4,8 @@ import { failModeTone, outcomeTone } from "@/lib/outcome-tone";
 import { LiveRegion } from "@/components/LiveRegion";
 
 export default function PoliciesPage() {
-  const { data, isLoading, isError } = useListPolicies();
+  const { data: lastData, isLoading, isError } = useListPolicies();
+  const data = isError ? undefined : lastData;
   // A poll can change a policy in place (fail mode, rules, active) without
   // changing the count: announce the most recently updated one, by name and time.
   const latest = data?.policies.reduce<(typeof data.policies)[number] | undefined>((a, b) => (!a || b.updatedAt > a.updatedAt ? b : a), undefined);

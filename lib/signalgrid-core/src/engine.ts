@@ -47,6 +47,7 @@ import {
   type Tenant,
   type WebhookDelivery,
   type WebhookEndpoint,
+  type OwnerType,
 } from "./types";
 
 /** The fixed evaluation clock used by the deterministic demo. */
@@ -127,7 +128,7 @@ export class SignalGridCore {
    * Refuses on a demo core — there is no estate connector to refresh, and a refresh
    * that silently did nothing would be indistinguishable from one that worked.
    */
-  refreshEstatePosture(records: FixturePostureRecord[]): ConnectorSyncRun {
+  refreshEstatePosture(records: (FixturePostureRecord & { ownerType: OwnerType })[]): ConnectorSyncRun {
     if (this.demoMode || this.estateConnector === null) {
       throw new CoreError(
         "forbidden",

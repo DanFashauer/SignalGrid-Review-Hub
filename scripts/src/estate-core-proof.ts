@@ -168,6 +168,27 @@ async function main(): Promise<void> {
     personal.length > 0 && unknownOwner.length > 0 && [...personal, ...unknownOwner].every((r) => r.outcome === "deny" && r.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE")),
     [...personal, ...unknownOwner].map((r) => `${r.outcome}:${r.reasonCodes.join("+")}`).join(" "));
 
+  // Nothing else may hold these verdicts down: fresh posture, and the estate declares it has no shift source.
+  const [seed] = toEstateSubjects([signals.find((s) => s.ownership === "corporate" && s.subjectId !== null)!]).subjects;
+  const fresh = (ownerType: "corporate" | "shared"): EstateSubject => ({
+    identity: { ...seed!.identity, state: "enabled" },
+    device: { ...seed!.device, ownerType },
+    posture: { ...seed!.posture, identityEnabled: true, managed: true, compliance: "compliant", lastSyncAt: CLOCK_ISO },
+  });
+  for (const ownerType of ["corporate", "shared"] as const) {
+    for (const turned of ["personal", "unknown"] as const) {
+      const subject = fresh(ownerType);
+      const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([subject], "fixture"), shiftContextSource: "none" });
+      const request = { identityRef: subject.identity.externalRef, deviceRef: subject.device.externalRef, workflowKey: "med-admin" };
+      const before = estate.evaluate(OPERATOR, request);
+      estate.refreshEstatePosture([{ ...subject.posture, identityRef: request.identityRef, deviceRef: request.deviceRef, ownerType: turned }]);
+      const after = estate.evaluate(OPERATOR, request);
+      const show = (r: typeof before) => `${r.outcome}:${r.reasonCodes.join("+")}`;
+      ok(`a fresh ${ownerType} device steps up with no other cause, and is never allowed`, before.outcome === "step_up" && before.reasonCodes.join() === "NO_RULE_MATCHED_DEFAULT_STEP_UP", show(before));
+      ok(`a ${ownerType} device that refreshes as ${turned} is denied on a critical workflow`, after.outcome === "deny" && after.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE"), show(after));
+    }
+  }
+
   const sharedIds = (input: readonly GraphPostureSignal[], sharedEnrollmentProfiles?: readonly string[]) =>
     toEstateSubjects(input, { sharedEnrollmentProfiles }).subjects.filter((s) => s.device.ownerType === "shared").map((s) => s.device.externalRef);
   const declared = sharedIds(signals, ["Shared ward profile"]);

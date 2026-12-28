@@ -90,14 +90,14 @@ export function SignalList() {
               <TableRow>
                 <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">Loading signals...</TableCell>
               </TableRow>
-            ) : isError ? (
+            ) : isError && !signalsData ? (
               <TableRow>
                 <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">
                   Signal feed unavailable — the control plane did not answer.
                   <div className="text-xs mt-1">{String(error instanceof Error ? error.message : error)}</div>
                 </TableCell>
               </TableRow>
-            ) : signalsData?.signals.length === 0 ? (
+            ) : signalsData && signalsData.signals.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">No signals found.</TableCell>
               </TableRow>

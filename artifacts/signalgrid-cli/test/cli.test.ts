@@ -46,7 +46,7 @@ test("help --json is one parseable object naming the commands", async () => {
   assert.equal(r.exit, EXIT.ok);
   const body = JSON.parse(r.stdout) as { ok: boolean; commands: { name: string }[] };
   assert.equal(body.ok, true);
-  assert.deepEqual(body.commands.map((c) => c.name), ["decide", "explain", "signals", "audit", "escapes", "connectors"]);
+  assert.deepEqual(body.commands.map((c) => c.name), ["decide", "explain", "signals", "audit", "escapes", "pilot-report", "connectors"]);
 });
 
 test("unknown command exits nonzero", async () => {

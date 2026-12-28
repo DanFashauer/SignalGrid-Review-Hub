@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { OutcomeBadge } from "@/components/StatusBadge";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatLatency } from "@/lib/format";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { listDecisionsV1, type V1DecisionRecord, type V1Outcome } from "@/lib/v1";
@@ -102,7 +102,7 @@ export function DecisionList() {
             ) : filtered.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
-                  No decisions yet — evaluate one from the dashboard's live panel.
+                  {decisions?.length ? "No decisions match this outcome filter." : "No decisions yet — evaluate one from the dashboard's live panel."}
                 </TableCell>
               </TableRow>
             ) : (
@@ -123,7 +123,7 @@ export function DecisionList() {
                   <TableCell className="font-mono text-xs truncate max-w-[220px]" title={d.reasonCodes.join(", ")}>
                     {d.reasonCodes[0] ?? "—"}
                   </TableCell>
-                  <TableCell className="font-mono text-sm text-right text-muted-foreground">{Math.round(d.latencyMs)}ms</TableCell>
+                  <TableCell className="font-mono text-sm text-right text-muted-foreground">{formatLatency(d.latencyMs)}</TableCell>
                   <TableCell className="font-mono text-sm text-right text-muted-foreground">{formatDate(d.createdAt)}</TableCell>
                 </TableRow>
               ))

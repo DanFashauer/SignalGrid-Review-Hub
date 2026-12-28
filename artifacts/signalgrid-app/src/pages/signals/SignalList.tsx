@@ -55,6 +55,11 @@ export function SignalList() {
           Synthetic fixture data. This catalog view includes candidate signal categories
           (session, network, operational) that the decision core does not evaluate today —
           the core normalizes identity, device posture, DockBridge custody, and CIS baseline.
+          Physical access is also a candidate category that the core does not evaluate today.
+          {/* Source for the sentence above: SIGNAL_CATEGORIES in lib/signalgrid-core/src/types.ts,
+              the list the core's SignalCategory type comes from, has no door or area-access
+              category. Its badge_binding is custody (is the badge in the reader case), which
+              this note already counts as evaluated. IntegrationDetail.tsx says the same. */}
         </p>
       </div>
 
@@ -85,14 +90,14 @@ export function SignalList() {
               <TableRow>
                 <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">Loading signals...</TableCell>
               </TableRow>
-            ) : isError ? (
+            ) : isError && !signalsData ? (
               <TableRow>
                 <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">
                   Signal feed unavailable — the control plane did not answer.
                   <div className="text-xs mt-1">{String(error instanceof Error ? error.message : error)}</div>
                 </TableCell>
               </TableRow>
-            ) : signalsData?.signals.length === 0 ? (
+            ) : signalsData && signalsData.signals.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">No signals found.</TableCell>
               </TableRow>

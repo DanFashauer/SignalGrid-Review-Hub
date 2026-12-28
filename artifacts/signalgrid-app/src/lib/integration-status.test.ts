@@ -31,6 +31,7 @@ test("preserves unrecognised statuses verbatim with no tone", () => {
     "constructor",
     "toString",
     "__proto__",
+    "hasOwnProperty",
   ]) {
     assert.deepEqual(integrationStatus(status), { label: status, tone: null }, status);
   }

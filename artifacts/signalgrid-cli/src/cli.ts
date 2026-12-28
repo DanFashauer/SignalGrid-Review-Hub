@@ -7,7 +7,7 @@
  * `decide` and `connectors sync` (#212), send nothing unless `--allow-write` is given:
  * without it they print the request they would send and exit 4.
  */
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { call, CliError, confirmTenant, displayValue, EXIT, idempotencyKey, isObj, isSafeId, readConfig, safeId, writeRecovery, type Config } from "./client.js";
 
 interface CommandSpec {
@@ -28,9 +28,9 @@ export const COMMANDS: Record<string, CommandSpec> = {
     writes: true,
   },
   explain: {
-    usage: "signalgrid explain <decisionId> [--json]",
+    usage: "signalgrid explain <decisionId> [--since <earlierDecisionId>] [--json]",
     summary:
-      "Show a recorded decision: outcome, reason codes, matched rules, the server's explanation, and whether its evidence snapshot verifies.",
+      "Show a recorded decision: outcome, reason codes, matched rules, the server's explanation, and whether its evidence snapshot verifies. With --since, show what differs from an earlier decision for the same device.",
     requests: ["GET /v1/context", "GET /v1/decisions/:id", "GET /v1/decisions/:id/evidence"],
     writes: false,
   },
@@ -47,10 +47,17 @@ export const COMMANDS: Record<string, CommandSpec> = {
     requests: ["GET /v1/context", "GET /v1/audit"],
     writes: false,
   },
-  connectors: {
-    usage: "signalgrid connectors [runs <connectorId> | sync <connectorId> [--allow-write [--idempotency-key <key>]]] [--json]",
+  escapes: {
+    usage: "signalgrid escapes [--json]",
     summary:
-      "List the tenant's connectors, or one connector's sync runs. `sync` starts a sync run (a WRITE) and needs --allow-write.",
+      "Count unknown-to-trusted escapes: `allow` decisions whose identity or device evidence is unknown, absent or not fresh. Exits 1 on any escape, a partial list, or no `allow` to check.",
+    requests: ["GET /v1/context", "GET /v1/decisions", "GET /v1/metrics", "GET /v1/decisions/:id/evidence"],
+    writes: false,
+  },
+  connectors: {
+    usage: "signalgrid connectors [--max-age <minutes> | runs <connectorId> | sync <connectorId> [--allow-write [--idempotency-key <key>]]] [--json]",
+    summary:
+      "List the tenant's connectors, or one connector's sync runs. With --max-age, exit 1 unless every connector is healthy and synced within that many minutes; there is no default, so set it to a few of the server's refresh intervals (SIGNALGRID_ESTATE_REFRESH_SECONDS). `sync` starts a sync run (a WRITE) and needs --allow-write.",
     requests: ["GET /v1/context", "GET /v1/connectors", "GET /v1/connectors/:id/sync-runs", "POST /v1/connectors/:id/sync"],
     writes: true,
   },
@@ -109,14 +116,20 @@ function stepUpLabel(answer: unknown, decision: Row, id: string, tenant: string)
   return `answered by webauthn at ${displayValue(answer["answeredAt"])}`;
 }
 
-async function decisionRead(cfg: Config, command: "explain" | "signals", id: string): Promise<ReadOutput> {
-  const tenant = await confirmTenant(cfg);
+/** One recorded decision with its snapshot, refused unless both bind to this id and tenant and the snapshot verifies. */
+async function loadDecision(cfg: Config, tenant: string, id: string): Promise<{ decision: Row; stepUp: unknown; evidence: Row; signals: Row[] }> {
   const path = `/v1/decisions/${encodeURIComponent(id)}` as const;
   const { decision, stepUp } = await call(cfg, path);
   if (!isObj(decision) || decision["tenantId"] !== tenant || (decision["id"] ?? decision["decisionId"]) !== id ||
       typeof decision["outcome"] !== "string" || !OUTCOMES.has(decision["outcome"])) {
     throw malformed(`GET ${path} did not return the requested decision for the confirmed tenant.`);
   }
+  return { decision, stepUp, ...(await loadSnapshot(cfg, tenant, id, decision)) };
+}
+
+/** A decision's evidence snapshot, refused unless it binds to the decision and tenant and verifies. */
+async function loadSnapshot(cfg: Config, tenant: string, id: string, decision: Row): Promise<{ evidence: Row; signals: Row[] }> {
+  const path = `/v1/decisions/${encodeURIComponent(id)}` as const;
   const { evidence, verified } = await call(cfg, `${path}/evidence`);
   if (!isObj(evidence) || !isSafeId(decision["evidenceSnapshotId"]) ||
       evidence["id"] !== decision["evidenceSnapshotId"] || evidence["decisionId"] !== id || evidence["tenantId"] !== tenant) {
@@ -127,6 +140,12 @@ async function decisionRead(cfg: Config, command: "explain" | "signals", id: str
     throw malformed("The snapshot did not contain a signal list bound to the confirmed tenant.");
   }
   if (verified !== true) throw new CliError("evidence_unverified", `Evidence verification failed for ${id}.`, EXIT.refused);
+  return { evidence, signals };
+}
+
+async function decisionRead(cfg: Config, command: "explain" | "signals", id: string): Promise<ReadOutput> {
+  const tenant = await confirmTenant(cfg);
+  const { decision, stepUp, signals } = await loadDecision(cfg, tenant, id);
 
   const json = { ok: true, command, tenant, evidenceVerified: true };
   if (command === "signals") {
@@ -156,6 +175,223 @@ async function decisionRead(cfg: Config, command: "explain" | "signals", id: str
   };
 }
 
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+function decisionTime(decision: Row, id: string): number {
+  const raw = decision["createdAt"];
+  const time = typeof raw === "string" && ISO_TIME.test(raw) ? Date.parse(raw) : NaN;
+  if (!Number.isFinite(time)) {
+    throw new CliError("since_time_unreadable", `The recorded time of ${id} cannot be read, so the order is unknown; nothing is compared.`, EXIT.refused);
+  }
+  return time;
+}
+
+function reasonCodesOf(decision: Row, id: string): string[] {
+  const codes = decision["reasonCodes"];
+  if (!Array.isArray(codes) || !codes.every((code) => typeof code === "string")) {
+    throw malformed(`Decision ${id} did not contain a list of reason codes; nothing is compared.`);
+  }
+  return codes;
+}
+
+function matchedRuleIds(decision: Row, id: string): string[] {
+  const rules = decision["matchedRules"];
+  if (!Array.isArray(rules) || !rules.every((rule) => isObj(rule) && typeof rule["ruleId"] === "string")) {
+    throw malformed(`Decision ${id} did not contain a list of matched rules; nothing is compared.`);
+  }
+  return rules.map((rule: Row) => rule["ruleId"] as string);
+}
+
+function listChange(earlier: string[], later: string[]): { added: string[]; removed: string[] } {
+  return { added: later.filter((item) => !earlier.includes(item)), removed: earlier.filter((item) => !later.includes(item)) };
+}
+
+/** A field on one side only says so; a list or object is named, not printed. */
+function fieldValue(facts: Row, field: string): unknown {
+  if (!Object.hasOwn(facts, field)) return "not recorded";
+  const value = facts[field];
+  return value !== null && typeof value === "object" ? "changed" : value;
+}
+
+const shown = (value: unknown): string => (value === null ? "null" : displayValue(value));
+
+/** `explain <id> --since <earlierId>`: what differs between two recorded decisions for one device. It does not say why. */
+async function decisionSince(cfg: Config, id: string, sinceId: string): Promise<ReadOutput> {
+  if (id === sinceId) {
+    throw new CliError("since_same_decision", "--since names the decision being explained; no request was sent.", EXIT.usage);
+  }
+  const tenant = await confirmTenant(cfg);
+  const later = await loadDecision(cfg, tenant, id);
+  const earlier = await loadDecision(cfg, tenant, sinceId);
+  const device = later.decision["deviceId"];
+  if (typeof device !== "string" || !device || earlier.decision["deviceId"] !== device) {
+    throw new CliError("since_other_device", `${id} and ${sinceId} are not recorded for the same device; nothing is compared.`, EXIT.refused);
+  }
+  if (decisionTime(earlier.decision, sinceId) > decisionTime(later.decision, id)) {
+    throw new CliError("since_not_earlier", `${sinceId} was recorded after ${id}; nothing is compared.`, EXIT.refused);
+  }
+
+  const compared = (key: string): "same" | "different" | "not recorded" => {
+    const before = earlier.decision[key];
+    const after = later.decision[key];
+    if (typeof before !== "string" || !before || typeof after !== "string" || !after) return "not recorded";
+    return before === after ? "same" : "different";
+  };
+  const asked = { person: compared("identityId"), workflow: compared("workflowId"), policyVersion: compared("policyVersionId") };
+  const reasonCodes = listChange(reasonCodesOf(earlier.decision, sinceId), reasonCodesOf(later.decision, id));
+  const matchedRules = listChange(matchedRuleIds(earlier.decision, sinceId), matchedRuleIds(later.decision, id));
+  const before = earlier.evidence["evidence"];
+  const after = later.evidence["evidence"];
+  if (!isObj(before) || !isObj(after)) throw malformed("A snapshot did not contain its evidence fields; nothing is compared.");
+  const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
+    .filter((field) => !(Object.hasOwn(before, field) && Object.hasOwn(after, field) && isDeepStrictEqual(before[field], after[field])))
+    .map((field) => ({ field, earlier: fieldValue(before, field), later: fieldValue(after, field) }));
+  const coreChanged = earlier.evidence["coreNormalizationVersion"] !== later.evidence["coreNormalizationVersion"];
+
+  const side = (decision: Row, decisionId: string) => ({ decisionId, outcome: decision["outcome"], createdAt: decision["createdAt"] });
+  const sameVerdict = earlier.decision["outcome"] === later.decision["outcome"];
+  const names: Record<string, string> = { person: "person", workflow: "workflow", policyVersion: "policy version" };
+  const question = Object.entries(asked).map(([key, state]) => `${names[key]!} ${state}`).join(", ");
+  const change = (label: string, list: { added: string[]; removed: string[] }): string[] => [
+    `${label} added    ${list.added.map(displayValue).join(", ") || "none"}`,
+    `${label} removed  ${list.removed.map(displayValue).join(", ") || "none"}`,
+  ];
+  return {
+    json: {
+      ok: true, command: "explain", tenant, evidenceVerified: true,
+      asked, earlier: side(earlier.decision, sinceId), later: side(later.decision, id), sameVerdict,
+      reasonCodes, matchedRules, evidence: fields, coreNormalizationChanged: coreChanged,
+    },
+    human: [
+      "What differs",
+      `${question}${Object.values(asked).every((state) => state === "same") ? "" : " (the two decisions may not have asked the same question)"}`,
+      `earlier     ${sinceId} · ${shown(earlier.decision["outcome"])} · ${shown(earlier.decision["createdAt"])}`,
+      `later       ${id} · ${shown(later.decision["outcome"])} · ${shown(later.decision["createdAt"])}`,
+      `verdict     ${sameVerdict ? "the same" : "different"}`,
+      "",
+      ...change("reasons", reasonCodes),
+      ...change("rules  ", matchedRules),
+      "",
+      fields.length
+        ? table(["evidence field", "earlier", "later"], fields.map((row) => [displayValue(row.field), shown(row.earlier), shown(row.later)]))
+        : "evidence fields: none differ",
+      ...(coreChanged ? ["", "The code that derives the evidence also changed, so a field may differ for that reason."] : []),
+    ].join("\n"),
+  };
+}
+
+// The evidence fields `escapes` judges, each with the values the /v1 contract can hold.
+const BOOLEAN_FACT: unknown[] = [true, false, "unknown"];
+const KNOWN_FIELDS: Record<string, unknown[]> = {
+  identityEnabled: BOOLEAN_FACT,
+  deviceManaged: BOOLEAN_FACT,
+  deviceCompliance: ["compliant", "non_compliant", "unknown"],
+  deviceEncrypted: BOOLEAN_FACT,
+  osSupported: BOOLEAN_FACT,
+  postureFreshness: ["fresh", "stale", "expired", "missing", "unknown"],
+  localAuthorityState: ["verified", "withheld", "unverified"],
+  managementHealthState: ["healthy", "degraded", "broken", "unknown"],
+};
+const MUST_BE_KNOWN = ["identityEnabled", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported"];
+
+// These two routes decide without saving to the database, so with one their decisions are in neither
+// the list nor `total`. No answer shows whether a database is in use, so every result says it.
+const NOT_LISTED_WITH_A_DATABASE = ["POST /v1/app-workflows/evaluate", "POST /v1/app-workflows/complete-step-up"];
+
+/** `escapes`: recorded `allow` decisions that rest on evidence nobody proved. Judges the raw fields only. */
+async function escapes(cfg: Config): Promise<ReadOutput> {
+  const tenant = await confirmTenant(cfg);
+  const { decisions, total } = await call(cfg, "/v1/decisions");
+  if (!Array.isArray(decisions) || typeof total !== "number" || !Number.isSafeInteger(total) || total < decisions.length) {
+    throw malformed("GET /v1/decisions did not return a decision list and a total that covers it.");
+  }
+  // Without a database `total` is only the length of the list, so it cannot show that the API's cap
+  // dropped older decisions. Asked after the list, so a drop between the two reads still counts.
+  // `capped` describes the API's memory only. With a database the list may still be complete, and no
+  // answer says which one it came from, so this can be a false alarm. It does not make the list
+  // complete either: see NOT_LISTED_WITH_A_DATABASE.
+  const { metrics } = await call(cfg, "/v1/metrics");
+  const window = isObj(metrics) ? metrics["window"] : undefined;
+  const olderDropped = isObj(window) ? window["capped"] : undefined;
+  if (typeof olderDropped !== "boolean") {
+    throw malformed("GET /v1/metrics did not say whether older decisions were dropped; nothing is counted.");
+  }
+  const seen = new Set<string>();
+  const rows = decisions.map((decision: unknown) => {
+    const id = isObj(decision) ? (decision["id"] ?? decision["decisionId"]) : undefined;
+    if (!isObj(decision) || !isSafeId(id) || seen.has(id) || decision["tenantId"] !== tenant ||
+        typeof decision["outcome"] !== "string" || !OUTCOMES.has(decision["outcome"])) {
+      throw malformed("GET /v1/decisions returned an entry that is repeated, unreadable or not the confirmed tenant's.");
+    }
+    seen.add(id);
+    const createdAt = decision["createdAt"];
+    if (typeof createdAt !== "string" || !ISO_TIME.test(createdAt) || !Number.isFinite(Date.parse(createdAt))) {
+      throw malformed(`The recorded time of ${id} cannot be read; nothing is counted.`);
+    }
+    return { id, decision, createdAt };
+  });
+
+  const found: string[] = [];
+  let allows = 0;
+  const unanswered = { localAuthority: 0, managementHealth: 0 };
+  for (const { id, decision } of rows) {
+    if (decision["outcome"] !== "allow") continue;
+    allows += 1;
+    const { evidence } = await loadSnapshot(cfg, tenant, id, decision);
+    const facts = evidence["evidence"];
+    if (!isObj(facts)) throw malformed(`The snapshot of ${id} did not contain its evidence fields; nothing is counted.`);
+    for (const [field, known] of Object.entries(KNOWN_FIELDS)) {
+      if (Object.hasOwn(facts, field) && !known.includes(facts[field])) {
+        throw malformed(`The snapshot of ${id} holds an unrecognised ${field}; nothing is counted.`);
+      }
+    }
+    const unproven = (field: string): boolean => !Object.hasOwn(facts, field) || facts[field] === "unknown";
+    if (MUST_BE_KNOWN.some(unproven) || facts["postureFreshness"] !== "fresh") found.push(id);
+    // Silence is not an answer, so an absent field counts the same as the silent value.
+    if (unproven("localAuthorityState") || facts["localAuthorityState"] === "unverified") unanswered.localAuthority += 1;
+    if (unproven("managementHealthState")) unanswered.managementHealth += 1;
+  }
+
+  const times = rows.map((row) => row.createdAt).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const partial = olderDropped || total > rows.length;
+  const passed = !partial && allows > 0 && found.length === 0;
+  const headline = [
+    ...(total > rows.length ? [`PARTIAL: read ${rows.length} of ${total}`] : []),
+    ...(olderDropped ? ["PARTIAL: the API's memory has dropped older decisions. If this API runs with a database, the list may still be complete; the command cannot tell yet."] : []),
+    ...(allows === 0 ? ["No allow decisions were read, so there was nothing to check."] : []),
+  ];
+  return {
+    exit: passed ? EXIT.ok : EXIT.refused,
+    json: {
+      ok: passed, command: "escapes", tenant, partial, olderDropped, read: rows.length, total, allow: allows,
+      nothingToCheck: allows === 0, escapes: found, allowedWithoutAnswer: unanswered,
+      first: times[0] ?? null, last: times.at(-1) ?? null, mayNotCoverWithDatabase: NOT_LISTED_WITH_A_DATABASE,
+    },
+    human: [
+      ...headline,
+      `escapes                        ${allows === 0 ? "not checked" : `${found.length} (expected 0)`}`,
+      ...found.map((id) => `  ${id}`),
+      `allowed without an answer      local authority ${unanswered.localAuthority} · management health ${unanswered.managementHealth}`,
+      `decisions read                 ${rows.length} of ${total}${olderDropped ? " still held" : ""} · allow ${allows}`,
+      `recorded                       ${times.length ? `${times[0]} to ${times.at(-1)}` : "none"}`,
+      "may not be covered             if this API runs with a database, decisions made through:",
+      ...NOT_LISTED_WITH_A_DATABASE.map((route) => `  ${route}`),
+    ].join("\n"),
+  };
+}
+
+/** A rate-limited read ends the whole count: a shorter list must never look like a clean one. */
+async function countEscapes(cfg: Config): Promise<ReadOutput> {
+  try {
+    return await escapes(cfg);
+  } catch (err) {
+    if (err instanceof CliError && err.code === "http_error" && err.message.endsWith("HTTP 429.")) {
+      throw new CliError("rate_limited", `${err.message} The API is limiting requests; nothing is counted.`, EXIT.refused);
+    }
+    throw err;
+  }
+}
+
 const CONNECTOR_KINDS = new Set(["microsoft-entra-intune", "dockbridge-custody", "wfm-shift"]);
 const CONNECTOR_MODES = new Set(["fixture", "live"]);
 const CONNECTOR_STATUSES = new Set(["healthy", "degraded", "never_synced"]);
@@ -165,7 +401,48 @@ function inVocabulary(value: unknown, vocabulary: Set<string>): boolean {
   return typeof value === "string" && vocabulary.has(value);
 }
 
-async function connectors(cfg: Config, id: string | undefined): Promise<ReadOutput> {
+/** An ISO time in milliseconds, or undefined when it cannot be read. */
+function isoTime(raw: unknown): number | undefined {
+  const time = typeof raw === "string" && ISO_TIME.test(raw) ? Date.parse(raw) : NaN;
+  return Number.isFinite(time) ? time : undefined;
+}
+
+/**
+ * One connector against `--max-age`. `degraded` is judged before the age, because a refresh that
+ * carried no records also moves `lastSyncAt`. Minutes are rounded up, so an age that prints as the
+ * limit is within it.
+ */
+function sourceAge(connector: Row, answeredAt: number, maxAge: number): { ageMinutes: number | null; result: string } {
+  if (connector["lastSyncAt"] === null || connector["status"] === "never_synced") return { ageMinutes: null, result: "never synced" };
+  const syncedAt = isoTime(connector["lastSyncAt"]);
+  const ageMinutes = syncedAt === undefined || syncedAt > answeredAt ? null : Math.ceil((answeredAt - syncedAt) / 60_000);
+  if (connector["status"] === "degraded") return { ageMinutes, result: "degraded" };
+  if (ageMinutes === null) return { ageMinutes, result: "time not usable" };
+  return { ageMinutes, result: ageMinutes > maxAge ? "too old" : "current" };
+}
+
+/** `connectors --max-age`: passes only if every source is healthy and was read recently enough. */
+function connectorAges(tenant: string, list: Row[], timestamp: unknown, maxAge: number): ReadOutput {
+  const answeredAt = isoTime(timestamp);
+  if (answeredAt === undefined) {
+    throw malformed("GET /v1/connectors did not say when it answered, so no age can be worked out.");
+  }
+  const rows: Row[] = list.map((connector) => ({ ...connector, ...sourceAge(connector, answeredAt, maxAge) }));
+  const passing = rows.filter((row) => row["result"] === "current").length;
+  const passed = rows.length > 0 && passing === rows.length;
+  const columns = ["id", "kind", "mode", "status", "lastSyncAt", "ageMinutes", "result"];
+  return {
+    exit: passed ? EXIT.ok : EXIT.refused,
+    json: { ok: passed, command: "connectors", tenant, maxAgeMinutes: maxAge, answeredAt: timestamp, connectors: rows },
+    human: [
+      rows.length ? `${passing} of ${rows.length} connectors current · limit ${maxAge} minutes · answered at ${displayValue(timestamp)}` : "no connectors to check",
+      ...(rows.length ? [table(columns, rows.map((row) => columns.map((key) => (row[key] === null ? "none" : displayValue(row[key])))))] : []),
+      "A recent sync means the source was read, not that every device in it reported recently.",
+    ].join("\n"),
+  };
+}
+
+async function connectors(cfg: Config, id: string | undefined, maxAge?: number): Promise<ReadOutput> {
   const tenant = await confirmTenant(cfg);
   if (id !== undefined) {
     const { syncRuns } = await call(cfg, `/v1/connectors/${encodeURIComponent(id)}/sync-runs`);
@@ -179,12 +456,13 @@ async function connectors(cfg: Config, id: string | undefined): Promise<ReadOutp
       human: table(columns, syncRuns.map((run: Row) => columns.map((key) => displayValue(run[key])))),
     };
   }
-  const { connectors: list } = await call(cfg, "/v1/connectors");
+  const { connectors: list, timestamp } = await call(cfg, "/v1/connectors");
   if (!Array.isArray(list) || !list.every((connector) => isObj(connector) && isSafeId(connector["id"]) &&
         connector["tenantId"] === tenant && inVocabulary(connector["kind"], CONNECTOR_KINDS) &&
         inVocabulary(connector["mode"], CONNECTOR_MODES) && inVocabulary(connector["status"], CONNECTOR_STATUSES))) {
     throw malformed("The API did not return a valid connector list for the confirmed tenant.");
   }
+  if (maxAge !== undefined) return connectorAges(tenant, list, timestamp, maxAge);
   const columns = ["id", "kind", "mode", "status", "lastSyncAt"];
   return {
     json: { ok: true, command: "connectors", tenant, connectors: list },
@@ -397,6 +675,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
         device: { type: "string" },
         workflow: { type: "string" },
         limit: { type: "string" },
+        since: { type: "string" },
+        "max-age": { type: "string" },
         "idempotency-key": { type: "string" },
         help: { type: "boolean", short: "h" },
       },
@@ -418,6 +698,8 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
     const isSync = command === "connectors" && args[0] === "sync";
     const accepted = new Set(["json",
       ...(command === "audit" ? ["limit"] : []),
+      ...(command === "explain" ? ["since"] : []),
+      ...(command === "connectors" && args.length === 0 ? ["max-age"] : []),
       ...(command === "decide" ? ["identity", "device", "workflow"] : []),
       ...(command === "decide" || isSync ? ["allow-write", "idempotency-key"] : [])]);
     const flags = Object.keys(values).filter((key) => !accepted.has(key));
@@ -444,7 +726,14 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
       case "signals": {
         if (args.length > 1) throw invalidOperands(command);
         const id = safeId(args[0], command);
-        result = await decisionRead(readConfig(env), command, id);
+        result = values.since === undefined
+          ? await decisionRead(readConfig(env), command, id)
+          : await decisionSince(readConfig(env), id, safeId(values.since, "--since"));
+        break;
+      }
+      case "escapes": {
+        if (args.length) throw invalidOperands(command);
+        result = await countEscapes(readConfig(env));
         break;
       }
       case "audit": {
@@ -465,7 +754,12 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
         }
         if (args.length && (args.length !== 2 || args[0] !== "runs")) throw invalidOperands(command);
         const id = args.length ? safeId(args[1], "connectors runs") : undefined;
-        result = await connectors(readConfig(env), id);
+        const rawMaxAge = values["max-age"];
+        const maxAge = rawMaxAge === undefined ? undefined : Number(rawMaxAge);
+        if (rawMaxAge !== undefined && (!/^[0-9]+$/.test(rawMaxAge) || !Number.isSafeInteger(maxAge) || maxAge! < 1)) {
+          throw new CliError("usage", "--max-age must be a whole number of minutes, 1 or more; no request was sent.", EXIT.usage);
+        }
+        result = await connectors(readConfig(env), id, maxAge);
       }
     }
     if (!json && result.toStderr) return { stdout: "", stderr: `signalgrid: ${result.human}\n`, exit: result.exit ?? EXIT.ok };

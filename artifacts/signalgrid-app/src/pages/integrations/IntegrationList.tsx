@@ -126,6 +126,7 @@ export function IntegrationList() {
             <button
               key={cat}
               onClick={() => setActiveCategory(cat)}
+              aria-pressed={activeCategory === cat}
               className={`px-3 py-1.5 rounded text-xs font-mono uppercase tracking-wider border transition-colors ${
                 activeCategory === cat
                   ? "bg-primary text-primary-foreground border-primary"
@@ -149,7 +150,7 @@ export function IntegrationList() {
                 OWNER: {CATEGORY_OWNER_TEAM[category]}
               </span>
             )}
-            <span className="ml-auto text-xs font-mono text-muted-foreground">{items.length} sources</span>
+            <span className="ml-auto text-xs font-mono text-muted-foreground">{items.length} {items.length === 1 ? "source" : "sources"}</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -163,7 +164,7 @@ export function IntegrationList() {
                   <CardHeader className="pb-2">
                     <div className="flex justify-between items-start gap-2">
                       <div className="flex-1 min-w-0">
-                        <CardTitle className="text-base leading-tight">{integration.vendor}</CardTitle>
+                        <CardTitle className="text-base leading-tight"><Link href={"/integrations/" + integration.id} onClick={(e) => e.stopPropagation()} className="hover:underline focus-visible:underline">{integration.vendor}</Link></CardTitle>
                         <p className="text-xs text-muted-foreground mt-0.5 truncate">{integration.product}</p>
                       </div>
                       <IntegrationStatusBadge status={integration.status} />

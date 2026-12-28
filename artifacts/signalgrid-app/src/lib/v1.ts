@@ -490,3 +490,116 @@ export async function evaluateAppWorkflow(req: {
     { token: req.token },
   );
 }
+
+// ── resolution plan: what would clear a refusal (review-demo only) ────────────
+// `GET /v1/decisions/{id}/resolution` is `deferred` in the launch profile and the
+// customer profile does not serve it. The reader refuses before it sends anything
+// on any profile but review-demo. The plan is a proposal; nothing here runs it.
+
+const RESOLUTION_CLASSES = ["auto_proposed", "requires_approval", "manual_only"] as const;
+const RESOLUTION_PATHS = ["self_service", "assisted", "escalation"] as const;
+const OUTCOMES: readonly V1Outcome[] = ["allow", "step_up", "restrict", "deny"];
+
+export interface V1ResolutionStep {
+  order: number;
+  reasonCode: string;
+  audience: string;
+  channel: string;
+  resolutionClass: (typeof RESOLUTION_CLASSES)[number];
+  action: string;
+  /** The reason code this step would clear if completed. */
+  clears: string;
+}
+
+export interface V1ResolutionPlan {
+  decisionId: string;
+  outcome: V1Outcome;
+  summaryForWorker: string;
+  summaryForOperator: string;
+  steps: V1ResolutionStep[];
+  autoResolvable: boolean;
+  path: (typeof RESOLUTION_PATHS)[number];
+  /** Reason codes the planner has no step for; a person has to look at them. */
+  unresolvedCodes: string[];
+}
+
+/** An allow has nothing to resolve, which is not the same as a plan with no steps. */
+export type V1Resolution =
+  | { kind: "nothing_to_resolve"; decisionId: string }
+  | { kind: "plan"; plan: V1ResolutionPlan };
+
+/** The call was refused locally: this surface exists on the review-demo profile only. */
+export class V1ReviewDemoOnlyError extends Error {
+  readonly code = "review_demo_only";
+  constructor() {
+    super("resolution plan refused — this read is available on the review-demo profile only");
+    this.name = "V1ReviewDemoOnlyError";
+  }
+}
+
+export type V1ResolutionPlanFault =
+  | "plan_missing"
+  | "decision_mismatch"
+  | "steps_not_a_list"
+  | "unresolved_codes_not_a_list"
+  | "step_unreadable"
+  | "unknown_resolution_class"
+  | "plan_field_unreadable"
+  | "auto_resolvable_with_unresolved_codes"
+  | "allow_with_unresolved_codes";
+
+/** The server answered, but the plan cannot be trusted. Never shown as "no steps". */
+export class V1ResolutionPlanError extends Error {
+  readonly code = "resolution_plan_unreadable";
+  readonly reason: V1ResolutionPlanFault;
+  constructor(reason: V1ResolutionPlanFault) {
+    super(`resolution plan could not be read — ${reason}`);
+    this.name = "V1ResolutionPlanError";
+    this.reason = reason;
+  }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === "string";
+const isOneOf = (known: readonly string[], value: unknown): boolean => isText(value) && known.includes(value);
+
+function readResolution(raw: unknown, id: string): V1Resolution {
+  const refuse = (reason: V1ResolutionPlanFault): never => {
+    throw new V1ResolutionPlanError(reason);
+  };
+  if (!isRecord(raw)) return refuse("plan_missing");
+  if (raw.decisionId !== id) return refuse("decision_mismatch");
+  if (!Array.isArray(raw.steps)) return refuse("steps_not_a_list");
+  if (!Array.isArray(raw.unresolvedCodes) || !raw.unresolvedCodes.every(isText)) return refuse("unresolved_codes_not_a_list");
+  for (const step of raw.steps as unknown[]) {
+    if (!isRecord(step)) return refuse("step_unreadable");
+    if (!isOneOf(RESOLUTION_CLASSES, step.resolutionClass)) return refuse("unknown_resolution_class");
+    const texts = [step.reasonCode, step.audience, step.channel, step.action, step.clears];
+    if (typeof step.order !== "number" || !texts.every(isText)) return refuse("step_unreadable");
+  }
+  if (
+    typeof raw.autoResolvable !== "boolean" ||
+    !isOneOf(OUTCOMES, raw.outcome) ||
+    !isOneOf(RESOLUTION_PATHS, raw.path) ||
+    !isText(raw.summaryForWorker) ||
+    !isText(raw.summaryForOperator)
+  ) {
+    return refuse("plan_field_unreadable");
+  }
+  if (raw.autoResolvable && raw.unresolvedCodes.length > 0) return refuse("auto_resolvable_with_unresolved_codes");
+  if (raw.outcome === "allow") {
+    if (raw.unresolvedCodes.length > 0) return refuse("allow_with_unresolved_codes");
+    // The server's worker text for an allow reads "Access needs another look", so it stops here.
+    return { kind: "nothing_to_resolve", decisionId: id };
+  }
+  return { kind: "plan", plan: raw as unknown as V1ResolutionPlan };
+}
+
+/** Read the plan that would clear a decision. Throws a named error rather than guess. */
+export async function getResolutionV1(id: string): Promise<V1Resolution> {
+  // Before the bearer is chosen: a signed-in session does not open this either.
+  if (profile !== "review-demo") throw new V1ReviewDemoOnlyError();
+  const json = await v1<unknown>(`/api/v1/decisions/${encodeURIComponent(id)}/resolution`, { method: "GET" }, "operator");
+  return readResolution(isRecord(json) ? json.resolution : undefined, id);
+}

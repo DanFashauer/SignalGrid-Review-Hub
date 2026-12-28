@@ -2,7 +2,9 @@ import React, { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { useGetDashboardMetrics, useListLatestSignals } from "@workspace/api-client-react";
 import { LiveRegion } from "@/components/LiveRegion";
+import { formatClockTime } from "@/lib/clock-time";
 import { formatCount } from "@/lib/count";
+import { formatPercentage } from "@/lib/percentage";
 import {
   LayoutDashboard, Activity, Shield, Puzzle, Settings, Bell,
   ChevronRight, Wifi, Database, Clock, AlertTriangle, CheckCircle2,
@@ -46,9 +48,9 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
           unreachable feed are announced here, not only drawn on the bell. */}
       <LiveRegion
         message={[
-          alertsKnown ? `${anomalous.length} active ${anomalous.length === 1 ? "alert" : "alerts"}${anomalous[0] ? `; first listed: ${anomalous[0].status} ${anomalous[0].signalType} on ${anomalous[0].deviceId}, received ${new Date(anomalous[0].receivedAt).toLocaleTimeString()}` : ""}.` : "",
+          alertsKnown ? `${anomalous.length} active ${anomalous.length === 1 ? "alert" : "alerts"}${anomalous[0] ? `; first listed: ${anomalous[0].status} ${anomalous[0].signalType} on ${anomalous[0].deviceId}, received ${formatClockTime(anomalous[0].receivedAt)}` : ""}.` : "",
           // The status bar's catalog, latency and decision figures poll too.
-          metrics && !metricsError ? `Last hour: ${metrics.activeIntegrations}/${metrics.totalIntegrations} integrations active, ${formatCount(metrics.totalDecisions)} decisions, ${formatRate(metrics.allowRate)}% allow, ${formatLatency(metrics.avgLatencyMs)}ms average latency.` : "",
+          metrics && !metricsError ? `Last hour: ${metrics.activeIntegrations}/${metrics.totalIntegrations} integrations active, ${formatCount(metrics.totalDecisions)} decisions, ${formatPercentage(metrics.allowRate)} allow, ${formatLatency(metrics.avgLatencyMs)}ms average latency.` : "",
         ].filter(Boolean).join(" ")}
         alert={[
           feedUnreachable ? "Signal feed unreachable — alert state unknown." : "",
@@ -125,6 +127,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
                   <Link
                     key={path}
                     href={path}
+                    aria-current={active ? "page" : undefined}
                     className={`flex items-center gap-3 px-2 py-2 rounded text-sm transition-colors ${
                       active
                         ? "bg-primary/10 text-primary font-medium"
@@ -220,7 +223,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
         </div>
         {metrics && (
           <span className="text-xs font-mono text-muted-foreground/60">
-            {formatCount(metrics.totalDecisions)} decisions · {formatRate(metrics.allowRate)}% allow
+            {formatCount(metrics.totalDecisions)} decisions · {formatPercentage(metrics.allowRate)} allow
           </span>
         )}
       </div>
@@ -230,14 +233,11 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
 
 // LESSONS L71 (#490): every page renders inside this shell, so a metrics
 // response missing a figure must render the absent-value dash, not throw or
-// print "NaN". Counts go through formatCount; the rate and latency below are
-// shown only when they are finite numbers.
+// print "NaN". Counts go through formatCount and rates through formatPercentage;
+// the latency below is shown only when it is a finite number.
 const ABSENT = "\u2013";
 function finite(n: unknown): n is number {
   return typeof n === "number" && Number.isFinite(n);
-}
-function formatRate(rate: unknown): string {
-  return finite(rate) ? (rate * 100).toFixed(1) : ABSENT;
 }
 function formatLatency(ms: unknown): string {
   return finite(ms) ? String(Math.round(ms)) : ABSENT;

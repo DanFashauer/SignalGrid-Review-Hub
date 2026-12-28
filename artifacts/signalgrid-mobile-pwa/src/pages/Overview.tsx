@@ -18,7 +18,7 @@ export default function Overview() {
 
   const { data: metrics, isLoading: metricsLoading, isError: metricsUnreachable } = useGetDashboardMetrics();
   const { data: series } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
-  const { data: integrationsData } = useListIntegrations();
+  const { data: integrationsData, isError: integrationsUnreachable } = useListIntegrations();
 
   return (
     <div className="h-full w-full flex flex-col scroll-area p-4 space-y-6 pt-safe">
@@ -36,7 +36,9 @@ export default function Overview() {
         <>
           {metricsUnreachable && (
             <p className="text-xs font-mono text-status-restrict">
-              Metrics unreachable — the figures below are absent, not zero.
+              {metrics
+                ? "Metrics could not be refreshed — the figures below are from the last successful read."
+                : "Metrics unreachable — the figures below are absent, not zero."}
             </p>
           )}
           <div className="grid grid-cols-2 gap-4">
@@ -88,6 +90,14 @@ export default function Overview() {
         </div>
       )}
 
+      {integrationsUnreachable && (
+        <p className="text-xs font-mono text-status-restrict">
+          {integrationsData
+            ? "Integrations could not be refreshed — the health shown below is from the last successful read."
+            : "Integrations unreachable — their health is unknown."}
+        </p>
+      )}
+
       {integrationsData && (
         <div className="space-y-2">
           <h2 className="text-sm font-medium text-muted-foreground">Integration Health (fixture)</h2>
@@ -101,6 +111,7 @@ export default function Overview() {
                 <div>
                   <div className="text-sm font-medium truncate">{int.vendor}</div>
                   <div className="text-xs text-muted-foreground truncate">{int.product}</div>
+                  <div className="text-xs font-medium capitalize text-muted-foreground">{int.status.replace("-", " ")}</div>
                 </div>
               </div>
             ))}

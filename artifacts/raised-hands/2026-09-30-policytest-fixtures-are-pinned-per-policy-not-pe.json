@@ -7,6 +7,9 @@
   "need": "Owner decision: (a) should PolicyTest bind to a policy VERSION (a schema change), and (b) is re-activating a superseded version (rollback) allowed? Row 91 is buildable once both are answered",
   "whoCanUnblock": "owner",
   "domain": "decision-core",
-  "status": "open",
-  "routedTo": null
+  "status": "resolved",
+  "routedTo": null,
+  "resolvedAt": "2026-12-27T16:57:11.976Z",
+  "resolvedBy": "mac",
+  "resolution": "Decided in DR-067 rulings 2 and 3: a PolicyTest binds to a policy version; a superseded version may be re-activated as an explicit, audited rollback. The build is ticket 54; not built yet."
 }

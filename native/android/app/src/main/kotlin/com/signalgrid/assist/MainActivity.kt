@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -41,7 +39,7 @@ class MainActivity : ComponentActivity() {
             // fixed light scheme over a dark window is the defect the iOS lane
             // already paid for once.
             val dark = isSystemInDarkTheme()
-            MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+            MaterialTheme(colorScheme = if (dark) BrandDarkColors else BrandLightColors) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     // A fixture decision until the transport lands. Labelled as such
                     // rather than dressed up as a live result — a demo that cannot be

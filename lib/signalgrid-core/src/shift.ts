@@ -1,5 +1,5 @@
 import type { MemoryStore } from "./store";
-import { classifyFreshness, deterministicId } from "./util";
+import { classifyFreshness, deterministicId, parseObservedInstant } from "./util";
 import type { Clock } from "./util";
 import {
   CoreError,
@@ -26,8 +26,9 @@ export interface ShiftContextRecord {
   deviceRef: string;
   /** "confirmed" (scheduled now + on the clock + site coherent) or "misfit" (an
    *  affirmative labor mismatch). The `unverified` default is expressed by the
-   *  ABSENCE of a record, never by a record that asserts it. */
-  state: Exclude<ShiftContextState, "unverified">;
+   *  ABSENCE of a record, never by a record that asserts it. `not_applicable` is a
+   *  tenant declaration (`declareNoLaborSource`), never something a labor source reports. */
+  state: Extract<ShiftContextState, "confirmed" | "misfit">;
   observedAt: string;
   sourceReference: string;
 }
@@ -65,34 +66,49 @@ export function runShiftSync(
       recordsSkipped += 1;
       continue;
     }
-    const freshness = classifyFreshness(
-      record.observedAt,
-      startedAt,
-      SHIFT_FRESH_WINDOW_HOURS,
-      SHIFT_STALE_WINDOW_HOURS,
-    );
+    // connector.id is in the key; see the note in connector.ts buildSignal.
+    const id = deterministicId("sig", connector.tenantId, connector.id, "device", device.id, "shift_context");
+    const held = store.listSignalsForSubject(connector.tenantId, "device", device.id).find((s) => s.id === id);
+    // THE RULE for one source and one device: the held reading carries the time of the newest thing
+    // heard, readable or not, and that time never goes back. So a confirmation counts only when it is
+    // newer than everything else this source said about the device, in whatever order it arrived.
+    const ageOf = (iso: string) => classifyFreshness(iso, startedAt, SHIFT_FRESH_WINDOW_HOURS, SHIFT_STALE_WINDOW_HOURS);
+    // A record's own time, when it is legible and not in this sync's future.
+    const at = ["unknown", "missing"].includes(ageOf(record.observedAt)) ? Number.NaN : parseObservedInstant(record.observedAt);
+    // Read as it stands: after the clock steps back it is still the newest thing heard.
+    const heldAt = held ? parseObservedInstant(held.observedAt) : Number.NaN;
+    // A labor source may report only `confirmed` or `misfit`. Anything else (a forged `not_applicable`,
+    // an `unverified`, a garbled value), and a confirmation without a usable time, cannot be read.
+    const unreadable = record.state !== "misfit" && (record.state !== "confirmed" || Number.isNaN(at));
+    // Older than what is held, or a confirmation at the instant of something stricter: refused.
+    if (at < heldAt || (at === heldAt && record.state === "confirmed" && held?.value !== "confirmed")) {
+      recordsSkipped += 1;
+      continue;
+    }
+    // Without a usable time of its own, a record counts from this sync, or from what is held if that is later.
+    const observedAt = !Number.isNaN(at) ? record.observedAt : held && heldAt > parseObservedInstant(startedAt) ? held.observedAt : startedAt;
+    if (unreadable) {
+      // Not applied as a reading, so the run is partial; but it was heard. It takes back a confirmation
+      // and is remembered when nothing was held. A misfit stands: noise never clears a mismatch.
+      recordsSkipped += 1;
+    } else {
+      signalsNormalized += 1;
+    }
+    const value: ShiftContextState = !unreadable ? record.state : held?.value === "misfit" ? "misfit" : "unverified";
+    const freshness = ageOf(observedAt);
     const signal: NormalizedSignal = {
-      // connector.id is in the key; see the note in connector.ts buildSignal.
-      id: deterministicId(
-        "sig",
-        connector.tenantId,
-        connector.id,
-        "device",
-        device.id,
-        "shift_context",
-      ),
+      id,
       tenantId: connector.tenantId,
       connectorId: connector.id,
       subjectType: "device",
       subjectId: device.id,
       category: "shift_context",
-      value: record.state,
-      observedAt: record.observedAt,
+      value,
+      observedAt,
       freshness,
-      sourceReference: record.sourceReference,
+      sourceReference: unreadable && held && value === "misfit" ? held.sourceReference : record.sourceReference,
     };
     store.putSignal(signal);
-    signalsNormalized += 1;
   }
 
   const completedAt = clock.now().toISOString();
@@ -105,9 +121,46 @@ export function runShiftSync(
     status: recordsSkipped === 0 ? "success" : "partial",
     recordsProcessed: records.length - recordsSkipped,
     signalsNormalized,
-    note: `WFM shift-context fixture sync: synthetic labor summaries only, read-only, no punch, schedule, or pay touched.${recordsSkipped === 0 ? "" : ` ${recordsSkipped} of ${records.length} record(s) named a device this tenant does not hold and were skipped.`}`,
+    note: `WFM shift-context fixture sync: synthetic labor summaries only, read-only, no punch, schedule, or pay touched.${recordsSkipped === 0 ? "" : ` ${recordsSkipped} of ${records.length} record(s) were not applied: an unknown device, a record that could not be read, or one older than the reading already held.`}`,
   };
   store.putSyncRun(run);
   store.putConnector({ ...connector, status: recordsSkipped === 0 ? "healthy" : "degraded", lastSyncAt: completedAt });
   return run;
+}
+
+/**
+ * A tenant's EXPLICIT declaration that it has no labor source (row 17c): one
+ * `shift_context = not_applicable` signal per device, stamped fresh at the injected
+ * clock and sourced `declaration:`, so the audit trail says it is configuration and not
+ * a reading. This is the only way a deployment without a WFM connector keeps the old
+ * day-one-quiet outcome. Silence is NOT a declaration: a tenant that says nothing either
+ * way reads `unverified` and steps up.
+ */
+export function declareNoLaborSource(
+  store: MemoryStore,
+  clock: Clock,
+  tenantId: string,
+  deviceRefs: readonly string[],
+): void {
+  // Its own source id, NOT a posture connector's: a posture refresh retracts every signal its
+  // connector no longer reports (DR-059), and a declaration is configuration, not a posture fact.
+  const connectorId = `declaration:${tenantId}:shift-context-source`;
+  const observedAt = clock.now().toISOString();
+  for (const deviceRef of deviceRefs) {
+    const device = store.findDeviceByRef(tenantId, deviceRef);
+    if (!device) continue;
+    const signal: NormalizedSignal = {
+      id: deterministicId("sig", tenantId, connectorId, "device", device.id, "shift_context", "declared-none"),
+      tenantId,
+      connectorId,
+      subjectType: "device",
+      subjectId: device.id,
+      category: "shift_context",
+      value: "not_applicable",
+      observedAt,
+      freshness: "fresh",
+      sourceReference: "declaration:shiftContextSource=none",
+    };
+    store.putSignal(signal);
+  }
 }

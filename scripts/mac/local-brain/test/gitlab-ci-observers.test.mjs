@@ -281,9 +281,11 @@ for (const kind of ['liveness','streaks']) test(kind+' missing CI credential is 
   const f=fixture();const r=await run(f,kind,{env:{...env,GITLAB_READ_TOKEN:'',GITHUB_TOKEN:'legacy',CI_JOB_TOKEN:'job'}});
   assert.equal(r.code,1);assert.match(r.output,/GITLAB_READ_TOKEN/);assert.equal(f.calls.length,0);
 });
-test('outside CI an absent streak token is explicitly skipped; liveness is explicitly unread',async()=>{
+test('outside CI an absent token is explicitly skipped by both observers; a malformed one is explicitly unread',async()=>{
   const f=fixture();assert.match((await run(f,'streaks',{env:{}})).output,/^SKIPPED/);
-  assert.match((await run(f,'liveness',{env:{}})).output,/^REPORTED — could not read/);assert.equal(f.calls.length,0);
+  assert.match((await run(f,'liveness',{env:{}})).output,/^SKIPPED/);
+  for (const kind of ['streaks','liveness']) assert.match((await run(f,kind,{env:{GITLAB_READ_TOKEN:'has a space'}})).output,/^REPORTED — could not read/);
+  assert.equal(f.calls.length,0);
 });
 test('GitLab MR clock/read findings report; streak API errors remain fatal in CI',async()=>{
   const f=fixture();f.routes.get('/projects/'+encodeURIComponent(PROJECT_PATH)).status=403;

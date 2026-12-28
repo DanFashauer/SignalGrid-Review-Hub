@@ -1,5 +1,6 @@
 """python3 test_review_tick.py — the review tick's no-model gates and verdict parsing."""
-import sys, unittest
+import sqlite3, sys, unittest
+from unittest import mock
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_tick as rt
@@ -80,6 +81,10 @@ class ModelCall(unittest.TestCase):
 
 
 class Promote(unittest.TestCase):
+    def setUp(self):  # a failed build records into the capability ledger; no test may write or learn from it
+        self.addCleanup(setattr, rt, 'ledger_add', rt.ledger_add)
+        rt.ledger_add = lambda area, outcome: None
+
     def fake(self, ready, nxt):
         calls = []
         def call(method, path, data=None):
@@ -112,8 +117,38 @@ class Promote(unittest.TestCase):
         finally:
             rt.failed_build = real
         puts = [c for c in calls if c[0] == 'PUT']
-        self.assertEqual(puts[0], ('PUT', '/issues/136', {'add_labels': 'brain:failed,cloud:build', 'remove_labels': 'brain:ready'}))
+        self.assertEqual(puts[0], ('PUT', '/issues/136', {'add_labels': 'brain:failed,brain:offload', 'remove_labels': 'brain:ready'}))
         self.assertEqual(puts[-1], ('PUT', '/issues/7', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'}))
+
+    def failed(self, ready, nxt):
+        call, calls = self.fake(ready, nxt)
+        real = rt.failed_build
+        rt.failed_build = lambda t: ('b14830a7ea8047e0', 'x') if t == 'old' else None
+        try:
+            rt.promote_next(call)
+        finally:
+            rt.failed_build = real
+        return [c for c in calls if c[0] == 'PUT']
+
+    def test_failed_apple_build_goes_to_local_codex_not_the_cloud(self):
+        puts = self.failed([{'iid': 136, 'title': 'old', 'description': 'edit `native/ios/App.swift`'}], [])
+        self.assertEqual(puts[0][2], {'add_labels': 'brain:failed,lane:local-codex', 'remove_labels': 'brain:ready'})
+
+    def weak(self, description):
+        real = rt.brain_weak_at
+        rt.brain_weak_at = lambda area: True
+        try:
+            return self.failed([], [{'iid': 7, 'description': description}])
+        finally:
+            rt.brain_weak_at = real
+
+    def test_weak_area_is_offloaded(self):
+        self.assertEqual(self.weak('edit `lib/x.ts`'),
+                         [('PUT', '/issues/7', {'add_labels': 'brain:offload', 'remove_labels': 'brain:next'})])
+
+    def test_weak_area_apple_work_is_promoted_not_rerouted(self):
+        self.assertEqual(self.weak('edit `native/macos/a.swift`'),
+                         [('PUT', '/issues/7', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'})])
 
     def test_live_ready_issue_still_blocks(self):
         call, calls = self.fake([{'iid': 141, 'title': 'new'}], [{'iid': 7}])
@@ -191,6 +226,26 @@ class Untriaged(unittest.TestCase):
                             self.iss(165, '2026-12-07T14:00:00Z', ['triage:held'])], now)
         self.assertEqual([o['iid'] for o in out], ['160'])
 
+    def test_offloaded_issue_is_already_triaged(self):
+        import datetime
+        now = datetime.datetime(2026, 12, 7, 16, tzinfo=datetime.timezone.utc).timestamp()
+        self.assertEqual(rt.untriaged([self.iss(166, '2026-12-07T14:00:00Z', ['brain:offload'])], now), [])
+
+    def test_lane_routed_issues_are_already_triaged(self):
+        import datetime
+        now = datetime.datetime(2026, 12, 7, 16, tzinfo=datetime.timezone.utc).timestamp()
+        for lane in ('lane:local-codex', 'lane:local-claude', 'lane:mac', 'lane:second', 'lane:future-worker'):
+            with self.subTest(lane=lane):
+                issue = self.iss(166, '2026-12-07T14:00:00Z', [lane])
+                self.assertEqual(rt.untriaged([issue], now), [])
+
+    def test_unrelated_labels_do_not_hide_untriaged_issues(self):
+        import datetime
+        now = datetime.datetime(2026, 12, 7, 16, tzinfo=datetime.timezone.utc).timestamp()
+        issues = [self.iss(167, '2026-12-07T14:00:00Z', ['dept:engineering', 'P2', 'lane-local-codex']),
+                  self.iss(168, '2026-12-07T14:00:00Z', ['dept:engineering', 'lane:local-codex'])]
+        self.assertEqual([o['iid'] for o in rt.untriaged(issues, now)], ['167'])
+
 
 class MergedCover(unittest.TestCase):
     ISS = {'created_at': '2026-12-07T10:00:00Z', 'description': '## Declared paths\n\n- `a/b.test.ts`\n'}
@@ -219,6 +274,29 @@ class Capability(unittest.TestCase):
         self.assertTrue(rt.brain_weak_at('native/ios', {'native/ios': {'failed': 2, 'landed': 0}}))
         self.assertFalse(rt.brain_weak_at('native/ios', {'native/ios': {'failed': 3, 'landed': 1}}))
         self.assertFalse(rt.brain_weak_at('x', {}))
+
+
+class BrainDb(unittest.TestCase):
+    def test_reads_the_wal_and_refuses_writes(self):
+        d = tempfile.mkdtemp()
+        w = sqlite3.connect(d + '/a.sqlite3')
+        self.addCleanup(w.close)  # stays open: closing would checkpoint the WAL and hide the bug
+        w.execute('pragma journal_mode=wal'); w.execute('pragma wal_autocheckpoint=0')
+        w.execute('create table autonomy_jobs (id, kind, title, status, error, created_at)'); w.commit()
+        w.execute('pragma wal_checkpoint(truncate)')
+        w.execute("insert into autonomy_jobs values ('j1','build','T','failed','boom',2)"); w.commit()
+        self.assertGreater(pathlib.Path(d, 'a.sqlite3-wal').stat().st_size, 0)
+        with mock.patch.object(rt, 'DB', f'file:{d}/a.sqlite3?' + rt.DB.split('?', 1)[1]):
+            self.assertEqual(rt.failed_build('T'), ('j1', 'boom'))
+            self.assertEqual(rt.failed_since(1), ('j1', 'boom'))
+            with self.assertRaises(sqlite3.OperationalError):
+                rt.brain_db().execute('delete from autonomy_jobs')
+
+    def test_missing_db_reads_none_and_is_not_created(self):
+        d = tempfile.mkdtemp()
+        with mock.patch.object(rt, 'DB', f'file:{d}/a.sqlite3?' + rt.DB.split('?', 1)[1]):
+            self.assertIsNone(rt.failed_build('T'))
+        self.assertFalse(pathlib.Path(d, 'a.sqlite3').exists())
 
 
 if __name__ == '__main__':

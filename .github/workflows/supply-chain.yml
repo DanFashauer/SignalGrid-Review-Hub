@@ -55,14 +55,47 @@ jobs:
       contents: read
     outputs:
       drifted: ${{ steps.verify.outputs.drifted }}
+      source_repository: ${{ steps.source.outputs.repository }}
+      source_sha: ${{ steps.source.outputs.sha }}
+      artifact_id: ${{ steps.sbom-upload.outputs.artifact-id }}
+      sbom_sha256: ${{ steps.sbom-digest.outputs.sha256 }}
     steps:
+      - name: Resolve the immutable source
+        id: source
+        env:
+          PR_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            repository="$PR_REPOSITORY"
+            sha="$PR_SHA"
+          else
+            repository="$GITHUB_REPOSITORY"
+            sha="$GITHUB_SHA"
+          fi
+          if [[ ! "$repository" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ || ! "$sha" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "::error::The SBOM source repository or commit is missing or invalid."
+            exit 1
+          fi
+          printf 'repository=%s\nsha=%s\n' "$repository" "$sha" >> "$GITHUB_OUTPUT"
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # On a pull_request event, checkout defaults to a MERGE commit in detached
-          # HEAD. Check out the PR's actual head branch so the SBOM is generated from
-          # what the branch really contains — and so `sbom-sync` commits that same file.
-          ref: ${{ github.event.pull_request.head.ref || github.ref }}
+          repository: ${{ steps.source.outputs.repository }}
+          ref: ${{ steps.source.outputs.sha }}
+          persist-credentials: false
+      - name: Verify the checked-out source
+        env:
+          SBOM_REPOSITORY: ${{ steps.source.outputs.repository }}
+          SBOM_SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git remote get-url origin)" != "${GITHUB_SERVER_URL}/${SBOM_REPOSITORY}" ||
+                "$(git rev-parse HEAD)" != "$SBOM_SOURCE_SHA" ]]; then
+            echo "::error::The checkout does not match the SBOM source."
+            exit 1
+          fi
       - name: Setup pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
         with:
@@ -82,13 +115,28 @@ jobs:
       - name: Licence policy (every component's licence resolves to a declared class)
         run: node scripts/check-licence-policy.mjs
 
+      - name: Record the generated SBOM digest
+        id: sbom-digest
+        env:
+          SBOM_SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          sbom=artifacts/sbom/cyclonedx.json
+          if [[ "$(git rev-parse HEAD)" != "$SBOM_SOURCE_SHA" || ! -f "$sbom" || -L "$sbom" ]]; then
+            echo "::error::The generated SBOM is missing, indirect, or from a different checkout."
+            exit 1
+          fi
+          read -r digest _ < <(shasum -a 256 "$sbom")
+          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
       # Uploaded BEFORE verification so the artifact exists even when the SBOM has
       # drifted: `sbom-sync` consumes exactly this file rather than regenerating it,
       # which is what keeps dependency installation out of the write-scoped job.
       - name: Upload SBOM
+        id: sbom-upload
         uses: actions/upload-artifact@v7
         with:
-          name: cyclonedx-sbom
+          name: cyclonedx-sbom-${{ steps.source.outputs.sha }}-${{ github.run_attempt }}
           path: artifacts/sbom/cyclonedx.json
           if-no-files-found: error
 
@@ -114,7 +162,7 @@ jobs:
           # regenerate-and-compare steps in review-hub-ci.yml guard this with
           # ls-files; this one did not.
           git ls-files --error-unmatch artifacts/sbom/cyclonedx.json > /dev/null || (echo "::error::artifacts/sbom/cyclonedx.json is not tracked — a generated SBOM must be committed." && exit 1)
-          if git diff --quiet -- artifacts/sbom/cyclonedx.json; then
+          if git diff --quiet HEAD -- artifacts/sbom/cyclonedx.json; then
             echo "drifted=false" >> "$GITHUB_OUTPUT"
             echo "SBOM is in sync with the lockfile."
             exit 0
@@ -241,19 +289,49 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+      SOURCE_REPOSITORY: ${{ needs.sbom.outputs.source_repository }}
+      SOURCE_SHA: ${{ needs.sbom.outputs.source_sha }}
+      ARTIFACT_ID: ${{ needs.sbom.outputs.artifact_id }}
+      SBOM_SHA256: ${{ needs.sbom.outputs.sbom_sha256 }}
     steps:
-      - name: Checkout the PR branch
+      - name: Verify the artifact source
+        run: |
+          set -euo pipefail
+          if [[ "$SOURCE_REPOSITORY" != "$GITHUB_REPOSITORY" ||
+                ! "$EXPECTED_HEAD" =~ ^[a-f0-9]{40}$ || "$SOURCE_SHA" != "$EXPECTED_HEAD" ||
+                ! "$ARTIFACT_ID" =~ ^[0-9]+$ || ! "$SBOM_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::The producer artifact is not bound to this PR's exact source."
+            exit 1
+          fi
+      - name: Checkout the exact PR head
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.ref }}
+          repository: ${{ github.repository }}
+          ref: ${{ github.event.pull_request.head.sha }}
       - name: Download the SBOM the read-only job generated
         uses: actions/download-artifact@v8
         with:
-          name: cyclonedx-sbom
-          path: artifacts/sbom
+          artifact-ids: ${{ needs.sbom.outputs.artifact_id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/cyclonedx-sbom
       - name: Commit the refreshed SBOM
         run: |
+          set -euo pipefail
+          artifact="$RUNNER_TEMP/cyclonedx-sbom/cyclonedx.json"
+          sbom=artifacts/sbom/cyclonedx.json
+          if [[ "$(git rev-parse HEAD)" != "$SOURCE_SHA" || ! -f "$artifact" || -L "$artifact" ]] ||
+             ! printf '%s  %s\n' "$SBOM_SHA256" "$artifact" | shasum -a 256 --check --status; then
+            echo "::error::The checked-out head or downloaded SBOM does not match the verified artifact."
+            exit 1
+          fi
           git ls-files --error-unmatch artifacts/sbom/cyclonedx.json > /dev/null || (echo "::error::artifacts/sbom/cyclonedx.json is not tracked — nothing to refresh against." && exit 1)
+          if [[ ! -f "$sbom" || -L "$sbom" ]]; then
+            echo "::error::The tracked SBOM must be a regular file."
+            exit 1
+          fi
+          cp -- "$artifact" "$sbom"
           if git diff --quiet -- artifacts/sbom/cyclonedx.json; then
             echo "SBOM already in sync - nothing to commit."
             exit 0
@@ -262,15 +340,28 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add artifacts/sbom/cyclonedx.json
           git commit -m "deps: regenerate CycloneDX SBOM for the updated lockfile"
+          export SBOM_TARGET="refs/heads/$GITHUB_HEAD_REF"
+          git check-ref-format "$SBOM_TARGET"
+          # Require the exact old ref advertised for this push. Git also verifies
+          # that old ref on the receiver, including changes after advertisement.
+          hooks="$(mktemp -d "$RUNNER_TEMP/sbom-push.XXXXXX")"
+          trap 'rm -rf "$hooks"' EXIT
+          cat > "$hooks/pre-push" <<'EOF'
+          #!/usr/bin/env bash
+          set -eu
+          if ! read -r _ _ remote_ref remote_sha ||
+             [[ "$remote_ref" != "$SBOM_TARGET" || "$remote_sha" != "$SOURCE_SHA" ]]; then
+            echo "::error::The Dependabot branch changed after SBOM generation." >&2
+            exit 1
+          fi
+          EOF
+          chmod +x "$hooks/pre-push"
           # A Dependabot-triggered run gets a READ-ONLY GITHUB_TOKEN by default; the
           # job-scoped `contents: write` above is what elevates it. A repository
           # RULESET protecting dependabot/* refs also blocks this push (GH013)
           # regardless of token scope - see docs/OWNER_ACTIONS.md item 2.
-          if ! git push origin "HEAD:${GITHUB_HEAD_REF}"; then
+          if ! git -c "core.hooksPath=$hooks" push origin "HEAD:$SBOM_TARGET"; then
             echo "::error::Could not push the refreshed SBOM to ${GITHUB_HEAD_REF}."
-            echo "::error::Either the token is read-only for this run (Settings ->"
-            echo "::error::Actions -> Workflow permissions), or a ruleset protects"
-            echo "::error::dependabot/** refs from the github-actions app."
             exit 1
           fi
           echo "Committed a refreshed SBOM to ${GITHUB_HEAD_REF}."

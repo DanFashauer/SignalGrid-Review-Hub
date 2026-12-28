@@ -1494,6 +1494,9 @@ jobs:
         run: pnpm run proof:evidence-observedat-tz
       - name: Device-management-health / config-drift proof
         run: pnpm run proof:device-management-health
+
+      - name: Demo-live (signal to decision to cascade to restore, served live) proof
+        run: pnpm run proof:demo-live
       - name: Lane delivery (protected PR topics and one-attempt readback)
         run: node scripts/check-lane-delivery.mjs
       - name: Lane original push (raw terminal and strict refusal unit)

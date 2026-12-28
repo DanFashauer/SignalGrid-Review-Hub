@@ -36,6 +36,7 @@ struct TrustLabView: View {
                     PublicSafetyBanner()
                     scenarioPicker
                     evaluateCard
+                    if let message = model.errorMessage { Text("The last request failed: \(message) Any result below may be from an earlier run.").font(.caption).foregroundStyle(Color.sgStepUp) }
                     if let result = model.lastEvaluation {
                         resultCard(result)
                     }
@@ -59,6 +60,11 @@ struct TrustLabView: View {
             }
             .pickerStyle(.menu)
             .tint(Color.sgAccent)
+            .disabled(model.isEvaluating)
+            .onChange(of: selectedScenarioID) { _, _ in
+                model.lastEvaluation = nil
+                model.lastAppEvaluation = nil
+            }
 
             SGCard {
                 VStack(alignment: .leading, spacing: 10) {
@@ -163,6 +169,10 @@ struct TrustLabView: View {
                 }
                 .pickerStyle(.menu)
                 .tint(Color.sgAccent)
+                .disabled(model.isEvaluating)
+                .onChange(of: selectedIntegrationID) { _, _ in
+                    model.lastAppEvaluation = nil
+                }
 
                 Button {
                     Task { await model.evaluateApp(integration: integration, scenario: scenario) }
@@ -242,7 +252,7 @@ struct TrustLabView: View {
                         Label("Start session", systemImage: "play.circle")
                     }
                     .buttonStyle(.bordered)
-                    .tint(Color.sgAccent)
+                    .tint(Color.sgAccent).disabled(model.isEvaluating)
                 }
             }
         }
@@ -322,7 +332,9 @@ struct FlowLayout: Layout {
 
 extension ISODate {
     static func short(_ raw: String) -> String {
-        guard let date = ISO8601DateFormatter().date(from: raw) else { return raw }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = parser.date(from: raw) ?? ISO8601DateFormatter().date(from: raw) else { return raw }
         return date.formatted(date: .abbreviated, time: .shortened)
     }
 }

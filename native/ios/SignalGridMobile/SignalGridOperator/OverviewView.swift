@@ -33,7 +33,7 @@ struct OverviewView: View {
 
                     if model.isLoading && model.metrics == nil {
                         LoadingStateView(label: "Loading trust telemetry")
-                    } else {
+                    } else if model.errorMessage == nil || model.lastRefresh != nil {
                         metricsSection
                         outcomeSection
                         recentDecisionsSection
@@ -153,6 +153,11 @@ struct OverviewView: View {
             SectionHeading(title: "Connector health", subtitle: "Fixture-only systems of record")
             SGCard {
                 VStack(spacing: 12) {
+                    if model.connectors.isEmpty {
+                        Text("No connector status to show.")
+                            .font(.caption)
+                            .foregroundStyle(Color.sgMuted)
+                    }
                     ForEach(model.connectors) { connector in
                         HStack(spacing: 12) {
                             Circle()

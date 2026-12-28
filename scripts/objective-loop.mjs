@@ -66,6 +66,7 @@
 // not a model (no LLM is called; a model may propose by editing the prose the ranker reads), not
 // a second Mac routine (it is a step inside the pulse that already fires), not a merger (its output
 // rides the tick PR; DR-037 decides), and not the decision core (lib/*, /v1, native ports untouched).
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { deliveryRecordDirectory, retryHead, setAsideRefusedAttempt } from "./lib/lane-attempt-store.mjs";
@@ -74,7 +75,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { auditBacklogOwnership, parseRows, rosterIds, statusText } from "./check-backlog-ownership.mjs";
-import { SIM_OPERATIONS } from "./lib/sim-operations.mjs";
+import { SIM_OPERATIONS, isExecutedSimResult } from "./lib/sim-operations.mjs";
 import { SOFT_LIMIT_H } from "./lib/raised-hand-kinds.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import { scratchGitOk, scratchGitEnv } from "./lib/scratch-git.mjs";
@@ -90,6 +91,7 @@ const ROSTER_REL = "docs/agent/org-roster.json";
 const RECORDS_REL = "docs/DECISION_RECORDS.md";
 const ROUTINES_REL = "docs/agent/scheduled-routines.json";
 const REQ_DIR_REL = "artifacts/sim-requests";
+const REQUEST_MAINLINE_REF = "refs/remotes/origin/SignalGrid_Alpha";
 const RES_DIR_REL = "artifacts/sim-results";
 const EVIDENCE_REL = "artifacts/live-evidence/mac-run.json";
 /** The tick's liveness record, submitted through a protected mail PR on a changed
@@ -123,6 +125,10 @@ export const TASK_TABLE = Object.freeze({
 });
 export const TOP_N = 3;
 export const STALLED_TOP_DAYS = 7;
+/** An operation whose newest result PASSED is asked for again only after this many hours, even when a merge has made its
+ *  evidence stale since. The evidence run takes about 52 minutes on the one machine that can do it, and every merge to a web
+ *  app stales it (2026-12-22). The criterion stays unmet meanwhile: old evidence is never read as current. */
+export const RERUN_GAP_H = 24;
 /** An OPEN plan row is ranked only while its latest `re-measured YYYY-MM-DD` stamp is at most this
  *  old. Six of the six rows the loop ranked on 2026-09-25 turned out to be finished work still
  *  reading open (BUILD_BACKLOG, "Stamp every open Global-backlog row"): a row nobody has measured
@@ -290,14 +296,33 @@ export function parseQueueRow(row, roleIds) {
   return { id: row.id, title, roles: positioned };
 }
 
+/** The newest result per operation: { completedAt, passed }. A pass whose instant does not parse is ignored, so it can
+ *  never hold a request back; a failure whose instant does not parse may be the latest, so it counts as that. Runs of one result are in execution order, so the last run of an operation counts. Pure. */
+export function newestResults(results = []) {
+  const newest = new Map(), undatedFailure = new Set();
+  for (const res of results) {
+    if (!res || res.__bad) continue;
+    if (!isIso(res.completedAt)) {
+      for (const run of Array.isArray(res.runs) ? res.runs : []) if (typeof run?.operation === "string" && run.status !== "passed") undatedFailure.add(run.operation);
+      continue;
+    }
+    for (const run of Array.isArray(res.runs) ? res.runs : []) {
+      const seen = newest.get(run?.operation);
+      if (typeof run?.operation === "string" && (!seen || Date.parse(res.completedAt) >= Date.parse(seen.completedAt))) newest.set(run.operation, { completedAt: res.completedAt, passed: run.status === "passed" });
+    }
+  }
+  for (const operation of undatedFailure) newest.set(operation, { completedAt: null, passed: false });
+  return newest;
+}
+
 /**
  * rank({rows, openIds, roster, roleIds, evaluation, priorState, envKeys, nowIso})
- *   → { tasks[], needsExecutor[], unmeasured[], awaiting[], escalations[], queue[] }
+ *   → { tasks[], needsExecutor[], unmeasured[], awaiting[], escalations[], queue[], deferred[] }
  * Pure. Document order IS the ranking (the human-committed "Blocking items first" order); this
  * function resolves executors and closes the code edge, it never re-judges priority.
  */
-export function rank({ rows = [], openIds = [], roster = {}, roleIds = [], evaluation, priorState = null, envKeys = new Set(), nowIso, simOps = SIM_OPERATIONS, table = TASK_TABLE, objective = null }) {
-  const tasks = [], needsExecutor = [], unmeasured = [], awaiting = [], escalations = [], queue = [];
+export function rank({ rows = [], openIds = [], roster = {}, roleIds = [], evaluation, priorState = null, envKeys = new Set(), nowIso, newest = new Map(), simOps = SIM_OPERATIONS, table = TASK_TABLE, objective = null }) {
+  const tasks = [], needsExecutor = [], unmeasured = [], awaiting = [], escalations = [], queue = [], deferred = [];
   const priorSince = new Map((priorState?.escalations ?? []).map((e) => [e.id, e.since]));
   const priorFirst = new Map((priorState?.tasks ?? []).map((t) => [t.rowId, t.firstRankedAt]));
   const esc = (id, clears, asks) => escalations.push({ id, clears, asks, since: isIso(priorSince.get(id)) ? priorSince.get(id) : nowIso });
@@ -357,9 +382,14 @@ export function rank({ rows = [], openIds = [], roster = {}, roleIds = [], evalu
     if (op.needs !== undefined && !Array.isArray(op.needsEnv)) { esc(`${c.id}-op-needs-unstructured`, "mac", `sim-operation "${entry.op}" declares a prose \`needs\` with no structured \`needsEnv\` — the loop cannot tell whether the tick can run it, so it does not queue it (fail-closed)`); continue; }
     const missing = (op.needsEnv ?? []).filter((k) => !envKeys.has(k));
     if (missing.length > 0) { esc(`${c.id}-op-unrunnable`, "mac", `sim-operation "${entry.op}" needs ${missing.join(", ")} in the tick's environment and the tick does not carry it — export it in scripts/mac/lane-tick.sh (guarded on the sibling checkout existing); not queued, because a request nobody can service sits PENDING forever`); continue; }
+    const last = newest.get(entry.op), sinceH = last?.passed ? hoursBetween(last.completedAt, nowIso) : Infinity;
+    if (sinceH >= 0 && sinceH < RERUN_GAP_H) {
+      deferred.push({ criterionId: c.id, op: entry.op, lastPassedAt: last.completedAt, nextRequestAt: new Date(Date.parse(last.completedAt) + RERUN_GAP_H * 3.6e6).toISOString() });
+      continue;
+    }
     if (queue.length === 0) queue.push({ criterionId: c.id, op: entry.op, clears: entry.clears, id: `${REQUEST_PREFIX}${c.id}-${String(nowIso).slice(0, 10)}` });
   }
-  return { tasks, needsExecutor, unmeasured, awaiting, escalations, queue };
+  return { tasks, needsExecutor, unmeasured, awaiting, escalations, queue, deferred };
 }
 
 /** The decision, and nothing else — what the content address covers. Pure. */
@@ -374,6 +404,7 @@ export function decisionAddress(state) {
     ...(Array.isArray(state.awaiting) && state.awaiting.length > 0 ? { awaiting: state.awaiting.map((a) => a.rowId) } : {}),
     escalations: (state.escalations ?? []).map((e) => ({ id: e.id, clears: e.clears })),
     queue: (state.queue ?? []).map((q) => q.id),
+    ...(Array.isArray(state.deferred) && state.deferred.length > 0 ? { deferred: state.deferred.map((d) => [d.criterionId, d.lastPassedAt]) } : {}),
   }));
 }
 
@@ -381,11 +412,11 @@ export function decisionAddress(state) {
 export function finalize(evaluation, ranked) {
   let verdict = evaluation.verdict;
   const reasons = [];
-  if (verdict !== "goal_met" && ranked.tasks.length === 0 && ranked.needsExecutor.length === 0 && (ranked.unmeasured?.length ?? 0) === 0 && (ranked.awaiting?.length ?? 0) === 0 && evaluation.probeErrors.length === 0) {
+  if (verdict !== "goal_met" && ranked.tasks.length === 0 && ranked.needsExecutor.length === 0 && (ranked.unmeasured?.length ?? 0) === 0 && (ranked.awaiting?.length ?? 0) === 0 && (ranked.deferred?.length ?? 0) === 0 && evaluation.probeErrors.length === 0) {
     reasons.push("no task, no unresolvable row, no unmeasured row, no awaiting row and no probe error — an evaluator that produced no work and no reason is broken, whatever the plan said");
     verdict = "broken";
   }
-  if ((verdict === "escalate" || verdict === "broken") && ranked.escalations.length === 0 && evaluation.probeErrors.length === 0 && reasons.length === 0) {
+  if ((verdict === "escalate" || verdict === "broken") && ranked.escalations.length === 0 && (ranked.deferred?.length ?? 0) === 0 && evaluation.probeErrors.length === 0 && reasons.length === 0) {
     reasons.push("escalate with nothing to escalate — a stall must name what it is stalled on (DR-054)");
     verdict = "broken";
   }
@@ -403,14 +434,15 @@ export function finalize(evaluation, ranked) {
  * two-hour keepalive, subject to its protected PR landing. Its result string carries the loop's
  * verdict since DR-056. A state is
  * current only when that witness is within the state's bound AND names the same verdict; anything
- * else (no heartbeat, a stale one, one naming a different verdict, an unparseable instant) reads
- * `unknown` — never the recorded verdict. Pure.
+ * else (no heartbeat, a stale or future-dated one, one naming a different verdict, an unparseable
+ * instant) reads `unknown` — never the recorded verdict. Pure.
  */
 export function readVerdict(state, { heartbeat = null, nowIso } = {}) {
   if (!state || typeof state !== "object" || !VERDICTS.includes(state.verdict)) return { verdict: "unknown", reason: "state absent or malformed" };
   if (!Number.isFinite(state.staleAfterHours) || state.staleAfterHours <= 0) return { verdict: "unknown", reason: "state carries no usable staleAfterHours" };
   if (!heartbeat || typeof heartbeat !== "object") return { verdict: "unknown", reason: "no tick heartbeat to witness the state — the Mac may not be deriving it" };
   const age = hoursBetween(heartbeat.firedAt, nowIso);
+  if (age < 0) return { verdict: "unknown", reason: "the tick heartbeat is dated in the future relative to the reader clock" };
   if (age > state.staleAfterHours) return { verdict: "unknown", reason: `the tick heartbeat is ${Number.isFinite(age) ? age.toFixed(1) + "h" : "unparseably"} old, past the ${state.staleAfterHours}h bound — treat as unknown` };
   if (typeof heartbeat.result !== "string" || !heartbeat.result.includes(`objective: ${state.verdict}`)) return { verdict: "unknown", reason: `the tick heartbeat does not name verdict "${state.verdict}" — this state is not what the Mac is deriving` };
   return { verdict: state.verdict, reason: null };
@@ -433,8 +465,14 @@ function loadDir(rel) {
   const dir = join(ROOT, rel);
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => {
-    try { return { __file: f, ...JSON.parse(readFileSync(join(dir, f), "utf8")) }; } catch { return { __file: f, __bad: true }; }
+    try { return { ...JSON.parse(readFileSync(join(dir, f), "utf8")), __file: f }; } catch { return { __file: f, __bad: true }; }
   });
+}
+
+function settledResultIds(requests, results) {
+  const byFile = new Map(results.map((row) => [row.__file, row]));
+  return new Set(requests.filter((row) => isExecutedSimResult(row.__file.slice(0, -5), row, byFile.get(row.__file)))
+    .map((row) => row.id));
 }
 
 export function collect() {
@@ -459,7 +497,7 @@ export function collect() {
   }
   const decisionRecords = readText(RECORDS_REL, errors, "decision records");
   const requests = loadDir(REQ_DIR_REL), results = loadDir(RES_DIR_REL);
-  const resultIds = new Set(results.map((r) => r.requestId).filter(Boolean));
+  const resultIds = settledResultIds(requests, results);
   const pending = requests.filter((r) => !r.__bad && r.id && !resultIds.has(r.id)).map((r) => r.id);
   const routines = readJson(ROUTINES_REL, [], "routines");
   const tickRow = routines?.routines?.find?.((r) => r?.id === "mac-lane-tick");
@@ -476,6 +514,7 @@ export function collect() {
     report: { pendingSimRequests: pending, badRequestFiles: requests.filter((r) => r.__bad).map((r) => r.__file) },
     git: { head: head.status === 0 ? head.out : null, workingTreeCleanAtEntry: status.status === 0 ? status.out === "" : null },
     envKeys: new Set(Object.keys(process.env)),
+    newest: newestResults(results),
   };
 }
 
@@ -484,7 +523,7 @@ export function derive(c) {
   const evaluation = evaluate({ objective: c.objective, probes: c.probes });
   const ranked = evaluation.verdict === "broken"
     ? { tasks: [], needsExecutor: [], unmeasured: [], awaiting: [], escalations: [], queue: [] }
-    : rank({ rows: c.rows, openIds: [...(c.probes.plan?.open ?? []), ...(c.probes.plan?.partial ?? [])], roster: c.roster, roleIds: c.roleIds, evaluation, priorState: c.priorState, envKeys: c.envKeys, nowIso: c.nowIso, objective: c.objective });
+    : rank({ rows: c.rows, openIds: [...(c.probes.plan?.open ?? []), ...(c.probes.plan?.partial ?? [])], roster: c.roster, roleIds: c.roleIds, evaluation, priorState: c.priorState, envKeys: c.envKeys, nowIso: c.nowIso, newest: c.newest, objective: c.objective });
   const fin = finalize(evaluation, ranked);
   const state = {
     schemaVersion: 1,
@@ -493,6 +532,7 @@ export function derive(c) {
     verdict: fin.verdict, brokenReasons: fin.brokenReasons,
     criteria: evaluation.criteria, unmet: evaluation.unmet, unknown: evaluation.unknown,
     tasks: ranked.tasks, needsExecutor: ranked.needsExecutor, unmeasured: ranked.unmeasured, awaiting: ranked.awaiting, escalations: ranked.escalations, queue: ranked.queue,
+    ...((ranked.deferred?.length ?? 0) > 0 ? { deferred: ranked.deferred } : {}),
     probeErrors: evaluation.probeErrors,
     report: { ...c.report, needsExecutorCount: ranked.needsExecutor.length, unmeasuredCount: ranked.unmeasured.length, awaitingCount: ranked.awaiting.length, openRows: c.probes.plan?.open?.length ?? null, partialRows: c.probes.plan?.partial?.length ?? null },
     staleAfterHours: c.staleAfterHours,
@@ -509,8 +549,8 @@ export function derive(c) {
  *  therefore the system's own definition of a stalled sim request (SOFT_LIMIT_H.sim), NOT
  *  staleAfterHours (the heartbeat tolerance, which serves readVerdict alone). A tick ref whose tip is
  *  older than `maxAgeHours` stops suppressing a new request, as does one whose PR is closed, merged or
- *  conflicted. `prState` is an INJECTED input (the script is offline): absent → the age leg alone
- *  decides. Fail-closed: an unparseable tip or instant, an unusable bound, or an unrecognised prState
+ *  conflicted. `prState` is an INJECTED input (gitReader.prState reads "open" or "closed" from
+ *  GitHub, never "merged" or "conflicted"): absent → the age leg alone decides. Fail-closed: an unparseable tip or instant, an unusable bound, or an unrecognised prState
  *  keeps the ref outstanding (the pre-change answer) — unknown never loosens the dedup. */
 export function tickRefOutstanding({ tipIso, nowIso, maxAgeHours, prState } = {}) {
   if (prState === "closed" || prState === "merged" || prState === "conflicted") return false;
@@ -532,37 +572,96 @@ export function findOutstandingRequest({ prefix, localRequests = [], localResult
     for (const f of r.requests) {
       if (!f.startsWith(prefix) || !f.endsWith(".json")) continue;
       const id = f.slice(0, -5);
-      if (!(localResults.has(id) || r.resultIds.has(id))) return `${r.ref} (${f})`;
+      if (!r.resultIds.has(id)) return `${r.ref} (${f})`;
     }
   }
   return null;
 }
 
+function readGitJson(oid, path) {
+  const blob = git(["show", `${oid}:${path}`]);
+  if (blob.status !== 0) return null;
+  try { return JSON.parse(blob.out); } catch { return null; }
+}
+
+function listGitFiles(oid, dir) {
+  const files = git(["ls-tree", "--name-only", oid, `${dir}/`]);
+  return files.status === 0 ? files.out.split("\n").map((l) => l.split("/").pop()).filter(Boolean) : null;
+}
+
 /** The real git reader behind requestAlreadyQueued; the self-test injects a stub in its place. */
 const gitReader = {
   localRequests: () => (existsSync(join(ROOT, REQ_DIR_REL)) ? readdirSync(join(ROOT, REQ_DIR_REL)) : []),
-  localResults: () => new Set(loadDir(RES_DIR_REL).map((r) => r.requestId).filter(Boolean)),
-  tickRefs: () => git(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"]).out.split("\n").filter(Boolean),
-  requestFiles: (ref) => git(["ls-tree", "--name-only", ref, `${REQ_DIR_REL}/`]).out.split("\n").map((l) => l.split("/").pop()).filter(Boolean),
-  hasResult: (ref, id) => git(["cat-file", "-e", `${ref}:${RES_DIR_REL}/${id}.json`]).status === 0,
+  localResults: () => settledResultIds(loadDir(REQ_DIR_REL), loadDir(RES_DIR_REL)),
+  tickRefs: () => {
+    const refs = git(["for-each-ref", "--format=%(refname)", "refs/remotes/origin/mac/tick-*"]);
+    return refs.status === 0 ? refs.out.split("\n").filter(Boolean) : null;
+  },
+  resolveRef: (ref) => {
+    const target = git(["rev-parse", "--verify", `${ref}^{commit}`]);
+    return target.status === 0 && /^[0-9a-f]{40}$/.test(target.out) ? target.out : null;
+  },
+  requestFiles: (oid) => listGitFiles(oid, REQ_DIR_REL),
+  resultFiles: (oid) => listGitFiles(oid, RES_DIR_REL),
+  hasResult: (oid, id, checkLocal) => {
+    const req = readGitJson(oid, `${REQ_DIR_REL}/${id}.json`);
+    const path = `${RES_DIR_REL}/${id}.json`;
+    return isExecutedSimResult(id, req, readGitJson(oid, path))
+      || (checkLocal && isExecutedSimResult(id, req, readJson(path, [], "result")));
+  },
   // A tip time that cannot be read is "" → unparseable → the ref stays outstanding.
   tipIso: (ref) => git(["log", "-1", "--format=%cI", ref]).out.trim(),
+  // Asked only about a tick ref that still holds an open request and is not past the age bound.
+  prState: (ref) => readPrState(ref, gitReader.originUrl(), gitReader.gh),
+  originUrl: () => git(["remote", "get-url", "origin"]).out.trim(),
+  gh: (args) => spawnSync("gh", args, { encoding: "utf8", timeout: 20000 }),
 };
 
+/** The state of a tick branch's pull request on GitHub, or undefined when anything about the answer is
+ *  missing or unexpected: then age alone decides, as before. `run` is injected by the self-test. */
+export function readPrState(ref, originUrl, run) {
+  const slug = /github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(originUrl);
+  if (!slug) return undefined;
+  const branch = ref.replace(/^refs\/remotes\/origin\//, "");
+  const r = run(["api", `repos/${slug[1]}/${slug[2]}/pulls?state=all&per_page=100&head=${slug[1]}:${encodeURIComponent(branch)}`]);
+  if (r.status !== 0) return undefined;
+  try { return prStateOf(JSON.parse(r.stdout), branch); } catch { return undefined; }
+}
+
+/** One state for a branch from its pull requests. PURE. "closed" only when every one was closed without a
+ *  merge. A merged one is undefined on purpose: the local copy of mainline may not have its request yet, so
+ *  releasing it here would queue the same work twice. */
+export function prStateOf(pulls, branch) {
+  if (!Array.isArray(pulls) || pulls.length === 0 || pulls.some((p) => p?.head?.ref !== branch)) return undefined;
+  if (pulls.some((p) => p.state === "open")) return "open";
+  return pulls.every((p) => p.state === "closed" && p.merged_at === null) ? "closed" : undefined;
+}
+
 function requestAlreadyQueued(criterionId, { nowIso, maxAgeHours }, reader = gitReader) {
-  // Dedup against work that is OUTSTANDING, never against history: a request that already has a
-  // result is done, and the criterion may decay again next week. The mark must survive the tick
+  // Dedup against work that is OUTSTANDING, never against history: a request whose operations all
+  // executed is done, and the criterion may decay again next week. The mark must survive the tick
   // worktree returning to origin/SignalGrid_Alpha, so look in the working tree, on mainline, and
   // on every unmerged mac/tick-* head — except a tick head older than maxAgeHours (see
   // tickRefOutstanding). Any outstanding request for this criterion = already queued.
   const prefix = `${REQUEST_PREFIX}${criterionId}-`;
   const localResults = reader.localResults();
-  const refs = ["origin/SignalGrid_Alpha", ...reader.tickRefs()].map((ref) => {
-    // Filter by prefix BEFORE touching results: one cat-file per matching request, not per file.
-    const requests = reader.requestFiles(ref);
-    const resultIds = new Set(requests.filter((f) => f.startsWith(prefix) && f.endsWith(".json")).map((f) => f.slice(0, -5)).filter((id) => reader.hasResult(ref, id)));
-    return { ref, tipIso: ref === "origin/SignalGrid_Alpha" ? undefined : reader.tipIso(ref), requests, resultIds };
-  });
+  const ticks = reader.tickRefs();
+  if (ticks === null) return "tick request refs unreadable";
+  const refs = [];
+  for (const ref of [REQUEST_MAINLINE_REF, ...ticks]) {
+    const oid = reader.resolveRef(ref);
+    if (oid === null) return `request ref ${ref} unreadable`;
+    const tipIso = ref === REQUEST_MAINLINE_REF ? undefined : reader.tipIso(oid);
+    if (tipIso !== undefined && !tickRefOutstanding({ tipIso, nowIso, maxAgeHours })) continue;
+    const requests = reader.requestFiles(oid);
+    if (requests === null) return `request listing for ${ref} unreadable`;
+    // Only inspect matching requests, using the same immutable commit for both blobs.
+    const resultIds = new Set(requests.filter((f) => f.startsWith(prefix) && f.endsWith(".json"))
+      .map((f) => f.slice(0, -5)).filter((id) => reader.hasResult(oid, id, localResults.has(id))));
+    const holdsOpenRequest = requests.some((f) => f.startsWith(prefix) && f.endsWith(".json") && !resultIds.has(f.slice(0, -5)));
+    const prState = tipIso !== undefined && holdsOpenRequest ? reader.prState?.(ref) : undefined;
+    refs.push({ ref: ref.replace(/^refs\/remotes\//, ""), tipIso, prState, requests, resultIds });
+  }
   return findOutstandingRequest({ prefix, localRequests: reader.localRequests(), localResults, refs, nowIso, maxAgeHours });
 }
 
@@ -574,11 +673,19 @@ export function queuedWhere(criterionId, state, reader = gitReader) {
 
 /** An id is taken when a request or a result for it exists locally, on mainline, or on any
  *  unmerged mac/tick-* head. Only reached after requestAlreadyQueued() found nothing OUTSTANDING,
- *  so a taken id here is a completed one. */
+ *  so a taken id here is completed, or was given up on: too old, or its pull request was closed. */
 function requestIdTaken(id) {
   if (existsSync(join(ROOT, REQ_DIR_REL, `${id}.json`)) || existsSync(join(ROOT, RES_DIR_REL, `${id}.json`))) return true;
-  const refs = ["origin/SignalGrid_Alpha", ...git(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/mac/tick-*"]).out.split("\n").filter(Boolean)];
-  return refs.some((ref) => git(["cat-file", "-e", `${ref}:${REQ_DIR_REL}/${id}.json`]).status === 0 || git(["cat-file", "-e", `${ref}:${RES_DIR_REL}/${id}.json`]).status === 0);
+  const ticks = gitReader.tickRefs();
+  if (ticks === null) throw new Error("Cannot reserve request ID: tick request refs unreadable");
+  for (const ref of [REQUEST_MAINLINE_REF, ...ticks]) {
+    const oid = gitReader.resolveRef(ref);
+    if (oid === null) throw new Error(`Cannot reserve request ID: request ref ${ref} unreadable`);
+    const requests = gitReader.requestFiles(oid), results = gitReader.resultFiles(oid);
+    if (requests === null || results === null) throw new Error(`Cannot reserve request ID: listing for ${ref} unreadable`);
+    if (requests.includes(`${id}.json`) || results.includes(`${id}.json`)) return true;
+  }
+  return false;
 }
 
 /** Gives each request this tick queues its first free id (nextFreeRequestId) and marks one already queued
@@ -741,10 +848,11 @@ export function checkState(state, { objectiveShaNow, rosterShaNow, headIsAncesto
   }
   const unmeasured = Array.isArray(state.unmeasured) ? state.unmeasured : []; // absent on a state derived before the field existed
   const awaiting = Array.isArray(state.awaiting) ? state.awaiting : []; // likewise
+  const deferred = Array.isArray(state.deferred) ? state.deferred : []; // likewise
   if (state.verdict === "replan" && state.tasks.length === 0) fatal.push("verdict replan with no task is a contradiction");
-  if (state.verdict !== "goal_met" && state.tasks.length === 0 && state.needsExecutor.length === 0 && unmeasured.length === 0 && awaiting.length === 0 && state.probeErrors.length === 0) fatal.push("no task, no unresolvable row, no unmeasured row, no awaiting row, no probe error — a broken resolver, never a finished company");
+  if (state.verdict !== "goal_met" && state.tasks.length === 0 && state.needsExecutor.length === 0 && unmeasured.length === 0 && awaiting.length === 0 && deferred.length === 0 && state.probeErrors.length === 0) fatal.push("no task, no unresolvable row, no unmeasured row, no awaiting row, no probe error — a broken resolver, never a finished company");
   if (unmeasured.length > 0) reported.push(`${unmeasured.length} open plan row(s) not ranked — stamp or marker missing, older than ${MEASURE_WINDOW_DAYS} days or future-dated: ${unmeasured.map((u) => u.rowId).join(", ")}`);
-  if ((state.verdict === "escalate" || state.verdict === "broken") && state.escalations.length === 0 && state.probeErrors.length === 0 && !(state.brokenReasons?.length > 0)) fatal.push("a stall that names nothing it is stalled on (DR-054)");
+  if ((state.verdict === "escalate" || state.verdict === "broken") && state.escalations.length === 0 && deferred.length === 0 && state.probeErrors.length === 0 && !(state.brokenReasons?.length > 0)) fatal.push("a stall that names nothing it is stalled on (DR-054)");
   if (decisionAddress(state) !== state.decisionAddress) fatal.push("decisionAddress does not match the decision content — the file was hand-edited");
   const objectiveMoved = objectiveShaNow !== state.objectiveSha;
   const rosterMoved = rosterShaNow !== state.rosterSha;
@@ -955,6 +1063,27 @@ function selfTest() {
   const withEnv = rank({ rows, openIds: plan.open, roster, roleIds, evaluation: eStale, envKeys: new Set(["SIGNALGRID_MCP_PATH"]), nowIso: T0, simOps: ops, objective: goodObjective() });
   t("needs: with the env present exactly ONE request is queued for evidence-fresh, its id carrying the decision day", withEnv.queue.length === 1 && withEnv.queue[0].op === "evidence" && withEnv.queue[0].id === `${REQUEST_PREFIX}evidence-fresh-${T0.slice(0, 10)}`);
   t("needs: a later decay (a different day) mints a DIFFERENT request id — the edge is not single-shot", rank({ rows, openIds: plan.open, roster, roleIds, evaluation: eStale, envKeys: new Set(["SIGNALGRID_MCP_PATH"]), nowIso: T1, simOps: ops, objective: goodObjective() }).queue[0].id !== withEnv.queue[0].id);
+  {
+    // (h2) a passing run less than RERUN_GAP_H old holds the next request back; it never makes the criterion met
+    const at = (h) => new Date(Date.parse(T0) - h * 3.6e6).toISOString();
+    const res = (h, status = "passed", more = {}) => ({ completedAt: typeof h === "number" ? at(h) : h, runs: [{ operation: "evidence", status }], ...more });
+    const gap = (...results) => rank({ rows, openIds: plan.open, roster, roleIds, evaluation: eStale, envKeys: new Set(["SIGNALGRID_MCP_PATH"]), nowIso: T0, newest: newestResults(results), simOps: ops, objective: goodObjective() });
+    const held = gap(res(2));
+    t("gap: stale evidence 2 h after a passing run queues nothing and says when it may", held.queue.length === 0 && held.deferred.length === 1 && held.deferred[0].lastPassedAt === at(2) && held.deferred[0].nextRequestAt === at(2 - RERUN_GAP_H));
+    t("gap: the criterion stays unmet while the request waits", eStale.criteria.find((c) => c.id === "evidence-fresh")?.state === "unmet");
+    t("gap: 25 h after the run exactly one request is queued", gap(res(25)).queue.length === 1 && gap(res(25)).deferred.length === 0);
+    t("gap: no result, a failed one, or a failed one after a passing one queues at once", gap().queue.length === 1 && gap(res(1, "failed")).queue.length === 1 && gap(res(5), res(1, "failed")).queue.length === 1);
+    t("gap: a passing run after a failed one holds, whatever the file order", gap(res(1), res(5, "failed")).queue.length === 0 && gap(res(5, "failed"), res(1)).queue.length === 0);
+    const twice = (...st) => gap({ completedAt: at(1), runs: st.map((status) => ({ operation: "evidence", status })) }).queue.length;
+    t("gap: when one result ran the operation twice, its last run counts", twice("passed", "failed") === 1 && twice("failed", "passed") === 0);
+    t("gap: an unreadable or future finish time never holds a request back", gap(res("soon")).queue.length === 1 && gap(res(undefined)).queue.length === 1 && gap(res(-3)).queue.length === 1);
+    t("gap: a failure without a usable finish time cancels an older pass, whatever the order; an undated pass changes nothing", gap(res(1), res("soon", "failed")).queue.length === 1 && gap(res(undefined, "failed"), res(1)).queue.length === 1 && gap(res(1), res("soon")).queue.length === 0);
+    t("gap: another operation's run, a bad file or a result without runs does not hold it back", gap({ completedAt: at(1), runs: [{ operation: "other", status: "passed" }] }, { __bad: true }, { completedAt: at(1) }).queue.length === 1);
+    const quietEval = { ...eStale, verdict: "escalate", probeErrors: [], objectiveProblems: [] }, bare = { tasks: [], needsExecutor: [], unmeasured: [], awaiting: [], escalations: [], queue: [] };
+    t("gap: a waiting request is a named reason, so the state is not broken; without it, it is", finalize(quietEval, { ...bare, deferred: held.deferred }).verdict === "escalate" && finalize(quietEval, bare).verdict === "broken");
+    const base = { objectiveId: "o", verdict: "escalate" };
+    t("gap: the address covers the wait, and a state without one keeps its old address", decisionAddress({ ...base, deferred: held.deferred }) !== decisionAddress(base) && decisionAddress({ ...base, deferred: [] }) === decisionAddress(base));
+  }
   const proseOnly = rank({ rows, openIds: plan.open, roster, roleIds, evaluation: eStale, envKeys: new Set(["SIGNALGRID_MCP_PATH"]), nowIso: T0, simOps: { evidence: { argv: ops.evidence.argv, needs: "some prose" } }, objective: goodObjective() });
   t("needs: a prose-only `needs` with no needsEnv → escalation, NO request (fail-closed on the unparseable case)", proseOnly.queue.length === 0 && proseOnly.escalations.some((e) => e.id === "evidence-fresh-op-needs-unstructured"));
   t("needs: a TASK_TABLE op missing from SIM_OPERATIONS → escalation", rank({ rows, openIds: plan.open, roster, roleIds, evaluation: eStale, envKeys: new Set(), nowIso: T0, simOps: {}, objective: goodObjective() }).escalations.some((e) => e.id === "evidence-fresh-op-missing"));
@@ -979,6 +1108,13 @@ function selfTest() {
   const hbFresh = { firedAt: "2026-09-24T12:30:00.000Z", result: "quiet; objective: replan" };
   const T0h = "2026-09-24T13:00:00.000Z";
   t("reader: a fresh heartbeat naming the same verdict → the recorded verdict", readVerdict(st, { heartbeat: hbFresh, nowIso: T0h }).verdict === "replan");
+  t("reader: a matching heartbeat fired at the reader instant is fresh", readVerdict(st, {
+    heartbeat: { ...hbFresh, firedAt: T0h }, nowIso: T0h,
+  }).verdict === "replan");
+  const futureWitness = readVerdict(st, {
+    heartbeat: { ...hbFresh, firedAt: "2026-09-24T13:00:01.000Z" }, nowIso: T0h,
+  });
+  t("reader: a matching heartbeat from the future → unknown", futureWitness.verdict === "unknown" && /future/.test(futureWitness.reason ?? ""));
   t("reader: a heartbeat older than staleAfterHours → unknown, even though the state file is untouched", readVerdict(st, { heartbeat: hbFresh, nowIso: T1 }).verdict === "unknown");
   t("reader: NO heartbeat → unknown", readVerdict(st, { heartbeat: null, nowIso: T0h }).verdict === "unknown");
   t("reader: a fresh heartbeat naming a DIFFERENT verdict → unknown (this state is not what the Mac derives)", readVerdict(st, { heartbeat: { ...hbFresh, result: "quiet; objective: escalate" }, nowIso: T0h }).verdict === "unknown");
@@ -1012,6 +1148,10 @@ function selfTest() {
   t("check: a state with NO awaiting field is still clean (derived before the field existed)", chk(good).fatal.length === 0 && !("awaiting" in good));
   t("check: a state whose only work is parked awaiting rows passes", chk(onlyAwaiting).fatal.length === 0);
   t("check: the same state with the awaiting list emptied is FATAL (no task, no row, no reason)", chk({ ...onlyAwaiting, awaiting: [], decisionAddress: decisionAddress({ ...onlyAwaiting, awaiting: [] }) }).fatal.some((f) => /broken resolver/.test(f)));
+  const onlyDeferred = { ...good, verdict: "escalate", tasks: [], needsExecutor: [], unmeasured: [], escalations: [], queue: [], deferred: [{ criterionId: "evidence-fresh", op: "evidence", lastPassedAt: T0, nextRequestAt: T1 }] };
+  onlyDeferred.decisionAddress = decisionAddress(onlyDeferred);
+  t("check: a state whose only reason is a waiting request passes, as finalize lets it be written", chk(onlyDeferred).fatal.length === 0);
+  t("check: the same state with the waiting request removed is FATAL on both rules", ((f) => f.some((x) => /broken resolver/.test(x)) && f.some((x) => /names nothing/.test(x)))(chk({ ...onlyDeferred, deferred: [], decisionAddress: decisionAddress({ ...onlyDeferred, deferred: [] }) }).fatal));
   t("check: a non-positive staleAfterHours is FATAL", chk({ ...good, staleAfterHours: 0, decisionAddress: decisionAddress({ ...good, staleAfterHours: 0 }) }).fatal.some((f) => /positive/.test(f)));
   // The attestation token must not be reachable by documentation: no decision-record section on
   // disk may carry it unless objective.json names that section. A record that QUOTES the token to
@@ -1037,16 +1177,17 @@ function selfTest() {
   t("tick ref: a young ref with no PR state, or an open one, still counts", find({ tipIso: ago(1), prState: undefined }) !== null && find({ tipIso: ago(1), prState: "open" }) !== null);
   t("tick ref: a stale ref with an open PR is judged by age alone → not outstanding", find({ prState: "open" }) === null);
   t("tick ref: unparseable tip, unparseable now, or an unusable bound keeps it outstanding (fail-closed)", find({ tipIso: "" }) !== null && find({ tipIso: "x" }) !== null && find({}, { nowIso: "nope" }) !== null && [0, -1, NaN, undefined, null].every((b) => find({}, { maxAgeHours: b }) !== null));
-  t("tick ref: an unrecognised PR state keeps it outstanding (declared ceiling: the live script never feeds prState)", find({ prState: "weird" }) !== null);
+  t("tick ref: an unrecognised PR state keeps it outstanding", find({ prState: "weird" }) !== null);
   t("tick ref: a result on the ref closes it regardless of age", find({ tipIso: ago(1), resultIds: new Set([LIVE_REQ.slice(0, -5)]) }) === null);
   t("mainline (no tipIso) always counts, however old; the working tree counts too", findOutstandingRequest({ prefix: PFX, refs: [{ ref: "origin/SignalGrid_Alpha", requests: [LIVE_REQ], resultIds: new Set() }], nowIso: NOW, maxAgeHours: BOUND }) !== null && findOutstandingRequest({ prefix: PFX, localRequests: [LIVE_REQ], nowIso: NOW, maxAgeHours: BOUND }) === `working tree (${LIVE_REQ})`);
   // WIRING: the same decision driven through queuedWhere() (the one call site emit() uses) over a stub git reader.
   const stubReader = (tips, extra = {}) => {
     const calls = { hasResult: 0 };
     const rd = {
-      localRequests: () => [], localResults: () => new Set(), tickRefs: () => Object.keys(tips),
-      requestFiles: (ref) => (ref === "origin/SignalGrid_Alpha" ? [] : [LIVE_REQ, "unrelated-request-a.json", "unrelated-request-b.json"]),
-      hasResult: () => { calls.hasResult++; return false; }, tipIso: (ref) => tips[ref], ...extra,
+      localRequests: () => [], localResults: () => new Set(), tickRefs: () => Object.keys(tips).map((ref) => `refs/remotes/${ref}`),
+      resolveRef: (ref) => ref,
+      requestFiles: (ref) => (ref === REQUEST_MAINLINE_REF ? [] : [LIVE_REQ, "unrelated-request-a.json", "unrelated-request-b.json"]),
+      hasResult: () => { calls.hasResult++; return false; }, tipIso: (ref) => tips[ref.replace(/^refs\/remotes\//, "")], ...extra,
     };
     return { rd, calls };
   };
@@ -1055,7 +1196,50 @@ function selfTest() {
   t("wiring: a tick ref 10h old (past staleAfterHours 3, inside the 48h stall bound) STILL suppresses — the bound is not staleAfterHours", queuedWhere("evidence-fresh", wst, stubReader({ [TICK]: ago(10) }).rd) === `${TICK} (${LIVE_REQ})`);
   t("wiring: a tick ref younger than the bound suppresses, and an unreadable tip suppresses (fail-closed)", queuedWhere("evidence-fresh", wst, stubReader({ [TICK]: ago(1) }).rd) !== null && queuedWhere("evidence-fresh", wst, stubReader({ [TICK]: "" }).rd) !== null);
   t("wiring: the bound follows state.derivedAt (the one sampled instant), not a fresh clock read", queuedWhere("evidence-fresh", { ...wst, derivedAt: "2026-09-30T20:00:00.000Z" }, stubReader({ [TICK]: "2026-09-30T16:45:09-04:00" }).rd) !== null);
-  t("perf: result lookups are made only for requests matching the criterion prefix — 1 cat-file for 3 request files on the tick ref, none on mainline", (() => { const { rd, calls } = stubReader({ [TICK]: ago(1) }); queuedWhere("evidence-fresh", wst, rd); return calls.hasResult === 1; })());
+  const young = (prState) => queuedWhere("evidence-fresh", wst, stubReader({ [TICK]: ago(1) }, { prState }).rd);
+  t("wiring: a young tick ref whose pull request was closed without a merge no longer suppresses", young(() => "closed") === null);
+  t("wiring: a young tick ref still suppresses while its pull request is open or cannot be read", young(() => "open") !== null && young(() => undefined) !== null);
+  t("wiring: the pull request is read once for a ref with an open request, never for mainline, an old ref or an answered one", (() => {
+    const asked = [];
+    const run = (tips, extra) => queuedWhere("evidence-fresh", wst, stubReader(tips, { prState: (ref) => { asked.push(ref); return "open"; }, ...extra }).rd);
+    run({ [TICK]: ago(1) }); run({ [TICK]: "2026-09-30T16:45:09-04:00" }); run({ [TICK]: ago(1) }, { hasResult: () => true });
+    run({}, { requestFiles: () => [LIVE_REQ] }); // mainline itself holds an open request
+    return asked.length === 1 && asked[0] === `refs/remotes/${TICK}`;
+  })());
+  const pull = (state, merged_at = null, ref = "mac/tick-1") => ({ state, merged_at, head: { ref } });
+  t("pull request state: open wins, and closed needs every one closed without a merge",
+    prStateOf([pull("closed"), pull("open")], "mac/tick-1") === "open" && prStateOf([pull("closed"), pull("closed")], "mac/tick-1") === "closed");
+  t("pull request state: merged is unknown, because the local mainline may not have the request yet",
+    prStateOf([pull("closed", NOW)], "mac/tick-1") === undefined && prStateOf([pull("closed"), pull("closed", NOW)], "mac/tick-1") === undefined);
+  t("pull request state: no answer, another branch, or a missing field is unknown",
+    [[], null, {}, [pull("closed", null, "other")], [pull(undefined)], [{ state: "closed", head: { ref: "mac/tick-1" } }]].every((x) => prStateOf(x, "mac/tick-1") === undefined));
+  const REF = "refs/remotes/origin/mac/tick-1", HUB = "https://github.com/acme/hub.git";
+  const reply = (r) => readPrState(REF, HUB, () => r);
+  t("pull request read: a closed answer is read, and the question names the branch", (() => {
+    let asked = null;
+    const got = readPrState(REF, "git@github.com:acme/hub.git", (args) => { asked = args; return { status: 0, stdout: JSON.stringify([pull("closed")]) }; });
+    return got === "closed" && asked[0] === "api" && asked[1] === "repos/acme/hub/pulls?state=all&per_page=100&head=acme:mac%2Ftick-1";
+  })());
+  t("pull request read: gh missing, failing, timed out or unparseable is unknown, whatever it printed", [
+    { status: null, error: new Error("ENOENT") }, { status: 4, stdout: JSON.stringify([pull("closed")]) },
+    { status: null, signal: "SIGTERM", stdout: JSON.stringify([pull("closed")]) }, { status: 0, stdout: "<html>" }].every((r) => reply(r) === undefined));
+  t("pull request read: an origin that is not GitHub is never asked about", (() => {
+    let calls = 0;
+    const got = readPrState(REF, "https://gitlab.com/acme/hub.git", () => { calls++; return { status: 0, stdout: JSON.stringify([pull("closed")]) }; });
+    return got === undefined && calls === 0;
+  })());
+  t("pull request read: the real call has a time limit", /^ => spawnSync\("gh", args, \{[^}\n]*timeout: \d+/.test(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n  gh: (args)")[1] ?? ""));
+  t("pull request read: the live reader asks gh about the origin remote and returns its answer", (() => {
+    const original = { ...gitReader };
+    const origin = git(["remote", "get-url", "origin"]).out.trim();
+    if (gitReader.originUrl() !== origin) return false;
+    Object.assign(gitReader, { originUrl: () => HUB, gh: () => ({ status: 0, stdout: JSON.stringify([pull("closed")]) }) });
+    try { return gitReader.prState(REF) === "closed"; } finally { Object.assign(gitReader, original); }
+  })());
+  t("perf: the reader checks only matching request/result pairs — one of three tick requests and none on mainline", (() => { const { rd, calls } = stubReader({ [TICK]: ago(1) }); queuedWhere("evidence-fresh", wst, rd); return calls.hasResult === 1; })());
+  t("wiring: unknown ref identity or files holds a new request", queuedWhere("evidence-fresh", wst, stubReader({}, { resolveRef: () => null }).rd) !== null
+    && queuedWhere("evidence-fresh", wst, stubReader({}, { requestFiles: () => null }).rd) !== null
+    && queuedWhere("evidence-fresh", wst, stubReader({}, { tickRefs: () => null }).rd) !== null);
   // QUEUE IDS AND THE ADDRESS (2026-11-15, Mac tick PR #2113): emit() renamed a queued request whose day id was
   // taken (…-2026-11-15 → …-2026-11-15-2) AFTER the decision address was computed, then rewrote the state with
   // the new id and the OLD address — a state file the loop's own --check rejects as "hand-edited". The address
@@ -1064,6 +1248,33 @@ function selfTest() {
   const assign = typeof assignFreeRequestIds === "function" ? assignFreeRequestIds : null;
   const DAY_ID = "objective-loop-evidence-fresh-2026-11-15";
   const qState = (id = DAY_ID) => { const s = mk({ queue: [{ criterionId: "evidence-fresh", op: "evidence", clears: EVIDENCE_REL, id }] }); s.decisionAddress = decisionAddress(s); return s; };
+  const withGitReader = (reader, run) => {
+    const original = { ...gitReader };
+    Object.assign(gitReader, reader);
+    try { run(); return true; } finally { Object.assign(gitReader, original); }
+  };
+  t("queue ids: a listing failure after a completed branch result cannot release its request id", (() => {
+    let listings = 0;
+    const { rd } = stubReader({ [TICK]: ago(1) }, {
+      hasResult: () => true,
+      tickRefs: () => ++listings === 1 ? [`refs/remotes/${TICK}`] : null,
+    });
+    try {
+      return withGitReader(rd, () => assert.throws(() => assign(qState(), {
+        where: (criterion) => queuedWhere(criterion, wst), taken: requestIdTaken,
+      }), /Cannot reserve request ID/));
+    } catch { return false; }
+  })());
+  t("queue ids: an unresolved reservation ref cannot authorize a free id", (() => {
+    try { return withGitReader({ tickRefs: () => [], resolveRef: () => null },
+      () => assert.throws(() => nextFreeRequestId(DAY_ID, requestIdTaken), /Cannot reserve request ID/)); }
+    catch { return false; }
+  })());
+  t("queue ids: an unreadable reservation listing cannot authorize a free id", (() => {
+    try { return withGitReader({ tickRefs: () => [], resolveRef: () => "a".repeat(40), requestFiles: () => null },
+      () => assert.throws(() => nextFreeRequestId(DAY_ID, requestIdTaken), /Cannot reserve request ID/)); }
+    catch { return false; }
+  })());
   t("queue ids: a request renamed to its first free id re-addresses the state, so the written file passes its own address check", (() => {
     if (!assign) return false;
     const s = qState(), before = s.decisionAddress;
@@ -1096,8 +1307,11 @@ function selfTest() {
       const copied = join(fixtureRoot, "scripts/objective-loop.mjs");
       if (!/^export function emit\(/m.test(readFileSync(copied, "utf8"))) writeFileSync(copied, readFileSync(copied, "utf8") + "\nexport { emit };\n");
       scratchGitOk(fixtureRoot, ["init", "-q"]);
+      scratchGitOk(fixtureRoot, ["commit", "--allow-empty", "-qm", "empty mainline"]);
+      scratchGitOk(fixtureRoot, ["update-ref", "refs/remotes/origin/SignalGrid_Alpha", "HEAD"]);
       const driver = join(fixtureRoot, "drive-emit.mjs");
       writeFileSync(driver, `
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1110,9 +1324,20 @@ const derive = () => { const s = { schemaVersion: 1, objectiveId: "o", objective
 const put = (rel, obj) => { mkdirSync(join(root, rel, ".."), { recursive: true }); writeFileSync(join(root, rel), JSON.stringify(obj, null, 2) + "\\n"); };
 const read = (rel) => { try { return JSON.parse(readFileSync(join(root, rel), "utf8")); } catch { return null; } };
 const wipe = () => { for (const rel of [STATE, STAMP]) if (existsSync(join(root, rel))) unlinkSync(join(root, rel)); for (const d of ["artifacts/sim-requests", "artifacts/sim-results"]) { mkdirSync(join(root, d), { recursive: true }); for (const f of readdirSync(join(root, d))) unlinkSync(join(root, d, f)); } };
-const dayDone = () => { put("artifacts/sim-requests/" + DAY + ".json", { schemaVersion: 1, id: DAY, runs: ["evidence"] }); put("artifacts/sim-results/" + DAY + ".json", { requestId: DAY, status: "passed" }); };
-const view = (out) => { const st = read(STATE), sp = read(STAMP); return { wrote: out.wrote, changed: out.changed, stateQueueId: st && st.queue && st.queue[0] && st.queue[0].id, stateAddrOk: !!st && m.decisionAddress(st) === st.decisionAddress, stateAddr: st && st.decisionAddress, stampAddr: sp && sp.decisionAddress, requests: readdirSync(join(root, "artifacts/sim-requests")).sort() }; };
+const dayDone = ({ requested = ["evidence"], rows = [{ operation: "evidence", status: "passed" }], resultId = DAY } = {}) => {
+  put("artifacts/sim-requests/" + DAY + ".json", { schemaVersion: 1, id: DAY, runs: requested });
+  put("artifacts/sim-results/" + DAY + ".json", { schemaVersion: 1, requestId: resultId, runs: rows });
+};
+const git = (...args) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+const publishPair = (message) => {
+  git("add", "artifacts/sim-requests", "artifacts/sim-results");
+  git("commit", "-qm", message);
+  git("update-ref", "refs/remotes/origin/SignalGrid_Alpha", "HEAD");
+};
+const view = (out) => { const st = read(STATE), sp = read(STAMP); return { wrote: out.wrote, changed: out.changed, stateQueueId: st?.queue?.[0]?.id, queuedAs: st?.queue?.[0]?.queuedAs, stateAddrOk: !!st && m.decisionAddress(st) === st.decisionAddress, stateAddr: st && st.decisionAddress, stampAddr: sp && sp.decisionAddress, requests: readdirSync(join(root, "artifacts/sim-requests")).sort() }; };
 const res = {};
+// A local tag with the remote's short name must not pick the request snapshot.
+git("tag", "origin/SignalGrid_Alpha");
 // A: changed=true (no prior state, no stamp), the day id already has a result
 wipe(); dayDone();
 let d = derive(); res.A = { derived: d.decisionAddress, ...view(m.emit(d, { write: true, deliver: false })) };
@@ -1121,6 +1346,29 @@ d = derive(); res.C = { derived: d.decisionAddress, ...view(m.emit(d, { write: t
 // B: changed=false (the tracked state already carries the derived decision), the day id already has a result
 wipe(); dayDone(); put(STATE, derive());
 d = derive(); res.B = { derived: d.decisionAddress, ...view(m.emit(d, { write: true, deliver: false })) };
+// A local attempt that did not execute everything leaves the original request outstanding.
+wipe(); dayDone({ rows: [{ operation: "evidence", status: "refused_platform" }] });
+res.D = view(m.emit(derive(), { write: true, deliver: false }));
+wipe(); dayDone({ requested: ["evidence", "proofs-full"] });
+res.E = view(m.emit(derive(), { write: true, deliver: false }));
+// The expected filename cannot substitute for the exact request identity on a ref.
+wipe(); dayDone({ resultId: "another-request" });
+publishPair("unmatched result on mainline");
+wipe();
+res.F = view(m.emit(derive(), { write: true, deliver: false }));
+// An executed failed local result can settle the same request on a ref.
+wipe(); dayDone({ rows: [{ operation: "evidence", status: "failed" }] });
+res.G = view(m.emit(derive(), { write: true, deliver: false }));
+// But a locally executed result cannot settle different operations on the ref.
+wipe(); dayDone({ requested: ["evidence", "proofs-full"] });
+publishPair("ref still owes another operation");
+wipe(); dayDone();
+res.H = view(m.emit(derive(), { write: true, deliver: false }));
+// An executed failure on the exact remote ref settles its own request.
+wipe(); dayDone({ rows: [{ operation: "evidence", status: "failed" }] });
+publishPair("matching executed failure on mainline");
+wipe();
+res.I = view(m.emit(derive(), { write: true, deliver: false }));
 console.log(JSON.stringify(res));
 `);
       const r = spawnSync(process.execPath, [driver, fixtureRoot], { cwd: fixtureRoot, env: scratchGitEnv(), encoding: "utf8", timeout: 120000 });
@@ -1131,6 +1379,13 @@ console.log(JSON.stringify(res));
   t("emit (changed=true): a taken day id is written as -2, the written state passes its own address check, STATE is in wrote, and the stamp keeps the address AS DERIVED", emitRuns.ok && emitRuns.A.stateQueueId === DAY2 && emitRuns.A.stateAddrOk && emitRuns.A.wrote.includes(STATE_REL) && emitRuns.A.wrote.includes(`${REQ_DIR_REL}/${DAY2}.json`) && emitRuns.A.stampAddr === emitRuns.A.derived && emitRuns.A.stateAddr !== emitRuns.A.derived);
   t("emit (changed=false): a rename alone still rewrites the tracked state — -2 in the state, self-consistent address, STATE in wrote — while the stamp keeps the derived address", emitRuns.ok && emitRuns.B.changed === false && emitRuns.B.stateQueueId === DAY2 && emitRuns.B.stateAddrOk && emitRuns.B.wrote.includes(STATE_REL) && emitRuns.B.wrote.includes(`${REQ_DIR_REL}/${DAY2}.json`) && emitRuns.B.stampAddr === emitRuns.B.derived);
   t("emit (next tick): after a rename the re-derived day id reads unchanged — no state write, no third id, the -2 request stays the queued one", emitRuns.ok && emitRuns.C.changed === false && !emitRuns.C.wrote.includes(STATE_REL) && emitRuns.C.stateQueueId === DAY2 && emitRuns.C.stateAddrOk && !emitRuns.C.requests.some((f) => /-3\.json$/.test(f)) && emitRuns.C.requests.includes(`${DAY2}.json`));
+  t("emit: a refusal leaves only the original local request outstanding", emitRuns.ok && emitRuns.D.requests.length === 1 && !emitRuns.D.requests.includes(`${DAY2}.json`));
+  t("emit: a partial local result leaves only the original request outstanding", emitRuns.ok && emitRuns.E.requests.length === 1 && !emitRuns.E.requests.includes(`${DAY2}.json`));
+  t("emit: the exact remote ref stays outstanding with a mismatched result, even with a shadowing local tag",
+    emitRuns.ok && emitRuns.F.requests.length === 0 && emitRuns.F.queuedAs === "origin/SignalGrid_Alpha (objective-loop-evidence-fresh-2026-11-15.json)");
+  t("emit: an executed local failure settles the same request on a ref", emitRuns.ok && emitRuns.G.requests.includes(`${DAY2}.json`));
+  t("emit: a local result cannot settle a ref request for different operations", emitRuns.ok && emitRuns.H.requests.length === 1);
+  t("emit: a matching executed failure on the exact ref permits a distinct request", emitRuns.ok && emitRuns.I.requests.includes(`${DAY2}.json`));
   // floor
   t("self-test floor: at least 40 assertions ran", checks.length >= 40);
 

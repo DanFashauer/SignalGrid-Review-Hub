@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, realpathSync } from
 import { createHash } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildState, outDirRefusal, parseBoard, renderMarkdown, renderSelfHeal, selfHeal, laneOfBranch, workStreams, renderStreams } from "./lib/commander-core.mjs";
+import { buildState, outDirRefusal, parseBoard, isRed, readAll, renderMarkdown, renderSelfHeal, selfHeal, laneOfBranch, workStreams, renderStreams } from "./lib/commander-core.mjs";
 import { classifyDiff } from "./check-owner-gated-surfaces.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -47,15 +47,16 @@ const now = Date.now();
 const objective = readJson("docs/agent/objective-state.json");
 const openMrs = await gl(`/merge_requests?state=opened&per_page=100`);
 const pipes = await gl(`/pipelines?status=failed&per_page=100`);
-const openIssues = await gl(`/issues?state=opened&per_page=100`);
+const passedPipes = await gl(`/pipelines?status=success&per_page=100`);
+const openIssues = await readAll((after) => gl(`/issues?state=opened&order_by=created_at&sort=asc&per_page=100${after ? `&created_after=${encodeURIComponent(after)}` : ""}`));
+if (openIssues === null && !failed.some((f) => f.startsWith("/issues:"))) failed.push("/issues: the list of open issues did not end");
 const recentMrs = await gl(`/merge_requests?state=all&order_by=updated_at&per_page=100`);
 const closedIssues = await gl(`/issues?state=closed&order_by=updated_at&per_page=100`);
 const board = await gl(`/issues/${BOARD}`);
 const main = await gl(`/repository/branches/${MAINLINE}`);
 
 if (Array.isArray(openMrs) && Array.isArray(pipes)) {
-  const red = new Set(pipes.map((p) => p.ref));
-  for (const mr of openMrs) if (red.has(mr.source_branch) || red.has(`refs/merge-requests/${mr.iid}/head`)) mr.pipeline = "failed";
+  for (const mr of openMrs) if (isRed(mr, pipes, passedPipes)) mr.pipeline = "failed";
 }
 
 const state = buildState({

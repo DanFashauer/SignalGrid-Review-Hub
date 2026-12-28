@@ -13,6 +13,8 @@
 //
 // The fix makes the selection preflight's STEPS by running preflight itself. This gate
 // holds that shape. In the verify job it fails on:
+//   - a checkout that leaves a branch dispatch without origin/SignalGrid_Alpha.
+//     Raised hands measures stalls on that ref, even on a non-mainline run;
 //   - no step running `node scripts/preflight.mjs` in full mode (`--quick` skips the
 //     heavy builds, which is another hand-picked subset);
 //   - any `run:` command SEGMENT that is not setup/install, preflight or the breadth
@@ -76,7 +78,7 @@ export function segments(line) {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
-/** Split the verify job into steps: [{ name, run, env, keys }], plus the job's own keys. */
+/** Split the verify job into steps: [{ name, run, env, with, keys }], plus the job's own keys. */
 export function jobSteps(text, job = JOB) {
   const lines = text.split("\n");
   const start = lines.findIndex((l) => l === `  ${job}:`);
@@ -92,13 +94,15 @@ export function jobSteps(text, job = JOB) {
   const steps = [];
   let cur = null;
   let inRun = false;
+  let section;
   for (const l of body) {
     const m = l.match(/^      - (.*)$/);
     if (m) {
-      cur = { name: "", run: [], env: [], keys: {} };
+      cur = { name: "", run: [], env: [], with: [], keys: {} };
       steps.push(cur);
       inRun = false;
       const kv = m[1].match(/^([\w-]+):\s*(.*)$/);
+      section = kv?.[1];
       if (kv) cur.keys[kv[1]] = kv[2];
       if (kv?.[1] === "name") cur.name = kv[2];
       if (kv?.[1] === "run") cur.run.push(kv[2]);
@@ -111,7 +115,11 @@ export function jobSteps(text, job = JOB) {
       inRun = false;
     }
     const kv = l.match(/^        ([\w-]+):\s*(.*)$/);
-    if (!kv) { if (/^          \w/.test(l)) cur.env.push(l.trim()); continue; }
+    if (!kv) {
+      if ((section === "env" || section === "with") && /^          \w/.test(l)) cur[section].push(l.trim());
+      continue;
+    }
+    section = kv[1];
     cur.keys[kv[1]] = kv[2];
     if (kv[1] === "name") cur.name = kv[2];
     if (kv[1] === "run") {
@@ -139,6 +147,12 @@ export function check(text) {
   if ("if" in jobKeys) findings.push(`the ${JOB} job has \`if: ${jobKeys.if}\` — the nightly must not be skippable`);
   const pre = steps.filter((s) => s.run.some((c) => /^node scripts\/preflight\.mjs\b/.test(c)));
   if (pre.length === 0) findings.push(`the ${JOB} job never runs \`node scripts/preflight.mjs\` — the nightly selection is no longer preflight's STEPS`);
+  const checkout = steps.filter((s) => /^actions\/checkout@/.test(s.keys.uses ?? ""));
+  if (checkout.length !== 1 || "if" in checkout[0].keys || steps.indexOf(checkout[0]) > steps.indexOf(pre[0]) ||
+      !checkout[0].with.some((v) => /^fetch-depth:\s*0(?:\s+#.*)?$/.test(v)) ||
+      checkout[0].with.some((v) => /^(?:ref|repository):/.test(v))) {
+    findings.push("verify must check out the selected revision with fetch-depth: 0 before preflight so Raised hands can measure origin/SignalGrid_Alpha on branch runs");
+  }
   for (const s of pre) {
     for (const c of s.run) if (/preflight\.mjs\b.*--quick/.test(c)) findings.push(`step "${s.name}" runs preflight with --quick — the heavy gates are skipped, a hand-picked subset again`);
     // Exactly the job token, by either of its two names — an allowlist, because an
@@ -184,6 +198,11 @@ function selfTest() {
   const fails = (t) => check(t).length > 0;
   const checks = [
     ["the real workflow passes", check(real).length === 0],
+    ["the default shallow checkout fails", fails(planted("          fetch-depth: 0\n", ""))],
+    ["a shallow checkout fails", fails(planted("fetch-depth: 0", "fetch-depth: 1"))],
+    ["a depth under env cannot stand in for a checkout input", fails(planted("        with:\n          fetch-depth:", "        env:\n          fetch-depth:"))],
+    ["a conditional checkout fails", fails(planted("      - name: Checkout\n", "      - name: Checkout\n        if: false\n"))],
+    ["checking out mainline in place of the requested branch fails", fails(planted("fetch-depth: 0", "fetch-depth: 0\n          ref: SignalGrid_Alpha"))],
     ["a hand-picked proof step fails", fails(planted(pfLine, `${pfLine}\n      - name: Core proof\n        run: pnpm run proof:signalgrid-core\n`))],
     ["a hand-picked gate inside a block run fails", fails(planted(pfLine, "        run: |\n          node scripts/preflight.mjs\n          node scripts/check-ci-liveness.mjs\n"))],
     ["preflight --quick fails", fails(planted(pfLine, "        run: node scripts/preflight.mjs --quick\n"))],

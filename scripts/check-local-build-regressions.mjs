@@ -643,7 +643,13 @@ export function settleGroupLedger(ledger, fs = { readdirSync, readFileSync }) {
   return problems;
 }
 
-export class BudgetExhausted extends Error {}
+export class BudgetExhausted extends Error {
+  constructor(message, { totalMs, caseId }) {
+    super(message);
+    this.totalMs = totalMs;
+    this.caseId = caseId;
+  }
+}
 
 /** A finite budget plus progress lines. `stage(label)` refuses once the budget is spent, and otherwise
  *  writes `SG_LBR_CASE <n> <label>` BEFORE the blocking call it names, so a run that is later killed
@@ -653,14 +659,14 @@ export function makeBudget({ totalMs, now, write, nextCase }) {
   const remaining = () => totalMs - (now() - start);
   const safe = (label) => String(label).replace(/[^A-Za-z0-9._\/:= -]/g, "?").slice(0, CASE_LABEL_MAX);
   const stage = (label) => {
-    if (remaining() <= 0) throw new BudgetExhausted(`budget of ${totalMs} ms exhausted before case ${nextCase()}: ${safe(label)}`);
+    if (remaining() <= 0) throw new BudgetExhausted(`budget of ${totalMs} ms exhausted before case ${nextCase()}: ${safe(label)}`, { totalMs, caseId: nextCase() });
     write(`SG_LBR_CASE ${nextCase()} ${safe(label)}\n`);
   };
   // Refuses at expiry instead of handing out a nominal 1 ms: every caller applies it immediately before the
   // blocking call it bounds, so nothing starts once the budget is spent.
   const clamp = (ms) => {
     const left = Math.floor(remaining());
-    if (left <= 0) throw new BudgetExhausted(`budget of ${totalMs} ms exhausted before a bounded call (case ${nextCase()})`);
+    if (left <= 0) throw new BudgetExhausted(`budget of ${totalMs} ms exhausted before a bounded call (case ${nextCase()})`, { totalMs, caseId: nextCase() });
     return Math.min(ms, left);
   };
   return { stage, remaining, clamp, elapsed: () => now() - start, safe };
@@ -668,10 +674,34 @@ export function makeBudget({ totalMs, now, write, nextCase }) {
 
 // ---------- self-test ----------
 
-function selfTest({ minAllowlisted }) {
+/** What a finished self-test prints and whether it passed. `exhausted` is the BudgetExhausted that stopped it,
+ *  or null. A spent budget never passes. When nothing else failed, the summary says INCONCLUSIVE: a starved
+ *  host stopped the run and no defect was found (#427). A real miss is always reported as a miss. */
+export function selfTestVerdict(results, exhausted) {
+  const all = exhausted ? [...results, { name: `self-test ${exhausted.message}`, ok: false, detail: "" }] : results;
+  const failed = all.filter((x) => !x.ok);
+  const count = `check-local-build-regressions self-test: ${all.length - failed.length}/${all.length} passed\n`;
+  if (exhausted && failed.length === 1) {
+    return { ok: false, err: "", out: `${count}INCONCLUSIVE: budget of ${exhausted.totalMs} ms spent before case ${exhausted.caseId}\n` };
+  }
+  return {
+    ok: failed.length === 0 && all.length >= SELF_TEST_MIN_CASES,
+    err: failed.map((f) => `SELF-TEST MISS: ${f.name}${f.detail ? ` -- ${String(f.detail).slice(0, 300)}` : ""}\n`).join(""),
+    out: count,
+  };
+}
+
+// `now`, `out` and `err` are injectable only so the self-test can drive itself with an already-spent clock.
+function selfTest({
+  minAllowlisted,
+  now = () => Number(process.hrtime.bigint() / 1_000_000n),
+  out = (text) => process.stdout.write(text),
+  err = (text) => process.stderr.write(text),
+}) {
   const results = [];
   const check = (name, cond, detail = "") => results.push({ name, ok: !!cond, detail });
-  const nowMs = () => Number(process.hrtime.bigint() / 1_000_000n);
+  const nowMs = now;
+  let budgetStop = null;
   const budget = makeBudget({ totalMs: SELF_TEST_BUDGET_MS, now: nowMs, write: (line) => writeSync(2, line), nextCase: () => results.length + 1 });
   const { stage, clamp } = budget;
   const tmp = mkdtempSync(join(tmpdir(), "sg-lbr-"));
@@ -1205,6 +1235,29 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
       let refused = null;
       try { b.stage("late call"); } catch (e) { refused = e; }
       check("budget: once spent, the next stage refuses (BudgetExhausted) and writes nothing", refused instanceof BudgetExhausted && /exhausted before case 7: late call/.test(refused.message) && lines.length === 1, String(refused));
+      // The whole self-test on a clock that is already spent (#427): the budget starts at 0 and every later
+      // read is past it, so the first stage refuses. It must say INCONCLUSIVE and must still not pass.
+      let reads = 0, spentOut = "", spentErr = "";
+      const spentOk = selfTest({
+        minAllowlisted,
+        now: () => (reads++ === 0 ? 0 : SELF_TEST_BUDGET_MS),
+        out: (t) => { spentOut += t; },
+        err: (t) => { spentErr += t; },
+      });
+      check("budget: a self-test whose budget is already spent ends with the INCONCLUSIVE summary and does not pass",
+        spentOk === false && spentOut.endsWith(`\nINCONCLUSIVE: budget of ${SELF_TEST_BUDGET_MS} ms spent before case 1\n`) && !/SELF-TEST MISS/.test(spentErr),
+        JSON.stringify({ spentOk, spentOut, spentErr }));
+      // INCONCLUSIVE never hides a real miss, and never appears when the budget held.
+      const many = (n) => Array.from({ length: n }, (_, i) => ({ name: `case ${i + 1}`, ok: true, detail: "" }));
+      const miss = { name: "a real miss", ok: false, detail: "" };
+      const missAndSpent = selfTestVerdict([...many(SELF_TEST_MIN_CASES), miss], refused);
+      check("budget: a real miss before the budget ran out is reported as a miss, not as INCONCLUSIVE",
+        !missAndSpent.ok && /SELF-TEST MISS: a real miss/.test(missAndSpent.err) && /SELF-TEST MISS: self-test budget of 100 ms/.test(missAndSpent.err) && !/INCONCLUSIVE/.test(missAndSpent.out), JSON.stringify(missAndSpent));
+      const spentLate = selfTestVerdict(many(SELF_TEST_MIN_CASES), refused);
+      check("budget: a spent budget never passes, even when every case that ran passed and the case floor is met",
+        !spentLate.ok && /\nINCONCLUSIVE: budget of 100 ms spent before case 7\n$/.test(spentLate.out), JSON.stringify(spentLate));
+      const clean = selfTestVerdict(many(SELF_TEST_MIN_CASES), null);
+      check("budget: a run inside its budget passes and prints no INCONCLUSIVE line", clean.ok && clean.err === "" && !/INCONCLUSIVE/.test(clean.out), JSON.stringify(clean));
     }
 
     // 14 derived floors on the REAL tree: the allowlist must still match real tests
@@ -1215,14 +1268,14 @@ test("hang",async()=>{spawn(process.execPath,["-e",'setTimeout(()=>require("node
     check(`self-test finished inside its ${SELF_TEST_BUDGET_MS} ms budget (${budget.elapsed()} ms)`, budget.remaining() > 0);
   } catch (e) {
     if (!(e instanceof BudgetExhausted)) throw e;
-    results.push({ name: `self-test ${e.message}`, ok: false, detail: "" });
+    budgetStop = e;
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
-  const failed = results.filter((x) => !x.ok);
-  for (const f of failed) process.stderr.write(`SELF-TEST MISS: ${f.name}${f.detail ? ` -- ${String(f.detail).slice(0, 300)}` : ""}\n`);
-  process.stdout.write(`check-local-build-regressions self-test: ${results.length - failed.length}/${results.length} passed\n`);
-  return failed.length === 0 && results.length >= SELF_TEST_MIN_CASES;
+  const verdict = selfTestVerdict(results, budgetStop);
+  err(verdict.err);
+  out(verdict.out);
+  return verdict.ok;
 }
 
 // ---------- CLI ----------

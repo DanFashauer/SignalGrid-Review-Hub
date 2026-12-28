@@ -30,7 +30,9 @@ export function Provisioning() {
   const plan = data?.plan;
   const errors = (data?.issues ?? []).filter((i) => i.severity === "error");
   const warnings = (data?.issues ?? []).filter((i) => i.severity === "warning");
-  const devices = data?.devices ?? [];
+  // Keep the last device list: it arrives with each device's own answer, so it is absent while the next one loads or fails.
+  const [devices, setDevices] = React.useState<ProvisioningResp["devices"]>([]);
+  React.useEffect(() => { if (data?.devices) setDevices(data.devices); }, [data]);
 
   return (
     <div className="p-8 max-w-5xl mx-auto space-y-8">
@@ -39,6 +41,7 @@ export function Provisioning() {
         <p className="text-muted-foreground mt-1 font-mono text-sm">RECORD ONCE · VALIDATE · REPLAY ZERO-TOUCH (SIMULATED)</p>
       </div>
 
+      {q.isError && data && <div role="status" className="text-sm text-amber-400">Could not refresh — showing the last answer received.</div>}
       {/* The recording — the Designer artifact */}
       <Card className="border-primary/30">
         <CardHeader className="pb-2 flex-row items-center justify-between gap-3">
@@ -106,6 +109,7 @@ export function Provisioning() {
               <button
                 key={d.serial}
                 onClick={() => setSerial(d.serial)}
+                aria-pressed={serial === d.serial}
                 className={`px-3 py-1.5 rounded border text-xs font-mono transition-colors ${serial === d.serial ? "border-primary/50 bg-primary/10 text-primary" : "border-border text-muted-foreground hover:border-primary/30"}`}
               >
                 {d.serial}{d.model ? ` · ${d.model}` : ""}
@@ -118,7 +122,15 @@ export function Provisioning() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <Metric label="Device" value={plan.deviceSerial} accent={plan.matched ? "text-emerald-400" : "text-muted-foreground"} sub={plan.matched ? "matches recording" : "no match"} />
                 <Metric label="Steps planned" value={String(plan.steps.length)} sub={plan.matched ? "in order" : "device untouched"} />
-                <Metric label="Need approval" value={String(plan.requiresApproval)} accent={plan.requiresApproval > 0 ? "text-amber-400" : undefined} sub="sensitive steps" />
+                {/* Why "none while simulated" is true: planZeroTouchSetup (lib/flows/src/provisioning.ts) gives every step of a
+                    simulated plan the disposition "held_simulated"; requiresApproval counts only "approval_required".
+                    scripts/src/provisioning-proof.ts checks the disposition ("default mode is simulated"). */}
+                <Metric
+                  label="Need approval"
+                  value={String(plan.requiresApproval)}
+                  accent={plan.requiresApproval > 0 ? "text-amber-400" : undefined}
+                  sub={plan.mode === "simulated" ? "none while simulated" : "sensitive steps"}
+                />
                 <Metric label="Would apply" value={plan.willApplyAnything ? "yes" : "no"} accent={plan.willApplyAnything ? "text-amber-400" : "text-emerald-400"} sub={plan.mode} />
               </div>
 

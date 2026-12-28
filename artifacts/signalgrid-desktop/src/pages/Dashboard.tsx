@@ -3,6 +3,8 @@ import { useGetDashboardMetrics, useGetDecisionSeries, useListDecisions, useList
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { outcomeTone } from "../lib/outcome-tone";
 import { formatCount } from "../lib/count";
+import { formatLatency } from "../lib/latency";
+import { formatPercentage } from "../lib/percentage";
 import { LiveRegion } from "@/components/LiveRegion";
 import { usePrefersReducedMotion } from "@/hooks/use-reduced-motion";
 
@@ -22,9 +24,9 @@ export default function DashboardPage() {
 
   const METRICS = [
     { label: "TOTAL DECISIONS", value: formatCount(metrics?.totalDecisions) },
-    { label: "ALLOW RATE", value: metrics ? `${(metrics.allowRate * 100).toFixed(1)}%` : "–", color: "text-green-400" },
-    { label: "DENY / RESTRICT", value: metrics ? `${(metrics.restrictDenyRate * 100).toFixed(1)}%` : "–", color: "text-red-400" },
-    { label: "AVG LATENCY", value: metrics ? `${Math.round(metrics.avgLatencyMs)}ms` : "–", color: "text-primary" },
+    { label: "ALLOW RATE", value: formatPercentage(metrics?.allowRate), color: "text-green-400" },
+    { label: "DENY / RESTRICT", value: formatPercentage(metrics?.restrictDenyRate), color: "text-red-400" },
+    { label: "AVG LATENCY", value: metrics ? `${formatLatency(metrics?.avgLatencyMs)}ms` : "–", color: "text-primary" },
   ];
 
   return (
@@ -37,7 +39,7 @@ export default function DashboardPage() {
           // The metric tiles and the volume chart poll too: a refresh that changes only
           // them must change this text.
           metrics && !metricsError
-            ? `24 hours: ${formatCount(metrics.totalDecisions)} decisions, ${(metrics.allowRate * 100).toFixed(1)}% allow, ${(metrics.restrictDenyRate * 100).toFixed(1)}% deny or restrict, ${Math.round(metrics.avgLatencyMs)}ms average latency.`
+            ? `24 hours: ${formatCount(metrics.totalDecisions)} decisions, ${formatPercentage(metrics.allowRate)} allow, ${formatPercentage(metrics.restrictDenyRate)} deny or restrict, ${formatLatency(metrics.avgLatencyMs)}ms average latency.`
             : "",
           series?.series?.length && !seriesError
             ? `Latest hour (${new Date(series.series[series.series.length - 1].timestamp).toLocaleTimeString()}): ${series.series[series.series.length - 1].allow} allow, ${series.series[series.series.length - 1].stepUp} step-up, ${series.series[series.series.length - 1].restrict} restrict, ${series.series[series.series.length - 1].deny} deny.`
@@ -98,7 +100,7 @@ export default function DashboardPage() {
               </AreaChart>
             </ResponsiveContainer>
           ) : (
-            <div className="flex items-center justify-center h-full text-muted-foreground text-sm">Loading...</div>
+            <div className="flex items-center justify-center h-full text-muted-foreground text-sm">{seriesError ? "Decision volume could not be loaded." : "Loading..."}</div>
           )}
         </div>
         <div className="flex gap-4 mt-2">
@@ -141,11 +143,12 @@ export default function DashboardPage() {
         <div className="bg-card border border-border rounded p-4">
           <div className="text-xs font-mono text-muted-foreground mb-3 uppercase tracking-wider">Recent decisions (fixture)</div>
           <div className="space-y-1.5">
+            {decisionsError && <div className="text-xs font-mono text-status-restrict">Decisions could not be refreshed; any shown may be out of date.</div>}
             {decisions?.decisions.slice(0, 8).map(d => (
               <div key={d.id} className="flex items-center gap-3 px-2 py-1.5 rounded hover:bg-muted/30 transition-colors decision-row">
                 <span className={`text-xs font-mono font-semibold w-14 shrink-0 ${outcomeTone(d.outcome)}`}>{d.outcome.toUpperCase()}</span>
                 <span className="text-xs font-mono text-foreground/80 truncate flex-1">{d.identityId}</span>
-                <span className="text-xs font-mono text-muted-foreground shrink-0">{d.latencyMs}ms</span>
+                <span className="text-xs font-mono text-muted-foreground shrink-0">{formatLatency(d.latencyMs)}ms</span>
               </div>
             ))}
           </div>
@@ -155,6 +158,7 @@ export default function DashboardPage() {
         <div className="bg-card border border-border rounded p-4">
           <div className="text-xs font-mono text-muted-foreground mb-3 uppercase tracking-wider">Signal Feed</div>
           <div className="space-y-1.5">
+            {signalsError && <div className="text-xs font-mono text-status-restrict">Signals could not be refreshed; any shown may be out of date.</div>}
             {signals?.signals.slice(0, 8).map(s => (
               <div key={s.id} className="flex items-center gap-3 px-2 py-1.5 rounded hover:bg-muted/30 transition-colors">
                 <span className={`text-xs font-mono font-semibold w-16 shrink-0 ${

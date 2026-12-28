@@ -20,6 +20,8 @@
     "phase:gate": "tsx ./src/phase-gate.ts",
     "phase:pr-report": "tsx ./src/phase-pr-report.ts",
     "phase:summary-check": "tsx ./src/phase-summary-check.ts",
+    "demo:live": "tsx ./src/demo-live.ts",
+    "proof:demo-live": "tsx ./src/demo-live-proof.ts",
     "proof:absent-collection": "tsx ./src/absent-collection-proof.ts",
     "proof:access-governance": "tsx ./src/access-governance-proof.ts",
     "proof:adaptive-proposals": "tsx ./src/adaptive-proposals-proof.ts",

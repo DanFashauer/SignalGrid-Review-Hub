@@ -33,7 +33,7 @@ Dan: "anytime I prompt a session with anything it gets put into 🧠 and process
 ## 2c. Who does what (2026-12-21)
 | Session | Job | Takes work from |
 |---|---|---|
-| Second 🧠 | Broker: routes, reviews, runs the merge queue, keeps #190 and the #167 owner block | every label; `lane:second` |
+| Second 🧠 | Broker: routes, reviews, runs the merge queue, keeps #190 and the #167 owner block; owns the first pilot | every label; `lane:second` |
 | Bonsai (local brain) | Plans and splits tasks; builds only small ones it can publish itself while the Mac is calm | `brain:next` → `brain:ready` |
 | Mac Local | Owns the brain runtime, the runner and installs on the Mac | `mac-local`, `lane:mac-local` |
 | Mac session | Builds and tests the apps; tests anything Apple the cloud built: Xcode, simulator, live Mac readings | `hands`, `lane:mac` |
@@ -41,7 +41,7 @@ Dan: "anytime I prompt a session with anything it gets put into 🧠 and process
 | Cloud workers A–D (hourly) | Build lane for everything that is not Apple-only, with the full gates | `brain:offload`, then the § 3b ladder |
 | Cloud reviewers A–C (hourly) and merge fallback | Review every merge request that needs nothing Apple, on its exact head; merge only while Second is silent | open MRs |
 | R&D Scout (4 h) | Keeps the brain and cloud queues fed; files bottlenecks | the repo and #190 |
-| Strategist (4 h) | Files product, brand and marketing gaps | the goals in `docs/` |
+| Strategist (4 h) | Files product, brand and marketing gaps; prepares the first pilot's material as internal drafts in `docs/company/` | the goals in `docs/` |
 | Chief of Staff (daily) | Lessons and the Boardroom summary | the last 24 hours |
 | Gap Team (6 h) | Keeps the gap register (#539) and chases each gap until evidence shows it fixed | #539, #190, #167 |
 | Security (Second) | Owns security: reviews open code-scanning and secret-scanning alerts, routes each one, posts the dated result on the delivery ticket | the repository's Security tab |

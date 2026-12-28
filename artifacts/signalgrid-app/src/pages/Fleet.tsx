@@ -233,7 +233,10 @@ export function Fleet() {
               reads "target unread" because of it, and this line says why. */}
           {sync.isError && (
             <div className="text-xs text-amber-400 font-mono px-4 pb-2">
-              Sync plans unreadable — drift cannot be assessed for any node: {String(sync.error instanceof Error ? sync.error.message : sync.error)}
+              {sync.data
+                ? "Sync plans could not be refreshed — drift shown above is from the last successful read"
+                : "Sync plans unreadable — drift cannot be assessed for any node"}
+              : {String(sync.error instanceof Error ? sync.error.message : sync.error)}
             </div>
           )}
           {bundles.isError && (

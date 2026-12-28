@@ -414,3 +414,113 @@ test("--since is refused on every other command before any request", async () =>
     assert.deepEqual(requests, []);
   });
 });
+
+// `connectors --max-age <minutes>`: the age is the answer's own `timestamp` minus `lastSyncAt`, never this machine's clock.
+const answeredAt = "2026-12-26T12:00:00.000Z";
+const syncedAt = (minutesBefore: number): string => new Date(Date.parse(answeredAt) - minutesBefore * 60_000).toISOString();
+const aged = (id: string, lastSyncAt: unknown, status = "healthy") => ({ ...connector, id, status, lastSyncAt });
+const connectorsAnswer = (connectors: unknown[], timestamp: unknown = answeredAt): Record<string, Reply> =>
+  ({ [connectorsPath]: { body: { connectors, timestamp } } });
+
+for (const [name, source, result, ageMinutes] of [
+  ["healthy and recent", aged("conn_a", syncedAt(5)), "current", 5],
+  ["an age exactly at the limit", aged("conn_a", syncedAt(120)), "current", 120],
+  ["one millisecond over the limit", aged("conn_a", new Date(Date.parse(syncedAt(120)) - 1).toISOString()), "too old", 121],
+  ["an age over the limit", aged("conn_a", syncedAt(500)), "too old", 500],
+  ["no last sync", aged("conn_a", null), "never synced", null],
+  ["the status never_synced beside a recent time", aged("conn_a", syncedAt(5), "never_synced"), "never synced", null],
+  ["degraded and recent", aged("conn_a", syncedAt(5), "degraded"), "degraded", 5],
+  ["degraded and old", aged("conn_a", syncedAt(500), "degraded"), "degraded", 500],
+  ["a last sync that is not a time", aged("conn_a", "yesterday"), "time not usable", null],
+  ["a last sync that is only a number", aged("conn_a", "7"), "time not usable", null],
+  ["a missing lastSyncAt field", aged("conn_a", undefined), "time not usable", null],
+  ["a last sync later than the answer", aged("conn_a", syncedAt(-1)), "time not usable", null],
+] as const) {
+  test(`connectors --max-age: ${name} is "${result}"`, async () => {
+    await withServer(async (env, requests) => {
+      const passes = result === "current";
+      const machine = await main(["connectors", "--max-age", "120", "--json"], env);
+      assert.equal(machine.exit, passes ? EXIT.ok : EXIT.refused, machine.stdout);
+      const envelope = JSON.parse(machine.stdout);
+      assert.equal(envelope.ok, passes);
+      assert.equal(envelope.connectors.length, 1);
+      assert.equal(envelope.connectors[0].id, "conn_a");
+      assert.equal(envelope.connectors[0].result, result);
+      assert.equal(envelope.connectors[0].ageMinutes, ageMinutes);
+
+      const human = await main(["connectors", "--max-age", "120"], env);
+      assert.equal(human.exit, machine.exit);
+      const row = human.stdout.split("\n").find((line) => line.startsWith("conn_a"));
+      assert.ok(row?.endsWith(result), human.stdout);
+      assert.match(human.stdout, /not that every device in it reported recently/);
+      assert.deepEqual(requests, [contextPath, connectorsPath, contextPath, connectorsPath].map((path) => `GET ${path}`));
+    }, connectorsAnswer([source]));
+  });
+}
+
+test("connectors --max-age: one old source fails the run, and every source is still listed", async () => {
+  await withServer(async (env) => {
+    const result = await main(["connectors", "--max-age", "120", "--json"], env);
+    assert.equal(result.exit, EXIT.refused);
+    const envelope = JSON.parse(result.stdout);
+    assert.equal(envelope.ok, false);
+    assert.deepEqual(envelope.connectors.map((c: { id: string; result: string }) => [c.id, c.result]),
+      [["conn_old", "too old"], ["conn_new", "current"]]);
+  }, connectorsAnswer([aged("conn_old", syncedAt(121)), aged("conn_new", syncedAt(1))]));
+});
+
+test("connectors --max-age: a tenant with no connectors does not pass", async () => {
+  await withServer(async (env) => {
+    const machine = await main(["connectors", "--max-age", "120", "--json"], env);
+    assert.equal(machine.exit, EXIT.refused);
+    assert.equal(JSON.parse(machine.stdout).ok, false);
+    const human = await main(["connectors", "--max-age", "120"], env);
+    assert.equal(human.exit, EXIT.refused);
+    assert.match(human.stdout, /no connectors to check/);
+  }, connectorsAnswer([]));
+});
+
+for (const timestamp of [undefined, null, "soon", 7]) {
+  test(`connectors --max-age: an answer with the timestamp ${JSON.stringify(timestamp)} is refused, not aged by another clock`, async () => {
+    await withServer(async (env) => {
+      const result = await main(["connectors", "--max-age", "120", "--json"], env);
+      assert.equal(result.exit, EXIT.refused);
+      const envelope = JSON.parse(result.stdout);
+      assert.equal(envelope.error.code, "malformed_answer");
+      assert.equal(envelope.connectors, undefined);
+    }, { [connectorsPath]: { body: { connectors: [aged("conn_a", syncedAt(5))], timestamp } } });
+  });
+}
+
+test("connectors --max-age: a bad limit is a usage error before any request", async () => {
+  await withServer(async (env, requests) => {
+    for (const limit of ["0", "-5", "1.5", "2h", "", " ", "1e3", "99999999999999999999"]) {
+      const result = await main(["connectors", `--max-age=${limit}`, "--json"], env);
+      assert.equal(result.exit, EXIT.usage, limit);
+      assert.match(JSON.parse(result.stdout).error.message, /whole number of minutes/, limit);
+    }
+    assert.equal((await main(["connectors", "--max-age"], env)).exit, EXIT.usage);
+    assert.deepEqual(requests, []);
+  });
+});
+
+test("--max-age belongs to the connector list alone", async () => {
+  await withServer(async (env, requests) => {
+    for (const argv of [["connectors", "runs", connector.id], ["connectors", "sync", connector.id], ["connectors", "sync", connector.id, "--allow-write"],
+      ["explain", decision.id], ["signals", decision.id], ["audit"], ["escapes"], ["decide"]]) {
+      const result = await main([...argv, "--max-age", "120", "--json"], env);
+      assert.equal(result.exit, EXIT.usage, argv.join(" "));
+      assert.match(JSON.parse(result.stdout).error.message, /does not accept --max-age/, argv.join(" "));
+    }
+    assert.deepEqual(requests, []);
+  });
+});
+
+test("connectors without --max-age judges nothing: an old source still exits 0 with the same fields", async () => {
+  const old = aged("conn_a", syncedAt(500_000));
+  await withServer(async (env) => {
+    const result = await main(["connectors", "--json"], env);
+    assert.equal(result.exit, EXIT.ok);
+    assert.deepEqual(JSON.parse(result.stdout), { ok: true, command: "connectors", tenant: tenant.id, connectors: [old] });
+  }, connectorsAnswer([old]));
+});

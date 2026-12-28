@@ -25,10 +25,10 @@ A lesson is something that worked, or failed, and will happen again. Add it when
 circuit breaker stops it (more than 5 retries, a refused publish, a red gate it could not fix).
 
 - One bullet, under the department's **Lessons** heading, newest first.
-- Format: `- YYYY-MM-DD — <what to do or avoid>. Why: <one sentence>. Evidence: <MR, issue or commit>.`
+- Format: `- YYYY-MM-DD — <what to do or avoid>. Why: <one sentence>. Evidence: <pull request, issue or commit>.`
 - Public-safe text only: no private business details, people, customers or credentials.
 - A lesson that contradicts a decision record loses; cite the record instead of restating it.
-- Lessons go through the normal merge request flow, like any change. The operations heartbeat proposes
+- Lessons go through the normal pull request flow, like any change. The operations heartbeat proposes
   them as `proposal` issues from recent merges and failures.
 
 Delete a lesson when the code or a gate now enforces it; a playbook is for what is not yet automatic.

@@ -5,6 +5,7 @@ import { LiveRegion } from "@/components/LiveRegion";
 import { formatClockTime } from "@/lib/clock-time";
 import { formatCount } from "@/lib/count";
 import { formatPercentage } from "@/lib/percentage";
+import { formatLatency } from "@/lib/latency";
 import {
   LayoutDashboard, Activity, Shield, Puzzle, Settings, Bell,
   ChevronRight, Wifi, Database, Clock, AlertTriangle, CheckCircle2,
@@ -159,7 +160,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
             </div>
             <div className="flex items-center justify-between text-xs font-mono">
               <span className="text-muted-foreground">Avg Latency</span>
-              <span className="text-foreground">{metrics ? `${Math.round(metrics.avgLatencyMs)}ms` : "–"}</span>
+              <span className="text-foreground">{formatLatency(metrics?.avgLatencyMs)}{finite(metrics?.avgLatencyMs) ? "ms" : ""}</span>
             </div>
           </div>
         </aside>
@@ -238,7 +239,4 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
 const ABSENT = "\u2013";
 function finite(n: unknown): n is number {
   return typeof n === "number" && Number.isFinite(n);
-}
-function formatLatency(ms: unknown): string {
-  return finite(ms) ? String(Math.round(ms)) : ABSENT;
 }

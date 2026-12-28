@@ -17,7 +17,7 @@ export default function Overview() {
   }, []);
 
   const { data: metrics, isLoading: metricsLoading, isError: metricsUnreachable } = useGetDashboardMetrics();
-  const { data: series } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
+  const { data: series, isError: seriesUnreachable } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
   const { data: integrationsData, isError: integrationsUnreachable } = useListIntegrations();
 
   return (
@@ -50,6 +50,9 @@ export default function Overview() {
         </>
       )}
 
+      {!series && seriesUnreachable && (
+        <p className="text-xs font-mono text-status-restrict">Decision volume could not be loaded.</p>
+      )}
       {series && (
         <div className="bg-card border rounded-xl p-4 space-y-2">
           <h2 className="text-sm font-medium text-muted-foreground">Decision Volume (24h) · fixture</h2>

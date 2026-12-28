@@ -30,8 +30,10 @@ public repository on every commit.
 - **Access**: a read-only service account on your device-management source —
   Fleet is proven live end-to-end today; if you run something else, the
   evidence contract is source-agnostic and your stack sets our adapter
-  priority. Read-only means read-only: the mutation-refusal property is
-  gate-checked in public.
+  priority. With Microsoft as the source, that account also needs read access
+  to your directory's users and risky users
+  (`docs/connectors/MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md`). Read-only means
+  read-only: the mutation-refusal property is gate-checked in public.
 - **Time**: one 45-minute setup session, one mid-point check-in, one results
   readout. No agent rollout is required for the shadow phase's core signals.
 - **Money**: the pilot is free. Pricing after the pilot is not yet decided;
@@ -72,10 +74,19 @@ status column before reading it as product: only the decisions marked
 ## What we will never do during the pilot
 
 No writes to any of your systems. No device enforcement (that is your MDM's
-job, and stays so). No clinical, financial, or personal record access —
-verdicts are computed from device evidence, not business data. No claim in
-any report that the public gates can't back. You can end the pilot with one
-email. What we hold is fixture-backed demo data plus the decision records the pilot
+job, and stays so). No clinical, financial or HR record access. With Microsoft
+as the source, SignalGrid does read data about people: your managed devices
+(each device's whole record, including its user), your directory's users (ID,
+sign-in name, and whether the account is enabled), and the users Microsoft has
+flagged as risky (ID, risk level and risk state). Those lists cover your whole
+tenant, not only the devices in the pilot. The three requests are in
+`lib/integrations/src/integrations/graph/posture-connector.ts`. That connector
+is built and tested, but it has not yet run against a customer's tenant
+(`docs/POSITIONING.md`, section 2). Verdicts are computed from device evidence,
+whether the person's account is enabled, and how sensitive the workflow is
+(`lib/signalgrid-core/src/policy.ts`), not from business data.
+No claim in any report that the public gates can't back. You can end the pilot
+with one email. What we hold is fixture-backed demo data plus the decision records the pilot
 generated; we export those to you on request. A deletion path for persisted records is
 not yet built — stated here rather than promised (`docs/DATA_RETENTION_AND_PERSONAL_DATA.md`).
 

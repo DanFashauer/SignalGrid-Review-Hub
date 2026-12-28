@@ -12,6 +12,7 @@ import { EXIT } from "../src/client.ts";
 const tenant = { id: "tenant_fixture", slug: "fixture" };
 const decision = {
   decisionId: "dec_written",
+  subjectId: "nurse_1",
   outcome: "allow",
   reasonCodes: ["DEVICE_COMPLIANT"],
   policyVersionId: "policy_fixture_v1",

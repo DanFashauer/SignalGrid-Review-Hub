@@ -10160,7 +10160,8 @@
    "classification": "launch",
    "evidence": "Grounded: docs/LANE_COORDINATION.md:23 (\"The coordination bus is THIS FILE plus the…\") and :98 (\"The owner is not a message bus\"); scripts/lane-message.mjs exists. Since 2026-09-05 `lane:deliver` (scripts/lane-deliver.mjs, in package.json) also comments on a mailbox PR to wake the other lane (LANE_COORDINATION.md:85-86) — still git/GitHub as the channel, so the sentence holds.",
    "action": "keep",
-   "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
+   "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)",
+   "resolution": "RESOLVED 2026-12-28 by a README correction: the lanes do message each other through the ticket board, so the sentence now reads 'the ticket board and git are the bus'. The quoted sentence no longer appears in README.md."
   },
   {
    "file": "README.md",

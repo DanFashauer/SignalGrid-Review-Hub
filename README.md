@@ -63,7 +63,7 @@ the tree; [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) carries the full table.
 | `config/` | Tier environment examples (`config/tiers`) and the example grid config (`config/grid`). |
 | `fixtures/`, `fleet/`, `tests/`, `tools/` | Public-safe Graph fixtures; example Fleet config; the k6 load tests (`tests/load/`); the self-contained room-console and evidence-coverage pages. |
 | `site/`, `docker/`, `docker-compose.*.yml` | landing page (published by hand through its GitHub Pages workflow), nginx config, and the compose stacks CI smoke-tests. |
-| `.github/workflows` | The CI: Review Hub CI, breadth lane, Apple lane, Android, desktop, firmware, supply chain, CodeQL, scheduled verification, Pages. See [`docs/CI_AND_VALIDATION.md`](docs/CI_AND_VALIDATION.md). |
+| `.github/workflows` | The CI: Review Hub CI, breadth lane, Apple lane, Android, desktop, firmware, supply chain, CodeQL, Pages. See [`docs/CI_AND_VALIDATION.md`](docs/CI_AND_VALIDATION.md). |
 | `.gitlab-ci.yml` | Belongs to the GitLab backup copy. It decides no merge. |
 
 `lib/` grouped by role (all 35 are listed in `docs/REPO_LAYOUT.md`):

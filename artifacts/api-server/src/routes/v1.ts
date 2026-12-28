@@ -159,11 +159,13 @@ router.get("/v1/decisions", async (req: Request, res: Response, next: NextFuncti
       // tenant with 5,000 while the in-memory branch below reported 5,000 — the
       // two branches this comment block claims are equivalent were not.
       const [decisions, total] = await Promise.all([store.listDecisions(tenantId), store.countDecisions(tenantId)]);
-      res.json(envelope(req, { decisions, total }));
+      // `source` names the list, as on GET /v1/audit: a reader needs it to know whether the
+      // memory's own cap (`window.capped` in GET /v1/metrics) says anything about this list.
+      res.json(envelope(req, { decisions, total, source: "durable" as const }));
       return;
     }
     const decisions = core.listDecisions(token(req));
-    res.json(envelope(req, { decisions, total: decisions.length }));
+    res.json(envelope(req, { decisions, total: decisions.length, source: "memory" as const }));
   } catch (err) {
     next(err);
   }

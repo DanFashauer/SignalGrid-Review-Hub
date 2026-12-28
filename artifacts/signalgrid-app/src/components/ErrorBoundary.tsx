@@ -15,6 +15,16 @@ interface State {
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null };
 
+  private readonly clearError = (): void => this.setState({ error: null });
+
+  componentDidMount(): void {
+    window.addEventListener("popstate", this.clearError);
+  }
+
+  componentWillUnmount(): void {
+    window.removeEventListener("popstate", this.clearError);
+  }
+
   static getDerivedStateFromError(error: Error): State {
     return { error };
   }

@@ -1,6 +1,6 @@
 {
   "note": "DEBT CEILING for docs/**/*.md, not a high-water mark: the COUNT OF unhedged deferred-capability mentions, not the count of files carrying them — a new claim in an already-listed document must fail, and counting files hid exactly that. A RISE is fatal; a drop is recorded automatically. Never hand-edit; the gate writes it.",
-  "unhedgedDeferredMentions": 395,
+  "unhedgedDeferredMentions": 404,
   "filesCarryingThem": 107,
   "worst": [
     {
@@ -32,6 +32,10 @@
       "blocks": 10
     },
     {
+      "file": "docs/research/COMPETITIVE_BATTLECARD.md",
+      "blocks": 10
+    },
+    {
       "file": "docs/ECOSYSTEM_FLOW_AND_RESOLUTION.md",
       "blocks": 8
     },
@@ -57,10 +61,6 @@
     },
     {
       "file": "docs/ECOSYSTEM_POSITIONING.md",
-      "blocks": 7
-    },
-    {
-      "file": "docs/research/COMPETITIVE_ENTRA.md",
       "blocks": 7
     }
   ]

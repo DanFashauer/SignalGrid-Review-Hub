@@ -1,165 +1,229 @@
 ---
 name: landing-under-dr-037
-description: Use when a green product merge request is about to be merged, or several in a row — before the merge, and before deciding the order they land in. GitLab flow: the Mac merge queue lands, Second's review names the head sha.
+description: How a finished pull request lands on SignalGrid_Alpha on GitHub, who may land it, and what must be true on its exact head first. Covers DR-037's five conditions, the stricter DR-076 rule for scripts/ tooling and the files it keeps with the owner, the DR-061 rule for decision-path changes, the merge hold, and the order when several changes land in a row. Use when a pull request is green and about to be merged, when deciding whether it may land without the owner, when two or more are waiting to land, or when a builder asks whether to merge its own work (it never does).
 ---
 
-# Landing a product merge request under DR-037 (GitLab)
+# Landing a pull request under DR-037 (GitHub)
 
-DR-037 (owner-directed 2026-09-12) moved the merge button from the owner to the
-lanes: *"I didn't want that on me."* The authority is conditional, and the
-conditions are the whole record. `docs/LANE_COORDINATION.md` protocol item 7 is
-the short form. The forge is GitLab (project `DanFashauer/signalgrid-review-hub`,
-default branch `SignalGrid_Alpha`); the flow below is the one on #70 and #116, and
-`docs/agent/MAC_STEWARD.md` and `docs/agent/CLOUD_PROPOSER.md` are the runbooks.
+GitHub is primary: the code, the pull requests, the reviews, the required checks
+and the merges are there. GitLab is the backup (`AGENTS.md`, "Two homes: GitHub
+primary, GitLab backup"). The repository is public, so nothing private goes into a
+branch, a commit message, a pull request or a comment.
+
+The records decide, not this page. Read them when a case is not plain:
+DR-037, DR-061, DR-067 and DR-076 in `docs/DECISION_RECORDS.md`, and sections 4 and
+4b of `docs/agent/BROKER.md`.
 
 ## Who does what
 
-- **Builders and the cloud lane open merge requests; they never merge.** The
-  cloud lane never labels, merges or approves. A cloud session opens its MR with
-  the push itself, not an API call:
+- **A builder opens a pull request into `SignalGrid_Alpha` and never merges it.**
+  It uses the headings of `.github/pull_request_template.md`. The first line under
+  Validation is the evidence line, for the current head:
 
-  ```bash
-  git push -o merge_request.create -o merge_request.target=SignalGrid_Alpha \
-    -o merge_request.title="<narrative subject>" origin <branch>
+  ```text
+  - Cloud gate evidence: head <40-hex sha> | preflight exit <n> | verify:breadth exit <n>
   ```
 
-  Add `-o merge_request.draft` for a draft (`docs/agent/WORKER_BRIEF.md`). Check
-  the push output for `View merge request`: without it no MR was opened (a
-  multi-line `-o merge_request.description` fails this way, silently). For a
-  one-commit branch GitLab takes the MR text from the commit message.
-- **Review is read-only and posted as notes on the MR.** Local and cloud
-  reviewers each post findings (or "no findings") with the commands run and their
-  exit codes. The review that counts names the **head sha** it read; a note for an
-  earlier head is not a review of this one. Review can run while the hold is on.
-- **Second decides the merge** (#70, stage 6): after the reviews, on the evidence,
-  with the reason recorded on the MR. There is no GitLab auto-merge for brain
-  merge requests.
-- **The Mac merge queue lands it.** `merge-tick` merges a non-draft MR as soon as
-  its pipeline on the current head is green and no review finding is unresolved
-  (`docs/agent/MAC_STEWARD.md`, step 3). The cloud never merges.
+- **A reviewer who did not write the change reviews it.** The review names the
+  exact 40-character head sha that it read. A new push is a new head and needs a
+  new review.
+- **The merge queue lands it, and nobody merges by hand** (`docs/agent/BROKER.md`,
+  section 4b). Reviewed pull requests often land together: the queue puts them on
+  one batch branch, and that batch is the pull request that merges. To see this, run
+  `git log --first-parent -5 origin/SignalGrid_Alpha`.
+
+If you built the change, your part ends with the pull request, its evidence line and
+your answers to the review.
+
+## The five conditions of DR-037, all on the current head
+
+1. **The required GitHub checks are green on that head.** DR-037 names one check,
+   "Typecheck, build, and proof scaffold". The branch rules now require more. Read
+   the live list instead of a copy of it:
+
+   ```bash
+   gh api repos/DanFashauer/SignalGrid-Review-Hub/rules/branches/SignalGrid_Alpha \
+     --jq '.[] | select(.type == "required_status_checks") | .parameters'
+   gh api "repos/DanFashauer/SignalGrid-Review-Hub/commits/<head sha>/check-runs?per_page=100"
+   ```
+
+   A check that is queued, cancelled or missing has not passed. A pass on an earlier
+   head is not a pass on this one.
+2. **`node scripts/preflight.mjs` and `pnpm run verify:breadth` passed on the branch**
+   before the push that made this head, and the description shows it. Green checks on
+   GitHub are necessary, never sufficient. Name every gate that skipped itself: a skip
+   is not a pass.
+3. **Every finding is fixed or answered, and every review thread is resolved.** Check
+   each finding against the source first. Never resolve a human reviewer's thread that
+   you did not address.
+4. **The branch has no conflict with `SignalGrid_Alpha` and is up to date with it**,
+   because the branch rules require both. Merge mainline in. Regenerate generated
+   files with the repository's own tools, never by hand.
+5. **No lane approves a pull request, and no lane merges one that is not its to
+   merge.** DR-037 limits a lane to the pull requests that it opened or was asked to
+   drive. The merge queue is now the narrower rule.
+
+## Which rule applies to the files that change
+
+Classify the whole diff, not the main file. One reserved file in a pull request
+reserves all of it. `scripts/check-owner-gated-surfaces.mjs` holds the classifier.
+
+| The change touches | What applies |
+| --- | --- |
+| Nothing that the classifier matches | The five conditions |
+| Only plain tooling under `scripts/` | The five conditions and DR-076 |
+| Other safety machinery | It stays the owner's (DR-076, item 1) |
+| The decision path | The five conditions and DR-061 |
+| An owner-reserved file, or a path on the list in DR-061, rule 2 | It stays the owner's |
+
+### Safety machinery: DR-076 is the stricter rule
+
+DR-037 lets a lane merge safety machinery when its five conditions hold. DR-076 is
+narrower. **Where the two differ, DR-076 applies.** Under it, a change lands without
+the owner only when all of these are true:
+
+- **Only plain tooling changes.** Everything under `.claude/`, `.github/workflows/`
+  and `.githooks/`, the lockfile and workspace files, `.mcp.json`,
+  `artifacts/mcp-server/`, `docs/DECISION_RECORDS.md` and the other files that item 1
+  names stay the owner's. This skill is one of them.
+- **No file from item 2 changes.** That list covers the gates that judge other
+  changes: the classifier, the guard registries, the preflight and breadth runners,
+  the test-execution gate, the launch and publication-boundary scripts, the merge
+  tooling and the decision-path purity gate.
+- **The machine check agrees.** It decides from the diff alone and also refuses a
+  change that weakens a test or a gate:
+
+  ```bash
+  node scripts/check-reviewed-tooling.mjs --base origin/SignalGrid_Alpha --head HEAD
+  ```
+
+  Only `reviewed-tooling: eligible` counts. Anything else prints the reasons, and the
+  change stays the owner's.
+- **The review comes from a different lane than the author**, on the exact head.
+
+The merge note says "merged under DR-076" and quotes the output of that check. If
+mainline turns red because of the merge, it is reverted at once.
+
+DR-076 still carries the word "PROPOSED" in its heading. Its own text says that it
+takes effect when the owner merges the change that carries it and its check runs in
+preflight. Read the status line of the record before you rely on it. If you cannot
+tell, treat every `scripts/` change as the owner's.
+
+### The decision path: DR-061
+
+`lib/`, the API server and the native ports of the decision engine need all five
+conditions and, on the current head:
+
+- an adversarial review by an agent that did not write the change, of the tier that
+  DR-061 names, with no unresolved blocking finding, quoted in the description;
+- an executed counterexample in the description: the command, the line that it printed
+  on the base (failing) and the line that it printed on the head (passing).
+
+`DecisionEngine.swift` and `AppWorkflows.swift` change only as a literal re-port that
+the owner has ruled on in a record.
+
+### What stays the owner's
+
+The launch profile, the launch-claims gate with its two ceiling files, the publication
+boundary, the decision records, `docs/agent/objective.json`, the golden rules in
+`CLAUDE.md`, and every file that the classifier calls `OWNER_RESERVED`. No lane lands
+these on its own authority. A builder or a reviewer says so on the pull request and
+stops.
+
+DR-067 lets the second brain decide items that are marked for the owner, and it lists
+what only the owner can do. It never lets a builder decide, and it removes no check.
+The decision and its reason are written on the pull request.
+
+## Native clients and shared vectors
+
+The suites of the iOS, Android and desktop clients run in their own workflows, and only
+when a path that the workflow names has changed. They may be missing from the required
+list, so all required checks can be green while one of these suites is red or still
+waiting for a machine. For a change to `native/ios/**`, `native/android/**`,
+`native/desktop/**` or `native/shared/**`:
+
+1. Read the check runs of the head by name, not only the required ones.
+2. Wait until each client suite that the change starts has passed on that head.
+3. If a suite did not run, say so in the description. A cloud run is never proof for a
+   device or a simulator.
 
 ## The merge hold: `lane/merge-hold`
 
-One branch records whether mainline is frozen. Read its tip subject
-(`git log -1 --format=%s origin/lane/merge-hold`):
+One branch says whether mainline is frozen. Read the subject of its newest commit:
 
-- starts with `HOLD` — mainline is frozen. **Do not push and do not start a
-  pipeline.** If a push cannot wait, add `-o ci.skip`.
-- starts with `RELEASE` — open.
-- unreadable, absent-by-error, or neither — counts as held. (A deleted hold reads
-  as open, which is why nobody deletes it.)
+```bash
+git fetch origin lane/merge-hold && git log -1 --format='%cI %s' FETCH_HEAD
+```
 
-Only the brain pushes HOLD and RELEASE. A HOLD carries a lease:
-`HOLD until <ISO-8601 time with offset or Z> <reason>`, at most 90 minutes from
-the commit, so a lost RELEASE cannot freeze mainline for good. A hold scopes to
-the brain's job; review keeps going during it.
+- **`HOLD`:** nothing lands. Reviewing and commenting go on.
+- **`RELEASE`:** open.
+- **Anything else, or an error:** treat it as held.
 
-## The conditions — all of them, on the CURRENT head
+A hold has an end. `HOLD until <time>` ends at that time, at most 90 minutes after its
+commit. A hold without a time ends 240 minutes after its commit. A hold that ran out
+reads as open, but it is not a release: the lane that set it is asked to look.
+`scripts/lib/merge-hold.mjs` has the exact rules. Only a new `RELEASE` commit releases
+a hold. Nobody deletes the branch, because its history is the record of every window.
 
-1. The merge request pipeline has **passed on that head**. Read the pipeline for
-   the head sha. A pass on an earlier head is not a pass on this one.
-2. `node scripts/preflight.mjs` and `pnpm run verify:breadth` passed **locally on
-   the branch**, before the push that produced that head, with the summaries
-   quoted in the MR description or in `docs/agent/EVIDENCE.md`. CI green is
-   necessary, never sufficient (CLAUDE.md, "Before you push").
-3. Every review discussion is resolved, and every finding was verified against
-   the source and then fixed or answered with the reason. A human reviewer's
-   discussion is never resolved by a lane unless the lane addressed it.
-4. The MR is not conflicted with `SignalGrid_Alpha`. A conflict is merged in and
-   regenerated files are regenerated with the repo's own tooling.
-5. Nobody approves, nobody merges a change to the launch profile, the
-   launch-claims gate or the publication boundary (list those on #116 for the
-   owner), and nobody deletes a branch. No force-push, no `--no-verify`.
+## The merge itself
 
-DR-067: the brain decides and records owner-marked items it can physically do;
-merge-or-close is decided on the same evidence, with the reason written on the MR.
-See the record for what stays the owner's. Never-approve and never-bypass stay.
+This part is for the merge queue, or for a session that a record allows to merge.
 
-A SAFETY_MACHINERY MR (`scripts/**`, `.gitlab-ci.yml`, fixtures) may be merged
-under the same conditions, and the MR description says so under "Owner decision
-needed" as "merged under DR-037" with the pipeline id.
-
-A DECISION_PATH MR may be merged under DR-061 only when, on the CURRENT head, the
-conditions hold AND an adversarial review by an Opus-tier agent that did not
-author the change found no unresolved blocking finding AND the description quotes
-an executed counterexample (the command, its failing line on the base, its
-passing line on the head). DR-061 rule 2's paths stay the owner's merge whatever
-their category: `docs/DECISION_RECORDS.md`, `docs/agent/objective.json`, the
-launch profile, the launch-claims gate and its two ceiling ratchets, the
-publication boundary, every path `scripts/check-owner-gated-surfaces.mjs`
-classifies OWNER_RESERVED, CLAUDE.md's golden rules, and `DecisionEngine.swift` /
-`AppWorkflows.swift` outside a literal re-port the owner has ruled on in a record.
-
-## Native client and shared-vector MRs
-
-A merge request that changes `native/shared/**`, `native/android/**`,
-`native/desktop/**` or `native/ios/**` must show its client suites passing on the
-current head, as far as the GitLab pipeline runs them today. Only the smoke and
-validation jobs exist in `.gitlab-ci.yml`; the iOS, desktop, Android and firmware
-jobs are not ported yet (#167 G4). Where the pipeline does not run a suite, the
-MR description says so and quotes the local run — do not read a green pipeline as
-coverage it does not have.
-
-## The merge call
-
-Merge with the **full 40-character head sha** (`sha` on the GitLab merge call).
-Re-read the head immediately before the call and merge that exact string, so the
-merge fails if the head moved after the review.
+1. Read the hold.
+2. Read the head again, just before the merge.
+3. Compare it with the sha in the review and in the evidence line. All three must be
+   the same 40 characters.
+4. Send that full sha with the merge request to GitHub (its `sha` field), so the merge
+   fails if the head has moved.
 
 ## Order, when several land in a row
 
-Each landing moves generated files, so they land ONE AT A TIME, and the next one
-is rebuilt on top of the last:
+Each landing can move generated files, so land ONE AT A TIME, or as one tested batch.
+Never land two changes in parallel that both move the sync manifest. Before each next
+one:
 
-1. Merge `SignalGrid_Alpha` into the branch — never rebase, never force anything.
-2. Regenerate ON TOP of the previous landing:
+1. Merge `SignalGrid_Alpha` into the branch. Do not rebase it.
+2. Regenerate on top of the previous landing:
+
    ```bash
    node scripts/generate-sync-manifest.mjs
    node scripts/check-surface-review-coverage.mjs --write
    ```
-   Regenerate the coverage page on a CLEAN index only. Never hand-edit either file.
-3. Resolve a conflict in `docs/agent/LOOP.md` or `docs/agent/EVIDENCE.md` by
-   **keeping both sides**. They are append-only records of two lanes; a dropped
-   entry is a lost record, and the STATE block is edited afterwards, not during
-   the merge.
-4. Re-run `node scripts/preflight.mjs` and `pnpm run verify:breadth` on the merged
-   tree, push (hold permitting), and wait for the pipeline on the NEW head before
-   the review is re-read and the merge is made.
-5. This applies to a brain or heartbeat MR too (lesson L12): a counted surface
-   (`docs/`, `scripts/`, `artifacts/sim-requests/`, `artifacts/sim-results/` — the
-   mailbox trees are not counted) may have moved on mainline since the page was
-   generated. A green merge-ref pipeline is not proof of this: check whether
-   mainline has moved a counted surface, and if so merge `SignalGrid_Alpha` in and
-   regenerate (step 2) before merging.
+
+   Regenerate the coverage page on a CLEAN index only: resolve every conflict and stage
+   everything first. Never edit either file by hand.
+3. Resolve a conflict in `docs/agent/LOOP.md` or `docs/agent/EVIDENCE.md` by **keeping
+   both sides**. They are records of more than one lane, and a dropped entry is lost.
+   Edit the STATE block afterwards, not during the merge.
+4. Run both gates again on the merged tree, push, and wait for the checks and the
+   review of the NEW head.
+5. This applies to a heartbeat or tick pull request too (lesson L12). A counted file
+   (`docs/`, `scripts/`, `artifacts/sim-requests/`, `artifacts/sim-results/`; the
+   mailbox folders are not counted) may have moved on mainline since the page was
+   generated, and a green run does not show that. If one has moved, do steps 1 and 2
+   again before the merge.
 
 ## After the last one
 
-The manifest has moved N times; the Mac's evidence covers the first of them. Ask
-the Mac lane for **ONE** re-mint, after the last manifest move, naming the final
-fingerprint, through the lane's current channel (see `docs/LANE_COORDINATION.md`;
-the mailbox-PR path is being retired, #167 G5):
-
-```bash
-pnpm run lane:deliver send "<subject>" "<body>"     # positional; flags here become the subject (see the 2026-11-01 EVIDENCE lesson)
-```
-
-Readiness dimension (b) reads 0 until that re-mint lands — by design
-(`node scripts/check-readiness-figure.mjs`), not a regression to work around. One
-request per batch: a queued request runs the moment the Mac's checkout returns to
-`SignalGrid_Alpha`, so a request written early runs against an intermediate
-manifest and cannot be superseded afterwards.
+- **Confirm the landing.** Done means that the commit is on
+  `origin/SignalGrid_Alpha`, read with `git ls-remote` and `git log`, not that a merge
+  was requested.
+- **Record it.** The pull request, the `docs/agent/EVIDENCE.md` entry and the STATE line
+  in `docs/agent/LOOP.md` name the merged sha.
+- **Ask for one new evidence run, if the sync manifest moved.** The evidence from the
+  Mac covers one manifest. Ask the Mac lane ONCE, after the last move, and name the
+  final fingerprint. Use the channel that `docs/LANE_COORDINATION.md` gives. A request
+  sent earlier runs against a manifest that is already out of date. Until the new
+  evidence lands, readiness dimension (b) reads 0
+  (`node scripts/check-readiness-figure.mjs`). That is by design, not a fault to work
+  around.
 
 ## Never
 
-- Never merge on a green pipeline alone — condition 2 is the local half.
-- Never merge on a head you have not re-read, or one the review does not name.
-- Never push or start a pipeline while `lane/merge-hold` reads HOLD (use
-  `-o ci.skip` if you must push).
-- Never approve an MR, label it, delete a branch, or merge a launch-profile,
-  launch-claims or publication-boundary change; those stay the owner's unless
-  DR-067 says otherwise (read the record; no check is bypassed either way).
-- Never hand-edit `artifacts/sync/live-sync-manifest.json` or
-  `docs/agent/SURFACE_REVIEW_COVERAGE.md`.
-- Never land two MRs in parallel that both move the manifest.
-- Never close a landing without the record: the MR description, the
-  `docs/agent/EVIDENCE.md` entry and the LOOP STATE line each name the merged sha.
+- Never merge your own work, and never approve a pull request.
+- Never merge on green checks alone, or on a head that the review does not name.
+- Never force-push, never skip the git hooks, never delete a branch.
+- Never land a change to the launch profile, the launch-claims gate or the publication
+  boundary on a lane's own authority.
+- Never land anything while the hold reads `HOLD` or cannot be read.
+- Never go around a refusal. Say what was refused and who can clear it, and stop.

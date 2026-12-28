@@ -23,7 +23,8 @@ import {
   SidebarMenuButton,
   SidebarProvider,
   SidebarFooter,
-  SidebarTrigger
+  SidebarTrigger,
+  useSidebar
 } from "@/components/ui/sidebar";
 import { useQueryClient } from "@tanstack/react-query";
 import { useHealthCheck } from "@workspace/api-client-react";
@@ -98,6 +99,7 @@ const GRID_NAV: NavEntry[] = [
 
 function NavSection({ entries, location }: { entries: NavEntry[]; location: string }) {
   const current = currentHref(location);
+  const { setOpenMobile } = useSidebar();
   return (
     <SidebarMenu className="px-2 gap-1">
       {entries.map((e) => {
@@ -106,7 +108,7 @@ function NavSection({ entries, location }: { entries: NavEntry[]; location: stri
         return (
           <SidebarMenuItem key={e.href}>
             <SidebarMenuButton asChild isActive={active}>
-              <Link href={e.href} aria-current={active ? "page" : undefined}>
+              <Link href={e.href} aria-current={active ? "page" : undefined} onClick={() => setOpenMobile(false)}>
                 <Icon className="w-4 h-4 mr-2" />
                 <span>{e.label}</span>
               </Link>

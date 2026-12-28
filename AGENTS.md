@@ -54,7 +54,7 @@ Post each one as a note on #167 of the ticket board saying what the owner does, 
 
 ### Two homes: GitHub primary, GitLab backup (owner, 2026-12-16 and 2026-12-26)
 
-**GitHub is primary and GitLab is the backup**, so that losing one account never stops the work again. The move is finished (#433): code, pull requests, tickets, the board and the 🧠 brain queue (tickets labelled `brain:*`, routed by Second) are all on GitHub. GitLab keeps a copy of mainline on the branch `standby/SignalGrid_Alpha`; `node scripts/mainline-source.mjs check` compares the two. Every agent, Codex included, follows these rules:
+**GitHub is primary and GitLab is the backup**, so that losing one account never stops the work again. The move is finished (#433): code, pull requests, tickets, the board and the 🧠 brain queue (tickets labelled `brain:*`, routed by Second) are all on GitHub. GitLab keeps a copy of mainline on the branch `standby/SignalGrid_Alpha`. Every agent, Codex included, follows these rules:
 
 - Merge through a pull request with its checks and review. Never push straight to `SignalGrid_Alpha`, never force-push, and never bypass a ruleset.
 - Deliver on GitHub, and only there: one change, one pull request. Never open a merge request on GitLab, and never copy a change there by hand; the backup copy is refreshed from GitHub's mainline.

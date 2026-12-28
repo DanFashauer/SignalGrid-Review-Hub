@@ -1071,3 +1071,59 @@ block; a stage run on the wrong tier is a lesson here.
 - **evidence:** #766, note of 2026-12-23 15:05Z: !480 was already 12 commits behind and its gates had not run. #967: !482 stopped on two documents, and by the time !483 was built `Signals.tsx` conflicted too. !483 passed both gates at 3d2fcb1fb and waits for a non-author review and a pin update (#881).
 - **landing:** pending — #967. Rule for every sync between the two hosts: choose one source commit and keep it until that request lands; newer commits go into the next request. Name the reviewer when the request is opened, and prepare any pin update beside it. Replace a request only when its own content is wrong, not because mainline moved.
 - **status:** pending
+
+## 2026-12-25 — what landed and what failed
+
+### L105 — A store that grows with every request needs rotation, and a refusal before the request is not an attempt
+- **date:** 2026-12-25
+- **lane:** mac
+- **dept:** engineering
+- **incident:** The brain's local model client keeps one folder per request and refuses new requests at 10,000 folders. Nothing cleared them, so from 2026-12-24 20:16Z every local call was refused. The message named a different check. Each refusal also used up one of a task's two planning attempts, although no model had been asked, and two good tasks were lost.
+- **evidence:** #1004: 8 blocked classification jobs across 4 intakes. A move of 6,997 finished folders to an archive freed it, and a request was accepted at 22:05Z. The daily archive job then moved 165 folders by itself at 2026-12-25 10:40Z and left 3,003.
+- **landing:** pending — #1004. The daily archive is live; the clear refusal name and the wait for a ready model are reviewed but not installed. Rule for every store with a count limit: ship the rotation and a nearly-full warning with the limit, name the limit in the refusal, and count an attempt only after the request was sent.
+- **status:** pending
+
+### L106 — Answer the caller first, then write the log
+- **date:** 2026-12-25
+- **lane:** mac
+- **dept:** engineering
+- **incident:** Finished builds were refused at publication, probably because a source check did not answer within the publisher's 5 seconds. The first repair added a timing log, but wrote it to the database before it answered. That write can wait up to 15 seconds for a lock, so the measurement itself could have caused the fault it was meant to show. Review stopped it before installation.
+- **evidence:** #958: with the database locked for 7 seconds, the first version answered after 7.1 seconds and the second after 0.01. After installation, four builds in a row were published (note of 2026-12-25 07:20Z). The timeout as the original cause stays probable, not proven (#954).
+- **landing:** recorded only — the brain runs outside this repository; the fix and its test are recorded on #958. Rule for every handler with a waiting caller: send the answer, then log, also when the caller has already hung up. Test it with the log's store locked, and with a log call that fails.
+- **status:** landed
+
+### L107 — "The edited file is the same on both hosts" does not make a build base safe
+- **date:** 2026-12-25
+- **lane:** both
+- **dept:** operations
+- **incident:** The brain still builds from GitLab's mainline and publishes to GitHub's. One task was cleared because its only file was identical on both. GitHub also had a test that records the number of faults on that page, and the correct fix made that test fail.
+- **evidence:** #930, note of 2026-12-24 12:13Z: `artifacts/signalgrid-app/src/pages/FacilityGraph.tsx` was identical, the task's own check passed, and GitHub's `keyboard-access.test.ts` went from 83 to 82 of 83. That test does not exist here at 1564476b5. At 2026-12-25 01:03Z, 130 files differed and 28 existed only on GitHub.
+- **landing:** pending — #930, with the staged change in review on #1041. Rule for every builder: start from the current mainline of the host that will receive the change, and record that commit. If that is not possible, run the task's checks and the touched package's tests on the receiving mainline before calling the build ready.
+- **status:** pending
+
+### L108 — Read a review's verdict from a field, not from words in its text
+- **date:** 2026-12-25
+- **lane:** both
+- **dept:** operations
+- **incident:** The step that lands GitHub changes searches review text for words of objection. It took "neither blocking", "none blocking" and two routing notes for holds, so changes that had passed review did not land. It also fails the other way: a passing review that says "Hold the merge until ..." on a later line clears. No change is known to have merged that way.
+- **evidence:** #1046, notes of 2026-12-25 07:53Z, 09:52Z and 12:48Z (GitHub PRs 2870, 2830 and 2968), and #1059 for the opposite fault. The first repair cleared three sentences that must hold, which the second lane found by trying them.
+- **landing:** pending — #1046 and #1059. Rule for reviewers: one verdict per review, on its own line in the fixed form, and never "pass" with a condition further down; a condition makes the verdict a hold. Rule for the reader: take the verdict from that line, treat a missing or conflicting one as a hold, and test harmless notes and real holds together.
+- **status:** pending
+
+### L109 — A page-fix task names the page and its test, or the fix lands unguarded
+- **date:** 2026-12-25
+- **lane:** cloud
+- **dept:** engineering
+- **incident:** Many small page fixes landed in a day without a test of what the page shows. Their tasks declared only the page file, so a builder who added a test would have left the scope. Builders checked with a script and threw it away, and reviewers wrote the same note each time.
+- **evidence:** #1052 counts 11 of 14 review notes on #986 that say no committed test covers the change, among them those for #927, #1037 and #1038. No file under `artifacts`, `scripts`, `lib` or `tests` at 1564476b5 can draw a page in a test: a search for renderToString, jsdom, testing-library and ssrLoadModule finds nothing.
+- **landing:** pending — #1052 adds the helper that draws a page. Rule for whoever files a page fix: declare two paths, the page and one test that fails before the fix. When the check needs a throwaway script, that script is the missing test, so commit it. The same fault on a third page goes to the shared layout instead (#1039).
+- **status:** pending
+
+### L110 — A shortened page keeps every limit sentence word for word
+- **date:** 2026-12-25
+- **lane:** cloud
+- **dept:** marketing
+- **incident:** The update of the executive one-pager weakened two statements under "What is not claimed": that regulated verticals need a human compliance review, and that live integrations need separate sandbox validation and the owner's approval. Reviewers objected until the limit for automatic repair was reached, so the change now waits for a session.
+- **evidence:** #1053 and the 08:43Z note on #70 (GitHub PR 2954, for #944). The full sentences are at `docs/EXECUTIVE_ONE_PAGER.md:103-106`. #1053's acceptance check searches for both sentences, because the launch-claims check alone does not require them.
+- **landing:** pending — #1053. Rule for every rewrite of outward copy: before editing, list the page's limits, exclusions and approval conditions, and put a search for each exact sentence in the task's acceptance check. Only a request that says so may change one of them.
+- **status:** pending

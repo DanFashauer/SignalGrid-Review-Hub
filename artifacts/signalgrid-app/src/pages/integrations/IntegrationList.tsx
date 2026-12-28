@@ -150,7 +150,7 @@ export function IntegrationList() {
                 OWNER: {CATEGORY_OWNER_TEAM[category]}
               </span>
             )}
-            <span className="ml-auto text-xs font-mono text-muted-foreground">{items.length} sources</span>
+            <span className="ml-auto text-xs font-mono text-muted-foreground">{items.length} {items.length === 1 ? "source" : "sources"}</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

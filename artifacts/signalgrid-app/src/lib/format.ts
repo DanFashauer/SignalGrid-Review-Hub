@@ -53,7 +53,7 @@ export function formatTimeAgo(dateStr: string | undefined | null) {
   if (!isValid(d)) return "unparseable timestamp";
   // A day that does not exist in its month (work item 106) is unparseable: never date it from the next month.
   if (!namesRealDay(dateStr)) return "unparseable timestamp";
-  return formatDistanceToNow(d, { addSuffix: true });
+  return formatDistanceToNow(d, { addSuffix: true }).replace("in less than a minute", "just now");
 }
 
 // A count from the API (such as an integration's signalsIngested24h) can arrive missing, null or

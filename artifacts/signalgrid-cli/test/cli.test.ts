@@ -34,7 +34,7 @@ async function withFetchCounter<T>(fn: () => Promise<T>): Promise<{ result: T; c
 test("help prints usage, exit 0", async () => {
   const { result: r, calls } = await withFetchCounter(() => main(["--help"], {}));
   assert.equal(r.exit, EXIT.ok);
-  for (const c of ["decide", "explain", "signals", "audit", "connectors"]) {
+  for (const c of ["decide", "explain", "signals", "audit", "escapes", "connectors"]) {
     assert.match(r.stdout, new RegExp(`signalgrid ${c}\\b`), `help names ${c}`);
   }
   assert.equal(r.stderr, "");
@@ -46,7 +46,7 @@ test("help --json is one parseable object naming the commands", async () => {
   assert.equal(r.exit, EXIT.ok);
   const body = JSON.parse(r.stdout) as { ok: boolean; commands: { name: string }[] };
   assert.equal(body.ok, true);
-  assert.deepEqual(body.commands.map((c) => c.name), ["decide", "explain", "signals", "audit", "connectors"]);
+  assert.deepEqual(body.commands.map((c) => c.name), ["decide", "explain", "signals", "audit", "escapes", "pilot-report", "connectors"]);
 });
 
 test("unknown command exits nonzero", async () => {
@@ -120,4 +120,162 @@ test("the launcher starts and prints help", () => {
   const r = spawnSync(process.execPath, [resolve(here, "../bin/signalgrid.mjs"), "--help"], { encoding: "utf8", timeout: 60_000 });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /signalgrid connectors/);
+});
+
+// `escapes`: unknown-to-trusted escapes in recorded decisions.
+const PROVEN = {
+  identityEnabled: true,
+  deviceManaged: true,
+  deviceCompliance: "compliant",
+  deviceEncrypted: true,
+  osSupported: true,
+  postureFreshness: "fresh",
+  localAuthorityState: "verified",
+  managementHealthState: "healthy",
+};
+
+interface Recorded {
+  outcome?: string;
+  facts?: Record<string, unknown>;
+  verified?: boolean;
+  createdAt?: string;
+  snapshot?: Record<string, unknown>;
+  row?: Record<string, unknown>;
+}
+
+async function escapesOf(recorded: Recorded[], options: { total?: number; limited?: boolean; metrics?: unknown } = {}) {
+  const decisions = recorded.map((r, i) => ({
+    id: `dec_${i}`, tenantId: "tenant_t", identityId: "person_secret", deviceId: "device_secret",
+    outcome: r.outcome ?? "allow", createdAt: r.createdAt ?? `2026-12-10T1${i}:00:00.000Z`, evidenceSnapshotId: `evid_${i}`, ...r.row,
+  }));
+  const requests: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
+    const path = new URL(String(input)).pathname;
+    requests.push(`${init?.method} ${path}`);
+    const evidenceOf = /^\/api\/v1\/decisions\/dec_(\d+)\/evidence$/.exec(path);
+    if (path === "/api/v1/context") return Response.json({ tenant: { id: "tenant_t" } });
+    if (path === "/api/v1/decisions") return Response.json({ decisions, total: options.total ?? decisions.length });
+    if (path === "/api/v1/metrics") return Response.json({ metrics: "metrics" in options ? options.metrics : { window: { capped: false } } });
+    if (!evidenceOf) return Response.json({}, { status: 404 });
+    if (options.limited) return Response.json({}, { status: 429 });
+    const i = Number(evidenceOf[1]);
+    return Response.json({
+      verified: recorded[i]!.verified ?? true,
+      evidence: { id: `evid_${i}`, decisionId: `dec_${i}`, tenantId: "tenant_t", signalsUsed: [], evidence: { ...PROVEN, ...recorded[i]!.facts }, ...recorded[i]!.snapshot },
+    });
+  }) as typeof fetch;
+  try {
+    const env = { SIGNALGRID_BASE_URL: "http://127.0.0.1:8080/api", SIGNALGRID_TENANT: "tenant_t", SIGNALGRID_TOKEN: "x" };
+    const machine = await main(["escapes", "--json"], env);
+    const human = await main(["escapes"], env);
+    return { exit: machine.exit, json: JSON.parse(machine.stdout), human: human.stdout, requests };
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+test("escapes: proven allows give none, read only the allows' evidence, and only with GET", async () => {
+  const r = await escapesOf([{}, { outcome: "deny" }]);
+  assert.equal(r.exit, EXIT.ok, r.human);
+  assert.equal(r.json.ok, true);
+  assert.deepEqual(r.json.escapes, []);
+  assert.deepEqual([r.json.read, r.json.allow], [2, 1]);
+  assert.deepEqual([r.json.first, r.json.last], ["2026-12-10T10:00:00.000Z", "2026-12-10T11:00:00.000Z"]);
+  assert.match(r.human, /escapes\s+0 \(expected 0\)/);
+  const once = ["GET /api/v1/context", "GET /api/v1/decisions", "GET /api/v1/metrics", "GET /api/v1/decisions/dec_0/evidence"];
+  assert.deepEqual(r.requests, [...once, ...once]);
+  assert.doesNotMatch(r.human + JSON.stringify(r.json), /person_secret|device_secret/);
+});
+
+test("escapes: an allow with a part 1 field unknown or absent is listed and exits 1", async () => {
+  for (const field of ["identityEnabled", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported"]) {
+    for (const value of ["unknown", undefined]) {
+      const r = await escapesOf([{}, { facts: { [field]: value } }]);
+      assert.equal(r.exit, EXIT.refused, `${field} ${value}`);
+      assert.deepEqual(r.json.escapes, ["dec_1"], `${field} ${value}`);
+      assert.match(r.human, /escapes\s+1 \(expected 0\)\n  dec_1/);
+    }
+  }
+});
+
+test("escapes: posture that is not fresh is an escape", async () => {
+  for (const postureFreshness of ["stale", "expired", "missing", "unknown", undefined]) {
+    const r = await escapesOf([{ facts: { postureFreshness } }]);
+    assert.deepEqual(r.json.escapes, ["dec_0"], String(postureFreshness));
+  }
+});
+
+test("escapes: silent local authority is counted apart and does not change the exit", async () => {
+  const r = await escapesOf([{ facts: { localAuthorityState: "unverified" } }]);
+  assert.equal(r.exit, EXIT.ok, r.human);
+  assert.deepEqual(r.json.escapes, []);
+  assert.deepEqual(r.json.allowedWithoutAnswer, { localAuthority: 1, managementHealth: 0 });
+  const both = await escapesOf([{ facts: { localAuthorityState: undefined, managementHealthState: "unknown" } }]);
+  assert.deepEqual(both.json.allowedWithoutAnswer, { localAuthority: 1, managementHealth: 1 });
+});
+
+test("escapes: a partial list exits 1 even with no escapes", async () => {
+  const r = await escapesOf([{}], { total: 5 });
+  assert.equal(r.exit, EXIT.refused);
+  assert.equal(r.json.ok, false);
+  assert.match(r.human, /^PARTIAL: read 1 of 5\n/);
+});
+
+test("escapes: a history the API has shortened is partial, though total matches the list", async () => {
+  const r = await escapesOf([{}], { metrics: { window: { capped: true } } });
+  assert.equal(r.exit, EXIT.refused);
+  assert.deepEqual([r.json.ok, r.json.partial, r.json.olderDropped], [false, true, true]);
+  assert.deepEqual([r.json.read, r.json.total], [1, 1]);
+  // The flag covers the API's memory only, so the line must not claim that decisions went unchecked.
+  assert.equal(r.human.split("\n")[0], "PARTIAL: the API's memory has dropped older decisions. If this API runs with a database, the list may still be complete; the command cannot tell yet.");
+  assert.match(r.human, /decisions read\s+1 of 1 still held/);
+});
+
+test("escapes: every result, a clean one too, names the decisions a database-backed list may not hold", async () => {
+  const routes = ["POST /v1/app-workflows/evaluate", "POST /v1/app-workflows/complete-step-up"];
+  for (const [exit, recorded, options] of [
+    [EXIT.ok, [{}], {}],
+    [EXIT.refused, [{ facts: { deviceManaged: "unknown" } }], {}],
+    [EXIT.refused, [{}], { total: 5 }],
+    [EXIT.refused, [{ outcome: "deny" }], {}],
+  ] as const) {
+    const r = await escapesOf([...recorded], options);
+    assert.equal(r.exit, exit, r.human);
+    assert.deepEqual(r.json.mayNotCoverWithDatabase, routes);
+    assert.ok(r.human.trimEnd().endsWith(`may not be covered             if this API runs with a database, decisions made through:\n  ${routes.join("\n  ")}`), r.human);
+  }
+});
+
+test("escapes: with no allow decision there is no pass", async () => {
+  const r = await escapesOf([{ outcome: "deny" }]);
+  assert.equal(r.exit, EXIT.refused);
+  assert.equal(r.json.ok, false);
+  assert.equal(r.json.nothingToCheck, true);
+  assert.match(r.human, /nothing to check[\s\S]*escapes\s+not checked/);
+});
+
+test("escapes: evidence that cannot be vouched for, or a rate limit, gives a named error and no counts", async () => {
+  for (const [code, recorded, options] of [
+    ["evidence_unverified", [{ verified: false }], {}],
+    ["malformed_answer", [{ snapshot: { decisionId: "dec_other" } }], {}],
+    ["malformed_answer", [{ snapshot: { tenantId: "tenant_other" } }], {}],
+    ["malformed_answer", [{ facts: { deviceCompliance: "mostly" } }], {}],
+    ["malformed_answer", [{ facts: { managementHealthState: "fine" } }], {}],
+    ["malformed_answer", [{ createdAt: "7" }], {}],
+    ["malformed_answer", [{}], { total: 0 }],
+    ["malformed_answer", [{}, { outcome: "deny", row: { id: "dec_0" } }], {}],
+    ["malformed_answer", [{ outcome: "deny", row: { tenantId: "tenant_other" } }, {}], {}],
+    ["malformed_answer", [{}], { metrics: undefined }],
+    ["malformed_answer", [{}], { metrics: { window: {} } }],
+    ["malformed_answer", [{}], { metrics: { window: { capped: "false" } } }],
+    ["rate_limited", [{}], { limited: true }],
+  ] as const) {
+    const r = await escapesOf([...recorded], options);
+    assert.equal(r.exit, EXIT.refused, code);
+    assert.equal(r.json.error.code, code);
+    assert.equal(r.json.read, undefined);
+    assert.equal(r.json.escapes, undefined);
+    assert.equal(r.human, "");
+  }
 });

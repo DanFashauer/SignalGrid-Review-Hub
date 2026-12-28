@@ -65,7 +65,10 @@ export function GridConfig() {
             </div>
           )}
           <p className="text-[0.68rem] text-muted-foreground font-mono">
-            Technology grants access; governance decides who should have it. Coverage at full health: {data?.summary.coveragePctAtFullHealth ?? "—"}{data?.summary.coveragePctAtFullHealth != null ? "%" : ""} · the same declarative config lives at <span className="text-muted-foreground">config/grid/example.grid.config.json</span>.
+            Technology grants access; governance decides who should have it. Coverage at full health:{" "}
+            {data?.summary.coveragePctAtFullHealth ?? "—"}{data?.summary.coveragePctAtFullHealth != null ? "%" : ""}
+            {" "}· a separate, smaller example of this config format is at{" "}
+            <span className="text-muted-foreground">config/grid/example.grid.config.json</span>.
           </p>
         </CardContent>
       </Card>

@@ -44,6 +44,7 @@ Dan: "anytime I prompt a session with anything it gets put into 🧠 and process
 | Strategist (4 h) | Files product, brand and marketing gaps | the goals in `docs/` |
 | Chief of Staff (daily) | Lessons and the Boardroom summary | the last 24 hours |
 | Gap Team (6 h) | Keeps the gap register (#539) and chases each gap until evidence shows it fixed | #539, #190, #167 |
+| Security (Second) | Owns security: reviews open code-scanning and secret-scanning alerts, routes each one, posts the dated result on the delivery ticket | the repository's Security tab |
 | Cloud Claude (the owner's chat session) | Talks with the owner; files what he asks; fixes the cloud side | his prompts |
 
 ## 2d. Where work runs (owner direction 2026-12-21, GitLab #648)
@@ -61,6 +62,17 @@ Owner, verbatim: "I'd prefer at this point for Mac to be just the 🧠 and orche
 - **The board issue is the record every tool can read.** Before you continue a task, read its notes. Keep the same issue and, where the task has one, the same work ID (the brain's own identifier for a piece of work). Do not open a second issue for it.
 - **The work ID reader is read-only, and not every tool has it.** On 2026-12-23, #700 had reads recorded from Claude and Codex on the Mac, and one that Codex Cloud reported itself. A tool without the reader uses the issue and does not guess the state.
 - **Never start a second attempt while the first may still be running, or while its result is unknown.** Say so on the issue and wait for a readback: a fresh read that shows how the first attempt ended. #701 tracks how an interrupted handoff resumes without doing the work twice.
+
+## 2f. Fan-out
+- When an owner-request or `needs-breakdown` item splits, Second assigns each part a lane from § 2c and a
+  starting model tier. The receiving lane escalates on failure per § 3.
+- Use `second-tools/fanout.py <parent iid> <parts.json>`: each part supplies `title`, `lane`, `model` and `body`.
+  Set `lane` to a key in the tool's `LANES` map.
+  Preview without `--post`, then file with `--post`. Supply 2–8 parts spanning at least two lanes; a split within
+  one lane uses the brain splitter.
+- Parts touching the same file or a `docs/LANE_COORDINATION.md` surface stay in one lane.
+- The tool adds `fanned-out` to the parent and posts one checklist note naming the filed parts. Each part
+  returns its result to the parent; Second closes the parent only when every part is closed.
 
 ## 3. Routing (broker decides, not the session that found the work)
 - Order: task-routing.json tier → !136 selectExecutor → outcome ledger (c108) → lane-status.json (lanes out).

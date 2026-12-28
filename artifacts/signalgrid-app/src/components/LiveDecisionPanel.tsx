@@ -68,7 +68,8 @@ export function LiveDecisionPanel() {
               key={p.req.identityRef + p.req.workflowKey}
               onClick={() => run(i)}
               aria-pressed={activeIdx === i}
-              className={`text-left rounded-lg border px-3 py-2 transition-colors ${
+              aria-disabled={loading}
+              className={`text-left rounded-lg border px-3 py-2 transition-colors aria-disabled:opacity-50 aria-disabled:cursor-wait ${
                 activeIdx === i ? "border-primary bg-primary/5" : "border-border hover:bg-muted/30"
               }`}
             >
@@ -85,7 +86,9 @@ export function LiveDecisionPanel() {
         {error && !loading && (
           <div className="text-sm text-red-400 border border-red-500/20 bg-red-500/5 rounded-lg p-3 font-mono">
             {error}
-            <div className="text-xs text-muted-foreground mt-1">Is the api-server running? The console proxies /api to it.</div>
+            {(!error.startsWith("/v1") || /HTTP 5\d\d$/.test(error)) && (
+              <div className="text-xs text-muted-foreground mt-1">Is the api-server running? The console proxies /api to it.</div>
+            )}
           </div>
         )}
 

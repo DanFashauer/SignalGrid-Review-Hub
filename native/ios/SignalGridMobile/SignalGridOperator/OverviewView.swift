@@ -33,7 +33,7 @@ struct OverviewView: View {
 
                     if model.isLoading && model.metrics == nil {
                         LoadingStateView(label: "Loading trust telemetry")
-                    } else {
+                    } else if model.errorMessage == nil || model.lastRefresh != nil {
                         metricsSection
                         outcomeSection
                         recentDecisionsSection

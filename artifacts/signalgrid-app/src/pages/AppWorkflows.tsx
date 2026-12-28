@@ -146,7 +146,7 @@ export function AppWorkflows() {
                     </div>
                   )}
                   {plan.data && <div className="text-xs text-muted-foreground mb-3">{plan.data.plan.summary}</div>}
-                  {plan.isLoading && <div className="text-sm text-muted-foreground">Evaluating…</div>}
+                  {plan.isPending && <div className="text-sm text-muted-foreground">{plan.isPaused ? "Offline, not checked." : "Evaluating…"}</div>}
                   {plan.error && (
                     <div className="text-sm text-red-400">
                       {plan.data

@@ -52,10 +52,15 @@ The pilot never writes to your systems, so SignalGrid has left no change in them
 
 - **With a database,** most records are saved and stay there after SignalGrid stops. Some are held only in memory, and
   those are lost when it stops.
-- **Without a database,** the records are held only in memory. The oldest are dropped when a limit is reached, and the
-  rest are lost when SignalGrid stops.
+- **Without a database,** the decision records, session records and audit log are held only in memory. The oldest
+  decisions and audit entries are dropped when a limit is reached, and the rest are lost when SignalGrid stops.
+- **Passkey credentials are kept apart from both.** If a separate store for them (Redis) was set up, they are saved
+  there and stopping SignalGrid does not remove them, with or without a database. If not, they are held only in memory
+  and are lost when SignalGrid stops.
 
 Set up with a database (yes or no): `________`
+
+Set up with a separate store for passkeys (yes or no): `________`
 
 **What a decision record holds.** A reference for the person and one for the device, the workflow, the time, the
 answer and the reasons for it. The evidence behind the answer is saved with it. A person's reference is usually an ID,
@@ -76,9 +81,11 @@ passkeys, each person's passkey credential is recorded too.
 We export the decision records to you on request. No tool exports the full records with their evidence yet, so
 we need to agree on what you get and when.
 
-**Deletion.** A way to delete stored records is not yet built. Records saved in a database stay there when the pilot
-ends. In a database the audit log is append-only: entries are added to it, and the running service cannot change or
-remove them. Without a database, the oldest audit entries are dropped too, and the rest are lost when SignalGrid stops.
+**Deletion.** A way to delete stored records is not yet built, with one exception: while SignalGrid runs, we can remove
+passkey credentials one at a time, and a mark that each was removed stays in the same store. Records saved in a
+database, and passkey credentials saved in the separate store, stay there when the pilot ends. In a database the audit
+log is append-only: entries are added to it, and the running service cannot change or remove them. Without a database,
+the oldest audit entries are dropped too, and the rest are lost when SignalGrid stops.
 
 ### 5. What we learned
 
@@ -149,8 +156,9 @@ mislead you:
 
 - **`status` is not a sign.** When a read fails, `status` keeps its last value, so it can still say `healthy`.
 - **A still `lastSyncAt` does not mean that the server has stopped trying.** After the customer removes the access,
-  the refresh loop keeps sending requests and they fail. Each failure is in the server log. Until it is stopped, the
-  server also keeps answering from the last records it read.
+  the refresh loop keeps sending requests. They may still succeed for a time: we have not tested how soon a token
+  that was already issued stops working (section 2, point 5). Each read that fails is in the server log. Until it
+  is stopped, the server also keeps answering from the last records it read.
 - **A moving `lastSyncAt` does not mean that the source was read.** A manual sync (`POST /v1/connectors/{id}/sync`)
   moves it by applying the records already held. A server started again without the credential reads the sample data
   in this repository instead. `assurance.signalSource` in `GET /v1/context` then says `fixtures`, not `live`.
@@ -167,7 +175,8 @@ mislead you:
    different period, and neither is applied. What do we tell a customer who asks?
 3. **A customer who insists on deletion.** Code exists that erases one person's decisions, and no route or operator
    command runs it. It does not touch sessions or passkeys, and it adds a line to the audit log instead of removing
-   one. What do we answer, and who decides?
+   one. A passkey credential has its own route, `POST /v1/step-up/enroll/revoke`, which removes one at a time while the
+   server runs and keeps a mark that it was revoked. What do we answer, and who decides?
 4. **An extension.** The pilot page offers 30 to 45 days, free. Is an extension also free, and how long can it be?
 5. **Access that was already given.** We have not tested how long a Microsoft token that was already issued keeps
    working after the customer removes the permission. Do we test it before we say when access ends?
@@ -188,6 +197,7 @@ mislead you:
 | A4 | A person's reference can be a sign-in name | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `fetchPosture` (`subjectId`); [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `externalRef` |
 | A4 | References are personal data; sessions and the audit log can hold them | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "Per-store inventory" |
 | A4, B1 | A passkey credential is recorded per person, in Redis if it is configured and otherwise in memory | [`store.ts`](../../lib/webauthn/src/webauthn/store.ts), `addCredential` and `redisConfigured` |
+| A4, B2 | A passkey credential can be removed one at a time, and a mark that it was revoked stays | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `POST /v1/step-up/enroll/revoke`; [`store.ts`](../../lib/webauthn/src/webauthn/store.ts), `removeCredential` and `REVOKED_PREFIX` |
 | A4, B1 | Session records are saved only with a database | [`session-store.ts`](../../lib/persistence/src/session-store.ts), `getSessionStore` |
 | A4 | Decision records are exported on request | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
 | A4, B2 | No tool exports the full records with their evidence | [`decisionsCsv.ts`](../../artifacts/signalgrid-app/src/lib/decisionsCsv.ts), `decisionsToCsv`, has no evidence column; [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `exportSubject`, covers one person's decisions and no command runs it; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "What this means for claims" |
@@ -213,5 +223,5 @@ mislead you:
 | B2 | No retention job runs; the two periods differ | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), 2026-09-18 section; [`DECISION_RECORDS.md`](../DECISION_RECORDS.md) DR-003; [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `DEFAULT_RETENTION` |
 | B2 | Erasure covers one person's decisions and evidence, no route or command runs it, and it adds a line to the audit log | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `eraseSubject`; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), 2026-09-18 section |
 | B2 | The pilot is free and lasts 30 to 45 days | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), title and "What it costs you" |
-| B2 | How long an issued token keeps working is untested | [`PILOT_ACCESS_REQUEST.md`](PILOT_ACCESS_REQUEST.md) § 7, point 6 |
+| B1, B2 | How long an issued token keeps working is untested | [`PILOT_ACCESS_REQUEST.md`](PILOT_ACCESS_REQUEST.md) § 7, point 6 |
 | B2 | The skeleton's "Data on exit" contradicts the pilot page | [`PILOT_SCOPE_SKELETON.md`](../PILOT_SCOPE_SKELETON.md) "Exit and rollback"; [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |

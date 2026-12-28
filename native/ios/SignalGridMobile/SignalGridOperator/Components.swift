@@ -55,7 +55,7 @@ struct PublicSafetyBanner: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "testtube.2")
+            Image(systemName: model.isLive ? "network" : "testtube.2")
                 .foregroundStyle(Color.sgAccent)
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.isLive ? "Live API" : "Synthetic demo")

@@ -121,7 +121,7 @@ struct OverviewView: View {
     private var recentDecisionsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                SectionHeading(title: "Recent decisions", subtitle: "Evidence-backed fixture activity")
+                SectionHeading(title: "Recent decisions", subtitle: model.isLive ? "From the connected API server" : "Evidence-backed fixture activity")
                 Spacer()
                 NavigationLink("View all") { DecisionsView() }
                     .font(.caption.weight(.semibold))
@@ -150,7 +150,7 @@ struct OverviewView: View {
 
     private var connectorSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeading(title: "Connector health", subtitle: "Fixture-only systems of record")
+            SectionHeading(title: "Connector health", subtitle: model.isLive ? "Reported by the connected API server" : "Fixture-only systems of record")
             SGCard {
                 VStack(spacing: 12) {
                     if model.connectors.isEmpty {

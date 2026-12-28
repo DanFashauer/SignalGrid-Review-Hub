@@ -55,9 +55,9 @@ export const COMMANDS: Record<string, CommandSpec> = {
     writes: false,
   },
   connectors: {
-    usage: "signalgrid connectors [runs <connectorId> | sync <connectorId> [--allow-write [--idempotency-key <key>]]] [--json]",
+    usage: "signalgrid connectors [--max-age <minutes> | runs <connectorId> | sync <connectorId> [--allow-write [--idempotency-key <key>]]] [--json]",
     summary:
-      "List the tenant's connectors, or one connector's sync runs. `sync` starts a sync run (a WRITE) and needs --allow-write.",
+      "List the tenant's connectors, or one connector's sync runs. With --max-age, exit 1 unless every connector is healthy and synced within that many minutes; there is no default, so set it to a few of the server's refresh intervals (SIGNALGRID_ESTATE_REFRESH_SECONDS). `sync` starts a sync run (a WRITE) and needs --allow-write.",
     requests: ["GET /v1/context", "GET /v1/connectors", "GET /v1/connectors/:id/sync-runs", "POST /v1/connectors/:id/sync"],
     writes: true,
   },
@@ -401,7 +401,48 @@ function inVocabulary(value: unknown, vocabulary: Set<string>): boolean {
   return typeof value === "string" && vocabulary.has(value);
 }
 
-async function connectors(cfg: Config, id: string | undefined): Promise<ReadOutput> {
+/** An ISO time in milliseconds, or undefined when it cannot be read. */
+function isoTime(raw: unknown): number | undefined {
+  const time = typeof raw === "string" && ISO_TIME.test(raw) ? Date.parse(raw) : NaN;
+  return Number.isFinite(time) ? time : undefined;
+}
+
+/**
+ * One connector against `--max-age`. `degraded` is judged before the age, because a refresh that
+ * carried no records also moves `lastSyncAt`. Minutes are rounded up, so an age that prints as the
+ * limit is within it.
+ */
+function sourceAge(connector: Row, answeredAt: number, maxAge: number): { ageMinutes: number | null; result: string } {
+  if (connector["lastSyncAt"] === null || connector["status"] === "never_synced") return { ageMinutes: null, result: "never synced" };
+  const syncedAt = isoTime(connector["lastSyncAt"]);
+  const ageMinutes = syncedAt === undefined || syncedAt > answeredAt ? null : Math.ceil((answeredAt - syncedAt) / 60_000);
+  if (connector["status"] === "degraded") return { ageMinutes, result: "degraded" };
+  if (ageMinutes === null) return { ageMinutes, result: "time not usable" };
+  return { ageMinutes, result: ageMinutes > maxAge ? "too old" : "current" };
+}
+
+/** `connectors --max-age`: passes only if every source is healthy and was read recently enough. */
+function connectorAges(tenant: string, list: Row[], timestamp: unknown, maxAge: number): ReadOutput {
+  const answeredAt = isoTime(timestamp);
+  if (answeredAt === undefined) {
+    throw malformed("GET /v1/connectors did not say when it answered, so no age can be worked out.");
+  }
+  const rows: Row[] = list.map((connector) => ({ ...connector, ...sourceAge(connector, answeredAt, maxAge) }));
+  const passing = rows.filter((row) => row["result"] === "current").length;
+  const passed = rows.length > 0 && passing === rows.length;
+  const columns = ["id", "kind", "mode", "status", "lastSyncAt", "ageMinutes", "result"];
+  return {
+    exit: passed ? EXIT.ok : EXIT.refused,
+    json: { ok: passed, command: "connectors", tenant, maxAgeMinutes: maxAge, answeredAt: timestamp, connectors: rows },
+    human: [
+      rows.length ? `${passing} of ${rows.length} connectors current · limit ${maxAge} minutes · answered at ${displayValue(timestamp)}` : "no connectors to check",
+      ...(rows.length ? [table(columns, rows.map((row) => columns.map((key) => (row[key] === null ? "none" : displayValue(row[key])))))] : []),
+      "A recent sync means the source was read, not that every device in it reported recently.",
+    ].join("\n"),
+  };
+}
+
+async function connectors(cfg: Config, id: string | undefined, maxAge?: number): Promise<ReadOutput> {
   const tenant = await confirmTenant(cfg);
   if (id !== undefined) {
     const { syncRuns } = await call(cfg, `/v1/connectors/${encodeURIComponent(id)}/sync-runs`);
@@ -415,12 +456,13 @@ async function connectors(cfg: Config, id: string | undefined): Promise<ReadOutp
       human: table(columns, syncRuns.map((run: Row) => columns.map((key) => displayValue(run[key])))),
     };
   }
-  const { connectors: list } = await call(cfg, "/v1/connectors");
+  const { connectors: list, timestamp } = await call(cfg, "/v1/connectors");
   if (!Array.isArray(list) || !list.every((connector) => isObj(connector) && isSafeId(connector["id"]) &&
         connector["tenantId"] === tenant && inVocabulary(connector["kind"], CONNECTOR_KINDS) &&
         inVocabulary(connector["mode"], CONNECTOR_MODES) && inVocabulary(connector["status"], CONNECTOR_STATUSES))) {
     throw malformed("The API did not return a valid connector list for the confirmed tenant.");
   }
+  if (maxAge !== undefined) return connectorAges(tenant, list, timestamp, maxAge);
   const columns = ["id", "kind", "mode", "status", "lastSyncAt"];
   return {
     json: { ok: true, command: "connectors", tenant, connectors: list },
@@ -634,6 +676,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
         workflow: { type: "string" },
         limit: { type: "string" },
         since: { type: "string" },
+        "max-age": { type: "string" },
         "idempotency-key": { type: "string" },
         help: { type: "boolean", short: "h" },
       },
@@ -656,6 +699,7 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
     const accepted = new Set(["json",
       ...(command === "audit" ? ["limit"] : []),
       ...(command === "explain" ? ["since"] : []),
+      ...(command === "connectors" && args.length === 0 ? ["max-age"] : []),
       ...(command === "decide" ? ["identity", "device", "workflow"] : []),
       ...(command === "decide" || isSync ? ["allow-write", "idempotency-key"] : [])]);
     const flags = Object.keys(values).filter((key) => !accepted.has(key));
@@ -710,7 +754,12 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv): Promise<{ st
         }
         if (args.length && (args.length !== 2 || args[0] !== "runs")) throw invalidOperands(command);
         const id = args.length ? safeId(args[1], "connectors runs") : undefined;
-        result = await connectors(readConfig(env), id);
+        const rawMaxAge = values["max-age"];
+        const maxAge = rawMaxAge === undefined ? undefined : Number(rawMaxAge);
+        if (rawMaxAge !== undefined && (!/^[0-9]+$/.test(rawMaxAge) || !Number.isSafeInteger(maxAge) || maxAge! < 1)) {
+          throw new CliError("usage", "--max-age must be a whole number of minutes, 1 or more; no request was sent.", EXIT.usage);
+        }
+        result = await connectors(readConfig(env), id, maxAge);
       }
     }
     if (!json && result.toStderr) return { stdout: "", stderr: `signalgrid: ${result.human}\n`, exit: result.exit ?? EXIT.ok };

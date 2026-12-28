@@ -83,8 +83,9 @@ a new one until it is named here.
   `scripts/mac/desktop-window-smoke.sh`, `scripts/mac/ios-shell-repair.sh`, and
   `scripts/verify-breadth.mjs`, whose steps are product proofs and one design
   check.
-- **Read by the product's own code:** `scripts/launch-profile.mjs`, which the MCP
-  server imports.
+- **Read by the product's own code:** `scripts/launch-profile.mjs`. The MCP server
+  imports it when its `launch-profile` resource is read
+  (`artifacts/mcp-server/src/index.ts`).
 
 The other runners that start many checks at once (`scripts/preflight.mjs`,
 `scripts/verify-all.mjs`, `scripts/mac/run-everything.sh`) are the brain's: they

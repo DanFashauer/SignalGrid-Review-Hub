@@ -19,7 +19,8 @@ page owes you is the shape:
   supply-chain (SBOM and image evidence), CodeQL, the pull request evidence check, the
   scheduled verification with the mutation sweep, and `raised-hands.yml`, which keeps one
   issue of everything stuck.
-- **A file in the folder is not proof that it runs.** Some workflows are switched off on
+- **Seventeen workflow files total** are tracked under `.github/workflows`. A file in the
+  folder is not proof that it runs. Some workflows are switched off on
   GitHub, `mac-runner-auto.yml` and `mac-runner-harness.yml` among them. Read the state from
   GitHub (`gh api repos/DanFashauer/SignalGrid-Review-Hub/actions/workflows`), not from
   this page.

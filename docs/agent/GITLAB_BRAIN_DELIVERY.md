@@ -1,5 +1,7 @@
 # GitLab brain delivery — Mac runbook
 
+> **Retired. Do not follow this page.** All work is on GitHub since 2026-12-26 and GitLab is only a backup copy; the current flow is `docs/LANE_COORDINATION.md`. Following it would point the Mac at the backup. It is kept as a record.
+
 The repository lives on GitLab (`https://gitlab.com/DanFashauer/signalgrid-review-hub`, private).
 Since !6 landed on `SignalGrid_Alpha` (2026-12-04), the second brain on the Mac can publish its own
 merge request there unattended. This page says what publishes, what needs a token and what does not,

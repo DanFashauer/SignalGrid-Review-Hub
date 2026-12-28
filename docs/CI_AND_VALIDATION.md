@@ -4,54 +4,34 @@ SignalGrid Review Hub has its own repository-native CI because it is the public 
 
 ## Review Hub CI
 
-**CI is `.gitlab-ci.yml`.** It runs on merge requests (and on a manual `web`
-pipeline), and on the protected `SignalGrid_Alpha` schedule for the mutation
-sweep. Jobs run on the SignalGrid Mac project runner (tag `mac-vm`), each inside
-an amd64 Linux VM, and only while the second brain is idle. GitLab counts that
-wait against each job's `timeout`, which is why the limits are 80 and 95 minutes.
-**This page deliberately does not enumerate every command** — an eight-command
-list written here in July described 5% of the CI that exists by August, and read
-as current the whole time. The file is the truth; what this page owes you is the
-shape:
+**CI is `.github/workflows/` on GitHub.** The checks on a pull request into
+`SignalGrid_Alpha` decide whether it can merge. **This page deliberately does not enumerate
+every command** — an eight-command list written here in July described 5% of the CI that
+exists by August, and read as current the whole time. The files are the truth; what this
+page owes you is the shape:
 
-- **Four jobs in `.gitlab-ci.yml`:**
-  - `review-hub-smoke` runs the narrow self-tests and unit tests that guard the
-    GitLab queue and review code paths.
-  - `review-hub-validation` is the full lane on an MR: typecheck, build, the three
-    Review Hub proofs and `pnpm run verify:breadth`.
-  - `review-hub-preflight-self-tests` runs every `preflight --self-test` step
-    through `scripts/run-preflight-self-tests.mjs`.
-  - `Daily mutation sweep` runs `scripts/mutation-guard.mjs` in four shards. It is
-    scheduled, not an MR job.
-- **Not covered yet.** Only those four jobs exist on GitLab. The Apple, Android,
-  desktop, firmware, supply-chain and CodeQL lanes below have no GitLab job. Porting
-  them is #167 G4, and the `.github/workflows` files stay in the tree until then
-  so the coverage is not lost.
-- **`review-hub-ci.yml` (not running since the GitHub suspension; porting tracked in
-  #167 G4)** was the old `Review Hub CI` workflow. It ran on pull requests, pushes to
-  `SignalGrid_Alpha` and manual dispatch, with six jobs: `validation` (the full gate
-  lane — typecheck, build, every registered preflight gate and `proof:*` script),
-  `breadth` (the deferred connector families and doctrine proofs), `docs-sanity`,
-  `durable-persistence` (the Postgres-backed gates), `podman-stack` and `deploy-stack`
-  (the compose smokes). `mac-runner-auto.yml` ran the Mac checks on every non-draft PR
-  and nightly; `mac-runner-harness.yml` ran on demand. `raised-hands.yml` ran hourly
-  and kept the owner's one issue of everything stuck.
-- **Seventeen workflow files total** are still tracked under `.github/workflows`:
-  `review-hub-ci.yml`, the Apple lane (`ios-ci.yml`), Android, supply-chain
-  (SBOM + image evidence + keyless signing), CodeQL, scheduled verification, raised
-  hands (`raised-hands.yml`), windows desktop, firmware, the self-hosted Mac runner
-  (`mac-runner-harness.yml`, `mac-runner-auto.yml`), and the rest. **None of them
-  runs: not running since the GitHub suspension; porting tracked in #167 G4.** Read
-  their descriptions on this page as the specification the GitLab port has to meet,
-  not as current CI.
+- **`review-hub-ci.yml`** is the main lane. It runs on pull requests, pushes to
+  `SignalGrid_Alpha` and manual dispatch: the proof scaffold (typecheck, build, every
+  registered preflight gate and `proof:*` script), `breadth` (the deferred connector
+  families and doctrine proofs), `docs-sanity`, `durable-persistence` (the Postgres-backed
+  gates), and the two compose smokes, `podman-stack` and `deploy-stack`.
+- **Beside it** run the Apple lane (`ios-ci.yml`), Android, Windows desktop, firmware,
+  supply-chain (SBOM and image evidence), CodeQL, the pull request evidence check, the
+  scheduled verification with the mutation sweep, and `raised-hands.yml`, which keeps one
+  issue of everything stuck.
+- **Seventeen workflow files total** are tracked under `.github/workflows`. A file in the
+  folder is not proof that it runs. Some workflows are switched off on
+  GitHub, `mac-runner-auto.yml` and `mac-runner-harness.yml` among them. Read the state from
+  GitHub (`gh api repos/DanFashauer/SignalGrid-Review-Hub/actions/workflows`), not from
+  this page.
+- **`.gitlab-ci.yml` belongs to the backup copy.** It ran while the work was on GitLab. It
+  decides no merge.
 - **The guarantee that keeps this page honest**:
-  `scripts/check-preflight-ci-parity.mjs` is meant to fail CI when a gate registered
-  in `scripts/preflight.mjs` is not wired into CI. It still reads
-  `.github/workflows`, so until #167 G4 and #38 retarget it at `.gitlab-ci.yml`, a
-  green result does not show that GitLab runs the gate. The live gate count is the
-  parity checker's own output on every run — **read it there**. A figure used to
-  sit in this parenthesis; it was 48 short by 2026-09-02, in the one sentence on
-  the page whose whole point is that derived numbers do not get copied.
+  `scripts/check-preflight-ci-parity.mjs` fails CI when a gate registered in
+  `scripts/preflight.mjs` is not wired into CI. The live gate count is the parity checker's
+  own output on every run — **read it there**. A figure used to sit in this parenthesis; it
+  was 48 short by 2026-09-02, in the one sentence on the page whose whole point is that
+  derived numbers do not get copied.
 
 The docs sanity job verifies that required public-review docs exist and checks for narrow, direct unsafe claims such as production-ready, replacement, partner, MFi certification, or autonomous production-remediation claims. It is not intended to block explicit disclaimers, guardrail language, or validation-command examples that document the scanner itself.
 
@@ -133,8 +113,6 @@ is not a device: nothing here says anything about MDM enrolment, supervision, or
 on-device enforcement. See `docs/MAC_LANE.md` for that boundary.
 
 ## Desktop lane — Windows and Linux
-
-**Not running since the GitHub suspension; porting tracked in #167 G4.**
 
 `.github/workflows/desktop.yml` builds and tests `native/desktop/core` — the Assist
 gate client for the desktop shell — on **both `ubuntu-latest` and `windows-latest`**,
@@ -325,7 +303,7 @@ by name until it lands, when `SWIFT_TWIN_REQUIRED` flips in the same change.
 
 ## Required local checks
 
-Before opening or updating a merge request, run **one command** from the repository root:
+Before opening or updating a pull request, run **one command** from the repository root:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -685,13 +663,11 @@ proof and reachable by nothing.
 
 ## Branch protection
 
-`SignalGrid_Alpha` is a protected GitLab branch. Changes reach it only through a merge
-request: open it with git push options (see "Merge requests" in `AGENTS.md`), and the
-Mac merge queue lands one MR at a time, only on a green pipeline for the reviewed head.
-Branch protection and the merge settings are the owner's account settings; a lane does
-not change them. Do not read the recommended GitHub settings from earlier versions of
-this page as current. GitHub is primary since 2026-12-16 and applies its own required
-checks to pull requests there; GitLab merge requests run the GitLab pipeline.
+`SignalGrid_Alpha` is a protected branch on GitHub. Changes reach it only through a pull
+request (see "Pull request guidance" in `AGENTS.md`) whose required checks passed and which
+another session reviewed on that head. The required checks and the merge settings are the
+owner's account settings; a lane does not change them. Read the current list from GitHub:
+`gh api repos/DanFashauer/SignalGrid-Review-Hub/rules/branches/SignalGrid_Alpha`.
 
 ## The two verification layers added with the zero-cost test wave
 

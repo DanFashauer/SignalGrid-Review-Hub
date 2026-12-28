@@ -33,8 +33,8 @@ export class ErrorBoundary extends Component<Props, State> {
           </div>
           <h1 className="text-lg font-semibold mb-2">This view couldn&apos;t load</h1>
           <p className="text-sm text-muted-foreground mb-6 max-w-xs">
-            The app hit an unexpected error — often a backend that isn&apos;t
-            reachable. Your data is safe; try again once the connection returns.
+            The app hit an unexpected error while showing this screen. Tap Reload to
+            try again; if you are offline, reconnect first.
           </p>
           <button
             onClick={() => window.location.reload()}

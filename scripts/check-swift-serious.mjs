@@ -8,7 +8,7 @@
 // WHY THIS EXISTS
 // ---------------
 // `.github/workflows/ios-ci.yml`'s `Lint & Security` job runs swiftlint against
-// `native/ios/.swiftlint.yml` on macos-latest, and any ERROR-severity violation
+// `native/ios/.swiftlint.yml` on Linux, and any ERROR-severity violation
 // fails the pull request. The cloud lane has no Swift toolchain and no swiftlint
 // binary, so nothing local can run that job: a branch goes green through
 // preflight and verify:breadth and then fails CI roughly twenty minutes later on
@@ -17,8 +17,8 @@
 // DOC COMMENTS containing a literal `http://`, which the config's custom
 // `insecure_url` rule (`http://(?!localhost)`, severity error) matches because
 // swiftlint custom regex rules do not skip comments. Four failures, every one of
-// them visible to plain text matching, all found only after a full macOS CI round
-// trip.
+// them visible to plain text matching, all found only after a full CI round trip
+// (the job ran on a Mac then).
 //
 // WHAT IT DELIBERATELY DOES NOT COVER
 // -----------------------------------

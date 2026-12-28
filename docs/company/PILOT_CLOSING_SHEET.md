@@ -103,12 +103,13 @@ remove them. Without a database, the oldest audit entries are dropped too, and t
 
 | # | Step | Done (who, when) |
 | --- | --- | --- |
-| 1 | Check which records are already gone or missing from the API's answers (see below), and write them in Part A, section 4 | `________` |
-| 2 | Settle the rest of Part A, section 4. If the customer wants a copy, make it and check it before you stop anything. A stop loses everything that is only in memory (see the table below). With a database, the copy can't include the decisions made through the two app-workflow routes | `________` |
-| 3 | Save the answer to `GET /v1/connectors` and the server log. The log is the record of when the source was last read | `________` |
-| 4 | Stop the server. Its refresh loop stops with it | `________` |
-| 5 | Remove the customer's credential from the settings: `GRAPH_ACCESS_TOKEN`, and `GRAPH_ACCESS_TOKEN_NEXT` if it is set. Do this wherever a copy is kept | `________` |
-| 6 | Confirm that reading has stopped (see below) | `________` |
+| 1 | Before anyone fills in Part A, confirm that `GET /api/readyz` answers 200. With a database, a 503 can mean that the server connects with more rights than it should have. The sentence in Part A, section 4 that the running service cannot change or remove audit entries then does not hold, even though decisions are still answered. Find the cause, but don't restart the server before step 3 is done, because a restart loses what is only in memory. If you can't get a 200 without a restart, take that sentence out of Part A. Without a database, a 200 says nothing about the records | `________` |
+| 2 | Check which records are already gone or missing from the API's answers (see below), and write them in Part A, section 4 | `________` |
+| 3 | Settle the rest of Part A, section 4. If the customer wants a copy, make it and check it before you stop anything. A stop loses everything that is only in memory (see the table below). With a database, the copy can't include the decisions made through the two app-workflow routes | `________` |
+| 4 | Save the answer to `GET /v1/connectors` and the server log. The log is the record of when the source was last read | `________` |
+| 5 | Stop the server. Its refresh loop stops with it | `________` |
+| 6 | Remove the customer's credential from the settings: `GRAPH_ACCESS_TOKEN`, and `GRAPH_ACCESS_TOKEN_NEXT` if it is set. Do this wherever a copy is kept | `________` |
+| 7 | Confirm that reading has stopped (see below) | `________` |
 
 **Where each record is.** "Memory" means that a stop or a restart loses it.
 
@@ -192,6 +193,7 @@ mislead you:
 | A4, B2 | No tool exports the full records with their evidence | [`decisionsCsv.ts`](../../artifacts/signalgrid-app/src/lib/decisionsCsv.ts), `decisionsToCsv`, has no evidence column; [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), `exportSubject`, covers one person's decisions and no command runs it; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md) "What this means for claims" |
 | A4 | Deletion is "not yet built" | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md) "What we will never do during the pilot" |
 | A4 | In a database, the audit log is append-only, and the running service cannot change or remove an entry | [`role-split.ts`](../../lib/persistence/src/role-split.ts), the note on `audit_ledger` |
+| B1 | `GET /api/readyz` answers 503 when the database account can change or remove audit entries; without a database it answers 200 without a check of any store | [`backend.ts`](../../lib/audit/src/backend.ts), `ping` and the check for forbidden privileges on `audit_ledger`; [`health.ts`](../../artifacts/api-server/src/routes/health.ts), `GET /readyz` |
 | A4, B1 | Without a database, the oldest audit entries are dropped and a stop loses the rest; `chain.truncated` and `chain.evictedCount` show the drop | [`store.ts`](../../lib/signalgrid-core/src/store.ts), `appendAudit` and `auditEviction`; [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), `GET /v1/audit` |
 | A4, B1 | Without a database, a stop loses the decisions | [`lifecycle.ts`](../../lib/persistence/src/lifecycle.ts), the note on the in-memory core's decisions; [`DEPLOYMENT.md`](../DEPLOYMENT.md), row `DATABASE_URL` |
 | B1, B2 | With a database, the answer to a `step_up` is still held only in memory | [`v1.ts`](../../artifacts/api-server/src/routes/v1.ts), the note in `GET /v1/decisions/:id` |

@@ -17,7 +17,7 @@ export default function Overview() {
   }, []);
 
   const { data: metrics, isLoading: metricsLoading, isError: metricsUnreachable } = useGetDashboardMetrics();
-  const { data: series } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
+  const { data: series, isError: seriesUnreachable } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
   const { data: integrationsData, isError: integrationsUnreachable } = useListIntegrations();
 
   return (
@@ -48,6 +48,14 @@ export default function Overview() {
             <MetricCard title="Avg Latency" value={formatLatency(metrics?.avgLatencyMs)} />
           </div>
         </>
+      )}
+
+      {seriesUnreachable && (
+        <p className="text-xs font-mono text-status-restrict">
+          {series
+            ? "Decision volume could not be refreshed — the chart shown below is from the last successful read."
+            : "Decision volume unreachable — the 24h chart is absent, not zero."}
+        </p>
       )}
 
       {series && (

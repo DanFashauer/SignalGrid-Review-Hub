@@ -14,7 +14,6 @@ import { readdirSync, readFileSync } from "node:fs";
 // Reads that ignore a failed request today, per file under src/pages. Every
 // other file has none. When you fix one, lower its number; never raise one.
 const IGNORED: Record<string, number> = {
-  "Overview.tsx": 1,
 };
 
 type Read = { line: number; seesError: boolean };

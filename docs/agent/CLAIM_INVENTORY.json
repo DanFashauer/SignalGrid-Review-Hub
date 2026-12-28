@@ -9465,7 +9465,7 @@
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/src/pages/Overview.tsx",
-   "line": "41, 44-48",
+   "line": "63",
    "claim": "Chart titled \"Decision Volume (24h)\" with stacked allow / step-up / restrict / deny series — asserts 24 hours of real decision telemetry.",
    "kind": "count",
    "classification": "unsubstantiated",

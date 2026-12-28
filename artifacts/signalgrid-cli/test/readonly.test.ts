@@ -415,6 +415,152 @@ test("--since is refused on every other command before any request", async () =>
   });
 });
 
+// `pilot-report`: the pilot questions the recorded evidence can answer, counted by device and by decision.
+type Seen = [device: string, facts: Record<string, unknown>];
+const metricsPath = "/api/v1/metrics";
+const listPath = "/api/v1/decisions";
+const well = { deviceCompliance: "compliant", postureFreshness: "fresh", localAuthorityState: "verified" };
+const stale = { ...well, postureFreshness: "stale" };
+const neverSynced = { deviceCompliance: "compliant", postureFreshness: "missing", localAuthorityState: "unverified" };
+const nine: Seen[] = [
+  ["device_ward_01", well], ["device_ward_01", well],
+  ["device_ward_04", well],
+  ["device_ward_02", { ...well, deviceCompliance: "non_compliant" }],
+  ["device_byod_01", { deviceCompliance: "unknown", postureFreshness: "fresh", localAuthorityState: "unverified" }],
+  ["device_ward_03", stale], ["device_ward_03", stale],
+  ["device_ward_05", neverSynced], ["device_ward_05", neverSynced],
+];
+
+interface PilotOptions {
+  total?: number;
+  window?: unknown;
+  /** Replaces the evidence answer of the first decision. */
+  firstEvidence?: Reply;
+  /** Changes the first entry of the decision list. */
+  firstEntry?: object;
+}
+
+async function pilot(seen: Seen[], options: PilotOptions = {}) {
+  const list = seen.map(([deviceId], i) => ({
+    ...decision, id: `dec_${i}`, evidenceSnapshotId: `evid_${i}`, deviceId, createdAt: `2026-12-10T15:0${i}:00.000Z`,
+  }));
+  const overrides: Record<string, Reply> = {
+    [listPath]: { body: { decisions: list.map((entry, i) => (i === 0 ? { ...entry, ...options.firstEntry } : entry)), total: options.total ?? list.length } },
+    [metricsPath]: { body: { metrics: { window: options.window ?? { capped: false, maxPerTenant: 5000 } } } },
+  };
+  seen.forEach(([, facts], i) => {
+    overrides[`${listPath}/dec_${i}/evidence`] = {
+      body: { verified: true, evidence: { ...evidence, id: `evid_${i}`, decisionId: `dec_${i}`, evidence: facts } },
+    };
+  });
+  if (options.firstEvidence) overrides[`${listPath}/dec_0/evidence`] = options.firstEvidence;
+  return since(overrides, ["pilot-report"]);
+}
+
+test("pilot-report counts six devices: 4 fresh, 1 compliant but stale, 2 with context missing, 1 never synced", async () => {
+  const { human, json, exit, requests } = await pilot(nine);
+  assert.equal(exit, EXIT.ok, JSON.stringify(json));
+  assert.deepEqual(json.devices, { seen: 6, fresh: 4, compliantButStale: 1, contextMissing: 2, compliantNeverSynced: 1 });
+  assert.deepEqual(json.decisions, { seen: 9, fresh: 5, compliantButStale: 2, contextMissing: 3, compliantNeverSynced: 2 });
+  assert.equal(json.partial, false);
+  assert.deepEqual([json.first, json.last], ["2026-12-10T15:00:00.000Z", "2026-12-10T15:08:00.000Z"]);
+  assert.equal(json.memoryLimit, 5000);
+  assert.deepEqual(requests, [contextPath, listPath, metricsPath, ...nine.map((_, i) => `${listPath}/dec_${i}/evidence`)].map((path) => `GET ${path}`));
+  assert.match(human, /^1 fresh evidence[^\n]*\s4\s+5$/m);
+  assert.match(human, /^3 compliant, but stale[^\n]*\s1\s+2$/m);
+  assert.match(human, /^4 a launch signal missing[^\n]*\s2\s+3$/m);
+  assert.match(human, /^ {2}compliant, but no sync time[^\n]*\s1\s+2$/m);
+  assert.match(human, /decisions read\s+9 of 9/);
+  assert.match(human, /at most 5000/);
+});
+
+test("pilot-report says questions 2, 5 and 6 are not measured, never a zero", async () => {
+  const { human, json } = await pilot(nine);
+  assert.deepEqual(json.notMeasured.map((item: { question: number }) => item.question), [2, 5, 6]);
+  for (const question of [2, 5, 6]) assert.match(human, new RegExp(`^${question} .*not measured by this command$`, "m"));
+});
+
+test("pilot-report prints no device, person or decision identifier", async () => {
+  const { human, json, exit } = await pilot(nine);
+  assert.equal(exit, EXIT.ok);
+  for (const text of [human, JSON.stringify(json)]) assert.doesNotMatch(text, /device_ward|device_byod|identity_fixture|dec_\d|evid_\d/);
+});
+
+test("pilot-report: a device that was fresh once and stale once is not fresh every time", async () => {
+  const { json } = await pilot([["device_a", well], ["device_a", stale]]);
+  assert.deepEqual(json.devices, { seen: 1, fresh: 0, compliantButStale: 1, contextMissing: 0, compliantNeverSynced: 0 });
+  assert.equal(json.decisions.fresh, 1);
+});
+
+for (const [name, facts, expected] of [
+  ["expired evidence is stale", { ...well, postureFreshness: "expired" }, { compliantButStale: 1, contextMissing: 0, compliantNeverSynced: 0 }],
+  ["stale evidence on a non-compliant device is not a false green", { ...stale, deviceCompliance: "non_compliant" }, { compliantButStale: 0, contextMissing: 0, compliantNeverSynced: 0 }],
+  ["an unknown freshness is missing context, not a missing sync time", { ...well, postureFreshness: "unknown" }, { compliantButStale: 0, contextMissing: 1, compliantNeverSynced: 0 }],
+  ["withheld local authority is an answer, not a silence", { ...well, localAuthorityState: "withheld" }, { compliantButStale: 0, contextMissing: 0, compliantNeverSynced: 0 }],
+  ["absent fields count as missing", {}, { compliantButStale: 0, contextMissing: 1, compliantNeverSynced: 0 }],
+] as const) {
+  test(`pilot-report: ${name}`, async () => {
+    const { json, exit } = await pilot([["device_a", facts]]);
+    assert.equal(exit, EXIT.ok, JSON.stringify(json));
+    const { seen: _seen, fresh, ...rest } = json.devices;
+    assert.deepEqual(rest, expected);
+    assert.equal(fresh, "postureFreshness" in facts && facts.postureFreshness === "fresh" ? 1 : 0);
+  });
+}
+
+test("pilot-report: a list shorter than the total is PARTIAL in both views and exits 1", async () => {
+  const { human, json, exit } = await pilot(nine, { total: 240 });
+  assert.equal(exit, EXIT.refused);
+  assert.deepEqual([json.ok, json.partial, json.read, json.total], [false, true, 9, 240]);
+  assert.equal(json.headline[0], "PARTIAL: read 9 of 240");
+  assert.match(human, /^PARTIAL: read 9 of 240\n/);
+});
+
+test("pilot-report: a memory that dropped older decisions is PARTIAL though the total matches", async () => {
+  const { human, json, exit } = await pilot(nine, { window: { capped: true, maxPerTenant: 5000 } });
+  assert.equal(exit, EXIT.refused);
+  assert.deepEqual([json.ok, json.partial, json.olderDropped], [false, true, true]);
+  assert.match(human, /^PARTIAL: the API's memory has dropped older decisions/);
+});
+
+test("pilot-report: with no decisions there is nothing to report, and no count is printed", async () => {
+  const { human, json, exit } = await pilot([]);
+  assert.equal(exit, EXIT.refused);
+  assert.equal(json.nothingToReport, true);
+  assert.deepEqual([json.devices, json.decisions], [null, null]);
+  assert.match(human, /There is nothing to report/);
+  assert.doesNotMatch(human, /%|fresh evidence/);
+});
+
+const firstSnapshot = { ...evidence, id: "evid_0", decisionId: "dec_0", evidence: well };
+for (const [name, options, code] of [
+  ["evidence that does not verify", { firstEvidence: { body: { verified: false, evidence: firstSnapshot } } }, "evidence_unverified"],
+  ["the evidence of another decision", { firstEvidence: { body: { verified: true, evidence: { ...firstSnapshot, decisionId: "dec_9" } } } }, "malformed_answer"],
+  ["the evidence of another tenant", { firstEvidence: { body: { verified: true, evidence: { ...firstSnapshot, tenantId: "tenant_other" } } } }, "malformed_answer"],
+  ["an unknown freshness word", { firstEvidence: { body: { verified: true, evidence: { ...firstSnapshot, evidence: { ...well, postureFreshness: "recent" } } } } }, "malformed_answer"],
+  ["a decision with no device", { firstEntry: { deviceId: undefined } }, "malformed_answer"],
+  ["a memory limit that is not a number", { window: { capped: false } }, "malformed_answer"],
+  ["a rate limit part of the way", { firstEvidence: { status: 429, body: { error: "rate_limited" } } }, "rate_limited"],
+] as [string, PilotOptions, string][]) {
+  test(`pilot-report refuses ${name} and prints no counts`, async () => {
+    const { human, json, exit } = await pilot(nine, options);
+    assert.equal(exit, EXIT.refused);
+    assert.equal(json.ok, false);
+    assert.equal(json.error.code, code);
+    assert.equal(json.devices, undefined);
+    assert.equal(human, "");
+  });
+}
+
+test("pilot-report takes no operand and no option of another command", async () => {
+  await withServer(async (env, requests) => {
+    for (const argv of [["pilot-report", "extra"], ["pilot-report", "--limit", "5"], ["pilot-report", "--allow-write"]]) {
+      assert.equal((await main([...argv, "--json"], env)).exit, EXIT.usage);
+    }
+    assert.deepEqual(requests, []);
+  });
+});
+
 // `connectors --max-age <minutes>`: the age is the answer's own `timestamp` minus `lastSyncAt`, never this machine's clock.
 const answeredAt = "2026-12-26T12:00:00.000Z";
 const syncedAt = (minutesBefore: number): string => new Date(Date.parse(answeredAt) - minutesBefore * 60_000).toISOString();

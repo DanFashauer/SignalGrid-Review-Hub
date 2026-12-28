@@ -200,13 +200,16 @@ test("prepare_clone: an ordinary clone still resets, clean or with leftovers tha
     assert.match(clean.out, /ref=$/);
     // saved leftovers with awkward names, an empty directory, a nested repository, and a path both sides ignore
     const names = ["new/a b.txt", "new/\u00fc.txt", 'new/q"\t.txt'];
-    for (const d of ["new", "empty", "cache", "nested"]) mkdirSync(join(wt, d));
+    const repos = ["nested", "n\u00e9sted"]; // git quotes the second name
+    for (const d of ["new", "empty", "cache", ...repos]) mkdirSync(join(wt, d));
     for (const n of names) writeFileSync(join(wt, n), "x\n");
     writeFileSync(join(wt, "README"), "edited\n");
     writeFileSync(join(wt, "cache", "keep"), "x\n");
-    git(join(wt, "nested"), "init", "-q");
-    writeFileSync(join(wt, "nested", "f"), "x\n");
-    git(join(wt, "nested"), "add", "-A"); git(join(wt, "nested"), "commit", "-q", "-m", "nested");
+    for (const d of repos) {
+      git(join(wt, d), "init", "-q");
+      writeFileSync(join(wt, d, "f"), "x\n");
+      git(join(wt, d), "add", "-A"); git(join(wt, d), "commit", "-q", "-m", "nested");
+    }
     const reset = prepare("s3");
     assert.equal(reset.status, 0, reset.out);
     assert.match(reset.out, /ref=refs\/salvage\/s3/);
@@ -214,7 +217,7 @@ test("prepare_clone: an ordinary clone still resets, clean or with leftovers tha
     assert.equal(readFileSync(join(wt, "README"), "utf8"), "x\n");
     for (const gone of ["new", "empty"]) assert.ok(!existsSync(join(wt, gone)), gone);
     assert.ok(existsSync(join(wt, "cache", "keep")));
-    assert.ok(existsSync(join(wt, "nested", "f")), "clean -fd never deletes a nested repository");
+    for (const d of repos) assert.ok(existsSync(join(wt, d, "f")), "clean -fd never deletes a nested repository");
     assert.equal(saved(wt, "s3").filter((n) => n.includes("new/")).length, names.length);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

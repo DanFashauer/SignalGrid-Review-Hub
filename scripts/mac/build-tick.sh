@@ -554,7 +554,8 @@ prepare_clone() {
   _would="$(sgit -C "$BUILD_WT" clean -n -d)" || return 1
   if [ "$_fresh" = "0" ] && [ -n "$_would" ]; then
     # clean names a whole directory in one line; ls-files names each file in it, quoted exactly as ls-tree quotes it. A
-    # name that ends in "/" is a nested repository, which clean -fd leaves alone. No SALVAGE_REF: nothing was saved.
+    # name that ends in "/" (or in /" when git quotes it) is a nested repository, which clean -fd leaves alone. No
+    # SALVAGE_REF: nothing was saved.
     _left="$(sgit -C "$BUILD_WT" ls-files --others --exclude-standard)" || return 1
     _savedf="$BUILD_WT/.git/salvage-saved.$$"
     : > "$_savedf" || return 1
@@ -562,7 +563,7 @@ prepare_clone() {
       sgit -C "$BUILD_WT" ls-tree -r --name-only "$SALVAGE_REF" > "$_savedf" || { rm -f "$_savedf"; return 1; }
     fi
     _hit="$(printf '%s\n' "$_left" | awk 'pass == 1 { saved[$0] = 1; next }
-      !found && $0 != "" && substr($0, length($0)) != "/" && !($0 in saved) { print; found = 1 }' pass=1 "$_savedf" pass=2 -)" \
+      !found && $0 != "" && $0 !~ /\/"?$/ && !($0 in saved) { print; found = 1 }' pass=1 "$_savedf" pass=2 -)" \
       || { rm -f "$_savedf"; return 1; }
     rm -f "$_savedf" || return 1
     if [ -n "$_hit" ]; then

@@ -22,7 +22,8 @@ import {
   SidebarMenuItem,
   SidebarMenuButton,
   SidebarProvider,
-  SidebarFooter
+  SidebarFooter,
+  SidebarTrigger
 } from "@/components/ui/sidebar";
 import { useQueryClient } from "@tanstack/react-query";
 import { useHealthCheck } from "@workspace/api-client-react";
@@ -156,6 +157,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </SidebarFooter>
         </Sidebar>
         <main className="flex-1 overflow-y-auto bg-background">
+          <SidebarTrigger className="m-2 md:hidden" />
           {refreshFailed && (
             <p role="alert" className="border-b border-amber-400/30 bg-amber-400/5 px-8 py-2 font-mono text-xs text-amber-400">
               A refresh failed. Some values on this page are from the last successful read and may be out of date.

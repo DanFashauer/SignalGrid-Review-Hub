@@ -1,5 +1,7 @@
 # Forge state migration: GitHub-era data on the Mac, for GitLab
 
+> **Retired. Do not follow this page.** All work is on GitHub since 2026-12-26 and GitLab is only a backup copy; the current flow is `docs/LANE_COORDINATION.md`. Never run `scripts/mac/migrate-forge-state.mjs --apply`: it would move the Mac's checkouts back to GitLab. It is kept as a record.
+
 Owner direction (2026-12-04): take the data on the Mac that came from the GitHub era and convert it for GitLab so the independent brain can work as intended. The cloud lane cannot see the Mac's disk. This page is the evidence-backed map of every on-disk store the repo's code touches that carries GitHub identity, and the runbook for `scripts/mac/migrate-forge-state.mjs`, the converter the Mac runs itself.
 
 Map taken at Alpha `5a5a971b0e2fa450680b99482ac5faef6277fdec`, read from the code. Where a GitHub-era shape is quoted it comes from the writer code or from history (`ae214be1a^`). Open merge requests !10, !11 and !12 change other files; this map reads Alpha.

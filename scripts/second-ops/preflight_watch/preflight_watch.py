@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""preflight-watch: run the quick preflight on fresh origin/SignalGrid_Alpha and keep its result where
+"""preflight-watch: keep the state of the mainline where everyone can see it. Since 2026-12-22 (#770) it READS GitHub's own run of the full
+gates, which happens on hosted machines after every push to the mainline (about 17 min). The local run held the Mac for 40 to 120 min and had
+not finished green since 2026-12-20. `--native` still does that local run by hand, for a fault that only macOS shows.
+
+The rest of this text describes --native: run the quick preflight on fresh origin/SignalGrid_Alpha and keep its result where
 everyone can see it. GitLab CI never runs preflight, so a mainline break (#140: the suspended GitHub repo)
 went unnoticed. Mac's mac-vm MR job covers MRs; this covers mainline drift with no diff behind it.
 
@@ -7,7 +11,7 @@ One run per new Alpha head at most every 3 h (never again on the same head; inco
 Writes preflight-watch/status.json (what the brain and sessions read) and, on a change of state only,
 opens/updates/closes one GitLab issue and posts one line on #70 (what the Mac steward reads).
 """
-import json, os, re, signal, subprocess, sys, threading, time, urllib.parse, urllib.request
+import importlib.util, json, os, re, signal, subprocess, sys, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -19,9 +23,10 @@ REPO = Path.home() / 'Public/Projects/SignalGrid/SignalGrid-Review-Hub'
 BUSY = BS / 'gitlab-runner/busy.json'
 BRAIN_BUSY = Path.home() / 'Public/Projects/SignalGrid/second-tools/brain_busy.sh'
 API = 'https://gitlab.com/api/v4/projects/89699548'
+_tk = importlib.util.spec_from_file_location('tickets', Path.home() / 'Public/Projects/SignalGrid/second-tools/tickets.py'); tickets = importlib.util.module_from_spec(_tk); _tk.loader.exec_module(tickets)
 TITLE = 'Preflight fails on SignalGrid_Alpha'
 STEWARD_ISSUE = 70
-RED_GAP = 1 * 3600   # a RED for an old head must not stand on the board for MIN_GAP after mainline moved (2026-12-16: 7 h)
+RERUN_AFTER = 24 * 3600
 MIN_GAP = 3 * 3600   # 8 h let a red mainline (!191, 2026-12-11) sit unseen; one run per new head every 3 h, still skips while the brain or CI holds the Mac
 TIMEOUT = 120 * 60   # 42 min alone; a CI job sharing the Mac pushed one past 75 min (2026-12-07)
 RETRY_INCONCLUSIVE = 2 * 3600
@@ -53,6 +58,8 @@ def token():
 
 
 def api(method, path, data=None):
+    if tickets.handles(path) and tickets.selected():
+        return tickets.request(method, path, data)
     body = urllib.parse.urlencode(data).encode() if data else None
     req = urllib.request.Request(API + path, data=body, method=method, headers={'PRIVATE-TOKEN': token()})
     with urllib.request.urlopen(req, timeout=60) as r:
@@ -72,32 +79,13 @@ def brain_idle():
 
 
 def failed_step(out):
-    """The step preflight stopped on: the last '▶ name … FAILED' line, else its 'Preflight FAILED at: name.' line, else None."""
+    """The step preflight stopped on: the last '▶ name … FAILED' line, else None."""
     hit = None
     for line in out.splitlines():
         m = re.match(r'^▶ (.+?) … FAILED', line)  # NOT VERIFIED / INCONCLUSIVE do not fail preflight
         if m:
             hit = m.group(1)
-    if hit is None:
-        for line in out.splitlines():
-            m = re.match(r'^Preflight (?:slice \S+ )?FAILED at: (.+?)\.(?:\s|$)', line.strip())
-            if m:
-                hit = m.group(1)
     return hit
-
-
-INCONCLUSIVE_EXITS = (3, 124)  # 3: preflight's own "NOT PASSED, nothing failed" (a starved host); 124: our timeout
-
-
-def verdict(code, out):
-    """(ok, failed_step). ok is True only on exit 0, None when the run proved nothing either way, False otherwise.
-    A red always names something: the step, or the bare exit code (2026-12-17: the board read "RED at None"
-    for an exit-3 inconclusive run on a starved Mac, a false red that no step could explain)."""
-    if code == 0:
-        return True, None
-    if code in INCONCLUSIVE_EXITS:
-        return None, None
-    return False, failed_step(out) or f'exit {code}, no step named (see the tail)'
 
 
 HOST_TIMEOUT = re.compile(r'spawnSync \S+ ETIMEDOUT|signal=SIGTERM error=spawnSync')
@@ -147,14 +135,12 @@ def ci_waiting():
 
 
 def decide(prev, sha, t):
-    """Run on a new head once MIN_GAP has passed since the last run, An unchanged head is re-run only when the last run was inconclusive."""
+    """Run on a new head once MIN_GAP has passed since the last run, or on any head after RERUN_AFTER."""
     if not prev:
         return True
     age = t - prev.get('epoch', 0)
     if 'ok' in prev and prev['ok'] is None:  # inconclusive (timed out): try again sooner, it says nothing about mainline
         return age >= RETRY_INCONCLUSIVE
-    if prev.get('ok') is False and prev.get('sha') != sha:  # mainline moved past a red result: check the new tip soon
-        return age >= RED_GAP
     # 2026-12-13 safety audit: a run holds the Mac up to ~2 h (7158 s), so never re-run an unchanged head on a timer.
     return prev.get('sha') != sha and age >= MIN_GAP
 
@@ -269,33 +255,23 @@ def run_preflight():
     return code, out, int(time.time() - t0)
 
 
-def conclusive(prev):
-    """The last real verdict: an inconclusive record carries the one before it, so it never erases a RED."""
-    if not prev or prev.get('ok') is not None:
-        return prev
-    return prev.get('last')
-
-
 def report(prev, cur):
     """GitLab only on a change of state (green->red, red->green, or a different failing step)."""
     if cur['ok'] is None:  # a timeout is not a verdict; never report it
         return
-    prev = conclusive(prev)
     was_red, red = bool(prev) and prev.get('ok') is False, cur['ok'] is False
-    if not red and prev and not was_red:  # no remembered verdict: an incident may still be open, so look
+    if not red and not was_red:
         return
     if red and was_red and prev.get('failed_step') == cur['failed_step']:
         return
     open_ = [i for i in api('GET', '/issues?state=opened&search=' + urllib.parse.quote(TITLE) + '&in=title')
              if i['title'].startswith(TITLE)]
-    if not red and not was_red and not open_:
-        return
     tail = '\n'.join(cur['tail'].splitlines()[-30:])
     if red:
-        body = (f"Quick preflight on SignalGrid_Alpha `{cur['sha']}` stopped at **{cur['failed_step'] or 'exit ' + str(cur['exit'])}** "
+        body = (f"The gates on {'GitHub' if cur.get('source') == 'github' else 'local'} mainline `{cur['sha']}` stopped at **{cur['failed_step'] or 'exit ' + str(cur['exit'])}** "
                 f"(exit {cur['exit']}, {cur['seconds']} s, {cur['finished']}).\n\n```\n{tail}\n```\n\n"
-                "Posted by preflight-watch (Second). GitLab CI does not run preflight, so this is the only place a mainline "
-                "break shows. Close it by merging a fix; the watch closes it itself on the next green run.")
+                "Posted by preflight-watch (Second). Close it by merging a fix;"
+                " the watch closes it itself on the next green run.")
         if open_:
             api('POST', f"/issues/{open_[0]['iid']}/notes", {'body': body})
             iid = open_[0]['iid']
@@ -303,18 +279,108 @@ def report(prev, cur):
             iid = api('POST', '/issues', {'title': f"{TITLE}: {cur['failed_step'] or 'exit ' + str(cur['exit'])}",
                                           'description': body})['iid']
         api('POST', f'/issues/{STEWARD_ISSUE}/notes',
-            {'body': f"preflight-watch: mainline quick preflight is RED at `{cur['sha'][:8]}` ({cur['failed_step']}), see #{iid}."})
+            {'body': f"preflight-watch: mainline is RED at `{cur['sha'][:8]}` ({cur['failed_step']}), see #{iid}."})
     else:
         for i in open_:
             api('POST', f"/issues/{i['iid']}/notes", {'body': f"Green again at `{cur['sha']}` ({cur['seconds']} s). Closing."})
             api('PUT', f"/issues/{i['iid']}", {'state_event': 'close'})
         api('POST', f'/issues/{STEWARD_ISSUE}/notes',
-            {'body': f"preflight-watch: mainline quick preflight is green again at `{cur['sha'][:8]}`."})
+            {'body': f"preflight-watch: mainline is green again at `{cur['sha'][:8]}`."})
+
+
+TOLD, NATIVE = HOME / 'reported.json', HOME / 'native-status.json'
+GH, GH_REPO, WORKFLOW = '/opt/homebrew/bin/gh', 'DanFashauer/SignalGrid-Review-Hub', 'SignalGrid CI'
+
+
+def gh_json(*a):
+    r = subprocess.run([GH, *a], capture_output=True, text=True, timeout=120)
+    if r.returncode:
+        raise RuntimeError(f'gh exit {r.returncode}')
+    return json.loads(r.stdout)
+
+
+def newest_verdict(runs):
+    """Pure: the newest finished push run that says something, or None. Cancelled and skipped runs say nothing about the code."""
+    done = [x for x in runs or [] if x.get('event') == 'push' and x.get('status') == 'completed' and x.get('conclusion') in ('success', 'failure', 'timed_out', 'startup_failure')]
+    return max(done, key=lambda x: x['createdAt'], default=None)
+
+
+def only_heartbeats(files):
+    """Pure: a push that changes nothing but heartbeats starts no gate run (the workflow ignores that folder), so the commit before it
+    still speaks for the tip. An empty or unreadable list is not that."""
+    return bool(files) and all(str(f).startswith('artifacts/agent-heartbeats/') for f in files)
+
+
+def apple_view(run, jobs):
+    """Pure: the Apple workflow, apart from the gates. A job that ended without one step never ran: GitHub had no free macOS machine
+    (2026-12-21 and 12-22). That is "not run", never a failed test."""
+    lost = [j['name'] for j in jobs if j.get('conclusion') in ('cancelled', 'failure', 'startup_failure', 'timed_out') and not j.get('steps')]
+    bad = [j['name'] for j in jobs if j.get('conclusion') in ('failure', 'timed_out') and j.get('steps')]
+    return {'sha': run['headSha'], 'ok': False if bad else None if lost or run['conclusion'] != 'success' else True, 'failed': bad, 'not_run': lost, 'finished': run['updatedAt'], 'id': run['databaseId'], 'attempt': run.get('attempt') or 1}
+
+
+def apple(prev=None):
+    """The newest Apple run on the mainline; jobs that never got a machine are asked for again, at most twice, each attempt once."""
+    runs = [x for x in gh_json('run', 'list', '-R', GH_REPO, '--branch', 'SignalGrid_Alpha', '--workflow', 'ios-ci.yml', '--event', 'push', '--limit', '10', '--json',
+                               'databaseId,status,conclusion,headSha,createdAt,updatedAt,attempt') if x['conclusion'] != 'skipped']
+    if not runs:
+        return None
+    run = max(runs, key=lambda x: x['createdAt'])   # of any state: an older run is superseded and is never asked for again
+    if run['status'] != 'completed':
+        return prev
+    a = apple_view(run, gh_json('run', 'view', str(run['databaseId']), '-R', GH_REPO, '--json', 'jobs')['jobs'])
+    key, a['asked'] = f"{a['id']}/{a['attempt']}", (prev or {}).get('asked')
+    if a['not_run'] and not a['failed'] and a['attempt'] < 3 and a['asked'] != key:
+        a['asked'] = key   # also when refused, so a refusal is not repeated every pass
+        r = subprocess.run([GH, 'run', 'rerun', str(a['id']), '-R', GH_REPO, '--failed'], capture_output=True, text=True, timeout=120)
+        log(f"Apple run {a['id']}: {len(a['not_run'])} job(s) never got a machine; re-run {'requested' if r.returncode == 0 else 'refused'}")
+    return a
+
+
+def status_of(run, jobs, tip):
+    """Pure: the same record the local run writes, so every reader keeps working, plus where it came from and GitHub's tip."""
+    end, start = (datetime.strptime(run[k], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc) for k in ('updatedAt', 'startedAt'))
+    ok = run['conclusion'] == 'success'
+    bad = [j['name'] for j in jobs if j.get('conclusion') in ('failure', 'timed_out', 'startup_failure')]
+    return {'sha': run['headSha'], 'ok': ok, 'exit': 0 if ok else 1, 'failed_step': None if ok else (bad or [run['conclusion']])[0], 'seconds': int((end - start).total_seconds()),
+            'finished': run['updatedAt'], 'epoch': int(end.timestamp()), 'tail': f"GitHub run {run['url']}\n" + '\n'.join(f'failed: {b}' for b in bad), 'skipped_by_env': [], 'source': 'github', 'tip': tip}
 
 
 def main():
     HOME.mkdir(parents=True, exist_ok=True)
     prev = json.loads(STATUS.read_text()) if STATUS.exists() else None
+    try:
+        run = newest_verdict(gh_json('run', 'list', '-R', GH_REPO, '--branch', 'SignalGrid_Alpha', '--workflow', WORKFLOW, '--event', 'push', '--limit', '30', '--json',
+                                     'databaseId,event,status,conclusion,headSha,createdAt,startedAt,updatedAt,url'))
+        tip = gh_json('api', f'repos/{GH_REPO}/commits/SignalGrid_Alpha')['sha']
+        if not run:
+            log('GitHub: no finished mainline run found'); return 1
+        jobs = [] if run['conclusion'] == 'success' else gh_json('run', 'view', str(run['databaseId']), '-R', GH_REPO, '--json', 'jobs')['jobs']
+        head = tip
+        if tip != run['headSha']:
+            d = gh_json('api', f"repos/{GH_REPO}/compare/{run['headSha']}...{tip}")
+            if d.get('status') == 'ahead' and len(d.get('files') or []) < 300 and only_heartbeats([n for f in d.get('files') or [] for n in (f['filename'], f.get('previous_filename')) if n]):
+                head = run['headSha']   # nothing the gates read has changed since
+        cur = status_of(run, jobs, head)
+    except Exception as e:
+        log(f'GitHub unreadable: {type(e).__name__}; the last result stays'); return 1   # sentinel reports a job that keeps failing
+    try:
+        cur['apple'] = apple((prev or {}).get('apple'))
+    except Exception as e:
+        cur['apple'] = (prev or {}).get('apple'); log(f'Apple runs unreadable: {type(e).__name__}')
+    tmp = STATUS.with_suffix('.tmp'); tmp.write_text(json.dumps(cur, indent=1) + '\n'); os.replace(tmp, STATUS)
+    log(f"{cur['sha'][:8]} {'GREEN' if cur['ok'] else 'RED'} (GitHub) step={cur['failed_step']} {cur['seconds']}s tip={tip[:8]}")
+    told = json.loads(TOLD.read_text()) if TOLD.exists() else prev   # what GitLab was last told; moves only after a report went through
+    try:
+        report(told, cur)
+        TOLD.write_text(json.dumps({k: cur[k] for k in ('sha', 'ok', 'failed_step')}))
+    except Exception as e:
+        log(f'gitlab report failed, retried next pass: {type(e).__name__}'); return 1
+
+
+def native():
+    HOME.mkdir(parents=True, exist_ok=True)
+    prev = json.loads(NATIVE.read_text()) if NATIVE.exists() else None
     if git('fetch', '-q', 'origin', 'SignalGrid_Alpha').returncode:
         return log('fetch failed')
     sha = git('rev-parse', 'origin/SignalGrid_Alpha').stdout.strip()
@@ -342,23 +408,32 @@ def main():
         return log(f'pnpm install failed: {(inst.stderr or inst.stdout).strip()[-300:]}')
     log(f'start {sha[:8]}')  # a run is silent for up to TIMEOUT; duty_watch reads this log's age (false 'silent' alarm 2026-12-20)
     code, out, secs = run_preflight()
-    ok, step = verdict(code, out)
+    ok = None if code in (124, 3) else code == 0  # 3 = preflight INCONCLUSIVE (host-starved): says nothing about mainline
     if ok is False and host_flake(out, failed_step(out), TREE):
-        ok, step, out = None, None, out + '\n[preflight-watch] INCONCLUSIVE (host): the failed step hit a host spawn timeout and passed on one rerun'
-    cur = {'sha': sha, 'ok': ok, 'exit': code, 'failed_step': step,
+        ok, out = None, out + '\n[preflight-watch] INCONCLUSIVE (host): the failed step hit a host spawn timeout and passed on one rerun'
+    cur = {'sha': sha, 'ok': ok, 'exit': code, 'failed_step': None if code == 0 else failed_step(out),
            'seconds': secs, 'finished': now(), 'epoch': int(time.time()), 'tail': '\n'.join(out.splitlines()[-40:]),
            # Gates that self-skipped for a missing env var (CI-liveness, DATABASE_URL proofs): named, never counted as green.
            'skipped_by_env': sorted({m.group(1).strip() for m in re.finditer(r'^\s*[–-] (.+?) \(SELF-SKIPPED', out, re.M)})}
-    last = conclusive(prev)
-    if ok is None and last:
-        cur['last'] = {k: last.get(k) for k in ('sha', 'ok', 'failed_step')}
-    STATUS.write_text(json.dumps(cur, indent=1) + '\n')
+    NATIVE.write_text(json.dumps(cur, indent=1) + '\n')   # its own record: hosted Linux says nothing about a macOS fault, so neither clears the other
     log(f"{sha[:8]} {({True: 'GREEN', False: 'RED', None: 'INCONCLUSIVE'})[ok]} exit={code} step={cur['failed_step']} {secs}s")
-    try:
-        report(prev, cur)
-    except Exception as e:  # the status file is the record; GitLab is best effort and retried on the next change
-        log(f'gitlab report failed: {e}')
+    print(f"native {sha[:8]}: {'green' if ok else 'red at ' + str(cur['failed_step']) if ok is False else 'inconclusive'}")
+
+
+def _test():
+    R = lambda c, at, **k: {'event': 'push', 'status': 'completed', 'conclusion': c, 'createdAt': at, 'startedAt': at, 'updatedAt': at[:11] + '23:00:00Z', 'headSha': at[-9:-1], 'url': 'u', **k}
+    a, b = R('success', '2026-12-22T17:35:50Z'), R('failure', '2026-12-22T18:19:14Z')
+    assert newest_verdict([a, b]) is b and newest_verdict([a, {**b, 'status': 'in_progress'}]) is a and newest_verdict([a, {**b, 'conclusion': 'cancelled'}]) is a
+    assert newest_verdict([a, {**b, 'event': 'schedule'}]) is a and newest_verdict([]) is None and newest_verdict(None) is None
+    g, f = status_of(a, [], 't'), status_of(b, [{'name': 'x', 'conclusion': 'success'}, {'name': 'Docs', 'conclusion': 'failure'}], 't')
+    assert (g['ok'], g['failed_step'], g['exit']) == (True, None, 0) and (f['ok'], f['failed_step']) == (False, 'Docs') and status_of(b, [], 't')['failed_step'] == 'failure'
+    assert {'sha', 'ok', 'exit', 'failed_step', 'seconds', 'finished', 'epoch', 'tail', 'skipped_by_env'} <= set(g)
+    H = 'artifacts/agent-heartbeats/x.json'; assert only_heartbeats([H]) and not only_heartbeats([H, 'a.ts']) and not only_heartbeats([]) and not only_heartbeats(None)
+    r = {'headSha': 's', 'conclusion': 'failure', 'updatedAt': 'u', 'databaseId': 1}; J = lambda n, c, k: {'name': n, 'conclusion': c, 'steps': [1] * k}
+    v = apple_view(r, [J('a', 'success', 3), J('b', 'cancelled', 0)]); assert (v['ok'], v['not_run'], v['failed']) == (None, ['b'], [])
+    v = apple_view(r, [J('a', 'failure', 3), J('b', 'cancelled', 0)]); assert (v['ok'], v['failed']) == (False, ['a']) and apple_view({**r, 'conclusion': 'success'}, [J('a', 'success', 3)])['ok'] is True
+    assert apple_view({**r, 'conclusion': 'cancelled'}, [J('a', 'cancelled', 4)])['ok'] is None; print('ok')
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(_test() if '--test' in sys.argv else native() if '--native' in sys.argv else main())

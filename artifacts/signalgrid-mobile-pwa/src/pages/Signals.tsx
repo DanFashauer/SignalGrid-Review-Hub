@@ -49,6 +49,7 @@ export default function Signals() {
       </header>
       
       <div className="flex-1 overflow-y-auto scroll-area">
+        {isPaused && data && !failed && <div className="p-4 text-sm text-status-restrict">Offline: these signals may be out of date.</div>}
         {isLoading ? (
           <div className="p-4 space-y-4">
             {[1,2,3,4,5].map(i => <div key={i} className="h-20 bg-card border rounded-xl animate-pulse" />)}

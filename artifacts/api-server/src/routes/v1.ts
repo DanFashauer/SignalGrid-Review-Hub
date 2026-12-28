@@ -79,6 +79,9 @@ router.post("/v1/decisions/evaluate", async (req: Request, res: Response, next: 
   try {
     const body = parseEvaluate(req.body);
     const result = core.evaluate(token(req), body);
+    // The subject the RECORDED decision is about, read back from the core and not copied from
+    // the request, so that a caller can refuse an answer about somebody else.
+    const subjectId = core.decisionSubjectRefs(token(req), result.decisionId).identityRef;
     decisionsTotal.inc({ outcome: result.outcome });
     const store = getDecisionStore();
     if (store) {
@@ -89,7 +92,7 @@ router.post("/v1/decisions/evaluate", async (req: Request, res: Response, next: 
     }
     await audit(req, "decision.evaluated", body.identityRef, { type: "decision", id: result.decisionId },
       { outcome: result.outcome, policyVersionId: result.policyVersionId, workflowKey: body.workflowKey, deviceRef: body.deviceRef });
-    res.json(envelope(req, { decision: result }));
+    res.json(envelope(req, { decision: { ...result, subjectId } }));
   } catch (err) {
     next(err);
   }

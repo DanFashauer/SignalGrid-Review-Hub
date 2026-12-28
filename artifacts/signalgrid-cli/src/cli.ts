@@ -641,8 +641,6 @@ async function decide(env: NodeJS.ProcessEnv, request: Row, flags: WriteFlags): 
   const cfg = readConfig(env);
   const key = idempotencyKey(flags.key);
   const tenant = await confirmTenant(cfg);
-  // TODO(#212): the archive also checked that the answer echoes the requested subject id.
-  // That needs the gated api-server change; it waits for the lane-message ack.
   const { decision } = await call(cfg, path, { body: request, key });
   const recovery = writeRecovery(key);
   if (!isObj(decision) || !isSafeId(decision["decisionId"]) || !isSafeId(decision["evidenceSnapshotId"]) ||
@@ -657,6 +655,13 @@ async function decide(env: NodeJS.ProcessEnv, request: Row, flags: WriteFlags): 
   // From here the decision exists on the server; every failure names it and the key.
   const recorded = (code: string, problem: string) =>
     new CliError(code, `decision ${id} was recorded, but ${problem}; nothing is reported as decided.${recovery.suffix}`, EXIT.refused, extra);
+  // The API names the subject of the decision it recorded. An answer about somebody else, or one
+  // that does not say, must not be reported as this person's verdict. The other name is not printed.
+  if (decision["subjectId"] !== request["identityRef"]) {
+    throw recorded("subject_mismatch", typeof decision["subjectId"] !== "string" || !decision["subjectId"]
+      ? "the answer does not name the subject it decided about"
+      : "the answer is about a different subject than the one requested");
+  }
   const decisionPath = `/v1/decisions/${encodeURIComponent(id)}` as const;
   let evidenceAnswer: Row;
   let storedAnswer: Row;

@@ -1,4 +1,4 @@
-# Git, GitLab merge requests and CI — the commands the hooks refuse and the names that differ
+# Git, pull requests and CI — the commands the hooks refuse and the names that differ
 
 The default branch is `SignalGrid_Alpha`, not `main`. `.claude/hooks/block-dangerous.sh`
 denies `git reset --hard`, `git stash`, `--force`/`-f` pushes and `--no-verify` at
@@ -6,7 +6,7 @@ PreToolUse (quoted spans are stripped first, so only an INVOCATION trips it — 
 message that mentions the command does not). `.claude/settings.json` adds
 `Bash(git stash *)`. CLAUDE.md: destructive git is ask-first; done means the commit is
 visible via `git ls-remote`. `docs/LANE_COORDINATION.md` governs how two lanes share a
-branch. Forge sections rewritten for GitLab 2026-12-07 (flow: #70, #116).
+branch. Forge sections rewritten for GitHub 2026-12-28 (GitLab is a backup copy only).
 
 ## Local git
 
@@ -67,47 +67,39 @@ branch. Forge sections rewritten for GitLab 2026-12-07 (flow: #70, #116).
    The sheet's trailer rules do apply: one blank line after the body, `-` for whitespace in
    the token, `Token: value`.
 
-## GitLab merge requests and CI
+## Pull requests and CI
 
 9. **SAYS** "Open a pull request: `gh pr create`" or the web button.
-   **BREAKS** `gh` is gone from the flow (the GitHub repo is suspended) and no cloud session
-   gets a curl or API rule for GitLab merge requests: such a rule would also allow merging.
-   **DO** open the MR with the push itself:
-   `git push -o merge_request.create -o merge_request.target=SignalGrid_Alpha
-   -o merge_request.title="<narrative subject>" origin <branch>`; add `-o merge_request.draft`
-   for a draft. Check the output for `View merge request` — without it no MR was opened (a
-   multi-line `-o merge_request.description` fails silently). A one-commit branch takes the MR
-   text from its commit message.
-10. **SAYS** "Merge when the pipeline is green" / "enable auto-merge".
-    **BREAKS** the cloud never merges, labels or approves. The Mac merge queue (`merge-tick`)
-    lands a non-draft MR once its pipeline on the current head is green and no finding is
-    unresolved; Second decides the merge after the local and cloud reviews (#70).
-    **DO** post your review as a note on the MR naming the **head sha** you read (findings, or
-    "no findings", with the commands run and exit codes). A review of an earlier head does not
-    count. A merge passes the full 40-character head sha so it fails if the head moved.
-11. **SAYS** "Push your fix now."
-    **BREAKS** `lane/merge-hold` freezes mainline while the brain works. A tip subject starting
-    `HOLD` means frozen, `RELEASE` open; unreadable or neither counts as held. A push starts an
-    MR pipeline on the Mac runner and collides with the brain's window.
-    **DO** `git fetch origin lane/merge-hold && git log -1 --format=%s origin/lane/merge-hold`
-    first. While it reads HOLD, do not push and start no pipeline; if a push cannot wait, add
-    `-o ci.skip`. Review (read-only) may continue during a hold. Never delete or write the hold
-    branch — only the brain pushes HOLD and RELEASE, and a deleted hold reads as OPEN.
+   **BREAKS** in a cloud session the `gh pr` and `gh issue` commands are refused (they use
+   GraphQL); REST works.
+   **DO** `git push -u origin <branch>`, then
+   `gh api -X POST repos/DanFashauer/SignalGrid-Review-Hub/pulls -f title="<narrative subject>"
+   -f head=<branch> -f base=SignalGrid_Alpha -F body=@<file>`; add `-F draft=true` for a draft.
+   Write the body to a file: backticks on the command line are run by the shell.
+10. **SAYS** "Merge when the checks are green" / "enable auto-merge".
+    **BREAKS** a session never merges or approves its own change. The landing job on the Mac
+    puts reviewed pull requests together, waits for the required checks and merges.
+    **DO** let another session review the exact head and write its verdict, with the full
+    head sha, on the ticket. A new push needs a new review.
+11. **SAYS** "Merge your fix now."
+    **BREAKS** `lane/merge-hold` freezes mainline during a short Mac window. A tip subject
+    starting `HOLD` means frozen, `RELEASE` open; unreadable or neither counts as held.
+    **DO** `git fetch origin lane/merge-hold && git log -1 --format=%s origin/lane/merge-hold`.
+    A branch may be pushed and reviewed during a hold; nothing merges. Never delete or write
+    the hold branch: a deleted hold reads as OPEN.
 12. **SAYS** every GitHub Actions skeleton (`on: pull_request`, `actions/checkout`,
     `concurrency: ${{ github.head_ref }}`, `secrets.X`, `permissions:`).
-    **BREAKS** nothing runs `.github/workflows` now; the live pipeline is `.gitlab-ci.yml`
-    (jobs `review-hub-smoke`, `review-hub-validation`, tagged `mac-vm`, MR pipelines only).
-    Only a subset of the old coverage is ported (#167 G4), and about 30 preflight gates still
-    read `.github/workflows` until #38 retargets them — do not edit either side casually.
-    **DO** read `.gitlab-ci.yml` before changing CI; keep `pnpm install --frozen-lockfile` on
-    Node 22; never echo a token; remember the Mac runner waits for the brain to go idle and
-    that wait counts against the job `timeout`.
-13. **SAYS** "Call the GitLab API for status or notes."
-    **BREAKS** the API limit is 3 calls a minute, and the token must never be printed, echoed or
-    written. A token-shaped command (`env`, `echo $GITLAB_TOKEN`, a URL with credentials) puts a
-    live token into the transcript.
-    **DO** pass the token through a credential helper or header from the environment, space the
-    calls, read once and reuse the result.
+    **BREAKS** the workflows here are gated: a step that preflight does not know, an unpinned
+    action or a gate missing from CI fails the parity and pinning checks. A change under
+    `.github/workflows/` waits for the owner's own word (DR-076).
+    **DO** read `.github/workflows/review-hub-ci.yml` and `docs/CI_AND_VALIDATION.md` first;
+    keep `pnpm install --frozen-lockfile` on Node 22; never echo a token. `.gitlab-ci.yml`
+    belongs to the backup copy and decides nothing.
+13. **SAYS** "Read the ticket on GitLab."
+    **BREAKS** nothing is filed, opened or read there. Tickets are on the private board on
+    GitHub; the code repository is public, so no ticket link or quote goes into it.
+    **DO** name the work as `Work item: ticket #<n>` in the pull request. Never print a
+    token: `env`, `echo $GITLAB_TOKEN` or a URL with credentials puts it into the transcript.
 14. **SAYS** "Branch names: whatever you like."
     **BREAKS** `lane/*` and `brain/job-*` are protected names the prune scripts and the hold
     logic key on.
@@ -142,4 +134,4 @@ branch. Forge sections rewritten for GitLab 2026-12-07 (flow: #70, #116).
   guard in this repo refuses compound git chains (`a && b`), `export PATH=` and `curl | sh`
   — run plain, single git commands.
 - `git ls-remote origin refs/heads/lane/merge-hold` and `git log -1 --format=%s origin/lane/merge-hold`
-  — the hold check before any push.
+  — is mainline frozen? A hold stops merges, not pushes of a branch.

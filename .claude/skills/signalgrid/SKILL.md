@@ -73,8 +73,8 @@ Then measure rather than assume: `git ls-files | grep …`, not "the doc says."
 5. **Read-only and fixture-backed first.** New connectors start read-only unless
    the task explicitly says otherwise and supplies a safe private context.
 6. **Approval gates are explicit.** A default path must never bypass one.
-7. **Don't merge your own PR.** Merge decisions belong to the owner, except where
-   DR-037 or DR-061 hand one to a lane (see the checklist below). Ask before
+7. **Don't merge your own PR.** Another session reviews it and the landing job on the Mac
+   merges it, under the conditions of DR-037, DR-061 and DR-076 (see the checklist below). Ask before
    destructive git, before sending data anywhere external, and before pushing.
 
 ---
@@ -183,9 +183,9 @@ announce in the commit message, not only in chat.
 
 ## Toolchain wrinkles
 
-- `pnpm-workspace.yaml` overrides strip every native binary except
-  linux-x64-gnu. `pnpm run build` (vite) therefore only runs on linux-x64 / CI.
-  **Do not try to "fix" a web-build failure on macOS** — it is expected there.
+- `pnpm-workspace.yaml` overrides keep the build tools for linux-x64, linux-arm64 and
+  Apple Silicon (darwin-arm64) and strip the rest. A web-build failure on an Apple
+  Silicon Mac is a real failure; Intel Macs are not supported.
 - iOS: build from the repo root of the checked-out revision; paths are
   repo-relative. New sources go in a test target's explicit `sources` list in
   `project.yml`, then `xcodegen generate`. App targets auto-glob.
@@ -219,6 +219,6 @@ announce in the commit message, not only in chat.
 - [ ] Docs cite only paths that exist; no figure quoted that will age
 - [ ] PR body: summary, what changed, validation performed, public-safety note,
       remaining risks, and what you could not verify
-- [ ] Owner merges, not you — unless every DR-037 or DR-061
-      (DECISION_PATH) condition holds on the current head; DR-061 rule 2's paths
-      are always the owner's
+- [ ] You do not merge it. The landing job does, once every DR-037 condition (DR-061 for
+      a DECISION_PATH change) holds on the current head; the paths in DR-061 rule 2 and
+      DR-076 wait for the owner's own word

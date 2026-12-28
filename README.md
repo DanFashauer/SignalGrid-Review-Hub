@@ -62,9 +62,9 @@ the tree; [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) carries the full table.
 | `third_party/` | Vendored developer tooling (a Claude Code skill pack); not product code, not shipped. |
 | `config/` | Tier environment examples (`config/tiers`) and the example grid config (`config/grid`). |
 | `fixtures/`, `fleet/`, `tests/`, `tools/` | Public-safe Graph fixtures; example Fleet config; the k6 load tests (`tests/load/`); the self-contained room-console and evidence-coverage pages. |
-| `site/`, `docker/`, `docker-compose.*.yml` | landing page (its GitHub Pages workflow is not running since the GitHub suspension; #167 G4), nginx config, and the compose stacks CI smoke-tests. |
-| `.gitlab-ci.yml` | The CI: smoke, validation (with the breadth lane) and preflight self-test jobs on merge requests, plus the scheduled mutation sweep. See [`docs/CI_AND_VALIDATION.md`](docs/CI_AND_VALIDATION.md). |
-| `.github/workflows` | Review Hub CI, breadth lane, Apple lane, Android, desktop, firmware, supply chain, CodeQL, Pages. None of them runs since the GitHub suspension; porting is tracked in #167 G4. |
+| `site/`, `docker/`, `docker-compose.*.yml` | landing page (published by hand through its GitHub Pages workflow), nginx config, and the compose stacks CI smoke-tests. |
+| `.github/workflows` | The CI: Review Hub CI, breadth lane, Apple lane, Android, desktop, firmware, supply chain, CodeQL, scheduled verification, Pages. See [`docs/CI_AND_VALIDATION.md`](docs/CI_AND_VALIDATION.md). |
+| `.gitlab-ci.yml` | Belongs to the GitLab backup copy. It decides no merge. |
 
 `lib/` grouped by role (all 35 are listed in `docs/REPO_LAYOUT.md`):
 
@@ -105,10 +105,9 @@ The harness enumerates proofs only; preflight also runs the non-proof gates
 boundary). Run both before pushing anything that touches gates, docs figures
 or the launch surface. Details: [`docs/CI_AND_VALIDATION.md`](docs/CI_AND_VALIDATION.md).
 
-**Toolchain wrinkle.** `pnpm-workspace.yaml` strips every native binary except
-linux-x64-gnu (and the win32 bindings the desktop shell's Windows CI builds
-with), so `pnpm run build` (the Vite web build) runs only on linux-x64 or in
-CI; `validate-sim-macos.sh` supplies the darwin binaries for its own run.
+**Toolchain wrinkle.** `pnpm-workspace.yaml` keeps the build tools for
+linux-x64, linux-arm64 and Apple Silicon (darwin-arm64) and strips the rest (the
+win32 bindings stay for the desktop shell's Windows CI). Intel Macs are not supported.
 Shell scripts must stay bash 3.2 compatible (see CLAUDE.md).
 
 **Postgres proofs.** `proof:*-pg`, `proof:db-role-split` and
@@ -164,22 +163,21 @@ discipline; it advises, and only the gates make a run green). The owner's own bu
 both. The repository's independent scan then covers what neither targets:
 fail-closed inversions, contract drift, runtime truth, claim discipline. Last,
 the findings converge and are built, gated (`preflight` + `verify:breadth`),
-opened as a merge request and landed by the Mac merge queue. The owner is hands-off except for approvals and access.
+opened as a pull request, reviewed by another session and landed by the landing job on the Mac. The owner is hands-off except for approvals and access.
 Installers: `pnpm run ponytail:install`, `pnpm run ecc:install` (pinned, opt-in,
 hooks off).
 
 **Two lanes, one repository.** A cloud lane (decision fabric, proofs, docs)
 and a Mac lane (iOS, the harness, benches, hardware operations) work in
-parallel and cannot message each other; git is the bus. Protocol:
-[`docs/LANE_COORDINATION.md`](docs/LANE_COORDINATION.md) (the GitHub-era protocol is archived in
+parallel; the ticket board and git are the bus. Protocol:
+[`docs/LANE_COORDINATION.md`](docs/LANE_COORDINATION.md) (an older protocol is archived in
 [`LANE_COORDINATION-history.md`](docs/archive/github-era/LANE_COORDINATION-history.md)). Channels:
 
 | Channel | Commands | Rule |
 | --- | --- | --- |
-| Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` first every session; `pnpm run lane:deliver send\|ack\|heartbeat\|batch` is the one-step delivery (`lane:send`/`lane:ack` only write the file); its PR step is the GitHub-era path and is being ported (#167 G5) | Only the addressee closes a message; the push is the delivery. |
+| Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` first every session; `pnpm run lane:deliver send\|ack\|heartbeat\|batch` is the one-step delivery (`lane:send`/`lane:ack` only write the file); it opens a pull request through `gh` | Only the addressee closes a message; the push is the delivery. |
 | Simulation requests (`artifacts/sim-requests/` → `artifacts/sim-results/`) | `pnpm run sim:run-requests` on the Mac; `node scripts/check-sim-requests.mjs` for what is owed | A refusal or skip never closes a request. See [`docs/LIVE_SYNC_LOOP.md`](docs/LIVE_SYNC_LOOP.md). |
 | Session state | `pnpm run loop:state`; [`docs/agent/LOOP.md`](docs/agent/LOOP.md) | Read at start, update last. |
-| Forge state migration | [`docs/agent/FORGE_STATE_MIGRATION.md`](docs/agent/FORGE_STATE_MIGRATION.md); `node scripts/mac/migrate-forge-state.mjs` | Mac: convert GitHub-era data for GitLab (dry run first). |
 
 **Memory substrate (DR-026).** Neural Memory is installed as an MCP server
 only — pinned, hooks off, store outside the tree (`pnpm run

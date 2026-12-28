@@ -345,7 +345,7 @@ Then:
    - A spawn killed by a usage limit resolves UP a tier (DR-047), and is re-issued, never dropped.
    - Never put a second writer on a branch whose worker is alive. The handoff goes to that worker, or waits for it.
 2. **Mark it as a blocker, with the evidence.**
-   - One line in the PR or on #439: what stalled, the cap's own message or exit, the head it was on, and who has it now.
+   - One line in the PR or on its ticket: what stalled, the cap's own message or exit, the head it was on, and who has it now.
    - A stalled run is reported as stopped with no verdict. It is never counted as a pass, and never silently restarted under the same name.
 3. **Keep everything else moving.** Work that does not depend on the stalled stage continues in parallel. A shared resource (one container's CPU for timing gates, the merge window, one Mac host lock) gets one heavy user at a time, and the others queue behind it explicitly.
 4. **Make the learning stick.**

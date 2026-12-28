@@ -88,6 +88,10 @@ If you do terminate at a proxy you control, set `trust proxy` to that **specific
 hop count or CIDR** — never `true`, which trusts the whole chain including the
 part an attacker writes.
 
+### More environment variables
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
 | `REDIS_URL` | Set ⇒ WebAuthn step-up session state persists to Redis instead of in-memory. That is the ONLY Redis-backed state in this deployment: the connector/webhook routes run the in-process core, and the `@workspace/integrations` Redis stores are not part of the served API. | unset (in-memory) |
 | `STEPUP_TTL_SECONDS` | Step-up session time-to-live. | `300` |
 | `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_NAME` / `WEBAUTHN_ORIGIN` | WebAuthn relying-party identity for step-up ceremonies; must match the origin the operator console is served from. | `localhost` / dev defaults |

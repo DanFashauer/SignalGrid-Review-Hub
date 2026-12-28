@@ -44,6 +44,7 @@ Dan: "anytime I prompt a session with anything it gets put into 🧠 and process
 | Strategist (4 h) | Files product, brand and marketing gaps | the goals in `docs/` |
 | Chief of Staff (daily) | Lessons and the Boardroom summary | the last 24 hours |
 | Gap Team (6 h) | Keeps the gap register (#539) and chases each gap until evidence shows it fixed | #539, #190, #167 |
+| Security (Second) | Owns security: reviews open code-scanning and secret-scanning alerts, routes each one, posts the dated result on the delivery ticket | the repository's Security tab |
 | Cloud Claude (the owner's chat session) | Talks with the owner; files what he asks; fixes the cloud side | his prompts |
 
 ## 2d. Where work runs (owner direction 2026-12-21, GitLab #648)

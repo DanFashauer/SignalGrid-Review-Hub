@@ -34,8 +34,8 @@ export class ErrorBoundary extends Component<Props, State> {
             </div>
             <h1 className="text-xl font-semibold mb-2">This view couldn&apos;t load</h1>
             <p className="text-sm text-muted-foreground mb-6">
-              The console hit an unexpected error — often a backend that isn&apos;t
-              reachable. Your data is safe; try again once the API is available.
+              The console hit an unexpected error while showing this page.
+              Your data is safe; reload to try again.
             </p>
             <button
               onClick={() => window.location.reload()}

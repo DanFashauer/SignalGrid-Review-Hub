@@ -559,3 +559,29 @@ test("commander-cycle reports a board it could not read to its end, and exits 2"
   assert.equal(r.status, 2);
   assert.deepEqual(r.state.readFailures, ["/issues: the list of open issues did not end"]);
 });
+
+test("paths-incomplete: a ticket whose declared paths cannot pass preflight is flagged", () => {
+  const flag = (description, labels = ["brain:offload"]) =>
+    findWork({ now: NOW, openIssues: [{ iid: 507, title: "note", labels, description }] }, classifyDiff)
+      .filter((x) => x.source === "paths-incomplete");
+  const section = (...rows) => `## Declared paths\n${rows.join("\n")}\n\n## Check that proves it\n- x`;
+  const doc = "- `docs/research/PUCK.md` (new)";
+
+  const [hit, ...rest] = flag(section(doc));
+  assert.equal(rest.length, 0);
+  assert.match(hit.reason, /docs\/research\/PUCK\.md.*docs\/INDEX\.md/);
+  assert.equal(hit.ref, "#507");
+  assert.equal(hit.suggestedLane, "second");
+  for (const index of ["docs/INDEX.md", "README.md"]) assert.deepEqual(flag(section(doc, `- \`${index}\``)), []);
+  // Named elsewhere in the ticket is not declared.
+  assert.equal(flag(`${section(doc)}\nSee \`docs/INDEX.md\`.`).length, 1);
+  assert.equal(flag(`**Declared paths:** \`docs/a.md\` (new)\n\n**Check.** \`README.md\``).length, 1);
+
+  assert.match(flag(section("- `scripts/x.test.mjs` (new)"))[0].reason, /scripts\/x\.test\.mjs.*scripts\/lib\//);
+  assert.deepEqual(flag(section("- `scripts/lib/x.test.mjs` (new)")), []);
+  // "(new)" belongs to the path just before it, and only the section counts.
+  assert.deepEqual(flag(section("- `docs/a.md`, `lib/b.ts` (new)")), []);
+  assert.deepEqual(flag("A new `docs/a.md` (new) is wanted.\n## Declared paths\n- `lib/b.ts`"), []);
+  assert.deepEqual(flag(section(doc), ["lane:second"]), []);
+  for (const label of ["brain:ready", "brain:next", "codex:offload"]) assert.equal(flag(section(doc), [label]).length, 1);
+});

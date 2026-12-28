@@ -7319,7 +7319,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/components/layout/AppLayout.tsx",
-   "line": "134",
+   "line": "145",
    "claim": "Section label \"Launch console · /v1\" over exactly six nav entries: Overview, Decisions, Audit, Connector setup, Policies, Assurance (:46-51)",
    "kind": "count",
    "classification": "launch",
@@ -7328,7 +7328,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/components/layout/AppLayout.tsx",
-   "line": "136",
+   "line": "147",
    "claim": "Section label \"Fixture previews · not launch\" over Signals, Integrations, \"Fleet & tenants\", \"App workflows\" (:55-58)",
    "kind": "surface",
    "classification": "demo-only",
@@ -7337,7 +7337,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/components/layout/AppLayout.tsx",
-   "line": "138",
+   "line": "149",
    "claim": "Section label \"Build the grid · demo\" over Grid overview, Grid intelligence, Device recorder, App resilience, Signal sourcing, Grid config, System health (:62-68)",
    "kind": "surface",
    "classification": "demo-only",

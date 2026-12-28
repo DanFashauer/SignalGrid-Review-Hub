@@ -8,7 +8,8 @@
 // (a heading or bold label, #457) in its body through docs/agent/task-routing.json's pathKinds (scripts/lib/task-route.mjs
 // kindForPaths), then resolveRoute gives its role, skills and validators. An issue whose paths match no
 // rule, or that declares none, is REPORTED as unrouted, never given a default route. It is a report, not a
-// preflight gate: it needs the network, so the review tick runs it, not CI. Exit 1 only on a read failure.
+// preflight gate: it needs the network. Exit 1 on a read failure, or when an issue matches no route (`gap`);
+// an owner-gated or pending issue has a known destination and does not fail the report.
 import { classifyDiff } from "./check-owner-gated-surfaces.mjs";
 import { fetchTransport, GITLAB, readGitLabToken } from "./lib/forge.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
@@ -191,33 +192,51 @@ async function selfTest() {
   };
   const limit = await issuesForLabel(LABELS[0], "fixture", endless).then(() => "", (e) => e.message);
   cases.push(["a list longer than 20 pages is refused, not cut short", pagesRead === 20 && limit.includes("exceeded 20 pages")]);
+  // The exit code, through main itself: each fixture is [issues on page 1, issues on page 2].
+  const at = (path) => ({ description: path ? body(`- \`${path}\``) : "no paths" });
+  const exitFor = (...pages) => main({
+    token: "fixture", laneStatus: {}, log: () => {},
+    transport: async ({ url }) => {
+      const q = new URL(url).searchParams;
+      const page = Number(q.get("page"));
+      const rows = q.get("labels") === LABELS[0] ? pages[page - 1].map((issue, i) => ({ iid: page * 100 + i, title: "t", ...issue })) : [];
+      return { status: 200, text: JSON.stringify(rows), headers: new Headers({ "x-page": String(page), "x-next-page": page < pages.length && rows.length ? String(page + 1) : "" }) };
+    },
+  });
+  const routed = at("docs/PILOT_PACKAGE.md");
+  cases.push(
+    ["a fully routed report exits 0", await exitFor([routed]) === 0],
+    ["an owner-gated issue has a destination and exits 0", await exitFor([at("scripts/a.mjs")]) === 0],
+    ["an unmatched path exits 1", await exitFor([routed, at("native/android/x.kt")]) === 1],
+    ["an issue with no declared paths exits 1", await exitFor([at(null)]) === 1],
+    ["an unmatched issue on page 2 exits 1", await exitFor([routed], [at("native/android/x.kt")]) === 1],
+  );
   for (const [name, ok] of cases) console.log(`${ok ? "ok  " : "FAIL"} ${name}`);
   const passed = cases.filter(([, ok]) => ok).length;
   console.log(`route-open-issues self-test: ${passed}/${cases.length}`);
   return passed === cases.length;
 }
 
-async function main() {
+async function main({ transport = fetchTransport, token = readGitLabToken(), laneStatus = readLaneStatus(), log = console.log } = {}) {
   const table = loadRoutingTable();
-  const token = readGitLabToken();
   const seen = new Map();
   for (const label of LABELS) {
-    for (const issue of await issuesForLabel(label, token)) seen.set(issue.iid, issue);
+    for (const issue of await issuesForLabel(label, token, transport)) seen.set(issue.iid, issue);
   }
-  const laneStatus = readLaneStatus();
   const today = new Date().toISOString().slice(0, 10);
   const rows = [...seen.values()].sort((a, b) => a.iid - b.iid).map((i) => routeIssue(table, i, laneStatus ?? {}, today));
-  console.log(laneStatus ? "Lane estimates use declared paths and local availability." : "Lane availability is unknown. Estimates assume no outages.");
-  console.log("Dispatch and sharing permissions remain unverified.");
+  log(laneStatus ? "Lane estimates use declared paths and local availability." : "Lane availability is unknown. Estimates assume no outages.");
+  log("Dispatch and sharing permissions remain unverified.");
   for (const r of rows) {
     const what = r.lane ? `${r.lane}; ${r.model ?? "-"}${r.effort ? ` @ ${r.effort}` : ""}; skills ${r.skills?.join(", ") || "none"}; agents ${r.agents?.join(", ") || "none"}` : (r.pending ? "pending" : r.route ?? "");
-    console.log(`  #${r.iid} [${r.label ?? "-"}] ${r.kind ?? ""} ${what} — ${r.reasons.at(-1)}`);
+    log(`  #${r.iid} [${r.label ?? "-"}] ${r.kind ?? ""} ${what} — ${r.reasons.at(-1)}`);
   }
   const unrouted = rows.filter((r) => !r.routed).length;
-  console.log(`route-open-issues: ${rows.length} open brain issue(s), ${rows.length - unrouted} with a candidate lane, ${unrouted} without one`);
+  log(`route-open-issues: ${rows.length} open brain issue(s), ${rows.length - unrouted} with a candidate lane, ${unrouted} without one`);
+  return rows.some((r) => r.gap) ? 1 : 0;
 }
 
 if (isMainModule(process.argv[1], import.meta.url)) {
   if (process.argv.includes("--self-test")) process.exit((await selfTest()) ? 0 : 1);
-  await main().catch((e) => { console.error(`route-open-issues: ${e.message}`); process.exit(1); });
+  process.exitCode = await main().catch((e) => { console.error(`route-open-issues: ${e.message}`); return 1; });
 }

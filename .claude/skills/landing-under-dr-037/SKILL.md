@@ -103,7 +103,9 @@ the owner only when all of these are true:
 - **The review comes from a different lane than the author**, on the exact head.
 
 The merge note says "merged under DR-076" and quotes the output of that check. If
-mainline turns red because of the merge, it is reverted at once.
+mainline turns red because of the merge, it is reverted at once and the owner is told.
+**Two such reverts within seven days suspend DR-076** (item 7): from then on every
+`scripts/` change stays the owner's, until the owner says to resume.
 
 DR-076 still carries the word "PROPOSED" in its heading. Its own text says that it
 takes effect when the owner merges the change that carries it and its check runs in
@@ -170,10 +172,19 @@ git fetch origin lane/merge-hold && git log -1 --format='%cI %s' FETCH_HEAD
 - **`RELEASE`:** open.
 - **Anything else, or an error:** treat it as held.
 
-A hold has an end. `HOLD until <time>` ends at that time, at most 90 minutes after its
-commit. A hold without a time ends 240 minutes after its commit. A hold that ran out
-reads as open, but it is not a release: the lane that set it is asked to look.
-`scripts/lib/merge-hold.mjs` has the exact rules.
+A valid hold has an end:
+
+- `HOLD until <time>` ends at that time, if the time is readable, has a zone, and is at
+  most 90 minutes after the commit.
+- A `HOLD` without `until` ends 240 minutes after its commit.
+
+**A `HOLD until` with any other time counts as held, not as ended.** That covers a time
+more than 90 minutes after the commit, one before the commit, and one that is missing
+or cannot be read. Such a hold does not run out: it stays until a new commit replaces it.
+The same is true when the time of the commit itself cannot be read.
+
+A valid hold that ran out reads as open, but it is not a release: the lane that set it
+is asked to look. `scripts/lib/merge-hold.mjs` has the exact rules.
 
 **Only the brain pushes `HOLD` and `RELEASE`.** It runs on the Mac, whose lane owns the
 hold window (`docs/LANE_COORDINATION.md`). Only a new `RELEASE` commit releases a hold.

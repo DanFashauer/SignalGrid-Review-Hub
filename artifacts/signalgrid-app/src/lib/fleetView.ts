@@ -66,3 +66,10 @@ export type SyncState = "unread" | "update" | "current";
  */
 export const syncState = (plan: SyncPlan | undefined): SyncState =>
   plan === undefined ? "unread" : plan.updateAvailable ? "update" : "current";
+
+/**
+ * Whether the Fleet page lists the node. Only a node that is known to be healthy AND known to be on its
+ * target bundle is left out: an unknown status and an unread sync plan both need attention.
+ */
+export const nodeNeedsAttention = (node: EdgeNode, plan: SyncPlan | undefined): boolean =>
+  node.status !== "healthy" || syncState(plan) !== "current";

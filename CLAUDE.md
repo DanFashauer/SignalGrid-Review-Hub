@@ -56,6 +56,8 @@ read nothing there (owner, 2026-12-26). AGENTS.md § Two homes has the rules.
    "Current directives" block of #167). Private topics stay out of both (the tool refuses them).
 8. Every pull request description carries `Work item: ticket #<n>` on its own line, so the ticket is closed after
    the merge. Never write `Closes #<n>` for a ticket: in the public code repository that number is something else.
+9. Question a limit before you stop at it, and carry an assignment through to its result
+   (owner, 2026-12-29). AGENTS.md § Session start, rules 10 and 11, says how, and what stays fixed.
 
 ## Golden rules — do not break these
 

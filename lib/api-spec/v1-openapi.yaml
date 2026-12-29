@@ -128,7 +128,13 @@ paths:
                   - $ref: "#/components/schemas/Envelope"
                   - type: object
                     properties:
-                      decision: { $ref: "#/components/schemas/EvaluateResult" }
+                      decision:
+                        allOf:
+                          - $ref: "#/components/schemas/EvaluateResult"
+                          - type: object
+                            required: [subjectId]
+                            properties:
+                              subjectId: { type: string, description: "The identityRef of the person the recorded decision is about, read from the decision and not copied from the request. A caller should refuse an answer whose subjectId is missing or is not the identityRef it asked about." }
                     required: [decision]
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }

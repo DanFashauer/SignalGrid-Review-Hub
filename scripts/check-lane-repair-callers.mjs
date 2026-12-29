@@ -685,3 +685,45 @@ for(const [name,output,status] of [
  assert.match(r.result,/sim-request outcome UNKNOWN/);
  assert.doesNotMatch(r.stdout,/acted: ran|sim requests ran|sim: executed operations/);
 });
+
+// #1502: a gate rewrites its count files and exits 0. The shipped guard, its EXIT trap and
+// the shipped worktree admission run here on a disposable tick worktree, two ticks in a row.
+const GATE_COUNTS=['docs/agent/launch-claims-docs-ceiling.json','docs/agent/launch-claims-retired-labels-ceiling.json'];
+function countsFixture(f) {
+ for(const p of GATE_COUNTS)put(join(f.root,p),'{"count":404}\n');
+ f.git(['add','docs']);f.git(['commit','-qm','count files']);
+ const wt=join(f.parent,'tick-wt');f.git(['worktree','add','-q','--detach',wt,'HEAD']);
+ const admission=sourceFunction('scripts/mac/lane-tick.sh','IN_TICK_WT=0\n','\n# ── a. sync');
+ const tick=body=>owned(f,`EXECUTION_ROOT=${quote(f.root)}\nTICK_WT=${quote(wt)}
+heartbeat() { printf 'heartbeat: %s\\n' "$RESULT"; }
+node() { case "$1" in */tick-runtime.mjs) return 0;; *) command node "$@";; esac; }
+${admission}
+use_tick_worktree "fixture"
+printf 'WORKED\\n'
+${body}`);
+ return {wt,tick,status:()=>f.git(['status','--porcelain'],wt)};
+}
+const REWRITE=GATE_COUNTS.map(p=>`printf '{"count":395}\\n' > ${quote(p)}`).join('\n');
+for(const [way,tail,exit] of [['a normal end','',0],['a failed end','exit 1',1],['an interruption','kill -TERM $$',143]])
+ frozen('GC01','count files rewritten by the tick\'s own checks are put back after '+way,f=>{
+  const c=countsFixture(f),first=c.tick(REWRITE+'\n'+tail);
+  assert.equal(first.status,exit,first.stderr+first.stdout);
+  for(const p of GATE_COUNTS){assert.ok(first.stdout.includes('put back '+p),'the log names '+p);assert.equal(readFileSync(join(c.wt,p),'utf8'),'{"count":404}\n');}
+  assert.equal(c.status(),'');
+  // An interrupted tick keeps its slot until its process group is gone, and here that is this
+  // test's own group. The clean worktree above is what the next admission reads.
+  if(exit>=128)return;
+  const next=c.tick('');acceptOwned(next);assert.match(next.stdout,/WORKED/);assert.doesNotMatch(next.stdout,/dirty too|put back/);
+ });
+for(const [kind,file] of [['changed','fixture.txt'],['new','a-persons-note.txt']])
+ frozen('GC02','a '+kind+' other file next to a rewritten count file still stops the next tick and is untouched',f=>{
+  const c=countsFixture(f);acceptOwned(c.tick(`${REWRITE}\nprintf 'a person\\n' > ${file}`));
+  assert.equal(readFileSync(join(c.wt,file),'utf8'),'a person\n');assert.ok(c.status().endsWith(file),'only the other file is left');
+  const next=c.tick('');acceptOwned(next);assert.match(next.stdout,/heartbeat: skipped: .*dirty too/);assert.doesNotMatch(next.stdout,/WORKED/);
+  assert.equal(readFileSync(join(c.wt,file),'utf8'),'a person\n');
+ });
+frozen('GC03','a count file that was already changed before the tick is left alone and stops it',f=>{
+ const c=countsFixture(f);writeFileSync(join(c.wt,GATE_COUNTS[0]),'{"count":1}\n');
+ const r=c.tick('');acceptOwned(r);assert.match(r.stdout,/dirty too/);assert.doesNotMatch(r.stdout,/WORKED|put back/);
+ assert.equal(readFileSync(join(c.wt,GATE_COUNTS[0]),'utf8'),'{"count":1}\n');
+});

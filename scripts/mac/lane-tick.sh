@@ -175,6 +175,8 @@ sg_tick_guard_cleanup() {
   local _tick_exit=$?
   trap - EXIT
   if declare -F sg_host_verify_release >/dev/null; then sg_host_verify_release; fi
+  # Before the guard is released, so the next tick cannot read a half-restored worktree.
+  if declare -F sg_restore_gate_counts >/dev/null; then sg_restore_gate_counts; fi
   if [ "$TICK_INTERRUPTED" = "0" ] && [ "$_tick_exit" -lt 128 ]; then
     if ! node "$TICK_LOCK_HELPER" tick-release "$TICK_LOCK_ROOT" "$TICK_OWNER_TOKEN" "$$" "$_tick_exit"; then
       say "tick terminal ownership could not be committed; READBACK ONLY"
@@ -733,6 +735,23 @@ JS
 # is pushed from a branch except the mac/tick-<stamp> result branches (step d).
 # TICK_WT was derived from the canonical main worktree, not a version path.
 IN_TICK_WT=0
+# The launch-claims gate rewrites its two count files when a count drops, and exits 0.
+# Left in the tick worktree, they made every later tick skip as "dirty too" (#1502).
+# The tick only starts in a clean worktree, so a change here comes from its own checks:
+# put back exactly these two on every way out. Any other change stays and still stops
+# the next tick. Runs from the EXIT trap, so a SIGKILL or a power loss skips it.
+sg_restore_gate_counts() {
+  [ "${IN_TICK_WT:-0}" = "1" ] || return 0
+  local _gate_count
+  for _gate_count in docs/agent/launch-claims-docs-ceiling.json docs/agent/launch-claims-retired-labels-ceiling.json; do
+    [ -n "$(git -C "$TICK_WT" status --porcelain -- "$_gate_count" 2>/dev/null 8<&-)" ] || continue
+    if git -C "$TICK_WT" checkout -q HEAD -- "$_gate_count" 2>/dev/null 8<&-; then
+      say "put back $_gate_count (rewritten by this tick's own checks)"
+    else
+      say "WARN could not put back $_gate_count; the next tick will skip a dirty worktree"
+    fi
+  done
+}
 use_tick_worktree() {
   why="$1"
   if [ ! -e "$TICK_WT/.git" ]; then

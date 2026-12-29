@@ -12,14 +12,18 @@ import {
   indexBundleByTenant,
   indexSiteById,
   indexSyncByNode,
+  NODE_VIEWS,
   nodesForTenant,
+  nodesInView,
   pct,
   statusStyle,
   syncState,
   verticalLabel,
+  type NodeView,
 } from "@/lib/fleetView";
 
 export function Fleet() {
+  const [nodeView, setNodeView] = React.useState<NodeView>("all");
   const health = useQuery({ queryKey: ["cp-health"], queryFn: () => controlPlane.health() });
   const tenants = useQuery({ queryKey: ["cp-tenants"], queryFn: () => controlPlane.tenants() });
   const nodes = useQuery({ queryKey: ["cp-nodes"], queryFn: () => controlPlane.edgeNodes() });
@@ -138,12 +142,30 @@ export function Fleet() {
 
       {/* Tenants → edge nodes with sync status */}
       <Card className="border-border">
-        <CardHeader className="pb-2">
+        <CardHeader className="pb-2 flex-row flex-wrap items-center justify-between gap-2 space-y-0">
           <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Tenants &amp; edge nodes</CardTitle>
+          <div role="group" aria-label="Edge nodes to show" className="flex gap-1.5">
+            {NODE_VIEWS.map((v) => (
+              <button
+                key={v.value}
+                type="button"
+                onClick={() => setNodeView(v.value)}
+                aria-pressed={nodeView === v.value}
+                className={`px-3 py-1 text-[11px] font-mono rounded border transition-colors ${
+                  nodeView === v.value
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "border-border text-muted-foreground hover:text-foreground hover:border-primary/50"
+                }`}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
         </CardHeader>
         <CardContent className="space-y-5">
           {(tenants.data ?? []).map((t: Tenant) => {
             const tNodes = nodesForTenant(nodeList, siteById, t.id);
+            const shownNodes = nodesInView(tNodes, syncByNode, nodeView);
             const bundle = bundleByTenant.get(t.id);
             return (
               <div key={t.id}>
@@ -184,7 +206,7 @@ export function Fleet() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/40">
-                      {tNodes.map((n: EdgeNode) => {
+                      {shownNodes.map((n: EdgeNode) => {
                         const st = statusStyle(n.status);
                         const sp = syncByNode.get(n.id);
                         return (
@@ -215,8 +237,8 @@ export function Fleet() {
                           </tr>
                         );
                       })}
-                      {tNodes.length === 0 && (
-                        <tr><td colSpan={6} className="py-2 text-muted-foreground">{nodes.isError || sites.isError ? "Edge nodes could not be loaded." : nodes.data && sites.data ? "No edge nodes" : "Loading edge nodes…"}</td></tr>
+                      {shownNodes.length === 0 && (
+                        <tr><td colSpan={6} className="py-2 text-muted-foreground">{nodes.isError || sites.isError ? "Edge nodes could not be loaded." : nodes.data && sites.data ? (tNodes.length === 0 ? "No edge nodes" : "No edge nodes need attention.") : "Loading edge nodes…"}</td></tr>
                       )}
                     </tbody>
                   </table>

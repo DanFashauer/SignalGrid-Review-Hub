@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "requestId": "objective-loop-evidence-fresh-2026-12-29",
+  "completedAt": "2026-12-29T10:51:52.261Z",
+  "provenance": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "nodeVersion": "v24.18.0",
+    "macosVersion": "27.2.1",
+    "commit": "7336e83c9286aa88e7d6ec2d664742e794fab622",
+    "branch": "HEAD",
+    "workingTreeClean": true
+  },
+  "runs": [
+    {
+      "operation": "evidence",
+      "status": "failed",
+      "exitCode": 1,
+      "durationMs": 2014425,
+      "tail": [
+        "",
+        "<HOME>/Public/Projects/SignalGrid/SignalGrid-Review-Hub.github.tick/artifacts/api-server:",
+        " ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @workspace/api-server@0.0.0 test:api: `node --test ./test/audit-response.test.mjs ./test/logger-transport.test.mjs && pnpm run build && node ./test/api.test.mjs`",
+        "Exit status 1",
+        " ELIFECYCLE  Command failed with exit code 1.",
+        "",
+        "",
+        "─── API integration test (boots the server) stderr excerpt ───",
+        "",
+        "  dist/index.mjs                       2.9mb ⚠️",
+        "  dist/pino-worker.mjs               162.8kb",
+        "  dist/pino-file.mjs                 151.4kb",
+        "  dist/pino-pretty.mjs               127.6kb",
+        "  dist/thread-stream-worker.mjs       10.3kb",
+        "  dist/index.mjs.map                   5.4mb",
+        "  dist/pino-worker.mjs.map           273.1kb",
+        "  dist/pino-file.mjs.map             245.0kb",
+        "  dist/pino-pretty.mjs.map           236.8kb",
+        "  dist/thread-stream-worker.mjs.map   17.8kb",
+        "",
+        "⚡ Done in 163ms",
+        "API server did not become ready in time.",
+        "",
+        "",
+        "Preflight FAILED at: API integration test (boots the server). Fix before pushing."
+      ]
+    }
+  ]
+}

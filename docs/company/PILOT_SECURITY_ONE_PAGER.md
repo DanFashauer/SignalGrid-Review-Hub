@@ -20,7 +20,7 @@ allow.
 systems of record. High-risk actions are simulated and recorded, never run on a source system.
 
 **Can it send data out?** Code for it exists: six groups of adapters can send, for example, a ticket or a security
-event. Nothing in the product uses them today. Only our tests do.
+event. Nothing in the product uses them today. Only our tests and demos do.
 
 **Does it call other systems by default?** No. Every default run uses made-up sample data. A live call needs three
 things together: a beta or production tier, a switch that someone must turn on, and the credential the
@@ -38,8 +38,9 @@ during the pilot". It includes data about your staff, so read it together with t
 | Sessions | A reference for the person and one for the device |
 | Audit ledger | Who did what. The "who" can be a person's reference |
 
-- **References, not names.** SignalGrid's own fields hold references. A reference is still personal data.
-- **One field can break that.** If your app sends a name or an email address as extra text, it is stored. Send
+- **References, not always anonymous.** SignalGrid's own fields hold references. With Microsoft as the source, the
+  person's reference can be their sign-in name if no user ID is available. Treat every reference as personal data.
+- **Extra text can hold a name too.** If your app sends a name or an email address as extra text, it is stored. Send
   references only.
 - **How long is it kept?** No retention period is in force today. An expired session stops being valid, but its row
   stays.
@@ -84,10 +85,11 @@ Found a problem? [`SECURITY.md`](../../SECURITY.md) says how to report it.
 | Four answers, evidence behind them, does not carry the answer out | [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 1 |
 | Device and account evidence; most restrictive rule wins; never a silent allow | [`WHAT_SIGNALGRID_DOES_TODAY.md`](../WHAT_SIGNALGRID_DOES_TODAY.md), "What the deterministic core evaluates today" and "The four outcomes" |
 | Adapters supply evidence only; your systems stay the systems of record; high-risk actions are simulated | [`WHAT_SIGNALGRID_DOES_TODAY.md`](../WHAT_SIGNALGRID_DOES_TODAY.md), "What is deterministic and fixture-backed" |
-| Six groups of adapters can send; only tests use them | [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 2; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), "Data that LEAVES the system" |
+| Six groups of adapters can send; only tests and demos use them | [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 2; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), "Data that LEAVES the system"; [`demo-live.ts`](../../scripts/src/demo-live.ts) for a demo |
 | Sample data by default; three conditions for a live call | [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 3; [`emit-gate.ts`](../../lib/integrations/src/integrations/adapters/emit-gate.ts) |
 | The pilot reads data about staff | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What we will never do during the pilot" |
 | The four records; references are personal data; extra text; expired sessions stay | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), "The one-paragraph truth" and "Per-store inventory" |
+| The reference can be the sign-in name | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `subjectId` |
 | No retention period in force; deletion code exists, tested in memory, nothing runs it; the ledger is never edited | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), the 2026-09-18 section |
 | Export only for the operator, without a customer filter | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), "What this means for claims" |
 | This repository is public; the private core is not in it | [`NOTICE`](../../NOTICE), opening paragraph; [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 2, "Explicitly out of scope, and why" |

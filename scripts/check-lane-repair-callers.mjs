@@ -769,3 +769,7 @@ frozen('GC10','a worktree that cannot be linked into, such as one on another vol
  const c=countsFixture(f);c.tick(REWRITE);c.stopped(c.tick('','ln() { return 1; }'));
  for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);assert.deepEqual(keptCounts(c),[]);
 });
+frozen('GC11','a dry run moves nothing',f=>{
+ const c=countsFixture(f);c.tick(REWRITE);const out=c.tick('','DRY=1');c.stopped(out);assert.match(out,/dry-run: would check/);
+ for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);assert.deepEqual(keptCounts(c),[]);
+});

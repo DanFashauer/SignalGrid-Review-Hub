@@ -744,6 +744,7 @@ sg_put_back_gate_counts() {
   _gc_dirty="$(git -C "$TICK_WT" status --porcelain 8<&-)" || return 0
   [ -n "$_gc_dirty" ] || return 0
   if printf '%s\n' "$_gc_dirty" | grep -qvxE ' M docs/agent/launch-claims-(docs|retired-labels)-ceiling\.json'; then return 0; fi
+  if [ "${DRY:-0}" != "0" ]; then say "dry-run: would check whether the count files are the work of the launch-claims gate"; return 0; fi
   _gc_sha="$(git -C "$TICK_WT" rev-parse HEAD 8<&-)" || return 0
   _gc_git="$(git -C "$TICK_WT" rev-parse --absolute-git-dir 8<&-)" || return 0
   _gc_tmp="$(mktemp -d "${TMPDIR:-/tmp}/sg-gate-counts.XXXXXX")" || return 0

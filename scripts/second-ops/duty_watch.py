@@ -773,9 +773,9 @@ def tick_skips(log=TICK_LOG):
             tail = f.read().decode(errors='replace')
     except OSError:
         tail = ''
-    runs = {}  # start stamp -> did this run skip as dirty
-    for m in re.finditer(r'^lane-tick (\d{8}T\d{6})Z  (.*)$', tail, re.M):
-        runs[m[1]] = runs.get(m[1], False) or (m[2].startswith('skipped: ') and 'is dirty too' in m[2])
+    runs = {}  # start stamp -> did this run skip as dirty. Only a result counts: admission, guard and half-done runs say nothing
+    for m in re.finditer(r'^lane-tick (\d{8}T\d{6})Z  (?:(skipped: .*is dirty too)|no pending sim requests|\d+ pending sim request|deferred: )', tail, re.M):
+        runs[m[1]] = runs.get(m[1], False) or bool(m[2])
     if not runs:
         return ('lane tick skipping', "the timed run's results cannot be read (owner Mac Local)")
     skipped = []

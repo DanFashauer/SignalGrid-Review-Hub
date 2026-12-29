@@ -108,7 +108,18 @@ with tempfile.TemporaryDirectory() as d:
     assert 'cannot be read' in dw.tick_skips(pathlib.Path(d) / 'missing')[1]
     log.write_text('nothing a run writes\n')
     assert 'cannot be read' in dw.tick_skips(log)[1]
-print('timed-run skip alarm: 5/5')
+    # lines the tick really writes before, or without, a result must not end the streak
+    for line in ('separate mutable tick worktree; executable source remains fixed — ticking from the tick worktree at /x instead',
+                 'another tick owns the shared guard; no work started'):
+        check(True, True, True)
+        log.write_text(log.read_text() + f'lane-tick 20261229T115900Z  {line}\n')
+        assert '3 times' in dw.tick_skips(log)[1], line
+        log.write_text(f'lane-tick 20261229T115900Z  {line}\n')
+        assert 'cannot be read' in dw.tick_skips(log)[1], line
+    check(True, True, True)
+    log.write_text(log.read_text() + 'lane-tick 20261229T115900Z  deferred: another SignalGrid verification chain holds the host lock; sim requests and objective evaluation not run\n')
+    assert dw.tick_skips(log) is None
+print('timed-run skip alarm: 10/10')
 
 # #410: exercise the real dashboard/blocker functions with disposable state only.
 import datetime, json, unittest

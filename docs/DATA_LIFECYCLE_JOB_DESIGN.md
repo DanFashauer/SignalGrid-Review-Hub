@@ -6,7 +6,7 @@ about retention is decided by [the retention position](DATA_RETENTION_AND_PERSON
 does not change it.
 
 Written 2026-12-22, and checked again on 2026-12-29 against mainline `2339e8a8`. Every `file:line` below is
-at that commit.
+at that commit. The cited files are the same at mainline `0901a5c7`, the newest mainline commit in this change.
 
 ## Why this page exists
 
@@ -17,23 +17,25 @@ export, and none for the lifecycle. `docs/BUILD_BACKLOG.md:2286` records the gap
 
 ### What was measured for this page
 
-For this design the SQL was run once, by hand, on 2026-12-22, as a superuser on a throwaway PostgreSQL 16
-with the real migrations. Since then `scripts/src/decision-store-pg-proof.ts` runs part of it on a real
-PostgreSQL 16 in CI (`.github/workflows/review-hub-ci.yml:1794`). It asserts the healthy path, and it prints
-the failures it reproduces as `KNOWN GAP`. The last column says which rows that proof repeats. The other rows
-were seen only in that run by hand, and no gate holds them.
+`scripts/src/decision-store-pg-proof.ts` runs part of the lifecycle SQL on a real PostgreSQL 16 in CI
+(`.github/workflows/review-hub-ci.yml:1794`). It asserts the healthy path, and it prints the failures it
+reproduces as `KNOWN GAP` (`:376-415`). The last column says which rows that proof repeats. The four rows
+marked "No", and one rerun, were run by hand on 2026-12-29, on a throwaway PostgreSQL 16.16 with the real
+migrations. The [appendix](#appendix-the-cases-run-by-hand) has the script and what it printed. No gate holds
+those results.
 
 | Case | Result | Repeated in CI |
 | --- | --- | --- |
-| Retention, erasure and export, healthy database, superuser credential | Worked. The audit chain verified afterwards | Yes |
-| Same job with the `signalgrid_runtime` credential | Refused before deleting anything | No |
+| Retention, erasure and export, healthy database, superuser credential | Worked. The audit chain verified afterwards | Yes (`:329-374`) |
+| Same job with the `signalgrid_runtime` credential | Refused before deleting anything | No; appendix, `runtime-credential` |
 | Audit append fails after the deletes | **Rows gone, no audit record.** The rerun recorded zero deletions | Yes, as a known gap |
-| Second `DELETE` fails | **Snapshot gone, decision left.** The rerun recorded one decision and zero snapshots | Yes, as a known gap; not the rerun |
-| `DATABASE_URL` unset, store given its own connection string | **Rows gone, exit 0, no durable audit record** | No |
-| Database closes an idle connection | **The process crashed** on an unhandled error (SQLSTATE `57P01`) | No |
-| Erasure for a subject who has a session row | **The session row stayed** | No |
+| Second `DELETE` fails | **Snapshot gone, decision left.** The rerun recorded one decision and zero snapshots | Yes, as a known gap; the rerun is in the appendix, `delete-fault-rerun` |
+| `DATABASE_URL` unset, store given its own connection string | **Rows gone, exit 0, no durable audit record** | No; appendix, `no-database-url` |
+| Database closes an idle connection | **The process crashed** on an unhandled error (SQLSTATE `57P01`) | No; appendix, `idle-connection` |
+| Erasure for a subject who has a session row | **The session row stayed** | No; appendix, `session-row` |
 
-The five bold rows are what the design has to fix.
+The first four bold rows are what the design has to fix. The last one, the session row, is an open question
+(section 7, question 3). Until it is decided, the job leaves sessions alone and the export says so (slice 4).
 
 ## 1. Invocation
 
@@ -289,3 +291,97 @@ In order. A slice that touches `lib/audit/` or `lib/persistence/` needs a decisi
 
 Slices 5 and 6 may land with `--apply` refused until slice 3 is on mainline. The backlog row stays open until
 slice 7.
+
+## Appendix: the cases run by hand
+
+This is the source of the four rows marked "No" in the first table, and of the rerun in the row "Second
+`DELETE` fails". It deletes rows, so it belongs only on a throwaway database cluster, and it refuses to start
+without `SIGNALGRID_DB_DISPOSABLE=1`. It is not a script in this repository and no gate runs it.
+
+To repeat it: on a new, empty cluster, migrate one database with `pnpm run db:migrate`. Save the text below as
+a file in `scripts/src/`, and run it with `tsx` once for each `CASE`, in the order of the output. `ADMIN_URL`
+is the migration credential. `RUNTIME_URL` is the `signalgrid_runtime` role on the same database; migration
+sets it no password, so the throwaway server must accept its login without one. `DATABASE_URL` is the same as
+`ADMIN_URL`, except for `no-database-url`, where it is unset.
+
+```ts
+import pg from "pg";
+import { PostgresLifecycleStore, applyRetention, eraseSubject } from "@workspace/persistence";
+import { getAuditBackend } from "@workspace/audit";
+import { requireDisposableCluster } from "./lib/db-guard";
+
+requireDisposableCluster("Lifecycle cases by hand");
+const { ADMIN_URL, RUNTIME_URL, CASE } = process.env;
+const T = "tenant_a", NOW = new Date("2026-12-29T00:00:00Z"), OLD = "2020-01-01T00:00:00Z";
+const db = new pg.Pool({ connectionString: ADMIN_URL });
+const count = async (table: string) => (await db.query(`SELECT count(*)::int AS n FROM public.${table}`)).rows[0].n;
+const show = async (label: string) => console.log(
+  `${CASE} ${label}: decisions=${await count("decisions")} snapshots=${await count("evidence_snapshots")} ` +
+  `sessions=${await count("sessions")} ledger=${await count("audit_ledger")}`);
+
+await db.query("TRUNCATE public.decisions, public.evidence_snapshots, public.sessions");
+await db.query("INSERT INTO public.decisions VALUES ('d1', $1, $2, 'allow', $3)",
+  [T, OLD, { id: "d1", tenantId: T, identityId: "id-1", createdAt: OLD, outcome: "allow", evidenceSnapshotId: "s1", requestContext: {} }]);
+await db.query("INSERT INTO public.evidence_snapshots VALUES ('s1', $1, 'd1', '{}')", [T]);
+await db.query("INSERT INTO public.sessions VALUES ('x1', $1, 'id-1', 'dev-1', 'w', 'active', 'allow', 'd1', $2, $2, $2)", [T, OLD]);
+await show("before");
+
+const store = new PostgresLifecycleStore((CASE === "runtime-credential" ? RUNTIME_URL : ADMIN_URL)!);
+if (CASE === "idle-connection") {
+  await store.findByIdentity(T, "id-1"); // opens a connection, which then sits idle in the store's pool
+  await db.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()");
+  await new Promise((done) => setTimeout(done, 1000));
+  console.log("idle-connection: still running"); // not reached when the process crashes
+} else if (CASE === "session-row") {
+  const r = await eraseSubject(store, T, "id-1", NOW, "req-1");
+  console.log(`${CASE} receipt: decisions=${r.decisionsDeleted} snapshots=${r.snapshotsDeleted}`);
+} else if (CASE === "delete-fault-rerun") {
+  await db.query(`CREATE FUNCTION public.fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'planted fault'; END $$`);
+  await db.query("CREATE TRIGGER fault BEFORE DELETE ON public.decisions FOR EACH ROW EXECUTE FUNCTION public.fault()");
+  await applyRetention(store, T, NOW).catch((e) => console.log(`${CASE} first run failed: ${e.message}`));
+  await db.query("DROP FUNCTION public.fault() CASCADE");
+  await show("between");
+  const r = await applyRetention(store, T, NOW);
+  console.log(`${CASE} rerun recorded: decisions=${r.decisionsDeleted} snapshots=${r.snapshotsDeleted}`);
+} else {
+  await applyRetention(store, T, NOW).then(
+    (r) => console.log(`${CASE} run: deleted=${r.decisionsDeleted} backend=${getAuditBackend().constructor.name}`),
+    (e) => console.log(`${CASE} refused: ${String(e.message).split(" — ")[0]}`));
+}
+await show("after");
+process.exit(0);
+```
+
+It printed this. For `idle-connection`, only the lines that name the error are kept from Node's crash report.
+That case has no line "after", because the process had ended. "ledger" counts the records in the database, and
+they add up from one case to the next.
+
+```
+runtime-credential before: decisions=1 snapshots=1 sessions=1 ledger=0
+runtime-credential refused: this credential cannot delete from decisions/evidence_snapshots
+runtime-credential after: decisions=1 snapshots=1 sessions=1 ledger=0
+exit 0
+
+no-database-url before: decisions=1 snapshots=1 sessions=1 ledger=0
+no-database-url run: deleted=1 backend=InMemoryAuditBackend
+no-database-url after: decisions=0 snapshots=0 sessions=1 ledger=0
+exit 0
+
+idle-connection before: decisions=1 snapshots=1 sessions=1 ledger=0
+      throw er; // Unhandled 'error' event
+error: terminating connection due to administrator command
+  code: '57P01',
+exit 1
+
+session-row before: decisions=1 snapshots=1 sessions=1 ledger=0
+session-row receipt: decisions=1 snapshots=1
+session-row after: decisions=0 snapshots=0 sessions=1 ledger=1
+exit 0
+
+delete-fault-rerun before: decisions=1 snapshots=1 sessions=1 ledger=1
+delete-fault-rerun first run failed: planted fault
+delete-fault-rerun between: decisions=1 snapshots=0 sessions=1 ledger=1
+delete-fault-rerun rerun recorded: decisions=1 snapshots=0
+delete-fault-rerun after: decisions=0 snapshots=0 sessions=1 ledger=2
+exit 0
+```

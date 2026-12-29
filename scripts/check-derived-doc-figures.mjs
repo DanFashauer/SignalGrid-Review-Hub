@@ -728,7 +728,7 @@ export const SWEEP_EXEMPT = [
     doc: "docs/CLAIM_INVENTORY.md",
     near: /160-168/,
     count: 2,
-    reason: "a cited source line range (reviewData.ts 160-168) next to the word \"proofs\", not the proof count.",
+    reason: "a cited source line range (scripts/launch-profile.mjs 160-168) next to the word \"proofs\", not the proof count.",
   },
   {
     doc: "docs/STATUS.md",

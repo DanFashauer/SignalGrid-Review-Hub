@@ -7991,7 +7991,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/signals/SignalList.tsx",
-   "line": ":43, 44, 45, 46, 47",
+   "line": "65-67",
    "claim": "\"Synthetic fixture data. This catalog view includes candidate signal categories (session, network, operational) that the decision core does not evaluate today — the core normalizes identity, device posture, DockBridge custody, and CIS baseline.\"",
    "kind": "capability",
    "classification": "deferred",
@@ -8266,7 +8266,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/AppWorkflows.tsx",
-   "line": "172-173",
+   "line": "184-185",
    "claim": "\"Generic app categories only — no real product, no PHI, no live vendor calls. Decisions come from the real core; high-risk actions are approval-gated and simulated. Data is deterministic public-safe fixtures.\"",
    "kind": "status",
    "classification": "demo-only",

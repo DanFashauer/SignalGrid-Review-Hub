@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // migrate-forge-state.mjs — convert the GitHub-era data on the owner's Mac for the GitLab forge,
 // and ONLY what the repo can prove is safe to convert mechanically. Run by the Mac, never by CI.
+// THE MOVE IS OVER: GitHub is the main copy, so the command refuses --apply with exit 1. The dry run, --restore and
+// --self-test stay; the self-test still exercises the apply code on its own fixtures.
 //
 //   node scripts/mac/migrate-forge-state.mjs [--checkout <dir>]... [--lane-records <dir>] [--state-dir <dir>]
 //        [--brain-state <dir>] [--rules <file>]... [--map <file>]            DRY RUN (default): prints a plan, changes nothing
-//   ... --apply --backup-dir <dir outside every git tree> --stamp <UTC stamp> [--no-strict]   applies the plan
+//   ... --apply --backup-dir <dir outside every git tree> --stamp <UTC stamp> [--no-strict]   REFUSED (see above)
 //   node scripts/mac/migrate-forge-state.mjs --restore <restore-manifest.json>
 //   node scripts/mac/migrate-forge-state.mjs --self-test
 //
@@ -669,12 +671,15 @@ export function selfTest() {
   return { failed, lines };
 }
 
+export const APPLY_IS_OVER = "GitHub is the main copy, so this move to GitLab is over and --apply changes nothing.";
+
 function main() {
   const out = (l) => process.stdout.write(l + "\n");
   try {
     const a = parseArgs(process.argv.slice(2));
     if (a.selfTest) { const r = selfTest(); r.lines.forEach(out); process.exit(r.failed ? 1 : 0); }
     if (a.restore) process.exit(restore(a.restore, out));
+    if (a.apply) throw new Refusal(APPLY_IS_OVER, 1);
     process.exit(execute(a, out));
   } catch (e) {
     process.stderr.write(scrub(`refused: ${e.message}`) + "\n");

@@ -11,13 +11,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scratchGitOk } from "../../../lib/scratch-git.mjs";
-// Rides this already-wired test file: the resume script's GitLab SSH check tests run with it.
+// These ride this already-wired test file: the GitLab SSH check tests and the forge-state migration's command tests.
 import "./gitlab-ssh-check.test.mjs";
+import "./migrate-forge-state-hosts.test.mjs";
 import { classifyMacScope as rawClassify, decide as rawDecide, exemptPattern, EXEMPT, outputLines, NOT_APPLICABLE_TEXT, PAGE_SIZE, parseNameStatus, gitChangedFiles } from "../../mac-scope.mjs";
 import { deriveExecuted, parseStepListing } from "./support/derive-executed.mjs";
 
@@ -647,4 +648,82 @@ test("fail closed: no shas, a short sha, an unknown sha, a count that disagrees 
     assert.match(runCli(same.dir, ["--base", same.head, "--head", same.head]).out, /^reason=empty diff/m, "an empty diff");
     assert.throws(() => gitChangedFiles("nothex", head, dir), /40-hex/);
   } finally { rmSync(dir, { recursive: true, force: true }); rmSync(same.dir, { recursive: true, force: true }); }
+});
+
+// ───────────────────────── The resume script's GitHub check ─────────────────────────
+// The real scripts/mac/resume-lane.sh runs here from a copy, with stand-ins for git, node, pnpm, podman and uname.
+const MAIN_REF = `${"a".repeat(40)}\trefs/heads/SignalGrid_Alpha`;
+function resume(lsRemote, { url = "git@github.com:DanFashauer/SignalGrid-Review-Hub.git", limit = "20" } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "sg-resume-"));
+  try {
+    const bin = join(dir, "bin"), mac = join(dir, "repo", "scripts", "mac");
+    mkdirSync(bin); mkdirSync(mac, { recursive: true });
+    copyFileSync(join(ROOT, "scripts", "mac", "resume-lane.sh"), join(mac, "resume-lane.sh"));
+    const stub = (name, body) => { writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`); chmodSync(join(bin, name), 0o755); };
+    stub("uname", "echo Darwin");
+    for (const name of ["node", "pnpm", "ssh"]) stub(name, "exit 0");
+    stub("podman", "echo running");
+    stub("git", `case "$*" in
+  "rev-parse --abbrev-ref HEAD") echo main ;;
+  "rev-list --count "*) echo 0 ;;
+  "remote get-url origin") echo '${url}' ;;
+  "ls-remote origin refs/heads/SignalGrid_Alpha")
+    [ "$GIT_TERMINAL_PROMPT" = 0 ] || { echo "a prompt was possible" >&2; exit 99; }
+    ${lsRemote} ;;
+esac`);
+    const started = process.hrtime.bigint();
+    const r = spawnSync("/bin/bash", [join(mac, "resume-lane.sh")], { encoding: "utf8", timeout: 60_000, env: { PATH: `${bin}:/usr/bin:/bin`, TMPDIR: dir, SG_GITHUB_CHECK_LIMIT: limit } });
+    const seconds = Number(process.hrtime.bigint() - started) / 1e9;
+    const section = /== GitHub\u001b\[0m\n([\s\S]*?)\n\n/.exec(r.stdout)?.[1] ?? "";
+    return { status: r.status, out: r.stdout + r.stderr, section, seconds };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const isOk = (r) => / {3}ok {2}GitHub answered/.test(r.section);
+
+test("resume: GitHub answering with the mainline branch is ok, over SSH and over HTTPS, and GitLab is not mentioned", () => {
+  for (const url of ["git@github.com:DanFashauer/SignalGrid-Review-Hub.git", "ssh://git@github.com/DanFashauer/SignalGrid-Review-Hub.git", "https://github.com/DanFashauer/SignalGrid-Review-Hub"]) {
+    const r = resume(`echo '${MAIN_REF}'`, { url });
+    assert.ok(isOk(r), r.out);
+    assert.equal(r.status, 0, r.out);
+    assert.doesNotMatch(r.out, /gitlab/i);
+  }
+});
+
+test("resume: a refusal is a WARN and ends with exit 1, and git's own text is not repeated", () => {
+  for (const msg of [
+    "git@github.com: Permission denied (publickey).",
+    "remote: Repository not found.",
+    "fatal: Authentication failed for 'ADDRESS-FROM-GIT'",
+    "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    "fatal: unable to access 'https://github.com/x/': The requested URL returned error: 403",
+  ]) {
+    const r = resume(`echo "${msg}" >&2; exit 128`);
+    assert.match(r.section, /WARN.*GitHub REFUSED this machine/, msg);
+    assert.equal(r.status, 1, r.out);
+    assert.doesNotMatch(r.out, /ADDRESS-FROM-GIT/);
+  }
+});
+
+test("resume: anything else is NOT VERIFIED, never ok and never a refusal", () => {
+  const cases = [
+    ["no network", `echo "ssh: Could not resolve hostname github.com" >&2; exit 128`],
+    ["an empty answer with exit 0", "exit 0"],
+    ["another branch with exit 0", `echo '${"a".repeat(40)}\trefs/heads/SignalGrid_Alpha-old'`],
+    ["the branch with a failing exit", `echo '${MAIN_REF}'; exit 1`],
+    ["an origin on another host", `echo '${MAIN_REF}'`, { url: "git@gitlab.com:DanFashauer/signalgrid-review-hub.git" }],
+    ["a look-alike host", `echo '${MAIN_REF}'`, { url: "https://github.com.evil.example/DanFashauer/SignalGrid-Review-Hub" }],
+    ["another repository", `echo '${MAIN_REF}'`, { url: "https://github.com/DanFashauer/other" }],
+    ["no origin", `echo '${MAIN_REF}'`, { url: "" }],
+  ];
+  for (const [what, body, opts] of cases) {
+    const r = resume(body, opts);
+    assert.match(r.section, /NOT VERIFIED: /, `${what}: ${r.out}`);
+    assert.ok(!isOk(r) && !/REFUSED/.test(r.section), what);
+  }
+});
+
+test("resume: a git that never answers is stopped at the time limit and is NOT VERIFIED", () => {
+  const r = resume("sleep 50 & sleep 50", { limit: "1" });
+  assert.match(r.section, /NOT VERIFIED: no answer within 1 seconds/, r.out);
+  assert.ok(r.seconds < 25, `took ${r.seconds} s`);
 });

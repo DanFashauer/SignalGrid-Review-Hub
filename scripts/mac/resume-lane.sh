@@ -133,15 +133,56 @@ else
   warn "no container engine — live fleet/wazuh lanes unavailable (proofs and sim are unaffected)"
 fi
 
-# ── 4. GitLab SSH reachability (the one blocker that has bitten this lane before) ──
-say "GitLab SSH"
-# Exit 0 = GitLab greeted an authenticated user; 1 = key refused; 2 = could not be verified.
-# Only 0 says ok. An unverified result is reported as exactly that, never as ok.
-GL_VERDICT="$(bash "$REPO_ROOT/scripts/mac/gitlab-ssh-check.sh")"; GL_RC=$?
-case "$GL_RC" in
-  0) ok "gitlab.com accepted this machine's SSH key (${GL_VERDICT#ok: }); push rights are proven by the first push, not by this check" ;;
-  1) warn "gitlab.com REFUSED this machine's SSH key (${GL_VERDICT#denied: }). Add the key under GitLab → Preferences → SSH Keys (this blocked local commits from delivering once already)" ;;
-  *) echo "   NOT VERIFIED: ${GL_VERDICT#unverified: } — GitLab SSH reachability could not be checked from here (offline, DNS, timeout or no ssh). This is not an ok." ;;
+# ── 4. can this machine reach the GitHub repository? ─────────────────────────
+say "GitHub"
+# 0 = the repository answered with the mainline branch; 1 = it refused this machine; 2 = could not be verified.
+# Only 0 says ok. Git's own text is never printed: an address in it can hold a token.
+# SG_GITHUB_CHECK_LIMIT sets the time limit in seconds (tests only).
+github_reachable() {
+  local limit="${SG_GITHUB_CHECK_LIMIT:-20}" waited=0 url file pid code text
+  case "$limit" in ''|*[!0-9]*) limit=20 ;; esac
+  url="$(git remote get-url origin 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+  if ! printf '%s\n' "$url" | grep -E '^(https://([^/@]*@)?|ssh://git@|git@)github\.com[:/]danfashauer/signalgrid-review-hub(\.git)?/?$' >/dev/null; then
+    echo "origin does not name the GitHub repository"; return 2
+  fi
+  file="$(mktemp "${TMPDIR:-/tmp}/sg-github.XXXXXX")" || { echo "no temporary file could be made"; return 2; }
+  # macOS has no `timeout`. Job control gives git its own process group, so the limit also ends its helpers.
+  set -m
+  GIT_TERMINAL_PROMPT=0 LC_ALL=C git ls-remote origin refs/heads/SignalGrid_Alpha >"$file" 2>&1 </dev/null &
+  pid=$!
+  set +m
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$waited" -ge "$limit" ]; then
+      kill -KILL -- "-$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      rm -f "$file"
+      echo "no answer within $limit seconds"; return 2
+    fi
+    sleep 1
+    waited=$((waited+1))
+  done
+  wait "$pid"; code=$?
+  text="$(tr '[:upper:]' '[:lower:]' <"$file")"
+  rm -f "$file"
+  if [ "$code" = "0" ]; then
+    if printf '%s\n' "$text" | grep -E '^[0-9a-f]{40}[[:space:]]+refs/heads/signalgrid_alpha$' >/dev/null; then
+      echo "SignalGrid_Alpha is readable"; return 0
+    fi
+    echo "the answer does not name SignalGrid_Alpha"; return 2
+  fi
+  case "$text" in
+    *"permission denied (publickey"*) echo "the SSH key was not accepted"; return 1 ;;
+    *"authentication failed"*|*"could not read username"*|*"could not read password"*|*"returned error: 401"*|*"returned error: 403"*)
+      echo "the sign-in was not accepted"; return 1 ;;
+    *"repository not found"*) echo "this account cannot see the repository"; return 1 ;;
+  esac
+  echo "git ended with exit $code"; return 2
+}
+GH_VERDICT="$(github_reachable)"; GH_RC=$?
+case "$GH_RC" in
+  0) ok "GitHub answered this machine ($GH_VERDICT); push rights are proven by the first push, not by this check" ;;
+  1) warn "GitHub REFUSED this machine: $GH_VERDICT. Repair this machine's GitHub sign-in before you push" ;;
+  *) echo "   NOT VERIFIED: $GH_VERDICT. Whether this machine can reach the GitHub repository is not known. This is not an ok." ;;
 esac
 
 # ── 5. what the other lane needs you to know ─────────────────────────────────

@@ -780,6 +780,8 @@ def tick_skips(log=TICK_LOG, records=TICK_RECORDS):
         newer, worked = None, ''  # newest first; a run's skip line lies between the previous run's end and its own
         for p in sorted(records.glob('tick-*.terminal.json'), key=lambda p: p.stat().st_mtime, reverse=True):
             r = json.loads(p.read_text())
+            if r['exitTrapStatus'] is None:  # a killed run: recorded later, by the next run, so it bounds nothing
+                continue
             end = re.sub(r'[-:]|\.\d+', '', r['closedAt'])
             if newer and newer[1] == 0 and not any(end < s <= newer[0] for s in dirty):
                 worked = newer[0]

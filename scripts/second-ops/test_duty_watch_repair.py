@@ -119,13 +119,19 @@ with tempfile.TemporaryDirectory() as d:
     assert tick('dirty', 'dirty', 'ok', 'dirty') is None
     assert 'cannot be read' in tick('open')[1]
     assert 'cannot be read' in dw.tick_skips(d / 'missing', d)[1]
+    # a killed run's record is written by the next run, after that run's start stamp
+    tick('dirty', 'dirty', 'dirty', 'dirty')
+    killed = d / 'tick-k.terminal.json'
+    killed.write_text('{"closedAt": "2026-12-29T11:03:01.000Z", "exitTrapStatus": null}')
+    os.utime(killed, (2.5, 2.5))
+    assert '4 times' in dw.tick_skips(log, d)[1]
     tick('ok')
     log.write_text('nothing a run writes\n')
     assert 'cannot be read' in dw.tick_skips(log, d)[1]
     tick('ok')
     (d / 'tick-0.terminal.json').write_text('{')
     assert 'cannot be read' in dw.tick_skips(log, d)[1]
-print('timed-run skip alarm: 11/11')
+print('timed-run skip alarm: 12/12')
 
 # #410: exercise the real dashboard/blocker functions with disposable state only.
 import datetime, json, unittest

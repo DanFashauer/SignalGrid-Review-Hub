@@ -27,7 +27,7 @@ import {
   useSidebar
 } from "@/components/ui/sidebar";
 import { useQueryClient } from "@tanstack/react-query";
-import { useHealthCheck } from "@workspace/api-client-react";
+import { getHealthCheckQueryKey, useHealthCheck } from "@workspace/api-client-react";
 
 /**
  * The console IA (P0 #239): the sidebar states which surfaces ARE the launch
@@ -130,7 +130,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
-  const { data: health, isError: healthUnreachable } = useHealthCheck();
+  const { data: health, isError: healthUnreachable } = useHealthCheck({ query: { queryKey: getHealthCheckQueryKey(), refetchInterval: 15_000 } });
   const refreshFailed = useRefreshFailed();
   const isHealthy = health?.status === "ok";
 

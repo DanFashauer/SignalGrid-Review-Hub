@@ -90,6 +90,9 @@ enum AppWorkflows {
         var confirmedActionKeys: [String] = []
         /// True once the holder has satisfied a step-up (badge tap / biometric).
         var stepUpSatisfied: Bool = false
+        /// SCOPED release: keys of the actions a verified step-up gesture was bound to.
+        /// Only these are released; keys covering EVERY held action equal a full release.
+        var stepUpSatisfiedActionKeys: [String] = []
         /// Who confirms a sensitive action, phrased for the vertical.
         var confirmer: String? = nil
     }
@@ -110,16 +113,22 @@ enum AppWorkflows {
 
     /// Who confirms a sensitive action for this integration's vertical.
     static func confirmer(for integration: AppIntegration) -> String {
-        defaultConfirmer[integration.vertical] ?? "supervisor"
+        defaultConfirmer[integration.vertical] ?? "an authorized confirmer"
     }
 
     // MARK: - Planner (mirrors planAppSession)
 
     static func planAppSession(_ input: AppPlanInput) -> AppSessionPlan {
         let confirmed = Set(input.confirmedActionKeys)
-        let confirmer = input.confirmer ?? defaultConfirmer[input.integration.vertical] ?? "supervisor"
+        let confirmer = input.confirmer ?? confirmer(for: input.integration)
 
-        let stepUpDone = input.outcome == .step_up && input.stepUpSatisfied
+        // Only keys the integration actually has can be released, and an integration with
+        // no held actions never reports a step-up as done (`allSatisfy` is true on empty).
+        let knownKeys = Set(input.integration.actions.map { $0.key })
+        let releasedKeys = Set(input.stepUpSatisfiedActionKeys.filter { knownKeys.contains($0) })
+        let heldKeys = input.integration.actions.filter { $0.gatedByStepUp || $0.sensitive }.map { $0.key }
+        let allHeldReleased = !heldKeys.isEmpty && !releasedKeys.isEmpty && heldKeys.allSatisfy { releasedKeys.contains($0) }
+        let stepUpDone = input.outcome == .step_up && (input.stepUpSatisfied || allHeldReleased)
         let effective: DecisionOutcome = stepUpDone ? .allow : input.outcome
 
         let actions: [AppActionPlan] = input.integration.actions.map { a in
@@ -127,7 +136,11 @@ enum AppWorkflows {
             var reason: String
             var requiresConfirmation = false
 
-            switch effective {
+            // Released individually iff the gesture was bound to this action (or fully).
+            let actionReleased = stepUpDone || (input.outcome == .step_up && releasedKeys.contains(a.key))
+            let eff: DecisionOutcome = actionReleased ? .allow : effective
+
+            switch eff {
             case .deny:
                 disposition = .blocked
                 reason = "Denied — \(firstReason(input.reasonCodes, "trust conditions not met"))"
@@ -163,7 +176,7 @@ enum AppWorkflows {
                     }
                 } else {
                     disposition = .auto
-                    reason = stepUpDone ? "Released after step-up" : "Trusted — performed automatically"
+                    reason = actionReleased ? "Released after step-up" : "Trusted — performed automatically"
                 }
             }
 

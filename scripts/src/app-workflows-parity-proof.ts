@@ -28,6 +28,7 @@ import {
   type AppIntegration,
   type AppPlanInput,
   type AppSessionPlan,
+  type AppVertical,
 } from "@workspace/app-workflows";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -68,11 +69,18 @@ interface Vector {
   outcome: string;
   reasonCodes: string[];
   confirmedActionKeys: string[];
+  stepUpSatisfiedActionKeys?: string[];
   actionKey?: string;
   expect: ReturnType<typeof planExpect> | { action: ActionRow | null };
 }
 
-const integrations = listAppIntegrations();
+// No catalog row has a vertical the confirmer table lacks, so one synthetic row
+// carries that fallback into the Swift replay.
+const catalog = listAppIntegrations();
+const integrations: AppIntegration[] = [
+  ...catalog,
+  { ...catalog[0]!, id: "synthetic-unlisted-vertical", vertical: "unlisted" as AppVertical },
+];
 const build = (): Vector[] => {
 const vectors: Vector[] = [];
 for (const integration of integrations) {
@@ -122,6 +130,27 @@ for (const integration of integrations) {
     confirmedActionKeys: [],
     expect: planExpect(completeAppStepUp(input("step_up", ["RISK_ELEVATED"]))),
   });
+  const heldKeys = integration.actions.filter((a) => a.sensitive || a.gatedByStepUp).map((a) => a.key);
+  if (heldKeys.length > 0) {
+    for (const [label, keys, why] of [
+      ["one", heldKeys.slice(0, 1), "a gesture bound to one held action releases that action and no other"],
+      ["wrong", ["no.such.action"], "a key the integration does not have releases nothing"],
+      ["all", heldKeys, "keys covering every held action are the same as a full release"],
+    ] as const) {
+      const stepUpSatisfiedActionKeys = [...keys];
+      vectors.push({
+        id: `${integration.id}/stepup/scoped/${label}`,
+        why,
+        fn: "planAppSession",
+        integrationId: integration.id,
+        outcome: "step_up",
+        reasonCodes: ["RISK_ELEVATED"],
+        confirmedActionKeys: [],
+        stepUpSatisfiedActionKeys,
+        expect: planExpect(planAppSession({ ...input("step_up", ["RISK_ELEVATED"]), stepUpSatisfiedActionKeys })),
+      });
+    }
+  }
   const held = integration.actions.find((a) => a.sensitive || a.gatedByStepUp);
   const open = integration.actions.find((a) => !a.sensitive && !a.gatedByStepUp);
   for (const [label, action] of [["held", held], ["open", open]] as const) {

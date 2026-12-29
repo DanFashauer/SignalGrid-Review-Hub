@@ -175,8 +175,6 @@ sg_tick_guard_cleanup() {
   local _tick_exit=$?
   trap - EXIT
   if declare -F sg_host_verify_release >/dev/null; then sg_host_verify_release; fi
-  # Before the guard is released, so the next tick cannot read a half-restored worktree.
-  if declare -F sg_restore_gate_counts >/dev/null; then sg_restore_gate_counts; fi
   if [ "$TICK_INTERRUPTED" = "0" ] && [ "$_tick_exit" -lt 128 ]; then
     if ! node "$TICK_LOCK_HELPER" tick-release "$TICK_LOCK_ROOT" "$TICK_OWNER_TOKEN" "$$" "$_tick_exit"; then
       say "tick terminal ownership could not be committed; READBACK ONLY"
@@ -728,6 +726,31 @@ JS
   fi
 }
 
+# The launch-claims gate rewrites its two count files when a count drops, and exits 0. Left
+# here by an earlier tick, they made every later tick skip as "dirty too" (#1502). They are
+# put back only on proof: nothing else is changed, nothing is staged, and the gate, run in a
+# throwaway clone of this HEAD, writes the same bytes. So nothing is lost that the gate cannot
+# write again. A person's edit, or a gate that cannot run, still stops the tick.
+sg_put_back_gate_counts() {
+  local _gc_dirty _gc_tmp _gc_file _gc_same=1
+  _gc_dirty="$(git -C "$TICK_WT" status --porcelain 8<&-)" || return 0
+  [ -n "$_gc_dirty" ] || return 0
+  if printf '%s\n' "$_gc_dirty" | grep -qvxE ' M docs/agent/launch-claims-(docs|retired-labels)-ceiling\.json'; then return 0; fi
+  _gc_tmp="$(mktemp -d "${TMPDIR:-/tmp}/sg-gate-counts.XXXXXX")" || return 0
+  if git clone -q --shared "$TICK_WT" "$_gc_tmp/copy" >/dev/null 2>&1 8<&- \
+    && ( cd "$_gc_tmp/copy" && sg_run_bounded 120 node scripts/check-launch-claims.mjs ) >/dev/null 2>&1 8<&-; then
+    for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
+      cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file" || _gc_same=0
+    done
+    if [ "$_gc_same" = "1" ]; then
+      for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
+        if git -C "$TICK_WT" checkout -q -- "$_gc_file" 2>/dev/null 8<&-; then say "put back $_gc_file (exactly what the launch-claims gate writes at this commit)"; fi
+      done
+    fi
+  fi
+  rm -rf "$_gc_tmp"
+}
+
 # ── the tick's own worktree, separate from every executable source version ────────
 # DETACHED at origin/SignalGrid_Alpha on purpose: a worktree that held the branch
 # would make `git checkout SignalGrid_Alpha` in the main checkout refuse ("already
@@ -735,23 +758,6 @@ JS
 # is pushed from a branch except the mac/tick-<stamp> result branches (step d).
 # TICK_WT was derived from the canonical main worktree, not a version path.
 IN_TICK_WT=0
-# The launch-claims gate rewrites its two count files when a count drops, and exits 0.
-# Left in the tick worktree, they made every later tick skip as "dirty too" (#1502).
-# The tick only starts in a clean worktree, so a change here comes from its own checks:
-# put back exactly these two on every way out. Any other change stays and still stops
-# the next tick. Runs from the EXIT trap, so a SIGKILL or a power loss skips it.
-sg_restore_gate_counts() {
-  [ "${IN_TICK_WT:-0}" = "1" ] || return 0
-  local _gate_count
-  for _gate_count in docs/agent/launch-claims-docs-ceiling.json docs/agent/launch-claims-retired-labels-ceiling.json; do
-    [ -n "$(git -C "$TICK_WT" status --porcelain -- "$_gate_count" 2>/dev/null 8<&-)" ] || continue
-    if git -C "$TICK_WT" checkout -q HEAD -- "$_gate_count" 2>/dev/null 8<&-; then
-      say "put back $_gate_count (rewritten by this tick's own checks)"
-    else
-      say "WARN could not put back $_gate_count; the next tick will skip a dirty worktree"
-    fi
-  done
-}
 use_tick_worktree() {
   why="$1"
   if [ ! -e "$TICK_WT/.git" ]; then
@@ -770,6 +776,7 @@ use_tick_worktree() {
     exit 0
   fi
   node "$EXECUTION_ROOT/scripts/lib/tick-runtime.mjs" context "$EXECUTION_ROOT" "$TICK_WT" >/dev/null || exit 1
+  sg_put_back_gate_counts
   if [ -n "$(git status --porcelain)" ]; then
     RESULT="skipped: $why; and the tick worktree at $TICK_WT is dirty too (a person's work; not touching it)"
     say "$RESULT"

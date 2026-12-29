@@ -14,13 +14,17 @@ A scenario, not something we observed at a depot: a shared handheld leaves with 
 comes back the next evening. Your device-management system still marks it "compliant". It last checked in 40 hours ago.
 The next worker takes it from the shelf and opens a work order. Nothing says how old that answer is.
 
-SignalGrid counts a record as current for 24 hours after the device's last check-in. Past that, "compliant" alone is not
-enough: the answer is step_up, which asks for one more check. If there is no usable check-in time at all, the answer is
-restrict.
+SignalGrid checks two ages: how old the last check-in was when it read your system, and how old that read is when an
+answer is needed. If either is more than 24 hours, "compliant" alone is not enough: the answer is step_up, which asks
+for one more check. A handheld that was already at 40 hours when SignalGrid read your system gets step_up. If there is
+no usable check-in time at all, the answer is restrict.
+
+The two ages are not added up, so a check-in up to 48 hours old can still count as current. How often SignalGrid reads
+your system therefore matters. Repeated reading is off until it is set, so it has to be agreed before a pilot starts.
 
 ## Does it fit field service?
 
-We don't know yet. Every source we have about the problem is about healthcare. The 24-hour rule is the same for any
+We don't know yet. Every source we have about the problem is about healthcare. The rule for old records is the same for any
 shared device, but whether it helps a crew that is out all day is what the pilot would test:
 
 - How many handhelds had a current record when it counted?
@@ -83,7 +87,9 @@ When a handheld last came back to the depot, could you say how old its "complian
 | Claim on this page | Source |
 | --- | --- |
 | The line under "What it is" | [`POSITIONING.md`](../POSITIONING.md), DR-070 |
-| A record is current for 24 hours; a "compliant" record 40 hours old gets step_up | [`PILOT_DEMO_RUN_SHEET.md`](PILOT_DEMO_RUN_SHEET.md), step 3 and "Claim trace"; `lib/signalgrid-core/src/util.ts`, `FRESH_WINDOW_HOURS`; `lib/signalgrid-core/src/policy.ts`, rule `posture-stale` |
+| More than 24 hours at the read, or since the read, gets step_up | [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `postureFreshness` (the check-in at the read); [`evidence.ts`](../../lib/signalgrid-core/src/evidence.ts), `readFreshness` (the read at the decision); [`util.ts`](../../lib/signalgrid-core/src/util.ts), `FRESH_WINDOW_HOURS`; [`policy.ts`](../../lib/signalgrid-core/src/policy.ts), rule `posture-stale` |
+| A check-in up to 48 hours old can still count as current | [`PILOT_RESULTS_REPORT_TEMPLATE.md`](PILOT_RESULTS_REPORT_TEMPLATE.md), question 1 |
+| Repeated reading is off until it is set | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `estateRefreshSecondsFromEnv` |
 | No usable check-in time gets restrict | `lib/signalgrid-core/src/policy.ts`, rule `posture-missing` |
 | Every source is about healthcare; the fit for field service has no evidence yet | [`ICP_EVIDENCE.md`](ICP_EVIDENCE.md), "What is NOT established, and must not be inferred from the above" |
 | The first two questions the pilot would answer | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What you get" |

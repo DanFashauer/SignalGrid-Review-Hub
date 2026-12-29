@@ -1,5 +1,5 @@
 """Checks for duty_watch's mechanical set-aside repair and cloud-lane offload (2026-12-14). Run: python3 -I test_duty_watch_repair.py"""
-import importlib.util, pathlib
+import importlib.util, os, pathlib
 sp = importlib.util.spec_from_file_location('dw', pathlib.Path(__file__).with_name('duty_watch.py'))
 dw = importlib.util.module_from_spec(sp); sp.loader.exec_module(dw)
 calls = []
@@ -91,6 +91,47 @@ _many = {str(900 + i): _mr() for i in range(12)}
 _calls = []
 assert len(dw.unreviewed_green(_many, _now, state=_none, pipeline=lambda i: _calls.append(i) or {'status': 'failed'})) == 2 and len(_calls) == 10
 print('unreviewed MRs: 11/11')
+
+# #1514: three "dirty too" skips of the timed run with no successful run after them are a blocker
+with tempfile.TemporaryDirectory() as d:
+    d = pathlib.Path(d)
+    log = d / 'tick.log'
+    def tick(*runs):  # per run: 'dirty', 'ok', 'failed' or 'open' (no finish record yet)
+        for f in d.glob('tick-*'):
+            f.unlink()
+        lines = ''
+        for n, kind in enumerate(runs):
+            what = "skipped: x; and the tick worktree is dirty too (a person's work)" if kind == 'dirty' else '2 pending sim request(s)'
+            lines += f'lane-tick 20261229T11{n:02}00Z  {what}\nlane-tick 20261229T11{n:02}00Z  readback deferred: not due\n'
+            if kind != 'open':
+                f = d / f'tick-{n}.terminal.json'
+                f.write_text('{"closedAt": "2026-12-29T11:%02d:30.500Z", "exitTrapStatus": %d}' % (n, kind == 'failed'))
+                os.utime(f, (n, n))
+        log.write_text(lines)
+        return dw.tick_skips(log, d)
+    key, text = tick('ok', 'dirty', 'dirty', 'dirty')
+    assert key == 'lane tick skipping' and '3 times' in text and '2026-12-29T11:01Z' in text and 'dirty too' in text, text
+    assert '3 times' in tick('dirty', 'dirty', 'dirty')[1]
+    assert tick('ok', 'dirty', 'dirty') is None
+    assert tick('dirty', 'dirty', 'dirty', 'ok') is None
+    assert '3 times' in tick('ok', 'dirty', 'dirty', 'dirty', 'open')[1]  # planning lines of a run that has not ended
+    assert '3 times' in tick('ok', 'dirty', 'dirty', 'dirty', 'failed')[1]
+    assert tick('dirty', 'dirty', 'ok', 'dirty') is None
+    assert 'cannot be read' in tick('open')[1]
+    assert 'cannot be read' in dw.tick_skips(d / 'missing', d)[1]
+    # a killed run's record is written by the next run, after that run's start stamp
+    tick('dirty', 'dirty', 'dirty', 'dirty')
+    killed = d / 'tick-k.terminal.json'
+    killed.write_text('{"closedAt": "2026-12-29T11:03:01.000Z", "exitTrapStatus": null}')
+    os.utime(killed, (2.5, 2.5))
+    assert '4 times' in dw.tick_skips(log, d)[1]
+    tick('ok')
+    log.write_text('nothing a run writes\n')
+    assert 'cannot be read' in dw.tick_skips(log, d)[1]
+    tick('ok')
+    (d / 'tick-0.terminal.json').write_text('{')
+    assert 'cannot be read' in dw.tick_skips(log, d)[1]
+print('timed-run skip alarm: 12/12')
 
 # #410: exercise the real dashboard/blocker functions with disposable state only.
 import datetime, json, unittest

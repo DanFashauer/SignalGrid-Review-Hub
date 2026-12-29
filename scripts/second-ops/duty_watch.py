@@ -761,6 +761,47 @@ def last_merges(since, t=None):
     return sorted(records.values(), key=lambda r: r['at']), ' (local log only)' if local_only else ''
 
 
+TICK_LOG = HOME / 'Library/Logs/signalgrid-lane-tick.log'
+TICK_RECORDS = HOME / 'Public/Projects/SignalGrid/SignalGrid-Review-Hub.github/.git/signalgrid-lane-records'
+
+
+def tick_skips(log=TICK_LOG, records=TICK_RECORDS):
+    """(key, text) when three or more skips of the timed run on a changed tick worktree have no successful run after them
+    (#1502), else None. The log names the skips only: its other lines are written before a run's end. A finished run is
+    the record the tick writes when it exits. Unreadable is a blocker too, never fine."""
+    unreadable = ('lane tick skipping', "the timed run's results cannot be read (owner Mac Local)")
+    try:
+        with open(log, 'rb') as f:  # ponytail: the last 1 MB (days of runs); a longer streak is counted from there
+            f.seek(max(0, f.seek(0, 2) - (1 << 20)))
+            tail = f.read().decode(errors='replace')
+        if not re.search(r'^lane-tick ', tail, re.M):
+            return unreadable
+        dirty = re.findall(r'^lane-tick (\d{8}T\d{6}Z)  skipped: .*is dirty too', tail, re.M)
+        newer, worked = None, ''  # newest first; a run's skip line lies between the previous run's end and its own
+        for p in sorted(records.glob('tick-*.terminal.json'), key=lambda p: p.stat().st_mtime, reverse=True):
+            r = json.loads(p.read_text())
+            if r['exitTrapStatus'] is None:  # a killed run: recorded later, by the next run, so it bounds nothing
+                continue
+            end = re.sub(r'[-:]|\.\d+', '', r['closedAt'])
+            if newer and newer[1] == 0 and not any(end < s <= newer[0] for s in dirty):
+                worked = newer[0]
+                break
+            newer = (end, r['exitTrapStatus'])
+        else:
+            if not newer:
+                return unreadable
+            if newer[1] == 0 and not any(s <= newer[0] for s in dirty):
+                worked = newer[0]
+    except (OSError, ValueError, KeyError, TypeError):
+        return unreadable
+    skipped = [s for s in dirty if s > worked]
+    if len(skipped) < 3:
+        return None
+    s = skipped[0]
+    return ('lane tick skipping', f'the timed run skipped {len(skipped)} times in a row since {s[:4]}-{s[4:6]}-{s[6:8]}T{s[9:11]}:{s[11:13]}Z: '
+                                  'its tick worktree is dirty too (owner Mac Local)')
+
+
 def blockers(t, mrs, issues):
     """[(key, text)] for each live blocker. Pure over its inputs except file ages (thresholds are the ceilings)."""
     import time
@@ -780,6 +821,8 @@ def blockers(t, mrs, issues):
         a = age_min(f)
         if a is None or a > lim:
             out.append((what, f"{what} ({'missing' if a is None else f'{a:.0f} min'}; owner {who})"))
+    if skips := tick_skips():
+        out.append(skips)
     runner = age_min(HOME / 'SignalGrid-Local-AI/brain-state/gitlab-runner/jobs.log')
     if queued and runner is not None and runner > 100:
         out.append(('runner idle', f'CI runner has finished no job for {runner:.0f} min with {len(queued)} MRs queued (owner Mac Local)'))

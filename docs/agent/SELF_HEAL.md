@@ -1,5 +1,7 @@
 # Self-healing CI — how a red merge request gets fixed without anyone asking
 
+> **Retired. Do not follow this page.** All work is on GitHub since 2026-12-26 and GitLab is only a backup copy; the current flow is `docs/LANE_COORDINATION.md`. A cloud builder repairs its own pull request after a review objection or a failed check; The `commander-cycle` script it used is removed. It is kept as a record.
+
 Owner direction, 2026-12-15: the brain runs 24/7; sessions talk through the dashboard
 (#190, #167) and the brain, never through chat; nobody should have to prompt a session.
 This page is the procedure the hourly cloud run follows for red merge requests. It is

@@ -1,15 +1,22 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import React from "react";
+import type { QueryClient } from "@tanstack/react-query";
 import {
+  NODE_VIEWS,
   STATUS_STYLE,
   indexBundleByTenant,
   indexSiteById,
   indexSyncByNode,
+  nodeNeedsAttention,
   nodesForTenant,
+  nodesInView,
   pct,
   statusStyle,
   syncState,
   verticalLabel,
+  type NodeView,
 } from "./fleetView.ts";
 import type { EdgeNode, PolicyBundle, Site, SyncPlan } from "./control-plane.ts";
 
@@ -146,4 +153,145 @@ test("syncState is three-way: an unread plan is not current", () => {
   assert.equal(syncState(undefined), "unread");
   assert.equal(syncState(plan("n", true)), "update");
   assert.equal(syncState(plan("n", false)), "current");
+});
+
+const withStatus = (id: string, status: string): EdgeNode => ({ ...node(id, "s1"), status: status as EdgeNode["status"] });
+
+test("nodeNeedsAttention leaves out only a node that is known healthy and known current", () => {
+  assert.equal(nodeNeedsAttention(withStatus("n", "healthy"), plan("n", false)), false);
+  for (const status of ["degraded", "unreachable", "rebooting", ""]) {
+    assert.equal(nodeNeedsAttention(withStatus("n", status), plan("n", false)), true, `status "${status}"`);
+  }
+  assert.equal(nodeNeedsAttention(withStatus("n", "healthy"), plan("n", true)), true, "an update is waiting");
+  assert.equal(nodeNeedsAttention(withStatus("n", "healthy"), undefined), true, "the plan was not read");
+});
+
+test("nodeNeedsAttention has no age limit: an old sync alone does not list a node", () => {
+  assert.equal(nodeNeedsAttention({ ...withStatus("n", "healthy"), lastSyncMinsAgo: 100_000 }, plan("n", false)), false);
+});
+
+test("nodesInView: \"all\" keeps every node, \"attention\" only those that need it, both in the given order", () => {
+  const nodes = [withStatus("ok", "healthy"), withStatus("down", "unreachable"), withStatus("unread", "healthy"), withStatus("late", "healthy")];
+  const plans = indexSyncByNode([plan("ok", false), plan("down", false), plan("late", true)]);
+  const ids = (view: NodeView) => nodesInView(nodes, plans, view).map((n) => n.id);
+  assert.deepEqual(ids("all"), ["ok", "down", "unread", "late"]);
+  assert.deepEqual(ids("attention"), ["down", "unread", "late"]);
+  assert.deepEqual(NODE_VIEWS.map((v) => v.label), ["All", "Needs attention"]);
+});
+
+// ── The page itself, drawn to HTML with no browser and no API ──
+const NONE_NEED = "No edge nodes need attention.";
+const NO_NODES = "No edge nodes<";
+const LOADING = "Loading edge nodes";
+const NOT_LOADED = "Edge nodes could not be loaded.";
+const down = () => Promise.reject(new Error("down"));
+const TENANTS = [{ id: "t1", name: "Tenant one", vertical: "healthcare", tier: "standard" }];
+const HEALTHY = [withStatus("ok-1", "healthy"), withStatus("ok-2", "healthy")];
+const CURRENT = HEALTHY.map((n) => plan(n.id, false));
+
+/**
+ * Clicks do not run in this drawing. `choice` stands for the choice a person made: it answers the page's
+ * first state, which starts as "all"; every later state is React's own. Without it the page is drawn as it starts.
+ */
+async function drawFleet(prepare: (client: QueryClient) => void | Promise<void>, choice?: NodeView) {
+  const { renderPage } = await import("./render-page.ts");
+  const starts: unknown[] = [];
+  const chosen = choice === undefined ? undefined : mock.method(React, "useState", (initial: unknown) => {
+    starts.push(initial);
+    return [choice, () => {}];
+  }, { times: 1 });
+  let html: string;
+  try {
+    html = await renderPage("Fleet.tsx", async (client) => {
+      client.setQueryData(["cp-tenants"], TENANTS);
+      client.setQueryData(["cp-sites"], [site("s1", "t1")]);
+      await prepare(client);
+    });
+  } finally {
+    chosen?.mock.restore();
+  }
+  assert.deepEqual(starts, choice === undefined ? [] : ["all"], "the choice reached the page");
+  const rows = [...html.matchAll(/<tr class="hover:bg-muted\/20"><td[^>]*>([^<]*)<\/td>/g)].map((m) => m[1]);
+  const pressed = [...html.matchAll(/<button[^>]*aria-pressed="true"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]);
+  return { html: html.replaceAll("<!-- -->", ""), rows, pressed };
+}
+const loaded = (nodes: EdgeNode[], plans?: SyncPlan[]) => (client: QueryClient) => {
+  client.setQueryData(["cp-nodes"], nodes);
+  if (plans) client.setQueryData(["cp-sync", nodes.map((n) => n.id).join(",")], plans);
+};
+
+const MIXED = [
+  withStatus("ok-1", "healthy"), withStatus("unread-1", "healthy"), withStatus("down-1", "unreachable"),
+  withStatus("ok-2", "healthy"), withStatus("update-1", "healthy"), withStatus("odd-1", "rebooting"), withStatus("slow-1", "degraded"),
+];
+const MIXED_PLANS = MIXED.filter((n) => n.id !== "unread-1").map((n) => plan(n.id, n.id === "update-1"));
+
+test("Fleet starts with every node, the healthy ones too", async () => {
+  const { html, rows, pressed } = await drawFleet(loaded(MIXED, MIXED_PLANS));
+  assert.deepEqual(rows, MIXED.map((n) => n.id));
+  assert.deepEqual(pressed, ["All"]);
+  assert.ok(html.includes("Tenants &amp; edge nodes"), "the title of the card");
+});
+
+test("Fleet shows only nodes needing attention", async () => {
+  const { html, rows, pressed } = await drawFleet(loaded(MIXED, MIXED_PLANS), "attention");
+  assert.deepEqual(rows, ["unread-1", "down-1", "update-1", "odd-1", "slow-1"], "the rows, in the order of the list");
+  assert.deepEqual(pressed, ["Needs attention"]);
+  assert.ok(html.includes("Tenants &amp; edge nodes"), "the title of the card");
+  assert.ok(html.includes("v3 · target unread"), "an unread plan still says so");
+  assert.ok(html.includes("v3 → v4"), "a waiting update still says so");
+  assert.ok(html.includes("UNKNOWN (rebooting)"));
+  for (const text of [NONE_NEED, NO_NODES, LOADING, NOT_LOADED]) assert.ok(!html.includes(text), text);
+});
+
+test("Fleet: back to \"All\" lists every node again", async () => {
+  const { rows, pressed } = await drawFleet(loaded(MIXED, MIXED_PLANS), "all");
+  assert.deepEqual(rows, MIXED.map((n) => n.id));
+  assert.deepEqual(pressed, ["All"]);
+  const page = readFileSync(new URL("../pages/Fleet.tsx", import.meta.url), "utf8");
+  assert.ok(page.includes("onClick={() => setNodeView(v.value)}"), "each button sets its own view");
+});
+
+test("Fleet: nodes that are all healthy and current give their own message, only while the choice is on", async () => {
+  const on = await drawFleet(loaded(HEALTHY, CURRENT), "attention");
+  assert.deepEqual(on.rows, []);
+  assert.ok(on.html.includes(NONE_NEED));
+  assert.ok(!on.html.includes(NO_NODES));
+  const off = await drawFleet(loaded(HEALTHY, CURRENT));
+  assert.deepEqual(off.rows, ["ok-1", "ok-2"]);
+  assert.ok(!off.html.includes(NONE_NEED));
+});
+
+test("Fleet: a tenant with no nodes still says that there are none", async () => {
+  const { html } = await drawFleet(loaded([]), "attention");
+  assert.ok(html.includes(NO_NODES));
+  assert.ok(!html.includes(NONE_NEED));
+});
+
+test("Fleet: nodes still loading are not reported as fine", async () => {
+  const { html } = await drawFleet(() => {}, "attention");
+  assert.ok(html.includes(LOADING));
+  assert.ok(!html.includes(NONE_NEED) && !html.includes(NO_NODES));
+});
+
+test("Fleet: a failed read of the nodes, first or repeated, is not reported as fine", async () => {
+  const first = await drawFleet((client) => client.prefetchQuery({ queryKey: ["cp-nodes"], queryFn: down }), "attention");
+  const again = await drawFleet(async (client) => {
+    loaded(HEALTHY, CURRENT)(client);
+    await client.prefetchQuery({ queryKey: ["cp-nodes"], queryFn: down });
+  }, "attention");
+  for (const { html } of [first, again]) {
+    assert.ok(html.includes(NOT_LOADED));
+    assert.ok(!html.includes(NONE_NEED) && !html.includes(NO_NODES));
+  }
+});
+
+test("Fleet: when the sync plans cannot be read, every node stays listed and the page says why", async () => {
+  const { html, rows } = await drawFleet(async (client) => {
+    loaded(HEALTHY)(client);
+    await client.prefetchQuery({ queryKey: ["cp-sync", "ok-1,ok-2"], queryFn: down });
+  }, "attention");
+  assert.deepEqual(rows, ["ok-1", "ok-2"]);
+  assert.ok(html.includes("Sync plans unreadable"));
+  assert.ok(!html.includes(NONE_NEED));
 });

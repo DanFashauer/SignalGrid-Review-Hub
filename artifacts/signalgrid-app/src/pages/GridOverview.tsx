@@ -35,6 +35,8 @@ export function GridOverview() {
   const sourcing = src.data?.summary;
   const config = cfg.data;
   const plan = prov.data?.plan;
+  const sensitive = prov.data?.plan.matched ? prov.data.recording.steps.filter((s) => s.sensitive).length : 0;
+  const approvalNote = plan ? ` (${sensitive} step${sensitive === 1 ? "" : "s"} would await approval)` : "";
   const fleet = res.data?.fleet;
 
   const grid = { coverage, sourcing, config, fleet, plan };
@@ -114,7 +116,8 @@ export function GridOverview() {
             )}
           </p>
           <p className="text-[0.68rem] text-muted-foreground font-mono">
-            Add a signal and the grid sees more; add a workflow and it does more. Provisioning is simulated{plan ? ` (${plan.requiresApproval} step${plan.requiresApproval === 1 ? "" : "s"} would await approval)` : ""}; enforcement stays off until an owner enables it. Composed live from <span className="text-muted-foreground">/cp/v1</span> — nothing is enforced.
+            Add a signal and the grid sees more; add a workflow and it does more. Provisioning is simulated{approvalNote}; enforcement
+            stays off until an owner enables it. Composed live from <span className="text-muted-foreground">/cp/v1</span> — nothing is enforced.
           </p>
         </CardContent>
       </Card>

@@ -168,6 +168,11 @@ with tempfile.TemporaryDirectory() as d:
     tick('ok')
     (d / 'tick-0.terminal.json').write_text('{')
     assert 'cannot be read' in dw.tick_skips(log, d)[1]
+    # no verdict at all: the records of the skipped runs are still read
+    for over in ({'token': 'x'}, {'shellPid': 99}, {'openedSha256': '0' * 64}):
+        assert tick('dirty', 'dirty') is None
+        record(1, 0, **over)
+        assert 'cannot be read' in (dw.tick_skips(log, d) or ('', ''))[1], over
     log.write_text('nothing a run writes\n')
     assert 'cannot be read' in dw.tick_skips(log, d)[1]
 print('timed-run skip alarm: ok')

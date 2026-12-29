@@ -765,8 +765,9 @@ TICK_LOG = HOME / 'Library/Logs/signalgrid-lane-tick.log'
 TICK_RECORDS = HOME / 'Public/Projects/SignalGrid/SignalGrid-Review-Hub.github/.git/signalgrid-lane-records'
 
 
-def _worked(records, stamps):
+def _worked(records, stamps, judged):
     """Newest of `stamps` (the runs that logged a verdict and no skip/fail/defer) whose own record closed with exit 0, else ''.
+    Records are read back to the oldest run in `judged`, so a skipped run's broken record is seen without any verdict.
     A record is bound to its run by identity: the log stamp lies between its shell start and its opening. Raises when a
     record it has to read is broken or does not match its owner file."""
     at = lambda t: datetime.datetime.strptime(t, '%Y-%m-%dT%H:%M:%S.%f%z')
@@ -781,7 +782,7 @@ def _worked(records, stamps):
         if at(o['shellStart']) > at(o['openedAt']):  # before the break: a wrong time must not end the search silently
             raise ValueError(f'run record {p.name} runs backwards in time')
         first, last = cut(o['shellStart']), cut(o['openedAt'])
-        if not stamps or last < min(stamps):
+        if not judged or last < min(judged):
             break
         end = p.with_name(p.name.replace('.opened.', '.terminal.'))
         if not end.exists():  # still running, or killed and not yet recorded
@@ -814,7 +815,7 @@ def tick_skips(log=TICK_LOG, records=TICK_RECORDS):
         dirty = [s for s, t in lines if t.startswith('skipped: ') and 'is dirty too' in t]
         verdict = {s for s, t in lines if re.match(r'objective-loop: (?:goal_met|replan|escalate) .* criteria met;', t)}
         other = {s for s, t in lines if t.startswith(('skipped:', 'failed:', 'deferred:'))}
-        worked = _worked(records, verdict - other)
+        worked = _worked(records, verdict - other, verdict - other | set(dirty))
     except (OSError, ValueError, KeyError, TypeError):
         return 'lane tick skipping', "the timed run's results cannot be read (owner Mac Local)"
     skipped = [s for s in dirty if s > worked]

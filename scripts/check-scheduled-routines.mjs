@@ -676,7 +676,7 @@ function selfTest() {
   checks.push(["…a staleHold that cites no issue is FATAL", r.fatal.some((x) => x.includes("ACTIVE but heartbeat"))]);
   r = auditScheduledRoutines(withHold(hold()), hbAge(100), "");
   checks.push(["…a staleHold on a lane inside 3x is inert (no hold report, no fatal)", r.fatal.length === 0 && !r.reported.some((x) => x.includes("HELD"))]);
-  r = auditScheduledRoutines({ ...good, routines: [{ ...good.routines[0], status: "retired", retiredAt: "2026-12-13T00:00Z", retiredBy: "Owner", retiredReason: "GitHub suspended; GitLab has no twin; retired 2026-12-13" }, good.routines[1]] }, hbAge(400), "");
+  r = auditScheduledRoutines({ ...good, routines: [{ ...good.routines[0], status: "retired", retiredAt: new Date(Date.now() - 200 * 3_600_000).toISOString().slice(0, 16) + "Z", retiredBy: "Owner", retiredReason: "GitHub suspended; GitLab has no twin; retired 2026-12-13" }, good.routines[1]] }, hbAge(400), "");
   checks.push(["a RETIRED routine with a long-dead heartbeat passes (retired means silent by design)", r.fatal.length === 0]);
   r = auditScheduledRoutines(good, { ...freshHb, "artifacts/agent-heartbeats/ghost.json": JSON.stringify({ firedAt: new Date().toISOString() }) }, "");
   checks.push(["a heartbeat with no registry entry is FATAL — an undeclared lane is running", r.fatal.some((x) => x.includes("ghost"))]);

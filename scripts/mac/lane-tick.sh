@@ -738,7 +738,7 @@ sg_put_back_gate_counts() {
   if printf '%s\n' "$_gc_dirty" | grep -qvxE ' M docs/agent/launch-claims-(docs|retired-labels)-ceiling\.json'; then return 0; fi
   _gc_tmp="$(mktemp -d "${TMPDIR:-/tmp}/sg-gate-counts.XXXXXX")" || return 0
   if git clone -q --shared "$TICK_WT" "$_gc_tmp/copy" >/dev/null 2>&1 8<&- \
-    && ( cd "$_gc_tmp/copy" && sg_run_bounded 120 node scripts/check-launch-claims.mjs ) >/dev/null 2>&1 8<&-; then
+    && sg_run_bounded 120 bash -c 'cd "$1" && exec node scripts/check-launch-claims.mjs' _ "$_gc_tmp/copy" >/dev/null 2>&1 8<&-; then
     for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
       cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file" || _gc_same=0
     done

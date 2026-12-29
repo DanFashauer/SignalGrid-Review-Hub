@@ -39,6 +39,13 @@ export function filterByOutcome(decisions: V1DecisionRecord[] | undefined, outco
   return (decisions ?? []).filter((d) => outcomeFilter === "all" || d.outcome === outcomeFilter);
 }
 
+/** The search box: every decision for an empty query (spaces around it are ignored), otherwise those whose person (`identityId`) or device (`deviceId`) contains it, in any case. A missing id matches nothing and does not throw. */
+export function filterBySearch(decisions: V1DecisionRecord[], query: string): V1DecisionRecord[] {
+  const wanted = query.trim().toLowerCase();
+  if (!wanted) return decisions;
+  return decisions.filter((d) => [d.identityId, d.deviceId].some((id: unknown) => typeof id === "string" && id.toLowerCase().includes(wanted)));
+}
+
 /** The local time of an ISO timestamp, or "unknown time" when it is missing or not a date, so the summary never reads "Invalid Date" (#353). */
 const localTime = (iso: string): string => {
   const date = new Date(iso);

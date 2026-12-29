@@ -329,7 +329,7 @@ function ShiftHandoffPanel() {
           <div className="mb-4 p-3 rounded border border-red-500/20 bg-red-500/5 flex items-center gap-3">
             <div className="w-2 h-2 rounded-full bg-red-400 shrink-0" />
             <div className="text-xs font-mono">
-              <span className="text-red-300 font-semibold">{overdue.length} device{overdue.length > 1 ? "s" : ""} overdue for checkout: </span>
+              <span className="text-red-300 font-semibold">{overdue.length} device{overdue.length > 1 ? "s" : ""} overdue for return: </span>
               <span className="text-muted-foreground">{overdue.map(d => d.id).join(", ")} — shift ended, device not docked</span>
             </div>
           </div>

@@ -103,7 +103,12 @@ export function AppWorkflows() {
               </div>
             </div>
           ))}
-          {!integrations.data && <div className="text-sm text-muted-foreground">{integrations.isError ? "App catalog unavailable — the control plane did not answer." : "Loading catalog…"}</div>}
+          {!integrations.data && (
+            <div className="text-sm text-muted-foreground">
+              {integrations.isError ? "App catalog unavailable — the control plane did not answer."
+                : integrations.isPaused ? "Offline, the app catalog has not been loaded." : "Loading catalog…"}
+            </div>
+          )}
         </div>
 
         {/* Gated plan */}

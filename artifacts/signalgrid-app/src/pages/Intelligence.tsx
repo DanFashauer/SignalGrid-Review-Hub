@@ -96,7 +96,7 @@ export function Intelligence() {
         {/* "all clear" is EARNED, not defaulted: with flows.data absent (error or
             loading) the emerald branch is unreachable — a failed flow-health query
             must never read as a healthy grid. */}
-        <Metric label="Flows healthy" value={grid ? `${grid.flowsHealthy}/${grid.flowsTotal}` : "-"} sub={!flows.data ? (flows.isError ? "unavailable" : "…") : attention.length ? `${attention.length} need attention` : "all clear"} accent={!flows.data ? undefined : attention.length ? "text-amber-400" : "text-emerald-400"} />
+        <Metric label="Flows healthy" value={grid ? `${grid.flowsHealthy}/${grid.flowsTotal}` : "-"} sub={flows.isError ? (flows.data ? "last read · refresh failed" : "unavailable") : !flows.data ? "…" : attention.length ? `${attention.length} need attention` : "all clear"} accent={flows.isError || !flows.data ? undefined : attention.length ? "text-amber-400" : "text-emerald-400"} />
         {/* "-" until the read settles with data: `recList` defaults to [] so a failed
             fetch used to render "Recommendations 0" beside neighbours showing "-". */}
         <Metric label="Recommendations" value={recs.data ? String(recList.length) : "-"} sub={recs.data ? "ranked by confidence" : recs.isError ? "unavailable" : ""} />

@@ -56,8 +56,7 @@ test("a valid ISO timestamp renders this machine's clock time for that instant",
 // formatClockTime, per file under src/. Every other file has none. When you
 // convert a call, lower its number; never raise one.
 const UNCONVERTED: Record<string, number> = {
-  "pages/Dashboard.tsx": 3,
-  "pages/Policies.tsx": 1,
+  "pages/Dashboard.tsx": 2,
 };
 
 test("no .tsx file gains an inline clock time that can read Invalid Date", () => {

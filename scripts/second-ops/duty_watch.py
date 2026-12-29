@@ -762,30 +762,40 @@ def last_merges(since, t=None):
 
 
 TICK_LOG = HOME / 'Library/Logs/signalgrid-lane-tick.log'
+TICK_RECORDS = HOME / 'Public/Projects/SignalGrid/SignalGrid-Review-Hub.github/.git/signalgrid-lane-records'
 
 
-def tick_skips(log=TICK_LOG):
-    """(key, text) when the last three or more runs of the timed run skipped on a changed tick worktree (#1502), else None.
-    No readable run is a blocker too, never fine."""
+def tick_skips(log=TICK_LOG, records=TICK_RECORDS):
+    """(key, text) when three or more skips of the timed run on a changed tick worktree have no successful run after them
+    (#1502), else None. The log names the skips only: its other lines are written before a run's end. A finished run is
+    the record the tick writes when it exits. Unreadable is a blocker too, never fine."""
+    unreadable = ('lane tick skipping', "the timed run's results cannot be read (owner Mac Local)")
     try:
         with open(log, 'rb') as f:  # ponytail: the last 1 MB (days of runs); a longer streak is counted from there
             f.seek(max(0, f.seek(0, 2) - (1 << 20)))
             tail = f.read().decode(errors='replace')
-    except OSError:
-        tail = ''
-    runs = {}  # start stamp -> did this run skip as dirty. Only a result counts: admission, guard and half-done runs say nothing
-    for m in re.finditer(r'^lane-tick (\d{8}T\d{6})Z  (?:(skipped: .*is dirty too)|skipped: |failed: |deferred: |no pending sim requests|\d+ pending sim request)', tail, re.M):
-        runs[m[1]] = runs.get(m[1], False) or bool(m[2])
-    if not runs:
-        return ('lane tick skipping', "the timed run's results cannot be read (owner Mac Local)")
-    skipped = []
-    for stamp, dirty in reversed(list(runs.items())):
-        if not dirty:
-            break
-        skipped.append(stamp)
+        if not re.search(r'^lane-tick ', tail, re.M):
+            return unreadable
+        dirty = re.findall(r'^lane-tick (\d{8}T\d{6}Z)  skipped: .*is dirty too', tail, re.M)
+        newer, worked = None, ''  # newest first; a run's skip line lies between the previous run's end and its own
+        for p in sorted(records.glob('tick-*.terminal.json'), key=lambda p: p.stat().st_mtime, reverse=True):
+            r = json.loads(p.read_text())
+            end = re.sub(r'[-:]|\.\d+', '', r['closedAt'])
+            if newer and newer[1] == 0 and not any(end < s <= newer[0] for s in dirty):
+                worked = newer[0]
+                break
+            newer = (end, r['exitTrapStatus'])
+        else:
+            if not newer:
+                return unreadable
+            if newer[1] == 0 and not any(s <= newer[0] for s in dirty):
+                worked = newer[0]
+    except (OSError, ValueError, KeyError, TypeError):
+        return unreadable
+    skipped = [s for s in dirty if s > worked]
     if len(skipped) < 3:
         return None
-    s = skipped[-1]
+    s = skipped[0]
     return ('lane tick skipping', f'the timed run skipped {len(skipped)} times in a row since {s[:4]}-{s[4:6]}-{s[6:8]}T{s[9:11]}:{s[11:13]}Z: '
                                   'its tick worktree is dirty too (owner Mac Local)')
 

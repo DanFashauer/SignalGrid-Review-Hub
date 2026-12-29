@@ -1,5 +1,5 @@
 """Checks for duty_watch's mechanical set-aside repair and cloud-lane offload (2026-12-14). Run: python3 -I test_duty_watch_repair.py"""
-import importlib.util, pathlib
+import importlib.util, os, pathlib
 sp = importlib.util.spec_from_file_location('dw', pathlib.Path(__file__).with_name('duty_watch.py'))
 dw = importlib.util.module_from_spec(sp); sp.loader.exec_module(dw)
 calls = []
@@ -92,40 +92,40 @@ _calls = []
 assert len(dw.unreviewed_green(_many, _now, state=_none, pipeline=lambda i: _calls.append(i) or {'status': 'failed'})) == 2 and len(_calls) == 10
 print('unreviewed MRs: 11/11')
 
-# #1514: three "dirty too" skips of the timed run in a row are a blocker
+# #1514: three "dirty too" skips of the timed run with no successful run after them are a blocker
 with tempfile.TemporaryDirectory() as d:
-    log = pathlib.Path(d) / 'tick.log'
-    def run(minute, dirty):
-        head = 'skipped: separate tick worktree; and the tick worktree is dirty too (a person\'s work; not touching it)' if dirty else 'no pending sim requests'
-        return ''.join(f'lane-tick 20261229T11{minute:02}00Z  {x}\n' for x in (head, 'readback deferred: not due')) + 'Bounded repair page inspected\n'
-    def check(*runs):
-        log.write_text(''.join(run(n, x) for n, x in enumerate(runs)))
-        return dw.tick_skips(log)
-    key, text = check(False, True, True, True)
+    d = pathlib.Path(d)
+    log = d / 'tick.log'
+    def tick(*runs):  # per run: 'dirty', 'ok', 'failed' or 'open' (no finish record yet)
+        for f in d.glob('tick-*'):
+            f.unlink()
+        lines = ''
+        for n, kind in enumerate(runs):
+            what = "skipped: x; and the tick worktree is dirty too (a person's work)" if kind == 'dirty' else '2 pending sim request(s)'
+            lines += f'lane-tick 20261229T11{n:02}00Z  {what}\nlane-tick 20261229T11{n:02}00Z  readback deferred: not due\n'
+            if kind != 'open':
+                f = d / f'tick-{n}.terminal.json'
+                f.write_text('{"closedAt": "2026-12-29T11:%02d:30.500Z", "exitTrapStatus": %d}' % (n, kind == 'failed'))
+                os.utime(f, (n, n))
+        log.write_text(lines)
+        return dw.tick_skips(log, d)
+    key, text = tick('ok', 'dirty', 'dirty', 'dirty')
     assert key == 'lane tick skipping' and '3 times' in text and '2026-12-29T11:01Z' in text and 'dirty too' in text, text
-    assert check(False, True, True) is None
-    assert check(True, True, True, False) is None
-    assert 'cannot be read' in dw.tick_skips(pathlib.Path(d) / 'missing')[1]
+    assert '3 times' in tick('dirty', 'dirty', 'dirty')[1]
+    assert tick('ok', 'dirty', 'dirty') is None
+    assert tick('dirty', 'dirty', 'dirty', 'ok') is None
+    assert '3 times' in tick('ok', 'dirty', 'dirty', 'dirty', 'open')[1]  # planning lines of a run that has not ended
+    assert '3 times' in tick('ok', 'dirty', 'dirty', 'dirty', 'failed')[1]
+    assert tick('dirty', 'dirty', 'ok', 'dirty') is None
+    assert 'cannot be read' in tick('open')[1]
+    assert 'cannot be read' in dw.tick_skips(d / 'missing', d)[1]
+    tick('ok')
     log.write_text('nothing a run writes\n')
-    assert 'cannot be read' in dw.tick_skips(log)[1]
-    # lines the tick really writes before, or without, a result must not end the streak
-    for line in ('separate mutable tick worktree; executable source remains fixed — ticking from the tick worktree at /x instead',
-                 'another tick owns the shared guard; no work started'):
-        check(True, True, True)
-        log.write_text(log.read_text() + f'lane-tick 20261229T115900Z  {line}\n')
-        assert '3 times' in dw.tick_skips(log)[1], line
-        log.write_text(f'lane-tick 20261229T115900Z  {line}\n')
-        assert 'cannot be read' in dw.tick_skips(log)[1], line
-    check(True, True, True)
-    log.write_text(log.read_text() + 'lane-tick 20261229T115900Z  deferred: another SignalGrid verification chain holds the host lock; sim requests and objective evaluation not run\n')
-    assert dw.tick_skips(log) is None
-    offline = 'lane-tick 20261229T115900Z  skipped: origin unreachable (offline?)\n'
-    check(True, True)
-    log.write_text(log.read_text() + offline + 'lane-tick 20261229T120000Z  skipped: x; and the tick worktree at /x is dirty too\n')
-    assert dw.tick_skips(log) is None
-    log.write_text(offline)
-    assert dw.tick_skips(log) is None
-print('timed-run skip alarm: 12/12')
+    assert 'cannot be read' in dw.tick_skips(log, d)[1]
+    tick('ok')
+    (d / 'tick-0.terminal.json').write_text('{')
+    assert 'cannot be read' in dw.tick_skips(log, d)[1]
+print('timed-run skip alarm: 11/11')
 
 # #410: exercise the real dashboard/blocker functions with disposable state only.
 import datetime, json, unittest

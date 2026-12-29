@@ -111,7 +111,8 @@ with tempfile.TemporaryDirectory() as d:
             r = {'state': 'CLOSED', 'token': str(n), 'shellPid': n, 'openedSha256': hashlib.sha256(opened.encode()).hexdigest(),
                  'exitTrapStatus': status, 'closedAt': f'2026-12-29T11:{n:02}:00.950Z', **over}
             (d / f'tick-{n}.terminal.json').write_text(json.dumps(r))
-        os.utime(d / f'tick-{n}.opened.json', (n, n))
+        for f in d.glob(f'tick-{n}.*'):
+            os.utime(f, (n, n))
     def tick(*runs):
         for f in d.glob('tick-*'):
             f.unlink()

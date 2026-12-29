@@ -40,7 +40,7 @@ void _everyMemberHasABucket;
 
 export function Dashboard() {
   const reduceMotion = usePrefersReducedMotion();
-  const { data: metrics, isLoading: isLoadingMetrics } = useGetDashboardMetrics({ window: "24h" });
+  const { data: metrics, isError: metricsError } = useGetDashboardMetrics({ window: "24h" });
   const { data: seriesData, isError: seriesError } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
   // The recent-decisions card reads the REAL /v1 ledger; the charts above it
   // remain labelled fixture telemetry until their own /v1 series exists.
@@ -69,6 +69,7 @@ export function Dashboard() {
         <p className="text-muted-foreground mt-1 font-mono text-sm">24H SYSTEM TELEMETRY (FIXTURE)</p>
       </div>
 
+      {metricsError && <p role="alert" className="text-sm text-muted-foreground">Metrics request failed — figures below are missing or stale.</p>}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <MetricCard title="Total Decisions" value={metrics?.totalDecisions?.toLocaleString() || "-"} />
         <MetricCard title="Allow Rate" value={metrics && Number.isFinite(metrics.allowRate) ? `${(metrics.allowRate * 100).toFixed(1)}%` : "-"} />

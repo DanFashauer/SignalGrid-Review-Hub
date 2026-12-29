@@ -191,12 +191,12 @@ struct ErrorCard: View {
                 Image(systemName: "exclamationmark.triangle")
                     .foregroundStyle(Color.sgDeny)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("The last request failed")
+                    Text("The last action failed")
                         .font(.headline)
                     Text(message)
                         .font(.caption)
                         .foregroundStyle(Color.sgMuted)
-                    Button("Try again", action: retry)
+                    Button("Reload data", action: retry)
                         .buttonStyle(.borderedProminent)
                 }
             }

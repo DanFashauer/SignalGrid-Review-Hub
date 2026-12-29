@@ -299,8 +299,9 @@ export async function recordDelivery(
   const nowTimestamp = now();
   
   // Get existing or create new
-  const existingLogs = await getDeliveryLogs(webhookId);
-  const attempts = existingLogs.length + 1;
+  const existingLogs = await getDeliveryLogs(webhookId, 100);
+  const made = existingLogs.filter((entry) => entry.eventId === eventId).length;
+  const attempts = status === 'dead_letter' ? made : made + 1;
   
   const log: DeliveryLog = {
     id,

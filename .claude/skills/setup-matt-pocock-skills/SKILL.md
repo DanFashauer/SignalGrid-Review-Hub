@@ -103,7 +103,7 @@ Include the `### Triage labels` sub-block, and write `docs/agents/triage-labels.
 
 Then write the docs files using the seed templates in this skill folder as a starting point:
 
-- GitHub issue tracker: this project's tracker (tickets are GitHub issues in a private repository); the seed is `docs/archive/github-era/skills/setup-matt-pocock-skills/issue-tracker-github.md`
+- GitHub issue tracker: this project's tracker (tickets are GitHub issues in a private repository); the seed is `docs/archive/github-era/skills/setup-matt-pocock-skills/issue-tracker-github.md`. That seed lets `gh` infer the repository from the clone, and here the clone is the PUBLIC code repository. So replace its "Infer the repo" line, and give every issue command in the generated file the private board explicitly (`gh issue … --repo <owner>/<private-board>`, or `gh api repos/<owner>/<private-board>/issues`). If you do not know the board's name, ask; never create a ticket in the code repository
 - [issue-tracker-gitlab.md](./issue-tracker-gitlab.md): GitLab issue tracker
 - [issue-tracker-local.md](./issue-tracker-local.md): local-markdown issue tracker
 - [triage-labels.md](./triage-labels.md): label mapping (only if `triage` is installed)

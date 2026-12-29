@@ -11,25 +11,25 @@ still deciding everything that is not a cloud lane's own branch.
 | Red MR from | What happens |
 | --- | --- |
 | a cloud lane (`claude/`, `claude/offload-`) | The hourly cloud run fixes it: up to **2 attempts**, then escalates. |
-| the brain, Codex, Second | Routed back to that lane on the #190 commander note. The cloud never edits another lane's branch. |
+| the brain, Codex, Second | Routed back to that lane with a note on the work item's ticket. The cloud never edits another lane's branch. |
 
 ## One attempt
 
-1. `node scripts/commander-cycle.mjs --out <dir outside the checkout> --post` lists each red MR as
-   FIX, WAIT, ROUTE or ESCALATE (`selfHeal` in `scripts/lib/commander-core.mjs`, pure and tested).
+1. Sort each red MR: FIX (a cloud lane's branch with an attempt left), WAIT, RERUN, ROUTE (another
+   lane's branch) or ESCALATE. No script does this sorting since `commander-cycle` was retired (#1456).
 2. For a FIX: reproduce the failing gate locally on the MR head, fix the cause, run
    `node scripts/preflight.mjs` and `pnpm run verify:breadth`, then push.
 3. Leave an MR note that starts `Self-heal attempt N/2 on <40-hex head pushed>` with the gate
    that failed and what changed. The notes are the memory: a fresh session counts them.
 4. WAIT means an attempt is already on this head; let its pipeline finish.
-5. RERUN means the MR description's evidence line already names the head (`RERUN_MARK` in
-   `scripts/lib/commander-core.mjs`): the pipeline only read the description before it was rewritten.
+5. RERUN means the MR description's evidence line already names the head: the pipeline only read
+   the description before it was rewritten.
    Start one fresh merge request pipeline and leave an MR note that starts
    `Evidence rerun on <40-hex head>`. Do not re-run the gates, and count no attempt.
 
 ## When it stops
 
-- Two attempts used, or the attempt history could not be read: ESCALATE. The cycle posts one
+- Two attempts used, or the attempt history could not be read: ESCALATE. The run posts one
   `Self-heal escalation !N on <head>` note on #167 per head and the cloud stops retrying.
   Unknown history never buys another try.
 - Owner-gated files in the fix (the classifier in `scripts/check-owner-gated-surfaces.mjs`):

@@ -90,8 +90,7 @@ Every lane has a ladder, and takes from the next rung only when the rung above i
 | codex | `codex:offload` |
 | cloud workers (:07, :37) | `brain:offload` → `codex:offload` idle 12 h (not `product`/`owner:approved`) → `needs-breakdown` (post a "Breakdown:" note, no code) |
 Held, failed and Second-claimed issues never stream, and an issue with an open MR naming it is already taken.
-The commander's hourly #190 note lists each lane's next item (`workStreams` in `scripts/lib/commander-core.mjs`);
-an unread board shows every lane as unknown, never idle. The broker still dispatches.
+An unread board shows every lane as unknown, never idle. The broker still dispatches.
 Model choice: OmniRoute picks the model for a call once `lanes.omniroute.enabled` is true in `task-routing.json`;
 the broker picks the client (Claude or Codex session), skills and agents from that same file.
 

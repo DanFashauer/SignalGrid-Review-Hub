@@ -757,15 +757,14 @@ sg_put_back_gate_counts() {
       _gc_kept="$(mktemp -d "$_gc_git/sg-gate-counts.XXXXXX")" || break
       git -C "$TICK_WT" show "$_gc_sha:$_gc_file" > "$_gc_kept/committed" 2>/dev/null 8<&- || { rm -rf "$_gc_kept"; break; }
       mv "$TICK_WT/$_gc_file" "$_gc_kept/found" || { rm -rf "$_gc_kept"; break; }
-      if cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file"; then
-        if ln "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
-          say "put back $_gc_file (exactly what the launch-claims gate writes at this commit)"
-        fi
-        rm -rf "$_gc_kept"
+      # The moved version stays in the git directory after a restore: a process may still hold
+      # it open and write into it. It is a few KB, and only a restore leaves one.
+      if cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file" && ln "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
+        say "put back $_gc_file (exactly what the launch-claims gate writes at this commit); the moved version is kept at $_gc_kept/found"
       elif ln "$_gc_kept/found" "$TICK_WT/$_gc_file" 2>/dev/null; then
         rm -rf "$_gc_kept"
       else
-        say "$_gc_file changed twice while it was being put back; the earlier version is kept at $_gc_kept/found"
+        say "could not put $_gc_file in place; the version that was there is kept at $_gc_kept/found"
       fi
     done
   fi

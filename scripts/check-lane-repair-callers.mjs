@@ -707,7 +707,7 @@ printf 'WORKED\\n'
 ${body}`);acceptOwned(r);assert.deepEqual(readdirSync(f.parent).filter(n=>n.startsWith('sg-gate-counts')),[],'the throwaway clone is removed');return r.stdout;};
  const read=p=>readFileSync(join(wt,p),'utf8');
  const stopped=out=>{assert.match(out,/heartbeat: skipped: .*dirty too/);assert.ok(!out.match(/heartbeat: .*/)[0].includes(wt),'the public heartbeat names no path');assert.doesNotMatch(out,/WORKED|put back/);};
- return {wt,tick,read,stopped,status:()=>f.git(['status','--porcelain'],wt)};
+ return {wt,tick,read,stopped,gitDir:()=>f.git(['rev-parse','--absolute-git-dir'],wt).trim(),status:()=>f.git(['status','--porcelain'],wt)};
 }
 const REWRITE='command node scripts/check-launch-claims.mjs';
 frozen('GC01','count files the gate rewrote in one tick are put back by the next, which then works',f=>{
@@ -749,4 +749,17 @@ frozen('GC07','the proof runs the gate of the bound source, never the one in the
  writeFileSync(join(c.wt,gate),`import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(marker)},'x');\n${readFileSync(join(f.root,gate),'utf8').replace("import{writeFileSync}from'node:fs';",'')}`);
  f.git(['commit','-qam','a gate that differs from the bound source'],c.wt);c.tick(REWRITE);assert.ok(existsSync(marker));rmSync(marker);
  assert.match(c.tick(),/WORKED/);assert.ok(!existsSync(marker));assert.equal(c.status(),'');
+});
+const keptCounts=c=>{const git=c.gitDir();return readdirSync(git).filter(n=>n.startsWith('sg-gate-counts.')).map(n=>readFileSync(join(git,n,'found'),'utf8'));};
+for(const [when,double,left] of [
+ ['fails once','ln() { unset -f ln; return 1; }',DROPPED],
+ ['fails every time','ln() { return 1; }',null],
+]) frozen('GC08','a link that '+when+' loses no version and stops the tick',f=>{
+ const c=countsFixture(f);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);c.stopped(c.tick('',double));
+ if(left)assert.equal(c.read(DOCS_COUNT),left);else assert.deepEqual(keptCounts(c),[DROPPED]);
+});
+frozen('GC09','what a process writes into the moved file through an open descriptor is kept',f=>{
+ const c=countsFixture(f);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);
+ assert.match(c.tick('',`exec 7>>${quote(join(c.wt,DOCS_COUNT))}\nln() { command ln "$@"; printf 'late\\n' >&7; }`),/WORKED/);
+ assert.equal(c.status(),'');assert.deepEqual(keptCounts(c),[DROPPED+'late\n']);
 });

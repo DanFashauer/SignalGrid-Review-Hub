@@ -23,7 +23,8 @@ systems of record. High-risk actions are simulated and recorded, never run on a 
 event. Nothing in the product uses them today. Only our tests do.
 
 **Does it call other systems by default?** No. Every default run uses made-up sample data. A live call needs three
-things together: a beta or production tier, a switch that someone must turn on, and a credential.
+things together: a beta or production tier, a switch that someone must turn on, and the credential the
+receiving system asks for. Where that system asks for none, the first two still apply.
 
 **What will the pilot read from us?** That is in the [pilot package](../PILOT_PACKAGE.md), under "What we will never do
 during the pilot". It includes data about your staff, so read it together with this page.
@@ -49,14 +50,14 @@ during the pilot". It includes data about your staff, so read it together with t
 
 ## What you can check yourself
 
-The code is public. With Node 22, run `pnpm install` in a copy of the repository, then these commands from its top
-folder:
+This repository is public ([`NOTICE`](../../NOTICE)). The private core is not in it, so these checks don't cover that
+part. With Node 22, run `pnpm install` in a copy of the repository, then these commands from its top folder:
 
 | Question | Command | What it does not show |
 | --- | --- | --- |
 | Does missing evidence tighten the answer? | `pnpm run proof:signalgrid-core` | It runs a fixed set of cases, not every possible one |
 | Can one customer read another's records? | `pnpm run proof:isolation-scope` | It tests the decision core with sample customers |
-| Can anything be sent without all three conditions? | `pnpm run proof:emit-gate` | It covers the adapters that send, on sample data |
+| Can anything be sent without those conditions? | `pnpm run proof:emit-gate` | It covers the adapters that send, on sample data |
 | Does any connector call out without that check? | `pnpm run guard:ungated-fetch` | It reads the code. It can't prove the check is reached on every path |
 | Which fields could leave? | `node scripts/check-emit-payload-discipline.mjs` | It can't see what an app puts into the open fields |
 | Do the links and commands in the full package still work? | `node scripts/check-assessor-package.mjs` | Whether the package is right |
@@ -89,6 +90,10 @@ Found a problem? [`SECURITY.md`](../../SECURITY.md) says how to report it.
 | The four records; references are personal data; extra text; expired sessions stay | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), "The one-paragraph truth" and "Per-store inventory" |
 | No retention period in force; deletion code exists, tested in memory, nothing runs it; the ledger is never edited | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), the 2026-09-18 section |
 | Export only for the operator, without a customer filter | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), "What this means for claims" |
+| This repository is public; the private core is not in it | [`NOTICE`](../../NOTICE), opening paragraph; [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 2, "Explicitly out of scope, and why" |
+| Node 22, then `pnpm install` | [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 5; [`package.json`](../../package.json), `engines` |
+| Where to attack first, and the known limits | [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 6 and § 7 |
+| How to report a problem | [`SECURITY.md`](../../SECURITY.md), "Reporting a vulnerability" |
 | What the core and isolation commands show | [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 5; [`isolation-scope-proof.ts`](../../scripts/src/isolation-scope-proof.ts) |
 | What the three sending checks show | [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md) § 3; [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), "What is GATED and what is REPORTED" |
 | What the package check shows | [`check-assessor-package.mjs`](../../scripts/check-assessor-package.mjs), its closing output |

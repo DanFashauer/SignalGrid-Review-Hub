@@ -301,8 +301,8 @@ const KNOWN_FIELDS: Record<string, unknown[]> = {
 };
 const MUST_BE_KNOWN = ["identityEnabled", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported"];
 
-// These two routes decide without saving to the database, so with one their decisions are in neither
-// the list nor `total`. A list that comes from the database does not show it either, so every result says it.
+// These two routes save their decisions to the database now. Before that repair they did not, so in an
+// older database those decisions are in neither the list nor `total`. Only `pilot-report` still reads this list.
 const NOT_LISTED_WITH_A_DATABASE = ["POST /v1/app-workflows/evaluate", "POST /v1/app-workflows/complete-step-up"];
 
 interface RecordedDecision {
@@ -321,7 +321,7 @@ async function recordedDecisions(cfg: Config, tenant: string): Promise<{ rows: R
   // dropped older decisions. Asked after the list, so a drop between the two reads still counts.
   // `capped` describes the API's memory only, so for a list from the database it is a false alarm.
   // `source` says which one it was; a missing or unrecognised one is null, never a guess. A list from
-  // the database is not complete for that reason alone: see NOT_LISTED_WITH_A_DATABASE.
+  // an older database can still lack what two routes decided before they saved: see NOT_LISTED_WITH_A_DATABASE.
   const { metrics } = await call(cfg, "/v1/metrics");
   const window = isObj(metrics) ? metrics["window"] : undefined;
   const olderDropped = isObj(window) ? window["capped"] : undefined;
@@ -412,7 +412,7 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
     json: {
       ok: passed, command: "escapes", tenant, source, partial, olderDropped, read: rows.length, total, allow: allows,
       nothingToCheck: allows === 0, escapes: found, allowedWithoutAnswer: unanswered,
-      first, last, mayNotCoverWithDatabase: NOT_LISTED_WITH_A_DATABASE,
+      first, last,
     },
     human: [
       ...headline,
@@ -421,7 +421,7 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
       `allowed without an answer      local authority ${unanswered.localAuthority} · management health ${unanswered.managementHealth}`,
       `decisions read                 ${rows.length} of ${total}${olderDropped ? " still held" : ""} · allow ${allows}`,
       `recorded                       ${first ? `${first} to ${last}` : "none"}`,
-      ...mayNotCover(),
+      ...(source === "durable" ? ["Decisions that the two app workflow routes made before they saved to the database can be missing in an older database."] : []),
     ].join("\n"),
   };
 }

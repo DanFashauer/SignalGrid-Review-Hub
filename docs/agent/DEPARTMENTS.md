@@ -1,7 +1,7 @@
 # Departments
 
 The company runs as five departments. Each groups existing roles from
-[`org-roster.json`](org-roster.json) (the roster stays the source for roles); this page adds what wakes each
+[`org-roster.json`](org-roster.json) (retired: who does what is now in [BROKER.md](BROKER.md) section 2c); this page adds what wakes each
 department, what it uses, and what its work must pass before merge. Every task carries one `dept:<name>`
 label; the lane that builds it reads that department's playbook first ([`docs/playbooks/`](../playbooks/README.md)).
 

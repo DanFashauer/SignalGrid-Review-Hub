@@ -1,7 +1,7 @@
 # Owner-only actions
 
-**The current list of what waits on you is the `owner-actions` block of GitLab
-issue #167.** This page explains individual steps and keeps the record.
+**The current list of what waits on you is the `owner-actions` block of
+#167 on the private ticket board on GitHub.** This page explains individual steps and keeps the record.
 
 The items below are the steps that require **you** — they need repo-admin /
 account permissions an automated agent doesn't hold, or a judgment call that's
@@ -118,7 +118,7 @@ explicit word, a genuine source review and every DR-037 condition.
 
 ## History: what was waiting on 2026-08-17 (not the current list)
 
-The current list is the `owner-actions` block of GitLab issue #167, and only
+The current list is the `owner-actions` block of #167 on the ticket board, and only
 there. This section is kept as a record of that day. Struck-through items are
 done, except for one part of item 2. Moving the rest here did not close it:
 

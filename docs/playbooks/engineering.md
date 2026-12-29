@@ -28,5 +28,3 @@ Unit and touched tests pass, preflight and breadth pass on the head, and a revie
   find the load, never relax the bench. Evidence: preflight-watch.
 - 2026-12-06 — Brain tasks declare only files a worker may edit; a declared `.yml` was refused and killed
   the build. Evidence: #138.
-- 2026-12-05 — GitLab allows 100 API requests per minute per user, shared with the brain; stay quiet on the
-  API while a brain build publishes. Evidence: lost build on 2026-12-05.

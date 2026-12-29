@@ -241,7 +241,9 @@ struct TrustLabView: View {
                     }
                     KeyValueRow(key: "Session", value: session.id)
                     KeyValueRow(key: "Expires", value: ISODate.short(session.expiresAt))
-                    if !model.isLive { Text("Demo: status and expiry are fixed sample values.").font(.caption).foregroundStyle(Color.sgMuted) }
+                    Text(model.isLive ? "Status is from the last start or refresh. It is not rechecked automatically."
+                        : "Demo: status and expiry are fixed sample values.")
+                        .font(.caption).foregroundStyle(Color.sgMuted)
                     HStack {
                         Button("Refresh 15 min") { Task { await model.refreshSession() } }
                             .buttonStyle(.bordered)

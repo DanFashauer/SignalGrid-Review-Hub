@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DECISIONS_CSV_HEADER, decisionsSummaryMessage, decisionsToCsv, filterByOutcome } from "./decisionsCsv.ts";
+import { DECISIONS_CSV_HEADER, decisionsSummaryMessage, decisionsToCsv, filterByOutcome, filterBySearch } from "./decisionsCsv.ts";
 import type { V1DecisionRecord } from "./v1.ts";
 
 const rec = (over: Partial<V1DecisionRecord> = {}): V1DecisionRecord =>
@@ -143,6 +143,42 @@ test("filterByOutcome keeps everything for all, and only the chosen outcome othe
   assert.deepEqual(filterByOutcome(list, "deny").map((d) => d.id), ["2"]);
   assert.deepEqual(filterByOutcome(list, "restrict"), []);
   assert.deepEqual(filterByOutcome(undefined, "all"), []);
+});
+
+const searchable = [rec({ id: "1", identityId: "nurse-Ada", deviceId: "ipad-07" }), rec({ id: "2", identityId: "nurse-bo", deviceId: "Scanner-7" }), rec({ id: "3", identityId: "porter-cy", deviceId: "ipad-12" })];
+const foundIds = (query: string) => filterBySearch(searchable, query).map((d) => d.id);
+
+test("filterBySearch finds a person by part of the identity id", () => {
+  assert.deepEqual(foundIds("nurse"), ["1", "2"]);
+  assert.deepEqual(foundIds("porter-cy"), ["3"]);
+});
+
+test("filterBySearch finds a device by part of the device id", () => {
+  assert.deepEqual(foundIds("ipad"), ["1", "3"]);
+  assert.deepEqual(foundIds("ipad-12"), ["3"]);
+});
+
+test("filterBySearch ignores case, and spaces around the query", () => {
+  assert.deepEqual(foundIds("  NURSE-ADA "), ["1"]);
+  assert.deepEqual(foundIds("scanner-7"), ["2"]);
+});
+
+test("filterBySearch keeps everything for an empty query or one of only spaces", () => {
+  assert.deepEqual(foundIds(""), ["1", "2", "3"]);
+  assert.deepEqual(foundIds("   "), ["1", "2", "3"]);
+});
+
+test("filterBySearch leaves nothing when no person or device matches, even if another field does", () => {
+  assert.deepEqual(foundIds("no-such-id"), []);
+  assert.deepEqual(foundIds("wf-1"), []);
+});
+
+test("filterBySearch does not throw on a missing id, and still searches the other one", () => {
+  const list = [rec({ id: "1", identityId: undefined as never, deviceId: "ipad-07" }), rec({ id: "2", identityId: "nurse-ada", deviceId: null as never })];
+  assert.deepEqual(filterBySearch(list, "ipad").map((d) => d.id), ["1"]);
+  assert.deepEqual(filterBySearch(list, "ada").map((d) => d.id), ["2"]);
+  assert.deepEqual(filterBySearch(list, "undefined"), []);
+  assert.deepEqual(filterBySearch(list, "null"), []);
 });
 
 test("the summary is empty until the decisions have loaded", () => {

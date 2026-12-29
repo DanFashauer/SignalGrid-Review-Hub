@@ -739,6 +739,8 @@ JS
 # still stops the tick. Another process may write at any moment, so no step overwrites: the
 # file is moved aside in one rename, what was moved is what gets compared, and `ln` puts a
 # file in place only where none is. The index is never touched.
+# Only these two files: docs/agent/launch-claims-docs-ceiling.json and
+# docs/agent/launch-claims-retired-labels-ceiling.json
 sg_put_back_gate_counts() {
   local _gc_dirty _gc_sha _gc_git _gc_tmp _gc_kept _gc_file
   _gc_dirty="$(git -C "$TICK_WT" status --porcelain 8<&-)" || return 0

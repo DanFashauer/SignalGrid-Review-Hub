@@ -11,7 +11,7 @@ export default function Decisions() {
   const [filter, setFilter] = useState<ListDecisionsOutcome | "all">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const { data, isLoading, isError, refetch } = useListDecisions({
+  const { data, isLoading, isError, isPaused, refetch } = useListDecisions({
     limit: 100, 
     outcome: filter === "all" ? undefined : filter 
   });
@@ -56,6 +56,7 @@ export default function Decisions() {
           </button>
         </div>
 
+        {isPaused && data && !isError && <div className="p-4 text-sm text-status-restrict">Offline: these decisions may be out of date.</div>}
         {isLoading ? (
           <div className="p-4 space-y-4">
             {[1,2,3,4,5].map(i => <div key={i} className="h-20 bg-card border rounded-xl animate-pulse" />)}

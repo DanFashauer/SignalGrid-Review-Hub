@@ -773,3 +773,13 @@ frozen('GC11','a dry run moves nothing',f=>{
  const c=countsFixture(f);c.tick(REWRITE);const out=c.tick('','DRY=1');c.stopped(out);assert.match(out,/dry-run: would check/);
  for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);assert.deepEqual(keptCounts(c),[]);
 });
+const foundMove=body=>`mv() { case "$2" in */found) ${body}; return 1;; esac; command mv "$@"; }`;
+frozen('GC12','a move that happened but reported a failure loses no version',f=>{
+ const c=countsFixture(f);c.tick(REWRITE);
+ assert.match(c.tick('',foundMove('command mv "$@"')),/WORKED/);
+ assert.equal(c.status(),'');assert.deepEqual(keptCounts(c),[DROPPED,DROPPED]);
+});
+frozen('GC13','a move that did not happen leaves the file and nothing else',f=>{
+ const c=countsFixture(f);c.tick(REWRITE);c.stopped(c.tick('',foundMove(':')));
+ for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);assert.deepEqual(keptCounts(c),[]);
+});

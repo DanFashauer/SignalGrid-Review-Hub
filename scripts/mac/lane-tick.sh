@@ -764,7 +764,12 @@ sg_put_back_gate_counts() {
         say "left $_gc_file as it is: no link is possible between the tick worktree and its git directory"; rm -rf "$_gc_kept"; break
       fi
       rm -f "$_gc_kept/probe"
-      mv "$TICK_WT/$_gc_file" "$_gc_kept/found" || { rm -rf "$_gc_kept"; break; }
+      # The exit code does not say whether the rename happened, so what is there decides; and
+      # `rmdir` cannot remove a directory that still holds a version.
+      mv "$TICK_WT/$_gc_file" "$_gc_kept/found" 2>/dev/null || true
+      if [ ! -e "$_gc_kept/found" ]; then
+        say "left $_gc_file as it is: it could not be moved aside"; rm -f "$_gc_kept/committed"; rmdir "$_gc_kept" 2>/dev/null || true; break
+      fi
       # The moved version stays in the git directory after a restore: a process may still hold
       # it open and write into it. It is a few KB, and only a restore leaves one.
       if cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file" && ln "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then

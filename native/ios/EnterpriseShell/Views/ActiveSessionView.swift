@@ -553,7 +553,7 @@ final class ActiveSessionModel: ObservableObject {
     func lockDeviceTapped() {
         let alert = UIAlertController(
             title: "Lock Device",
-            message: "This will lock the device and require badge authentication to continue.",
+            message: "This ends your session and locks the device. All unsaved work will be lost. Tap your badge to sign in again.",
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         alert.addAction(UIAlertAction(title: "Lock", style: .default) { _ in

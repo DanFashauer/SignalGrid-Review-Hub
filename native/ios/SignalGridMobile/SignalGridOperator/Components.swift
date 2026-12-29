@@ -196,7 +196,7 @@ struct ErrorCard: View {
                     Text(message)
                         .font(.caption)
                         .foregroundStyle(Color.sgMuted)
-                    Button("Try again", action: retry)
+                    Button("Reload data", action: retry)
                         .buttonStyle(.borderedProminent)
                 }
             }

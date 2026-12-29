@@ -8192,8 +8192,8 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/Fleet.tsx",
-   "line": "148",
-   "claim": "\"Tenants & edge nodes\" table — EDGE NODE / SITE / CORE / BUNDLE / SYNC / STATUS with HEALTHY, DEGRADED, UNREACHABLE (:15-17)",
+   "line": "143",
+   "claim": "\"Edge nodes needing attention\" table — EDGE NODE / SITE / CORE / BUNDLE / SYNC / STATUS with HEALTHY, DEGRADED, UNREACHABLE (:15-17)",
    "kind": "availability",
    "classification": "demo-only",
    "evidence": "Asserts deployed edge infrastructure with core versions and sync recency. launch-profile app-surfaces launch contains one server (api-server) and no edge-node product. Page FIXTURE label is the mitigation.",

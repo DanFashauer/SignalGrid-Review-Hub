@@ -696,16 +696,17 @@ function countsFixture(f,{gateExit=0}={}) {
  f.git(['add','docs','scripts/check-launch-claims.mjs']);f.git(['commit','-qm','count files and their gate']);
  const wt=join(f.parent,'tick-wt');f.git(['worktree','add','-q','--detach',wt,'HEAD']);
  const admission=sourceFunction('scripts/mac/lane-tick.sh','sg_put_back_gate_counts() {','\nuse_tick_worktree "separate mutable');
- const tick=(body='')=>{const r=owned(f,`EXECUTION_ROOT=${quote(f.root)}\nTICK_WT=${quote(wt)}
+ const tick=(body='',before='')=>{const r=owned(f,`EXECUTION_ROOT=${quote(f.root)}\nTICK_WT=${quote(wt)}
 heartbeat() { printf 'heartbeat: %s\\n' "$RESULT"; }
 git() { ${quote(GIT)} "$@"; } # the real one: the fixture's shim refuses every clone, this one is local
 node() { case "$1" in */tick-runtime.mjs) return 0;; *) command node "$@";; esac; }
 ${admission}
+${before}
 use_tick_worktree "fixture"
 printf 'WORKED\\n'
 ${body}`);acceptOwned(r);assert.deepEqual(readdirSync(f.parent).filter(n=>n.startsWith('sg-gate-counts')),[],'the throwaway clone is removed');return r.stdout;};
  const read=p=>readFileSync(join(wt,p),'utf8');
- const stopped=out=>{assert.match(out,/heartbeat: skipped: .*dirty too/);assert.doesNotMatch(out,/WORKED|put back/);};
+ const stopped=out=>{assert.match(out,/heartbeat: skipped: .*dirty too/);assert.ok(!out.match(/heartbeat: .*/)[0].includes(wt),'the public heartbeat names no path');assert.doesNotMatch(out,/WORKED|put back/);};
  return {wt,tick,read,stopped,status:()=>f.git(['status','--porcelain'],wt)};
 }
 const REWRITE='command node scripts/check-launch-claims.mjs';
@@ -731,4 +732,21 @@ frozen('GC04','a person\'s edit of one count file also keeps the other, rewritte
 });
 frozen('GC05','a gate that fails in the clone proves nothing, so the tick still stops',f=>{
  const c=countsFixture(f,{gateExit:1});c.tick(REWRITE+' || :');c.stopped(c.tick());for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);
+});
+// Another process writes while the count file is being put back. No version of it may be lost.
+const DOCS_COUNT=GATE_COUNTS[0],write=n=>`printf '{"count":${n}}\\n' > ${DOCS_COUNT}`;
+for(const [when,double,kept,index] of [
+ ['after the comparison',`mv() { ${write(402)}; command mv "$@"; }`,402,404],
+ ['after the comparison, with an earlier version staged',`mv() { ${write(402)}; git add ${DOCS_COUNT}; ${write(403)}; command mv "$@"; }`,403,402],
+ ['after the file was moved aside',`ln() { ${write(402)}; command ln "$@"; }`,402,404],
+]) frozen('GC06','a write '+when+' is kept and stops the tick',f=>{
+ const c=countsFixture(f);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);
+ c.stopped(c.tick('',double));assert.equal(c.read(DOCS_COUNT),`{"count":${kept}}\n`);
+ assert.equal(f.git(['show',':'+DOCS_COUNT],c.wt).trim(),`{"count":${index}}`,'the index holds what was staged');
+});
+frozen('GC07','the proof runs the gate of the bound source, never the one in the tick worktree',f=>{
+ const c=countsFixture(f),marker=join(f.parent,'worktree-gate-ran'),gate='scripts/check-launch-claims.mjs';
+ writeFileSync(join(c.wt,gate),`import{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(marker)},'x');\n${readFileSync(join(f.root,gate),'utf8').replace("import{writeFileSync}from'node:fs';",'')}`);
+ f.git(['commit','-qam','a gate that differs from the bound source'],c.wt);c.tick(REWRITE);assert.ok(existsSync(marker));rmSync(marker);
+ assert.match(c.tick(),/WORKED/);assert.ok(!existsSync(marker));assert.equal(c.status(),'');
 });

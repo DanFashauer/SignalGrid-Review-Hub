@@ -728,25 +728,40 @@ JS
 
 # The launch-claims gate rewrites its two count files when a count drops, and exits 0. Left
 # here by an earlier tick, they made every later tick skip as "dirty too" (#1502). They are
-# put back only on proof: nothing else is changed, nothing is staged, and the gate, run in a
-# throwaway clone of this HEAD, writes the same bytes. So nothing is lost that the gate cannot
-# write again. A person's edit, or a gate that cannot run, still stops the tick.
+# put back only on proof: nothing else is changed, nothing is staged, and the gate of the
+# bound source, run in a throwaway clone of this HEAD, writes the same bytes. Anything else
+# still stops the tick. Another process may write at any moment, so no step overwrites: the
+# file is moved aside in one rename, what was moved is what gets compared, and `ln` puts a
+# file in place only where none is. The index is never touched.
 sg_put_back_gate_counts() {
-  local _gc_dirty _gc_tmp _gc_file _gc_same=1
+  local _gc_dirty _gc_sha _gc_git _gc_tmp _gc_kept _gc_file
   _gc_dirty="$(git -C "$TICK_WT" status --porcelain 8<&-)" || return 0
   [ -n "$_gc_dirty" ] || return 0
   if printf '%s\n' "$_gc_dirty" | grep -qvxE ' M docs/agent/launch-claims-(docs|retired-labels)-ceiling\.json'; then return 0; fi
+  _gc_sha="$(git -C "$TICK_WT" rev-parse HEAD 8<&-)" || return 0
+  _gc_git="$(git -C "$TICK_WT" rev-parse --absolute-git-dir 8<&-)" || return 0
   _gc_tmp="$(mktemp -d "${TMPDIR:-/tmp}/sg-gate-counts.XXXXXX")" || return 0
   if git clone -q --shared "$TICK_WT" "$_gc_tmp/copy" >/dev/null 2>&1 8<&- \
-    && sg_run_bounded 120 bash -c 'cd "$1" && exec node scripts/check-launch-claims.mjs' _ "$_gc_tmp/copy" >/dev/null 2>&1 8<&-; then
+    && sg_run_bounded 120 bash -c 'cd "$1" && exec node "$2"' _ "$_gc_tmp/copy" "$EXECUTION_ROOT/scripts/check-launch-claims.mjs" >/dev/null 2>&1 8<&-; then
     for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
-      cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file" || _gc_same=0
+      if ! cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file"; then rm -rf "$_gc_tmp"; return 0; fi
     done
-    if [ "$_gc_same" = "1" ]; then
-      for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
-        if git -C "$TICK_WT" checkout -q -- "$_gc_file" 2>/dev/null 8<&-; then say "put back $_gc_file (exactly what the launch-claims gate writes at this commit)"; fi
-      done
-    fi
+    for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
+      # Inside the git directory: the same volume, so the move is one rename, and never dirt.
+      _gc_kept="$(mktemp -d "$_gc_git/sg-gate-counts.XXXXXX")" || break
+      git -C "$TICK_WT" show "$_gc_sha:$_gc_file" > "$_gc_kept/committed" 2>/dev/null 8<&- || { rm -rf "$_gc_kept"; break; }
+      mv "$TICK_WT/$_gc_file" "$_gc_kept/found" || { rm -rf "$_gc_kept"; break; }
+      if cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file"; then
+        if ln "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
+          say "put back $_gc_file (exactly what the launch-claims gate writes at this commit)"
+        fi
+        rm -rf "$_gc_kept"
+      elif ln "$_gc_kept/found" "$TICK_WT/$_gc_file" 2>/dev/null; then
+        rm -rf "$_gc_kept"
+      else
+        say "$_gc_file changed twice while it was being put back; the earlier version is kept at $_gc_kept/found"
+      fi
+    done
   fi
   rm -rf "$_gc_tmp"
 }
@@ -760,26 +775,27 @@ sg_put_back_gate_counts() {
 IN_TICK_WT=0
 use_tick_worktree() {
   why="$1"
+  # RESULT goes into the public heartbeat, so it names no path; the local log does.
   if [ ! -e "$TICK_WT/.git" ]; then
     if ! git worktree add -q --detach "$TICK_WT" origin/SignalGrid_Alpha >/dev/null 2>&1; then
-      RESULT="skipped: $why; and the tick worktree could not be created at $TICK_WT"
-      say "$RESULT"
+      RESULT="skipped: $why; and the tick worktree could not be created"
+      say "$RESULT [$TICK_WT]"
       heartbeat
       exit 0
     fi
     say "created the tick worktree at $TICK_WT (detached at origin/SignalGrid_Alpha)"
   fi
   if ! cd "$TICK_WT"; then
-    RESULT="skipped: $why; and the tick worktree at $TICK_WT cannot be entered"
-    say "$RESULT"
+    RESULT="skipped: $why; and the tick worktree cannot be entered"
+    say "$RESULT [$TICK_WT]"
     heartbeat
     exit 0
   fi
   node "$EXECUTION_ROOT/scripts/lib/tick-runtime.mjs" context "$EXECUTION_ROOT" "$TICK_WT" >/dev/null || exit 1
   sg_put_back_gate_counts
   if [ -n "$(git status --porcelain)" ]; then
-    RESULT="skipped: $why; and the tick worktree at $TICK_WT is dirty too (a person's work; not touching it)"
-    say "$RESULT"
+    RESULT="skipped: $why; and the tick worktree is dirty too (a person's work; not touching it)"
+    say "$RESULT [$TICK_WT]"
     heartbeat
     exit 0
   fi

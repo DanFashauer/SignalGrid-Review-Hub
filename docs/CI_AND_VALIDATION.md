@@ -57,19 +57,22 @@ The docs sanity job verifies that required public-review docs exist and checks f
 
 ## Apple lane — iOS, iPadOS and macOS
 
-**Not running since the GitHub suspension; porting tracked in #167 G4.** The
-description below is what `.github/workflows/ios-ci.yml` did, and what the GitLab
-port must match.
+`.github/workflows/ios-ci.yml` runs for any change under `native/ios/**` or
+`native/shared/**` (and for changes to the workflow itself). The app and native jobs
+run on `macos-latest`; `Apple scope` and `Lint & Security` need no Mac and run on Linux.
 
-`.github/workflows/ios-ci.yml` ran on `macos-latest` for any change under
-`native/ios/**` (and for changes to the workflow itself). It carries four jobs:
+A pull request that changes only one app's own folder leaves the other app's simulator
+jobs out: they show as skipped, which means not run, not passed. `scripts/apple-ci-scope.mjs`
+decides it. Shared files, unknown paths and every push to mainline run everything.
 
 | Job | What it proves |
 | --- | --- |
+| `Apple scope` | which app jobs this change can affect |
 | `EnterpriseShell (iPhone simulator)` | the app target builds and its unit tests pass on iPhone |
 | `EnterpriseShell (iPad simulator)` | the same, on iPad |
 | `macOS native (SwiftPM, no simulator)` | the decision port and `SignalGridMobileCore` build and test as native macOS binaries |
-| `SignalGridMobile` / `Lint & Security` | `native/ios/SignalGridMobile/scripts/verify.sh`, SwiftLint, and the credential/insecure-URL scan |
+| `SignalGridMobile (Operator + Wardlink)` | `native/ios/SignalGridMobile/scripts/verify.sh`, then both demo apps start in the simulator |
+| `Lint & Security` | SwiftLint and the credential/insecure-URL scan |
 
 **Why iPad is its own job.** Every app target in `native/ios/project.yml` sets
 `TARGETED_DEVICE_FAMILY: "1,2"` — a claim that the app supports iPad. Before this
@@ -115,8 +118,8 @@ A third, `check-ios-pinning-enforced.mjs` (#153), fails when any Swift file read
 nothing enforces is an unpinned connection the operator cannot see. It carries a
 `--self-test` the same way.
 
-**Failing the `Lint & Security` job earlier.** That job needs a macOS runner and
-swiftlint, neither of which the cloud lane has, so an error-severity Swift violation
+**Failing the `Lint & Security` job earlier.** That job runs swiftlint from a
+container image on Linux, which the local gates do not have, so an error-severity Swift violation
 used to surface only after a full CI round trip — PR #387 failed on four of them, all
 plain text matching. `scripts/check-swift-serious.mjs` (preflight and the Node-only
 `validation` job) derives the error-severity rules and the `line_length` error

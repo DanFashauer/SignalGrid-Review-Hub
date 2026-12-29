@@ -47,6 +47,7 @@ struct SGCard<Content: View>: View {
 
 struct PublicSafetyBanner: View {
     let compact: Bool
+    @Environment(AppModel.self) private var model
 
     init(compact: Bool = false) {
         self.compact = compact
@@ -54,13 +55,15 @@ struct PublicSafetyBanner: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "testtube.2")
+            Image(systemName: model.isLive ? "network" : "testtube.2")
                 .foregroundStyle(Color.sgAccent)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Synthetic demo")
+                Text(model.isLive ? "Live API" : "Synthetic demo")
                     .font(.subheadline.weight(.semibold))
                 if !compact {
-                    Text("Fixture-backed decisions only. No live vendor calls, tenant data, PHI/PII, or production remediation.")
+                    Text(model.isLive
+                        ? "Decisions come from the connected API server, not from the app's built-in fixtures."
+                        : "Fixture-backed decisions only. No live vendor calls, tenant data, PHI/PII, or production remediation.")
                         .font(.caption)
                         .foregroundStyle(Color.sgMuted)
                 }

@@ -69,7 +69,12 @@ struct TrustLabView: View {
             SGCard {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
+                        Text("Expected")
+                            .font(.caption)
+                            .foregroundStyle(Color.sgMuted)
+                            .accessibilityHidden(true)
                         OutcomeBadge(outcome: scenario.expectedOutcome)
+                            .accessibilityLabel("Expected outcome \(scenario.expectedOutcome.title)")
                         Spacer()
                         Text(scenario.id.uppercased())
                             .font(.caption2.monospaced())

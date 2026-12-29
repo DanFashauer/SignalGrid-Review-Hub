@@ -92,6 +92,24 @@ _calls = []
 assert len(dw.unreviewed_green(_many, _now, state=_none, pipeline=lambda i: _calls.append(i) or {'status': 'failed'})) == 2 and len(_calls) == 10
 print('unreviewed MRs: 11/11')
 
+# #1514: three "dirty too" skips of the timed run in a row are a blocker
+with tempfile.TemporaryDirectory() as d:
+    log = pathlib.Path(d) / 'tick.log'
+    def run(minute, dirty):
+        head = 'skipped: separate tick worktree; and the tick worktree is dirty too (a person\'s work; not touching it)' if dirty else 'no pending sim requests'
+        return ''.join(f'lane-tick 20261229T11{minute:02}00Z  {x}\n' for x in (head, 'readback deferred: not due')) + 'Bounded repair page inspected\n'
+    def check(*runs):
+        log.write_text(''.join(run(n, x) for n, x in enumerate(runs)))
+        return dw.tick_skips(log)
+    key, text = check(False, True, True, True)
+    assert key == 'lane tick skipping' and '3 times' in text and '2026-12-29T11:01Z' in text and 'dirty too' in text, text
+    assert check(False, True, True) is None
+    assert check(True, True, True, False) is None
+    assert 'cannot be read' in dw.tick_skips(pathlib.Path(d) / 'missing')[1]
+    log.write_text('nothing a run writes\n')
+    assert 'cannot be read' in dw.tick_skips(log)[1]
+print('timed-run skip alarm: 5/5')
+
 # #410: exercise the real dashboard/blocker functions with disposable state only.
 import datetime, json, unittest
 from types import SimpleNamespace

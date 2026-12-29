@@ -761,6 +761,35 @@ def last_merges(since, t=None):
     return sorted(records.values(), key=lambda r: r['at']), ' (local log only)' if local_only else ''
 
 
+TICK_LOG = HOME / 'Library/Logs/signalgrid-lane-tick.log'
+
+
+def tick_skips(log=TICK_LOG):
+    """(key, text) when the last three or more runs of the timed run skipped on a changed tick worktree (#1502), else None.
+    No readable run is a blocker too, never fine."""
+    try:
+        with open(log, 'rb') as f:  # ponytail: the last 1 MB (days of runs); a longer streak is counted from there
+            f.seek(max(0, f.seek(0, 2) - (1 << 20)))
+            tail = f.read().decode(errors='replace')
+    except OSError:
+        tail = ''
+    runs = {}  # start stamp -> did this run skip as dirty
+    for m in re.finditer(r'^lane-tick (\d{8}T\d{6})Z  (.*)$', tail, re.M):
+        runs[m[1]] = runs.get(m[1], False) or (m[2].startswith('skipped: ') and 'is dirty too' in m[2])
+    if not runs:
+        return ('lane tick skipping', "the timed run's results cannot be read (owner Mac Local)")
+    skipped = []
+    for stamp, dirty in reversed(list(runs.items())):
+        if not dirty:
+            break
+        skipped.append(stamp)
+    if len(skipped) < 3:
+        return None
+    s = skipped[-1]
+    return ('lane tick skipping', f'the timed run skipped {len(skipped)} times in a row since {s[:4]}-{s[4:6]}-{s[6:8]}T{s[9:11]}:{s[11:13]}Z: '
+                                  'its tick worktree is dirty too (owner Mac Local)')
+
+
 def blockers(t, mrs, issues):
     """[(key, text)] for each live blocker. Pure over its inputs except file ages (thresholds are the ceilings)."""
     import time
@@ -780,6 +809,8 @@ def blockers(t, mrs, issues):
         a = age_min(f)
         if a is None or a > lim:
             out.append((what, f"{what} ({'missing' if a is None else f'{a:.0f} min'}; owner {who})"))
+    if skips := tick_skips():
+        out.append(skips)
     runner = age_min(HOME / 'SignalGrid-Local-AI/brain-state/gitlab-runner/jobs.log')
     if queued and runner is not None and runner > 100:
         out.append(('runner idle', f'CI runner has finished no job for {runner:.0f} min with {len(queued)} MRs queued (owner Mac Local)'))

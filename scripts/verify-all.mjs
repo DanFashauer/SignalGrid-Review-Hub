@@ -4,7 +4,8 @@
 // signalgrid-mcp now lives IN this repository at native/macos/signalgrid-mcp (owner, 2026-12-09:
 // "everything in one repo"; GitLab #189). It keeps its own MIT LICENSE inside that directory, so it
 // can still be published on its own later with `git subtree split --prefix=native/macos/signalgrid-mcp`.
-// A sibling or /workspace checkout is still accepted. This wrapper just removes the friction of
+// Without SIGNALGRID_MCP_PATH, a sibling or /workspace checkout is still found when the in-tree copy
+// is missing; an explicit path outside this checkout is refused (#425). This wrapper just removes the friction of
 // running them by hand:
 //   1. runs the Review-Hub preflight (the full local gate);
 //   2. locates a signalgrid-mcp checkout (SIGNALGRID_MCP_PATH, the in-tree native/macos/signalgrid-mcp,
@@ -98,8 +99,8 @@
 import { spawnSync } from "node:child_process";
 import { ensureCloudQualificationLease, qualificationStdio } from "./lib/cloud-qualification-lease.mjs";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { nativeBuildExclusion } from "./lib/platform-native-build.mjs";
 import { attestedNativeSteps, readAttestation } from "./lib/native-build-attestation.mjs";
@@ -145,6 +146,36 @@ const preflightNative = nativeBuildExclusion(repoRoot);
 // only read at the emit step, so nothing earlier needs it. And when preflight, breadth or the
 // MCP half is not green, no evidence can be minted, so the VM is not started at all.
 const vmNativeBuild = process.argv.includes("--vm-native-build");
+
+// An EXPLICIT SIGNALGRID_MCP_PATH must lie inside THIS checkout (#425). A copy from another
+// checkout may ignore the SIGNALGRID_CONTRACT_PATH set below and test its own contract, so its
+// green says nothing about this one. Both paths are resolved through symlinks first. A path that
+// cannot be resolved is judged as it is written, and the pyproject.toml check still refuses it.
+// Asked before the lease and the gates: a wrong path fails at once, not after the whole suite.
+const explicitMcp = process.env.SIGNALGRID_MCP_PATH?.trim();
+const realOrWritten = (p) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
+if (explicitMcp) {
+  const fromRoot = relative(realOrWritten(repoRoot), realOrWritten(explicitMcp));
+  if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+    console.error(
+      [
+        "\n=== signalgrid-mcp ===",
+        `SIGNALGRID_MCP_PATH is set to '${explicitMcp}', which is outside this checkout`,
+        `(${repoRoot}). Its contract test may read another checkout's contract, so it cannot`,
+        "verify this one. Nothing was run. Unset SIGNALGRID_MCP_PATH to use the in-tree",
+        "native/macos/signalgrid-mcp, or run verify:all in the checkout that holds that path.",
+      ].join("\n"),
+    );
+    process.exit(1);
+  }
+}
+
 ensureCloudQualificationLease();
 let attestationPath = process.env.SIGNALGRID_NATIVE_BUILD_ATTESTATION || null;
 let vmNativeBuildNote = null;
@@ -183,11 +214,10 @@ const rhOk = run("Review-Hub preflight", process.execPath, [resolve(repoRoot, "s
 const breadthOk = run("Review-Hub breadth lane (deferred families + doctrine docs)", process.execPath, [resolve(repoRoot, "scripts/verify-breadth.mjs")], { cwd: repoRoot, stdio: qualificationStdio() });
 
 // 2) Locate the signalgrid-mcp checkout (repos stay separate). An EXPLICIT
-// SIGNALGRID_MCP_PATH is AUTHORITATIVE: if it's set we use exactly that and fail if
-// it isn't a valid MCP checkout, rather than silently falling through to a sibling
+// SIGNALGRID_MCP_PATH is AUTHORITATIVE: if it's set (and inside this checkout, checked
+// at the top) we use exactly that and fail if it isn't a valid MCP checkout, rather than silently falling through to a sibling
 // clone (which could be the wrong branch and validate nothing the caller selected).
 const isMcpCheckout = (p) => Boolean(p) && existsSync(resolve(p, "pyproject.toml"));
-const explicitMcp = process.env.SIGNALGRID_MCP_PATH?.trim();
 const siblingCandidates = [
   resolve(repoRoot, "native/macos/signalgrid-mcp"),
   resolve(repoRoot, "../signalgrid-mcp"),
@@ -229,7 +259,7 @@ if (!explicitPathError && !mcpPath) {
       "\n=== signalgrid-mcp ===",
       "signalgrid-mcp checkout not found. Looked in:",
       ...siblingCandidates.map((c) => `  - ${c}`),
-      "Set SIGNALGRID_MCP_PATH=/path/to/signalgrid-mcp, or clone it as a sibling:",
+      "Restore the in-tree native/macos/signalgrid-mcp, or clone it as a sibling:",
       "  git clone https://github.com/DanFashauer/signalgrid-mcp.git ../signalgrid-mcp",
       requireMcp ? "(--require-mcp set → treating this as a failure)" : "(continuing with the Review-Hub side only)",
     ].join("\n"),

@@ -46,10 +46,15 @@ source, it reads your managed devices (each device's whole record, including its
 sign-in name, whether the account is enabled) and the users Microsoft has flagged as risky. Those lists cover your
 whole tenant, not only the devices in the pilot.
 
+**What can it not judge yet, with Microsoft as the source?** A device with no user in your device-management system is
+left out and counted. Shared handhelds may have no user, so check this first. And no device gets allow yet, because
+SignalGrid does not read encryption or whether the operating system is still supported.
+
 **What does a decision record hold about a worker?** A reference for the person and one for the device, the workflow,
 the exact time, the answer and the reasons for it, with the evidence behind it. Together these show which device
 someone used, for what and when. A reference is personal data. Extra text your app sends with a request is stored too,
-so send references, never names, email addresses or customer addresses.
+so send references, never names, email addresses or customer addresses. With Microsoft as the source, the reference for
+the person can be the sign-in name if no user ID is available.
 
 **Can a worker's records be deleted?** Not today. A deletion path for persisted records is not yet built.
 
@@ -65,7 +70,7 @@ tenant).
 
 - Not an MDM: it never enrolls, configures, locks or wipes a device.
 - Not a sign-in product: it does not sign users in or run MFA.
-- Not a dispatch or work-order system. Your own apps stay as they are, and safety rules stay in them.
+- Not a dispatch or work-order system. Safety rules stay in your own apps.
 - Not certified. We hold no SOC 2, ISO, HIPAA or other certification.
 - Not in use at any customer. There are no customers yet, in field service or anywhere else.
 
@@ -86,6 +91,8 @@ When a handheld last came back to the depot, could you say how old its "complian
 | Your app asks over the network | `artifacts/api-server/src/routes/v1.ts`, `POST /v1/authorize` |
 | No test yet cuts the link | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "How organizations run it", row "Isolated" |
 | With Microsoft: managed devices, directory users and risky users are read, for the whole tenant | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `listManagedDevices`, `listUsers` and `listRiskyUsers` |
+| A device with no user is left out and counted; encryption and system support are not read, so nothing gets allow | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects`; `lib/signalgrid-core/src/policy.ts`, rule `healthy-allow` |
+| The reference can be the sign-in name | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `subjectId` |
 | Person, device, workflow, time, answer and reasons in the record; saved evidence | `lib/signalgrid-core/src/types.ts`, `Decision` and `DecisionEvidence` |
 | References are personal data; extra text is stored | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), "Per-store inventory" |
 | No deletion path yet | [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What we will never do during the pilot" |

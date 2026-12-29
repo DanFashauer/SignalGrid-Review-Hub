@@ -3,7 +3,10 @@ import { useListLatestSignals, ListLatestSignalsSignalType } from "@workspace/ap
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SignalStatusBadge } from "@/components/StatusBadge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { formatTimeAgo } from "@/lib/format";
+import { filterSignalsByDevice } from "@/lib/signalSearch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const SIGNAL_TYPE_COLORS: Record<string, string> = {
@@ -34,6 +37,7 @@ const TABS = [
 
 export function SignalList() {
   const [activeTab, setActiveTab] = useState<string>("all");
+  const [deviceQuery, setDeviceQuery] = useState("");
 
   const signalType = activeTab === "all" ? undefined : activeTab as ListLatestSignalsSignalType;
 
@@ -42,6 +46,12 @@ export function SignalList() {
     signalType,
   });
 
+  const loadedSignals = signalsData?.signals ?? [];
+  const shownSignals = filterSignalsByDevice(loadedSignals, deviceQuery);
+  const signalCount = deviceQuery.trim()
+    ? `${shownSignals.length} OF ${loadedSignals.length} SIGNALS`
+    : `${loadedSignals.length} SIGNALS`;
+
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-6">
       <div>
@@ -49,7 +59,7 @@ export function SignalList() {
         {/* A failed read is not "0 SIGNALS": the count defaulted to 0 and the body
             rendered an empty table, which is exactly what a quiet, healthy feed looks like. */}
         <p className="text-muted-foreground mt-1 font-mono text-sm">
-          SIGNAL STREAM (FIXTURE) — {signalsData ? `${signalsData.signals.length} SIGNALS` : isError ? "FEED UNAVAILABLE" : "…"}
+          SIGNAL STREAM (FIXTURE) — {signalsData ? signalCount : isError ? "FEED UNAVAILABLE" : "…"}
         </p>
         <p className="text-xs text-amber-400/80 mt-2 max-w-2xl">
           Synthetic fixture data. This catalog view includes candidate signal categories
@@ -60,6 +70,23 @@ export function SignalList() {
               the list the core's SignalCategory type comes from, has no door or area-access
               category. Its badge_binding is custody (is the badge in the reader case), which
               this note already counts as evaluated. IntegrationDetail.tsx says the same. */}
+        </p>
+      </div>
+
+      <div className="space-y-2 max-w-sm">
+        <Label htmlFor="signal-device-search">Search devices</Label>
+        <Input
+          id="signal-device-search"
+          type="search"
+          placeholder="Search by device ID"
+          aria-describedby="signal-device-search-help"
+          value={deviceQuery}
+          onChange={(e) => setDeviceQuery(e.target.value)}
+          className="font-mono text-sm bg-card border-border"
+        />
+        {/* "Up to 100" is the `limit` of the useListLatestSignals call above. */}
+        <p id="signal-device-search-help" className="text-xs text-muted-foreground">
+          Searches the loaded signals (up to 100).
         </p>
       </div>
 
@@ -101,8 +128,12 @@ export function SignalList() {
               <TableRow>
                 <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">No signals found.</TableCell>
               </TableRow>
+            ) : loadedSignals.length > 0 && shownSignals.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">No signals match this device search.</TableCell>
+              </TableRow>
             ) : (
-              (signalsData?.signals ?? []).map((signal) => {
+              shownSignals.map((signal) => {
                 const typeColor = signalTypeColorClass(signal.signalType);
                 return (
                   <TableRow key={signal.id} className="border-border hover:bg-muted/30">

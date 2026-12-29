@@ -34,7 +34,8 @@ export class ErrorBoundary extends Component<Props, State> {
           <h1 className="text-lg font-semibold mb-2">This view couldn&apos;t load</h1>
           <p className="text-sm text-muted-foreground mb-6 max-w-xs">
             The app hit an unexpected error while showing this screen. Tap Reload to
-            try again; if you are offline, reconnect first.
+            restart on the Support tab, then reopen the screen you wanted; if you are
+            offline, reconnect first.
           </p>
           <button
             onClick={() => window.location.reload()}

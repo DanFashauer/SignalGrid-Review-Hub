@@ -106,6 +106,12 @@ export function DecisionList() {
                   {String(error instanceof Error ? error.message : error)}
                 </TableCell>
               </TableRow>
+            ) : !decisions ? (
+              <TableRow>
+                <TableCell colSpan={7} className="h-32 text-center text-muted-foreground font-mono text-sm">
+                  Decision log not read. This browser may be offline.
+                </TableCell>
+              </TableRow>
             ) : filtered.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">

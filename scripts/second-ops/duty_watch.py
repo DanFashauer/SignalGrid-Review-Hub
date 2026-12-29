@@ -778,6 +778,8 @@ def _worked(records, stamps):
     for p in owners:
         raw = p.read_bytes()
         o = json.loads(raw)
+        if at(o['shellStart']) > at(o['openedAt']):  # before the break: a wrong time must not end the search silently
+            raise ValueError(f'run record {p.name} runs backwards in time')
         first, last = cut(o['shellStart']), cut(o['openedAt'])
         if not stamps or last < min(stamps):
             break
@@ -785,7 +787,7 @@ def _worked(records, stamps):
         if not end.exists():  # still running, or killed and not yet recorded
             continue
         r, token = json.loads(end.read_text()), p.name[len('tick-'):-len('.opened.json')]
-        if not at(o['shellStart']) <= at(o['openedAt']) <= at(r['closedAt']):
+        if at(o['openedAt']) > at(r['closedAt']):
             raise ValueError(f'run record {token} runs backwards in time')
         status = r['exitTrapStatus']
         if (r['token'] != token or o['token'] != token or r['shellPid'] != o['shellPid']

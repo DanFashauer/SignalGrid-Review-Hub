@@ -157,6 +157,11 @@ with tempfile.TemporaryDirectory() as d:
     (d / 'tick-4.terminal.json').write_text(json.dumps({**r, 'openedSha256': hashlib.sha256(opened.encode()).hexdigest()}))
     os.utime(p, (4, 4))
     assert 'cannot be read' in dw.tick_skips(log, d)[1]
+    # opened long before the runs in the log, so the search would end there
+    tick(*three, 'ok')
+    p.write_text(p.read_text().replace('2026-12-29T11:04:00.900Z', '2026-12-28T11:04:00.900Z'))
+    os.utime(p, (4, 4))
+    assert 'cannot be read' in (dw.tick_skips(log, d) or ('', ''))[1]
     tick(*three, 'ok')
     record(4, None, state='ABANDONED')
     assert '3 times' in dw.tick_skips(log, d)[1]

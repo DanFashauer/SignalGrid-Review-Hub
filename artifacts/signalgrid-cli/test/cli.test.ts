@@ -90,6 +90,51 @@ test("unbuilt write operations refuse and send nothing", async () => {
   }
 });
 
+// `decide` reports a verdict only when the answer names the person it was asked about.
+async function decideAnswered(subject: Record<string, unknown>) {
+  const real = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
+    const path = new URL(String(input)).pathname;
+    requests.push(`${init?.method} ${path}`);
+    const ids = { tenantId: "tenant_t", outcome: "allow", evidenceSnapshotId: "evid_1" };
+    if (path === "/api/v1/context") return Response.json({ tenant: { id: "tenant_t" } });
+    if (path === "/api/v1/decisions/evaluate") return Response.json({ decision: { decisionId: "dec_1", ...ids, ...subject } });
+    if (path === "/api/v1/decisions/dec_1/evidence") {
+      return Response.json({ verified: true, evidence: { id: "evid_1", decisionId: "dec_1", tenantId: "tenant_t", signalsUsed: [] } });
+    }
+    if (path === "/api/v1/decisions/dec_1") return Response.json({ decision: { id: "dec_1", ...ids } });
+    return Response.json({}, { status: 404 });
+  }) as typeof fetch;
+  try {
+    const env = { SIGNALGRID_BASE_URL: "http://127.0.0.1:8080/api", SIGNALGRID_TENANT: "tenant_t", SIGNALGRID_TOKEN: "x" };
+    const r = await main(["decide", "--identity", "nurse_1", "--device", "ipad_7", "--workflow", "med_pass", "--allow-write", "--json"], env);
+    return { exit: r.exit, json: JSON.parse(r.stdout), text: r.stdout + r.stderr, requests };
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+test("decide: an answer about the requested subject is reported", async () => {
+  const r = await decideAnswered({ subjectId: "nurse_1" });
+  assert.equal(r.exit, EXIT.ok, r.text);
+  assert.equal(r.json.decision.outcome, "allow");
+});
+
+test("decide: an answer about another subject, or one that names none, is refused", async () => {
+  for (const subject of [{ subjectId: "nurse_other" }, {}, { subjectId: null }, { subjectId: "" }, { subjectId: "NURSE_1" }, { subjectId: ["nurse_1"] }]) {
+    const r = await decideAnswered(subject);
+    assert.equal(r.exit, EXIT.refused, JSON.stringify(subject));
+    assert.equal(r.json.ok, false);
+    assert.equal(r.json.error.code, "subject_mismatch");
+    // The decision exists on the server, so the refusal names it; the other person is not named.
+    assert.equal(r.json.error.decisionId, "dec_1");
+    assert.equal(r.json.decision, undefined);
+    assert.doesNotMatch(r.text, /nurse_other/);
+    assert.deepEqual(r.requests, ["GET /api/v1/context", "POST /api/v1/decisions/evaluate"]);
+  }
+});
+
 test("one leading -- separator is dropped", async () => {
   const r = await main(["--", "--help"], {});
   assert.equal(r.exit, EXIT.ok);

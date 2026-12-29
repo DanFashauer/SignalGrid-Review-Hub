@@ -633,6 +633,7 @@ async function run() {
   check("evaluate compliant → 200", allow.status === 200);
   check("evaluate response is enveloped", typeof allow.json?.requestId !== "undefined" && typeof allow.json?.timestamp === "string");
   check("evaluate returns decision under `decision`", allow.json?.decision?.decisionId !== undefined);
+  check("evaluate names the subject that was asked for (`decision.subjectId`)", allow.json?.decision?.subjectId === "nurse.compliant");
   check("compliant outcome is allow", allow.json?.decision?.outcome === "allow");
   const allowId = allow.json?.decision?.decisionId;
 

@@ -11,6 +11,10 @@ interface State {
  * App-wide error boundary. A render error (e.g. an unexpected API response
  * shape) shows a calm, on-brand message instead of a blank white screen, so the
  * mobile surface degrades gracefully rather than crashing on a shared device.
+ *
+ * The text names the Support tab because `App.tsx` keeps the open tab only in
+ * `useState("access")`, and "access" is the tab labelled "Support". A reload
+ * resets that state. If the starting tab changes, change the text too.
  */
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null };

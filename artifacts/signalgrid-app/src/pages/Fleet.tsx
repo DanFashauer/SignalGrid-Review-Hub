@@ -12,15 +12,18 @@ import {
   indexBundleByTenant,
   indexSiteById,
   indexSyncByNode,
-  nodeNeedsAttention,
+  NODE_VIEWS,
   nodesForTenant,
+  nodesInView,
   pct,
   statusStyle,
   syncState,
   verticalLabel,
+  type NodeView,
 } from "@/lib/fleetView";
 
 export function Fleet() {
+  const [nodeView, setNodeView] = React.useState<NodeView>("all");
   const health = useQuery({ queryKey: ["cp-health"], queryFn: () => controlPlane.health() });
   const tenants = useQuery({ queryKey: ["cp-tenants"], queryFn: () => controlPlane.tenants() });
   const nodes = useQuery({ queryKey: ["cp-nodes"], queryFn: () => controlPlane.edgeNodes() });
@@ -137,15 +140,32 @@ export function Fleet() {
         </CardContent>
       </Card>
 
-      {/* Tenants → the edge nodes that need attention, with sync status */}
+      {/* Tenants → edge nodes with sync status */}
       <Card className="border-border">
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Edge nodes needing attention</CardTitle>
+        <CardHeader className="pb-2 flex-row flex-wrap items-center justify-between gap-2 space-y-0">
+          <CardTitle className="text-sm font-mono uppercase tracking-wider text-muted-foreground">Tenants &amp; edge nodes</CardTitle>
+          <div role="group" aria-label="Edge nodes to show" className="flex gap-1.5">
+            {NODE_VIEWS.map((v) => (
+              <button
+                key={v.value}
+                type="button"
+                onClick={() => setNodeView(v.value)}
+                aria-pressed={nodeView === v.value}
+                className={`px-3 py-1 text-[11px] font-mono rounded border transition-colors ${
+                  nodeView === v.value
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "border-border text-muted-foreground hover:text-foreground hover:border-primary/50"
+                }`}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
         </CardHeader>
         <CardContent className="space-y-5">
           {(tenants.data ?? []).map((t: Tenant) => {
             const tNodes = nodesForTenant(nodeList, siteById, t.id);
-            const shownNodes = tNodes.filter((n) => nodeNeedsAttention(n, syncByNode.get(n.id)));
+            const shownNodes = nodesInView(tNodes, syncByNode, nodeView);
             const bundle = bundleByTenant.get(t.id);
             return (
               <div key={t.id}>

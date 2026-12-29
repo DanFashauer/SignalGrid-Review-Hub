@@ -18,8 +18,7 @@ import { LiveRegion } from "@/components/LiveRegion";
  */
 export function Audit() {
   const { data, isLoading, error } = useQuery({ queryKey: ["v1-audit"], queryFn: getAuditV1, refetchInterval: 30_000 });
-  // The type narrows the table only. The banner and the spoken message read `data`,
-  // so they stay about the whole ledger whatever is chosen.
+  // Narrows the table only: the banner and the spoken message read `data`, the whole ledger.
   const [type, setType] = useState(ALL_EVENT_TYPES);
   const shown = filterAuditEvents(data?.events, type);
   const types = auditEventTypes(data?.events);

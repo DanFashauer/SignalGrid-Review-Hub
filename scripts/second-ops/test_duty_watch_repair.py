@@ -102,7 +102,8 @@ with tempfile.TemporaryDirectory() as d:
                'offline': (['skipped: origin unreachable (offline?)'], 0), 'planning': (['2 pending sim request(s)'], 0),
                'deferred': (['deferred: host busy; sim requests and objective evaluation not run'], 0),
                'push': ([verdict, 'failed: the mac/tick-x commit/push chain broke'], 0),
-               'broken': (['objective-loop: REFUSED: x'], 0), 'child': (['  ' + verdict], 0)}
+               'broken': (['objective-loop: REFUSED: x'], 0), 'child': (['  ' + verdict], 0),
+               'verdict-broken': ([verdict.replace('escalate', 'broken')], 0)}
     def record(n, status, **over):
         opened = json.dumps({'token': str(n), 'shellPid': n, 'shellStart': f'2026-12-29T11:{n:02}:00.000Z',
                              'openedAt': f'2026-12-29T11:{n:02}:00.900Z'})
@@ -129,7 +130,11 @@ with tempfile.TemporaryDirectory() as d:
     assert '3 times' in tick('dirty', 'dirty', 'dirty')[1]
     assert tick('ok', 'dirty', 'dirty') is None
     assert tick('dirty', 'dirty', 'dirty', 'ok') is None
-    for kind in ('offline', 'planning', 'deferred', 'push', 'failed', 'open', 'broken', 'child'):  # none of these worked
+    for word in ('goal_met', 'replan'):
+        runs_as['ok'] = ([verdict.replace('escalate', word)], 0)
+        assert tick(*three, 'ok') is None, word
+    runs_as['ok'] = ([verdict], 0)
+    for kind in ('offline', 'planning', 'deferred', 'push', 'failed', 'open', 'broken', 'child', 'verdict-broken'):  # none of these worked
         assert '3 times' in (tick(*three, kind) or ('', ''))[1], kind
     assert tick('dirty', 'dirty', 'ok', 'dirty') is None
     assert 'cannot be read' in dw.tick_skips(d / 'missing', d)[1]
@@ -138,10 +143,20 @@ with tempfile.TemporaryDirectory() as d:
     record(2, 1, closedAt='2026-12-29T11:03:00.100Z')
     assert '3 times' in dw.tick_skips(log, d)[1]
     # a record that does not prove its own run never clears
-    for over in ({'closedAt': 'soon'}, {'token': 'x'}, {'state': 'OPEN'}, {'openedSha256': '0' * 64}, {'exitTrapStatus': False}):
+    for over in ({'closedAt': 'soon'}, {'token': 'x'}, {'state': 'OPEN'}, {'openedSha256': '0' * 64}, {'exitTrapStatus': False},
+                 {'closedAt': '2026-12-29T11:04:00.100Z'}):  # closed before it opened
         tick(*three, 'ok')
         record(4, 0, **over)
         assert 'cannot be read' in dw.tick_skips(log, d)[1], over
+    # opened before its shell started
+    tick(*three, 'ok')
+    p = d / 'tick-4.opened.json'
+    opened = p.read_text().replace('11:04:00.000Z', '11:04:01.000Z')
+    p.write_text(opened)
+    r = json.loads((d / 'tick-4.terminal.json').read_text())
+    (d / 'tick-4.terminal.json').write_text(json.dumps({**r, 'openedSha256': hashlib.sha256(opened.encode()).hexdigest()}))
+    os.utime(p, (4, 4))
+    assert 'cannot be read' in dw.tick_skips(log, d)[1]
     tick(*three, 'ok')
     record(4, None, state='ABANDONED')
     assert '3 times' in dw.tick_skips(log, d)[1]

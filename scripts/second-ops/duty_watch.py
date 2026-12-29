@@ -769,7 +769,8 @@ def _worked(records, stamps):
     """Newest of `stamps` (the runs that logged a verdict and no skip/fail/defer) whose own record closed with exit 0, else ''.
     A record is bound to its run by identity: the log stamp lies between its shell start and its opening. Raises when a
     record it has to read is broken or does not match its owner file."""
-    cut = lambda t: datetime.datetime.strptime(t, '%Y-%m-%dT%H:%M:%S.%f%z').strftime('%Y%m%dT%H%M%SZ')
+    at = lambda t: datetime.datetime.strptime(t, '%Y-%m-%dT%H:%M:%S.%f%z')
+    cut = lambda t: at(t).strftime('%Y%m%dT%H%M%SZ')
     newest = lambda p: p.stat().st_mtime
     owners = sorted(records.glob('tick-*.opened.json'), key=newest, reverse=True)
     if not owners:
@@ -784,7 +785,8 @@ def _worked(records, stamps):
         if not end.exists():  # still running, or killed and not yet recorded
             continue
         r, token = json.loads(end.read_text()), p.name[len('tick-'):-len('.opened.json')]
-        cut(r['closedAt'])
+        if not at(o['shellStart']) <= at(o['openedAt']) <= at(r['closedAt']):
+            raise ValueError(f'run record {token} runs backwards in time')
         status = r['exitTrapStatus']
         if (r['token'] != token or o['token'] != token or r['shellPid'] != o['shellPid']
                 or r['openedSha256'] != hashlib.sha256(raw).hexdigest()
@@ -808,7 +810,7 @@ def tick_skips(log=TICK_LOG, records=TICK_RECORDS):
         if not lines:
             raise ValueError('no run lines')
         dirty = [s for s, t in lines if t.startswith('skipped: ') and 'is dirty too' in t]
-        verdict = {s for s, t in lines if re.match(r'objective-loop: .* criteria met;', t)}
+        verdict = {s for s, t in lines if re.match(r'objective-loop: (?:goal_met|replan|escalate) .* criteria met;', t)}
         other = {s for s, t in lines if t.startswith(('skipped:', 'failed:', 'deferred:'))}
         worked = _worked(records, verdict - other)
     except (OSError, ValueError, KeyError, TypeError):

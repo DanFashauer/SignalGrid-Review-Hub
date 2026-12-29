@@ -56,7 +56,7 @@ export function ConnectorSetup() {
           <Gate
             ok={liveTier}
             label="Deployment tier is beta or prod"
-            detail={a ? `SIGNALGRID_TIER=${a.tier}${liveTier ? "" : " — this tier never makes live vendor calls"}` : "…"}
+            detail={a ? `SIGNALGRID_TIER=${a.tier}${liveTier ? "" : " — this tier never makes live vendor calls"}` : ctx.isError ? "not read: the server did not answer" : "…"}
           />
           <Gate
             ok={liveSignals}
@@ -66,7 +66,7 @@ export function ConnectorSetup() {
                 ? liveSignals
                   ? "SIGNALGRID_LIVE_INTEGRATIONS=true with a read-only token configured"
                   : "SIGNALGRID_LIVE_INTEGRATIONS + GRAPH_ACCESS_TOKEN (read-only scopes) — set both on the server"
-                : "…"
+                : ctx.isError ? "not read: the server did not answer" : "…"
             }
           />
           <div className="pt-2 border-t border-border">

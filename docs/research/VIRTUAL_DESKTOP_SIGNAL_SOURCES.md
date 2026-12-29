@@ -4,8 +4,10 @@
 > about a virtual desktop. Compiled 2026-12-29 from the vendors' own pages, read that day. Every
 > field below was found in the text of the page linked beside it. "Not found" means: not on the pages
 > named here. It does not mean that the vendor has no such field. Nothing was measured on a live
-> system. SignalGrid has no reader for any of these fields today, and nothing here is a shipped
-> feature. Every route below is a read. None proposes to start, stop, reset or assign a machine.
+> system. A search of the code found no reader for the fields of the four products themselves; the
+> search and one neighbour, the Intune reader, are under
+> [what the repository has today](#what-the-repository-has-today). Nothing here is a shipped feature.
+> Every route below is a read. None proposes to start, stop, reset or assign a machine.
 
 ## The question
 
@@ -41,7 +43,7 @@ while the 2603 object says "Static".
 | 2 Assignment | `AllocationType`: `Random`, `Static`. `IsAssigned`, `AssignedUserSID` can be used as filters. | [Get-BrokerMachineV2](https://developer-docs.citrix.com/us/en/citrix-virtual-apps-desktops-sdk/2603/about_broker_accesspolicy/get-brokermachinev2.html) | R1 | Nothing for this question. |
 | 3 Base image | `ImageOutOfDate`; the filter text limits it to machines provisioned with MCS | [Get-BrokerMachineV2](https://developer-docs.citrix.com/us/en/citrix-virtual-apps-desktops-sdk/2603/about_broker_accesspolicy/get-brokermachinev2.html) | R1 | No field says that an image is approved. |
 | 3 Base image | `AssignedImage` and `BootedImage` (the image the machine is started with now); `AssignedPvsVDisk`, `BootedPvsVDisk`, `PvsVDiskOutOfDate` for PVS | [Get-ProvVM](https://developer-docs.citrix.com/us/en/citrix-virtual-apps-desktops-sdk/2603/about_provmachinecreationsnapin/get-provvm.html) | R1 | Identifiers only. The list of approved images has to come from the customer. |
-| 4 Session | `Origin`: `Launch`, `Reconnect`, `Audit`, with `SessionKey`, one entry per brokered connection attempt | [Get-BrokerConnectionLog](https://developer-docs.citrix.com/us/en/citrix-virtual-apps-desktops-sdk/2603/about_broker_accesspolicy/get-brokerconnectionlog.html) | R1 | The page says that some sessions have no entry, for example console sessions. No entry means unknown, not fresh. |
+| 4 Session | `Origin`: `Launch`, `Reconnect`, `Audit`, with `SessionKey`, one entry per brokered connection attempt | [Get-BrokerConnectionLog](https://developer-docs.citrix.com/us/en/citrix-virtual-apps-desktops-sdk/2603/about_broker_accesspolicy/get-brokerconnectionlog.html) | R1 | The page says that some sessions have no entry, for example console sessions, and that entries are removed after 48 hours by default. No entry means unknown, not fresh. |
 | 4 Session | `IsReconnect` on `Connection`: "a reconnection to an existing session" | [Monitor data model](https://developer-docs.citrix.com/us/en/monitor-service-odata-api/monitor-model.html) | R2 | How soon a new connection appears here was not found. |
 | 5 Reset | `CleanOnBoot` (setting): machines "will be reset to a clean state on each start" | [Get-ProvScheme](https://developer-docs.citrix.com/us/en/citrix-virtual-apps-desktops-sdk/2603/about_provmachinecreationsnapin/get-provscheme.html) | R1 | A setting, not an event. |
 | 5 Reset | `LastBootTime`: "the last start of the VM" | [Get-ProvVM](https://developer-docs.citrix.com/us/en/citrix-virtual-apps-desktops-sdk/2603/about_provmachinecreationsnapin/get-provvm.html) | R1 | Together with `CleanOnBoot` and the end of the previous session, a later start points to a reset. That is a conclusion. No field was found that states it. |
@@ -74,14 +76,15 @@ and "file" to the [description file](https://developer.omnissa.com/horizon-apis/
 | 2 Assignment | `desktop_pool_user_assignment`: `DEDICATED`, `FLOATING`; `user_ids` (`MachineInfoV12`) | [API](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/), [file](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/rest-api-swagger-docs.json) | `MACHINE_VIEW` | Nothing for this question. |
 | 3 Base image | `base_vm_path`, `base_snapshot_path`, `image_display_name`, and the same names with `pending_` in front (`ManagedMachineDataV7`) | [API](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/), [file](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/rest-api-swagger-docs.json) | `MACHINE_VIEW` | A pending image shows that a change is waiting. No pending image does not show that the image is current. No field says that it is approved. |
 | 4 Session | `disconnected_time`: when the session was last disconnected; unset if it never was (`SessionInfoV9`). A connected session that has this time was disconnected before. | [API](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/), [file](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/rest-api-swagger-docs.json) | `MACHINE_VIEW` | It is also unset when the machine has an error, so unset alone does not prove a fresh session. No field was found that is named for a reconnect. |
-| 5 Reset | `delete_or_refresh_machine_after_logoff`: `DELETE`, `REFRESH`, `NEVER` (floating). `refresh_os_disk_after_logoff`: `ALWAYS`, `AT_SIZE`, `EVERY`, `NEVER` (dedicated). (`DesktopPoolSessionSettingsV4`) | [API](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/), [file](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/rest-api-swagger-docs.json) | `POOL_VIEW` and `FEDERATED_LDAP_VIEW` | Settings only. No time of the last refresh was found. `used_vm_policy` can be `ALLOW_WITHOUT_REFRESH`: after an unclean logoff the machine is then handed on without a refresh. |
+| 5 Reset | `delete_or_refresh_machine_after_logoff`: `DELETE`, `REFRESH`, `NEVER` (floating). `refresh_os_disk_after_logoff`: `ALWAYS`, `AT_SIZE`, `EVERY`, `NEVER` (dedicated). (`DesktopPoolSessionSettingsV4`) | [API](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/), [file](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/rest-api-swagger-docs.json) | `POOL_VIEW` and `FEDERATED_LDAP_VIEW` | Settings only. No time of the last refresh was found. `create_time` (`ManagedMachineDataV7`) says when the machine was made: with `DELETE` a new machine points to a reset, but no field states it. `used_vm_policy` can be `ALLOW_WITHOUT_REFRESH`: after an unclean logoff the machine is then handed on without a refresh. |
 | 6 Host health | `state`: `AVAILABLE`, `CONNECTED`, `AGENT_UNREACHABLE`, `ERROR`, `UNKNOWN` and more (`MachineInfoV12`) | [API](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/), [file](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/rest-api-swagger-docs.json) | `MACHINE_VIEW` | One field mixes use and health. No patch state found. |
 | 7 Device in front | `client_data`: `name`, `address`, `type`, `version` (`ClientData`) | [API](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/), [file](https://developer.omnissa.com/horizon-apis/horizon-server/versions/2612/rest-api-swagger-docs.json) | `MACHINE_VIEW` | Each of these "need not be set". A host name is no device identity, and no device identifier was found. |
 
 **Rights.** Each privilege name comes from the description of the request that returns the object.
 The built-in role "Inventory Administrators (Read only)" can view inventory objects and change none
 ([predefined roles](https://docs.omnissa.com/Horizon-Administration-Vmulti/PredefinedAdministratorRoles/)).
-Whether it holds every privilege named here was not found. A custom role with only these is the
+The descriptions also name `GLOBAL_CONFIG_VIEW` for unmanaged machines and `FEDERATED_SESSIONS_VIEW`
+for sessions of global entitlements. Whether the role holds every privilege named here was not found. A custom role with only these is the
 narrower choice to test.
 
 **Watch for.** `state` can be `UNASSIGNED_USER_CONNECTED`: someone other than the assigned person is
@@ -178,9 +181,27 @@ must treat `shared` and every value it does not know as unknown.
 5. **Persistence and assignment are two questions.** At Horizon and Azure Virtual Desktop the
    assignment does not show whether the desktop is kept, so neither may be derived from the other.
 
-The repository already has a place for the answer to question 4: `SessionOrigin` (`fresh`,
-`reconnected`, `unknown`) in `lib/integrations/src/integrations/session-readiness/types.ts`. A new
-signal should feed that value, not add a second one.
+## What the repository has today
+
+**No reader for the products' own fields.** On 2026-12-29 this search for their commands, tables and
+field names printed nothing (exit 1):
+
+```bash
+git grep -n -i -E "PersistUserChanges|AllocationType|BrokerMachine|BrokerSession|BrokerConnectionLog|ProvVM|ProvScheme|desktop_pool_|base_snapshot_path|client_data|refresh_os_disk|hostPoolType|DesktopVirtualization|WVDConnections|sessionHostHealth|cloudPc|virtualEndpoint|provisioningType" -- lib artifacts native
+```
+
+It shows that these names are not in the code. It cannot show that no other name is used.
+
+**One neighbour: Intune devices.** The Graph connector lists `/deviceManagement/managedDevices` and
+reads `complianceState` (`listManagedDevices` and `normalizeCompliance` in
+`lib/integrations/src/integrations/graph/posture-connector.ts`), and
+`lib/integrations/src/integrations/uem/intune.ts` reads `osVersion`. Those are the two Intune fields of
+question 6 for Windows 365. The search above found no name that would tell such a record apart as a
+Cloud PC.
+
+**A place for question 4.** `SessionOrigin` (`fresh`, `reconnected`, `unknown`) in
+`lib/integrations/src/integrations/session-readiness/types.ts`. A new signal should feed that value,
+not add a second one.
 
 ## What a live system would have to settle
 

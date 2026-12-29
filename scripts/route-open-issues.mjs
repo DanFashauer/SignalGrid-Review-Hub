@@ -9,7 +9,8 @@
 // kindForPaths), then resolveRoute gives its role, skills and validators. An issue whose paths match no
 // rule, or that declares none, is REPORTED as unrouted, never given a default route. It is a report, not a
 // preflight gate: it needs the network. Exit 1 on a read failure, or when an issue matches no route (`gap`);
-// an owner-gated or pending issue has a known destination and does not fail the report.
+// a pending issue has a known destination and does not fail the report. Neither does an owner-gated one,
+// unless it also declares a path that is not owner-gated and matches no route.
 import { classifyDiff } from "./check-owner-gated-surfaces.mjs";
 import { fetchTransport, GITLAB, readGitLabToken } from "./lib/forge.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
@@ -84,7 +85,9 @@ export function routeIssue(table, issue, laneStatus = {}, today = null) {
   }
   const hit = matched.find((m) => m.category !== "SAFETY_MACHINERY") ?? matched[0];
   const why = `owner-gated: ${hit.file} (${hit.category}, ${hit.rule})`;
-  return { ...row, routed: false, lane: undefined, label: hit.category === "SAFETY_MACHINERY" ? "hands" : "needs-owner", reasons: [...r.reasons, why] };
+  // The owner gate is the destination for its own paths only: any other unmatched path is still a gap.
+  const gap = r.unmatched?.length ? r.unmatched.some((p) => !matched.some((m) => m.file === p)) : r.gap;
+  return { ...row, gap, routed: false, lane: undefined, label: hit.category === "SAFETY_MACHINERY" ? "hands" : "needs-owner", reasons: [...r.reasons, why] };
 }
 
 // Lane availability the sessions keep current (#184): { "<lane>": { "available": false, "until": "...", "reason": "..." } }.
@@ -193,7 +196,7 @@ async function selfTest() {
   const limit = await issuesForLabel(LABELS[0], "fixture", endless).then(() => "", (e) => e.message);
   cases.push(["a list longer than 20 pages is refused, not cut short", pagesRead === 20 && limit.includes("exceeded 20 pages")]);
   // The exit code, through main itself: each fixture is [issues on page 1, issues on page 2].
-  const at = (path) => ({ description: path ? body(`- \`${path}\``) : "no paths" });
+  const at = (...paths) => ({ description: paths.length ? body(paths.map((p) => `- \`${p}\``).join("\n")) : "no paths" });
   const exitFor = (...pages) => main({
     token: "fixture", laneStatus: {}, log: () => {},
     transport: async ({ url }) => {
@@ -207,8 +210,10 @@ async function selfTest() {
   cases.push(
     ["a fully routed report exits 0", await exitFor([routed]) === 0],
     ["an owner-gated issue has a destination and exits 0", await exitFor([at("scripts/a.mjs")]) === 0],
+    ["an owner-gated path with no path rule exits 0", await exitFor([at("pnpm-lock.yaml")]) === 0],
+    ["an owner-gated path beside an unmatched one still exits 1", await exitFor([at("pnpm-lock.yaml", "native/android/x.kt")]) === 1],
     ["an unmatched path exits 1", await exitFor([routed, at("native/android/x.kt")]) === 1],
-    ["an issue with no declared paths exits 1", await exitFor([at(null)]) === 1],
+    ["an issue with no declared paths exits 1", await exitFor([at()]) === 1],
     ["an unmatched issue on page 2 exits 1", await exitFor([routed], [at("native/android/x.kt")]) === 1],
   );
   for (const [name, ok] of cases) console.log(`${ok ? "ok  " : "FAIL"} ${name}`);

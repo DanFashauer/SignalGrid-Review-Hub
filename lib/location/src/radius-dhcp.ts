@@ -234,7 +234,7 @@ export async function ingestDHCP(
   const networkLocation = parseDHCPToLocation(dhcp);
   
   // Only track presence for new leases
-  if (dhcp.eventType === 'expire') {
+  if (dhcp.eventType !== 'lease') {
     return null;
   }
   

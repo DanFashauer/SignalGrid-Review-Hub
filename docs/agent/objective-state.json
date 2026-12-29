@@ -33,9 +33,9 @@
       "state": "met",
       "measured": {
         "problems": 0,
-        "open": 38,
+        "open": 37,
         "partial": 5,
-        "closed": 153
+        "closed": 154
       },
       "source": "auditBacklogOwnership(docs/COMPANY_BUILD_PLAN.md, org-roster ids)"
     },
@@ -214,12 +214,6 @@
       "reason": "stamp 2026-11-15 is older than 14 days"
     },
     {
-      "rowId": "91",
-      "title": "`activatePolicyVersion` does not require the version's own tests to pass.",
-      "measuredAt": "2026-11-15",
-      "reason": "owner marker 2026-11-15 is older than 14 days - re-check the blocker"
-    },
-    {
       "rowId": "101",
       "title": "iOS: `AppWorkflows.swift` is missing the scoped step-up release the TS planner has, so one gesture releases every held action.",
       "measuredAt": "2026-11-15",
@@ -321,7 +315,7 @@
     {
       "id": "plan-rows-unmeasured",
       "clears": "cloud",
-      "asks": "43 open row(s) in docs/COMPANY_BUILD_PLAN.md carry no `re-measured YYYY-MM-DD` stamp within 14 days and were ranked from nothing — a row nobody measured against the tree is an unknown input: 17, 17b, 17c, 18, 22, 24, 26, 29, 30, 33, 35, 36, 38, 40, 43, 48, 49, 50, 61, 73, 76a, 77, 78, 80, 81, 84, 91, 101, 102, 109, 131, 149, 152, 154, 161, 162, 165, 166, 168, 182, 180, 176, 170. Measure each against the tree; close it, or restamp it with what was measured (a row whose AWAITING OWNER / BLOCKED ON LAB marker is expired or future-dated needs the blocker re-checked and the marker re-dated or removed — restamping alone does not rank it)",
+      "asks": "42 open row(s) in docs/COMPANY_BUILD_PLAN.md carry no `re-measured YYYY-MM-DD` stamp within 14 days and were ranked from nothing — a row nobody measured against the tree is an unknown input: 17, 17b, 17c, 18, 22, 24, 26, 29, 30, 33, 35, 36, 38, 40, 43, 48, 49, 50, 61, 73, 76a, 77, 78, 80, 81, 84, 101, 102, 109, 131, 149, 152, 154, 161, 162, 165, 166, 168, 182, 180, 176, 170. Measure each against the tree; close it, or restamp it with what was measured (a row whose AWAITING OWNER / BLOCKED ON LAB marker is expired or future-dated needs the blocker re-checked and the marker re-dated or removed — restamping alone does not rank it)",
       "since": "2026-11-17T00:21:41.137Z"
     },
     {
@@ -336,7 +330,7 @@
       "criterionId": "evidence-fresh",
       "op": "evidence",
       "clears": "artifacts/live-evidence/mac-run.json",
-      "id": "objective-loop-evidence-fresh-2026-12-27",
+      "id": "objective-loop-evidence-fresh-2026-12-29",
       "queuedAs": "origin/mac/tick-20261226T182913Z (objective-loop-evidence-fresh-2026-12-26.json)"
     }
   ],
@@ -345,14 +339,14 @@
     "pendingSimRequests": [],
     "badRequestFiles": [],
     "needsExecutorCount": 0,
-    "unmeasuredCount": 43,
+    "unmeasuredCount": 42,
     "awaitingCount": 0,
-    "openRows": 38,
+    "openRows": 37,
     "partialRows": 5
   },
   "staleAfterHours": 3,
-  "derivedAt": "2026-12-27T00:02:11.481Z",
-  "derivedAtCommit": "351a66be71a6950320f6ea4f80fcbcd14892f1a2",
+  "derivedAt": "2026-12-29T00:02:08.402Z",
+  "derivedAtCommit": "ec61d8a43596c1986b8360555b5ceb291b8894d0",
   "workingTreeCleanAtEntry": true,
-  "decisionAddress": "cc3006a5370a7391740ea36cd266beb34027d2c927fb826c17804bba8aad622a"
+  "decisionAddress": "284a404ff52220f77a837d7bae2784d8c80e8c2b215c9a31d8514969b7563e72"
 }

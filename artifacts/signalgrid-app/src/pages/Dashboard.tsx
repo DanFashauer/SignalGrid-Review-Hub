@@ -52,7 +52,7 @@ export function Dashboard() {
   // mode resolution off /v1/context and the real connector records off
   // /v1/connectors. Never a hopeful status.
   const { data: ctx, error: ctxError } = useQuery({ queryKey: ["v1-context"], queryFn: getContextV1 });
-  const { data: v1Connectors } = useQuery({ queryKey: ["v1-connectors"], queryFn: listConnectorsV1 });
+  const { data: v1Connectors, error: connectorsError } = useQuery({ queryKey: ["v1-connectors"], queryFn: listConnectorsV1 });
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8">
@@ -164,6 +164,7 @@ export function Dashboard() {
             assurance={ctx?.assurance}
             error={ctxError}
             lastSync={v1Connectors?.find((c) => c.kind === "microsoft-entra-intune")?.lastSyncAt ?? null}
+            connectorsUnread={!v1Connectors && !!connectorsError}
           />
 
           <Card className="border-border">
@@ -382,10 +383,11 @@ const LAUNCH_FAMILIES = [
   { id: "local-authority", reads: "offline local-authority grant state" },
 ];
 
-function ConnectorHealthCard({ assurance, error, lastSync }: {
+function ConnectorHealthCard({ assurance, error, lastSync, connectorsUnread }: {
   assurance?: { tier: string; signalSource: "live" | "fixtures" };
   error: unknown;
   lastSync: string | null;
+  connectorsUnread: boolean;
 }) {
   const live = assurance?.signalSource === "live";
   return (
@@ -416,7 +418,7 @@ function ConnectorHealthCard({ assurance, error, lastSync }: {
                   ? "live read-only vendor reads — the connector refuses any non-GET by construction"
                   : `SIGNALGRID_TIER=${assurance.tier} — fixture-backed, working connectors; nothing leaves this process`
                 : "resolving mode from /v1/context…"}
-              {lastSync ? ` · last sync ${formatTimeAgo(lastSync)}` : ""}
+              {lastSync ? ` · last sync ${formatTimeAgo(lastSync)}` : connectorsUnread ? " · last sync unknown: connector records could not be read" : ""}
             </p>
           </div>
         )}

@@ -10,12 +10,14 @@ The right access for every worker on every shared device, decided at the moment 
 
 ## What does it read from the tools we already run?
 
-Only device-management evidence, and only by reading. These are the sources in the supported scope, each with its limit:
+It only reads. With Microsoft as the source, it reads three lists for the client's whole tenant: managed devices,
+directory users, and users Microsoft has flagged as risky. These are the sources in the supported scope, each with its
+limit:
 
 | Source | What it gives | Limit today |
 | --- | --- | --- |
 | Microsoft Entra and Intune | Whether a device is compliant and managed, when it last checked in, and whether its user's account is enabled | Built and tested, but it has not yet run against a customer's tenant |
-| How current the Intune answer is | A "compliant" record counts as current for 24 hours after the last check-in | A separate, finer check of this exists. It does not read from Microsoft unless someone sets it up to |
+| How current the Intune answer is | A "compliant" record counts as current if the last check-in was at most 24 hours old when SignalGrid read it, and that read is at most 24 hours old at the decision | So a check-in can be up to 48 hours old and still count. Unless a schedule is set, the source is read once, at the start. How often it is read is agreed for the pilot. A separate, finer check of this exists. It does not read from Microsoft unless someone sets it up to |
 | The device itself | Whether a shared device may act on its own authority right now | The device reports it. The Microsoft connector does not read it |
 | Fleet | The same kind of device evidence | Lab only. SignalGrid cannot read your Fleet today |
 
@@ -65,8 +67,8 @@ record, including its user), all directory users (ID, sign-in name, and whether 
 Microsoft has flagged as risky. That is the client's whole tenant, not only the site in the pilot.
 
 **What is kept about your client's staff.** Each decision record holds a reference for the person and one for the
-device, the workflow, the time, the answer and the reasons for it. That is personal data. A way to delete
-stored records is not yet built into the running product.
+device, the workflow, the time, the answer and the reasons for it. That is personal data. If
+Microsoft gives no user ID, the reference can be the person's sign-in name. A way to delete stored records is not yet built into the running product.
 
 ## What it is not
 
@@ -84,10 +86,11 @@ For which one client would you most like to know how old each "compliant" answer
 | Claim on this page | Source |
 | --- | --- |
 | The line under "What it is" | [`POSITIONING.md`](../POSITIONING.md), DR-070 |
-| The supported scope is device-management evidence, read-only; Entra/Intune is the one enterprise connector, Fleet is the lab | [`LAUNCH_PROFILE.md`](../LAUNCH_PROFILE.md), "The criterion" and "The launch surface, in full" |
+| The supported scope is one read-only device-management source; Entra/Intune is the one enterprise connector, Fleet is the lab | [`LAUNCH_PROFILE.md`](../LAUNCH_PROFILE.md), "The criterion" and "The launch surface, in full" |
 | Microsoft: compliant, managed, last check-in, account enabled | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects` |
 | Microsoft: not yet run against a customer's tenant | [`POSITIONING.md`](../POSITIONING.md) § 2; [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What we will never do during the pilot" |
-| A record is current for 24 hours | [`util.ts`](../../lib/signalgrid-core/src/util.ts), `FRESH_WINDOW_HOURS`; [`policy.ts`](../../lib/signalgrid-core/src/policy.ts), rule `posture-stale` |
+| Two ages of at most 24 hours each: the check-in at the read, and the read at the decision | [`util.ts`](../../lib/signalgrid-core/src/util.ts), `FRESH_WINDOW_HOURS`; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `postureFreshness`; [`evidence.ts`](../../lib/signalgrid-core/src/evidence.ts), `readFreshness`; [`PILOT_RESULTS_REPORT_TEMPLATE.md`](PILOT_RESULTS_REPORT_TEMPLATE.md), "How each one is counted" |
+| Read once at the start unless a schedule is set | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `SIGNALGRID_ESTATE_REFRESH_SECONDS` |
 | The separate currency check does not read from Microsoft by default | [`LAUNCH_PROFILE.md`](../LAUNCH_PROFILE.md), "The gaps"; [`device-management-health/index.ts`](../../lib/integrations/src/integrations/device-management-health/index.ts), `DEVICE_MANAGEMENT_HEALTH_TRANSPORT` |
 | Own authority is reported by the device; the Microsoft connector does not read it | [`LAUNCH_PROFILE.md`](../LAUNCH_PROFILE.md), `local-authority`; [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects` sets no such field |
 | Fleet: lab only, and the server cannot read it | [`FLEET_LIVE_INTEGRATION.md`](../FLEET_LIVE_INTEGRATION.md); [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `EstateRead`: its only connector is Microsoft |
@@ -108,6 +111,7 @@ For which one client would you most like to know how old each "compliant" answer
 | The client's administrator approves the access | [`MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md`](../connectors/MICROSOFT_GRAPH_PERMISSION_BOUNDARY.md), "Scopes to grant" |
 | Managed devices, directory users and risky users are read, for the whole tenant | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `listManagedDevices`, `listUsers` and `listRiskyUsers`: none of the three requests has a filter |
 | What a decision record holds | [`types.ts`](../../lib/signalgrid-core/src/types.ts), `Decision` |
+| The reference can be the sign-in name | [`posture-connector.ts`](../../lib/integrations/src/integrations/graph/posture-connector.ts), `subjectId` |
 | It is personal data; no deletion in the running product | [`DATA_RETENTION_AND_PERSONAL_DATA.md`](../DATA_RETENTION_AND_PERSONAL_DATA.md), the 2026-09-18 section and "Per-store inventory" |
 | Not an MDM, not a sign-in product | [`POSITIONING.md`](../POSITIONING.md) § 3 |
 | No certification | [`SECURITY_REVIEW_PACKAGE.md`](../SECURITY_REVIEW_PACKAGE.md), "Compliance is not claimed" |

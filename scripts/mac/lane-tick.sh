@@ -753,9 +753,14 @@ sg_put_back_gate_counts() {
       if ! cmp -s "$TICK_WT/$_gc_file" "$_gc_tmp/copy/$_gc_file"; then rm -rf "$_gc_tmp"; return 0; fi
     done
     for _gc_file in $(printf '%s\n' "$_gc_dirty" | cut -c4-); do
-      # Inside the git directory: the same volume, so the move is one rename, and never dirt.
+      # Inside the git directory, so it is never dirt.
       _gc_kept="$(mktemp -d "$_gc_git/sg-gate-counts.XXXXXX")" || break
       git -C "$TICK_WT" show "$_gc_sha:$_gc_file" > "$_gc_kept/committed" 2>/dev/null 8<&- || { rm -rf "$_gc_kept"; break; }
+      # A worktree on another volume cannot be linked back into, so nothing is moved there.
+      if ! ln "$TICK_WT/$_gc_file" "$_gc_kept/probe" 2>/dev/null; then
+        say "left $_gc_file as it is: no link is possible between the tick worktree and its git directory"; rm -rf "$_gc_kept"; break
+      fi
+      rm -f "$_gc_kept/probe"
       mv "$TICK_WT/$_gc_file" "$_gc_kept/found" || { rm -rf "$_gc_kept"; break; }
       # The moved version stays in the git directory after a restore: a process may still hold
       # it open and write into it. It is a few KB, and only a restore leaves one.

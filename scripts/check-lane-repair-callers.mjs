@@ -733,12 +733,14 @@ frozen('GC04','a person\'s edit of one count file also keeps the other, rewritte
 frozen('GC05','a gate that fails in the clone proves nothing, so the tick still stops',f=>{
  const c=countsFixture(f,{gateExit:1});c.tick(REWRITE+' || :');c.stopped(c.tick());for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);
 });
+// The first link only probes the volume and changes nothing; a double acts on the later ones.
+const laterLink=body=>`ln() { case "$2" in */probe) command ln "$@"; return;; esac; ${body}; }`;
 // Another process writes while the count file is being put back. No version of it may be lost.
 const DOCS_COUNT=GATE_COUNTS[0],write=n=>`printf '{"count":${n}}\\n' > ${DOCS_COUNT}`;
 for(const [when,double,kept,index] of [
  ['after the comparison',`mv() { ${write(402)}; command mv "$@"; }`,402,404],
  ['after the comparison, with an earlier version staged',`mv() { ${write(402)}; git add ${DOCS_COUNT}; ${write(403)}; command mv "$@"; }`,403,402],
- ['after the file was moved aside',`ln() { ${write(402)}; command ln "$@"; }`,402,404],
+ ['after the file was moved aside',laterLink(`${write(402)}; command ln "$@"`),402,404],
 ]) frozen('GC06','a write '+when+' is kept and stops the tick',f=>{
  const c=countsFixture(f);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);
  c.stopped(c.tick('',double));assert.equal(c.read(DOCS_COUNT),`{"count":${kept}}\n`);
@@ -752,14 +754,18 @@ frozen('GC07','the proof runs the gate of the bound source, never the one in the
 });
 const keptCounts=c=>{const git=c.gitDir();return readdirSync(git).filter(n=>n.startsWith('sg-gate-counts.')).map(n=>readFileSync(join(git,n,'found'),'utf8'));};
 for(const [when,double,left] of [
- ['fails once','ln() { unset -f ln; return 1; }',DROPPED],
- ['fails every time','ln() { return 1; }',null],
+ ['fails once',laterLink('unset -f ln; return 1'),DROPPED],
+ ['fails every time',laterLink('return 1'),null],
 ]) frozen('GC08','a link that '+when+' loses no version and stops the tick',f=>{
  const c=countsFixture(f);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);c.stopped(c.tick('',double));
  if(left)assert.equal(c.read(DOCS_COUNT),left);else assert.deepEqual(keptCounts(c),[DROPPED]);
 });
 frozen('GC09','what a process writes into the moved file through an open descriptor is kept',f=>{
  const c=countsFixture(f);c.tick(`${REWRITE}\ngit checkout -q -- ${GATE_COUNTS[1]}`);
- assert.match(c.tick('',`exec 7>>${quote(join(c.wt,DOCS_COUNT))}\nln() { command ln "$@"; printf 'late\\n' >&7; }`),/WORKED/);
+ assert.match(c.tick('',`exec 7>>${quote(join(c.wt,DOCS_COUNT))}\n${laterLink(`command ln "$@"; printf 'late\\n' >&7`)}`),/WORKED/);
  assert.equal(c.status(),'');assert.deepEqual(keptCounts(c),[DROPPED+'late\n']);
+});
+frozen('GC10','a worktree that cannot be linked into, such as one on another volume, is left as it is',f=>{
+ const c=countsFixture(f);c.tick(REWRITE);c.stopped(c.tick('','ln() { return 1; }'));
+ for(const p of GATE_COUNTS)assert.equal(c.read(p),DROPPED);assert.deepEqual(keptCounts(c),[]);
 });

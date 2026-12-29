@@ -8211,7 +8211,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/Fleet.tsx",
-   "line": "254",
+   "line": "276",
    "claim": "\"The control plane distributes policy and aggregates health; decisions are made by the local decision plane at each site. Data is deterministic public-safe fixtures.\"",
    "kind": "capability",
    "classification": "demo-only",

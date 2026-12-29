@@ -119,7 +119,13 @@ with tempfile.TemporaryDirectory() as d:
     check(True, True, True)
     log.write_text(log.read_text() + 'lane-tick 20261229T115900Z  deferred: another SignalGrid verification chain holds the host lock; sim requests and objective evaluation not run\n')
     assert dw.tick_skips(log) is None
-print('timed-run skip alarm: 10/10')
+    offline = 'lane-tick 20261229T115900Z  skipped: origin unreachable (offline?)\n'
+    check(True, True)
+    log.write_text(log.read_text() + offline + 'lane-tick 20261229T120000Z  skipped: x; and the tick worktree at /x is dirty too\n')
+    assert dw.tick_skips(log) is None
+    log.write_text(offline)
+    assert dw.tick_skips(log) is None
+print('timed-run skip alarm: 12/12')
 
 # #410: exercise the real dashboard/blocker functions with disposable state only.
 import datetime, json, unittest

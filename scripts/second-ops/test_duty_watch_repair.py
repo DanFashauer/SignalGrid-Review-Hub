@@ -1,5 +1,5 @@
 """Checks for duty_watch's mechanical set-aside repair and cloud-lane offload (2026-12-14). Run: python3 -I test_duty_watch_repair.py"""
-import importlib.util, os, pathlib
+import hashlib, importlib.util, json, os, pathlib
 sp = importlib.util.spec_from_file_location('dw', pathlib.Path(__file__).with_name('duty_watch.py'))
 dw = importlib.util.module_from_spec(sp); sp.loader.exec_module(dw)
 calls = []
@@ -92,46 +92,64 @@ _calls = []
 assert len(dw.unreviewed_green(_many, _now, state=_none, pipeline=lambda i: _calls.append(i) or {'status': 'failed'})) == 2 and len(_calls) == 10
 print('unreviewed MRs: 11/11')
 
-# #1514: three "dirty too" skips of the timed run with no successful run after them are a blocker
+# #1514: three "dirty too" skips of the timed run with no working run after them are a blocker
 with tempfile.TemporaryDirectory() as d:
     d = pathlib.Path(d)
     log = d / 'tick.log'
-    def tick(*runs):  # per run: 'dirty', 'ok', 'failed' or 'open' (no finish record yet)
+    dirty = "skipped: x; and the tick worktree is dirty too (a person's work)"
+    verdict = 'objective-loop: escalate — 1/4 criteria met; next: none'
+    runs_as = {'dirty': ([dirty], 0), 'ok': ([verdict], 0), 'failed': ([verdict], 1), 'open': ([verdict], None),
+               'offline': (['skipped: origin unreachable (offline?)'], 0), 'planning': (['2 pending sim request(s)'], 0),
+               'deferred': (['deferred: host busy; sim requests and objective evaluation not run'], 0),
+               'push': ([verdict, 'failed: the mac/tick-x commit/push chain broke'], 0),
+               'broken': (['objective-loop: REFUSED: x'], 0), 'child': (['  ' + verdict], 0)}
+    def record(n, status, **over):
+        opened = json.dumps({'token': str(n), 'shellPid': n, 'shellStart': f'2026-12-29T11:{n:02}:00.000Z',
+                             'openedAt': f'2026-12-29T11:{n:02}:00.900Z'})
+        (d / f'tick-{n}.opened.json').write_text(opened)
+        if status != 'none':
+            r = {'state': 'CLOSED', 'token': str(n), 'shellPid': n, 'openedSha256': hashlib.sha256(opened.encode()).hexdigest(),
+                 'exitTrapStatus': status, 'closedAt': f'2026-12-29T11:{n:02}:00.950Z', **over}
+            (d / f'tick-{n}.terminal.json').write_text(json.dumps(r))
+        os.utime(d / f'tick-{n}.opened.json', (n, n))
+    def tick(*runs):
         for f in d.glob('tick-*'):
             f.unlink()
-        lines = ''
+        text = ''
         for n, kind in enumerate(runs):
-            what = "skipped: x; and the tick worktree is dirty too (a person's work)" if kind == 'dirty' else '2 pending sim request(s)'
-            lines += f'lane-tick 20261229T11{n:02}00Z  {what}\nlane-tick 20261229T11{n:02}00Z  readback deferred: not due\n'
-            if kind != 'open':
-                f = d / f'tick-{n}.terminal.json'
-                f.write_text('{"closedAt": "2026-12-29T11:%02d:30.500Z", "exitTrapStatus": %d}' % (n, kind == 'failed'))
-                os.utime(f, (n, n))
-        log.write_text(lines)
+            said, status = runs_as[kind]
+            text += ''.join(f'lane-tick 20261229T11{n:02}00Z  {line}\n' for line in said)
+            record(n, 'none' if status is None else status)
+        log.write_text(text)
         return dw.tick_skips(log, d)
-    key, text = tick('ok', 'dirty', 'dirty', 'dirty')
+    three = ('ok', 'dirty', 'dirty', 'dirty')
+    key, text = tick(*three)
     assert key == 'lane tick skipping' and '3 times' in text and '2026-12-29T11:01Z' in text and 'dirty too' in text, text
     assert '3 times' in tick('dirty', 'dirty', 'dirty')[1]
     assert tick('ok', 'dirty', 'dirty') is None
     assert tick('dirty', 'dirty', 'dirty', 'ok') is None
-    assert '3 times' in tick('ok', 'dirty', 'dirty', 'dirty', 'open')[1]  # planning lines of a run that has not ended
-    assert '3 times' in tick('ok', 'dirty', 'dirty', 'dirty', 'failed')[1]
+    for kind in ('offline', 'planning', 'deferred', 'push', 'failed', 'open', 'broken', 'child'):  # none of these worked
+        assert '3 times' in (tick(*three, kind) or ('', ''))[1], kind
     assert tick('dirty', 'dirty', 'ok', 'dirty') is None
-    assert 'cannot be read' in tick('open')[1]
     assert 'cannot be read' in dw.tick_skips(d / 'missing', d)[1]
-    # a killed run's record is written by the next run, after that run's start stamp
-    tick('dirty', 'dirty', 'dirty', 'dirty')
-    killed = d / 'tick-k.terminal.json'
-    killed.write_text('{"closedAt": "2026-12-29T11:03:01.000Z", "exitTrapStatus": null}')
-    os.utime(killed, (2.5, 2.5))
-    assert '4 times' in dw.tick_skips(log, d)[1]
-    tick('ok')
-    log.write_text('nothing a run writes\n')
-    assert 'cannot be read' in dw.tick_skips(log, d)[1]
+    # a failed run closed in the same second as the newest dirty skip
+    tick('dirty', 'dirty', 'failed', 'dirty')
+    record(2, 1, closedAt='2026-12-29T11:03:00.100Z')
+    assert '3 times' in dw.tick_skips(log, d)[1]
+    # a record that does not prove its own run never clears
+    for over in ({'closedAt': 'soon'}, {'token': 'x'}, {'state': 'OPEN'}, {'openedSha256': '0' * 64}, {'exitTrapStatus': False}):
+        tick(*three, 'ok')
+        record(4, 0, **over)
+        assert 'cannot be read' in dw.tick_skips(log, d)[1], over
+    tick(*three, 'ok')
+    record(4, None, state='ABANDONED')
+    assert '3 times' in dw.tick_skips(log, d)[1]
     tick('ok')
     (d / 'tick-0.terminal.json').write_text('{')
     assert 'cannot be read' in dw.tick_skips(log, d)[1]
-print('timed-run skip alarm: 12/12')
+    log.write_text('nothing a run writes\n')
+    assert 'cannot be read' in dw.tick_skips(log, d)[1]
+print('timed-run skip alarm: ok')
 
 # #410: exercise the real dashboard/blocker functions with disposable state only.
 import datetime, json, unittest

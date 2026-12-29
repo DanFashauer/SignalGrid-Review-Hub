@@ -66,3 +66,21 @@ export type SyncState = "unread" | "update" | "current";
  */
 export const syncState = (plan: SyncPlan | undefined): SyncState =>
   plan === undefined ? "unread" : plan.updateAvailable ? "update" : "current";
+
+/**
+ * Whether "Needs attention" on the Fleet page lists the node. Only a node that is known to be healthy AND
+ * known to be on its target bundle is left out: an unknown status and an unread sync plan both need attention.
+ */
+export const nodeNeedsAttention = (node: EdgeNode, plan: SyncPlan | undefined): boolean =>
+  node.status !== "healthy" || syncState(plan) !== "current";
+
+/** What the Fleet page lists. "all" comes first and is what the page shows at the start. */
+export type NodeView = "all" | "attention";
+export const NODE_VIEWS: readonly { value: NodeView; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "attention", label: "Needs attention" },
+];
+
+/** The nodes that the chosen view lists, in their own order. */
+export const nodesInView = (nodes: EdgeNode[], syncByNode: ReadonlyMap<string, SyncPlan>, view: NodeView): EdgeNode[] =>
+  view === "all" ? nodes : nodes.filter((n) => nodeNeedsAttention(n, syncByNode.get(n.id)));

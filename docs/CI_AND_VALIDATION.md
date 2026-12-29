@@ -63,6 +63,8 @@ red iPad, and `native/ios/scripts/pick-simulator.py` **refuses** rather than fal
 back when a device family is missing from the runner — the fallback is precisely what
 made the gap invisible. That refusal has its own negative controls
 (`pick-simulator.py --self-test`), which run in the job before the picker is trusted.
+The two run one after the other (`max-parallel: 1`), so a run holds at most three Macs
+at once.
 
 **Why macOS is not a simulator run.** `native/ios/Package.swift` compiles the six
 pure-Foundation port files — `DecisionEngine.swift`, `AppWorkflows.swift` and the

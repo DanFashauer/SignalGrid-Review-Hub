@@ -84,6 +84,8 @@ jobs:
       # Both device families run even if one fails, so a green iPhone never hides
       # a red iPad — the whole reason the matrix is here.
       fail-fast: false
+      # One after the other: a run holds at most three Macs at once (#1210).
+      max-parallel: 1
       matrix:
         family: [iPhone, iPad]
     steps:

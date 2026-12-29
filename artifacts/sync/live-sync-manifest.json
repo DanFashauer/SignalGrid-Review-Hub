@@ -1,11 +1,11 @@
 {
-  "manifestVersion": 109,
-  "fingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
+  "manifestVersion": 110,
+  "fingerprint": "27c3e99d8a9b7f80bd6232f485f334b454964acac042e905ed7aaffb20d11e5e",
   "body": {
     "schema": "signalgrid-live-sync-manifest/v1",
     "contract": {
       "path": "lib/integrations/src/integrations/macos-posture/contract/posture-report.contract.json",
-      "sha256": "ba32d196e154173d21f246b19364fd4b8f6a1d0f7d79db8082f195ac011d9e81"
+      "sha256": "d8c093a9ce227e9d7b2cd20ccdfbbfdd56208964871c7adcc6cb2a1d9c963251"
     },
     "signalKinds": [
       "device_posture",

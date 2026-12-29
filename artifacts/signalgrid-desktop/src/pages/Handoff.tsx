@@ -84,7 +84,7 @@ export default function HandoffPage() {
           <AlertTriangle className="w-4 h-4 text-red-400 mt-0.5 shrink-0" />
           <div>
             <div className="text-sm font-semibold text-red-300">
-              {overdue.length} device{overdue.length > 1 ? "s" : ""} overdue for checkout
+              {overdue.length} device{overdue.length > 1 ? "s" : ""} overdue for return
             </div>
             <div className="text-xs text-muted-foreground mt-0.5">
               {overdue.map(h => h.deviceId).join(", ")} — shift ended, device not docked

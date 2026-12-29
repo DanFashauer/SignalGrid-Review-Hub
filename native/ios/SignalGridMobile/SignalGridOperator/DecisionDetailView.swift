@@ -102,7 +102,11 @@ struct DecisionDetailView: View {
                         // The seal is the SERVER's digest verdict, never a constant. It was
                         // a hardcoded green "Verified" while the API's `verified: false` was
                         // decoded and discarded — a failed tamper check rendered as a pass.
-                        if evidence.verified {
+                        if evidence.verified && !model.isLive {
+                            Label("Demo data, not checked", systemImage: "shippingbox")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.sgMuted)
+                        } else if evidence.verified {
                             Label("Verified", systemImage: "checkmark.seal.fill")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(Color.sgAllow)
@@ -114,7 +118,9 @@ struct DecisionDetailView: View {
                     }
                     KeyValueRow(key: "Snapshot", value: evidence.snapshot.id)
                     KeyValueRow(key: "Digest", value: evidence.snapshot.digest)
-                    KeyValueRow(key: "Digest check", value: evidence.verified ? "recomputed by the server" : "FAILED — the stored snapshot does not match its digest")
+                    KeyValueRow(key: "Digest check", value: evidence.verified
+                        ? (model.isLive ? "recomputed by the server" : "not run in offline demo")
+                        : "FAILED — the stored snapshot does not match its digest")
                     KeyValueRow(key: "Policy version", value: "v\(evidence.snapshot.policyVersion)")
                     // Provenance is its own row, not folded into the digest seal: a snapshot
                     // minted before stamping existed is not tampered, it is unstamped, and

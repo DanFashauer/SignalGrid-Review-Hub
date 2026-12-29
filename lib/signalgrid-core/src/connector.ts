@@ -218,9 +218,16 @@ export function runPostureSync(
   if (isRefresh) {
     for (const device of store.listDevices(connector.tenantId)) {
       const emitted = emittedByDevice.get(device.id) ?? new Set<SignalCategory>();
-      const prior = store
+      const reported = store
         .listSignalsForSubject(connector.tenantId, "device", device.id)
-        .filter((s) => s.connectorId === connector.id && s.value !== null && !emitted.has(s.category));
+        .filter((s) => s.connectorId === connector.id);
+      // The owner is a reported fact too: a device this connector covers and applied no record for
+      // reads as unknown. A device only another source reported on keeps its owner.
+      if (reported.length > 0 && !emittedByDevice.has(device.id) && device.ownerType !== "unknown") {
+        store.putDevice({ ...device, ownerType: "unknown" });
+        retracted += 1;
+      }
+      const prior = reported.filter((s) => s.value !== null && !emitted.has(s.category));
       for (const s of prior) {
         store.putSignal(buildSignal(connector, "device", device.id, s.category, null, nowIso, "unknown", s.sourceReference));
         retracted += 1;

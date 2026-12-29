@@ -31,7 +31,7 @@
 // --self-test plants two loosenings in the Graph→estate mapping (unknown
 // compliance read as compliant, unknown ownership read as corporate) and passes
 // only if claim 2's and claim 6's checks each catch theirs.
-import { CoreError, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
+import { CoreError, type MemoryStore, SignalGridCore, fixedClock, type EstateSpec, type EstateSubject } from "@workspace/signalgrid-core";
 import { createFixtureGraphPostureConnector, toEstateSubjects, type GraphPostureSignal } from "@workspace/integrations/graph";
 
 const SELF_TEST = process.argv.includes("--self-test");
@@ -187,6 +187,40 @@ async function main(): Promise<void> {
       ok(`a fresh ${ownerType} device steps up with no other cause, and is never allowed`, before.outcome === "step_up" && before.reasonCodes.join() === "NO_RULE_MATCHED_DEFAULT_STEP_UP", show(before));
       ok(`a ${ownerType} device that refreshes as ${turned} is denied on a critical workflow`, after.outcome === "deny" && after.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE"), show(after));
     }
+  }
+
+  // A refresh that applies no record for a device takes its owner back too: not listed, listed without a user
+  // (toEstateSubjects skips it), or listed with a user this estate does not hold.
+  const gone = fresh("corporate");
+  const other: EstateSubject = {
+    ...gone,
+    identity: { ...gone.identity, externalRef: "synthetic-other-user" },
+    device: { ...gone.device, externalRef: "synthetic-other-device" },
+  };
+  const row = (s: EstateSubject, ownerType: "corporate" | "personal", identityRef = s.identity.externalRef) =>
+    ({ ...s.posture, identityRef, deviceRef: s.device.externalRef, ownerType });
+  const noUser = toEstateSubjects([{ ...signals.find((s) => s.ownership === "corporate" && s.subjectId !== null)!, ownership: "personal", subjectId: null }]);
+  for (const [name, records] of [
+    ["is no longer listed", [row(other, "corporate")]],
+    ["is listed as personal without a user", [row(other, "corporate"), ...noUser.subjects.map((s) => row(s, "personal"))]],
+    ["is listed as personal with a user this estate does not hold", [row(other, "corporate"), row(gone, "personal", "synthetic-unknown-user")]],
+    ["is missing from an empty refresh", []],
+  ] as const) {
+    const estate = SignalGridCore.fromEstate(fixedClock(CLOCK_ISO), { ...spec([gone, other], "fixture"), shiftContextSource: "none" });
+    const ask = (s: EstateSubject) => estate.evaluate(OPERATOR, { identityRef: s.identity.externalRef, deviceRef: s.device.externalRef, workflowKey: "med-admin" });
+    const before = ask(gone);
+    // A device this connector never reported on, put in by another source.
+    const { store } = estate as unknown as { store: MemoryStore };
+    const tenantId = spec([], "fixture").tenant.id;
+    const foreign = { ...store.findDeviceByRef(tenantId, gone.device.externalRef)!, id: "synthetic-foreign", externalRef: "synthetic-foreign" };
+    store.putDevice(foreign);
+    estate.refreshEstatePosture([...records]);
+    const after = ask(gone);
+    ok(`a device only another source reported on keeps its owner when one ${name}`, store.findDeviceByRef(tenantId, foreign.externalRef)?.ownerType === "corporate");
+    ok(`a company device that ${name} is denied on a critical workflow`,
+      before.outcome === "step_up" && after.outcome === "deny" && after.reasonCodes.includes("CRITICAL_WORKFLOW_UNTRUSTED_DEVICE"),
+      `${before.outcome} -> ${after.outcome}:${after.reasonCodes.join("+")}`);
+    if (records.length > 0) ok(`the other device keeps its owner when one ${name}`, ask(other).outcome === "step_up", ask(other).outcome);
   }
 
   const sharedIds = (input: readonly GraphPostureSignal[], sharedEnrollmentProfiles?: readonly string[]) =>

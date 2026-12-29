@@ -13,7 +13,7 @@ import { spawn } from "node:child_process";
 import { createServer as netCreateServer } from "node:net";
 import { createServer as netCreateHttpServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, resolve } from "node:path";
 
 // Every server this test boots binds an EPHEMERAL port. Fixed ports (5310, 5311, …)
@@ -869,6 +869,8 @@ async function run() {
   const afterReconcile = await req("GET", "/v1/decisions", { token: KEYS.operator });
   check("reconcile: minted no decision record (the route stores nothing)",
     afterReconcile.status === 200 && Array.isArray(afterReconcile.json?.decisions));
+  check("decision list: without a database it says it came from memory",
+    afterReconcile.json?.source === "memory" && afterReconcile.json?.total === afterReconcile.json?.decisions?.length);
 
   // A step_up keeps its high-assurance actions held — the product API never
   // releases them from a request-supplied signal (real completion requires a
@@ -2323,6 +2325,7 @@ async function run() {
     let server7e;
     let server7f;
     let server7g;
+    let server7h;
     try {
       // Mint the seed with the ONE implementation of the chain (@workspace/audit's
       // appendAuditRecord over its in-memory backend), bundled on the fly so this
@@ -2362,8 +2365,8 @@ async function run() {
       const seededLines = mint.status === 0 ? (await readFile(seed, "utf8")).split("\n").filter(Boolean).length : -1;
       check("durable audit: the seed holds more rows than verifyLedger()'s 10,000 cap", seededLines === SEEDED);
 
-      const bootFakePg = async (port, seedFile, extraEnv = {}) => {
-        const child = spawn("node", ["--import", pathResolve(here, "fixtures/fake-pg/register.mjs"), serverEntry], {
+      const bootFakePg = async (port, seedFile, extraEnv = {}, register = pathResolve(here, "fixtures/fake-pg/register.mjs")) => {
+        const child = spawn("node", ["--import", register, serverEntry], {
           env: {
             ...process.env,
             PORT: String(port),
@@ -2616,11 +2619,67 @@ async function run() {
         flowG.completed.json?.plan === undefined && flowG.completed.json?.stepUp === undefined);
       server7g.kill("SIGTERM");
       server7g = undefined;
+
+      // THE DECISION LIST NAMES ITS SOURCE: a reader must know whether the memory's cap says
+      // anything about the list. fake-pg does not answer the two list statements, so a thin
+      // Pool over it does, from the rows the server itself inserted.
+      const fakePgUrl = new URL("./fixtures/fake-pg/fake-pg.mjs", import.meta.url).href;
+      const listPool = pathResolve(work, "list-pool.mjs");
+      await writeFile(listPool, `
+        import { Pool as FakePool } from ${JSON.stringify(fakePgUrl)};
+        const saved = [];
+        export class Pool extends FakePool {
+          async query(sql, params) { return answer(sql, params, () => super.query(sql, params)); }
+          async connect() {
+            const client = await super.connect();
+            return { ...client, query: (sql, params) => answer(sql, params, () => client.query(sql, params)) };
+          }
+        }
+        async function answer(sql, params, otherwise) {
+          const of = () => saved.filter((row) => row.tenant === params[0]);
+          if (/^SELECT data FROM ONLY public\\.decisions WHERE tenant_id = \\$1 ORDER BY/.test(sql)) return { rows: of().reverse().slice(0, params[1]).map((row) => ({ data: row.data })) };
+          if (/^SELECT COUNT\\(\\*\\)::int AS n FROM ONLY public\\.decisions WHERE tenant_id = \\$1/.test(sql)) return { rows: [{ n: of().length }] };
+          const done = await otherwise();
+          if (/^\\s*INSERT INTO public\\.decisions/.test(sql)) saved.push({ tenant: params[1], data: JSON.parse(params[4]) });
+          return done;
+        }
+        export default { Pool };
+      `);
+      const listHooks = pathResolve(work, "list-hooks.mjs");
+      await writeFile(listHooks, `
+        export async function resolve(specifier, context, next) {
+          return specifier === "pg" ? { url: ${JSON.stringify(pathToFileURL(listPool).href)}, shortCircuit: true } : next(specifier, context);
+        }
+      `);
+      const listRegister = pathResolve(work, "list-register.mjs");
+      await writeFile(listRegister, `
+        import { register } from "node:module";
+        register(${JSON.stringify(pathToFileURL(listHooks).href)});
+      `);
+      const PORT7H = await freePort();
+      const bootedH = await bootFakePg(PORT7H, seed, {}, listRegister);
+      server7h = bootedH.child;
+      const asOperator = { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" };
+      const savedH = await fetch(`http://localhost:${PORT7H}/api/v1/decisions/evaluate`, {
+        method: "POST",
+        headers: asOperator,
+        body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }),
+      });
+      const savedHBody = await savedH.json().catch(() => null);
+      const listH = await fetch(`http://localhost:${PORT7H}/api/v1/decisions`, { headers: asOperator });
+      const listHBody = await listH.json().catch(() => null);
+      check("decision list (durable): it holds the saved decision and says it came from the database",
+        bootedH.up === true && savedH.status === 200 && listH.status === 200 &&
+        listHBody?.total === 1 && listHBody?.decisions?.[0]?.id === savedHBody?.decision?.decisionId &&
+        listHBody?.source === "durable");
+      server7h.kill("SIGTERM");
+      server7h = undefined;
     } finally {
       server7a?.kill("SIGTERM");
       server7b?.kill("SIGTERM");
       server7c?.kill("SIGTERM");
       server7d?.kill("SIGTERM");
+      server7h?.kill("SIGTERM");
       server7e?.kill("SIGTERM");
       server7f?.kill("SIGTERM");
       server7g?.kill("SIGTERM");

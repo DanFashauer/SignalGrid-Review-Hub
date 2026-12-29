@@ -188,7 +188,7 @@ interface Recorded {
   row?: Record<string, unknown>;
 }
 
-async function escapesOf(recorded: Recorded[], options: { total?: number; limited?: boolean; metrics?: unknown } = {}) {
+async function escapesOf(recorded: Recorded[], options: { total?: number; limited?: boolean; metrics?: unknown; source?: unknown } = {}) {
   const decisions = recorded.map((r, i) => ({
     id: `dec_${i}`, tenantId: "tenant_t", identityId: "person_secret", deviceId: "device_secret",
     outcome: r.outcome ?? "allow", createdAt: r.createdAt ?? `2026-12-10T1${i}:00:00.000Z`, evidenceSnapshotId: `evid_${i}`, ...r.row,
@@ -200,7 +200,7 @@ async function escapesOf(recorded: Recorded[], options: { total?: number; limite
     requests.push(`${init?.method} ${path}`);
     const evidenceOf = /^\/api\/v1\/decisions\/dec_(\d+)\/evidence$/.exec(path);
     if (path === "/api/v1/context") return Response.json({ tenant: { id: "tenant_t" } });
-    if (path === "/api/v1/decisions") return Response.json({ decisions, total: options.total ?? decisions.length });
+    if (path === "/api/v1/decisions") return Response.json({ decisions, total: options.total ?? decisions.length, source: "source" in options ? options.source : "memory" });
     if (path === "/api/v1/metrics") return Response.json({ metrics: "metrics" in options ? options.metrics : { window: { capped: false } } });
     if (!evidenceOf) return Response.json({}, { status: 404 });
     if (options.limited) return Response.json({}, { status: 429 });
@@ -272,9 +272,33 @@ test("escapes: a history the API has shortened is partial, though total matches 
   assert.equal(r.exit, EXIT.refused);
   assert.deepEqual([r.json.ok, r.json.partial, r.json.olderDropped], [false, true, true]);
   assert.deepEqual([r.json.read, r.json.total], [1, 1]);
-  // The flag covers the API's memory only, so the line must not claim that decisions went unchecked.
-  assert.equal(r.human.split("\n")[0], "PARTIAL: the API's memory has dropped older decisions. If this API runs with a database, the list may still be complete; the command cannot tell yet.");
+  assert.equal(r.human.split("\n")[0], "PARTIAL: the API's memory has dropped older decisions.");
   assert.match(r.human, /decisions read\s+1 of 1 still held/);
+});
+
+test("escapes: a complete list from the database is not partial because the API's memory is capped", async () => {
+  const capped = { metrics: { window: { capped: true } }, source: "durable" };
+  const r = await escapesOf([{}], capped);
+  assert.equal(r.exit, EXIT.ok, r.human);
+  assert.deepEqual([r.json.ok, r.json.partial, r.json.olderDropped, r.json.source], [true, false, false, "durable"]);
+  assert.doesNotMatch(r.human, /PARTIAL|still held/);
+  // The database's own limits and a real escape still count.
+  const short = await escapesOf([{}], { ...capped, total: 5 });
+  assert.equal(short.exit, EXIT.refused);
+  assert.match(short.human, /^PARTIAL: read 1 of 5\n/);
+  assert.equal((await escapesOf([{ facts: { deviceManaged: "unknown" } }], capped)).exit, EXIT.refused);
+});
+
+test("escapes: a list whose source is missing or unrecognised is partial, whatever the memory says", async () => {
+  for (const source of [undefined, null, "", "database", "Durable", ["durable"]]) {
+    for (const capped of [false, true]) {
+      const r = await escapesOf([{}], { source, metrics: { window: { capped } } });
+      const name = `${JSON.stringify(source)} capped ${capped}`;
+      assert.equal(r.exit, EXIT.refused, name);
+      assert.deepEqual([r.json.ok, r.json.partial, r.json.olderDropped, r.json.source], [false, true, capped, null], name);
+      assert.match(r.human, /^PARTIAL: the API did not say whether this list came from its database or from its memory/, name);
+    }
+  }
 });
 
 test("escapes: every result, a clean one too, names the decisions a database-backed list may not hold", async () => {

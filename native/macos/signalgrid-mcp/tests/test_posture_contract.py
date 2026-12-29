@@ -28,9 +28,13 @@ _CONTRACT_PATH = Path(__file__).resolve().parents[4] / (
 )
 
 
-def _load_contract() -> tuple[list[str], list[str], dict[str, list[str]]]:
+def _read_contract() -> dict:
     with open(os.environ.get("SIGNALGRID_CONTRACT_PATH") or _CONTRACT_PATH, encoding="utf-8") as f:
-        contract = json.load(f)
+        return json.load(f)
+
+
+def _load_contract() -> tuple[list[str], list[str], dict[str, list[str]]]:
+    contract = _read_contract()
     return (
         contract["requiredSections"],
         contract["requiredSecurityControls"],
@@ -78,3 +82,13 @@ def test_posture_report_stamps_observed_at():
     assert isinstance(stamp, str) and stamp.endswith("Z"), f"observed_at missing or not UTC-Z: {stamp!r}"
     parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
     assert parsed.tzinfo is not None and parsed.utcoffset() == timezone.utc.utcoffset(None)
+
+
+def test_contract_declares_observed_at_as_optional():
+    """The contract names the report's own timestamp, and does not require it."""
+    contract = _read_contract()
+    declared = contract.get("properties", {}).get("observed_at")
+    assert isinstance(declared, dict), "the contract does not declare 'observed_at'"
+    assert declared.get("type") == "string"
+    assert declared.get("format") == "date-time"
+    assert "observed_at" not in contract["requiredSections"], "'observed_at' must stay optional"

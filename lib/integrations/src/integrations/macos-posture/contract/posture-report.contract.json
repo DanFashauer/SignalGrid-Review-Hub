@@ -14,6 +14,14 @@
     "updates": ["AutomaticCheckEnabled"],
     "xprotect": ["xprotect_definitions"]
   },
+  "$propertiesComment": "OPTIONAL top-level fields. A field here that is not in requiredSections may be missing; when it is present it has the declared shape.",
+  "properties": {
+    "observed_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO-8601 UTC instant (ending in Z) at which the Mac was read."
+    }
+  },
   "example": {
     "identity": { "serial": "FIXTURE0SERIAL", "hardware_uuid": "00000000-0000-0000-0000-000000000000" },
     "os": { "product_version": "15.5", "build_version": "24F74" },

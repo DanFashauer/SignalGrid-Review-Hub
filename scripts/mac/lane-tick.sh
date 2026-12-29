@@ -726,6 +726,12 @@ JS
   fi
 }
 
+# ── the tick's own worktree, separate from every executable source version ────────
+# DETACHED at origin/SignalGrid_Alpha on purpose: a worktree that held the branch
+# would make `git checkout SignalGrid_Alpha` in the main checkout refuse ("already
+# checked out at …"), which is the person's next move after parking. Nothing here
+# is pushed from a branch except the mac/tick-<stamp> result branches (step d).
+# TICK_WT was derived from the canonical main worktree, not a version path.
 # The launch-claims gate rewrites its two count files when a count drops, and exits 0. Left
 # here by an earlier tick, they made every later tick skip as "dirty too" (#1502). They are
 # put back only on proof: nothing else is changed, nothing is staged, and the gate of the
@@ -765,13 +771,6 @@ sg_put_back_gate_counts() {
   fi
   rm -rf "$_gc_tmp"
 }
-
-# ── the tick's own worktree, separate from every executable source version ────────
-# DETACHED at origin/SignalGrid_Alpha on purpose: a worktree that held the branch
-# would make `git checkout SignalGrid_Alpha` in the main checkout refuse ("already
-# checked out at …"), which is the person's next move after parking. Nothing here
-# is pushed from a branch except the mac/tick-<stamp> result branches (step d).
-# TICK_WT was derived from the canonical main worktree, not a version path.
 IN_TICK_WT=0
 use_tick_worktree() {
   why="$1"

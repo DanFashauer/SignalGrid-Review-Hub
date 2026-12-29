@@ -47,3 +47,19 @@ for (const mode of ["live", "", "something-new"]) {
 test("no connector read yet: the button is off", async () => {
   assert.equal(syncButtonIsDisabled(await draw(undefined)), true);
 });
+
+test("the core code the page cites still replays held, synthetic records", () => {
+  const core = (file: string) =>
+    readFileSync(new URL(`../../../../lib/signalgrid-core/src/${file}`, import.meta.url), "utf8");
+  for (const cited of ["lib/signalgrid-core/src/engine.ts", "lib/signalgrid-core/src/seed.ts"]) {
+    assert.ok(source.includes(cited), `the page does not cite ${cited}`);
+  }
+  // From the method's signature to the closing brace at its own indent.
+  const sync = core("engine.ts").match(/\n  syncConnector\([\s\S]*?\n  \}\n/)?.[0];
+  assert.ok(sync, "syncConnector was not found in the core");
+  for (const held of ["dockRecords", "shiftRecords", "fixtureRecords"]) {
+    assert.ok(sync.includes(`this.${held}[connector.id]`), `syncConnector no longer replays ${held}`);
+  }
+  assert.doesNotMatch(sync, /\bawait\b|\bfetch\(/);
+  assert.match(core("seed.ts"), /All identities, devices, tokens, and posture records\s+\* are synthetic\./);
+});

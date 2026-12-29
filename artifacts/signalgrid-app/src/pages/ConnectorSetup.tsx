@@ -20,8 +20,10 @@ export function ConnectorSetup() {
   const connectors = useQuery({ queryKey: ["v1-connectors"], queryFn: listConnectorsV1 });
 
   const primary = connectors.data?.find((c) => c.kind === "microsoft-entra-intune") ?? connectors.data?.[0];
-  // A manual sync reads no source. On a live connector it would only record a
-  // fresh success, so it is offered for fixture mode and for nothing else.
+  // A manual sync reads no source: syncConnector in lib/signalgrid-core/src/engine.ts
+  // only replays records the core holds. In fixture mode they are the seed's, all
+  // synthetic (header of lib/signalgrid-core/src/seed.ts). On a live connector it
+  // would only record a fresh success, so it is offered for fixture mode alone.
   const canSync = primary?.mode === "fixture";
   const syncs = useQuery({
     queryKey: ["v1-syncs", primary?.id],

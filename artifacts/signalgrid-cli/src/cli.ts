@@ -302,7 +302,7 @@ const KNOWN_FIELDS: Record<string, unknown[]> = {
 const MUST_BE_KNOWN = ["identityEnabled", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported"];
 
 // These two routes decide without saving to the database, so with one their decisions are in neither
-// the list nor `total`. No answer shows whether a database is in use, so every result says it.
+// the list nor `total`. A list that comes from the database does not show it either, so every result says it.
 const NOT_LISTED_WITH_A_DATABASE = ["POST /v1/app-workflows/evaluate", "POST /v1/app-workflows/complete-step-up"];
 
 interface RecordedDecision {
@@ -312,16 +312,16 @@ interface RecordedDecision {
 }
 
 /** Every decision the API lists, and what it says about the ones it does not. */
-async function recordedDecisions(cfg: Config, tenant: string): Promise<{ rows: RecordedDecision[]; total: number; olderDropped: boolean; window: Row }> {
-  const { decisions, total } = await call(cfg, "/v1/decisions");
+async function recordedDecisions(cfg: Config, tenant: string): Promise<{ rows: RecordedDecision[]; total: number; olderDropped: boolean; window: Row; source: "durable" | "memory" | null }> {
+  const { decisions, total, source } = await call(cfg, "/v1/decisions");
   if (!Array.isArray(decisions) || typeof total !== "number" || !Number.isSafeInteger(total) || total < decisions.length) {
     throw malformed("GET /v1/decisions did not return a decision list and a total that covers it.");
   }
   // Without a database `total` is only the length of the list, so it cannot show that the API's cap
   // dropped older decisions. Asked after the list, so a drop between the two reads still counts.
-  // `capped` describes the API's memory only. With a database the list may still be complete, and no
-  // answer says which one it came from, so this can be a false alarm. It does not make the list
-  // complete either: see NOT_LISTED_WITH_A_DATABASE.
+  // `capped` describes the API's memory only, so for a list from the database it is a false alarm.
+  // `source` says which one it was; a missing or unrecognised one is null, never a guess. A list from
+  // the database is not complete for that reason alone: see NOT_LISTED_WITH_A_DATABASE.
   const { metrics } = await call(cfg, "/v1/metrics");
   const window = isObj(metrics) ? metrics["window"] : undefined;
   const olderDropped = isObj(window) ? window["capped"] : undefined;
@@ -342,7 +342,7 @@ async function recordedDecisions(cfg: Config, tenant: string): Promise<{ rows: R
     }
     return { id, decision, createdAt };
   });
-  return { rows, total, olderDropped, window };
+  return { rows, total, olderDropped, window, source: source === "durable" || source === "memory" ? source : null };
 }
 
 /** The evidence fields of one decision's verified snapshot, refused if a judged field holds a value outside the contract. */
@@ -379,7 +379,9 @@ const mayNotCover = (): string[] => [
 /** `escapes`: recorded `allow` decisions that rest on evidence nobody proved. Judges the raw fields only. */
 async function escapes(cfg: Config): Promise<ReadOutput> {
   const tenant = await confirmTenant(cfg);
-  const { rows, total, olderDropped } = await recordedDecisions(cfg, tenant);
+  const { rows, total, olderDropped: memoryDropped, source } = await recordedDecisions(cfg, tenant);
+  // Only the API's own word that the list came from the database sets the memory's cap aside.
+  const olderDropped = memoryDropped && source !== "durable";
 
   const found: string[] = [];
   let allows = 0;
@@ -397,16 +399,18 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
   }
 
   const { first, last } = recordedWindow(rows);
-  const partial = olderDropped || total > rows.length;
+  const partial = source === null || olderDropped || total > rows.length;
   const passed = !partial && allows > 0 && found.length === 0;
   const headline = [
-    ...partialLines(rows.length, total, olderDropped),
+    ...partialLines(rows.length, total, false),
+    ...(source === null ? ["PARTIAL: the API did not say whether this list came from its database or from its memory, so decisions may be missing."] : []),
+    ...(olderDropped ? ["PARTIAL: the API's memory has dropped older decisions."] : []),
     ...(allows === 0 ? ["No allow decisions were read, so there was nothing to check."] : []),
   ];
   return {
     exit: passed ? EXIT.ok : EXIT.refused,
     json: {
-      ok: passed, command: "escapes", tenant, partial, olderDropped, read: rows.length, total, allow: allows,
+      ok: passed, command: "escapes", tenant, source, partial, olderDropped, read: rows.length, total, allow: allows,
       nothingToCheck: allows === 0, escapes: found, allowedWithoutAnswer: unanswered,
       first, last, mayNotCoverWithDatabase: NOT_LISTED_WITH_A_DATABASE,
     },
@@ -641,8 +645,6 @@ async function decide(env: NodeJS.ProcessEnv, request: Row, flags: WriteFlags): 
   const cfg = readConfig(env);
   const key = idempotencyKey(flags.key);
   const tenant = await confirmTenant(cfg);
-  // TODO(#212): the archive also checked that the answer echoes the requested subject id.
-  // That needs the gated api-server change; it waits for the lane-message ack.
   const { decision } = await call(cfg, path, { body: request, key });
   const recovery = writeRecovery(key);
   if (!isObj(decision) || !isSafeId(decision["decisionId"]) || !isSafeId(decision["evidenceSnapshotId"]) ||
@@ -657,6 +659,13 @@ async function decide(env: NodeJS.ProcessEnv, request: Row, flags: WriteFlags): 
   // From here the decision exists on the server; every failure names it and the key.
   const recorded = (code: string, problem: string) =>
     new CliError(code, `decision ${id} was recorded, but ${problem}; nothing is reported as decided.${recovery.suffix}`, EXIT.refused, extra);
+  // The API names the subject of the decision it recorded. An answer about somebody else, or one
+  // that does not say, must not be reported as this person's verdict. The other name is not printed.
+  if (decision["subjectId"] !== request["identityRef"]) {
+    throw recorded("subject_mismatch", typeof decision["subjectId"] !== "string" || !decision["subjectId"]
+      ? "the answer does not name the subject it decided about"
+      : "the answer is about a different subject than the one requested");
+  }
   const decisionPath = `/v1/decisions/${encodeURIComponent(id)}` as const;
   let evidenceAnswer: Row;
   let storedAnswer: Row;

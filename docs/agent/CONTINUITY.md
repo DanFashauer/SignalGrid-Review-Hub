@@ -44,6 +44,10 @@ pattern itself.
 
 ## DR-037 — landing conditions before the cloud lane merges its own PR
 
+The landing job on the Mac merges reviewed pull requests now (`docs/LANE_COORDINATION.md`,
+"How a change lands"); a cloud session does not merge. The conditions below still hold for
+every landing.
+
 `docs/DECISION_RECORDS.md:2192` (DR-037): since 2026-09-12 the cloud lane merges
 its own green product PRs instead of parking them on the owner. A PR is
 mergeable by the lane only when ALL of the following hold on its current head:

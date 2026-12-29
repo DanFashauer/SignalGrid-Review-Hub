@@ -1,6 +1,6 @@
-Run as: /loop 1h Follow docs/agent/MAC_STEWARD.md
-
 # Mac steward runbook (hourly)
+
+> **Retired. Do not follow this page.** All work is on GitHub since 2026-12-26 and GitLab is only a backup copy; the current flow is `docs/LANE_COORDINATION.md`. The broker routes and labels, and the landing job on the Mac merges. It is kept as a record.
 
 The Mac lead's hourly procedure on GitLab project DanFashauer/signalgrid-review-hub (id 89699548). The default branch is SignalGrid_Alpha. The cloud lane's side of the same loop is in `docs/agent/CLOUD_PROPOSER.md`.
 

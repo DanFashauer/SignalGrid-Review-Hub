@@ -18,9 +18,6 @@ targets:
       - path: SignalGridOperator
         excludes:
           - Info.plist
-          - Assets.xcassets
-    resources:
-      - path: SignalGridOperator/Assets.xcassets
     dependencies:
       - package: SignalGridMobileCore
     settings:
@@ -43,9 +40,6 @@ targets:
       - path: WardlinkDemo
         excludes:
           - Info.plist
-          - Assets.xcassets
-    resources:
-      - path: WardlinkDemo/Assets.xcassets
     dependencies:
       - package: SignalGridMobileCore
     settings:

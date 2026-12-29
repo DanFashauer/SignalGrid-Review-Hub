@@ -827,8 +827,8 @@ block; a stage run on the wrong tier is a lesson here.
 - **dept:** product
 - **incident:** !220 (row 17c) was called "ready to merge" at 00:09Z and the call was withdrawn at 01:22Z: the DR-061 counterexample planned on 12-12 had never been run. When it was run (#568), mutation A loosened the composition floor so that `unverified` or `misfit` could allow, and every proof still passed.
 - **evidence:** [!220](https://gitlab.com/DanFashauer/signalgrid-review-hub/-/merge_requests/220) executed-counterexample note at head cb23399a. The mutation, at L422 of the core policy file on that branch, swaps the floor's allow-set test for a whole-domain test. The section 23 loop in `scripts/src/signalgrid-core-proof.ts` L4895 tries only out-of-domain junk (`undefined`, `null`, `"stale"`, `42` …), never the in-domain non-allowing values. Mutation B was caught (40 failures).
-- **landing:** pending on !220. Rule for every decision-path proof: enumerate the in-domain values that must not allow as well as junk input, and a mutation that loosens the floor must fail at least one test. A "ready" verdict on a decision-path MR quotes the executed counterexample. A plan to run one does not count.
-- **status:** pending
+- **landing:** `scripts/src/signalgrid-core-proof.ts` runs both in-domain readings against the composition floor (GitHub #2847, which replaced !220). Rule for every decision-path proof: enumerate the in-domain values that must not allow as well as junk input, and a mutation that loosens the floor must fail at least one test. A "ready" verdict on a decision-path MR quotes the executed counterexample. A plan to run one does not count.
+- **status:** landed
 
 ### L91 — Take "now" from the clock, never from the largest date in the data
 - **date:** 2026-12-21

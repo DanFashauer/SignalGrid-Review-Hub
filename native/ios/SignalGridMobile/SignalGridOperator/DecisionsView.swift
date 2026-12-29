@@ -34,10 +34,13 @@ struct DecisionsView: View {
                     if filtered.isEmpty {
                         EmptyStateView(
                             icon: "rectangle.stack.badge.questionmark",
-                            title: model.lastRefresh == nil && model.decisions.isEmpty ? "Decisions not loaded" : "No matching decisions",
-                            message: model.lastRefresh == nil && model.decisions.isEmpty
-                                ? "No decision list has been received yet. Pull down to refresh."
-                                : "Run a scenario in Trust Lab or change the outcome filter."
+                            title: !model.decisions.isEmpty ? "No matching decisions"
+                                : model.lastRefresh == nil ? "Decisions not loaded" : "No decisions yet",
+                            message: !model.decisions.isEmpty
+                                ? "Run a scenario in Trust Lab or change the outcome filter."
+                                : model.lastRefresh == nil
+                                    ? "No decision list has been received yet. Pull down to refresh."
+                                    : "Run a scenario in Trust Lab to record a decision."
                         )
                         .listRowBackground(Color.sgCard)
                     } else {

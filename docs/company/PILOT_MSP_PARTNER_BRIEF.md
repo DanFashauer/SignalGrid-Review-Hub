@@ -16,7 +16,7 @@ limit:
 
 | Source | What it gives | Limit today |
 | --- | --- | --- |
-| Microsoft Entra and Intune | Whether a device is compliant and managed, when it last checked in, and whether its user's account is enabled | Built and tested, but it has not yet run against a customer's tenant |
+| Microsoft Entra and Intune | Whether a device is compliant and managed, when it last checked in, and whether its user's account is enabled | Built, and tested against a stand-in for Microsoft with made-up data. It has not yet run against a customer's tenant |
 | How current the Intune answer is | A "compliant" record counts as current if the last check-in was at most 24 hours old when SignalGrid read it, and that read is at most 24 hours old at the decision | So a check-in can be up to 48 hours old and still count. Unless a schedule is set, the source is read once, at the start. How often it is read is agreed for the pilot. A separate, finer check of this exists. It does not read from Microsoft unless someone sets it up to |
 | The device itself | Whether a shared device may act on its own authority right now | The device reports it. The Microsoft connector does not read it |
 | Fleet | The same kind of device evidence | Lab only. SignalGrid cannot read your Fleet today |
@@ -88,6 +88,7 @@ For which one client would you most like to know how old each "compliant" answer
 | The line under "What it is" | [`POSITIONING.md`](../POSITIONING.md), DR-070 |
 | The supported scope is one read-only device-management source; Entra/Intune is the one enterprise connector, Fleet is the lab | [`LAUNCH_PROFILE.md`](../LAUNCH_PROFILE.md), "The criterion" and "The launch surface, in full" |
 | Microsoft: compliant, managed, last check-in, account enabled | [`estate.ts`](../../lib/integrations/src/integrations/graph/estate.ts), `toEstateSubjects` |
+| Microsoft: tested against a stand-in with made-up data | [`graph-connector-proof.ts`](../../scripts/src/graph-connector-proof.ts), run with `pnpm run proof:graph-connector`; [`graph-wire-proof.ts`](../../scripts/src/graph-wire-proof.ts), run with `pnpm run proof:graph-wire` |
 | Microsoft: not yet run against a customer's tenant | [`POSITIONING.md`](../POSITIONING.md) § 2; [`PILOT_PACKAGE.md`](../PILOT_PACKAGE.md), "What we will never do during the pilot" |
 | Two ages of at most 24 hours each: the check-in at the read, and the read at the decision | [`util.ts`](../../lib/signalgrid-core/src/util.ts), `FRESH_WINDOW_HOURS`; [`connector.ts`](../../lib/signalgrid-core/src/connector.ts), `postureFreshness`; [`evidence.ts`](../../lib/signalgrid-core/src/evidence.ts), `readFreshness`; [`PILOT_RESULTS_REPORT_TEMPLATE.md`](PILOT_RESULTS_REPORT_TEMPLATE.md), "How each one is counted" |
 | Read once at the start unless a schedule is set | [`core.ts`](../../artifacts/api-server/src/lib/core.ts), `SIGNALGRID_ESTATE_REFRESH_SECONDS` |

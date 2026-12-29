@@ -81,6 +81,10 @@ export function IntegrationList() {
     );
   }
 
+  if (!integrationsData) {
+    return <div className="p-8 text-sm text-muted-foreground font-mono">Integrations not read. This browser may be offline.</div>;
+  }
+
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8">
       {/* Header */}

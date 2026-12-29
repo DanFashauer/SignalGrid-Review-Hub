@@ -20,6 +20,9 @@ export function ConnectorSetup() {
   const connectors = useQuery({ queryKey: ["v1-connectors"], queryFn: listConnectorsV1 });
 
   const primary = connectors.data?.find((c) => c.kind === "microsoft-entra-intune") ?? connectors.data?.[0];
+  // A manual sync reads no source. On a live connector it would only record a
+  // fresh success, so it is offered for fixture mode and for nothing else.
+  const canSync = primary?.mode === "fixture";
   const syncs = useQuery({
     queryKey: ["v1-syncs", primary?.id],
     queryFn: () => listSyncRunsV1(primary!.id),
@@ -166,13 +169,17 @@ export function ConnectorSetup() {
           <div className="flex items-center gap-3">
             <button
               onClick={() => runSync.mutate()}
-              disabled={!primary || runSync.isPending}
+              disabled={!canSync || runSync.isPending}
               className="px-3 py-2 text-xs font-mono rounded border border-border bg-card hover:border-primary/50 transition-colors disabled:opacity-40"
             >
               {runSync.isPending ? "SYNCING…" : "RUN FIXTURE SYNC"}
             </button>
             <span className="text-xs text-muted-foreground">
-              runs with the demo owner key (connector:sync — the operator role deliberately lacks it); the core refuses non-fixture connectors, so no source system can be touched
+              {canSync
+                ? "runs with the demo owner key (connector:sync — the operator role deliberately lacks it); it reads synthetic fixture records, not a source system"
+                : primary
+                ? `Not available in ${primary.mode || "unknown"} mode: a manual sync does not read the source.`
+                : null}
             </span>
           </div>
           {runSync.error && (
@@ -190,7 +197,7 @@ export function ConnectorSetup() {
             <div className="text-xs text-muted-foreground">Sync history could not be read.</div>
           )}
           {primary && (syncs.data ?? []).length === 0 && !syncs.isLoading && !syncs.isError && (
-            <div className="text-xs text-muted-foreground">No sync runs recorded yet — run one above.</div>
+            <div className="text-xs text-muted-foreground">{canSync ? "No sync runs recorded yet — run one above." : "No sync runs recorded yet."}</div>
           )}
         </CardContent>
       </Card>

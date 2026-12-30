@@ -75,11 +75,11 @@ for (const [name, act] of [
   const b = board();
   await b.status.take(7, { who: A, hours: 2, branch: 'claude/x', commit: SHA, done: 'half', next: 'other half' });
   await act(b);
+  const old = b.notes[1].body;
   const { block } = await b.status.take(7, { who: B, hours: 2 });
   assert.deepEqual([block.who, block.turn, block.branch, block.commit, block.done, block.next, block.from, block.waitsFor],
     [B, 2, 'claude/x', SHA, 'half', 'other half', A, null]);
-  assert.equal(b.live(), 1);
-  assert.ok(b.notes[1].body.startsWith(RETIRED));
+  assert.equal(b.notes[1].body, old);
 });
 
 test('waiting keeps the ticket until its time is over', async () => {
@@ -103,7 +103,7 @@ test('two sessions take over an expired ticket at once: one wins', async () => {
   b.now += 2 * HOUR;
   b.beforePost = () => b.status.take(7, { who: B, hours: 2 });
   await assert.rejects(b.status.take(7, { who: A, hours: 2 }), code('held'));
-  assert.equal(b.live(), 1);
+  assert.ok(b.notes[3].body.startsWith(RETIRED), 'the loser retires its own note');
   assert.equal(currentBlock(b.notes).current.block.who, B);
 });
 
@@ -112,10 +112,57 @@ test('a late holder that reports during a takeover is told and does not win it b
   await b.status.take(7, { who: A, hours: 1 });
   b.now += 2 * HOUR;
   b.beforeEdit = () => b.status.take(7, { who: B, hours: 2 });
-  await assert.rejects(b.status.report(7, { who: A, hours: 1 }), code('held'));
+  await assert.rejects(b.status.report(7, { who: A, hours: 1, state: 'done', commit: SHA }),
+    error => error.code === 'held' && error.message.includes('stays in your own block, comment 2'));
   assert.equal(currentBlock(b.notes).current.block.who, B);
-  await b.status.report(7, { who: B, hours: 2 }); // the next write of the new holder cleans up
-  assert.equal(b.live(), 1);
+  const { before } = await b.status.report(7, { who: B, hours: 2 }); // the new holder sees it with its next write
+  assert.deepEqual([before.id, before.block.state, before.block.commit], [2, 'done', SHA]);
+});
+
+test('a final report that lands after the readback of a takeover is kept', async () => {
+  const b = board();
+  await b.status.take(7, { who: A, hours: 1 });
+  b.now += 2 * HOUR;
+  // A has read its own block and is about to write "done". B posts, reads back and goes on; then A's write lands,
+  // and every write B still had open comes after it.
+  const { edit, read, post } = b.api;
+  let write, atWrite;
+  const go = new Promise(resolve => { write = resolve; }), ready = new Promise(resolve => { atWrite = resolve; });
+  b.api.edit = async (...args) => { b.api.edit = edit; atWrite(); await go; await edit(...args); };
+  const late = b.status.report(7, { who: A, hours: 1, state: 'done', commit: SHA, done: 'all of it' }).then(() => null, error => error);
+  await ready;
+  b.api.post = async (...args) => {
+    const id = await post(...args);
+    b.api.read = async ticket => { b.api.read = read; const seen = await read(ticket); write(); await late; return seen; };
+    return id;
+  };
+  assert.equal((await b.status.take(7, { who: B, hours: 2 })).block.who, B);
+  assert.equal((await late).code, 'held');
+  const kept = parseBlock(b.notes[1].body);
+  assert.deepEqual([kept.who, kept.state, kept.commit, kept.done], [A, 'done', SHA, 'all of it']);
+  const { current, before } = await b.status.look(7);
+  assert.equal(current.block.who, B);
+  assert.deepEqual(before, { id: 2, block: kept });
+});
+
+test('no session ever writes to a note of another session', async () => {
+  const b = board(), author = new Map(), { edit } = b.api;
+  let who;
+  b.api.edit = async (ticket, id, body) => { assert.equal(author.get(id), who, `comment ${id}`); await edit(ticket, id, body); };
+  const act = async (name, command, options) => {
+    who = name;
+    const from = b.notes.length;
+    try { await b.status[command](7, { who: name, hours: 1, ...options }); } catch (error) { assert.equal(error.code, 'held'); }
+    for (const note of b.notes.slice(from)) author.set(note.id, name);
+  };
+  for (const name of [A, B, 'mac/session-cccc', A]) {
+    await act(name, 'take');
+    await act(name, 'report', { done: `part of ${name}` });
+    await act(name, 'report', { state: 'released' });
+  }
+  for (const name of [B, 'mac/session-cccc']) await act(name, 'report', { state: 'done' });
+  assert.equal(b.notes.length, 5);
+  assert.equal(currentBlock(b.notes).before.block.who, 'mac/session-cccc');
 });
 
 for (const [name, change] of [['finishes', { state: 'done', commit: SHA, done: 'all of it' }], ['renews its time', {}]])
@@ -166,7 +213,6 @@ test('two live notes of the same turn are free only when both are', async () => 
   const b = board();
   b.notes.push({ id: 2, body: note({}), system: false }, { id: 3, body: note({ who: B }), system: false });
   assert.equal((await b.status.take(7, { who: 'mac/session-cccc', hours: 1 })).block.turn, 2);
-  assert.equal(b.live(), 1);
 
   const fake = fakeGitHub();
   fake.notes.push({ id: 3, body: note({}) }, { id: 4, body: note({ who: B, state: 'working' }) });
@@ -175,18 +221,16 @@ test('two live notes of the same turn are free only when both are', async () => 
   assert.match(out, /same turn \(codex\/session-bbbb, working\)/);
 });
 
-test('a takeover that stopped halfway leaves one holder, and the next write cleans up', async () => {
+test('of several older blocks, the one just before the holder is shown', async () => {
   const b = board();
-  await b.status.take(7, { who: A, hours: 1 });
-  const old = b.notes[1].body;
-  b.now += 2 * HOUR;
-  await b.status.take(7, { who: B, hours: 2 });
-  b.notes[1].body = old;
-  const { current, extra } = await b.status.look(7);
-  assert.equal(current.block.who, B);
-  assert.equal(extra.length, 1);
-  await b.status.report(7, { who: B, hours: 2 });
-  assert.equal(b.live(), 1);
+  for (const who of [A, B, 'mac/session-cccc']) {
+    await b.status.take(7, { who, hours: 1 });
+    b.now += 2 * HOUR;
+  }
+  const { current, before, extra } = await b.status.look(7);
+  assert.deepEqual([current.block.who, before.block.who, extra.length], ['mac/session-cccc', B, 2]);
+  assert.equal(currentBlock([]).before, null);
+  assert.equal(currentBlock(b.notes.slice(0, 2)).before, null);
 });
 
 test('an unreadable block is an error and never free', async () => {
@@ -297,7 +341,12 @@ test('the command takes, reports, shows, and finds a block on a later page', asy
   assert.equal(fake.notes.length, 3);
   const shown = await run(['show', '7'], fake);
   assert.match(shown.out, /Another session may take it: yes \(stuck\)/);
-  assert.equal((await run(['take', '7', '--who', B], fake)).exit, 0);
+  assert.doesNotMatch(shown.out, /Before:/);
+  const before = /Before: cloud\/session-aaaa, stuck, last report 2026-01-01T10:00:00Z, commit none, done: none \(comment 3\)/;
+  const taken = await run(['take', '7', '--who', B], fake);
+  assert.equal(taken.exit, 0);
+  assert.match(taken.out, before);
+  assert.match((await run(['show', '7'], fake)).out, before);
   assert.equal((await run(['take', '7', '--who', A], fake)).exit, 3);
 });
 

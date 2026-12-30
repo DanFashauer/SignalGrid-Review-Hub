@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Read or write the one status block of a ticket on the private GitHub ticket board.
+ * Read or write the status of a ticket on the private GitHub ticket board.
  *
  *   node scripts/ticket-status.mjs show   <ticket>
  *   node scripts/ticket-status.mjs take   <ticket> --who <lane>/<session-id> [--next "..."] [--reopen]
@@ -83,6 +83,9 @@ export function gitHubNotes({ repo, gh = runGh }) {
   };
 }
 
+const beforeLine = ({ id, block }) => `Before: ${block.who}, ${block.state}, last report ${block.reported}, `
+  + `commit ${block.commit ?? 'none'}, done: ${block.done ?? 'none'} (comment ${id})`;
+
 export async function main(argv, { env = process.env, gh, print = console.log } = {}) {
   try {
     const text = { type: 'string' };
@@ -100,7 +103,7 @@ export async function main(argv, { env = process.env, gh, print = console.log } 
     const number = Number(ticket);
     const board = ticketStatus(gitHubNotes({ repo: env.SIGNALGRID_TICKET_REPO, gh }));
     if (command === 'show') {
-      const { open, nowMs, current, rivals, extra } = await board.look(number);
+      const { open, nowMs, current, rivals, before } = await board.look(number);
       print(`#${number} is ${open ? 'open' : 'closed'}`);
       if (!current) print('No status block. Nobody has taken it with this command.');
       else {
@@ -110,17 +113,17 @@ export async function main(argv, { env = process.env, gh, print = console.log } 
         print(`Another session may take it: ${open && free ? 'yes' : 'no'} (${open ? reason : 'closed'})`);
       }
       if (rivals.length) print(`Note: ${rivals.length} more block(s) with the same turn (${rivals.map(({ block }) => `${block.who}, ${block.state}`).join('; ')}).`);
-      const older = extra.length - rivals.length;
-      if (older) print(`Note: ${older} older block(s) still to be retired; the next write does that.`);
+      if (before) print(beforeLine(before));
       return 0;
     }
     if (!values.who) throw new TicketStatusError('usage', '--who <lane>/<session-id> is missing');
-    const { id, block } = await board[command](number, {
+    const { id, block, before } = await board[command](number, {
       who: values.who, state: values.state, hours: values.hours === undefined ? 2 : Number(values.hours),
       branch: values.branch, commit: values.commit, done: values.done, next: values.next, waitsFor: values['waits-for'],
       reopen: values.reopen,
     });
     print(`#${number}: ${block.state}, ${block.who}, until ${block.until} (comment ${id})`);
+    if (before) print(beforeLine(before));
     return 0;
   } catch (error) {
     const known = error instanceof TicketStatusError || String(error?.code).startsWith('ERR_PARSE_ARGS');

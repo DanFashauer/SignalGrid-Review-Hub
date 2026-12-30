@@ -1,15 +1,16 @@
 /**
- * One status block per ticket: who has it, how far it is, and what comes next.
+ * The status of a ticket: who has it, how far it is, and what comes next.
  *
- * The block is an issue comment that its holder edits in place. GitHub has no conditional
- * comment write, so a TAKE never edits: it posts a new block with the next turn number and
- * reads back. The highest turn holds the ticket; on equal turns the lowest comment id does,
- * because the server hands ids out in order. The loser of a take retires its own comment.
+ * A block is an issue comment that its holder edits in place. GitHub has no conditional comment
+ * write, so no session ever writes to another session's block: an edit could erase a report that
+ * landed a moment earlier, and no read before it closes that gap. A TAKE posts a new block with
+ * the next turn number and reads back. The highest turn holds the ticket; on equal turns the
+ * lowest comment id does, because the server hands ids out in order. The loser of a take retires
+ * its own comment.
  *
  * A holder can report between the read and the post of a takeover. The takeover then finds the
- * block changed on readback and gives way, so a finished report is never retired unseen. A holder
- * that sees the higher turn is told so and leaves its block alone: only the other side knows
- * which of the two happened first. A block it leaves behind has a lower turn and never counts.
+ * block changed on readback and gives way. A report that lands after that readback stays in the
+ * old holder's block, whose lower turn no longer counts, and is shown as the block before this one.
  *
  * Several live blocks of the highest turn are free only when every one of them is.
  * Anything that carries the marker and cannot be read in full is an error, never "free".
@@ -18,7 +19,7 @@ export const MARKER = '<!-- sg-ticket-status v1 -->';
 export const RETIRED = '<!-- sg-ticket-status v1 retired -->';
 export const STATES = Object.freeze(['working', 'waiting', 'stuck', 'released', 'done']);
 export const MAX_HOURS = 24;
-const TITLE = '**Ticket status** (one block, rewritten in place by `scripts/ticket-status.mjs`)';
+const TITLE = '**Ticket status** (the block with the highest turn counts; written by `scripts/ticket-status.mjs`)';
 const FIELDS = [
   ['who', 'Who'], ['state', 'State'], ['turn', 'Turn'], ['since', 'Since'], ['reported', 'Last report'],
   ['until', 'Until'], ['branch', 'Branch'], ['commit', 'Commit'], ['done', 'Done'], ['next', 'Next'],
@@ -109,7 +110,9 @@ export function currentBlock(notes) {
   }
   live.sort((a, b) => b.block.turn - a.block.turn || a.id - b.id);
   const extra = live.slice(1);
-  return { current: live[0] ?? null, rivals: extra.filter(({ block }) => block.turn === live[0].block.turn), extra };
+  const rivals = extra.filter(({ block }) => block.turn === live[0].block.turn);
+  // The last word of the holder before this one, which may have come after the takeover.
+  return { current: live[0] ?? null, rivals, extra, before: extra[rivals.length] ?? null };
 }
 
 /** May another session take it now? Only a positive reason answers yes. */
@@ -124,7 +127,7 @@ export function pickUp(block, nowMs) {
 /** The first of these blocks that keeps other sessions out, or null. */
 export const keeper = (live, nowMs) => live.find(({ block }) => !pickUp(block, nowMs).free) ?? null;
 
-const held = block => new TicketStatusError('held', `${block.who} has this ticket (${block.state}, until ${block.until})`);
+const held = (block, more = '') => new TicketStatusError('held', `${block.who} has this ticket (${block.state}, until ${block.until})${more}`);
 const hoursOk = hours => need(Number.isFinite(hours) && hours > 0 && hours <= MAX_HOURS, 'invalid', `hours must be above 0 and at most ${MAX_HOURS}`);
 const pick = changes => Object.fromEntries(['branch', 'commit', 'done', 'next', 'waitsFor']
   .filter(key => changes[key] !== undefined).map(key => [key, changes[key]]));
@@ -139,26 +142,26 @@ export function ticketStatus(api) {
     need(Number.isFinite(seen.nowMs), 'unreadable', 'the server time is unknown');
     return { ...seen, ...currentBlock(seen.notes) };
   }
-  const retire = (ticket, id, by) => api.edit(ticket, id, `${RETIRED}\nStatus block retired. The current one is comment ${by}.`);
+  /** Only for a block that this call posted itself. */
+  const retireOwn = (ticket, id, by) => api.edit(ticket, id, `${RETIRED}\nStatus block retired. The current one is comment ${by}.`);
 
   /** basis: the blocks a take was decided on; none for a report. */
   async function settle(ticket, mine, who, basis = null) {
-    const { current, extra } = await look(ticket);
+    const { current, extra, before } = await look(ticket);
     need(current, 'unreadable', 'the block is not on the ticket after the write');
     if (current.block.who !== who) {
-      if (basis) await retire(ticket, mine, current.id);
-      throw held(current.block);
+      if (basis) await retireOwn(ticket, mine, current.id);
+      throw held(current.block, basis ? '' : `; your report stays in your own block, comment ${mine}`);
     }
     const changed = current.id === mine && basis?.find(({ id, block }) => {
       const now = extra.find(other => other.id === id);
       return now && renderBlock(now.block) !== renderBlock(block);
     });
     if (changed) {
-      await retire(ticket, mine, changed.id);
+      await retireOwn(ticket, mine, changed.id);
       throw new TicketStatusError('held', `${changed.block.who} reported on this ticket while you took it; look with "show" and decide again`);
     }
-    for (const old of extra) await retire(ticket, old.id, current.id);
-    return current;
+    return { ...current, before };
   }
 
   return {

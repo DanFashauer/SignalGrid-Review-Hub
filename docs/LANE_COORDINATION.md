@@ -128,7 +128,7 @@ both windows.
 | Channel | Commands | Status |
 | --- | --- | --- |
 | Tickets #70, #116, #130 | the private ticket board on GitHub | Current. Use these first. |
-| Ticket status, one block per ticket | `node scripts/ticket-status.mjs show\|take\|report <ticket>` | Runs on GitHub, on the private ticket board. See "Ticket status" below. |
+| Ticket status | `node scripts/ticket-status.mjs show\|take\|report <ticket>` | Runs on GitHub, on the private ticket board. See "Ticket status" below. |
 | Lane messages (`artifacts/lane-messages/`) | `pnpm run lane:inbox` reads; `pnpm run lane:send` and `pnpm run lane:ack` only write the file | The files and the unread gate still work. |
 | One-step delivery | `pnpm run lane:deliver send\|ack\|heartbeat\|batch` | Works on GitHub and needs `gh`. It exits 7 and keeps the original attempt when delivery or readback is unavailable. |
 | Raised hands | `pnpm run hands`; `pnpm run hand:raise`, `hand:take`, `hand:clear` | The ledger is `artifacts/raised-hands/`. `raised-hands.yml` publishes the one-issue view on every mainline push. |
@@ -140,8 +140,8 @@ numbers.
 
 ## Ticket status
 
-The board number is the one ID of a piece of work. Each ticket has one status block:
-a comment that its holder rewrites in place. Any lane can read it and go on from it.
+The board number is the one ID of a piece of work. The status of a ticket is a
+block: a comment that its holder rewrites in place. Any lane can read it and go on from it.
 `SIGNALGRID_TICKET_REPO` names the private GitHub repository that holds the tickets. The
 command refuses a repository that is not private, so nothing lands in this public one.
 
@@ -158,6 +158,9 @@ node scripts/ticket-status.mjs report 123 --who codex/<session-id> --state stuck
 - Another session can take the ticket when it is `stuck` or `released`, or when its time has
   passed. The branch, the commit and the progress carry over. Exit 3 means that another
   session has it.
+- Every session writes only its own block, and the block with the highest turn counts. After a
+  takeover the command also prints a `Before:` line: the last word of the session before you. A
+  late final report shows up there, so read it before you repeat work.
 - Push before you report a commit. The block carries the name of the work, not the work.
 - The block shows who works on a ticket. It is not an approval, not a review, and it does not
   replace the queue claim of `scripts/work-queue.mjs`.

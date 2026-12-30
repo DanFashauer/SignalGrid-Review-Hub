@@ -71,7 +71,6 @@ services:
       # treat blank as their documented defaults.
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
       LOG_LEVEL: ${LOG_LEVEL:-}
-      LISTEN_HOST: ${LISTEN_HOST:-}
       REDIS_URL: ${REDIS_URL:-}
       SIGNALGRID_DEPRECATED_ROUTES: ${SIGNALGRID_DEPRECATED_ROUTES:-}
       # PINNED false, deliberately not a pass-through. Since 2026-09-18 the image

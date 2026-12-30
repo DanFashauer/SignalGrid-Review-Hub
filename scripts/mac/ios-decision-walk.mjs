@@ -240,16 +240,40 @@ export function scan(dir, words) {
 
 const freePort = () => new Promise((done) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
+// The server listens on every address, and here it runs with the public fixture keys.
+// Loaded before it, this keeps it on this computer; any other way to listen stops it.
+const ONLY_HERE = `import net from "node:net";
+const listen = net.Server.prototype.listen;
+net.Server.prototype.listen = function (port, done, ...more) {
+  if (typeof port !== "number" || typeof done !== "function" || more.length) throw new Error("the walk does not know this way to listen");
+  return listen.call(this, { port, host: "127.0.0.1" }, done);
+};`;
+
+/** The addresses other computers would use, where something answers on this port. */
+export async function openAddresses(port) {
+  const outside = Object.values(os.networkInterfaces()).flat().filter((a) => !a.internal && a.family === "IPv4").map((a) => a.address);
+  const answers = await Promise.all(outside.map((host) => new Promise((done) => {
+    const c = net.connect({ port, host, timeout: 1000 }, () => { c.destroy(); done(host); });
+    c.on("error", () => done(null)).on("timeout", () => { c.destroy(); done(null); });
+  })));
+  return answers.filter(Boolean);
+}
+
 export async function startServer() {
   run("pnpm", ["--filter", "@workspace/api-server", "run", "build"], { cwd: ROOT });
   const port = await freePort();
   // No inherited settings: a DATABASE_URL of the machine would turn this into another test.
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: "development", SIGNALGRID_LAUNCH_PROFILE: "review-demo", PORT: String(port), LISTEN_HOST: "127.0.0.1" };
-  const child = spawn(process.execPath, ["dist/index.mjs"], { cwd: path.join(ROOT, "artifacts/api-server"), env, stdio: "ignore" });
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: "development", SIGNALGRID_LAUNCH_PROFILE: "review-demo", PORT: String(port) };
+  const child = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(ONLY_HERE)}`, "dist/index.mjs"], { cwd: path.join(ROOT, "artifacts/api-server"), env, stdio: "ignore" });
   for (let i = 0; i < 100; i++) {
     if (child.exitCode !== null) throw new Error(`the server ended with ${child.exitCode}`);
     const r = await fetch(`http://127.0.0.1:${port}/api/v1/context`).catch(() => null);
-    if (r?.status === 401) return { port, stop: () => child.kill() };
+    if (r?.status === 401) {
+      const open = await openAddresses(port);
+      if (open.length === 0) return { port, stop: () => child.kill() };
+      child.kill();
+      throw new Error(`the server answers the network at ${open.join(", ")}`);
+    }
     await sleep(200);
   }
   child.kill();

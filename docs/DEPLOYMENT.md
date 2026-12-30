@@ -45,7 +45,6 @@ in-memory (the fixture-safe default used by the public build and CI).
 | `SIGNALGRID_LIVE_INTEGRATIONS` | `true` only permits live vendor calls, and only on `beta`/`prod`. **Pinned `false` in the compose stack**: that image has no live-integration wiring, so a `true` would only make `/healthz` and `/v1/context` claim live signals the fixture-backed routes cannot produce. | unset (off) |
 | `PORT` | API listen port. | `8080` |
 | `LOG_LEVEL` | pino log level. | `info` |
-| `LISTEN_HOST` | The one address the server listens on. Leave it empty in a container: `127.0.0.1` there is reachable by nobody outside it. | every address |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins allowed to call `/v1`. | none (deny all cross-origin) |
 | `SIGNALGRID_ENROLLMENT_SECRET` | Set ⇒ `/v1/step-up/enroll/*` additionally requires the `x-enrollment-authorization` header to carry this value (out-of-band enrollment authorization — required for any real deployment, since a demo core publishes operator/owner tokens via `/v1/keys`). | unset (self-service demo, labeled via `demoNote`) |
 | `OIDC_ISSUER` | Enterprise IdP issuer. Set ⇒ OIDC/JWT bearer auth on for `/v1`. Unset or blank counts as OFF only when every other `OIDC_*` variable in this table is also unset or blank; a blank issuer beside any non-blank `OIDC_*` value ⇒ the server refuses to boot, naming the variables that are set (owner decision 2026-11-06). | unset (demo keys) |

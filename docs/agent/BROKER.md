@@ -99,8 +99,9 @@ the broker picks the client (Claude or Codex session), skills and agents from th
 ## 4. Owner gates (owner rule 2026-12-09, verbatim: "you should only ask for approval if it's changing anything in core of the product every thing else is approved or any security risks that cannot be avoided and or resolved.")
 **(A) Approval from Dan only for** (DR-078, 2026-12-30, in place of the 2026-12-09 list):
 1. A real risk of breaking critical infrastructure.
-2. A serious security risk. Loosening or removing a check counts here. So does a change to who decides, in any file,
-   this section included (DR-078 item 2), and private data or private code leaving the Mac (brain runtime: already answered "Mac-only", 2026-12-09).
+2. A serious security risk. Loosening or removing a check counts here. So does giving a session, a job or a tool more
+   rights or access to a key, a change to who decides, in any file, this section included (all DR-078 item 2),
+   and private data or private code leaving the Mac (brain runtime: already answered "Mac-only", 2026-12-09).
 3. Anything illegal.
 4. Unchanged: permanent deletion, and every path that [DR-078](../DECISION_RECORDS.md) item 6 keeps with the owner.
    The list stands only there; read it before you decide a file that this section does not name.

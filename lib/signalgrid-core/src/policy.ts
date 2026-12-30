@@ -1,8 +1,9 @@
 import { canonicalJson, digest } from "./util";
-import { evidenceWorlds } from "./evidence";
+import { badgeEscalationRung, evidenceWorlds } from "./evidence";
 import {
   CoreError,
   type DecisionOutcome,
+  type BadgeEscalationSettings,
   type DecisionEvidence,
   type MatchedRule,
   type PolicyRuleSpec,
@@ -201,6 +202,20 @@ function validateCondition(input: unknown, ruleId: string): RuleCondition {
   }
 
   const allowed = IN_FIELDS[field];
+  if (field === "badgeEscalation") {
+    const members = record["in"];
+    const settings = record["settings"] as Record<string, unknown> | undefined;
+    if (!Array.isArray(members) || members.length === 0 ||
+        members.some((rung) => !["retry", "mfa", "reauth", "none"].includes(rung)) ||
+        !settings || typeof settings !== "object" || Array.isArray(settings)) reject("Invalid badge escalation condition.");
+    for (const key of ["badgeRetryLimit", "badgeIssueLimit", "badgeIssueWindow"]) {
+      if (!Number.isSafeInteger(settings[key]) || (settings[key] as number) <= 0) reject(`Badge setting ${key} must be a positive safe integer.`);
+    }
+    if ((settings.badgeIssueWindow as number) > 8_640_000_000_000_000) reject("Badge issue window exceeds the supported date range.");
+    return { field, in: [...members], settings: {
+      badgeRetryLimit: settings.badgeRetryLimit, badgeIssueLimit: settings.badgeIssueLimit, badgeIssueWindow: settings.badgeIssueWindow,
+    } } as RuleCondition;
+  }
   if (allowed) {
     const members = record["in"];
     if (!Array.isArray(members) || members.length === 0) {
@@ -281,6 +296,9 @@ export function validatePolicyRules(input: unknown): PolicyRuleSpec[] {
     seen.add(validated.id);
     return validated;
   });
+  const badgeSettings = rules.flatMap((rule) => rule.match.flatMap((condition) =>
+    condition.field === "badgeEscalation" ? [canonicalJson(condition.settings)] : []));
+  if (new Set(badgeSettings).size > 1) reject("Badge escalation rules must share the same policy settings.");
   return rules;
 }
 
@@ -490,6 +508,8 @@ function matches(condition: RuleCondition, evidence: DecisionEvidence): boolean 
       return condition.in.includes(evidence.shiftContext);
     case "badgeState":
       return condition.in.includes(evidence.badgeBinding);
+    case "badgeEscalation":
+      return condition.in.includes(badgeEscalationRung(evidence, condition.settings));
     case "managementHealthState":
       return condition.in.includes(evidence.managementHealthState);
     case "localAuthorityState":
@@ -1095,3 +1115,50 @@ export const SHARED_DEVICE_RULES_V4: PolicyRuleSpec[] = withLaborPlane(SHARED_DE
  * plane. Active for tenants with a configured badge feed, where V3 was active before.
  */
 export const SHARED_DEVICE_RULES_V5: PolicyRuleSpec[] = withLaborPlane(SHARED_DEVICE_RULES_V3);
+
+export const SHARED_DEVICE_BADGE_SETTINGS: BadgeEscalationSettings = {
+  badgeRetryLimit: 3, // placeholder - tune in field testing (#265)
+  badgeIssueLimit: 5, // placeholder - tune in field testing (#265)
+  badgeIssueWindow: 15 * 60 * 1000, // milliseconds; placeholder - tune in field testing (#265)
+};
+
+/**
+ * Badge escalation ladder (#265, DR-079): retry, then MFA, then credentials, on top of the
+ * labor plane. Replaces V3's single badge rule; V1-V5 stay unchanged for replay.
+ */
+export const SHARED_DEVICE_RULES_V6: PolicyRuleSpec[] = withLaborPlane([
+  ...SHARED_DEVICE_RULES_V1,
+  {
+    id: "badge-retry",
+    description: "Tap the badge again; a missing or unreadable badge never establishes trust.",
+    match: [
+      { field: "badgeState", in: ["absent", "unknown", "unreadable"] },
+      { field: "badgeEscalation", in: ["retry"], settings: SHARED_DEVICE_BADGE_SETTINGS },
+    ],
+    outcome: "step_up",
+    reasonCode: "BADGE_RETRY",
+    severity: "medium",
+  },
+  {
+    id: "badge-mfa",
+    description: "The badge retry threshold is reached; require MFA before retrying access.",
+    match: [
+      { field: "badgeState", in: ["absent", "unknown", "unreadable"] },
+      { field: "badgeEscalation", in: ["mfa"], settings: SHARED_DEVICE_BADGE_SETTINGS },
+    ],
+    outcome: "step_up",
+    reasonCode: "BADGE_RETRY_EXHAUSTED_MFA",
+    severity: "high",
+  },
+  {
+    id: "badge-reauth",
+    description: "Repeated badge issues require full credential re-authentication; restrict is the strongest non-deny outcome.",
+    match: [
+      { field: "badgeState", in: ["absent", "unknown", "unreadable"] },
+      { field: "badgeEscalation", in: ["reauth"], settings: SHARED_DEVICE_BADGE_SETTINGS },
+    ],
+    outcome: "restrict",
+    reasonCode: "BADGE_ISSUES_REAUTH",
+    severity: "high",
+  },
+]);

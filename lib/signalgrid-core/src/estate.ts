@@ -155,7 +155,7 @@ export function buildEstateStore(
   };
   store.putConnector(connector);
   // This constructor configures Microsoft posture only, so V1 remains active;
-  // seedPolicy also retains the badge-only V3 draft for later activation.
+  // seedPolicy retains the badge-only V3 and escalation V4 drafts for later activation.
   seedPolicy(store, tenantId, createdAt);
   const run = runPostureSync(store, clock, connector, postureRecords);
   appendAudit(store, {

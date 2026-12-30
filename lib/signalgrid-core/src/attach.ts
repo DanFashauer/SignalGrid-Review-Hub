@@ -13,7 +13,8 @@
  *
  * FAIL-CLOSED. Historical shared-device V1 treats unknown badge/dock state as
  * day-one-quiet. Where a badge feed is configured, DR-071 / #263 makes missing/
- * unknown badge state step up in active V3; dock silence stays quiet. This domain
+ * unknown badge state step up in V3, and V4 adds the retry/MFA/reauth ladder;
+ * dock silence stays quiet. This domain
  * independently requires
  * an unknown attach state to be at least `step_up` and it is
  * never a grant. The divergence is deliberate and is pinned by the proof rather than

@@ -443,6 +443,7 @@ export const EVIDENCE_FIELDS = [
   "benchmarkSelectionState",
   "shiftContextState",
   "badgeState",
+  "badgeEscalation",
   "managementHealthState",
   "localAuthorityState",
   "attachState",
@@ -471,6 +472,7 @@ export type RuleCondition =
   | { field: "benchmarkSelectionState"; in: BenchmarkSelectionState[] }
   | { field: "shiftContextState"; in: ShiftContextState[] }
   | { field: "badgeState"; in: BadgeBindingState[] }
+  | { field: "badgeEscalation"; in: BadgeEscalationRung[]; settings: BadgeEscalationSettings }
   | { field: "managementHealthState"; in: ManagementHealthState[] }
   | { field: "localAuthorityState"; in: LocalAuthorityGrantState[] }
   | { field: "attachState"; in: AttachEvidence[] }
@@ -488,6 +490,28 @@ export interface PolicyRuleSpec {
 }
 
 export type PolicyVersionStatus = "active" | "superseded" | "draft";
+
+/** Versioned policy settings; the window is in milliseconds. */
+export interface BadgeEscalationSettings {
+  badgeRetryLimit: number;
+  badgeIssueLimit: number;
+  badgeIssueWindow: number;
+}
+
+export type BadgeEscalationRung = "retry" | "mfa" | "reauth" | "none";
+
+export interface BadgeEscalationEvidence {
+  failedAttempts: number;
+  issueCount: number;
+  windowStartedAt: string;
+  evaluatedAt: string;
+  lastPresentAt?: string;
+  settings: BadgeEscalationSettings;
+  /** Unorderable/future observations cannot clear a problem or establish a grant. */
+  historyUncertain?: boolean;
+  rung: BadgeEscalationRung;
+  requiredAction: "tap_badge" | "mfa" | "credentials" | "none";
+}
 
 export interface PolicyVersion {
   id: string;
@@ -570,6 +594,8 @@ export interface DecisionEvidence {
   shiftContext: ShiftContextState;
   /** Badge-binding state from the RFID/prox badge-reader case (default "unknown"). */
   badgeBinding: BadgeBindingState;
+  /** V4 only: deterministic counters and host action captured at evaluation time. */
+  badgeEscalation?: BadgeEscalationEvidence;
   /** Management-plane health rollup from the device-management-health family
    *  (default "unknown" — silence is not a healthy management plane). */
   managementHealthState: ManagementHealthState;

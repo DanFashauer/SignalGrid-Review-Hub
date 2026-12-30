@@ -8,6 +8,7 @@ import {
   digest,
   FRESH_WINDOW_HOURS,
   parseObservedInstant,
+  subMillisecondDigits,
   PRE_STRICT_HOST_OFFSETS_MINUTES,
   preStrictInstantAt,
   preStrictOffsetSteps,
@@ -19,6 +20,9 @@ import {
 import { OWNER_TYPES, RISK_TIERS } from "./types";
 import type {
   BadgeBindingState,
+  BadgeEscalationEvidence,
+  BadgeEscalationRung,
+  BadgeEscalationSettings,
   BaselineState,
   BenchmarkSelectionState,
   ShiftContextState,
@@ -59,6 +63,7 @@ export function buildEvidence(
   // ages into stale and expired instead of staying fresh forever. Absent (older
   // callers, proofs of the stamped path) the stamped value stands, as before.
   nowIso?: string,
+  version?: PolicyVersion,
 ): DecisionEvidence {
   // Group the signals into the single latest-per-category entry in one pass,
   // instead of filtering+sorting the whole array once per category (this was 9
@@ -67,9 +72,22 @@ export function buildEvidence(
   // That is no longer byte-identical to the original filter+sort: it ordered by
   // STRING, which two timestamp shapes broke in the fail-open direction — see
   // `groupLatest` for both, measured.
-  const latestByCategory = groupLatest(signals);
+  const badgeSettings = badgeSettingsFor(version);
+  const now = nowIso === undefined ? Number.NaN : parseObservedInstant(nowIso);
+  // V4 cannot let a future positive badge displace an already known accusation.
+  // Treat it as unorderable for the reader; keep original signals in the snapshot.
+  const readableSignals = badgeSettings ? signals.map((signal) =>
+    signal.category === "badge_binding" && parseObservedInstant(signal.observedAt) > now
+      ? { ...signal, observedAt: "unplaceable-future-badge" } : signal) : signals;
+  const latestByCategory = groupLatest(readableSignals);
   const identityEnabledFromRow = identityRowState(identity);
   const evidence = readEvidence(latestByCategory, identityEnabledFromRow, device, workflow, nowIso);
+  if (badgeSettings) {
+    const history = buildBadgeEscalation(device, signals, nowIso, badgeSettings, evidence.badgeBinding);
+    // A future good read cannot vouch for a session before that observation occurs.
+    if (history.historyUncertain && evidence.badgeBinding === "present") evidence.badgeBinding = "unreadable";
+    evidence.badgeEscalation = history;
+  }
   // Owner decision (a), 2026-11-06: keep every accusation the core could not order. Added only when there is
   // one, so an unambiguous snapshot is byte-identical to before.
   const retained = retainAccusations(latestByCategory, evidence, nowIso, identityEnabledFromRow);
@@ -1647,4 +1665,90 @@ function readFreshness(latestByCategory: LatestByCategory, nowIso?: string): Fre
     worst = worse(worst, asFreshness(signal.value));
   }
   return worst;
+}
+
+/** Settings live inside the digested rule specs, including authored drafts. */
+export function badgeSettingsFor(version?: PolicyVersion): BadgeEscalationSettings | undefined {
+  for (const rule of version?.rules ?? []) {
+    for (const condition of rule.match) {
+      if (condition.field === "badgeEscalation") return condition.settings;
+    }
+  }
+  return undefined;
+}
+
+/** The evidence contains facts, but the policy being replayed owns the thresholds. */
+export function badgeEscalationRung(
+  evidence: Pick<DecisionEvidence, "badgeBinding" | "badgeEscalation">,
+  settings: BadgeEscalationSettings,
+): BadgeEscalationRung {
+  if (evidence.badgeBinding === "present") return "none";
+  const history = evidence.badgeEscalation;
+  // An old snapshot has no attempt history. It still cannot allow a missing badge.
+  if (!history) return "retry";
+  if (history.historyUncertain || history.settings?.badgeIssueWindow !== settings.badgeIssueWindow ||
+      !Number.isSafeInteger(history.failedAttempts) || history.failedAttempts < 0 ||
+      !Number.isSafeInteger(history.issueCount) || history.issueCount < 0) return "reauth";
+  if (history.issueCount >= settings.badgeIssueLimit) return "reauth";
+  return history.failedAttempts >= settings.badgeRetryLimit ? "mfa" : "retry";
+}
+
+/** Count observations, never evaluations. Replaying a sync cannot invent an attempt. */
+export function buildBadgeEscalation(
+  device: Device,
+  signals: NormalizedSignal[],
+  nowIso: string | undefined,
+  settings: BadgeEscalationSettings,
+  badgeBinding: DecisionEvidence["badgeBinding"],
+): BadgeEscalationEvidence {
+  const now = nowIso === undefined ? Number.NaN : parseObservedInstant(nowIso);
+  const start = now - settings.badgeIssueWindow;
+  const startDate = new Date(start);
+  const readings = signals.filter((s) => s.tenantId === device.tenantId && s.subjectType === "device" &&
+    s.subjectId === device.id && s.category === "badge_binding");
+  let historyUncertain = !Number.isFinite(now) || !Number.isFinite(startDate.getTime());
+  const observationsByKey = new Map<string, { at: number; sub: string; present: boolean; fresh: boolean }>();
+  for (const signal of readings) {
+    const at = parseObservedInstant(signal.observedAt);
+    if (!Number.isFinite(at) || at > now) {
+      historyUncertain = true;
+      continue;
+    }
+    // A source record is one observation even when imported under a new signal id.
+    // Date.parse stops at the millisecond; the finer digits still order two taps.
+    const sub = subMillisecondDigits(signal.observedAt);
+    const key = canonicalJson([signal.connectorId, at, sub, signal.sourceReference, signal.value]);
+    const duplicate = observationsByKey.get(key);
+    if (duplicate) {
+      duplicate.fresh = duplicate.fresh && signal.freshness === "fresh";
+    } else {
+      observationsByKey.set(key, { at, sub, present: signal.value === "present", fresh: signal.freshness === "fresh" });
+    }
+  }
+  const observations = [...observationsByKey.values()];
+  // A good read tied with an accusation or uncertain freshness cannot reset.
+  type Seen = { at: number; sub: string };
+  const later = (x: Seen, y: Seen) => x.at > y.at || (x.at === y.at && x.sub > y.sub);
+  const bad = new Set(observations.filter((s) => !s.present || !s.fresh).map((s) => `${s.at}.${s.sub}`));
+  const last = observations.reduce<Seen>((latest, s) =>
+    s.present && s.fresh && !bad.has(`${s.at}.${s.sub}`) && later(s, latest) ? s : latest, { at: -Infinity, sub: "" });
+  const reset = last.at;
+  const failures = observations.filter((s) => !s.present && s.at >= start && later(s, last)).length;
+  const history: BadgeEscalationEvidence = {
+    failedAttempts: failures,
+    issueCount: failures,
+    windowStartedAt: Number.isFinite(startDate.getTime()) ? startDate.toISOString() : "unknown",
+    evaluatedAt: nowIso ?? "unknown",
+    ...(Number.isFinite(reset) ? { lastPresentAt: new Date(reset).toISOString() } : {}),
+    settings: { ...settings },
+    ...(historyUncertain ? { historyUncertain: true } : {}),
+    rung: "none",
+    requiredAction: "none",
+  };
+  history.rung = badgeEscalationRung({
+    badgeBinding: historyUncertain && badgeBinding === "present" ? "unreadable" : badgeBinding,
+    badgeEscalation: history,
+  }, settings);
+  history.requiredAction = history.rung === "retry" ? "tap_badge" : history.rung === "reauth" ? "credentials" : history.rung;
+  return history;
 }

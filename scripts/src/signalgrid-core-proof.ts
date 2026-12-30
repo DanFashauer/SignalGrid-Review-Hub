@@ -59,6 +59,8 @@ import {
   SHARED_DEVICE_RULES_V3,
   SHARED_DEVICE_RULES_V4,
   SHARED_DEVICE_RULES_V5,
+  SHARED_DEVICE_BADGE_SETTINGS,
+  SHARED_DEVICE_RULES_V6,
   ruleSetDigest,
   validatePolicyRules,
   puckVerdict,
@@ -232,7 +234,62 @@ const freshSnapshot = legacyReplayCore.getSnapshot(T.operator, legacyReplay.evid
 
 // The exact shape a pre-stamp row deserializes into: every field the same, no stamp.
 const { coreNormalizationVersion: _omitted, digestAlg: _alg, ...legacyFields } = freshSnapshot;
-const legacySnapshot = { ...legacyFields, digest: LEGACY_SNAPSHOT_DIGEST };
+// Frozen from the committed #263 core with V1 activated, before V4 changed badge
+// observation ids. A durable row retains these exact source ids and its old digest;
+// rebuilding a new snapshot is not a test of migration compatibility.
+const legacySnapshot: EvidenceSnapshot = {
+  id: "evid_9558432bb91b50c2",
+  tenantId: "tenant_northwind",
+  decisionId: "dec_c9eb72042e5e1929",
+  capturedAt: "2026-07-13T15:00:00.000Z",
+  evidence: {
+    identityEnabled: true,
+    deviceManaged: true,
+    deviceCompliance: "compliant",
+    deviceEncrypted: true,
+    osSupported: true,
+    ownerType: "shared",
+    postureFreshness: "fresh",
+    workflowRiskTier: "elevated",
+    custodyState: "checked_out",
+    dockChargeState: "charged",
+    batteryHealth: "unknown",
+    tamperState: "none",
+    dockEvidenceFreshness: "fresh",
+    dockState: "occupied",
+    baselineCompliance: "aligned",
+    benchmarkSelection: "unverified",
+    shiftContext: "confirmed",
+    badgeBinding: "present",
+    managementHealthState: "healthy",
+    localAuthorityState: "verified",
+    attachState: "not_applicable",
+    enrollmentStrength: "not_applicable",
+    credentialReadMethod: "not_applicable",
+    criticalSignalsPresent: true,
+  },
+  signalsUsed: [
+    {"id": "sig_552674cb57776526", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_entra_intune", "subjectType": "identity", "subjectId": "id_tenant_northwind_nurse.compliant", "category": "identity_state", "value": true, "observedAt": "2026-07-13T15:00:00.000Z", "freshness": "fresh", "sourceReference": "fixture:intune:managedDevices#ipad-ward-01"},
+    {"id": "sig_2ed1244d887c57c3", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_entra_intune", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "device_compliance", "value": "compliant", "observedAt": "2026-07-13T15:00:00.000Z", "freshness": "fresh", "sourceReference": "fixture:intune:managedDevices#ipad-ward-01"},
+    {"id": "sig_5d265764e2af5fcb", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_entra_intune", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "device_management", "value": true, "observedAt": "2026-07-13T15:00:00.000Z", "freshness": "fresh", "sourceReference": "fixture:intune:managedDevices#ipad-ward-01"},
+    {"id": "sig_3dfa90c1e09995a9", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_entra_intune", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "device_encryption", "value": true, "observedAt": "2026-07-13T15:00:00.000Z", "freshness": "fresh", "sourceReference": "fixture:intune:managedDevices#ipad-ward-01"},
+    {"id": "sig_6a0f9fa0e5a524d3", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_entra_intune", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "os_support", "value": true, "observedAt": "2026-07-13T15:00:00.000Z", "freshness": "fresh", "sourceReference": "fixture:intune:managedDevices#ipad-ward-01"},
+    {"id": "sig_63bb2055cb9d107f", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_entra_intune", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "posture_freshness", "value": "fresh", "observedAt": "2026-07-13T15:00:00.000Z", "freshness": "fresh", "sourceReference": "fixture:intune:managedDevices#ipad-ward-01"},
+    {"id": "sig_4f43305c628cc657", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_entra_intune", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "security_baseline", "value": "aligned", "observedAt": "2026-07-13T15:00:00.000Z", "freshness": "fresh", "sourceReference": "fixture:intune:managedDevices#ipad-ward-01"},
+    {"id": "sig_9958c98bfbbdd4da", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_entra_intune", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "device_management_health", "value": "healthy", "observedAt": "2026-07-13T15:00:00.000Z", "freshness": "fresh", "sourceReference": "fixture:intune:managedDevices#ipad-ward-01"},
+    {"id": "sig_fbbd1a2b8528682a", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_entra_intune", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "local_authority", "value": "verified", "observedAt": "2026-07-13T15:00:00.000Z", "freshness": "fresh", "sourceReference": "fixture:intune:managedDevices#ipad-ward-01"},
+    {"id": "sig_f84c6da254c86b60", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_dockbridge", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "custody_state", "value": "checked_out", "observedAt": "2026-07-13T14:30:00.000Z", "freshness": "fresh", "sourceReference": "fixture:dockbridge:events#ipad-ward-01"},
+    {"id": "sig_8c8f056cc23d1af5", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_dockbridge", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "charge_state", "value": "charged", "observedAt": "2026-07-13T14:30:00.000Z", "freshness": "fresh", "sourceReference": "fixture:dockbridge:events#ipad-ward-01"},
+    {"id": "sig_d34fafe9c418701c", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_dockbridge", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "tamper_state", "value": "none", "observedAt": "2026-07-13T14:30:00.000Z", "freshness": "fresh", "sourceReference": "fixture:dockbridge:events#ipad-ward-01"},
+    {"id": "sig_6d0c6b933f7e22ae", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_dockbridge", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "dock_state", "value": "occupied", "observedAt": "2026-07-13T14:30:00.000Z", "freshness": "fresh", "sourceReference": "fixture:dockbridge:events#ipad-ward-01"},
+    {"id": "sig_71def99a7173e1ec", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_dockbridge", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "badge_binding", "value": "present", "observedAt": "2026-07-13T14:30:00.000Z", "freshness": "fresh", "sourceReference": "fixture:dockbridge:events#ipad-ward-01"},
+    {"id": "sig_69f68fc1f33b66d8", "tenantId": "tenant_northwind", "connectorId": "conn_tenant_northwind_wfm_shift", "subjectType": "device", "subjectId": "dev_tenant_northwind_ipad-ward-01", "category": "shift_context", "value": "confirmed", "observedAt": "2026-07-13T14:30:00.000Z", "freshness": "fresh", "sourceReference": "fixture:wfm:laborSummary#ipad-ward-01"},
+  ],
+  policyVersionId: "pol_tenant_northwind_shared_device_v1",
+  policyVersion: 1,
+  sourceReferences: ["fixture:dockbridge:events#ipad-ward-01", "fixture:intune:managedDevices#ipad-ward-01", "fixture:wfm:laborSummary#ipad-ward-01"],
+  digest: LEGACY_SNAPSHOT_DIGEST,
+};
 
 check(
   `MIGRATION: an UNSTAMPED snapshot still digests to the pinned legacy value (${LEGACY_SNAPSHOT_DIGEST}) and verifies — durable rows written before provenance existed are not accused of tampering`,
@@ -246,7 +303,7 @@ check(
 check(
   "a stamp cannot be FORGED onto a legacy row: adding it fails verification",
   verifySnapshot({
-    ...legacyFields,
+    ...legacySnapshot,
     coreNormalizationVersion: CORE_NORMALIZATION_VERSION,
     digest: LEGACY_SNAPSHOT_DIGEST,
   }) === false,
@@ -632,7 +689,7 @@ check(
 );
 
 // #263 / DR-071: badge assurance changes in a new version, never in replay.
-// V2 already names the strict simulation draft; V3 is the badge-only successor.
+// V2 names the strict simulation draft; replay V3 explicitly after V6 activation.
 {
   const seeded = seedDemoStore(fixedClock("2026-07-13T15:00:00.000Z"));
   const tenantId = seeded.tenants.northwind;
@@ -643,7 +700,8 @@ check(
   const withoutBadge = signals.filter((s) => s.category !== "badge_binding");
   const badgeSignal = signals.find((s) => s.category === "badge_binding")!;
   const policy = seeded.store.getPolicy(tenantId, policyId)!;
-  const active = seeded.store.getPolicyVersion(tenantId, policy.activeVersionId)!;
+  const activeV6 = seeded.store.getPolicyVersion(tenantId, policy.activeVersionId)!;
+  const active = seeded.store.getPolicyVersion(tenantId, `${policyId}_v3`)!;
   const legacy = seeded.store.getPolicyVersion(tenantId, `${policyId}_v1`)!;
   const strict = seeded.store.getPolicyVersion(tenantId, `${policyId}_v2`)!;
   const badgeOnly = seeded.store.getPolicyVersion(tenantId, `${policyId}_v3`)!;
@@ -653,8 +711,8 @@ check(
   );
   // DR-075: the active badge-feed version is now V5 (V3 + the labor plane); V3 is
   // superseded, not rewritten, and V1/V2/V3 stay resolvable for replay.
-  check("badge versioning: V5 (V3 + labor plane, DR-075) is active and V1/V2/V3 remain resolvable",
-    active.version === 5 && legacy.version === 1 && strict.version === 2 && strict.status === "draft" &&
+  check("badge versioning: V6 (ladder, DR-079) is active and V1/V2/V3 remain resolvable",
+    activeV6.version === 6 && active.version === 3 && legacy.version === 1 && strict.version === 2 && strict.status === "draft" &&
       badgeOnly.version === 3 && badgeOnly.status === "superseded" && canonicalJson(badgeOnly.rules) === canonicalJson(SHARED_DEVICE_RULES_V3));
   check("badge versioning: V1 and the existing strict V2 retain their exact rule digests",
     // Pinned from the unchanged definitions at #263's starting revision.
@@ -666,13 +724,13 @@ check(
     badgeOnly.digest === "c6f68dbf2c06a29a" &&
       ruleSetDigest(SHARED_DEVICE_RULES_V4) === "7d39a996b5e76b5a" &&
       ruleSetDigest(SHARED_DEVICE_RULES_V5) === "b88fee428b39906a" &&
-      active.digest === "b88fee428b39906a");
+      seeded.store.getPolicyVersion(tenantId, `${policyId}_v5`)!.digest === "b88fee428b39906a");
   for (const [label, badge] of [["missing", undefined], ["unknown", "unknown"], ["absent", "absent"]] as const) {
     // An omitted reading normalizes to unknown. An emitted raw "unknown" is
     // already unreadable under DR-065; keep that existing treatment below.
     const input = badge === "unknown" ? { ...evidence(), badgeBinding: "unknown" as const } : evidence(badge);
     const result = evaluatePolicy(active, input);
-    check(`badge assurance: ${label} under the active policy steps up, never allows`,
+    check(`badge replay: ${label} under historical V3 steps up, never allows`,
       result.outcome === "step_up" && result.reasonCodes.includes("BADGE_NOT_PRESENT"),
       `got ${result.outcome}: ${result.reasonCodes.join(",")}`);
     check(`badge replay: ${label} under V1 still allows with its original rationale`,
@@ -726,8 +784,9 @@ check(
         canonicalJson(noFeedV1.rules) === canonicalJson(SHARED_DEVICE_RULES_V1) &&
         canonicalJson(noFeedActive.rules) === canonicalJson(SHARED_DEVICE_RULES_V4),
       `got active V${noFeedActive.version}, V1 ${noFeedV1.status}`);
-    check(`badge scope: ${label} retains V3 and V5 as inactive drafts`,
-      noFeedV3.version === 3 && noFeedV3.status === "draft" && noFeedV5?.version === 5 && noFeedV5?.status === "draft",
+    check(`badge scope: ${label} retains V3, V5 and V6 as inactive drafts`,
+      noFeedV3.version === 3 && noFeedV3.status === "draft" && noFeedV5?.version === 5 && noFeedV5?.status === "draft" &&
+        store.getPolicyVersion(noFeedTenant, `${noFeedPolicyId}_v6`)?.status === "draft",
       `got V3 ${noFeedV3.status}, V5 ${noFeedV5?.status}`);
     check(`badge scope: ${label} policy test fixtures match active V4`,
       store.listPolicyTests(noFeedTenant, noFeedPolicyId).every((test) => {
@@ -756,17 +815,224 @@ check(
   const waitingPolicy = waitingStore.getPolicy(waitingTenant, waitingPolicyId)!;
   const waitingActive = waitingStore.getPolicyVersion(waitingTenant, waitingPolicy.activeVersionId)!;
   const waitingV1 = waitingStore.getPolicyVersion(waitingTenant, `${waitingPolicyId}_v1`)!;
-  check("badge scope: a configured custody feed selects active V5 (V3 + labor plane, DR-075) before its first sync",
-    waitingActive.version === 5 && waitingActive.status === "active" &&
+  check("badge scope: a configured custody feed selects active V6 (ladder, DR-079) before its first sync",
+    waitingActive.version === 6 && waitingActive.status === "active" &&
       waitingStore.listConnectors(waitingTenant)[0]?.status === "never_synced" &&
       waitingStore.listSyncRuns(waitingTenant, "conn_badge_scope_never_synced").length === 0 &&
       waitingStore.listSignalsForSubject(waitingTenant, "device", device.id).length === 0);
-  const waitingResult = evaluatePolicy(waitingActive, evidence());
-  check("badge scope: a configured feed with no badge reading steps up with BADGE_NOT_PRESENT",
-    waitingResult.outcome === "step_up" && waitingResult.reasonCodes.includes("BADGE_NOT_PRESENT"),
+  const waitingResult = evaluatePolicy(waitingActive, buildEvidence(identity, device, workflow, withoutBadge, createdAt, waitingActive));
+  check("badge scope: a configured feed with no badge reading steps up with BADGE_RETRY",
+    waitingResult.outcome === "step_up" && waitingResult.reasonCodes.includes("BADGE_RETRY"),
     `got ${waitingResult.outcome}: ${waitingResult.reasonCodes.join(",")}`);
   check("badge scope: the configured-feed policy preserves the full present-badge V1 evaluation",
     canonicalJson(evaluatePolicy(waitingActive, present)) === canonicalJson(evaluatePolicy(waitingV1, present)));
+}
+
+// #265: the V4 ladder is derived from stored observations at a declared clock.
+// Re-evaluating a snapshot is not a badge attempt; only the feed can add one.
+{
+  const now = "2026-07-13T15:00:00.000Z";
+  const nowMs = Date.parse(now);
+  const seeded = seedDemoStore(fixedClock(now));
+  const tenantId = seeded.tenants.northwind;
+  const identity = seeded.store.findIdentityByRef(tenantId, "nurse.compliant")!;
+  const device = seeded.store.findDeviceByRef(tenantId, "ipad-ward-01")!;
+  const workflow = seeded.store.findWorkflowByKey(tenantId, "clinical-session")!;
+  const policy = seeded.store.getPolicy(tenantId, policyId)!;
+  const v4 = seeded.store.getPolicyVersion(tenantId, policy.activeVersionId)!;
+  const historyVersions = [1, 2, 3].map((n) => seeded.store.getPolicyVersion(tenantId, `${policyId}_v${n}`)!);
+  const healthy = seeded.store.listSignalsForSubject(tenantId, "device", device.id)
+    .filter((s) => s.category !== "badge_binding");
+  const template = seeded.store.listSignalsForSubject(tenantId, "device", device.id)
+    .find((s) => s.category === "badge_binding")!;
+  const badge = (value: NormalizedSignal["value"], at: string, key = at): NormalizedSignal => ({
+    ...template, id: `badge-v4-${key}`, value, observedAt: at, sourceReference: `fixture:badge-v4:${key}`,
+  });
+  const failures = (n: number): NormalizedSignal[] => Array.from({ length: n }, (_, i) =>
+    badge("absent", new Date(nowMs - (n - i) * 1000).toISOString()));
+  const derive = (rows: NormalizedSignal[], at = now, version = v4) =>
+    buildEvidence(identity, device, workflow, [...healthy, ...rows], at, version);
+  const evaluate = (rows: NormalizedSignal[], at = now, version = v4) => evaluatePolicy(version, derive(rows, at, version));
+  check("badge V6: active rules are the exported V4 spec and settings live in its policy conditions",
+    v4.version === 6 && canonicalJson(v4.rules) === canonicalJson(SHARED_DEVICE_RULES_V6) &&
+      SHARED_DEVICE_BADGE_SETTINGS.badgeRetryLimit === 3 &&
+      SHARED_DEVICE_BADGE_SETTINGS.badgeIssueLimit === 5 &&
+      SHARED_DEVICE_BADGE_SETTINGS.badgeIssueWindow === 15 * 60 * 1000 &&
+      v4.rules.filter((r) => r.match.some((c) => c.field === "badgeEscalation")).length === 3);
+  for (const count of [0, 1, 2, 3, 4, 5, 6]) {
+    const rows = failures(count);
+    const evidence = derive(rows);
+    const result = evaluatePolicy(v4, evidence);
+    const rung = count >= 5 ? "reauth" : count >= 3 ? "mfa" : "retry";
+    const requiredAction = count >= 5 ? "credentials" : count >= 3 ? "mfa" : "tap_badge";
+    const reason = count >= 5 ? "BADGE_ISSUES_REAUTH" : count >= 3 ? "BADGE_RETRY_EXHAUSTED_MFA" : "BADGE_RETRY";
+    check(`badge V6: ${count} failures selects ${rung} (retry 2/3/4; issues 4/5/6 boundaries)`,
+      result.outcome === (rung === "reauth" ? "restrict" : "step_up") && result.reasonCodes.includes(reason),
+      `got ${result.outcome}: ${result.reasonCodes.join(",")}`);
+    check(`badge V6: ${count} failures carries its deterministic counters and rung in evidence`,
+      evidence.badgeEscalation?.failedAttempts === count && evidence.badgeEscalation.issueCount === count &&
+        evidence.badgeEscalation.rung === rung && evidence.badgeEscalation.requiredAction === requiredAction &&
+        evidence.badgeEscalation.evaluatedAt === now &&
+        evidence.badgeEscalation.windowStartedAt === "2026-07-13T14:45:00.000Z" &&
+        canonicalJson(evidence.badgeEscalation.settings) === canonicalJson(SHARED_DEVICE_BADGE_SETTINGS));
+    check(`badge V6: ${count} failures re-evaluates identically without adding an attempt`,
+      canonicalJson(evidence) === canonicalJson(derive(rows)) &&
+        canonicalJson(result) === canonicalJson(evaluate([...rows].reverse())));
+    check(`badge V6: ${count} failing or missing badge observations never allow`, result.outcome !== "allow");
+    for (const version of historyVersions) {
+      const replay = derive(rows, now, version);
+      const legacyBuild = buildEvidence(identity, device, workflow, [...healthy, ...rows], now);
+      check(`badge V6 replay: ${count} failures leaves V${version.version} evidence and full result unchanged`,
+        replay.badgeEscalation === undefined && canonicalJson(replay) === canonicalJson(legacyBuild) &&
+          canonicalJson(evaluatePolicy(version, replay)) === canonicalJson(evaluatePolicy(version, legacyBuild)));
+    }
+  }
+  for (const value of ["absent", "unknown", "unreadable", "broken-reader"]) {
+    const evidence = derive([badge(value, "2026-07-13T14:59:59.000Z")]);
+    const result = evaluatePolicy(v4, evidence);
+    check(`badge V6: emitted ${value} is a counted failed read and retry, never allow`,
+      evidence.badgeEscalation?.failedAttempts === 1 && result.outcome === "step_up" && result.reasonCodes.includes("BADGE_RETRY"));
+  }
+  const presentAt = "2026-07-13T14:59:58.000Z";
+  const present = badge("present", presentAt, "reset");
+  const oldFailures = [1, 2, 3, 4, 5, 6].map((i) => badge("absent", new Date(nowMs - 10_000 - i * 1000).toISOString()));
+  const reset = derive([...oldFailures, present]);
+  check("badge V6 reset: a later present read resets both counters and preserves allow",
+    reset.badgeEscalation?.failedAttempts === 0 && reset.badgeEscalation.issueCount === 0 &&
+      reset.badgeEscalation.lastPresentAt === presentAt && reset.badgeEscalation.rung === "none" &&
+      reset.badgeEscalation.requiredAction === "none" && evaluatePolicy(v4, reset).outcome === "allow");
+  const afterReset = derive([...oldFailures, present, badge("absent", "2026-07-13T14:59:59.000Z")]);
+  check("badge V6 reset: only failures strictly after the most recent present read count",
+    afterReset.badgeEscalation?.failedAttempts === 1 && afterReset.badgeEscalation.issueCount === 1 &&
+      evaluatePolicy(v4, afterReset).reasonCodes.includes("BADGE_RETRY"));
+  // #265 reset regression: a present read later only below the millisecond is still later.
+  const sameMs = derive([
+    ...[1, 2, 3, 4, 5].map((i) => badge("absent", "2026-07-13T14:59:58.123Z", `same-ms-${i}`)),
+    badge("present", "2026-07-13T14:59:58.1234Z", "same-ms-reset"),
+  ]);
+  check("badge V6 reset: a present read later within the same millisecond clears the ladder",
+    sameMs.badgeEscalation?.failedAttempts === 0 && evaluatePolicy(v4, sameMs).reasonCodes.includes("BADGE_ISSUES_REAUTH") === false,
+    `got ${sameMs.badgeEscalation?.failedAttempts} failures, ${evaluatePolicy(v4, sameMs).reasonCodes.join(",")}`);
+  const conflict = derive([...oldFailures, present, badge("absent", presentAt, "same-instant-conflict")]);
+  check("badge V6 reset: a same-instant failure makes a present read ambiguous and cannot reset assurance",
+    (conflict.badgeEscalation?.failedAttempts ?? 0) >= 6 && evaluatePolicy(v4, conflict).outcome !== "allow");
+  const futurePresent = derive([...failures(5), badge("present", "2026-07-13T15:01:00.000Z", "future-present")]);
+  const invalidPresent = derive([...failures(5), badge("present", "not-an-instant", "invalid-present")]);
+  check("badge V6 clock: future or invalid present stamps cannot clear accumulated failures or buy allow",
+    [futurePresent, invalidPresent].every((e) => (e.badgeEscalation?.failedAttempts ?? 0) >= 5 &&
+      evaluatePolicy(v4, e).outcome !== "allow"));
+  for (const [value, outcome, reason] of [["forced", "deny", "BADGE_FORCED_REMOVAL"], ["removed", "restrict", "BADGE_REMOVED"]] as const) {
+    const futurePositive = derive([badge(value, "2026-07-13T14:59:20.000Z", `known-${value}`),
+      badge("present", "2026-07-13T15:00:01.000Z", `future-after-${value}`)]);
+    const result = evaluatePolicy(v4, futurePositive);
+    check(`badge V6 clock: future present cannot displace a known ${value} accusation or its ${reason} outcome`,
+      result.outcome === outcome && result.reasonCodes.includes(reason));
+  }
+  check("badge V6 clock: five failed reads plus a future present retain credentials re-authentication",
+    futurePresent.badgeEscalation?.failedAttempts === 5 &&
+      evaluatePolicy(v4, futurePresent).reasonCodes.includes("BADGE_ISSUES_REAUTH"));
+  for (const freshness of ["stale", "expired", "unknown"] as const) {
+    const stalePresent = derive([...failures(5), { ...badge("present", now, `reset-${freshness}`), freshness }]);
+    check(`badge V6 reset: a newer ${freshness} present read cannot erase five fresh failures or lower the credentials rung`,
+      stalePresent.badgeEscalation?.failedAttempts === 5 && stalePresent.badgeEscalation.issueCount === 5 &&
+        evaluatePolicy(v4, stalePresent).outcome === "restrict" &&
+        evaluatePolicy(v4, stalePresent).reasonCodes.includes("BADGE_ISSUES_REAUTH"));
+  }
+  const tiedFreshness = derive([...failures(5), badge("present", now, "tied-fresh-present"),
+    { ...badge("present", now, "tied-stale-present"), freshness: "stale" }]);
+  check("badge V6 reset: tied present reads with conflicting freshness cannot reset failures",
+    tiedFreshness.badgeEscalation?.failedAttempts === 5 && evaluatePolicy(v4, tiedFreshness).outcome !== "allow");
+  const edge = badge("absent", "2026-07-13T14:45:00.000Z", "window-edge");
+  const outside = badge("absent", "2026-07-13T14:44:59.999Z", "outside-window");
+  check("badge V6 clock: the lower window bound is inclusive and older observations do not count",
+    derive([edge, outside]).badgeEscalation?.issueCount === 1 &&
+      derive([edge, outside], "2026-07-13T15:00:00.001Z").badgeEscalation?.issueCount === 0);
+  const atNow = badge("absent", now, "upper-window-edge");
+  check("badge V6 clock: an observation exactly at the decision instant counts",
+    derive([atNow]).badgeEscalation?.failedAttempts === 1);
+  const duplicate = failures(1)[0]!;
+  check("badge V6 dedup: duplicate storage rows and replays of one observation count once",
+    derive([duplicate, { ...duplicate, id: "duplicate-row" }]).badgeEscalation?.failedAttempts === 1);
+  const foreignRows = failures(5).map((s) => ({ ...s, tenantId: "tenant_foreign" }));
+  const otherDeviceRows = failures(5).map((s) => ({ ...s, subjectId: "device_other" }));
+  check("badge V6 scope: another tenant or device cannot contribute attempts to this device",
+    derive([...foreignRows, ...otherDeviceRows]).badgeEscalation?.issueCount === 0);
+  const tuned = { ...v4, rules: v4.rules.map((rule) => ({ ...rule, match: rule.match.map((condition) =>
+    condition.field === "badgeEscalation" ? { ...condition, settings: { badgeRetryLimit: 2, badgeIssueLimit: 4, badgeIssueWindow: 30_000 } } : condition) })) };
+  check("badge V6 settings: version-carried retry and issue limits control the boundary without code constants",
+    evaluate(failures(2), now, tuned).reasonCodes.includes("BADGE_RETRY_EXHAUSTED_MFA") &&
+      evaluate(failures(4), now, tuned).reasonCodes.includes("BADGE_ISSUES_REAUTH") &&
+      derive([badge("absent", "2026-07-13T14:59:29.999Z")], now, tuned).badgeEscalation?.issueCount === 0);
+  const validRules = validatePolicyRules(SHARED_DEVICE_RULES_V6);
+  check("badge V6 authoring: validation preserves policy-carried settings and the rule digest",
+    canonicalJson(validRules) === canonicalJson(SHARED_DEVICE_RULES_V6) && ruleSetDigest(validRules) === v4.digest);
+  const withSettings = (settings: unknown) => SHARED_DEVICE_RULES_V6.map((rule) => ({ ...rule, match: rule.match.map((condition) =>
+    condition.field === "badgeEscalation" ? { ...condition, settings } : condition) }));
+  for (const [label, settings] of [
+    ["zero retry limit", { ...SHARED_DEVICE_BADGE_SETTINGS, badgeRetryLimit: 0 }],
+    ["negative issue limit", { ...SHARED_DEVICE_BADGE_SETTINGS, badgeIssueLimit: -1 }],
+    ["NaN retry limit", { ...SHARED_DEVICE_BADGE_SETTINGS, badgeRetryLimit: Number.NaN }],
+    ["infinite window", { ...SHARED_DEVICE_BADGE_SETTINGS, badgeIssueWindow: Number.POSITIVE_INFINITY }],
+    ["fractional issue limit", { ...SHARED_DEVICE_BADGE_SETTINGS, badgeIssueLimit: 2.5 }],
+    ["zero issue window", { ...SHARED_DEVICE_BADGE_SETTINGS, badgeIssueWindow: 0 }],
+    ["window beyond the Date range", { ...SHARED_DEVICE_BADGE_SETTINGS, badgeIssueWindow: Number.MAX_SAFE_INTEGER }],
+    ["missing settings", undefined],
+  ] as const) {
+    expectError(`badge V6 authoring: ${label} is rejected`, "validation", () => validatePolicyRules(withSettings(settings)));
+  }
+  const inconsistentRules = SHARED_DEVICE_RULES_V6.map((rule, index) => ({ ...rule, match: rule.match.map((condition) =>
+    condition.field === "badgeEscalation" && index === SHARED_DEVICE_RULES_V6.length - 1 ?
+      { ...condition, settings: { ...condition.settings, badgeIssueLimit: 6 } } : condition) }));
+  expectError("badge V6 authoring: mixed settings across escalation rules are rejected", "validation", () => validatePolicyRules(inconsistentRules));
+  const legacySnapshot = buildEvidence(identity, device, workflow, healthy, now);
+  check("badge V6 replay: a legacy snapshot without counters still requests a badge retry, never allows",
+    evaluatePolicy(v4, legacySnapshot).outcome === "step_up" && evaluatePolicy(v4, legacySnapshot).reasonCodes.includes("BADGE_RETRY"));
+  const invalidAggregate = { ...derive(failures(5)), badgeEscalation: { ...derive(failures(5)).badgeEscalation!, failedAttempts: Number.NaN } };
+  check("badge V6 evidence: an invalid aggregate fails closed to full re-authentication",
+    evaluatePolicy(v4, invalidAggregate).outcome === "restrict" && evaluatePolicy(v4, invalidAggregate).reasonCodes.includes("BADGE_ISSUES_REAUTH"));
+  const { settings: _missingHistorySettings, ...historyWithoutSettings } = derive(failures(1)).badgeEscalation!;
+  let malformedSettingsResult: ReturnType<typeof evaluatePolicy> | undefined;
+  try {
+    malformedSettingsResult = evaluatePolicy(v4, { ...derive(failures(1)), badgeEscalation: historyWithoutSettings } as unknown as DecisionEvidence);
+  } catch {
+    // A malformed persisted aggregate must return a restriction, not throw in the decision path.
+  }
+  check("badge V6 evidence: missing aggregate settings returns credential restriction without throwing",
+    malformedSettingsResult?.outcome === "restrict" && malformedSettingsResult.reasonCodes.includes("BADGE_ISSUES_REAUTH"));
+  const uncertainClock = derive(failures(1), "not-an-instant");
+  check("badge V6 clock: an invalid decision clock marks history uncertain and requires credentials without throwing",
+    uncertainClock.badgeEscalation?.historyUncertain === true &&
+      evaluatePolicy(v4, uncertainClock).outcome === "restrict" &&
+      evaluatePolicy(v4, uncertainClock).reasonCodes.includes("BADGE_ISSUES_REAUTH"));
+  check("badge V6 evidence: replay under different version settings cannot undercount into allow",
+    evaluatePolicy(tuned, derive(failures(5))).outcome === "restrict" &&
+      evaluatePolicy(tuned, derive(failures(5))).reasonCodes.includes("BADGE_ISSUES_REAUTH"));
+  for (const [value, outcome, reason] of [["removed", "restrict", "BADGE_REMOVED"], ["forced", "deny", "BADGE_FORCED_REMOVAL"]] as const) {
+    const result = evaluate([...failures(6), badge(value, now)]);
+    check(`badge V6: ${value} retains ${outcome} ${reason} after escalation history`,
+      result.outcome === outcome && result.reasonCodes.includes(reason));
+  }
+  const dock = seeded.store.listConnectors(tenantId).find((c) => c.kind === "dockbridge-custody" &&
+    seeded.dockRecords[c.id]?.some((record) => record.deviceRef === device.externalRef));
+  const record = dock ? seeded.dockRecords[dock.id]?.find((row) => row.deviceRef === device.externalRef) : undefined;
+  check("badge V6 stored-history setup: a fixture dock record resolves the healthy device", dock !== undefined && record !== undefined);
+  if (dock && record) {
+    const records = failures(5).map((signal) => ({ ...record, badgeBinding: "absent" as const,
+      observedAt: signal.observedAt, sourceReference: signal.sourceReference }));
+    runDockSync(seeded.store, fixedClock(now), dock, records);
+    runDockSync(seeded.store, fixedClock(now), dock, records);
+    const stored = seeded.store.listSignalsForSubject(tenantId, "device", device.id);
+    const evidence = buildEvidence(identity, device, workflow, stored, now, v4);
+    check("badge V6 stored-history: sequential dock reads survive in the store, repeated sync does not double-count",
+      evidence.badgeEscalation?.failedAttempts === 5 && evidence.badgeEscalation.issueCount === 5 &&
+        evaluatePolicy(v4, evidence).reasonCodes.includes("BADGE_ISSUES_REAUTH"));
+    runDockSync(seeded.store, fixedClock(now), dock, [{ ...record, badgeBinding: "present", observedAt: now, sourceReference: "fixture:badge-v4:stored-reset" }]);
+    const resetStored = buildEvidence(identity, device, workflow,
+      seeded.store.listSignalsForSubject(tenantId, "device", device.id), now, v4);
+    check("badge V6 stored-history: a present dock read resets counters through the same builder path",
+      resetStored.badgeEscalation?.failedAttempts === 0 && resetStored.badgeEscalation.issueCount === 0 &&
+        evaluatePolicy(v4, resetStored).outcome === "allow");
+  }
 }
 
 // The non-demo constructor currently configures only Microsoft posture. A
@@ -807,7 +1073,7 @@ check(
   const snapshot = estate.getSnapshot(owner, result.evidenceSnapshotId);
   check("badge scope estate: the healthy constructor holds only the Microsoft posture connector",
     estate.listConnectors(owner).length === 1 && estate.listConnectors(owner)[0]?.kind === "microsoft-entra-intune");
-  check("badge scope estate: Microsoft-only construction keeps V1's rules active as V4 (DR-075) and V3/V5 draft",
+  check("badge scope estate: Microsoft-only construction keeps V1's rules active as V4 (DR-075) and V3/V5/V6 draft",
     active.version === 4 && active.status === "active" && versions.find((v) => v.version === 3)?.status === "draft" &&
       versions.find((v) => v.version === 5)?.status === "draft",
     `got active V${active.version}`);
@@ -1721,14 +1987,14 @@ if (pending) {
     const plan = core.getResolution(T.operator, drift.id);
     check(
       "baseline: drift has a repair step, while the missing badge still requires assurance",
-      plan.path === "escalation" && plan.unresolvedCodes.includes("BADGE_NOT_PRESENT") &&
+      plan.path === "escalation" && plan.unresolvedCodes.includes("BADGE_RETRY") &&
         plan.steps.some((s) => s.reasonCode === "BASELINE_DRIFTED"),
     );
     const resolved = core.simulateResolution(T.operator, drift.id);
     check(
       "baseline: re-applying the baseline cannot allow while badge assurance is missing",
       resolved.resolved === false && resolved.projectedOutcome === "step_up" &&
-        resolved.projectedReasonCodes.includes("BADGE_NOT_PRESENT") &&
+        resolved.projectedReasonCodes.includes("BADGE_RETRY") &&
         !resolved.projectedReasonCodes.includes("BASELINE_DRIFTED"),
     );
   }

@@ -297,7 +297,7 @@ enum DecisionServiceProvider {
     /// The refusal that stands for "no usable answer".
     static func unanswered(_ why: String) -> DecisionResult {
         DecisionResult(outcome: .deny, reasonCodes: [unansweredReason],
-                       explanation: "The configured decision service gave no usable answer (\(why)); nothing is released without one.",
+                       explanation: "The decision service gave no usable answer (\(why)); nothing is released without one.",
                        source: .onDevice)
     }
 

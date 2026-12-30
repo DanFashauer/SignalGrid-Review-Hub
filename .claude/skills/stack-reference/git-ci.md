@@ -70,9 +70,11 @@ branch. Forge sections rewritten for GitHub 2026-12-28 (GitLab is a backup copy 
 ## Pull requests and CI
 
 9. **SAYS** "Open a pull request: `gh pr create`" or the web button.
-   **BREAKS** in a cloud session the `gh pr` and `gh issue` commands are refused (they use
-   GraphQL); REST works.
-   **DO** `git push -u origin <branch>`, then
+   **BREAKS** in a cloud session `gh pr` and `gh issue` do not work: they use GraphQL, and
+   the connection there carries only REST. That is a missing transport, not a refusal. If a
+   hook, a permission rule, a safety check or a person refused the action itself, stop and
+   report it; REST is never a way round a refusal.
+   **DO** when you may open the pull request: `git push -u origin <branch>`, then
    `gh api -X POST repos/DanFashauer/SignalGrid-Review-Hub/pulls -f title="<narrative subject>"
    -f head=<branch> -f base=SignalGrid_Alpha -F body=@<file>`; add `-F draft=true` for a draft.
    Write the body to a file: backticks on the command line are run by the shell.

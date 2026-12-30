@@ -60,7 +60,6 @@ export const CANDIDATE_CATEGORIES = [
   "network_posture",
   "cellular_posture",
   "session_context",
-  "shift_context",
   "location_presence",
   "rtls_location",
   "operational_siem",

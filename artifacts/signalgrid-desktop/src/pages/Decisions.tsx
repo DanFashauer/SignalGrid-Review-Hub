@@ -89,6 +89,8 @@ export default function DecisionsPage() {
             <div className="px-3 py-6 text-xs font-mono text-status-restrict">
               DECISION LOG UNREACHABLE — nothing below is known. Retry, or check the control plane.
             </div>
+          ) : !data ? (
+            <div className="px-3 py-6 text-xs font-mono text-muted-foreground">Decision log not read. This computer may be offline.</div>
           ) : data?.decisions.length === 0 ? (
             <div className="px-3 py-6 text-xs font-mono text-muted-foreground">
               {filter === "all" ? "No decisions recorded yet." : "No decisions match this outcome filter."}

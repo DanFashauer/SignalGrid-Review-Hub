@@ -637,7 +637,7 @@ export function readSignalBranch(root, path, runGit = spawnSync) {
   if (!head.error && head.status === 2) return { state: "absent" };
   const sha = !head.error && head.status === 0 ? /^[0-9a-f]{40}/.exec(head.stdout)?.[0] : undefined;
   if (!sha) return { state: "unreadable" };
-  const fetched = run("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, SIGNAL_BRANCH);
+  const fetched = run("fetch", "--no-tags", "--no-write-fetch-head", remote, SIGNAL_BRANCH);
   if (fetched.error || fetched.status !== 0) return { state: "unreadable" };
   const shown = run("show", `${sha}:${path}`);
   return !shown.error && shown.status === 0 ? { state: "ok", text: shown.stdout } : { state: "unreadable" };

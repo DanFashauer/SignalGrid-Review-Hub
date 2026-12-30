@@ -737,8 +737,8 @@ JS
 # put back only on proof: nothing else is changed, nothing is staged, and the gate of the
 # bound source, run in a throwaway clone of this HEAD, writes the same bytes. Anything else
 # still stops the tick. Another process may write at any moment, so no step overwrites: the
-# file is moved aside in one rename, what was moved is what gets compared, and `ln` puts a
-# file in place only where none is. The index is never touched.
+# file is moved aside in one rename, what was moved is what gets compared, and
+# `sg_link_exact` puts a file in place only where nothing is. The index is never touched.
 # Only these two files: docs/agent/launch-claims-docs-ceiling.json and
 # docs/agent/launch-claims-retired-labels-ceiling.json
 sg_put_back_gate_counts() {
@@ -760,7 +760,7 @@ sg_put_back_gate_counts() {
       _gc_kept="$(mktemp -d "$_gc_git/sg-gate-counts.XXXXXX")" || break
       git -C "$TICK_WT" show "$_gc_sha:$_gc_file" > "$_gc_kept/committed" 2>/dev/null 8<&- || { rm -rf "$_gc_kept"; break; }
       # A worktree on another volume cannot be linked back into, so nothing is moved there.
-      if ! ln "$TICK_WT/$_gc_file" "$_gc_kept/probe" 2>/dev/null; then
+      if ! sg_link_exact "$TICK_WT/$_gc_file" "$_gc_kept/probe" 2>/dev/null; then
         say "left $_gc_file as it is: no link is possible between the tick worktree and its git directory"; rm -rf "$_gc_kept"; break
       fi
       rm -f "$_gc_kept/probe"
@@ -772,9 +772,11 @@ sg_put_back_gate_counts() {
       fi
       # The moved version stays in the git directory after a restore: a process may still hold
       # it open and write into it. It is a few KB, and only a restore leaves one.
-      if cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file" && ln "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
+      if [ -L "$_gc_kept/found" ]; then
+        say "could not put $_gc_file in place: what was moved is a link, kept at $_gc_kept/found"
+      elif cmp -s "$_gc_kept/found" "$_gc_tmp/copy/$_gc_file" && sg_link_exact "$_gc_kept/committed" "$TICK_WT/$_gc_file" 2>/dev/null; then
         say "put back $_gc_file (exactly what the launch-claims gate writes at this commit); the moved version is kept at $_gc_kept/found"
-      elif ln "$_gc_kept/found" "$TICK_WT/$_gc_file" 2>/dev/null; then
+      elif sg_link_exact "$_gc_kept/found" "$TICK_WT/$_gc_file" 2>/dev/null; then
         rm -rf "$_gc_kept"
       else
         say "could not put $_gc_file in place; the version that was there is kept at $_gc_kept/found"
@@ -782,6 +784,11 @@ sg_put_back_gate_counts() {
     done
   fi
   rm -rf "$_gc_tmp"
+}
+# link(2) on exactly these two names. The `ln` command puts its file INSIDE a target that is a
+# directory or a link to one, and reports success; this fails on every target that exists.
+sg_link_exact() {
+  node -e 'require("node:fs").linkSync(process.argv[1], process.argv[2])' "$1" "$2" 8<&-
 }
 IN_TICK_WT=0
 use_tick_worktree() {

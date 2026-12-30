@@ -12,7 +12,8 @@
 #                                                    # file / a scratch remote's heads
 #
 # --state / --remote are TEST SEAMS and touch only the scratch remote: the dry-run under them does
-# not fetch the real origin (the sha comes from `git ls-remote` of the scratch remote) and does
+# not fetch the real origin (the sha comes from `git ls-remote` of the scratch remote; only the
+# heartbeat branch is fetched, from the scratch remote) and does
 # not call gh (open PRs read as none). A plain --dry-run reads the real origin, read-only.
 #
 # WHY (owner, 2026-09-29: "Yes, build it — The brain builds its top task unattended and
@@ -709,7 +710,7 @@ if [ "$DRY" = "0" ]; then
 fi
 
 # ── dry-run only: pin the sha a real run would have pinned ───────────────────
-# Under the seams that is the SCRATCH remote's SignalGrid_Alpha (and nothing is fetched); otherwise the real remote, read-only.
+# Under the seams that is the SCRATCH remote's SignalGrid_Alpha (mainline is not fetched, only the heartbeat branch later); otherwise the real remote, read-only.
 if [ "$DRY" = "1" ]; then
   [ -n "$ORIGIN_URL" ] || ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
   REPO_SLUG="$(printf '%s' "$ORIGIN_URL" | sed -E 's#^.*github\.com[:/]##; s#\.git$##; s#/+$##')"
@@ -775,7 +776,7 @@ branch_heartbeat() {  # $1 = the remote
   if _hb_ls="$(git -C "$REPO_ROOT" ls-remote "$1" refs/heads/signal/mac-lane-tick 2>/dev/null)"; then
     _hb_sha="$(printf '%s\n' "$_hb_ls" | awk '$2 == "refs/heads/signal/mac-lane-tick" { print $1 }')"
     [ -n "$_hb_sha" ] || return 0
-    if git -C "$REPO_ROOT" fetch -q "$1" "$_hb_sha" 2>/dev/null \
+    if git -C "$REPO_ROOT" fetch "$1" "$_hb_sha" 2>/dev/null \
       && _hb="$(git -C "$REPO_ROOT" show "$_hb_sha:artifacts/agent-heartbeats/mac-lane-tick.json" 2>/dev/null)" \
       && _hb="$(node -e '
         const at = (s) => { try { return Date.parse(JSON.parse(s).firedAt); } catch { return NaN; } };

@@ -177,7 +177,7 @@ export default function Integrations() {
               </div>
             </div>
           </div>
-        ) : detailError ? (
+        ) : detailError || selectedId ? (
           <div className="p-6 text-sm text-status-restrict">Integration details could not be loaded.</div>
         ) : null}
       </BottomSheet>

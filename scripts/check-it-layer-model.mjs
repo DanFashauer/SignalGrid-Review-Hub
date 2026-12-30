@@ -96,8 +96,8 @@ function readRuleCodes(source) {
   // Split into rule blocks first, then read each block's own fields, so a field can
   // never be paired with a neighbouring rule's value.
   const outcomeById = new Map();
-  for (const version of [1, 3]) {
-    const start = source.indexOf(`SHARED_DEVICE_RULES_V${version}: PolicyRuleSpec[] = [`);
+  for (const [name, version] of [["SHARED_DEVICE_RULES_V1", 1], ["SHARED_DEVICE_RULES_V3", 3], ["BADGE_LADDER_RULES_V6", 6]]) {
+    const start = source.indexOf(`${name}: PolicyRuleSpec[] = [`);
     const end = source.indexOf("\n];", start);
     if (start === -1 || end === -1) continue;
     const body = source.slice(start, end);

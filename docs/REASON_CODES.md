@@ -11,7 +11,7 @@ Under the embedded-UX law the verdict plus its reason codes ARE the product
 surface: the host app renders the worker's message from them, so this catalog
 is the contract a host-app developer builds against.
 
-**47 codes** the decision core can emit: 35 reachable
+**49 codes** the decision core can emit: 37 reachable
 through the launch evaluate surface, 5 only via the draft-policy
 test route, 7 only through deferred routes. Worker/operator
 language comes from the engine's own resolution descriptors; a code without a
@@ -31,8 +31,10 @@ falsify the contract for every tenant with a custom rule.
 |---|---|---|---|---|---|
 | `ALLOW_SUPPRESSED_DEGRADED_EVIDENCE` | step_up | *(none)* | *(no resolution descriptor — no step; the plan carries it in `unresolvedCodes` and escalates, see the note below)* | — | — |
 | `BADGE_FORCED_REMOVAL` | deny | manual_only | This device is locked out — the badge was forcibly removed. Use a different device and report it. | Out of service: forced badge removal / reader-case tamper — route to security operations; do not clear automatically. | `badge forced removal → deny` |
+| `BADGE_ISSUES_REAUTH` | — | *(none)* | *(no resolution descriptor — no step; the plan carries it in `unresolvedCodes` and escalates, see the note below)* | — | — |
 | `BADGE_NOT_PRESENT` | — | *(none)* | *(no resolution descriptor — no step; the plan carries it in `unresolvedCodes` and escalates, see the note below)* | — | — |
 | `BADGE_REMOVED` | restrict | auto_proposed | Re-insert your badge into the reader case to re-bind it to this device, then retry. | Confirm the worker's badge is re-seated in the reader case, then re-evaluate. | `badge removed → restrict` |
+| `BADGE_RETRY_EXHAUSTED_MFA` | — | *(none)* | *(no resolution descriptor — no step; the plan carries it in `unresolvedCodes` and escalates, see the note below)* | — | — |
 | `BASELINE_DRIFTED` | step_up | auto_proposed | This device has drifted from its security baseline — return it to its dock or reconnect so the hardening profile re-applies, then retry. | Request a baseline (CIS/hardening) re-scan and profile re-apply from the endpoint-management source, then re-evaluate. | `baseline drift → step-up` |
 | `BATTERY_CRITICAL` | step_up | auto_proposed | Battery is critically low — swap to a charged shared device, or dock this one before starting. | Direct the worker to a charged device; the low-battery device can keep charging in its bay. | — |
 | `BATTERY_FAILING` | restrict | manual_only | This device's battery can no longer hold a shift — charging will not fix it. Use a different device and hand this one in. | Pull the device for battery replacement; it will keep failing on charge. Do not clear this by re-docking. | — |
@@ -100,7 +102,7 @@ them as launch surface.
 
 ## The descriptor gap, stated
 
-16 of 47 codes have no resolution descriptor, so
+18 of 49 codes have no resolution descriptor, so
 `buildResolutionPlan` has no STEP to offer for them. What changed on
 2026-09-02 (verdict-core finding V9) is that it no longer stays quiet about it.
 

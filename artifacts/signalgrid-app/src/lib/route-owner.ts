@@ -61,6 +61,8 @@ export const ROUTE_OWNER_BY_REASON_CODE: Record<string, string> = {
   DOCK_EVIDENCE_UNREADABLE: "facilities_operations_owner",
   BADGE_REMOVED: "facilities_operations_owner",
   BADGE_NOT_PRESENT: "facilities_operations_owner",
+  BADGE_RETRY_EXHAUSTED_MFA: "facilities_operations_owner",
+  BADGE_ISSUES_REAUTH: "facilities_operations_owner",
   BADGE_FORCED_REMOVAL: "security_operations_owner",
   CUSTODY_REMOVED: "facilities_operations_owner",
   CUSTODY_UNKNOWN: "facilities_operations_owner",

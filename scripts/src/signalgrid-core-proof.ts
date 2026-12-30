@@ -821,8 +821,8 @@ check(
       waitingStore.listSyncRuns(waitingTenant, "conn_badge_scope_never_synced").length === 0 &&
       waitingStore.listSignalsForSubject(waitingTenant, "device", device.id).length === 0);
   const waitingResult = evaluatePolicy(waitingActive, buildEvidence(identity, device, workflow, withoutBadge, createdAt, waitingActive));
-  check("badge scope: a configured feed with no badge reading steps up with BADGE_RETRY",
-    waitingResult.outcome === "step_up" && waitingResult.reasonCodes.includes("BADGE_RETRY"),
+  check("badge scope: a configured feed with no badge reading steps up with BADGE_NOT_PRESENT",
+    waitingResult.outcome === "step_up" && waitingResult.reasonCodes.includes("BADGE_NOT_PRESENT"),
     `got ${waitingResult.outcome}: ${waitingResult.reasonCodes.join(",")}`);
   check("badge scope: the configured-feed policy preserves the full present-badge V1 evaluation",
     canonicalJson(evaluatePolicy(waitingActive, present)) === canonicalJson(evaluatePolicy(waitingV1, present)));
@@ -865,7 +865,7 @@ check(
     const result = evaluatePolicy(v4, evidence);
     const rung = count >= 5 ? "reauth" : count >= 3 ? "mfa" : "retry";
     const requiredAction = count >= 5 ? "credentials" : count >= 3 ? "mfa" : "tap_badge";
-    const reason = count >= 5 ? "BADGE_ISSUES_REAUTH" : count >= 3 ? "BADGE_RETRY_EXHAUSTED_MFA" : "BADGE_RETRY";
+    const reason = count >= 5 ? "BADGE_ISSUES_REAUTH" : count >= 3 ? "BADGE_RETRY_EXHAUSTED_MFA" : "BADGE_NOT_PRESENT";
     check(`badge V6: ${count} failures selects ${rung} (retry 2/3/4; issues 4/5/6 boundaries)`,
       result.outcome === (rung === "reauth" ? "restrict" : "step_up") && result.reasonCodes.includes(reason),
       `got ${result.outcome}: ${result.reasonCodes.join(",")}`);
@@ -891,7 +891,7 @@ check(
     const evidence = derive([badge(value, "2026-07-13T14:59:59.000Z")]);
     const result = evaluatePolicy(v4, evidence);
     check(`badge V6: emitted ${value} is a counted failed read and retry, never allow`,
-      evidence.badgeEscalation?.failedAttempts === 1 && result.outcome === "step_up" && result.reasonCodes.includes("BADGE_RETRY"));
+      evidence.badgeEscalation?.failedAttempts === 1 && result.outcome === "step_up" && result.reasonCodes.includes("BADGE_NOT_PRESENT"));
   }
   const presentAt = "2026-07-13T14:59:58.000Z";
   const present = badge("present", presentAt, "reset");
@@ -904,7 +904,7 @@ check(
   const afterReset = derive([...oldFailures, present, badge("absent", "2026-07-13T14:59:59.000Z")]);
   check("badge V6 reset: only failures strictly after the most recent present read count",
     afterReset.badgeEscalation?.failedAttempts === 1 && afterReset.badgeEscalation.issueCount === 1 &&
-      evaluatePolicy(v4, afterReset).reasonCodes.includes("BADGE_RETRY"));
+      evaluatePolicy(v4, afterReset).reasonCodes.includes("BADGE_NOT_PRESENT"));
   // #265 reset regression: a present read later only below the millisecond is still later.
   const sameMs = derive([
     ...[1, 2, 3, 4, 5].map((i) => badge("absent", "2026-07-13T14:59:58.123Z", `same-ms-${i}`)),
@@ -986,7 +986,7 @@ check(
   expectError("badge V6 authoring: mixed settings across escalation rules are rejected", "validation", () => validatePolicyRules(inconsistentRules));
   const legacySnapshot = buildEvidence(identity, device, workflow, healthy, now);
   check("badge V6 replay: a legacy snapshot without counters still requests a badge retry, never allows",
-    evaluatePolicy(v4, legacySnapshot).outcome === "step_up" && evaluatePolicy(v4, legacySnapshot).reasonCodes.includes("BADGE_RETRY"));
+    evaluatePolicy(v4, legacySnapshot).outcome === "step_up" && evaluatePolicy(v4, legacySnapshot).reasonCodes.includes("BADGE_NOT_PRESENT"));
   const invalidAggregate = { ...derive(failures(5)), badgeEscalation: { ...derive(failures(5)).badgeEscalation!, failedAttempts: Number.NaN } };
   check("badge V6 evidence: an invalid aggregate fails closed to full re-authentication",
     evaluatePolicy(v4, invalidAggregate).outcome === "restrict" && evaluatePolicy(v4, invalidAggregate).reasonCodes.includes("BADGE_ISSUES_REAUTH"));
@@ -1987,14 +1987,14 @@ if (pending) {
     const plan = core.getResolution(T.operator, drift.id);
     check(
       "baseline: drift has a repair step, while the missing badge still requires assurance",
-      plan.path === "escalation" && plan.unresolvedCodes.includes("BADGE_RETRY") &&
+      plan.path === "escalation" && plan.unresolvedCodes.includes("BADGE_NOT_PRESENT") &&
         plan.steps.some((s) => s.reasonCode === "BASELINE_DRIFTED"),
     );
     const resolved = core.simulateResolution(T.operator, drift.id);
     check(
       "baseline: re-applying the baseline cannot allow while badge assurance is missing",
       resolved.resolved === false && resolved.projectedOutcome === "step_up" &&
-        resolved.projectedReasonCodes.includes("BADGE_RETRY") &&
+        resolved.projectedReasonCodes.includes("BADGE_NOT_PRESENT") &&
         !resolved.projectedReasonCodes.includes("BASELINE_DRIFTED"),
     );
   }

@@ -509,7 +509,7 @@ function matches(condition: RuleCondition, evidence: DecisionEvidence): boolean 
     case "badgeState":
       return condition.in.includes(evidence.badgeBinding);
     case "badgeEscalation":
-      return condition.in.includes(badgeEscalationRung(evidence, condition.settings));
+      return condition.in.includes(badgeEscalationRung({ badgeBinding: evidence.badgeBinding, badgeEscalation: evidence.badgeEscalation }, condition.settings));
     case "managementHealthState":
       return condition.in.includes(evidence.managementHealthState);
     case "localAuthorityState":
@@ -1126,7 +1126,7 @@ export const SHARED_DEVICE_BADGE_SETTINGS: BadgeEscalationSettings = {
  * Badge escalation ladder (#265, DR-079): retry, then MFA, then credentials, on top of the
  * labor plane. Replaces V3's single badge rule; V1-V5 stay unchanged for replay.
  */
-export const SHARED_DEVICE_RULES_V6: PolicyRuleSpec[] = withLaborPlane([
+const BADGE_LADDER_RULES_V6: PolicyRuleSpec[] = [
   ...SHARED_DEVICE_RULES_V1,
   {
     id: "badge-retry",
@@ -1136,7 +1136,7 @@ export const SHARED_DEVICE_RULES_V6: PolicyRuleSpec[] = withLaborPlane([
       { field: "badgeEscalation", in: ["retry"], settings: SHARED_DEVICE_BADGE_SETTINGS },
     ],
     outcome: "step_up",
-    reasonCode: "BADGE_RETRY",
+    reasonCode: "BADGE_NOT_PRESENT",
     severity: "medium",
   },
   {
@@ -1161,4 +1161,6 @@ export const SHARED_DEVICE_RULES_V6: PolicyRuleSpec[] = withLaborPlane([
     reasonCode: "BADGE_ISSUES_REAUTH",
     severity: "high",
   },
-]);
+];
+
+export const SHARED_DEVICE_RULES_V6: PolicyRuleSpec[] = withLaborPlane(BADGE_LADDER_RULES_V6);

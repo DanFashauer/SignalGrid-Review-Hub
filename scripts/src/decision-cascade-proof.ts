@@ -440,7 +440,7 @@ check(`matrix: the live /v1 gate steps up the same cells (${liveStrengthTests.fi
 {
   const now = "2026-07-13T15:00:00.000Z";
   for (const [count, outcome, reason, action] of [
-    [2, "step_up", "BADGE_RETRY", "tap_badge"],
+    [2, "step_up", "BADGE_NOT_PRESENT", "tap_badge"],
     [3, "step_up", "BADGE_RETRY_EXHAUSTED_MFA", "mfa"],
     [5, "restrict", "BADGE_ISSUES_REAUTH", "credentials"],
   ] as const) {

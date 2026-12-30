@@ -61,7 +61,7 @@ export function DecisionList() {
             className="w-[260px] font-mono text-sm bg-card border-border"
           />
           <Select value={outcomeFilter} onValueChange={(v: any) => setOutcomeFilter(v)}>
-            <SelectTrigger className="w-[180px] font-mono">
+            <SelectTrigger aria-label="Filter by outcome" className="w-[180px] font-mono">
               <SelectValue placeholder="Filter by outcome" />
             </SelectTrigger>
             <SelectContent>

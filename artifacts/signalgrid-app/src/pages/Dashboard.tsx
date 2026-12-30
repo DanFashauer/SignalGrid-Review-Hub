@@ -40,7 +40,7 @@ void _everyMemberHasABucket;
 
 export function Dashboard() {
   const reduceMotion = usePrefersReducedMotion();
-  const { data: metrics, isLoading: isLoadingMetrics } = useGetDashboardMetrics({ window: "24h" });
+  const { data: metrics, isError: metricsError } = useGetDashboardMetrics({ window: "24h" });
   const { data: seriesData, isError: seriesError } = useGetDecisionSeries({ window: "24h", granularity: "hour" });
   // The recent-decisions card reads the REAL /v1 ledger; the charts above it
   // remain labelled fixture telemetry until their own /v1 series exists.
@@ -52,7 +52,7 @@ export function Dashboard() {
   // mode resolution off /v1/context and the real connector records off
   // /v1/connectors. Never a hopeful status.
   const { data: ctx, error: ctxError } = useQuery({ queryKey: ["v1-context"], queryFn: getContextV1 });
-  const { data: v1Connectors } = useQuery({ queryKey: ["v1-connectors"], queryFn: listConnectorsV1 });
+  const { data: v1Connectors, error: connectorsError } = useQuery({ queryKey: ["v1-connectors"], queryFn: listConnectorsV1 });
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8">
@@ -69,6 +69,7 @@ export function Dashboard() {
         <p className="text-muted-foreground mt-1 font-mono text-sm">24H SYSTEM TELEMETRY (FIXTURE)</p>
       </div>
 
+      {metricsError && <p role="alert" className="text-sm text-muted-foreground">Metrics request failed — figures below are missing or stale.</p>}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <MetricCard title="Total Decisions" value={metrics?.totalDecisions?.toLocaleString() || "-"} />
         <MetricCard title="Allow Rate" value={metrics && Number.isFinite(metrics.allowRate) ? `${(metrics.allowRate * 100).toFixed(1)}%` : "-"} />
@@ -163,6 +164,7 @@ export function Dashboard() {
             assurance={ctx?.assurance}
             error={ctxError}
             lastSync={v1Connectors?.find((c) => c.kind === "microsoft-entra-intune")?.lastSyncAt ?? null}
+            connectorsUnread={!v1Connectors && !!connectorsError}
           />
 
           <Card className="border-border">
@@ -328,7 +330,7 @@ function ShiftHandoffPanel() {
           <div className="mb-4 p-3 rounded border border-red-500/20 bg-red-500/5 flex items-center gap-3">
             <div className="w-2 h-2 rounded-full bg-red-400 shrink-0" />
             <div className="text-xs font-mono">
-              <span className="text-red-300 font-semibold">{overdue.length} device{overdue.length > 1 ? "s" : ""} overdue for checkout: </span>
+              <span className="text-red-300 font-semibold">{overdue.length} device{overdue.length > 1 ? "s" : ""} overdue for return: </span>
               <span className="text-muted-foreground">{overdue.map(d => d.id).join(", ")} — shift ended, device not docked</span>
             </div>
           </div>
@@ -381,10 +383,11 @@ const LAUNCH_FAMILIES = [
   { id: "local-authority", reads: "offline local-authority grant state" },
 ];
 
-function ConnectorHealthCard({ assurance, error, lastSync }: {
+function ConnectorHealthCard({ assurance, error, lastSync, connectorsUnread }: {
   assurance?: { tier: string; signalSource: "live" | "fixtures" };
   error: unknown;
   lastSync: string | null;
+  connectorsUnread: boolean;
 }) {
   const live = assurance?.signalSource === "live";
   return (
@@ -415,7 +418,7 @@ function ConnectorHealthCard({ assurance, error, lastSync }: {
                   ? "live read-only vendor reads — the connector refuses any non-GET by construction"
                   : `SIGNALGRID_TIER=${assurance.tier} — fixture-backed, working connectors; nothing leaves this process`
                 : "resolving mode from /v1/context…"}
-              {lastSync ? ` · last sync ${formatTimeAgo(lastSync)}` : ""}
+              {lastSync ? ` · last sync ${formatTimeAgo(lastSync)}` : connectorsUnread ? " · last sync unknown: connector records could not be read" : ""}
             </p>
           </div>
         )}

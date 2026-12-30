@@ -163,7 +163,7 @@ SignalGrid entirely from the device in your hand.
 
 ## Option B — Docker (hosted API + console, on a Mac)
 
-Requires **Docker Desktop for Mac** on Apple Silicon. Intel Macs are not supported.
+Requires **Docker Desktop for Mac** (Apple Silicon; Intel Macs are not supported).
 
 ```bash
 # The MAINTAINED tree. `DanFashauer/SignalGrid` is the LEGACY repo (retirement

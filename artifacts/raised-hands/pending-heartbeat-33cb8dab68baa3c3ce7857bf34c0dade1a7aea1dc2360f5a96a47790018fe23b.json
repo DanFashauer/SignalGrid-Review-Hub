@@ -1,0 +1,16 @@
+{
+  "id": "pending-heartbeat-33cb8dab68baa3c3ce7857bf34c0dade1a7aea1dc2360f5a96a47790018fe23b",
+  "raisedAt": "2026-12-27T05:07:53.172Z",
+  "origin": "mac",
+  "doing": "canonical delivery of a Mac heartbeat",
+  "blockedBy": "Protected heartbeat PR #3055 is pending at least one hour; original topic lane/mac-mail-20261227-024012Z-f2277995a798 @ 34dda4c4cc34ea2d8ef4b683c2432cb1bc908101.",
+  "need": "Cloud lane: inspect the current PR checks and source, then repair or land only through the existing protected review/CI route. This hand does not authorize resending, reposting or closing the original attempt.",
+  "whoCanUnblock": "cloud lane",
+  "domain": "lane",
+  "status": "resolved",
+  "routedTo": null,
+  "where": "https://github.com/DanFashauer/SignalGrid-Review-Hub/pull/3055",
+  "resolvedAt": "2026-12-29T01:10:00.065Z",
+  "resolvedBy": "cloud",
+  "resolution": "PR #3055 merged 2026-12-27T05:12:58Z (merge commit on SignalGrid_Alpha)"
+}

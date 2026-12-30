@@ -7,10 +7,11 @@ import { OutcomeBadge } from "@/components/StatusBadge";
 import { AssuranceBadge } from "@/components/AssuranceBadge";
 import { formatDate, formatLatency } from "@/lib/format";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { listDecisionsV1, type V1DecisionRecord, type V1Outcome } from "@/lib/v1";
 import { LiveRegion } from "@/components/LiveRegion";
-import { decisionsToCsv, decisionsSummaryMessage, filterByOutcome } from "@/lib/decisionsCsv";
+import { decisionsToCsv, decisionsSummaryMessage, filterByOutcome, filterBySearch } from "@/lib/decisionsCsv";
 
 function exportCSV(decisions: V1DecisionRecord[]) {
   if (!decisions.length) return;
@@ -27,6 +28,7 @@ function exportCSV(decisions: V1DecisionRecord[]) {
 export function DecisionList() {
   const [, setLocation] = useLocation();
   const [outcomeFilter, setOutcomeFilter] = useState<V1Outcome | "all">("all");
+  const [search, setSearch] = useState("");
 
   // The real /v1 decision ledger — every row was minted by the deterministic
   // core (evidence → policy → snapshot → audit), not a fixture generator.
@@ -36,7 +38,7 @@ export function DecisionList() {
     refetchInterval: 15_000,
   });
 
-  const filtered = filterByOutcome(decisions, outcomeFilter);
+  const filtered = filterBySearch(filterByOutcome(decisions, outcomeFilter), search);
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-6">
@@ -52,7 +54,12 @@ export function DecisionList() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex max-lg:flex-wrap items-center gap-3">
+          <Input
+            aria-label="Search person or device ID" placeholder="Search person or device ID"
+            value={search} onChange={(e) => setSearch(e.target.value)}
+            className="w-[260px] font-mono text-sm bg-card border-border"
+          />
           <Select value={outcomeFilter} onValueChange={(v: any) => setOutcomeFilter(v)}>
             <SelectTrigger className="w-[180px] font-mono">
               <SelectValue placeholder="Filter by outcome" />
@@ -102,7 +109,7 @@ export function DecisionList() {
             ) : filtered.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
-                  {decisions?.length ? "No decisions match this outcome filter." : "No decisions yet — evaluate one from the dashboard's live panel."}
+                  {decisions?.length ? search.trim() ? "No decisions in this list match this search." : "No decisions match this outcome filter." : "No decisions yet — evaluate one from the dashboard's live panel."}
                 </TableCell>
               </TableRow>
             ) : (

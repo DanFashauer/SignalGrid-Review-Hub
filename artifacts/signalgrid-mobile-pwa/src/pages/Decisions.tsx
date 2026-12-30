@@ -11,7 +11,7 @@ export default function Decisions() {
   const [filter, setFilter] = useState<ListDecisionsOutcome | "all">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const { data, isLoading, isError, refetch } = useListDecisions({
+  const { data, isLoading, isError, isPaused, refetch } = useListDecisions({
     limit: 100, 
     outcome: filter === "all" ? undefined : filter 
   });
@@ -56,11 +56,12 @@ export default function Decisions() {
           </button>
         </div>
 
+        {isPaused && data && !isError && <div className="p-4 text-sm text-status-restrict">Offline: these decisions may be out of date.</div>}
         {isLoading ? (
           <div className="p-4 space-y-4">
             {[1,2,3,4,5].map(i => <div key={i} className="h-20 bg-card border rounded-xl animate-pulse" />)}
           </div>
-        ) : isError ? (
+        ) : isError || !data ? (
           // A failed fetch used to render the same blank list as "no decisions".
           <div className="p-6 text-sm text-status-restrict">
             Decision log unreachable — nothing is known about recent decisions. Refresh, or check the control plane.
@@ -119,6 +120,7 @@ export default function Decisions() {
             <div className="space-y-3">
               <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">Signals Evaluated</h3>
               <div className="space-y-2">
+                {detailData.signals.length === 0 && <p className="text-sm text-muted-foreground">No signals are listed on this record.</p>}
                 {detailData.signals.map((sig, idx) => (
                   <div key={idx} className="bg-card border rounded-xl overflow-hidden">
                     <div className="p-3 flex items-center justify-between border-b border-border/50 bg-muted/10">
@@ -152,7 +154,7 @@ export default function Decisions() {
               </div>
             </div>
           </div>
-        ) : detailError ? (
+        ) : detailError || selectedId ? (
           <div className="p-6 text-sm text-status-restrict">Decision details could not be loaded.</div>
         ) : null}
       </BottomSheet>

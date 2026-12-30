@@ -1,17 +1,19 @@
 import React from "react";
 import { useListPolicies } from "@workspace/api-client-react";
+import { formatClockTime } from "@/lib/clock-time";
 import { failModeTone, outcomeTone } from "@/lib/outcome-tone";
 import { LiveRegion } from "@/components/LiveRegion";
 
 export default function PoliciesPage() {
-  const { data, isLoading, isError } = useListPolicies();
+  const { data: lastData, isLoading, isError } = useListPolicies();
+  const data = isError ? undefined : lastData;
   // A poll can change a policy in place (fail mode, rules, active) without
   // changing the count: announce the most recently updated one, by name and time.
   const latest = data?.policies.reduce<(typeof data.policies)[number] | undefined>((a, b) => (!a || b.updatedAt > a.updatedAt ? b : a), undefined);
 
   return (
     <div className="p-6 space-y-4">
-      <LiveRegion message={data ? `${data.policies.length} policies, ${data.policies.filter((p) => p.active).length} active${latest ? `; last changed: ${latest.name} (${latest.active ? "active" : "inactive"}, ${latest.failMode}, ${latest.rules.length} rules) at ${new Date(latest.updatedAt).toLocaleTimeString()}` : ""}.` : ""} alert={isError ? "Policies could not be loaded." : ""} />
+      <LiveRegion message={data ? `${data.policies.length} policies, ${data.policies.filter((p) => p.active).length} active${latest ? `; last changed: ${latest.name} (${latest.active ? "active" : "inactive"}, ${latest.failMode}, ${latest.rules.length} rules) at ${formatClockTime(latest.updatedAt)}` : ""}.` : ""} alert={isError ? "Policies could not be loaded." : ""} />
       <div>
         <h1 className="text-xl font-bold tracking-tight">Policies</h1>
         <p className="text-xs font-mono text-muted-foreground mt-0.5">ACCESS CONTROL POLICY ENGINE</p>
@@ -22,7 +24,7 @@ export default function PoliciesPage() {
           Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="h-24 bg-card border border-border rounded animate-pulse" />
           ))
-        ) : isError ? (
+        ) : isError || !data ? (
           <div className="px-3 py-6 text-xs font-mono text-status-restrict">POLICY LIST UNREACHABLE — which policies are active is unknown.</div>
         ) : data?.policies.map(p => (
           <div key={p.id} className={`bg-card border rounded p-4 space-y-3 ${p.active ? "border-border" : "border-border/40 opacity-60"}`}>

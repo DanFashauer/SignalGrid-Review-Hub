@@ -41,6 +41,7 @@ export function Provisioning() {
         <p className="text-muted-foreground mt-1 font-mono text-sm">RECORD ONCE · VALIDATE · REPLAY ZERO-TOUCH (SIMULATED)</p>
       </div>
 
+      {q.isError && data && <div role="status" className="text-sm text-amber-400">Could not refresh — showing the last answer received.</div>}
       {/* The recording — the Designer artifact */}
       <Card className="border-primary/30">
         <CardHeader className="pb-2 flex-row items-center justify-between gap-3">
@@ -121,7 +122,15 @@ export function Provisioning() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <Metric label="Device" value={plan.deviceSerial} accent={plan.matched ? "text-emerald-400" : "text-muted-foreground"} sub={plan.matched ? "matches recording" : "no match"} />
                 <Metric label="Steps planned" value={String(plan.steps.length)} sub={plan.matched ? "in order" : "device untouched"} />
-                <Metric label="Need approval" value={String(plan.requiresApproval)} accent={plan.requiresApproval > 0 ? "text-amber-400" : undefined} sub="sensitive steps" />
+                {/* Why "none while simulated" is true: planZeroTouchSetup (lib/flows/src/provisioning.ts) gives every step of a
+                    simulated plan the disposition "held_simulated"; requiresApproval counts only "approval_required".
+                    scripts/src/provisioning-proof.ts checks the disposition ("default mode is simulated"). */}
+                <Metric
+                  label="Need approval"
+                  value={String(plan.requiresApproval)}
+                  accent={plan.requiresApproval > 0 ? "text-amber-400" : undefined}
+                  sub={plan.mode === "simulated" ? "none while simulated" : "sensitive steps"}
+                />
                 <Metric label="Would apply" value={plan.willApplyAnything ? "yes" : "no"} accent={plan.willApplyAnything ? "text-amber-400" : "text-emerald-400"} sub={plan.mode} />
               </div>
 

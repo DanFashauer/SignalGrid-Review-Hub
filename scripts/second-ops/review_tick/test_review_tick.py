@@ -1,6 +1,7 @@
 """python3 test_review_tick.py — the review tick's no-model gates and verdict parsing."""
 import sqlite3, sys, unittest
 from unittest import mock
+from unittest.mock import patch
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_tick as rt
@@ -82,8 +83,18 @@ class ModelCall(unittest.TestCase):
 
 class Promote(unittest.TestCase):
     def setUp(self):  # a failed build records into the capability ledger; no test may write or learn from it
-        self.addCleanup(setattr, rt, 'ledger_add', rt.ledger_add)
-        rt.ledger_add = lambda area, outcome: None
+        import subprocess
+        for name, value in [('log', lambda m: None), ('ledger_add', lambda area, outcome: None),
+                            ('fresh_mainline', lambda: True), ('failed_build', lambda title: None),
+                            ('failed_since', lambda at: None),
+                            ('brain_weak_at', lambda area: False)]:
+            p = patch.object(rt, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = patch.object(rt.subprocess, 'run', return_value=subprocess.CompletedProcess(
+            [], 0, 'abc1234 2026-12-14T01:41:00Z unrelated (#35)\n', ''))
+        self.git_log = p.start()
+        self.addCleanup(p.stop)
 
     def fake(self, ready, nxt):
         calls = []
@@ -93,7 +104,9 @@ class Promote(unittest.TestCase):
                 return 200, ready
             if 'labels=brain:next' in path:
                 return 200, nxt
-            return 200, {}
+            if method == 'GET' and path == '/issues/351':
+                return 200, {'iid': 351, 'created_at': '2026-12-01T00:00:00Z'}
+            return (200, []) if method == 'GET' else (200, {})
         rt.log = lambda m: None
         return call, calls
 
@@ -159,6 +172,294 @@ class Promote(unittest.TestCase):
         finally:
             rt.failed_build = real
         self.assertFalse([c for c in calls if c[0] == 'PUT'])
+
+    def test_landed_slice_is_relabelled_once_and_next_candidate_promoted(self):
+        self.git_log.return_value.stdout = '24c05b0 2026-12-14T01:41:00Z App: missing count (#351)\n'
+        call, calls = self.fake([], [{'iid': 378, 'title': 'formatCount (part 1/3 of #351)',
+                                     'created_at': '2026-12-16T00:00:00Z'}, {'iid': 9}])
+        with patch.object(rt, 'fresh_mainline', return_value=True) as refresh:
+            rt.promote_next(call)
+        refresh.assert_called_once_with()
+        self.git_log.assert_called_once_with(['git', 'log', '--format=%h %cI %s', '-n', '500'], cwd=rt.MAINLINE,
+                                             capture_output=True, text=True, check=True, timeout=60)
+        self.assertEqual([c for c in calls if c[0] == 'PUT'], [
+            ('PUT', '/issues/378', {'add_labels': 'needs-breakdown', 'remove_labels': 'brain:next'}),
+            ('PUT', '/issues/9', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'})])
+        notes = [c for c in calls if c[0] == 'POST']
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0][1], '/issues/378/notes')
+        self.assertIn("#351's change is already on mainline in 24c05b0", notes[0][2]['body'])
+        self.assertLess(calls.index(notes[0]), next(j for j, c in enumerate(calls) if c[0] == 'PUT'))
+
+    def test_skipped_slice_is_not_reported_as_untriaged(self):
+        self.git_log.return_value.stdout = '24c05b0 2026-12-14T01:41:00Z App: missing count (#351)\n'
+        call, calls = self.fake([], [{'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}])
+        rt.promote_next(call)
+        labels = next(c[2]['add_labels'] for c in calls if c[0] == 'PUT').split(',')
+        issue = {'iid': 351, 'title': 'missing count', 'created_at': '2026-12-10T00:00:00Z', 'labels': labels}
+        now = rt.aware_time('2026-12-16T00:00:00Z').timestamp()
+        self.assertEqual(rt.untriaged([issue], now), [])
+        self.assertEqual([i['iid'] for i in rt.untriaged([{**issue, 'labels': []}], now)], ['351'])
+
+    def test_landed_candidate_is_not_routed_as_a_brain_failure(self):
+        self.git_log.return_value.stdout = '24c05b0 2026-12-14T01:41:00Z App: missing count (#351)\n'
+        call, calls = self.fake([], [{'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}])
+        with patch.object(rt, 'brain_weak_at', return_value=True) as weak:
+            rt.promote_next(call)
+        weak.assert_not_called()
+        self.assertEqual([c for c in calls if c[0] == 'PUT'], [
+            ('PUT', '/issues/351', {'add_labels': 'needs-breakdown', 'remove_labels': 'brain:next'})])
+
+    def test_split_issue_own_commit_does_not_claim_the_parent_landed(self):
+        self.git_log.return_value.stdout = 'abc1234 2026-12-14T01:41:00Z count formatting (#378)\n'
+        call, calls = self.fake([], [{'iid': 378, 'title': 'formatCount (part 1/3 of #351)',
+                                    'created_at': '2026-12-10T00:00:00Z'}])
+        rt.promote_next(call)
+        body = next(c[2]['body'] for c in calls if c[0] == 'POST')
+        self.assertIn("#378's change is already on mainline in abc1234", body)
+        self.assertNotIn("#351's change", body)
+
+    def test_failed_relabel_keeps_explanation_and_does_not_promote_landed_candidate(self):
+        self.git_log.return_value.stdout = '24c05b0 2026-12-14T01:41:00Z App: missing count (#351)\n'
+        fake, calls = self.fake([], [{'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}])
+        def call(method, path, data=None):
+            result = fake(method, path, data)
+            return (500, None) if method == 'PUT' else result
+        rt.promote_next(call)
+        self.assertEqual([c[2] for c in calls if c[0] == 'PUT'], [
+            {'add_labels': 'needs-breakdown', 'remove_labels': 'brain:next'}])
+        self.assertEqual(len([c for c in calls if c[0] == 'POST']), 1)
+
+    def test_failed_relabel_retry_does_not_repost_the_note_for_the_same_sha(self):
+        self.git_log.return_value.stdout = '24c05b0 2026-12-14T01:41:00Z App: missing count (#351)\n'
+        fake, calls = self.fake([], [{'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}])
+        posted = []
+        def call(method, path, data=None):
+            if method == 'POST':
+                posted.append({'body': data['body'], 'created_at': '2026-12-15T10:00:00Z'})
+            if method == 'GET' and '/notes' in path:
+                calls.append((method, path, data))
+                return 200, list(posted)
+            result = fake(method, path, data)
+            return (500, None) if method == 'PUT' else result
+        rt.promote_next(call)
+        rt.promote_next(call)
+        self.assertEqual(len(posted), 1)
+        self.assertEqual(len([c for c in calls if c[0] == 'PUT']), 2)
+
+    def test_failed_note_does_not_relabel_and_later_candidate_still_promotes(self):
+        self.git_log.return_value.stdout = '24c05b0 2026-12-14T01:41:00Z App: missing count (#351)\n'
+        fake, calls = self.fake([], [{'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}, {'iid': 9}])
+        def call(method, path, data=None):
+            result = fake(method, path, data)
+            return (500, None) if method == 'POST' else result
+        rt.promote_next(call)
+        self.assertEqual([c for c in calls if c[0] == 'PUT'], [
+            ('PUT', '/issues/9', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'})])
+
+    def test_restatement_requires_a_completed_label_cycle_after_the_note(self):
+        self.git_log.return_value.stdout = '24c05b0 2026-12-14T01:41:00Z App: missing count (#351)\n'
+        note = {'body': 'review-tick: not promoted; old explanation', 'created_at': '2026-12-15T10:00:00Z'}
+        removed = {'id': 2, 'label': {'name': 'brain:next'}, 'action': 'remove',
+                   'created_at': '2026-12-15T10:01:00Z'}
+        added = {'id': 3, 'label': {'name': 'brain:next'}, 'action': 'add',
+                 'created_at': '2026-12-16T10:00:00Z'}
+        for events, restated in [([], False), ([added], False), ([removed], False), ([added, removed], True)]:
+            with self.subTest(events=events):
+                fake, calls = self.fake([], [{'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}])
+                def call(method, path, data=None):
+                    result = fake(method, path, data)
+                    if method == 'GET' and path.startswith('/issues/351/notes?'):
+                        return 200, [note]
+                    if 'resource_label_events?' in path:
+                        return 200, events
+                    return result
+                rt.promote_next(call)
+                expected = {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'} if restated else {
+                    'add_labels': 'needs-breakdown', 'remove_labels': 'brain:next'}
+                self.assertEqual([c[2] for c in calls if c[0] == 'PUT'], [expected])
+                self.assertEqual(len([c for c in calls if c[0] == 'POST']), 0 if restated else 1)
+
+    def test_parent_marker_older_than_the_parent_issue_does_not_skip_the_slice(self):
+        self.git_log.return_value.stdout = '08ed589 2026-09-01T00:00:00Z old tracker item (#351)\n'
+        call, calls = self.fake([], [{'iid': 378, 'title': 'formatCount (part 1/3 of #351)',
+                                     'created_at': '2026-12-16T00:00:00Z'}])
+        rt.promote_next(call)
+        self.assertEqual([c[2] for c in calls if c[0] == 'PUT'], [
+            {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'}])
+
+    def test_unreadable_parent_defers_only_that_candidate(self):
+        self.git_log.return_value.stdout = '24c05b0 2026-12-14T01:41:00Z App: missing count (#351)\n'
+        for parent in ((500, None), (200, []), (200, {}), (200, {'created_at': 'invalid'})):
+            with self.subTest(parent=parent):
+                fake, calls = self.fake([], [{'iid': 378, 'title': 'formatCount (part 1/3 of #351)',
+                                              'created_at': '2026-12-16T00:00:00Z'}, {'iid': 9}])
+                def call(method, path, data=None):
+                    result = fake(method, path, data)
+                    return parent if path == '/issues/351' else result
+                rt.promote_next(call)
+                self.assertEqual([c for c in calls if c[0] == 'PUT'], [
+                    ('PUT', '/issues/9', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'})])
+                self.assertFalse([c for c in calls if c[0] == 'POST'])
+
+    def test_landing_after_a_restatement_is_skipped_again(self):
+        self.git_log.return_value.stdout = 'fed1234 2026-12-17T00:00:00Z App: the rest (#351)\n'
+        fake, calls = self.fake([], [{'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}])
+        def call(method, path, data=None):
+            result = fake(method, path, data)
+            if method == 'GET' and path.startswith('/issues/351/notes?'):
+                return 200, [{'body': 'review-tick: not promoted; #351 mainline in 24c05b0.',
+                              'created_at': '2026-12-15T10:00:00Z'}]
+            if 'resource_label_events?' in path:
+                return 200, [{'id': eid, 'label': {'name': 'brain:next'}, 'action': action, 'created_at': stamp}
+                             for eid, action, stamp in [(3, 'add', '2026-12-16T10:00:00Z'),
+                                                        (2, 'remove', '2026-12-15T10:01:00Z')]]
+            return result
+        rt.promote_next(call)
+        self.assertEqual([c[2] for c in calls if c[0] == 'PUT'], [
+            {'add_labels': 'needs-breakdown', 'remove_labels': 'brain:next'}])
+        self.assertEqual(len([c for c in calls if c[0] == 'POST']), 1)
+
+    def test_unreadable_skip_history_defers_only_that_candidate(self):
+        self.git_log.return_value.stdout = '24c05b0 2026-12-14T01:41:00Z App: missing count (#351)\n'
+        note = {'body': 'review-tick: not promoted; old explanation', 'created_at': '2026-12-15T10:00:00Z'}
+        for notes, events in [((500, None), (200, [])), ((200, {}), (200, [])),
+                              ((200, [note]), (500, None)),
+                              ((200, [note]), (200, [{'label': ['brain:next']}])),
+                              ((200, [note]), (200, [{'label': 'brain:next'}]))]:
+            with self.subTest(notes=notes, events=events):
+                fake, calls = self.fake([], [{'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}, {'iid': 9}])
+                def call(method, path, data=None):
+                    result = fake(method, path, data)
+                    if method == 'GET' and path.startswith('/issues/351/notes?'):
+                        return notes
+                    if 'resource_label_events?' in path:
+                        return events
+                    return result
+                rt.promote_next(call)
+                self.assertEqual([c for c in calls if c[0] == 'PUT'], [
+                    ('PUT', '/issues/9', {'add_labels': 'brain:ready', 'remove_labels': 'brain:next'})])
+                self.assertFalse([c for c in calls if c[0] == 'POST'])
+
+    def test_newer_failed_skip_cannot_reuse_an_earlier_label_cycle(self):
+        self.git_log.return_value.stdout = '24c05b0 2026-12-14T01:41:00Z App: missing count (#351)\n'
+        fake, calls = self.fake([], [{'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}])
+        def call(method, path, data=None):
+            result = fake(method, path, data)
+            if method == 'GET' and path.startswith('/issues/351/notes?'):
+                return 200, [{'body': 'review-tick: not promoted; ' + reason, 'created_at': stamp}
+                             for reason, stamp in [('latest failed label PUT', '2026-12-15T11:00:00Z'),
+                                                   ('earlier skip', '2026-12-15T10:00:00Z')]]
+            if 'resource_label_events?' in path:
+                return 200, [{'id': eid, 'label': {'name': 'brain:next'}, 'action': action, 'created_at': stamp}
+                             for eid, action, stamp in [(3, 'add', '2026-12-15T10:02:00Z'),
+                                                        (2, 'remove', '2026-12-15T10:01:00Z')]]
+            return result
+        rt.promote_next(call)
+        self.assertEqual([c[2] for c in calls if c[0] == 'PUT'], [
+            {'add_labels': 'needs-breakdown', 'remove_labels': 'brain:next'}])
+        self.assertEqual(len([c for c in calls if c[0] == 'POST']), 1)
+
+    def test_malformed_mainline_history_never_promotes(self):
+        for line in ('', 'garbled history', 'abc1234 invalid already done (#351)',
+                     'abc1234 2026-12-14T01:41:00 already done (#351)',
+                     'not-a-sha 2026-12-14T01:41:00Z already done (#351)'):
+            with self.subTest(line=line):
+                self.git_log.return_value.stdout = line + '\n' if line else ''
+                call, calls = self.fake([], [{'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}, {'iid': 9}])
+                rt.promote_next(call)
+                self.assertFalse([c for c in calls if c[0] in ('PUT', 'POST')])
+
+    def test_label_removal_tied_with_latest_skip_does_not_prove_restatement(self):
+        def call(method, path, data=None):
+            if '/notes?' in path:
+                return 200, [{'body': 'review-tick: not promoted; previous skip',
+                              'created_at': '2026-12-15T10:00:00Z'}]
+            return 200, [
+                {'id': 2, 'label': {'name': 'brain:next'}, 'action': 'add',
+                 'created_at': '2026-12-15T10:01:00Z'},
+                {'id': 1, 'label': {'name': 'brain:next'}, 'action': 'remove',
+                 'created_at': '2026-12-15T10:00:00Z'}]
+        self.assertFalse(rt.restated_after_skip(call, 351))
+
+    def test_unreadable_mainline_never_promotes(self):
+        import subprocess
+        for name, failure in [('fresh_mainline', {'return_value': False}),
+                              ('fresh_mainline', {'side_effect': subprocess.TimeoutExpired(['git', 'fetch'], 300)}),
+                              ('fresh_mainline', {'side_effect': OSError('git unavailable')}),
+                              ('subprocess.run', {'side_effect': subprocess.CalledProcessError(1, ['git', 'log'])}),
+                              ('subprocess.run', {'side_effect': subprocess.TimeoutExpired(['git', 'log'], 60)})]:
+            call, calls = self.fake([], [{'iid': 7}])
+            target = rt if name == 'fresh_mainline' else rt.subprocess
+            with patch.object(target, name.split('.')[-1], **failure):
+                rt.promote_next(call)
+            self.assertFalse([c for c in calls if c[0] in ('PUT', 'POST')])
+
+    def test_restatement_is_found_beyond_the_first_page_of_label_events(self):
+        other = [{'id': n, 'label': {'name': 'P3'}, 'action': 'add', 'created_at': '2026-12-01T00:00:00Z'}
+                 for n in range(100)]
+        cycle = [{'id': eid, 'label': {'name': 'brain:next'}, 'action': action, 'created_at': stamp}
+                 for eid, action, stamp in [(200, 'remove', '2026-12-15T10:01:00Z'),
+                                            (201, 'add', '2026-12-16T10:00:00Z')]]
+        def call(method, path, data=None):
+            if '/notes?' in path:
+                return 200, [{'body': 'review-tick: not promoted; x', 'created_at': '2026-12-15T10:00:00Z'}]
+            return 200, cycle if path.endswith('&page=2') else other
+        self.assertEqual(rt.restated_after_skip(call, 351), rt.aware_time('2026-12-16T10:00:00Z'))
+
+
+PARENT = '2026-12-01T00:00:00Z'
+
+
+class LandedOnMainline(unittest.TestCase):
+    SUBJECTS = ['24c05b0 2026-12-14T01:41:00Z App: missing count (#351)',
+                'abc1234 2026-12-13T01:41:00Z unrelated (#35)']
+
+    def test_parent_and_own_issue_match(self):
+        self.assertEqual(rt.landed_on_mainline({'iid': 378, 'title': 'formatCount (part 1/3 of #351)',
+                                              'created_at': '2026-12-16T00:00:00Z'}, self.SUBJECTS, PARENT), '24c05b0')
+        self.assertEqual(rt.landed_on_mainline({'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}, self.SUBJECTS), '24c05b0')
+
+    def test_exact_number_boundaries(self):
+        issue = {'iid': 99, 'title': 'formatCount (part 1/2 of #35)', 'created_at': '2026-12-16T00:00:00Z'}
+        self.assertEqual(rt.landed_on_mainline(issue, self.SUBJECTS, PARENT), 'abc1234')
+        self.assertIsNone(rt.landed_on_mainline(issue, self.SUBJECTS[:1], PARENT))
+        self.assertIsNone(rt.landed_on_mainline({'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}, self.SUBJECTS[1:]))
+
+    def test_own_marker_needs_a_commit_dated_after_the_issue(self):
+        old = ['08ed589 2026-09-01T00:00:00Z old tracker item (#351)']
+        for created in ('2026-12-10T00:00:00Z', None):
+            self.assertIsNone(rt.landed_on_mainline({'iid': 351, 'created_at': created}, old))
+
+    def test_empty_or_unrelated_subjects_do_not_match(self):
+        self.assertIsNone(rt.landed_on_mainline({'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}, []))
+        self.assertIsNone(rt.landed_on_mainline({'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}, ['abc1234 mentions #351 without the marker']))
+
+    def test_first_matching_commit_wins(self):
+        self.assertEqual(rt.landed_on_mainline({'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}, ['def1234 2026-12-15T00:00:00Z latest (#351)', *self.SUBJECTS]), 'def1234')
+
+    def test_parent_landing_after_slice_creation_does_not_cover_unfinished_sibling(self):
+        for created in ('2026-12-13T00:00:00Z', '2026-12-14T01:41:00Z', None, 'invalid'):
+            issue = {'iid': 378, 'title': 'formatCount (part 1/3 of #351)', 'created_at': created}
+            self.assertIsNone(rt.landed_on_mainline(issue, self.SUBJECTS, PARENT))
+
+    def test_newer_revert_invalidates_older_match_but_newer_relanding_wins(self):
+        revert = 'def1234 2026-12-15T00:00:00Z Revert "App: missing count (#351)"'
+        self.assertIsNone(rt.landed_on_mainline({'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}, [revert, *self.SUBJECTS]))
+        self.assertEqual(rt.landed_on_mainline({'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}, [
+            'fed1234 2026-12-16T00:00:00Z Restore missing count (#351)', revert, *self.SUBJECTS]), 'fed1234')
+
+    def test_conventional_commit_revert_also_invalidates(self):
+        issue = {'iid': 351, 'created_at': '2026-12-10T00:00:00Z'}
+        for subject in ('revert: missing count (#351)', 'revert(app): missing count (#351)'):
+            self.assertIsNone(rt.landed_on_mainline(issue, ['def1234 2026-12-15T00:00:00Z ' + subject, *self.SUBJECTS]))
+
+    def test_parent_dates_compare_instants_and_malformed_history_never_matches(self):
+        issue = {'iid': 378, 'title': 'formatCount (part 1/3 of #351)', 'created_at': '2026-12-14T02:00:00Z'}
+        self.assertIsNone(rt.landed_on_mainline(issue, ['abc1234 2026-12-13T23:00:00-05:00 parent (#351)'], PARENT))
+        for line in ('abc1234 invalid parent (#351)', 'abc1234 parent (#351)',
+                     'abc1234 2026-12-13T00:00:00 parent (#351)'):
+            self.assertIsNone(rt.landed_on_mainline(issue, [line], PARENT))
 
 
 class Gates(unittest.TestCase):

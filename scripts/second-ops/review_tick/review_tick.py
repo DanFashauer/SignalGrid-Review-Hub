@@ -29,7 +29,7 @@ STALLS = COMPANY / 'review-tick' / 'stalls.json'   # Second's duty cycle reads t
 STALL_AFTER = 3600
 BOARD = 116
 TRIAGE_SINCE = '2026-12-07T13:00:00'   # older backlog is triaged by hand; only issues filed after the watcher started count
-TRIAGED_LABELS = {'brain:ready', 'brain:next', 'brain:backlog', 'brain:failed', 'cloud:build', 'brain:offload', 'hands', 'triage:held'}
+TRIAGED_LABELS = {'brain:ready', 'brain:next', 'brain:backlog', 'brain:failed', 'cloud:build', 'brain:offload', 'hands', 'triage:held', 'needs-breakdown'}
 APPLE = re.compile(r'(?<![\w-])native/(?:ios|macos|shared)(?![\w-])')  # needs a Mac, never offloaded to the cloud
 STATE = COMPANY / 'review-tick' / 'state.json'
 LOG = COMPANY / 'review-tick' / 'review-tick.log'
@@ -224,6 +224,97 @@ def merged_cover(issue, merged):
     return None
 
 
+def aware_time(value):
+    """Parse an explicit offset-bearing timestamp; unknown dates cannot establish order."""
+    try:
+        at = datetime.datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return at if at.tzinfo is not None else None
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def parent_iid(issue):
+    parent = re.search(r'\(part \d+/\d+ of #(\d+)\)', issue.get('title') or '')
+    return parent.group(1) if parent else None
+
+
+def landed_on_mainline(issue, subjects, parent_created=None):
+    """Newest exact marker, excluding reverted work and parent markers not between the parent and its slice."""
+    own = str(issue.get('iid'))
+    parent = parent_iid(issue)
+    ids = {own, parent} if parent else {own}
+    created = aware_time(issue.get('created_at'))
+    filed = aware_time(parent_created)
+    for line in subjects or []:
+        parts = line.split(' ', 2)
+        if len(parts) != 3 or not re.fullmatch(r'[0-9a-f]{4,40}', parts[0]):
+            continue
+        sha, stamp, subject = parts
+        if not any(f'(#{iid})' in subject for iid in ids):
+            continue
+        committed = aware_time(stamp)
+        if committed is None or re.match(r'revert\b', subject, re.IGNORECASE):
+            return None
+        # Old-tracker numbers collide: own marker postdates the issue; parent marker falls between parent and slice.
+        if created is not None and ((f'(#{own})' in subject and committed > created)
+                                    or (parent and filed is not None and f'(#{parent})' in subject
+                                        and filed < committed < created)):
+            return sha
+    return None
+
+
+def restated_after_skip(call, iid):
+    """A skip note plus a completed removal/re-addition of brain:next proves re-statement.
+    Returns when it was re-added, False if it was not, None if history could not be verified.
+    A note left by a failed label PUT is insufficient.
+    """
+    s, notes = call('GET', f'/issues/{iid}/notes?per_page=100&sort=desc&order_by=created_at')
+    if s != 200 or not isinstance(notes, list) or any(not isinstance(n, dict) for n in notes):
+        return None
+    skips = [aware_time(n.get('created_at')) for n in notes
+             if str(n.get('body', '')).startswith('review-tick: not promoted;')]
+    if any(at is None for at in skips):
+        return None
+    if not skips:
+        return None if len(notes) >= 100 else False
+    events = []
+    for page in range(1, 11):  # this endpoint has no sort: the newest events are on the last page
+        s, got = call('GET', f'/issues/{iid}/resource_label_events?per_page=100&page={page}')
+        if s != 200 or not isinstance(got, list) or any(not isinstance(e, dict) for e in got):
+            return None
+        events += got
+        if len(got) < 100:
+            break
+    else:
+        return None
+    cycles = []
+    for e in events:
+        label = e.get('label')
+        if label is not None and not isinstance(label, dict):
+            return None
+        if (label or {}).get('name') != 'brain:next':
+            continue
+        at = aware_time(e.get('created_at'))
+        if at is None or not isinstance(e.get('id'), int) or e.get('action') not in ('add', 'remove'):
+            return None
+        cycles.append((at, e['id'], e['action']))
+    latest_skip = max(skips)
+    readds = [added for removed, rid, action in cycles if action == 'remove' and removed > latest_skip
+              for added, aid, add in cycles if add == 'add' and (added, aid) > (removed, rid)]
+    if readds:
+        return max(readds)
+    return None if len(notes) >= 100 else False
+
+
+def skip_note_posted(call, iid, sha):
+    """True if a skip note naming this sha exists; None if the notes could not be read."""
+    s, notes = call('GET', f'/issues/{iid}/notes?per_page=100&sort=desc&order_by=created_at')
+    if s != 200 or not isinstance(notes, list):
+        return None
+    return any(isinstance(n, dict) and str(n.get('body', '')).startswith('review-tick: not promoted;')
+               and f'mainline in {sha}.' in str(n.get('body', '')) for n in notes)
+
+
 LEDGER = Path.home() / 'Public/Projects/SignalGrid/second-tools/capability-ledger.json'
 
 
@@ -321,8 +412,52 @@ def promote_next(call, queued=()):
     s, nxt = call('GET', '/issues?state=opened&labels=brain:next&per_page=20&sort=asc&order_by=created_at')
     if s != 200 or not nxt:
         return
+    # Promotion runs before MR review, so the later refresh for classification cannot supply this history.
+    try:
+        if not fresh_mainline():
+            log('not promoting: could not refresh mainline')
+            return
+        subjects = subprocess.run(['git', 'log', '--format=%h %cI %s', '-n', '500'], cwd=MAINLINE,
+                                  capture_output=True, text=True, check=True, timeout=60).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        log('not promoting: could not read mainline history')
+        return
+    if not subjects or any(len(parts) != 3 or not re.fullmatch(r'[0-9a-f]{4,40}', parts[0]) or aware_time(parts[1]) is None
+                           for parts in (line.split(' ', 2) for line in subjects)):
+        log('not promoting: malformed mainline history')
+        return
     n = None
     for cand in nxt:
+        parent, filed = parent_iid(cand), None
+        if parent and any(f'(#{parent})' in line for line in subjects):
+            s2, got = call('GET', f'/issues/{parent}')
+            filed = got.get('created_at') if s2 == 200 and isinstance(got, dict) else None
+            if aware_time(filed) is None:
+                log(f"not promoting #{cand['iid']}: could not read parent #{parent}")
+                continue
+        landed = landed_on_mainline(cand, subjects, filed)
+        if landed:
+            restated = restated_after_skip(call, cand['iid'])
+            if restated is None:
+                log(f"not promoting #{cand['iid']}: could not verify prior skip history")
+                continue
+            stamp, subject = next(line.split(' ', 2)[1:] for line in subjects if line.startswith(landed + ' '))
+            # A re-statement answers only what had landed by then. ponytail: commit time, not merge time.
+            if not restated or aware_time(stamp) > restated:
+                num = cand['iid'] if f"(#{cand['iid']})" in subject else parent
+                posted = skip_note_posted(call, cand['iid'], landed)
+                if posted is None:
+                    log(f"not promoting #{cand['iid']}: could not verify existing skip note")
+                    continue
+                # A failed label PUT leaves the note behind; retry only the PUT so one sha never gets two notes.
+                s3 = 200 if posted else call('POST', f"/issues/{cand['iid']}/notes", {'body': f"review-tick: not promoted; #{num}'s change is "
+                     f"already on mainline in {landed}. Close it, or re-state what is still missing with a test "
+                     "that fails on mainline."})[0]
+                if 200 <= s3 < 300:
+                    s3, _ = call('PUT', f"/issues/{cand['iid']}", {'add_labels': 'needs-breakdown', 'remove_labels': 'brain:next'})
+                    if 200 <= s3 < 300:
+                        log(f"not promoted #{cand['iid']}: already on mainline in {landed}")
+                continue
         area = area_of(cand.get('description'))
         if brain_weak_at(area) and not apple(cand):
             # Learned from the capability ledger: the brain keeps failing this area on this Mac, so a cloud session

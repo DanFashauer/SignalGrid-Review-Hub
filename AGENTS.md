@@ -45,7 +45,7 @@ Keep one source of truth. Do not create a parallel ChatGPT-, Codex-, Gemini-, or
 
 **The brain decides (DR-078).** Resolve an item yourself, or route it to the lane that can (Second, Mac Local, the cloud lane, the brain queue). Do not ask the owner whether a change is good, and do not park work as waiting for him. Only four kinds of item reach the owner:
 
-1. a real danger: a change that could break critical infrastructure, a serious security risk (loosening or removing a check counts as one), or anything illegal; and, as before, pricing, legal texts, the core decision code in the iPhone app and permanent deletion;
+1. a real danger: a change that could break critical infrastructure, a serious security risk (loosening or removing a check counts as one), or anything illegal; and, as before, permanent deletion and every path that DR-078 item 6 keeps with the owner: the golden rules, the core decision code in the iPhone app, pricing and positioning, the buyer-facing site and outreach, legal, compliance and threat-model documents, the cost model;
 2. a step only the owner's accounts or machine can take: a login, an account or permission setting, or a physical action at the Mac;
 3. his own word where a safety check refuses a step without it (a refusal stays a refusal);
 4. an action Claude or Codex usage policy does not allow an agent to take.

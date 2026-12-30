@@ -4,6 +4,7 @@ import { useGetDashboardMetrics, useListLatestSignals } from "@workspace/api-cli
 import { LiveRegion } from "@/components/LiveRegion";
 import { formatClockTime } from "@/lib/clock-time";
 import { formatCount } from "@/lib/count";
+import { formatLatencyMs } from "@/lib/latency";
 import { formatPercentage } from "@/lib/percentage";
 import {
   LayoutDashboard, Activity, Shield, Puzzle, Settings, Bell,
@@ -50,7 +51,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
         message={[
           alertsKnown ? `${anomalous.length} active ${anomalous.length === 1 ? "alert" : "alerts"}${anomalous[0] ? `; first listed: ${anomalous[0].status} ${anomalous[0].signalType} on ${anomalous[0].deviceId}, received ${formatClockTime(anomalous[0].receivedAt)}` : ""}.` : "",
           // The status bar's catalog, latency and decision figures poll too.
-          metrics && !metricsError ? `Last hour: ${metrics.activeIntegrations}/${metrics.totalIntegrations} integrations active, ${formatCount(metrics.totalDecisions)} decisions, ${formatPercentage(metrics.allowRate)} allow, ${formatLatency(metrics.avgLatencyMs)}ms average latency.` : "",
+          metrics && !metricsError ? `Last hour: ${metrics.activeIntegrations}/${metrics.totalIntegrations} integrations active, ${formatCount(metrics.totalDecisions)} decisions, ${formatPercentage(metrics.allowRate)} allow, ${formatLatencyMs(metrics.avgLatencyMs)} average latency.` : "",
         ].filter(Boolean).join(" ")}
         alert={[
           feedUnreachable ? "Signal feed unreachable — alert state unknown." : "",
@@ -159,7 +160,7 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
             </div>
             <div className="flex items-center justify-between text-xs font-mono">
               <span className="text-muted-foreground">Avg Latency</span>
-              <span className="text-foreground">{metrics ? `${Math.round(metrics.avgLatencyMs)}ms` : "–"}</span>
+              <span className="text-foreground">{formatLatencyMs(metrics?.avgLatencyMs)}</span>
             </div>
           </div>
         </aside>
@@ -239,12 +240,5 @@ export default function DesktopLayout({ children }: { children: React.ReactNode 
 
 // LESSONS L71 (#490): every page renders inside this shell, so a metrics
 // response missing a figure must render the absent-value dash, not throw or
-// print "NaN". Counts go through formatCount and rates through formatPercentage;
-// the latency below is shown only when it is a finite number.
-const ABSENT = "\u2013";
-function finite(n: unknown): n is number {
-  return typeof n === "number" && Number.isFinite(n);
-}
-function formatLatency(ms: unknown): string {
-  return finite(ms) ? String(Math.round(ms)) : ABSENT;
-}
+// print "NaN". Counts go through formatCount, rates through formatPercentage and
+// the latency through formatLatencyMs.

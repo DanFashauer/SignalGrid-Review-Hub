@@ -8713,7 +8713,7 @@
   },
   {
    "file": "artifacts/signalgrid-desktop/src/components/DesktopLayout.tsx",
-   "line": "64",
+   "line": "75",
    "claim": "Title-bar wordmark \"SIGNALGRID DESKTOP\" presented as a native desktop application window (macOS traffic-light controls rendered at :55-57).",
    "kind": "surface",
    "classification": "demo-only",
@@ -8731,7 +8731,7 @@
   },
   {
    "file": "artifacts/signalgrid-desktop/src/components/DesktopLayout.tsx",
-   "line": "72, 73",
+   "line": "84",
    "claim": "Status indicator \"ENGINE · FIXTURE\" with a live pulsing dot.",
    "kind": "status",
    "classification": "demo-only",
@@ -8809,7 +8809,7 @@
   },
   {
    "file": "artifacts/signalgrid-desktop/src/components/DesktopLayout.tsx",
-   "line": "218",
+   "line": "229",
    "claim": "Status bar: \"Synthetic fixture data · read-only\".",
    "kind": "status",
    "classification": "demo-only",

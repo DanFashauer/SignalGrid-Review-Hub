@@ -27,7 +27,7 @@ import {
   useSidebar
 } from "@/components/ui/sidebar";
 import { useQueryClient } from "@tanstack/react-query";
-import { useHealthCheck } from "@workspace/api-client-react";
+import { ApiStatus } from "@/components/layout/ApiStatus";
 
 /**
  * The console IA (P0 #239): the sidebar states which surfaces ARE the launch
@@ -130,9 +130,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
-  const { data: health, isError: healthUnreachable } = useHealthCheck();
   const refreshFailed = useRefreshFailed();
-  const isHealthy = health?.status === "ok";
 
   return (
     <SidebarProvider>
@@ -152,10 +150,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             <NavSection entries={GRID_NAV} location={location} />
           </SidebarContent>
           <SidebarFooter className="p-4 border-t border-border">
-            <div className="flex items-center gap-2 text-xs font-mono">
-              <div className={`w-2 h-2 rounded-full ${healthUnreachable ? 'bg-red-500' : !health ? 'bg-muted-foreground' : isHealthy ? 'bg-green-500' : 'bg-red-500'}`} />
-              <span className="text-muted-foreground">API: {healthUnreachable ? 'Unreachable' : !health ? 'Checking…' : isHealthy ? 'Operational' : 'Degraded'}</span>
-            </div>
+            <ApiStatus />
           </SidebarFooter>
         </Sidebar>
         <main className="flex-1 overflow-y-auto bg-background">

@@ -4,14 +4,15 @@ import Foundation
 ///
 /// Two implementations:
 ///  • `LocalDecisionService` — the on-device `DecisionEngine` port (deterministic, no
-///    backend; used when no control plane is configured at all).
+///    backend). It decides only in the simulator demo; elsewhere it can only tighten
+///    the control plane's answer.
 ///  • `RemoteDecisionService` — the Assist wire of the SignalGrid control plane,
 ///    `POST /api/v1/authorize` (artifacts/api-server, DR-023), read by `AssistWire`,
 ///    the client the shared conformance vectors bind.
 ///
 /// The host app resolves a service and treats the result identically; only the
-/// `source` and the `decisionId` differ. A configured control plane that does not
-/// answer is a refusal, never a reason to ask the device instead.
+/// `source` and the `decisionId` differ. A control plane that does not answer, or none
+/// at all, is a refusal, never a reason to ask the device instead.
 protocol DecisionService {
     func evaluate(_ request: AppDecisionRequest) async throws -> DecisionResult
 }

@@ -28,7 +28,7 @@ function mockHandoffState() {
     lastSeen: new Date(MOCK_NOW_MS - (i * 8 + 3) * 60_000).toISOString(),
     assignedTo: `USR${String(1000 + i).padStart(4, "0")}`,
     nextShift: `USR${String(2000 + i).padStart(4, "0")}`,
-    badgeStatus: i < 7 ? "docked" : "field",
+    badgeStatus: i < 6 ? "docked" : "field",
   }));
 }
 

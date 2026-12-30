@@ -61,7 +61,7 @@ export default function DecisionsPage() {
             ))}
           </div>
           <button
-            onClick={() => exportCSV(data?.decisions ?? [])}
+            onClick={() => exportCSV(isError ? [] : data?.decisions ?? [])}
             className="px-3 py-1 text-xs font-mono rounded border border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors"
           >
             EXPORT CSV
@@ -106,7 +106,7 @@ export default function DecisionsPage() {
         </div>
       </div>
       <div className="text-xs font-mono text-muted-foreground">
-        {data ? `${formatCount(data.total)} total decisions · ${data.decisions.length} shown` : "– total decisions · – shown"}
+        {data && !isError ? `${formatCount(data.total)} total decisions · ${data.decisions.length} shown` : "– total decisions · – shown"}
       </div>
     </div>
   );

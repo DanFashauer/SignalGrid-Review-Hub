@@ -26,6 +26,11 @@ export default function Overview() {
         <h1 className="text-2xl font-bold tracking-tight">SignalGrid</h1>
         <p className="text-sm font-mono text-muted-foreground">{time}</p>
         <FixtureLabel className="mt-1" />
+        {!navigator.onLine && (
+          <p role="status" className="text-xs font-mono text-status-restrict">
+            Offline — data is not being refreshed. Anything shown is from an earlier read; anything missing is unknown.
+          </p>
+        )}
       </header>
 
       {metricsLoading ? (
@@ -132,7 +137,7 @@ export default function Overview() {
 
 function MetricCard({ title, value }: { title: string, value: string }) {
   return (
-    <div className="bg-card border rounded-xl p-4 flex flex-col active:scale-95 transition-transform">
+    <div className="bg-card border rounded-xl p-4 flex flex-col">
       <span className="text-xs font-medium text-muted-foreground">{title}</span>
       <span className="text-xl font-mono font-semibold mt-1">{value}</span>
     </div>

@@ -41,6 +41,9 @@ export function PolicyDetail() {
       </div>
     );
   }
+  if (policies.isPaused && !policies.data) {
+    return <div className="p-8 text-center text-muted-foreground font-mono text-sm">Policies not read. This browser may be offline.</div>;
+  }
   if (!policy && !policies.isLoading) {
     return <div className="p-8 text-center text-muted-foreground font-mono text-sm">Policy not found.</div>;
   }

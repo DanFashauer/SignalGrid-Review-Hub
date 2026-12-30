@@ -1,6 +1,6 @@
 {
-  "manifestVersion": 109,
-  "fingerprint": "079b183150150cad4970303f8cb6aa0a6a5e8d8f5765be359295ac94218ae1b9",
+  "manifestVersion": 110,
+  "fingerprint": "5a67b21d92f7a6b8ab01b5457ea21dd96719d1fb3ab80187b07419494868ed15",
   "body": {
     "schema": "signalgrid-live-sync-manifest/v1",
     "contract": {
@@ -158,7 +158,6 @@
       "secrets": 42,
       "self-audit": 61,
       "service-lifecycle": 86,
-      "session-readiness": 64,
       "shift-context": 67,
       "sse-egress": 52,
       "sso-session": 98,

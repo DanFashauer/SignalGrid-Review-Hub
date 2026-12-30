@@ -35,6 +35,22 @@ page owes you is the shape:
 
 The docs sanity job verifies that required public-review docs exist and checks for narrow, direct unsafe claims such as production-ready, replacement, partner, MFi certification, or autonomous production-remediation claims. It is not intended to block explicit disclaimers, guardrail language, or validation-command examples that document the scanner itself.
 
+## Security scan — CodeQL
+
+`.github/workflows/codeql.yml` scans every language in the repository with the
+`security-extended` queries. The results go to the repository's Security tab.
+
+| Job | When it runs |
+| --- | --- |
+| `Analyze (javascript-typescript)`, `(python)`, `(actions)`, `(rust)` | every pull request, every push to mainline, weekly |
+| `Analyze (java-kotlin)` | a pull request that reaches the Android code, every push to mainline, weekly |
+| `Analyze (swift)` | weekly and by hand, because it needs a Mac |
+
+After each scan, `scripts/codeql-lanes.mjs --read` compares the files that CodeQL read with
+the files that git tracks. It names each file that was not read, and it fails below 90%:
+a scan that read nothing also ends without a finding. GitHub's own default setup must stay
+off, because it refuses the results of this workflow.
+
 ## Apple lane — iOS, iPadOS and macOS
 
 `.github/workflows/ios-ci.yml` runs for any change under `native/ios/**` or

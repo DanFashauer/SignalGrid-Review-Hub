@@ -1,36 +1,42 @@
 #!/usr/bin/env node
-// Two questions that .github/workflows/codeql.yml asks about its own work.
+// Three questions that .github/workflows/codeql.yml asks about its own work.
 //
-//   --scope                      does this change reach the Android code? Writes kotlin=true|false.
-//   --read <language> <folder>   did the scan really read our files of this language?
+//   --scope                         does this change reach the Apple code? Writes swift=true|false.
+//   --carry <language> <key> <out>  the last result of mainline for this language. Writes carried=true|false.
+//   --read <language> <folder>      did the scan really read our files of this language?
 //   --self-test
 //
-// WHY --scope. A Kotlin scan needs a real Android build. Only an answer that is proven
-// leaves it out: a pull request whose files all lie elsewhere. A push, a commit that is
+// WHY --scope. A Swift scan needs a Mac, and GitHub has few. Only an answer that is
+// proven leaves it out: a merge commit whose files all lie elsewhere. A commit that is
 // not a two-parent merge, an empty list or a git error starts it.
+//
+// WHY --carry. GitHub compares a pull request with mainline language by language. If one
+// is missing, its "CodeQL" check stays neutral, and then it does not fail for a new
+// finding in any language. A change without Apple code has mainline's Swift result.
 //
 // WHY --read. A scan that read nothing also ends green. CodeQL lists each file that it
 // read in its result. This compares that list with the files that git tracks, names the
-// ones that are missing, and fails when too many are. It never prints a finding: the log
-// of a public repository is public.
+// ones that are missing, and fails when too many are.
+//
+// It never prints a finding: the log of a public repository is public.
 
-import { appendFileSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { isMainModule } from "./lib/is-main.mjs";
 
-const ANDROID = [
-  "native/android/",
+const APPLE = [
+  "native/ios/",
   "native/shared/",
   ".github/codeql/",
   ".github/workflows/codeql.yml",
   "scripts/codeql-lanes.mjs",
 ];
 
-/** The files a pull request changes, or null when that cannot be proven. */
+/** The files that a pull request or a landing changes, or null when that cannot be proven. */
 export function changedFiles(git) {
   try {
-    // actions/checkout gives a pull request its merge commit: parent 1 is the base.
+    // actions/checkout gives a pull request its merge commit, and a landing is one: parent 1 is the base.
     const parents = git(["rev-list", "--parents", "-n", "1", "HEAD"]).trim().split(/\s+/);
     if (parents.length !== 3) return null;
     // --no-renames: a file moved out of a folder counts for the folder it left, too.
@@ -40,9 +46,40 @@ export function changedFiles(git) {
   }
 }
 
-export function kotlinInScope(files) {
+export function swiftInScope(files) {
   if (!Array.isArray(files) || files.length === 0) return true;
-  return files.some((f) => ANDROID.some((root) => f.startsWith(root)));
+  return files.some((f) => APPLE.some((root) => f.startsWith(root)));
+}
+
+/** The newest result in `list` that this workflow job made for this language, or null. */
+export function newestResult(list, language, key) {
+  const ours = list.filter((a) => a.tool?.name === "CodeQL" && a.category === `/language:${language}` && a.analysis_key === key && !a.error);
+  return ours.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0] ?? null;
+}
+
+/** Mainline's last result as text, or null. `ask(path, accept)` gives the body of a GitHub answer. */
+export async function carried(ask, repo, branch, language, key) {
+  // About five results per landing, so 20 pages reach back several weeks; the weekly scan is nearer.
+  for (let page = 1; page <= 20; page++) {
+    const list = JSON.parse(await ask(`/repos/${repo}/code-scanning/analyses?ref=${encodeURIComponent(`refs/heads/${branch}`)}&tool_name=CodeQL&per_page=100&page=${page}`));
+    if (!Array.isArray(list)) return null;
+    const hit = newestResult(list, language, key);
+    if (hit) {
+      const text = await ask(`/repos/${repo}/code-scanning/analyses/${hit.id}`, "application/sarif+json");
+      return Array.isArray(JSON.parse(text).runs) ? text : null;
+    }
+    if (list.length < 100) return null;
+  }
+  return null;
+}
+
+async function askGitHub(path, accept = "application/vnd.github+json") {
+  const answer = await fetch(`${process.env.GITHUB_API_URL ?? "https://api.github.com"}${path}`, {
+    headers: { accept, authorization: `Bearer ${process.env.GH_TOKEN}`, "x-github-api-version": "2022-11-28" },
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!answer.ok) throw new Error(`GitHub answered ${answer.status}`);
+  return answer.text();
 }
 
 const LANGUAGES = {
@@ -87,7 +124,7 @@ export function judge(language, tracked, read) {
   };
 }
 
-function selfTest() {
+async function selfTest() {
   const note = (id, uri) => ({
     descriptor: { id },
     locations: [{ physicalLocation: { artifactLocation: { uri } } }],
@@ -95,16 +132,29 @@ function selfTest() {
   const result = (...notes) => ({ runs: [{ invocations: [{ toolExecutionNotifications: notes }] }] });
   const ten = Array.from({ length: 10 }, (_, i) => `a/${i}.py`);
   const merge = (list) => (args) => (args[0] === "rev-list" ? "c a b\n" : list.join("\0") + "\0");
+  const KEY = "w.yml:swift";
+  const made = (id, day, more = {}) => ({ id, created_at: `2026-12-${day}T00:00:00Z`, tool: { name: "CodeQL" }, category: "/language:swift", analysis_key: KEY, error: "", ...more });
+  const github = (pages, sarif = '{"runs":[]}') => async (path, accept) =>
+    (accept ? sarif.replace("ID", path.split("/").pop()) : JSON.stringify(pages[Number(/&page=(\d+)/.exec(path)[1]) - 1] ?? []));
+  const take = (pages, sarif) => carried(github(pages, sarif), "o/r", "main", "swift", KEY);
+  const full = Array.from({ length: 100 }, (_, i) => made(i, "01", { category: "/language:rust" }));
   const cases = [
+    ["the newest result is taken", newestResult([made(1, "01"), made(3, "03"), made(2, "02")], "swift", KEY).id === 3],
+    ["another language, job or tool, or a failed one, is not taken", newestResult([made(1, "01", { category: "/language:rust" }),
+      made(2, "02", { analysis_key: "dynamic/x:y" }), made(3, "03", { tool: { name: "other" } }), made(4, "04", { error: "bad" })], "swift", KEY) === null],
+    ["mainline's result is handed on as it is", (await take([[made(7, "01")]], '{"runs":["ID"]}')) === '{"runs":["7"]}'],
+    ["an older page is read too", (await take([full, [made(8, "01")]], '{"runs":["ID"]}')) === '{"runs":["8"]}'],
+    ["no result yet carries nothing", (await take([[]])) === null],
+    ["an answer without runs carries nothing", (await take([[made(7, "01")]], "{}")) === null],
     ["a merge commit is read", changedFiles(merge(["docs/a.md"]))?.join() === "docs/a.md"],
     ["a plain commit is not proven", changedFiles((a) => (a[0] === "rev-list" ? "c a\n" : "docs/a.md\0")) === null],
     ["no answer from git is not proven", changedFiles(() => { throw new Error("no git"); }) === null],
-    ["no list starts Kotlin", kotlinInScope(null) === true],
-    ["an empty list starts Kotlin", kotlinInScope([]) === true],
-    ["an Android file starts Kotlin", kotlinInScope(["docs/a.md", "native/android/core/x.kt"]) === true],
-    ["a shared file starts Kotlin", kotlinInScope(["native/shared/v.json"]) === true],
-    ["this workflow starts Kotlin", kotlinInScope([".github/workflows/codeql.yml"]) === true],
-    ["other files leave Kotlin out", kotlinInScope(["docs/a.md", "native/ios/a.swift"]) === false],
+    ["no list starts Swift", swiftInScope(null) === true],
+    ["an empty list starts Swift", swiftInScope([]) === true],
+    ["an Apple file starts Swift", swiftInScope(["docs/a.md", "native/ios/App/x.swift"]) === true],
+    ["a shared file starts Swift", swiftInScope(["native/shared/v.json"]) === true],
+    ["this workflow starts Swift", swiftInScope([".github/workflows/codeql.yml"]) === true],
+    ["other files leave Swift out", swiftInScope(["docs/a.md", "native/android/a.kt"]) === false],
     ["a read file counts", filesRead(result(note("py/diagnostics/successfully-extracted-files", "a/b%20c.py"))).has("a/b c.py")],
     ["another message does not count", filesRead(result(note("py/diagnostics/extraction-warnings", "a.py"))).size === 0],
     ["an empty result read nothing", filesRead({}).size === 0],
@@ -126,14 +176,28 @@ function selfTest() {
   return failed === 0;
 }
 
-function main(argv) {
+async function main(argv) {
   const git = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  if (argv[0] === "--self-test") return selfTest() ? 0 : 1;
-  if (argv[0] === "--scope" && argv.length === 1) {
-    const files = process.env.GITHUB_EVENT_NAME === "pull_request" ? changedFiles(git) : null;
-    const line = `kotlin=${kotlinInScope(files)}`;
+  const tell = (line) => {
     console.log(line);
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${line}\n`);
+  };
+  if (argv[0] === "--self-test") return (await selfTest()) ? 0 : 1;
+  if (argv[0] === "--scope" && argv.length === 1) {
+    // The weekly run and one by hand always scan.
+    tell(`swift=${swiftInScope(["pull_request", "push"].includes(process.env.GITHUB_EVENT_NAME) ? changedFiles(git) : null)}`);
+    return 0;
+  }
+  if (argv[0] === "--carry" && argv.length === 4) {
+    let text = null;
+    try {
+      text = await carried(askGitHub, process.env.GITHUB_REPOSITORY, process.env.MAINLINE, argv[1], argv[2]);
+    } catch (error) {
+      console.log(error.message);
+    }
+    if (text) writeFileSync(argv[3], text);
+    else console.log(`::warning::Mainline has no ${argv[1]} result to hand in, so GitHub's "CodeQL" check cannot compare this change and stays neutral.`);
+    tell(`carried=${text !== null}`);
     return 0;
   }
   if (argv[0] === "--read" && argv.length === 3) {
@@ -147,8 +211,8 @@ function main(argv) {
     if (!verdict.ok) console.error(`::error::The scan read too few files (${verdict.line}). It proves nothing about the rest.`);
     return verdict.ok ? 0 : 1;
   }
-  console.error("usage: codeql-lanes.mjs --scope | --read <language> <folder> | --self-test");
+  console.error("usage: codeql-lanes.mjs --scope | --carry <language> <key> <out> | --read <language> <folder> | --self-test");
   return 64;
 }
 
-if (isMainModule(process.argv[1], import.meta.url)) process.exit(main(process.argv.slice(2)));
+if (isMainModule(process.argv[1], import.meta.url)) process.exit(await main(process.argv.slice(2)));

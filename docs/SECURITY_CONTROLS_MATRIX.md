@@ -140,7 +140,7 @@ level (some via GitHub default setup, so they have no in-repo workflow file).
 | Deterministic proof + typecheck/build gates on every PR | CSF 2.0 (ID.RA); ASVS 5.0 | Automated (CI bot) | `.github/workflows/review-hub-ci.yml` (validation job) |
 | Unsafe-claim / public-safety denylist scan on docs and app copy | CSF 2.0 (GV); ASVS 5.0 | Automated (CI bot) | `.github/workflows/review-hub-ci.yml` (docs-sanity job) |
 | Dependency vulnerability + update automation (Dependabot) | CSF 2.0 (ID.RA); ASVS 5.0 | Automated (CI bot) | GitHub-native dependency scanning (repo/org settings); `docs/REALISTIC_LAUNCH_PLAN.md` (security baselines) |
-| Static code scanning (CodeQL) | ASVS 5.0; CSF 2.0 (DE.CM) | Automated (CI bot) | `.github/workflows/codeql.yml` — ADVANCED setup (`github/codeql-action/init@v4` with `./.github/codeql/codeql-config.yml`). Not GitHub default setup; the two are mutually exclusive |
+| Static code scanning (CodeQL) | ASVS 5.0; CSF 2.0 (DE.CM) | Automated (CI bot) | `.github/workflows/codeql.yml` — ADVANCED setup (the CodeQL action v4, pinned by commit, with `./.github/codeql/codeql-config.yml`). JavaScript/TypeScript, Python, GitHub Actions, Rust and Kotlin on every change, Swift when the Apple code changes and weekly. Not GitHub default setup; the two are mutually exclusive |
 | Secret scanning (gitleaks) | ASVS 5.0; CSF 2.0 (PR.DS) | Automated (CI bot) | GitHub-native / CI secret scanning at repo level |
 | CycloneDX SBOM for release artifacts | CSF 2.0 (ID.AM); ASVS 5.0 | Automated (CI bot) | Release CI (SBOM generation step); `docs/REALISTIC_LAUNCH_PLAN.md` |
 | Dependency cooldown (`pnpm` `minimumReleaseAge`) | CSF 2.0 (ID.RA) | Automated (CI bot) | `pnpm` config surface (`.npmrc` / `pnpm-workspace.yaml`) |

@@ -50,9 +50,9 @@ export function parseLine(text) {
 /** Stands between the app and the server. `mode`: pass | gone | silent. */
 export async function startRelay(targetPort) {
   const sockets = new Set();
-  const relay = { mode: "pass", sessions: [], port: 0 };
+  const relay = { mode: "pass", sessions: [], port: 0, unanswered: 0 };
   const server = http.createServer((req, res) => {
-    if (relay.mode === "silent") return; // accepted, never answered
+    if (relay.mode === "silent") { relay.unanswered += 1; return; } // accepted, never answered
     const up = http.request({ host: "127.0.0.1", port: targetPort, method: req.method, path: req.url, headers: req.headers }, (from) => {
       const chunks = [];
       from.on("data", (c) => chunks.push(c));
@@ -133,7 +133,7 @@ export async function walk({ phone, relay, serverPort, times, say }) {
     await compare(`sign-in, ${outcome}`, start, outcome);
     const id = relay.sessions[before];
     const session = id && (await ask(`/sessions/${id}`, OPERATOR))?.session;
-    check(session && session.decisionId === start?.id, `sign-in, ${outcome}: the session on the server carries the same number`);
+    check(start?.id && session?.id === id && session.decisionId === start.id, `sign-in, ${outcome}: the session on the server carries the same number`);
     if (outcome === "allow") await compare("host app, allow", await wait((l) => l.scope === "host_app", times.appear), "allow");
     else {
       await sleep(times.quiet);
@@ -143,10 +143,12 @@ export async function walk({ phone, relay, serverPort, times, say }) {
 
   for (const mode of ["gone", "silent"]) {
     await relay.set(mode);
+    relay.unanswered = 0;
     await phone.launch(flags(DEVICES.allow, ["-DemoAssist", "YES"]));
     const alive = await phone.sawLockScreen(times.appear);
     await sleep(mode === "silent" ? times.signIn : times.quiet); // the app gives up after 30 seconds
-    check(alive && acted().length === 0, `server ${mode} at sign-in: the app runs and lets nobody in`);
+    const asked = mode === "gone" || relay.unanswered > 0; // a refused connection leaves no trace to count
+    check(alive && asked && acted().length === 0, `server ${mode} at sign-in: the app runs and lets nobody in`);
   }
 
   for (const mode of ["gone", "silent"]) {
@@ -175,7 +177,8 @@ export async function walk({ phone, relay, serverPort, times, say }) {
   await sleep(times.flush); // the app writes its log to disk every 30 seconds
   const id = relay.sessions[before];
   const ended = id && (await ask(`/sessions/${id}`, OPERATOR))?.session;
-  check(last?.outcome === "allow" && id && ended?.status !== "active", "session end: the server's session is no longer active");
+  // Only the word "ended" for this session counts: no answer, no status or an expiry does not show that the app ended it.
+  check(last?.outcome === "allow" && id && ended?.id === id && ended.status === "ended", "session end: the server says that this session is ended");
   const kept = await phone.leftBehind([PERSON, BADGE, OPERATOR]);
   check(kept.logSeen, "session end: the app's own log is on the disk, so the next line looked at something");
   check(kept.found.length === 0, `session end: no name, badge or key in the app's files${kept.found.length ? ` — ${kept.found.join(", ")}` : ""}`);
@@ -334,7 +337,17 @@ async function pretendServer(lie) {
     }
     if (kind === "authorize") { const d = decide(); return send(200, { assist: d.outcome, decisionId: d.id, reasons: ["R"] }); }
     if (end === "end") { sessions.get(id).status = "ended"; return send(200, {}); }
-    if (kind === "sessions") return send(200, { session: sessions.get(id) });
+    if (kind === "sessions") {
+      const s = sessions.get(id);
+      if (s.status === "ended") {
+        if (lie === "cannot read the ended session") return send(500, {});
+        if (lie === "has no ended session") return send(200, {});
+        if (lie === "gives the ended session no status") return send(200, { session: { ...s, status: undefined } });
+        if (lie === "says that the session expired") return send(200, { session: { ...s, status: "expired" } });
+        if (lie === "answers with another session") return send(200, { session: { ...s, id: "sess_0" } });
+      }
+      return send(200, { session: s });
+    }
     if (kind === "decisions") return decisions.has(id) ? send(200, { decision: decisions.get(id) }) : send(404, {});
     return send(200, { events: lie === "audit log is empty" ? [] : [...decisions.keys()].map((subject) => ({ type: "decision.evaluated", subject })) });
   });
@@ -386,7 +399,8 @@ export function pretendPhone(lie, dir) {
 
 async function selfCheck() {
   const lies = ["session has another number", "audit log is empty", "shows another number", "opens after a refusal", "does not start", "lets people in",
-    "acts without an answer", "does not say why", "acts on the old answer", "leaves the session open", "keeps the name", "writes no log"];
+    "acts without an answer", "does not say why", "acts on the old answer", "leaves the session open", "cannot read the ended session", "has no ended session",
+    "gives the ended session no status", "says that the session expired", "answers with another session", "keeps the name", "writes no log"];
   const one = async (lie) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "signalgrid-walk-check-"));
     const server = await pretendServer(lie);

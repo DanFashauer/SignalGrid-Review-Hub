@@ -89,7 +89,7 @@ export function parseSourceManifest(input: unknown): SourceManifestParseResult {
   }
 }
 
-export type SourceMappingFailure = "stale" | "unmappable" | "missing_time" | "invalid";
+export type SourceMappingFailure = "stale" | "unmappable" | "missing_time" | "invalid" | "conflicting";
 export type MappedSourceSignal = {
   category: string;
   subject: string;
@@ -164,4 +164,35 @@ export function mapSourceEvent(raw: unknown, input: unknown, referenceInstant: s
   } catch {
     return unknown("invalid");
   }
+}
+
+/** Current reading per category and subject, in order of first appearance.
+ *  Pure: freshness was judged by mapSourceEvent, so no clock is read here.
+ *  Usable readings that disagree give unknown/conflicting; a stale or unknown
+ *  reading never settles a conflict, not even one found by an earlier call. */
+export function currentSourceReadings(readings: readonly MappedSourceSignal[]): MappedSourceSignal[] {
+  const groups = new Map<string, MappedSourceSignal[]>();
+  for (const reading of readings) {
+    const key = JSON.stringify([reading.category, reading.subject]);
+    groups.set(key, [...(groups.get(key) ?? []), reading]);
+  }
+  const time = (reading: MappedSourceSignal): number => instantMs(reading.observedAt) ?? -Infinity;
+  // Newest first, then by content, so the input order never picks the reading.
+  const order = (a: MappedSourceSignal, b: MappedSourceSignal): number => {
+    if (time(a) !== time(b)) return time(a) > time(b) ? -1 : 1;
+    const [left, right] = [a, b].map((r) => JSON.stringify([r.sourceReference, r.reason ?? "", r.observedAt]));
+    return left === right ? 0 : left < right ? -1 : 1;
+  };
+  return [...groups.values()].map((group) => {
+    const sorted = [...group].sort(order);
+    const usable = sorted.filter((reading) => reading.value !== "unknown");
+    const parties = sorted.filter((reading) => reading.value !== "unknown" || reading.reason === "conflicting");
+    if (new Set(usable.map((reading) => reading.value)).size > 1 || parties.length > usable.length) {
+      const { category, subject, observedAt } = parties[0];
+      // Name every side of the conflict, so the record shows which sources disagreed.
+      const sourceReference = [...new Set(parties.map((reading) => reading.sourceReference))].sort().join(", ");
+      return { category, subject, observedAt, sourceReference, value: "unknown", reason: "conflicting" };
+    }
+    return usable[0] ?? sorted[0];
+  });
 }

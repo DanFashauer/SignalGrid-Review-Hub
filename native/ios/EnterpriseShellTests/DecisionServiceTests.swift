@@ -217,4 +217,64 @@ final class DecisionServiceTests: XCTestCase {
         XCTAssertTrue(AnswerAge.tooOld(answeredAt: nil, now: 0))
         XCTAssertTrue(AnswerAge.tooOld(answeredAt: .nan, now: 0))
     }
+
+    private func allowed(_ id: String) -> DecisionResult {
+        DecisionResult(outcome: .allow, reasonCodes: ["OK"], explanation: "", source: .controlPlane, decisionId: id)
+    }
+
+    // Asked for at 100, and it comes at 161: a slow server, or an app that iOS suspended.
+    func testAnAllowThatComesTooLateReleasesNothing() {
+        var now = 100.0
+        let gate = AnswerGate(now: { now })
+        var seen: [AppWorkflows.DecisionOutcome?] = []
+        let action = { seen.append(gate.decision?.outcome) }
+
+        XCTAssertTrue(gate.run(action), "no answer yet: ask")
+        now = 161
+        let kept = gate.publish(allowed("dec_1"), askedAt: 100)
+        gate.takeWaiting()?()
+
+        XCTAssertEqual(kept.outcome, .deny)
+        XCTAssertEqual(kept.reasonCodes, [DecisionServiceProvider.unansweredReason])
+        XCTAssertNil(kept.decisionId)
+        XCTAssertEqual(seen, [.deny])
+        XCTAssertTrue(gate.run(action), "the next tap asks again")
+    }
+
+    // The answer comes in time, and the action comes back to it only later (a Face ID or
+    // a confirmation that stayed open).
+    func testAnActionThatComesBackLateAsksAgain() {
+        var now = 100.0
+        let gate = AnswerGate(now: { now })
+        var seen: [String?] = []
+        let action = { seen.append(gate.decision?.decisionId) }
+
+        _ = gate.publish(allowed("dec_1"), askedAt: 100)
+        now = 160
+        XCTAssertFalse(gate.run(action), "still good: runs at once")
+        now = 161
+        XCTAssertTrue(gate.run(action), "too old: ask")
+        XCTAssertFalse(gate.run(action), "a second tap while it waits is dropped")
+        XCTAssertEqual(seen, ["dec_1"])
+        _ = gate.publish(allowed("dec_2"), askedAt: 161)
+        gate.takeWaiting()?()
+        XCTAssertNil(gate.takeWaiting(), "it runs once")
+        XCTAssertEqual(seen, ["dec_1", "dec_2"])
+    }
+
+    // The 60 seconds run from the question, not from the arrival of the answer.
+    func testTheAgeCountsFromTheQuestion() {
+        var now = 140.0
+        let gate = AnswerGate(now: { now })
+        XCTAssertEqual(gate.publish(allowed("dec_1"), askedAt: 100).outcome, .allow)
+        now = 161
+        XCTAssertTrue(gate.run {})
+    }
+
+    // "Nobody answered" is not kept for 60 seconds: the next tap asks again at once.
+    func testARefusalForNoAnswerIsAskedAgainAtOnce() {
+        let gate = AnswerGate(now: { 100 })
+        _ = gate.publish(DecisionServiceProvider.unanswered("no answer"), askedAt: 100)
+        XCTAssertTrue(gate.run {})
+    }
 }

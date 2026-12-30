@@ -1,0 +1,174 @@
+name: CodeQL proof (temporary)
+
+on:
+  push:
+    branches: [claude/scan-proof-1629]
+
+permissions:
+  contents: read
+  security-events: read
+
+concurrency:
+  # The event is part of the name: a landing must not cancel the weekly run, which is
+  # the only one that reads Swift.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    # "Analyze (javascript-typescript)" is a required check: keep the name.
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, python, actions, rust]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Perform CodeQL Analysis
+        id: scan
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: "/language:${{ matrix.language }}"
+          upload: never
+
+      - name: The scan read our files
+        env:
+          LANGUAGE: ${{ matrix.language }}
+          RESULTS: ${{ steps.scan.outputs.sarif-output }}
+        run: node scripts/codeql-lanes.mjs --read "$LANGUAGE" "$RESULTS"
+
+  scope:
+    name: Scan scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      kotlin: ${{ steps.scope.outputs.kotlin }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+      - name: Self-test
+        run: node scripts/codeql-lanes.mjs --self-test
+      - name: Does this change reach the Android code?
+        id: scope
+        run: node scripts/codeql-lanes.mjs --scope
+
+  kotlin:
+    name: Analyze (java-kotlin)
+    needs: scope
+    # Only a proven "no" leaves it out; a scope job that failed starts it.
+    if: ${{ !cancelled() && needs.scope.outputs.kotlin != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # No cache: CodeQL sees a file only while it is compiled, and a cached result is
+      # not compiled again.
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
+        with:
+          gradle-version: "8.14.3"
+          cache-disabled: true
+
+      - name: Accept Android SDK licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Build the Assist core and the Android app
+        run: |
+          FLAGS="--no-daemon --no-build-cache --rerun-tasks --console=plain -Pkotlin.compiler.execution.strategy=in-process"
+          gradle -p native/android/core testClasses $FLAGS
+          gradle -p native/android/app compileDebugUnitTestKotlin $FLAGS
+
+      - name: Perform CodeQL Analysis
+        id: scan
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: "/language:java-kotlin"
+          upload: never
+
+      - name: The scan read our files
+        env:
+          RESULTS: ${{ steps.scan.outputs.sarif-output }}
+        run: node scripts/codeql-lanes.mjs --read java-kotlin "$RESULTS"
+
+  swift:
+    name: Analyze (swift)
+    if: ${{ github.event_name == 'push' }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Generate the Xcode projects
+        run: |
+          swift --version
+          brew install xcodegen
+          (cd native/ios && xcodegen generate)
+          (cd native/ios/SignalGridMobile && xcodegen generate)
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: swift
+          build-mode: manual
+          config-file: ./.github/codeql/codeql-config.yml
+
+      # The apps are built for the simulator, because `swift build` compiles only the
+      # parts without screens. The packages add the tests that no app contains.
+      - name: Build the apps and the packages
+        run: |
+          app() {
+            xcodebuild -project "$1" -scheme "$2" -configuration Debug \
+              -destination "generic/platform=iOS Simulator" \
+              ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -quiet "$3"
+          }
+          app native/ios/EnterpriseShell.xcodeproj EnterpriseShell build-for-testing
+          app native/ios/SignalGridMobile/SignalGridMobile.xcodeproj SignalGridOperator build
+          app native/ios/SignalGridMobile/SignalGridMobile.xcodeproj WardlinkDemo build
+          swift build --build-tests --package-path native/ios/SignalGridMobile
+          swift build --build-tests --package-path native/ios/SignalGridMobile/SignalGridMobileCore
+
+      - name: Perform CodeQL Analysis
+        id: scan
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          category: "/language:swift"
+          upload: never
+
+      - name: The scan read our files
+        env:
+          RESULTS: ${{ steps.scan.outputs.sarif-output }}
+        run: node scripts/codeql-lanes.mjs --read swift "$RESULTS"

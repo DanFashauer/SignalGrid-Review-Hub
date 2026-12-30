@@ -62,7 +62,8 @@ export default function DecisionsPage() {
           </div>
           <button
             onClick={() => exportCSV(isError ? [] : data?.decisions ?? [])}
-            className="px-3 py-1 text-xs font-mono rounded border border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors"
+            disabled={isError || !data?.decisions.length}
+            className="px-3 py-1 text-xs font-mono rounded border border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             EXPORT CSV
           </button>

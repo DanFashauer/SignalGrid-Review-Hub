@@ -36,6 +36,9 @@ final class HostAppViewController: UIViewController {
     private lazy var answers = AnswerGate(now: { [weak self] in self?.monotonicSeconds() ?? 0 })
     /// Monotonic evaluation generation — only the latest may publish its verdict.
     private var evalGeneration = 0
+    /// The first answer that counts has opened the screen. Not "the first question": a posture
+    /// change can supersede that one, and the screen still has to start.
+    private var opened = false
     private func currentDecision() -> DecisionResult {
         answers.decision ?? DecisionResult(
             outcome: .step_up, reasonCodes: ["DECISION_PENDING"],
@@ -58,7 +61,7 @@ final class HostAppViewController: UIViewController {
         guard run != .ran else { return }
         primaryButton.isEnabled = false
         showBanner("Checking this device…", kind: .hold)
-        if run == .mustAsk { evaluateSessionDecision(isInitial: false, reason: "answer_too_old") }
+        if run == .mustAsk { evaluateSessionDecision(reason: "answer_too_old") }
     }
     /// Simulator-only stand-ins for posture that can't be toggled from simctl
     /// (`UIScreen.isCaptured`, token expiry, security lockout), so the live
@@ -143,7 +146,7 @@ final class HostAppViewController: UIViewController {
         NotificationCenter.default.addObserver(
             self, selector: #selector(sessionStateDidChange),
             name: .sessionStateDidChange, object: nil)
-        evaluateSessionDecision(isInitial: true)
+        evaluateSessionDecision()
     }
 
     deinit {
@@ -154,10 +157,13 @@ final class HostAppViewController: UIViewController {
     // MARK: - Live session decision (signals + location → verdict)
 
     /// Gather the live context, resolve the decision service, evaluate, cache the
-    /// verdict. On initial open it releases the UI + starts the demo; on a later
+    /// verdict. The first answer releases the UI + starts the demo; on a later
     /// re-evaluation (posture changed mid-session) it reflects the new verdict.
     /// Runs the async decision off the tap path so the synchronous flow is unchanged.
-    private func evaluateSessionDecision(isInitial: Bool, reason: String = "session_open") {
+    private func evaluateSessionDecision(reason: String = "session_open") {
+        // The posture this question is asked with. Taken here and not when the answer comes:
+        // a change in between has to be seen as one.
+        postureFingerprint = postureFingerprintNow()
         let ctx = buildEnvironmentContext()
         // Tri-state (review finding): a REFUSED backend is a tenant authority that
         // exists and cannot be reached — it must never resolve to the on-device
@@ -168,17 +174,14 @@ final class HostAppViewController: UIViewController {
         case .refused(let error):
             service = UnavailableDecisionService(error: error)
         case .absent:
-            // No control plane at all: the local engine may inform, but its `allow`
-            // is not authoritative — clamped to step_up (NO_CONTROL_PLANE). The simulator DEMO is
-            // the one exception, because DemoMode IS the stand-in control plane
-            // everywhere else in the shell (session start/end answer from it too).
-            var clamp = true
+            // No control plane at all: nobody approved anything, so this refuses. The
+            // simulator DEMO is the one exception, because DemoMode IS the stand-in control
+            // plane everywhere else in the shell (session start/end answer from it too).
+            var demo = false
             #if targetEnvironment(simulator)
-            if DemoMode.isEnabled { clamp = false }
+            demo = DemoMode.isEnabled
             #endif
-            service = clamp
-                ? ClampedLocalDecisionService()
-                : DecisionServiceProvider.resolve(backendURL: nil, bearerToken: nil)
+            service = DecisionServiceProvider.resolve(backendURL: nil, bearerToken: nil, demo: demo)
         case .configured:
             service = DecisionServiceProvider.resolve(
                 backendURL: configuredBackendURL, bearerToken: configuredBackendToken)
@@ -214,8 +217,8 @@ final class HostAppViewController: UIViewController {
                 "reason": result.reasonCodes.joined(separator: "|"),
                 "source": result.source.rawValue,
                 "decisionId": result.decisionId ?? "none"])
-            if isInitial {
-                self.postureFingerprint = self.postureFingerprintNow()
+            if !self.opened {
+                self.opened = true
                 self.renderStep()
                 self.scheduleDemoPostureChangesIfNeeded()
                 self.startPosturePoll()
@@ -253,8 +256,7 @@ final class HostAppViewController: UIViewController {
     private func checkPostureChange(reason: String) {
         let fp = postureFingerprintNow()
         guard fp != postureFingerprint else { return }
-        postureFingerprint = fp
-        evaluateSessionDecision(isInitial: false, reason: reason)
+        evaluateSessionDecision(reason: reason)
     }
 
     /// `UIScreen.isCaptured` flipped (real recording/mirroring) or the sim stand-in fired.
@@ -376,21 +378,6 @@ final class HostAppViewController: UIViewController {
             lockedOut: posture.lockedOut,
             injected: injected,
             postureObserved: postureObserved)
-    }
-
-    /// No control plane configured (`.absent`, outside the simulator demo): the
-    /// on-device engine answers, but a local `allow` is held to step_up with
-    /// `NO_CONTROL_PLANE`. Restrict/deny stand as-is. Fail closed.
-    private struct ClampedLocalDecisionService: DecisionService {
-        func evaluate(_ request: AppDecisionRequest) async throws -> DecisionResult {
-            let local = try await LocalDecisionService().evaluate(request)
-            guard local.outcome == .allow else { return local }
-            return DecisionResult(
-                outcome: .step_up,
-                reasonCodes: local.reasonCodes + ["NO_CONTROL_PLANE"],
-                explanation: "No control plane is configured; on-device signals are healthy, but an allow requires the tenant authority — held for step-up.",
-                source: .onDevice)
-        }
     }
 
     /// One resolver for every build: `BackendService.resolveBaseURL()` already

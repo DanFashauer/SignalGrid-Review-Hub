@@ -47,6 +47,8 @@ enum DecisionServiceError: Error, Equatable {
     case unreadable(String)
     /// A control plane is configured, but there is no credential to ask it with.
     case missingCredential
+    /// No control plane is configured at all.
+    case notConfigured
 }
 
 /// On-device: the deterministic engine port. Always available.
@@ -215,15 +217,18 @@ final class AnswerGate {
     }
 }
 
-/// Resolves the active service: the on-device engine only when NO control plane is
-/// configured. One that is configured without a credential cannot be asked, and that
-/// refuses: a forgotten token must not hand the decision to the device.
+/// Resolves the active service. Only a control plane that can be asked decides: with none
+/// configured, or one without a credential, the answer is a refusal, because the device
+/// must not decide for a tenant nobody asked. `demo` is the simulator demo, where the
+/// on-device engine stands in for the control plane.
 enum DecisionServiceProvider {
     /// The reason code of every refusal that comes from an unanswered control plane.
     static let unansweredReason = "REMOTE_UNAVAILABLE_DENY"
 
-    static func resolve(backendURL: URL?, bearerToken: String?) -> DecisionService {
-        guard let url = backendURL else { return LocalDecisionService() }
+    static func resolve(backendURL: URL?, bearerToken: String?, demo: Bool = false) -> DecisionService {
+        guard let url = backendURL else {
+            return demo ? LocalDecisionService() : UnavailableDecisionService(error: DecisionServiceError.notConfigured)
+        }
         guard let token = bearerToken, !token.isEmpty else {
             return UnavailableDecisionService(error: DecisionServiceError.missingCredential)
         }
@@ -282,6 +287,7 @@ enum DecisionServiceProvider {
         switch error {
         case DecisionServiceError.unreadable(let what): return what
         case DecisionServiceError.missingCredential: return "no credential is configured"
+        case DecisionServiceError.notConfigured: return "no control plane is configured"
         case DecisionServiceError.invalidResponse: return "not an HTTP response"
         case let url as URLError: return "network error \(url.code.rawValue)"
         default: return "the configuration was refused"

@@ -223,15 +223,13 @@ supervised; Manual login is unavailable". Under managed configuration the
 `AllowManualOverride` / `RecoveryCode` keys govern exactly as before, admin code
 required.
 
-In a local session the host app's Assist gate still runs the on-device engine, but
-with no control plane at all a local `allow` is **clamped to `step_up`** with reason
-`NO_CONTROL_PLANE` (`HostAppViewController.ClampedLocalDecisionService`);
-restrict/deny stand. A control plane that IS configured and gives no usable answer
-(refused address, no token, server gone, an unreadable reply) is stricter: the gate
-answers `deny` with reason `REMOTE_UNAVAILABLE_DENY`, the host app says there is no
-connection, and no Face ID releases anything. The next tap asks again. The simulator
-demo (`-DemoMode YES`) is the one exception, because `DemoMode` is the stand-in
-control plane everywhere else in the shell.
+The host app's Assist gate carries nothing out that no control plane allowed. With none
+configured, or with one that gives no usable answer (refused address, no token, server
+gone, an unreadable reply), the gate answers `deny` with reason
+`REMOTE_UNAVAILABLE_DENY`, the host app says there is no connection, and no Face ID
+releases anything. The next tap asks again. The simulator demo (`-DemoMode YES`) is the
+one exception, because `DemoMode` is the stand-in control plane everywhere else in the
+shell.
 
 Each lock-screen appearance writes one deterministic row — audit event
 `lockScreenPresented` and an `os_log` line under subsystem `com.enterprise.shell`:

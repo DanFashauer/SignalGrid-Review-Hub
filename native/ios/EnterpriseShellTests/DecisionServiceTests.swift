@@ -185,10 +185,14 @@ final class DecisionServiceTests: XCTestCase {
         XCTAssertEqual(kept.outcome, .deny)
     }
 
-    // The on-device engine answers only when NO control plane is configured. A forgotten
-    // token is a refusal, not a reason to decide on the device.
+    // Only the simulator demo lets the on-device engine answer. No control plane is a refusal,
+    // and so is a forgotten token: neither is a reason to decide on the device.
     func testProviderSelection() async {
-        XCTAssertTrue(DecisionServiceProvider.resolve(backendURL: nil, bearerToken: "t") is LocalDecisionService)
+        XCTAssertTrue(DecisionServiceProvider.resolve(backendURL: nil, bearerToken: "t", demo: true) is LocalDecisionService)
+        let nobody = await DecisionServiceProvider.evaluateOrRefuse(DecisionServiceProvider.resolve(backendURL: nil, bearerToken: "t"), request())
+        XCTAssertEqual(nobody.outcome, .deny)
+        XCTAssertEqual(nobody.reasonCodes, [DecisionServiceProvider.unansweredReason])
+        XCTAssertTrue(nobody.explanation.contains("no control plane"), nobody.explanation)
         XCTAssertTrue(DecisionServiceProvider.resolve(backendURL: URL(string: "https://x")!, bearerToken: "t") is RemoteDecisionService)
         for token in [nil, ""] {
             let service = DecisionServiceProvider.resolve(backendURL: URL(string: "https://x")!, bearerToken: token)

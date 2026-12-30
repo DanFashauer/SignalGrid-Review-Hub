@@ -117,6 +117,10 @@ export function Audit() {
                   {String(error instanceof Error ? error.message : error)}
                 </TableCell>
               </TableRow>
+            ) : !data ? (
+              <TableRow>
+                <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">Audit ledger not read; chain unverified. This browser may be offline.</TableCell>
+              </TableRow>
             ) : data?.events.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={6} className="h-32 text-center text-muted-foreground font-mono">No audit events recorded for this tenant yet.</TableCell>

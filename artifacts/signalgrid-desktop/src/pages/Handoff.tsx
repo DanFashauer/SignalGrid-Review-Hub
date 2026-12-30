@@ -28,7 +28,7 @@ function mockHandoffState() {
     lastSeen: new Date(MOCK_NOW_MS - (i * 8 + 3) * 60_000).toISOString(),
     assignedTo: `USR${String(1000 + i).padStart(4, "0")}`,
     nextShift: `USR${String(2000 + i).padStart(4, "0")}`,
-    badgeStatus: i < 7 ? "docked" : "field",
+    badgeStatus: i < 6 ? "docked" : "field",
   }));
 }
 
@@ -138,6 +138,9 @@ export default function HandoffPage() {
         <div className="space-y-1.5">
           {recentDecisionsError && (
             <div className="text-xs font-mono text-status-restrict">Recent decisions could not be refreshed; any shown may be out of date.</div>
+          )}
+          {!recentDecisionsError && !recentDecisions?.decisions.length && (
+            <div className="text-xs font-mono text-muted-foreground">{recentDecisions ? "No decisions recorded yet." : "Recent decisions not read yet. This computer may be offline."}</div>
           )}
           {recentDecisions?.decisions.slice(0, 4).map(d => (
             <div key={d.id} className="flex items-center gap-3 px-3 py-2 bg-card border border-border rounded text-xs font-mono">

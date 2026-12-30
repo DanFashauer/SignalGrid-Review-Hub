@@ -266,6 +266,31 @@ process.env.LOCATION_MODE = "coarse";
   check("DHCP ingest: a current lease is accepted with observedAt = the lease timestamp", leaseFresh !== null && leaseFresh.observedAt === Date.parse(freshTs) && leaseFresh.buildingId === "BLDG7");
   check("DHCP ingest: a replayed lease from beyond the max age is REFUSED", (await radiusDhcp.ingestDHCP(leaseAt(iso(nowMs - maxAgeMs - 3_600_000)))) === null);
   check("DHCP ingest: a lease expiry creates no presence (unchanged)", (await radiusDhcp.ingestDHCP(leaseAt(freshTs, "expire"))) === null);
+
+  // Called-Station-Id names the ACCESS POINT and its network; Calling-Station-Id is the
+  // device. The two were once mixed up, so the device's own address was stored as the
+  // access point. Every accepted order is pinned here, and so is the refusal to guess.
+  const AP = "AA-BB-CC-DD-EE-FF";
+  const hexOnly = (value: unknown): string => String(value ?? "").toLowerCase().replace(/[^0-9a-f]/g, "");
+  const calledCases: Array<[what: string, called: string | undefined, ap: string | undefined, ssid: string | undefined]> = [
+    ["address and network", `${AP}:corp`, AP, "corp"],
+    ["network and address", `corp:${AP}`, AP, "corp"],
+    ["an address alone", AP, AP, undefined],
+    ["address, then a network name with a colon in it", `${AP}:corp:guest`, AP, "corp:guest"],
+    ["a network name with a colon in it, then address", `corp:guest:${AP}`, AP, "corp:guest"],
+    ["a value that fits both orders records neither", "ab:00:10:a4:23:19:c0", undefined, undefined],
+    ["no value records neither", undefined, undefined, undefined],
+  ];
+  for (const [what, calledStationId, ap, ssid] of calledCases) {
+    const record = { ...radiusAt(freshTs), calledStationId };
+    const read = radiusDhcp.parseRADIUSToLocation(record);
+    const seen = `${String(read.wifiBssid)} / ${String(read.metadata?.["ssid"])}`;
+    check(`Called-Station-Id: ${what} (read ${seen})`, read.wifiBssid === ap && read.metadata?.["apMac"] === ap && read.metadata?.["ssid"] === ssid);
+    // The device is still identified, so this cannot pass because its address was lost.
+    const own = hexOnly(record.callingStationId);
+    check(`Called-Station-Id: ${what}: the device's own address is never the access point`,
+      read.deviceId === own && [read.wifiBssid, read.metadata?.["apMac"], read.apName].every((value) => hexOnly(value) !== own));
+  }
 }
 
 // THE MOCK TRANSPORT'S REFUSALS (brace-less guards, joined the sweep in wave 9). `mock-transport.ts`

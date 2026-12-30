@@ -37,10 +37,10 @@ export function AppResilience() {
 
       {/* Rollup */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Metric label="Apps workable" value={fleet ? `${fleet.workable}/${fleet.total}` : "-"} accent={fleet ? (fleet.blocked ? "text-amber-400" : "text-emerald-400") : undefined} sub={fleet ? (fleet.allWorkable ? "all have a safe path" : `${fleet.blocked} blocked`) : ""} />
+        <Metric label="Apps workable" value={fleet ? `${fleet.workable}/${fleet.total}` : "-"} accent={fleet ? (fleet.blocked ? "text-amber-400" : q.isError ? undefined : "text-emerald-400") : undefined} sub={fleet ? (q.isError ? "last read · refresh failed" : fleet.allWorkable ? "all have a safe path" : `${fleet.blocked} blocked`) : ""} />
         <Metric label="On fallback" value={fleet ? String(fleet.onFallback) : "-"} accent={fleet && fleet.onFallback ? "text-sky-400" : undefined} sub="downtime path" />
         <Metric label="Degraded" value={fleet ? String(fleet.degraded) : "-"} accent={fleet && fleet.degraded ? "text-amber-400" : undefined} sub="proceed · watched" />
-        <Metric label="Blocked" value={fleet ? String(fleet.blocked) : "-"} accent={fleet ? (fleet.blocked ? "text-red-400" : "text-emerald-400") : undefined} sub="no safe path" />
+        <Metric label="Blocked" value={fleet ? String(fleet.blocked) : "-"} accent={fleet ? (fleet.blocked ? "text-red-400" : q.isError ? undefined : "text-emerald-400") : undefined} sub={fleet && q.isError ? "last read · refresh failed" : "no safe path"} />
       </div>
 
       {/* Unreadable — an unreachable control plane must NOT read as "nothing blocked".

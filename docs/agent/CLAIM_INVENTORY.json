@@ -7504,7 +7504,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/Dashboard.tsx",
-   "line": "162",
+   "line": "176",
    "claim": "Card \"Integration Health\" on the launch Overview screen",
    "kind": "status",
    "classification": "unsubstantiated",
@@ -7640,7 +7640,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/decisions/DecisionList.tsx",
-   "line": ":103",
+   "line": "118",
    "claim": "Empty state \"No decisions yet — evaluate one from the dashboard's live panel.\"",
    "kind": "status",
    "classification": "launch",

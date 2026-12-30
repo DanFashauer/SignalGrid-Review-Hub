@@ -61,8 +61,9 @@ export default function DecisionsPage() {
             ))}
           </div>
           <button
-            onClick={() => exportCSV(data?.decisions ?? [])}
-            className="px-3 py-1 text-xs font-mono rounded border border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors"
+            onClick={() => exportCSV(isError ? [] : data?.decisions ?? [])}
+            disabled={isError || !data?.decisions.length}
+            className="px-3 py-1 text-xs font-mono rounded border border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             EXPORT CSV
           </button>
@@ -89,6 +90,8 @@ export default function DecisionsPage() {
             <div className="px-3 py-6 text-xs font-mono text-status-restrict">
               DECISION LOG UNREACHABLE — nothing below is known. Retry, or check the control plane.
             </div>
+          ) : !data ? (
+            <div className="px-3 py-6 text-xs font-mono text-muted-foreground">Decision log not read. This computer may be offline.</div>
           ) : data?.decisions.length === 0 ? (
             <div className="px-3 py-6 text-xs font-mono text-muted-foreground">
               {filter === "all" ? "No decisions recorded yet." : "No decisions match this outcome filter."}
@@ -106,7 +109,7 @@ export default function DecisionsPage() {
         </div>
       </div>
       <div className="text-xs font-mono text-muted-foreground">
-        {data ? `${formatCount(data.total)} total decisions · ${data.decisions.length} shown` : "– total decisions · – shown"}
+        {data && !isError ? `${formatCount(data.total)} total decisions · ${data.decisions.length} shown` : "– total decisions · – shown"}
       </div>
     </div>
   );

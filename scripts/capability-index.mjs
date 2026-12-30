@@ -12,12 +12,14 @@
 //   skill         .claude/skills/*/SKILL.md          front matter name + description
 //   agent         .claude/agents/*.md                front matter name + description
 //   script        scripts/*.mjs                      first header-comment line
+//   script        scripts/mac/**, scripts/second-ops/**  (.mjs .py .sh; no tests or
+//                 fixtures)                          first header-comment or docstring line
 //   lib-script    scripts/lib/*.mjs                  first header-comment line
 //   preflight-step  `node scripts/preflight.mjs --list-steps`   step name
 //   npm-script    root package.json "scripts"        script name (proof:* included)
 //   task-kind     docs/agent/task-routing.json kinds
 //   role          docs/agent/org-roster.json roles
-//   doc           docs/*.md                          first "# " title
+//   doc           docs/*.md, docs/agent/*.md         first "# " title
 // A source that cannot be read contributes nothing and is reported on stderr; the
 // index never invents an entry. Workspace-package scripts are not indexed (root only).
 //
@@ -38,8 +40,9 @@
 // runs `pnpm run check:absence <topic>` and `pnpm run scan:estate`. 1 = usage error
 // or a failed self-test. This tool never claims absence.
 
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./lib/is-main.mjs";
@@ -92,6 +95,49 @@ function headerLine(text) {
   return "";
 }
 
+// The same line for a shell or Python file: "#" comments, or the module docstring.
+function hashHeaderLine(text) {
+  let doc = false;
+  for (const raw of text.split(/\r?\n/).slice(0, 40)) {
+    let line = raw.trim();
+    if (line === "" || line.startsWith("#!") || /^#\s*shellcheck\s/.test(line)) continue;
+    const open = doc ? null : line.match(/^[rRuU]?("""|''')/);
+    if (open) { doc = true; line = line.slice(open[0].length); }
+    else if (!doc && !line.startsWith("#")) break;
+    const ends = doc && /"""|'''/.test(line);
+    const body = line.replace(/("""|''').*$/, "").replace(/^#+\s*/, "").trim();
+    if ((body.match(/[A-Za-z]{2,}/g) ?? []).length >= 3) return clean(body);
+    if (ends) break;
+  }
+  return "";
+}
+
+// Every script below `scripts/<base>`, without tests and fixtures. A missing folder throws,
+// so buildIndex reports it.
+const TEST_DIRS = new Set(["test", "tests", "fixtures", "__pycache__", "node_modules"]);
+const isTestFile = (f) => /\.test\.mjs$|^test_.*\.py$|_test\.py$/.test(f);
+export function scriptTree(root, base) {
+  const out = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(join(root, "scripts", dir), { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`;
+      if (e.isDirectory()) { if (!TEST_DIRS.has(e.name)) walk(rel); continue; }
+      if (!e.isFile() || !/\.(mjs|py|sh)$/.test(e.name) || isTestFile(e.name)) continue;
+      const text = readFileSync(join(root, "scripts", rel), "utf8");
+      out.push({ kind: "script", id: rel.replace(/\.[a-z]+$/, ""), path: `scripts/${rel}`, summary: e.name.endsWith(".mjs") ? headerLine(text) : hashHeaderLine(text) });
+    }
+  };
+  walk(base);
+  return out;
+}
+
+export function agentDocs(root) {
+  return readdirSync(join(root, "docs/agent")).filter((f) => f.endsWith(".md")).map((f) => {
+    const t = readFileSync(join(root, "docs/agent", f), "utf8").match(/^#\s+(.+)$/m);
+    return { kind: "doc", id: `agent/${f.slice(0, -3)}`, path: `docs/agent/${f}`, summary: clean(t ? t[1] : "") };
+  });
+}
+
 const ls = (rel, ok) => (existsSync(join(ROOT, rel)) ? readdirSync(join(ROOT, rel)).filter(ok).sort(cmp) : []);
 
 // preflight may print an informational notice (macOS: "native web ... excluded") before the one JSON line; read that line, never the whole stream.
@@ -113,6 +159,9 @@ export const SOURCES = {
   }),
   script: () => ls("scripts", (f) => f.endsWith(".mjs")).map((f) => ({ kind: "script", id: f.slice(0, -4), path: `scripts/${f}`, summary: headerLine(read(`scripts/${f}`)) })),
   "lib-script": () => ls("scripts/lib", (f) => f.endsWith(".mjs")).map((f) => ({ kind: "lib-script", id: `lib/${f.slice(0, -4)}`, path: `scripts/lib/${f}`, summary: headerLine(read(`scripts/lib/${f}`)) })),
+  "mac-script": () => scriptTree(ROOT, "mac"),
+  "second-ops-script": () => scriptTree(ROOT, "second-ops"),
+  "agent-doc": () => agentDocs(ROOT),
   "preflight-step": () => {
     const r = spawnSync(process.execPath, ["scripts/preflight.mjs", "--list-steps"], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 });
     if (r.status !== 0) throw new Error(`preflight --list-steps exited ${r.status}`);
@@ -162,12 +211,15 @@ export const CHECKS = [
   { q: "capability gap fallback docs restamp", kind: "task-kind", id: "docs-restamp" },
   { q: "principal engineer architect", kind: "role", id: "principal-engineer" },
   { q: "lane coordination", kind: "doc", id: "LANE_COORDINATION" },
+  { q: "mac lane tick", kind: "script", id: "mac/lane-tick" },
+  { q: "duty watch blockers", kind: "script", id: "second-ops/duty_watch", top: 3 },
+  { q: "broker rules", kind: "doc", id: "agent/BROKER", top: 3 },
 ];
 
 export function runChecks(entries, top = 10) {
   const fails = [];
   for (const c of CHECKS) {
-    const { results, matched } = rank(entries, c.q, top);
+    const { results, matched } = rank(entries, c.q, c.top ?? top);
     const hit = results.some((r) => r.kind === c.kind && (c.id ? r.id === c.id : r.id.includes(c.idIncludes)));
     if (!matched || !hit) fails.push(`query ${JSON.stringify(c.q)} did not surface ${c.kind} ${c.id ?? c.idIncludes}`);
   }
@@ -176,6 +228,22 @@ export function runChecks(entries, top = 10) {
 
 function cli(args) {
   return spawnSync(process.execPath, [join(ROOT, "scripts/capability-index.mjs"), ...args], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 << 20 });
+}
+
+// Plants one file per new source in a scratch tree and returns what the sources read there.
+function plantedEntries() {
+  const root = mkdtempSync(join(tmpdir(), "capability-index-"));
+  try {
+    const put = (rel, text) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), text); };
+    put("scripts/mac/deep/zzplanted-one.sh", "#!/usr/bin/env bash\n# ==========\n# Plants the first marker file.\n");
+    put("scripts/mac/zzplanted-none.mjs", "export const x = 1;\n");
+    put("scripts/mac/deep/test/zzhidden.mjs", "// A test helper that stays out.\n");
+    put("scripts/mac/fixtures/zzhidden.sh", "# A fixture that stays out here.\n");
+    put("scripts/second-ops/zzplanted_two.py", '#!/usr/bin/env python3\n"""Plants the second marker file.\nMore."""\nimport os\n');
+    put("scripts/second-ops/test_zzhidden.py", '"""A test that stays out."""\n');
+    put("docs/agent/ZZPLANTED.md", "intro\n\n# Planted agent title\n");
+    return [...scriptTree(root, "mac"), ...scriptTree(root, "second-ops"), ...agentDocs(root)].map((e) => `${e.kind}|${e.id}|${e.path}|${e.summary}`).sort(cmp);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
 function selfTest() {
@@ -190,6 +258,13 @@ function selfTest() {
   ok("a stream with no JSON line fails closed", noJson);
   const fails = runChecks(entries);
   ok(`${CHECKS.length} known queries hit their known entries`, fails.length === 0, fails.join("; "));
+  const planted = plantedEntries(), wanted = [
+    "doc|agent/ZZPLANTED|docs/agent/ZZPLANTED.md|Planted agent title",
+    "script|mac/deep/zzplanted-one|scripts/mac/deep/zzplanted-one.sh|Plants the first marker file.",
+    "script|mac/zzplanted-none|scripts/mac/zzplanted-none.mjs|",
+    "script|second-ops/zzplanted_two|scripts/second-ops/zzplanted_two.py|Plants the second marker file.",
+  ];
+  ok("a planted file in each new source is found; tests and fixtures are not", JSON.stringify(planted) === JSON.stringify(wanted), planted.join("; "));
   const n = cli(["--query", "zzqx flurbo wibblegrommet"]);
   ok("nonsense query exits 2 (inconclusive, not absence)", n.status === 2 && /check:absence/.test(n.stdout) && /scan:estate/.test(n.stdout) && !/does not exist/i.test(n.stdout.replace(/never "does not exist"/g, "")), `exit ${n.status}`);
   ok("known query exits 0", cli(["--query", "merge hold"]).status === 0);

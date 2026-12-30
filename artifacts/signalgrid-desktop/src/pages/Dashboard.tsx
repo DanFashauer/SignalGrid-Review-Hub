@@ -62,6 +62,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Metrics */}
+      {metricsError && <div className="text-xs font-mono text-status-restrict">Metrics could not be refreshed; the figures below are missing or out of date.</div>}
       <div className="grid grid-cols-4 gap-3">
         {METRICS.map(m => (
           <div key={m.label} className="bg-card border border-border rounded p-4">

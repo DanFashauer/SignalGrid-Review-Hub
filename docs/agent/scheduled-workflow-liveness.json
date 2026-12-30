@@ -24,8 +24,8 @@
       "cron": "17 7 * * 1 (weekly)",
       "watcher": {
         "kind": "exempt",
-        "reason": "Also triggers on every push to SignalGrid_Alpha and every pull_request, so secret scanning and the SBOM keep running on activity; the weekly cron only re-scans an idle repository. A red run is read by check-mainline-workflow-streaks.mjs (Supply Chain is in WATCHED). Silence of the weekly leg alone is acceptable: the push leg is the dependable one.",
-        "reviewedAt": "2026-10-08"
+        "reason": "Also triggers on every pull_request and every push to SignalGrid_Alpha except heartbeat-only ones, so secret scanning and the SBOM keep running on activity; the weekly cron only re-scans an idle repository. Three red runs in a row are reported by check-mainline-workflow-streaks.mjs (Supply Chain is in WATCHED). Silence of the weekly leg alone is acceptable: the push leg is the dependable one.",
+        "reviewedAt": "2026-12-30"
       }
     },
     {
@@ -33,8 +33,8 @@
       "cron": "23 * * * * (hourly, best-effort)",
       "watcher": {
         "kind": "exempt",
-        "reason": "Its own header records the cron as best-effort (13 runs at 2-6h gaps, 2026-09-26) and names `push` to SignalGrid_Alpha as the dependable trigger: the Mac tick heartbeat moves mainline about every 25 minutes. If the cron stops, the push trigger still renders the page; if pushes stop too, the mac-lane-tick routine heartbeat stall (raised-hands `heartbeat` kind) is itself the alarm. A red run is read by check-mainline-workflow-streaks.mjs.",
-        "reviewedAt": "2026-10-08"
+        "reason": "Its own header records the cron as best-effort (13 runs at 2-6h gaps, 2026-09-26) and names `push` to SignalGrid_Alpha as the dependable trigger. If the cron stops, the push trigger still renders the page; if pushes stop too, the page is not refreshed; preflight and CI only warn of a stale mac-lane-tick heartbeat when they next run. Three red runs in a row are reported by check-mainline-workflow-streaks.mjs.",
+        "reviewedAt": "2026-12-30"
       }
     },
     {
@@ -42,8 +42,8 @@
       "cron": "0 6 * * 1 (weekly, macos-latest)",
       "watcher": {
         "kind": "exempt",
-        "reason": "A rehearsal of ./validate-sim-macos.sh on a throwaway hosted Mac, dispatch or weekly only. NOT covered against silence: nothing notices it skipping a week. Acceptable because the same harness runs in the nightly leg of mac-runner-auto.yml on the real Mac (itself an unwatched exemption, below) and preflight runs per PR there and in CI, so a dropped weekly leg removes a redundant hosted-Mac rehearsal, not the only run. A RED run is covered: raised-hands kind mac-lane-red raises a hand.",
-        "reviewedAt": "2026-10-08",
+        "reason": "A rehearsal of ./validate-sim-macos.sh on a throwaway hosted Mac, dispatch or weekly only. NOT covered against silence: nothing notices it skipping a week. Acceptable for now because preflight runs in CI on Linux for every PR, and ios-ci.yml builds and tests the Apple code on hosted Macs when it changes. Residual risk: mac-runner-auto.yml is switched off on GitHub (below), so this weekly leg is the only scheduled GitHub run of the harness on macOS, and a skipped week removes that run. A RED run is covered: raised-hands kind mac-lane-red raises a hand.",
+        "reviewedAt": "2026-12-30",
         "redWatcher": "mac-lane-red"
       }
     },
@@ -52,8 +52,8 @@
       "cron": "0 8 * * * (daily, self-hosted Mac)",
       "watcher": {
         "kind": "exempt",
-        "reason": "NOT covered against silence of the NIGHTLY leg alone: no probe reads it. Acceptable for now because the same workflow runs pr-mac-checks on every pull request into SignalGrid_Alpha, so a dead runner or dropped workflow shows as a stuck PR check within hours, and the Mac's own launchd tick (mac-lane-tick heartbeat) is watched by raised-hands. Residual risk: the nightly-only heavy jobs (full harness, darwin web build, live containers, MCP lane) could stop without a PR in flight. An api-probe for it is the follow-up; it needs a tolerance for a Mac that is legitimately asleep, which is a judgment call recorded in the PR.",
-        "reviewedAt": "2026-10-08"
+        "reason": "NOT covered against silence of the NIGHTLY leg alone: no probe reads it. The workflow is switched off on GitHub (disabled_manually since 2026-12-10, state read 2026-12-30), so neither the nightly leg nor its PR Mac checks run there. Acceptable for now because a workflow that is off on purpose has no run to miss; the mac-lane-tick heartbeat watches the launchd tick, not this workflow or its self-hosted runner. Re-read this entry when the workflow is switched on again. Residual risk: the nightly-only heavy jobs (full harness, darwin web build, live containers, MCP lane) do not run on GitHub while it is off. An api-probe for it is the follow-up; it needs a tolerance for a Mac that is legitimately asleep, which is a judgment call recorded in the PR.",
+        "reviewedAt": "2026-12-30"
       }
     }
   ]

@@ -13,7 +13,8 @@
 //
 // The split, deliberately:
 //   FATAL      — a THIRD-PARTY action on a mutable tag, or a `docker://` image
-//                without a digest. Someone else's namespace, arbitrary code.
+//                without a full `@sha256:<64 hex>` digest. Someone else's
+//                namespace, arbitrary code.
 //   REPORTED   — a FIRST-PARTY action (actions/*, github/*) on a tag. Compromise
 //                there means GitHub itself is compromised, which is the platform
 //                the whole estate already trusts; pinning them is defensible but
@@ -57,8 +58,8 @@ export function auditActionPinning(files) {
       const where = `${file}:${i + 1}`;
       if (ref.startsWith("./")) return; // defined in this repository
       if (ref.startsWith("docker://")) {
-        if (!ref.includes("@sha256:")) {
-          problems.push(`${where}: \`${ref}\` is a container image without a digest — the tag can be repointed at any image`);
+        if (!DIGEST.test(ref)) {
+          problems.push(`${where}: \`${ref}\` is a container image without a digest (@sha256: and 64 lowercase hex characters) — the tag can be repointed at any image`);
         } else pinned.push(where);
         return;
       }
@@ -123,7 +124,12 @@ function selfTest() {
   checks.push(["a container image without a digest is FATAL", a.problems.some((p) => p.includes("without a digest"))]);
 
   a = auditActionPinning(f("      - uses: docker://alpine@sha256:" + "b".repeat(64)));
-  checks.push(["a digest-pinned image passes", a.problems.length === 0]);
+  checks.push(["a digest-pinned image passes", a.problems.length === 0 && a.pinned.length === 1]);
+
+  for (const [name, digest] of [["empty", ""], ["short", "b".repeat(63)], ["uppercase", "B".repeat(64)], ["the word latest", "latest"]]) {
+    a = auditActionPinning(f("      - uses: docker://alpine@sha256:" + digest));
+    checks.push([`a container image whose digest is ${name} is FATAL`, a.problems.some((p) => p.includes("without a digest")) && a.pinned.length === 0]);
+  }
 
   a = auditActionPinning(f("        uses: gitleaks/gitleaks-action@v3\n        uses: pnpm/action-setup@v6"));
   checks.push(["every offending line is named, not just the first", a.problems.length === 2]);

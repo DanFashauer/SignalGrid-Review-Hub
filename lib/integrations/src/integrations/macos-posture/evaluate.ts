@@ -6,6 +6,7 @@ import {
   type MacosRecommendedAction,
   type NormalizedMacosPosture,
 } from "./types";
+import { deriveFreshness, parseSightingInstant, DEVICE_POSTURE_STALE_AFTER_MS } from "../../utils/freshness";
 
 /**
  * Pure, deterministic macOS endpoint-posture evaluator. Folds a device's
@@ -76,7 +77,12 @@ export function evaluateMacosPosture(
   // fresh evidence — the posture reads as unverified, the same as any other unknown.
   // Only `ok` (a time was established) and `absent` (no time either way, nothing
   // claimed) pass; ANY other value, including one outside the union, raises.
-  if (posture.observedAtState !== "ok" && posture.observedAtState !== "absent") controlsUnknown.push("observed_at");
+  // A readable time can still be too OLD (#372). Age is measured against the fetch time the caller carries on the
+  // record (no clock here); without one, nothing changes. Anything short of `fresh` raises.
+  const notCurrent =
+    posture.fetchedAt !== undefined &&
+    deriveFreshness(posture.observedAt, parseSightingInstant(posture.fetchedAt), DEVICE_POSTURE_STALE_AFTER_MS) !== "fresh";
+  if ((posture.observedAtState !== "ok" && posture.observedAtState !== "absent") || notCurrent) controlsUnknown.push("observed_at");
 
   const base = {
     controlsOff,

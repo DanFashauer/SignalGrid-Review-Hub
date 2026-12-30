@@ -108,8 +108,8 @@ enum DemoMode {
     }
 
     /// Optional control-plane base URL (`-DemoBackendURL http://localhost:8080`). When
-    /// set with a token, the app resolves a RemoteDecisionService; otherwise it stays
-    /// on-device. LOOPBACK-ONLY (review finding): a simulator can reach live or
+    /// set with a token, the app resolves a RemoteDecisionService; without one only
+    /// DemoMode lets the device decide. LOOPBACK-ONLY (review finding): a simulator can reach live or
     /// production hosts, so an arbitrary URL here would turn the public demo into an
     /// authenticated live client — which the Review Hub must never be. The documented
     /// use (a locally running api-server) is loopback, and that is all this accepts;

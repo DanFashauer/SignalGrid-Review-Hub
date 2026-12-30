@@ -90,7 +90,7 @@ customer-validated. Nothing here has reached the fourth state, and no
 document, demo or gate can move it there — only a customer can.
 
 ## Inventory
-- proof gates: **159** · live-vendor lanes: **4** · browser E2E specs: **11** · CI workflows: **17**
+- proof gates: **159** · live-vendor lanes: **4** · browser E2E specs: **12** · CI workflows: **17**
 
 ## What is red
 - **Docs↔proof FIGURE guard** — way ("was 1,037,232", "down from 21,168"), which is both clearer and recognised here.

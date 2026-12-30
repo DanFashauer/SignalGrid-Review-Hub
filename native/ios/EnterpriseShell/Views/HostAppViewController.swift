@@ -51,12 +51,14 @@ final class HostAppViewController: UIViewController {
         d.reasonCodes.contains(DecisionServiceProvider.unansweredReason)
     }
     /// Run `action` on an answer that is still good; ask again first when it is not
-    /// (`AnswerGate.run`).
+    /// (`AnswerGate.run`). The posture is looked at here too: the poll may be 2 s behind.
     private func withFreshDecision(_ action: @escaping () -> Void) {
-        guard answers.run(action) else { return }
+        checkPostureChange(reason: "before_action")
+        let run = answers.run(action)
+        guard run != .ran else { return }
         primaryButton.isEnabled = false
         showBanner("Checking this device…", kind: .hold)
-        evaluateSessionDecision(isInitial: false, reason: "answer_too_old")
+        if run == .mustAsk { evaluateSessionDecision(isInitial: false, reason: "answer_too_old") }
     }
     /// Simulator-only stand-ins for posture that can't be toggled from simctl
     /// (`UIScreen.isCaptured`, token expiry, security lockout), so the live
@@ -188,7 +190,7 @@ final class HostAppViewController: UIViewController {
         // generation may publish; superseded results are discarded (audited).
         evalGeneration += 1
         let gen = evalGeneration
-        let askedAt = monotonicSeconds()
+        let askedAt = answers.ask()
         Task { @MainActor in
             let previous = self.answers.decision?.outcome
             let answer = await AccessDecision.evaluate(

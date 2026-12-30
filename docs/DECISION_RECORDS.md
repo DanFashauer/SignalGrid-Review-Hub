@@ -4708,12 +4708,17 @@ Closes-retirement-audit: nightly-build-agent
 **Decision.**
 1. **To the owner go only:** a real risk of breaking critical infrastructure, a serious security risk, and anything illegal. What only his own accounts can do (a sign-in, a payment) stays with him as a step, not as a decision.
 2. **Loosening or removing a check counts as a security risk.** That is: deleting a test, removing an entry from a step list or a guard registry, adding a skip or a quiet flag, lowering a threshold, or widening what may be published or claimed. Such a change goes to the owner, whichever file it is in.
-3. **Everything else in the owner-kept files of DR-076 items 1 and 2 is the brain's to decide,** when two independent reviews name the exact head and passed it, every finding is fixed or answered, and every check on that head is green. Neither reviewer is the author.
+3. **Everything else in the owner-kept files of DR-076 items 1 and 2 is the brain's to decide,** divided as item 6 says, when two independent reviews name the exact head and passed it, every finding is fixed or answered, and every check on that head is green. Neither reviewer is the author.
 4. **The approval names this record.** The review carries `Owner approval: DR-078`, or `Publisher approval: DR-078` for a pinned publishing script, with the two reviews.
-5. **When it is not clear whether item 2 applies, it applies.**
+5. **When it is not clear whether item 2 applies, it applies.** When it is not clear which record governs a file, the stricter one does.
+6. **This amends DR-061 rule 2 and the exclusions in DR-037 (launch profile, launch-claims gate, publication boundary), for the decision only.** The paths they name divide like this:
+   - **The brain decides under items 2 to 5:** this file, `docs/agent/objective.json`, `README.md`, and the files of the launch profile, the launch-claims gate and the publication boundary. A change there that lets more be published, claimed or launched falls under item 2 and goes to the owner.
+   - **The owner decides, as before:** the golden rules in `CLAUDE.md`, `DecisionEngine.swift` and `AppWorkflows.swift`, and every other path that `scripts/check-owner-gated-surfaces.mjs` classifies OWNER_RESERVED (pricing and positioning, the buyer-facing site and outreach, LICENSE and NOTICE, the compliance and threat-model documents, `docs/COST_MODEL.md`).
 
-**What this does not change.** DR-073 (no AI in any decision the product makes), DR-061 for decision paths, the fail-closed golden rule, the launch-claims gate and the publication boundary as gates, and who may merge or install. A refusal by a safety check stays a refusal. Pricing, legal texts, the core decision code in the iPhone app and permanent deletion were not part of the question and stay with the owner.
+   Who merges does not change: a lane still never lands these files on its own review under DR-037 or DR-061. They land through Second's queue with the approval of item 4.
+
+**What this does not change.** DR-073 (no AI in any decision the product makes), DR-061 rules 1, 3 and 4, the fail-closed golden rule, the launch-claims gate and the publication boundary as gates, and who may merge or install. A refusal by a safety check stays a refusal. Pricing, legal texts, the core decision code in the iPhone app and permanent deletion were not part of the question and stay with the owner.
 
 **Consequences.** Finished repairs of the machinery no longer wait for one person. The risk is that the brain changes the checks that catch its own mistakes; items 2, 3 and 5 are the answer to it. The classifier still calls these files owner-gated, so they land one at a time and never in a batch.
 
-**Reversal.** The owner reverses this by saying so. The record is struck with the date, and DR-076 items 1 and 2 hold again as written.
+**Reversal.** The owner reverses this by saying so. The record is struck with the date, and DR-076 items 1 and 2, DR-061 rule 2 and the DR-037 exclusions hold again as written.

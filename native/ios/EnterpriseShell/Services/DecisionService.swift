@@ -159,6 +159,7 @@ final class AnswerGate {
     private let now: () -> Double
     private var askedAt: Double?
     private var asking = false
+    private var closed = false
     private var waiting: (() -> Void)?
     private(set) var decision: DecisionResult?
 
@@ -192,11 +193,19 @@ final class AnswerGate {
     /// again first, and one on its way is waited for. What comes back, a refusal too, is
     /// what `action` reads. A second action meanwhile is dropped.
     func run(_ action: @escaping () -> Void) -> Run {
+        guard !closed else { return .waits }
         let unanswered = decision?.reasonCodes.contains(DecisionServiceProvider.unansweredReason) ?? true
         guard asking || unanswered || AnswerAge.tooOld(answeredAt: askedAt, now: now()) else { action(); return .ran }
         let first = waiting == nil
         if first { waiting = action }
         return first && !asking ? .mustAsk : .waits
+    }
+
+    /// The worker left the screen: the action that waits is dropped, and nothing runs here
+    /// any more. An answer that still comes in releases nothing.
+    func close() {
+        closed = true
+        waiting = nil
     }
 
     /// The action that waited for the answer just published, once.

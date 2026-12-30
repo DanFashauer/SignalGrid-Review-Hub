@@ -1,0 +1,299 @@
+#!/usr/bin/env node
+// The server started the way a customer would start it, in one command.
+//
+//   pnpm run walk:estate-server                the walk (a local Postgres, or DATABASE_URL
+//                                              with SIGNALGRID_DB_DISPOSABLE=1)
+//   pnpm run walk:estate-server --self-check   the walk against a pretend server: it can fail
+//
+// A throwaway database, the migrations, the built api-server with `SIGNALGRID_CORE=estate`
+// as the least-privileged database role, and tokens made for this run, then five parts, each PASS or FAIL. Exit 0 only when all
+// five pass.
+//
+// SAMPLE DATA. The posture is the committed Graph sample dataset: synthetic people and
+// devices, no tenant and no real device is read.
+//
+// WHAT IT DOES NOT PROVE. No host app and no console page. The `shared-device-gateway`
+// profile and its enterprise sign-in, a live Graph read, a TLS front, a restart of
+// Postgres itself are not exercised.
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import http from "node:http";
+import net from "node:net";
+import path from "node:path";
+import { isMainModule } from "./lib/is-main.mjs";
+import { freePort, startApiServer } from "./lib/local-server.mjs";
+import { startDatabase } from "./lib/throwaway-postgres.mjs";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const WORKFLOW = "shared-device-session";
+/** A published fixture key of the demo seed. A customer's server must not know it. */
+const DEMO_KEY = { operator: "sgk_demo_northwind_operator", owner: "sgk_demo_northwind_owner" };
+/** Which sample person and device is asked for which answer. */
+const SAMPLE = { allow: "001", step_up: "004", restrict: "003", deny: "002" };
+const person = (n) => `synthetic-user-${n}`;
+const device = (n) => `synthetic-device-${n}`;
+export const FIRST_LINE = "SAMPLE DATA: the posture is the committed Graph sample dataset (synthetic); no real device or tenant is read.";
+export const PARTS = ["one authorize for each of allow, step_up, restrict, deny", "the same numbers in the decision record and the audit log, ledger check passes",
+  "the numbers are still there after a restart", "an unknown device and an unknown person are never allowed", "a demo key is refused"];
+
+/** The five parts. `server` starts and stops the thing under test; the checks are the same for a pretend one. */
+export async function walk({ server, tokens, say }) {
+  say(FIRST_LINE);
+  const results = [];
+  let running = await server.start();
+  const call = async (route, token, body) => {
+    const r = await fetch(`http://127.0.0.1:${running.port}/api${route}`, {
+      method: body ? "POST" : "GET",
+      headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+    return { status: r.status, json: await r.json().catch(() => null) };
+  };
+  const ask = (identityRef, deviceRef, token = tokens.operator) => call("/v1/authorize", token, { identityRef, deviceRef, workflowKey: WORKFLOW });
+  const part = async (run) => {
+    const n = results.length;
+    let wrong;
+    try { wrong = await run(); } catch (e) { wrong = [e.message]; }
+    results.push(wrong.length === 0);
+    say(`${wrong.length ? "FAIL" : "PASS"}  ${n + 1}. ${PARTS[n]}`);
+    for (const w of wrong) say(`        ${w}`);
+  };
+
+  const numbers = [];
+  await part(async () => {
+    const wrong = [];
+    for (const [wanted, n] of Object.entries(SAMPLE)) {
+      const r = await ask(person(n), device(n));
+      const { assist, decisionId, reasons } = r.json ?? {};
+      if (r.status === 200 && typeof decisionId === "string" && decisionId) numbers.push({ wanted, said: assist, id: decisionId });
+      else wrong.push(`${wanted}: no decision number (HTTP ${r.status})`);
+      if (assist !== wanted) wrong.push(`${wanted}: asked about ${device(n)}, the server said ${assist ?? "nothing"}${reasons ? ` [${reasons.join(", ")}]` : ""}`);
+      // Said here because the reason code alone would suggest that a fresher check-in is enough.
+      if (wanted === "allow" && assist !== wanted) wrong.push("an estate server cannot say allow today: the Graph read has no encryption or OS-support fact");
+    }
+    return wrong;
+  });
+  for (const x of numbers) say(`        ${x.wanted.padEnd(8)} -> ${x.said.padEnd(8)} ${x.id}`);
+
+  /** Every number: in its record with the same outcome, in the durable audit log, and the whole ledger verifies. */
+  const records = new Map();
+  const readBack = async () => {
+    const wrong = [];
+    if (new Set(numbers.map((x) => x.id)).size !== 4) wrong.push(`four different numbers were expected, ${new Set(numbers.map((x) => x.id)).size} are there`);
+    const audit = await call("/v1/audit?limit=1000", tokens.owner);
+    const { events = [], chain, source } = audit.json ?? {};
+    if (audit.status !== 200 || source !== "durable") wrong.push(`the audit log is not read from the database (HTTP ${audit.status}, source ${source})`);
+    if (chain?.ok !== true || chain?.truncated !== false) wrong.push("the ledger check does not pass");
+    for (const { id, said } of numbers) {
+      const r = await call(`/v1/decisions/${id}`, tokens.operator);
+      const record = r.json?.decision;
+      if (r.status !== 200 || record?.id !== id) { wrong.push(`${id}: no decision record (HTTP ${r.status})`); continue; }
+      if (record.outcome !== said) wrong.push(`${id}: the record says ${record.outcome}, the answer was ${said}`);
+      const seen = JSON.stringify(record);
+      if (records.has(id) && records.get(id) !== seen) wrong.push(`${id}: the record changed`);
+      records.set(id, seen);
+      if (!events.some((e) => e.type === "decision.evaluated" && e.subject === id)) wrong.push(`${id}: not in the audit log`);
+    }
+    return wrong;
+  };
+  await part(readBack);
+
+  await part(async () => {
+    const port = running.port;
+    await running.stop();
+    const answers = await new Promise((done) => {
+      const c = net.connect({ port, host: "127.0.0.1" }, () => { c.destroy(); done(true); });
+      c.on("error", () => done(false));
+    });
+    running = await server.start();
+    const wrong = await readBack();
+    return answers ? ["the server still answered after it was stopped, so this was no restart", ...wrong] : wrong;
+  });
+
+  await part(async () => {
+    const wrong = [];
+    for (const [what, who, what2] of [["an unknown device", person(SAMPLE.allow), "walk-unknown-device"], ["an unknown person", "walk-unknown-person", device(SAMPLE.allow)]]) {
+      const r = await ask(who, what2);
+      const assist = r.json?.assist;
+      // Refused as not found, or answered with something other than allow. Any other failure shows nothing.
+      if (!(r.status === 404 || (r.status === 200 && ["step_up", "restrict", "deny"].includes(assist)))) wrong.push(`${what}: HTTP ${r.status}, ${assist ?? "no answer"}`);
+    }
+    return wrong;
+  });
+
+  await part(async () => {
+    const wrong = [];
+    const asked = await ask(person(SAMPLE.allow), device(SAMPLE.allow), DEMO_KEY.operator);
+    if (asked.status !== 401) wrong.push(`authorize with a demo key: HTTP ${asked.status}, not 401`);
+    const read = await call("/v1/audit", DEMO_KEY.owner);
+    if (read.status !== 401) wrong.push(`audit log with a demo key: HTTP ${read.status}, not 401`);
+    const keys = await fetch(`http://127.0.0.1:${running.port}/api/v1/keys`);
+    if (keys.ok && (await keys.json()).keys?.length !== 0) wrong.push("/v1/keys hands out keys to anybody");
+    return wrong;
+  });
+
+  await running.stop();
+  const passed = results.filter(Boolean).length;
+  say(`== ${passed} of ${PARTS.length} PASSED ==`);
+  return { results, failed: PARTS.length - passed, numbers };
+}
+
+// ── the real server ──────────────────────────────────────────────────────────
+
+// The estate's own bearer tokens, made now (docs/DEPLOYMENT.md). The product profile is
+// left unset: the gateway profile takes enterprise sign-in only and would refuse them.
+export function customerSettings(databaseUrl) {
+  const tokens = { owner: randomBytes(32).toString("hex"), operator: randomBytes(32).toString("hex") };
+  return {
+    tokens,
+    env: {
+      NODE_ENV: "production",
+      SIGNALGRID_CORE: "estate",
+      SIGNALGRID_ESTATE_TENANT: "walk-estate",
+      SIGNALGRID_ESTATE_OWNER_TOKEN: tokens.owner,
+      SIGNALGRID_ESTATE_OPERATOR_TOKEN: tokens.operator,
+      SIGNALGRID_ESTATE_SHIFT_CONTEXT_SOURCE: "none", // the sample estate declares no labor source
+      DATABASE_URL: databaseUrl,
+    },
+  };
+}
+
+const undo = [];
+let stopping = null;
+const own = (fn) => { undo.push(fn); if (stopping) throw new Error("interrupted"); };
+/** Stop and remove everything, newest first. Safe to call twice. */
+export function cleanUp() {
+  return (stopping ??= (async () => {
+    while (undo.length) {
+      try { await undo.pop()(); } catch (e) { console.log(`could not clean up: ${e.message}`); }
+    }
+  })());
+}
+
+/** A command of the repository, stopped with the walk. */
+function pnpm(args, env) {
+  const child = spawn("pnpm", args, { cwd: ROOT, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  let out = "";
+  for (const s of [child.stdout, child.stderr]) s.setEncoding("utf8").on("data", (d) => { out = (out + d).slice(-3000); });
+  const done = new Promise((ok, no) => {
+    child.once("error", no);
+    child.once("close", (code) => (code === 0 ? ok(out) : no(new Error(`pnpm ${args.join(" ")} ended with ${code}\n${out}`))));
+  });
+  own(() => { if (child.exitCode === null && child.signalCode === null) try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ } });
+  return done;
+}
+
+/** Database, migrations, build, walk. `entry` lets a test run a changed copy of the built server. */
+export async function real({ say = console.log, entry, build = true } = {}) {
+  const database = await startDatabase({ own });
+  console.error(`database: ${database.where}`);
+  await pnpm(["run", "db:migrate"], { DATABASE_URL: database.url });
+  if (build) await pnpm(["--filter", "@workspace/api-server", "run", "build"]);
+  // As docs/DEPLOYMENT.md has it: migrate with the admin credential, serve as the runtime role.
+  const { tokens, env } = customerSettings(await database.runAs(database.url));
+  const port = await freePort();
+  let current;
+  const server = {
+    async start() {
+      current = await startApiServer({ env, port, entry });
+      const { stop } = current;
+      own(stop);
+      return current;
+    },
+  };
+  return walk({ server, tokens, say });
+}
+
+// ── the pretend server of --self-check ───────────────────────────────────────
+
+/** Behaves as the server should, or breaks one named rule. */
+export function pretend(lie, tokens) {
+  const records = new Map();
+  const answerFor = Object.fromEntries(Object.entries(SAMPLE).map(([outcome, n]) => [device(n), outcome]));
+  let count = 0;
+  let starts = 0;
+  const handle = async (req, res) => {
+    let raw = "";
+    for await (const c of req) raw += c;
+    const send = (code, body) => { res.writeHead(code, { "content-type": "application/json", connection: "close" }); res.end(JSON.stringify(body)); };
+    const url = req.url.split("?")[0];
+    if (url === "/api/v1/keys") return send(200, { keys: lie === "publishes its keys" ? [{ token: tokens.owner }] : [] });
+    const token = req.headers.authorization?.slice(7);
+    const known = token === tokens.owner || token === tokens.operator || (lie === "accepts a demo key" && Object.values(DEMO_KEY).includes(token));
+    if (!known) return send(401, {});
+    if (url === "/api/v1/authorize") {
+      const { identityRef, deviceRef } = JSON.parse(raw);
+      const strange = [!identityRef.startsWith("synthetic-"), !(deviceRef in answerFor)];
+      if ((strange[0] && lie === "allows an unknown person") || (strange[1] && lie === "allows an unknown device")) return send(200, { assist: "allow", decisionId: `dec_${++count}` });
+      if (strange[0] || strange[1]) return send(404, {});
+      const assist = lie === "never says allow" && answerFor[deviceRef] === "allow" ? "step_up" : answerFor[deviceRef];
+      const id = `dec_${++count}`;
+      records.set(id, { id, outcome: assist });
+      return send(200, { assist, decisionId: id, reasons: [] });
+    }
+    if (url === "/api/v1/audit") {
+      const events = lie === "leaves the audit log empty" ? [] : [...records.keys()].map((subject) => ({ type: "decision.evaluated", subject }));
+      return send(200, { events, chain: { ok: lie !== "has a broken ledger", truncated: false }, source: lie === "keeps the audit log in memory" ? "memory" : "durable" });
+    }
+    const record = records.get(url.split("/").pop());
+    if (!record) return send(404, {});
+    return send(200, { decision: lie === "records another outcome" ? { ...record, outcome: "deny" } : record });
+  };
+  return {
+    async start() {
+      if (++starts > 1 && lie === "forgets the numbers at a restart") records.clear();
+      const server = http.createServer(handle);
+      await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+      return {
+        port: server.address().port,
+        stop: async () => {
+          if (lie === "does not stop" && starts === 1) return;
+          if (server.listening) { server.closeAllConnections(); await new Promise((done) => server.close(done)); }
+        },
+      };
+    },
+  };
+}
+
+/** Each lie, and the part it must turn red. */
+export const LIES = [["never says allow", 1], ["records another outcome", 2], ["leaves the audit log empty", 2], ["has a broken ledger", 2],
+  ["keeps the audit log in memory", 2], ["forgets the numbers at a restart", 3], ["does not stop", 3], ["allows an unknown device", 4], ["allows an unknown person", 4], ["accepts a demo key", 5], ["publishes its keys", 5]];
+
+async function selfCheck() {
+  const tokens = { owner: randomBytes(16).toString("hex"), operator: randomBytes(16).toString("hex") };
+  const one = async (lie) => {
+    const server = pretend(lie, tokens);
+    const opened = [];
+    const tracked = { start: async () => { const r = await server.start(); opened.push(r); return r; } };
+    try { return await walk({ server: tracked, tokens, say: () => {} }); }
+    finally { for (const r of opened) await r.stop(); }
+  };
+  let bad = 0;
+  const report = (ok, what) => { console.log(`${ok ? "PASS" : "FAIL"}  self-check: ${what}`); if (!ok) bad += 1; };
+  report((await one(null)).failed === 0, "an honest server passes all five parts");
+  for (const [lie, n] of LIES) {
+    const { results } = await one(lie);
+    report(results[n - 1] === false, `a server that "${lie}" turns part ${n} red`);
+  }
+  console.log(bad ? `== ${bad} FAILED ==` : "== ALL PASSED ==");
+  return bad;
+}
+
+if (isMainModule(process.argv[1], import.meta.url)) {
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+    process.on(signal, () => cleanUp().then(() => process.exit(code)));
+  }
+  const argv = process.argv.slice(2);
+  let code = 1;
+  try {
+    if (argv[0] === "--self-check" && argv.length === 1) code = (await selfCheck()) ? 1 : 0;
+    else if (argv.length === 0) code = (await real()).failed ? 1 : 0;
+    else console.log("usage: estate-server-walk.mjs [--self-check]");
+  } catch (e) {
+    if (!stopping) console.log(`FAIL  ${e.message.replace(/postgres(ql)?:\/\/[^@\s]*@/g, "postgres://***@")}`);
+  }
+  const interrupted = stopping !== null;
+  await cleanUp();
+  if (!interrupted) process.exitCode = code;
+}

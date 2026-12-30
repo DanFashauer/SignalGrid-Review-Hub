@@ -7,7 +7,7 @@ import { BottomSheet } from "@/components/BottomSheet";
 import { FixtureLabel } from "@/components/FixtureLabel";
 
 export default function Integrations() {
-  const { data, isLoading, isError } = useListIntegrations();
+  const { data, isLoading, isError, isPaused } = useListIntegrations();
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const { data: detailData, isLoading: detailLoading, isError: detailError } = useGetIntegration(selectedId || "", {
@@ -53,6 +53,7 @@ export default function Integrations() {
       </header>
       
       <div className="flex-1 overflow-y-auto scroll-area bg-muted/10 pb-safe">
+        {isPaused && data && !isError && <div className="p-4 text-sm text-status-restrict">Offline: these integrations may be out of date.</div>}
         {isLoading ? (
           <div className="p-4 space-y-4">
             {[1,2,3,4].map(i => <div key={i} className="h-24 bg-card border rounded-xl animate-pulse" />)}

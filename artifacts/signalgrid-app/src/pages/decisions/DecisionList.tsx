@@ -61,7 +61,7 @@ export function DecisionList() {
             className="w-[260px] font-mono text-sm bg-card border-border"
           />
           <Select value={outcomeFilter} onValueChange={(v: any) => setOutcomeFilter(v)}>
-            <SelectTrigger className="w-[180px] font-mono">
+            <SelectTrigger aria-label="Filter by outcome" className="w-[180px] font-mono">
               <SelectValue placeholder="Filter by outcome" />
             </SelectTrigger>
             <SelectContent>
@@ -74,7 +74,7 @@ export function DecisionList() {
           </Select>
           <button
             onClick={() => exportCSV(filtered)}
-            disabled={!filtered.length}
+            disabled={!!error || !filtered.length}
             className="px-3 py-2 text-xs font-mono rounded border border-border bg-card text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             EXPORT CSV

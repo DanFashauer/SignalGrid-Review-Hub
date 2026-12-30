@@ -51,7 +51,7 @@
 # the diff the reviewer reads, CHANGED, the forbidden-path list, the landing classifier, the
 # pr-refresh gating and the is-ancestor check before the push — uses that one sha. If the remote
 # cannot be asked, the run is "skipped: origin unreachable" (it never runs a previous session's
-# leftover).
+# leftover). One exception: the heartbeat on signal/mac-lane-tick replaces the pinned copy when it is newer.
 #
 # ONE RUN, in order:
 #   0. pin mainline's sha (above) and re-exec THAT sha's copy of this script (a real run never
@@ -758,7 +758,7 @@ fi
 
 # ── 2. the ranked tasks, from the pinned sha ─────────────────────────────────
 # DR-056: an old decision can still be current when the pinned tick heartbeat witnesses it.
-# Read state AND heartbeat from the same pinned tree. The --state seam changes JSON data only.
+# Read state AND heartbeat from the same pinned tree, except that a newer heartbeat on its own branch replaces it. The --state seam changes JSON data only.
 # Import the canonical readVerdict contract from pinned objects, never from a topic checkout.
 _contract_dir="$(mktemp -d "$CACHE/objective-contract.XXXXXX")" || fail "could not prepare the pinned objective reader"
 mkdir -p "$_contract_dir/scripts/lib" || fail "could not prepare the pinned objective reader's imports"
@@ -769,6 +769,28 @@ for _contract_file in scripts/objective-loop.mjs scripts/check-backlog-ownership
   fi
 done
 HEARTBEAT_JSON="$(git -C "$REPO_ROOT" show "$MAINLINE_SHA:artifacts/agent-heartbeats/mac-lane-tick.json" 2>/dev/null)" || HEARTBEAT_JSON="null"
+# >>> branch heartbeat (scripts/mac/local-brain/test/build-tick-forge.test.mjs runs this block)
+# The Mac's sign of life may sit on its own branch. Takes the newer copy; anything unreadable keeps mainline's.
+branch_heartbeat() {  # $1 = the remote
+  if _hb_ls="$(git -C "$REPO_ROOT" ls-remote "$1" refs/heads/signal/mac-lane-tick 2>/dev/null)"; then
+    _hb_sha="$(printf '%s\n' "$_hb_ls" | awk '$2 == "refs/heads/signal/mac-lane-tick" { print $1 }')"
+    [ -n "$_hb_sha" ] || return 0
+    if git -C "$REPO_ROOT" fetch -q "$1" "$_hb_sha" 2>/dev/null \
+      && _hb="$(git -C "$REPO_ROOT" show "$_hb_sha:artifacts/agent-heartbeats/mac-lane-tick.json" 2>/dev/null)" \
+      && _hb="$(node -e '
+        const at = (s) => { try { return Date.parse(JSON.parse(s).firedAt); } catch { return NaN; } };
+        const [branch, main] = process.argv.slice(1);
+        if (Number.isNaN(at(branch))) process.exit(1);
+        process.stdout.write(at(main) >= at(branch) ? main : branch);
+      ' "$_hb" "$HEARTBEAT_JSON" 2>/dev/null)"; then
+      HEARTBEAT_JSON="$_hb"
+      return 0
+    fi
+  fi
+  say "WARN could not read the heartbeat on signal/mac-lane-tick; using mainline's copy"
+}
+# <<< branch heartbeat
+if [ "$SEAMS" = "1" ]; then branch_heartbeat "$REMOTE"; else branch_heartbeat "$ORIGIN_URL"; fi
 if [ -n "$STATE_FILE" ]; then
   STATE_JSON="$(cat "$STATE_FILE" 2>/dev/null)"
 else

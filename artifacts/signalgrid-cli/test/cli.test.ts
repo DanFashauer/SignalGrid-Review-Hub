@@ -301,19 +301,27 @@ test("escapes: a list whose source is missing or unrecognised is partial, whatev
   }
 });
 
-test("escapes: every result, a clean one too, names the decisions a database-backed list may not hold", async () => {
-  const routes = ["POST /v1/app-workflows/evaluate", "POST /v1/app-workflows/complete-step-up"];
+test("escapes: only a list from the database says, once, what an older database can lack", async () => {
+  const sentence = "Decisions that the two app workflow routes made before they saved to the database can be missing in an older database.";
   for (const [exit, recorded, options] of [
     [EXIT.ok, [{}], {}],
     [EXIT.refused, [{ facts: { deviceManaged: "unknown" } }], {}],
     [EXIT.refused, [{}], { total: 5 }],
     [EXIT.refused, [{ outcome: "deny" }], {}],
   ] as const) {
-    const r = await escapesOf([...recorded], options);
-    assert.equal(r.exit, exit, r.human);
-    assert.deepEqual(r.json.mayNotCoverWithDatabase, routes);
-    assert.ok(r.human.trimEnd().endsWith(`may not be covered             if this API runs with a database, decisions made through:\n  ${routes.join("\n  ")}`), r.human);
+    for (const source of ["durable", "memory"]) {
+      const r = await escapesOf([...recorded], { ...options, source });
+      const name = `${source}: ${r.human}`;
+      assert.equal(r.exit, exit, name);
+      assert.equal(r.human.split(sentence).length - 1, source === "durable" ? 1 : 0, name);
+      if (source === "durable") assert.ok(r.human.trimEnd().endsWith(`\n${sentence}`), name);
+      // Both routes save their decisions now, so the old warning must not come back in either form.
+      assert.equal("mayNotCoverWithDatabase" in r.json, false, name);
+      assert.doesNotMatch(r.human + JSON.stringify(r.json), /may not be covered|\/v1\/app-workflows\//, name);
+    }
   }
+  // An unnamed source is partial already; it is not taken for a database.
+  assert.ok(!(await escapesOf([{}], { source: undefined })).human.includes(sentence));
 });
 
 test("escapes: with no allow decision there is no pass", async () => {

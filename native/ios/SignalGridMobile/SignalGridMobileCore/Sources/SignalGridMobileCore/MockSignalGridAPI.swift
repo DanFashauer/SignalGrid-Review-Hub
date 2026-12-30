@@ -7,9 +7,20 @@ public actor MockSignalGridAPI: SignalGridAPI {
     private var syncRuns: [String: [ConnectorSyncRun]] = [:]
     private var evaluationSequence = 100
     private var sessionSequence = 1
+    private let fixtureBadgeSignals: [NormalizedSignal]?
+    private let fixtureNow: String
+    private let activePolicyVersion: PolicyVersion
+    private var evidenceSnapshots: [String: EvidenceSnapshot] = [:]
 
-    public init() {
-        self.decisions = Self.seedDecisions()
+    /// Inputs are immutable public-safe fixture observations, not hardware reads.
+    public init(fixtureBadgeSignals: [NormalizedSignal]? = nil,
+                fixtureNow: String = "2026-07-13T15:00:00.000Z", badgeFeedEnabled: Bool = true) {
+        self.fixtureBadgeSignals = fixtureBadgeSignals
+        self.fixtureNow = fixtureNow
+        self.activePolicyVersion = badgeFeedEnabled ? DemoFixtures.activeSharedDevicePolicyVersion :
+            DemoFixtures.policyVersions.first { $0.version == 1 }!
+        self.decisions = Self.seedDecisions(policyVersion: self.activePolicyVersion)
+        if !badgeFeedEnabled { connectors.removeAll { $0.kind == "dockbridge-custody" } }
         for connector in DemoFixtures.connectors {
             syncRuns[connector.id] = [
                 ConnectorSyncRun(
@@ -70,11 +81,12 @@ public actor MockSignalGridAPI: SignalGridAPI {
     public func fetchEvidence(decisionId: String) async throws -> EvidenceFetch {
         let decision = try await fetchDecision(id: decisionId)
         // Fixture snapshots are minted in-process; nothing can have altered them.
-        return EvidenceFetch(snapshot: Self.evidenceSnapshot(for: decision), verified: true)
+        return EvidenceFetch(snapshot: evidenceSnapshots[decisionId] ?? Self.evidenceSnapshot(for: decision), verified: true)
     }
 
     public func evaluate(_ request: EvaluateRequest) async throws -> EvaluateResult {
-        let verdict = Self.verdict(for: request)
+        let badge = fixtureBadgeEvidence(for: request)
+        let verdict = Self.verdict(for: request, badge: badge)
         evaluationSequence += 1
         let createdAt = String(format: "2026-07-13T15:%02d:00.000Z", evaluationSequence % 60)
         let id = "dec_demo_\(evaluationSequence)"
@@ -92,8 +104,8 @@ public actor MockSignalGridAPI: SignalGridAPI {
             workflowId: "wf_\(request.workflowKey)",
             outcome: verdict.outcome,
             policyId: DemoFixtures.policies[0].id,
-            policyVersionId: DemoFixtures.activeSharedDevicePolicyVersion.id,
-            policyVersion: DemoFixtures.activeSharedDevicePolicyVersion.version,
+            policyVersionId: activePolicyVersion.id,
+            policyVersion: activePolicyVersion.version,
             matchedRules: [rule],
             reasonCodes: [verdict.reasonCode],
             signalIds: ["sig_identity", "sig_device", "sig_freshness", "sig_custody"],
@@ -111,6 +123,7 @@ public actor MockSignalGridAPI: SignalGridAPI {
             coreNormalizationVersion: nil
         )
         decisions.append(decision)
+        evidenceSnapshots[id] = Self.evidenceSnapshot(for: decision, badge: badge)
         return Self.result(from: decision)
     }
 
@@ -321,14 +334,41 @@ public actor MockSignalGridAPI: SignalGridAPI {
 
     // MARK: - Helpers
 
-    private static func verdict(for request: EvaluateRequest) -> Verdict {
+    private func fixtureBadgeEvidence(for request: EvaluateRequest) -> FixtureBadgeEvidence? {
+        let feedIds = Set(connectors.filter { $0.kind == "dockbridge-custody" }.map(\.id))
+        guard !feedIds.isEmpty, activePolicyVersion.version == 6,
+              let condition = activePolicyVersion.rules.flatMap(\.match).first(where: {
+                  if case .object(let value) = $0 { return value["field"] == .string("badgeEscalation") }
+                  return false
+              }), case .object(let fields) = condition, let settingsValue = fields["settings"],
+              let data = try? JSONEncoder().encode(settingsValue),
+              let settings = try? JSONDecoder().decode(BadgeEscalationSettings.self, from: data) else { return nil }
+        let deviceId = "dev_\(request.deviceRef.replacingOccurrences(of: "-", with: "_"))"
+        let signals: [NormalizedSignal]
+        if let fixtureBadgeSignals { signals = fixtureBadgeSignals }
+        else {
+            let identity = request.identityRef.lowercased()
+            let binding = identity.contains("badge_forced") ? "forced" :
+                identity.contains("badge_removed") ? "removed" : identity.contains("badge_absent") ? "absent" :
+                (identity.contains("badge_unknown") || identity.contains("badge_missing")) ? "unknown" : "present"
+            signals = binding == "unknown" ? [] : [NormalizedSignal(
+                id: "sig_fixture_badge_\(deviceId)", tenantId: DemoFixtures.tenant.id,
+                connectorId: "conn_northwind_dockbridge", subjectType: "device", subjectId: deviceId,
+                category: "badge_binding", value: .string(binding), observedAt: fixtureNow, freshness: .fresh,
+                sourceReference: "fixture:credential-reader")]
+        }
+        return FixtureBadgeEvidence.derive(signals: signals, tenantId: DemoFixtures.tenant.id, deviceId: deviceId,
+                                           now: fixtureNow, settings: settings)
+    }
+
+    private static func verdict(for request: EvaluateRequest, badge: FixtureBadgeEvidence?) -> Verdict {
         let identity = request.identityRef.lowercased()
         let device = request.deviceRef.lowercased()
 
         if identity.contains("disabled") {
             return Verdict(.deny, "IDENTITY_DISABLED", "identity-disabled", .critical, "The identity is disabled in the source identity system, so the workflow is denied.")
         }
-        if identity.contains("badge_forced") {
+        if identity.contains("badge_forced") || badge?.binding == "forced" {
             return Verdict(.deny, "BADGE_FORCED_REMOVAL", "badge-forced-removal", .critical, "A forced credential removal signal is present; the session fails closed.")
         }
         if identity.contains("noncompliant") || device.contains("ward-02") {
@@ -340,14 +380,20 @@ public actor MockSignalGridAPI: SignalGridAPI {
         if identity.contains("nosync") {
             return Verdict(.restrict, "POSTURE_MISSING", "posture-missing", .high, "Critical device posture is missing; SignalGrid does not fabricate an allow.")
         }
-        if identity.contains("badge_removed") {
+        if identity.contains("badge_removed") || badge?.binding == "removed" {
             return Verdict(.restrict, "BADGE_REMOVED", "badge-removed", .high, "The assigned badge is no longer bound to the shared device.")
         }
         if identity.contains("overdue") {
             return Verdict(.restrict, "CUSTODY_OVERDUE", "custody-overdue", .high, "The shared device is overdue in the custody system.")
         }
-        if identity.contains("badge_absent") || identity.contains("badge_unknown") || identity.contains("badge_missing") {
-            return Verdict(.stepUp, "BADGE_NOT_PRESENT", "badge-unestablished", .medium, "Badge binding is absent or unknown, so additional verification is required before the shared-device session.")
+        if badge?.escalation.rung == "reauth" {
+            return Verdict(.restrict, "BADGE_ISSUES_REAUTH", "badge-reauth", .high, "Repeated badge issues require full credential re-authentication. Restrict holds high-assurance actions; satisfying MFA alone cannot release them.")
+        }
+        if badge?.escalation.rung == "mfa" {
+            return Verdict(.stepUp, "BADGE_RETRY_EXHAUSTED_MFA", "badge-mfa", .high, "Badge retries are exhausted; require MFA before the shared-device session.")
+        }
+        if badge?.escalation.rung == "retry" {
+            return Verdict(.stepUp, "BADGE_NOT_PRESENT", "badge-retry", .medium, "Tap the badge again before the shared-device session. This retry rung does not request MFA.")
         }
         if identity.contains("stale") {
             return Verdict(.stepUp, "POSTURE_STALE", "posture-stale", .medium, "Device posture is stale, so higher-assurance actions require a native step-up.")
@@ -428,7 +474,7 @@ public actor MockSignalGridAPI: SignalGridAPI {
         )
     }
 
-    private static func evidenceSnapshot(for decision: Decision) -> EvidenceSnapshot {
+    private static func evidenceSnapshot(for decision: Decision, badge: FixtureBadgeEvidence? = nil) -> EvidenceSnapshot {
         let reason = decision.reasonCodes.first ?? "TRUST_ESTABLISHED"
         let identity = decision.identityId.lowercased()
         let badgeBinding: String
@@ -457,10 +503,11 @@ public actor MockSignalGridAPI: SignalGridAPI {
             tamperState: reason == "BADGE_FORCED_REMOVAL" ? "confirmed" : "none",
             dockState: "occupied",
             baselineCompliance: reason == "BASELINE_DRIFTED" ? "drifted" : "aligned",
-            badgeBinding: badgeBinding,
-            criticalSignalsPresent: !["IDENTITY_DISABLED", "POSTURE_MISSING"].contains(reason)
+            badgeBinding: badge?.binding ?? badgeBinding,
+            criticalSignalsPresent: !["IDENTITY_DISABLED", "POSTURE_MISSING"].contains(reason),
+            badgeEscalation: badge?.escalation
         )
-        let signals = [
+        let baseSignals = [
             NormalizedSignal(
                 id: "sig_\(decision.id)_identity",
                 tenantId: decision.tenantId,
@@ -502,6 +549,9 @@ public actor MockSignalGridAPI: SignalGridAPI {
             // would instead be an unreadable reading in the TypeScript core.
             evidence.badgeBinding != "unknown" || $0.category != "badge_binding"
         }
+        let signals = badge.map { fixture in
+            baseSignals.filter { $0.category != "badge_binding" } + fixture.signals
+        } ?? baseSignals
         return EvidenceSnapshot(
             id: decision.evidenceSnapshotId,
             tenantId: decision.tenantId,
@@ -517,7 +567,7 @@ public actor MockSignalGridAPI: SignalGridAPI {
         )
     }
 
-    private static func seedDecisions() -> [Decision] {
+    private static func seedDecisions(policyVersion: PolicyVersion) -> [Decision] {
         let seed: [DecisionSeed] = [
             DecisionSeed(
                 "nurse.compliant", "ipad-ward-01", "clinical-session", .allow, "TRUST_ESTABLISHED", .low,
@@ -548,8 +598,8 @@ public actor MockSignalGridAPI: SignalGridAPI {
                 workflowId: "wf_\(item.workflow)",
                 outcome: item.outcome,
                 policyId: DemoFixtures.policies[0].id,
-                policyVersionId: DemoFixtures.activeSharedDevicePolicyVersion.id,
-                policyVersion: DemoFixtures.activeSharedDevicePolicyVersion.version,
+                policyVersionId: policyVersion.id,
+                policyVersion: policyVersion.version,
                 matchedRules: [
                     MatchedRule(
                         ruleId: item.reason.lowercased(), reasonCode: item.reason,

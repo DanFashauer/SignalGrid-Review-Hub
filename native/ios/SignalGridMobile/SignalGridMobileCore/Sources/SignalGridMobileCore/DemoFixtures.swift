@@ -211,16 +211,54 @@ public enum DemoFixtures {
         severity: .medium
     )
 
-    // Northwind has a badge feed, so the seed activates V5 (V3 + labor plane).
-    public static let activeSharedDevicePolicyVersion = PolicyVersion(
-        id: "pol_tenant_northwind_shared_device_v5",
+    private static let sharedDevicePolicyV3 = PolicyVersion(
+        id: "pol_tenant_northwind_shared_device_v3",
         tenantId: tenant.id,
         policyId: "pol_tenant_northwind_shared_device",
-        version: 5,
-        status: .active,
-        rules: sharedDeviceBaselineRules + [badgeUnestablishedRule, shiftContextUnverifiedRule],
+        version: 3,
+        status: .superseded,
+        rules: sharedDeviceBaselineRules + [
+            PolicyRule(
+                id: "badge-unestablished",
+                description: "An absent or unknown badge binding requires step-up before a shared-device session.",
+                match: [.object(["field": .string("badgeState"), "in": .array([.string("absent"), .string("unknown")])])],
+                outcome: .stepUp,
+                reasonCode: "BADGE_NOT_PRESENT",
+                severity: .medium
+            )
+        ],
         createdAt: "2026-07-13T15:00:00.000Z",
-        digest: "sha256:demo-policy-v5"
+        digest: "sha256:demo-policy-v3"
+    )
+
+    // Each default is a placeholder - tune in field testing (#265).
+    private static let badgeSettings: [String: JSONValue] = [
+        "badgeRetryLimit": .number(3), // placeholder - tune in field testing (#265)
+        "badgeIssueLimit": .number(5), // placeholder - tune in field testing (#265)
+        "badgeIssueWindow": .number(900_000) // placeholder - tune in field testing (#265)
+    ]
+
+    private static func badgeRule(_ rung: String, _ outcome: DecisionOutcome, _ code: String,
+                                  _ description: String) -> PolicyRule {
+        PolicyRule(id: "badge-\(rung)", description: description,
+                   match: [
+                    .object(["field": .string("badgeState"), "in": .array([.string("absent"), .string("unknown"), .string("unreadable")])]),
+                    .object(["field": .string("badgeEscalation"), "in": .array([.string(rung)]),
+                             "settings": .object(badgeSettings)])
+                   ], outcome: outcome, reasonCode: code, severity: rung == "retry" ? .medium : .high)
+    }
+
+    // Northwind has a badge feed, so the seed activates V6 (the badge ladder + labor plane, DR-079).
+    public static let activeSharedDevicePolicyVersion = PolicyVersion(
+        id: "pol_tenant_northwind_shared_device_v6", tenantId: tenant.id,
+        policyId: "pol_tenant_northwind_shared_device", version: 6, status: .active,
+        rules: sharedDeviceBaselineRules + [
+            badgeRule("retry", .stepUp, "BADGE_NOT_PRESENT", "Tap the badge again; badge presence is required."),
+            badgeRule("mfa", .stepUp, "BADGE_RETRY_EXHAUSTED_MFA", "Badge retries exhausted; require MFA."),
+            badgeRule("reauth", .restrict, "BADGE_ISSUES_REAUTH", "Require full credential re-authentication. Restrict is the strongest non-deny outcome; MFA cannot release it."),
+            shiftContextUnverifiedRule
+        ],
+        createdAt: "2026-07-13T15:00:00.000Z", digest: "sha256:demo-policy-v6"
     )
 
     public static let policies: [Policy] = [
@@ -256,16 +294,7 @@ public enum DemoFixtures {
             createdAt: "2026-07-13T15:00:00.000Z",
             digest: "sha256:demo-policy-v2-draft"
         ),
-        PolicyVersion(
-            id: "pol_tenant_northwind_shared_device_v3",
-            tenantId: tenant.id,
-            policyId: "pol_tenant_northwind_shared_device",
-            version: 3,
-            status: .superseded,
-            rules: sharedDeviceBaselineRules + [badgeUnestablishedRule],
-            createdAt: "2026-07-13T15:00:00.000Z",
-            digest: "sha256:demo-policy-v3"
-        ),
+        sharedDevicePolicyV3,
         PolicyVersion(
             id: "pol_tenant_northwind_shared_device_v4",
             tenantId: tenant.id,
@@ -275,6 +304,16 @@ public enum DemoFixtures {
             rules: sharedDeviceBaselineRules + [shiftContextUnverifiedRule],
             createdAt: "2026-07-13T15:00:00.000Z",
             digest: "sha256:demo-policy-v4"
+        ),
+        PolicyVersion(
+            id: "pol_tenant_northwind_shared_device_v5",
+            tenantId: tenant.id,
+            policyId: "pol_tenant_northwind_shared_device",
+            version: 5,
+            status: .superseded,
+            rules: sharedDeviceBaselineRules + [badgeUnestablishedRule, shiftContextUnverifiedRule],
+            createdAt: "2026-07-13T15:00:00.000Z",
+            digest: "sha256:demo-policy-v5"
         ),
         activeSharedDevicePolicyVersion
     ]

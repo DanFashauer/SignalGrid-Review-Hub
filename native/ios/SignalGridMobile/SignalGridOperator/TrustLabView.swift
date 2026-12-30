@@ -167,6 +167,10 @@ struct TrustLabView: View {
                     title: "Embedded app gate",
                     subtitle: "The host app asks SignalGrid before a sensitive action"
                 )
+                if model.isLive && model.appIntegrations.isEmpty {
+                    Text("Built-in sample apps are listed. No app list has been received from the server.")
+                        .font(.caption).foregroundStyle(Color.sgStepUp)
+                }
                 Picker("Integrated app", selection: $selectedIntegrationID) {
                     ForEach(model.appIntegrations.isEmpty ? DemoFixtures.integrations : model.appIntegrations) { item in
                         Text(item.name).tag(item.id)

@@ -51,6 +51,14 @@
 // touches the process clock: every fixture below passes a literal ISO string
 // for asOfIso straight to `auditOrgRoster`, so the suite stays deterministic
 // regardless of when or where it runs.
+//
+// A RETIRED ROSTER, added 2026-12-30. The roster may carry one optional
+// top-level field that says it is no longer where work is given out:
+//   "retired": { "date": "YYYY-MM-DD", "replacedBy": "docs/agent/BROKER.md" }
+// Then no role owes a next step, and one that is still there is FATAL: a reader
+// would follow it. The mark itself is checked just as hard, because it switches
+// a rule off: a bad date, or a missing, empty or different path, or a
+// replacement that is not on disk, is FATAL. Every other rule stays.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,6 +70,10 @@ const ROSTER = "docs/agent/org-roster.json";
 const CHART = "docs/ORG_CHART.md";
 
 const REQUIRED = ["id", "division", "title", "charter", "trigger", "executor", "nextAction"];
+
+// The one document that may replace a retired roster (see A RETIRED ROSTER above).
+const REPLACEMENT = "docs/agent/BROKER.md";
+const RETIRED_NOTICE = `retired, see ${REPLACEMENT}`;
 
 // EXECUTOR — what actually runs when this role is called.
 //
@@ -185,13 +197,36 @@ export function auditNextActionClock(roles, asOfIso) {
 }
 
 /**
+ * What the roster says about its own retirement. `present` is about the KEY, not
+ * its value: `"retired": null` or `false` is a malformed mark and is reported,
+ * never read as "not retired". `replacementExists` is what the caller found on
+ * disk; only `true` counts, so a caller that did not look gets a problem.
+ */
+export function auditRetirement(roster, replacementExists) {
+  if (!Object.hasOwn(roster ?? {}, "retired")) return { present: false, problems: [] };
+  const problems = [];
+  const { date, replacedBy } = roster.retired ?? {};
+  if (!isRealCalendarDate(date)) {
+    problems.push(`${ROSTER}: \`retired\` has no real calendar \`date\` (YYYY-MM-DD)`);
+  }
+  if (replacedBy !== REPLACEMENT) {
+    problems.push(`${ROSTER}: \`retired\` must name \`${REPLACEMENT}\` in \`replacedBy\` — a retired list has to say where the work is given out now`);
+  } else if (replacementExists !== true) {
+    problems.push(`${ROSTER}: \`retired\` points to \`${REPLACEMENT}\`, which was not found on disk`);
+  }
+  return { present: true, problems };
+}
+
+/**
  * Pure audit so the verdict is testable without a filesystem.
  * roster: the parsed JSON; chartText: the markdown, or null if absent.
  * asOfIso: optional — the date nextActionDate staleness is measured against
  * (see THE CLOCK above). Omitted entirely, the staleness report is empty
  * rather than guessed; the CLI always supplies it.
+ * replacementExists: whether the document that replaces a retired roster is on
+ * disk. Only asked when the roster is marked retired.
  */
-export function auditOrgRoster(roster, chartText, known = null, asOfIso = null) {
+export function auditOrgRoster(roster, chartText, known = null, asOfIso = null, replacementExists = false) {
   const problems = [];
   const byExecutor = new Map();
   const unactivated = [];
@@ -208,11 +243,17 @@ export function auditOrgRoster(roster, chartText, known = null, asOfIso = null) 
     return { problems, unactivated, activated, byExecutor, clock: emptyClock };
   }
   const clock = auditNextActionClock(roles, asOfIso);
+  const retirement = auditRetirement(roster, replacementExists);
+  problems.push(...retirement.problems);
+  const required = retirement.present ? REQUIRED.filter((field) => field !== "nextAction") : REQUIRED;
 
   const seen = new Set();
   for (const role of roles) {
     const id = typeof role?.id === "string" ? role.id : "(no id)";
-    for (const field of REQUIRED) {
+    if (retirement.present && role?.nextAction !== undefined) {
+      problems.push(`${ROSTER}: role \`${id}\` still has a \`nextAction\`, but the roster is retired — take it out, or a reader follows an old next step`);
+    }
+    for (const field of required) {
       if (typeof role?.[field] !== "string" || role[field].trim() === "") {
         problems.push(`${ROSTER}: role \`${id}\` is missing \`${field}\` — a role without one is a title, not a job`);
       }
@@ -239,8 +280,8 @@ export function auditOrgRoster(roster, chartText, known = null, asOfIso = null) 
       byExecutor.set(role.executor, (byExecutor.get(role.executor) ?? 0) + 1);
     }
 
-    // EVERY role owes a nextAction — see REQUIRED above, which is where the
-    // missing-field failure is raised. It used to be asked of COLD roles only,
+    // EVERY role owes a nextAction (unless the roster is retired) — see REQUIRED
+    // above, which is where the missing-field failure is raised. It used to be asked of COLD roles only,
     // on the reasoning that a cold role must say what would make it real. That
     // reasoning does not stop at activation: on 2026-08-24, eleven of the
     // sixteen activated roles carried none, so running once emptied a role's
@@ -255,14 +296,14 @@ export function auditOrgRoster(roster, chartText, known = null, asOfIso = null) 
 
   if (chartText === null) {
     problems.push(`${CHART} does not exist — the registry has no human half to disagree with`);
-    return { problems, unactivated, activated, byExecutor, clock };
+    return { problems, unactivated, activated, byExecutor, clock, retired: retirement.present };
   }
   for (const role of roles) {
     if (typeof role?.id === "string" && !chartText.includes(role.id)) {
       problems.push(`${CHART} never names \`${role.id}\` — registry and chart have drifted`);
     }
   }
-  return { problems, unactivated, activated, byExecutor, clock };
+  return { problems, unactivated, activated, byExecutor, clock, retired: retirement.present };
 }
 
 /**
@@ -315,6 +356,17 @@ export function resolveAsOfDate({ argv = [], env = {} } = {}) {
   const m = String(now.getUTCMonth() + 1).padStart(2, "0");
   const d = String(now.getUTCDate()).padStart(2, "0");
   return { value: `${y}-${m}-${d}`, source: "today (process clock, UTC calendar date)" };
+}
+
+/** The lines under "what to do next": the priority-1 next steps, or where a retired roster sends the reader. */
+function nextStepLines({ retired, unactivated }) {
+  if (retired) return [`\n  NEXT STEPS — ${RETIRED_NOTICE}`];
+  const nextUp = unactivated.filter((u) => u.priority === 1);
+  if (nextUp.length === 0) return [];
+  return [
+    `\n  CALL THESE NEXT (priority 1 — ${nextUp.length} of ${unactivated.length}):`,
+    ...nextUp.map((u) => `    · ${u.id}\n        ${u.nextAction}`),
+  ];
 }
 
 function selfTest() {
@@ -379,6 +431,30 @@ function selfTest() {
 
   a = auditOrgRoster({ roles: [] }, chart(), KNOWN);
   checks.push(["an empty roster is FATAL", a.problems.some((p) => p.includes("not a chart"))]);
+
+  // ── A RETIRED ROSTER: the mark lifts one rule, so the mark is what is attacked.
+  {
+    const MARK = { date: "2026-12-28", replacedBy: REPLACEMENT };
+    const bare = without("nextAction");
+    const retiredAudit = (retired, role = bare, onDisk = true) =>
+      auditOrgRoster({ retired, roles: [role] }, chart("r1"), KNOWN, null, onDisk);
+    const only = (audit, text) => audit.problems.length === 1 && audit.problems[0].includes(text);
+
+    checks.push(["a retired roster with the right path and no next steps is clean", retiredAudit(MARK).problems.length === 0]);
+    checks.push(["a retired roster with NO path is FATAL", only(retiredAudit({ date: MARK.date }), "must name")]);
+    checks.push(["a retired roster with an EMPTY path is FATAL", only(retiredAudit({ ...MARK, replacedBy: "" }), "must name")]);
+    checks.push(["a retired roster with a DIFFERENT path is FATAL", only(retiredAudit({ ...MARK, replacedBy: "docs/ORG_CHART.md" }), "must name")]);
+    checks.push(["a retired roster whose replacement is not on disk is FATAL", only(retiredAudit(MARK, bare, false), "not found on disk")]);
+    checks.push(["a retired roster whose replacement nobody looked for is FATAL, not assumed", only(auditOrgRoster({ retired: MARK, roles: [bare] }, chart("r1"), KNOWN), "not found on disk")]);
+    checks.push(["a retired roster with no date, or a date that is not real, is FATAL", [undefined, "", "2026-02-30"].every((date) => only(retiredAudit({ ...MARK, date }), "calendar"))]);
+    checks.push(["a retired mark with no content (null, false, empty, true) is FATAL, never read as absent", [null, false, "", true, {}].every((mark) => retiredAudit(mark).problems.some((p) => p.includes("must name")))]);
+    checks.push(["a next step left in a retired roster is FATAL, also an empty one", [ok, { ...ok, nextAction: "" }].every((role) => only(retiredAudit(MARK, role), "still has a"))]);
+    checks.push(["a roster that is NOT retired still owes every next step, whatever is on disk", only(auditOrgRoster({ roles: [bare] }, chart("r1"), KNOWN, null, true), "missing \`nextAction\`")]);
+    checks.push(["retired lifts the next step only: every other required field is still FATAL", REQUIRED.filter((field) => field !== "nextAction" && field !== "id").every((field) => { const role = { ...bare }; delete role[field]; return only(retiredAudit(MARK, role), `missing \`${field}\``); })]);
+    checks.push(["a retired roster still has to agree with the chart", only(auditOrgRoster({ retired: MARK, roles: [bare] }, chart("someone-else"), KNOWN, null, true), "drifted")]);
+    checks.push(["the report of a retired roster says where to look instead of listing next steps", (() => { const lines = nextStepLines({ retired: true, unactivated: [{ id: "r1", priority: 1, nextAction: "OLD STEP" }] }); return lines.join("\n").includes("retired, see docs/agent/BROKER.md") && !lines.join("\n").includes("OLD STEP"); })()]);
+    checks.push(["the report of a roster that is not retired still lists the next steps", nextStepLines({ retired: false, unactivated: [{ id: "r1", priority: 1, nextAction: "THE STEP" }] }).join("\n").includes("THE STEP")]);
+  }
 
   a = auditOrgRoster({ roles: [ok] }, null, KNOWN);
   checks.push(["a missing chart is FATAL", a.problems.some((p) => p.includes("does not exist"))]);
@@ -487,20 +563,16 @@ function runGate() {
     process.exit(1);
   }
   const { value: asOfIso, source: asOfSource } = resolveAsOfDate({ argv: process.argv.slice(2), env: process.env });
-  const { problems, unactivated, activated, byExecutor, clock } = auditOrgRoster(roster, chartText, known, asOfIso);
+  const { problems, unactivated, activated, byExecutor, clock, retired } = auditOrgRoster(roster, chartText, known, asOfIso, existsSync(join(repo, REPLACEMENT)));
 
   const total = activated.length + unactivated.length;
   console.log(`Org roster — ${total} role(s): ${activated.length} activated, ${unactivated.length} never yet run`);
   if (unactivated.length > 0) {
     // Ordered by priority so the top of this list IS the next thing to do.
     const byPriority = [...unactivated].sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
-    const nextUp = byPriority.filter((u) => u.priority === 1);
     console.log("\n  NEVER ACTIVATED (reported, never fatal — a role may legitimately wait for its trigger):");
     for (const u of byPriority) console.log(`    · [P${u.priority}] ${u.division}/${u.id}`);
-    if (nextUp.length > 0) {
-      console.log(`\n  CALL THESE NEXT (priority 1 — ${nextUp.length} of ${unactivated.length}):`);
-      for (const u of nextUp) console.log(`    · ${u.id}\n        ${u.nextAction}`);
-    }
+    for (const line of nextStepLines({ retired, unactivated: byPriority })) console.log(line);
     console.log("\n  Call one with a shift, or delete it. A role nobody runs is a claim nobody keeps.");
   }
 
@@ -519,7 +591,9 @@ function runGate() {
   // has a value now (resolveAsOfDate's third tier is the process clock, which
   // cannot fail), but a bad override (--as-of nonsense, or SIGNALGRID_AS_OF set
   // to garbage) must be SAID rather than silently reported as "nothing stale".
-  if (!isRealCalendarDate(asOfIso)) {
+  if (retired) {
+    console.log(`\n  NEXT-ACTION CLOCK — ${RETIRED_NOTICE}`);
+  } else if (!isRealCalendarDate(asOfIso)) {
     console.log(`\n  NEXT-ACTION CLOCK — unavailable: the as-of date \`${asOfIso}\` (source: ${asOfSource}) is not a real calendar date, so staleness cannot be reported this run.`);
   } else {
     const staleSorted = [...clock.stale].sort((a, b) => b.days - a.days || a.id.localeCompare(b.id));

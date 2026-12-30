@@ -36,10 +36,34 @@ final class HostAppViewController: UIViewController {
     private var cachedDecision: DecisionResult?
     /// Monotonic evaluation generation — only the latest may publish its verdict.
     private var evalGeneration = 0
+    /// When `cachedDecision` was ASKED for, in `monotonicSeconds()`.
+    private var answeredAt: Double?
+    /// The one action that waits for the next published verdict (see `withFreshDecision`).
+    private var waitingForAnswer: (() -> Void)?
     private func currentDecision() -> DecisionResult {
         cachedDecision ?? DecisionResult(
             outcome: .step_up, reasonCodes: ["DECISION_PENDING"],
             explanation: "Evaluating device trust…", source: .onDevice)
+    }
+    /// Keeps running while the device sleeps, and nobody can set it.
+    private func monotonicSeconds() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
+    }
+    /// The control plane is configured and gave no answer. Not a verdict about the
+    /// worker, so the step is not used up: the next tap asks again.
+    private func isUnanswered(_ d: DecisionResult) -> Bool {
+        d.reasonCodes.contains(DecisionServiceProvider.unansweredReason)
+    }
+    /// Run `action` on an answer that is still good. An old one, or none, is asked for
+    /// again first; what comes back — a refusal too — is what `action` then reads.
+    private func withFreshDecision(_ action: @escaping () -> Void) {
+        let old = AnswerAge.tooOld(answeredAt: answeredAt, now: monotonicSeconds())
+        guard old || isUnanswered(currentDecision()) else { return action() }
+        guard waitingForAnswer == nil else { return }   // a second tap does not run it twice
+        waitingForAnswer = action
+        primaryButton.isEnabled = false
+        showBanner("Checking this device…", kind: .hold)
+        evaluateSessionDecision(isInitial: false, reason: "answer_too_old")
     }
     /// Simulator-only stand-ins for posture that can't be toggled from simctl
     /// (`UIScreen.isCaptured`, token expiry, security lockout), so the live
@@ -142,17 +166,15 @@ final class HostAppViewController: UIViewController {
         let ctx = buildEnvironmentContext()
         // Tri-state (review finding): a REFUSED backend is a tenant authority that
         // exists and cannot be reached — it must never resolve to the on-device
-        // engine as if no backend were configured. A refusing service goes through
-        // evaluateWithFallback's clamp (local allow → step_up), exactly like an
-        // unreachable one.
+        // engine as if no backend were configured. Its service throws, so the shell
+        // refuses, exactly like an unreachable one.
         let service: DecisionService
         switch BackendService.configuration {
         case .refused(let error):
-            service = RefusedDecisionService(error: error)
+            service = UnavailableDecisionService(error: error)
         case .absent:
             // No control plane at all: the local engine may inform, but its `allow`
-            // is not authoritative — clamped to step_up (NO_CONTROL_PLANE), the same
-            // posture as a refused or unreachable authority. The simulator DEMO is
+            // is not authoritative — clamped to step_up (NO_CONTROL_PLANE). The simulator DEMO is
             // the one exception, because DemoMode IS the stand-in control plane
             // everywhere else in the shell (session start/end answer from it too).
             var clamp = true
@@ -173,6 +195,7 @@ final class HostAppViewController: UIViewController {
         // generation may publish; superseded results are discarded (audited).
         evalGeneration += 1
         let gen = evalGeneration
+        let askedAt = monotonicSeconds()
         Task { @MainActor in
             let previous = self.cachedDecision?.outcome
             let result = await AccessDecision.evaluate(
@@ -188,11 +211,13 @@ final class HostAppViewController: UIViewController {
                 return
             }
             self.cachedDecision = result
+            self.answeredAt = askedAt
             AuditLogger.shared.log(event: .assistActionEvaluated, metadata: [
                 "scope": "session", "trigger": reason,
                 "outcome": result.outcome.rawValue,
                 "reason": result.reasonCodes.joined(separator: "|"),
-                "source": result.source.rawValue])
+                "source": result.source.rawValue,
+                "decisionId": result.decisionId ?? "none"])
             if isInitial {
                 self.postureFingerprint = self.postureFingerprintNow()
                 self.renderStep()
@@ -202,6 +227,10 @@ final class HostAppViewController: UIViewController {
             } else {
                 self.applyReevaluation(previous: previous, result: result)
             }
+            guard let waiting = self.waitingForAnswer else { return }
+            self.waitingForAnswer = nil
+            self.showBanner("", kind: .ok)              // "Checking…" is over; the action says the rest
+            waiting()
         }
     }
 
@@ -261,10 +290,14 @@ final class HostAppViewController: UIViewController {
         if flow == .idle { renderStep() }
     }
 
+    /// The host app's OWN message when nobody could be asked.
+    private static let unansweredBanner = "No connection to check this device. Nothing was done — try again."
+
     /// The host app's OWN message for a posture change, derived from the reason codes
     /// (never mentions SignalGrid).
     private func postureBanner(tightened: Bool, reasons: [String]) -> String {
         guard tightened else { return "Device posture recovered — access restored." }
+        if reasons.contains(DecisionServiceProvider.unansweredReason) { return Self.unansweredBanner }
         if reasons.contains("POSTURE_STALE") || reasons.contains("STATE_FRESHNESS_FAILURE") {
             return "Device check-in is stale — some actions now require re-verification."
         }
@@ -349,15 +382,6 @@ final class HostAppViewController: UIViewController {
                 reasonCodes: local.reasonCodes + ["NO_CONTROL_PLANE"],
                 explanation: "No control plane is configured; on-device signals are healthy, but an allow requires the tenant authority — held for step-up.",
                 source: .onDevice)
-        }
-    }
-
-    /// A configured-but-refused backend: every evaluation throws its reason, so the
-    /// fallback clamp applies (never a local `allow`).
-    private struct RefusedDecisionService: DecisionService {
-        let error: BackendError
-        func evaluate(_ request: AppDecisionRequest) async throws -> DecisionResult {
-            throw error
         }
     }
 
@@ -613,7 +637,11 @@ final class HostAppViewController: UIViewController {
 
     @objc private func primaryTapped() {
         SessionStateManager.shared.userDidInteract()
-        guard let step = currentStep else { return }
+        guard flow == .idle, let step = currentStep else { return }
+        withFreshDecision { [weak self] in self?.runStep(step) }
+    }
+
+    private func runStep(_ step: ScriptedStep) {
         nativeStepUpCompleted = false                     // fresh action attempt — no step-up yet
         let d = currentDecision()                         // session verdict (signals + location)
         let why = d.reasonCodes.joined(separator: " · ")
@@ -622,13 +650,24 @@ final class HostAppViewController: UIViewController {
         let plan = AppWorkflows.gateAppAction(input, step.key)
         AuditLogger.shared.log(event: .assistActionEvaluated, metadata: [
             "action": step.key, "outcome": d.outcome.rawValue,
-            "disposition": plan?.disposition.rawValue ?? "?"])
+            "disposition": plan?.disposition.rawValue ?? "?",
+            "decisionId": d.decisionId ?? "none"])
+
+        if isUnanswered(d) {
+            setGlass(step.key, d.outcome.rawValue, why, d.explanation)
+            AuditLogger.shared.log(event: .assistActionBlocked, metadata: [
+                "action": step.key, "outcome": d.outcome.rawValue, "reason": why])
+            showBanner(Self.unansweredBanner, kind: .blocked)
+            primaryButton.isEnabled = true
+            return
+        }
 
         switch plan?.disposition {
         case .auto:
             setGlass(step.key, "auto", why,
                      "Non-sensitive action on a trusted session → runs automatically. The worker sees no gate.")
-            AuditLogger.shared.log(event: .assistActionAuto, metadata: ["action": step.key])
+            AuditLogger.shared.log(event: .assistActionAuto, metadata: [
+                "action": step.key, "decisionId": d.decisionId ?? "none"])
             addRow(step.label, state: .done)
             showBanner(step.hostDone, kind: .ok)
             advance()
@@ -665,7 +704,7 @@ final class HostAppViewController: UIViewController {
             primaryButton.isEnabled = false
             presentConfirm(step)
         default:
-            break
+            primaryButton.isEnabled = true
         }
     }
 
@@ -721,6 +760,10 @@ final class HostAppViewController: UIViewController {
     /// Step-up satisfied → the action is NOT placed yet if it is sensitive; it stays
     /// ASSIST until an explicit confirmation (mirrors completeAppStepUp).
     private func stepUpSatisfied(_ step: ScriptedStep) {
+        withFreshDecision { [weak self] in self?.releaseAfterStepUp(step) }
+    }
+
+    private func releaseAfterStepUp(_ step: ScriptedStep) {
         let d = currentDecision()
         var input = AppWorkflows.AppPlanInput(
             integration: config.integration, outcome: d.outcome, reasonCodes: d.reasonCodes)
@@ -746,7 +789,8 @@ final class HostAppViewController: UIViewController {
                      "Step-up satisfied and the action is not sensitive → released. One gate cleared.")
             markHeldRowDone()
             showBanner(step.hostDone, kind: .ok)
-            AuditLogger.shared.log(event: .assistActionApplied, metadata: ["action": step.key])
+            AuditLogger.shared.log(event: .assistActionApplied, metadata: [
+                "action": step.key, "decisionId": d.decisionId ?? "none"])
             advance()
         } else {
             // Posture tightened to restrict/deny while the identity prompt was open,
@@ -756,7 +800,7 @@ final class HostAppViewController: UIViewController {
             setGlass(step.key, action?.disposition.rawValue ?? "blocked", "BLOCKED_AFTER_REEVALUATION",
                      "Access changed while verifying identity — posture degraded past step-up, so the action is blocked. Fail-closed: the gesture releases nothing.")
             AuditLogger.shared.log(event: .assistActionBlocked, metadata: ["action": step.key, "reason": "posture_tightened_after_step_up"])
-            showBanner("Blocked — access changed. The action does not fire.", kind: .hold)
+            showBanner(isUnanswered(d) ? Self.unansweredBanner : "Blocked — access changed. The action does not fire.", kind: .hold)
             flow = .idle
             primaryButton.isEnabled = true
         }
@@ -782,6 +826,10 @@ final class HostAppViewController: UIViewController {
     }
 
     private func confirmAction(_ step: ScriptedStep) {
+        withFreshDecision { [weak self] in self?.applyConfirmed(step) }
+    }
+
+    private func applyConfirmed(_ step: ScriptedStep) {
         let d = currentDecision()
         var input = AppWorkflows.AppPlanInput(
             integration: config.integration, outcome: d.outcome, reasonCodes: d.reasonCodes)
@@ -814,12 +862,13 @@ final class HostAppViewController: UIViewController {
             setGlass(step.key, action?.disposition.rawValue ?? "blocked", "BLOCKED_AFTER_REEVALUATION",
                      "Access changed before confirmation — posture degraded, so the action is blocked. Fail-closed: the confirmation releases nothing.")
             AuditLogger.shared.log(event: .assistActionBlocked, metadata: ["action": step.key, "reason": "posture_tightened_after_confirm"])
-            showBanner("Blocked — access changed. The action does not fire.", kind: .hold)
+            showBanner(isUnanswered(d) ? Self.unansweredBanner : "Blocked — access changed. The action does not fire.", kind: .hold)
             flow = .idle
             primaryButton.isEnabled = true
             return
         }
-        AuditLogger.shared.log(event: .assistActionApplied, metadata: ["action": step.key])
+        AuditLogger.shared.log(event: .assistActionApplied, metadata: [
+                "action": step.key, "decisionId": d.decisionId ?? "none"])
         let gatesCleared = nativeStepUpCompleted
             ? "Two gates cleared: a native step-up AND an explicit confirmation."
             : "One gate cleared: an explicit confirmation."
@@ -989,12 +1038,12 @@ final class HostAppViewController: UIViewController {
         glassVerdict.text = verdict.uppercased()
         glassVerdict.textColor = verdictColor(verdict)
         glassBody.text = body
-        glassWhy.text = "reason · \(why)\nsource · \(decisionSource.rawValue)"
+        glassWhy.text = "reason · \(why)\nsource · \(decisionSource.rawValue)\ndecision · \(cachedDecision?.decisionId ?? "none")"
     }
 
     /// Which decision service actually produced the session verdict — reported by the
     /// resolved `DecisionResult` (on-device engine, or control plane when a backend is
-    /// configured, with on-device fallback).
+    /// configured).
     private var decisionSource: DecisionSource {
         cachedDecision?.source ?? .onDevice
     }

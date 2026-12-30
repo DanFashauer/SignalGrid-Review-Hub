@@ -225,8 +225,11 @@ required.
 
 In a local session the host app's Assist gate still runs the on-device engine, but
 with no control plane at all a local `allow` is **clamped to `step_up`** with reason
-`NO_CONTROL_PLANE` (`HostAppViewController.ClampedLocalDecisionService`) — the same
-posture as a refused or unreachable authority; restrict/deny stand. The simulator
+`NO_CONTROL_PLANE` (`HostAppViewController.ClampedLocalDecisionService`);
+restrict/deny stand. A control plane that IS configured and gives no usable answer
+(refused address, no token, server gone, an unreadable reply) is stricter: the gate
+answers `deny` with reason `REMOTE_UNAVAILABLE_DENY`, the host app says there is no
+connection, and no Face ID releases anything. The next tap asks again. The simulator
 demo (`-DemoMode YES`) is the one exception, because `DemoMode` is the stand-in
 control plane everywhere else in the shell.
 
@@ -507,7 +510,7 @@ session-start route is **`POST /api/v1/sessions/start`** — see
 of it here.
 
 What the shell uses, and what the server does and does not serve (checked
-2026-09-02):
+2026-09-02; the Assist gate row 2026-12-30):
 
 | Shell call | Route | Served? |
 |---|---|---|
@@ -515,7 +518,7 @@ What the shell uses, and what the server does and does not serve (checked
 | `BackendService.refreshSession` | `POST /api/v1/sessions/{id}/refresh` | yes |
 | `BackendService.endSession` | `POST /api/v1/sessions/{id}/end` | yes |
 | `BackendService.healthCheck` | `GET /api/v1/context` (there is no unauthenticated `/health`) | yes |
-| Assist gate (`RemoteDecisionService`) | `POST /api/v1/app-workflows/evaluate` | yes |
+| Assist gate (`RemoteDecisionService`) | `POST /api/v1/authorize` — body `{identityRef, deviceRef, workflowKey}`, returns `{assist, decisionId, reasons}`; the decision id goes into the app's own log. An answer older than 60 seconds is asked for again before an action | yes |
 | Audit upload | none — `/v1/audit` is a GET. `AuditLogger` keeps a bounded on-device queue (500 in memory, drop-oldest and counted; 1000 on disk) and never re-queues for the network | **no** |
 | Badge enrollment | none — no `/badges` route. `EnrollingViewController` says so and returns to the lock screen | **no** |
 | OIDC token exchange / logout / MDM session (`/api/auth/*`) | none | **no** |

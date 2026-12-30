@@ -250,6 +250,8 @@ final class BackendService {
 
         let data = try await send(request)
         let wire = try decoder.decode(SessionStartWireResponse.self, from: data)
+        AuditLogger.trace(.sessionStart, outcome: wire.decision.outcome,
+                          decisionId: wire.decision.decisionId, reasons: wire.decision.reasonCodes ?? [])
         let response = Self.appResponse(from: wire, badgeId: badgeId)
 
         // The server persists a session row even for a non-allow outcome; close it

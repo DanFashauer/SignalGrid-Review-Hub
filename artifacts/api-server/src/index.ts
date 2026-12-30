@@ -21,7 +21,11 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-app.listen(port, (err) => {
+// Every interface, unless LISTEN_HOST names one: a local run with the public fixture
+// keys has no business answering the network (scripts/mac/ios-decision-walk.mjs).
+const host = process.env["LISTEN_HOST"] || undefined;
+
+app.listen({ port, host }, (err) => {
   if (err) {
     logger.error({ err }, "Error listening on port");
     process.exit(1);

@@ -212,6 +212,8 @@ final class HostAppViewController: UIViewController {
             }
             self.cachedDecision = result
             self.answeredAt = askedAt
+            AuditLogger.trace(.hostApp, outcome: result.outcome.rawValue,
+                              decisionId: result.decisionId, reasons: result.reasonCodes)
             AuditLogger.shared.log(event: .assistActionEvaluated, metadata: [
                 "scope": "session", "trigger": reason,
                 "outcome": result.outcome.rawValue,
@@ -224,6 +226,7 @@ final class HostAppViewController: UIViewController {
                 self.scheduleDemoPostureChangesIfNeeded()
                 self.startPosturePoll()
                 self.startAutoDemoIfNeeded()
+                self.scheduleDemoTapIfNeeded()
             } else {
                 self.applyReevaluation(previous: previous, result: result)
             }
@@ -315,6 +318,16 @@ final class HostAppViewController: UIViewController {
         scheduleDemoFlip(DemoMode.screenCaptureAfter, reason: "screen_capture_changed") { $0.simulatedScreenCapture = true }
         scheduleDemoFlip(DemoMode.staleAfter, reason: "session_stale") { $0.simulatedStale = true }
         scheduleDemoFlip(DemoMode.lockoutAfter, reason: "lockout_engaged") { $0.simulatedLockout = true }
+        #endif
+    }
+
+    /// Simulator-only: tap the primary button once, some seconds after the host app
+    /// opened (`-DemoTapAfter 65`), so that an action on an old answer can be tried
+    /// without a hand on the screen.
+    private func scheduleDemoTapIfNeeded() {
+        #if targetEnvironment(simulator)
+        guard let after = DemoMode.tapAfter else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in self?.primaryTapped() }
         #endif
     }
 
@@ -666,6 +679,7 @@ final class HostAppViewController: UIViewController {
         case .auto:
             setGlass(step.key, "auto", why,
                      "Non-sensitive action on a trusted session → runs automatically. The worker sees no gate.")
+            AuditLogger.trace(.applied, outcome: d.outcome.rawValue, decisionId: d.decisionId, reasons: d.reasonCodes)
             AuditLogger.shared.log(event: .assistActionAuto, metadata: [
                 "action": step.key, "decisionId": d.decisionId ?? "none"])
             addRow(step.label, state: .done)
@@ -789,6 +803,7 @@ final class HostAppViewController: UIViewController {
                      "Step-up satisfied and the action is not sensitive → released. One gate cleared.")
             markHeldRowDone()
             showBanner(step.hostDone, kind: .ok)
+            AuditLogger.trace(.applied, outcome: d.outcome.rawValue, decisionId: d.decisionId, reasons: d.reasonCodes)
             AuditLogger.shared.log(event: .assistActionApplied, metadata: [
                 "action": step.key, "decisionId": d.decisionId ?? "none"])
             advance()
@@ -867,6 +882,7 @@ final class HostAppViewController: UIViewController {
             primaryButton.isEnabled = true
             return
         }
+        AuditLogger.trace(.applied, outcome: d.outcome.rawValue, decisionId: d.decisionId, reasons: d.reasonCodes)
         AuditLogger.shared.log(event: .assistActionApplied, metadata: [
                 "action": step.key, "decisionId": d.decisionId ?? "none"])
         let gatesCleared = nativeStepUpCompleted

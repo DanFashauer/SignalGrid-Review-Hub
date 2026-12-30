@@ -183,6 +183,13 @@ enum DemoMode {
         return v > 0 ? v : nil
     }
 
+    /// Seconds after the host app opens to tap its primary button once
+    /// (`-DemoTapAfter 65`). `nil` ⇒ off.
+    static var tapAfter: TimeInterval? {
+        let v = UserDefaults.standard.double(forKey: "DemoTapAfter")
+        return v > 0 ? v : nil
+    }
+
     static func persona() -> Persona {
         let p = locationProfile(location)
         return Persona(

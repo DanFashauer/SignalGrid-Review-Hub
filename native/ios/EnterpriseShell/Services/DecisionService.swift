@@ -119,6 +119,24 @@ struct UnavailableDecisionService: DecisionService {
     func evaluate(_ request: AppDecisionRequest) async throws -> DecisionResult { throw error }
 }
 
+/// The one line per decision that the unified log carries (os_log, subsystem
+/// com.enterprise.shell), so that an operator — and scripts/mac/ios-decision-walk.mjs —
+/// can hold the number the app acted on against the server's. It names no person, no
+/// device and no session.
+enum DecisionTrace {
+    enum Scope: String { case sessionStart = "session_start", hostApp = "host_app", applied }
+
+    static func line(_ scope: Scope, outcome: String, decisionId: String?, reasons: [String]) -> String {
+        "assist_decision scope=\(scope.rawValue) outcome=\(token(outcome)) decision=\(decisionId.map(token) ?? "none")"
+            + " reasons=\(reasons.isEmpty ? "none" : reasons.map(token).joined(separator: "|"))"
+    }
+
+    /// A value comes from the network: it stays one word, so it cannot forge a field.
+    private static func token(_ raw: String) -> String {
+        String(raw.prefix(64).map { $0.isASCII && ($0.isLetter || $0.isNumber || "_-.:".contains($0)) ? $0 : "?" })
+    }
+}
+
 /// How long one answer may be acted on. The host app asks again before an action when
 /// the answer is older, so an `allow` from the start of a shift does not carry it.
 enum AnswerAge {

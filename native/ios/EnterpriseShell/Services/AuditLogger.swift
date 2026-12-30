@@ -1,4 +1,5 @@
 import Foundation
+import os.log
 
 /// Service for audit logging and event tracking
 final class AuditLogger {
@@ -193,6 +194,14 @@ final class AuditLogger {
         }
     }
     
+    private static let decisionLog = OSLog(subsystem: "com.enterprise.shell", category: "decision")
+
+    /// Write one decision to the unified log (see `DecisionTrace`).
+    static func trace(_ scope: DecisionTrace.Scope, outcome: String, decisionId: String?, reasons: [String]) {
+        os_log(.default, log: decisionLog, "%{public}@",
+               DecisionTrace.line(scope, outcome: outcome, decisionId: decisionId, reasons: reasons))
+    }
+
     /// Log an event with custom metadata
     func log(
         event: AuditEvent,
@@ -280,15 +289,6 @@ final class AuditLogger {
     }
     
     // MARK: - Convenience Methods
-    
-    /// Log session start
-    func logSessionStart(sessionId: String, userId: String, persona: String) {
-        log(event: .sessionStarted, metadata: [
-            "sessionId": sessionId,
-            "userId": userId,
-            "persona": persona
-        ])
-    }
     
     /// Log session end
     func logSessionEnd(sessionId: String, reason: String, duration: TimeInterval) {

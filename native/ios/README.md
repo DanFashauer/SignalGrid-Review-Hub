@@ -344,6 +344,7 @@ nothing reads fails too.
 | `-DemoScreenCaptureAfter <s>` | Seconds after the host app opens before simulating screen recording starting (`UIScreen.isCaptured` cannot be toggled from simctl). Unset/0 means off. |
 | `-DemoStaleAfter <s>` | Seconds before simulating the session going stale, driving the live re-evaluation path deterministically. Unset/0 means off. |
 | `-DemoLockoutAfter <s>` | Seconds before simulating a security lockout engaging. Unset/0 means off. |
+| `-DemoTapAfter <s>` | Seconds after the host app opens before its primary button is tapped once, so an action on an old answer can be tried without a hand on the screen. Unset/0 means off. |
 | `-SimulateBadge <id>` | Inject a badge scan once, since the simulator has no reader hardware. Documented in `DemoMode.swift`, **implemented in `native/ios/EnterpriseShell/Views/LockedIdleViewController.swift:142`**. |
 | `-SimulateManualLogin YES` | Exercise the manual-override login path (no code entry); honored only when `KioskConfig.manualLoginAvailable` holds — `-AllowManualOverride YES`, or the local sign-in switch (`xcrun simctl spawn booted defaults write com.enterprise.shell local_session_allowed -bool true`). |
 
@@ -352,6 +353,11 @@ nothing reads fails too.
 prints what it launched with. `LAUNCH_ARGS="" ./run-ios.sh` launches with no flags:
 the non-demo path, where the expected lock screen shows the unmanaged footer with
 local sign-in OFF and **no** Manual login until the Settings switch is on.
+
+`scripts/mac/ios-decision-walk.sh` runs the shell against our own server, both started
+for the run and removed after it, and says PASS or FAIL: four outcomes, the server gone,
+the server silent, an answer older than 60 seconds, one decision number in the app, the
+session, the decision record and the audit log, and nothing left after the session.
 
 ## MDM Configuration
 

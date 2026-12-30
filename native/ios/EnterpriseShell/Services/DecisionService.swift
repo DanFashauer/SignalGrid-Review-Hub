@@ -158,49 +158,68 @@ enum AnswerAge {
 /// app reads its decision only from here, so no action runs on an answer nobody checked
 /// the age of. Not thread-safe: the main thread owns it.
 final class AnswerGate {
+    /// When a question went out, and the state of the device and session it was asked with.
+    struct Question { let at: Double; let state: String }
+
     private let now: () -> Double
-    private var askedAt: Double?
+    private let state: () -> String
+    private var question: Question?
     private var asking = false
     private var closed = false
     private var waiting: (() -> Void)?
     private(set) var decision: DecisionResult?
 
-    /// `now`: seconds of the clock `AnswerAge` describes.
-    init(now: @escaping () -> Double) { self.now = now }
+    /// `now`: seconds of the clock `AnswerAge` describes. `state`: everything an answer
+    /// depends on, as one text; an answer counts only while it still reads the same.
+    init(now: @escaping () -> Double, state: @escaping () -> String) {
+        self.now = now
+        self.state = state
+    }
+
+    /// The device or session is no longer as it was at the newest question.
+    var stateChanged: Bool { question.map { $0.state != state() } ?? true }
 
     /// What became of an action: it ran, it waits for the answer on its way, or it waits
     /// and the caller has to ask.
     enum Run { case ran, waits, mustAsk }
 
-    /// A question goes out now; returns its time for `publish`. Something changed or the
-    /// answer is old, so nothing runs on the stored one any more until the newest is here.
-    func ask() -> Double {
+    /// A question goes out now; returns it for `publish`. Something changed or the answer
+    /// is old, so nothing runs on the stored one any more until the newest is here.
+    func ask() -> Question {
         asking = true
-        return now()
+        let new = Question(at: now(), state: state())
+        question = new
+        return new
     }
 
-    /// Store an answer, with the time it was ASKED for, and return what is stored. A
-    /// request timeout does not bound that age: it counts silence, not time, and it stands
+    /// Store the answer to `asked` and return what is stored. `nil`: the state changed on
+    /// the way, so this answers for a device that is no longer there. Nothing is stored,
+    /// the action keeps waiting, and the caller has to ask again.
+    ///
+    /// The age counts from the question. A request timeout does not bound that age: it counts silence, not time, and it stands
     /// still while iOS suspends the app. An answer that comes too late is a refusal.
-    func publish(_ result: DecisionResult, askedAt: Double) -> DecisionResult {
-        let late = AnswerAge.tooOld(answeredAt: askedAt, now: now())
+    func publish(_ result: DecisionResult, to asked: Question) -> DecisionResult? {
+        guard asked.state == state() else { return nil }
+        let late = AnswerAge.tooOld(answeredAt: asked.at, now: now())
         let kept = late ? DecisionServiceProvider.unanswered("it came after its \(Int(AnswerAge.maxSeconds)) seconds") : result
         decision = kept
         asking = false
-        self.askedAt = askedAt
+        question = asked
         return kept
     }
 
-    /// Run `action` on an answer that is still good. An old one, or none, is asked for
-    /// again first, and one on its way is waited for. What comes back, a refusal too, is
+    /// Run `action` on an answer that is still good. An old one, one for another state, or
+    /// none is asked for again first, and one on its way is waited for. What comes back, a refusal too, is
     /// what `action` reads. A second action meanwhile is dropped.
     func run(_ action: @escaping () -> Void) -> Run {
         guard !closed else { return .waits }
         let unanswered = decision?.reasonCodes.contains(DecisionServiceProvider.unansweredReason) ?? true
-        guard asking || unanswered || AnswerAge.tooOld(answeredAt: askedAt, now: now()) else { action(); return .ran }
+        let changed = stateChanged
+        guard asking || changed || unanswered || AnswerAge.tooOld(answeredAt: question?.at, now: now()) else { action(); return .ran }
         let first = waiting == nil
         if first { waiting = action }
-        return first && !asking ? .mustAsk : .waits
+        // A question on its way about another state will not be answered usefully: ask now.
+        return (asking ? changed : first) ? .mustAsk : .waits
     }
 
     /// The worker left the screen: the action that waits is dropped, and nothing runs here

@@ -33,15 +33,11 @@ final class HostAppViewController: UIViewController {
     /// `DecisionService` (on-device engine, or the control plane when configured).
     /// The per-action difference (auto vs assist vs blocked) comes from the action's
     /// risk tier via `AppWorkflows`, not from per-step signals.
-    private var cachedDecision: DecisionResult?
+    private lazy var answers = AnswerGate(now: { [weak self] in self?.monotonicSeconds() ?? 0 })
     /// Monotonic evaluation generation — only the latest may publish its verdict.
     private var evalGeneration = 0
-    /// When `cachedDecision` was ASKED for, in `monotonicSeconds()`.
-    private var answeredAt: Double?
-    /// The one action that waits for the next published verdict (see `withFreshDecision`).
-    private var waitingForAnswer: (() -> Void)?
     private func currentDecision() -> DecisionResult {
-        cachedDecision ?? DecisionResult(
+        answers.decision ?? DecisionResult(
             outcome: .step_up, reasonCodes: ["DECISION_PENDING"],
             explanation: "Evaluating device trust…", source: .onDevice)
     }
@@ -54,13 +50,10 @@ final class HostAppViewController: UIViewController {
     private func isUnanswered(_ d: DecisionResult) -> Bool {
         d.reasonCodes.contains(DecisionServiceProvider.unansweredReason)
     }
-    /// Run `action` on an answer that is still good. An old one, or none, is asked for
-    /// again first; what comes back — a refusal too — is what `action` then reads.
+    /// Run `action` on an answer that is still good; ask again first when it is not
+    /// (`AnswerGate.run`).
     private func withFreshDecision(_ action: @escaping () -> Void) {
-        let old = AnswerAge.tooOld(answeredAt: answeredAt, now: monotonicSeconds())
-        guard old || isUnanswered(currentDecision()) else { return action() }
-        guard waitingForAnswer == nil else { return }   // a second tap does not run it twice
-        waitingForAnswer = action
+        guard answers.run(action) else { return }
         primaryButton.isEnabled = false
         showBanner("Checking this device…", kind: .hold)
         evaluateSessionDecision(isInitial: false, reason: "answer_too_old")
@@ -197,8 +190,8 @@ final class HostAppViewController: UIViewController {
         let gen = evalGeneration
         let askedAt = monotonicSeconds()
         Task { @MainActor in
-            let previous = self.cachedDecision?.outcome
-            let result = await AccessDecision.evaluate(
+            let previous = self.answers.decision?.outcome
+            let answer = await AccessDecision.evaluate(
                 ctx, integration: config.integration,
                 identityRef: backendIdentityRef,
                 deviceRef: backendDeviceRef,
@@ -206,12 +199,11 @@ final class HostAppViewController: UIViewController {
             guard gen == self.evalGeneration else {
                 AuditLogger.shared.log(event: .assistActionEvaluated, metadata: [
                     "scope": "session", "trigger": reason,
-                    "outcome": result.outcome.rawValue,
+                    "outcome": answer.outcome.rawValue,
                     "superseded": "true"])
                 return
             }
-            self.cachedDecision = result
-            self.answeredAt = askedAt
+            let result = self.answers.publish(answer, askedAt: askedAt)
             AuditLogger.shared.log(event: .assistActionEvaluated, metadata: [
                 "scope": "session", "trigger": reason,
                 "outcome": result.outcome.rawValue,
@@ -227,8 +219,8 @@ final class HostAppViewController: UIViewController {
             } else {
                 self.applyReevaluation(previous: previous, result: result)
             }
-            guard let waiting = self.waitingForAnswer else { return }
-            self.waitingForAnswer = nil
+            // No await between `publish` and this: the action reads the answer just checked.
+            guard let waiting = self.answers.takeWaiting() else { return }
             self.showBanner("", kind: .ok)              // "Checking…" is over; the action says the rest
             waiting()
         }
@@ -1038,14 +1030,14 @@ final class HostAppViewController: UIViewController {
         glassVerdict.text = verdict.uppercased()
         glassVerdict.textColor = verdictColor(verdict)
         glassBody.text = body
-        glassWhy.text = "reason · \(why)\nsource · \(decisionSource.rawValue)\ndecision · \(cachedDecision?.decisionId ?? "none")"
+        glassWhy.text = "reason · \(why)\nsource · \(decisionSource.rawValue)\ndecision · \(answers.decision?.decisionId ?? "none")"
     }
 
     /// Which decision service actually produced the session verdict — reported by the
     /// resolved `DecisionResult` (on-device engine, or control plane when a backend is
     /// configured).
     private var decisionSource: DecisionSource {
-        cachedDecision?.source ?? .onDevice
+        answers.decision?.source ?? .onDevice
     }
 
     private func verdictColor(_ v: String) -> UIColor { SG.decisionColor(v) }

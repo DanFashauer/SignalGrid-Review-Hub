@@ -134,6 +134,47 @@ enum AnswerAge {
     }
 }
 
+/// The last answer, its age, and the one action that may wait for the next one. The host
+/// app reads its decision only from here, so no action runs on an answer nobody checked
+/// the age of. Not thread-safe: the main thread owns it.
+final class AnswerGate {
+    private let now: () -> Double
+    private var askedAt: Double?
+    private var waiting: (() -> Void)?
+    private(set) var decision: DecisionResult?
+
+    /// `now`: seconds of the clock `AnswerAge` describes.
+    init(now: @escaping () -> Double) { self.now = now }
+
+    /// Store an answer, with the time it was ASKED for, and return what is stored. A
+    /// request timeout does not bound that age: it counts silence, not time, and it stands
+    /// still while iOS suspends the app. An answer that comes too late is a refusal.
+    func publish(_ result: DecisionResult, askedAt: Double) -> DecisionResult {
+        let late = AnswerAge.tooOld(answeredAt: askedAt, now: now())
+        let kept = late ? DecisionServiceProvider.unanswered("it came after its \(Int(AnswerAge.maxSeconds)) seconds") : result
+        decision = kept
+        self.askedAt = askedAt
+        return kept
+    }
+
+    /// Run `action` on an answer that is still good. An old one, or none, is asked for
+    /// again first: then this returns true once, and the caller asks. What comes back, a
+    /// refusal too, is what `action` reads. A second action meanwhile is dropped.
+    func run(_ action: @escaping () -> Void) -> Bool {
+        let unanswered = decision?.reasonCodes.contains(DecisionServiceProvider.unansweredReason) ?? true
+        guard unanswered || AnswerAge.tooOld(answeredAt: askedAt, now: now()) else { action(); return false }
+        guard waiting == nil else { return false }
+        waiting = action
+        return true
+    }
+
+    /// The action that waited for the answer just published, once.
+    func takeWaiting() -> (() -> Void)? {
+        defer { waiting = nil }
+        return waiting
+    }
+}
+
 /// Resolves the active service: the on-device engine only when NO control plane is
 /// configured. One that is configured without a credential cannot be asked, and that
 /// refuses: a forgotten token must not hand the decision to the device.
@@ -184,11 +225,15 @@ enum DecisionServiceProvider {
                 source: .controlPlane,
                 decisionId: remote.decisionId)
         } catch {
-            return DecisionResult(outcome: .deny,
-                                  reasonCodes: [unansweredReason],
-                                  explanation: "The configured decision service gave no usable answer (\(why(error))); nothing is released without one.",
-                                  source: .onDevice)
+            return unanswered(why(error))
         }
+    }
+
+    /// The refusal that stands for "no usable answer".
+    static func unanswered(_ why: String) -> DecisionResult {
+        DecisionResult(outcome: .deny, reasonCodes: [unansweredReason],
+                       explanation: "The configured decision service gave no usable answer (\(why)); nothing is released without one.",
+                       source: .onDevice)
     }
 
     /// What failed, for the operator's log. Never the raw URL error: it can carry the

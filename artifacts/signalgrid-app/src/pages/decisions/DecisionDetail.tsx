@@ -25,7 +25,7 @@ export function DecisionDetail() {
   if (decisionQ.isLoading || !decisionQ.data) {
     return (
       <div className="p-8 text-center text-muted-foreground font-mono text-sm">
-        {decisionQ.error ? String(decisionQ.error instanceof Error ? decisionQ.error.message : decisionQ.error) : "Loading..."}
+        {decisionQ.error ? String(decisionQ.error instanceof Error ? decisionQ.error.message : decisionQ.error) : decisionQ.isPaused ? "Decision not read. This browser may be offline." : "Loading..."}
       </div>
     );
   }

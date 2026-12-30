@@ -172,7 +172,7 @@ export default function Integrations() {
                 </div>
                 <div className="flex justify-between items-start gap-4">
                   <span className="text-xs text-muted-foreground">Last Sync</span>
-                  <span className="text-sm font-mono">{formatTimeAgo(detailData.lastSync)}</span>
+                  <span className="text-sm font-mono">{detailData.lastSync === null ? "never" : formatTimeAgo(detailData.lastSync)}</span>
                 </div>
               </div>
             </div>

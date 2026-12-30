@@ -1,11 +1,6 @@
 {
-<<<<<<< HEAD
-  "manifestVersion": 110,
-  "fingerprint": "5a67b21d92f7a6b8ab01b5457ea21dd96719d1fb3ab80187b07419494868ed15",
-=======
-  "manifestVersion": 112,
-  "fingerprint": "501a7427c3329ada05d72e3229c3269d6992bb3f57f24eea9746ab5ec4490ecd",
->>>>>>> 172a0b7a2d43f1242532ab919b56d8f4faca1d28
+  "manifestVersion": 111,
+  "fingerprint": "f10185beee1c3e65ad156d5c715f3df13cbb8a5dcf7168d5727cd0d1b5bd4845",
   "body": {
     "schema": "signalgrid-live-sync-manifest/v1",
     "contract": {

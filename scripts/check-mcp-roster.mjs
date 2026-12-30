@@ -814,7 +814,7 @@ export function context7YamlKeyScan(lines) {
     }
     // a double-quoted key may spell the name through YAML escapes (`"@upstash/context\u0037-mcp"`): read it decoded
     const dl = /"/.test(l) ? l.replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))/g, (e, x, u, U) => codePoint(parseInt(x ?? u ?? U, 16), e)) : l;
-    for (const m of /context7/i.test(dl) ? dl.matchAll(KEY) : []) {
+    for (const m of (/context7/i.test(dl) ? dl.matchAll(KEY) : [])) {
       if (!CONTEXT7_KEY_RE.test(m[2].replace(/\\\//g, "/"))) continue;
       const after = dl.slice(m.index + m[0].length).trim();
       // a lockfile package key carries its version in the key (`'@upstash/context7-mcp@4.1.1':` then `resolution: …`,

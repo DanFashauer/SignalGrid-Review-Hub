@@ -151,4 +151,4 @@ function main(argv) {
   return 64;
 }
 
-if (isMainModule(import.meta.url)) process.exit(main(process.argv.slice(2)));
+if (isMainModule(process.argv[1], import.meta.url)) process.exit(main(process.argv.slice(2)));

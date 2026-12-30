@@ -51,10 +51,18 @@ names the erased subject and the proof catches it).
   remedy instead of reporting a run that removed nothing. This is an
   **admin-credential job**, and the job's schedule, invocation and operator runbook
   are still undesigned. That remains an open backlog row.
-- **The SQL is not exercised against a live database.** There is no database in CI.
-  The proof drives the same `LifecycleStore` interface through an in-memory
-  implementation and the **real** audit ledger, so every chain assertion is genuine
-  and every SQL statement is unexercised. Stated here rather than implied.
+- **Corrected 2026-12-30: the SQL now runs in CI, on sample data only.** As written on
+  2026-09-18, this entry said that every SQL statement was unexercised. Since
+  2026-12-22, part 9 of `scripts/src/decision-store-pg-proof.ts` runs the retention,
+  erasure and export SQL of `PostgresLifecycleStore`, beside the real audit ledger, in
+  CI against a throwaway Postgres with sample data. `pnpm run proof:data-lifecycle`
+  still uses the in-memory implementation. The entry above stands: no service offers
+  deletion and nothing runs it for a customer. No real customer data was ever in it.
+- **The same proof prints 6 KNOWN GAP lines: defects today, not passes.** The two
+  deletes and the audit append are separate commits. When a statement fails part-way,
+  records can be gone without an audit record, and running the job again records zero
+  deletions, which hides the loss (ticket #1481). The proof reproduces this for
+  retention and for erasure, three lines each.
 - **Sessions, the audit ledger itself, and the in-memory core are untouched.** The
   per-store inventory below still describes them correctly.
 - **DR-003's intended default is unchanged** and the window constants in

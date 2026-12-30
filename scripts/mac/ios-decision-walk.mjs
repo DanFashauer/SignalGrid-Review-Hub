@@ -397,7 +397,10 @@ async function selfCheck() {
       return { failed, said };
     } finally { await relay.close(); server.stop(); fs.rmSync(dir, { recursive: true }); }
   };
-  const [honest, ...caught] = await Promise.all([null, ...lies].map(one));
+  // One after the other: side by side, the machine's own load is slower than the pretend app's 200 ms, and an honest app fails.
+  const honest = await one(null);
+  const caught = [];
+  for (const lie of lies) caught.push(await one(lie));
   let bad = 0;
   const report = (ok, what) => { console.log(`${ok ? "PASS" : "FAIL"}  self-check: ${what}`); if (!ok) bad += 1; };
   report(honest.failed === 0, `an honest app passes all ${honest.said.length} checks`);

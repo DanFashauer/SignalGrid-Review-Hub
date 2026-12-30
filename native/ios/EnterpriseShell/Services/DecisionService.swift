@@ -137,6 +137,20 @@ enum AnswerAge {
     }
 }
 
+/// The device and the session as ONE read saw them. What is asked and what the answer is
+/// later compared with both come from the same value: with two reads, a session that ends
+/// between them is asked about as good and noted as ended, and the answer then passes.
+struct LiveState {
+    let screenCaptured: Bool
+    let stale: Bool
+    let lockedOut: Bool
+    let sessionId: String?
+    let userId: String?
+
+    /// Everything an answer depends on and that can change while the screen is open.
+    var text: String { "\(screenCaptured)|\(stale)|\(lockedOut)|\(sessionId ?? "none")" }
+}
+
 /// The last answer, its age, and the one action that may wait for the next one. The host
 /// app reads its decision only from here, so no action runs on an answer nobody checked
 /// the age of. Not thread-safe: the main thread owns it.
@@ -167,10 +181,11 @@ final class AnswerGate {
     enum Run { case ran, waits, mustAsk }
 
     /// A question goes out now; returns it for `publish`. Something changed or the answer
-    /// is old, so nothing runs on the stored one any more until the newest is here.
-    func ask() -> Question {
+    /// is old, so nothing runs on the stored one any more until the newest is here. `asked` is
+    /// the state the question was built from; the gate does not read it again.
+    func ask(about asked: String) -> Question {
         asking = true
-        let new = Question(at: now(), state: state())
+        let new = Question(at: now(), state: asked)
         question = new
         return new
     }

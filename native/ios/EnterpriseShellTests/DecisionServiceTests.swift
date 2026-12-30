@@ -224,7 +224,7 @@ final class DecisionServiceTests: XCTestCase {
         let action = { seen.append(gate.decision?.outcome) }
 
         XCTAssertEqual(gate.run(action), .mustAsk, "no answer yet: ask")
-        let question = gate.ask()
+        let question = gate.ask(about: "")
         now = 161
         let kept = gate.publish(allowed("dec_1"), to: question)
         gate.takeWaiting()?()
@@ -244,14 +244,14 @@ final class DecisionServiceTests: XCTestCase {
         var seen: [String?] = []
         let action = { seen.append(gate.decision?.decisionId) }
 
-        _ = gate.publish(allowed("dec_1"), to: gate.ask())
+        _ = gate.publish(allowed("dec_1"), to: gate.ask(about: ""))
         now = 160
         XCTAssertEqual(gate.run(action), .ran, "still good: runs at once")
         now = 161
         XCTAssertEqual(gate.run(action), .mustAsk, "too old: ask")
         XCTAssertEqual(gate.run(action), .waits, "a second tap while it waits is dropped")
         XCTAssertEqual(seen, ["dec_1"])
-        _ = gate.publish(allowed("dec_2"), to: gate.ask())
+        _ = gate.publish(allowed("dec_2"), to: gate.ask(about: ""))
         gate.takeWaiting()?()
         XCTAssertNil(gate.takeWaiting(), "it runs once")
         XCTAssertEqual(seen, ["dec_1", "dec_2"])
@@ -261,7 +261,7 @@ final class DecisionServiceTests: XCTestCase {
     func testTheAgeCountsFromTheQuestion() {
         var now = 100.0
         let gate = AnswerGate(now: { now }, state: { "" })
-        let question = gate.ask()
+        let question = gate.ask(about: "")
         now = 140
         XCTAssertEqual(gate.publish(allowed("dec_1"), to: question)?.outcome, .allow)
         now = 161
@@ -271,7 +271,7 @@ final class DecisionServiceTests: XCTestCase {
     // "Nobody answered" is not kept for 60 seconds: the next tap asks again at once.
     func testARefusalForNoAnswerIsAskedAgainAtOnce() {
         let gate = AnswerGate(now: { 100 }, state: { "" })
-        _ = gate.publish(DecisionServiceProvider.unanswered("no answer"), to: gate.ask())
+        _ = gate.publish(DecisionServiceProvider.unanswered("no answer"), to: gate.ask(about: ""))
         XCTAssertEqual(gate.run {}, .mustAsk)
     }
 
@@ -283,9 +283,9 @@ final class DecisionServiceTests: XCTestCase {
         var seen: [AppWorkflows.DecisionOutcome?] = []
         let action = { seen.append(gate.decision?.outcome) }
 
-        _ = gate.publish(allowed("dec_1"), to: gate.ask())
+        _ = gate.publish(allowed("dec_1"), to: gate.ask(about: ""))
         now = 110
-        let question = gate.ask()
+        let question = gate.ask(about: "")
         now = 119
         XCTAssertEqual(gate.run(action), .waits, "the question is out already: nobody asks twice")
         XCTAssertEqual(gate.run(action), .waits, "a second tap is dropped")
@@ -303,10 +303,10 @@ final class DecisionServiceTests: XCTestCase {
         var now = 100.0
         let gate = AnswerGate(now: { now }, state: { "" })
         var ran = 0
-        _ = gate.publish(allowed("dec_1"), to: gate.ask())
+        _ = gate.publish(allowed("dec_1"), to: gate.ask(about: ""))
         now = 200
         XCTAssertEqual(gate.run { ran += 1 }, .mustAsk)
-        let question = gate.ask()
+        let question = gate.ask(about: "")
 
         gate.close()
         _ = gate.publish(allowed("dec_2"), to: question)
@@ -324,10 +324,10 @@ final class DecisionServiceTests: XCTestCase {
         var seen: [String?] = []
         let action = { seen.append(gate.decision?.decisionId) }
         XCTAssertTrue(gate.stateChanged, "never asked")
-        _ = gate.publish(allowed("dec_1"), to: gate.ask())
+        _ = gate.publish(allowed("dec_1"), to: gate.ask(about: state))
         now = 161
         XCTAssertEqual(gate.run(action), .mustAsk)
-        let before = gate.ask()
+        let before = gate.ask(about: state)
         state = "expired"
 
         XCTAssertNil(gate.publish(allowed("dec_2"), to: before), "ask again")
@@ -335,7 +335,7 @@ final class DecisionServiceTests: XCTestCase {
         XCTAssertEqual(gate.run {}, .mustAsk, "a tap meanwhile asks at once, and is dropped")
         XCTAssertEqual(seen, [])
 
-        let after = gate.ask()
+        let after = gate.ask(about: state)
         XCTAssertFalse(gate.stateChanged)
         XCTAssertEqual(gate.run {}, .waits)
         XCTAssertNotNil(gate.publish(allowed("dec_3"), to: after))
@@ -343,12 +343,40 @@ final class DecisionServiceTests: XCTestCase {
         XCTAssertEqual(seen, ["dec_3"], "the first action, once, on the answer for the new state")
     }
 
+    // The question is built, and the session runs out before it goes out: the answer is about the
+    // session as it was, so it must not count for the state the gate would read now.
+    func testAChangeBetweenTheReadAndTheQuestionReleasesNothing() {
+        var expired = false
+        func live() -> LiveState {
+            LiveState(screenCaptured: false, stale: expired, lockedOut: false, sessionId: "sess_1", userId: "u")
+        }
+        let gate = AnswerGate(now: { 100 }, state: { live().text })
+        var ran = 0
+        let read = live()
+        expired = true
+        let question = gate.ask(about: read.text)
+        XCTAssertTrue(gate.stateChanged, "the next poll asks again")
+        XCTAssertEqual(gate.run { ran += 1 }, .mustAsk)
+        XCTAssertNil(gate.publish(allowed("dec_1"), to: question), "ask again")
+        XCTAssertNil(gate.decision)
+        XCTAssertEqual(ran, 0)
+
+        // Every field that an answer depends on is in the comparison, and the name is not.
+        let base = LiveState(screenCaptured: false, stale: false, lockedOut: false, sessionId: "s", userId: "u")
+        let others = [LiveState(screenCaptured: true, stale: false, lockedOut: false, sessionId: "s", userId: "u"),
+                      LiveState(screenCaptured: false, stale: true, lockedOut: false, sessionId: "s", userId: "u"),
+                      LiveState(screenCaptured: false, stale: false, lockedOut: true, sessionId: "s", userId: "u"),
+                      LiveState(screenCaptured: false, stale: false, lockedOut: false, sessionId: "t", userId: "u"),
+                      LiveState(screenCaptured: false, stale: false, lockedOut: false, sessionId: nil, userId: nil)]
+        XCTAssertEqual(Set(([base] + others).map(\.text)).count, 6)
+    }
+
     // A good answer, and then the state changes: a tap does not wait for the poll to see it.
     func testATapAfterAChangeAsksFirst() {
         var state = "fresh"
         let gate = AnswerGate(now: { 100 }, state: { state })
         var ran = 0
-        _ = gate.publish(allowed("dec_1"), to: gate.ask())
+        _ = gate.publish(allowed("dec_1"), to: gate.ask(about: state))
         XCTAssertEqual(gate.run { ran += 1 }, .ran)
         state = "locked out"
         XCTAssertEqual(gate.run { ran += 1 }, .mustAsk)

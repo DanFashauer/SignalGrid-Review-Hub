@@ -34,7 +34,7 @@ final class HostAppViewController: UIViewController {
     /// The per-action difference (auto vs assist vs blocked) comes from the action's
     /// risk tier via `AppWorkflows`, not from per-step signals.
     private lazy var answers = AnswerGate(now: { [weak self] in self?.monotonicSeconds() ?? 0 },
-                                          state: { [weak self] in self?.liveState() ?? "gone" })
+                                          state: { [weak self] in self?.liveState().text ?? "gone" })
     /// Monotonic evaluation generation — only the latest may publish its verdict.
     private var evalGeneration = 0
     /// The first answer that counts has opened the screen. Not "the first question": a posture
@@ -158,7 +158,10 @@ final class HostAppViewController: UIViewController {
     /// re-evaluation (posture changed mid-session) it reflects the new verdict.
     /// Runs the async decision off the tap path so the synchronous flow is unchanged.
     private func evaluateSessionDecision(reason: String = "session_open") {
-        let ctx = buildEnvironmentContext()
+        let live = liveState()   // read once: the question and its stamp are about the same moment
+        let ctx = buildEnvironmentContext(live)
+        let identityRef = backendIdentityRef(live)
+        let deviceRef = backendDeviceRef
         // Tri-state (review finding): a REFUSED backend is a tenant authority that
         // exists and cannot be reached — it must never resolve to the on-device
         // engine as if no backend were configured. Its service throws, so the shell
@@ -187,13 +190,13 @@ final class HostAppViewController: UIViewController {
         // generation may publish; superseded results are discarded (audited).
         evalGeneration += 1
         let gen = evalGeneration
-        let question = answers.ask()   // notes the live state too, in the same turn as `ctx`
+        let question = answers.ask(about: live.text)
         Task { @MainActor in
             let previous = self.answers.decision?.outcome
             let answer = await AccessDecision.evaluate(
                 ctx, integration: config.integration,
-                identityRef: backendIdentityRef,
-                deviceRef: backendDeviceRef,
+                identityRef: identityRef,
+                deviceRef: deviceRef,
                 via: service)
             guard gen == self.evalGeneration else {
                 AuditLogger.shared.log(event: .assistActionEvaluated, metadata: [
@@ -237,20 +240,15 @@ final class HostAppViewController: UIViewController {
 
     // MARK: - Live posture change detection
 
-    /// Live posture inputs, from what iOS genuinely exposes (+ simulator stand-ins).
-    private func livePosture() -> (screenCaptured: Bool, stale: Bool, lockedOut: Bool) {
-        let screenCaptured = UIScreen.main.isCaptured || simulatedScreenCapture
-        let stale = (SessionStateManager.shared.currentSession?.isExpired ?? true) || simulatedStale
-        let lockedOut = ((SecurityManager.shared.getSecurityStatus()["isLockedOut"] as? Bool) ?? false) || simulatedLockout
-        return (screenCaptured, stale, lockedOut)
-    }
-
-    /// All that an answer depends on and that can change while this screen is open: the
-    /// posture, and whose session it is.
-    private func liveState() -> String {
-        let p = livePosture()
-        let session = SessionStateManager.shared.currentSession?.sessionId ?? "none"
-        return "\(p.screenCaptured)|\(p.stale)|\(p.lockedOut)|\(session)"
+    /// Live inputs, from what iOS genuinely exposes (+ simulator stand-ins): the posture, and
+    /// whose session it is. The session is read once, so all of its fields are about the same one.
+    private func liveState() -> LiveState {
+        let session = SessionStateManager.shared.currentSession
+        let lockedOut = (SecurityManager.shared.getSecurityStatus()["isLockedOut"] as? Bool) ?? false
+        return LiveState(screenCaptured: UIScreen.main.isCaptured || simulatedScreenCapture,
+                         stale: (session?.isExpired ?? true) || simulatedStale,
+                         lockedOut: lockedOut || simulatedLockout,
+                         sessionId: session?.sessionId, userId: session?.userId)
     }
 
     /// The single, deduped entry point: re-evaluate the gate ONLY when a posture
@@ -333,9 +331,7 @@ final class HostAppViewController: UIViewController {
 
     /// Build the live context from the posture iOS genuinely exposes, the deployment
     /// zone, and (simulator-only) demo injection for conditions iOS can't sense.
-    private func buildEnvironmentContext() -> SignalContext.EnvironmentContext {
-        let authenticated = SessionStateManager.shared.currentSession != nil
-        let posture = livePosture()
+    private func buildEnvironmentContext(_ live: LiveState) -> SignalContext.EnvironmentContext {
 
         // Fail-closed on location: with NO trusted location source wired on a real
         // device, the detected zone is UNKNOWN (nil), so LocationGate denies rather
@@ -362,12 +358,12 @@ final class HostAppViewController: UIViewController {
         #endif
 
         return SignalContext.EnvironmentContext(
-            authenticated: authenticated,
+            authenticated: live.sessionId != nil,
             expectedZone: expectedZone,
             detectedZone: detectedZone,
-            screenCaptured: posture.screenCaptured,
-            sessionStale: posture.stale,
-            lockedOut: posture.lockedOut,
+            screenCaptured: live.screenCaptured,
+            sessionStale: live.stale,
+            lockedOut: live.lockedOut,
             injected: injected,
             postureObserved: postureObserved)
     }
@@ -386,11 +382,11 @@ final class HostAppViewController: UIViewController {
 
     /// Refs sent to the control plane. Real refs come from the session/device; a demo
     /// may override with tenant-seeded refs so a real control-plane verdict is returned.
-    private var backendIdentityRef: String {
+    private func backendIdentityRef(_ live: LiveState) -> String {
         #if targetEnvironment(simulator)
         if let id = DemoMode.backendIdentity, !id.isEmpty { return id }
         #endif
-        return SessionStateManager.shared.currentSession?.userId ?? "operator"
+        return live.userId ?? "operator"
     }
     private var backendDeviceRef: String {
         #if targetEnvironment(simulator)

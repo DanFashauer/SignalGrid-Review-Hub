@@ -33,7 +33,8 @@ final class HostAppViewController: UIViewController {
     /// `DecisionService` (on-device engine, or the control plane when configured).
     /// The per-action difference (auto vs assist vs blocked) comes from the action's
     /// risk tier via `AppWorkflows`, not from per-step signals.
-    private lazy var answers = AnswerGate(now: { [weak self] in self?.monotonicSeconds() ?? 0 })
+    private lazy var answers = AnswerGate(now: { [weak self] in self?.monotonicSeconds() ?? 0 },
+                                          state: { [weak self] in self?.liveState() ?? "gone" })
     /// Monotonic evaluation generation — only the latest may publish its verdict.
     private var evalGeneration = 0
     /// The first answer that counts has opened the screen. Not "the first question": a posture
@@ -54,14 +55,13 @@ final class HostAppViewController: UIViewController {
         d.reasonCodes.contains(DecisionServiceProvider.unansweredReason)
     }
     /// Run `action` on an answer that is still good; ask again first when it is not
-    /// (`AnswerGate.run`). The posture is looked at here too: the poll may be 2 s behind.
+    /// (`AnswerGate.run`). The gate looks at the live state too: the poll may be 2 s behind.
     private func withFreshDecision(_ action: @escaping () -> Void) {
-        checkPostureChange(reason: "before_action")
         let run = answers.run(action)
         guard run != .ran else { return }
         primaryButton.isEnabled = false
         showBanner("Checking this device…", kind: .hold)
-        if run == .mustAsk { evaluateSessionDecision(reason: "answer_too_old") }
+        if run == .mustAsk { evaluateSessionDecision(reason: "before_action") }
     }
     /// Simulator-only stand-ins for posture that can't be toggled from simctl
     /// (`UIScreen.isCaptured`, token expiry, security lockout), so the live
@@ -69,9 +69,6 @@ final class HostAppViewController: UIViewController {
     private var simulatedScreenCapture = false
     private var simulatedStale = false
     private var simulatedLockout = false
-    /// Fingerprint of the posture inputs used for the last evaluation, so the poll /
-    /// notifications only re-evaluate when something actually changed.
-    private var postureFingerprint = ""
     private var posturePollTimer: Timer?
 
     struct HostAppConfig {
@@ -161,9 +158,6 @@ final class HostAppViewController: UIViewController {
     /// re-evaluation (posture changed mid-session) it reflects the new verdict.
     /// Runs the async decision off the tap path so the synchronous flow is unchanged.
     private func evaluateSessionDecision(reason: String = "session_open") {
-        // The posture this question is asked with. Taken here and not when the answer comes:
-        // a change in between has to be seen as one.
-        postureFingerprint = postureFingerprintNow()
         let ctx = buildEnvironmentContext()
         // Tri-state (review finding): a REFUSED backend is a tenant authority that
         // exists and cannot be reached — it must never resolve to the on-device
@@ -193,7 +187,7 @@ final class HostAppViewController: UIViewController {
         // generation may publish; superseded results are discarded (audited).
         evalGeneration += 1
         let gen = evalGeneration
-        let askedAt = answers.ask()
+        let question = answers.ask()   // notes the live state too, in the same turn as `ctx`
         Task { @MainActor in
             let previous = self.answers.decision?.outcome
             let answer = await AccessDecision.evaluate(
@@ -208,7 +202,16 @@ final class HostAppViewController: UIViewController {
                     "superseded": "true"])
                 return
             }
-            let result = self.answers.publish(answer, askedAt: askedAt)
+            // The state changed while the answer was on its way, and no poll has seen it yet.
+            // The answer releases nothing, and a waiting action waits for the next one.
+            guard let result = self.answers.publish(answer, to: question) else {
+                AuditLogger.shared.log(event: .assistActionEvaluated, metadata: [
+                    "scope": "session", "trigger": reason,
+                    "outcome": answer.outcome.rawValue,
+                    "superseded": "true"])
+                self.evaluateSessionDecision(reason: "changed_while_asking")
+                return
+            }
             AuditLogger.shared.log(event: .assistActionEvaluated, metadata: [
                 "scope": "session", "trigger": reason,
                 "outcome": result.outcome.rawValue,
@@ -242,17 +245,19 @@ final class HostAppViewController: UIViewController {
         return (screenCaptured, stale, lockedOut)
     }
 
-    private func postureFingerprintNow() -> String {
+    /// All that an answer depends on and that can change while this screen is open: the
+    /// posture, and whose session it is.
+    private func liveState() -> String {
         let p = livePosture()
-        return "\(p.screenCaptured)|\(p.stale)|\(p.lockedOut)"
+        let session = SessionStateManager.shared.currentSession?.sessionId ?? "none"
+        return "\(p.screenCaptured)|\(p.stale)|\(p.lockedOut)|\(session)"
     }
 
     /// The single, deduped entry point: re-evaluate the gate ONLY when a posture
     /// input actually changed since the last evaluation. Fed by the screen-capture
     /// event, the session-state notification, and the time-based poll.
     private func checkPostureChange(reason: String) {
-        let fp = postureFingerprintNow()
-        guard fp != postureFingerprint else { return }
+        guard answers.stateChanged else { return }
         evaluateSessionDecision(reason: reason)
     }
 
@@ -263,7 +268,7 @@ final class HostAppViewController: UIViewController {
     @objc private func sessionStateDidChange() { checkPostureChange(reason: "session_state_changed") }
 
     /// Freshness (token expiry) and lockout are time-based with no event, so poll for
-    /// them; the fingerprint gate makes this a no-op until something actually changes.
+    /// them; `stateChanged` makes this a no-op until something actually changes.
     private func startPosturePoll() {
         posturePollTimer?.invalidate()
         posturePollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in

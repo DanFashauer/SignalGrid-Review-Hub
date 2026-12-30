@@ -4,8 +4,8 @@ name: CodeQL
 # repository's Security tab, never in a log.
 #
 #   JavaScript/TypeScript, Python, GitHub Actions, Rust, Kotlin   every change, mainline, weekly
-#   Swift   needs a Mac, and GitHub has few: every change that reaches the Apple code,
-#           mainline after such a change, and weekly
+#   Swift   needs a Mac, and GitHub has few: whenever mainline has no result yet for
+#           exactly this Apple code, and weekly
 #
 # GitHub's own "default setup" must stay off while this file is in use. It refuses
 # the results of this workflow, cannot build the Android code, and asks for a Mac on
@@ -37,8 +37,7 @@ permissions:
 
 concurrency:
   # A new push to a pull request replaces its older run. A run of mainline is never
-  # cancelled: the next landing may hold no Apple code, and then nothing would scan the
-  # Swift change of the one before it.
+  # cancelled: its Swift result serves every later change with the same Apple code.
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'change' || github.run_id }}
   cancel-in-progress: true
 
@@ -130,22 +129,24 @@ jobs:
     timeout-minutes: 5
     outputs:
       swift: ${{ steps.scope.outputs.swift }}
+      result: ${{ steps.scope.outputs.result }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 2
       - name: Self-test
         run: node scripts/codeql-lanes.mjs --self-test
-      - name: Does this change reach the Apple code?
+      - name: Has mainline a Swift result for exactly this Apple code?
         id: scope
-        run: node scripts/codeql-lanes.mjs --scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAINLINE: ${{ github.event.repository.default_branch }}
+        run: node scripts/codeql-lanes.mjs --scope swift .github/workflows/codeql.yml:swift
 
   swift:
     name: Analyze (swift)
     needs: scope
-    # Only a proven "no" from the scope job saves the Mac; a scope job that failed starts it.
-    # A push without Apple code needs nothing: mainline keeps its last Swift result.
+    # Only a result that the scope job found saves the Mac; a scope job that failed starts it.
+    # A push with such a result needs nothing: mainline has it already.
     if: ${{ !cancelled() && !(github.event_name == 'push' && needs.scope.outputs.swift == 'false') }}
     runs-on: ${{ needs.scope.outputs.swift == 'false' && 'ubuntu-latest' || 'macos-latest' }}
     env:
@@ -157,16 +158,16 @@ jobs:
 
       # GitHub compares a pull request with mainline per job and category. When one of
       # them is missing, its "CodeQL" check stays neutral and no longer fails for a new
-      # finding in ANY language. A change without Apple code has the Swift result of
-      # mainline, so this job hands that result in. It has to be this same job: its name
-      # is part of what GitHub compares.
+      # finding in ANY language. Here mainline has a result for the same Apple code, so
+      # this job hands that one in. It has to be this same job: its name is part of what
+      # GitHub compares.
       - name: Take the Swift result of mainline
         if: ${{ env.SCAN == 'false' }}
         id: carry
         env:
           GH_TOKEN: ${{ github.token }}
-          MAINLINE: ${{ github.event.repository.default_branch }}
-        run: node scripts/codeql-lanes.mjs --carry swift .github/workflows/codeql.yml:swift "$RUNNER_TEMP/carried.sarif"
+          RESULT: ${{ needs.scope.outputs.result }}
+        run: node scripts/codeql-lanes.mjs --carry "$RESULT" "$RUNNER_TEMP/carried.sarif"
 
       # When this fails, the "CodeQL" check says "1 configuration not found" by itself.
       - name: Hand it in for this change

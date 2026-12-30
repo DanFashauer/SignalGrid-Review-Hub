@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 // Three questions that .github/workflows/codeql.yml asks about its own work.
 //
-//   --scope                         does this change reach the Apple code? Writes swift=true|false.
-//   --carry <language> <key> <out>  the last result of mainline for this language. Writes carried=true|false.
+//   --scope <language> <key>        has mainline a result for exactly this Apple code? Writes swift=true|false and result=<id>.
+//   --carry <id> <out>              fetches that result. Writes carried=true|false.
 //   --read <language> <folder>      did the scan really read our files of this language?
 //   --self-test
 //
-// WHY --scope. A Swift scan needs a Mac, and GitHub has few. Only an answer that is
-// proven leaves it out: a merge commit whose files all lie elsewhere. A commit that is
-// not a two-parent merge, an empty list or a git error starts it.
+// WHY --scope. A Swift scan needs a Mac, and GitHub has few. It is left out only when a
+// scan of mainline has already read the same Apple files, byte for byte. "This change
+// touches no Apple file" is not enough: the last landing may still be waiting for its scan,
+// or the scan failed, and then mainline's newest result is about other code. No answer
+// from GitHub or git starts the scan.
 //
 // WHY --carry. GitHub compares a pull request with mainline language by language. If one
 // is missing, its "CodeQL" check stays neutral, and then it does not fail for a new
-// finding in any language. A change without Apple code has mainline's Swift result.
+// finding in any language. So the result that --scope found is handed in for this change.
 //
 // WHY --read. A scan that read nothing also ends green. CodeQL lists each file that it
 // read in its result. This compares that list with the files that git tracks, names the
@@ -33,44 +35,41 @@ const APPLE = [
   "scripts/codeql-lanes.mjs",
 ];
 
-/** The files that a pull request or a landing changes, or null when that cannot be proven. */
-export function changedFiles(git) {
-  try {
-    // actions/checkout gives a pull request its merge commit, and a landing is one: parent 1 is the base.
-    const parents = git(["rev-list", "--parents", "-n", "1", "HEAD"]).trim().split(/\s+/);
-    if (parents.length !== 3) return null;
-    // --no-renames: a file moved out of a folder counts for the folder it left, too.
-    return git(["diff", "--name-only", "--no-renames", "-z", parents[1], "HEAD"]).split("\0").filter(Boolean);
-  } catch {
-    return null;
-  }
-}
-
-export function swiftInScope(files) {
-  if (!Array.isArray(files) || files.length === 0) return true;
-  return files.some((f) => APPLE.some((root) => f.startsWith(root)));
-}
-
-/** The newest result in `list` that this workflow job made for this language, or null. */
-export function newestResult(list, language, key) {
+/** The results in `list` that this workflow job made for this language, newest first. */
+export function ourResults(list, language, key) {
   const ours = list.filter((a) => a.tool?.name === "CodeQL" && a.category === `/language:${language}` && a.analysis_key === key && !a.error);
-  return ours.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0] ?? null;
+  return ours.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 }
 
-/** Mainline's last result as text, or null. `ask(path, accept)` gives the body of a GitHub answer. */
-export async function carried(ask, repo, branch, language, key) {
+// Not only the newest: when two landings are scanned at once, the older one can end last.
+const TRIES = 5;
+
+/** The id of a result of mainline whose Apple files are the ones checked out, or null.
+ *  `ask(path)` gives the body of a GitHub answer, `same(commit)` compares the files. */
+export async function resultFor(ask, same, repo, branch, language, key) {
+  let tried = 0;
   // About five results per landing, so 20 pages reach back several weeks; the weekly scan is nearer.
   for (let page = 1; page <= 20; page++) {
     const list = JSON.parse(await ask(`/repos/${repo}/code-scanning/analyses?ref=${encodeURIComponent(`refs/heads/${branch}`)}&tool_name=CodeQL&per_page=100&page=${page}`));
     if (!Array.isArray(list)) return null;
-    const hit = newestResult(list, language, key);
-    if (hit) {
-      const text = await ask(`/repos/${repo}/code-scanning/analyses/${hit.id}`, "application/sarif+json");
-      return Array.isArray(JSON.parse(text).runs) ? text : null;
+    for (const result of ourResults(list, language, key)) {
+      if (Number.isSafeInteger(result.id) && same(result.commit_sha)) return result.id;
+      if (++tried === TRIES) return null;
     }
     if (list.length < 100) return null;
   }
   return null;
+}
+
+/** Are the Apple files of this commit the ones checked out? Only a proven yes is true. */
+export function sameApple(git, commit) {
+  if (!/^[0-9a-f]{40}$/.test(commit ?? "")) return false;
+  try {
+    git(["fetch", "--quiet", "--depth=1", "origin", commit]);
+    return git(["diff", "--name-only", "--no-renames", commit, "HEAD", "--", ...APPLE]).trim() === "";
+  } catch {
+    return false;
+  }
 }
 
 /** Through `gh`, which every GitHub runner has; it takes GH_TOKEN from the environment. */
@@ -132,30 +131,30 @@ async function selfTest() {
   });
   const result = (...notes) => ({ runs: [{ invocations: [{ toolExecutionNotifications: notes }] }] });
   const ten = Array.from({ length: 10 }, (_, i) => `a/${i}.py`);
-  const merge = (list) => (args) => (args[0] === "rev-list" ? "c a b\n" : list.join("\0") + "\0");
   const KEY = "w.yml:swift";
   const made = (id, day, more = {}) => ({ id, created_at: `2026-12-${day}T00:00:00Z`, tool: { name: "CodeQL" }, category: "/language:swift", analysis_key: KEY, error: "", ...more });
-  const github = (pages, sarif = '{"runs":[]}') => async (path, accept) =>
-    (accept ? sarif.replace("ID", path.split("/").pop()) : JSON.stringify(pages[Number(/&page=(\d+)/.exec(path)[1]) - 1] ?? []));
-  const take = (pages, sarif) => carried(github(pages, sarif), "o/r", "main", "swift", KEY);
+  const github = (pages) => async (path) => JSON.stringify(pages[Number(/&page=(\d+)/.exec(path)[1]) - 1] ?? []);
+  const find = (pages, same = () => true) => resultFor(github(pages), same, "o/r", "main", "swift", KEY);
+  const SHA = "a".repeat(40);
+  const repo = (changed) => (args) => (args[0] === "fetch" ? "" : args[0] === "diff" && args.includes(SHA) && args.includes("HEAD") && args.includes("native/ios/") ? changed : "?");
+  const six = Array.from({ length: 6 }, (_, i) => made(i, `0${i + 1}`, { commit_sha: `c${i}` }));
   const full = Array.from({ length: 100 }, (_, i) => made(i, "01", { category: "/language:rust" }));
   const cases = [
-    ["the newest result is taken", newestResult([made(1, "01"), made(3, "03"), made(2, "02")], "swift", KEY).id === 3],
-    ["another language, job or tool, or a failed one, is not taken", newestResult([made(1, "01", { category: "/language:rust" }),
-      made(2, "02", { analysis_key: "dynamic/x:y" }), made(3, "03", { tool: { name: "other" } }), made(4, "04", { error: "bad" })], "swift", KEY) === null],
-    ["mainline's result is handed on as it is", (await take([[made(7, "01")]], '{"runs":["ID"]}')) === '{"runs":["7"]}'],
-    ["an older page is read too", (await take([full, [made(8, "01")]], '{"runs":["ID"]}')) === '{"runs":["8"]}'],
-    ["no result yet carries nothing", (await take([[]])) === null],
-    ["an answer without runs carries nothing", (await take([[made(7, "01")]], "{}")) === null],
-    ["a merge commit is read", changedFiles(merge(["docs/a.md"]))?.join() === "docs/a.md"],
-    ["a plain commit is not proven", changedFiles((a) => (a[0] === "rev-list" ? "c a\n" : "docs/a.md\0")) === null],
-    ["no answer from git is not proven", changedFiles(() => { throw new Error("no git"); }) === null],
-    ["no list starts Swift", swiftInScope(null) === true],
-    ["an empty list starts Swift", swiftInScope([]) === true],
-    ["an Apple file starts Swift", swiftInScope(["docs/a.md", "native/ios/App/x.swift"]) === true],
-    ["a shared file starts Swift", swiftInScope(["native/shared/v.json"]) === true],
-    ["this workflow starts Swift", swiftInScope([".github/workflows/codeql.yml"]) === true],
-    ["other files leave Swift out", swiftInScope(["docs/a.md", "native/android/a.kt"]) === false],
+    ["the newest result comes first", ourResults([made(1, "01"), made(3, "03"), made(2, "02")], "swift", KEY).map((a) => a.id).join() === "3,2,1"],
+    ["another language, job or tool, or a failed one, is not taken", ourResults([made(1, "01", { category: "/language:rust" }),
+      made(2, "02", { analysis_key: "dynamic/x:y" }), made(3, "03", { tool: { name: "other" } }), made(4, "04", { error: "bad" })], "swift", KEY).length === 0],
+    ["a result for the same Apple code is found", (await find([[made(7, "01")]])) === 7],
+    ["a result for other Apple code is not", (await find([[made(7, "01")]], () => false)) === null],
+    ["an older result for the same code is found behind a newer one", (await find([six], (c) => c === "c3")) === 3],
+    ["the sixth is not asked for", (await find([six], (c) => c === "c0")) === null],
+    ["an older page is read too", (await find([full, [made(8, "01")]])) === 8],
+    ["no result yet finds nothing", (await find([[]])) === null],
+    ["an answer that is no list finds nothing", (await resultFor(async () => "{}", () => true, "o/r", "main", "swift", KEY)) === null],
+    ["a result without a number finds nothing", (await find([[made("7;x", "01")]])) === null],
+    ["the same Apple files are the same", sameApple(repo("\n"), SHA) === true],
+    ["one changed Apple file is not", sameApple(repo("native/ios/a.swift\n"), SHA) === false],
+    ["no answer from git is not the same", sameApple(() => { throw new Error("no git"); }, SHA) === false],
+    ["a commit without a full id is not the same", sameApple(() => "", "main") === false && sameApple(() => "", undefined) === false],
     ["a read file counts", filesRead(result(note("py/diagnostics/successfully-extracted-files", "a/b%20c.py"))).has("a/b c.py")],
     ["another message does not count", filesRead(result(note("py/diagnostics/extraction-warnings", "a.py"))).size === 0],
     ["an empty result read nothing", filesRead({}).size === 0],
@@ -184,21 +183,31 @@ async function main(argv) {
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${line}\n`);
   };
   if (argv[0] === "--self-test") return (await selfTest()) ? 0 : 1;
-  if (argv[0] === "--scope" && argv.length === 1) {
+  if (argv[0] === "--scope" && argv.length === 3) {
+    let id = null;
     // The weekly run and one by hand always scan.
-    tell(`swift=${swiftInScope(["pull_request", "push"].includes(process.env.GITHUB_EVENT_NAME) ? changedFiles(git) : null)}`);
+    if (["pull_request", "push"].includes(process.env.GITHUB_EVENT_NAME)) {
+      try {
+        id = await resultFor(askGitHub, (commit) => sameApple(git, commit), process.env.GITHUB_REPOSITORY, process.env.MAINLINE, argv[1], argv[2]);
+      } catch (error) {
+        console.log(error.message);
+      }
+    }
+    tell(`swift=${id === null}`);
+    tell(`result=${id ?? ""}`);
     return 0;
   }
-  if (argv[0] === "--carry" && argv.length === 4) {
-    let text = null;
+  if (argv[0] === "--carry" && argv.length === 3 && /^\d+$/.test(argv[1])) {
+    let ok = false;
     try {
-      text = await carried(askGitHub, process.env.GITHUB_REPOSITORY, process.env.MAINLINE, argv[1], argv[2]);
+      const text = askGitHub(`/repos/${process.env.GITHUB_REPOSITORY}/code-scanning/analyses/${argv[1]}`, "application/sarif+json");
+      ok = Array.isArray(JSON.parse(text).runs);
+      if (ok) writeFileSync(argv[2], text);
     } catch (error) {
-      console.log(error.message);
+      console.log(error instanceof SyntaxError ? "GitHub's answer is not a result" : error.message);
     }
-    if (text) writeFileSync(argv[3], text);
-    else console.log(`::warning::Mainline has no ${argv[1]} result to hand in, so GitHub's "CodeQL" check cannot compare this change and stays neutral.`);
-    tell(`carried=${text !== null}`);
+    if (!ok) console.log(`::warning::Mainline's result could not be fetched, so GitHub's "CodeQL" check cannot compare this change and stays neutral.`);
+    tell(`carried=${ok}`);
     return 0;
   }
   if (argv[0] === "--read" && argv.length === 3) {
@@ -212,7 +221,7 @@ async function main(argv) {
     if (!verdict.ok) console.error(`::error::The scan read too few files (${verdict.line}). It proves nothing about the rest.`);
     return verdict.ok ? 0 : 1;
   }
-  console.error("usage: codeql-lanes.mjs --scope | --carry <language> <key> <out> | --read <language> <folder> | --self-test");
+  console.error("usage: codeql-lanes.mjs --scope <language> <key> | --carry <id> <out> | --read <language> <folder> | --self-test");
   return 64;
 }
 

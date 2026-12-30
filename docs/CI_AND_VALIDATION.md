@@ -43,13 +43,14 @@ The docs sanity job verifies that required public-review docs exist and checks f
 | Job | When it runs |
 | --- | --- |
 | `Analyze (javascript-typescript)`, `(python)`, `(actions)`, `(rust)`, `(java-kotlin)` | every pull request, every push to mainline, weekly |
-| `Analyze (swift)` | a pull request or a push to mainline that reaches the Apple code, weekly, and by hand, because it needs a Mac |
+| `Analyze (swift)` | a pull request or a push to mainline whose Apple code mainline has no result for yet, weekly, and by hand, because it needs a Mac |
 
 GitHub compares a pull request with mainline language by language. When one language is
 missing, its `CodeQL` check stays neutral and does not fail for a new finding in any other
-language. So on a pull request without Apple code, `Analyze (swift)` runs on Linux and
-hands in mainline's last Swift result (`scripts/codeql-lanes.mjs --carry`). If mainline has
-none, the job says so and the check stays neutral.
+language. So when a scan of mainline already read exactly the same Apple files,
+`Analyze (swift)` runs on Linux and hands that result in (`scripts/codeql-lanes.mjs --scope`
+and `--carry`). Otherwise it scans: right after a change of the Apple code, or when
+mainline's own scan failed, the newest result is about other code.
 
 After each scan, `scripts/codeql-lanes.mjs --read` compares the files that CodeQL read with
 the files that git tracks. It names each file that was not read, and it fails below 90%:

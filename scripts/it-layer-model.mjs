@@ -278,6 +278,8 @@ export const REASON_CODE_LAYERS = [
   { code: "DOCK_EVIDENCE_UNREADABLE", layer: "it_operations", domain: "IT Monitoring & Maintenance", systemOfRecord: "SmartDock", evidenceType: "dock-family reading legibility", owner: "facilities_operations_owner" },
   { code: "BADGE_REMOVED", layer: "it_security_risk_management", domain: "Identity & Access Management", systemOfRecord: "badge reader case", evidenceType: "physical credential binding", owner: "facilities_operations_owner" },
   { code: "BADGE_NOT_PRESENT", layer: "it_security_risk_management", domain: "Identity & Access Management", systemOfRecord: "badge reader case", evidenceType: "physical credential binding", owner: "facilities_operations_owner" },
+  { code: "BADGE_RETRY_EXHAUSTED_MFA", layer: "it_security_risk_management", domain: "Identity & Access Management", systemOfRecord: "badge reader case", evidenceType: "physical credential binding", owner: "facilities_operations_owner" },
+  { code: "BADGE_ISSUES_REAUTH", layer: "it_security_risk_management", domain: "Identity & Access Management", systemOfRecord: "badge reader case", evidenceType: "physical credential binding", owner: "facilities_operations_owner" },
   // Forced removal is a security INCIDENT, not a custody hiccup — different owner on
   // purpose. This is the one pair in the table where two neighbouring codes route to
   // different desks, and it is the clearest illustration of why the model is useful.

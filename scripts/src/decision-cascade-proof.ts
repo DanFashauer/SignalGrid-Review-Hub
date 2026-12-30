@@ -49,6 +49,12 @@ import {
   deliveredOutbound,
   deriveAffectedAudience,
   enqueueOutbound,
+  evaluateDecision,
+  fixedClock,
+  runDockSync,
+  seedDemoStore,
+  simulateResolution,
+  verifySnapshot,
   MemoryStore,
   needsIntervention,
   normalizeAttachRecord,
@@ -420,7 +426,7 @@ for (const [label, overrides, verdict, reasonCode] of MATRIX) {
   check(`matrix: ${label} → ${verdict} (${reasonCode})`, row.verdict === verdict && row.reasonCode === reasonCode);
 }
 check(`matrix: every row is graded (${MATRIX.length} rows)`, MATRIX.length === 28);
-// The LIVE /v1 gate (SHARED_DEVICE_RULES_V3) carries the same step-up cells, and its
+// The LIVE /v1 gate (SHARED_DEVICE_RULES_V6) carries the same step-up cells, and its
 // seeded policy tests pin them — so deleting the live rows fails THIS proof too, not
 // only the core proof's cell-by-cell parity.
 const liveStrengthTests = core
@@ -428,6 +434,47 @@ const liveStrengthTests = core
   .filter((r) => r.expectedReasonCode === "CREDENTIAL_STRENGTH_UNKNOWN");
 check(`matrix: the live /v1 gate steps up the same cells (${liveStrengthTests.filter((r) => r.passed).length}/${liveStrengthTests.length} seeded policy tests)`,
   liveStrengthTests.length === 4 && liveStrengthTests.every((r) => r.passed));
+// #265: the active V6 route carries each badge rung from stored dock observations
+// through decision, immutable evidence and replay. A resolution simulation cannot
+// manufacture the badge or a completed challenge.
+{
+  const now = "2026-07-13T15:00:00.000Z";
+  for (const [count, outcome, reason, action] of [
+    [2, "step_up", "BADGE_NOT_PRESENT", "tap_badge"],
+    [3, "step_up", "BADGE_RETRY_EXHAUSTED_MFA", "mfa"],
+    [5, "restrict", "BADGE_ISSUES_REAUTH", "credentials"],
+  ] as const) {
+    const clock = fixedClock(now);
+    const seeded = seedDemoStore(clock);
+    const tenantId = seeded.tenants.northwind;
+    const dock = seeded.store.listConnectors(tenantId).find((c) => c.kind === "dockbridge-custody" &&
+      seeded.dockRecords[c.id]?.some((r) => r.deviceRef === "ipad-ward-01"))!;
+    const record = seeded.dockRecords[dock.id]!.find((r) => r.deviceRef === "ipad-ward-01")!;
+    runDockSync(seeded.store, clock, dock, Array.from({ length: count }, (_, i) => ({
+      ...record, badgeBinding: "absent" as const,
+      observedAt: new Date(Date.parse(now) - (count - i) * 1000).toISOString(),
+      sourceReference: `fixture:cascade-badge:${i}`,
+    })));
+    const request = { identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" };
+    const first = evaluateDecision(seeded.store, clock, tenantId, "fixture:badge-cascade", request);
+    const snapshot = seeded.store.getSnapshot(tenantId, first.result.evidenceSnapshotId)!;
+    const version = seeded.store.getPolicyVersion(tenantId, first.decision.policyVersionId)!;
+    check(`badge cascade: ${count} stored failed reads produces ${outcome} ${reason} under active V6`,
+      version.version === 6 && first.result.outcome === outcome && first.result.reasonCodes.includes(reason));
+    check(`badge cascade: ${reason} carries ${action} and its count in verified immutable evidence`,
+      snapshot.evidence.badgeEscalation?.failedAttempts === count &&
+        snapshot.evidence.badgeEscalation.requiredAction === action && verifySnapshot(snapshot));
+    const second = evaluateDecision(seeded.store, clock, tenantId, "fixture:badge-cascade", request);
+    const repeated = seeded.store.getSnapshot(tenantId, second.result.evidenceSnapshotId)!;
+    check(`badge cascade: ${reason} repeated evaluation cannot invent another failed attempt`,
+      repeated.evidence.badgeEscalation?.failedAttempts === count && second.result.outcome === outcome);
+    const projected = simulateResolution(first.decision, snapshot.evidence, version);
+    check(`badge cascade: ${reason} cannot be cleared by a simulated posture fix or invented challenge completion`,
+      !projected.resolved && projected.projectedOutcome !== "allow" && projected.projectedReasonCodes.includes(reason));
+    check(`badge cascade: ${reason} leaves a valid decision and evidence audit chain`, verifyAuditChain(seeded.store, tenantId).valid);
+  }
+}
+
 // Puck 6: the binder that turns a `device_returned` into the return input above. Only the
 // holder's own credential, with a device sensed in the bay, closes anything; every
 // unreadable input lands on a value that keeps custody OPEN.
@@ -464,7 +511,7 @@ check("matrix: a lost presence radio never SUSPENDS a session with the puck seat
   puckVerdict(situation({ presenceRadioLost: true })).verdict !== "restrict" &&
     puckVerdict(situation({ presenceRadioLost: true })).verdict !== "allow");
 // Unknown attach state independently raises assurance. Historical badge V1 and
-// dock silence stay quiet; active badge V3 also steps up on silence (DR-071).
+// dock silence stay quiet; active badge V6 requests a retry on silence (#265).
 check("matrix: unknown is NOT treated as attached (the sibling rule is deliberately not inherited)",
   puckVerdict(situation({ attach: "unknown" })).verdict !== puckVerdict(situation({})).verdict);
 

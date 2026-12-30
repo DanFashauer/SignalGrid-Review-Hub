@@ -4696,3 +4696,19 @@ Closes-retirement-audit: nightly-build-agent
 **Consequences.** Tooling fixes and new checks from the cloud workers, Codex and the brain land within the hour instead of waiting for the owner. The workers may take `scripts/` tasks that item 3 would pass. The owner's queue holds only product core, decision-path, CI and launch changes.
 
 **Reversal.** The owner reverses this by saying so. Second stops merging under DR-076 at once, this record is struck with the date, and `scripts/**` returns to owner-gated with no code change, because the classifier itself was never altered.
+
+## DR-079 — A badge problem climbs a ladder: tap again, then MFA, then credential sign-in (Mac lane, 2026-12-30; PROPOSED)
+
+**Status: PROPOSED 2026-12-30.** Built for ticket #265 from the owner's direction of 2026-12-10. It takes effect when the pull request that carries it merges.
+
+**The owner's words (2026-12-10).** "It should prompt user to try again or if needed it will ask for MFA after x attempts then ask for credentials if there is x issues with badge is detected and so on that will require field testing."
+
+**Decision.**
+1. Policy version 6 (version 3's badge assurance with this ladder, plus the labor plane of DR-075) is active for tenants with a badge feed. Versions 1 to 5 are unchanged and replay as before.
+2. A missing or unreadable badge is never `allow`. Fewer failed reads than `badgeRetryLimit`: `step_up` `BADGE_NOT_PRESENT`, tap again. From that limit: `step_up` `BADGE_RETRY_EXHAUSTED_MFA`. From `badgeIssueLimit` issues inside `badgeIssueWindow`: `restrict` `BADGE_ISSUES_REAUTH`, full credential sign-in.
+3. Attempts are counted from stored badge readings, never from how often a decision is asked. A later fresh good read resets the count, also when it is later only below the millisecond. A good read at the very same instant as a failure does not. A history that cannot be ordered goes to the credential rung.
+4. The thresholds live in the policy rules. 3 retries and 5 issues in 15 minutes are placeholders to tune in field testing.
+
+**Not covered.** A badge anomaly or an MFA failure is not yet its own issue: only failed badge readings are counted. The host app still has to show the prompt.
+
+**What would reverse it.** Field testing showing the ladder locks out or delays workers who hold a good badge, or lets a problem badge through. The answer is then new thresholds or a new policy version; versions 1 to 5 stay available to activate.

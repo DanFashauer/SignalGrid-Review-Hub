@@ -48,7 +48,7 @@ the tree; [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) carries the full table.
 | `artifacts/api-server` | The Node control plane and `/v1` decision API; the product surface. |
 | `artifacts/signalgrid-app` | The operator console, bound to the served `/v1` API. |
 | `artifacts/signalgrid-review` | The zero-network review deck (demo-only per the launch profile). |
-| `artifacts/signalgrid-web` | The public website source. |
+| `artifacts/signalgrid-web` | The source of the public website. The Pages workflow, started by hand, builds and publishes it. |
 | `artifacts/signalgrid-desktop` | The desktop-shaped console (Vite web app; demo-only per the launch profile — `signalgrid-app` is the operator console). |
 | `artifacts/signalgrid-mobile-pwa` | The mobile PWA surface. |
 | `artifacts/signalgrid-cli` | A command line over the `/v1` API, a skeleton for developers; internal per the launch profile. |
@@ -63,7 +63,7 @@ the tree; [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) carries the full table.
 | `third_party/` | Vendored developer tooling (a Claude Code skill pack); not product code, not shipped. |
 | `config/` | Tier environment examples (`config/tiers`) and the example grid config (`config/grid`). |
 | `fixtures/`, `fleet/`, `tests/`, `tools/` | Public-safe Graph fixtures; example Fleet config; the k6 load tests (`tests/load/`); the self-contained room-console and evidence-coverage pages. |
-| `site/`, `docker/`, `docker-compose.*.yml` | landing page (published by hand through its GitHub Pages workflow), nginx config, and the compose stacks CI smoke-tests. |
+| `site/`, `docker/`, `docker-compose.*.yml` | `site/` holds an older static page and the custom-domain file (`CNAME`), not the published page; then the nginx config and the compose stacks CI smoke-tests. |
 | `.github/workflows` | The CI: Review Hub CI, breadth lane, Apple lane, Android, desktop, firmware, supply chain, CodeQL, Pages. See [`docs/CI_AND_VALIDATION.md`](docs/CI_AND_VALIDATION.md). |
 | `.gitlab-ci.yml` | Belongs to the GitLab backup copy. It decides no merge. |
 

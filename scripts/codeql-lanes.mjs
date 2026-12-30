@@ -73,13 +73,14 @@ export async function carried(ask, repo, branch, language, key) {
   return null;
 }
 
-async function askGitHub(path, accept = "application/vnd.github+json") {
-  const answer = await fetch(`${process.env.GITHUB_API_URL ?? "https://api.github.com"}${path}`, {
-    headers: { accept, authorization: `Bearer ${process.env.GH_TOKEN}`, "x-github-api-version": "2022-11-28" },
-    signal: AbortSignal.timeout(60_000),
-  });
-  if (!answer.ok) throw new Error(`GitHub answered ${answer.status}`);
-  return answer.text();
+/** Through `gh`, which every GitHub runner has; it takes GH_TOKEN from the environment. */
+function askGitHub(path, accept = "application/vnd.github+json") {
+  try {
+    return execFileSync("gh", ["api", "-H", `Accept: ${accept}`, path], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 60_000, stdio: ["ignore", "pipe", "ignore"] });
+  } catch (error) {
+    // Its own message can quote the answer, and this log is public.
+    throw new Error(`GitHub gave no answer (${error.code ?? `exit ${error.status}`})`);
+  }
 }
 
 const LANGUAGES = {

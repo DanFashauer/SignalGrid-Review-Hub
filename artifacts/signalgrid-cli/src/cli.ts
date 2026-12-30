@@ -301,10 +301,6 @@ const KNOWN_FIELDS: Record<string, unknown[]> = {
 };
 const MUST_BE_KNOWN = ["identityEnabled", "deviceManaged", "deviceCompliance", "deviceEncrypted", "osSupported"];
 
-// These two routes save their decisions to the database now. Before that repair they did not, so in an
-// older database those decisions are in neither the list nor `total`. Only `pilot-report` still reads this list.
-const NOT_LISTED_WITH_A_DATABASE = ["POST /v1/app-workflows/evaluate", "POST /v1/app-workflows/complete-step-up"];
-
 interface RecordedDecision {
   id: string;
   decision: Row;
@@ -321,7 +317,7 @@ async function recordedDecisions(cfg: Config, tenant: string): Promise<{ rows: R
   // dropped older decisions. Asked after the list, so a drop between the two reads still counts.
   // `capped` describes the API's memory only, so for a list from the database it is a false alarm.
   // `source` says which one it was; a missing or unrecognised one is null, never a guess. A list from
-  // an older database can still lack what two routes decided before they saved: see NOT_LISTED_WITH_A_DATABASE.
+  // an older database can still lack what two routes decided before they saved: see olderDatabaseLines.
   const { metrics } = await call(cfg, "/v1/metrics");
   const window = isObj(metrics) ? metrics["window"] : undefined;
   const olderDropped = isObj(window) ? window["capped"] : undefined;
@@ -371,10 +367,9 @@ function partialLines(read: number, total: number, olderDropped: boolean): strin
   ];
 }
 
-const mayNotCover = (): string[] => [
-  "may not be covered             if this API runs with a database, decisions made through:",
-  ...NOT_LISTED_WITH_A_DATABASE.map((route) => `  ${route}`),
-];
+/** The end of a report whose list came from the database, by the API's own word; nothing for any other list. */
+const olderDatabaseLines = (source: "durable" | "memory" | null): string[] =>
+  source === "durable" ? ["Decisions that the two app workflow routes made before they saved to the database can be missing in an older database."] : [];
 
 /** `escapes`: recorded `allow` decisions that rest on evidence nobody proved. Judges the raw fields only. */
 async function escapes(cfg: Config): Promise<ReadOutput> {
@@ -421,7 +416,7 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
       `allowed without an answer      local authority ${unanswered.localAuthority} · management health ${unanswered.managementHealth}`,
       `decisions read                 ${rows.length} of ${total}${olderDropped ? " still held" : ""} · allow ${allows}`,
       `recorded                       ${first ? `${first} to ${last}` : "none"}`,
-      ...(source === "durable" ? ["Decisions that the two app workflow routes made before they saved to the database can be missing in an older database."] : []),
+      ...olderDatabaseLines(source),
     ].join("\n"),
   };
 }
@@ -449,7 +444,7 @@ function pilotAnswers(facts: Row): { fresh: boolean; compliantButStale: boolean;
 /** `pilot-report`: how many devices and decisions answer each pilot question. Prints counts, never an identifier. */
 async function pilotReport(cfg: Config): Promise<ReadOutput> {
   const tenant = await confirmTenant(cfg);
-  const { rows, total, olderDropped, window } = await recordedDecisions(cfg, tenant);
+  const { rows, total, olderDropped, window, source } = await recordedDecisions(cfg, tenant);
   const memoryLimit = window["maxPerTenant"];
   if (typeof memoryLimit !== "number" || !Number.isSafeInteger(memoryLimit) || memoryLimit < 1) {
     throw malformed("GET /v1/metrics did not say how many decisions the API keeps in memory; nothing is counted.");
@@ -491,7 +486,7 @@ async function pilotReport(cfg: Config): Promise<ReadOutput> {
       ok: counted && !partial, command: "pilot-report", tenant, headline, partial, olderDropped, nothingToReport: !counted,
       read: rows.length, total, first, last, memoryLimit,
       devices: counted ? deviceCounts : null, decisions: counted ? decisionCounts : null,
-      notMeasured: NOT_MEASURED, mayNotCoverWithDatabase: NOT_LISTED_WITH_A_DATABASE,
+      notMeasured: NOT_MEASURED,
     },
     human: [
       ...headline,
@@ -510,7 +505,7 @@ async function pilotReport(cfg: Config): Promise<ReadOutput> {
       `decisions read                 ${rows.length} of ${total}${olderDropped ? " still held" : ""}`,
       `recorded                       ${first ? `${first} to ${last}` : "none"}`,
       `memory limit                   without a database the API keeps at most ${memoryLimit} decisions per tenant and drops the oldest`,
-      ...mayNotCover(),
+      ...olderDatabaseLines(source),
     ].join("\n"),
   };
 }

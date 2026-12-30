@@ -50,11 +50,14 @@ missing, its `CodeQL` check stays neutral and does not fail for a new finding in
 language. So when a scan of mainline already read exactly the same Apple files,
 `Analyze (swift)` runs on Linux and hands that result in (`scripts/codeql-lanes.mjs --scope`
 and `--carry`). Otherwise it scans: right after a change of the Apple code, or when
-mainline's own scan failed, the newest result is about other code.
+mainline's own scan failed, the newest result is about other code. When the result cannot
+be fetched or handed in, the job fails: run it again.
 
 After each scan, `scripts/codeql-lanes.mjs --read` compares the files that CodeQL read with
 the files that git tracks. It names each file that was not read, and it fails below 90%:
-a scan that read nothing also ends without a finding. GitHub's own default setup must stay
+a scan that read nothing also ends without a finding. The Swift job does this before it
+uploads, because GitHub drops the list of read files from a stored result: a Swift result on
+GitHub is one that passed. GitHub's own default setup must stay
 off, because it refuses the results of this workflow.
 
 ## Apple lane — iOS, iPadOS and macOS

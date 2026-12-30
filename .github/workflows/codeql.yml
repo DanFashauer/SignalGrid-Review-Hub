@@ -163,16 +163,13 @@ jobs:
       # GitHub compares.
       - name: Take the Swift result of mainline
         if: ${{ env.SCAN == 'false' }}
-        id: carry
         env:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ needs.scope.outputs.result }}
         run: node scripts/codeql-lanes.mjs --carry "$RESULT" "$RUNNER_TEMP/carried.sarif"
 
-      # When this fails, the "CodeQL" check says "1 configuration not found" by itself.
       - name: Hand it in for this change
-        if: ${{ steps.carry.outputs.carried == 'true' }}
-        continue-on-error: true
+        if: ${{ env.SCAN == 'false' }}
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: ${{ runner.temp }}/carried.sarif
@@ -222,9 +219,19 @@ jobs:
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: "/language:swift"
+          upload: never
 
       - name: The scan read our files
         if: ${{ env.SCAN == 'true' }}
         env:
           RESULTS: ${{ steps.scan.outputs.sarif-output }}
         run: node scripts/codeql-lanes.mjs --read swift "$RESULTS"
+
+      # Only now. Later changes hand on what is stored on GitHub, and a stored result no
+      # longer says which files were read, so one that read too few must never get there.
+      - name: Upload the result
+        if: ${{ env.SCAN == 'true' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif-output }}
+          category: "/language:swift"

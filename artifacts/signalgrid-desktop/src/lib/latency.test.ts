@@ -3,7 +3,7 @@
 // below is what lets it resolve the module without the bundler.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formatLatency } from "./latency.ts";
+import { formatLatency, formatLatencyMs } from "./latency.ts";
 
 // U+2013 EN DASH, pinned by code point so the dash cannot drift here and in
 // latency.ts at once.
@@ -31,14 +31,24 @@ test("a numeric-looking string is not a latency and is not coerced into one", ()
   assert.equal(formatLatency(""), ABSENT);
 });
 
-test("for every input it renders the same text as the shell's private formatLatency", async () => {
-  // Part 1 of #514 copies the helper and leaves DesktopLayout.tsx unchanged, so
-  // the copy must be a drop-in for part 2. Read as source text because the
-  // component needs the bundler and the DOM; this pins that the private helper
-  // still has the shape this module copies.
+test("with its unit, a finite latency is the rounded figure and ms, and an absent one is the dash alone", () => {
+  assert.equal(formatLatencyMs(41.6), "42ms");
+  assert.equal(formatLatencyMs(0), "0ms");
+  for (const value of [undefined, null, NaN, Infinity, "12"]) {
+    assert.equal(formatLatencyMs(value), ABSENT, `formatLatencyMs(${String(value)})`);
+  }
+});
+
+// The shell rounded `metrics.avgLatencyMs` itself, so a metrics response without
+// the figure showed "NaNms". Read as source text because the component needs the
+// bundler and the DOM; this pins the call sites, and the tests above pin what
+// formatLatencyMs renders.
+test("the desktop shell renders every avgLatencyMs through formatLatencyMs", async () => {
   const { readFileSync } = await import("node:fs");
   const source = readFileSync(new URL("../components/DesktopLayout.tsx", import.meta.url), "utf8");
-  assert.match(source, /function formatLatency\(ms: unknown\): string \{\s*return finite\(ms\) \? String\(Math\.round\(ms\)\) : ABSENT;\s*\}/);
-  assert.match(source, /function finite\(n: unknown\): n is number \{\s*return typeof n === "number" && Number\.isFinite\(n\);\s*\}/);
-  assert.match(source, /const ABSENT = "\\u2013";/);
+  const reads = [...source.matchAll(/\bavgLatencyMs\b/g)].length;
+  const formatted = [...source.matchAll(/\bformatLatencyMs\(metrics\??\.avgLatencyMs\)(?!\}?\s*ms\b)/g)].length;
+  assert.notEqual(reads, 0, "the shell no longer reads avgLatencyMs, so this test checks nothing");
+  assert.equal(formatted, reads, "an avgLatencyMs is rendered without formatLatencyMs, or with a second ms");
+  assert.match(source, /import\s*\{[^}]*\bformatLatencyMs\b[^}]*\}\s*from\s*["']@\/lib\/latency["']/);
 });

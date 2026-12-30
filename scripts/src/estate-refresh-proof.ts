@@ -356,8 +356,11 @@ function main(): void {
       `${run.status} processed=${run.recordsProcessed} normalized=${run.signalsNormalized}`);
   }
   const equalTime = orderedCore.refreshEstateCustody([dockRecord("present", "2026-06-16T12:00:00.00090Z")]);
-  ok("equal-time badge-present records retain the existing allow behavior",
-    equalTime.status === "success" && custodyDecision().outcome === "allow");
+  // A tie cannot be ordered, so the accusation is kept (owner decision (a), 2026-11-06): arrival order never clears it.
+  const tied = custodyDecision();
+  ok("an equal-time badge-present record does not overwrite the forced removal",
+    equalTime.status === "success" && tied.outcome === "deny" && tied.reasonCodes.includes(codeOf("badge-forced-removal")),
+    `${equalTime.status} ${tied.outcome} ${tied.reasonCodes}`);
   orderedClock.advanceMinutes(1);
   const newerRemoval = orderedCore.refreshEstateCustody([dockRecord("forced", orderedClock.now().toISOString())]);
   const afterNewerRemoval = custodyDecision();

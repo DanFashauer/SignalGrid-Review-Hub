@@ -4704,7 +4704,7 @@ Closes-retirement-audit: nightly-build-agent
 **Direction (ticket #265, 2026-12-10).** Try again first, MFA after a number of attempts, full credentials after a number of badge issues; the numbers need field testing.
 
 **Decision.**
-1. Policy version 6 (version 3's badge assurance with this ladder, plus the labor plane of DR-075) is active for tenants with a badge feed. Versions 1 to 5 are unchanged and replay as before.
+1. Policy version 6 (version 3's badge assurance with this ladder, plus the labor plane of DR-075) is active for tenants with a badge feed. The rules of versions 1 to 5 are unchanged and stored decisions replay as before. One change reaches every version: badge readings are now kept one by one, so a good read at the very same instant as an accusation no longer overwrites it. The accusation stands (stricter).
 2. A missing or unreadable badge is never `allow`. Fewer failed reads than `badgeRetryLimit`: `step_up` `BADGE_NOT_PRESENT`, tap again. From that limit: `step_up` `BADGE_RETRY_EXHAUSTED_MFA`. From `badgeIssueLimit` issues inside `badgeIssueWindow`: `restrict` `BADGE_ISSUES_REAUTH`, full credential sign-in.
 3. Attempts are counted from stored badge readings, never from how often a decision is asked. A later fresh good read resets the count, also when it is later only below the millisecond. A good read at the very same instant as a failure does not. A history that cannot be ordered goes to the credential rung.
 4. The thresholds live in the policy rules. 3 retries and 5 issues in 15 minutes are placeholders to tune in field testing.

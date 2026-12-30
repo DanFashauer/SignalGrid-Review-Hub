@@ -7991,7 +7991,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/signals/SignalList.tsx",
-   "line": ":43, 44, 45, 46, 47",
+   "line": "65-67",
    "claim": "\"Synthetic fixture data. This catalog view includes candidate signal categories (session, network, operational) that the decision core does not evaluate today — the core normalizes identity, device posture, DockBridge custody, and CIS baseline.\"",
    "kind": "capability",
    "classification": "deferred",
@@ -8211,7 +8211,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/Fleet.tsx",
-   "line": "254",
+   "line": "276",
    "claim": "\"The control plane distributes policy and aggregates health; decisions are made by the local decision plane at each site. Data is deterministic public-safe fixtures.\"",
    "kind": "capability",
    "classification": "demo-only",
@@ -8266,7 +8266,7 @@
   },
   {
    "file": "artifacts/signalgrid-app/src/pages/AppWorkflows.tsx",
-   "line": "172-173",
+   "line": "184-185",
    "claim": "\"Generic app categories only — no real product, no PHI, no live vendor calls. Decisions come from the real core; high-risk actions are approval-gated and simulated. Data is deterministic public-safe fixtures.\"",
    "kind": "status",
    "classification": "demo-only",
@@ -9475,7 +9475,7 @@
   },
   {
    "file": "artifacts/signalgrid-mobile-pwa/src/pages/Overview.tsx",
-   "line": "103",
+   "line": "116",
    "claim": "\"Integration Health\" strip rendering vendor name, product name, a green/amber/red status dot and a latency figure per integration — asserts live vendor connection health.",
    "kind": "status",
    "classification": "unsubstantiated",
@@ -9968,7 +9968,8 @@
    "classification": "launch",
    "evidence": "Measured: `ls -d lib/*/ | wc -l` → 35. The README table (lines 68-73) names 35 unique packages; set difference against `ls lib` both ways → [] (node script). docs/REPO_LAYOUT.md:89 heading \"### `lib/` — the decision fabric (35)\" and `awk` over that section's table rows → 35. scripts/launch-profile.mjs:54 (\"the 35 workspace libraries\").",
    "action": "keep",
-   "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
+   "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)",
+   "resolution": "RESOLVED 2026-12-30 by a README correction: there are 36 packages now, so the count is no longer written; README.md and docs/REPO_LAYOUT.md list each one, secret-model included."
   },
   {
    "file": "README.md",
@@ -10242,7 +10243,8 @@
    "classification": "launch",
    "evidence": "Measured: `import('./scripts/launch-profile.mjs')` → GAPS.length = 2 (re-measured 2026-12-10; step-up-answerability and runtime-launch-status were closed), every entry has a non-empty closedWhen array (ids: device-management-health, non-demo-core-constructor — scripts/launch-profile.mjs:840); docs/LAUNCH_PROFILE.md:149-154 (\"2 declared gaps\", checked by check-launch-profile.mjs against GAPS.length).",
    "action": "keep",
-   "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)"
+   "source": "re-extraction 2026-09-06 against the README rebuilt 2026-09-01 (#370)",
+   "resolution": "RESOLVED 2026-12-30 by a README correction: step-up-answerability and runtime-launch-status are closed. README.md lists the two gaps that remain and no longer writes a count."
   },
   {
    "file": "README.md",

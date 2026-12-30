@@ -13,7 +13,7 @@ import { spawn } from "node:child_process";
 import { createServer as netCreateServer } from "node:net";
 import { createServer as netCreateHttpServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, resolve } from "node:path";
 
 // Every server this test boots binds an EPHEMERAL port. Fixed ports (5310, 5311, …)
@@ -184,6 +184,42 @@ function makeStepUpAuthenticator(rpId, origin) {
       };
     },
   };
+}
+
+/**
+ * The two app-workflow POSTs against ANY base URL: evaluate a held action, enroll a
+ * credential, then complete the signed step-up. Used by the durable servers below, where
+ * both decisions must reach the store and a refused write must fail both requests.
+ * `beforeEvaluate` / `beforeComplete` run right before each POST.
+ */
+async function appWorkflowCeremony(base, { beforeEvaluate, beforeComplete } = {}) {
+  const post = async (path, body) => {
+    const res = await fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  };
+  const action = { integrationId: "bcma", identityRef: "nurse.baseline_drift", deviceRef: "ipad-ward-06" };
+  const actionKey = "controlled.administer";
+  await beforeEvaluate?.();
+  const evaluated = await post("/v1/app-workflows/evaluate", action);
+  const authenticator = makeStepUpAuthenticator("localhost", "http://localhost:3000");
+  const options = await post("/v1/step-up/enroll/options", { identityRef: action.identityRef });
+  const enrolled = await post("/v1/step-up/enroll/verify", {
+    identityRef: action.identityRef,
+    challengeId: options.json?.challengeId,
+    response: authenticator.registration(options.json?.publicKey?.challenge),
+  });
+  const challenge = await post("/v1/step-up/challenge", { ...action, actionKey });
+  await beforeComplete?.();
+  const completed = await post("/v1/app-workflows/complete-step-up", {
+    ...action, actionKey,
+    challengeId: challenge.json?.challengeId,
+    assertion: authenticator.assertion(challenge.json?.publicKey?.challenge, { signCount: 2 }),
+  });
+  return { evaluated, ceremonyReady: enrolled.status === 200 && challenge.status === 200, completed };
 }
 
 async function run() {
@@ -597,6 +633,7 @@ async function run() {
   check("evaluate compliant → 200", allow.status === 200);
   check("evaluate response is enveloped", typeof allow.json?.requestId !== "undefined" && typeof allow.json?.timestamp === "string");
   check("evaluate returns decision under `decision`", allow.json?.decision?.decisionId !== undefined);
+  check("evaluate names the subject that was asked for (`decision.subjectId`)", allow.json?.decision?.subjectId === "nurse.compliant");
   check("compliant outcome is allow", allow.json?.decision?.outcome === "allow");
   const allowId = allow.json?.decision?.decisionId;
 
@@ -832,6 +869,8 @@ async function run() {
   const afterReconcile = await req("GET", "/v1/decisions", { token: KEYS.operator });
   check("reconcile: minted no decision record (the route stores nothing)",
     afterReconcile.status === 200 && Array.isArray(afterReconcile.json?.decisions));
+  check("decision list: without a database it says it came from memory",
+    afterReconcile.json?.source === "memory" && afterReconcile.json?.total === afterReconcile.json?.decisions?.length);
 
   // A step_up keeps its high-assurance actions held — the product API never
   // releases them from a request-supplied signal (real completion requires a
@@ -2286,6 +2325,7 @@ async function run() {
     let server7e;
     let server7f;
     let server7g;
+    let server7h;
     try {
       // Mint the seed with the ONE implementation of the chain (@workspace/audit's
       // appendAuditRecord over its in-memory backend), bundled on the fly so this
@@ -2325,8 +2365,8 @@ async function run() {
       const seededLines = mint.status === 0 ? (await readFile(seed, "utf8")).split("\n").filter(Boolean).length : -1;
       check("durable audit: the seed holds more rows than verifyLedger()'s 10,000 cap", seededLines === SEEDED);
 
-      const bootFakePg = async (port, seedFile, extraEnv = {}) => {
-        const child = spawn("node", ["--import", pathResolve(here, "fixtures/fake-pg/register.mjs"), serverEntry], {
+      const bootFakePg = async (port, seedFile, extraEnv = {}, register = pathResolve(here, "fixtures/fake-pg/register.mjs")) => {
+        const child = spawn("node", ["--import", register, serverEntry], {
           env: {
             ...process.env,
             PORT: String(port),
@@ -2530,6 +2570,26 @@ async function run() {
       check("session start (durable): the gating decision and its evidence are saved and readable (#155)",
         decF.status === 200 && decFBody?.decision?.id === startedFBody?.session?.decisionId &&
         evF.status === 200 && evFBody?.verified === true);
+
+      // THE APP-WORKFLOW ROUTES SAVE THEIR DECISIONS TOO: both POSTs answered with a
+      // decision id the durable server could not resolve. The real-Postgres twin of this
+      // block (list, total, refused insert) is below, behind SIGNALGRID_TEST_DATABASE_URL.
+      const savedF = async (id) => {
+        const get = async (path) => {
+          const res = await fetch(`http://localhost:${PORT7F}/api/v1/decisions/${id}${path}`, { headers: { authorization: `Bearer ${KEYS.operator}` } });
+          return { status: res.status, json: await res.json().catch(() => null) };
+        };
+        const [decision, evidence] = [await get(""), await get("/evidence")];
+        return typeof id === "string" && decision.status === 200 && decision.json?.decision?.id === id &&
+          evidence.status === 200 && evidence.json?.verified === true;
+      };
+      const flowF = await appWorkflowCeremony(`http://localhost:${PORT7F}/api`);
+      check("app-workflow evaluate (durable): the decision and its evidence are saved and readable",
+        flowF.evaluated.status === 200 && flowF.evaluated.json?.decision?.outcome === "step_up" &&
+        await savedF(flowF.evaluated.json?.decision?.decisionId));
+      check("app-workflow complete-step-up (durable): the releasing decision and its evidence are saved and readable",
+        flowF.ceremonyReady && flowF.completed.status === 200 && flowF.completed.json?.stepUp?.released === true &&
+        await savedF(flowF.completed.json?.decision?.decisionId));
       server7f.kill("SIGTERM");
       server7f = undefined;
 
@@ -2551,13 +2611,75 @@ async function run() {
         bootedG.up === true && startedG.status >= 500 && startedGBody?.session === undefined);
       check("session start (durable, unwritable decision store): no session.start audit row is appended (#155)",
         auditG.status === 200 && !(auditGBody?.events ?? []).some((e) => e.type === "session.start"));
+      const flowG = await appWorkflowCeremony(`http://localhost:${PORT7G}/api`);
+      check("app-workflow evaluate (durable, unwritable decision store): 500, no decision and no plan",
+        flowG.evaluated.status === 500 && flowG.evaluated.json?.decision === undefined && flowG.evaluated.json?.plan === undefined);
+      check("app-workflow complete-step-up (durable, unwritable decision store): 500, nothing released",
+        flowG.ceremonyReady && flowG.completed.status === 500 && flowG.completed.json?.decision === undefined &&
+        flowG.completed.json?.plan === undefined && flowG.completed.json?.stepUp === undefined);
       server7g.kill("SIGTERM");
       server7g = undefined;
+
+      // THE DECISION LIST NAMES ITS SOURCE: a reader must know whether the memory's cap says
+      // anything about the list. fake-pg does not answer the two list statements, so a thin
+      // Pool over it does, from the rows the server itself inserted.
+      const fakePgUrl = new URL("./fixtures/fake-pg/fake-pg.mjs", import.meta.url).href;
+      const listPool = pathResolve(work, "list-pool.mjs");
+      await writeFile(listPool, `
+        import { Pool as FakePool } from ${JSON.stringify(fakePgUrl)};
+        const saved = [];
+        export class Pool extends FakePool {
+          async query(sql, params) { return answer(sql, params, () => super.query(sql, params)); }
+          async connect() {
+            const client = await super.connect();
+            return { ...client, query: (sql, params) => answer(sql, params, () => client.query(sql, params)) };
+          }
+        }
+        async function answer(sql, params, otherwise) {
+          const of = () => saved.filter((row) => row.tenant === params[0]);
+          if (/^SELECT data FROM ONLY public\\.decisions WHERE tenant_id = \\$1 ORDER BY/.test(sql)) return { rows: of().reverse().slice(0, params[1]).map((row) => ({ data: row.data })) };
+          if (/^SELECT COUNT\\(\\*\\)::int AS n FROM ONLY public\\.decisions WHERE tenant_id = \\$1/.test(sql)) return { rows: [{ n: of().length }] };
+          const done = await otherwise();
+          if (/^\\s*INSERT INTO public\\.decisions/.test(sql)) saved.push({ tenant: params[1], data: JSON.parse(params[4]) });
+          return done;
+        }
+        export default { Pool };
+      `);
+      const listHooks = pathResolve(work, "list-hooks.mjs");
+      await writeFile(listHooks, `
+        export async function resolve(specifier, context, next) {
+          return specifier === "pg" ? { url: ${JSON.stringify(pathToFileURL(listPool).href)}, shortCircuit: true } : next(specifier, context);
+        }
+      `);
+      const listRegister = pathResolve(work, "list-register.mjs");
+      await writeFile(listRegister, `
+        import { register } from "node:module";
+        register(${JSON.stringify(pathToFileURL(listHooks).href)});
+      `);
+      const PORT7H = await freePort();
+      const bootedH = await bootFakePg(PORT7H, seed, {}, listRegister);
+      server7h = bootedH.child;
+      const asOperator = { authorization: `Bearer ${KEYS.operator}`, "content-type": "application/json" };
+      const savedH = await fetch(`http://localhost:${PORT7H}/api/v1/decisions/evaluate`, {
+        method: "POST",
+        headers: asOperator,
+        body: JSON.stringify({ identityRef: "nurse.compliant", deviceRef: "ipad-ward-01", workflowKey: "clinical-session" }),
+      });
+      const savedHBody = await savedH.json().catch(() => null);
+      const listH = await fetch(`http://localhost:${PORT7H}/api/v1/decisions`, { headers: asOperator });
+      const listHBody = await listH.json().catch(() => null);
+      check("decision list (durable): it holds the saved decision and says it came from the database",
+        bootedH.up === true && savedH.status === 200 && listH.status === 200 &&
+        listHBody?.total === 1 && listHBody?.decisions?.[0]?.id === savedHBody?.decision?.decisionId &&
+        listHBody?.source === "durable");
+      server7h.kill("SIGTERM");
+      server7h = undefined;
     } finally {
       server7a?.kill("SIGTERM");
       server7b?.kill("SIGTERM");
       server7c?.kill("SIGTERM");
       server7d?.kill("SIGTERM");
+      server7h?.kill("SIGTERM");
       server7e?.kill("SIGTERM");
       server7f?.kill("SIGTERM");
       server7g?.kill("SIGTERM");
@@ -3517,6 +3639,93 @@ async function run() {
     } finally {
       padded.kill("SIGTERM");
       await exitOfP(padded);
+    }
+  }
+
+  // ── app-workflow decisions against a REAL Postgres (opt-in) ──────────────
+  // Runs only with SIGNALGRID_TEST_DATABASE_URL, an ADMIN connection to a throwaway
+  // cluster: it creates tables and, for the refused write, a trigger. A URL alone is not
+  // consent, so SIGNALGRID_DB_DISPOSABLE=1 is required as well, and its absence FAILS
+  // here instead of skipping (the rule of scripts/src/lib/db-guard.ts). DATABASE_URL
+  // reaches this one child only. The fake-pg twin above always runs.
+  const testDatabaseUrl = process.env.SIGNALGRID_TEST_DATABASE_URL;
+  if (!testDatabaseUrl) {
+    console.log("SKIPPED: app-workflow decisions against a real Postgres (SIGNALGRID_TEST_DATABASE_URL is unset)");
+  } else if (process.env.SIGNALGRID_DB_DISPOSABLE !== "1") {
+    check("real Postgres: SIGNALGRID_TEST_DATABASE_URL is set, so SIGNALGRID_DB_DISPOSABLE=1 must declare the cluster throwaway", false);
+  } else {
+    const pg = (await import("pg")).default;
+    const pool = new pg.Pool({ connectionString: testDatabaseUrl, max: 1 });
+    // A bounded code only: a driver message can carry private values.
+    pool.on("error", (err) => console.error("real Postgres: idle client error", /^[0-9A-Z]{5}$/.test(err?.code) ? err.code : "unknown"));
+    const dropRefusal = () => pool.query(`
+      DROP TRIGGER IF EXISTS sg_test_refuse_decision ON public.decisions;
+      DROP FUNCTION IF EXISTS public.sg_test_refuse_decision();`);
+    const PORT_PG = await freePort();
+    const BASE_PG = `http://localhost:${PORT_PG}/api`;
+    const serverPg = spawn("node", [serverEntry], {
+      env: { ...process.env, PORT: String(PORT_PG), NODE_ENV: "production", LOG_LEVEL: "silent", DATABASE_URL: testDatabaseUrl },
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    let triggerPlanted = false;
+    try {
+      let up = false;
+      const startPg = Date.now();
+      while (Date.now() - startPg < 15000) {
+        try { if ((await fetch(`${BASE_PG}/healthz`)).ok) { up = true; break; } } catch { /* not up yet */ }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      check("real Postgres: the durable server boots", up);
+      const getPg = async (path) => {
+        const res = await fetch(`${BASE_PG}${path}`, { headers: { authorization: `Bearer ${KEYS.operator}` } });
+        return { status: res.status, json: await res.json().catch(() => null) };
+      };
+      const total = async () => (await getPg("/v1/decisions")).json?.total;
+      /** Listed, counted once and evidence verified, all read back over HTTP. */
+      const savedOnce = async (id, before) => {
+        const list = await getPg("/v1/decisions");
+        const evidence = await getPg(`/v1/decisions/${id}/evidence`);
+        return typeof id === "string" && Number.isInteger(before) && list.json?.total === before + 1 &&
+          list.json.decisions.some((d) => d.id === id) && evidence.status === 200 && evidence.json?.verified === true;
+      };
+
+      let beforeEvaluate;
+      let beforeComplete;
+      const flow = await appWorkflowCeremony(BASE_PG, {
+        beforeEvaluate: async () => { beforeEvaluate = await total(); },
+        beforeComplete: async () => { beforeComplete = await total(); },
+      });
+      const evaluatedId = flow.evaluated.json?.decision?.decisionId;
+      const evaluatedEvidence = await getPg(`/v1/decisions/${evaluatedId}/evidence`);
+      check("real Postgres: app-workflow evaluate adds exactly one decision to the list, and its evidence verifies",
+        flow.evaluated.status === 200 && Number.isInteger(beforeEvaluate) && beforeComplete === beforeEvaluate + 1 &&
+        (await getPg("/v1/decisions")).json?.decisions?.some((d) => d.id === evaluatedId) === true &&
+        evaluatedEvidence.status === 200 && evaluatedEvidence.json?.verified === true);
+      check("real Postgres: complete-step-up adds exactly one decision to the list, and its evidence verifies",
+        flow.ceremonyReady && flow.completed.status === 200 && flow.completed.json?.stepUp?.released === true &&
+        await savedOnce(flow.completed.json?.decision?.decisionId, beforeComplete));
+
+      // The database refuses the write: both POSTs are errors and hand out nothing.
+      await dropRefusal();
+      triggerPlanted = true;
+      await pool.query(`
+        CREATE FUNCTION public.sg_test_refuse_decision() RETURNS trigger LANGUAGE plpgsql
+          AS $$ BEGIN RAISE EXCEPTION 'planted decision write refusal'; END $$;
+        CREATE TRIGGER sg_test_refuse_decision BEFORE INSERT ON public.decisions
+          FOR EACH ROW EXECUTE FUNCTION public.sg_test_refuse_decision();`);
+      const beforeRefusal = await total();
+      const refused = await appWorkflowCeremony(BASE_PG);
+      const handsOutNothing = (r) => r.status === 500 && r.json?.decision === undefined && r.json?.plan === undefined && r.json?.stepUp === undefined;
+      check("real Postgres: a refused insert makes app-workflow evaluate a 500 with no decision and no plan", handsOutNothing(refused.evaluated));
+      check("real Postgres: a refused insert makes complete-step-up a 500 that releases nothing", refused.ceremonyReady && handsOutNothing(refused.completed));
+      check("real Postgres: the refused decisions are not in the list", Number.isInteger(beforeRefusal) && (await total()) === beforeRefusal);
+    } finally {
+      try {
+        if (triggerPlanted) await dropRefusal();
+      } finally {
+        serverPg.kill("SIGTERM");
+        await pool.end();
+      }
     }
   }
 

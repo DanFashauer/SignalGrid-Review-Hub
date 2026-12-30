@@ -51,8 +51,9 @@ the tree; [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) carries the full table.
 | `artifacts/signalgrid-web` | The public website source. |
 | `artifacts/signalgrid-desktop` | The desktop-shaped console (Vite web app; demo-only per the launch profile — `signalgrid-app` is the operator console). |
 | `artifacts/signalgrid-mobile-pwa` | The mobile PWA surface. |
+| `artifacts/signalgrid-cli` | A command line over the `/v1` API, a skeleton for developers; internal per the launch profile. |
 | `artifacts/mcp-server` | The read-only MCP gateway ([`docs/MCP_SECURITY_MODEL.md`](docs/MCP_SECURITY_MODEL.md)). |
-| `artifacts/*` (data) | Committed records, not packages: `lane-messages`, `sim-requests`, `sim-results`, `live-evidence`, `live-captures`, `api-collection` and `lab-collections` (Bruno), `agent-heartbeats`, `outreach-log`, `sbom`, `scanner-comparison`, `connector-emulator`, `build-loop`, `sync` (generated manifests and pins). |
+| `artifacts/*` (data) | Committed records, not packages: `lane-messages`, `raised-hands`, `sim-requests`, `sim-results`, `live-evidence`, `live-captures`, `api-collection` and `lab-collections` (Bruno), `agent-heartbeats`, `outreach-log`, `sbom`, `scanner-comparison`, `connector-emulator`, `build-loop`, `sync` (generated manifests and pins). |
 | `scripts/` | Proof harnesses (`pnpm run proof:*`), the gate suite, `scripts/preflight.mjs`, `scripts/verify-breadth.mjs`, the lane and simulation tooling. |
 | `native/ios` | Two apps: `EnterpriseShell` (the host-app reference with the gate inside) and `SignalGridMobile` (`SignalGridOperator` + `WardlinkDemo`). |
 | `native/android`, `native/desktop` | Kotlin and Rust/Tauri Assist clients; deferred surfaces, kept and CI-built. |
@@ -66,7 +67,7 @@ the tree; [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) carries the full table.
 | `.github/workflows` | The CI: Review Hub CI, breadth lane, Apple lane, Android, desktop, firmware, supply chain, CodeQL, Pages. See [`docs/CI_AND_VALIDATION.md`](docs/CI_AND_VALIDATION.md). |
 | `.gitlab-ci.yml` | Belongs to the GitLab backup copy. It decides no merge. |
 
-`lib/` grouped by role (all 35 are listed in `docs/REPO_LAYOUT.md`):
+`lib/` grouped by role (all are listed in `docs/REPO_LAYOUT.md`):
 
 | Group | Packages |
 | --- | --- |
@@ -75,7 +76,7 @@ the tree; [`docs/REPO_LAYOUT.md`](docs/REPO_LAYOUT.md) carries the full table.
 | Identity and step-up | `enterprise-auth`, `webauthn`, `pim-activation`, `dual-control` |
 | Connectors and evidence | `integrations`, `integration-bridge`, `fleet-connector`, `ddm-connector`, `signal-discovery`, `signal-radar`, `location`, `facility-trust-graph` — most families are deferred; see the launch profile |
 | Flows and workflows | `flows`, `app-workflows`, `work-context`, `handoff-sim`, `room-sim`, `recommendations`, `adaptive-proposals`, `iac` ([`docs/IAC_GITOPS.md`](docs/IAC_GITOPS.md)) |
-| Persistence and control plane | `persistence`, `audit`, `control-plane` |
+| Persistence and control plane | `persistence`, `audit`, `control-plane`, `secret-model` |
 
 ## How to run it
 
@@ -213,19 +214,17 @@ staying — not shipping), `demo_only`, or `internal`. The counts per status are
 the `figures=` line that proof prints; do not quote them from memory.
 
 **Declared gaps** (`GAPS` in `scripts/launch-profile.mjs`, verified
-2026-09-02 by running the proof — four, each with a `closedWhen` condition the
-gate evaluates against source):
+2026-12-30 by running the proof; each has a `closedWhen` condition the gate
+evaluates against source):
 
 | Gap | What is missing |
 | --- | --- |
 | `device-management-health` | The Graph transport exists but is not yet the default; the launch connector set is `graph` alone until it flips. |
-| `step-up-answerability` | Limited GA runs in shadow mode: the gate can return `step_up`, and no launch route can answer one. |
-| `runtime-launch-status` | No served report of enforced vs observed vs simulated per signal kind. |
-| `non-demo-core-constructor` | The served core is still the seeded demo factory; it does not yet decide about a customer's own estate. |
+| `non-demo-core-constructor` | A core built from a customer's own estate exists and can be switched on; the default boot is still the seeded demo factory. |
 
 Nothing here is deployed; the grid compounds only after a live room. Pilot
 terms and what a pilot receives: [`docs/PILOT_PACKAGE.md`](docs/PILOT_PACKAGE.md).
-The current gate verdict, generated rather than written: [`docs/STATUS.md`](docs/STATUS.md).
+A generated snapshot of the gates: [`docs/STATUS.md`](docs/STATUS.md). It is not updated by itself; its first lines name the commit it describes.
 
 ## Where to read next
 

@@ -162,7 +162,7 @@ export function DecisionDetail() {
                     {Object.entries(ev.evidence.evidence ?? {}).map(([k, v]) => (
                       <div key={k} className="border border-border rounded p-2 bg-card/50">
                         <div className="text-[10px] text-muted-foreground font-mono uppercase">{k}</div>
-                        <div className="font-mono text-xs break-all">{String(v)}</div>
+                        <div className="font-mono text-xs break-all">{typeof v === "object" ? JSON.stringify(v) : String(v)}</div>
                       </div>
                     ))}
                   </div>

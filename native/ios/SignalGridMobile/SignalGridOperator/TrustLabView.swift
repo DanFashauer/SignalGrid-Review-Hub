@@ -69,7 +69,12 @@ struct TrustLabView: View {
             SGCard {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
+                        Text("Expected")
+                            .font(.caption)
+                            .foregroundStyle(Color.sgMuted)
+                            .accessibilityHidden(true)
                         OutcomeBadge(outcome: scenario.expectedOutcome)
+                            .accessibilityLabel("Expected outcome \(scenario.expectedOutcome.title)")
                         Spacer()
                         Text(scenario.id.uppercased())
                             .font(.caption2.monospaced())
@@ -236,6 +241,7 @@ struct TrustLabView: View {
                     }
                     KeyValueRow(key: "Session", value: session.id)
                     KeyValueRow(key: "Expires", value: ISODate.short(session.expiresAt))
+                    if !model.isLive { Text("Demo: status and expiry are fixed sample values.").font(.caption).foregroundStyle(Color.sgMuted) }
                     HStack {
                         Button("Refresh 15 min") { Task { await model.refreshSession() } }
                             .buttonStyle(.bordered)

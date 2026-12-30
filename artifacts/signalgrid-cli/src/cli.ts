@@ -367,6 +367,10 @@ function partialLines(read: number, total: number, olderDropped: boolean): strin
   ];
 }
 
+/** The warning of a report whose list has no named source: it may lack decisions, and nothing says which. */
+const unnamedSourceLines = (source: "durable" | "memory" | null): string[] =>
+  source === null ? ["PARTIAL: the API did not say whether this list came from its database or from its memory, so decisions may be missing."] : [];
+
 /** The end of a report whose list came from the database, by the API's own word; nothing for any other list. */
 const olderDatabaseLines = (source: "durable" | "memory" | null): string[] =>
   source === "durable" ? ["Decisions that the two app workflow routes made before they saved to the database can be missing in an older database."] : [];
@@ -398,7 +402,7 @@ async function escapes(cfg: Config): Promise<ReadOutput> {
   const passed = !partial && allows > 0 && found.length === 0;
   const headline = [
     ...partialLines(rows.length, total, false),
-    ...(source === null ? ["PARTIAL: the API did not say whether this list came from its database or from its memory, so decisions may be missing."] : []),
+    ...unnamedSourceLines(source),
     ...(olderDropped ? ["PARTIAL: the API's memory has dropped older decisions."] : []),
     ...(allows === 0 ? ["No allow decisions were read, so there was nothing to check."] : []),
   ];
@@ -474,9 +478,10 @@ async function pilotReport(cfg: Config): Promise<ReadOutput> {
   };
 
   const { first, last } = recordedWindow(rows);
-  const partial = olderDropped || total > rows.length;
+  const partial = source === null || olderDropped || total > rows.length;
   const headline = [
     ...partialLines(rows.length, total, olderDropped),
+    ...unnamedSourceLines(source),
     ...(counted ? [] : ["No decisions were read. There is nothing to report."]),
   ];
   const line = (label: string, key: keyof typeof deviceCounts): string[] => [label, String(deviceCounts[key]), String(decisionCounts[key])];

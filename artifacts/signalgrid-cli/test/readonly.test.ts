@@ -434,8 +434,8 @@ const nine: Seen[] = [
 interface PilotOptions {
   total?: number;
   window?: unknown;
-  /** What the API says about where the list came from; left out when it is undefined. */
-  source?: string;
+  /** What the API says about where the list came from: its memory, unless named here. Undefined leaves it out. */
+  source?: unknown;
   /** Replaces the evidence answer of the first decision. */
   firstEvidence?: Reply;
   /** Changes the first entry of the decision list. */
@@ -447,7 +447,7 @@ async function pilot(seen: Seen[], options: PilotOptions = {}) {
     ...decision, id: `dec_${i}`, evidenceSnapshotId: `evid_${i}`, deviceId, createdAt: `2026-12-10T15:0${i}:00.000Z`,
   }));
   const overrides: Record<string, Reply> = {
-    [listPath]: { body: { decisions: list.map((entry, i) => (i === 0 ? { ...entry, ...options.firstEntry } : entry)), total: options.total ?? list.length, source: options.source } },
+    [listPath]: { body: { decisions: list.map((entry, i) => (i === 0 ? { ...entry, ...options.firstEntry } : entry)), total: options.total ?? list.length, source: "source" in options ? options.source : "memory" } },
     [metricsPath]: { body: { metrics: { window: options.window ?? { capped: false, maxPerTenant: 5000 } } } },
   };
   seen.forEach(([, facts], i) => {
@@ -528,7 +528,7 @@ test("pilot-report: a memory that dropped older decisions is PARTIAL though the 
 test("pilot-report: only a list from the database says, once, what an older database can lack", async () => {
   const sentence = "Decisions that the two app workflow routes made before they saved to the database can be missing in an older database.";
   for (const [seen, options, exit] of [[nine, {}, EXIT.ok], [nine, { total: 240 }, EXIT.refused], [[], {}, EXIT.refused]] as const) {
-    for (const source of ["durable", "memory", "database", undefined]) {
+    for (const source of ["durable", "memory"]) {
       const { human, json, exit: code } = await pilot([...seen], { ...options, source });
       const name = `${source}: ${human}`;
       assert.equal(code, exit, name);
@@ -538,6 +538,20 @@ test("pilot-report: only a list from the database says, once, what an older data
       assert.equal("mayNotCoverWithDatabase" in json, false, name);
       assert.doesNotMatch(human + JSON.stringify(json), /may not be covered|\/v1\/app-workflows\//, name);
     }
+  }
+});
+
+test("pilot-report: a list whose source is missing or unrecognised is PARTIAL in both views and exits 1", async () => {
+  const older = "can be missing in an older database";
+  for (const source of [undefined, null, "", "database", "Durable", ["durable"]]) {
+    const { human, json, exit } = await pilot(nine, { source });
+    const name = `${JSON.stringify(source)}: ${human}`;
+    assert.equal(exit, EXIT.refused, name);
+    assert.deepEqual([json.ok, json.partial, json.olderDropped], [false, true, false], name);
+    assert.match(json.headline[0], /^PARTIAL: the API did not say whether this list came from its database or from its memory, so decisions may be missing/, name);
+    assert.ok(human.startsWith(`${json.headline[0]}\n`), name);
+    // An unnamed source is not taken for a database.
+    assert.ok(!human.includes(older), name);
   }
 });
 

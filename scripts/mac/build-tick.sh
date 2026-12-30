@@ -13,7 +13,7 @@
 #
 # --state / --remote are TEST SEAMS and touch only the scratch remote: the dry-run under them does
 # not fetch the real origin (the sha comes from `git ls-remote` of the scratch remote; only the
-# heartbeat branch is fetched, from the scratch remote) and does
+# heartbeat branch is fetched, from --remote, which is origin when only --state is given) and does
 # not call gh (open PRs read as none). A plain --dry-run reads the real origin, read-only.
 #
 # WHY (owner, 2026-09-29: "Yes, build it — The brain builds its top task unattended and

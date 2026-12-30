@@ -17,7 +17,7 @@ import { LiveRegion } from "@/components/LiveRegion";
  * on this request, not a stored flag.
  */
 export function Audit() {
-  const { data, isLoading, error } = useQuery({ queryKey: ["v1-audit"], queryFn: getAuditV1, refetchInterval: 30_000 });
+  const { data, isLoading, error, isPaused } = useQuery({ queryKey: ["v1-audit"], queryFn: getAuditV1, refetchInterval: 30_000 });
   // Narrows the table only: the banner and the spoken message read `data`, the whole ledger.
   const [type, setType] = useState(ALL_EVENT_TYPES);
   const shown = filterAuditEvents(data?.events, type);
@@ -75,7 +75,8 @@ export function Audit() {
             {!data.chain.valid ? (chainBreak(data.chain) ? "CHAIN BROKEN" : "CHAIN UNVERIFIED") : data.chain.partial ? "PARTIALLY VERIFIED" : "chain verified"}
           </Badge>
           <span className="text-muted-foreground">
-            {data.chain.length} {data.chain.scope === "global-ledger" ? "global-ledger (all tenants) " : ""}events, every digest recomputed on this request
+            {data.chain.length} {data.chain.scope === "global-ledger" ? "global-ledger (all tenants) " : ""}events
+            {isPaused ? " at the last read, not rechecked since; this browser may be offline" : ", every digest recomputed on this request"}
             {chainBreak(data.chain) ? ` — broken at ${chainBreak(data.chain)}` : data.chain.partial ? ` — ${chainGap(data.chain)}` : ""}
           </span>
         </div>

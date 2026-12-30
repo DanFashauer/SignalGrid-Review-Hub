@@ -141,6 +141,9 @@ jobs:
       - name: Intune / Entra posture proof
         run: pnpm run proof:intune-entra-posture
 
+      - name: macOS posture bridge test
+        run: node --test native/macos/posture-bridge/bridge.test.mjs
+
       - name: SignalGrid core proof
         run: pnpm run proof:signalgrid-core
 

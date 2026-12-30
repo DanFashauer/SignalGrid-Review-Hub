@@ -112,7 +112,11 @@ export function Dashboard() {
                 />
                 <Area isAnimationActive={!reduceMotion} type="monotone" dataKey="allow" stroke="hsl(var(--decision-allow))" fillOpacity={1} fill="url(#colorAllow)" stackId="1" />
                 <Area isAnimationActive={!reduceMotion} type="monotone" dataKey="stepUp" stroke="hsl(var(--decision-review))" fillOpacity={0.5} fill="hsl(var(--decision-review))" stackId="1" />
-                <Area isAnimationActive={!reduceMotion} type="monotone" dataKey="restrict" stroke="hsl(var(--decision-deny))" strokeDasharray="4 2" fillOpacity={0.3} fill="hsl(var(--decision-deny))" stackId="1" />
+                <Area
+                  isAnimationActive={!reduceMotion} type="monotone" dataKey="restrict" stroke="hsl(var(--decision-deny))" strokeDasharray="4 2"
+                  legendType="plainline"
+                  fillOpacity={0.3} fill="hsl(var(--decision-deny))" stackId="1"
+                />
                 {/* Legend added 2026-08-25: this chart had none, so colour was the SOLE channel
                     distinguishing four verdicts — and restrict/deny share the ratified deny
                     tone, distinguished by a dash rather than an invented fourth colour. */}

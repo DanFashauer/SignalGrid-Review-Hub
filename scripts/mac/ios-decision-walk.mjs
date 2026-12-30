@@ -36,7 +36,7 @@ const PERSON = "nurse.compliant";
 const BADGE = "04A3F291";
 const DEVICES = { allow: "ipad-ward-01", step_up: "ipad-ward-03", restrict: "ipad-ward-02", deny: "ipad-badge-02" };
 const UNANSWERED = "REMOTE_UNAVAILABLE_DENY";
-const REAL_TIMES = { appear: 30_000, tapAfter: 65, answer: 20_000, quiet: 12_000, flush: 40_000 };
+const REAL_TIMES = { appear: 30_000, tapAfter: 65, answer: 20_000, signIn: 40_000, quiet: 12_000, flush: 40_000 };
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -144,7 +144,7 @@ export async function walk({ phone, relay, serverPort, times, say }) {
     await relay.set(mode);
     await phone.launch(flags(DEVICES.allow, ["-DemoAssist", "YES"]));
     const alive = await phone.sawLockScreen(times.appear);
-    await sleep(times.quiet + (mode === "silent" ? times.answer : 0));
+    await sleep(mode === "silent" ? times.signIn : times.quiet); // the app gives up after 30 seconds
     check(alive && acted().length === 0, `server ${mode} at sign-in: the app runs and lets nobody in`);
   }
 
@@ -287,7 +287,7 @@ async function real(argv) {
 
 // ── the pretend app and server of --self-check ───────────────────────────────
 
-export const FAST = { appear: 1500, tapAfter: 0.25, answer: 600, quiet: 120, flush: 250 };
+export const FAST = { appear: 1500, tapAfter: 0.25, answer: 600, signIn: 400, quiet: 120, flush: 250 };
 
 /** The three routes the walk reads, with the same answers for the same devices. */
 async function pretendServer(lie) {

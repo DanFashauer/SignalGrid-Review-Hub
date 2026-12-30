@@ -222,7 +222,8 @@ final class HostAppViewController: UIViewController {
                 self.applyReevaluation(previous: previous, result: result)
             }
             // No await between `publish` and this: the action reads the answer just checked.
-            guard let waiting = self.answers.takeWaiting() else { return }
+            // Gone without `close()` (the session ended, the shell shows another screen): nothing runs.
+            guard let waiting = self.answers.takeWaiting(), self.viewIfLoaded?.window != nil else { return }
             self.showBanner("", kind: .ok)              // "Checking…" is over; the action says the rest
             waiting()
         }
@@ -1089,6 +1090,9 @@ final class HostAppViewController: UIViewController {
 
     @objc private func close() {
         SessionStateManager.shared.userDidInteract()
+        answers.close()
+        evalGeneration += 1                               // an answer on its way is superseded
+        posturePollTimer?.invalidate()
         dismiss(animated: true)
     }
 }

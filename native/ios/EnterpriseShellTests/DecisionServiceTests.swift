@@ -291,4 +291,21 @@ final class DecisionServiceTests: XCTestCase {
         XCTAssertEqual(seen, [.deny])
         XCTAssertEqual(gate.run(action), .ran, "answered: the refusal is good for its 60 seconds")
     }
+
+    func testNothingRunsAfterTheScreenIsClosed() {
+        var now = 100.0
+        let gate = AnswerGate(now: { now })
+        var ran = 0
+        _ = gate.publish(allowed("dec_1"), askedAt: gate.ask())
+        now = 200
+        XCTAssertEqual(gate.run { ran += 1 }, .mustAsk)
+        let askedAt = gate.ask()
+
+        gate.close()
+        _ = gate.publish(allowed("dec_2"), askedAt: askedAt)
+        gate.takeWaiting()?()
+        XCTAssertEqual(gate.run { ran += 1 }, .waits, "a fresh allow is there, and still nothing runs")
+        gate.takeWaiting()?()
+        XCTAssertEqual(ran, 0)
+    }
 }

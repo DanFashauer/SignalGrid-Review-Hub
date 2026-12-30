@@ -4701,7 +4701,7 @@ Closes-retirement-audit: nightly-build-agent
 
 **Status: PROPOSED 2026-12-30.** Built for ticket #265 from the owner's direction of 2026-12-10. It takes effect when the pull request that carries it merges.
 
-**The owner's words (2026-12-10).** "It should prompt user to try again or if needed it will ask for MFA after x attempts then ask for credentials if there is x issues with badge is detected and so on that will require field testing."
+**Direction (ticket #265, 2026-12-10).** Try again first, MFA after a number of attempts, full credentials after a number of badge issues; the numbers need field testing.
 
 **Decision.**
 1. Policy version 6 (version 3's badge assurance with this ladder, plus the labor plane of DR-075) is active for tenants with a badge feed. Versions 1 to 5 are unchanged and replay as before.

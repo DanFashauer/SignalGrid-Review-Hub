@@ -91,7 +91,7 @@ test("live decision panel evaluates a RESTRICT through the real /v1 core", async
   // Northwind has a badge feed configured, so it runs the badge-assured, labor-graded
   // successor SHARED_DEVICE_RULES_V6 (the badge ladder, DR-079); a tenant with no
   // custody channel runs V4. V1-V3 stay stored for replay (DR-071).
-  await expect(page.getByText(/policy pol_tenant_northwind_shared_device v5/)).toBeVisible();
+  await expect(page.getByText(/policy pol_tenant_northwind_shared_device v6/)).toBeVisible();
 });
 
 test("decisions page lists the REAL /v1 decision ledger", async ({ page }) => {

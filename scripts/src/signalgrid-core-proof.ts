@@ -918,6 +918,9 @@ check(
     sameMs.badgeEscalation?.failedAttempts === 0 && sameMs.badgeEscalation.rung === "none" &&
       sameMs.badgeEscalation.requiredAction === "none" && evaluatePolicy(v4, sameMs).outcome === "allow",
     `got ${sameMs.badgeEscalation?.failedAttempts} failures, ${sameMs.badgeBinding}, ${evaluatePolicy(v4, sameMs).outcome} ${evaluatePolicy(v4, sameMs).reasonCodes.join(",")}`);
+  const justAfterClock = derive([badge("forced", now, "clock-forced"), badge("present", "2026-07-13T15:00:00.0004Z", "clock-later")]);
+  check("badge V6 clock: a present read after the decision instant only below the millisecond cannot clear a forced removal",
+    justAfterClock.badgeBinding === "forced" && evaluatePolicy(v4, justAfterClock).outcome === "deny");
   const laterFailure = derive([badge("present", "2026-07-13T14:59:58.123Z", "sub-first"), badge("forced", "2026-07-13T14:59:58.1234Z", "sub-forced")]);
   const earlierFailure = derive([badge("forced", "2026-07-13T14:59:58.1234Z", "sub-kept"), badge("present", "2026-07-13T14:59:58.123Z", "sub-older")]);
   check("badge V6 reset: a failure later within the same millisecond stands, in either arrival order",
@@ -1035,6 +1038,11 @@ check(
     check("badge V6 stored-history: sequential dock reads survive in the store, repeated sync does not double-count",
       evidence.badgeEscalation?.failedAttempts === 5 && evidence.badgeEscalation.issueCount === 5 &&
         evaluatePolicy(v4, evidence).reasonCodes.includes("BADGE_ISSUES_REAUTH"));
+    const newestFirst = seedDemoStore(fixedClock(now));
+    for (const row of [...records].reverse()) runDockSync(newestFirst.store, fixedClock(now), dock, [row]);
+    check("badge V6 stored-history: newest-first dock reads count the same five attempts",
+      buildEvidence(identity, device, workflow, newestFirst.store.listSignalsForSubject(tenantId, "device", device.id), now, v4)
+        .badgeEscalation?.failedAttempts === 5);
     runDockSync(seeded.store, fixedClock(now), dock, [{ ...record, badgeBinding: "present", observedAt: now, sourceReference: "fixture:badge-v4:stored-reset" }]);
     const resetStored = buildEvidence(identity, device, workflow,
       seeded.store.listSignalsForSubject(tenantId, "device", device.id), now, v4);

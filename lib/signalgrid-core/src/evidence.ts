@@ -77,7 +77,7 @@ export function buildEvidence(
   // The ladder cannot let a future positive badge displace an already known accusation.
   // Treat it as unorderable for the reader; keep original signals in the snapshot.
   const placedSignals = badgeSettings ? signals.map((signal) =>
-    signal.category === "badge_binding" && parseObservedInstant(signal.observedAt) > now
+    signal.category === "badge_binding" && isAfterClock(signal.observedAt, nowIso)
       ? { ...signal, observedAt: "unplaceable-future-badge" } : signal) : signals;
   const readableSignals = badgeSettings ? dropSupersededBadgeReads(placedSignals) : placedSignals;
   const latestByCategory = groupLatest(readableSignals);
@@ -1711,7 +1711,7 @@ export function buildBadgeEscalation(
   const observationsByKey = new Map<string, { at: number; sub: string; present: boolean; fresh: boolean }>();
   for (const signal of readings) {
     const at = parseObservedInstant(signal.observedAt);
-    if (!Number.isFinite(at) || at > now) {
+    if (!Number.isFinite(at) || isAfterClock(signal.observedAt, nowIso)) {
       historyUncertain = true;
       continue;
     }
@@ -1754,13 +1754,24 @@ export function buildBadgeEscalation(
   return history;
 }
 
+/** Later than the decision clock, also when only below the millisecond. */
+function isAfterClock(stamp: string, nowIso: string | undefined): boolean {
+  if (nowIso === undefined) return false;
+  const at = parseObservedInstant(stamp);
+  const now = parseObservedInstant(nowIso);
+  return at > now || (at === now && subMillisecondDigits(stamp) > subMillisecondDigits(nowIso));
+}
+
 /** Ladder policies only: within one millisecond the finer digits order two badge reads, so a
  *  read with a strictly later FRESH sibling is superseded. Exact ties are all kept. */
 function dropSupersededBadgeReads(signals: NormalizedSignal[]): NormalizedSignal[] {
-  const newer = (a: NormalizedSignal, b: NormalizedSignal) =>
-    a.category === "badge_binding" && b.category === "badge_binding" && a.freshness === "fresh" &&
-    parseObservedInstant(a.observedAt) === parseObservedInstant(b.observedAt) &&
-    subMillisecondDigits(a.observedAt) > subMillisecondDigits(b.observedAt);
-  const fresh = signals.filter((s) => s.category === "badge_binding" && s.freshness === "fresh");
-  return signals.filter((s) => !fresh.some((other) => newer(other, s)));
+  const finest = new Map<number, string>();
+  for (const s of signals) {
+    if (s.category !== "badge_binding" || s.freshness !== "fresh") continue;
+    const at = parseObservedInstant(s.observedAt);
+    const sub = subMillisecondDigits(s.observedAt);
+    if (Number.isFinite(at) && sub > (finest.get(at) ?? "")) finest.set(at, sub);
+  }
+  return signals.filter((s) => s.category !== "badge_binding" ||
+    !((finest.get(parseObservedInstant(s.observedAt)) ?? "") > subMillisecondDigits(s.observedAt)));
 }

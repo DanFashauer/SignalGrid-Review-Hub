@@ -157,6 +157,13 @@ export function runDockSync(
       );
     });
     if (outOfOrder) {
+      // An older badge read is still history: dropping it would let a newest-first
+      // batch count fewer failed reads. Latest state does not move.
+      for (const signal of signals) {
+        if (signal.category !== "badge_binding" || !Number.isFinite(observedAt)) continue;
+        store.putSignal(signal);
+        signalsNormalized += 1;
+      }
       recordsSkipped += 1;
       continue;
     }

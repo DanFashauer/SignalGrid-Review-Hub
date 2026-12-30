@@ -15,7 +15,7 @@
       "cron": "17 7 * * 1 (weekly)",
       "watcher": {
         "kind": "exempt",
-        "reason": "Also triggers on every push to SignalGrid_Alpha and every pull_request, so the scan of JavaScript/TypeScript, Python, GitHub Actions, Rust and Kotlin keeps running on activity even if the weekly cron is dropped. Swift is the exception: it needs a Mac runner and runs only on this cron and by hand, so a stopped cron leaves Swift unscanned. The code scanning page shows the date of the last Swift scan; read it before this exemption is re-dated. A red run is read by check-mainline-workflow-streaks.mjs (CodeQL is in WATCHED).",
+        "reason": "Also triggers on every push to SignalGrid_Alpha and every pull_request, so the scan of JavaScript/TypeScript, Python, GitHub Actions, Rust and Kotlin keeps running on activity even if the weekly cron is dropped. Swift needs a Mac runner and runs when a change reaches the Apple code and on this cron, so a stopped cron leaves only idle weeks without new queries for Swift. A red run is read by check-mainline-workflow-streaks.mjs (CodeQL is in WATCHED).",
         "reviewedAt": "2026-12-30"
       }
     },

@@ -3,10 +3,9 @@ name: CodeQL
 # Security scan of every language in this repository. Findings surface in the
 # repository's Security tab, never in a log.
 #
-#   JavaScript/TypeScript, Python, GitHub Actions, Rust   every change and mainline
-#   Kotlin   needs a real build: when a change reaches the Android code, on
-#            mainline, and weekly
-#   Swift    needs a Mac, and GitHub has few: weekly and by hand
+#   JavaScript/TypeScript, Python, GitHub Actions, Rust, Kotlin   every change, mainline, weekly
+#   Swift   needs a Mac, and GitHub has few: every change that reaches the Apple code,
+#           mainline after such a change, and weekly
 #
 # GitHub's own "default setup" must stay off while this file is in use. It refuses
 # the results of this workflow, cannot build the Android code, and asks for a Mac on
@@ -37,9 +36,10 @@ permissions:
   security-events: write
 
 concurrency:
-  # The event is part of the name: a landing must not cancel the weekly run, which is
-  # the only one that reads Swift.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  # A new push to a pull request replaces its older run. A run of mainline is never
+  # cancelled: the next landing may hold no Apple code, and then nothing would scan the
+  # Swift change of the one before it.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'change' || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -75,28 +75,8 @@ jobs:
           RESULTS: ${{ steps.scan.outputs.sarif-output }}
         run: node scripts/codeql-lanes.mjs --read "$LANGUAGE" "$RESULTS"
 
-  scope:
-    name: Scan scope
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      kotlin: ${{ steps.scope.outputs.kotlin }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 2
-      - name: Self-test
-        run: node scripts/codeql-lanes.mjs --self-test
-      - name: Does this change reach the Android code?
-        id: scope
-        run: node scripts/codeql-lanes.mjs --scope
-
   kotlin:
     name: Analyze (java-kotlin)
-    needs: scope
-    # Only a proven "no" leaves it out; a scope job that failed starts it.
-    if: ${{ !cancelled() && needs.scope.outputs.kotlin != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -144,21 +124,67 @@ jobs:
           RESULTS: ${{ steps.scan.outputs.sarif-output }}
         run: node scripts/codeql-lanes.mjs --read java-kotlin "$RESULTS"
 
+  scope:
+    name: Scan scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      swift: ${{ steps.scope.outputs.swift }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+      - name: Self-test
+        run: node scripts/codeql-lanes.mjs --self-test
+      - name: Does this change reach the Apple code?
+        id: scope
+        run: node scripts/codeql-lanes.mjs --scope
+
   swift:
     name: Analyze (swift)
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-    runs-on: macos-latest
+    needs: scope
+    # Only a proven "no" from the scope job saves the Mac; a scope job that failed starts it.
+    # A push without Apple code needs nothing: mainline keeps its last Swift result.
+    if: ${{ !cancelled() && !(github.event_name == 'push' && needs.scope.outputs.swift == 'false') }}
+    runs-on: ${{ needs.scope.outputs.swift == 'false' && 'ubuntu-latest' || 'macos-latest' }}
+    env:
+      SCAN: ${{ needs.scope.outputs.swift != 'false' }}
     timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # GitHub compares a pull request with mainline per job and category. When one of
+      # them is missing, its "CodeQL" check stays neutral and no longer fails for a new
+      # finding in ANY language. A change without Apple code has the Swift result of
+      # mainline, so this job hands that result in. It has to be this same job: its name
+      # is part of what GitHub compares.
+      - name: Take the Swift result of mainline
+        if: ${{ env.SCAN == 'false' }}
+        id: carry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAINLINE: ${{ github.event.repository.default_branch }}
+        run: node scripts/codeql-lanes.mjs --carry swift .github/workflows/codeql.yml:swift "$RUNNER_TEMP/carried.sarif"
+
+      # When this fails, the "CodeQL" check says "1 configuration not found" by itself.
+      - name: Hand it in for this change
+        if: ${{ steps.carry.outputs.carried == 'true' }}
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          sarif_file: ${{ runner.temp }}/carried.sarif
+          category: "/language:swift"
+
       - name: Select Xcode
+        if: ${{ env.SCAN == 'true' }}
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
         with:
           xcode-version: latest-stable
 
       - name: Generate the Xcode projects
+        if: ${{ env.SCAN == 'true' }}
         run: |
           swift --version
           brew install xcodegen
@@ -166,6 +192,7 @@ jobs:
           (cd native/ios/SignalGridMobile && xcodegen generate)
 
       - name: Initialize CodeQL
+        if: ${{ env.SCAN == 'true' }}
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           languages: swift
@@ -175,6 +202,7 @@ jobs:
       # The apps are built for the simulator, because `swift build` compiles only the
       # parts without screens. The packages add the tests that no app contains.
       - name: Build the apps and the packages
+        if: ${{ env.SCAN == 'true' }}
         run: |
           app() {
             xcodebuild -project "$1" -scheme "$2" -configuration Debug \
@@ -188,12 +216,14 @@ jobs:
           swift build --build-tests --package-path native/ios/SignalGridMobile/SignalGridMobileCore
 
       - name: Perform CodeQL Analysis
+        if: ${{ env.SCAN == 'true' }}
         id: scan
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: "/language:swift"
 
       - name: The scan read our files
+        if: ${{ env.SCAN == 'true' }}
         env:
           RESULTS: ${{ steps.scan.outputs.sarif-output }}
         run: node scripts/codeql-lanes.mjs --read swift "$RESULTS"

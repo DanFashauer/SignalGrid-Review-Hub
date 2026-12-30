@@ -45,9 +45,9 @@ This repository runs the following automated controls:
 - **Dependabot** — monthly dependency and GitHub Actions update pull requests
   (`.github/dependabot.yml`), grouped, with majors arriving separately.
 - **CodeQL** — static code scanning (`.github/workflows/codeql.yml`).
-  JavaScript/TypeScript, Python, GitHub Actions and Rust on every pull request and
-  every push to the main branch; Kotlin on pushes to the main branch and on pull
-  requests that touch the Android code; Swift weekly.
+  JavaScript/TypeScript, Python, GitHub Actions, Rust and Kotlin on every pull request
+  and every push to the main branch; Swift when a change touches the Apple code, and
+  weekly.
 - **gitleaks** — secret scanning on pushes and pull requests
   (`.github/workflows/supply-chain.yml`).
 - **CycloneDX SBOM** — a generated, committed software bill of materials

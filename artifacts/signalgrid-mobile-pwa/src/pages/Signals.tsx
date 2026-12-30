@@ -8,7 +8,7 @@ import { LiveRegion } from "@/components/LiveRegion";
 export default function Signals() {
   const [filter, setFilter] = useState<ListLatestSignalsSignalType | "all">("all");
 
-  const { data, isLoading, isError: failed, isPaused } = useListLatestSignals({ 
+  const { data, isLoading, isError: failed, isPaused, dataUpdatedAt } = useListLatestSignals({ 
     limit: 50,
     signalType: filter === "all" ? undefined : filter
   }, {
@@ -60,7 +60,7 @@ export default function Signals() {
             {filter === "all" ? "No signals received yet." : "No signals of this type."}
           </div>
         ) : (
-          <div className="divide-y divide-border/50 pb-safe">
+          <div className="divide-y divide-border/50 pb-safe" data-updated-at={dataUpdatedAt}>
             {(data?.signals ?? []).map(s => {
               const previewKey = Object.keys(s.value)[0];
               const previewValue = previewKey ? String(s.value[previewKey]) : "No data";

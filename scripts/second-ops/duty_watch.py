@@ -3,7 +3,7 @@
 scripts over model polling). Prints QUIET (exit 0) when nothing needs a model, else one line per action
 (exit 1). Mechanical step done here: a stacked review waiting in pending-queue/ whose parent MR merged moves
 to merge-queue/ when the stacked MR's head is still the reviewed sha. Never prints the token."""
-import importlib.util, hashlib, json, os, re, subprocess, sys, time, urllib.parse, urllib.request
+import datetime, importlib.util, hashlib, json, os, re, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
@@ -761,6 +761,71 @@ def last_merges(since, t=None):
     return sorted(records.values(), key=lambda r: r['at']), ' (local log only)' if local_only else ''
 
 
+TICK_LOG = HOME / 'Library/Logs/signalgrid-lane-tick.log'
+TICK_RECORDS = HOME / 'Public/Projects/SignalGrid/SignalGrid-Review-Hub.github/.git/signalgrid-lane-records'
+
+
+def _worked(records, stamps, judged):
+    """Newest of `stamps` (the runs that logged a verdict and no skip/fail/defer) whose own record closed with exit 0, else ''.
+    Records are read back to the oldest run in `judged`, so a skipped run's broken record is seen without any verdict.
+    A record is bound to its run by identity: the log stamp lies between its shell start and its opening. Raises when a
+    record it has to read is broken or does not match its owner file."""
+    at = lambda t: datetime.datetime.strptime(t, '%Y-%m-%dT%H:%M:%S.%f%z')
+    cut = lambda t: at(t).strftime('%Y%m%dT%H%M%SZ')
+    newest = lambda p: p.stat().st_mtime
+    owners = sorted(records.glob('tick-*.opened.json'), key=newest, reverse=True)
+    if not owners:
+        raise ValueError('no run records')
+    for p in owners:
+        raw = p.read_bytes()
+        o = json.loads(raw)
+        if at(o['shellStart']) > at(o['openedAt']):  # before the break: a wrong time must not end the search silently
+            raise ValueError(f'run record {p.name} runs backwards in time')
+        first, last = cut(o['shellStart']), cut(o['openedAt'])
+        if not judged or last < min(judged):
+            break
+        end = p.with_name(p.name.replace('.opened.', '.terminal.'))
+        if not end.exists():  # still running, or killed and not yet recorded
+            continue
+        r, token = json.loads(end.read_text()), p.name[len('tick-'):-len('.opened.json')]
+        if at(o['openedAt']) > at(r['closedAt']):
+            raise ValueError(f'run record {token} runs backwards in time')
+        status = r['exitTrapStatus']
+        if (r['token'] != token or o['token'] != token or r['shellPid'] != o['shellPid']
+                or r['openedSha256'] != hashlib.sha256(raw).hexdigest()
+                or not (r['state'] == 'ABANDONED' and status is None or r['state'] == 'CLOSED' and type(status) is int)):
+            raise ValueError(f'run record {token} does not match its owner')
+        hit = [s for s in stamps if first <= s <= last]
+        if hit and status == 0:
+            return max(hit)
+    return ''
+
+
+def tick_skips(log=TICK_LOG, records=TICK_RECORDS):
+    """(key, text) when three or more skips of the timed run on a changed tick worktree have no working run after them
+    (#1502), else None. A working run logged the objective verdict, logged no skip, failure or deferral, and its own
+    record closed with exit 0: a clean exit alone also ends a run that did nothing. Unreadable is a blocker, never fine."""
+    try:
+        with open(log, 'rb') as f:  # ponytail: the last 1 MB (days of runs); a longer streak is counted from there
+            f.seek(max(0, f.seek(0, 2) - (1 << 20)))
+            tail = f.read().decode(errors='replace')
+        lines = re.findall(r'^lane-tick (\d{8}T\d{6}Z)  (.*)', tail, re.M)  # exactly two spaces: child output is indented more
+        if not lines:
+            raise ValueError('no run lines')
+        dirty = [s for s, t in lines if t.startswith('skipped: ') and 'is dirty too' in t]
+        verdict = {s for s, t in lines if re.match(r'objective-loop: (?:goal_met|replan|escalate) .* criteria met;', t)}
+        other = {s for s, t in lines if t.startswith(('skipped:', 'failed:', 'deferred:'))}
+        worked = _worked(records, verdict - other, verdict - other | set(dirty))
+    except (OSError, ValueError, KeyError, TypeError):
+        return 'lane tick skipping', "the timed run's results cannot be read (owner Mac Local)"
+    skipped = [s for s in dirty if s > worked]
+    if len(skipped) < 3:
+        return None
+    s = skipped[0]
+    return ('lane tick skipping', f'the timed run skipped {len(skipped)} times since {s[:4]}-{s[4:6]}-{s[6:8]}T{s[9:11]}:{s[11:13]}Z '
+                                  'with no working run after: its tick worktree is dirty too (owner Mac Local)')
+
+
 def blockers(t, mrs, issues):
     """[(key, text)] for each live blocker. Pure over its inputs except file ages (thresholds are the ceilings)."""
     import time
@@ -780,6 +845,8 @@ def blockers(t, mrs, issues):
         a = age_min(f)
         if a is None or a > lim:
             out.append((what, f"{what} ({'missing' if a is None else f'{a:.0f} min'}; owner {who})"))
+    if skips := tick_skips():
+        out.append(skips)
     runner = age_min(HOME / 'SignalGrid-Local-AI/brain-state/gitlab-runner/jobs.log')
     if queued and runner is not None and runner > 100:
         out.append(('runner idle', f'CI runner has finished no job for {runner:.0f} min with {len(queued)} MRs queued (owner Mac Local)'))

@@ -72,6 +72,14 @@ export const FUTURE_SKEW_TOLERANCE_MS = 60 * 1000;
 export type Freshness = "fresh" | "stale" | "unknown";
 
 /**
+ * How old a device posture record (MDM sync, on-device report) may be before the grant it supports is no longer
+ * current. Seven days: a managed device syncs far more often than that under any default policy, so a week of
+ * silence is a device that dropped out of view, not one that missed a check-in. The microsoft-graph sandbox
+ * proof has modelled the same seven days since it was written.
+ */
+export const DEVICE_POSTURE_STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
  * Age of a sighting in milliseconds, or `null` when no age can be established.
  *
  * `null` — never a number, never zero, never a negative — for ALL FOUR ways an age

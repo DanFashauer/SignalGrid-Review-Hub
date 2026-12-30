@@ -120,6 +120,7 @@ export default function Decisions() {
             <div className="space-y-3">
               <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">Signals Evaluated</h3>
               <div className="space-y-2">
+                {detailData.signals.length === 0 && <p className="text-sm text-muted-foreground">No signals are listed on this record.</p>}
                 {detailData.signals.map((sig, idx) => (
                   <div key={idx} className="bg-card border rounded-xl overflow-hidden">
                     <div className="p-3 flex items-center justify-between border-b border-border/50 bg-muted/10">

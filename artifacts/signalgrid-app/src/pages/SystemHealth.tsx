@@ -43,6 +43,7 @@ export function SystemHealth() {
       </div>
 
       {audit.isLoading && <p className="text-slate-400">Checking…</p>}
+      {audit.isPaused && !audit.data && <p className="text-slate-400">Not checked. This browser may be offline.</p>}
       {audit.isError && (
         <Card>
           <CardContent className="p-6 text-red-300">
